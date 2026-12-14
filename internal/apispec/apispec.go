@@ -4,6 +4,10 @@
 //	x-ctrlz-auth: what the request must hold before the handler runs
 //	x-ctrlz-rate: the rate class it is charged to
 //
+// and, on the state-changing operations of the admin document that P7 adds, a third (p7-admin-ops 13.2 X1):
+//
+//	x-ctrlz-audit: the one audit event the operation's flow writes
+//
 // The routers read them at start-up to build their middleware, and a test reads
 // the same documents and fails when an operation lacks one, so a new route
 // cannot go live unauthenticated or unmetered by omission. One reader serves
@@ -13,6 +17,7 @@ package apispec
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -75,6 +80,11 @@ type Operation struct {
 	// StepUp is x-ctrlz-step-up: each (D88, p1-auth 3.5a): the operation asks for a single-use proof made for this very request, and
 	// the 2 hour window does not serve it. Auth is kept as written, so every class lint and table still sees reauth or admin-fresh.
 	StepUp bool
+	// Audit is x-ctrlz-audit (p7-admin-ops 13.2 X1): the action of the one audit_log row the operation writes ("plan.update"). Empty when the
+	// operation does not declare one; only an admin-fresh operation that is not a GET may, since a read writes no row and every other
+	// state change of the console is fresh by construction. The document and the typed events of internal/auth/audit are held equal by the
+	// flow tests of the packages that build the routes.
+	Audit string
 	// Pool is x-ctrlz-pool (p5-analytics 6.2): which admission path the operation takes. "ordinary" (the default, written or not) is
 	// a turn of the tenant's ordinary requests; "place" is the heavy path of P2 6.5 (one place, the spool, the work pool) for a
 	// request that is not of the bulk-write class; "analytics" takes no ordinary turn because the reader takes the tenant's
@@ -121,6 +131,7 @@ type rawOp struct {
 	Lock    string   `yaml:"x-ctrlz-lock"`
 	Outbox  string   `yaml:"x-ctrlz-outbox"`
 	StepUp  string   `yaml:"x-ctrlz-step-up"`
+	Audit   string   `yaml:"x-ctrlz-audit"`
 	Pool    string   `yaml:"x-ctrlz-pool"`
 }
 
@@ -211,11 +222,37 @@ func Parse(doc []byte, service ratelimit.Service) ([]Operation, error) {
 				}
 				op.StepUp = true
 			}
+			if raw.Audit != "" {
+				if err := checkAudit(service, op, raw.Audit); err != nil {
+					return nil, err
+				}
+				op.Audit = raw.Audit
+			}
 			out = append(out, op)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
 	return out, nil
+}
+
+// auditEventRE is the grammar of an audit action: a noun, a dot and a verb or state, in lower case with underscores ("claim.suspend",
+// "user.password_reissue"). It is the shape of every Action() of internal/auth/audit.
+var auditEventRE = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`)
+
+// checkAudit refuses an x-ctrlz-audit that cannot be true: a value that is not an action name, one on the tenant document (the tenant's trail
+// is written by the flow, not declared by the route), one on a GET (it writes no row), and one on an operation that is not admin-fresh.
+func checkAudit(service ratelimit.Service, op Operation, v string) error {
+	switch {
+	case !auditEventRE.MatchString(v):
+		return fmt.Errorf("apispec: %s has x-ctrlz-audit %q, which is not an action name like noun.verb", op.ID, v)
+	case service != ratelimit.Admin:
+		return fmt.Errorf("apispec: %s declares x-ctrlz-audit, which only the admin document has", op.ID)
+	case op.Method == "GET":
+		return fmt.Errorf("apispec: %s is a GET and declares x-ctrlz-audit: a read writes no audit row", op.ID)
+	case op.Auth != AdminFresh:
+		return fmt.Errorf("apispec: %s has x-ctrlz-audit and x-ctrlz-auth %q: only an admin-fresh operation changes state", op.ID, op.Auth)
+	}
+	return nil
 }
 
 // checkStepUp refuses a marker that cannot work. Only "each" exists. A GET changes nothing and so asks for no proof. The marker rides on

@@ -36,9 +36,10 @@ export function joinDateTime(date: CalendarDate, time: Time, timeZone: string): 
 
 export type ExpiryProblem = "past" | "tooFar";
 
-export function expiryProblem(value: Date, now: Date): ExpiryProblem | null {
+/** `maxDays` is the farthest the caller allows: a year for an expiry and an announcement, 7 days for the maintenance banner (p7-admin-ops 8.3). */
+export function expiryProblem(value: Date, now: Date, maxDays: number = MAX_EXPIRY_DAYS): ExpiryProblem | null {
   if (value.getTime() <= now.getTime()) return "past";
-  if (value.getTime() > now.getTime() + MAX_EXPIRY_DAYS * 86_400_000) return "tooFar";
+  if (value.getTime() > now.getTime() + maxDays * 86_400_000) return "tooFar";
   return null;
 }
 

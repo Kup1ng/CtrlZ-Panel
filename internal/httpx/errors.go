@@ -187,6 +187,24 @@ const (
 	CodePatternInvalid   = "pattern_invalid"
 	CodeCoversService    = "covers_service"
 	CodeTLDRule          = "tld_rule"
+
+	// P7 admin completion (p7-admin-ops 4). Every one is 409: each says that the state the route would change is not the state it needs, or that a
+	// bound (a day count, a spacing, a number of rows) is reached; none says anything about the request's own shape (that is 422). The list is the
+	// one that sits inline in ERROR_CODES of packages/api-client/src/errors.ts (there is no constant of its own). `too_wide` and `mismatch` are field codes (FIELD_ERROR_CODES), not route errors.
+	CodeTenantState         = "tenant_state"
+	CodePhoneUnsettled      = "phone_unsettled"
+	CodeResetTooSoon        = "reset_too_soon"
+	CodeResetDailyLimit     = "reset_daily_limit"
+	CodeDeleteDailyLimit    = "delete_daily_limit"
+	CodeNothingToReset      = "nothing_to_reset"
+	CodeUseReissue          = "use_reissue"
+	CodeUseForgotPassword   = "use_forgot_password"
+	CodeClaimState          = "claim_state"
+	CodePlanInUse           = "plan_in_use"
+	CodePlanDefault         = "plan_default"
+	CodePlanLimit           = "plan_limit"
+	CodeAnnouncementLimit   = "announcement_limit"
+	CodeAnnouncementStarted = "announcement_started"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never

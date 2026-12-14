@@ -28,9 +28,13 @@ export type DateTimePickerProps = {
   /** The reader of the clock. Tests pass a fixed one. */
   now?: () => Date;
   onCancel?: () => void;
+  /** The farthest day that can be picked, counted from now. A year unless the caller's route says less. */
+  maxDays?: number;
+  /** The two refusals in words. The admin app has no `rules` namespace, so it brings its own; the panel leaves this out. */
+  problemText?: {past: string; tooFar: string};
 };
 
-export function DateTimePicker({value, onApply, label, now = () => new Date(), onCancel}: DateTimePickerProps) {
+export function DateTimePicker({value, onApply, label, now = () => new Date(), onCancel, maxDays = MAX_EXPIRY_DAYS, problemText}: DateTimePickerProps) {
   const t = useTranslations("common");
   const r = useTranslations("rules");
   const start = value ? splitDateTime(value, TIME_ZONE) : null;
@@ -42,7 +46,7 @@ export function DateTimePicker({value, onApply, label, now = () => new Date(), o
   // a fixed `now` sees a stable month).
   const todayDate = toCalendarDate(fromDate(current, zone));
   const picked = date && time ? joinDateTime(date, time, zone) : null;
-  const problem = picked ? expiryProblem(picked, current) : null;
+  const problem = picked ? expiryProblem(picked, current, maxDays) : null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -51,7 +55,7 @@ export function DateTimePicker({value, onApply, label, now = () => new Date(), o
         value={date}
         onChange={(d) => setDate(d as CalendarDate | null)}
         minValue={todayDate}
-        maxValue={todayDate.add({days: MAX_EXPIRY_DAYS})}
+        maxValue={todayDate.add({days: maxDays})}
       >
         <Calendar.Header>
           <Calendar.YearPickerTrigger className="min-h-6">
@@ -76,7 +80,7 @@ export function DateTimePicker({value, onApply, label, now = () => new Date(), o
           {/* A segment is a target of its own: at least 24px each way (WCAG 2.5.8), or the hour and the minute sit too close to be told apart by touch. */}
           <TimeField.Input>{(segment) => <TimeField.Segment segment={segment} className="inline-flex min-h-6 min-w-6 items-center justify-center" />}</TimeField.Input>
         </TimeField.Group>
-        {problem ? <Description className="text-danger-soft-foreground">{r(problem === "past" ? "expiry.past" : "expiry.tooFar")}</Description> : null}
+        {problem ? <Description className="text-danger-soft-foreground">{problemText ? (problem === "past" ? problemText.past : problemText.tooFar) : r(problem === "past" ? "expiry.past" : "expiry.tooFar")}</Description> : null}
       </TimeField>
 
       <div className="flex items-center justify-between gap-2">

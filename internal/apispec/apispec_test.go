@@ -235,11 +235,11 @@ func TestCheckTokenRefusesWhatATokenCannotDo(t *testing.T) {
 	}
 }
 
-// stepUpIDs is the list of D88 (p1-auth 3.5a), by operationId. The delete-user route joins it in P7.
+// stepUpIDs is the list of D88 (p1-auth 3.5a), by operationId. deleteTenant is its "delete user", which waited for P7.
 var stepUpIDs = map[string]bool{
 	"changePassword": true, "totpDisable": true, "regenerateRecoveryCodes": true, "passkeyFinish": true, "deletePasskey": true,
 	"createApiToken": true, "revealXrayConfig": true, "uploadCertificate": true, "reissueOneTimePassword": true,
-	"putDomainSettings": true, "putWebauthn": true, "approveNode": true, "revokeNode": true,
+	"putDomainSettings": true, "putWebauthn": true, "approveNode": true, "revokeNode": true, "deleteTenant": true,
 }
 
 // TestTheEachTimeListIsD88s holds the marked operations of both documents equal to the owner's list: a route cannot ask for a
@@ -478,5 +478,88 @@ func TestPoolIsParsedAndChecked(t *testing.T) {
 	}
 	for k := range want {
 		t.Errorf("%s is not in the document", k)
+	}
+}
+
+// x-ctrlz-audit (p7-admin-ops 13.2 X1) is read into Operation.Audit and refused wherever it cannot be true.
+func TestAuditIsParsedAndChecked(t *testing.T) {
+	op := func(method, auth, extra string) []byte {
+		return []byte("paths:\n  /x/{id}:\n    " + method + ":\n      operationId: a\n      x-ctrlz-auth: " + auth + "\n      x-ctrlz-rate: admin-write\n" + extra)
+	}
+	ok, err := apispec.Parse(op("post", "admin-fresh", "      x-ctrlz-audit: plan.update\n"), ratelimit.Admin)
+	if err != nil || len(ok) != 1 || ok[0].Audit != "plan.update" {
+		t.Fatalf("a good declaration: %+v %v", ok, err)
+	}
+	none, err := apispec.Parse(op("post", "admin-fresh", ""), ratelimit.Admin)
+	if err != nil || none[0].Audit != "" {
+		t.Fatalf("no declaration: %+v %v", none, err)
+	}
+	for name, d := range map[string][]byte{
+		"no dot":               op("post", "admin-fresh", "      x-ctrlz-audit: planupdate\n"),
+		"upper case":           op("post", "admin-fresh", "      x-ctrlz-audit: Plan.update\n"),
+		"a space":              op("post", "admin-fresh", "      x-ctrlz-audit: plan. update\n"),
+		"two dots":             op("post", "admin-fresh", "      x-ctrlz-audit: a.b.c\n"),
+		"any character":        op("post", "admin-fresh", "      x-ctrlz-audit: plan-update\n"),
+		"a GET":                op("get", "admin-fresh", "      x-ctrlz-audit: plan.list\n"),
+		"a plain admin route":  op("post", "admin", "      x-ctrlz-audit: plan.update\n"),
+		"a setup route":        op("post", "admin-setup", "      x-ctrlz-audit: plan.update\n"),
+		"a route with no auth": op("post", "none", "      x-ctrlz-audit: plan.update\n"),
+	} {
+		if _, err := apispec.Parse(d, ratelimit.Admin); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// The tenant document has no such extension: its trail is written by the flow.
+	tenant := []byte("paths:\n  /x/{id}:\n    post:\n      operationId: a\n      x-ctrlz-auth: reauth\n      x-ctrlz-rate: sensitive\n      x-ctrlz-audit: plan.update\n")
+	if _, err := apispec.Parse(tenant, ratelimit.Tenant); err == nil {
+		t.Error("the tenant document accepted x-ctrlz-audit")
+	}
+}
+
+// p7Tags are the tags of the routes P7 adds to the admin document (p7-admin-ops 4); p7P1Ops are the three routes of P1 that P7 completes with an
+// audit event of their own. Every state-changing operation of either set declares x-ctrlz-audit, and no two declare the same event, so the flow
+// test of X1 ("exactly one audit row of that event") can name the operation from the row. The rest of the console is held by the same rule
+// when package D1 makes X1 cover all phases.
+var (
+	p7Tags  = map[string]bool{"tenants": true, "claims": true, "plans": true, "announcements": true, "feedback": true, "ops": true}
+	p7P1Ops = map[string]bool{"createUser": true, "reissueOneTimePassword": true, "renewInvite": true}
+)
+
+func TestEveryP7MutationDeclaresItsAuditEvent(t *testing.T) {
+	ops, err := apispec.Parse(api.Admin(), ratelimit.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byEvent := map[string]string{}
+	mutations := 0
+	for _, o := range ops {
+		p7 := p7P1Ops[o.ID]
+		for _, tag := range o.Tags {
+			p7 = p7 || p7Tags[tag]
+		}
+		if !p7 || o.Method == "GET" {
+			continue
+		}
+		mutations++
+		if o.Audit == "" {
+			t.Errorf("%s (%s) changes state and declares no x-ctrlz-audit", o.ID, o.Key())
+			continue
+		}
+		if prev, dup := byEvent[o.Audit]; dup {
+			t.Errorf("%s and %s both declare %s", prev, o.ID, o.Audit)
+		}
+		byEvent[o.Audit] = o.ID
+	}
+	// 24 new mutations of the P7 tags, and createUser, reissueOneTimePassword and renewInvite. A route taken out of the document fails here before a page is left calling it.
+	if mutations != 27 {
+		t.Errorf("%d P7 mutations found, want 27", mutations)
+	}
+	// The events the spec itself names.
+	for want, id := range map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile", "claim.suspend": "suspendIpClaims",
+		"plan.create": "createPlan", "plan.update": "updatePlan", "plan.default": "makeDefaultPlan", "plan.delete": "deletePlan", "tenant.plan_change": "setTenantPlan",
+		"tenant.caps_change": "setTenantEntitlements", "feedback.status": "setFeedbackStatus", "feedback.reply": "replyFeedback"} {
+		if byEvent[want] != id {
+			t.Errorf("%s should declare %s, has %q", id, want, byEvent[want])
+		}
 	}
 }

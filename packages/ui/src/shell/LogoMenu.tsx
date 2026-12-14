@@ -70,6 +70,10 @@ export function LogoMenu() {
                   <Icon name="sms" className="text-muted size-4 shrink-0" />
                   <Label>{t("logoMenu.contact")}</Label>
                 </Dropdown.Item>
+                <Dropdown.Item id="messages" textValue={t("logoMenu.messages")} href="/support">
+                  <Icon name="inbox" className="text-muted size-4 shrink-0" />
+                  <Label>{t("logoMenu.messages")}</Label>
+                </Dropdown.Item>
               </Dropdown.Section>
             )}
             <Dropdown.Section

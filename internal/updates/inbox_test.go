@@ -1,6 +1,8 @@
 package updates_test
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,8 +11,10 @@ import (
 	"github.com/google/uuid"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
@@ -218,14 +222,14 @@ func TestImporterAnswers(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: c.res}
 			k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
-			a := k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3)
+			a := k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4)
 			k.put(a)
 			up := store.BundleUpload{ID: uuid.New(), SHA256: sum(a), State: "received"}
 			k.db.uploads = append(k.db.uploads, up)
 			k.tick()
 			b, _ := k.db.bundle("filters", 202612041200)
-			if b.State != c.wantState || b.Signer != "panel" || b.Origin != "upload" {
-				t.Fatalf("row %+v, want %s, signed by the panel, origin upload", b, c.wantState)
+			if b.State != c.wantState || b.Signer != "offline" || b.Origin != "upload" {
+				t.Fatalf("row %+v, want %s, signed by catalog_offline, origin upload", b, c.wantState)
 			}
 			st := k.db.class("filters")
 			if st.LastError != c.wantErr || st.AvailableNote != c.wantNote || st.Failures != c.failures {
@@ -244,7 +248,7 @@ func TestImporterAnswers(t *testing.T) {
 
 func TestDataKindWithNoImporterStaysStagedAndSaysSo(t *testing.T) {
 	k := newKit(t, nil)
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 	k.tick()
 	b, _ := k.db.bundle("filters", 202612041200)
 	if b.State != "staged" {
@@ -258,7 +262,7 @@ func TestDataKindWithNoImporterStaysStagedAndSaysSo(t *testing.T) {
 func TestAnImporterThatCannotRunTakesTheStagedVersionBack(t *testing.T) {
 	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, err: os.ErrDeadlineExceeded}
 	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
-	name := k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	name := k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 	if err := k.eng.Tick(t.Context()); err == nil {
 		t.Fatal("the tick hides an importer that could not continue")
 	}
@@ -286,7 +290,7 @@ func TestSignerOfACatalogBundleIsJudgedByTheKeyList(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(k.trust, "catalog-keys.json"), []byte(`{"panel": [], "offline": []}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 	k.tick()
 	if len(k.db.bundles) != 0 {
 		t.Fatal("a catalog bundle whose key is in neither list was staged")
@@ -452,5 +456,93 @@ func TestNoRootMeansTheFileIsKeptNotRefused(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("an upload was thrown away because the host has no root yet")
+	}
+}
+
+// CB1 (p6-catalog 13): filters and services install only from a bundle that catalog_offline signed. The online key signs geoip and dnsroot, so a
+// filters or services bundle under it is refused as `signature` and the importer is never called. It is refused before its row is written,
+// so it claims no version (CB1-r1-1, r1-6).
+func TestAFiltersOrServicesBundleSignedByThePanelKeyIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		kind  signv1.Kind
+		class string
+	}{
+		{"filters", signv1.Kind_KIND_FILTERS, "filters"},
+		{"services", signv1.Kind_KIND_SERVICES, "services"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			imp := &recImporter{kind: c.kind, result: updates.Activated(7)}
+			k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+			k.put(k.archive(c.kind, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+			k.tick()
+			if len(imp.calls) != 0 {
+				t.Fatalf("the importer ran %d times on a bundle the panel's key signed", len(imp.calls))
+			}
+			if b, ok := k.db.bundle(c.class, 202612041200); ok {
+				t.Fatalf("a bundle the panel's key signed left a row %+v, which would claim its version", b)
+			}
+			if st := k.db.class(c.class); st.LastError != "signature" || st.Failures != 1 || st.ActiveVersion != nil {
+				t.Fatalf("class row %+v: want one failure with the code signature and nothing active", st)
+			}
+		})
+	}
+}
+
+// The old catalog_key stays the panel's after `keys --new catalog` (it is in the panel list) and the offline list never takes it, so a key
+// listed in both files is still refused for these kinds, and the same bundle under catalog_offline is taken.
+func TestAKeyListedInBothFilesStillCannotSignFilters(t *testing.T) {
+	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Activated(7)}
+	k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+	id3 := hex.EncodeToString(manifest.KeyID(k.priv[3].Public().(ed25519.PublicKey)))
+	id4 := hex.EncodeToString(manifest.KeyID(k.priv[4].Public().(ed25519.PublicKey)))
+	both := trust.CatalogKeys{Panel: []string{id3}, Offline: []string{id3, id4}}
+	raw, err := both.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(k.trust, trust.CatalogKeysFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.tick()
+	if len(imp.calls) != 0 {
+		t.Fatal("a key in both lists signed a filters bundle that the importer then read")
+	}
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041300, map[string]string{"sources.json": "{}"}, 4))
+	k.tick()
+	if len(imp.calls) != 1 {
+		t.Fatalf("importer calls %d: the offline key's bundle must be imported", len(imp.calls))
+	}
+}
+
+// geoip is the other data kind the panel signs, so a bundle of it under the panel's key still reaches its importer.
+func TestAGeoipBundleSignedByThePanelKeyStillReachesItsImporter(t *testing.T) {
+	imp := &recImporter{kind: signv1.Kind_KIND_GEOIP, result: updates.Activated(9)}
+	k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+	k.put(k.archive(signv1.Kind_KIND_GEOIP, 202612041200, map[string]string{"country.mmdb": "c"}, 3))
+	k.tick()
+	if len(imp.calls) != 1 {
+		t.Fatalf("importer calls %d, want 1", len(imp.calls))
+	}
+}
+
+// CB1-r1-1 and r1-6: a refused panel-signed bundle with a high version must not move the kind's rollback high-water mark, or a thief of
+// catalog_key could block every genuine offline bundle below it.
+func TestARefusedPanelSignedBundleDoesNotRaiseTheRollbackMark(t *testing.T) {
+	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Activated(7)}
+	k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041500, map[string]string{"sources.json": "{}"}, 3))
+	k.tick()
+	if len(imp.calls) != 0 {
+		t.Fatal("the importer ran on a bundle the panel's key signed")
+	}
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
+	k.tick()
+	if len(imp.calls) != 1 {
+		t.Fatalf("importer calls %d: a genuine offline bundle below the refused one was taken as a rollback", len(imp.calls))
+	}
+	if b, ok := k.db.bundle("filters", 202612041200); !ok || b.Signer != "offline" {
+		t.Fatalf("row %+v (%v): want the offline bundle staged", b, ok)
 	}
 }

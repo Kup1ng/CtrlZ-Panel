@@ -128,7 +128,7 @@ func TestBuildDirRefusesKindsWithTheirOwnBuilder(t *testing.T) {
 		}
 	}
 	out := filepath.Join(t.TempDir(), "b")
-	if code, _, e := do(t, "build", "dir", "--kind", "geoip", "--from", src, "--out", out); code != 0 {
-		t.Errorf("geoip: %d %q", code, e)
+	if code, _, e := do(t, "build", "dir", "--kind", "xray", "--from", src, "--out", out); code != 0 {
+		t.Errorf("xray: %d %q", code, e)
 	}
 }

@@ -904,9 +904,19 @@ func DoAs(ctx context.Context, h http.Handler, host, ip string, c Case, cookie *
 	return Result{Status: w.Code, Body: w.Body.Bytes()}
 }
 
+// MaxIP is how many distinct addresses IP gives out: the second octet runs 1 to 255 and the third 1 to 250.
+const MaxIP = 255 * 250
+
 // IP is an address on its own /24 for case number n, so the network-keyed buckets of
-// one request never spend the budget of the next.
-func IP(n int) string { return fmt.Sprintf("10.%d.%d.7", n/250+1, n%250+1) }
+// one request never spend the budget of the next. A number past MaxIP would make an
+// address the pipeline refuses with 400, and AbortVerdict accepts every status below
+// 500, so an abort walk would go on and check nothing: it panics instead.
+func IP(n int) string {
+	if n < 0 || n >= MaxIP {
+		panic(fmt.Sprintf("boundary.IP: %d is outside 0..%d, the address would not be one", n, MaxIP-1))
+	}
+	return fmt.Sprintf("10.%d.%d.7", n/250+1, n%250+1)
+}
 
 // Verdict checks one result against the case and returns what is wrong with it, or
 // an empty string. A baseline must get past the check of the schema and must not be

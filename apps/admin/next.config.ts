@@ -1,12 +1,18 @@
 import path from "node:path";
 import type {NextConfig} from "next";
+import createMDX from "@next/mdx";
 import createNextIntlPlugin from "next-intl/plugin";
 
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
+// The documentation pages are .mdx files of content/, compiled at build into server components (p7 11.2). Plugins are named by string, which is
+// the form Turbopack takes: the first turns the explicit id at the end of a heading into the id of the element, the second reads Markdown tables.
+// No page evaluates anything in the browser, and an element outside the list of packages/docs is refused by tools/web-lint/check-docs.
+const withMDX = createMDX({options: {remarkPlugins: ["@ctrlz/docs/remark/headingIds.mjs", "remark-gfm"]}});
+
 const config: NextConfig = {
   // The workspace packages ship TypeScript source, so Next compiles them.
-  transpilePackages: ["@ctrlz/ui", "@ctrlz/icons", "@ctrlz/i18n", "@ctrlz/api-client"],
+  transpilePackages: ["@ctrlz/ui", "@ctrlz/icons", "@ctrlz/i18n", "@ctrlz/api-client", "@ctrlz/docs"],
   // Standalone output is what the image runs. In a monorepo it needs the
   // repository root, or the trace misses files outside the app folder.
   output: "standalone",
@@ -36,4 +42,4 @@ const config: NextConfig = {
   },
 };
 
-export default withNextIntl(config);
+export default withNextIntl(withMDX(config));

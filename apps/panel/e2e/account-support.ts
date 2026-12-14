@@ -1,4 +1,5 @@
 import {errorBody, meFixture, passkeyRowFixture, publicConfigFixture, sessionRowFixture} from "@ctrlz/api-client/testing/fixtures.ts";
+import {accountPlanFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {installApiMock, type ApiMock, type MockHandler, type MockKey, type MockReply} from "@ctrlz/api-client/testing/mock.ts";
 import type {BrowserContext, Page} from "@playwright/test";
 import {expect} from "@ctrlz/ui/testing/guard.ts";
@@ -84,6 +85,8 @@ export async function open(
       "GET /auth/config": {body: publicConfigFixture({passkey_enabled: options.passkeyEnabled ?? true})},
       "GET /account/sessions": {body: {sessions: sessionsFixture()}},
       "GET /account/passkeys": {body: {passkeys: []}},
+      // P7: the Plan and usage section of the Account page reads the plan; unanswered it is a 404 and a console error.
+      "GET /account/plan": {body: accountPlanFixture()},
       "POST /auth/reauth": {status: 204},
       // The two reads of the Endpoints list, which a spec that walks through that page on its way (twoEntriesBack) opens: unanswered they are 404s,
       // and every 404 of a page is a console error that the guard fails the case for.

@@ -161,6 +161,21 @@ export const ERROR_CODES = [
   "tld_rule",
   // p6-catalog 11.3, 15.3: a pair route that names a node whose dns holds no catalogue set while a version is current. The pair routes are P4's, the code is in P4_ERROR_CODES.
   "node_catalog_missing",
+  // P7 admin completion (p7-admin-ops 4). All are 409 and name the state or the bound that stopped the action.
+  "tenant_state",
+  "phone_unsettled",
+  "reset_too_soon",
+  "reset_daily_limit",
+  "delete_daily_limit",
+  "nothing_to_reset",
+  "use_reissue",
+  "use_forgot_password",
+  "claim_state",
+  "plan_in_use",
+  "plan_default",
+  "plan_limit",
+  "announcement_limit",
+  "announcement_started",
   // Client-only codes, never sent by the API (see CLIENT_ONLY_CODES).
   "unknown",
   "logout_all_incomplete",
@@ -237,6 +252,9 @@ export const FIELD_ERROR_CODES = [
   "last_authorized",
   "reserved_range",
   "unsupported_family",
+  // P7 (p7-admin-ops 5.5, 6.2): the phone typed to confirm a deletion is not the account's, and a claim wider than an admin may approve.
+  "mismatch",
+  "too_wide",
   // The closed `pattern_*` set of the rule parser (P2 3.7). A pattern code this list lacks reads as `pattern_invalid`.
   "pattern_empty",
   "pattern_invalid",

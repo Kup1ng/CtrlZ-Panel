@@ -458,6 +458,28 @@ func compareRoutes(tb specTable, routes map[string]routeFact) []string {
 	return problems
 }
 
+// compareP7Routes is compareRoutes plus the Audit column of the P7 admin table (p7-admin-ops 4): the event a mutation writes is the
+// x-ctrlz-audit of its operation, and a read has none.
+func compareP7Routes(tb specTable, routes map[string]routeFact) []string {
+	problems := compareRoutes(tb, routes)
+	col := tb.column("Audit")
+	if col < 0 {
+		return append(problems, "spec-fact "+tb.name+": no Audit column")
+	}
+	for i, r := range tb.rows {
+		m := routeCellRE.FindStringSubmatch(r[0])
+		if m == nil {
+			continue
+		}
+		if f, ok := routes[m[1]+" "+m[2]]; ok {
+			if got := unticked(r[col]); got != f.Audit {
+				problems = append(problems, fmt.Sprintf("%s: %s%s has audit %q in the spec, %q in the document", specAt(tb.name, tb.lines[i]), m[1], " "+m[2], got, f.Audit))
+			}
+		}
+	}
+	return problems
+}
+
 // ---- admin-fresh set (10.5) -------------------------------------------------
 
 var methodPathRE = regexp.MustCompile(`^(GET|PUT|POST|PATCH|DELETE) (/.*)$`)

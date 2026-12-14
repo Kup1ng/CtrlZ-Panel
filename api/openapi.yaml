@@ -768,6 +768,28 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Limits"}
         default: {$ref: "#/components/responses/Problem"}
+  /account/plan:
+    get:
+      tags: [account]
+      operationId: getAccountPlan
+      summary: The plan and what is used of each limit (p7-admin-ops 7.4)
+      description: |
+        The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
+        (`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a
+        profile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves
+        everything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
+      x-ctrlz-auth: session
+      x-ctrlz-rate: user-read
+      x-ctrlz-token: read
+      x-ctrlz-lock: none
+      x-ctrlz-outbox: none
+      responses:
+        "200":
+          description: The plan and its limits.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccountPlan"}
+        default: {$ref: "#/components/responses/Problem"}
   /account/sessions:
     get:
       tags: [account]
@@ -3286,6 +3308,26 @@ paths:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Problem"}
   /feedback:
+    get:
+      tags: [account]
+      operationId: listFeedback
+      summary: The tenant's own feedback with its state and the answer (p7-admin-ops 8.2)
+      description: Newest first, the tenant's own items only. An API token cannot call it.
+      x-ctrlz-auth: session
+      x-ctrlz-rate: user-read
+      x-ctrlz-token: none
+      x-ctrlz-lock: none
+      x-ctrlz-outbox: none
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FeedbackPage"}
+        default: {$ref: "#/components/responses/Problem"}
     post:
       tags: [account]
       operationId: createFeedback
@@ -3296,7 +3338,7 @@ paths:
         `false_positive` or `false_negative`; `body` is a message of at most 4000 characters. `context` is the row a report is about
         (`domain`, `endpoint_id`, `profile_id`, `action`, `stage`, `ref`); it is stored for the tenant and shown to the admin only, and
         its stored form is at most 4096 bytes. A tenant may send 20 a day, from all its sessions together (`rate_limited`, charged to the `feedback` class too). The
-        message is read in the admin console; nothing is answered here. An API token cannot call it. Errors: `validation_failed`,
+        message is read in the admin console, which may answer it (`GET /feedback` lists the answers; p7-admin-ops 8.2). An API token cannot call it. Errors: `validation_failed`,
         `rate_limited`, `not_found` (a `context.endpoint_id` or `context.profile_id` that is not the tenant's).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
@@ -4868,6 +4910,50 @@ components:
         max_realtime_sessions: {type: integer, minimum: 0, maximum: 2147483647}
         max_publishes_per_hour: {type: integer, minimum: 0, maximum: 2147483647}
         max_ip_claims: {type: integer, minimum: 0, maximum: 2147483647}
+    PlanLimit:
+      type: object
+      required: [key, limit, custom]
+      properties:
+        key: {type: string, maxLength: 32, enum: [max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims]}
+        limit: {type: integer, minimum: 0, maximum: 2147483647}
+        custom: {type: boolean}
+        used: {type: integer, minimum: 0, maximum: 2147483647}
+        per: {type: string, maxLength: 64, pattern: *prose}
+    AccountPlan:
+      type: object
+      required: [plan, limits]
+      properties:
+        plan:
+          type: object
+          required: [name, description]
+          properties:
+            name: {type: string, maxLength: 64, pattern: *prose}
+            description: {type: string, maxLength: 200, pattern: *prose}
+        limits:
+          type: array
+          maxItems: 11
+          items: {$ref: "#/components/schemas/PlanLimit"}
+    FeedbackItem:
+      type: object
+      required: [id, kind, status, body, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        kind: {type: string, maxLength: 14, enum: [feature, contact, false_positive, false_negative]}
+        status: {type: string, maxLength: 7, enum: [new, read, replied, closed]}
+        body: {type: string, maxLength: 4000, pattern: *multiline}
+        admin_reply: {type: string, maxLength: 4000, pattern: *multiline}
+        replied_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        created_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        updated_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    FeedbackPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/FeedbackItem"}
+        next_cursor: {type: string, maxLength: 128, pattern: *b64url}
     SessionRow:
       type: object
       required: [id, current, created_at, last_seen_at, auth_method, ip, user_agent]
@@ -5056,6 +5142,13 @@ components:
           properties:
             used: {type: integer, minimum: 0, maximum: 100000}
             max: {type: integer, minimum: 0, maximum: 100000}
+        maintenance:
+          type: object
+          required: [text]
+          description: The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+          properties:
+            text: {type: string, minLength: 1, maxLength: 300, pattern: *prose}
+            until: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     AnalyticsRange:
       type: object
       required: [from, to, step, tz, tz_snapped]
@@ -5255,6 +5348,11 @@ components:
         starts_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
         ends_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
         read: {type: boolean}
+        title: {type: string, maxLength: 120, pattern: *prose, description: Absent on an announcement made before titles existed.}
+        title_en: {type: string, maxLength: 120, pattern: *text}
+        body_en: {type: string, maxLength: 2000, pattern: *text}
+        severity: {type: string, maxLength: 7, enum: [info, warning], description: Absent is `info` (p7-admin-ops 8.1).}
+        banner: {type: boolean, description: Also shown in the banner stack until read. A row made before P7 reads true (the column defaults to true).}
     AnnouncementPage:
       type: object
       required: [items, unread_count]

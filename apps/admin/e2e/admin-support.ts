@@ -16,6 +16,8 @@ import enNodes from "../../../packages/i18n/messages/en/nodes.json";
 import faNodes from "../../../packages/i18n/messages/fa/nodes.json";
 import enCatalog from "../../../packages/i18n/messages/en/catalog.json";
 import faCatalog from "../../../packages/i18n/messages/fa/catalog.json";
+import enP7 from "../../../packages/i18n/messages/en/p7.json";
+import faP7 from "../../../packages/i18n/messages/fa/p7.json";
 import enOps from "../../../packages/i18n/messages/en/ops.json";
 import faOps from "../../../packages/i18n/messages/fa/ops.json";
 import enCommon from "../../../packages/i18n/messages/en/common.json";
@@ -40,6 +42,7 @@ const FILES = {
   nodes: {fa: faNodes, en: enNodes},
   ops: {fa: faOps, en: enOps},
   catalog: {fa: faCatalog, en: enCatalog},
+  p7: {fa: faP7, en: enP7},
   shell: {fa: faShell, en: enShell},
 } as const;
 
@@ -60,6 +63,8 @@ export const nodesText = (lang: Lang, path: string, values?: Record<string, stri
 export const opsText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("ops", lang, path, values);
 /** `catalog.<path>`, the P6 catalogue pages. Plurals are not filled in: a spec that needs one reads the number from the page. */
 export const catalogText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("catalog", lang, path, values);
+/** `p7.<path>`, the P7 pages of users, claims, plans, announcements, feedback, backup and upgrade. Plurals are not filled in: a spec that needs one reads the number from the page. */
+export const p7Text = (lang: Lang, path: string, values?: Record<string, string | number>) => message("p7", lang, path, values);
 export const authText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("auth", lang, path, values);
 export const errText = (lang: Lang, code: string, values?: Record<string, string | number>) => message("errors", lang, code, values);
 export const shellText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("shell", lang, path, values);
@@ -104,6 +109,8 @@ export type AdminMock = ApiMock & {
 const EMPTY_LISTS: Handlers = {
   "GET /users": {body: {items: []}},
   "GET /invites": {body: {items: []}},
+  // P7: the Users page filters by plan, so it asks for the plans.
+  "GET /plans": {body: {items: []}},
   "GET /audit": {body: {items: []}},
   "GET /sms/gateways": {body: {items: []}},
   "GET /sms/templates": {body: {items: []}},

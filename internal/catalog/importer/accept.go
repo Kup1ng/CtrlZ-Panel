@@ -103,11 +103,14 @@ type outcome struct {
 	code   updates.Code
 	// pendingEtag is the validator a decision held back for its caller to write (decideIn.holdEtag): nil when there is none.
 	pendingEtag *string
+	// skipped lists the sources whose content a bundle brought but was older than the source's last fetch, and so was not read (13).
+	skipped []string
 }
 
 func (o *outcome) merge(p outcome) {
 	o.accepted = append(o.accepted, p.accepted...)
 	o.held = append(o.held, p.held...)
+	o.skipped = append(o.skipped, p.skipped...)
 	o.failed += p.failed
 	if o.reason == "" {
 		o.reason = p.reason
@@ -398,9 +401,15 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 	src := in.src
 	var revs []store.CatalogRevision
 	var now time.Time
+	var lastSuccess *time.Time
 	if err := c.do(ctx, func(tx Tx) (err error) {
 		if revs, err = tx.CatalogRevisionsOf(src.ID, 50); err != nil {
 			return err
+		}
+		if row, ok, err := tx.CatalogSourceGet(src.ID); err != nil {
+			return err
+		} else if ok {
+			lastSuccess = row.LastSuccessAt
 		}
 		now, err = tx.CatalogNow()
 		return err
@@ -418,6 +427,21 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 			same = &revs[i]
 		}
 	}
+	// A bundle made before the source's last good fetch must not take it back (13): its content is the one the accepted revision already
+	// replaced (the `previous` one included), and a bundle's created_at is the only date that ties it to a time. Content equal to the accepted, a held or
+	// a rejected revision is not "other content", so it is read as always, except that it must not move last_success_at back to the bundle's older date.
+	older := in.origin == originBundle && in.contentAt != nil && lastSuccess != nil && in.contentAt.Before(*lastSuccess)
+	moves := !older
+	// The rule does not need an accepted revision: last_success_at is set only by content that passed 6.2, so a source with a held first revision
+	// has it too, and an older bundle must not replace that held revision unreviewed (CB1-r1-5, r1-7).
+	if older && (same == nil || same.State == revPrevious) {
+		out.skipped = append(out.skipped, src.ID)
+		if c.cfg.Log != nil {
+			// No attribute: the source ids are in outcome.skipped, and a log line carries closed values only.
+			c.cfg.Log.Warn("catalogue bundle content skipped: older than the source's last fetch")
+		}
+		return out, nil
+	}
 	if same != nil {
 		switch same.State {
 		case revAccepted:
@@ -432,7 +456,7 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 				out.pendingEtag, etag = in.etag, nil
 			}
 			return out, c.do(ctx, func(tx Tx) error {
-				return tx.CatalogSourceChecked(src.ID, stateOK, 0, nil, etag, true, in.contentAt)
+				return tx.CatalogSourceChecked(src.ID, stateOK, 0, nil, etag, moves, in.contentAt)
 			})
 		case revHeld, revRejected:
 			// Held: waits for a person. Rejected: its digest is not offered again until the admin reopens it (6.3).
@@ -441,7 +465,7 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 				st = stateHeld
 			}
 			return out, c.do(ctx, func(tx Tx) error {
-				return tx.CatalogSourceChecked(src.ID, st, 0, nil, nil, true, in.contentAt)
+				return tx.CatalogSourceChecked(src.ID, st, 0, nil, nil, moves, in.contentAt)
 			})
 		}
 		// previous: judged as new below, and the row takes the result.
@@ -461,6 +485,16 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 	}
 	next := in.sc
 	reasons, stampErr := c.judge(in, next, acc, cmp, now)
+	if stampErr != nil && in.origin == originBundle && parse.CheckStamps(now, next.stamps, parse.Stamps{}) == nil {
+		// The file's own date is older than the accepted revision's (the date is not ahead of the clock, which would be a bad file): a
+		// bundle that carries an upstream copy older than what the source already took brings nothing back, as an older created_at does (13).
+		// The source row stays as it is, and the fetcher's own source takes no strike for a bundle's stale mirror (CB1-r1-2).
+		out.skipped = append(out.skipped, src.ID)
+		if c.cfg.Log != nil {
+			c.cfg.Log.Warn("catalogue bundle content skipped: dated older than the accepted revision")
+		}
+		return out, nil
+	}
 	if stampErr != nil {
 		out.failed++
 		var row store.CatalogSource

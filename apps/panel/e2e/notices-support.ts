@@ -1,4 +1,5 @@
 import {announcementFixture, meFixture, publicConfigFixture, sessionRowFixture, type Notification} from "@ctrlz/api-client/testing/fixtures.ts";
+import {accountPlanFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {installApiMock, type ApiMock, type MockHandler, type MockKey, type MockReply} from "@ctrlz/api-client/testing/mock.ts";
 import type {BrowserContext, Page} from "@playwright/test";
 
@@ -40,6 +41,7 @@ export async function openWith(
       "GET /auth/config": {body: publicConfigFixture({passkey_enabled: true})},
       "GET /account/sessions": {body: {sessions: [sessionRowFixture({current: true})]}},
       "GET /account/passkeys": {body: {passkeys: []}},
+      "GET /account/plan": {body: accountPlanFixture()},
       ...options.handlers,
     },
   });

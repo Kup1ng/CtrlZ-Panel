@@ -37,13 +37,15 @@ const (
 	StepUpPutDomainSettings       StepUpFor = "putDomainSettings"
 	StepUpUploadCertificate       StepUpFor = "uploadCertificate"
 	StepUpRevealXrayConfig        StepUpFor = "revealXrayConfig"
+	// StepUpDeleteTenant is the admin's deletion of an account (p7-admin-ops 5.5), the "delete user" of D88's list that waited for P7.
+	StepUpDeleteTenant StepUpFor = "deleteTenant"
 )
 
 // StepUpForIDs is the list, in document order, for the test that compares it with the documents.
 func StepUpForIDs() []StepUpFor {
 	return []StepUpFor{StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
 		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
-		StepUpUploadCertificate, StepUpRevealXrayConfig}
+		StepUpUploadCertificate, StepUpRevealXrayConfig, StepUpDeleteTenant}
 }
 
 // StepUpNone is the empty member: a call that opened a window names no request (the field is then left out of the row).
@@ -62,7 +64,7 @@ func (f StepUpFor) Valid() bool {
 	switch f {
 	case StepUpNone, StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
 		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
-		StepUpUploadCertificate, StepUpRevealXrayConfig:
+		StepUpUploadCertificate, StepUpRevealXrayConfig, StepUpDeleteTenant:
 		return true
 	}
 	return false

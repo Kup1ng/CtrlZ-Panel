@@ -9,6 +9,7 @@ import {
   type Me,
   type Notification,
 } from "./fixtures.ts";
+import {accountPlanFixture} from "./p7Fixtures.ts";
 
 // Mock mode of spec 17.1: `context.route("**/api/v1/**", handler)` answers from
 // typed fixtures, so UI work never waits for the backend. This file imports no
@@ -114,6 +115,9 @@ export function defaultHandlers(): Record<MockKey, MockHandler> {
     // before the test ends (red-2 of run 48716819904). A spec of the Endpoint screens installs `screenHandlers` over them.
     "GET /endpoint-types": () => ({body: {types: []}}),
     "GET /endpoint-groups": () => ({body: {groups: []}}),
+    // The Plan and usage section of the Account page reads the plan as soon as the page opens (P7). A spec that signs in and lands on the account
+    // (login `next`, gate-r15-5) does not look at it, but an unanswered call is a 404 in the console, which the guard fails the test for.
+    "GET /account/plan": () => ({body: accountPlanFixture()}),
     // The sidebar's Unblock Requests counter is a third read of the shell (P4b 14.2): a tenant with no block page has no requests.
     "GET /unblock-requests": () => ({body: {items: [], new_count: 0}}),
     // The server's split (Question 19): the unread security notices, the newest 50, are `security_items` and are not in `items` or

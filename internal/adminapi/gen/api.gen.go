@@ -171,6 +171,282 @@ func (e AddressGivenUpKind) Valid() bool {
 	}
 }
 
+// Defines values for AdminAnnouncementAudience.
+const (
+	AdminAnnouncementAudienceAll    AdminAnnouncementAudience = "all"
+	AdminAnnouncementAudiencePlan   AdminAnnouncementAudience = "plan"
+	AdminAnnouncementAudienceTenant AdminAnnouncementAudience = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the AdminAnnouncementAudience enum.
+func (e AdminAnnouncementAudience) Valid() bool {
+	switch e {
+	case AdminAnnouncementAudienceAll:
+		return true
+	case AdminAnnouncementAudiencePlan:
+		return true
+	case AdminAnnouncementAudienceTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminAnnouncementSeverity.
+const (
+	AdminAnnouncementSeverityInfo    AdminAnnouncementSeverity = "info"
+	AdminAnnouncementSeverityWarning AdminAnnouncementSeverity = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AdminAnnouncementSeverity enum.
+func (e AdminAnnouncementSeverity) Valid() bool {
+	switch e {
+	case AdminAnnouncementSeverityInfo:
+		return true
+	case AdminAnnouncementSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminAnnouncementState.
+const (
+	AdminAnnouncementStateCancelled AdminAnnouncementState = "cancelled"
+	AdminAnnouncementStateEnded     AdminAnnouncementState = "ended"
+	AdminAnnouncementStateLive      AdminAnnouncementState = "live"
+	AdminAnnouncementStateScheduled AdminAnnouncementState = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the AdminAnnouncementState enum.
+func (e AdminAnnouncementState) Valid() bool {
+	switch e {
+	case AdminAnnouncementStateCancelled:
+		return true
+	case AdminAnnouncementStateEnded:
+		return true
+	case AdminAnnouncementStateLive:
+		return true
+	case AdminAnnouncementStateScheduled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminEndpointRowAdminState.
+const (
+	Enabled      AdminEndpointRowAdminState = "enabled"
+	HardDisabled AdminEndpointRowAdminState = "hard_disabled"
+	SoftDisabled AdminEndpointRowAdminState = "soft_disabled"
+)
+
+// Valid indicates whether the value is a known member of the AdminEndpointRowAdminState enum.
+func (e AdminEndpointRowAdminState) Valid() bool {
+	switch e {
+	case Enabled:
+		return true
+	case HardDisabled:
+		return true
+	case SoftDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminErasureRequestedBy.
+const (
+	AdminErasureRequestedByAdmin AdminErasureRequestedBy = "admin"
+	AdminErasureRequestedByUser  AdminErasureRequestedBy = "user"
+)
+
+// Valid indicates whether the value is a known member of the AdminErasureRequestedBy enum.
+func (e AdminErasureRequestedBy) Valid() bool {
+	switch e {
+	case AdminErasureRequestedByAdmin:
+		return true
+	case AdminErasureRequestedByUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminFeedbackContextAction.
+const (
+	Block    AdminFeedbackContextAction = "block"
+	Bypass   AdminFeedbackContextAction = "bypass"
+	Redirect AdminFeedbackContextAction = "redirect"
+)
+
+// Valid indicates whether the value is a known member of the AdminFeedbackContextAction enum.
+func (e AdminFeedbackContextAction) Valid() bool {
+	switch e {
+	case Block:
+		return true
+	case Bypass:
+		return true
+	case Redirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminFeedbackItemKind.
+const (
+	AdminFeedbackItemKindContact       AdminFeedbackItemKind = "contact"
+	AdminFeedbackItemKindFalseNegative AdminFeedbackItemKind = "false_negative"
+	AdminFeedbackItemKindFalsePositive AdminFeedbackItemKind = "false_positive"
+	AdminFeedbackItemKindFeature       AdminFeedbackItemKind = "feature"
+)
+
+// Valid indicates whether the value is a known member of the AdminFeedbackItemKind enum.
+func (e AdminFeedbackItemKind) Valid() bool {
+	switch e {
+	case AdminFeedbackItemKindContact:
+		return true
+	case AdminFeedbackItemKindFalseNegative:
+		return true
+	case AdminFeedbackItemKindFalsePositive:
+		return true
+	case AdminFeedbackItemKindFeature:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminFeedbackItemStatus.
+const (
+	AdminFeedbackItemStatusClosed  AdminFeedbackItemStatus = "closed"
+	AdminFeedbackItemStatusNew     AdminFeedbackItemStatus = "new"
+	AdminFeedbackItemStatusRead    AdminFeedbackItemStatus = "read"
+	AdminFeedbackItemStatusReplied AdminFeedbackItemStatus = "replied"
+)
+
+// Valid indicates whether the value is a known member of the AdminFeedbackItemStatus enum.
+func (e AdminFeedbackItemStatus) Valid() bool {
+	switch e {
+	case AdminFeedbackItemStatusClosed:
+		return true
+	case AdminFeedbackItemStatusNew:
+		return true
+	case AdminFeedbackItemStatusRead:
+		return true
+	case AdminFeedbackItemStatusReplied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminFeedbackRowKind.
+const (
+	AdminFeedbackRowKindContact       AdminFeedbackRowKind = "contact"
+	AdminFeedbackRowKindFalseNegative AdminFeedbackRowKind = "false_negative"
+	AdminFeedbackRowKindFalsePositive AdminFeedbackRowKind = "false_positive"
+	AdminFeedbackRowKindFeature       AdminFeedbackRowKind = "feature"
+)
+
+// Valid indicates whether the value is a known member of the AdminFeedbackRowKind enum.
+func (e AdminFeedbackRowKind) Valid() bool {
+	switch e {
+	case AdminFeedbackRowKindContact:
+		return true
+	case AdminFeedbackRowKindFalseNegative:
+		return true
+	case AdminFeedbackRowKindFalsePositive:
+		return true
+	case AdminFeedbackRowKindFeature:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminFeedbackRowStatus.
+const (
+	AdminFeedbackRowStatusClosed  AdminFeedbackRowStatus = "closed"
+	AdminFeedbackRowStatusNew     AdminFeedbackRowStatus = "new"
+	AdminFeedbackRowStatusRead    AdminFeedbackRowStatus = "read"
+	AdminFeedbackRowStatusReplied AdminFeedbackRowStatus = "replied"
+)
+
+// Valid indicates whether the value is a known member of the AdminFeedbackRowStatus enum.
+func (e AdminFeedbackRowStatus) Valid() bool {
+	switch e {
+	case AdminFeedbackRowStatusClosed:
+		return true
+	case AdminFeedbackRowStatusNew:
+		return true
+	case AdminFeedbackRowStatusRead:
+		return true
+	case AdminFeedbackRowStatusReplied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminIpClaimSource.
+const (
+	AdminIpClaimSourceAdmin     AdminIpClaimSource = "admin"
+	AdminIpClaimSourceBrowser   AdminIpClaimSource = "browser"
+	AdminIpClaimSourceDdns      AdminIpClaimSource = "ddns"
+	AdminIpClaimSourceLink      AdminIpClaimSource = "link"
+	AdminIpClaimSourceManual    AdminIpClaimSource = "manual"
+	AdminIpClaimSourceSecureDns AdminIpClaimSource = "secure_dns"
+)
+
+// Valid indicates whether the value is a known member of the AdminIpClaimSource enum.
+func (e AdminIpClaimSource) Valid() bool {
+	switch e {
+	case AdminIpClaimSourceAdmin:
+		return true
+	case AdminIpClaimSourceBrowser:
+		return true
+	case AdminIpClaimSourceDdns:
+		return true
+	case AdminIpClaimSourceLink:
+		return true
+	case AdminIpClaimSourceManual:
+		return true
+	case AdminIpClaimSourceSecureDns:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AdminIpClaimState.
+const (
+	AdminIpClaimStateActive       AdminIpClaimState = "active"
+	AdminIpClaimStateGrace        AdminIpClaimState = "grace"
+	AdminIpClaimStatePendingProof AdminIpClaimState = "pending_proof"
+	AdminIpClaimStateReleased     AdminIpClaimState = "released"
+	AdminIpClaimStateSuspended    AdminIpClaimState = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the AdminIpClaimState enum.
+func (e AdminIpClaimState) Valid() bool {
+	switch e {
+	case AdminIpClaimStateActive:
+		return true
+	case AdminIpClaimStateGrace:
+		return true
+	case AdminIpClaimStatePendingProof:
+		return true
+	case AdminIpClaimStateReleased:
+		return true
+	case AdminIpClaimStateSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AdminLoginResultState.
 const (
 	AdminLoginResultStateReady         AdminLoginResultState = "ready"
@@ -210,21 +486,192 @@ func (e AdminNoticeKind) Valid() bool {
 	}
 }
 
+// Defines values for AdminReason.
+const (
+	AdminReasonAbuse       AdminReason = "abuse"
+	AdminReasonLegal       AdminReason = "legal"
+	AdminReasonOther       AdminReason = "other"
+	AdminReasonPayment     AdminReason = "payment"
+	AdminReasonSecurity    AdminReason = "security"
+	AdminReasonSupport     AdminReason = "support"
+	AdminReasonTest        AdminReason = "test"
+	AdminReasonUserRequest AdminReason = "user_request"
+)
+
+// Valid indicates whether the value is a known member of the AdminReason enum.
+func (e AdminReason) Valid() bool {
+	switch e {
+	case AdminReasonAbuse:
+		return true
+	case AdminReasonLegal:
+		return true
+	case AdminReasonOther:
+		return true
+	case AdminReasonPayment:
+		return true
+	case AdminReasonSecurity:
+		return true
+	case AdminReasonSupport:
+		return true
+	case AdminReasonTest:
+		return true
+	case AdminReasonUserRequest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AlertRowSeverity.
 const (
-	Critical AlertRowSeverity = "critical"
-	Info     AlertRowSeverity = "info"
-	Warning  AlertRowSeverity = "warning"
+	AlertRowSeverityCritical AlertRowSeverity = "critical"
+	AlertRowSeverityInfo     AlertRowSeverity = "info"
+	AlertRowSeverityWarning  AlertRowSeverity = "warning"
 )
 
 // Valid indicates whether the value is a known member of the AlertRowSeverity enum.
 func (e AlertRowSeverity) Valid() bool {
 	switch e {
-	case Critical:
+	case AlertRowSeverityCritical:
 		return true
-	case Info:
+	case AlertRowSeverityInfo:
 		return true
-	case Warning:
+	case AlertRowSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AnnouncementWriteAudience.
+const (
+	AnnouncementWriteAudienceAll    AnnouncementWriteAudience = "all"
+	AnnouncementWriteAudiencePlan   AnnouncementWriteAudience = "plan"
+	AnnouncementWriteAudienceTenant AnnouncementWriteAudience = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the AnnouncementWriteAudience enum.
+func (e AnnouncementWriteAudience) Valid() bool {
+	switch e {
+	case AnnouncementWriteAudienceAll:
+		return true
+	case AnnouncementWriteAudiencePlan:
+		return true
+	case AnnouncementWriteAudienceTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AnnouncementWriteSeverity.
+const (
+	AnnouncementWriteSeverityInfo    AnnouncementWriteSeverity = "info"
+	AnnouncementWriteSeverityWarning AnnouncementWriteSeverity = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AnnouncementWriteSeverity enum.
+func (e AnnouncementWriteSeverity) Valid() bool {
+	switch e {
+	case AnnouncementWriteSeverityInfo:
+		return true
+	case AnnouncementWriteSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupObjectKind.
+const (
+	BackupObjectKindBase       BackupObjectKind = "base"
+	BackupObjectKindClickhouse BackupObjectKind = "clickhouse"
+	BackupObjectKindSecrets    BackupObjectKind = "secrets"
+	BackupObjectKindWal        BackupObjectKind = "wal"
+)
+
+// Valid indicates whether the value is a known member of the BackupObjectKind enum.
+func (e BackupObjectKind) Valid() bool {
+	switch e {
+	case BackupObjectKindBase:
+		return true
+	case BackupObjectKindClickhouse:
+		return true
+	case BackupObjectKindSecrets:
+		return true
+	case BackupObjectKindWal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupViewProblems.
+const (
+	BackupViewProblemsAuditChainBroken BackupViewProblems = "audit_chain_broken"
+	BackupViewProblemsFailed           BackupViewProblems = "failed"
+	BackupViewProblemsGap              BackupViewProblems = "gap"
+	BackupViewProblemsLate             BackupViewProblems = "late"
+	BackupViewProblemsNoOffSite        BackupViewProblems = "no_off_site"
+	BackupViewProblemsNoRecipient      BackupViewProblems = "no_recipient"
+	BackupViewProblemsReadingFailed    BackupViewProblems = "reading_failed"
+)
+
+// Valid indicates whether the value is a known member of the BackupViewProblems enum.
+func (e BackupViewProblems) Valid() bool {
+	switch e {
+	case BackupViewProblemsAuditChainBroken:
+		return true
+	case BackupViewProblemsFailed:
+		return true
+	case BackupViewProblemsGap:
+		return true
+	case BackupViewProblemsLate:
+		return true
+	case BackupViewProblemsNoOffSite:
+		return true
+	case BackupViewProblemsNoRecipient:
+		return true
+	case BackupViewProblemsReadingFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupViewState.
+const (
+	BackupViewStateAuditChainBroken BackupViewState = "audit_chain_broken"
+	BackupViewStateFailed           BackupViewState = "failed"
+	BackupViewStateGap              BackupViewState = "gap"
+	BackupViewStateLate             BackupViewState = "late"
+	BackupViewStateNeverRun         BackupViewState = "never_run"
+	BackupViewStateNoOffSite        BackupViewState = "no_off_site"
+	BackupViewStateNoRecipient      BackupViewState = "no_recipient"
+	BackupViewStateOk               BackupViewState = "ok"
+	BackupViewStateReadingFailed    BackupViewState = "reading_failed"
+)
+
+// Valid indicates whether the value is a known member of the BackupViewState enum.
+func (e BackupViewState) Valid() bool {
+	switch e {
+	case BackupViewStateAuditChainBroken:
+		return true
+	case BackupViewStateFailed:
+		return true
+	case BackupViewStateGap:
+		return true
+	case BackupViewStateLate:
+		return true
+	case BackupViewStateNeverRun:
+		return true
+	case BackupViewStateNoOffSite:
+		return true
+	case BackupViewStateNoRecipient:
+		return true
+	case BackupViewStateOk:
+		return true
+	case BackupViewStateReadingFailed:
 		return true
 	default:
 		return false
@@ -1260,6 +1707,39 @@ func (e LocaleCode) Valid() bool {
 	}
 }
 
+// Defines values for LockedProfileRowKind.
+const (
+	Custom         LockedProfileRowKind = "custom"
+	Developer      LockedProfileRowKind = "developer"
+	Gaming         LockedProfileRowKind = "gaming"
+	Kids           LockedProfileRowKind = "kids"
+	Privacy        LockedProfileRowKind = "privacy"
+	Productivity   LockedProfileRowKind = "productivity"
+	VpnReplacement LockedProfileRowKind = "vpn_replacement"
+)
+
+// Valid indicates whether the value is a known member of the LockedProfileRowKind enum.
+func (e LockedProfileRowKind) Valid() bool {
+	switch e {
+	case Custom:
+		return true
+	case Developer:
+		return true
+	case Gaming:
+		return true
+	case Kids:
+		return true
+	case Privacy:
+		return true
+	case Productivity:
+		return true
+	case VpnReplacement:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NodeBundleRowFetchState.
 const (
 	NodeBundleRowFetchStateFailed   NodeBundleRowFetchState = "failed"
@@ -1446,6 +1926,51 @@ func (e NodeViewStatus) Valid() bool {
 	}
 }
 
+// Defines values for PlanLimitKey.
+const (
+	MaxApiTokens           PlanLimitKey = "max_api_tokens"
+	MaxAuthorizedIps       PlanLimitKey = "max_authorized_ips"
+	MaxClientsPerEndpoint  PlanLimitKey = "max_clients_per_endpoint"
+	MaxEndpoints           PlanLimitKey = "max_endpoints"
+	MaxIpClaims            PlanLimitKey = "max_ip_claims"
+	MaxProfiles            PlanLimitKey = "max_profiles"
+	MaxPublishesPerHour    PlanLimitKey = "max_publishes_per_hour"
+	MaxRealtimeSessions    PlanLimitKey = "max_realtime_sessions"
+	MaxRulesPerProfile     PlanLimitKey = "max_rules_per_profile"
+	MaxRulesPerRequest     PlanLimitKey = "max_rules_per_request"
+	MaxWildcardsPerProfile PlanLimitKey = "max_wildcards_per_profile"
+)
+
+// Valid indicates whether the value is a known member of the PlanLimitKey enum.
+func (e PlanLimitKey) Valid() bool {
+	switch e {
+	case MaxApiTokens:
+		return true
+	case MaxAuthorizedIps:
+		return true
+	case MaxClientsPerEndpoint:
+		return true
+	case MaxEndpoints:
+		return true
+	case MaxIpClaims:
+		return true
+	case MaxProfiles:
+		return true
+	case MaxPublishesPerHour:
+		return true
+	case MaxRealtimeSessions:
+		return true
+	case MaxRulesPerProfile:
+		return true
+	case MaxRulesPerRequest:
+		return true
+	case MaxWildcardsPerProfile:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProxySettingsGrantWidth.
 const (
 	Carrier  ProxySettingsGrantWidth = "carrier"
@@ -1482,6 +2007,27 @@ func (e RegistrationMode) Valid() bool {
 	case RegistrationModeInvite:
 		return true
 	case RegistrationModeOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResetUserRequestKind.
+const (
+	Passkeys ResetUserRequestKind = "passkeys"
+	Password ResetUserRequestKind = "password"
+	Totp     ResetUserRequestKind = "totp"
+)
+
+// Valid indicates whether the value is a known member of the ResetUserRequestKind enum.
+func (e ResetUserRequestKind) Valid() bool {
+	switch e {
+	case Passkeys:
+		return true
+	case Password:
+		return true
+	case Totp:
 		return true
 	default:
 		return false
@@ -1656,6 +2202,24 @@ func (e RootZoneViewState) Valid() bool {
 	}
 }
 
+// Defines values for SetFeedbackStatusRequestStatus.
+const (
+	SetFeedbackStatusRequestStatusClosed SetFeedbackStatusRequestStatus = "closed"
+	SetFeedbackStatusRequestStatusRead   SetFeedbackStatusRequestStatus = "read"
+)
+
+// Valid indicates whether the value is a known member of the SetFeedbackStatusRequestStatus enum.
+func (e SetFeedbackStatusRequestStatus) Valid() bool {
+	switch e {
+	case SetFeedbackStatusRequestStatusClosed:
+		return true
+	case SetFeedbackStatusRequestStatusRead:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SmsGatewayRowRole.
 const (
 	Disabled SmsGatewayRowRole = "disabled"
@@ -1737,6 +2301,66 @@ func (e StepUpTargetMethod) Valid() bool {
 	case POST:
 		return true
 	case PUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SuspendIpClaimsResultResultsOutcome.
+const (
+	SuspendIpClaimsResultResultsOutcomeClaimState SuspendIpClaimsResultResultsOutcome = "claim_state"
+	SuspendIpClaimsResultResultsOutcomeNotFound   SuspendIpClaimsResultResultsOutcome = "not_found"
+	SuspendIpClaimsResultResultsOutcomeSuspended  SuspendIpClaimsResultResultsOutcome = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the SuspendIpClaimsResultResultsOutcome enum.
+func (e SuspendIpClaimsResultResultsOutcome) Valid() bool {
+	switch e {
+	case SuspendIpClaimsResultResultsOutcomeClaimState:
+		return true
+	case SuspendIpClaimsResultResultsOutcomeNotFound:
+		return true
+	case SuspendIpClaimsResultResultsOutcomeSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantErasureStepsRequestedBy.
+const (
+	TenantErasureStepsRequestedByAdmin TenantErasureStepsRequestedBy = "admin"
+	TenantErasureStepsRequestedByUser  TenantErasureStepsRequestedBy = "user"
+)
+
+// Valid indicates whether the value is a known member of the TenantErasureStepsRequestedBy enum.
+func (e TenantErasureStepsRequestedBy) Valid() bool {
+	switch e {
+	case TenantErasureStepsRequestedByAdmin:
+		return true
+	case TenantErasureStepsRequestedByUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantViewStatus.
+const (
+	TenantViewStatusActive    TenantViewStatus = "active"
+	TenantViewStatusDeleting  TenantViewStatus = "deleting"
+	TenantViewStatusSuspended TenantViewStatus = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the TenantViewStatus enum.
+func (e TenantViewStatus) Valid() bool {
+	switch e {
+	case TenantViewStatusActive:
+		return true
+	case TenantViewStatusDeleting:
+		return true
+	case TenantViewStatusSuspended:
 		return true
 	default:
 		return false
@@ -1860,6 +2484,129 @@ func (e UpdateRowState) Valid() bool {
 	}
 }
 
+// Defines values for UpgradeNodeState.
+const (
+	UpgradeNodeStateFailed     UpgradeNodeState = "failed"
+	UpgradeNodeStateIdle       UpgradeNodeState = "idle"
+	UpgradeNodeStateOk         UpgradeNodeState = "ok"
+	UpgradeNodeStateRefused    UpgradeNodeState = "refused"
+	UpgradeNodeStateRequested  UpgradeNodeState = "requested"
+	UpgradeNodeStateRolledBack UpgradeNodeState = "rolled_back"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeNodeState enum.
+func (e UpgradeNodeState) Valid() bool {
+	switch e {
+	case UpgradeNodeStateFailed:
+		return true
+	case UpgradeNodeStateIdle:
+		return true
+	case UpgradeNodeStateOk:
+		return true
+	case UpgradeNodeStateRefused:
+		return true
+	case UpgradeNodeStateRequested:
+		return true
+	case UpgradeNodeStateRolledBack:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpgradeRunKind.
+const (
+	Rollback UpgradeRunKind = "rollback"
+	Upgrade  UpgradeRunKind = "upgrade"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeRunKind enum.
+func (e UpgradeRunKind) Valid() bool {
+	switch e {
+	case Rollback:
+		return true
+	case Upgrade:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpgradeRunState.
+const (
+	UpgradeRunStateFailed  UpgradeRunState = "failed"
+	UpgradeRunStateOk      UpgradeRunState = "ok"
+	UpgradeRunStateRunning UpgradeRunState = "running"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeRunState enum.
+func (e UpgradeRunState) Valid() bool {
+	switch e {
+	case UpgradeRunStateFailed:
+		return true
+	case UpgradeRunStateOk:
+		return true
+	case UpgradeRunStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpgradeStepState.
+const (
+	UpgradeStepStateFailed  UpgradeStepState = "failed"
+	UpgradeStepStateOk      UpgradeStepState = "ok"
+	UpgradeStepStatePending UpgradeStepState = "pending"
+	UpgradeStepStateRunning UpgradeStepState = "running"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeStepState enum.
+func (e UpgradeStepState) Valid() bool {
+	switch e {
+	case UpgradeStepStateFailed:
+		return true
+	case UpgradeStepStateOk:
+		return true
+	case UpgradeStepStatePending:
+		return true
+	case UpgradeStepStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpgradeViewState.
+const (
+	UpgradeViewStateFailedRolledBack UpgradeViewState = "failed_rolled_back"
+	UpgradeViewStateRollbackClosed   UpgradeViewState = "rollback_closed"
+	UpgradeViewStateRunning          UpgradeViewState = "running"
+	UpgradeViewStateStaged           UpgradeViewState = "staged"
+	UpgradeViewStateStoppedAtNode    UpgradeViewState = "stopped_at_node"
+	UpgradeViewStateUpToDate         UpgradeViewState = "up_to_date"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeViewState enum.
+func (e UpgradeViewState) Valid() bool {
+	switch e {
+	case UpgradeViewStateFailedRolledBack:
+		return true
+	case UpgradeViewStateRollbackClosed:
+		return true
+	case UpgradeViewStateRunning:
+		return true
+	case UpgradeViewStateStaged:
+		return true
+	case UpgradeViewStateStoppedAtNode:
+		return true
+	case UpgradeViewStateUpToDate:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UploadCertificateRequestKind.
 const (
 	UploadCertificateRequestKindAdmin    UploadCertificateRequestKind = "admin"
@@ -1965,6 +2712,48 @@ func (e Locale) Valid() bool {
 	}
 }
 
+// Defines values for ListAdminAnnouncementsParamsState.
+const (
+	ListAdminAnnouncementsParamsStateEnded     ListAdminAnnouncementsParamsState = "ended"
+	ListAdminAnnouncementsParamsStateLive      ListAdminAnnouncementsParamsState = "live"
+	ListAdminAnnouncementsParamsStateScheduled ListAdminAnnouncementsParamsState = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the ListAdminAnnouncementsParamsState enum.
+func (e ListAdminAnnouncementsParamsState) Valid() bool {
+	switch e {
+	case ListAdminAnnouncementsParamsStateEnded:
+		return true
+	case ListAdminAnnouncementsParamsStateLive:
+		return true
+	case ListAdminAnnouncementsParamsStateScheduled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AnnouncementReachParamsAudience.
+const (
+	AnnouncementReachParamsAudienceAll    AnnouncementReachParamsAudience = "all"
+	AnnouncementReachParamsAudiencePlan   AnnouncementReachParamsAudience = "plan"
+	AnnouncementReachParamsAudienceTenant AnnouncementReachParamsAudience = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the AnnouncementReachParamsAudience enum.
+func (e AnnouncementReachParamsAudience) Valid() bool {
+	switch e {
+	case AnnouncementReachParamsAudienceAll:
+		return true
+	case AnnouncementReachParamsAudiencePlan:
+		return true
+	case AnnouncementReachParamsAudienceTenant:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListCatalogListRowsParamsList.
 const (
 	ListCatalogListRowsParamsListInfraDenylist ListCatalogListRowsParamsList = "infra-denylist"
@@ -2025,6 +2814,117 @@ func (e ListCatalogServiceRowsParamsState) Valid() bool {
 	}
 }
 
+// Defines values for ListErasuresParamsState.
+const (
+	ListErasuresParamsStateDone ListErasuresParamsState = "done"
+	ListErasuresParamsStateOpen ListErasuresParamsState = "open"
+)
+
+// Valid indicates whether the value is a known member of the ListErasuresParamsState enum.
+func (e ListErasuresParamsState) Valid() bool {
+	switch e {
+	case ListErasuresParamsStateDone:
+		return true
+	case ListErasuresParamsStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListAdminFeedbackParamsKind.
+const (
+	ListAdminFeedbackParamsKindContact       ListAdminFeedbackParamsKind = "contact"
+	ListAdminFeedbackParamsKindFalseNegative ListAdminFeedbackParamsKind = "false_negative"
+	ListAdminFeedbackParamsKindFalsePositive ListAdminFeedbackParamsKind = "false_positive"
+	ListAdminFeedbackParamsKindFeature       ListAdminFeedbackParamsKind = "feature"
+)
+
+// Valid indicates whether the value is a known member of the ListAdminFeedbackParamsKind enum.
+func (e ListAdminFeedbackParamsKind) Valid() bool {
+	switch e {
+	case ListAdminFeedbackParamsKindContact:
+		return true
+	case ListAdminFeedbackParamsKindFalseNegative:
+		return true
+	case ListAdminFeedbackParamsKindFalsePositive:
+		return true
+	case ListAdminFeedbackParamsKindFeature:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListAdminFeedbackParamsStatus.
+const (
+	ListAdminFeedbackParamsStatusClosed  ListAdminFeedbackParamsStatus = "closed"
+	ListAdminFeedbackParamsStatusNew     ListAdminFeedbackParamsStatus = "new"
+	ListAdminFeedbackParamsStatusRead    ListAdminFeedbackParamsStatus = "read"
+	ListAdminFeedbackParamsStatusReplied ListAdminFeedbackParamsStatus = "replied"
+)
+
+// Valid indicates whether the value is a known member of the ListAdminFeedbackParamsStatus enum.
+func (e ListAdminFeedbackParamsStatus) Valid() bool {
+	switch e {
+	case ListAdminFeedbackParamsStatusClosed:
+		return true
+	case ListAdminFeedbackParamsStatusNew:
+		return true
+	case ListAdminFeedbackParamsStatusRead:
+		return true
+	case ListAdminFeedbackParamsStatusReplied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListInvitesParamsState.
+const (
+	ListInvitesParamsStateExpired ListInvitesParamsState = "expired"
+	ListInvitesParamsStatePending ListInvitesParamsState = "pending"
+	ListInvitesParamsStateRevoked ListInvitesParamsState = "revoked"
+	ListInvitesParamsStateUsed    ListInvitesParamsState = "used"
+)
+
+// Valid indicates whether the value is a known member of the ListInvitesParamsState enum.
+func (e ListInvitesParamsState) Valid() bool {
+	switch e {
+	case ListInvitesParamsStateExpired:
+		return true
+	case ListInvitesParamsStatePending:
+		return true
+	case ListInvitesParamsStateRevoked:
+		return true
+	case ListInvitesParamsStateUsed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListIpClaimsParamsView.
+const (
+	ListIpClaimsParamsViewAll       ListIpClaimsParamsView = "all"
+	ListIpClaimsParamsViewSuspended ListIpClaimsParamsView = "suspended"
+	ListIpClaimsParamsViewWaiting   ListIpClaimsParamsView = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the ListIpClaimsParamsView enum.
+func (e ListIpClaimsParamsView) Valid() bool {
+	switch e {
+	case ListIpClaimsParamsViewAll:
+		return true
+	case ListIpClaimsParamsViewSuspended:
+		return true
+	case ListIpClaimsParamsViewWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PutSmsProviderTemplateParamsLocale.
 const (
 	PutSmsProviderTemplateParamsLocaleEn PutSmsProviderTemplateParamsLocale = "en"
@@ -2055,6 +2955,48 @@ func (e PutSmsTemplateParamsLocale) Valid() bool {
 	case PutSmsTemplateParamsLocaleEn:
 		return true
 	case PutSmsTemplateParamsLocaleFa:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListUsersParamsStatus.
+const (
+	ListUsersParamsStatusActive    ListUsersParamsStatus = "active"
+	ListUsersParamsStatusDeleting  ListUsersParamsStatus = "deleting"
+	ListUsersParamsStatusSuspended ListUsersParamsStatus = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the ListUsersParamsStatus enum.
+func (e ListUsersParamsStatus) Valid() bool {
+	switch e {
+	case ListUsersParamsStatusActive:
+		return true
+	case ListUsersParamsStatusDeleting:
+		return true
+	case ListUsersParamsStatusSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListUsersParamsSort.
+const (
+	CreatedAsc    ListUsersParamsSort = "created_asc"
+	CreatedDesc   ListUsersParamsSort = "created_desc"
+	LastLoginDesc ListUsersParamsSort = "last_login_desc"
+)
+
+// Valid indicates whether the value is a known member of the ListUsersParamsSort enum.
+func (e ListUsersParamsSort) Valid() bool {
+	switch e {
+	case CreatedAsc:
+		return true
+	case CreatedDesc:
+		return true
+	case LastLoginDesc:
 		return true
 	default:
 		return false
@@ -2185,12 +3127,175 @@ type AddressesGivenUp struct {
 	Items []AddressGivenUp `json:"items"`
 }
 
+// AdminAnnouncement defines model for AdminAnnouncement.
+type AdminAnnouncement struct {
+	Audience    AdminAnnouncementAudience `json:"audience"`
+	Banner      bool                      `json:"banner"`
+	Body        string                    `json:"body"`
+	BodyEn      *string                   `json:"body_en,omitempty"`
+	CancelledAt *time.Time                `json:"cancelled_at,omitempty"`
+	CreatedAt   time.Time                 `json:"created_at"`
+	EndsAt      *time.Time                `json:"ends_at,omitempty"`
+	Id          openapi_types.UUID        `json:"id"`
+	PlanId      *openapi_types.UUID       `json:"plan_id,omitempty"`
+	Severity    AdminAnnouncementSeverity `json:"severity"`
+	StartsAt    time.Time                 `json:"starts_at"`
+	State       AdminAnnouncementState    `json:"state"`
+	TenantId    *openapi_types.UUID       `json:"tenant_id,omitempty"`
+	Title       *string                   `json:"title,omitempty"`
+	TitleEn     *string                   `json:"title_en,omitempty"`
+	UpdatedAt   time.Time                 `json:"updated_at"`
+}
+
+// AdminAnnouncementAudience defines model for AdminAnnouncement.Audience.
+type AdminAnnouncementAudience string
+
+// AdminAnnouncementSeverity defines model for AdminAnnouncement.Severity.
+type AdminAnnouncementSeverity string
+
+// AdminAnnouncementState defines model for AdminAnnouncement.State.
+type AdminAnnouncementState string
+
+// AdminAnnouncementPage defines model for AdminAnnouncementPage.
+type AdminAnnouncementPage struct {
+	Items      []AdminAnnouncement `json:"items"`
+	NextCursor *string             `json:"next_cursor,omitempty"`
+}
+
+// AdminEndpointRow An Endpoint as the support page shows it. It has no name.
+type AdminEndpointRow struct {
+	AdminHold    bool                       `json:"admin_hold"`
+	AdminState   AdminEndpointRowAdminState `json:"admin_state"`
+	FirstQueryAt *time.Time                 `json:"first_query_at,omitempty"`
+	Id           openapi_types.UUID         `json:"id"`
+	LastQueryAt  *time.Time                 `json:"last_query_at,omitempty"`
+	Type         string                     `json:"type"`
+}
+
+// AdminEndpointRowAdminState defines model for AdminEndpointRow.AdminState.
+type AdminEndpointRowAdminState string
+
+// AdminErasure One row of `account_erasures`. Random ids and times only; it outlives the tenant.
+type AdminErasure struct {
+	AnalyticsMaskedAt *time.Time         `json:"analytics_masked_at,omitempty"`
+	DoneAt            *time.Time         `json:"done_at,omitempty"`
+	Id                openapi_types.UUID `json:"id"`
+	KeepAnalytics     bool               `json:"keep_analytics"`
+	NodesClearedAt    *time.Time         `json:"nodes_cleared_at,omitempty"`
+
+	// Overdue Not done 40 days after the request (`erasure_overdue`).
+	Overdue     bool                    `json:"overdue"`
+	PurgedAt    *time.Time              `json:"purged_at,omitempty"`
+	RequestedAt time.Time               `json:"requested_at"`
+	RequestedBy AdminErasureRequestedBy `json:"requested_by"`
+	TenantId    openapi_types.UUID      `json:"tenant_id"`
+	UndoneAt    *time.Time              `json:"undone_at,omitempty"`
+}
+
+// AdminErasureRequestedBy defines model for AdminErasure.RequestedBy.
+type AdminErasureRequestedBy string
+
+// AdminErasurePage defines model for AdminErasurePage.
+type AdminErasurePage struct {
+	Items      []AdminErasure `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
+// AdminFeedbackContext What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row.
+type AdminFeedbackContext struct {
+	Action         *AdminFeedbackContextAction `json:"action,omitempty"`
+	EndpointId     *openapi_types.UUID         `json:"endpoint_id,omitempty"`
+	ProfileId      *openapi_types.UUID         `json:"profile_id,omitempty"`
+	Ref            *string                     `json:"ref,omitempty"`
+	ReportedDomain *string                     `json:"reported_domain,omitempty"`
+	Stage          *int                        `json:"stage,omitempty"`
+}
+
+// AdminFeedbackContextAction defines model for AdminFeedbackContext.Action.
+type AdminFeedbackContextAction string
+
+// AdminFeedbackItem defines model for AdminFeedbackItem.
+type AdminFeedbackItem struct {
+	AdminReply *string `json:"admin_reply,omitempty"`
+	Body       string  `json:"body"`
+
+	// Context What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row.
+	Context   *AdminFeedbackContext   `json:"context,omitempty"`
+	CreatedAt time.Time               `json:"created_at"`
+	Id        openapi_types.UUID      `json:"id"`
+	Kind      AdminFeedbackItemKind   `json:"kind"`
+	RepliedAt *time.Time              `json:"replied_at,omitempty"`
+	Status    AdminFeedbackItemStatus `json:"status"`
+	TenantId  openapi_types.UUID      `json:"tenant_id"`
+	UpdatedAt time.Time               `json:"updated_at"`
+}
+
+// AdminFeedbackItemKind defines model for AdminFeedbackItem.Kind.
+type AdminFeedbackItemKind string
+
+// AdminFeedbackItemStatus defines model for AdminFeedbackItem.Status.
+type AdminFeedbackItemStatus string
+
+// AdminFeedbackPage defines model for AdminFeedbackPage.
+type AdminFeedbackPage struct {
+	Items      []AdminFeedbackRow `json:"items"`
+	NextCursor *string            `json:"next_cursor,omitempty"`
+}
+
+// AdminFeedbackRow defines model for AdminFeedbackRow.
+type AdminFeedbackRow struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Excerpt The first 200 characters of the message.
+	Excerpt   string                 `json:"excerpt"`
+	Id        openapi_types.UUID     `json:"id"`
+	Kind      AdminFeedbackRowKind   `json:"kind"`
+	Status    AdminFeedbackRowStatus `json:"status"`
+	TenantId  openapi_types.UUID     `json:"tenant_id"`
+	UpdatedAt time.Time              `json:"updated_at"`
+}
+
+// AdminFeedbackRowKind defines model for AdminFeedbackRow.Kind.
+type AdminFeedbackRowKind string
+
+// AdminFeedbackRowStatus defines model for AdminFeedbackRow.Status.
+type AdminFeedbackRowStatus string
+
 // AdminFreshRequest defines model for AdminFreshRequest.
 type AdminFreshRequest struct {
 	Code string `json:"code"`
 
 	// For The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`.
 	For *StepUpTarget `json:"for,omitempty"`
+}
+
+// AdminIpClaim defines model for AdminIpClaim.
+type AdminIpClaim struct {
+	ApprovedByAdmin bool               `json:"approved_by_admin"`
+	Cidr            string             `json:"cidr"`
+	CreatedAt       time.Time          `json:"created_at"`
+	EndpointId      openapi_types.UUID `json:"endpoint_id"`
+	Id              openapi_types.UUID `json:"id"`
+
+	// Overlaps An `active` or `grace` claim of another tenant overlaps this one.
+	Overlaps        bool               `json:"overlaps"`
+	ProvenAt        *time.Time         `json:"proven_at,omitempty"`
+	Source          AdminIpClaimSource `json:"source"`
+	State           AdminIpClaimState  `json:"state"`
+	TenantId        openapi_types.UUID `json:"tenant_id"`
+	TenantPhoneE164 string             `json:"tenant_phone_e164"`
+}
+
+// AdminIpClaimSource defines model for AdminIpClaim.Source.
+type AdminIpClaimSource string
+
+// AdminIpClaimState defines model for AdminIpClaim.State.
+type AdminIpClaimState string
+
+// AdminIpClaimPage defines model for AdminIpClaimPage.
+type AdminIpClaimPage struct {
+	Items      []AdminIpClaim `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
 }
 
 // AdminLoginRequest defines model for AdminLoginRequest.
@@ -2234,6 +3339,17 @@ type AdminPasswordRequest struct {
 	TotpCode        *string `json:"totp_code,omitempty"`
 }
 
+// AdminReason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+type AdminReason string
+
+// AdminReasonRequest defines model for AdminReasonRequest.
+type AdminReasonRequest struct {
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
+
 // AdminTotpSetup defines model for AdminTotpSetup.
 type AdminTotpSetup struct {
 	OtpauthUri string `json:"otpauth_uri"`
@@ -2250,15 +3366,22 @@ type AdminUserPage struct {
 
 // AdminUserRow defines model for AdminUserRow.
 type AdminUserRow struct {
-	CreatedAt   time.Time  `json:"created_at"`
-	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	// AdminHold The tenant is held (p7-admin-ops 5.1).
+	AdminHold     *bool      `json:"admin_hold,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	EndpointCount *int       `json:"endpoint_count,omitempty"`
+	HasOverrides  *bool      `json:"has_overrides,omitempty"`
+	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
 
 	// OneTimePasswordExpiresAt Present while the user's password is still an admin-issued one-time password (10.7).
-	OneTimePasswordExpiresAt *time.Time         `json:"one_time_password_expires_at,omitempty"`
-	PhoneE164                string             `json:"phone_e164"`
-	TenantId                 openapi_types.UUID `json:"tenant_id"`
-	TenantStatus             string             `json:"tenant_status"`
-	UserId                   openapi_types.UUID `json:"user_id"`
+	OneTimePasswordExpiresAt *time.Time          `json:"one_time_password_expires_at,omitempty"`
+	PhoneE164                string              `json:"phone_e164"`
+	PlanId                   *openapi_types.UUID `json:"plan_id,omitempty"`
+	PlanName                 *string             `json:"plan_name,omitempty"`
+	ProfileCount             *int                `json:"profile_count,omitempty"`
+	TenantId                 openapi_types.UUID  `json:"tenant_id"`
+	TenantStatus             string              `json:"tenant_status"`
+	UserId                   openapi_types.UUID  `json:"user_id"`
 }
 
 // AlertPage defines model for AlertPage.
@@ -2282,6 +3405,35 @@ type AlertRow struct {
 // AlertRowSeverity defines model for AlertRow.Severity.
 type AlertRowSeverity string
 
+// AnnouncementReach defines model for AnnouncementReach.
+type AnnouncementReach struct {
+	Tenants int `json:"tenants"`
+}
+
+// AnnouncementWrite Plain prose, no markup and no link parsing. `plan_id` goes with `audience=plan` and `tenant_id` with `audience=tenant`, and with no other.
+// `starts_at` is now to one year ahead; `ends_at` is after it. Times are instants; the page shows them in `Asia/Tehran`.
+type AnnouncementWrite struct {
+	Audience AnnouncementWriteAudience `json:"audience"`
+
+	// Banner Also show it in the banner stack until read.
+	Banner   bool                      `json:"banner"`
+	Body     string                    `json:"body"`
+	BodyEn   *string                   `json:"body_en,omitempty"`
+	EndsAt   *time.Time                `json:"ends_at,omitempty"`
+	PlanId   *openapi_types.UUID       `json:"plan_id,omitempty"`
+	Severity AnnouncementWriteSeverity `json:"severity"`
+	StartsAt time.Time                 `json:"starts_at"`
+	TenantId *openapi_types.UUID       `json:"tenant_id,omitempty"`
+	Title    string                    `json:"title"`
+	TitleEn  *string                   `json:"title_en,omitempty"`
+}
+
+// AnnouncementWriteAudience defines model for AnnouncementWrite.Audience.
+type AnnouncementWriteAudience string
+
+// AnnouncementWriteSeverity defines model for AnnouncementWrite.Severity.
+type AnnouncementWriteSeverity string
+
 // AuditPage defines model for AuditPage.
 type AuditPage struct {
 	Items      []AuditRow `json:"items"`
@@ -2303,6 +3455,62 @@ type AuditRow struct {
 	Params RowParams `json:"params"`
 	Target *string   `json:"target,omitempty"`
 }
+
+// BackupObject The newest object of one kind in the repository.
+type BackupObject struct {
+	At        time.Time        `json:"at"`
+	Kind      BackupObjectKind `json:"kind"`
+	SizeBytes int              `json:"size_bytes"`
+}
+
+// BackupObjectKind defines model for BackupObject.Kind.
+type BackupObjectKind string
+
+// BackupView The backup page (p7-admin-ops 9.11), read from `ops_status` and `ops_runs`. `state` is the worst of `problems`, or `ok`, or `never_run`.
+// `reading_failed` is the page's own state when the rows could not be read.
+type BackupView struct {
+	// AckedAt When the off-site machine last acknowledged a line. Absent when it never did.
+	AckedAt      *time.Time `json:"acked_at,omitempty"`
+	AuditChainOk *bool      `json:"audit_chain_ok,omitempty"`
+
+	// Commands The host commands to copy. A restore is one of them.
+	Commands *[]string `json:"commands,omitempty"`
+
+	// CompleteSetAt The newest complete set up to the acknowledged line.
+	CompleteSetAt       *time.Time           `json:"complete_set_at,omitempty"`
+	FreeBytes           *int                 `json:"free_bytes,omitempty"`
+	LastVerifyAt        *time.Time           `json:"last_verify_at,omitempty"`
+	LastVerifyOk        *bool                `json:"last_verify_ok,omitempty"`
+	Objects             []BackupObject       `json:"objects"`
+	OldDataVolumeEndsAt *time.Time           `json:"old_data_volume_ends_at,omitempty"`
+	Problems            []BackupViewProblems `json:"problems"`
+
+	// Recipients Fingerprints of the recipients the objects are made for. No key.
+	Recipients          []string   `json:"recipients"`
+	RecipientsChangedAt *time.Time `json:"recipients_changed_at,omitempty"`
+
+	// RehearsalAt The last good rehearsal.
+	RehearsalAt    *time.Time      `json:"rehearsal_at,omitempty"`
+	RehearsalDueAt *time.Time      `json:"rehearsal_due_at,omitempty"`
+	RestoreOpen    *bool           `json:"restore_open,omitempty"`
+	State          BackupViewState `json:"state"`
+
+	// StatusAt When the host tool last wrote `ops_status`.
+	StatusAt   *time.Time `json:"status_at,omitempty"`
+	TotalBytes *int       `json:"total_bytes,omitempty"`
+
+	// WindowFrom The oldest second that can be restored.
+	WindowFrom *time.Time `json:"window_from,omitempty"`
+
+	// WindowTo The newest second that can be restored.
+	WindowTo *time.Time `json:"window_to,omitempty"`
+}
+
+// BackupViewProblems defines model for BackupView.Problems.
+type BackupViewProblems string
+
+// BackupViewState defines model for BackupView.State.
+type BackupViewState string
 
 // BundleKind defines model for BundleKind.
 type BundleKind string
@@ -2992,6 +4200,22 @@ type CreateNodeEnrollmentRequest struct {
 type CreateUserRequest struct {
 	Locale *LocaleCode `json:"locale,omitempty"`
 	Phone  string      `json:"phone"`
+
+	// PlanId The default plan when absent.
+	PlanId *openapi_types.UUID `json:"plan_id,omitempty"`
+}
+
+// DeleteTenantRequest defines model for DeleteTenantRequest.
+type DeleteTenantRequest struct {
+	// KeepAnalytics Leave the statistics to end by their own retention instead of masking them.
+	KeepAnalytics bool    `json:"keep_analytics"`
+	Note          *string `json:"note,omitempty"`
+
+	// Phone The account's own number, after the normaliser. A different number is 422 `mismatch` on `/phone`.
+	Phone string `json:"phone"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
 }
 
 // DomainImpact defines model for DomainImpact.
@@ -3022,6 +4246,15 @@ type DomainSettings struct {
 
 // Empty defines model for Empty.
 type Empty = map[string]interface{}
+
+// EndpointHoldRequest defines model for EndpointHoldRequest.
+type EndpointHoldRequest struct {
+	Held bool    `json:"held"`
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
 
 // Error defines model for Error.
 type Error struct {
@@ -3120,12 +4353,14 @@ type InvitePage struct {
 
 // InviteRow defines model for InviteRow.
 type InviteRow struct {
-	CreatedAt time.Time          `json:"created_at"`
-	ExpiresAt time.Time          `json:"expires_at"`
-	Id        openapi_types.UUID `json:"id"`
-	Locale    string             `json:"locale"`
-	PhoneE164 string             `json:"phone_e164"`
-	State     InviteRowState     `json:"state"`
+	// AcceptedTenantId The user a used invite made (p7-admin-ops 5.6).
+	AcceptedTenantId *openapi_types.UUID `json:"accepted_tenant_id,omitempty"`
+	CreatedAt        time.Time           `json:"created_at"`
+	ExpiresAt        time.Time           `json:"expires_at"`
+	Id               openapi_types.UUID  `json:"id"`
+	Locale           string              `json:"locale"`
+	PhoneE164        string              `json:"phone_e164"`
+	State            InviteRowState      `json:"state"`
 }
 
 // InviteRowState defines model for InviteRow.State.
@@ -3152,8 +4387,66 @@ type KeptRow struct {
 	TenantId   openapi_types.UUID `json:"tenant_id"`
 }
 
+// LimitUsage One limit of a user beside what is used (p7-admin-ops 7.4, `admin_tenant_usage()`). Counts only, no names.
+type LimitUsage struct {
+	// Custom The user's own value, not the plan's.
+	Custom bool `json:"custom"`
+
+	// Key The eleven limits of a plan, in the order a page shows them.
+	Key   PlanLimitKey `json:"key"`
+	Limit int          `json:"limit"`
+
+	// Used Absent for `max_rules_per_request`, which has no count.
+	Used *int `json:"used,omitempty"`
+}
+
 // LocaleCode defines model for LocaleCode.
 type LocaleCode string
+
+// LockedProfileRow defines model for LockedProfileRow.
+type LockedProfileRow struct {
+	Id       openapi_types.UUID   `json:"id"`
+	Kind     LockedProfileRowKind `json:"kind"`
+	LockedAt time.Time            `json:"locked_at"`
+	Name     string               `json:"name"`
+}
+
+// LockedProfileRowKind defines model for LockedProfileRow.Kind.
+type LockedProfileRowKind string
+
+// LogoutUserRequest defines model for LogoutUserRequest.
+type LogoutUserRequest struct {
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+
+	// Tokens Also revoke the API tokens of the user.
+	Tokens bool `json:"tokens"`
+}
+
+// MaintenanceRequest defines model for MaintenanceRequest.
+type MaintenanceRequest struct {
+	Analytics bool    `json:"analytics"`
+	TextEn    *string `json:"text_en,omitempty"`
+	TextFa    *string `json:"text_fa,omitempty"`
+
+	// Until At most 7 days ahead. After it the banner is off whatever the row says.
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// MaintenanceSettings defines model for MaintenanceSettings.
+type MaintenanceSettings struct {
+	// Active The banner a tenant sees now: the row is on and `until` has not passed.
+	Active bool `json:"active"`
+
+	// Analytics What the row says.
+	Analytics bool       `json:"analytics"`
+	TextEn    *string    `json:"text_en,omitempty"`
+	TextFa    *string    `json:"text_fa,omitempty"`
+	Until     *time.Time `json:"until,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
 
 // NodeAddressesRequest defines model for NodeAddressesRequest.
 type NodeAddressesRequest struct {
@@ -3427,6 +4720,55 @@ type PatchNodeRequest struct {
 	ProxyBlocked *bool   `json:"proxy_blocked,omitempty"`
 }
 
+// Plan defines model for Plan.
+type Plan struct {
+	CreatedAt              *time.Time         `json:"created_at,omitempty"`
+	Description            string             `json:"description"`
+	Id                     openapi_types.UUID `json:"id"`
+	IsDefault              bool               `json:"is_default"`
+	MaxApiTokens           int                `json:"max_api_tokens"`
+	MaxAuthorizedIps       int                `json:"max_authorized_ips"`
+	MaxClientsPerEndpoint  int                `json:"max_clients_per_endpoint"`
+	MaxEndpoints           int                `json:"max_endpoints"`
+	MaxIpClaims            int                `json:"max_ip_claims"`
+	MaxProfiles            int                `json:"max_profiles"`
+	MaxPublishesPerHour    int                `json:"max_publishes_per_hour"`
+	MaxRealtimeSessions    int                `json:"max_realtime_sessions"`
+	MaxRulesPerProfile     int                `json:"max_rules_per_profile"`
+	MaxRulesPerRequest     int                `json:"max_rules_per_request"`
+	MaxWildcardsPerProfile int                `json:"max_wildcards_per_profile"`
+	Name                   string             `json:"name"`
+
+	// Tenants How many tenants are on the plan.
+	Tenants   int        `json:"tenants"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+// PlanLimitKey The eleven limits of a plan, in the order a page shows them.
+type PlanLimitKey string
+
+// PlanList defines model for PlanList.
+type PlanList struct {
+	Items []Plan `json:"items"`
+}
+
+// PlanWrite A plan states every limit, each within its maximum (p7-admin-ops 7.3).
+type PlanWrite struct {
+	Description            string `json:"description"`
+	MaxApiTokens           int    `json:"max_api_tokens"`
+	MaxAuthorizedIps       int    `json:"max_authorized_ips"`
+	MaxClientsPerEndpoint  int    `json:"max_clients_per_endpoint"`
+	MaxEndpoints           int    `json:"max_endpoints"`
+	MaxIpClaims            int    `json:"max_ip_claims"`
+	MaxProfiles            int    `json:"max_profiles"`
+	MaxPublishesPerHour    int    `json:"max_publishes_per_hour"`
+	MaxRealtimeSessions    int    `json:"max_realtime_sessions"`
+	MaxRulesPerProfile     int    `json:"max_rules_per_profile"`
+	MaxRulesPerRequest     int    `json:"max_rules_per_request"`
+	MaxWildcardsPerProfile int    `json:"max_wildcards_per_profile"`
+	Name                   string `json:"name"`
+}
+
 // ProxySettings defines model for ProxySettings.
 type ProxySettings struct {
 	GrantWidth ProxySettingsGrantWidth `json:"grant_width"`
@@ -3457,6 +4799,24 @@ type RegistrationSettings struct {
 	OpenGraceDays    int              `json:"open_grace_days"`
 	TakeoverIdleDays int              `json:"takeover_idle_days"`
 }
+
+// ReplyFeedbackRequest defines model for ReplyFeedbackRequest.
+type ReplyFeedbackRequest struct {
+	Text      string    `json:"text"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ResetUserRequest defines model for ResetUserRequest.
+type ResetUserRequest struct {
+	Kind ResetUserRequestKind `json:"kind"`
+	Note *string              `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
+
+// ResetUserRequestKind defines model for ResetUserRequest.Kind.
+type ResetUserRequestKind string
 
 // ResolverGroup defines model for ResolverGroup.
 type ResolverGroup struct {
@@ -3565,6 +4925,12 @@ type RevokeRequest struct {
 // RevokeRequestReason defines model for RevokeRequest.Reason.
 type RevokeRequestReason string
 
+// RevokedCounts defines model for RevokedCounts.
+type RevokedCounts struct {
+	RevokedSessions int `json:"revoked_sessions"`
+	RevokedTokens   int `json:"revoked_tokens"`
+}
+
 // RootZoneView defines model for RootZoneView.
 type RootZoneView struct {
 	ExpiresAt *time.Time        `json:"expires_at,omitempty"`
@@ -3577,6 +4943,43 @@ type RootZoneViewState string
 
 // RowParams The values an audit row or an alert was recorded with. Scalars and short lists of text, so a row never carries a structure the document does not bound.
 type RowParams = map[string]interface{}
+
+// SetFeedbackStatusRequest defines model for SetFeedbackStatusRequest.
+type SetFeedbackStatusRequest struct {
+	Status    SetFeedbackStatusRequestStatus `json:"status"`
+	UpdatedAt time.Time                      `json:"updated_at"`
+}
+
+// SetFeedbackStatusRequestStatus defines model for SetFeedbackStatusRequest.Status.
+type SetFeedbackStatusRequestStatus string
+
+// SetTenantEntitlementsRequest The whole row of overrides. `null` means the plan's value.
+type SetTenantEntitlementsRequest struct {
+	MaxApiTokens           *int    `json:"max_api_tokens"`
+	MaxAuthorizedIps       *int    `json:"max_authorized_ips"`
+	MaxClientsPerEndpoint  *int    `json:"max_clients_per_endpoint"`
+	MaxEndpoints           *int    `json:"max_endpoints"`
+	MaxIpClaims            *int    `json:"max_ip_claims"`
+	MaxProfiles            *int    `json:"max_profiles"`
+	MaxPublishesPerHour    *int    `json:"max_publishes_per_hour"`
+	MaxRealtimeSessions    *int    `json:"max_realtime_sessions"`
+	MaxRulesPerProfile     *int    `json:"max_rules_per_profile"`
+	MaxRulesPerRequest     *int    `json:"max_rules_per_request"`
+	MaxWildcardsPerProfile *int    `json:"max_wildcards_per_profile"`
+	Note                   *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
+
+// SetTenantPlanRequest defines model for SetTenantPlanRequest.
+type SetTenantPlanRequest struct {
+	Note   *string            `json:"note,omitempty"`
+	PlanId openapi_types.UUID `json:"plan_id"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
 
 // SmsDay defines model for SmsDay.
 type SmsDay struct {
@@ -3728,6 +5131,41 @@ type StepUpTarget struct {
 // StepUpTargetMethod defines model for StepUpTarget.Method.
 type StepUpTargetMethod string
 
+// SuspendIpClaimsRequest defines model for SuspendIpClaimsRequest.
+type SuspendIpClaimsRequest struct {
+	Items []struct {
+		ClaimId  openapi_types.UUID `json:"claim_id"`
+		TenantId openapi_types.UUID `json:"tenant_id"`
+	} `json:"items"`
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
+
+// SuspendIpClaimsResult defines model for SuspendIpClaimsResult.
+type SuspendIpClaimsResult struct {
+	Results []struct {
+		ClaimId  openapi_types.UUID                  `json:"claim_id"`
+		Outcome  SuspendIpClaimsResultResultsOutcome `json:"outcome"`
+		TenantId openapi_types.UUID                  `json:"tenant_id"`
+	} `json:"results"`
+}
+
+// SuspendIpClaimsResultResultsOutcome defines model for SuspendIpClaimsResult.Results.Outcome.
+type SuspendIpClaimsResultResultsOutcome string
+
+// SuspendTenantRequest defines model for SuspendTenantRequest.
+type SuspendTenantRequest struct {
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+
+	// StopDns When false only the panel is closed and the account's DNS keeps answering.
+	StopDns *bool `json:"stop_dns,omitempty"`
+}
+
 // TakenClaim defines model for TakenClaim.
 type TakenClaim struct {
 	Cidr       string             `json:"cidr"`
@@ -3736,6 +5174,96 @@ type TakenClaim struct {
 	EndpointId openapi_types.UUID `json:"endpoint_id"`
 	TenantId   openapi_types.UUID `json:"tenant_id"`
 }
+
+// TenantAdminEvent A row of `tenant_admin_events`. The note lives here and ends with the account.
+type TenantAdminEvent struct {
+	Action  string              `json:"action"`
+	AdminId *openapi_types.UUID `json:"admin_id,omitempty"`
+	At      time.Time           `json:"at"`
+	Id      openapi_types.UUID  `json:"id"`
+	Note    *string             `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
+
+// TenantEntitlements A user's own limits. A limit that is `null` follows the plan.
+type TenantEntitlements struct {
+	MaxApiTokens           *int `json:"max_api_tokens"`
+	MaxAuthorizedIps       *int `json:"max_authorized_ips"`
+	MaxClientsPerEndpoint  *int `json:"max_clients_per_endpoint"`
+	MaxEndpoints           *int `json:"max_endpoints"`
+	MaxIpClaims            *int `json:"max_ip_claims"`
+	MaxProfiles            *int `json:"max_profiles"`
+	MaxPublishesPerHour    *int `json:"max_publishes_per_hour"`
+	MaxRealtimeSessions    *int `json:"max_realtime_sessions"`
+	MaxRulesPerProfile     *int `json:"max_rules_per_profile"`
+	MaxRulesPerRequest     *int `json:"max_rules_per_request"`
+	MaxWildcardsPerProfile *int `json:"max_wildcards_per_profile"`
+}
+
+// TenantErasureSteps The steps of the erasure of a `deleting` account (p7-admin-ops 5.5).
+type TenantErasureSteps struct {
+	AnalyticsMaskedAt *time.Time                    `json:"analytics_masked_at,omitempty"`
+	DoneAt            *time.Time                    `json:"done_at,omitempty"`
+	KeepAnalytics     bool                          `json:"keep_analytics"`
+	NodesClearedAt    *time.Time                    `json:"nodes_cleared_at,omitempty"`
+	PurgedAt          *time.Time                    `json:"purged_at,omitempty"`
+	RequestedAt       time.Time                     `json:"requested_at"`
+	RequestedBy       TenantErasureStepsRequestedBy `json:"requested_by"`
+
+	// UndoUntil Present while an admin's deletion can still be taken back.
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
+}
+
+// TenantErasureStepsRequestedBy defines model for TenantErasureSteps.RequestedBy.
+type TenantErasureStepsRequestedBy string
+
+// TenantSecurityFacts Facts about how the user signs in, as counts and flags. No secret, hash or address.
+type TenantSecurityFacts struct {
+	EnforcePasskey bool `json:"enforce_passkey"`
+	LiveApiTokens  int  `json:"live_api_tokens"`
+	LivePasskeys   int  `json:"live_passkeys"`
+	LiveSessions   int  `json:"live_sessions"`
+
+	// OneTimePasswordExpiresAt Present while the password is an admin-issued one-time password.
+	OneTimePasswordExpiresAt *time.Time `json:"one_time_password_expires_at,omitempty"`
+	PasswordSet              bool       `json:"password_set"`
+	TotpEnabled              bool       `json:"totp_enabled"`
+}
+
+// TenantView One user's account for the support page (p7-admin-ops 5.1). Facts and counts; no log row, no content of a profile, no secret.
+type TenantView struct {
+	AdminHold bool               `json:"admin_hold"`
+	Claims    []AdminIpClaim     `json:"claims"`
+	CreatedAt time.Time          `json:"created_at"`
+	Endpoints []AdminEndpointRow `json:"endpoints"`
+
+	// Entitlements A user's own limits. A limit that is `null` follows the plan.
+	Entitlements TenantEntitlements `json:"entitlements"`
+
+	// Erasure The steps of the erasure of a `deleting` account (p7-admin-ops 5.5).
+	Erasure        *TenantErasureSteps `json:"erasure,omitempty"`
+	Events         []TenantAdminEvent  `json:"events"`
+	HasOverrides   bool                `json:"has_overrides"`
+	LastLoginAt    *time.Time          `json:"last_login_at,omitempty"`
+	Limits         []LimitUsage        `json:"limits"`
+	Locale         LocaleCode          `json:"locale"`
+	LockedProfiles []LockedProfileRow  `json:"locked_profiles"`
+	OpenFeedback   int                 `json:"open_feedback"`
+	PhoneE164      string              `json:"phone_e164"`
+	PlanId         openapi_types.UUID  `json:"plan_id"`
+	PlanName       string              `json:"plan_name"`
+
+	// Security Facts about how the user signs in, as counts and flags. No secret, hash or address.
+	Security TenantSecurityFacts `json:"security"`
+	Status   TenantViewStatus    `json:"status"`
+	TenantId openapi_types.UUID  `json:"tenant_id"`
+	UserId   openapi_types.UUID  `json:"user_id"`
+}
+
+// TenantViewStatus defines model for TenantView.Status.
+type TenantViewStatus string
 
 // TotpCodeRequest defines model for TotpCodeRequest.
 type TotpCodeRequest struct {
@@ -3805,6 +5333,70 @@ type UpdatesView struct {
 	Items []UpdateRow `json:"items"`
 }
 
+// UpgradeNode defines model for UpgradeNode.
+type UpgradeNode struct {
+	// Error The agent's printable error word, at most 64 bytes.
+	Error         *string            `json:"error,omitempty"`
+	HeartbeatAgeS *int               `json:"heartbeat_age_s,omitempty"`
+	Name          string             `json:"name"`
+	NodeId        openapi_types.UUID `json:"node_id"`
+	State         UpgradeNodeState   `json:"state"`
+	Target        *string            `json:"target,omitempty"`
+
+	// Version The running version the node reports.
+	Version string `json:"version"`
+}
+
+// UpgradeNodeState defines model for UpgradeNode.State.
+type UpgradeNodeState string
+
+// UpgradeRun defines model for UpgradeRun.
+type UpgradeRun struct {
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+	Kind       UpgradeRunKind     `json:"kind"`
+	StartedAt  time.Time          `json:"started_at"`
+	State      UpgradeRunState    `json:"state"`
+	Steps      []UpgradeStep      `json:"steps"`
+	Version    *string            `json:"version,omitempty"`
+}
+
+// UpgradeRunKind defines model for UpgradeRun.Kind.
+type UpgradeRunKind string
+
+// UpgradeRunState defines model for UpgradeRun.State.
+type UpgradeRunState string
+
+// UpgradeStep defines model for UpgradeStep.
+type UpgradeStep struct {
+	Name  string           `json:"name"`
+	State UpgradeStepState `json:"state"`
+}
+
+// UpgradeStepState defines model for UpgradeStep.State.
+type UpgradeStepState string
+
+// UpgradeView The upgrade page (p7-admin-ops 10.7). Read only.
+type UpgradeView struct {
+	Commands []string      `json:"commands"`
+	LastRun  *UpgradeRun   `json:"last_run,omitempty"`
+	MinCode  int           `json:"min_code"`
+	Nodes    []UpgradeNode `json:"nodes"`
+
+	// Release The release in use.
+	Release string `json:"release"`
+
+	// RollbackClosedReason Why `ctrlz rollback` is closed, as a word.
+	RollbackClosedReason *string          `json:"rollback_closed_reason,omitempty"`
+	RollbackOpen         bool             `json:"rollback_open"`
+	SchemaNumber         int              `json:"schema_number"`
+	Staged               []string         `json:"staged"`
+	State                UpgradeViewState `json:"state"`
+}
+
+// UpgradeViewState defines model for UpgradeView.State.
+type UpgradeViewState string
+
 // UploadCertificateRequest defines model for UploadCertificateRequest.
 type UploadCertificateRequest struct {
 	ChainPem string                       `json:"chain_pem"`
@@ -3821,6 +5413,17 @@ type UserCreated struct {
 	OneTimePassword string             `json:"one_time_password"`
 	TenantId        openapi_types.UUID `json:"tenant_id"`
 	UserId          openapi_types.UUID `json:"user_id"`
+}
+
+// UserResetResult defines model for UserResetResult.
+type UserResetResult struct {
+	// ExpiresAt When the one-time password ends. Present with it.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// OneTimePassword Only for kind `password`. Shown once.
+	OneTimePassword *string `json:"one_time_password,omitempty"`
+	RevokedSessions int     `json:"revoked_sessions"`
+	RevokedTokens   int     `json:"revoked_tokens"`
 }
 
 // WebauthnConfig defines model for WebauthnConfig.
@@ -4089,8 +5692,17 @@ type CatalogSourceIdPath = CatalogSourceId
 // CatalogVersionPath defines model for CatalogVersionPath.
 type CatalogVersionPath = int64
 
+// ClaimId defines model for ClaimId.
+type ClaimId = openapi_types.UUID
+
 // Cursor defines model for Cursor.
 type Cursor = string
+
+// EndpointId defines model for EndpointId.
+type EndpointId = openapi_types.UUID
+
+// FeedbackId defines model for FeedbackId.
+type FeedbackId = openapi_types.UUID
 
 // Id defines model for Id.
 type Id = openapi_types.UUID
@@ -4101,6 +5713,9 @@ type Limit = int
 // Locale defines model for Locale.
 type Locale string
 
+// ProfileId defines model for ProfileId.
+type ProfileId = openapi_types.UUID
+
 // Provider defines model for Provider.
 type Provider = SmsProvider
 
@@ -4110,8 +5725,14 @@ type StepUpToken = string
 // TemplateKey defines model for TemplateKey.
 type TemplateKey = string
 
+// TenantId defines model for TenantId.
+type TenantId = openapi_types.UUID
+
 // UpdateClass defines model for UpdateClass.
 type UpdateClass = UpdateClassName
+
+// UserId defines model for UserId.
+type UserId = openapi_types.UUID
 
 // Problem defines model for Problem.
 type Problem = Error
@@ -4141,6 +5762,28 @@ type ListAlertsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListAdminAnnouncementsParams defines parameters for ListAdminAnnouncements.
+type ListAdminAnnouncementsParams struct {
+	State *ListAdminAnnouncementsParamsState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminAnnouncementsParamsState defines parameters for ListAdminAnnouncements.
+type ListAdminAnnouncementsParamsState string
+
+// AnnouncementReachParams defines parameters for AnnouncementReach.
+type AnnouncementReachParams struct {
+	Audience AnnouncementReachParamsAudience `form:"audience" json:"audience"`
+	PlanId   *openapi_types.UUID             `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+	TenantId *openapi_types.UUID             `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+}
+
+// AnnouncementReachParamsAudience defines parameters for AnnouncementReach.
+type AnnouncementReachParamsAudience string
 
 // ListAuditParams defines parameters for ListAudit.
 type ListAuditParams struct {
@@ -4218,6 +5861,35 @@ type UploadCertificateParams struct {
 	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
+// ListErasuresParams defines parameters for ListErasures.
+type ListErasuresParams struct {
+	State *ListErasuresParamsState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListErasuresParamsState defines parameters for ListErasures.
+type ListErasuresParamsState string
+
+// ListAdminFeedbackParams defines parameters for ListAdminFeedback.
+type ListAdminFeedbackParams struct {
+	Kind     *ListAdminFeedbackParamsKind   `form:"kind,omitempty" json:"kind,omitempty"`
+	Status   *ListAdminFeedbackParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	TenantId *openapi_types.UUID            `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminFeedbackParamsKind defines parameters for ListAdminFeedback.
+type ListAdminFeedbackParamsKind string
+
+// ListAdminFeedbackParamsStatus defines parameters for ListAdminFeedback.
+type ListAdminFeedbackParamsStatus string
+
 // ListFreeDnsCountersParams defines parameters for ListFreeDnsCounters.
 type ListFreeDnsCountersParams struct {
 	From   *time.Time          `form:"from,omitempty" json:"from,omitempty"`
@@ -4231,10 +5903,28 @@ type ListFreeDnsCountersParams struct {
 
 // ListInvitesParams defines parameters for ListInvites.
 type ListInvitesParams struct {
+	State *ListInvitesParamsState `form:"state,omitempty" json:"state,omitempty"`
+
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListInvitesParamsState defines parameters for ListInvites.
+type ListInvitesParamsState string
+
+// ListIpClaimsParams defines parameters for ListIpClaims.
+type ListIpClaimsParams struct {
+	View     *ListIpClaimsParamsView `form:"view,omitempty" json:"view,omitempty"`
+	TenantId *openapi_types.UUID     `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListIpClaimsParamsView defines parameters for ListIpClaims.
+type ListIpClaimsParamsView string
 
 // ListNodeEnrollmentsParams defines parameters for ListNodeEnrollments.
 type ListNodeEnrollmentsParams struct {
@@ -4319,15 +6009,33 @@ type ReissueOneTimePasswordParams struct {
 	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
+// DeleteTenantParams defines parameters for DeleteTenant.
+type DeleteTenantParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
-	// Q A phone number prefix, in any of the accepted forms.
-	Q *string `form:"q,omitempty" json:"q,omitempty"`
+	// Q A phone number prefix, in any of the accepted forms, or an exact tenant or user id.
+	Q       *string                `form:"q,omitempty" json:"q,omitempty"`
+	Status  *ListUsersParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	PlanId  *openapi_types.UUID    `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+	Held    *bool                  `form:"held,omitempty" json:"held,omitempty"`
+	Erasing *bool                  `form:"erasing,omitempty" json:"erasing,omitempty"`
+	Sort    *ListUsersParamsSort   `form:"sort,omitempty" json:"sort,omitempty"`
 
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListUsersParamsStatus defines parameters for ListUsers.
+type ListUsersParamsStatus string
+
+// ListUsersParamsSort defines parameters for ListUsers.
+type ListUsersParamsSort string
 
 // RevealXrayConfigParams defines parameters for RevealXrayConfig.
 type RevealXrayConfigParams struct {
@@ -4338,6 +6046,12 @@ type RevealXrayConfigParams struct {
 
 // AcceptAcmeTermsJSONRequestBody defines body for AcceptAcmeTerms for application/json ContentType.
 type AcceptAcmeTermsJSONRequestBody = AcceptTermsRequest
+
+// CreateAnnouncementJSONRequestBody defines body for CreateAnnouncement for application/json ContentType.
+type CreateAnnouncementJSONRequestBody = AnnouncementWrite
+
+// UpdateAnnouncementJSONRequestBody defines body for UpdateAnnouncement for application/json ContentType.
+type UpdateAnnouncementJSONRequestBody = AnnouncementWrite
 
 // AdminLoginJSONRequestBody defines body for AdminLogin for application/json ContentType.
 type AdminLoginJSONRequestBody = AdminLoginRequest
@@ -4389,6 +6103,9 @@ type IssueCertificateJSONRequestBody = IssueRequest
 
 // CreateInviteJSONRequestBody defines body for CreateInvite for application/json ContentType.
 type CreateInviteJSONRequestBody = CreateInviteRequest
+
+// SuspendIpClaimsJSONRequestBody defines body for SuspendIpClaims for application/json ContentType.
+type SuspendIpClaimsJSONRequestBody = SuspendIpClaimsRequest
 
 // ChangeAdminPasswordJSONRequestBody defines body for ChangeAdminPassword for application/json ContentType.
 type ChangeAdminPasswordJSONRequestBody = AdminPasswordRequest
@@ -4444,6 +6161,12 @@ type CreatePairJSONRequestBody = PairRequest
 // UpdatePairJSONRequestBody defines body for UpdatePair for application/json ContentType.
 type UpdatePairJSONRequestBody = PairRequest
 
+// CreatePlanJSONRequestBody defines body for CreatePlan for application/json ContentType.
+type CreatePlanJSONRequestBody = PlanWrite
+
+// UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
+type UpdatePlanJSONRequestBody = PlanWrite
+
 // PutAcmeSettingsJSONRequestBody defines body for PutAcmeSettings for application/json ContentType.
 type PutAcmeSettingsJSONRequestBody = AcmeSettingsPut
 
@@ -4455,6 +6178,9 @@ type PutFreeDnsSettingsJSONRequestBody = FreeDnsRequest
 
 // PutGlobalPairJSONRequestBody defines body for PutGlobalPair for application/json ContentType.
 type PutGlobalPairJSONRequestBody = GlobalPairRequest
+
+// PutMaintenanceJSONRequestBody defines body for PutMaintenance for application/json ContentType.
+type PutMaintenanceJSONRequestBody = MaintenanceRequest
 
 // PutProxySettingsJSONRequestBody defines body for PutProxySettings for application/json ContentType.
 type PutProxySettingsJSONRequestBody = ProxySettings
@@ -4483,8 +6209,53 @@ type PutSmsRoutingJSONRequestBody = SmsRoutingRequest
 // PutSmsTemplateJSONRequestBody defines body for PutSmsTemplate for application/json ContentType.
 type PutSmsTemplateJSONRequestBody = SmsTemplateRequest
 
+// SetEndpointHoldJSONRequestBody defines body for SetEndpointHold for application/json ContentType.
+type SetEndpointHoldJSONRequestBody = EndpointHoldRequest
+
+// SetTenantEntitlementsJSONRequestBody defines body for SetTenantEntitlements for application/json ContentType.
+type SetTenantEntitlementsJSONRequestBody = SetTenantEntitlementsRequest
+
+// SetFeedbackStatusJSONRequestBody defines body for SetFeedbackStatus for application/json ContentType.
+type SetFeedbackStatusJSONRequestBody = SetFeedbackStatusRequest
+
+// ReplyFeedbackJSONRequestBody defines body for ReplyFeedback for application/json ContentType.
+type ReplyFeedbackJSONRequestBody = ReplyFeedbackRequest
+
+// ApproveIpClaimJSONRequestBody defines body for ApproveIpClaim for application/json ContentType.
+type ApproveIpClaimJSONRequestBody = AdminReasonRequest
+
+// LiftIpClaimJSONRequestBody defines body for LiftIpClaim for application/json ContentType.
+type LiftIpClaimJSONRequestBody = AdminReasonRequest
+
+// UnapproveIpClaimJSONRequestBody defines body for UnapproveIpClaim for application/json ContentType.
+type UnapproveIpClaimJSONRequestBody = AdminReasonRequest
+
+// SetTenantPlanJSONRequestBody defines body for SetTenantPlan for application/json ContentType.
+type SetTenantPlanJSONRequestBody = SetTenantPlanRequest
+
+// UnlockProfileJSONRequestBody defines body for UnlockProfile for application/json ContentType.
+type UnlockProfileJSONRequestBody = AdminReasonRequest
+
 // ReissueOneTimePasswordJSONRequestBody defines body for ReissueOneTimePassword for application/json ContentType.
 type ReissueOneTimePasswordJSONRequestBody = Empty
+
+// LogoutUserJSONRequestBody defines body for LogoutUser for application/json ContentType.
+type LogoutUserJSONRequestBody = LogoutUserRequest
+
+// ResetUserJSONRequestBody defines body for ResetUser for application/json ContentType.
+type ResetUserJSONRequestBody = ResetUserRequest
+
+// ActivateTenantJSONRequestBody defines body for ActivateTenant for application/json ContentType.
+type ActivateTenantJSONRequestBody = AdminReasonRequest
+
+// DeleteTenantJSONRequestBody defines body for DeleteTenant for application/json ContentType.
+type DeleteTenantJSONRequestBody = DeleteTenantRequest
+
+// SuspendTenantJSONRequestBody defines body for SuspendTenant for application/json ContentType.
+type SuspendTenantJSONRequestBody = SuspendTenantRequest
+
+// UndeleteTenantJSONRequestBody defines body for UndeleteTenant for application/json ContentType.
+type UndeleteTenantJSONRequestBody = AdminReasonRequest
 
 // SetUpdateEnabledJSONRequestBody defines body for SetUpdateEnabled for application/json ContentType.
 type SetUpdateEnabledJSONRequestBody = UpdateEnabledRequest
@@ -4518,6 +6289,21 @@ type ServerInterface interface {
 	// AckAlert Resolve an alert
 	// (POST /alerts/{id}/ack)
 	AckAlert(w http.ResponseWriter, r *http.Request, id Id)
+	// ListAdminAnnouncements Announcements by state (p7-admin-ops 8.1)
+	// (GET /announcements)
+	ListAdminAnnouncements(w http.ResponseWriter, r *http.Request, params ListAdminAnnouncementsParams)
+	// CreateAnnouncement Make an announcement (p7-admin-ops 8.1)
+	// (POST /announcements)
+	CreateAnnouncement(w http.ResponseWriter, r *http.Request)
+	// AnnouncementReach How many tenants an audience reaches (p7-admin-ops 8.1)
+	// (GET /announcements/reach)
+	AnnouncementReach(w http.ResponseWriter, r *http.Request, params AnnouncementReachParams)
+	// UpdateAnnouncement Change an announcement (p7-admin-ops 8.1)
+	// (PUT /announcements/{id})
+	UpdateAnnouncement(w http.ResponseWriter, r *http.Request, id Id)
+	// CancelAnnouncement Cancel an announcement (p7-admin-ops 8.1)
+	// (POST /announcements/{id}:cancel)
+	CancelAnnouncement(w http.ResponseWriter, r *http.Request, id Id)
 	// ListAudit The admin audit log, newest first
 	// (GET /audit)
 	ListAudit(w http.ResponseWriter, r *http.Request, params ListAuditParams)
@@ -4650,6 +6436,12 @@ type ServerInterface interface {
 	// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
 	// (POST /certificates:issue)
 	IssueCertificate(w http.ResponseWriter, r *http.Request)
+	// ListErasures Account erasures and their steps (p7-admin-ops 5.5)
+	// (GET /erasures)
+	ListErasures(w http.ResponseWriter, r *http.Request, params ListErasuresParams)
+	// ListAdminFeedback The feedback inbox (p7-admin-ops 8.2)
+	// (GET /feedback)
+	ListAdminFeedback(w http.ResponseWriter, r *http.Request, params ListAdminFeedbackParams)
 	// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
 	// (GET /free-dns/counters)
 	ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams)
@@ -4662,6 +6454,15 @@ type ServerInterface interface {
 	// RevokeInvite Revoke an unused invite
 	// (DELETE /invites/{id})
 	RevokeInvite(w http.ResponseWriter, r *http.Request, id Id)
+	// RenewInvite Make a new link for a pending or expired invite (p7-admin-ops 5.6)
+	// (POST /invites/{id}:renew)
+	RenewInvite(w http.ResponseWriter, r *http.Request, id Id)
+	// ListIpClaims Claims for the admin's page (p7-admin-ops 6.1)
+	// (GET /ip-claims)
+	ListIpClaims(w http.ResponseWriter, r *http.Request, params ListIpClaimsParams)
+	// SuspendIpClaims Suspend up to 200 claims, each in its own transaction (p7-admin-ops 6.3)
+	// (POST /ip-claims:suspend)
+	SuspendIpClaims(w http.ResponseWriter, r *http.Request)
 	// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
 	// (GET /locations)
 	ListLocations(w http.ResponseWriter, r *http.Request)
@@ -4746,6 +6547,12 @@ type ServerInterface interface {
 	// RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
 	// (POST /nodes/{id}:revoke)
 	RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams)
+	// GetOpsBackup The backup page (p7-admin-ops 9.11)
+	// (GET /ops/backup)
+	GetOpsBackup(w http.ResponseWriter, r *http.Request)
+	// GetOpsUpgrade The upgrade page (p7-admin-ops 10.7)
+	// (GET /ops/upgrade)
+	GetOpsUpgrade(w http.ResponseWriter, r *http.Request)
 	// GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
 	// (GET /overview)
 	GetOverview(w http.ResponseWriter, r *http.Request)
@@ -4761,6 +6568,21 @@ type ServerInterface interface {
 	// UpdatePair Change the members of a pair (p4-nodes 9.2)
 	// (PUT /pairs/{id})
 	UpdatePair(w http.ResponseWriter, r *http.Request, id Id)
+	// ListPlans Plans with the number of tenants on each (p7-admin-ops 7.1)
+	// (GET /plans)
+	ListPlans(w http.ResponseWriter, r *http.Request)
+	// CreatePlan Make a plan (p7-admin-ops 7.1)
+	// (POST /plans)
+	CreatePlan(w http.ResponseWriter, r *http.Request)
+	// DeletePlan Delete a plan (p7-admin-ops 7.1)
+	// (DELETE /plans/{id})
+	DeletePlan(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdatePlan Change a plan (p7-admin-ops 7.1)
+	// (PUT /plans/{id})
+	UpdatePlan(w http.ResponseWriter, r *http.Request, id Id)
+	// MakeDefaultPlan Make a plan the default (p7-admin-ops 7.1)
+	// (POST /plans/{id}:make-default)
+	MakeDefaultPlan(w http.ResponseWriter, r *http.Request, id Id)
 	// GetAcmeSettings The ACME switch, CA, accounts and host records (p6-ops 5.2, 5.6, 10.1)
 	// (GET /settings/acme)
 	GetAcmeSettings(w http.ResponseWriter, r *http.Request)
@@ -4785,6 +6607,12 @@ type ServerInterface interface {
 	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
 	// (PUT /settings/global-pair)
 	PutGlobalPair(w http.ResponseWriter, r *http.Request)
+	// GetMaintenance The analytics maintenance banner (p7-admin-ops 8.3)
+	// (GET /settings/maintenance)
+	GetMaintenance(w http.ResponseWriter, r *http.Request)
+	// PutMaintenance Turn the analytics maintenance banner on or off (p7-admin-ops 8.3)
+	// (PUT /settings/maintenance)
+	PutMaintenance(w http.ResponseWriter, r *http.Request)
 	// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
 	// (GET /settings/proxy)
 	GetProxySettings(w http.ResponseWriter, r *http.Request)
@@ -4842,9 +6670,60 @@ type ServerInterface interface {
 	// PutSmsTemplate Change the text of a template
 	// (PUT /sms/templates/{key}/{locale})
 	PutSmsTemplate(w http.ResponseWriter, r *http.Request, key TemplateKey, locale PutSmsTemplateParamsLocale)
+	// GetTenant One user's account as the support page shows it (p7-admin-ops 5.1)
+	// (GET /tenants/{tenant_id})
+	GetTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	// SetEndpointHold Hold or release one Endpoint (p7-admin-ops 5.2)
+	// (PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold)
+	SetEndpointHold(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId)
+	// SetTenantEntitlements Set a user's own limits (p7-admin-ops 7.2)
+	// (PUT /tenants/{tenant_id}/entitlements)
+	SetTenantEntitlements(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	// GetAdminFeedback One feedback item with its context (p7-admin-ops 8.2)
+	// (GET /tenants/{tenant_id}/feedback/{feedback_id})
+	GetAdminFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId)
+	// SetFeedbackStatus Move a feedback item between states (p7-admin-ops 8.2)
+	// (PUT /tenants/{tenant_id}/feedback/{feedback_id})
+	SetFeedbackStatus(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId)
+	// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
+	// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
+	ReplyFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId)
+	// ApproveIpClaim Approve a wide claim (p7-admin-ops 6.2)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve)
+	ApproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
+	// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
+	LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
+	// UnapproveIpClaim Take back the approval of a claim (p7-admin-ops 6.2)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove)
+	UnapproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
+	// SetTenantPlan Move a user to a plan (p7-admin-ops 7.2)
+	// (PUT /tenants/{tenant_id}/plan)
+	SetTenantPlan(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	// UnlockProfile Remove the lock of a profile (p7-admin-ops 5.7, T-143)
+	// (POST /tenants/{tenant_id}/profiles/{profile_id}:unlock)
+	UnlockProfile(w http.ResponseWriter, r *http.Request, tenantId TenantId, profileId ProfileId)
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams)
+	// LogoutUser End every session of a user (p7-admin-ops 5.4)
+	// (POST /tenants/{tenant_id}/users/{user_id}:logout)
+	LogoutUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId)
+	// ResetUser Reset a user's password, TOTP or passkeys (p7-admin-ops 5.3)
+	// (POST /tenants/{tenant_id}/users/{user_id}:reset)
+	ResetUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId)
+	// ActivateTenant Activate a suspended account (p7-admin-ops 5.2)
+	// (POST /tenants/{tenant_id}:activate)
+	ActivateTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	// DeleteTenant Start the deletion of an account (p7-admin-ops 5.5)
+	// (POST /tenants/{tenant_id}:delete)
+	DeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId, params DeleteTenantParams)
+	// SuspendTenant Suspend an account (p7-admin-ops 5.2)
+	// (POST /tenants/{tenant_id}:suspend)
+	SuspendTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	// UndeleteTenant Take back an admin's deletion (p7-admin-ops 5.5)
+	// (POST /tenants/{tenant_id}:undelete)
+	UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId)
 	// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
 	// (GET /trust)
 	GetTrust(w http.ResponseWriter, r *http.Request)
@@ -4911,6 +6790,36 @@ func (_ Unimplemented) ListAlerts(w http.ResponseWriter, r *http.Request, params
 // AckAlert Resolve an alert
 // (POST /alerts/{id}/ack)
 func (_ Unimplemented) AckAlert(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAdminAnnouncements Announcements by state (p7-admin-ops 8.1)
+// (GET /announcements)
+func (_ Unimplemented) ListAdminAnnouncements(w http.ResponseWriter, r *http.Request, params ListAdminAnnouncementsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateAnnouncement Make an announcement (p7-admin-ops 8.1)
+// (POST /announcements)
+func (_ Unimplemented) CreateAnnouncement(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AnnouncementReach How many tenants an audience reaches (p7-admin-ops 8.1)
+// (GET /announcements/reach)
+func (_ Unimplemented) AnnouncementReach(w http.ResponseWriter, r *http.Request, params AnnouncementReachParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateAnnouncement Change an announcement (p7-admin-ops 8.1)
+// (PUT /announcements/{id})
+func (_ Unimplemented) UpdateAnnouncement(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelAnnouncement Cancel an announcement (p7-admin-ops 8.1)
+// (POST /announcements/{id}:cancel)
+func (_ Unimplemented) CancelAnnouncement(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5178,6 +7087,18 @@ func (_ Unimplemented) IssueCertificate(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListErasures Account erasures and their steps (p7-admin-ops 5.5)
+// (GET /erasures)
+func (_ Unimplemented) ListErasures(w http.ResponseWriter, r *http.Request, params ListErasuresParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAdminFeedback The feedback inbox (p7-admin-ops 8.2)
+// (GET /feedback)
+func (_ Unimplemented) ListAdminFeedback(w http.ResponseWriter, r *http.Request, params ListAdminFeedbackParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
 // (GET /free-dns/counters)
 func (_ Unimplemented) ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams) {
@@ -5199,6 +7120,24 @@ func (_ Unimplemented) CreateInvite(w http.ResponseWriter, r *http.Request) {
 // RevokeInvite Revoke an unused invite
 // (DELETE /invites/{id})
 func (_ Unimplemented) RevokeInvite(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RenewInvite Make a new link for a pending or expired invite (p7-admin-ops 5.6)
+// (POST /invites/{id}:renew)
+func (_ Unimplemented) RenewInvite(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListIpClaims Claims for the admin's page (p7-admin-ops 6.1)
+// (GET /ip-claims)
+func (_ Unimplemented) ListIpClaims(w http.ResponseWriter, r *http.Request, params ListIpClaimsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SuspendIpClaims Suspend up to 200 claims, each in its own transaction (p7-admin-ops 6.3)
+// (POST /ip-claims:suspend)
+func (_ Unimplemented) SuspendIpClaims(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5370,6 +7309,18 @@ func (_ Unimplemented) RevokeNode(w http.ResponseWriter, r *http.Request, id Id,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetOpsBackup The backup page (p7-admin-ops 9.11)
+// (GET /ops/backup)
+func (_ Unimplemented) GetOpsBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOpsUpgrade The upgrade page (p7-admin-ops 10.7)
+// (GET /ops/upgrade)
+func (_ Unimplemented) GetOpsUpgrade(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
 // (GET /overview)
 func (_ Unimplemented) GetOverview(w http.ResponseWriter, r *http.Request) {
@@ -5397,6 +7348,36 @@ func (_ Unimplemented) DeletePair(w http.ResponseWriter, r *http.Request, id Id)
 // UpdatePair Change the members of a pair (p4-nodes 9.2)
 // (PUT /pairs/{id})
 func (_ Unimplemented) UpdatePair(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPlans Plans with the number of tenants on each (p7-admin-ops 7.1)
+// (GET /plans)
+func (_ Unimplemented) ListPlans(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreatePlan Make a plan (p7-admin-ops 7.1)
+// (POST /plans)
+func (_ Unimplemented) CreatePlan(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeletePlan Delete a plan (p7-admin-ops 7.1)
+// (DELETE /plans/{id})
+func (_ Unimplemented) DeletePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdatePlan Change a plan (p7-admin-ops 7.1)
+// (PUT /plans/{id})
+func (_ Unimplemented) UpdatePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// MakeDefaultPlan Make a plan the default (p7-admin-ops 7.1)
+// (POST /plans/{id}:make-default)
+func (_ Unimplemented) MakeDefaultPlan(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5445,6 +7426,18 @@ func (_ Unimplemented) PutFreeDnsSettings(w http.ResponseWriter, r *http.Request
 // PutGlobalPair Switch the global pair (p4-nodes 9.2)
 // (PUT /settings/global-pair)
 func (_ Unimplemented) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetMaintenance The analytics maintenance banner (p7-admin-ops 8.3)
+// (GET /settings/maintenance)
+func (_ Unimplemented) GetMaintenance(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutMaintenance Turn the analytics maintenance banner on or off (p7-admin-ops 8.3)
+// (PUT /settings/maintenance)
+func (_ Unimplemented) PutMaintenance(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5562,9 +7555,111 @@ func (_ Unimplemented) PutSmsTemplate(w http.ResponseWriter, r *http.Request, ke
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetTenant One user's account as the support page shows it (p7-admin-ops 5.1)
+// (GET /tenants/{tenant_id})
+func (_ Unimplemented) GetTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetEndpointHold Hold or release one Endpoint (p7-admin-ops 5.2)
+// (PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold)
+func (_ Unimplemented) SetEndpointHold(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetTenantEntitlements Set a user's own limits (p7-admin-ops 7.2)
+// (PUT /tenants/{tenant_id}/entitlements)
+func (_ Unimplemented) SetTenantEntitlements(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAdminFeedback One feedback item with its context (p7-admin-ops 8.2)
+// (GET /tenants/{tenant_id}/feedback/{feedback_id})
+func (_ Unimplemented) GetAdminFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetFeedbackStatus Move a feedback item between states (p7-admin-ops 8.2)
+// (PUT /tenants/{tenant_id}/feedback/{feedback_id})
+func (_ Unimplemented) SetFeedbackStatus(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
+// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
+func (_ Unimplemented) ReplyFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ApproveIpClaim Approve a wide claim (p7-admin-ops 6.2)
+// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve)
+func (_ Unimplemented) ApproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
+// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
+func (_ Unimplemented) LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnapproveIpClaim Take back the approval of a claim (p7-admin-ops 6.2)
+// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove)
+func (_ Unimplemented) UnapproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetTenantPlan Move a user to a plan (p7-admin-ops 7.2)
+// (PUT /tenants/{tenant_id}/plan)
+func (_ Unimplemented) SetTenantPlan(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnlockProfile Remove the lock of a profile (p7-admin-ops 5.7, T-143)
+// (POST /tenants/{tenant_id}/profiles/{profile_id}:unlock)
+func (_ Unimplemented) UnlockProfile(w http.ResponseWriter, r *http.Request, tenantId TenantId, profileId ProfileId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ReissueOneTimePassword Issue a user a new one-time password (T-536)
 // (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// LogoutUser End every session of a user (p7-admin-ops 5.4)
+// (POST /tenants/{tenant_id}/users/{user_id}:logout)
+func (_ Unimplemented) LogoutUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ResetUser Reset a user's password, TOTP or passkeys (p7-admin-ops 5.3)
+// (POST /tenants/{tenant_id}/users/{user_id}:reset)
+func (_ Unimplemented) ResetUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ActivateTenant Activate a suspended account (p7-admin-ops 5.2)
+// (POST /tenants/{tenant_id}:activate)
+func (_ Unimplemented) ActivateTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteTenant Start the deletion of an account (p7-admin-ops 5.5)
+// (POST /tenants/{tenant_id}:delete)
+func (_ Unimplemented) DeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId, params DeleteTenantParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SuspendTenant Suspend an account (p7-admin-ops 5.2)
+// (POST /tenants/{tenant_id}:suspend)
+func (_ Unimplemented) SuspendTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndeleteTenant Take back an admin's deletion (p7-admin-ops 5.5)
+// (POST /tenants/{tenant_id}:undelete)
+func (_ Unimplemented) UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5804,6 +7899,190 @@ func (siw *ServerInterfaceWrapper) AckAlert(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AckAlert(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAdminAnnouncements operation middleware
+func (siw *ServerInterfaceWrapper) ListAdminAnnouncements(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAdminAnnouncementsParams
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAdminAnnouncements(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAnnouncement operation middleware
+func (siw *ServerInterfaceWrapper) CreateAnnouncement(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAnnouncement(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AnnouncementReach operation middleware
+func (siw *ServerInterfaceWrapper) AnnouncementReach(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AnnouncementReachParams
+
+	// ------------- Required query parameter "audience" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "audience", r.URL.Query(), &params.Audience, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "audience"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "audience", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "plan_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "plan_id", r.URL.Query(), &params.PlanId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "plan_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "plan_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tenant_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tenant_id", r.URL.Query(), &params.TenantId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tenant_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AnnouncementReach(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAnnouncement operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAnnouncement(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAnnouncement(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelAnnouncement operation middleware
+func (siw *ServerInterfaceWrapper) CancelAnnouncement(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAnnouncement(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7029,6 +9308,150 @@ func (siw *ServerInterfaceWrapper) IssueCertificate(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListErasures operation middleware
+func (siw *ServerInterfaceWrapper) ListErasures(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListErasuresParams
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListErasures(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAdminFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ListAdminFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAdminFeedbackParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tenant_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tenant_id", r.URL.Query(), &params.TenantId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tenant_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAdminFeedback(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListFreeDnsCounters operation middleware
 func (siw *ServerInterfaceWrapper) ListFreeDnsCounters(w http.ResponseWriter, r *http.Request) {
 
@@ -7123,6 +9546,19 @@ func (siw *ServerInterfaceWrapper) ListInvites(w http.ResponseWriter, r *http.Re
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListInvitesParams
 
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "cursor" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -7191,6 +9627,118 @@ func (siw *ServerInterfaceWrapper) RevokeInvite(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeInvite(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenewInvite operation middleware
+func (siw *ServerInterfaceWrapper) RenewInvite(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewInvite(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListIpClaims operation middleware
+func (siw *ServerInterfaceWrapper) ListIpClaims(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListIpClaimsParams
+
+	// ------------- Optional query parameter "view" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "view", r.URL.Query(), &params.View, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "view"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "view", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tenant_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tenant_id", r.URL.Query(), &params.TenantId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tenant_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListIpClaims(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuspendIpClaims operation middleware
+func (siw *ServerInterfaceWrapper) SuspendIpClaims(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendIpClaims(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7949,6 +10497,34 @@ func (siw *ServerInterfaceWrapper) RevokeNode(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetOpsBackup operation middleware
+func (siw *ServerInterfaceWrapper) GetOpsBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOpsBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOpsUpgrade operation middleware
+func (siw *ServerInterfaceWrapper) GetOpsUpgrade(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOpsUpgrade(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOverview operation middleware
 func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Request) {
 
@@ -8066,6 +10642,112 @@ func (siw *ServerInterfaceWrapper) UpdatePair(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdatePair(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlans operation middleware
+func (siw *ServerInterfaceWrapper) ListPlans(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlans(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreatePlan operation middleware
+func (siw *ServerInterfaceWrapper) CreatePlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreatePlan(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeletePlan operation middleware
+func (siw *ServerInterfaceWrapper) DeletePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeletePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePlan operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MakeDefaultPlan operation middleware
+func (siw *ServerInterfaceWrapper) MakeDefaultPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MakeDefaultPlan(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8205,6 +10887,34 @@ func (siw *ServerInterfaceWrapper) PutGlobalPair(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutGlobalPair(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMaintenance operation middleware
+func (siw *ServerInterfaceWrapper) GetMaintenance(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMaintenance(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMaintenance operation middleware
+func (siw *ServerInterfaceWrapper) PutMaintenance(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMaintenance(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8651,6 +11361,364 @@ func (siw *ServerInterfaceWrapper) PutSmsTemplate(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetTenant operation middleware
+func (siw *ServerInterfaceWrapper) GetTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTenant(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetEndpointHold operation middleware
+func (siw *ServerInterfaceWrapper) SetEndpointHold(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "endpoint_id" -------------
+	var endpointId EndpointId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "endpoint_id", chi.URLParam(r, "endpoint_id"), &endpointId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "endpoint_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetEndpointHold(w, r, tenantId, endpointId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetTenantEntitlements operation middleware
+func (siw *ServerInterfaceWrapper) SetTenantEntitlements(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetTenantEntitlements(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminFeedback operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback_id" -------------
+	var feedbackId FeedbackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback_id", chi.URLParam(r, "feedback_id"), &feedbackId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminFeedback(w, r, tenantId, feedbackId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetFeedbackStatus operation middleware
+func (siw *ServerInterfaceWrapper) SetFeedbackStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback_id" -------------
+	var feedbackId FeedbackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback_id", chi.URLParam(r, "feedback_id"), &feedbackId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetFeedbackStatus(w, r, tenantId, feedbackId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplyFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ReplyFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "feedback_id" -------------
+	var feedbackId FeedbackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "feedback_id", chi.URLParam(r, "feedback_id"), &feedbackId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "feedback_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplyFeedback(w, r, tenantId, feedbackId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveIpClaim operation middleware
+func (siw *ServerInterfaceWrapper) ApproveIpClaim(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claim_id" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claim_id", chi.URLParam(r, "claim_id"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claim_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveIpClaim(w, r, tenantId, claimId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// LiftIpClaim operation middleware
+func (siw *ServerInterfaceWrapper) LiftIpClaim(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claim_id" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claim_id", chi.URLParam(r, "claim_id"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claim_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LiftIpClaim(w, r, tenantId, claimId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnapproveIpClaim operation middleware
+func (siw *ServerInterfaceWrapper) UnapproveIpClaim(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claim_id" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claim_id", chi.URLParam(r, "claim_id"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claim_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnapproveIpClaim(w, r, tenantId, claimId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetTenantPlan operation middleware
+func (siw *ServerInterfaceWrapper) SetTenantPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetTenantPlan(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnlockProfile operation middleware
+func (siw *ServerInterfaceWrapper) UnlockProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "profile_id" -------------
+	var profileId ProfileId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile_id", chi.URLParam(r, "profile_id"), &profileId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnlockProfile(w, r, tenantId, profileId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReissueOneTimePassword operation middleware
 func (siw *ServerInterfaceWrapper) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request) {
 
@@ -8701,6 +11769,204 @@ func (siw *ServerInterfaceWrapper) ReissueOneTimePassword(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReissueOneTimePassword(w, r, tenantId, userId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// LogoutUser operation middleware
+func (siw *ServerInterfaceWrapper) LogoutUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "user_id" -------------
+	var userId UserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user_id", chi.URLParam(r, "user_id"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LogoutUser(w, r, tenantId, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetUser operation middleware
+func (siw *ServerInterfaceWrapper) ResetUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "user_id" -------------
+	var userId UserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user_id", chi.URLParam(r, "user_id"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetUser(w, r, tenantId, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ActivateTenant operation middleware
+func (siw *ServerInterfaceWrapper) ActivateTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ActivateTenant(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteTenant operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTenantParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteTenant(w, r, tenantId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuspendTenant operation middleware
+func (siw *ServerInterfaceWrapper) SuspendTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendTenant(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndeleteTenant operation middleware
+func (siw *ServerInterfaceWrapper) UndeleteTenant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndeleteTenant(w, r, tenantId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8808,6 +12074,71 @@ func (siw *ServerInterfaceWrapper) ListUsers(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "plan_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "plan_id", r.URL.Query(), &params.PlanId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "plan_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "plan_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "held" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "held", r.URL.Query(), &params.Held, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "held"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "held", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "erasing" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "erasing", r.URL.Query(), &params.Erasing, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "erasing"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "erasing", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
 		}
 		return
 	}
@@ -9481,6 +12812,114 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/catalog/geoip/lookup", wrapper.LookupCatalogGeoip)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/tenants/{tenant_id}", wrapper.GetTenant)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}:suspend", wrapper.SuspendTenant)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}:activate", wrapper.ActivateTenant)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/tenants/{tenant_id}/endpoints/{endpoint_id}/hold", wrapper.SetEndpointHold)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/users/{user_id}:reset", wrapper.ResetUser)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/users/{user_id}:logout", wrapper.LogoutUser)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}:delete", wrapper.DeleteTenant)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}:undelete", wrapper.UndeleteTenant)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/profiles/{profile_id}:unlock", wrapper.UnlockProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/erasures", wrapper.ListErasures)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/invites/{id}:renew", wrapper.RenewInvite)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/ip-claims", wrapper.ListIpClaims)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:approve", wrapper.ApproveIpClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:unapprove", wrapper.UnapproveIpClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:lift", wrapper.LiftIpClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/ip-claims:suspend", wrapper.SuspendIpClaims)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/plans", wrapper.ListPlans)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans", wrapper.CreatePlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/plans/{id}", wrapper.DeletePlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/plans/{id}", wrapper.UpdatePlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans/{id}:make-default", wrapper.MakeDefaultPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/tenants/{tenant_id}/plan", wrapper.SetTenantPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/tenants/{tenant_id}/entitlements", wrapper.SetTenantEntitlements)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/announcements", wrapper.ListAdminAnnouncements)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/announcements", wrapper.CreateAnnouncement)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/announcements/reach", wrapper.AnnouncementReach)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/announcements/{id}", wrapper.UpdateAnnouncement)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/announcements/{id}:cancel", wrapper.CancelAnnouncement)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/maintenance", wrapper.GetMaintenance)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/maintenance", wrapper.PutMaintenance)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/feedback", wrapper.ListAdminFeedback)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/tenants/{tenant_id}/feedback/{feedback_id}", wrapper.GetAdminFeedback)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/tenants/{tenant_id}/feedback/{feedback_id}", wrapper.SetFeedbackStatus)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/feedback/{feedback_id}:reply", wrapper.ReplyFeedback)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/ops/backup", wrapper.GetOpsBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/ops/upgrade", wrapper.GetOpsUpgrade)
+	})
 
 	return r
 }
@@ -9705,6 +13144,222 @@ type AckAlertdefaultJSONResponse struct {
 }
 
 func (response AckAlertdefaultJSONResponse) VisitAckAlertResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminAnnouncementsRequestObject struct {
+	Params ListAdminAnnouncementsParams
+}
+
+type ListAdminAnnouncementsResponseObject interface {
+	VisitListAdminAnnouncementsResponse(w http.ResponseWriter) error
+}
+
+type ListAdminAnnouncements200JSONResponse AdminAnnouncementPage
+
+func (response ListAdminAnnouncements200JSONResponse) VisitListAdminAnnouncementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminAnnouncementsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListAdminAnnouncementsdefaultJSONResponse) VisitListAdminAnnouncementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAnnouncementRequestObject struct {
+	Body *CreateAnnouncementJSONRequestBody
+}
+
+type CreateAnnouncementResponseObject interface {
+	VisitCreateAnnouncementResponse(w http.ResponseWriter) error
+}
+
+type CreateAnnouncement201JSONResponse AdminAnnouncement
+
+func (response CreateAnnouncement201JSONResponse) VisitCreateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAnnouncementdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreateAnnouncementdefaultJSONResponse) VisitCreateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AnnouncementReachRequestObject struct {
+	Params AnnouncementReachParams
+}
+
+type AnnouncementReachResponseObject interface {
+	VisitAnnouncementReachResponse(w http.ResponseWriter) error
+}
+
+type AnnouncementReach200JSONResponse AnnouncementReach
+
+func (response AnnouncementReach200JSONResponse) VisitAnnouncementReachResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AnnouncementReachdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response AnnouncementReachdefaultJSONResponse) VisitAnnouncementReachResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAnnouncementRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateAnnouncementJSONRequestBody
+}
+
+type UpdateAnnouncementResponseObject interface {
+	VisitUpdateAnnouncementResponse(w http.ResponseWriter) error
+}
+
+type UpdateAnnouncement200JSONResponse AdminAnnouncement
+
+func (response UpdateAnnouncement200JSONResponse) VisitUpdateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAnnouncementdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UpdateAnnouncementdefaultJSONResponse) VisitUpdateAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelAnnouncementRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type CancelAnnouncementResponseObject interface {
+	VisitCancelAnnouncementResponse(w http.ResponseWriter) error
+}
+
+type CancelAnnouncement200JSONResponse AdminAnnouncement
+
+func (response CancelAnnouncement200JSONResponse) VisitCancelAnnouncementResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelAnnouncementdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CancelAnnouncementdefaultJSONResponse) VisitCancelAnnouncementResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -11653,6 +15308,92 @@ func (response IssueCertificatedefaultJSONResponse) VisitIssueCertificateRespons
 	return err
 }
 
+type ListErasuresRequestObject struct {
+	Params ListErasuresParams
+}
+
+type ListErasuresResponseObject interface {
+	VisitListErasuresResponse(w http.ResponseWriter) error
+}
+
+type ListErasures200JSONResponse AdminErasurePage
+
+func (response ListErasures200JSONResponse) VisitListErasuresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListErasuresdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListErasuresdefaultJSONResponse) VisitListErasuresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminFeedbackRequestObject struct {
+	Params ListAdminFeedbackParams
+}
+
+type ListAdminFeedbackResponseObject interface {
+	VisitListAdminFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ListAdminFeedback200JSONResponse AdminFeedbackPage
+
+func (response ListAdminFeedback200JSONResponse) VisitListAdminFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminFeedbackdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListAdminFeedbackdefaultJSONResponse) VisitListAdminFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListFreeDnsCountersRequestObject struct {
 	Params ListFreeDnsCountersParams
 }
@@ -11805,6 +15546,135 @@ type RevokeInvitedefaultJSONResponse struct {
 }
 
 func (response RevokeInvitedefaultJSONResponse) VisitRevokeInviteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewInviteRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type RenewInviteResponseObject interface {
+	VisitRenewInviteResponse(w http.ResponseWriter) error
+}
+
+type RenewInvite201JSONResponse InviteCreated
+
+func (response RenewInvite201JSONResponse) VisitRenewInviteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewInvitedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RenewInvitedefaultJSONResponse) VisitRenewInviteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListIpClaimsRequestObject struct {
+	Params ListIpClaimsParams
+}
+
+type ListIpClaimsResponseObject interface {
+	VisitListIpClaimsResponse(w http.ResponseWriter) error
+}
+
+type ListIpClaims200JSONResponse AdminIpClaimPage
+
+func (response ListIpClaims200JSONResponse) VisitListIpClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListIpClaimsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListIpClaimsdefaultJSONResponse) VisitListIpClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendIpClaimsRequestObject struct {
+	Body *SuspendIpClaimsJSONRequestBody
+}
+
+type SuspendIpClaimsResponseObject interface {
+	VisitSuspendIpClaimsResponse(w http.ResponseWriter) error
+}
+
+type SuspendIpClaims200JSONResponse SuspendIpClaimsResult
+
+func (response SuspendIpClaims200JSONResponse) VisitSuspendIpClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendIpClaimsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SuspendIpClaimsdefaultJSONResponse) VisitSuspendIpClaimsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -12998,6 +16868,90 @@ func (response RevokeNodedefaultJSONResponse) VisitRevokeNodeResponse(w http.Res
 	return err
 }
 
+type GetOpsBackupRequestObject struct {
+}
+
+type GetOpsBackupResponseObject interface {
+	VisitGetOpsBackupResponse(w http.ResponseWriter) error
+}
+
+type GetOpsBackup200JSONResponse BackupView
+
+func (response GetOpsBackup200JSONResponse) VisitGetOpsBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOpsBackupdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetOpsBackupdefaultJSONResponse) VisitGetOpsBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOpsUpgradeRequestObject struct {
+}
+
+type GetOpsUpgradeResponseObject interface {
+	VisitGetOpsUpgradeResponse(w http.ResponseWriter) error
+}
+
+type GetOpsUpgrade200JSONResponse UpgradeView
+
+func (response GetOpsUpgrade200JSONResponse) VisitGetOpsUpgradeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOpsUpgradedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetOpsUpgradedefaultJSONResponse) VisitGetOpsUpgradeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOverviewRequestObject struct {
 }
 
@@ -13193,6 +17147,215 @@ type UpdatePairdefaultJSONResponse struct {
 }
 
 func (response UpdatePairdefaultJSONResponse) VisitUpdatePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlansRequestObject struct {
+}
+
+type ListPlansResponseObject interface {
+	VisitListPlansResponse(w http.ResponseWriter) error
+}
+
+type ListPlans200JSONResponse PlanList
+
+func (response ListPlans200JSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlansdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListPlansdefaultJSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePlanRequestObject struct {
+	Body *CreatePlanJSONRequestBody
+}
+
+type CreatePlanResponseObject interface {
+	VisitCreatePlanResponse(w http.ResponseWriter) error
+}
+
+type CreatePlan201JSONResponse Plan
+
+func (response CreatePlan201JSONResponse) VisitCreatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePlandefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreatePlandefaultJSONResponse) VisitCreatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeletePlanResponseObject interface {
+	VisitDeletePlanResponse(w http.ResponseWriter) error
+}
+
+type DeletePlan204Response struct {
+}
+
+func (response DeletePlan204Response) VisitDeletePlanResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeletePlandefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeletePlandefaultJSONResponse) VisitDeletePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePlanRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdatePlanJSONRequestBody
+}
+
+type UpdatePlanResponseObject interface {
+	VisitUpdatePlanResponse(w http.ResponseWriter) error
+}
+
+type UpdatePlan200JSONResponse Plan
+
+func (response UpdatePlan200JSONResponse) VisitUpdatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePlandefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UpdatePlandefaultJSONResponse) VisitUpdatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeDefaultPlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type MakeDefaultPlanResponseObject interface {
+	VisitMakeDefaultPlanResponse(w http.ResponseWriter) error
+}
+
+type MakeDefaultPlan200JSONResponse Plan
+
+func (response MakeDefaultPlan200JSONResponse) VisitMakeDefaultPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeDefaultPlandefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response MakeDefaultPlandefaultJSONResponse) VisitMakeDefaultPlanResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -13534,6 +17697,91 @@ type PutGlobalPairdefaultJSONResponse struct {
 }
 
 func (response PutGlobalPairdefaultJSONResponse) VisitPutGlobalPairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMaintenanceRequestObject struct {
+}
+
+type GetMaintenanceResponseObject interface {
+	VisitGetMaintenanceResponse(w http.ResponseWriter) error
+}
+
+type GetMaintenance200JSONResponse MaintenanceSettings
+
+func (response GetMaintenance200JSONResponse) VisitGetMaintenanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMaintenancedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetMaintenancedefaultJSONResponse) VisitGetMaintenanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutMaintenanceRequestObject struct {
+	Body *PutMaintenanceJSONRequestBody
+}
+
+type PutMaintenanceResponseObject interface {
+	VisitPutMaintenanceResponse(w http.ResponseWriter) error
+}
+
+type PutMaintenance200JSONResponse MaintenanceSettings
+
+func (response PutMaintenance200JSONResponse) VisitPutMaintenanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutMaintenancedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutMaintenancedefaultJSONResponse) VisitPutMaintenanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -14367,6 +18615,490 @@ func (response PutSmsTemplatedefaultJSONResponse) VisitPutSmsTemplateResponse(w 
 	return err
 }
 
+type GetTenantRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+}
+
+type GetTenantResponseObject interface {
+	VisitGetTenantResponse(w http.ResponseWriter) error
+}
+
+type GetTenant200JSONResponse TenantView
+
+func (response GetTenant200JSONResponse) VisitGetTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTenantdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetTenantdefaultJSONResponse) VisitGetTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEndpointHoldRequestObject struct {
+	TenantId   TenantId   `json:"tenant_id"`
+	EndpointId EndpointId `json:"endpoint_id"`
+	Body       *SetEndpointHoldJSONRequestBody
+}
+
+type SetEndpointHoldResponseObject interface {
+	VisitSetEndpointHoldResponse(w http.ResponseWriter) error
+}
+
+type SetEndpointHold200JSONResponse AdminEndpointRow
+
+func (response SetEndpointHold200JSONResponse) VisitSetEndpointHoldResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEndpointHolddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetEndpointHolddefaultJSONResponse) VisitSetEndpointHoldResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantEntitlementsRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	Body     *SetTenantEntitlementsJSONRequestBody
+}
+
+type SetTenantEntitlementsResponseObject interface {
+	VisitSetTenantEntitlementsResponse(w http.ResponseWriter) error
+}
+
+type SetTenantEntitlements200JSONResponse TenantView
+
+func (response SetTenantEntitlements200JSONResponse) VisitSetTenantEntitlementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantEntitlementsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetTenantEntitlementsdefaultJSONResponse) VisitSetTenantEntitlementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAdminFeedbackRequestObject struct {
+	TenantId   TenantId   `json:"tenant_id"`
+	FeedbackId FeedbackId `json:"feedback_id"`
+}
+
+type GetAdminFeedbackResponseObject interface {
+	VisitGetAdminFeedbackResponse(w http.ResponseWriter) error
+}
+
+type GetAdminFeedback200JSONResponse AdminFeedbackItem
+
+func (response GetAdminFeedback200JSONResponse) VisitGetAdminFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAdminFeedbackdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetAdminFeedbackdefaultJSONResponse) VisitGetAdminFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetFeedbackStatusRequestObject struct {
+	TenantId   TenantId   `json:"tenant_id"`
+	FeedbackId FeedbackId `json:"feedback_id"`
+	Body       *SetFeedbackStatusJSONRequestBody
+}
+
+type SetFeedbackStatusResponseObject interface {
+	VisitSetFeedbackStatusResponse(w http.ResponseWriter) error
+}
+
+type SetFeedbackStatus200JSONResponse AdminFeedbackItem
+
+func (response SetFeedbackStatus200JSONResponse) VisitSetFeedbackStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetFeedbackStatusdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetFeedbackStatusdefaultJSONResponse) VisitSetFeedbackStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplyFeedbackRequestObject struct {
+	TenantId   TenantId   `json:"tenant_id"`
+	FeedbackId FeedbackId `json:"feedback_id"`
+	Body       *ReplyFeedbackJSONRequestBody
+}
+
+type ReplyFeedbackResponseObject interface {
+	VisitReplyFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ReplyFeedback200JSONResponse AdminFeedbackItem
+
+func (response ReplyFeedback200JSONResponse) VisitReplyFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplyFeedbackdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ReplyFeedbackdefaultJSONResponse) VisitReplyFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveIpClaimRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	ClaimId  ClaimId  `json:"claim_id"`
+	Body     *ApproveIpClaimJSONRequestBody
+}
+
+type ApproveIpClaimResponseObject interface {
+	VisitApproveIpClaimResponse(w http.ResponseWriter) error
+}
+
+type ApproveIpClaim200JSONResponse AdminIpClaim
+
+func (response ApproveIpClaim200JSONResponse) VisitApproveIpClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveIpClaimdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ApproveIpClaimdefaultJSONResponse) VisitApproveIpClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LiftIpClaimRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	ClaimId  ClaimId  `json:"claim_id"`
+	Body     *LiftIpClaimJSONRequestBody
+}
+
+type LiftIpClaimResponseObject interface {
+	VisitLiftIpClaimResponse(w http.ResponseWriter) error
+}
+
+type LiftIpClaim200JSONResponse AdminIpClaim
+
+func (response LiftIpClaim200JSONResponse) VisitLiftIpClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LiftIpClaimdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response LiftIpClaimdefaultJSONResponse) VisitLiftIpClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnapproveIpClaimRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	ClaimId  ClaimId  `json:"claim_id"`
+	Body     *UnapproveIpClaimJSONRequestBody
+}
+
+type UnapproveIpClaimResponseObject interface {
+	VisitUnapproveIpClaimResponse(w http.ResponseWriter) error
+}
+
+type UnapproveIpClaim200JSONResponse AdminIpClaim
+
+func (response UnapproveIpClaim200JSONResponse) VisitUnapproveIpClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnapproveIpClaimdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UnapproveIpClaimdefaultJSONResponse) VisitUnapproveIpClaimResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlanRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	Body     *SetTenantPlanJSONRequestBody
+}
+
+type SetTenantPlanResponseObject interface {
+	VisitSetTenantPlanResponse(w http.ResponseWriter) error
+}
+
+type SetTenantPlan200JSONResponse TenantView
+
+func (response SetTenantPlan200JSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlandefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetTenantPlandefaultJSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlockProfileRequestObject struct {
+	TenantId  TenantId  `json:"tenant_id"`
+	ProfileId ProfileId `json:"profile_id"`
+	Body      *UnlockProfileJSONRequestBody
+}
+
+type UnlockProfileResponseObject interface {
+	VisitUnlockProfileResponse(w http.ResponseWriter) error
+}
+
+type UnlockProfile204Response struct {
+}
+
+func (response UnlockProfile204Response) VisitUnlockProfileResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UnlockProfiledefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UnlockProfiledefaultJSONResponse) VisitUnlockProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ReissueOneTimePasswordRequestObject struct {
 	TenantId openapi_types.UUID `json:"tenant_id"`
 	UserId   openapi_types.UUID `json:"user_id"`
@@ -14399,6 +19131,273 @@ type ReissueOneTimePassworddefaultJSONResponse struct {
 }
 
 func (response ReissueOneTimePassworddefaultJSONResponse) VisitReissueOneTimePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LogoutUserRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	UserId   UserId   `json:"user_id"`
+	Body     *LogoutUserJSONRequestBody
+}
+
+type LogoutUserResponseObject interface {
+	VisitLogoutUserResponse(w http.ResponseWriter) error
+}
+
+type LogoutUser200JSONResponse RevokedCounts
+
+func (response LogoutUser200JSONResponse) VisitLogoutUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LogoutUserdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response LogoutUserdefaultJSONResponse) VisitLogoutUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	UserId   UserId   `json:"user_id"`
+	Body     *ResetUserJSONRequestBody
+}
+
+type ResetUserResponseObject interface {
+	VisitResetUserResponse(w http.ResponseWriter) error
+}
+
+type ResetUser200JSONResponse UserResetResult
+
+func (response ResetUser200JSONResponse) VisitResetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ResetUserdefaultJSONResponse) VisitResetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ActivateTenantRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	Body     *ActivateTenantJSONRequestBody
+}
+
+type ActivateTenantResponseObject interface {
+	VisitActivateTenantResponse(w http.ResponseWriter) error
+}
+
+type ActivateTenant200JSONResponse TenantView
+
+func (response ActivateTenant200JSONResponse) VisitActivateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ActivateTenantdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ActivateTenantdefaultJSONResponse) VisitActivateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTenantRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	Params   DeleteTenantParams
+	Body     *DeleteTenantJSONRequestBody
+}
+
+type DeleteTenantResponseObject interface {
+	VisitDeleteTenantResponse(w http.ResponseWriter) error
+}
+
+type DeleteTenant202JSONResponse AdminErasure
+
+func (response DeleteTenant202JSONResponse) VisitDeleteTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTenantdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeleteTenantdefaultJSONResponse) VisitDeleteTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenantRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	Body     *SuspendTenantJSONRequestBody
+}
+
+type SuspendTenantResponseObject interface {
+	VisitSuspendTenantResponse(w http.ResponseWriter) error
+}
+
+type SuspendTenant200JSONResponse TenantView
+
+func (response SuspendTenant200JSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenantdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SuspendTenantdefaultJSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndeleteTenantRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	Body     *UndeleteTenantJSONRequestBody
+}
+
+type UndeleteTenantResponseObject interface {
+	VisitUndeleteTenantResponse(w http.ResponseWriter) error
+}
+
+type UndeleteTenant200JSONResponse TenantView
+
+func (response UndeleteTenant200JSONResponse) VisitUndeleteTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndeleteTenantdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UndeleteTenantdefaultJSONResponse) VisitUndeleteTenantResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -14912,6 +19911,21 @@ type StrictServerInterface interface {
 	// AckAlert Resolve an alert
 	// (POST /alerts/{id}/ack)
 	AckAlert(ctx context.Context, request AckAlertRequestObject) (AckAlertResponseObject, error)
+	// ListAdminAnnouncements Announcements by state (p7-admin-ops 8.1)
+	// (GET /announcements)
+	ListAdminAnnouncements(ctx context.Context, request ListAdminAnnouncementsRequestObject) (ListAdminAnnouncementsResponseObject, error)
+	// CreateAnnouncement Make an announcement (p7-admin-ops 8.1)
+	// (POST /announcements)
+	CreateAnnouncement(ctx context.Context, request CreateAnnouncementRequestObject) (CreateAnnouncementResponseObject, error)
+	// AnnouncementReach How many tenants an audience reaches (p7-admin-ops 8.1)
+	// (GET /announcements/reach)
+	AnnouncementReach(ctx context.Context, request AnnouncementReachRequestObject) (AnnouncementReachResponseObject, error)
+	// UpdateAnnouncement Change an announcement (p7-admin-ops 8.1)
+	// (PUT /announcements/{id})
+	UpdateAnnouncement(ctx context.Context, request UpdateAnnouncementRequestObject) (UpdateAnnouncementResponseObject, error)
+	// CancelAnnouncement Cancel an announcement (p7-admin-ops 8.1)
+	// (POST /announcements/{id}:cancel)
+	CancelAnnouncement(ctx context.Context, request CancelAnnouncementRequestObject) (CancelAnnouncementResponseObject, error)
 	// ListAudit The admin audit log, newest first
 	// (GET /audit)
 	ListAudit(ctx context.Context, request ListAuditRequestObject) (ListAuditResponseObject, error)
@@ -15044,6 +20058,12 @@ type StrictServerInterface interface {
 	// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
 	// (POST /certificates:issue)
 	IssueCertificate(ctx context.Context, request IssueCertificateRequestObject) (IssueCertificateResponseObject, error)
+	// ListErasures Account erasures and their steps (p7-admin-ops 5.5)
+	// (GET /erasures)
+	ListErasures(ctx context.Context, request ListErasuresRequestObject) (ListErasuresResponseObject, error)
+	// ListAdminFeedback The feedback inbox (p7-admin-ops 8.2)
+	// (GET /feedback)
+	ListAdminFeedback(ctx context.Context, request ListAdminFeedbackRequestObject) (ListAdminFeedbackResponseObject, error)
 	// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
 	// (GET /free-dns/counters)
 	ListFreeDnsCounters(ctx context.Context, request ListFreeDnsCountersRequestObject) (ListFreeDnsCountersResponseObject, error)
@@ -15056,6 +20076,15 @@ type StrictServerInterface interface {
 	// RevokeInvite Revoke an unused invite
 	// (DELETE /invites/{id})
 	RevokeInvite(ctx context.Context, request RevokeInviteRequestObject) (RevokeInviteResponseObject, error)
+	// RenewInvite Make a new link for a pending or expired invite (p7-admin-ops 5.6)
+	// (POST /invites/{id}:renew)
+	RenewInvite(ctx context.Context, request RenewInviteRequestObject) (RenewInviteResponseObject, error)
+	// ListIpClaims Claims for the admin's page (p7-admin-ops 6.1)
+	// (GET /ip-claims)
+	ListIpClaims(ctx context.Context, request ListIpClaimsRequestObject) (ListIpClaimsResponseObject, error)
+	// SuspendIpClaims Suspend up to 200 claims, each in its own transaction (p7-admin-ops 6.3)
+	// (POST /ip-claims:suspend)
+	SuspendIpClaims(ctx context.Context, request SuspendIpClaimsRequestObject) (SuspendIpClaimsResponseObject, error)
 	// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
 	// (GET /locations)
 	ListLocations(ctx context.Context, request ListLocationsRequestObject) (ListLocationsResponseObject, error)
@@ -15140,6 +20169,12 @@ type StrictServerInterface interface {
 	// RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
 	// (POST /nodes/{id}:revoke)
 	RevokeNode(ctx context.Context, request RevokeNodeRequestObject) (RevokeNodeResponseObject, error)
+	// GetOpsBackup The backup page (p7-admin-ops 9.11)
+	// (GET /ops/backup)
+	GetOpsBackup(ctx context.Context, request GetOpsBackupRequestObject) (GetOpsBackupResponseObject, error)
+	// GetOpsUpgrade The upgrade page (p7-admin-ops 10.7)
+	// (GET /ops/upgrade)
+	GetOpsUpgrade(ctx context.Context, request GetOpsUpgradeRequestObject) (GetOpsUpgradeResponseObject, error)
 	// GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
 	// (GET /overview)
 	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
@@ -15155,6 +20190,21 @@ type StrictServerInterface interface {
 	// UpdatePair Change the members of a pair (p4-nodes 9.2)
 	// (PUT /pairs/{id})
 	UpdatePair(ctx context.Context, request UpdatePairRequestObject) (UpdatePairResponseObject, error)
+	// ListPlans Plans with the number of tenants on each (p7-admin-ops 7.1)
+	// (GET /plans)
+	ListPlans(ctx context.Context, request ListPlansRequestObject) (ListPlansResponseObject, error)
+	// CreatePlan Make a plan (p7-admin-ops 7.1)
+	// (POST /plans)
+	CreatePlan(ctx context.Context, request CreatePlanRequestObject) (CreatePlanResponseObject, error)
+	// DeletePlan Delete a plan (p7-admin-ops 7.1)
+	// (DELETE /plans/{id})
+	DeletePlan(ctx context.Context, request DeletePlanRequestObject) (DeletePlanResponseObject, error)
+	// UpdatePlan Change a plan (p7-admin-ops 7.1)
+	// (PUT /plans/{id})
+	UpdatePlan(ctx context.Context, request UpdatePlanRequestObject) (UpdatePlanResponseObject, error)
+	// MakeDefaultPlan Make a plan the default (p7-admin-ops 7.1)
+	// (POST /plans/{id}:make-default)
+	MakeDefaultPlan(ctx context.Context, request MakeDefaultPlanRequestObject) (MakeDefaultPlanResponseObject, error)
 	// GetAcmeSettings The ACME switch, CA, accounts and host records (p6-ops 5.2, 5.6, 10.1)
 	// (GET /settings/acme)
 	GetAcmeSettings(ctx context.Context, request GetAcmeSettingsRequestObject) (GetAcmeSettingsResponseObject, error)
@@ -15179,6 +20229,12 @@ type StrictServerInterface interface {
 	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
 	// (PUT /settings/global-pair)
 	PutGlobalPair(ctx context.Context, request PutGlobalPairRequestObject) (PutGlobalPairResponseObject, error)
+	// GetMaintenance The analytics maintenance banner (p7-admin-ops 8.3)
+	// (GET /settings/maintenance)
+	GetMaintenance(ctx context.Context, request GetMaintenanceRequestObject) (GetMaintenanceResponseObject, error)
+	// PutMaintenance Turn the analytics maintenance banner on or off (p7-admin-ops 8.3)
+	// (PUT /settings/maintenance)
+	PutMaintenance(ctx context.Context, request PutMaintenanceRequestObject) (PutMaintenanceResponseObject, error)
 	// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
 	// (GET /settings/proxy)
 	GetProxySettings(ctx context.Context, request GetProxySettingsRequestObject) (GetProxySettingsResponseObject, error)
@@ -15236,9 +20292,60 @@ type StrictServerInterface interface {
 	// PutSmsTemplate Change the text of a template
 	// (PUT /sms/templates/{key}/{locale})
 	PutSmsTemplate(ctx context.Context, request PutSmsTemplateRequestObject) (PutSmsTemplateResponseObject, error)
+	// GetTenant One user's account as the support page shows it (p7-admin-ops 5.1)
+	// (GET /tenants/{tenant_id})
+	GetTenant(ctx context.Context, request GetTenantRequestObject) (GetTenantResponseObject, error)
+	// SetEndpointHold Hold or release one Endpoint (p7-admin-ops 5.2)
+	// (PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold)
+	SetEndpointHold(ctx context.Context, request SetEndpointHoldRequestObject) (SetEndpointHoldResponseObject, error)
+	// SetTenantEntitlements Set a user's own limits (p7-admin-ops 7.2)
+	// (PUT /tenants/{tenant_id}/entitlements)
+	SetTenantEntitlements(ctx context.Context, request SetTenantEntitlementsRequestObject) (SetTenantEntitlementsResponseObject, error)
+	// GetAdminFeedback One feedback item with its context (p7-admin-ops 8.2)
+	// (GET /tenants/{tenant_id}/feedback/{feedback_id})
+	GetAdminFeedback(ctx context.Context, request GetAdminFeedbackRequestObject) (GetAdminFeedbackResponseObject, error)
+	// SetFeedbackStatus Move a feedback item between states (p7-admin-ops 8.2)
+	// (PUT /tenants/{tenant_id}/feedback/{feedback_id})
+	SetFeedbackStatus(ctx context.Context, request SetFeedbackStatusRequestObject) (SetFeedbackStatusResponseObject, error)
+	// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
+	// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
+	ReplyFeedback(ctx context.Context, request ReplyFeedbackRequestObject) (ReplyFeedbackResponseObject, error)
+	// ApproveIpClaim Approve a wide claim (p7-admin-ops 6.2)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve)
+	ApproveIpClaim(ctx context.Context, request ApproveIpClaimRequestObject) (ApproveIpClaimResponseObject, error)
+	// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
+	LiftIpClaim(ctx context.Context, request LiftIpClaimRequestObject) (LiftIpClaimResponseObject, error)
+	// UnapproveIpClaim Take back the approval of a claim (p7-admin-ops 6.2)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove)
+	UnapproveIpClaim(ctx context.Context, request UnapproveIpClaimRequestObject) (UnapproveIpClaimResponseObject, error)
+	// SetTenantPlan Move a user to a plan (p7-admin-ops 7.2)
+	// (PUT /tenants/{tenant_id}/plan)
+	SetTenantPlan(ctx context.Context, request SetTenantPlanRequestObject) (SetTenantPlanResponseObject, error)
+	// UnlockProfile Remove the lock of a profile (p7-admin-ops 5.7, T-143)
+	// (POST /tenants/{tenant_id}/profiles/{profile_id}:unlock)
+	UnlockProfile(ctx context.Context, request UnlockProfileRequestObject) (UnlockProfileResponseObject, error)
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 	ReissueOneTimePassword(ctx context.Context, request ReissueOneTimePasswordRequestObject) (ReissueOneTimePasswordResponseObject, error)
+	// LogoutUser End every session of a user (p7-admin-ops 5.4)
+	// (POST /tenants/{tenant_id}/users/{user_id}:logout)
+	LogoutUser(ctx context.Context, request LogoutUserRequestObject) (LogoutUserResponseObject, error)
+	// ResetUser Reset a user's password, TOTP or passkeys (p7-admin-ops 5.3)
+	// (POST /tenants/{tenant_id}/users/{user_id}:reset)
+	ResetUser(ctx context.Context, request ResetUserRequestObject) (ResetUserResponseObject, error)
+	// ActivateTenant Activate a suspended account (p7-admin-ops 5.2)
+	// (POST /tenants/{tenant_id}:activate)
+	ActivateTenant(ctx context.Context, request ActivateTenantRequestObject) (ActivateTenantResponseObject, error)
+	// DeleteTenant Start the deletion of an account (p7-admin-ops 5.5)
+	// (POST /tenants/{tenant_id}:delete)
+	DeleteTenant(ctx context.Context, request DeleteTenantRequestObject) (DeleteTenantResponseObject, error)
+	// SuspendTenant Suspend an account (p7-admin-ops 5.2)
+	// (POST /tenants/{tenant_id}:suspend)
+	SuspendTenant(ctx context.Context, request SuspendTenantRequestObject) (SuspendTenantResponseObject, error)
+	// UndeleteTenant Take back an admin's deletion (p7-admin-ops 5.5)
+	// (POST /tenants/{tenant_id}:undelete)
+	UndeleteTenant(ctx context.Context, request UndeleteTenantRequestObject) (UndeleteTenantResponseObject, error)
 	// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
 	// (GET /trust)
 	GetTrust(ctx context.Context, request GetTrustRequestObject) (GetTrustResponseObject, error)
@@ -15443,6 +20550,148 @@ func (sh *strictHandler) AckAlert(w http.ResponseWriter, r *http.Request, id Id)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AckAlertResponseObject); ok {
 		if err := validResponse.VisitAckAlertResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAdminAnnouncements operation middleware
+func (sh *strictHandler) ListAdminAnnouncements(w http.ResponseWriter, r *http.Request, params ListAdminAnnouncementsParams) {
+	var request ListAdminAnnouncementsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAdminAnnouncements(ctx, request.(ListAdminAnnouncementsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAdminAnnouncements")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAdminAnnouncementsResponseObject); ok {
+		if err := validResponse.VisitListAdminAnnouncementsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAnnouncement operation middleware
+func (sh *strictHandler) CreateAnnouncement(w http.ResponseWriter, r *http.Request) {
+	var request CreateAnnouncementRequestObject
+
+	var body CreateAnnouncementJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateAnnouncement(ctx, request.(CreateAnnouncementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAnnouncement")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateAnnouncementResponseObject); ok {
+		if err := validResponse.VisitCreateAnnouncementResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AnnouncementReach operation middleware
+func (sh *strictHandler) AnnouncementReach(w http.ResponseWriter, r *http.Request, params AnnouncementReachParams) {
+	var request AnnouncementReachRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AnnouncementReach(ctx, request.(AnnouncementReachRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AnnouncementReach")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AnnouncementReachResponseObject); ok {
+		if err := validResponse.VisitAnnouncementReachResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAnnouncement operation middleware
+func (sh *strictHandler) UpdateAnnouncement(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateAnnouncementRequestObject
+
+	request.Id = id
+
+	var body UpdateAnnouncementJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateAnnouncement(ctx, request.(UpdateAnnouncementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAnnouncement")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAnnouncementResponseObject); ok {
+		if err := validResponse.VisitUpdateAnnouncementResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelAnnouncement operation middleware
+func (sh *strictHandler) CancelAnnouncement(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CancelAnnouncementRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelAnnouncement(ctx, request.(CancelAnnouncementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelAnnouncement")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelAnnouncementResponseObject); ok {
+		if err := validResponse.VisitCancelAnnouncementResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -16693,6 +21942,58 @@ func (sh *strictHandler) IssueCertificate(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// ListErasures operation middleware
+func (sh *strictHandler) ListErasures(w http.ResponseWriter, r *http.Request, params ListErasuresParams) {
+	var request ListErasuresRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListErasures(ctx, request.(ListErasuresRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListErasures")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListErasuresResponseObject); ok {
+		if err := validResponse.VisitListErasuresResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAdminFeedback operation middleware
+func (sh *strictHandler) ListAdminFeedback(w http.ResponseWriter, r *http.Request, params ListAdminFeedbackParams) {
+	var request ListAdminFeedbackRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAdminFeedback(ctx, request.(ListAdminFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAdminFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAdminFeedbackResponseObject); ok {
+		if err := validResponse.VisitListAdminFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListFreeDnsCounters operation middleware
 func (sh *strictHandler) ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams) {
 	var request ListFreeDnsCountersRequestObject
@@ -16795,6 +22096,89 @@ func (sh *strictHandler) RevokeInvite(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInviteResponseObject); ok {
 		if err := validResponse.VisitRevokeInviteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenewInvite operation middleware
+func (sh *strictHandler) RenewInvite(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RenewInviteRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RenewInvite(ctx, request.(RenewInviteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenewInvite")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenewInviteResponseObject); ok {
+		if err := validResponse.VisitRenewInviteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListIpClaims operation middleware
+func (sh *strictHandler) ListIpClaims(w http.ResponseWriter, r *http.Request, params ListIpClaimsParams) {
+	var request ListIpClaimsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListIpClaims(ctx, request.(ListIpClaimsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListIpClaims")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListIpClaimsResponseObject); ok {
+		if err := validResponse.VisitListIpClaimsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendIpClaims operation middleware
+func (sh *strictHandler) SuspendIpClaims(w http.ResponseWriter, r *http.Request) {
+	var request SuspendIpClaimsRequestObject
+
+	var body SuspendIpClaimsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendIpClaims(ctx, request.(SuspendIpClaimsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendIpClaims")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendIpClaimsResponseObject); ok {
+		if err := validResponse.VisitSuspendIpClaimsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -17641,6 +23025,54 @@ func (sh *strictHandler) RevokeNode(w http.ResponseWriter, r *http.Request, id I
 	}
 }
 
+// GetOpsBackup operation middleware
+func (sh *strictHandler) GetOpsBackup(w http.ResponseWriter, r *http.Request) {
+	var request GetOpsBackupRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOpsBackup(ctx, request.(GetOpsBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOpsBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOpsBackupResponseObject); ok {
+		if err := validResponse.VisitGetOpsBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOpsUpgrade operation middleware
+func (sh *strictHandler) GetOpsUpgrade(w http.ResponseWriter, r *http.Request) {
+	var request GetOpsUpgradeRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOpsUpgrade(ctx, request.(GetOpsUpgradeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOpsUpgrade")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOpsUpgradeResponseObject); ok {
+		if err := validResponse.VisitGetOpsUpgradeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetOverview operation middleware
 func (sh *strictHandler) GetOverview(w http.ResponseWriter, r *http.Request) {
 	var request GetOverviewRequestObject
@@ -17774,6 +23206,146 @@ func (sh *strictHandler) UpdatePair(w http.ResponseWriter, r *http.Request, id I
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdatePairResponseObject); ok {
 		if err := validResponse.VisitUpdatePairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPlans operation middleware
+func (sh *strictHandler) ListPlans(w http.ResponseWriter, r *http.Request) {
+	var request ListPlansRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListPlans(ctx, request.(ListPlansRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlans")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPlansResponseObject); ok {
+		if err := validResponse.VisitListPlansResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreatePlan operation middleware
+func (sh *strictHandler) CreatePlan(w http.ResponseWriter, r *http.Request) {
+	var request CreatePlanRequestObject
+
+	var body CreatePlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreatePlan(ctx, request.(CreatePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreatePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreatePlanResponseObject); ok {
+		if err := validResponse.VisitCreatePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeletePlan operation middleware
+func (sh *strictHandler) DeletePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeletePlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeletePlan(ctx, request.(DeletePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeletePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeletePlanResponseObject); ok {
+		if err := validResponse.VisitDeletePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePlan operation middleware
+func (sh *strictHandler) UpdatePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdatePlanRequestObject
+
+	request.Id = id
+
+	var body UpdatePlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdatePlan(ctx, request.(UpdatePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdatePlanResponseObject); ok {
+		if err := validResponse.VisitUpdatePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MakeDefaultPlan operation middleware
+func (sh *strictHandler) MakeDefaultPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request MakeDefaultPlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MakeDefaultPlan(ctx, request.(MakeDefaultPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MakeDefaultPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MakeDefaultPlanResponseObject); ok {
+		if err := validResponse.VisitMakeDefaultPlanResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -17996,6 +23568,61 @@ func (sh *strictHandler) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutGlobalPairResponseObject); ok {
 		if err := validResponse.VisitPutGlobalPairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMaintenance operation middleware
+func (sh *strictHandler) GetMaintenance(w http.ResponseWriter, r *http.Request) {
+	var request GetMaintenanceRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMaintenance(ctx, request.(GetMaintenanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMaintenance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMaintenanceResponseObject); ok {
+		if err := validResponse.VisitGetMaintenanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutMaintenance operation middleware
+func (sh *strictHandler) PutMaintenance(w http.ResponseWriter, r *http.Request) {
+	var request PutMaintenanceRequestObject
+
+	var body PutMaintenanceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutMaintenance(ctx, request.(PutMaintenanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutMaintenance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutMaintenanceResponseObject); ok {
+		if err := validResponse.VisitPutMaintenanceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -18543,6 +24170,363 @@ func (sh *strictHandler) PutSmsTemplate(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// GetTenant operation middleware
+func (sh *strictHandler) GetTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	var request GetTenantRequestObject
+
+	request.TenantId = tenantId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTenant(ctx, request.(GetTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTenantResponseObject); ok {
+		if err := validResponse.VisitGetTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetEndpointHold operation middleware
+func (sh *strictHandler) SetEndpointHold(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId) {
+	var request SetEndpointHoldRequestObject
+
+	request.TenantId = tenantId
+	request.EndpointId = endpointId
+
+	var body SetEndpointHoldJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetEndpointHold(ctx, request.(SetEndpointHoldRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetEndpointHold")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetEndpointHoldResponseObject); ok {
+		if err := validResponse.VisitSetEndpointHoldResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTenantEntitlements operation middleware
+func (sh *strictHandler) SetTenantEntitlements(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	var request SetTenantEntitlementsRequestObject
+
+	request.TenantId = tenantId
+
+	var body SetTenantEntitlementsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTenantEntitlements(ctx, request.(SetTenantEntitlementsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTenantEntitlements")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetTenantEntitlementsResponseObject); ok {
+		if err := validResponse.VisitSetTenantEntitlementsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAdminFeedback operation middleware
+func (sh *strictHandler) GetAdminFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	var request GetAdminFeedbackRequestObject
+
+	request.TenantId = tenantId
+	request.FeedbackId = feedbackId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAdminFeedback(ctx, request.(GetAdminFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAdminFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAdminFeedbackResponseObject); ok {
+		if err := validResponse.VisitGetAdminFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetFeedbackStatus operation middleware
+func (sh *strictHandler) SetFeedbackStatus(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	var request SetFeedbackStatusRequestObject
+
+	request.TenantId = tenantId
+	request.FeedbackId = feedbackId
+
+	var body SetFeedbackStatusJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetFeedbackStatus(ctx, request.(SetFeedbackStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetFeedbackStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetFeedbackStatusResponseObject); ok {
+		if err := validResponse.VisitSetFeedbackStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReplyFeedback operation middleware
+func (sh *strictHandler) ReplyFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	var request ReplyFeedbackRequestObject
+
+	request.TenantId = tenantId
+	request.FeedbackId = feedbackId
+
+	var body ReplyFeedbackJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReplyFeedback(ctx, request.(ReplyFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReplyFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReplyFeedbackResponseObject); ok {
+		if err := validResponse.VisitReplyFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveIpClaim operation middleware
+func (sh *strictHandler) ApproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	var request ApproveIpClaimRequestObject
+
+	request.TenantId = tenantId
+	request.ClaimId = claimId
+
+	var body ApproveIpClaimJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveIpClaim(ctx, request.(ApproveIpClaimRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveIpClaim")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveIpClaimResponseObject); ok {
+		if err := validResponse.VisitApproveIpClaimResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LiftIpClaim operation middleware
+func (sh *strictHandler) LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	var request LiftIpClaimRequestObject
+
+	request.TenantId = tenantId
+	request.ClaimId = claimId
+
+	var body LiftIpClaimJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.LiftIpClaim(ctx, request.(LiftIpClaimRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LiftIpClaim")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LiftIpClaimResponseObject); ok {
+		if err := validResponse.VisitLiftIpClaimResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnapproveIpClaim operation middleware
+func (sh *strictHandler) UnapproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	var request UnapproveIpClaimRequestObject
+
+	request.TenantId = tenantId
+	request.ClaimId = claimId
+
+	var body UnapproveIpClaimJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UnapproveIpClaim(ctx, request.(UnapproveIpClaimRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnapproveIpClaim")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnapproveIpClaimResponseObject); ok {
+		if err := validResponse.VisitUnapproveIpClaimResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTenantPlan operation middleware
+func (sh *strictHandler) SetTenantPlan(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	var request SetTenantPlanRequestObject
+
+	request.TenantId = tenantId
+
+	var body SetTenantPlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTenantPlan(ctx, request.(SetTenantPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTenantPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetTenantPlanResponseObject); ok {
+		if err := validResponse.VisitSetTenantPlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnlockProfile operation middleware
+func (sh *strictHandler) UnlockProfile(w http.ResponseWriter, r *http.Request, tenantId TenantId, profileId ProfileId) {
+	var request UnlockProfileRequestObject
+
+	request.TenantId = tenantId
+	request.ProfileId = profileId
+
+	var body UnlockProfileJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UnlockProfile(ctx, request.(UnlockProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnlockProfile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnlockProfileResponseObject); ok {
+		if err := validResponse.VisitUnlockProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ReissueOneTimePassword operation middleware
 func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams) {
 	var request ReissueOneTimePasswordRequestObject
@@ -18574,6 +24558,207 @@ func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReissueOneTimePasswordResponseObject); ok {
 		if err := validResponse.VisitReissueOneTimePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LogoutUser operation middleware
+func (sh *strictHandler) LogoutUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
+	var request LogoutUserRequestObject
+
+	request.TenantId = tenantId
+	request.UserId = userId
+
+	var body LogoutUserJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.LogoutUser(ctx, request.(LogoutUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LogoutUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LogoutUserResponseObject); ok {
+		if err := validResponse.VisitLogoutUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetUser operation middleware
+func (sh *strictHandler) ResetUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
+	var request ResetUserRequestObject
+
+	request.TenantId = tenantId
+	request.UserId = userId
+
+	var body ResetUserJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetUser(ctx, request.(ResetUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetUserResponseObject); ok {
+		if err := validResponse.VisitResetUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ActivateTenant operation middleware
+func (sh *strictHandler) ActivateTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	var request ActivateTenantRequestObject
+
+	request.TenantId = tenantId
+
+	var body ActivateTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ActivateTenant(ctx, request.(ActivateTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ActivateTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ActivateTenantResponseObject); ok {
+		if err := validResponse.VisitActivateTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteTenant operation middleware
+func (sh *strictHandler) DeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId, params DeleteTenantParams) {
+	var request DeleteTenantRequestObject
+
+	request.TenantId = tenantId
+	request.Params = params
+
+	var body DeleteTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteTenant(ctx, request.(DeleteTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteTenantResponseObject); ok {
+		if err := validResponse.VisitDeleteTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendTenant operation middleware
+func (sh *strictHandler) SuspendTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	var request SuspendTenantRequestObject
+
+	request.TenantId = tenantId
+
+	var body SuspendTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendTenant(ctx, request.(SuspendTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendTenantResponseObject); ok {
+		if err := validResponse.VisitSuspendTenantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UndeleteTenant operation middleware
+func (sh *strictHandler) UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	var request UndeleteTenantRequestObject
+
+	request.TenantId = tenantId
+
+	var body UndeleteTenantJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UndeleteTenant(ctx, request.(UndeleteTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UndeleteTenant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UndeleteTenantResponseObject); ok {
+		if err := validResponse.VisitUndeleteTenantResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

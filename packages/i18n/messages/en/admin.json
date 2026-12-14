@@ -319,6 +319,8 @@
       "title": "Create a user",
       "text": "The user gets a one-time password to sign in with. It works without an SMS gateway and must be changed at the first sign-in.",
       "locale": "Language",
+      "plan": "Plan",
+      "planPlaceholder": "Default plan",
       "submit": "Create",
       "lost": "No answer came, so the user may now exist with a one-time password you did not see. It cannot be shown again. Check the list before you try again."
     },

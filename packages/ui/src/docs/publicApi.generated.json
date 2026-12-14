@@ -85,6 +85,30 @@
    ]
   },
   {
+   "id": "getAccountPlan",
+   "tag": "account",
+   "method": "GET",
+   "path": "/account/plan",
+   "summary": "The plan and what is used of each limit (p7-admin-ops 7.4)",
+   "token": "read",
+   "parameters": [],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The plan and its limits.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "AccountPlan"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own\n(`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a\nprofile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves\neverything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts."
+  },
+  {
    "id": "listAnalyticsLogs",
    "tag": "analytics",
    "method": "GET",
@@ -3578,6 +3602,24 @@
   }
  ],
  "schemas": {
+  "AccountPlan": {
+   "name": "AccountPlan",
+   "type": "object",
+   "fields": [
+    {
+     "name": "limits",
+     "type": "[PlanLimit]",
+     "required": true,
+     "limits": "at most 11 items",
+     "ref": "PlanLimit"
+    },
+    {
+     "name": "plan",
+     "type": "object",
+     "required": true
+    }
+   ]
+  },
   "ActiveJob": {
    "name": "ActiveJob",
    "type": "object",
@@ -3981,6 +4023,12 @@
      "name": "levels",
      "type": "object",
      "required": true
+    },
+    {
+     "name": "maintenance",
+     "type": "object",
+     "required": false,
+     "description": "The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed."
     },
     {
      "name": "newest_ts",
@@ -6695,6 +6743,41 @@
      "name": "safe_search",
      "type": "boolean",
      "required": false
+    }
+   ]
+  },
+  "PlanLimit": {
+   "name": "PlanLimit",
+   "type": "object",
+   "fields": [
+    {
+     "name": "custom",
+     "type": "boolean",
+     "required": true
+    },
+    {
+     "name": "key",
+     "type": "\"max_profiles\" | \"max_endpoints\" | \"max_clients_per_endpoint\" | \"max_authorized_ips\" | \"max_api_tokens\" | \"max_rules_per_request\" | \"max_rules_per_profile\" | \"max_wildcards_per_profile\" | \"max_realtime_sessions\" | \"max_publishes_per_hour\" | \"max_ip_claims\"",
+     "required": true,
+     "limits": "0 to 32 characters"
+    },
+    {
+     "name": "limit",
+     "type": "integer",
+     "required": true,
+     "limits": "0 to 2147483647"
+    },
+    {
+     "name": "per",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 64 characters"
+    },
+    {
+     "name": "used",
+     "type": "integer",
+     "required": false,
+     "limits": "0 to 2147483647"
     }
    ]
   },

@@ -300,8 +300,9 @@ describe("session gate", () => {
     const behind = (routes as readonly string[]).filter((route) => !(open as readonly string[]).includes(route));
     it("sends every page that is not open to the login with no cookie, and keeps it as next", () => {
       expect(behind.length).toBeGreaterThan(0);
-      // A dynamic route is asked with a value in its place: `[id]` is a UUID, `[folderId]` too.
-      const concrete = (route: string) => route.replaceAll("[id]", "6f1c1b0e-8f35-4d57-9b8f-1d1c2a3b4c5d").replaceAll("[folderId]", "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+      // A dynamic route is asked with a value in its place: every `[name]` segment (`[id]`, `[folderId]`, `[tenantId]`) is a UUID, so a new page with a
+      // parameter is covered without a line here. The catch-all `[...rest]` is open and never reaches this list.
+      const concrete = (route: string) => route.replaceAll(/\[(?!\.\.\.)[A-Za-z]+\]/g,"6f1c1b0e-8f35-4d57-9b8f-1d1c2a3b4c5d");
       for (const route of behind.map(concrete)) {
         for (const lang of ["fa", "en"]) {
           const r = proxy(req(`/${lang}${route}`));

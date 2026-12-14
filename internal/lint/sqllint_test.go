@@ -100,7 +100,7 @@ func rawConnAccessors() map[string]bool { return map[string]bool{"Conn": true, "
 // parameters for every value, and its other statements read system.mutations, system.parts and system.disks; it touches no Postgres table (that work is in
 // internal/store).
 func sqlExempt(path string) bool {
-	for _, p := range []string{"internal/testpg/", "internal/migrate/", "internal/analytics/", "internal/migrategen/", "tools/", "internal/store/catalogtest/", "internal/reachcheck/", "internal/riverpoll/", "internal/authtest/", "internal/lint/", "internal/hub/hubingest/", "internal/worker/analytics/"} {
+	for _, p := range []string{"internal/testpg/", "internal/migrate/", "internal/analytics/", "internal/migrategen/", "internal/migratelint/", "tools/", "internal/store/catalogtest/", "internal/reachcheck/", "internal/riverpoll/", "internal/authtest/", "internal/lint/", "internal/hub/hubingest/", "internal/worker/analytics/"} {
 		if strings.HasPrefix(path, p) {
 			return true
 		}

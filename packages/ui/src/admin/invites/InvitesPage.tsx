@@ -1,7 +1,8 @@
 "use client";
 
-import {useInvites, useRevokeInvite, type InviteRow} from "@ctrlz/api-client/admin/hooks/invites.ts";
+import {INVITE_STATES, useInvites, useRenewInvite, useRevokeInvite, type InviteRow, type InviteState} from "@ctrlz/api-client/admin/hooks/invites.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
+import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Button, Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -17,6 +18,9 @@ import {useMemo, useState} from "react";
 import {gridState, PagedGrid} from "../shared/PagedGrid.tsx";
 import {gridOf, restoreFocusLater} from "../shared/restoreFocus.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
+import {ActionDialog} from "../nodes/ActionDialog.tsx";
+import {FieldSelect} from "../shared/FieldSelect.tsx";
+import {OneTimeResult} from "../shared/OneTimeResult.tsx";
 import {CreateInviteDialog} from "./CreateInviteDialog.tsx";
 
 // Spec 13.2, T-327, T-330. The invites, newest first, never with a link (the API does not keep one in a list). Create is
@@ -29,7 +33,12 @@ export function InvitesPage() {
   const t = useTranslations("admin");
   const format = useAppFormat();
   const dialog = useUrlDialog("dialog");
-  const invites = useInvites();
+  const p = useTranslations("p7");
+  // p7-admin-ops 5.6: the state filter, and "Make a new link" for an invite that is pending or has expired.
+  const [state, setState] = useState<InviteState | "all">("all");
+  const invites = useInvites(state === "all" ? "" : state);
+  const [renewing, setRenewing] = useState<InviteRow | null>(null);
+  const [renewed, setRenewed] = useState<{link: string; phone: string} | null>(null);
   const grid = gridState(invites);
   const [revoking, setRevoking] = useState<InviteRow | null>(null);
 
@@ -46,25 +55,47 @@ export function InvitesPage() {
           </Chip>
         ),
       },
+      {
+        id: "user",
+        header: p("invites.user"),
+        minWidth: 110,
+        cell: (i) =>
+          i.accepted_tenant_id ? (
+            <Link href={`/users/${i.accepted_tenant_id}`} className="text-sm underline underline-offset-2" data-testid={`invite-user-${i.id}`}>
+              {p("invites.openUser")}
+            </Link>
+          ) : (
+            <span className="text-muted text-sm">-</span>
+          ),
+      },
       {id: "locale", header: t("invites.columns.locale"), minWidth: 90, cell: (i) => <Tech className="text-sm">{i.locale}</Tech>},
       {id: "expires", header: t("invites.columns.expires"), minWidth: 160, cell: (i) => <span className="text-muted text-sm">{format.dateTime(i.expires_at)}</span>},
       {id: "created", header: t("invites.columns.created"), minWidth: 160, cell: (i) => <span className="text-muted text-sm">{format.dateTime(i.created_at)}</span>},
       {
         id: "actions",
         header: <span className="sr-only">{t("invites.columns.actions")}</span>,
-        width: 110,
-        minWidth: 110,
+        width: 250,
+        minWidth: 250,
         align: "end",
-        cell: (i) =>
-          i.state === "pending" ? (
-            <Button size="sm" variant="danger-soft" aria-label={t("invites.revoke.row", {phone: i.phone_e164})} onPress={() => setRevoking(i)}>
-              <Icon name="trash" className="size-4" />
-              {t("invites.revoke.action")}
-            </Button>
-          ) : null,
+        cell: (i) => (
+          <span className="flex flex-wrap items-center justify-end gap-2">
+            {i.state === "pending" || i.state === "expired" ? (
+              <Button size="sm" variant="secondary" aria-label={p("invites.renew.row", {phone: i.phone_e164})} onPress={() => setRenewing(i)} data-testid={`invite-renew-${i.id}`}>
+                <Icon name="link" className="size-4" />
+                {p("invites.renew.action")}
+              </Button>
+            ) : null}
+            {i.state === "pending" ? (
+              <Button size="sm" variant="danger-soft" aria-label={t("invites.revoke.row", {phone: i.phone_e164})} onPress={() => setRevoking(i)}>
+                <Icon name="trash" className="size-4" />
+                {t("invites.revoke.action")}
+              </Button>
+            ) : null}
+          </span>
+        ),
       },
     ],
-    [t, format],
+    [t, p, format],
   );
 
   return (
@@ -76,12 +107,21 @@ export function InvitesPage() {
         onCreate={() => dialog.open("createInvite")}
         createLabel={t("invites.create.open")}
       />
+      <div className="mb-4 max-w-56" data-testid="invites-filter">
+        <FieldSelect
+          name="state"
+          label={p("invites.filter")}
+          value={state}
+          onChange={(next) => setState(next as InviteState | "all")}
+          options={[{id: "all", label: p("invites.all"), textValue: p("invites.all")}, ...INVITE_STATES.map((id) => ({id, label: t(`invites.state.${id}`), textValue: t(`invites.state.${id}`)}))]}
+        />
+      </div>
       <PagedGrid
         {...grid}
         label={t("invites.gridLabel")}
         columns={columns}
         getRowId={(i) => i.id}
-        minWidth="min-w-[46rem]"
+        minWidth="min-w-[58rem]"
         empty={{
           icon: "invite",
           title: t("invites.empty.title"),
@@ -91,6 +131,16 @@ export function InvitesPage() {
       />
       <CreateInviteDialog dialog={dialog} />
       <RevokeDialog invite={revoking} onClose={() => setRevoking(null)} />
+      {renewing ? <RenewDialog invite={renewing} onClose={() => setRenewing(null)} onRenewed={(link) => setRenewed({link, phone: renewing.phone_e164})} /> : null}
+      {renewed ? (
+        <OneTimeResult
+          title={t("invites.result.title")}
+          intro={p("invites.renew.intro", {phone: renewed.phone})}
+          values={[{id: "link", label: t("invites.result.link"), value: renewed.link, copyLabel: t("invites.result.copyLink")}]}
+          onClose={() => setRenewed(null)}
+          returnFocus={() => gridOf(t("invites.gridLabel"))}
+        />
+      ) : null}
     </>
   );
 }
@@ -153,5 +203,29 @@ function RevokeDialog({invite, onClose}: {invite: InviteRow | null; onClose: () 
         </p>
       ) : null}
     </ConfirmFrame>
+  );
+}
+
+function RenewDialog({invite, onClose, onRenewed}: {invite: InviteRow; onClose: () => void; onRenewed: (link: string) => void}) {
+  const p = useTranslations("p7");
+  const renew = useRenewInvite();
+  // The old link stops working and a new one is made for the same phone, so the dialog says that before the fresh code is asked.
+  return (
+    <ActionDialog
+      open
+      onClose={onClose}
+      status="warning"
+      icon={<Icon name="link" className="size-5" />}
+      title={p("invites.renew.title")}
+      confirmLabel={p("invites.renew.confirm")}
+      testId="renew-confirm"
+      run={async () => {
+        const done = await renew.mutateAsync(invite.id);
+        onRenewed(done.link);
+        renew.reset();
+      }}
+    >
+      <p className="text-sm">{p.rich("invites.renew.text", {phone: invite.phone_e164, tech: (chunks) => <Tech>{chunks}</Tech>})}</p>
+    </ActionDialog>
   );
 }

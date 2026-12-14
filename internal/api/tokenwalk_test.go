@@ -80,6 +80,12 @@ func TestTokenWalk(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d %s", name, w.Code, w.Body, status, code)
 		}
 	}
+	// serverFault is a 5xx of a handler that is built. A P7 route whose package has not landed (routes_p7_pending.go) answers 503 by design
+	// once it is past the token screen, which is all this walk asks of it.
+	serverFault := func(id string, w *resp) bool {
+		_, pending := p7Pending()[id]
+		return w.Code >= 500 && !(pending && w.Code == 503)
+	}
 	isTokenRefusal := func(w *resp) bool {
 		switch w.Code {
 		case 401:
@@ -126,12 +132,12 @@ func TestTokenWalk(t *testing.T) {
 		// A read token on an operation that writes.
 		if op.Token == "write" {
 			must(name+" with a read token", send(c, read, inside, nil), 403, "token_read_only")
-		} else if w := send(c, read, inside, nil); isTokenRefusal(w) || w.Code >= 500 {
+		} else if w := send(c, read, inside, nil); isTokenRefusal(w) || serverFault(op.ID, w) {
 			t.Errorf("%s with a read token: %d %s", name, w.Code, w.Body)
 		}
 		// A read operation with the write token reaches the handler too (a write one is judged in the flow tests: it changes rows).
 		if op.Method == "GET" {
-			if w := send(c, write, inside, nil); isTokenRefusal(w) || w.Code >= 500 {
+			if w := send(c, write, inside, nil); isTokenRefusal(w) || serverFault(op.ID, w) {
 				t.Errorf("%s with a write token: %d %s", name, w.Code, w.Body)
 			}
 		}

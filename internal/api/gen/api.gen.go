@@ -120,6 +120,24 @@ func (e AnalyticsTopItemsGroup) Valid() bool {
 	}
 }
 
+// Defines values for AnnouncementSeverity.
+const (
+	AnnouncementSeverityInfo    AnnouncementSeverity = "info"
+	AnnouncementSeverityWarning AnnouncementSeverity = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AnnouncementSeverity enum.
+func (e AnnouncementSeverity) Valid() bool {
+	switch e {
+	case AnnouncementSeverityInfo:
+		return true
+	case AnnouncementSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApiTokenKind.
 const (
 	ApiTokenKindRead  ApiTokenKind = "read"
@@ -1205,22 +1223,70 @@ func (e FeedbackContextAction) Valid() bool {
 
 // Defines values for FeedbackCreateKind.
 const (
-	Contact       FeedbackCreateKind = "contact"
-	FalseNegative FeedbackCreateKind = "false_negative"
-	FalsePositive FeedbackCreateKind = "false_positive"
-	Feature       FeedbackCreateKind = "feature"
+	FeedbackCreateKindContact       FeedbackCreateKind = "contact"
+	FeedbackCreateKindFalseNegative FeedbackCreateKind = "false_negative"
+	FeedbackCreateKindFalsePositive FeedbackCreateKind = "false_positive"
+	FeedbackCreateKindFeature       FeedbackCreateKind = "feature"
 )
 
 // Valid indicates whether the value is a known member of the FeedbackCreateKind enum.
 func (e FeedbackCreateKind) Valid() bool {
 	switch e {
-	case Contact:
+	case FeedbackCreateKindContact:
 		return true
-	case FalseNegative:
+	case FeedbackCreateKindFalseNegative:
 		return true
-	case FalsePositive:
+	case FeedbackCreateKindFalsePositive:
 		return true
-	case Feature:
+	case FeedbackCreateKindFeature:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackItemKind.
+const (
+	FeedbackItemKindContact       FeedbackItemKind = "contact"
+	FeedbackItemKindFalseNegative FeedbackItemKind = "false_negative"
+	FeedbackItemKindFalsePositive FeedbackItemKind = "false_positive"
+	FeedbackItemKindFeature       FeedbackItemKind = "feature"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackItemKind enum.
+func (e FeedbackItemKind) Valid() bool {
+	switch e {
+	case FeedbackItemKindContact:
+		return true
+	case FeedbackItemKindFalseNegative:
+		return true
+	case FeedbackItemKindFalsePositive:
+		return true
+	case FeedbackItemKindFeature:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FeedbackItemStatus.
+const (
+	FeedbackItemStatusClosed  FeedbackItemStatus = "closed"
+	FeedbackItemStatusNew     FeedbackItemStatus = "new"
+	FeedbackItemStatusRead    FeedbackItemStatus = "read"
+	FeedbackItemStatusReplied FeedbackItemStatus = "replied"
+)
+
+// Valid indicates whether the value is a known member of the FeedbackItemStatus enum.
+func (e FeedbackItemStatus) Valid() bool {
+	switch e {
+	case FeedbackItemStatusClosed:
+		return true
+	case FeedbackItemStatusNew:
+		return true
+	case FeedbackItemStatusRead:
+		return true
+	case FeedbackItemStatusReplied:
 		return true
 	default:
 		return false
@@ -1577,19 +1643,19 @@ func (e NewFolderKind) Valid() bool {
 
 // Defines values for NotificationSeverity.
 const (
-	Critical NotificationSeverity = "critical"
-	Info     NotificationSeverity = "info"
-	Warning  NotificationSeverity = "warning"
+	NotificationSeverityCritical NotificationSeverity = "critical"
+	NotificationSeverityInfo     NotificationSeverity = "info"
+	NotificationSeverityWarning  NotificationSeverity = "warning"
 )
 
 // Valid indicates whether the value is a known member of the NotificationSeverity enum.
 func (e NotificationSeverity) Valid() bool {
 	switch e {
-	case Critical:
+	case NotificationSeverityCritical:
 		return true
-	case Info:
+	case NotificationSeverityInfo:
 		return true
-	case Warning:
+	case NotificationSeverityWarning:
 		return true
 	default:
 		return false
@@ -1701,6 +1767,51 @@ func (e PhoneChangeRequestLocale) Valid() bool {
 	case PhoneChangeRequestLocaleEn:
 		return true
 	case PhoneChangeRequestLocaleFa:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlanLimitKey.
+const (
+	MaxApiTokens           PlanLimitKey = "max_api_tokens"
+	MaxAuthorizedIps       PlanLimitKey = "max_authorized_ips"
+	MaxClientsPerEndpoint  PlanLimitKey = "max_clients_per_endpoint"
+	MaxEndpoints           PlanLimitKey = "max_endpoints"
+	MaxIpClaims            PlanLimitKey = "max_ip_claims"
+	MaxProfiles            PlanLimitKey = "max_profiles"
+	MaxPublishesPerHour    PlanLimitKey = "max_publishes_per_hour"
+	MaxRealtimeSessions    PlanLimitKey = "max_realtime_sessions"
+	MaxRulesPerProfile     PlanLimitKey = "max_rules_per_profile"
+	MaxRulesPerRequest     PlanLimitKey = "max_rules_per_request"
+	MaxWildcardsPerProfile PlanLimitKey = "max_wildcards_per_profile"
+)
+
+// Valid indicates whether the value is a known member of the PlanLimitKey enum.
+func (e PlanLimitKey) Valid() bool {
+	switch e {
+	case MaxApiTokens:
+		return true
+	case MaxAuthorizedIps:
+		return true
+	case MaxClientsPerEndpoint:
+		return true
+	case MaxEndpoints:
+		return true
+	case MaxIpClaims:
+		return true
+	case MaxProfiles:
+		return true
+	case MaxPublishesPerHour:
+		return true
+	case MaxRealtimeSessions:
+		return true
+	case MaxRulesPerProfile:
+		return true
+	case MaxRulesPerRequest:
+		return true
+	case MaxWildcardsPerProfile:
 		return true
 	default:
 		return false
@@ -3549,6 +3660,15 @@ func (e ListUnblockRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// AccountPlan defines model for AccountPlan.
+type AccountPlan struct {
+	Limits []PlanLimit `json:"limits"`
+	Plan   struct {
+		Description string `json:"description"`
+		Name        string `json:"name"`
+	} `json:"plan"`
+}
+
 // ActiveJob defines model for ActiveJob.
 type ActiveJob struct {
 	Job *Job `json:"job,omitempty"`
@@ -3671,6 +3791,12 @@ type AnalyticsStatus struct {
 		None int `json:"none"`
 		Some int `json:"some"`
 	} `json:"levels"`
+
+	// Maintenance The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+	Maintenance *struct {
+		Text  string     `json:"text"`
+		Until *time.Time `json:"until,omitempty"`
+	} `json:"maintenance,omitempty"`
 	NewestTs *int64 `json:"newest_ts,omitempty"`
 	Realtime struct {
 		Max  int `json:"max"`
@@ -3758,12 +3884,25 @@ type AnalyticsTopItemsGroup string
 
 // Announcement defines model for Announcement.
 type Announcement struct {
-	Body     string             `json:"body"`
-	EndsAt   *time.Time         `json:"ends_at,omitempty"`
-	Id       openapi_types.UUID `json:"id"`
-	Read     bool               `json:"read"`
-	StartsAt time.Time          `json:"starts_at"`
+	// Banner Also shown in the banner stack until read. A row made before P7 reads true (the column defaults to true).
+	Banner *bool              `json:"banner,omitempty"`
+	Body   string             `json:"body"`
+	BodyEn *string            `json:"body_en,omitempty"`
+	EndsAt *time.Time         `json:"ends_at,omitempty"`
+	Id     openapi_types.UUID `json:"id"`
+	Read   bool               `json:"read"`
+
+	// Severity Absent is `info` (p7-admin-ops 8.1).
+	Severity *AnnouncementSeverity `json:"severity,omitempty"`
+	StartsAt time.Time             `json:"starts_at"`
+
+	// Title Absent on an announcement made before titles existed.
+	Title   *string `json:"title,omitempty"`
+	TitleEn *string `json:"title_en,omitempty"`
 }
+
+// AnnouncementSeverity Absent is `info` (p7-admin-ops 8.1).
+type AnnouncementSeverity string
 
 // AnnouncementPage defines model for AnnouncementPage.
 type AnnouncementPage struct {
@@ -4653,6 +4792,30 @@ type FeedbackCreate struct {
 // FeedbackCreateKind defines model for FeedbackCreate.Kind.
 type FeedbackCreateKind string
 
+// FeedbackItem defines model for FeedbackItem.
+type FeedbackItem struct {
+	AdminReply *string            `json:"admin_reply,omitempty"`
+	Body       string             `json:"body"`
+	CreatedAt  time.Time          `json:"created_at"`
+	Id         openapi_types.UUID `json:"id"`
+	Kind       FeedbackItemKind   `json:"kind"`
+	RepliedAt  *time.Time         `json:"replied_at,omitempty"`
+	Status     FeedbackItemStatus `json:"status"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+}
+
+// FeedbackItemKind defines model for FeedbackItem.Kind.
+type FeedbackItemKind string
+
+// FeedbackItemStatus defines model for FeedbackItem.Status.
+type FeedbackItemStatus string
+
+// FeedbackPage defines model for FeedbackPage.
+type FeedbackPage struct {
+	Items      []FeedbackItem `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
 // Folder defines model for Folder.
 type Folder struct {
 	Action              *FolderAction      `json:"action,omitempty"`
@@ -5127,6 +5290,18 @@ type PhoneConfirmRequest struct {
 	NewCode string `json:"new_code"`
 	OldCode string `json:"old_code"`
 }
+
+// PlanLimit defines model for PlanLimit.
+type PlanLimit struct {
+	Custom bool         `json:"custom"`
+	Key    PlanLimitKey `json:"key"`
+	Limit  int          `json:"limit"`
+	Per    *string      `json:"per,omitempty"`
+	Used   *int         `json:"used,omitempty"`
+}
+
+// PlanLimitKey defines model for PlanLimit.Key.
+type PlanLimitKey string
 
 // PreferencesRequest defines model for PreferencesRequest.
 type PreferencesRequest struct {
@@ -6540,6 +6715,13 @@ type GetEndpointResolversParams struct {
 	Client *ClientLabel `form:"client,omitempty" json:"client,omitempty"`
 }
 
+// ListFeedbackParams defines parameters for ListFeedback.
+type ListFeedbackParams struct {
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListNotificationsParams defines parameters for ListNotifications.
 type ListNotificationsParams struct {
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
@@ -6910,6 +7092,9 @@ type ServerInterface interface {
 	// ConfirmPhoneChange Finish a phone change with both codes
 	// (POST /account/phone/change/{id}/confirm)
 	ConfirmPhoneChange(w http.ResponseWriter, r *http.Request, id Id)
+	// GetAccountPlan The plan and what is used of each limit (p7-admin-ops 7.4)
+	// (GET /account/plan)
+	GetAccountPlan(w http.ResponseWriter, r *http.Request)
 	// UpdatePreferences Language, theme and the onboarding checklist
 	// (PATCH /account/preferences)
 	UpdatePreferences(w http.ResponseWriter, r *http.Request)
@@ -7180,6 +7365,9 @@ type ServerInterface interface {
 	// BatchEndpoints Move, edit or delete a selection of Endpoints
 	// (POST /endpoints:batch)
 	BatchEndpoints(w http.ResponseWriter, r *http.Request)
+	// ListFeedback The tenant's own feedback with its state and the answer (p7-admin-ops 8.2)
+	// (GET /feedback)
+	ListFeedback(w http.ResponseWriter, r *http.Request, params ListFeedbackParams)
 	// CreateFeedback Send a feature request or a message to us
 	// (POST /feedback)
 	CreateFeedback(w http.ResponseWriter, r *http.Request)
@@ -7420,6 +7608,12 @@ func (_ Unimplemented) StartPhoneChange(w http.ResponseWriter, r *http.Request) 
 // ConfirmPhoneChange Finish a phone change with both codes
 // (POST /account/phone/change/{id}/confirm)
 func (_ Unimplemented) ConfirmPhoneChange(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAccountPlan The plan and what is used of each limit (p7-admin-ops 7.4)
+// (GET /account/plan)
+func (_ Unimplemented) GetAccountPlan(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -7960,6 +8154,12 @@ func (_ Unimplemented) RotateEndpointResolver(w http.ResponseWriter, r *http.Req
 // BatchEndpoints Move, edit or delete a selection of Endpoints
 // (POST /endpoints:batch)
 func (_ Unimplemented) BatchEndpoints(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListFeedback The tenant's own feedback with its state and the answer (p7-admin-ops 8.2)
+// (GET /feedback)
+func (_ Unimplemented) ListFeedback(w http.ResponseWriter, r *http.Request, params ListFeedbackParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8602,6 +8802,20 @@ func (siw *ServerInterfaceWrapper) ConfirmPhoneChange(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ConfirmPhoneChange(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAccountPlan operation middleware
+func (siw *ServerInterfaceWrapper) GetAccountPlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAccountPlan(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12149,6 +12363,52 @@ func (siw *ServerInterfaceWrapper) BatchEndpoints(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListFeedback operation middleware
+func (siw *ServerInterfaceWrapper) ListFeedback(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListFeedbackParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFeedback(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateFeedback operation middleware
 func (siw *ServerInterfaceWrapper) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 
@@ -13948,6 +14208,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/account/limits", wrapper.GetLimits)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/account/plan", wrapper.GetAccountPlan)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/account/sessions", wrapper.ListSessions)
 	})
 	r.Group(func(r chi.Router) {
@@ -14267,6 +14530,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api-tokens/{tid}", wrapper.PatchApiToken)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/feedback", wrapper.ListFeedback)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/feedback", wrapper.CreateFeedback)
@@ -14931,6 +15197,48 @@ type ConfirmPhoneChangedefaultJSONResponse struct {
 }
 
 func (response ConfirmPhoneChangedefaultJSONResponse) VisitConfirmPhoneChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccountPlanRequestObject struct {
+}
+
+type GetAccountPlanResponseObject interface {
+	VisitGetAccountPlanResponse(w http.ResponseWriter) error
+}
+
+type GetAccountPlan200JSONResponse AccountPlan
+
+func (response GetAccountPlan200JSONResponse) VisitGetAccountPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccountPlandefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetAccountPlandefaultJSONResponse) VisitGetAccountPlanResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -18830,6 +19138,49 @@ func (response BatchEndpointsdefaultJSONResponse) VisitBatchEndpointsResponse(w 
 	return err
 }
 
+type ListFeedbackRequestObject struct {
+	Params ListFeedbackParams
+}
+
+type ListFeedbackResponseObject interface {
+	VisitListFeedbackResponse(w http.ResponseWriter) error
+}
+
+type ListFeedback200JSONResponse FeedbackPage
+
+func (response ListFeedback200JSONResponse) VisitListFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFeedbackdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListFeedbackdefaultJSONResponse) VisitListFeedbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateFeedbackRequestObject struct {
 	Body *CreateFeedbackJSONRequestBody
 }
@@ -21122,6 +21473,9 @@ type StrictServerInterface interface {
 	// ConfirmPhoneChange Finish a phone change with both codes
 	// (POST /account/phone/change/{id}/confirm)
 	ConfirmPhoneChange(ctx context.Context, request ConfirmPhoneChangeRequestObject) (ConfirmPhoneChangeResponseObject, error)
+	// GetAccountPlan The plan and what is used of each limit (p7-admin-ops 7.4)
+	// (GET /account/plan)
+	GetAccountPlan(ctx context.Context, request GetAccountPlanRequestObject) (GetAccountPlanResponseObject, error)
 	// UpdatePreferences Language, theme and the onboarding checklist
 	// (PATCH /account/preferences)
 	UpdatePreferences(ctx context.Context, request UpdatePreferencesRequestObject) (UpdatePreferencesResponseObject, error)
@@ -21392,6 +21746,9 @@ type StrictServerInterface interface {
 	// BatchEndpoints Move, edit or delete a selection of Endpoints
 	// (POST /endpoints:batch)
 	BatchEndpoints(ctx context.Context, request BatchEndpointsRequestObject) (BatchEndpointsResponseObject, error)
+	// ListFeedback The tenant's own feedback with its state and the answer (p7-admin-ops 8.2)
+	// (GET /feedback)
+	ListFeedback(ctx context.Context, request ListFeedbackRequestObject) (ListFeedbackResponseObject, error)
 	// CreateFeedback Send a feature request or a message to us
 	// (POST /feedback)
 	CreateFeedback(ctx context.Context, request CreateFeedbackRequestObject) (CreateFeedbackResponseObject, error)
@@ -22009,6 +22366,30 @@ func (sh *strictHandler) ConfirmPhoneChange(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ConfirmPhoneChangeResponseObject); ok {
 		if err := validResponse.VisitConfirmPhoneChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAccountPlan operation middleware
+func (sh *strictHandler) GetAccountPlan(w http.ResponseWriter, r *http.Request) {
+	var request GetAccountPlanRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAccountPlan(ctx, request.(GetAccountPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAccountPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAccountPlanResponseObject); ok {
+		if err := validResponse.VisitGetAccountPlanResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -24636,6 +25017,32 @@ func (sh *strictHandler) BatchEndpoints(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(BatchEndpointsResponseObject); ok {
 		if err := validResponse.VisitBatchEndpointsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListFeedback operation middleware
+func (sh *strictHandler) ListFeedback(w http.ResponseWriter, r *http.Request, params ListFeedbackParams) {
+	var request ListFeedbackRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListFeedback(ctx, request.(ListFeedbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFeedback")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFeedbackResponseObject); ok {
+		if err := validResponse.VisitListFeedbackResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

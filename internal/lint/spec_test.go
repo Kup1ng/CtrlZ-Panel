@@ -202,6 +202,11 @@ func TestSpecFactTables(t *testing.T) {
 	}
 	run("routes-tenant-p6-catalog", compareRoutes(cattables["routes-tenant-p6-catalog"], catalogDataRoutes(t)))
 	run("routes-admin", compareRoutes(tables["routes-admin"], adminRoutes(t)))
+	// The routes P7 adds are compared against the tables of their own spec (docs/specs/p7-admin-ops.md 4): the admin routes, with their audit
+	// events, and the two tenant routes. The four routes of P1 that P7 changes are held by the AUTH table above and the gains table (adminRoutes).
+	p7 := p7Tables(t)
+	run("routes-admin-p7", compareP7Routes(p7["routes-admin-p7"], p7AdminRoutes(t)))
+	run("routes-tenant-p7", compareRoutes(p7["routes-tenant-p7"], p7TenantRoutes(t)))
 	run("admin-fresh", compareFresh(tables["admin-fresh"], adminRoutes(t)))
 	ix := buildTestIndex(t)
 	run("coverage", compareCoverage(tables["coverage"], ix))

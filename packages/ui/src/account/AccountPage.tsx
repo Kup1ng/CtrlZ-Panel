@@ -14,6 +14,7 @@ import {DataSection} from "./DataSection.tsx";
 import {DataSourcesLink} from "./DataSourcesLink.tsx";
 import {OptionsSection} from "./OptionsSection.tsx";
 import {PasskeysSection} from "./PasskeysSection.tsx";
+import {PlanUsageSection} from "./PlanUsageSection.tsx";
 import {PasswordRow} from "./PasswordRow.tsx";
 import {PhoneRow} from "./PhoneRow.tsx";
 import {AccountCodeRow} from "./AccountCodeRow.tsx";
@@ -49,6 +50,7 @@ export function AccountPage() {
               </AccountSection>
               <PasskeysSection me={me} />
               <OptionsSection me={me} />
+              <PlanUsageSection />
               <DataSourcesLink />
               <DataSection me={me} />
             </div>

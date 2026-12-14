@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -131,6 +132,10 @@ type routeFact struct {
 	Tag string
 	// Token is x-ctrlz-token: what an API token may do with the operation (none, read or write).
 	Token string
+	// Audit is x-ctrlz-audit, the event of the audit row a P7 admin mutation writes (p7-admin-ops 13.2 X1); empty when none is declared.
+	Audit string
+	// ID is the operationId.
+	ID string
 }
 
 type oaDoc map[string]any
@@ -259,6 +264,8 @@ func routeFacts(t *testing.T, doc []byte) map[string]routeFact {
 			f.Auth, _ = op["x-ctrlz-auth"].(string)
 			f.Rate, _ = op["x-ctrlz-rate"].(string)
 			f.Token, _ = op["x-ctrlz-token"].(string)
+			f.Audit, _ = op["x-ctrlz-audit"].(string)
+			f.ID, _ = op["operationId"].(string)
 			if rb := asMap(op["requestBody"]); rb != nil {
 				if sc, name := d.jsonSchema(rb); sc != nil {
 					f.Body = name
@@ -362,6 +369,7 @@ func tenantRouteSplit4(t *testing.T) (tenant, profiles, endpoints, blockPage map
 	p3 := tableRouteKeys(t, "p3-endpoints.md", "routes-endpoints")
 	p4b := tableRouteKeys(t, "p4b-proxy.md", "routes-block-page")
 	p6 := tableRouteKeys(t, "p6-catalog.md", "routes-tenant-p6-catalog")
+	p7 := tableRouteKeys(t, "p7-admin-ops.md", "routes-tenant-p7")
 	tenant, profiles, endpoints, blockPage = map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}
 	for k, f := range routeFacts(t, api.Tenant()) {
 		if p6[k] {
@@ -369,6 +377,10 @@ func tenantRouteSplit4(t *testing.T) (tenant, profiles, endpoints, blockPage map
 			continue
 		}
 		n := 0
+		// A route of P7 is compared against the P7 table (p7TenantRoutes) and is in none of the other four.
+		if p7[k] {
+			continue
+		}
 		for _, in := range []bool{p2[k], p3[k], p4b[k]} {
 			if in {
 				n++
@@ -419,12 +431,111 @@ func endpointRoutes(t *testing.T) map[string]routeFact { _, _, r := tenantRouteS
 // spec (docs/specs/p4-nodes.md 9.2), not of AUTH 15.2 and 10.5, which list the routes of P1.
 var p4AdminTags = map[string]bool{"nodes": true}
 
-func adminRoutes(t *testing.T) map[string]routeFact {
+// p7Tables are the marked tables of the P7 spec (docs/specs/p7-admin-ops.md 4).
+func p7Tables(t *testing.T) map[string]specTable {
+	t.Helper()
+	tb, problems := markedTables(readSpecFile(t, "p7-admin-ops.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	for _, n := range []string{"routes-admin-p7", "routes-admin-p7-gains", "routes-tenant-p7"} {
+		if _, ok := tb[n]; !ok {
+			t.Fatalf("the P7 spec has no table marked <!-- spec-fact: %s -->", n)
+		}
+	}
+	return tb
+}
+
+// p7TenantRoutes are the operations of the table routes-tenant-p7: the two tenant routes P7 adds (GET /account/plan, GET /feedback).
+func p7TenantRoutes(t *testing.T) map[string]routeFact {
+	t.Helper()
+	keys := tableRouteKeys(t, "p7-admin-ops.md", "routes-tenant-p7")
 	out := map[string]routeFact{}
-	for k, f := range routeFacts(t, api.Admin()) {
-		if !p4AdminTags[f.Tag] {
+	for k, f := range routeFacts(t, api.Tenant()) {
+		if keys[k] {
 			out[k] = f
 		}
+	}
+	return out
+}
+
+// p7AdminRoutes are the operations of the table routes-admin-p7: every admin route P7 adds.
+func p7AdminRoutes(t *testing.T) map[string]routeFact {
+	t.Helper()
+	keys := tableRouteKeys(t, "p7-admin-ops.md", "routes-admin-p7")
+	out := map[string]routeFact{}
+	for k, f := range routeFacts(t, api.Admin()) {
+		if keys[k] {
+			out[k] = f
+		}
+	}
+	return out
+}
+
+// adminRoutes are the routes AUTH 15.2 and 10.5 list: the admin document without the P4 routes (their own table) and without the P7
+// routes (theirs). Four routes of P1 are changed by P7 and stay in the AUTH table as P1 wrote them: the table routes-admin-p7-gains
+// names what each gained (a query parameter, a request field, an error code), and this function takes exactly that out of the document's
+// fact before the comparison. A gain that the document does not have fails here, so the table cannot list a change that was not made.
+func adminRoutes(t *testing.T) map[string]routeFact {
+	t.Helper()
+	p7 := p7Tables(t)
+	own := map[string]bool{}
+	for _, r := range p7["routes-admin-p7"].rows {
+		for _, k := range routeRowKeys(r[0]) {
+			own[k] = true
+		}
+	}
+	gains := p7["routes-admin-p7-gains"]
+	gained := map[string]int{}
+	for i, r := range gains.rows {
+		m := routeCellRE.FindStringSubmatch(r[0])
+		if m == nil {
+			t.Errorf("%s: %q is not METHOD `path`", specAt(gains.name, gains.lines[i]), r[0])
+			continue
+		}
+		gained[m[1]+" "+m[2]] = i
+	}
+	out := map[string]routeFact{}
+	for k, f := range routeFacts(t, api.Admin()) {
+		if p4AdminTags[f.Tag] || own[k] {
+			continue
+		}
+		if i, ok := gained[k]; ok {
+			row := gains.rows[i]
+			at := specAt(gains.name, gains.lines[i])
+			for _, name := range ticks(row[gains.column("New request")]) {
+				switch {
+				case slices.Contains(f.Query, name):
+					f.Query = slices.DeleteFunc(slices.Clone(f.Query), func(q string) bool { return q == name })
+				default:
+					if _, in := f.BodyFields[name]; !in {
+						t.Errorf("%s: %s gained %q and the document has no such parameter or field", at, k, name)
+						continue
+					}
+					body := map[string]bool{}
+					for n, req := range f.BodyFields {
+						if n != name {
+							body[n] = req
+						}
+					}
+					f.BodyFields = body
+				}
+			}
+			for _, code := range ticks(row[gains.column("New errors")]) {
+				if !slices.Contains(f.Errors, code) {
+					t.Errorf("%s: %s gained the error %q and the document does not name it", at, k, code)
+				}
+				f.Errors = slices.DeleteFunc(slices.Clone(f.Errors), func(e string) bool { return e == code })
+			}
+			if a := unticked(row[gains.column("Audit")]); a != f.Audit {
+				t.Errorf("%s: %s has audit %q in the spec and %q in the document", at, k, a, f.Audit)
+			}
+			delete(gained, k)
+		}
+		out[k] = f
+	}
+	for k := range gained {
+		t.Errorf("the P7 gains table lists %s, which the admin document does not have", k)
 	}
 	return out
 }

@@ -38,7 +38,8 @@ const PAGES = {
   panel: {path: "/fa/profiles", cookie: "__Host-ctrlz_session=x", gated: "/fa/profiles", dotted: "/fa/preferences/x.y", browser: "/fa/nothing-here", linked: "/fa/nothing-here"},
   // The admin's login page is public, so it is the page that renders the root document with no session. It has no <Link>, so a Link prefetch needs
   // the admin's own 404 for a visitor with no session (NotFoundView, standalone), which has the one link back to the root: `linked` (merge of WP10).
-  admin: {path: "/fa/login", cookie: undefined, gated: "/fa/users", dotted: "/fa/users/x.y", browser: "/fa/login", linked: "/fa/nothing-here"},
+  // `dotted` goes under /audit, which has no id route: /users/<tenantId> is a page now (P7), and a dot under it is a tenant that is not found, a 200.
+  admin: {path: "/fa/login", cookie: undefined, gated: "/fa/users", dotted: "/fa/audit/x.y", browser: "/fa/login", linked: "/fa/nothing-here"},
 } as const;
 
 /** The CSP of this server, as the test process expects it: only the panel may have the verify origin, and only from the same variable. */

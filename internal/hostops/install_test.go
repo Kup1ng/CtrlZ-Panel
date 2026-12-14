@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -133,9 +134,39 @@ func skipWithoutPosixLinks(t *testing.T) {
 	}
 }
 
+// releaseJSON writes release.json from the struct the build writes it from, so a field that changes type in release.ReleaseInfo
+// changes the fixture with it (P7A6-r3-1: a hand-written text code had drifted from the number the build computes).
+func releaseJSON(ver string) string {
+	b, err := json.Marshal(release.ReleaseInfo{Release: ver, Code: 140, NodeVersion: 7, Secrets: []string{}, KeyDomains: []string{}})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// The release.json a build writes is accepted by step 2, and a decode failure is named as one, not as a bad version.
+func TestReadReleaseInfoMatchesWhatTheBuildWrites(t *testing.T) {
+	write := func(content string) string {
+		p := filepath.Join(t.TempDir(), "release.json")
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ri, err := readReleaseInfo(write(releaseJSON("26.12.0")))
+	if err != nil || ri.Release != "26.12.0" || ri.Code != 140 {
+		t.Fatalf("a release.json of the build: %+v, %v", ri, err)
+	}
+	// A bundle built before the code became a number carries a text code: it must fail by what it is.
+	_, err = readReleaseInfo(write(`{"release":"26.12.0","code":"x"}`))
+	if err == nil || !strings.Contains(err.Error(), "does not decode") {
+		t.Fatalf("a text code: err = %v, want a decode error", err)
+	}
+}
+
 func releaseFiles(ver string) map[string]string {
 	return map[string]string{
-		"release.json":            `{"release":"` + ver + `","min_from":"","code":"x","node_version":7,"secrets":[],"key_domains":[],"bootstrap":false,"min_free_gib":0}`,
+		"release.json":            releaseJSON(ver),
 		"host/ctrlz-host":         "tool",
 		"bundles/node-5.ctrlz":    "n",
 		"bundles/filters-3.ctrlz": "f",

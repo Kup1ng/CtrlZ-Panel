@@ -5,6 +5,8 @@
 //	ctrlz-release pin        --sources FILE --cache DIR NAME      first fetch of an announced input; prints size and sha256
 //	ctrlz-release fetch      --sources FILE --cache DIR NAME      fetch an announced, pinned input; prints its path
 //	ctrlz-release check      --sources FILE                       report inputs whose upstream has a newer release
+//	ctrlz-release catalog fetch --class C --out NEWDIR [--base DIR]   the fetch functions of the worker, run here (p6-catalog 13)
+//	ctrlz-release catalog check --class C --dir DIR                the check that `build dir` runs on a filters, services or geoip directory
 //	ctrlz-release build dir  --kind K --from DIR --out DIR ...    a bundle directory and its unsigned manifest
 //	ctrlz-release build dnsroot --zone F --anchors-deb DEB --out DIR
 //	ctrlz-release build panel --repo DIR --out DIR ...            the tree of p7-admin-ops 10.2
@@ -31,6 +33,10 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, appclock.Now())) }
 
 func run(args []string, out, errw io.Writer, now time.Time) int {
+	return runWith(args, out, errw, now, realDeps())
+}
+
+func runWith(args []string, out, errw io.Writer, now time.Time, d deps) int {
 	if len(args) == 0 {
 		return usage(errw)
 	}
@@ -44,8 +50,10 @@ func run(args []string, out, errw io.Writer, now time.Time) int {
 		err = cmdFetch(args[1:], out, now, false)
 	case "check":
 		err = cmdCheck(args[1:], out, now)
+	case "catalog":
+		err = cmdCatalog(context.Background(), args[1:], out, now, d)
 	case "build":
-		err = cmdBuild(args[1:], out, now)
+		err = cmdBuild(args[1:], out, now, d)
 	case "pack":
 		err = cmdPack(args[1:], out, now)
 	case "compose":
@@ -63,7 +71,7 @@ func run(args []string, out, errw io.Writer, now time.Time) int {
 }
 
 func usage(w io.Writer) int {
-	fmt.Fprintln(w, "usage: ctrlz-release sources|pin|fetch|check|build|pack|compose|images ... (see the package comment)")
+	fmt.Fprintln(w, "usage: ctrlz-release sources|pin|fetch|check|catalog|build|pack|compose|images ... (see the package comment)")
 	return 2
 }
 
@@ -155,13 +163,13 @@ func cmdCheck(args []string, out io.Writer, now time.Time) error {
 	return err
 }
 
-func cmdBuild(args []string, out io.Writer, now time.Time) error {
+func cmdBuild(args []string, out io.Writer, now time.Time, d deps) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: build dir|dnsroot|panel ...")
 	}
 	switch args[0] {
 	case "dir":
-		return buildDir(args[1:], out, now)
+		return buildDir(args[1:], out, now, d)
 	case "dnsroot":
 		return buildDNSRoot(args[1:], out, now)
 	case "panel":
@@ -179,7 +187,7 @@ func kindNames() map[string]signv1.Kind {
 	}
 }
 
-func buildDir(args []string, out io.Writer, now time.Time) error {
+func buildDir(args []string, out io.Writer, now time.Time, d deps) error {
 	fs := flags("build dir")
 	kind := fs.String("kind", "", "")
 	from := fs.String("from", "", "")
@@ -187,8 +195,10 @@ func buildDir(args []string, out io.Writer, now time.Time) error {
 	tag := fs.String("tag", "", "")
 	highest := fs.Uint64("highest", 0, "")
 	minv := fs.Uint64("min-version", 0, "")
+	prev := fs.String("previous-base", "", "")
+	allow := fs.Bool("allow-failed", false, "")
 	if err := fs.Parse(args); err != nil || *from == "" || *dst == "" || fs.NArg() != 0 {
-		return fmt.Errorf("usage: build dir --kind K --from DIR --out DIR [--tag S --highest N --min-version N]")
+		return fmt.Errorf("usage: build dir --kind K --from DIR --out DIR [--tag S --highest N --min-version N --previous-base DIR --allow-failed]")
 	}
 	k, ok := kindNames()[*kind]
 	if !ok {
@@ -198,6 +208,13 @@ func buildDir(args []string, out io.Writer, now time.Time) error {
 	// nothing, so it would sign an unproven zone or an unchecked tree.
 	if k == signv1.Kind_KIND_DNSROOT || k == signv1.Kind_KIND_PANEL {
 		return fmt.Errorf("a %s bundle is built by build %s, which checks it", *kind, *kind)
+	}
+	// The data classes of the catalogue are judged by the importer's own reader, hash by hash, before a manifest is made: a directory that
+	// `catalog fetch` did not write, or that was changed after it, is not signed. (The other kinds have a builder or a package check of their own.)
+	if class, ok := classOf(*kind); ok {
+		if _, err := checkDir(d, class, *from, *prev, *allow, now); err != nil {
+			return err
+		}
 	}
 	in, err := release.CollectDir(*from)
 	if err != nil {
@@ -214,6 +231,15 @@ func buildDir(args []string, out io.Writer, now time.Time) error {
 	}, in)
 	if err != nil {
 		return err
+	}
+	if class, ok := classOf(*kind); ok {
+		// The check above read --from, and BuildDir read it again to copy and hash it: bytes changed in between would be signed unseen. The
+		// check is therefore run once more on the directory BuildDir wrote, which is exactly what the manifest hashes (CB1-r1-8).
+		if _, err := checkDir(d, class, *dst, *prev, *allow, now); err != nil {
+			_ = os.RemoveAll(*dst)
+			_ = os.Remove(release.UnsignedPath(*dst))
+			return err
+		}
 	}
 	fmt.Fprintf(out, "%d files, version %d, unsigned manifest %s\n", len(m.Files), m.Version, release.UnsignedPath(*dst))
 	return nil

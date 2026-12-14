@@ -59,6 +59,29 @@ paths:
       tags:
         - account
       x-ctrlz-token: read
+  /account/plan:
+    get:
+      description: |
+        The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
+        (`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a
+        profile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves
+        everything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
+      operationId: getAccountPlan
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountPlan'
+          description: The plan and its limits.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: The plan and what is used of each limit (p7-admin-ops 7.4)
+      tags:
+        - account
+      x-ctrlz-token: read
   /analytics/logs:
     get:
       description: |
@@ -2760,6 +2783,31 @@ components:
             minimum: 0
             type: integer
   schemas:
+    AccountPlan:
+      properties:
+        limits:
+          items:
+            $ref: '#/components/schemas/PlanLimit'
+          maxItems: 11
+          type: array
+        plan:
+          properties:
+            description:
+              maxLength: 200
+              pattern: ^(?:[^\p{C}]|\x{200C})*$
+              type: string
+            name:
+              maxLength: 64
+              pattern: ^(?:[^\p{C}]|\x{200C})*$
+              type: string
+          required:
+            - name
+            - description
+          type: object
+      required:
+        - plan
+        - limits
+      type: object
     ActiveJob:
       properties:
         job:
@@ -3173,6 +3221,22 @@ components:
             - none
             - some
             - full
+          type: object
+        maintenance:
+          description: The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+          properties:
+            text:
+              maxLength: 300
+              minLength: 1
+              pattern: ^(?:[^\p{C}]|\x{200C})*$
+              type: string
+            until:
+              format: date-time
+              maxLength: 40
+              pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+              type: string
+          required:
+            - text
           type: object
         newest_ts:
           format: int64
@@ -5538,6 +5602,42 @@ components:
           type: boolean
         safe_search:
           type: boolean
+      type: object
+    PlanLimit:
+      properties:
+        custom:
+          type: boolean
+        key:
+          enum:
+            - max_profiles
+            - max_endpoints
+            - max_clients_per_endpoint
+            - max_authorized_ips
+            - max_api_tokens
+            - max_rules_per_request
+            - max_rules_per_profile
+            - max_wildcards_per_profile
+            - max_realtime_sessions
+            - max_publishes_per_hour
+            - max_ip_claims
+          maxLength: 32
+          type: string
+        limit:
+          maximum: 2147483647
+          minimum: 0
+          type: integer
+        per:
+          maxLength: 64
+          pattern: ^(?:[^\p{C}]|\x{200C})*$
+          type: string
+        used:
+          maximum: 2147483647
+          minimum: 0
+          type: integer
+      required:
+        - key
+        - limit
+        - custom
       type: object
     Profile:
       properties:

@@ -30,9 +30,78 @@ import (
 // carries the reason no flow test can reach it.
 
 // errorCodeGrandfathered lists "METHOD /path code" claims of the admin document that no test
-// asserts yet. It is the debt of the rule's first run, listed so the rule can start failing for
-// every new claim; an entry is removed when a test asserts the code or the sentence drops it.
-var errorCodeGrandfathered = map[string]string{}
+// asserts yet. Every entry is a claim of a P7 route (or a P7 gain of an old one) whose handler is
+// still the 503 stub of routes_p7_pending.go, or does not yet do the new part: the value names the
+// package of p7-admin-ops 15.1 that builds it, and that package asserts the code in its own flow
+// test and deletes the entry in the same change (the check below fails for an entry a test
+// asserts). The list can only shrink.
+var errorCodeGrandfathered = map[string]string{
+	"DELETE /plans/{id} not_found":                                                  "B4",
+	"DELETE /plans/{id} plan_default":                                               "B4",
+	"DELETE /plans/{id} plan_in_use":                                                "B4",
+	"GET /announcements validation_failed":                                          "B5",
+	"GET /announcements/reach validation_failed":                                    "B5",
+	"GET /erasures validation_failed":                                               "B2",
+	"GET /feedback validation_failed":                                               "B5",
+	"GET /invites validation_failed":                                                "B2",
+	"GET /ip-claims validation_failed":                                              "B3",
+	"POST /announcements announcement_limit":                                        "B5",
+	"POST /announcements not_found":                                                 "B5",
+	"POST /announcements validation_failed":                                         "B5",
+	"POST /announcements/{id}:cancel conflict":                                      "B5",
+	"POST /announcements/{id}:cancel not_found":                                     "B5",
+	"POST /invites/{id}:renew conflict":                                             "B2",
+	"POST /ip-claims:suspend validation_failed":                                     "B3",
+	"POST /plans conflict":                                                          "B4",
+	"POST /plans plan_limit":                                                        "B4",
+	"POST /plans validation_failed":                                                 "B4",
+	"POST /plans/{id}:make-default conflict":                                        "B4",
+	"POST /plans/{id}:make-default not_found":                                       "B4",
+	"POST /tenants/{tenant_id}/feedback/{feedback_id}:reply conflict":               "B5",
+	"POST /tenants/{tenant_id}/feedback/{feedback_id}:reply validation_failed":      "B5",
+	"POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve claim_state":            "B3",
+	"POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve validation_failed":      "B3",
+	"POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift claim_state":               "B3",
+	"POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift validation_failed":         "B3",
+	"POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove claim_state":          "B3",
+	"POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove validation_failed":    "B3",
+	"POST /tenants/{tenant_id}/profiles/{profile_id}:unlock conflict":               "B2",
+	"POST /tenants/{tenant_id}/profiles/{profile_id}:unlock validation_failed":      "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}/one-time-password reset_daily_limit": "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}/one-time-password reset_too_soon":    "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:logout validation_failed":            "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset nothing_to_reset":              "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset reset_daily_limit":             "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset reset_too_soon":                "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset server_busy":                   "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset use_forgot_password":           "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset use_reissue":                   "B2",
+	"POST /tenants/{tenant_id}/users/{user_id}:reset validation_failed":             "B2",
+	"POST /tenants/{tenant_id}:activate phone_unsettled":                            "B2",
+	"POST /tenants/{tenant_id}:activate tenant_state":                               "B2",
+	"POST /tenants/{tenant_id}:activate validation_failed":                          "B2",
+	"POST /tenants/{tenant_id}:delete delete_daily_limit":                           "B2",
+	"POST /tenants/{tenant_id}:delete step_up_required":                             "B2",
+	"POST /tenants/{tenant_id}:delete tenant_state":                                 "B2",
+	"POST /tenants/{tenant_id}:delete validation_failed":                            "B2",
+	"POST /tenants/{tenant_id}:suspend tenant_state":                                "B2",
+	"POST /tenants/{tenant_id}:suspend validation_failed":                           "B2",
+	"POST /tenants/{tenant_id}:undelete tenant_state":                               "B2",
+	"POST /tenants/{tenant_id}:undelete validation_failed":                          "B2",
+	"POST /users not_found":                                                         "B2",
+	"PUT /announcements/{id} announcement_started":                                  "B5",
+	"PUT /announcements/{id} not_found":                                             "B5",
+	"PUT /announcements/{id} validation_failed":                                     "B5",
+	"PUT /plans/{id} conflict":                                                      "B4",
+	"PUT /plans/{id} not_found":                                                     "B4",
+	"PUT /plans/{id} validation_failed":                                             "B4",
+	"PUT /settings/maintenance validation_failed":                                   "B5",
+	"PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold validation_failed":       "B2",
+	"PUT /tenants/{tenant_id}/entitlements validation_failed":                       "B4",
+	"PUT /tenants/{tenant_id}/feedback/{feedback_id} conflict":                      "B5",
+	"PUT /tenants/{tenant_id}/feedback/{feedback_id} validation_failed":             "B5",
+	"PUT /tenants/{tenant_id}/plan validation_failed":                               "B4",
+}
 
 // assertion is one asserted code and the path of the request it was asserted on.
 type assertion struct{ path, code string }

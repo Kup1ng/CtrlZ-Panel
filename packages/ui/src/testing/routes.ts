@@ -78,10 +78,14 @@ export const PANEL_ROUTES = [
   "/endpoints/[id]/schedule",
   // The inbox of the branded block page (P4b 14.2).
   "/unblock-requests",
+  // The user's own messages to the owner of the service and the answers (p7-admin-ops 8.2), from the logo menu.
+  "/support",
   // The share page of a link: no shell, no session (spec p3 7.2).
   "/s/[token]",
   // The logo menu's pages (P3, T-125).
   "/docs",
+  // A page of the written guide (p7 11.1): the pages of content/<locale>/guide, by id.
+  "/docs/guide/[id]",
   "/docs/api",
   // How to install the root certificate of the block page (P4b 14.2, T-459).
   "/docs/certificate",
@@ -127,8 +131,21 @@ export const ADMIN_ROUTES = [
   "/updates/bundles",
   "/updates/trust",
   "/runbook",
+  // The technical documents (p7 11.1): an index, and a page of content/<locale>/tech by id.
+  "/docs",
+  "/docs/tech/[id]",
   "/users",
+  // One user, for the support desk (p7-admin-ops 5.1), and the erasures of accounts (5.5): both are reached from Users.
+  "/users/[tenantId]",
+  "/erasures",
   "/invites",
+  // P7 (p7-admin-ops 6 to 10): the claims, the plans, the announcements with the maintenance tab, the feedback inbox and the read-only backup and upgrade pages.
+  "/claims",
+  "/plans",
+  "/announcements",
+  "/feedback",
+  "/backup",
+  "/upgrade",
   "/sms",
   "/settings",
   "/audit",

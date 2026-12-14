@@ -24,7 +24,8 @@
     "docs": "Docs",
     "status": "Status",
     "feature": "Request Feature",
-    "contact": "Contact"
+    "contact": "Contact",
+    "messages": "My messages"
   },
   "header": {
     "search": "Search",

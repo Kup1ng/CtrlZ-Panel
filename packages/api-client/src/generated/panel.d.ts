@@ -636,6 +636,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The plan and what is used of each limit (p7-admin-ops 7.4)
+         * @description The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
+         *     (`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a
+         *     profile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves
+         *     everything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
+         */
+        get: operations["getAccountPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account/sessions": {
         parameters: {
             query?: never;
@@ -2457,7 +2480,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The tenant's own feedback with its state and the answer (p7-admin-ops 8.2)
+         * @description Newest first, the tenant's own items only. An API token cannot call it.
+         */
+        get: operations["listFeedback"];
         put?: never;
         /**
          * Send a feature request or a message to us
@@ -2466,7 +2493,7 @@ export interface paths {
          *     `false_positive` or `false_negative`; `body` is a message of at most 4000 characters. `context` is the row a report is about
          *     (`domain`, `endpoint_id`, `profile_id`, `action`, `stage`, `ref`); it is stored for the tenant and shown to the admin only, and
          *     its stored form is at most 4096 bytes. A tenant may send 20 a day, from all its sessions together (`rate_limited`, charged to the `feedback` class too). The
-         *     message is read in the admin console; nothing is answered here. An API token cannot call it. Errors: `validation_failed`,
+         *     message is read in the admin console, which may answer it (`GET /feedback` lists the answers; p7-admin-ops 8.2). An API token cannot call it. Errors: `validation_failed`,
          *     `rate_limited`, `not_found` (a `context.endpoint_id` or `context.profile_id` that is not the tenant's).
          */
         post: operations["createFeedback"];
@@ -3316,6 +3343,41 @@ export interface components {
             max_publishes_per_hour: number;
             max_ip_claims: number;
         };
+        PlanLimit: {
+            /** @enum {string} */
+            key: "max_profiles" | "max_endpoints" | "max_clients_per_endpoint" | "max_authorized_ips" | "max_api_tokens" | "max_rules_per_request" | "max_rules_per_profile" | "max_wildcards_per_profile" | "max_realtime_sessions" | "max_publishes_per_hour" | "max_ip_claims";
+            limit: number;
+            custom: boolean;
+            used?: number;
+            per?: string;
+        };
+        AccountPlan: {
+            plan: {
+                name: string;
+                description: string;
+            };
+            limits: components["schemas"]["PlanLimit"][];
+        };
+        FeedbackItem: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "feature" | "contact" | "false_positive" | "false_negative";
+            /** @enum {string} */
+            status: "new" | "read" | "replied" | "closed";
+            body: string;
+            admin_reply?: string;
+            /** Format: date-time */
+            replied_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FeedbackPage: {
+            items: components["schemas"]["FeedbackItem"][];
+            next_cursor?: string;
+        };
         SessionRow: {
             /** Format: uuid */
             id: string;
@@ -3447,6 +3509,12 @@ export interface components {
             realtime: {
                 used: number;
                 max: number;
+            };
+            /** @description The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed. */
+            maintenance?: {
+                text: string;
+                /** Format: date-time */
+                until?: string;
             };
         };
         /** @description The range the answer is about, widened to the edges of its step and cut to the raw retention when the widget had to read the raw log. */
@@ -3643,6 +3711,17 @@ export interface components {
             /** Format: date-time */
             ends_at?: string;
             read: boolean;
+            /** @description Absent on an announcement made before titles existed. */
+            title?: string;
+            title_en?: string;
+            body_en?: string;
+            /**
+             * @description Absent is `info` (p7-admin-ops 8.1).
+             * @enum {string}
+             */
+            severity?: "info" | "warning";
+            /** @description Also shown in the banner stack until read. A row made before P7 reads true (the column defaults to true). */
+            banner?: boolean;
         };
         AnnouncementPage: {
             items: components["schemas"]["Announcement"][];
@@ -5612,6 +5691,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Limits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAccountPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan and its limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountPlan"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -8321,6 +8421,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiToken"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listFeedback: {
+        parameters: {
+            query?: {
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackPage"];
                 };
             };
             default: components["responses"]["Problem"];

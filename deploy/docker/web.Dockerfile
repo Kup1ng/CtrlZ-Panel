@@ -43,6 +43,7 @@ COPY packages/ui/package.json packages/ui/
 COPY packages/icons/package.json packages/icons/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/i18n/package.json packages/i18n/
+COPY packages/docs/package.json packages/docs/
 COPY tools/web-lint/package.json tools/web-lint/
 RUN --mount=type=secret,id=heroui_auth_token,env=HEROUI_AUTH_TOKEN pnpm install --frozen-lockfile
 # What the node_modules above were installed from. The build stage compares it with the lockfile of ITS context, so an image

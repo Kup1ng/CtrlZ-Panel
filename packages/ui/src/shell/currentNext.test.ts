@@ -73,16 +73,19 @@ describe("currentNext, admin", () => {
     expect(currentNext("admin")).toBe(`${prefix}/details/42?tab=audit&page=2`);
   });
 
-  it("uses the admin's prefixes and the panel's own are not known to it, and the other way round", () => {
+  it("uses the admin's prefixes and the panel's own are not known to it, and the other way round, except a prefix that both apps own", () => {
+    // /docs is in both lists since p7 A1: the panel serves the guide under it and the admin app the technical documents.
+    const both = (PANEL_PROTECTED_PREFIXES as readonly string[]).filter((p) => (ADMIN_PROTECTED_PREFIXES as readonly string[]).includes(p));
+    expect(both).toEqual(["/docs"]);
     for (const prefix of PANEL_PROTECTED_PREFIXES) {
       at(`/fa${prefix}`, "");
       expect(currentNext("panel"), prefix).toBe(prefix);
-      expect(currentNext("admin"), prefix).toBeUndefined();
+      expect(currentNext("admin"), prefix).toBe(both.includes(prefix) ? prefix : undefined);
     }
     for (const prefix of ADMIN_PROTECTED_PREFIXES) {
       at(`/fa${prefix}`, "");
       expect(currentNext("admin"), prefix).toBe(prefix);
-      expect(currentNext("panel"), prefix).toBeUndefined();
+      expect(currentNext("panel"), prefix).toBe(both.includes(prefix) ? prefix : undefined);
     }
   });
 

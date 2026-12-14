@@ -57,6 +57,7 @@ internal/catalog/gate
 internal/catalog/geoipimport
 internal/catalog/importer
 internal/catalog/logos
+internal/catalog/offline
 internal/catalog/parse
 internal/catalog/source
 internal/catalogfx
@@ -114,6 +115,7 @@ internal/lockrank
 internal/logattr
 internal/migrate
 internal/migrategen
+internal/migratelint
 internal/mobileconfig
 internal/mutant
 internal/netkey
@@ -129,6 +131,7 @@ internal/riverpoll
 internal/rootcmd
 internal/rootkey
 internal/safego
+internal/schemacompat
 internal/seccompgen
 internal/secret
 internal/setup

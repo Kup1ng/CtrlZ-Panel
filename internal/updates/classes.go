@@ -123,6 +123,20 @@ func KindByName(name string) (Kind, bool) {
 	return signv1.Kind_KIND_UNSPECIFIED, false
 }
 
+// The two values of the `signer` column (p6-ops 3.2 item 3, p6-catalog 13).
+const (
+	signerOffline = "offline"
+	signerPanel   = "panel"
+)
+
+// offlineOnly says the kind is installed from a bundle only when catalog_offline signed it (p6-catalog 13). The online catalog_key lives on
+// the panel host, so a key stolen there can sign data, and these two kinds hold what decides a Redirect (the never-proxied list and every
+// filter table): they come from a source tree and a base that a person reviewed, never from the panel. geoip and dnsroot are the two kinds
+// the panel signs itself (p6-ops 4.3), so the panel's key may sign those.
+func offlineOnly(k Kind) bool {
+	return k == signv1.Kind_KIND_FILTERS || k == signv1.Kind_KIND_SERVICES
+}
+
 // refusedOnImport says the kind is one the inbox never takes: `certs` and `images` are reserved and `panel` is installed by the host tool
 // from the file itself (6.2 item 2).
 func refusedOnImport(k Kind) bool {

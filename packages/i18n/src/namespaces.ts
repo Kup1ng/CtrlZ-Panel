@@ -24,6 +24,10 @@ export const NAMESPACE_OWNER = {
   ops: "P6",
   // P6 catalogue: the admin catalogue pages (p6-catalog 16.1). Admin app only.
   catalog: "P6",
+  // P7 administration and support: users, erasures, claims, plans, announcements, feedback, backup and upgrade (p7-admin-ops 13). Admin app only.
+  p7: "P7",
+  // P7 documentation: the shell, the search box and the MDX components of packages/docs (p7 11). Both apps.
+  docs: "P7",
 } as const;
 
 export type Namespace = keyof typeof NAMESPACE_OWNER;
@@ -33,8 +37,8 @@ export type AppId = "panel" | "admin";
 // receives `admin` and `admin` never receives `account`, so a tenant's browser
 // holds no admin wording. `lab` exists only in the panel (the lab pages).
 export const APP_NAMESPACES = {
-  panel: ["common", "errors", "shell", "feedback", "auth", "account", "lab", "profiles", "rules", "services", "jobs", "endpoints", "setup", "api", "analytics"],
-  admin: ["common", "errors", "shell", "feedback", "auth", "admin", "nodes", "ops", "catalog"],
+  panel: ["common", "errors", "shell", "feedback", "auth", "account", "lab", "profiles", "rules", "services", "jobs", "endpoints", "setup", "api", "analytics", "docs"],
+  admin: ["common", "errors", "shell", "feedback", "auth", "admin", "nodes", "ops", "catalog", "p7", "docs"],
 } as const satisfies Record<AppId, readonly Namespace[]>;
 
 // Namespaces whose files do not exist yet. The loader skips only these, so a

@@ -285,5 +285,56 @@
       "text": "Where the lists and the location data come from, and their licences.",
       "open": "Open"
     }
+  },
+  "plan": {
+    "title": "Plan and usage",
+    "overNote": "Nothing was removed. Until you are under the limit you cannot add more of what is above it.",
+    "limits": {
+      "max_profiles": "Profiles",
+      "max_endpoints": "Endpoints",
+      "max_clients_per_endpoint": "Clients in one endpoint",
+      "max_authorized_ips": "Authorized addresses",
+      "max_api_tokens": "API tokens",
+      "max_rules_per_request": "Rules in one request",
+      "max_rules_per_profile": "Rules in one profile",
+      "max_wildcards_per_profile": "Wildcard rules in one profile",
+      "max_realtime_sessions": "Real-time streams",
+      "max_publishes_per_hour": "Publishes an hour",
+      "max_ip_claims": "Address claims"
+    },
+    "usedOf": "{used} of {limit}",
+    "custom": "Set for your account",
+    "per": "Largest: {name}",
+    "warn": "Close to the limit",
+    "over": "Above your limit"
+  },
+  "support": {
+    "title": "Support",
+    "subtitle": "Your messages to us and our replies",
+    "newFeature": "Request a feature",
+    "newContact": "Contact us",
+    "listLabel": "Your messages",
+    "loadFailed": "The list could not be refreshed.",
+    "more": "Show more",
+    "empty": {
+      "title": "No messages yet",
+      "text": "Messages you send us appear here with our replies."
+    },
+    "kind": {
+      "feature": "Feature request",
+      "contact": "Contact",
+      "false_positive": "Wrongly blocked",
+      "false_negative": "Wrongly allowed"
+    },
+    "status": {
+      "new": "Sent",
+      "read": "Read",
+      "replied": "Replied",
+      "closed": "Closed"
+    },
+    "showAll": "Show all",
+    "less": "Show less",
+    "reply": "Our reply",
+    "replied": "Reply {at}"
   }
 }

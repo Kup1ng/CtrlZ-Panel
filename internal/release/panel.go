@@ -16,15 +16,18 @@ import (
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/schemacompat"
 )
 
 // ReleaseInfo is release.json (p7-admin-ops 10.2). The upgrade grammar is P7's, so the builder owns only the
-// shape: the fields a maintainer states come from a file, and Release and NodeVersion are filled by the build,
-// because they are facts about the tree and a hand-written one would drift.
+// shape: the fields a maintainer states come from a file, and Release, NodeVersion and Code are filled by the build,
+// because they are facts about the tree and a hand-written one would drift. Code is the highest migration the release embeds
+// (spec 10.5 item 6): the number that TooOldError names and that rollback and upgrade compare with schema_compat.min_code.
 type ReleaseInfo struct {
 	Release     string   `json:"release"`
 	MinFrom     string   `json:"min_from"`
-	Code        string   `json:"code"`
+	Code        int64    `json:"code"`
 	NodeVersion uint64   `json:"node_version"`
 	Secrets     []string `json:"secrets"`
 	KeyDomains  []string `json:"key_domains"`
@@ -204,6 +207,16 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 	}
 	info := o.Info
 	info.NodeVersion = nodeVersion
+	// The code is a number the tree decides. A maintainer's file may leave it out (0) or repeat the right one; any other
+	// value is a release that would tell an operator, after a refused rollback, to install something that cannot run.
+	code, err := migrationCode(o.Repo)
+	if err != nil {
+		return nil, err
+	}
+	if info.Code != 0 && info.Code != code {
+		return nil, fmt.Errorf("release: release.json states code %d, and the migrations of this tree end at %d: leave code out and the build fills it", info.Code, code)
+	}
+	info.Code = code
 	// The shape of release.json has arrays here; a nil slice would be written as null.
 	if info.Secrets == nil {
 		info.Secrets = []string{}
@@ -462,4 +475,17 @@ func ReadBundleFile(path string, root *signv1.Root, want signv1.Kind, now int64)
 	return manifest.ReadArchive(f, root, want, now,
 		func(signv1.Kind) uint64 { return 0 },
 		func(string, uint64) (io.WriteCloser, error) { return discard{}, nil })
+}
+
+// migrationCode is the code of the release: the highest migration of the Postgres set that ships in it, read by the same
+// function the binaries use for migrate.Code(), so the two cannot differ.
+func migrationCode(repo string) (int64, error) {
+	code, err := schemacompat.CodeOf(os.DirFS(filepath.Join(repo, "migrations", "postgres")))
+	if err != nil {
+		return 0, fmt.Errorf("release: the migrations of the tree cannot be read: %w", err)
+	}
+	if code < 1 {
+		return 0, errors.New("release: the tree holds no numbered migration, so the release has no code")
+	}
+	return code, nil
 }

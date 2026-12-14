@@ -269,6 +269,7 @@ describe("every free-text field is cleaned before it is sent", () => {
     "admin/xray/ProxySettingsCard.tsx": "the probe addresses are judged by probeFormProblem and sent through normalizeProbe (xrayParts.ts), which drop every invisible character with stripInvisible",
     "analytics/domaintest/EndpointPicker.tsx": "the box of a ComboBox: it only filters the list of Endpoints through `q`, whose pattern lets format characters through, and only the chosen Endpoint id is sent",
     "profiles/blockpage/BlockPageForm.tsx": "pageProblems and writeBody (blockPageModel.ts) clean the title with cleanProse, the message with cleanMultiline and the link with stripInvisible, and the form sends only writeBody",
+    "admin/announcements/MaintenancePanel.tsx": "only draws the fields: maintenanceProblems and maintenanceBody (announcementParts.ts) judge and send both texts through cleanProse",
     "admin/sms/LimitsTab.tsx": "the money cap is checked against the digits-only pattern of the document before it is sent, which no invisible character passes",
     "admin/sms/TemplatesTab.tsx": "the body goes through cleanProse (everything invisible but the half-space is dropped, as the prose pattern allows) and the template id and parameter names are checked against the document's own patterns",
   };

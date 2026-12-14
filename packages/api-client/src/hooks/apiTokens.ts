@@ -4,6 +4,7 @@ import {api} from "../client.ts";
 import {required} from "../core.ts";
 import type {components} from "../generated/panel";
 import {shouldRetry} from "../queryDefaults.ts";
+import {feedbackItemKeys} from "./feedbackItems.ts";
 import {accountKeys} from "./profileKeys.ts";
 
 // Spec p3 6.4 and 9.2: the API tokens page (`/preferences/api`) and the feedback dialog of the logo menu.
@@ -70,9 +71,14 @@ export function useDeleteApiToken() {
 
 /** `POST /feedback`: Request Feature and Contact. 20 a day per tenant. */
 export function useSendFeedback() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: FeedbackCreate) => {
       await api.POST("/feedback", {body});
+    },
+    // The list of the support page (p7-admin-ops 8.2) holds the tenant's own messages, so a message that was just sent is in it when the page is opened.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({queryKey: feedbackItemKeys.all});
     },
   });
 }

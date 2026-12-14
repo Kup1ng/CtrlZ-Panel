@@ -220,15 +220,20 @@ func runMigrate(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err := migrate.WaitReady(ctx, db, 60*time.Second, func() { log.Info("waiting for the database") }); err != nil {
 		return err
 	}
-	n, err := migrate.Up(ctx, db)
+	// The schema decides what runs (P7 spec 10.5): at or below this binary's code, Up and then the reach check, which asks
+	// on every start whether the database is closed the way the migrations assume (db-r15-2, db-r15-8). On a newer schema, which is
+	// what ctrlz rollback leaves, neither runs: the older lists of roles and grants do not know the newer ones, so the check would
+	// call them holes. Only schema_compat.min_code is asked, and a code below it stops the stack.
+	out, err := migrate.Apply(ctx, db)
+	if !out.SchemaNewer && (err == nil || out.Applied > 0) {
+		log.Info("migrations applied", logattr.Int("count", out.Applied))
+	}
 	if err != nil {
 		return err
 	}
-	log.Info("migrations applied", logattr.Int("count", n))
-	// The bootstrap's revokes run once, so an upgraded install is asked, on every start, whether
-	// the database is closed the way the migrations assume (db-r15-2, db-r15-8).
-	if err := migrate.CheckReach(ctx, db); err != nil {
-		return err
+	if out.SchemaNewer {
+		log.Info("schema is newer than this release; nothing applied", logattr.Int("schema", int(out.SchemaVersion)), logattr.Int("code", int(migrate.Code())), logattr.Int("min_code", int(out.MinCode)))
+		return nil
 	}
 	return nil
 }

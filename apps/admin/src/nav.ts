@@ -1,12 +1,12 @@
 import type {AdminUserMenuItem} from "@ctrlz/ui/admin/shell/userMenu.ts";
 import type {NavItem} from "@ctrlz/ui/shell/nav.ts";
 
-// Spec 13 and p4-nodes 10.1. The admin's sidebar and its user menu, as data, built by the server layout with its own translator. Fourteen
+// Spec 13 and p4-nodes 10.1. The admin's sidebar and its user menu, as data, built by the server layout with its own translator. Twenty
 // pages, no groups, no counters, no bell and no profile switcher. Icons are general ones of the allowlist: users, invite, sms, settings,
 // audit, and for P4 overview, nodes, pair and domain. P6 adds two (p6-ops 10.2): Certificates after Domain, and Updates after Xray, which
 // stands for its three pages (updates, bundles and trust) and is current on all of them. P6 CAT A0 adds Catalogue after Locations (`/catalog`, one page of seven tabs).
 
-export type AdminNavLabels = {overview: string; nodes: string; pair: string; domain: string; certificates: string; catalog: string; updates: string; locations: string; xray: string; users: string; invites: string; sms: string; settings: string; audit: string};
+export type AdminNavLabels = {overview: string; nodes: string; pair: string; domain: string; certificates: string; catalog: string; updates: string; locations: string; xray: string; users: string; invites: string; claims: string; plans: string; announcements: string; feedback: string; sms: string; backup: string; upgrade: string; settings: string; audit: string};
 
 export function adminNav(l: AdminNavLabels): NavItem[] {
   return [
@@ -21,7 +21,13 @@ export function adminNav(l: AdminNavLabels): NavItem[] {
     {kind: "link", id: "updates", href: "/updates", label: l.updates, icon: "inbox"},
     {kind: "link", id: "users", href: "/users", label: l.users, icon: "users"},
     {kind: "link", id: "invites", href: "/invites", label: l.invites, icon: "invite"},
+    {kind: "link", id: "claims", href: "/claims", label: l.claims, icon: "shield"},
+    {kind: "link", id: "plans", href: "/plans", label: l.plans, icon: "services"},
+    {kind: "link", id: "announcements", href: "/announcements", label: l.announcements, icon: "bell"},
+    {kind: "link", id: "feedback", href: "/feedback", label: l.feedback, icon: "inbox"},
     {kind: "link", id: "sms", href: "/sms", label: l.sms, icon: "sms"},
+    {kind: "link", id: "backup", href: "/backup", label: l.backup, icon: "download"},
+    {kind: "link", id: "upgrade", href: "/upgrade", label: l.upgrade, icon: "upload"},
     {kind: "link", id: "settings", href: "/settings", label: l.settings, icon: "settings"},
     {kind: "link", id: "audit", href: "/audit", label: l.audit, icon: "audit"},
   ];
@@ -39,3 +45,5 @@ export function adminUserMenu(l: AdminUserMenuLabels): AdminUserMenuItem[] {
     {id: "logout", label: l.logout, icon: "logout"},
   ];
 }
+
+// P7 A3 adds six (p7-admin-ops 13): IP claims, Plans, Announcements and Feedback after Invites, and Backup and Upgrade before Settings. A user's own page (`/users/<id>`) is current under Users; the Erasures page is reached from Users and has no entry of its own.

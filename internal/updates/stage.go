@@ -48,6 +48,9 @@ type importResult struct {
 	noSpace bool
 	// m is the verified manifest of a staged file.
 	m *Manifest
+	// signer is who signed the staged manifest: signerOffline or signerPanel (the `signer` column of the file's row, p6-catalog 13). It is
+	// empty until the signature has been judged.
+	signer string
 	// err is a failure of the machinery itself (a store that is down, a lost lease, a missing root): the file is kept and the pass stops.
 	err error
 }
@@ -255,6 +258,15 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 		res.code = code
 		return res
 	}
+	res.signer = signer
+	if offlineOnly(res.kind) && signer != signerOffline {
+		// The panel's own key signed a filters or services bundle. The archive reader has proven the signature, so the file is a real bundle
+		// of someone who holds catalog_key, and that key signs only geoip and dnsroot (p6-catalog 13). It is refused here, before commit, and
+		// not after it: a row would claim its version, and the rollback check would then refuse every genuine offline bundle below it, which
+		// is the very use a thief of the online key would make of a bundle he can sign (CB1-r1-1, r1-6). No row, no importer call.
+		res.code = CodeSignature
+		return res
+	}
 	paths := []string{manifest.ArchiveManifestName}
 	for _, f := range m.Files {
 		paths = append(paths, f.Path)
@@ -300,7 +312,7 @@ func signerOf(br *os.Root, stg string, root *signv1.Root, keys trust.CatalogKeys
 		return "", CodeBadFile
 	}
 	if role != signv1.Role_ROLE_CATALOG {
-		return "offline", ""
+		return signerOffline, ""
 	}
 	// The first grant of the role, as the verifier takes it.
 	var grant *signv1.RoleGrant
@@ -350,9 +362,9 @@ func signerOf(br *os.Root, stg string, root *signv1.Root, keys trust.CatalogKeys
 	}
 	switch {
 	case offline:
-		return "offline", ""
+		return signerOffline, ""
 	case panel:
-		return "panel", ""
+		return signerPanel, ""
 	}
 	return "", CodeSignature
 }

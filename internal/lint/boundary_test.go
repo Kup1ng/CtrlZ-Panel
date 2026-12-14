@@ -81,9 +81,38 @@ func proseField(at string) bool {
 	}
 	switch fieldName(at) {
 	case "name", "name_fa", "fa", "comment", "message", "title", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
-		return p2Location(at)
+		return p2Location(at) || p7ProseField(at)
 	case "city", "isp", "label":
 		return placeField(at)
+	}
+	return p7ProseField(at)
+}
+
+// p7ProseSchemas are the components of P7 (p7-admin-ops 5 to 8) that carry text a person writes or reads in Persian: the plan's name and
+// description, the title and the Persian text of an announcement and of the maintenance banner (`maintenance.text` of the analytics status too), the admin's note on a support action, and
+// the plan name in a list. The Persian keyboard types U+200C inside words, so these fields take the `prose` pattern like the other
+// prose of the product. A schema outside this set gets no exemption.
+var p7ProseSchemas = map[string]bool{
+	"AccountPlan": true, "Announcement": true, "AdminAnnouncement": true, "AnnouncementWrite": true, "Plan": true, "PlanWrite": true,
+	"MaintenanceRequest": true, "MaintenanceSettings": true, "TenantAdminEvent": true, "TenantView": true, "AdminUserPage": true,
+	"LockedProfileRow": true, "AdminReasonRequest": true, "SuspendTenantRequest": true, "ResetUserRequest": true, "LogoutUserRequest": true,
+	"DeleteTenantRequest": true, "EndpointHoldRequest": true, "SetTenantPlanRequest": true, "SetTenantEntitlementsRequest": true,
+	"SuspendIpClaimsRequest": true, "AnalyticsStatus": true,
+}
+
+// p7ProseField says the path is one of those fields. The last name decides, inside a schema of the set.
+func p7ProseField(at string) bool {
+	rest, ok := strings.CutPrefix(at, "components.schemas.")
+	if !ok {
+		return false
+	}
+	name, _, _ := strings.Cut(rest, ".")
+	if !p7ProseSchemas[name] {
+		return false
+	}
+	switch fieldName(at) {
+	case "name", "description", "title", "note", "plan_name", "text_fa", "text", "per":
+		return true
 	}
 	return false
 }
@@ -237,11 +266,15 @@ func multilineField(at, pattern string) bool {
 	case "body":
 		return strings.Contains(low, "feedback")
 	case "text", "fragment", "preview":
-		return strings.Contains(low, "xray")
+		return strings.Contains(low, "xray") || (fieldName(at) == "text" && strings.Contains(low, "feedback"))
 	case "licence_text", "accepted_licence_text":
 		// The licence text of a catalogue revision (p6-catalog 15.1) is the upstream licence, several lines long; the admin reads it side by side
 		// with the accepted one. No request carries it.
 		return strings.Contains(low, "catalogrevision")
+	case "admin_reply", "excerpt":
+		// The admin's answer to a feedback item, the page of the inbox and the tenant's own list (p7-admin-ops 8.2): several lines of
+		// the same free text as the item's body.
+		return strings.Contains(low, "feedback")
 	}
 	return false
 }
@@ -380,6 +413,7 @@ var mayBeEmpty = map[string]string{
 	"new_password":       "any text reaches the strength gate, whose length rules refuse an empty or blank one with 422 before anything is stored",
 	"q":                  "an empty search is the unfiltered list",
 	"note":               "the note on an Xray config is a remark of the admin, and no remark is the same as an empty one (p4b-proxy 7.3)",
+	"description":        "a plan may have no description: the empty text is the same as none (p7-admin-ops 7.1)",
 	"userHandle":         "an authenticator that holds no user handle sends it empty, which is the same as absent (the field is nullable); a login with none is a discoverable one and the handle is not a key anything is looked up by (tenant-r18-3)",
 	"publicKey":          "the public key a registration carries is nullable, and an empty value is the same as absent: the library reads the key from the attestation (tenant-r18-3)",
 	"cost_per_message":   "an empty string clears the price (documented on the field)",

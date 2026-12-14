@@ -227,15 +227,18 @@ export interface paths {
         };
         /**
          * Users, newest first
-         * @description Filtered by a phone prefix. Lists no log data (D19). Errors: `validation_failed`.
+         * @description Filtered by a phone prefix, an exact tenant or user id (`q`), the account's state, its plan, a hold (a tenant or Endpoint hold, or a
+         *     suspended claim) or an erasure in progress (p7-admin-ops 5.1). `sort` defaults to `created_desc`. Lists no log data (D19).
+         *     Errors: `validation_failed`.
          */
         get: operations["listUsers"];
         put?: never;
         /**
          * Make a user with a one-time password
          * @description Works with no SMS gateway. The one-time password is in this response and
-         *     nowhere else. Errors: `phone_unavailable`, `invalid_phone`,
-         *     `validation_failed`, `server_busy`, `totp_fresh_required`.
+         *     nowhere else. `plan_id` puts the user on a plan other than the default (p7-admin-ops 5.6).
+         *     Errors: `phone_unavailable`, `invalid_phone`, `validation_failed`, `server_busy`,
+         *     `totp_fresh_required`, `not_found`.
          */
         post: operations["createUser"];
         delete?: never;
@@ -259,8 +262,8 @@ export interface paths {
          *     password, expired or not, and who holds no second factor. A user who set
          *     their own password, and an OTP-only user, are `password_not_one_time`.
          *     Revokes every session and refresh token of the user and their open mfa and
-         *     reset tickets. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `password_not_one_time`,
-         *     `step_up_required`, `server_busy`.
+         *     reset tickets. A user who had a TOTP or passkeys reset under 24 hours ago, and the 51st reset of a day, are refused (p7-admin-ops 5.3). Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `password_not_one_time`,
+         *     `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`.
          */
         post: operations["reissueOneTimePassword"];
         delete?: never;
@@ -278,7 +281,7 @@ export interface paths {
         };
         /**
          * Invites, newest first
-         * @description Never holds a code.
+         * @description Never holds a code. `state` keeps one state of the row (p7-admin-ops 5.6). Errors: `validation_failed`.
          */
         get: operations["listInvites"];
         put?: never;
@@ -2277,6 +2280,671 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One user's account as the support page shows it (p7-admin-ops 5.1)
+         * @description Facts and counts only: no name of a profile, Endpoint or rule beyond the locked profiles, no audit row of the tenant, no session address,
+         *     no analytics row and no profile content (D19). Errors: `not_found`.
+         */
+        get: operations["getTenant"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}:suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend an account (p7-admin-ops 5.2)
+         * @description Sets `suspended` and, unless `stop_dns` is false, the hold that makes every Endpoint of the account compile `hard_disabled`. Sessions are
+         *     not ended: the gate refuses them and an activation gives them back. Errors: `not_found`, `tenant_state`, `validation_failed`.
+         */
+        post: operations["suspendTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}:activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate a suspended account (p7-admin-ops 5.2)
+         * @description Sets `active` and clears the hold. `phone_unsettled` names the host command of p7-admin-ops 9.7. Errors: `not_found`, `tenant_state`, `phone_unsettled`,
+         *     `validation_failed`.
+         */
+        post: operations["activateTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/endpoints/{endpoint_id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hold or release one Endpoint (p7-admin-ops 5.2)
+         * @description A held Endpoint compiles `hard_disabled` while the account stays `active`; the Endpoint says it was stopped by the administrator (D34). The
+         *     Endpoint is looked up under the tenant of the path, so an id of another tenant finds no row. Errors: `not_found`, `validation_failed`.
+         */
+        put: operations["setEndpointHold"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/users/{user_id}:reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset a user's password, TOTP or passkeys (p7-admin-ops 5.3)
+         * @description One definer function does all of it: refuses a second reset of another kind inside 24 hours and more than 50 a day, revokes the user's tickets,
+         *     sessions, refresh tokens and API tokens, and tells the user and every admin. `password` answers with a new one-time password, shown once and
+         *     in this response only; the second factor stays. An outcome that changes nothing writes no audit row. Errors: `not_found`, `reset_too_soon`,
+         *     `reset_daily_limit`, `nothing_to_reset`, `use_reissue`, `use_forgot_password`, `validation_failed`, `server_busy`.
+         */
+        post: operations["resetUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/users/{user_id}:logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End every session of a user (p7-admin-ops 5.4)
+         * @description Revokes the user's sessions, refresh tokens and open tickets, and with `tokens` true the API tokens too. Errors: `not_found`,
+         *     `validation_failed`.
+         */
+        post: operations["logoutUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}:delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start the deletion of an account (p7-admin-ops 5.5)
+         * @description `phone` must be the account's own number (422 on `/phone` with the field code `mismatch`). Moves the account to `deleting`, ends its holds,
+         *     suspended claims, sessions, tokens and links, tells the user by SMS and every admin by an alert, and starts the erasure of the data. At most 20 a
+         *     day. The admin can take it back inside 24 hours with `:undelete`. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for
+         *     this request; the fresh window does not serve it. Errors: `not_found`, `tenant_state`, `delete_daily_limit`, `validation_failed`, `step_up_required`.
+         */
+        post: operations["deleteTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}:undelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back an admin's deletion (p7-admin-ops 5.5)
+         * @description Only an erasure that an admin started and that is under 24 hours old. What the deletion ended (holds, claims, sessions, tokens, links) stays
+         *     ended. Errors: `not_found`, `tenant_state`, `validation_failed`.
+         */
+        post: operations["undeleteTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/profiles/{profile_id}:unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove the lock of a profile (p7-admin-ops 5.7, T-143)
+         * @description Clears the lock of a profile that is locked, without its password. The tenant is told by a notification. A profile that is not locked is 409.
+         *     Errors: `not_found`, `conflict`, `validation_failed`.
+         */
+        post: operations["unlockProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/erasures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Account erasures and their steps (p7-admin-ops 5.5)
+         * @description Random ids and times only. `state` is `open` (not done and not undone) or `done`. Errors: `validation_failed`.
+         */
+        get: operations["listErasures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/invites/{id}:renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new link for a pending or expired invite (p7-admin-ops 5.6)
+         * @description Revokes the invite and makes one for the same phone in one transaction. The link is in this response and nowhere else. Errors: `not_found`,
+         *     `conflict`.
+         */
+        post: operations["renewInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ip-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Claims for the admin's page (p7-admin-ops 6.1)
+         * @description `view` is `waiting` (wider than /32 and not approved, in `pending_proof`, `grace` or unproven `active`), `suspended` or `all`; `tenant_id` narrows
+         *     any of them to one tenant. A row holds no name and no query. Errors: `validation_failed`.
+         */
+        get: operations["listIpClaims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/ip-claims/{claim_id}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a wide claim (p7-admin-ops 6.2)
+         * @description Sets the approval on an IPv4 claim of /24 or narrower in `pending_proof`, `grace` or unproven `active`. Approval proves nothing: the user still
+         *     takes the claim with evidence. A wider claim is refused with the field code `too_wide`. Errors: `not_found`, `claim_state`, `validation_failed`.
+         */
+        post: operations["approveIpClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/ip-claims/{claim_id}:unapprove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back the approval of a claim (p7-admin-ops 6.2)
+         * @description Only while the claim is not proven; ending a working claim is a suspension. Errors: `not_found`, `claim_state`, `validation_failed`.
+         */
+        post: operations["unapproveIpClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/ip-claims/{claim_id}:lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lift the suspension of a claim (p7-admin-ops 6.3)
+         * @description Moves a `suspended` claim to `pending_proof`, never to `active`: another tenant may hold the address now, and only proof decides. The tenant is
+         *     told, with the link to the proof dialog. Errors: `not_found`, `claim_state`, `validation_failed`.
+         */
+        post: operations["liftIpClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ip-claims:suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend up to 200 claims, each in its own transaction (p7-admin-ops 6.3)
+         * @description Serves the compromise runbook, which suspends the claims of a node's report list. An item that cannot be suspended is named in `results` with its
+         *     outcome and does not stop the others. Errors: `validation_failed`.
+         */
+        post: operations["suspendIpClaims"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Plans with the number of tenants on each (p7-admin-ops 7.1)
+         * @description At most 50 plans exist, so the list has no cursor.
+         */
+        get: operations["listPlans"];
+        put?: never;
+        /**
+         * Make a plan (p7-admin-ops 7.1)
+         * @description A plan states every limit, each within its maximum (p7-admin-ops 7.3). At most 50 plans. Errors: `plan_limit`, `conflict`, `validation_failed`.
+         */
+        post: operations["createPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a plan (p7-admin-ops 7.1)
+         * @description The whole row. Nothing a tenant holds is deleted by a lower limit; an edit queues the paging of the tenants whose compiled cap moves. Errors:
+         *     `not_found`, `conflict`, `validation_failed`.
+         */
+        put: operations["updatePlan"];
+        post?: never;
+        /**
+         * Delete a plan (p7-admin-ops 7.1)
+         * @description A plan a tenant uses, or the default plan, is not deleted. Errors: `not_found`, `plan_in_use`, `plan_default`.
+         */
+        delete: operations["deletePlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}:make-default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a plan the default (p7-admin-ops 7.1)
+         * @description Demotes the old default and promotes this one in one transaction; of two calls at once one is 409. A new default changes no existing tenant.
+         *     Errors: `not_found`, `conflict`.
+         */
+        post: operations["makeDefaultPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Move a user to a plan (p7-admin-ops 7.2)
+         * @description Errors: `not_found`, `validation_failed`.
+         */
+        put: operations["setTenantPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a user's own limits (p7-admin-ops 7.2)
+         * @description The whole row of eleven limits; `null` means the plan's value. Each is within its maximum (p7-admin-ops 7.3). Errors: `not_found`,
+         *     `validation_failed`.
+         */
+        put: operations["setTenantEntitlements"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Announcements by state (p7-admin-ops 8.1)
+         * @description Errors: `validation_failed`.
+         */
+        get: operations["listAdminAnnouncements"];
+        put?: never;
+        /**
+         * Make an announcement (p7-admin-ops 8.1)
+         * @description Plain prose, no markup. `starts_at` is now to one year ahead. At most 20 live and scheduled. Errors: `announcement_limit`, `not_found`,
+         *     `validation_failed`.
+         */
+        post: operations["createAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many tenants an audience reaches (p7-admin-ops 8.1)
+         * @description A count only. `plan_id` goes with `audience=plan` and `tenant_id` with `audience=tenant`. Errors: `validation_failed`.
+         */
+        get: operations["announcementReach"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change an announcement (p7-admin-ops 8.1)
+         * @description After `starts_at` only the texts and the end change; any other change is `announcement_started`. Errors: `not_found`, `announcement_started`,
+         *     `validation_failed`.
+         */
+        put: operations["updateAnnouncement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/announcements/{id}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an announcement (p7-admin-ops 8.1)
+         * @description Ends it at once, whether it is scheduled or live. Errors: `not_found`, `conflict`.
+         */
+        post: operations["cancelAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The analytics maintenance banner (p7-admin-ops 8.3)
+         * @description A banner whose `until` has passed reads as off, with the last texts kept to use again.
+         */
+        get: operations["getMaintenance"];
+        /**
+         * Turn the analytics maintenance banner on or off (p7-admin-ops 8.3)
+         * @description `until` is at most 7 days ahead; after it the banner is off whatever the row says. It announces and stops nothing. Errors: `validation_failed`.
+         */
+        put: operations["putMaintenance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The feedback inbox (p7-admin-ops 8.2)
+         * @description Newest first. A row holds the kind, the state and the first 200 characters of the message. Errors: `validation_failed`.
+         */
+        get: operations["listAdminFeedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/feedback/{feedback_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One feedback item with its context (p7-admin-ops 8.2)
+         * @description Errors: `not_found`.
+         */
+        get: operations["getAdminFeedback"];
+        /**
+         * Move a feedback item between states (p7-admin-ops 8.2)
+         * @description `new` to `read`; `new`, `read` and `replied` to `closed`; `closed` to `read`. Only a reply makes `replied`. `updated_at` is the one the page read;
+         *     another value, or another move, is 409. Errors: `not_found`, `conflict`, `validation_failed`.
+         */
+        put: operations["setFeedbackStatus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/feedback/{feedback_id}:reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a feedback item (p7-admin-ops 8.2)
+         * @description Allowed in every state. Sets `admin_reply`, `replied_at` and `replied`, and tells the tenant with a link to `/support`. `updated_at` is the one
+         *     the page read; another value is 409. Errors: `not_found`, `conflict`, `validation_failed`.
+         */
+        post: operations["replyFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The backup page (p7-admin-ops 9.11)
+         * @description Read only, from `ops_status` and `ops_runs`. There is no restore button: a restore is a root act on the server.
+         */
+        get: operations["getOpsBackup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The upgrade page (p7-admin-ops 10.7)
+         * @description Read only. The upgrade and the rollback are host commands.
+         */
+        get: operations["getOpsUpgrade"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2360,6 +3028,11 @@ export interface components {
         CreateUserRequest: {
             phone: string;
             locale?: components["schemas"]["LocaleCode"];
+            /**
+             * Format: uuid
+             * @description The default plan when absent.
+             */
+            plan_id?: string;
         };
         UserCreated: {
             /** Format: uuid */
@@ -2392,6 +3065,14 @@ export interface components {
              * @description Present while the user's password is still an admin-issued one-time password (10.7).
              */
             one_time_password_expires_at?: string;
+            /** @description The tenant is held (p7-admin-ops 5.1). */
+            admin_hold?: boolean;
+            /** Format: uuid */
+            plan_id?: string;
+            plan_name?: string;
+            has_overrides?: boolean;
+            profile_count?: number;
+            endpoint_count?: number;
         };
         AdminUserPage: {
             items: components["schemas"]["AdminUserRow"][];
@@ -2420,6 +3101,11 @@ export interface components {
             expires_at: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: uuid
+             * @description The user a used invite made (p7-admin-ops 5.6).
+             */
+            accepted_tenant_id?: string;
         };
         InvitePage: {
             items: components["schemas"]["InviteRow"][];
@@ -3895,6 +4581,585 @@ export interface components {
             asn?: number;
             network?: string;
         };
+        /**
+         * @description Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+         * @enum {string}
+         */
+        AdminReason: "user_request" | "support" | "abuse" | "payment" | "security" | "legal" | "test" | "other";
+        AdminReasonRequest: {
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        SuspendTenantRequest: {
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+            /**
+             * @description When false only the panel is closed and the account's DNS keeps answering.
+             * @default true
+             */
+            stop_dns: boolean;
+        };
+        EndpointHoldRequest: {
+            held: boolean;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        ResetUserRequest: {
+            /** @enum {string} */
+            kind: "password" | "totp" | "passkeys";
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        UserResetResult: {
+            /** @description Only for kind `password`. Shown once. */
+            one_time_password?: string;
+            /**
+             * Format: date-time
+             * @description When the one-time password ends. Present with it.
+             */
+            expires_at?: string;
+            revoked_sessions: number;
+            revoked_tokens: number;
+        };
+        LogoutUserRequest: {
+            /** @description Also revoke the API tokens of the user. */
+            tokens: boolean;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        RevokedCounts: {
+            revoked_sessions: number;
+            revoked_tokens: number;
+        };
+        DeleteTenantRequest: {
+            /** @description The account's own number, after the normaliser. A different number is 422 `mismatch` on `/phone`. */
+            phone: string;
+            /** @description Leave the statistics to end by their own retention instead of masking them. */
+            keep_analytics: boolean;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        /** @description One row of `account_erasures`. Random ids and times only; it outlives the tenant. */
+        AdminErasure: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: date-time */
+            requested_at: string;
+            /** @enum {string} */
+            requested_by: "user" | "admin";
+            keep_analytics: boolean;
+            /** Format: date-time */
+            nodes_cleared_at?: string;
+            /** Format: date-time */
+            purged_at?: string;
+            /** Format: date-time */
+            analytics_masked_at?: string;
+            /** Format: date-time */
+            done_at?: string;
+            /** Format: date-time */
+            undone_at?: string;
+            /** @description Not done 40 days after the request (`erasure_overdue`). */
+            overdue: boolean;
+        };
+        AdminErasurePage: {
+            items: components["schemas"]["AdminErasure"][];
+            next_cursor?: string;
+        };
+        /** @description An Endpoint as the support page shows it. It has no name. */
+        AdminEndpointRow: {
+            /** Format: uuid */
+            id: string;
+            type: string;
+            /** @enum {string} */
+            admin_state: "enabled" | "soft_disabled" | "hard_disabled";
+            admin_hold: boolean;
+            /** Format: date-time */
+            first_query_at?: string;
+            /** Format: date-time */
+            last_query_at?: string;
+        };
+        AdminIpClaim: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            tenant_phone_e164: string;
+            /** Format: uuid */
+            endpoint_id: string;
+            cidr: string;
+            /** @enum {string} */
+            state: "pending_proof" | "grace" | "active" | "suspended" | "released";
+            /** @enum {string} */
+            source: "link" | "admin" | "manual" | "browser" | "secure_dns" | "ddns";
+            /** Format: date-time */
+            proven_at?: string;
+            approved_by_admin: boolean;
+            /** @description An `active` or `grace` claim of another tenant overlaps this one. */
+            overlaps: boolean;
+            /** Format: date-time */
+            created_at: string;
+        };
+        AdminIpClaimPage: {
+            items: components["schemas"]["AdminIpClaim"][];
+            next_cursor?: string;
+        };
+        SuspendIpClaimsRequest: {
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+            items: {
+                /** Format: uuid */
+                tenant_id: string;
+                /** Format: uuid */
+                claim_id: string;
+            }[];
+        };
+        SuspendIpClaimsResult: {
+            results: {
+                /** Format: uuid */
+                tenant_id: string;
+                /** Format: uuid */
+                claim_id: string;
+                /** @enum {string} */
+                outcome: "suspended" | "not_found" | "claim_state";
+            }[];
+        };
+        /**
+         * @description The eleven limits of a plan, in the order a page shows them.
+         * @enum {string}
+         */
+        PlanLimitKey: "max_profiles" | "max_endpoints" | "max_clients_per_endpoint" | "max_authorized_ips" | "max_api_tokens" | "max_rules_per_request" | "max_rules_per_profile" | "max_wildcards_per_profile" | "max_realtime_sessions" | "max_publishes_per_hour" | "max_ip_claims";
+        /** @description A plan states every limit, each within its maximum (p7-admin-ops 7.3). */
+        PlanWrite: {
+            name: string;
+            description: string;
+            max_profiles: number;
+            max_endpoints: number;
+            max_clients_per_endpoint: number;
+            max_authorized_ips: number;
+            max_api_tokens: number;
+            max_rules_per_request: number;
+            max_rules_per_profile: number;
+            max_wildcards_per_profile: number;
+            max_realtime_sessions: number;
+            max_publishes_per_hour: number;
+            max_ip_claims: number;
+        };
+        Plan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            is_default: boolean;
+            /** @description How many tenants are on the plan. */
+            tenants: number;
+            max_profiles: number;
+            max_endpoints: number;
+            max_clients_per_endpoint: number;
+            max_authorized_ips: number;
+            max_api_tokens: number;
+            max_rules_per_request: number;
+            max_rules_per_profile: number;
+            max_wildcards_per_profile: number;
+            max_realtime_sessions: number;
+            max_publishes_per_hour: number;
+            max_ip_claims: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        PlanList: {
+            items: components["schemas"]["Plan"][];
+        };
+        SetTenantPlanRequest: {
+            /** Format: uuid */
+            plan_id: string;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        /** @description The whole row of overrides. `null` means the plan's value. */
+        SetTenantEntitlementsRequest: {
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+            max_profiles: number | null;
+            max_endpoints: number | null;
+            max_clients_per_endpoint: number | null;
+            max_authorized_ips: number | null;
+            max_api_tokens: number | null;
+            max_rules_per_request: number | null;
+            max_rules_per_profile: number | null;
+            max_wildcards_per_profile: number | null;
+            max_realtime_sessions: number | null;
+            max_publishes_per_hour: number | null;
+            max_ip_claims: number | null;
+        };
+        /** @description A user's own limits. A limit that is `null` follows the plan. */
+        TenantEntitlements: {
+            max_profiles: number | null;
+            max_endpoints: number | null;
+            max_clients_per_endpoint: number | null;
+            max_authorized_ips: number | null;
+            max_api_tokens: number | null;
+            max_rules_per_request: number | null;
+            max_rules_per_profile: number | null;
+            max_wildcards_per_profile: number | null;
+            max_realtime_sessions: number | null;
+            max_publishes_per_hour: number | null;
+            max_ip_claims: number | null;
+        };
+        /** @description One limit of a user beside what is used (p7-admin-ops 7.4, `admin_tenant_usage()`). Counts only, no names. */
+        LimitUsage: {
+            key: components["schemas"]["PlanLimitKey"];
+            limit: number;
+            /** @description The user's own value, not the plan's. */
+            custom: boolean;
+            /** @description Absent for `max_rules_per_request`, which has no count. */
+            used?: number;
+        };
+        /** @description A row of `tenant_admin_events`. The note lives here and ends with the account. */
+        TenantAdminEvent: {
+            /** Format: uuid */
+            id: string;
+            action: string;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+            /** Format: uuid */
+            admin_id?: string;
+            /** Format: date-time */
+            at: string;
+        };
+        LockedProfileRow: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "custom" | "developer" | "gaming" | "kids" | "privacy" | "productivity" | "vpn_replacement";
+            /** Format: date-time */
+            locked_at: string;
+        };
+        /** @description Facts about how the user signs in, as counts and flags. No secret, hash or address. */
+        TenantSecurityFacts: {
+            password_set: boolean;
+            /**
+             * Format: date-time
+             * @description Present while the password is an admin-issued one-time password.
+             */
+            one_time_password_expires_at?: string;
+            totp_enabled: boolean;
+            live_passkeys: number;
+            enforce_passkey: boolean;
+            live_sessions: number;
+            live_api_tokens: number;
+        };
+        /** @description The steps of the erasure of a `deleting` account (p7-admin-ops 5.5). */
+        TenantErasureSteps: {
+            /** Format: date-time */
+            requested_at: string;
+            /** @enum {string} */
+            requested_by: "user" | "admin";
+            keep_analytics: boolean;
+            /**
+             * Format: date-time
+             * @description Present while an admin's deletion can still be taken back.
+             */
+            undo_until?: string;
+            /** Format: date-time */
+            nodes_cleared_at?: string;
+            /** Format: date-time */
+            purged_at?: string;
+            /** Format: date-time */
+            analytics_masked_at?: string;
+            /** Format: date-time */
+            done_at?: string;
+        };
+        /** @description One user's account for the support page (p7-admin-ops 5.1). Facts and counts; no log row, no content of a profile, no secret. */
+        TenantView: {
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            user_id: string;
+            phone_e164: string;
+            locale: components["schemas"]["LocaleCode"];
+            /** @enum {string} */
+            status: "active" | "suspended" | "deleting";
+            admin_hold: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_login_at?: string;
+            security: components["schemas"]["TenantSecurityFacts"];
+            /** Format: uuid */
+            plan_id: string;
+            plan_name: string;
+            has_overrides: boolean;
+            entitlements: components["schemas"]["TenantEntitlements"];
+            limits: components["schemas"]["LimitUsage"][];
+            endpoints: components["schemas"]["AdminEndpointRow"][];
+            claims: components["schemas"]["AdminIpClaim"][];
+            locked_profiles: components["schemas"]["LockedProfileRow"][];
+            open_feedback: number;
+            erasure?: components["schemas"]["TenantErasureSteps"];
+            events: components["schemas"]["TenantAdminEvent"][];
+        };
+        /**
+         * @description Plain prose, no markup and no link parsing. `plan_id` goes with `audience=plan` and `tenant_id` with `audience=tenant`, and with no other.
+         *     `starts_at` is now to one year ahead; `ends_at` is after it. Times are instants; the page shows them in `Asia/Tehran`.
+         */
+        AnnouncementWrite: {
+            /** @enum {string} */
+            audience: "all" | "plan" | "tenant";
+            /** Format: uuid */
+            plan_id?: string;
+            /** Format: uuid */
+            tenant_id?: string;
+            /** @enum {string} */
+            severity: "info" | "warning";
+            /** @description Also show it in the banner stack until read. */
+            banner: boolean;
+            title: string;
+            title_en?: string;
+            body: string;
+            body_en?: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at?: string;
+        };
+        AdminAnnouncement: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            audience: "all" | "plan" | "tenant";
+            /** Format: uuid */
+            plan_id?: string;
+            /** Format: uuid */
+            tenant_id?: string;
+            /** @enum {string} */
+            severity: "info" | "warning";
+            banner: boolean;
+            title?: string;
+            title_en?: string;
+            body: string;
+            body_en?: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at?: string;
+            /** Format: date-time */
+            cancelled_at?: string;
+            /** @enum {string} */
+            state: "scheduled" | "live" | "ended" | "cancelled";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminAnnouncementPage: {
+            items: components["schemas"]["AdminAnnouncement"][];
+            next_cursor?: string;
+        };
+        AnnouncementReach: {
+            tenants: number;
+        };
+        MaintenanceRequest: {
+            analytics: boolean;
+            text_fa?: string;
+            text_en?: string;
+            /**
+             * Format: date-time
+             * @description At most 7 days ahead. After it the banner is off whatever the row says.
+             */
+            until?: string;
+        };
+        MaintenanceSettings: {
+            /** @description What the row says. */
+            analytics: boolean;
+            /** @description The banner a tenant sees now: the row is on and `until` has not passed. */
+            active: boolean;
+            text_fa?: string;
+            text_en?: string;
+            /** Format: date-time */
+            until?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        /** @description What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row. */
+        AdminFeedbackContext: {
+            reported_domain?: string;
+            /** Format: uuid */
+            endpoint_id?: string;
+            /** Format: uuid */
+            profile_id?: string;
+            /** @enum {string} */
+            action?: "block" | "bypass" | "redirect";
+            stage?: number;
+            ref?: string;
+        };
+        AdminFeedbackRow: {
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "false_positive" | "false_negative" | "feature" | "contact";
+            /** @enum {string} */
+            status: "new" | "read" | "replied" | "closed";
+            /** @description The first 200 characters of the message. */
+            excerpt: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminFeedbackPage: {
+            items: components["schemas"]["AdminFeedbackRow"][];
+            next_cursor?: string;
+        };
+        AdminFeedbackItem: {
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "false_positive" | "false_negative" | "feature" | "contact";
+            /** @enum {string} */
+            status: "new" | "read" | "replied" | "closed";
+            body: string;
+            context?: components["schemas"]["AdminFeedbackContext"];
+            admin_reply?: string;
+            /** Format: date-time */
+            replied_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SetFeedbackStatusRequest: {
+            /** @enum {string} */
+            status: "read" | "closed";
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ReplyFeedbackRequest: {
+            text: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description The newest object of one kind in the repository. */
+        BackupObject: {
+            /** @enum {string} */
+            kind: "base" | "wal" | "clickhouse" | "secrets";
+            /** Format: date-time */
+            at: string;
+            size_bytes: number;
+        };
+        /**
+         * @description The backup page (p7-admin-ops 9.11), read from `ops_status` and `ops_runs`. `state` is the worst of `problems`, or `ok`, or `never_run`.
+         *     `reading_failed` is the page's own state when the rows could not be read.
+         */
+        BackupView: {
+            /** @enum {string} */
+            state: "never_run" | "ok" | "late" | "gap" | "failed" | "no_recipient" | "no_off_site" | "audit_chain_broken" | "reading_failed";
+            problems: ("late" | "gap" | "failed" | "no_recipient" | "no_off_site" | "audit_chain_broken" | "reading_failed")[];
+            /**
+             * Format: date-time
+             * @description When the host tool last wrote `ops_status`.
+             */
+            status_at?: string;
+            /**
+             * Format: date-time
+             * @description The oldest second that can be restored.
+             */
+            window_from?: string;
+            /**
+             * Format: date-time
+             * @description The newest second that can be restored.
+             */
+            window_to?: string;
+            objects: components["schemas"]["BackupObject"][];
+            free_bytes?: number;
+            total_bytes?: number;
+            /**
+             * Format: date-time
+             * @description When the off-site machine last acknowledged a line. Absent when it never did.
+             */
+            acked_at?: string;
+            /**
+             * Format: date-time
+             * @description The newest complete set up to the acknowledged line.
+             */
+            complete_set_at?: string;
+            /** @description Fingerprints of the recipients the objects are made for. No key. */
+            recipients: string[];
+            /** Format: date-time */
+            recipients_changed_at?: string;
+            /** Format: date-time */
+            last_verify_at?: string;
+            last_verify_ok?: boolean;
+            audit_chain_ok?: boolean;
+            /**
+             * Format: date-time
+             * @description The last good rehearsal.
+             */
+            rehearsal_at?: string;
+            /** Format: date-time */
+            rehearsal_due_at?: string;
+            /** Format: date-time */
+            old_data_volume_ends_at?: string;
+            restore_open?: boolean;
+            /** @description The host commands to copy. A restore is one of them. */
+            commands?: string[];
+        };
+        UpgradeNode: {
+            /** Format: uuid */
+            node_id: string;
+            name: string;
+            /** @description The running version the node reports. */
+            version: string;
+            target?: string;
+            /** @enum {string} */
+            state: "idle" | "requested" | "ok" | "rolled_back" | "failed" | "refused";
+            /** @description The agent's printable error word, at most 64 bytes. */
+            error?: string;
+            heartbeat_age_s?: number;
+        };
+        UpgradeStep: {
+            name: string;
+            /** @enum {string} */
+            state: "pending" | "running" | "ok" | "failed";
+        };
+        UpgradeRun: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "upgrade" | "rollback";
+            /** @enum {string} */
+            state: "running" | "ok" | "failed";
+            version?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string;
+            steps: components["schemas"]["UpgradeStep"][];
+        };
+        /** @description The upgrade page (p7-admin-ops 10.7). Read only. */
+        UpgradeView: {
+            /** @enum {string} */
+            state: "up_to_date" | "staged" | "running" | "stopped_at_node" | "failed_rolled_back" | "rollback_closed";
+            /** @description The release in use. */
+            release: string;
+            staged: string[];
+            schema_number: number;
+            min_code: number;
+            nodes: components["schemas"]["UpgradeNode"][];
+            last_run?: components["schemas"]["UpgradeRun"];
+            rollback_open: boolean;
+            /** @description Why `ctrlz rollback` is closed, as a word. */
+            rollback_closed_reason?: string;
+            commands: string[];
+        };
     };
     responses: {
         /** @description A step-up token for the one request named in `for`. The window is not opened or moved. */
@@ -3957,6 +5222,12 @@ export interface components {
         CatalogSlugPath: components["schemas"]["CatalogSlug"];
         CatalogListPath: "protected" | "no-redirect" | "infra-denylist";
         CatalogVersionPath: number;
+        TenantId: string;
+        UserId: string;
+        EndpointId: string;
+        ProfileId: string;
+        ClaimId: string;
+        FeedbackId: string;
         UpdateClass: components["schemas"]["UpdateClassName"];
         AcmeCa: components["schemas"]["AcmeAccountCa"];
         Id: string;
@@ -4215,8 +5486,13 @@ export interface operations {
     listUsers: {
         parameters: {
             query?: {
-                /** @description A phone number prefix, in any of the accepted forms. */
+                /** @description A phone number prefix, in any of the accepted forms, or an exact tenant or user id. */
                 q?: string;
+                status?: "active" | "suspended" | "deleting";
+                plan_id?: string;
+                held?: boolean;
+                erasing?: boolean;
+                sort?: "created_desc" | "created_asc" | "last_login_desc";
                 /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -4301,6 +5577,7 @@ export interface operations {
     listInvites: {
         parameters: {
             query?: {
+                state?: "pending" | "used" | "revoked" | "expired";
                 /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -7106,6 +8383,931 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogGeoipLookup"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    suspendTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuspendTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description The account after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    activateTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The account after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setEndpointHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                endpoint_id: components["parameters"]["EndpointId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndpointHoldRequest"];
+            };
+        };
+        responses: {
+            /** @description The Endpoint after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEndpointRow"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resetUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. A one-time password, if any, is shown once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResetResult"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    logoutUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogoutUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokedCounts"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The erasure goes on in the worker; `/erasures` shows its steps. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErasure"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    undeleteTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The account after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    unlockProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                profile_id: components["parameters"]["ProfileId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description Unlocked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listErasures: {
+        parameters: {
+            query?: {
+                state?: "open" | "done";
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErasurePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    renewInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Made. Shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteCreated"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listIpClaims: {
+        parameters: {
+            query?: {
+                view?: "waiting" | "suspended" | "all";
+                tenant_id?: string;
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpClaimPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    approveIpClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                claim_id: components["parameters"]["ClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The claim after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpClaim"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    unapproveIpClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                claim_id: components["parameters"]["ClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The claim after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpClaim"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    liftIpClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                claim_id: components["parameters"]["ClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The claim after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpClaim"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    suspendIpClaims: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuspendIpClaimsRequest"];
+            };
+        };
+        responses: {
+            /** @description One result for each item, in the order sent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuspendIpClaimsResult"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanWrite"];
+            };
+        };
+        responses: {
+            /** @description Made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updatePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanWrite"];
+            };
+        };
+        responses: {
+            /** @description The plan after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deletePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    makeDefaultPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setTenantPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTenantPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description The account after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setTenantEntitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTenantEntitlementsRequest"];
+            };
+        };
+        responses: {
+            /** @description The account after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAdminAnnouncements: {
+        parameters: {
+            query?: {
+                state?: "scheduled" | "live" | "ended";
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAnnouncementPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementWrite"];
+            };
+        };
+        responses: {
+            /** @description Made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAnnouncement"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    announcementReach: {
+        parameters: {
+            query: {
+                audience: "all" | "plan" | "tenant";
+                plan_id?: string;
+                tenant_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementReach"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementWrite"];
+            };
+        };
+        responses: {
+            /** @description The announcement after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAnnouncement"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The announcement after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAnnouncement"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceRequest"];
+            };
+        };
+        responses: {
+            /** @description The setting after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAdminFeedback: {
+        parameters: {
+            query?: {
+                kind?: "false_positive" | "false_negative" | "feature" | "contact";
+                status?: "new" | "read" | "replied" | "closed";
+                tenant_id?: string;
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedbackPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAdminFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                feedback_id: components["parameters"]["FeedbackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedbackItem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setFeedbackStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                feedback_id: components["parameters"]["FeedbackId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetFeedbackStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description The item after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedbackItem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replyFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                feedback_id: components["parameters"]["FeedbackId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyFeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description The item after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedbackItem"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOpsBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOpsUpgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeView"];
                 };
             };
             default: components["responses"]["Problem"];

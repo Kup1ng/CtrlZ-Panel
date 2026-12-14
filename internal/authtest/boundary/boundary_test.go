@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -355,5 +356,25 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 		if !covered[want] {
 			t.Errorf("%s: this folded query parameter is not on a pasted pattern, so a paste is refused before the handler folds it", want)
 		}
+	}
+}
+
+// TestIPIsAlwaysAnAddress: a number past the range would give an address the pipeline refuses with 400, which AbortVerdict accepts
+// (any status below 500), so an abort walk would check nothing (INT20 red-1). IP gives a valid address to the last number and panics beyond it.
+func TestIPIsAlwaysAnAddress(t *testing.T) {
+	for _, n := range []int{0, 1, 249, 250, 63500, boundary.MaxIP - 1} {
+		if a, err := netip.ParseAddr(boundary.IP(n)); err != nil || !a.Is4() {
+			t.Errorf("IP(%d) = %q is not an IPv4 address: %v", n, boundary.IP(n), err)
+		}
+	}
+	for _, n := range []int{-1, boundary.MaxIP, boundary.MaxIP * 2} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("IP(%d) did not panic", n)
+				}
+			}()
+			boundary.IP(n)
+		}()
 	}
 }

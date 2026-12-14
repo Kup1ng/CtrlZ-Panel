@@ -21,7 +21,7 @@ func TestUnchangedOfAFileRecordsNoSuccess(t *testing.T) {
 	k.db.mu.Lock()
 	k.db.status["filters"] = st
 	k.db.mu.Unlock()
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 	k.tick()
 	if len(imp.calls) != 1 {
 		t.Fatalf("the importer was called %d times, want 1", len(imp.calls))
@@ -42,7 +42,7 @@ func TestUnchangedOfAFileRecordsNoSuccess(t *testing.T) {
 func TestAFailedImportAndItsClassRowMoveTogether(t *testing.T) {
 	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Failed(updates.CodeBadFile)}
 	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 	k.db.mu.Lock()
 	k.db.failStatusSet = errors.New("store failover")
 	k.db.mu.Unlock()
@@ -71,14 +71,14 @@ func TestAFailedImportAndItsClassRowMoveTogether(t *testing.T) {
 func TestUnchangedOfAFileKeepsTheStartOfTheFailureStreak(t *testing.T) {
 	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Failed(updates.CodeBadFile)}
 	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 	k.tick()
 	if got := k.db.class("filters"); got.Failures != 1 {
 		t.Fatalf("the first file did not count as a failure: %+v", got)
 	}
 	k.clock.Add(23 * time.Hour)
 	imp.result = updates.Unchanged()
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041300, map[string]string{"sources.json": "{}"}, 3))
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041300, map[string]string{"sources.json": "{}"}, 4))
 	k.tick()
 	if got := k.db.class("filters"); got.Failures != 1 || got.LastError != string(updates.CodeBadFile) {
 		t.Fatalf("Unchanged touched the failure: %+v", got)
@@ -104,7 +104,7 @@ func TestUnchangedOfAFileClearsOnlyTheAvailableReleaseItCovers(t *testing.T) {
 		k.db.mu.Lock()
 		k.db.status["filters"] = st
 		k.db.mu.Unlock()
-		k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+		k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
 		k.tick()
 		if len(imp.calls) != 1 {
 			t.Fatalf("%s: the importer was called %d times, want 1", c.have, len(imp.calls))
