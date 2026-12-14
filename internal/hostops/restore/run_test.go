@@ -359,6 +359,34 @@ func TestKillAfterTheMoveKeepsTheName(t *testing.T) {
 	}
 }
 
+// A name saved by an earlier run stays when the resumed move fails and a data directory is present again (a fresh initdb after a service
+// restart): that directory says nothing about where the old data went, so the name is kept and abort stays refused (P7A5-r1-2).
+func TestResumedMoveFailureKeepsTheSavedName(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	p, _ := r.cfg.Start(ctx, r.in, nil)
+	st, err := Load(Path(r.cfg.Ops))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first run saved the name, moved the data and was killed before it saved step 3. The host has a data directory again
+	// (moved is false), and the move to the saved name now fails.
+	st.Step, st.PreRestore = 2, "/var/lib/pre-restore-1"
+	if err := Save(Path(r.cfg.Ops), st); err != nil {
+		t.Fatal(err)
+	}
+	r.host.failAt = "move"
+	if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+		t.Fatal("the failed move was not reported")
+	}
+	if st, _ := Load(Path(r.cfg.Ops)); st.PreRestore != "/var/lib/pre-restore-1" {
+		t.Fatalf("the saved name was dropped: %+v", st)
+	}
+	if err := r.cfg.Abort(ctx); err == nil || !r.open(t) {
+		t.Fatalf("abort while the old data may sit under the saved name: %v", err)
+	}
+}
+
 // The base of the plan is checked against its line before a byte is extracted, and a failed check leaves no data directory behind.
 func TestRunRefusesAlteredBase(t *testing.T) {
 	r := newRunRig(t)

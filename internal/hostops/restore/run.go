@@ -28,7 +28,10 @@ type Host interface {
 	// the step still knows where the old data went, and `restore cleanup` can find it (P7A5-r4-2).
 	PlanMoveAside(ctx context.Context) (string, error)
 	// MoveAsideData moves the data directory of the stopped system to name, which PlanMoveAside gave. A directory that is gone while
-	// name exists is a move that already happened, and answers nil. Nothing is deleted (step 3).
+	// name exists is a move that already happened, and answers nil. Nothing is deleted (step 3). The move is a rename and nothing
+	// else (never copy then delete), so an error means the data directory was not touched, except that a rename which went through
+	// and then failed in a later sync leaves the directory gone, which PlanMoveAside reports as "". Step 3 drops the saved name on
+	// that promise, and only for a name it planned itself (P7A5-r1-1).
 	MoveAsideData(ctx context.Context, name string) error
 	// DataDir is the host path of the new data directory, where the base is extracted (step 4).
 	DataDir() string
@@ -137,6 +140,7 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			if err := c.Host.DrainWAL(ctx); err != nil {
 				return err
 			}
+			planned := false        // true only for a name this run chose; a name from an earlier run may already have moved data
 			if s.PreRestore == "" { // a second run keeps the name the first one saved
 				d, err := c.Host.PlanMoveAside(ctx)
 				if err != nil {
@@ -148,6 +152,7 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 				// Saved before the move, not after: a kill between the two would leave the old data under a name nobody recorded. A
 				// recorded name also means the move may have begun, which is what ends the right to `restore abort`.
 				s.PreRestore = d
+				planned = true
 				if err := Save(Path(c.Ops), *s); err != nil {
 					return err
 				}
@@ -156,14 +161,17 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			if err == nil {
 				return nil
 			}
-			// A move that failed before it moved anything leaves the data where it was, and step 3 is not done, so 9.6 step 2 still
-			// allows `restore abort`. PlanMoveAside moves nothing and answers "" only when the data directory is gone, so a name here
-			// means the data is still in place and the saved name can be dropped. If the probe fails, or the data is gone, the name stays
-			// and abort stays refused, which is the safe side (P7A5-r5-1).
-			if d, perr := c.Host.PlanMoveAside(ctx); perr == nil && d != "" {
-				s.PreRestore = ""
-				if serr := Save(Path(c.Ops), *s); serr != nil {
-					return errors.Join(err, serr)
+			// Only a name planned by this run is dropped, and only because a failed MoveAsideData moved nothing (the Host contract):
+			// a name saved by an earlier run may belong to a move that went through, and a data directory that is present again (a
+			// fresh initdb after a service restart) proves nothing about where the old data is (P7A5-r1-2). A dropped name leaves
+			// step 3 undone, so 9.6 step 2 still allows `restore abort`. If the probe fails, or the data is gone, the name stays and
+			// abort stays refused, which is the safe side (P7A5-r5-1).
+			if planned {
+				if d, perr := c.Host.PlanMoveAside(ctx); perr == nil && d != "" {
+					s.PreRestore = ""
+					if serr := Save(Path(c.Ops), *s); serr != nil {
+						return errors.Join(err, serr)
+					}
 				}
 			}
 			return err
