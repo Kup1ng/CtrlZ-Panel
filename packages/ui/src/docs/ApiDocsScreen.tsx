@@ -68,21 +68,35 @@ export function ApiDocsScreen() {
   const searching = query.trim() !== "";
   // The search reads the Persian text too, so a word of the explanation finds its operation.
   const groups = useMemo(() => (api ? groupsOf(api, api.operations.filter((op) => matches(op, query, texts[op.id]))) : []), [api, query, texts]);
-  // An address with `#<operationId>` (a result of the documentation search) opens that operation, its group first, and brings it into view. `#tokens` and
-  // `#errors` are the two sections above the operations; the browser scrolls to those by itself once they are drawn.
+  // An address with `#<operationId>` (a result of the documentation search) opens that operation, its group first, and brings it into view. `#tokens`,
+  // `#errors` and `#operations` are the sections above and between the operations: they exist only once the data is drawn, so the browser's own jump
+  // (which ran before the chunk resolved) found nothing, and this brings them into view after the first draw.
   const openHash = useCallback(() => {
     if (!api) return;
-    const id = decodeURIComponent(window.location.hash.slice(1));
+    let id: string;
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      // A truncated or mistyped fragment (`#%`) is no address of ours; the page opens as it is.
+      return;
+    }
     const op = api.operations.find((o) => o.id === id);
-    if (!op) return;
+    if (!op) {
+      if ((Object.values(SECTION_IDS) as string[]).includes(id)) window.setTimeout(() => document.getElementById(id)?.scrollIntoView({block: "start"}), 0);
+      return;
+    }
     setOpenGroups((keys) => new Set(keys).add(op.tag));
     setOpenOps((keys) => new Set(keys).add(op.id));
     window.setTimeout(() => document.querySelector(`[data-op="${CSS.escape(op.id)}"]`)?.scrollIntoView({block: "start"}), 50);
   }, [api]);
   useEffect(() => {
-    openHash();
+    // Deferred so the first run is not a state change inside the effect itself; later ones come from `hashchange`.
+    const first = window.setTimeout(openHash, 0);
     window.addEventListener("hashchange", openHash);
-    return () => window.removeEventListener("hashchange", openHash);
+    return () => {
+      window.clearTimeout(first);
+      window.removeEventListener("hashchange", openHash);
+    };
   }, [openHash]);
 
   const shownCount = groups.reduce((sum, group) => sum + group.operations.length, 0);

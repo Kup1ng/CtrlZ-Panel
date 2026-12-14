@@ -125,6 +125,17 @@ for (const {lang, dir} of LANGS) {
       }
     });
 
+    // P7D2-r1-1 and r1-2: the sections are drawn after the chunk resolves, so the page brings them into view itself; a broken fragment is no crash.
+    for (const section of ["errors", "tokens"]) {
+      test(`an address with #${section} brings that section into view, and a broken fragment opens the page`, async ({page, context, baseURL}) => {
+        await openProfiles(context, baseURL);
+        await page.goto(`${apiDocsPath(lang)}#${section}`);
+        await expect(page.locator(`section#${section}`)).toBeInViewport();
+        await page.goto(`${apiDocsPath(lang)}#%E0%A4%A`);
+        await expect(page.getByTestId("api-error-table")).toBeVisible();
+      });
+    }
+
     test("T-320: the search narrows the operations by path and opens the groups that match", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(apiDocsPath(lang));

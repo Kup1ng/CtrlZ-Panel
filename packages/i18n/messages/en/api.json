@@ -216,7 +216,7 @@
     "write": "Read and write: calls every operation in this reference.",
     "ips": "A token may be limited to some addresses. A request from any other address is refused with 403 and the code <tech>{code}</tech>.",
     "life": "A token lives 365 days. Changing the password or the phone number ends every token of the account at once. A token that has expired or ended is 401 with the code <tech>{code}</tech>.",
-    "only": "Send the token only in the Authorization header. A request that carries a session cookie as well is refused, and so is a token on an operation that is not in this reference (403 with the code <tech>{code}</tech>).",
+    "only": "Send the token only in the Authorization header. A request that carries a session cookie as well is refused (400 with the code <tech>bad_request</tech>), and so is a token on an operation that is not in this reference (403 with the code <tech>{code}</tech>).",
     "suspended": "While the account is suspended its tokens are refused with 403 and the code <tech>{code}</tech>.",
     "table": "The operations a token can call, by group",
     "group": "Group",
@@ -235,7 +235,7 @@
     "fieldsIntro": "The codes that <tech>{validation}</tech> puts in <tech>{fields}</tech>. The reference text of each operation names the ones it can answer.",
     "fieldsTable": "The field codes of this API",
     "codes": {
-      "bad_request": "The request could not be read: a malformed body, parameter or cursor.",
+      "bad_request": "The request could not be read: a malformed body, parameter or cursor, or a token sent together with a session cookie.",
       "token_invalid": "The token is missing, unknown, expired or ended.",
       "invalid_credentials": "A lock password sent with the request is not the right one.",
       "token_read_only": "A read only token called an operation that changes something.",

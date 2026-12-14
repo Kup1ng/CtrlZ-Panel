@@ -83,7 +83,9 @@ export function ErrorTable() {
   const t = useTranslations("api");
   const literals = {tech, body: LITERALS.body, keys: LITERALS.keys, retry: LITERALS.retry, header: LITERALS.header, fields: LITERALS.fields, validation: LITERALS.validation};
   // The meanings that name a literal of their own (the wait, the key of a repeated request) get it as an argument too.
-  const meaning = (code: string) => t.rich(`errorTable.codes.${code}` as never, {...literals, field: LITERALS.retry, header: code === "idempotency_key_reused" ? "Idempotency-Key" : LITERALS.header});
+  // The key is built from the code, so next-intl's typed key (which would type the values as `undefined`) is widened once here.
+  const rich = t.rich as unknown as (key: string, values: Record<string, unknown>) => ReactNode;
+  const meaning = (code: string) => rich(`errorTable.codes.${code}`, {...literals, field: LITERALS.retry, header: code === "idempotency_key_reused" ? "Idempotency-Key" : LITERALS.header});
   return (
     <section id={SECTION_IDS.errors} aria-labelledby="api-errors-title" className="bg-surface flex scroll-mt-4 flex-col gap-3 rounded-(--radius-box) p-4" data-testid="api-error-table">
       <h2 id="api-errors-title" className="text-base font-semibold">

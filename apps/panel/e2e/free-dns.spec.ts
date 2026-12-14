@@ -19,7 +19,7 @@ for (const {lang, dir} of LANGS) {
     test.use({viewport: {width: 1280, height: 900}, allowConsole: [/status of (429|5\d\d)/]});
     const {docs, common} = words(lang);
 
-    test("on: the main address is DNS 1, the fallback DNS 2, each with Copy, and the page asks for nothing but the free DNS route and has no shell", async ({page, context, baseURL}) => {
+    test("on: the main address is DNS 1, the fallback DNS 2, each with Copy, and the page asks for nothing but the free DNS route and has no shell", async ({page, context}) => {
       const mock = await openAnonymous(context, {"GET /public/free-dns": {body: PAIR}});
       await page.goto(`/${lang}/free-dns`);
       await expect(page.getByRole("heading", {level: 1})).toHaveText(docs.freeDns.title);
@@ -33,7 +33,7 @@ for (const {lang, dir} of LANGS) {
       await expect(page.locator("aside.sidebar")).toHaveCount(0);
       await expect(page.locator("header.page-header")).toHaveCount(0);
       // No session: no cookie of the panel was ever set, and no call but the public route was made (no /me, no notifications, no preferences).
-      const cookies = (await context.cookies()).map((c) => c.name).filter((n) => n.startsWith("__Host-ctrlz_"));
+      const cookies = (await context.cookies()).map((c) => c.name).filter((n) => n.startsWith("__Host-"));
       expect(cookies).toEqual([]);
       expect([...new Set(mock.calls.map((c) => `${c.method} ${c.path}`))].filter((c) => c !== "GET /public/free-dns")).toEqual([]);
       expect(mock.unhandled).toEqual([]);

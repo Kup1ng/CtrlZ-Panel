@@ -1,3 +1,5 @@
+import {normalize} from "@ctrlz/i18n/normalize.ts";
+
 // The model of /docs/api (spec p3 6.5, T-320). The data is `publicApi.generated.json`, which `packages/api-client/scripts/gen-public-docs.mjs` writes
 // from `api/public-openapi.yaml`; this file is what the page decides from it: the shape of the data, the groups in the order the document names them,
 // the search, the example request and the split of a description into paragraphs and code.
@@ -58,9 +60,11 @@ export function groupsOf(api: PublicApi, operations: readonly Operation[] = api.
  * Case does not matter; an empty query matches all.
  */
 export function matches(op: Operation, query: string, text = ""): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  // The same folding as the guide index (Arabic Yeh and Kaf, the half-space, digits, case), so the words typed on an Arabic keyboard, or with a
+  // space where the text holds a half-space, still find the Persian text.
+  const words = normalize(query, "fa").split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const haystack = `${op.method} ${op.path} ${op.id} ${op.summary} ${op.tag} ${text}`.toLowerCase();
+  const haystack = normalize(`${op.method} ${op.path} ${op.id} ${op.summary} ${op.tag} ${text}`, "fa");
   return words.every((word) => haystack.includes(word));
 }
 
