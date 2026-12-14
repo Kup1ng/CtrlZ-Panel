@@ -44,6 +44,27 @@ func TestJudgesPassGoodRunsAndRefuseEachBreak(t *testing.T) {
 		}
 	}
 
+	// The start-up probe of dnscrypt-proxy may ask the fallback once while the install runs; the six queries after it may not.
+	probe := good("doh")
+	probe.DoH[fallbackNode] = 1
+	if p := judgeInstallCheck("doh", probe); len(p) != 0 {
+		t.Errorf("a start-up probe of the fallback was refused in the check of the install: %v", p)
+	}
+	if p := judgePrimaryFirst("doh", probe); len(p) == 0 {
+		t.Error("a query on the fallback was let through in the six queries")
+	}
+	dotProbe := good("dot")
+	dotProbe.DoT[fallbackNode] = 1
+	if p := judgeInstallCheck("dot", dotProbe); len(p) == 0 {
+		t.Error("the DoT check of the install let a query on the fallback through")
+	}
+	silent := good("doh")
+	silent.DoH[primaryNode] = 0
+	silent.Plain[fallbackNode] = 1
+	if p := strings.Join(judgeInstallCheck("doh", silent), "|"); !strings.Contains(p, "never used the main address") || !strings.Contains(p, "plain") {
+		t.Errorf("the check of the install missed a silent primary and a plain query: %q", p)
+	}
+
 	if p := judgeNoPlain(labCounts{}); len(p) != 0 {
 		t.Errorf("silent plain servers were refused: %v", p)
 	}
@@ -104,7 +125,7 @@ func TestSecretJudgeNamesEachPlaceThatHoldsTheToken(t *testing.T) {
 }
 
 func TestListenerJudgeAllowsTheStubAndTheLoopbackClientOnly(t *testing.T) {
-	ok := "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.53:53 0.0.0.0:*\n"
+	ok := "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.53:53 0.0.0.0:*\n"
 	if p := judgeListeners(ok); len(p) != 0 {
 		t.Errorf("a good set of listeners was refused: %v", p)
 	}
@@ -113,6 +134,9 @@ func TestListenerJudgeAllowsTheStubAndTheLoopbackClientOnly(t *testing.T) {
 	}
 	if p := judgeListeners(ok + "tcp LISTEN 0 1 [::]:53 [::]:*\n"); len(p) != 1 {
 		t.Errorf("a listener on every IPv6 address was not found: %v", p)
+	}
+	if p := judgeListeners(ok + "udp UNCONN 0 0 127.0.0.55:53 0.0.0.0:*\n"); len(p) != 1 {
+		t.Errorf("a listener on another loopback address was not found: %v", p)
 	}
 	if p := judgeListeners("udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n"); len(p) != 1 {
 		t.Errorf("a missing DoH client was not found: %v", p)

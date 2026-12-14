@@ -29,6 +29,11 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 	if os.Getenv("CTRLZ_DISTRO_TEST") != "1" {
 		t.Skip("CTRLZ_DISTRO_TEST is not 1: this test boots a systemd container of a distribution, so only the job distro runs it")
 	}
+	// The boot and the install each wait up to 15 minutes and six scenarios follow, so go test's default of 10 minutes
+	// would end the run with a bare panic that names no scenario. Say what the job must set instead.
+	if dl, ok := t.Deadline(); ok && time.Until(dl) < minDistroBudget {
+		t.Fatalf("this test needs go test -timeout %s or more (the job distro sets it), and the deadline is in %s", minDistroBudget*3/2, time.Until(dl).Round(time.Second))
+	}
 	d := distroByID(t, os.Getenv("CTRLZ_DISTRO_ID"))
 	image := imageFor(t, d)
 	primary, fallback := getenvDefault("CTRLZ_DISTRO_PRIMARY", defaultPrimary), getenvDefault("CTRLZ_DISTRO_FALLBACK", defaultFallback)
@@ -70,6 +75,9 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 		})
 	}
 }
+
+// minDistroBudget is the least time left on the test's deadline at its start that the run is given a fair chance in.
+const minDistroBudget = 40 * time.Minute
 
 // The lab addresses are the ones host-setup.sh puts on the loopback device (TestHostSetupAndTheTestAgreeOnTheLabAddresses).
 const (
@@ -293,7 +301,7 @@ func (e *env) lifecycle(doh bool) {
 	places["the output of install"] = inst.out
 	// The script's own verification already asked: it must have asked the main address, and only it.
 	c = e.lab.counts()
-	e.problems("the queries of the install's own check", append(judgePrimaryFirst(mode, c), judgeNoPlain(c)...))
+	e.problems("the queries of the install's own check", judgeInstallCheck(mode, c))
 	if !e.caTrusted() {
 		t.Error("--trust-ca did not put the lab CA in the system's trust store")
 	}
@@ -372,7 +380,12 @@ func (e *env) failover(doh bool) {
 	if doh && !dohSupported(e.version) {
 		t.Skipf("dnscrypt-proxy %q is older than 2.1, which the script refuses; doh-lifecycle holds that check", e.version)
 	}
-	e.want(e.install(doh, "--trust-ca"), 0, "install --trust-ca")
+	// Every command's output is searched for the DoH path token at the end, as in the lifecycle: an error line of
+	// status or uninstall with a node down is where a script would print the URL.
+	places := map[string]string{}
+	inst := e.install(doh, "--trust-ca")
+	e.want(inst, 0, "install --trust-ca")
+	places["the output of install"] = inst.out
 	e.lab.reset()
 
 	e.lab.stopSecure(primaryNode)
@@ -383,6 +396,7 @@ func (e *env) failover(doh bool) {
 	if n := answerNode(r.out, e.lab.cfg.Addr); n != fallbackNode {
 		t.Errorf("with the primary stopped the answer came from node %d (-1 is neither), want the fallback:\n%s", n, clip(r.out))
 	}
+	places["the output of a query with the primary stopped"] = r.out
 	c := e.lab.counts()
 	used := c.DoT
 	if doh {
@@ -398,6 +412,7 @@ func (e *env) failover(doh bool) {
 	e.lab.reset()
 	for i := 0; i < 2; i++ {
 		q := e.query()
+		places["the output of a query with both nodes stopped"] += q.out
 		if q.rc == 0 {
 			t.Errorf("a query was answered with both encrypted services stopped (a plain server would answer it):\n%s\nthe lab saw:\n%s", clip(q.out), e.lab.events())
 		}
@@ -405,13 +420,29 @@ func (e *env) failover(doh bool) {
 	c = e.lab.counts()
 	e.problems("both nodes stopped", append(judgeNoPlain(c), judgeNoEncryptedQuery(c)...))
 	if doh {
-		e.problems("the DoH path token after failures", judgeSecret(e.lab.cfg.Token, e.leaks(map[string]string{})))
+		e.problems("the DoH path token after failures", judgeSecret(e.lab.cfg.Token, e.leaks(copyPlaces(places))))
 	}
 
 	// status must still work on a machine whose resolver is down, and uninstall must still restore everything.
-	e.want(e.script("status"), 0, "status with both nodes stopped")
+	st := e.script("status")
+	places["the output of status with both nodes stopped"] = st.out
+	e.want(st, 0, "status with both nodes stopped")
 	e.lab.startSecure(t)
-	e.afterUninstall(e.script("uninstall"), doh)
+	un := e.script("uninstall")
+	places["the output of uninstall"] = un.out
+	e.afterUninstall(un, doh)
+	if doh {
+		e.problems("the DoH path token after uninstall", judgeSecret(e.lab.cfg.Token, e.leaks(places)))
+	}
+}
+
+// copyPlaces keeps the texts gathered so far apart from the ones leaks adds, so the same map can be judged again later.
+func copyPlaces(m map[string]string) map[string]string {
+	c := make(map[string]string, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
 }
 
 // wrongCertificates: an install against nodes whose certificate the machine must refuse is undone and no query is sent.

@@ -35,6 +35,18 @@ func judgePrimaryFirst(mode string, c labCounts) []string {
 	return p
 }
 
+// judgeInstallCheck judges what the machine sent while the install ran (the start of the service and the script's own
+// check). In DoH mode dnscrypt-proxy reads the round-trip time and the TLS version of every static stamp when it starts,
+// by a test query, so the fallback node may be asked then although the main address is first; that probe is the
+// client's start-up and not its choice of a server, so only the six queries after the reset (judgePrimaryFirst) hold the
+// fallback to none. Everything else stays strict: the primary was asked, no plain query, no other transport, no wrong path.
+func judgeInstallCheck(mode string, c labCounts) []string {
+	if mode == "doh" {
+		c.DoH[fallbackNode] = 0
+	}
+	return append(judgePrimaryFirst(mode, c), judgeNoPlain(c)...)
+}
+
 // judgeNoPlain says whether the plain servers stayed silent: a client that fell back to plain DNS, even once, even for a
 // probe, shows here.
 func judgeNoPlain(c labCounts) []string {
@@ -115,9 +127,14 @@ func sortedStringKeys(m map[string]string) []string {
 	return out
 }
 
-// listenerAllowed are the local addresses a machine with the script installed may listen on for port 53: the stub of
-// systemd-resolved and the DoH client of the script.
-var listenerAllowed = map[string]bool{"127.0.0.53": true, "127.0.0.53%lo": true, "127.0.53.53": true}
+// listenerAllowed are the local addresses a machine with the script installed may listen on for port 53: the stubs of
+// systemd-resolved (127.0.0.53, and from v255 also 127.0.0.54, the stub that skips DNSSEC and the cache) and the DoH
+// client of the script. Anything wider than a loopback address stays refused.
+var listenerAllowed = map[string]bool{
+	"127.0.0.53": true, "127.0.0.53%lo": true,
+	"127.0.0.54": true, "127.0.0.54%lo": true,
+	"127.0.53.53": true,
+}
 
 // judgeListeners reads `ss -H -lntu` and fails for a listener on port 53 that is not allowed, so the DoH client is on its
 // loopback address and nowhere wider.
