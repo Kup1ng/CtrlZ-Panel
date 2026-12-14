@@ -21,7 +21,7 @@ export const SECTION_IDS = {tokens: "tokens", errors: "errors", operations: "ope
 
 function Table({caption, head, children}: {caption: string; head: ReactNode[]; children: ReactNode}) {
   return (
-    <div className="overflow-x-auto">
+    <div role="region" tabIndex={0} aria-label={caption} className="overflow-x-auto">
       <table className="w-full min-w-80 text-start text-sm">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -54,7 +54,7 @@ export function TokenScopes({api}: {api: PublicApi}) {
         <li>{t("tokenScopes.write")}</li>
         <li>{t.rich("tokenScopes.ips", {tech, code: "token_ip_not_allowed"})}</li>
         <li>{t.rich("tokenScopes.life", {tech, code: "token_invalid"})}</li>
-        <li>{t.rich("tokenScopes.only", {tech, code: "token_not_allowed"})}</li>
+        <li>{t.rich("tokenScopes.only", {tech, code: "token_not_allowed", cookieCode: "bad_request"})}</li>
         <li>{t.rich("tokenScopes.suspended", {tech, code: "account_suspended"})}</li>
       </ul>
       <Table caption={t("tokenScopes.table")} head={[t("tokenScopes.group"), t("tokenScopes.readCol"), t("tokenScopes.writeCol")]}>

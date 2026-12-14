@@ -1,3 +1,4 @@
+import type * as ReactQuery from "@tanstack/react-query";
 import {NextIntlClientProvider} from "next-intl";
 import {renderToString} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
@@ -11,7 +12,7 @@ import docsFa from "../../../i18n/messages/fa/docs.json";
 // (the corner menu, the Pro empty state, the copy row with its clipboard) are replaced by plain elements that keep what the case reads: the words
 // and the value.
 const query = vi.hoisted(() => ({state: {isPending: true, isError: false, isFetching: true, data: undefined as unknown, refetch: () => Promise.resolve()}}));
-vi.mock("@tanstack/react-query", async (importOriginal) => ({...(await importOriginal<typeof import("@tanstack/react-query")>()), useQuery: () => query.state}));
+vi.mock("@tanstack/react-query", async (importOriginal) => ({...(await importOriginal<typeof ReactQuery>()), useQuery: () => query.state}));
 vi.mock("../auth/AuthCorner.tsx", () => ({AuthCorner: () => null}));
 vi.mock("@ctrlz/i18n/navigation.ts", () => ({Link: ({href, children}: {href: string; children: unknown}) => <a href={href}>{children as never}</a>}));
 vi.mock("../feedback/SectionEmpty.tsx", () => ({

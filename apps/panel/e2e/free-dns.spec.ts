@@ -92,7 +92,8 @@ for (const {lang, dir} of LANGS) {
       await page.goto(`/${lang}/free-dns`);
       await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
       answer = {status: 429, body: errorBody("rate_limited")};
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      // TanStack Query v5 reads a return to the tab from visibilitychange, not from the window focus event.
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", {bubbles: true})));
       await expect.poll(() => mock.count("GET /public/free-dns")).toBeGreaterThanOrEqual(2);
       // Inside the five minutes of the tab's own memory the page still shows what it had.
       await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
