@@ -316,8 +316,6 @@ export function clientFixture(i: number, over: Partial<Client> = {}): Client {
     ...(i % 2 === 0 ? {hostname: `host-${i + 1}.lan`} : {}),
     ...(i % 7 === 0 ? {mac: "aa:bb:cc:dd:ee:ff"} : {}),
     ...(i % 2 === 1 ? {ip: `192.168.1.${(i % 250) + 1}`} : {}),
-    // One client at a public address has a place (p6-catalog 10.3: looked up by the API from the address, never stored); the rest have none.
-    ...(i === 1 ? {ip: "203.0.113.20", city: "Tehran", isp: "Example ISP"} : {}),
     first_seen_at: T0,
     last_seen_at: i % 9 === 0 ? "2026-01-05T08:00:00Z" : T1,
     ...over,

@@ -1,5 +1,5 @@
 import type {Page} from "@playwright/test";
-import {authorizedFixture, clientsFixture} from "@ctrlz/api-client/testing/screenFixtures.ts";
+import {authorizedFixture, clientFixture, clientsFixture} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {openList} from "./endpoint-screens-support.ts";
@@ -56,10 +56,13 @@ for (const {lang, dir} of LANGS) {
     });
 
     test("Clients show the place of an address and carry the credit", async ({page, context, baseURL}) => {
-      await openList(context, baseURL);
+      const mock = await openList(context, baseURL);
+      // The search is a substring match and the list draws a window of grouped rows, so "device-2" would also find device-201 and the row of device-2
+      // itself sits in the ungrouped part, outside the window. One client with a label of its own at a public address is found alone.
+      mock.screens.clients.set(ENDPOINT.home, [clientFixture(1, {label: "geo-laptop", ip: "203.0.113.20", city: "Tehran", isp: "Example ISP"})]);
       await page.goto(endpointPath(lang, ENDPOINT.home, "clients"));
-      await page.getByRole("searchbox").fill("device-2");
-      const row = page.locator(".client-list").getByRole("listitem").filter({hasText: "device-2"}).first();
+      await page.getByRole("searchbox").fill("geo-laptop");
+      const row = page.locator(".client-list").getByRole("listitem").filter({hasText: "geo-laptop"}).first();
       await expect(row).toContainText("Tehran");
       await expect(row).toContainText("Example ISP");
       await expectCredit(page.locator("[data-screen=endpoint-clients]"));
