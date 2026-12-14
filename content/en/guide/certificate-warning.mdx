@@ -1,0 +1,26 @@
+# Certificate warning \{#certificate-warning\}
+
+A certificate warning means a device did not trust the server it reached. There are two common causes, and the right action is different for each.
+
+## On a blocked site \{#blocked-site\}
+
+If you use the branded block page and a blocked https site shows a certificate error, the device does not yet trust the root certificate of Ctrl Z. Install it from the Options tab of the Profile, under **Root certificate**, using [the step-by-step page](/docs/certificate). Install it only from your own panel.
+
+After the certificate is in, a blocked https site shows your page. Without it, the error is the normal result, and the site is still blocked.
+
+## On an encrypted DNS setting \{#encrypted-dns\}
+
+If a device with DoH, DoT or Private DNS refuses to connect, check these first:
+
+- **The host name.** A typo makes the certificate not match. Copy it again from the panel.
+- **The clock.** A device whose date is far off rejects every certificate. Set the date and time to automatic.
+- **The network.** A hotel, a company or a school may intercept encrypted connections, and then the device refuses the connection, which is its job. Try another network, such as mobile data.
+- **The setting.** Use the strict mode this guide gives you, so the device never asks in plain text instead.
+
+<Warning>
+  Never turn off the certificate check, accept a certificate you do not recognise, or install a certificate from a page that is not your panel. A stranger's certificate lets that stranger read your traffic.
+</Warning>
+
+## Still not working \{#still-not-working\}
+
+Go to [Nothing loads](/docs/guide/nothing-loads). If the certificate of the service itself seems wrong on your own panel pages, tell support and include the name of the page.
