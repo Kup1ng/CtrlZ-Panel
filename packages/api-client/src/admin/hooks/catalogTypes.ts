@@ -80,7 +80,8 @@ export type KeptService = S["CatalogKeptService"];
 export const canTakeRows = (k: KeptService): boolean => k.reason !== "limit";
 
 export type VersionReport = S["CatalogVersionReport"];
-export type VersionDetail = S["CatalogVersionDetail"];
+/** The generated detail is the summary plus the report; the summary here carries the null of `built_at` and `released_at`, so the detail is rebuilt on it. */
+export type VersionDetail = VersionSummary & {report: VersionReport};
 
 export type FilterMode = S["CatalogFilterMode"];
 export type FilterRow = S["CatalogFilterRow"];
