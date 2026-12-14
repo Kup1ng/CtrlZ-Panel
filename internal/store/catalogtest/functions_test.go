@@ -224,6 +224,12 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	// TestFunctionIsolation, its refusals are in internal/api TestASecurityNoticeQueuesOneSMSToTheAccountPhone, and its
 	// cap is raced by internal/store TestCapsRaceHarness (entry notice.sms).
 	covered["tenant_notice_sms"] = true
+	// P7 (migrations 0139 and 0140): the user and account functions have a two-tenant call in the fixtures of TestFunctionIsolation and their
+	// own cases in p7_migration_test.go (every outcome, the daily limits, the lock order and the refused roles); admin_set_node_target is the one
+	// function of ctrlz_auth here, and its rules are driven by TestP7SetNodeTarget.
+	for _, name := range []string{"admin_user_reset", "admin_begin_delete", "admin_undo_delete", "admin_revoke_user_tokens", "admin_tenant_usage", "tenant_phones_unsettled", "admin_set_node_target"} {
+		covered[name] = true
+	}
 	for _, name := range []string{"auth_register_user", "auth_otp_issue", "auth_otp_consume", "auth_otp_check", "admin_create_user", "admin_one_time_state", "admin_reissue_one_time_password", "admin_throttle_hit", "admin_throttle_refund",
 		"admin_throttle_reset", "admin_account_bootstrap", "admin_account_reset", "admin_account_set_password", "admin_account_totp_enable", "tenant_set_password", "keytool_totp_declare_lost", "worker_passkeys_mark_stale", "worker_enforce_clear_without_live", "worker_sweep_throttle", "worker_sweep_tickets", "worker_sweep_pending_totp", "worker_sweep_sms_deliveries", "worker_sweep_sms_counters", "worker_sweep_otp_challenges", "keytool_totp_replace", "admin_totp_replace", "admin_revoke_user_sessions", "admin_sms_stats", "auth_phone_change_complete", "auth_phone_mark_verified", "auth_public_config", "auth_throttle_hit",
 		"auth_throttle_refund", "auth_throttle_reset", "auth_ticket_peek", "auth_ticket_put", "auth_ticket_take", "auth_tickets_revoke", "auth_user_flags"} {

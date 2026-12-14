@@ -18,11 +18,16 @@ const (
 	// The two security notices of question 19 (spec 12.3): no value, one billed part each.
 	TemplateNoticePasskey  = "notice_passkey"
 	TemplateNoticeRecovery = "notice_recovery"
+	// The two notices of an administrator's act on an account (P7 3 item 19, spec 5.3 and 5.5): a reset of the password, the second factor
+	// or the passkeys shares the first, and an erasure begun by the administrator has the second. No value, one billed part each.
+	TemplateNoticeAdminReset  = "notice_admin_reset"
+	TemplateNoticeAdminDelete = "notice_admin_delete"
 )
 
 // Templates lists the keys, in the order the SMS page shows them.
 func Templates() []string {
-	return []string{TemplateOTP, TemplateOTPReset, TemplateOTPPhone, TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery}
+	return []string{TemplateOTP, TemplateOTPReset, TemplateOTPPhone, TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery,
+		TemplateNoticeAdminReset, TemplateNoticeAdminDelete}
 }
 
 // ValidTemplate reports whether key is one of the templates.
@@ -54,7 +59,7 @@ func PlaceholderCount(key string) (n int, ok bool) {
 	switch key {
 	case TemplateOTP, TemplateOTPReset, TemplateOTPPhone:
 		return 1, true
-	case TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery:
+	case TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery, TemplateNoticeAdminReset, TemplateNoticeAdminDelete:
 		return 0, true
 	}
 	return 0, false
@@ -144,7 +149,7 @@ var ErrBodyTooLong = errors.New("sms: template body does not fit one billed part
 // oneBilledPart says whether key is a template the D58 bound holds for.
 func oneBilledPart(key string) bool {
 	return key == TemplateOTP || key == TemplateOTPReset || key == TemplateOTPPhone ||
-		key == TemplateNoticePasskey || key == TemplateNoticeRecovery
+		key == TemplateNoticePasskey || key == TemplateNoticeRecovery || key == TemplateNoticeAdminReset || key == TemplateNoticeAdminDelete
 }
 
 // CheckBodyLength holds the three OTP templates and the two notices to one billed part, rendered with a code of

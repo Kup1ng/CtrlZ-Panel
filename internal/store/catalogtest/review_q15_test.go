@@ -41,7 +41,7 @@ func TestTheMovedFunctionsAreIsolatedWithoutTheirPredicate(t *testing.T) {
 		{"auth_tickets_revoke", []string{"x.subject_tenant = ctrlz.current_tenant_id() AND "}},
 		{"auth_phone_mark_verified", []string{"u.tenant_id = v_tenant AND "}},
 		{"auth_phone_change_complete", []string{"p.tenant_id = v_tenant AND ", "u.tenant_id = v_tenant AND "}},
-		{"announcements_for_tenant", []string{"AND (a.audience = 'all' OR a.tenant_id = ctrlz.current_tenant_id())"}},
+		{"announcements_for_tenant", []string{"AND (a.audience = 'all' OR a.tenant_id = ctrlz.current_tenant_id() OR (a.audience = 'plan' AND a.plan_id = ctrlz.tenant_plan_id()))"}},
 	}
 	// run makes the rewritten function and calls it as ctrlz_tenant with the setting at caller and the ids of subject.
 	run := func(t *testing.T, name string, cut []string, bypass bool, caller, subject catalogtest.SeedIDs) (answer string, dA, dB string) {

@@ -137,6 +137,18 @@ tables:
     deleted_at: db
     created_at: stamp
     updated_at: stamp
+  # P7 (migration 0139): the 24 hours between two resets of one user and of an administrator's deletion are counted in SQL.
+  user_resets:
+    at: db
+  account_erasures:
+    requested_at: db
+    nodes_cleared_at: stamp
+    purged_at: stamp
+    analytics_masked_at: stamp
+    done_at: stamp
+    undone_at: stamp
+  tenant_admin_events:
+    at: stamp
   users:
     phone_verified_at: stamp
     totp_enabled_at: stamp
@@ -177,6 +189,10 @@ carry:
 # requires an entry for every timestamp column of every definer function.
 functions:
   admin_reissue_one_time_password.expires_at: users.password_expires_at
+  # admin_user_reset returns the end of the password it set (expires_at) or, for a refused TOTP or passkeys reset, the end of the live one
+  # (retry_at, 5.3 step 2): both are users.password_expires_at.
+  admin_user_reset.expires_at: users.password_expires_at
+  admin_user_reset.retry_at: users.password_expires_at
   admin_sms_stats.day: sms_counters.day
   announcements_for_tenant.starts_at: none
   announcements_for_tenant.ends_at: none
@@ -197,3 +213,10 @@ functions:
   auth_token_by_hash.revoked_at: api_tokens.revoked_at
   auth_user_by_phone.enforce_lift_at: users.enforce_lift_at
   auth_user_by_phone.password_changed_at: users.password_changed_at
+
+# A timestamp parameter of a SECURITY DEFINER function, "function.parameter", with the reason. None is allowed otherwise: a time handed in
+# by Go is the application clock deciding inside the database. The one case is a statement that counts rows by an application-clock
+# column and so may not read a database clock beside it (rule app-clock), which is told the application's time. Catalog check 24 refuses a
+# listed parameter that no function takes.
+args:
+  admin_tenant_usage.p_now: "the live API tokens are counted by api_tokens.expires_at, which is on the application clock, so the instant they are live at is the caller's (P7 3 item 7), as for the store statements that count the same tokens"

@@ -62,6 +62,12 @@ type Registry struct {
 	// function returns to the "table.column" it is read from, or to "none" for a
 	// value the function computes. A db column returned raw must also be in Read.
 	Functions map[string]string `yaml:"functions"`
+	// Args maps "function.parameter" to the reason a SECURITY DEFINER function may take a timestamp from Go. The rule is that
+	// none does, because a time handed in by Go is the application clock deciding inside the database. The one case it leaves is a
+	// statement that needs an application-clock column and cannot read a database clock beside it (app-clock): it is told the
+	// application's time instead, and the parameter is compared with application-clock columns only. The body is judged by the
+	// same analysis as every other, which already refuses an application-clock column next to a database clock.
+	Args map[string]string `yaml:"args"`
 }
 
 // Load reads clocks.yaml from the embedded catalog.
@@ -110,6 +116,11 @@ func Parse(b []byte) (*Registry, error) {
 		}
 		if r.Tables[t][c] == DB && r.Read[src] == "" {
 			return nil, fmt.Errorf("clocks.yaml: functions.%s hands the db column %s to Go; list it under read with the reason", ref, src)
+		}
+	}
+	for ref, why := range r.Args {
+		if fn, arg, ok := strings.Cut(ref, "."); !ok || fn == "" || arg == "" || strings.TrimSpace(why) == "" {
+			return nil, fmt.Errorf("clocks.yaml: args.%s must be function.parameter, with a reason", ref)
 		}
 	}
 	return r, nil

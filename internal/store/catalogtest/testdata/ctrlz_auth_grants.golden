@@ -6,6 +6,7 @@ execute ctrlz_fn.admin_account_reset(p_admin_id uuid, p_password_hash text, p_dr
 execute ctrlz_fn.admin_account_set_password(p_admin_id uuid, p_password_hash text)
 execute ctrlz_fn.admin_account_totp_enable(p_admin_id uuid, p_step bigint)
 execute ctrlz_fn.admin_create_user(p_phone text, p_password_hash text, p_locale text)
+execute ctrlz_fn.admin_set_node_target(p_node uuid, p_version bigint)
 execute ctrlz_fn.admin_sms_stats(p_days integer)
 execute ctrlz_fn.admin_throttle_hit(p_scope text, p_key bytea, p_max integer, p_window_seconds integer)
 execute ctrlz_fn.admin_throttle_refund(p_scope text, p_key bytea, p_window_seconds integer, p_epoch bigint)
@@ -95,6 +96,7 @@ policy profiles tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current
 policy recovery_codes tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy refresh_tokens auth_lookup SELECT PERMISSIVE using=true check=-
 policy refresh_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy restore_phones tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy rule_folders tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy rules tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy schedule_windows tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -103,6 +105,7 @@ policy sessions tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current
 policy setup_share_tokens auth_lookup SELECT PERMISSIVE using=true check=-
 policy setup_share_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy sms_counters auth_counters ALL PERMISSIVE using=true check=true
+policy tenant_admin_events tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_assets tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_audit_log tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_entitlements auth_create INSERT PERMISSIVE using=- check=true
@@ -113,6 +116,7 @@ policy tenants auth_lookup SELECT PERMISSIVE using=true check=-
 policy tenants auth_purge DELETE PERMISSIVE using=(status = 'deleting'::text) check=-
 policy tenants tenant_isolation ALL PERMISSIVE using=(id = ctrlz.current_tenant_id()) check=(id = ctrlz.current_tenant_id())
 policy unblock_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy user_resets tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy users auth_create INSERT PERMISSIVE using=- check=true
 policy users auth_lookup SELECT PERMISSIVE using=true check=-
 policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -121,6 +125,7 @@ policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = c
 schema ctrlz USAGE
 schema ctrlz_fn CREATE
 schema ctrlz_fn USAGE
+table account_erasures SELECT
 table admin_users INSERT (must_change_password, password_expires_at, password_hash, username)
 table admin_users SELECT (id, must_change_password, password_expires_at, totp_enabled_at, totp_last_step, totp_secret_ct)
 table admin_users UPDATE (must_change_password, password_changed_at, password_expires_at, password_hash, totp_enabled_at, totp_last_step, totp_secret_ct)
@@ -148,7 +153,8 @@ table ip_claims INSERT
 table ip_claims SELECT
 table ip_claims UPDATE
 table node_pairs SELECT
-table nodes SELECT (dns_advertised_ip, free_advertised_ip, id, status)
+table nodes SELECT (dns_advertised_ip, free_advertised_ip, id, status, target_set_at, target_version, version_info)
+table nodes UPDATE (target_set_at, target_version)
 table notifications INSERT (kind, params, severity, tenant_id)
 table notifications SELECT (id, tenant_id)
 table otp_challenges DELETE

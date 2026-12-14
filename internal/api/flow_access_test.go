@@ -413,8 +413,8 @@ func TestClaimFlow(t *testing.T) {
 func TestClaimPressBudgets(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
-	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 1000`)
-	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 1000`)
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 256`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 256`)
 	a := f.makeSession(A.Tenant, A.User)
 	var links []string
 	for i := 0; i < 4; i++ {
@@ -444,8 +444,8 @@ func TestClaimPressBudgets(t *testing.T) {
 func TestClaimRefreshesDoNotSpendThePressBudgets(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
-	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 1000`)
-	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 1000`)
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 256`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 256`)
 	a := f.makeSession(A.Tenant, A.User)
 	link := f.linkOf(a, f.newEndpoint(a, "refresh"))
 	var done pPress

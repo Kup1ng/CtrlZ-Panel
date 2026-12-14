@@ -30,7 +30,7 @@ func TestP3InputBounds(t *testing.T) {
 	r := newLinkRig(t)
 	f := r.f
 	A := f.env.A
-	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_endpoints = 2000, max_authorized_ips = 2000 WHERE tenant_id = $1`, A.Tenant)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_endpoints = 2000, max_authorized_ips = 800 WHERE tenant_id = $1`, A.Tenant)
 	names := func(n int, prefix string) []string {
 		out := make([]string, n)
 		for i := range out {

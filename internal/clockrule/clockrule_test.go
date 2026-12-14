@@ -20,12 +20,14 @@ func TestRegistryLoadsAndIsConsistent(t *testing.T) {
 
 func TestParseRefusesWhatWeakensTheRule(t *testing.T) {
 	for name, text := range map[string]string{
-		"an unknown class":             "tables: {t: {c: wall}}",
-		"read of a column not db":      "tables: {t: {c: app}}\nread: {t.c: why}",
-		"carry of an unknown column":   "tables: {t: {c: db}}\ncarry: {t.d: why}",
-		"a db column returned raw":     "tables: {t: {c: db}}\nfunctions: {f.c: t.c}",
-		"a function mapped to nothing": "tables: {t: {c: app}}\nfunctions: {f.c: t.x}",
-		"an unknown key":               "tables: {}\nunknown: 1",
+		"an unknown class":              "tables: {t: {c: wall}}",
+		"read of a column not db":       "tables: {t: {c: app}}\nread: {t.c: why}",
+		"carry of an unknown column":    "tables: {t: {c: db}}\ncarry: {t.d: why}",
+		"a db column returned raw":      "tables: {t: {c: db}}\nfunctions: {f.c: t.c}",
+		"a function mapped to nothing":  "tables: {t: {c: app}}\nfunctions: {f.c: t.x}",
+		"an unknown key":                "tables: {}\nunknown: 1",
+		"a time parameter, no reason":   "tables: {}\nargs: {f.p_now: \"\"}",
+		"a time parameter, no function": "tables: {}\nargs: {p_now: why}",
 	} {
 		if _, err := Parse([]byte(text)); err == nil {
 			t.Errorf("%s: accepted", name)

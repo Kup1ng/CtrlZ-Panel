@@ -21,6 +21,10 @@ var scopedGlobalReach = map[string]string{
 	"public_settings": "the global pair, one row of operator settings",
 	"sms_outbox":      "INSERT only, one row to the verified phone of the tenant's own user, queued by tenant_notice_sms for a security notice; no SELECT, so no other tenant's message is readable",
 	"webauthn_config": "the one RP ID configuration row (rp_id), which the passkey jobs compare a credential with",
+	// P7 (migration 0139): the account functions of an administrator's act.
+	"account_erasures":  "the record of an erasure, which holds the tenant's random id and times and outlives it (no tenant key): tenant_begin_delete and admin_begin_delete insert the request and admin_undo_delete closes it, each naming the tenant of the call in its own statement",
+	"admin_action_days": "the count of an administrator's acts of one day (reset, delete), which holds no tenant: admin_user_reset, the re-issue and admin_begin_delete add one, so that the daily limits hold across tenants",
+	"alerts":            "INSERT only: the alert to every administrator that a reset or an erasure was made by an administrator (severity, kind and params); no SELECT, so no alert is readable",
 }
 
 // scopedTenantRows are the global tables that hold rows of one tenant and that ctrlz_scoped reads under a

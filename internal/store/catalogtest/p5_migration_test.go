@@ -229,7 +229,7 @@ func TestP5PurgeTenant(t *testing.T) {
 	a, b := h.A.Tenant.String(), h.B.Tenant.String()
 	// Two statements (the arrange list runs them as one simple-protocol call): the trigger tenants_deleting_stamp stamps a status that moves into
 	// 'deleting' with now() and no sequence, so the day-old account that is past its sequence is set after it.
-	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '%[1]s'`, b)
+	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '%[1]s'; INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ('%[1]s', 'user', true)`, b)
 	purge := `SELECT ctrlz_fn.worker_purge_tenant($1::uuid)`
 
 	got, code := h.p5Run("worker", nil, []string{ready}, purge, b)
@@ -382,8 +382,9 @@ func TestP5PurgeTracesReadsOnlyEndingTenants(t *testing.T) {
 }
 
 // TestP5DeletingStampsTheClock: every way a tenant becomes 'deleting' starts a new deletion. A tenant that was put back to active keeps the
-// deleted_at and the purge_seq of its first deletion, and an admin that sets the status again (ctrlz_admin holds UPDATE (status)) must not
-// find the purge ready at once: the trigger tenants_deleting_stamp sets the clock to now() and clears the sequence (review P5C-r2-2).
+// deleted_at and the purge_seq of its first deletion, and the caller that sets the status again must not
+// find the purge ready at once: the trigger tenants_deleting_stamp sets the clock to now() and clears the sequence (review P5C-r2-2). Since
+// 0139 only ctrlz_scoped (and a superuser session) may set deleting, so the cases run as ctrlz_scoped; the admin is refused in TestP7StatusMoves.
 func TestP5DeletingStampsTheClock(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	b := h.B.Tenant.String()
@@ -395,13 +396,13 @@ func TestP5DeletingStampsTheClock(t *testing.T) {
 	kept := fmt.Sprintf(`SELECT (deleted_at < now() - interval '1 day')::text || '/' || (purge_seq = 7)::text FROM ctrlz.tenants WHERE id = '%s'`, b)
 
 	// The values of an earlier deletion are left on an active (or a suspended) tenant; the admin ends the account with a plain UPDATE.
-	got, code := h.p5Then("admin", &b, setStatus("deleting"), fresh, left)
-	wantVal(t, "the admin sets deleting on an active tenant that holds an old deletion", got, code, "true/true", "")
-	got, code = h.p5Then("admin", &b, setStatus("deleting"), fresh, setStatus("suspended"), left)
-	wantVal(t, "the admin sets deleting on a suspended tenant that holds an old deletion", got, code, "true/true", "")
+	got, code := h.p5Then("scoped", &b, setStatus("deleting"), fresh, left)
+	wantVal(t, "ctrlz_scoped sets deleting on an active tenant that holds an old deletion", got, code, "true/true", "")
+	got, code = h.p5Then("scoped", &b, setStatus("deleting"), fresh, setStatus("suspended"), left)
+	wantVal(t, "ctrlz_scoped sets deleting on a suspended tenant that holds an old deletion", got, code, "true/true", "")
 	// A status that stays 'deleting' is not a new deletion: the clock and the sequence stay.
-	got, code = h.p5Then("admin", &b, setStatus("deleting"), kept, setStatus("deleting"), left)
-	wantVal(t, "the admin sets deleting on a tenant that is deleting already", got, code, "true/true", "")
+	got, code = h.p5Then("scoped", &b, setStatus("deleting"), kept, setStatus("deleting"), left)
+	wantVal(t, "ctrlz_scoped sets deleting on a tenant that is deleting already", got, code, "true/true", "")
 	// Any other status leaves both columns alone.
 	got, code = h.p5Then("admin", &b, setStatus("suspended"), kept, left)
 	wantVal(t, "the admin suspends a tenant that holds an old deletion", got, code, "true/true", "")

@@ -50,7 +50,7 @@ func TestAnalyze(t *testing.T) {
 		{"the config log advisory lock", `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.config_log', 0))`, "config_log"},
 		{"a comment hides nothing and shows nothing", "-- FOR UPDATE ctrlz.users\nSELECT 1 /* UPDATE ctrlz.sessions */", ""},
 		{"a string hides its words", `SELECT 'FOR UPDATE' FROM ctrlz.sessions`, ""},
-		{"a function call applies the declared ranks", `SELECT * FROM ctrlz_fn.admin_reissue_one_time_password($1, $2)`, "users"},
+		{"a function call applies the declared ranks", `SELECT ctrlz_fn.admin_revoke_user_sessions($1)`, "sessions refresh_tokens"},
 		{"a plpgsql loop is not a lock", `FOR r IN SELECT 1 FROM ctrlz.sessions LOOP END LOOP`, ""},
 		{"delete reaches the cascade", `DELETE FROM ctrlz.sessions WHERE id = $1`, "sessions refresh_tokens"},
 		// db-r5-2: the same table written in the other ways Postgres accepts.

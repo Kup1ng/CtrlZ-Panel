@@ -47,7 +47,7 @@ write:
   tenants:
     free: [home_countries, raw_retention_days, aggregate_retention_months, client_cleanup_days, ip_cleanup_days, created_at, updated_at]
     declared:
-      admin: [status, admin_hold]
+      admin: [status, admin_hold, plan_id]
       # The end of an account (P5 7.4): the worker sets the sequence that the purge waits for, on a tenant that is deleting (the policies
       # worker_purge_seq and worker_purge_seq_bound). tenant_begin_delete writes status, deleted_at and delete_analytics and clears purge_seq
       # as ctrlz_scoped, which cannot log in: this check judges login roles only, so that reach is held by grants.yaml and the grants golden
@@ -409,6 +409,10 @@ secrets:
 # the roles that may SELECT it, the same list as `read`, and a role that holds it undeclared, or
 # a declared one that no longer does, fails.
 personal:
+  # The other numbers of an account whose phone changed after the point of a closing-only restore (P7 9.7): read by ctrlz_scoped
+  # (the status trigger) and written by the host tool as a superuser, so no login role holds the column.
+  restore_phones:
+    phone_e164: []
   admin_sessions:
     ip: [admin]
     user_agent: [admin]
@@ -669,10 +673,38 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [kind, params, severity]
+  account_erasures:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the way an erasure was asked for (user or admin); the tenant id beside it is a random id and the row holds times only (P7 3 item 8)"
+    columns: [requested_by]
+  admin_action_days:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [kind]
+  maintenance_settings:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the operator's own banner text of a planned analytics maintenance (P7 8.3); no column is about a person"
+    columns: [text_en, text_fa]
+  ops_runs:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the kind, state and version of a backup, restore or upgrade run and counts, sizes, durations and check names in detail (P7 3 item 12); no tenant row is named"
+    columns: [detail, kind, state, version]
+  ops_status:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the state of the backup repository as counts, sizes and ages (P7 9.4); no column is about a person"
+    columns: [detail]
+  tenant_admin_events:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the action, the closed reason and the administrator's short note on an act upon an account (P7 3 item 4); read by the admin only and gone with the account"
+    columns: [action, note, reason]
+  user_resets:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "which kind of reset was made (password, totp or passkeys); the user is a random id"
+    columns: [kind]
   announcements:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [audience, body]
+    columns: [audience, body, body_en, severity, title, title_en]
   api_tokens:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the token kind and the name the tenant gave it; the addresses it is limited to are the personal column allowed_ips"
@@ -948,7 +980,7 @@ open:
   plans:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [name]
+    columns: [description, name]
   policy_artifacts:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"

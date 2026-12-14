@@ -38,20 +38,30 @@ tenant:
   - profiles
   - recovery_codes
   - refresh_tokens
+  - restore_phones
   - rule_folders
   - rules
   - schedule_windows
   - sessions
   - setup_share_tokens
   - tenant_assets
+  - tenant_admin_events
   - tenant_audit_log
   - tenant_entitlements
   - unblock_requests
+  - user_resets
   - users
   - webauthn_credentials
 
 # Global tables: no tenant_id column and no RLS. Reach is by explicit grant.
 global:
+  # P7 (migration 0139, p7-admin-ops 3).
+  - account_erasures
+  - admin_action_days
+  - maintenance_settings
+  - ops_runs
+  - ops_status
+  - restore_state
   - activity_coverage
   - admin_jobs
   - admin_sessions
@@ -144,6 +154,8 @@ global:
 value_columns:
   - announcements.tenant_id
   - invites.accepted_tenant_id
+  # P7 (0139): the record of an erasure outlives the tenant and holds a random id and times only (5.5).
+  - account_erasures.tenant_id
   # Stamped by auth_otp_issue for the challenges of an account (question 15, 0061); a plain value, no foreign key.
   - otp_challenges.tenant_id
 
@@ -180,6 +192,8 @@ non_leading_indexes:
   - setup_share_tokens(token_hash)
   - profile_download_tokens(token_hash)
   - policy_outbox(created_at)
+  # P7 (migration 0139): the worker sweeps answered items of every tenant by their age (8.2).
+  - feedback_items(status)
   # P5 (migration 0108): the hub finds the queued tests of every tenant.
   - domain_tests(state)
 

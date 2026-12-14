@@ -7,22 +7,23 @@
 # A role with no entry has no privilege on the table. Nothing is granted to PUBLIC.
 tables:
   tenants:
-    scoped: "S(id,status,plan_id,admin_hold) U(status,deleted_at,delete_analytics,purge_seq)"
+    scoped: "S(id,status,plan_id,admin_hold,deleted_at,delete_analytics,purge_seq) U(status,deleted_at,delete_analytics,admin_hold,purge_seq)"
     tenant: "S(-admin_hold-plan_id-delete_analytics-purge_seq) U(home_countries,raw_retention_days,aggregate_retention_months,client_cleanup_days,ip_cleanup_days)"
     hub: "S(id,status,raw_retention_days,aggregate_retention_months)"
     compiler: "S(id,status,admin_hold,plan_id)"
-    worker: "S(id,status,deleted_at,raw_retention_days,aggregate_retention_months,delete_analytics,purge_seq,client_cleanup_days,ip_cleanup_days,home_countries) U(purge_seq)"
-    admin: "S U(status,admin_hold)"
+    worker: "S(id,status,deleted_at,raw_retention_days,aggregate_retention_months,delete_analytics,purge_seq,client_cleanup_days,ip_cleanup_days,home_countries,plan_id) U(purge_seq)"
+    admin: "S U(status,admin_hold,plan_id)"
     auth: "S(id,status,plan_id,admin_hold,account_code,deleted_at,purge_seq) I D"
     keytool: "S(id)"
   users:
-    scoped: "S(id,tenant_id,phone_e164,phone_verified_at,locale,must_reset,password_expires_at,password_hash,enforce_passkey,totp_enabled_at,totp_secret_ct,totp_pending_at) U(phone_e164,phone_verified_at,password_hash,password_expires_at,must_reset,password_changed_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at)"
+    scoped: "S(id,tenant_id,phone_e164,phone_verified_at,locale,must_reset,password_expires_at,password_hash,enforce_passkey,totp_enabled_at,totp_secret_ct,totp_pending_at,last_login_at,enforce_lift_at,password_changed_at) U(phone_e164,phone_verified_at,password_hash,password_expires_at,must_reset,password_changed_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at,enforce_lift_at)"
     tenant: "S(-password_hash-totp_secret_ct) U(locale,theme,onboarding_hints,onboarding_state,password_hash,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,last_login_at,totp_pending_at,enforce_lift_at,passkey_review_at)"
     keytool: "S(tenant_id,id,totp_secret_ct)"
     admin: "S(-password_hash-totp_secret_ct-credential_gen)"
     auth: "S(tenant_id,id,phone_e164,password_hash,totp_secret_ct,totp_enabled_at,enforce_passkey,must_reset,phone_verified_at,password_expires_at,enforce_lift_at,password_changed_at,totp_pending_at,credential_gen) U(password_hash,password_changed_at,must_reset,password_expires_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at) I"
   recovery_codes:
     tenant: "S I U D"
+    scoped: "S(tenant_id,id,user_id) U(created_at) D"
   sessions:
     scoped: "S(id,tenant_id,user_id,revoked_at) U(revoked_at)"
     tenant: "S I U D"
@@ -38,8 +39,9 @@ tables:
   api_tokens:
     tenant: "S I U(name,allowed_ips,last_used_at,revoked_at) D"
     auth: "S(tenant_id,id,user_id,token_hash,kind,allowed_ips,revoked_at)"
+    scoped: "S(tenant_id,id,user_id,revoked_at,expires_at) U(revoked_at)"
   webauthn_credentials:
-    scoped: "S(id,tenant_id,user_id,rp_id,stale_at) U(stale_at)"
+    scoped: "S(id,tenant_id,user_id,rp_id,stale_at) U(stale_at) D"
     tenant: "S I U(name,sign_count,last_used_at,backup_state) D"
     admin: "S(tenant_id,id,user_id,rp_id,stale_at)"
     auth: "S(tenant_id,id,user_id,credential_id,public_key,sign_count,rp_id,stale_at,transports,aaguid,backup_eligible,backup_state) U(stale_at)"
@@ -55,7 +57,7 @@ tables:
     auth: "S(tenant_id,max_ip_claims) I"
     scoped: "S"
   notifications:
-    scoped: "S(tenant_id,id,kind) I(tenant_id,kind,severity,params)"
+    scoped: "S(tenant_id,id,kind,created_at) I(tenant_id,kind,severity,params)"
     tenant: "S I(tenant_id,kind,severity,params) U(read_at)"
     worker: "I"
     admin: "I"
@@ -66,6 +68,7 @@ tables:
   feedback_items:
     tenant: "S I"
     admin: "S U(status,admin_reply,replied_at)"
+    worker: "S(tenant_id,id,status,updated_at) D"
   tenant_audit_log:
     scoped: "S(tenant_id,user_id,action,at) I(tenant_id,user_id,action,target,params)"
     tenant: "S I"
@@ -90,6 +93,7 @@ tables:
     compiler: "S(-lock_password_hash)"
     worker: "S(-lock_password_hash) I(tenant_id,id,name,kind) U(version,updated_at)"
     admin: "S(tenant_id,id,name,kind,lock_state,locked_at) U(lock_state,lock_message,lock_password_hash,locked_by,locked_at)"
+    scoped: "S(tenant_id,id)"
   profile_options:
     tenant: "S I U D"
     compiler: "S"
@@ -114,6 +118,7 @@ tables:
     compiler: "S"
     worker: "S I U D"
     admin: "S(tenant_id,profile_id,target_kind,target_location_id)"
+    scoped: "S(tenant_id,id,profile_id,match_kind)"
   block_pages:
     tenant: "S I U D"
     compiler: "S"
@@ -133,7 +138,7 @@ tables:
     tenant: "S I U D"
     compiler: "S"
   endpoints:
-    scoped: "S(id,tenant_id,pair_override_node_a,pair_override_node_b,admin_hold)"
+    scoped: "S(id,tenant_id,pair_override_node_a,pair_override_node_b,admin_hold) U(admin_hold)"
     tenant: "S(-doh_token_hash-activity_lossy_at) I(tenant_id,id,name,type,group_id,comment,resolver_id,doh_token_ct,doh_token_hash,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,apple_profile_root) U(name,type,group_id,comment,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,resolver_id,doh_token_ct,doh_token_hash,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,apple_profile_root,claim_link_hash,claim_link_ct,claim_link_key,claim_link_at) D"
     hub: "S(id,tenant_id,pair_override_node_a,pair_override_node_b,pair_version,first_query_at,last_query_at,authorize_secure_dns,activity_lossy_at) U(first_query_at,last_query_at,activity_lossy_at)"
     compiler: "S(-doh_token_ct-apple_profile_pair_version-apple_profile_resolver_id-claim_link_hash-claim_link_ct-claim_link_key-claim_link_at-activity_lossy_at)"
@@ -152,13 +157,15 @@ tables:
     hub: "S(tenant_id,id,endpoint_id,label,last_seen_at,source) I(tenant_id,endpoint_id,label,source,first_seen_at,last_seen_at,created_by_node_id) U(last_seen_at)"
     compiler: "S(-hostname-mac-ip-created_by_node_id-label_hash)"
     worker: "S D"
+    scoped: "S(tenant_id,id,endpoint_id,source)"
   authorized_ips:
     tenant: "S(-learned_by_node_id) I(-learned_by_node_id) U(cleanup_opt_in) D"
     hub: "S(tenant_id,id,endpoint_id,cidr,last_seen_at,source) I(tenant_id,endpoint_id,cidr,source,last_seen_at,learned_by_node_id) U(last_seen_at)"
     compiler: "S(tenant_id,id,endpoint_id,cidr)"
     worker: "S I U(last_seen_at) D"
+    scoped: "S(tenant_id,id,endpoint_id,source)"
   ip_claims:
-    scoped: "S(tenant_id,state)"
+    scoped: "S(tenant_id,id,state) U(state)"
     tenant: "S U(auto_delete)"
     hub: "S(tenant_id,id,endpoint_id,last_seen_at) U(last_seen_at)"
     compiler: "S"
@@ -169,10 +176,12 @@ tables:
     tenant: "S I U(revoked_at,uses) D"
     worker: "S(tenant_id,id,expires_at,revoked_at) D"
     auth: "S(tenant_id,id,endpoint_id,token_hash,expires_at,max_uses,uses,client,revoked_at)"
+    scoped: "S(tenant_id,id) U(created_at) D"
   profile_download_tokens:
     tenant: "S I U(uses) D"
     worker: "S(tenant_id,id,expires_at) D"
     auth: "S(tenant_id,id,endpoint_id,token_hash,expires_at,max_uses,uses,params_hash)"
+    scoped: "S(tenant_id,id) U(created_at) D"
   policy_outbox:
     tenant: "I"
     hub: "I(tenant_id,aggregate_type,aggregate_id,batch_id)"
@@ -180,6 +189,7 @@ tables:
     worker: "S(tenant_id,id) I"
     admin: "I"
     auth: "I"
+    scoped: "S(tenant_id,id) I(tenant_id,aggregate_type,aggregate_id,batch_id)"
   job_outbox:
     tenant: "I"
     hub: "I"
@@ -215,15 +225,15 @@ tables:
   plans:
     scoped: "S(-is_default-created_at-updated_at)"
     compiler: "S"
-    admin: "S"
+    admin: "S I(name,description,is_default,max_profiles,max_endpoints,max_clients_per_endpoint,max_authorized_ips,max_api_tokens,max_rules_per_request,max_rules_per_profile,max_wildcards_per_profile,max_realtime_sessions,max_publishes_per_hour,max_ip_claims) U(name,description,is_default,max_profiles,max_endpoints,max_clients_per_endpoint,max_authorized_ips,max_api_tokens,max_rules_per_request,max_rules_per_profile,max_wildcards_per_profile,max_realtime_sessions,max_publishes_per_hour,max_ip_claims) D"
     auth: "S(id,is_default,max_ip_claims)"
   leases:
     hub: "S I U"
     compiler: "S I U"
     worker: "S I U"
   invites:
-    worker: "S(id,expires_at,used_at) D"
-    admin: "S(id,phone_e164,locale,expires_at,created_at,used_at,revoked_at) I(id,token_hash,phone_e164,locale,created_by,expires_at) U(revoked_at)"
+    worker: "S(id,expires_at,used_at,accepted_tenant_id) D"
+    admin: "S(id,phone_e164,locale,expires_at,created_at,used_at,revoked_at,accepted_tenant_id) I(id,token_hash,phone_e164,locale,created_by,expires_at) U(revoked_at)"
     auth: "S(id,token_hash,phone_e164,expires_at,used_at,revoked_at,accepted_tenant_id) U(used_at,accepted_tenant_id) D"
   otp_challenges:
     worker: "S(id,phone_e164,purpose,code_hash,delivery_ct,expires_at,created_at,delivery_claimed_until,delivery_attempts,consumed_at) U(delivery_ct,delivery_claimed_until,delivery_attempts)"
@@ -275,17 +285,18 @@ tables:
     worker: "I"
     admin: "S U"
     auth: "S(id,kind,params,resolved_at) U(resolved_at)"
+    scoped: "I(severity,kind,params)"
   announcements:
     scoped: "S"
-    worker: "S"
+    worker: "S D"
     admin: "S I U D"
   nodes:
-    scoped: "S(id,dns_advertised_ip)"
+    scoped: "S(id,dns_advertised_ip,status)"
     hub: "S U(last_heartbeat_at,version_info,applied_seq,cert_serial,prev_cert_serial,dns_withdrawn,dns_hold,dns_last_failback_at,dns_flap_until,role_held)"
     compiler: "S"
     worker: "S"
-    admin: "S I(-status-dns_withdrawn-dns_hold-dns_last_failback_at-dns_flap_until-xray_rev-role_held) U(name,resolve_mode,proxy_blocked,dns_advertised_ip,proxy_advertised_ip,status,dns_bind_ip,proxy_bind_ip,xray_rev,free_bind_ip,free_advertised_ip) D"
-    auth: "S(id,dns_advertised_ip,free_advertised_ip,status)"
+    admin: "S I(-status-dns_withdrawn-dns_hold-dns_last_failback_at-dns_flap_until-xray_rev-role_held-target_version-target_set_at) U(name,resolve_mode,proxy_blocked,dns_advertised_ip,proxy_advertised_ip,status,dns_bind_ip,proxy_bind_ip,xray_rev,free_bind_ip,free_advertised_ip) D"
+    auth: "S(id,dns_advertised_ip,free_advertised_ip,status,version_info,target_version,target_set_at) U(target_version,target_set_at)"
   node_enrollments:
     hub: "S U(csr_der,spki_sha256,dns_bind_ip,dns_advertised_ip,proxy_bind_ip,proxy_advertised_ip,free_bind_ip,free_advertised_ip,hostname,os_release,node_version,key_fingerprint,state,enrolled_at,enrolled_from,cert_der)"
     worker: "S(id,state,expires_at,enrolled_at,node_id,cert_der) U(state) D"
@@ -568,6 +579,32 @@ tables:
   filter_preview_results:
     tenant: "S D"
     worker: "S I D"
+  tenant_admin_events:
+    admin: "S I"
+  user_resets:
+    scoped: "S I"
+  admin_action_days:
+    scoped: "S I U"
+  account_erasures:
+    scoped: "S I U(undone_at)"
+    worker: "S U(nodes_cleared_at,purged_at,analytics_masked_at,done_at) D"
+    admin: "S"
+    auth: "S"
+  maintenance_settings:
+    tenant: "S"
+    admin: "S U"
+  ops_runs:
+    admin: "S I U(state,finished_at,detail)"
+    worker: "S D"
+  ops_status:
+    admin: "S I U"
+    worker: "S"
+  restore_state:
+    hub: "S"
+    compiler: "S U(log_restart_wanted)"
+    admin: "S"
+  restore_phones:
+    scoped: "S"
 
 # Views, by the role that may select from them.
 views:
@@ -582,7 +619,7 @@ schemas:
   public:    {owner: pg_database_owner, usage: []}
   ctrlz:     {owner: ctrlz_migrator, usage: [tenant, hub, compiler, worker, admin, auth, backfill, keytool, scoped, domain_apply]}
   # hub: EXECUTE on node_alert_close alone (0105); the schema grant is what lets that EXECUTE be reached.
-  ctrlz_fn:  {owner: ctrlz_auth, usage: [tenant, worker, admin, keytool, compiler, hub]}
+  ctrlz_fn:  {owner: ctrlz_auth, usage: [tenant, worker, admin, keytool, compiler, hub, scoped]}
   ctrlz_ext: {owner: ctrlz_migrator, usage: []}
   river:     {owner: ctrlz_migrator, usage: [worker]}
 

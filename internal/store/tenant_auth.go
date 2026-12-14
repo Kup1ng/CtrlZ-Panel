@@ -1066,10 +1066,11 @@ type Notification struct {
 }
 
 // SecurityNoticeKinds is the one list of the notices that report a change a thief could make to keep access
-// (question 19, tenant-r19-3): a passkey added and the recovery codes replaced. A function and not a variable
-// so that no caller can edit the list the SQL and the page read.
+// (question 19, tenant-r19-3): a passkey added and the recovery codes replaced, and, since P7 (3 item 19), the four acts of an
+// administrator on the account: a reset of the password, the TOTP or the passkeys, and the account's deletion. A function and not a
+// variable so that no caller can edit the list the SQL and the page read.
 func SecurityNoticeKinds() []string {
-	return []string{"passkey_added", "recovery_codes_regenerated"}
+	return []string{"passkey_added", "recovery_codes_regenerated", "admin_password_reset", "admin_totp_reset", "admin_passkeys_reset", "admin_account_delete"}
 }
 
 func isSecurityNotice(kind string) bool {

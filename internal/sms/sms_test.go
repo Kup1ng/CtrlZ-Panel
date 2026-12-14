@@ -83,7 +83,7 @@ func TestTemplateSet(t *testing.T) {
 			t.Errorf("%s: %d %v", k, n, ok)
 		}
 	}
-	for _, k := range []string{"account_exists", "notice_passkey", "notice_recovery"} {
+	for _, k := range []string{"account_exists", "notice_passkey", "notice_recovery", "notice_admin_reset", "notice_admin_delete"} {
 		if n, ok := sms.PlaceholderCount(k); !ok || n != 0 {
 			t.Errorf("%s: %d %v", k, n, ok)
 		}
@@ -94,8 +94,8 @@ func TestTemplateSet(t *testing.T) {
 	if sms.ValidTemplate("welcome") {
 		t.Error("an unknown key is valid")
 	}
-	if len(sms.Templates()) != 6 {
-		t.Error("six templates")
+	if len(sms.Templates()) != 8 {
+		t.Error("eight templates")
 	}
 }
 
@@ -103,12 +103,14 @@ func TestTemplateSet(t *testing.T) {
 // TestTheSeedsAreTheMigrationsBodies ties it to the migrations that really
 // build the rows (0011 and the guarded updates of 0041), so neither can drift alone.
 var seededBodies = map[string][2]string{
-	"otp":             {"کد تایید Ctrl Z: {code}. اعتبار ۵ دقیقه؛ آن را به کسی ندهید.", "Ctrl Z code: {code}. Valid for 5 minutes. Do not share it."},
-	"otp_reset":       {"کد بازیابی رمز Ctrl Z: {code}. اگر شما نخواستید، نادیده بگیرید.", "Ctrl Z password reset code: {code}. Ignore this if you did not ask for it."},
-	"otp_phone":       {"کد تغییر شماره Ctrl Z: {code}. اگر شما نبودید، رمز را عوض کنید.", "Ctrl Z phone change code: {code}. If this was not you, change your password."},
-	"account_exists":  {"برای این شماره قبلا حساب Ctrl Z ساخته شده است. از صفحه ورود یا فراموشی رمز استفاده کنید.", "This number already has a Ctrl Z account. Use the login or forgot password page."},
-	"notice_passkey":  {"Passkey تازه ثبت شد. شما نبودید؟ رمز Ctrl Z را بازیابی کنید.", "Ctrl Z: a passkey was added to your account. If this was not you, use the forgot password page."},
-	"notice_recovery": {"کدهای بازیابی Ctrl Z عوض شد. شما نبودید؟ کدها و رمز را عوض کنید.", "Ctrl Z: your recovery codes were replaced. If this was not you, make new codes and change your password."},
+	"otp":                 {"کد تایید Ctrl Z: {code}. اعتبار ۵ دقیقه؛ آن را به کسی ندهید.", "Ctrl Z code: {code}. Valid for 5 minutes. Do not share it."},
+	"otp_reset":           {"کد بازیابی رمز Ctrl Z: {code}. اگر شما نخواستید، نادیده بگیرید.", "Ctrl Z password reset code: {code}. Ignore this if you did not ask for it."},
+	"otp_phone":           {"کد تغییر شماره Ctrl Z: {code}. اگر شما نبودید، رمز را عوض کنید.", "Ctrl Z phone change code: {code}. If this was not you, change your password."},
+	"account_exists":      {"برای این شماره قبلا حساب Ctrl Z ساخته شده است. از صفحه ورود یا فراموشی رمز استفاده کنید.", "This number already has a Ctrl Z account. Use the login or forgot password page."},
+	"notice_passkey":      {"Passkey تازه ثبت شد. شما نبودید؟ رمز Ctrl Z را بازیابی کنید.", "Ctrl Z: a passkey was added to your account. If this was not you, use the forgot password page."},
+	"notice_recovery":     {"کدهای بازیابی Ctrl Z عوض شد. شما نبودید؟ کدها و رمز را عوض کنید.", "Ctrl Z: your recovery codes were replaced. If this was not you, make new codes and change your password."},
+	"notice_admin_reset":  {"ورود حساب Ctrl Z بازنشانی شد. شما نبودید؟ با ما تماس بگیرید", "Ctrl Z: support reset your account sign-in. If this was not you, contact support."},
+	"notice_admin_delete": {"حذف حساب Ctrl Z شما آغاز شد. شما نبودید؟ با ما تماس بگیرید", "Ctrl Z: support began deleting your account. If this was not you, contact support right away."},
 }
 
 func TestCheckBody(t *testing.T) {
@@ -1165,8 +1167,16 @@ func effectiveBodies(t *testing.T) map[string]string {
 		}
 		eff[k] = u[0]
 	}
-	if len(eff) != 12 {
-		t.Fatalf("a migrated database holds %d templates, spec 9.4 lists 12", len(eff))
+	// 0139 (P7 3 item 19): the two notices of an administrator's act, in both locales.
+	admin := seedRows(t, "0139_p7_admin_ops_schema.sql")
+	if len(admin) != 4 {
+		t.Fatalf("0139 seeds %d templates, spec 9.4 lists the four of the two admin notices", len(admin))
+	}
+	for k, v := range admin {
+		eff[k] = v
+	}
+	if len(eff) != 16 {
+		t.Fatalf("a migrated database holds %d templates, spec 9.4 lists 16", len(eff))
 	}
 	return eff
 }
@@ -1202,7 +1212,7 @@ func TestTheSeedsAreTheMigrationsBodies(t *testing.T) {
 func TestOTPBodiesFitOnePart(t *testing.T) {
 	code := secret.New(strings.Repeat("7", otp.CodeLength))
 	eff := effectiveBodies(t)
-	for _, key := range []string{"otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery"} {
+	for _, key := range []string{"otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery", "notice_admin_reset", "notice_admin_delete"} {
 		// Both the table of spec 9.4 and the bodies a migrated database holds.
 		for src, bodies := range map[string][2]string{
 			"spec 9.4":   {seededBodies[key][0], seededBodies[key][1]},

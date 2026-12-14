@@ -113,7 +113,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 	// oneTime puts the user in the state of an admin-issued one-time password.
 	oneTime := func(f *fnCtx, s catalogtest.SeedIDs) {
 		f.exec(`DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = $1`, s.Tenant)
-		f.exec(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours' WHERE id = $1`, s.User)
+		f.exec(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', password_changed_at = now() WHERE id = $1`, s.User)
 	}
 	rpInForce := func(f *fnCtx, s catalogtest.SeedIDs) {
 		f.exec(`UPDATE ctrlz.webauthn_config SET rp_id = 'rp.test'`)
@@ -273,6 +273,36 @@ func (h *harness) fnFixtures() map[string]fnFix {
 		"tenant_set_password": {call: `SELECT ctrlz_fn.tenant_set_password($1, 'argon2id$new')`, args: user, own: "(true)", cross: "(false)", effect: fxChanges},
 		// P5 (0108). The end of an account: the caller's own tenant is the only selector, so B's call ends B and A stays active.
 		"tenant_begin_delete": {call: `SELECT ctrlz_fn.tenant_begin_delete(true)`, own: "(true)", noCross: true, effect: fxChanges},
+		// P7 (0139, 0140). The user and account functions of the admin console. Each acts for the tenant of the setting; a call with B's
+		// setting and A's user id is refused by the tenant predicate (not_found), and A's rows never move.
+		"admin_user_reset": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now() WHERE id = $1`, s.User)
+			},
+			call: `SELECT outcome FROM ctrlz_fn.admin_user_reset($1, 'totp', NULL)`,
+			args: user, own: "(ok)", cross: "(not_found)", effect: fxChanges},
+		// The seed holds one live token of the user (as it holds one session for admin_revoke_user_sessions above).
+		"admin_revoke_user_tokens": {
+			call: `SELECT ctrlz_fn.admin_revoke_user_tokens($1)`,
+			args: user, own: "(1)", cross: "(0)", effect: fxChanges},
+		// The count reads the caller's own tenant: with no setting every count is zero, so the answer differs from B's.
+		"admin_tenant_usage": {
+			call: `SELECT used >= 1 FROM ctrlz_fn.admin_tenant_usage(now()) WHERE key = 'password_set'`,
+			own:  "(true)", noCross: true, effect: fxReads},
+		"tenant_phones_unsettled": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ($1, $2, $3)`, s.Tenant, s.User, newPhone(s))
+			},
+			call: `SELECT ctrlz_fn.tenant_phones_unsettled()`, own: "(true)", noCross: true, effect: fxReads},
+		"admin_begin_delete": {call: `SELECT ctrlz_fn.admin_begin_delete(true)`, own: "(ok)", noCross: true, effect: fxChanges},
+		"admin_undo_delete": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				// The seed's row in restore_phones would refuse the move back to active (9.7).
+				f.exec(`DELETE FROM ctrlz.restore_phones WHERE tenant_id = $1`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
+				f.exec(`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'admin', true)`, s.Tenant)
+			},
+			call: `SELECT ctrlz_fn.admin_undo_delete()`, own: "(ok)", noCross: true, effect: fxChanges},
 		// The purge is keyed by the tenant id it is given: both tenants are deleting, a day old and past their sequence, so B's id removes B and
 		// leaves A (the digest of A must not move, and B's must).
 		"worker_purge_tenant": {
@@ -281,6 +311,8 @@ func (h *harness) fnFixtures() map[string]fnFix {
 				// the arrangement wants a day-old account that is past its sequence.
 				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
 				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
+				// The purge waits on an open erasure row (P7 3 item 8).
+				f.exec(`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)`, s.Tenant)
 			},
 			call: `SELECT ctrlz_fn.worker_purge_tenant($1)`,
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },

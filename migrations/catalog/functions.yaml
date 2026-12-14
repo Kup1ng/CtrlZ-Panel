@@ -110,8 +110,8 @@ security_definer:
     returns: "TABLE(outcome text, was_expired boolean, expires_at timestamp with time zone)"
     owner: scoped
     execute: [admin]
-    ranks: [users]
-    no_trail: "the route appends the chained admin audit row (audit.Admin) in the same transaction"
+    ranks: [users, "notifications:ins", "tenant_audit_log:ins", "sms_gateways:ks", "sms_outbox:ins", admin_action_days, "alerts:ins", "user_resets:ins"]
+    trail: [notifications, tenant_audit_log]
   - name: admin_revoke_user_sessions
     isolation: tenant
     args: "p_user_id uuid"
@@ -120,6 +120,62 @@ security_definer:
     execute: [admin]
     ranks: [sessions, refresh_tokens]
     no_trail: "the route appends the chained admin audit row in the same transaction; revoked_at is one way"
+  # P7 (migrations 0139 and 0140).
+  - name: tenant_phones_unsettled
+    isolation: tenant
+    args: ""
+    returns: "boolean"
+    owner: scoped
+    execute: [admin]
+    ranks: []
+  - name: admin_revoke_user_tokens
+    isolation: tenant
+    args: "p_user_id uuid"
+    returns: "integer"
+    owner: scoped
+    execute: [admin]
+    ranks: [api_tokens]
+    no_trail: "the route appends the chained admin audit row in the same transaction; revoked_at is one way"
+  - name: admin_tenant_usage
+    isolation: tenant
+    args: "p_now timestamp with time zone"
+    returns: "TABLE(key text, used integer)"
+    owner: scoped
+    execute: [admin]
+    ranks: []
+  - name: admin_user_reset
+    isolation: tenant
+    args: "p_user_id uuid, p_kind text, p_password_hash text"
+    returns: "TABLE(outcome text, retry_at timestamp with time zone, expires_at timestamp with time zone, revoked_sessions integer, revoked_tokens integer)"
+    owner: scoped
+    execute: [admin]
+    ranks: [users, recovery_codes, auth_tickets, webauthn_credentials, sessions, refresh_tokens, api_tokens, "notifications:ins", "tenant_audit_log:ins", "sms_gateways:ks", "sms_outbox:ins", admin_action_days, "alerts:ins", "user_resets:ins"]
+    trail: [notifications, tenant_audit_log]
+  - name: admin_begin_delete
+    isolation: tenant
+    args: "p_delete_analytics boolean"
+    returns: "text"
+    owner: scoped
+    execute: [admin]
+    ranks: [tenants, sessions, refresh_tokens, api_tokens, "notifications:ins", "tenant_audit_log:ins", "sms_gateways:ks", "sms_outbox:ins", admin_action_days, "alerts:ins", endpoints, ip_claims, setup_share_tokens, profile_download_tokens, "account_erasures:ins", "policy_outbox:ins"]
+    trail: [notifications, tenant_audit_log]
+  - name: admin_undo_delete
+    isolation: tenant
+    args: ""
+    returns: "text"
+    owner: scoped
+    execute: [admin]
+    ranks: [tenants, "notifications:ins", "tenant_audit_log:ins", account_erasures, "policy_outbox:ins"]
+    trail: [notifications, tenant_audit_log]
+  - name: admin_set_node_target
+    isolation: none
+    isolation_reason: "reads and writes the global nodes table, which holds no tenant row"
+    args: "p_node uuid, p_version bigint"
+    returns: "text"
+    owner: auth
+    auth_owner_reason: "nodes is a global table that only ctrlz_auth may write, and the rules of a raise (one node at a time, the 180 seconds and the 10 minutes) are decided here against the rows of every node, so that code running as ctrlz_admin cannot restart two nodes together"
+    execute: [admin]
+    ranks: [nodes]
   - name: admin_sms_stats
     isolation: none
     isolation_reason: "reads the global SMS counters, which carry no tenant"
@@ -162,7 +218,7 @@ security_definer:
   - name: announcements_for_tenant
     isolation: tenant
     args: ""
-    returns: "TABLE(id uuid, audience text, body text, starts_at timestamp with time zone, ends_at timestamp with time zone)"
+    returns: "TABLE(id uuid, audience text, body text, starts_at timestamp with time zone, ends_at timestamp with time zone, title text, title_en text, body_en text, severity text, banner boolean)"
     owner: scoped
     execute: [tenant]
     ranks: []
@@ -464,7 +520,7 @@ security_definer:
   - name: tenant_plan
     isolation: tenant
     args: ""
-    returns: "TABLE(plan_id uuid, name text, max_profiles integer, max_endpoints integer, max_clients_per_endpoint integer, max_authorized_ips integer, max_api_tokens integer, max_rules_per_request integer, max_rules_per_profile integer, max_wildcards_per_profile integer, max_realtime_sessions integer, max_publishes_per_hour integer, max_ip_claims integer)"
+    returns: "TABLE(plan_id uuid, name text, max_profiles integer, max_endpoints integer, max_clients_per_endpoint integer, max_authorized_ips integer, max_api_tokens integer, max_rules_per_request integer, max_rules_per_profile integer, max_wildcards_per_profile integer, max_realtime_sessions integer, max_publishes_per_hour integer, max_ip_claims integer, description text)"
     owner: scoped
     execute: [tenant, worker]
     ranks: []
@@ -646,7 +702,7 @@ security_definer:
     returns: "boolean"
     owner: scoped
     execute: [tenant]
-    ranks: [tenants]
+    ranks: [tenants, "account_erasures:ins"]
     no_trail: "the route writes the tenant audit row account.delete in the same transaction (P5 7.4), with the revocations and the endpoint_set mark"
   - name: worker_purge_tenant
     isolation: key
@@ -655,7 +711,7 @@ security_definer:
     owner: auth
     auth_owner_reason: "deletes the one tenant row that the worker names, once it is deleting, a day old and not held; the worker holds no DELETE on tenants and ctrlz_auth holds it under the policy auth_purge alone (status = deleting)"
     execute: [worker]
-    ranks: [tenants, idempotency_keys, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
+    ranks: [tenants, idempotency_keys, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, tenant_admin_events, user_resets, restore_phones, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
     inert_delete: "the purge of a deleting tenant (P5 7.4): a job of its own that runs when nothing inserts for that tenant any more, one statement whose WHERE holds every condition, and the cascade of the foreign keys, whose order lockrank reads from foreign_keys.yaml"
     no_trail: "the account is gone with its audit rows by design; what is kept is the analytics_purges row (a random id, no tenant row behind it) and the admin-side rows that hold random ids only (P5 7.4)"
   - name: worker_purge_tenant_traces
@@ -699,6 +755,8 @@ helpers:
   - {name: tenant_assets_limit, args: "", returns: trigger, ranks: [idempotency_keys]}
   - {name: tenants_deleting_stamp, args: "", returns: trigger, ranks: []}
   - {name: touch_updated_at, args: "", returns: trigger, ranks: []}
+  - {name: tenant_plan_id, args: "", returns: uuid, ranks: [], execute: [scoped]}
+  - {name: tenants_status_moves, args: "", returns: trigger, ranks: []}
   - {name: upstream_udp_ip, args: "p_address text", returns: inet, ranks: [], execute: [admin]}
 
 # Triggers on ctrlz tables besides the updated_at ones: the stored definition,
@@ -732,6 +790,8 @@ triggers:
   # P5 (migration 0108).
   - "CREATE TRIGGER analytics_read_floors_keep_greater BEFORE UPDATE ON ctrlz.analytics_read_floors FOR EACH ROW EXECUTE FUNCTION ctrlz.analytics_read_floors_keep_greater()"
   - "CREATE TRIGGER tenants_deleting_stamp BEFORE UPDATE OF status ON ctrlz.tenants FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_deleting_stamp()"
+  # P7 (migration 0139).
+  - "CREATE TRIGGER tenants_status_moves BEFORE UPDATE OF status ON ctrlz.tenants FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_status_moves()"
   # P4b (migration 0105).
   - "CREATE TRIGGER node_location_configs_limit AFTER INSERT OR DELETE OR UPDATE ON ctrlz.node_location_configs FOR EACH ROW EXECUTE FUNCTION ctrlz.node_location_configs_limit()"
   - "CREATE TRIGGER location_availability_sync AFTER INSERT OR DELETE OR UPDATE OF node_id, location_id, enabled ON ctrlz.node_location_configs FOR EACH ROW EXECUTE FUNCTION ctrlz.location_availability_sync()"

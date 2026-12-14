@@ -534,7 +534,7 @@ func TestAdminSMSSettings(t *testing.T) {
 		// Separate admin requests in production; one transaction here for brevity.
 		g.ForgetLocks()
 		tpls, err := g.SMSTemplates()
-		if err != nil || len(tpls) != 12 { // the ten of 0011 less the two invite rows, plus the four of the notices (0062)
+		if err != nil || len(tpls) != 16 { // the ten of 0011 less the two invite rows, plus the four of the notices (0062) and the four of the admin notices (0139)
 			t.Fatalf("templates: %d %v", len(tpls), err)
 		}
 		if ok, _ := g.SMSTemplateSet("otp", "en", "Code {code}"); !ok {
@@ -645,16 +645,17 @@ func TestAdminReissuesAOneTimePassword(t *testing.T) {
 		if err != nil || !found || st.State != credstate.OneTimeLive || !st.NoSecondFactor || st.TenantStatus != "active" {
 			t.Errorf("OneTimePasswordLock: %+v %v %v", st, found, err)
 		}
-		expires, err := tx.OneTimePasswordSet(user, secret.New("second-otp"))
-		if err != nil || time.Until(expires) < 71*time.Hour {
-			t.Errorf("OneTimePasswordSet: %v %v", expires, err)
-		}
-		// Tickets first: they rank before sessions (internal/lockrank), as in the route.
+		// Tickets first: they rank before sessions (internal/lockrank), as in the route. The re-issue comes after both, because it
+		// writes the day's count, which ranks after the sessions.
 		if err := tx.TicketsRevoke(user); err != nil {
 			t.Errorf("TicketsRevoke as admin: %v", err)
 		}
 		if n, err := tx.RevokeUserSessions(user); err != nil || n != 1 {
 			t.Errorf("revoked sessions: %d %v", n, err)
+		}
+		expires, err := tx.OneTimePasswordSet(user, secret.New("second-otp"))
+		if err != nil || time.Until(expires) < 71*time.Hour {
+			t.Errorf("OneTimePasswordSet: %v %v", expires, err)
 		}
 		if _, err := tx.AdminAuditAppend(store.AuditEntry{At: time.Now(), Action: "user.password_reissue", Target: "tenant:" + reg.TenantID.String(),
 			Params: []byte(`{"was_expired":false}`), Canonical: []byte("c")}); err != nil {

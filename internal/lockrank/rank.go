@@ -161,6 +161,9 @@ func buildRanks() map[string]Rank {
 		"sms_gateways": 495,
 
 		"sms_counters": RankCounters,
+		// P7 (migration 0139, p7-admin-ops 3 item 5): the count of administrator acts of a day shares the rank of the SMS counters. A user
+		// action writes it after the notice and the message and before the alert and the rows of the configuration band.
+		"admin_action_days": RankCounters,
 
 		"auth_throttle": 520,
 
@@ -213,6 +216,9 @@ func configBand() []string {
 		"profile_presets", "proxy_settings", "public_settings",
 		"schedule_windows", "schema_migrations", "setup_share_tokens",
 		"unblock_requests", "update_status",
+		// P7 (migration 0139, p7-admin-ops 3 lock order): the tables of the admin console join the band. A user action takes user_resets and
+		// account_erasures after the alert it raises, which ranks below the band.
+		"tenant_admin_events", "user_resets", "account_erasures", "ops_runs", "ops_status", "maintenance_settings", "restore_state", "restore_phones",
 	}
 }
 

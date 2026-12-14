@@ -6,21 +6,28 @@ execute ctrlz_fn.admin_account_bootstrap(p_username text, p_password_hash text)
 execute ctrlz_fn.admin_account_reset(p_admin_id uuid, p_password_hash text, p_drop_totp boolean)
 execute ctrlz_fn.admin_account_set_password(p_admin_id uuid, p_password_hash text)
 execute ctrlz_fn.admin_account_totp_enable(p_admin_id uuid, p_step bigint)
+execute ctrlz_fn.admin_begin_delete(p_delete_analytics boolean)
 execute ctrlz_fn.admin_create_user(p_phone text, p_password_hash text, p_locale text)
 execute ctrlz_fn.admin_one_time_state(p_user_id uuid)
 execute ctrlz_fn.admin_reissue_one_time_password(p_user_id uuid, p_password_hash text)
 execute ctrlz_fn.admin_revoke_user_sessions(p_user_id uuid)
+execute ctrlz_fn.admin_revoke_user_tokens(p_user_id uuid)
+execute ctrlz_fn.admin_set_node_target(p_node uuid, p_version bigint)
 execute ctrlz_fn.admin_sms_stats(p_days integer)
+execute ctrlz_fn.admin_tenant_usage(p_now timestamp with time zone)
 execute ctrlz_fn.admin_throttle_hit(p_scope text, p_key bytea, p_max integer, p_window_seconds integer)
 execute ctrlz_fn.admin_throttle_refund(p_scope text, p_key bytea, p_window_seconds integer, p_epoch bigint)
 execute ctrlz_fn.admin_throttle_reset(p_scope text, p_key bytea)
 execute ctrlz_fn.admin_totp_replace(p_admin_id uuid, p_old bytea, p_new bytea)
+execute ctrlz_fn.admin_undo_delete()
+execute ctrlz_fn.admin_user_reset(p_user_id uuid, p_kind text, p_password_hash text)
 execute ctrlz_fn.audit_lock()
 execute ctrlz_fn.auth_tickets_revoke(p_user_id uuid)
 execute ctrlz_fn.ip_claim_admin_add(p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid)
 execute ctrlz_fn.node_address_lock(p_addr inet)
 execute ctrlz_fn.node_pairs_lock()
 execute ctrlz_fn.node_upstreams_lock()
+execute ctrlz_fn.tenant_phones_unsettled()
 policy acme_orders admin_queue INSERT PERMISSIVE using=- check=true
 policy acme_orders admin_read SELECT PERMISSIVE using=true check=-
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -72,6 +79,7 @@ policy profiles admin_read SELECT PERMISSIVE using=true check=-
 policy profiles tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy recovery_codes tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy refresh_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy restore_phones tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy rule_folders admin_location_use SELECT PERMISSIVE using=true check=-
 policy rule_folders tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy rules admin_location_use SELECT PERMISSIVE using=true check=-
@@ -79,18 +87,23 @@ policy rules tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_te
 policy schedule_windows tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy sessions tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy setup_share_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy tenant_admin_events admin_read SELECT PERMISSIVE using=true check=-
+policy tenant_admin_events tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_assets tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_audit_log tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy tenant_entitlements admin_read SELECT PERMISSIVE using=true check=-
 policy tenant_entitlements tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenants admin_read SELECT PERMISSIVE using=true check=-
 policy tenants tenant_isolation ALL PERMISSIVE using=(id = ctrlz.current_tenant_id()) check=(id = ctrlz.current_tenant_id())
 policy unblock_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy user_resets tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy users admin_read SELECT PERMISSIVE using=true check=-
 policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy webauthn_credentials admin_read SELECT PERMISSIVE using=true check=-
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
+table account_erasures SELECT
 table acme_accounts SELECT (accepted_at, accepted_by, accepted_terms_url, ca, deactivate_requested_at, eab_kid, error_code, kid_url, state, terms_url, updated_at)
 table acme_accounts UPDATE (accepted_at, accepted_by, accepted_terms_url, deactivate_requested_at, eab_hmac_ct, eab_kid)
 table acme_challenge_acks SELECT
@@ -170,7 +183,7 @@ table free_dns_settings SELECT
 table free_dns_settings UPDATE (enabled, qps)
 table geoip_versions SELECT
 table invites INSERT (created_by, expires_at, id, locale, phone_e164, token_hash)
-table invites SELECT (created_at, expires_at, id, locale, phone_e164, revoked_at, used_at)
+table invites SELECT (accepted_tenant_id, created_at, expires_at, id, locale, phone_e164, revoked_at, used_at)
 table invites UPDATE (revoked_at)
 table ip_claims SELECT
 table ip_claims UPDATE (state)
@@ -182,6 +195,8 @@ table location_availability UPDATE
 table locations INSERT
 table locations SELECT
 table locations UPDATE
+table maintenance_settings SELECT
+table maintenance_settings UPDATE
 table node_addresses_retired INSERT
 table node_addresses_retired SELECT
 table node_bundle_wants DELETE
@@ -222,8 +237,17 @@ table nodes INSERT (applied_seq, cert_serial, created_at, dns_advertised_ip, dns
 table nodes SELECT
 table nodes UPDATE (dns_advertised_ip, dns_bind_ip, free_advertised_ip, free_bind_ip, name, proxy_advertised_ip, proxy_bind_ip, proxy_blocked, resolve_mode, status, xray_rev)
 table notifications INSERT
+table ops_runs INSERT
+table ops_runs SELECT
+table ops_runs UPDATE (detail, finished_at, state)
+table ops_status INSERT
+table ops_status SELECT
+table ops_status UPDATE
 table pair_event_state SELECT
+table plans DELETE
+table plans INSERT (description, is_default, max_api_tokens, max_authorized_ips, max_clients_per_endpoint, max_endpoints, max_ip_claims, max_profiles, max_publishes_per_hour, max_realtime_sessions, max_rules_per_profile, max_rules_per_request, max_wildcards_per_profile, name)
 table plans SELECT
+table plans UPDATE (description, is_default, max_api_tokens, max_authorized_ips, max_clients_per_endpoint, max_endpoints, max_ip_claims, max_profiles, max_publishes_per_hour, max_realtime_sessions, max_rules_per_profile, max_rules_per_request, max_wildcards_per_profile, name)
 table policy_artifacts SELECT
 table policy_outbox INSERT
 table profile_options SELECT (default_target_kind, default_target_location_id, profile_id, tenant_id)
@@ -238,6 +262,7 @@ table proxy_settings UPDATE (grant_width, probe_urls)
 table public_settings SELECT
 table public_settings UPDATE
 table refresh_tokens SELECT (id, revoked_at, tenant_id, user_id)
+table restore_state SELECT
 table rule_folders SELECT (profile_id, target_kind, target_location_id, tenant_id)
 table rules SELECT (profile_id, target_kind, target_location_id, tenant_id)
 table sessions SELECT (created_at, id, last_seen_at, revoked_at, tenant_id, user_id)
@@ -256,11 +281,13 @@ table sms_templates SELECT
 table sms_templates UPDATE
 table system_settings SELECT
 table system_settings UPDATE
+table tenant_admin_events INSERT
+table tenant_admin_events SELECT
 table tenant_entitlements INSERT
 table tenant_entitlements SELECT
 table tenant_entitlements UPDATE
 table tenants SELECT
-table tenants UPDATE (admin_hold, status)
+table tenants UPDATE (admin_hold, plan_id, status)
 table update_status SELECT
 table update_status UPDATE (enabled)
 table users SELECT (created_at, enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, onboarding_hints, onboarding_state, passkey_review_at, password_changed_at, password_expires_at, phone_e164, phone_verified_at, role, tenant_id, theme, totp_enabled_at, totp_last_step, totp_pending_at, updated_at)

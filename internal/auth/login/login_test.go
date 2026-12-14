@@ -333,10 +333,14 @@ func TestReissueAfterVerifyRefusesTheLogin(t *testing.T) {
 
 	admin := r.env.Admin(t)
 	if err := admin.WithTenant(r.env.Ctx, a.Tenant, store.TxOpts{}, func(tx store.Tx) error {
-		if _, err := tx.OneTimePasswordSet(a.User, secret.New("argon2id$replacement")); err != nil {
+		// The route's order: the user's row, the revokes, then the re-issue, which writes the day's count after the sessions (lockrank).
+		if _, _, err := tx.OneTimePasswordLock(a.User); err != nil {
 			return err
 		}
-		_, err := tx.RevokeUserSessions(a.User)
+		if _, err := tx.RevokeUserSessions(a.User); err != nil {
+			return err
+		}
+		_, err := tx.OneTimePasswordSet(a.User, secret.New("argon2id$replacement"))
 		return err
 	}); err != nil {
 		t.Fatal(err)

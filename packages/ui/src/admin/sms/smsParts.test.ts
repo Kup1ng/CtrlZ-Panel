@@ -125,6 +125,15 @@ describe("the security notice templates", () => {
     expect(["otp", "otp_reset", "otp_phone", "account_exists", "invite", "notice"].some(isNoticeKey)).toBe(false);
   });
 
+  // internal/sms holds the two notices of an administrator's act (notice_admin_reset, notice_admin_delete) to one part with no value too.
+  it("know the two administrator-act notices as one-part notice keys", () => {
+    for (const key of ["notice_admin_reset", "notice_admin_delete"]) {
+      expect(isOnePartKey(key), key).toBe(true);
+      expect(isNoticeKey(key), key).toBe(true);
+      expect(otpBodyRefusal(key, "en", "a".repeat(161)), key).toBe("too_long");
+    }
+  });
+
   it("accept their seeded bodies and refuse one unit more, in both languages", () => {
     for (const [key, bodies] of Object.entries(SEEDS)) {
       expect(otpBodyRefusal(key, "fa", bodies.fa), key).toBeNull();

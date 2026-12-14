@@ -258,11 +258,12 @@ func tenantWriters() []writer {
 				return err
 			}
 			step()
-			if _, err := tx.OneTimePasswordReissue(e.user, secret.New("hash")); err != nil {
+			// The sessions go before the re-issue, which writes the day's count (rank of sms_counters) after them.
+			if _, err := tx.RevokeUserSessions(e.user); err != nil {
 				return err
 			}
 			step()
-			if _, err := tx.RevokeUserSessions(e.user); err != nil {
+			if _, err := tx.OneTimePasswordReissue(e.user, secret.New("hash")); err != nil {
 				return err
 			}
 			_, err := tx.AdminAuditAppend(store.AuditEntry{At: time.Now(), AdminID: e.admin, Action: "user.reissue", Canonical: []byte("x")})
