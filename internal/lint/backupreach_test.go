@@ -219,6 +219,8 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 		}
 	}
 	want = append(want, "GRANT BACKUP ON ctrlz_meta.*")
+	// The source grant the pinned 26.8 asks for (first GitHub run of B0). It is global; allowed_disk below is what keeps it to one disk.
+	want = append(want, "GRANT WRITE ON DISK")
 	sort.Strings(want)
 	sort.Strings(got)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -244,6 +246,10 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 	}
 	if diskPath != "/backups/" {
 		out = append(out, "the disk backups has the path \""+diskPath+"\", want /backups/ (the volume backups is mounted there)")
+	}
+	// A BACKUP copies files on the server pool, which max_threads of a profile does not bound (finding P7B0-r1-1).
+	if bt, has := server.child("backup_threads"); !has || bt.text() != "2" {
+		out = append(out, "ctrlz.xml does not set backup_threads to 2: a BACKUP would copy on the default pool of 16 threads")
 	}
 	b, ok := server.child("backups")
 	if !ok {
@@ -414,6 +420,8 @@ func TestBackupLintsCanFail(t *testing.T) {
 		{"the whole database", compose, replace(usersXML, "<query>GRANT BACKUP ON ctrlz_meta.*</query>", "<query>GRANT BACKUP ON ctrlz_meta.*</query><query>GRANT BACKUP ON ctrlz.*</query>"), serverXML, "ctrlz_backup holds"},
 		{"the whole network", compose, replace(usersXML, "<networks><ip>127.0.0.1</ip><ip>::1</ip></networks>", "<networks><ip>::/0</ip></networks>"), serverXML, "the loopback only"},
 		{"another user may back up", compose, replace(usersXML, "<query>GRANT SELECT ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>", "<query>GRANT BACKUP ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>"), serverXML, "only ctrlz_backup may back up"},
+		{"the write grant is missing", compose, replace(usersXML, "        <query>GRANT WRITE ON DISK</query>\n", ""), serverXML, "ctrlz_backup holds"},
+		{"the copy pool is not sized", compose, usersXML, replace(serverXML, "<backup_threads>2</backup_threads>", ""), "backup_threads"},
 		{"another disk", compose, usersXML, replace(serverXML, "<allowed_disk>backups</allowed_disk>", "<allowed_disk>default</allowed_disk>"), "backups.allowed_disk"},
 		{"an allowed path", compose, usersXML, replace(serverXML, "<allowed_disk>backups</allowed_disk>", "<allowed_disk>backups</allowed_disk><allowed_path>/tmp/</allowed_path>"), "allowed_path is set"},
 		{"the disk elsewhere", compose, usersXML, replace(serverXML, "<path>/backups/</path>", "<path>/var/lib/clickhouse/backups/</path>"), "has the path"},

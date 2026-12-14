@@ -99,6 +99,10 @@
         <query>GRANT BACKUP ON ctrlz.agg_geo</query>
         <query>GRANT BACKUP ON ctrlz.agg_domain</query>
         <query>GRANT BACKUP ON ctrlz_meta.*</query>
+        <!-- The source grant that the pinned 26.8 asks for before a BACKUP writes to a disk (the first GitHub run answered ACCESS_DENIED
+             and named WRITE ON DISK). It is global, so by itself it would let the user write to any disk; what keeps it to the disk
+             `backups` is backups.allowed_disk of ctrlz.xml, which refuses every other target. TestBackupClickHouseSettings holds both. -->
+        <query>GRANT WRITE ON DISK</query>
       </grants>
     </ctrlz_backup>
   </users>
@@ -116,8 +120,9 @@
       <lightweight_deletes_sync>0</lightweight_deletes_sync>
     </ctrlz_janitor>
 
-    <!-- The backup job: two threads, so a backup does not take the cores that the hub's inserts and the readers need. A limit of memory
-         is the server's own ceiling (a BACKUP reads parts file by file). -->
+    <!-- The backup job: two threads, so a backup does not take the cores that the hub's inserts and the readers need. max_threads bounds
+         the query's own pipeline only; the copy of the files runs on the server's backup pool, which ctrlz.xml sizes (backup_threads,
+         a server setting that a profile does not take). A limit of memory is the server's own ceiling (a BACKUP reads parts file by file). -->
     <ctrlz_backup>
       <max_threads>2</max_threads>
     </ctrlz_backup>

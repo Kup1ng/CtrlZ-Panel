@@ -138,4 +138,8 @@
   <backups>
     <allowed_disk>backups</allowed_disk>
   </backups>
+  <!-- A BACKUP copies files on the server's own pool (default 16 threads), which the max_threads of the ctrlz_backup profile does not
+       bound. Only the 04:30 backup uses this pool, so two threads cap the load peak it puts on the hub's inserts and the readers. -->
+  <backup_threads>2</backup_threads>
+  <restore_threads>2</restore_threads>
 </clickhouse>

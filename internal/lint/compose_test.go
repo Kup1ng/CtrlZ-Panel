@@ -972,11 +972,11 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 			t.Fatalf("exit code %d\n%s", code, out)
 		}
 		entries, _ := os.ReadDir(dir)
-		// 13 passwords (two for Valkey, one per service) with the five ClickHouse users in place of one (P5 3.4), the empty spool_key_prev and egress_proxy, the 11 files of the node trust (P4 3.3), the four P6 key files (acme_key, catalog_key and their public halves, p6-ops 3.3), kek_root, 9 key
+		// 13 passwords (two for Valkey, one per service) with the six ClickHouse users in place of one (P5 3.4, and ctrlz_backup of p7-admin-ops 9.2), the empty spool_key_prev and egress_proxy, the 11 files of the node trust (P4 3.3), the four P6 key files (acme_key, catalog_key and their public halves, p6-ops 3.3), kek_root, 9 key
 		// files derived by the (stubbed) throwaway container, the public half of the invite signing key beside them (D67), and
 		// block_root_key, the 32 random bytes of the block page roots (p4b-proxy 10.3).
-		if len(entries) != 45 {
-			t.Errorf("%d secret files, want 45", len(entries))
+		if len(entries) != 46 {
+			t.Errorf("%d secret files, want 46", len(entries))
 		}
 		for _, e := range entries {
 			b, err := os.ReadFile(filepath.Join(dir, e.Name()))

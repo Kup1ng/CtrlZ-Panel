@@ -10,6 +10,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The ClickHouse half of the backup of p7-admin-ops 9.2 (package B0), on the real image, the real wrapper, users.xml and ctrlz.xml, and the
@@ -111,8 +112,21 @@ func TestClickHouseBackupUser(t *testing.T) {
 
 	t.Run("the copy holds the rows of every tenant", func(t *testing.T) {
 		// A row policy never applies to a BACKUP, which copies parts, and ctrlz_backup has no policy at all, which would show it no row through SELECT.
-		// The proof is the copy itself: restored by the migrator into a table of another name, it has every row of both tenants.
-		if out, ok := lab.chExec(name, "ctrlz_migrator", pw["migrator"], "RESTORE TABLE ctrlz.counts_5m AS ctrlz.counts_5m_restored FROM Disk('backups', 'counts.zip')"); !ok || !strings.Contains(out, "RESTORED") {
+		// The proof is the copy itself: restored by a probe user into a table of another name, it has every row of both tenants.
+		// The restore is the real restore's business (a later package decides which user runs it, and grants it what it needs); here a
+		// throw-away user of this container proves the copy. It holds every right, READ ON DISK included, which the migrator lacks on purpose.
+		// users.d is watched by the server, so the login is polled until the file is read.
+		restorer, restorerPw := "restore_probe", "Pw"+uuid.NewString()
+		cfg := "<clickhouse><users><" + restorer + "><password>" + restorerPw + "</password><profile>default</profile>" +
+			"<networks><ip>127.0.0.1</ip><ip>::1</ip></networks><grants><query>GRANT ALL ON *.*</query></grants></" + restorer + "></users></clickhouse>"
+		if out, err := deploy.Docker(ctx, "exec", "-u", "root", name, "sh", "-c", "printf '%s' '"+cfg+"' > /etc/clickhouse-server/users.d/zz-restore-probe.xml").CombinedOutput(); err != nil {
+			t.Fatalf("writing the probe user: %v: %s", err, out)
+		}
+		testwait.UntilEvery(t, 60*time.Second, time.Second, "the server to read the probe user", func() bool {
+			_, ok := lab.chExec(name, restorer, restorerPw, "SELECT 1")
+			return ok
+		})
+		if out, ok := lab.chExec(name, restorer, restorerPw, "RESTORE TABLE ctrlz.counts_5m AS ctrlz.counts_5m_restored FROM Disk('backups', 'counts.zip')"); !ok || !strings.Contains(out, "RESTORED") {
 			t.Fatalf("restore of the copy: %q (ok %v)", out, ok)
 		}
 		got := perTenant(t, mig, "counts_5m_restored")
