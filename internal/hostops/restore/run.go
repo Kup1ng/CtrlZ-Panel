@@ -32,6 +32,10 @@ type Host interface {
 	// else (never copy then delete), so an error means the data directory was not touched, except that a rename which went through
 	// and then failed in a later sync leaves the directory gone, which PlanMoveAside reports as "". Step 3 drops the saved name on
 	// that promise, and only for a name it planned itself (P7A5-r1-1).
+	// A resume calls it again with the saved name, and the data directory may be present again (a service restart ran initdb) while
+	// name already exists. The real Host must then refuse with a clear error, and must never merge or move the fresh cluster into
+	// name (a shell-style `mv data name` would put it inside the old data). It may instead move the fresh empty cluster aside under
+	// a second name that it records; the owner then decides by hand (P7A5-r2-1).
 	MoveAsideData(ctx context.Context, name string) error
 	// DataDir is the host path of the new data directory, where the base is extracted (step 4).
 	DataDir() string
