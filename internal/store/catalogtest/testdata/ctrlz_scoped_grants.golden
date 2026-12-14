@@ -130,7 +130,7 @@ table user_resets INSERT
 table user_resets SELECT
 table users SELECT (enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, tenant_id, totp_enabled_at, totp_pending_at, totp_secret_ct)
 table users UPDATE (enforce_lift_at, enforce_passkey, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, totp_enabled_at, totp_last_step, totp_pending_at, totp_secret_ct)
-table webauthn_config SELECT (enabled, rp_id)
+table webauthn_config SELECT (rp_id)
 table webauthn_credentials DELETE
 table webauthn_credentials SELECT (id, rp_id, stale_at, tenant_id, user_id)
 table webauthn_credentials UPDATE (stale_at)

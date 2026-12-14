@@ -10,15 +10,16 @@
 --     matches. ctrlz_scoped held SELECT and DELETE there, so every TOTP reset and every account deletion raised 42501 (P7B1-r3-1, r3-2).
 --     It gets UPDATE on created_at of the three tables: a column of the "free" kind of guarded.yaml that no function writes, so the grant
 --     adds the lock and nothing else.
---  2. admin_user_reset asked "does the login ask for more than the password" with any passkey row of the user, while the login asks only
---     when passkeys are on, an RP ID is set and a credential of that RP ID is not stale. ctrlz_scoped reads webauthn_config.enabled for it
---     (it already reads rp_id), and the function is replaced with that one change (P7B1-r3-3). CREATE OR REPLACE keeps the owner and the
---     EXECUTE grant of ctrlz_admin.
+--  2. admin_user_reset asked "does the login ask for more than the password" with any passkey row of the user. Only a second factor the
+--     admin cannot switch off counts: TOTP. Enforce and passkeys sit behind PUT /settings/webauthn (the switch and the RP ID, both
+--     admin-written), so a password set here for an Enforce account would stop being backed by a passkey step the moment an admin switched
+--     passkeys off or moved the RP ID, and would alone open the account (P7B1-r3-3, P7B1-r1-2). The password kind therefore needs TOTP;
+--     an admin-issued password with only Enforce or passkeys behind it answers use_forgot_password like the other users. CREATE OR REPLACE
+--     keeps the owner and the EXECUTE grant of ctrlz_admin.
 
 -- +goose Up
 
 GRANT UPDATE (created_at) ON ctrlz.recovery_codes, ctrlz.setup_share_tokens, ctrlz.profile_download_tokens TO ctrlz_scoped;
-GRANT SELECT (enabled) ON ctrlz.webauthn_config TO ctrlz_scoped;
 
 SET ROLE ctrlz_auth;
 -- CREATE on the schema is the schema owner's grant for the length of this file only, as in 0140.
@@ -43,9 +44,7 @@ DECLARE
   v_sms      boolean;
   v_asked    boolean;
   v_has_pk   boolean;
-  v_live_pk  boolean;
   v_has_totp boolean;
-  v_no_lift  boolean;
 BEGIN
   IF v_tenant IS NULL OR p_user_id IS NULL OR p_kind IS NULL OR p_kind NOT IN ('password', 'totp', 'passkeys')
      OR (p_kind = 'password' AND (p_password_hash IS NULL OR p_password_hash = '')) THEN
@@ -71,17 +70,6 @@ BEGIN
     END IF;
     v_has_pk := EXISTS (SELECT 1 FROM ctrlz.webauthn_credentials w WHERE w.tenant_id = v_tenant AND w.user_id = p_user_id);
     v_has_totp := r.has_totp;
-    -- Whether the login would ask for a passkey, which is what the rule of step 3 means: passkeys switched on, an RP ID set, and a
-    -- credential of the user that is not stale and belongs to that RP ID (internal/auth/login: PasskeyEnabled, RPID, PasskeyLiveCount).
-    -- A credential that is stale, of another RP ID, or behind a switch that is off asks for nothing, so Enforce does not count then
-    -- (P7B1-r3-3: with the switch off, a password set here would alone open an account whose row says Enforce).
-    SELECT EXISTS (SELECT 1 FROM ctrlz.webauthn_credentials w, ctrlz.webauthn_config c
-                    WHERE w.tenant_id = v_tenant AND w.user_id = p_user_id AND w.stale_at IS NULL
-                      AND c.enabled AND c.rp_id <> '' AND w.rp_id = c.rp_id)
-      INTO v_live_pk;
-    -- enforce_lift_at is on the application clock (clocks.yaml) and the statement above reads the database clock through
-    -- credential_state, so the column is read here, on its own, under the lock that statement took. Only whether it is set matters.
-    SELECT u.enforce_lift_at IS NULL INTO v_no_lift FROM ctrlz.users u WHERE u.tenant_id = v_tenant AND u.id = p_user_id;
 
     -- 2. A second factor and a password of one account are not both taken inside a day. The count of the day is below.
     SELECT pg_catalog.max(x.at) INTO v_last
@@ -109,11 +97,18 @@ BEGIN
 
     -- 3. What this kind may do for this user.
     IF p_kind = 'password' THEN
-      v_asked := r.totp_on OR (r.enforce AND v_live_pk AND v_no_lift);
+      -- Only TOTP counts as "the login asks for more than the password". Enforce and passkeys depend on the webauthn switch and the RP ID,
+      -- which an admin can change after this call; a password set here for such a user would then alone open the account (P7B1-r1-2).
+      v_asked := r.totp_on;
       IF r.st IN ('one_time_live', 'one_time_expired') THEN
-        -- AUTH 10.7's route takes exactly an admin-issued password of a user with no second factor of any kind.
-        IF NOT v_has_totp AND NOT r.enforce AND NOT v_has_pk THEN
-          RETURN QUERY SELECT 'use_reissue'::text, NULL::timestamptz, NULL::timestamptz, 0, 0;
+        -- AUTH 10.7's route takes exactly an admin-issued password of a user with no second factor of any kind. With TOTP on, the login
+        -- still asks for it, so a new password goes through; with some other factor and no TOTP, the user takes forgot password.
+        IF NOT v_asked THEN
+          IF NOT v_has_totp AND NOT r.enforce AND NOT v_has_pk THEN
+            RETURN QUERY SELECT 'use_reissue'::text, NULL::timestamptz, NULL::timestamptz, 0, 0;
+          ELSE
+            RETURN QUERY SELECT 'use_forgot_password'::text, NULL::timestamptz, NULL::timestamptz, 0, 0;
+          END IF;
           RETURN;
         END IF;
       ELSIF NOT v_asked THEN

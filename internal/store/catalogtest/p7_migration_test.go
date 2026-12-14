@@ -110,9 +110,10 @@ func TestP7UserReset(t *testing.T) {
 	wantVal(t, "a password of the user's own with nothing else asked", got, code, "use_forgot_password", "")
 	got, code = h.p5Run("admin", &b, []string{own, totp}, call("password"))
 	wantVal(t, "a password of the user's own with TOTP on", got, code, "ok", "")
-	// Enforce with a passkey asks for more than the password only when the login does (internal/auth/login: passkeys on, an RP ID set, a
-	// credential of that RP ID that is not stale). The seed's passkey has the RP ID example.test; a stolen admin session must not be able to
-	// make the row say "Enforce" while the login asks nothing, and then set a password that alone opens the account (P7B1-r3-3).
+	// Enforce and passkeys never count as "the login asks for more than the password": the switch and the RP ID are admin-written
+	// (PUT /settings/webauthn), so a password set here for such a user would alone open the account the moment an admin switched passkeys off
+	// or moved the RP ID afterwards (P7B1-r3-3, P7B1-r1-2). Every case below answers use_forgot_password, with the passkey live included,
+	// which is the case that answered ok before. The seed's passkey has the RP ID example.test.
 	enforced := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL, totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = true, enforce_lift_at = NULL WHERE id = '%s'`, bu)
 	rp := func(enabled, id string) string {
 		return fmt.Sprintf(`UPDATE ctrlz.webauthn_config SET enabled = %s, rp_id = %s`, enabled, id)
@@ -121,7 +122,7 @@ func TestP7UserReset(t *testing.T) {
 		what, want string
 		arrange    []string
 	}{
-		{"Enforce with a live passkey of the RP ID in force", "ok", []string{enforced, rp("true", "'example.test'")}},
+		{"Enforce with a live passkey of the RP ID in force", "use_forgot_password", []string{enforced, rp("true", "'example.test'")}},
 		{"Enforce with passkeys switched off", "use_forgot_password", []string{enforced, rp("false", "'example.test'")}},
 		{"Enforce with no RP ID set", "use_forgot_password", []string{enforced, rp("true", "NULL")}},
 		{"Enforce with a passkey of another RP ID", "use_forgot_password", []string{enforced, rp("true", "'other.test'")}},
@@ -133,6 +134,9 @@ func TestP7UserReset(t *testing.T) {
 		got, code = h.p5Run("admin", &b, c.arrange, call("password"))
 		wantVal(t, "a password reset of a user's own password, "+c.what, got, code, c.want, "")
 	}
+	// A password reset needs TOTP, and with it goes through whatever the passkey switch says: the TOTP step does not depend on it.
+	got, code = h.p5Run("admin", &b, []string{enforced, totp, rp("false", "'example.test'")}, call("password"))
+	wantVal(t, "a password reset of a user with TOTP and Enforce, passkeys switched off", got, code, "ok", "")
 	// Refused, nothing moved: no hash, no new row, no day count. The seed's own password reset is a month old, so only the last day is counted.
 	got, code = h.p5Then("admin", &b, call("password"), `SELECT (SELECT password_hash FROM ctrlz.users WHERE id = '`+bu+`') || '/' || (SELECT count(*) FROM ctrlz.user_resets WHERE user_id = '`+bu+`' AND kind = 'password' AND at > now() - interval '1 day')::text`,
 		enforced, rp("false", "'example.test'"))
@@ -141,6 +145,15 @@ func TestP7UserReset(t *testing.T) {
 	oneTime := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE id = '%s'; DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '%s'`, bu, b)
 	got, code = h.p5Run("admin", &b, []string{oneTime}, call("password"))
 	wantVal(t, "an admin-issued password with no second factor", got, code, "use_reissue", "")
+	// An admin-issued password with Enforce or a passkey and no TOTP is not replaced by another admin password either (P7B1-r1-2): the
+	// login asks for the passkey only while the switch and the RP ID allow it, so the user takes forgot password. With TOTP on it goes through.
+	issuedPw := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', totp_enabled_at = NULL, totp_secret_ct = NULL WHERE id = '%s'`, bu)
+	got, code = h.p5Run("admin", &b, []string{issuedPw, `UPDATE ctrlz.users SET enforce_passkey = true WHERE id = '` + bu + `'`}, call("password"))
+	wantVal(t, "an admin-issued password with Enforce and no TOTP", got, code, "use_forgot_password", "")
+	got, code = h.p5Run("admin", &b, []string{issuedPw, `UPDATE ctrlz.users SET enforce_passkey = false WHERE id = '` + bu + `'`}, call("password"))
+	wantVal(t, "an admin-issued password with a passkey and no TOTP", got, code, "use_forgot_password", "")
+	got, code = h.p5Run("admin", &b, []string{issuedPw, totp}, call("password"))
+	wantVal(t, "an admin-issued password with TOTP on", got, code, "ok", "")
 
 	// too_soon: a reset of another kind in the last day (5.3 step 2). The same kind again is not, and the seeded row (a password reset a month
 	// ago) is outside the day.

@@ -216,7 +216,7 @@ tables:
     auth: "S(applied_panel_host)"
     domain_apply: "S U(applied_panel_host,applied_admin_host,applied_panel_cert_id,applied_admin_cert_id,applied_at)"
   webauthn_config:
-    scoped: "S(rp_id,enabled)"
+    scoped: "S(rp_id)"
     tenant: "S"
     admin: "S U"
     auth: "S(rp_id,allowed_origins,enabled)"
