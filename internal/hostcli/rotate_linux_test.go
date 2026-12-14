@@ -248,8 +248,9 @@ func TestRotatePolicyRunsTheWholeRotationInOrder(t *testing.T) {
 	if strings.Contains(r.stdout.String()+r.stderr.String(), "PRIVATE") {
 		t.Errorf("a key reached the terminal")
 	}
-	if c := r.run(true, "rotate", "policy", "--status"); c != 0 || !strings.Contains(r.stdout.String(), "no rotation is pending") {
-		t.Errorf("--status after the cutover: exit %d, %q", c, r.stdout.String())
+	// The installed root still names the old key: the rotation is not over, and --status must say so (10.6 step 3).
+	if c := r.run(true, "rotate", "policy", "--status"); c != ExitNotReady || !strings.Contains(r.stdout.String(), "still trusts retired policy key "+trust.KeyIDHex(oldPub)) {
+		t.Errorf("--status after the cutover while the root names the old key: exit %d, %q", c, r.stdout.String())
 	}
 	if c := r.run(true, "rotate", "policy", "--cutover", "--yes"); c != ExitFailed {
 		t.Errorf("a second cutover with nothing pending: exit %d", c)
@@ -262,6 +263,64 @@ func TestRotatePolicyRunsTheWholeRotationInOrder(t *testing.T) {
 	}
 	if c := r.install(newPub); c != 0 {
 		t.Errorf("the following root with the new key alone: exit %d, %q", c, r.stderr.String())
+	}
+	if c := r.run(true, "rotate", "policy", "--status"); c != 0 || !strings.Contains(r.stdout.String(), "no rotation is pending") {
+		t.Errorf("--status after the root that drops the old key: exit %d, %q", c, r.stdout.String())
+	}
+}
+
+// A cutover that stopped after policy_key was replaced is finished whatever the nodes report now: a new node enrolled in between
+// must not make the run answer 5 with "nothing was changed" while policy_key is the new key already.
+func TestRotatePolicyHalfDoneCutoverIgnoresTheNodeGate(t *testing.T) {
+	r := newRotBox(t)
+	if c := r.run(false, "rotate", "policy"); c != 0 {
+		t.Fatal(r.stderr.String())
+	}
+	if c := r.install(r.pubOf("policy_key"), r.pubOf("policy_key.next")); c != 0 {
+		t.Fatal(r.stderr.String())
+	}
+	r.rows = []trust.NodeRoot{node("n1", "active", 2)}
+	r.recreateErr = errors.New("compose failed")
+	if c := r.run(true, "rotate", "policy", "--cutover", "--yes"); c != ExitPartial {
+		t.Fatalf("a hub that was not restarted: exit %d", c)
+	}
+	r.rows = []trust.NodeRoot{node("n1", "active", 2), node("n2", "pending", 0)}
+	r.recreateErr, r.recreated = nil, nil
+	r.stdout.Reset()
+	if c := r.run(true, "rotate", "policy", "--cutover"); c != 0 || strings.Contains(r.stdout.String(), "nothing was changed") {
+		t.Fatalf("finishing with a node behind: exit %d, %q %q", c, r.stdout.String(), r.stderr.String())
+	}
+	if len(r.recreated) != 1 || exists(filepath.Join(r.secrets, "policy_key.next")) {
+		t.Errorf("the hub was not restarted or the pending key remains: %v", r.recreated)
+	}
+}
+
+// The pending pair goes public half first. A stop between the two removals must leave policy_key.next (the mark the next run
+// finishes from), never a lone policy_key.next_pub. The second removal is made to fail by a non-empty directory under its name.
+func TestRotatePolicyCutoverKeepsThePendingPrivateKeyWhenTheSecondRemovalFails(t *testing.T) {
+	r := newRotBox(t)
+	if c := r.run(false, "rotate", "policy"); c != 0 {
+		t.Fatal(r.stderr.String())
+	}
+	if c := r.install(r.pubOf("policy_key"), r.pubOf("policy_key.next")); c != 0 {
+		t.Fatal(r.stderr.String())
+	}
+	r.rows = []trust.NodeRoot{node("n1", "active", 2)}
+	blocked := filepath.Join(r.secrets, "policy_key.next_pub")
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocked, "x"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.run(true, "rotate", "policy", "--cutover", "--yes"); c != ExitPartial {
+		t.Fatalf("a removal that fails: exit %d, %q", c, r.stderr.String())
+	}
+	if !exists(filepath.Join(r.secrets, "policy_key.next")) {
+		t.Errorf("policy_key.next was removed before policy_key.next_pub: a stop here leaves a lone public half")
 	}
 }
 
@@ -336,9 +395,9 @@ func TestRotatePolicyCutoverIsSafeToRunAgain(t *testing.T) {
 }
 
 // A cutover that stopped between the two renames leaves policy_key new and policy_key_pub old. Running it again must repair the
-// public half (10.6 point 4), and the pending pair must go public half first, so a stop between the two removals leaves a pending key
-// that the next run finishes and never a lone policy_key.next_pub that would block the next rotation.
-func TestRotatePolicyCutoverRepairsAStalePublicHalfAndRemovesPendingPublicFirst(t *testing.T) {
+// public half (10.6 point 4), and a run that finds only a pending private key (a stop between the two removals) finishes it
+// (the order of the removals has its own test).
+func TestRotatePolicyCutoverRepairsAStalePublicHalfAndFinishesFromALonePendingKey(t *testing.T) {
 	r := newRotBox(t)
 	oldPub := r.pubOf("policy_key")
 	oldPubPEM := r.secret("policy_key_pub")

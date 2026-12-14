@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
@@ -231,6 +232,16 @@ func policyStatus(ctx context.Context, env Env) (int, error) {
 		return ExitFailed, err
 	}
 	if p.next == nil {
+		// A rotation ends with the root that names the live key alone: until it is installed every node still accepts heads signed
+		// by the retired key, so "nothing pending" must not hide it (10.6 step 3).
+		old, err := trust.PolicyKeysOtherThan(env.TrustDir, p.live)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return ExitFailed, fmt.Errorf("the installed root: %w", err)
+		}
+		if len(old) > 0 {
+			fmt.Fprintf(env.Stdout, "no key is pending, but the installed root still trusts retired policy key %s: install the following root that names only %s\n", strings.Join(old, ", "), trust.KeyIDHex(p.live))
+			return ExitNotReady, nil
+		}
 		fmt.Fprintf(env.Stdout, "no rotation is pending; the policy key in use is %s\n", trust.KeyIDHex(p.live))
 		return ExitOK, nil
 	}
@@ -262,9 +273,13 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 	if p.next == nil {
 		return ExitFailed, errors.New("no rotation is pending: run `ctrlz-host rotate policy` first")
 	}
-	r, err := judge(ctx, env, p)
-	if err != nil {
-		return ExitFailed, err
+	// A half-done run has replaced policy_key already: any hub restart loads the new key whatever the nodes hold, so the node gate
+	// protects nobody and would only block the run that finishes it (and say "nothing was changed" when something was).
+	var r readiness
+	if !p.halfDone() {
+		if r, err = judge(ctx, env, p); err != nil {
+			return ExitFailed, err
+		}
 	}
 	if len(r.behind) > 0 {
 		// Signing now would make these nodes refuse every head until they are enrolled again, so nothing is changed.

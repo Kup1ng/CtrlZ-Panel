@@ -1,13 +1,16 @@
 package trust
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strconv"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 )
 
 // The judgements of the policy key rotation (p7-admin-ops 10.6). The command that runs it is `ctrlz rotate policy` in
@@ -51,6 +54,28 @@ func PolicyNamedSince(dir string, pub ed25519.PublicKey) (uint64, error) {
 		since = v
 	}
 	return since, nil
+}
+
+// PolicyKeysOtherThan lists the id (hex) of every key the installed root's policy grant names besides live. A rotation is over
+// only when this is empty: until the root that drops the old key is installed, every node still accepts heads signed by it.
+func PolicyKeysOtherThan(dir string, live ed25519.PublicKey) ([]string, error) {
+	cur, err := ReadRootFile(filepath.Join(dir, RootFile))
+	if err != nil {
+		return nil, err
+	}
+	liveID := manifest.KeyID(live)
+	var out []string
+	for _, g := range cur.Roles {
+		if g.Role != signv1.Role_ROLE_POLICY {
+			continue
+		}
+		for _, k := range g.KeyIds {
+			if !bytes.Equal(k, liveID) {
+				out = append(out, hex.EncodeToString(k))
+			}
+		}
+	}
+	return out, nil
 }
 
 // NodeRoot is one node and the root version it last reported, the row `ctrlz-admin trust --json` prints and the host tool reads

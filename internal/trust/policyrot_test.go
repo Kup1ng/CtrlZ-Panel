@@ -147,3 +147,21 @@ func TestReportedRootVersionHoldsANodeToTheRangeOfARootVersion(t *testing.T) {
 		}
 	}
 }
+
+// A rotation is over only when the installed root names the live key alone.
+func TestPolicyKeysOtherThanListsTheRetiredKeysTheInstalledRootStillNames(t *testing.T) {
+	ks := newKeyset(t)
+	a, b := ks.policy, newKey(t)
+	dir := chainDir(t, ks, a, []ed25519.PrivateKey{a, b})
+	got, err := PolicyKeysOtherThan(dir, PublicOf(b))
+	if err != nil || len(got) != 1 || got[0] != KeyIDHex(PublicOf(a)) {
+		t.Fatalf("both named, b live: %v, %v", got, err)
+	}
+	dir = chainDir(t, ks, a, []ed25519.PrivateKey{a, b}, []ed25519.PrivateKey{b})
+	if got, err = PolicyKeysOtherThan(dir, PublicOf(b)); err != nil || len(got) != 0 {
+		t.Fatalf("b alone: %v, %v", got, err)
+	}
+	if _, err = PolicyKeysOtherThan(t.TempDir(), PublicOf(b)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no root.json: %v", err)
+	}
+}
