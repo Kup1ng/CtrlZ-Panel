@@ -114,6 +114,10 @@ func TestTheWatchdogEndsAHolderThatNeverGoesIdle(t *testing.T) {
 	}
 	busy := make(chan error, 1)
 	go func() { _, err := holder.Exec(ctx, "SELECT pg_catalog.pg_sleep(60)"); busy <- err }()
+	probe := h.fresh()
+	// The holder must be inside its statement before the clock below starts: until then it is idle in its
+	// transaction, and the first sweep could end it for the wrong reason.
+	awaitSleepers(t, ctx, probe, 1)
 	owner, err := h.db.Super(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +128,7 @@ func TestTheWatchdogEndsAHolderThatNeverGoesIdle(t *testing.T) {
 		_, err := owner.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant)
 		ownerDone <- err
 	}()
+	awaitBackendInLockWait(t, ctx, probe, int(owner.PgConn().PID())) // the owner's wait has begun, so the 3 s below are all wait
 	time.Sleep(3 * time.Second)
 
 	if got := sweep("3600", "1"); got != "0" {
@@ -157,16 +162,25 @@ func TestTheWatchdogEndsTheQueuedMembersOfAStuckRoleOnly(t *testing.T) {
 	if _, err := holder.Exec(ctx, lockRowOfA, h.A.Tenant); err != nil {
 		t.Fatal(err)
 	}
+	probe := h.fresh()
+	holderPid := int(holder.PgConn().PID())
 	member := zeroedTenantTx(t, h)
+	memberPid := int(member.PgConn().PID())
 	memberDone := make(chan error, 1)
 	go func() { _, err := member.Exec(ctx, lockRowOfA, h.A.Tenant); memberDone <- err }()
-	time.Sleep(300 * time.Millisecond)
+	// Each waiter starts only after the one before it is parked on the row lock. The console runs BEGIN and a
+	// set_config before its UPDATE, and the owner's goroutine used to start at once, so the owner could join the
+	// queue ahead of the console: the console then sat behind the long waiter, the mutant that ends the queue of
+	// every role did not end it, and the test passed with the mutant (main run 49190456452). The order is a
+	// condition now, and it is asserted below before the sweep looks.
+	awaitBackendInLockWait(t, ctx, probe, memberPid)
 
 	other, err := h.db.Conn(ctx, "ctrlz_admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close(context.Background())
+	otherPid := int(other.PgConn().PID())
 	otherDone := make(chan error, 1)
 	go func() {
 		// The console's role suspends a tenant: an UPDATE of the same row, queued behind the stuck holder.
@@ -189,17 +203,25 @@ func TestTheWatchdogEndsTheQueuedMembersOfAStuckRoleOnly(t *testing.T) {
 		}
 		otherDone <- err
 	}()
+	awaitBackendInLockWait(t, ctx, probe, otherPid)
+
 	owner, err := h.db.Super(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer owner.Close(context.Background())
+	ownerPid := int(owner.PgConn().PID())
 	ownerDone := make(chan error, 1)
 	go func() {
 		_, err := owner.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant)
 		ownerDone <- err
 	}()
-	time.Sleep(2500 * time.Millisecond)
+	awaitBackendInLockWait(t, ctx, probe, ownerPid)
+	// The queue the test means: the holder, then the tenant member, then the console, the owner last.
+	requireBlockedBy(t, ctx, probe, memberPid, holderPid)
+	requireBlockedBy(t, ctx, probe, otherPid, memberPid)
+	requireBlockedBy(t, ctx, probe, ownerPid, otherPid)
+	time.Sleep(2500 * time.Millisecond) // every waiter has now waited longer than the block bound
 
 	got := sweep("3600", "1")
 	if got != "2" {
@@ -312,14 +334,16 @@ func TestTheWatchdogEndsAHolderThatLoopsShortLockWaits(t *testing.T) {
 		_, err := owner.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant)
 		ownerDone <- err
 	}()
-	time.Sleep(3 * time.Second) // the owner has waited past the block bound, A is older than the hold bound
-
-	// The premise: the holder is in a lock wait of its own when the sweep looks.
 	probe, err := h.db.Super(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer probe.Close(context.Background())
+	// The looping holder is in lock waits too, so the owner is told apart by its pid, not by a count.
+	awaitBackendInLockWait(t, ctx, probe, int(owner.PgConn().PID()))
+	time.Sleep(3 * time.Second) // the owner has waited past the block bound, A is older than the hold bound
+
+	// The premise: the holder is in a lock wait of its own when the sweep looks.
 	inWait := false
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !inWait; {
 		var wt *string
