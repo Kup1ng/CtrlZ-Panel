@@ -1,0 +1,86 @@
+# The outside inputs of a release (p6-ops 9.1). ctrlz-release reads this file and nothing else decides what it
+# fetches.
+#
+# Rules, all checked by internal/release (TestSourcesFile and ParseSources):
+#   - A file input is pinned by size and SHA-256. A download that differs stops the build.
+#   - `announced` is the day the orchestrator told the owner about the input (fixed rule 4). With no date the
+#     builder fetches nothing, and `pin` refuses too. The orchestrator writes the date when it has announced it.
+#   - An input that has an announcement and no pin is waiting for its first fetch: `ctrlz-release pin NAME` makes
+#     the size and hash, and a reviewed edit of this file writes them in. A pin is never overwritten by a tool.
+#   - An image input has no hash here: docker-compose.yml pins the image by digest, and this entry only carries
+#     its licence and its announcement, so the pin has one place.
+#
+# Not listed here, on purpose:
+#   - The root zone (internic.net) changes every day and has no stable hash. It is proven by shared/rootzone
+#     (ZONEMD and the DNSSEC chain to the anchors of dns-root-data) before a dnsroot bundle is built.
+#   - Catalogue data (filters, services, GeoIP): CAT's registry (internal/catalog/source) and its fetch functions.
+#   - The .deb sets of the node bundles (unbound, os_debs, chrony and the closure of a clean 24.04 image). They are
+#     gathered with apt from noble-updates and noble-security, whose signatures apt checks, and the package list of
+#     the bundle (name, version, hash of each file) is the record of what went in.
+#   - Go modules and base images of the Dockerfile: fetched by go and docker, pinned by go.sum and by digest.
+#
+# Nothing here has been fetched. Every entry is unannounced and unpinned until its first fetch is announced.
+
+inputs:
+  - name: xray
+    kind: file
+    url: https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+    licence: MPL-2.0
+    version: v26.11.9
+    latest_url: https://api.github.com/repos/XTLS/Xray-core/releases/latest
+    feeds: xray bundle (bin/xray); the node bundle's Xray is the same file
+    announced: ""
+
+  # The panel host's install runs with no network, so its Docker packages travel in the release (debs/). The
+  # file names follow the repository's pattern for Ubuntu 24.04; the announcement confirms each address.
+  - name: docker-ce
+    kind: file
+    url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-ce_29.10.1-1~ubuntu.24.04~noble_amd64.deb
+    licence: Apache-2.0
+    version: 29.10.1
+    feeds: panel debs/
+  - name: docker-ce-cli
+    kind: file
+    url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-ce-cli_29.10.1-1~ubuntu.24.04~noble_amd64.deb
+    licence: Apache-2.0
+    version: 29.10.1
+    feeds: panel debs/
+  - name: containerd-io
+    kind: file
+    url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/containerd.io_2.4.2-1_amd64.deb
+    licence: Apache-2.0
+    version: 2.4.2
+    feeds: panel debs/
+  - name: docker-compose-plugin
+    kind: file
+    url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-compose-plugin_5.8.0-1~ubuntu.24.04~noble_amd64.deb
+    licence: Apache-2.0
+    version: 5.8.0
+    feeds: panel debs/
+
+  # The third-party images of docker-compose.yml, saved into images/ (scripts/release-images.sh).
+  - name: image-postgres
+    kind: image
+    service: postgres
+    licence: PostgreSQL
+    feeds: panel images/
+  - name: image-valkey
+    kind: image
+    service: valkey-api
+    licence: BSD-3-Clause
+    feeds: panel images/
+  - name: image-caddy
+    kind: image
+    service: caddy
+    licence: Apache-2.0
+    feeds: panel images/
+  - name: image-clickhouse
+    kind: image
+    service: clickhouse
+    licence: Apache-2.0
+    feeds: panel images/
+  - name: image-busybox
+    kind: image
+    service: caddy-init
+    licence: GPL-2.0-only
+    feeds: panel images/
