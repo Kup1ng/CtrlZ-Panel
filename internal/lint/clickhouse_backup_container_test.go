@@ -17,9 +17,11 @@ import (
 // to nothing else, reads no row through SQL, cannot back up dns_raw, and logs in from the loopback of the container only; and that a copy it
 // made holds the rows of every tenant although the row policies would show it none. It runs on GitHub only (D69).
 //
-// Open point for the first test of package B6 (spec 9.2, "the source grant its version asks for"): `GRANT BACKUP` is what this file gives. If
-// the pinned 26.8 asks for another right on the source of a BACKUP, the first assertion below fails with ACCESS_DENIED and names it, and
-// the right goes into users.xml (and the lint TestBackupClickHouseSettings) in the same change, never as a SELECT.
+// The source rights of a BACKUP and a RESTORE are settled and in users.xml: ctrlz_backup holds GRANT BACKUP on each table plus the global
+// WRITE ON DISK (the answer of the first GitHub run), and the restoring user ctrlz_migrator holds the global READ ON DISK (P7B0-r2-1). Both are
+// confined to the disk `backups` by backups.allowed_disk, which the refusals below prove. If a later ClickHouse asks for another right, the
+// first assertion fails with ACCESS_DENIED and names it, and the right goes into users.xml and the lint TestBackupClickHouseSettings in the
+// same change, never as a SELECT.
 
 // chExec runs one statement with clickhouse-client inside the container, as the lab does for a login, and returns what it printed with the
 // error text of the server on failure. The password is an argument here, which a test with a throw-away value may do.
