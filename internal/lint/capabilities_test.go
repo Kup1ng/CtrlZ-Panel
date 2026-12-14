@@ -373,6 +373,8 @@ var runtimeMembers = map[string][]string{
 
 	"internal/hostops":   {"NumCPU"}, // the CPU floor of the install (p6-ops 9.3 step 1)
 	"internal/hostcheck": {"GOARCH"}, // the architecture the host tool was built for, which the install refuses unless it is amd64 (p6-ops 9.3 step 1)
+
+	"internal/hostops/restore": {"GOOS"}, // restore.json syncs its directory after the rename (P7A5-r5-3); Windows cannot sync a directory handle, so only a development machine skips that error, never the Linux host
 }
 
 // reflectMembers and unsafeMembers: reflect and unsafe are judged by member too, not only by import,
