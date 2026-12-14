@@ -343,6 +343,7 @@ func Bounds() []Bound {
 		{"MaxChainItems", "versions of root.json history one NodeConfig carries (p6-ops 4.2 step 3), a cut of the list the hub reads from the trust directory; nothing shared that racing actors could spend"},
 		{"maxRootFile", "size of one root.json read from the trust directory (internal/trust), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
 		{"maxKeyFile", "size of one key file read by the host tool (internal/trust), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
+		{"maxSafeRootVersion", "largest root_version a node report may name (2^53-1, the last whole number a JSON reader holds exactly), compared with the number in hand when trust.ReportedRootVersion reads one node's version_info; a read of one value, nothing shared that racing actors could spend"},
 		{"maxEnvelopeFile", "size of one rotation envelope file the host tool reads (internal/trust), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
 		{"maxHolder", "length of the command name the host lock file records (internal/hostlock), cut on the value in hand; the lock itself is a flock, so nothing here is a count that racing actors spend"},
 		{"maxRestoreFile", "size of restore.json the host tool reads (internal/hostlock), checked on the file in hand; a file over it counts as an open restore, and nothing is shared that racing actors could spend"},

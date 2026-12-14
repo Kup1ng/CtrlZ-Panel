@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,6 +39,9 @@ const MinDoctorFreeGiB = 10
 
 // maxWalk bounds the walk of the release's configuration files, so a directory a service filled cannot make doctor run for long.
 const maxWalk = 20000
+
+// keptOldKey is the name a key rotation gives the key it replaced: the owner deletes it by hand once the following root is installed.
+var keptOldKey = regexp.MustCompile(`^(policy_key|catalog_key)\.[0-9a-f]{1,64}\.old$`)
 
 // Doctor checks every row of the table of 9.4, the free space, the loaded firewall and the health, and reports kek_root while it is on
 // this host. It changes nothing and takes no lock.
@@ -163,8 +167,10 @@ func (d *doctor) mounts() {
 				continue
 			}
 			if msg, ok := d.owned(filepath.Join(p.Secrets, e.Name()), 0, 0, true, 0o444, false); !ok {
-				// kek_root is the one secret the host keeps for its owner, root 0400 (AUTH 8.3), and is read by no container.
-				if e.Name() == "kek_root" {
+				// kek_root is the one secret the host keeps for its owner, root 0400 (AUTH 8.3), and is read by no container. An old
+				// key a rotation kept aside (policy_key.<id>.old, catalog_key.<id>.old) is 0400 too, for as long as the operator waits
+				// for the following root to be installed (P7 10.6, p6-ops 4.2): a fresh rotation must not turn this row red.
+				if e.Name() == "kek_root" || keptOldKey.MatchString(e.Name()) {
 					if msg2, ok2 := d.owned(filepath.Join(p.Secrets, e.Name()), 0, 0, true, 0o400, false); ok2 {
 						continue
 					} else {

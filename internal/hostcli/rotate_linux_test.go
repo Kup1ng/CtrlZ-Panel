@@ -335,6 +335,65 @@ func TestRotatePolicyCutoverIsSafeToRunAgain(t *testing.T) {
 	}
 }
 
+// A cutover that stopped between the two renames leaves policy_key new and policy_key_pub old. Running it again must repair the
+// public half (10.6 point 4), and the pending pair must go public half first, so a stop between the two removals leaves a pending key
+// that the next run finishes and never a lone policy_key.next_pub that would block the next rotation.
+func TestRotatePolicyCutoverRepairsAStalePublicHalfAndRemovesPendingPublicFirst(t *testing.T) {
+	r := newRotBox(t)
+	oldPub := r.pubOf("policy_key")
+	oldPubPEM := r.secret("policy_key_pub")
+	if c := r.run(false, "rotate", "policy"); c != 0 {
+		t.Fatal(r.stderr.String())
+	}
+	newPub := r.pubOf("policy_key.next")
+	if c := r.install(oldPub, newPub); c != 0 {
+		t.Fatal(r.stderr.String())
+	}
+	r.rows = []trust.NodeRoot{node("n1", "active", 2)}
+	r.recreateErr = errors.New("compose failed")
+	if c := r.run(true, "rotate", "policy", "--cutover", "--yes"); c != ExitPartial {
+		t.Fatalf("a hub that was not restarted: exit %d", c)
+	}
+	// The stop between the renames: the live key is the new one, the public file is the old one again.
+	if err := trust.Replace(filepath.Join(r.secrets, "policy_key_pub"), oldPubPEM, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	r.recreateErr, r.recreated = nil, nil
+	r.stdout.Reset()
+	if c := r.run(true, "rotate", "policy", "--cutover"); c != 0 {
+		t.Fatalf("finishing: exit %d, %q", c, r.stderr.String())
+	}
+	if pub, err := trust.ParsePublic(r.secret("policy_key_pub")); err != nil || !pub.Equal(newPub) {
+		t.Fatalf("policy_key_pub still names the old key after the cutover was run again: %v", err)
+	}
+	if newPEM, _ := trust.MarshalPublic(newPub); !strings.Contains(r.stdout.String(), string(newPEM)) {
+		t.Errorf("the finished cutover does not print the new public half: %q", r.stdout.String())
+	}
+
+	// The same pair of keys now passes `keys` (ensureKey refuses a public file that is not the key's).
+	if c := r.run(false, "keys", "--out", r.out); c != 0 {
+		t.Errorf("keys after the repaired cutover: exit %d, %q", c, r.stderr.String())
+	}
+
+	// A stop after the pending public half was removed and before the private one: the half-done mark is the private file, and the
+	// run that finishes it leaves nothing behind, so the next rotation starts clean.
+	if err := os.WriteFile(filepath.Join(r.secrets, "policy_key.next"), r.secret("policy_key"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	r.recreated = nil
+	if c := r.run(true, "rotate", "policy", "--cutover"); c != 0 {
+		t.Fatalf("finishing from a lone pending private key: exit %d, %q", c, r.stderr.String())
+	}
+	for _, n := range []string{"policy_key.next", "policy_key.next_pub"} {
+		if exists(filepath.Join(r.secrets, n)) {
+			t.Errorf("%s is left behind", n)
+		}
+	}
+	if c := r.run(false, "rotate", "policy"); c != 0 {
+		t.Errorf("the next rotation after the finished one: exit %d, %q", c, r.stderr.String())
+	}
+}
+
 func TestRotatePolicyCutoverWithoutTheComposeSeamSaysItIsNotDone(t *testing.T) {
 	r := newRotBox(t)
 	if c := r.run(false, "rotate", "policy"); c != 0 {

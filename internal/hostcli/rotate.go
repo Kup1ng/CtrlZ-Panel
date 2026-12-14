@@ -272,6 +272,10 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 		fmt.Fprintln(env.Stdout, "nothing was changed; run this again when they hold it (a node that will not come back is revoked first)")
 		return ExitNotReady, nil
 	}
+	pubPEM, err := trust.MarshalPublic(p.next)
+	if err != nil {
+		return ExitFailed, err
+	}
 	if !p.halfDone() {
 		fmt.Fprintf(env.Stdout, "the hub will sign with %s instead of %s; every node that is not revoked holds root version %d or later\n", trust.KeyIDHex(p.next), trust.KeyIDHex(p.live), r.since)
 		if !yes {
@@ -290,19 +294,17 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 		if err := trust.WriteNew(oldCopy, p.liveRaw, 0o400); err != nil && !errors.Is(err, os.ErrExist) {
 			return ExitFailed, fmt.Errorf("keeping the old key: %w", err)
 		}
-		pubPEM, err := trust.MarshalPublic(p.next)
-		if err != nil {
-			return ExitFailed, err
-		}
 		if err := trust.Replace(filepath.Join(env.SecretsDir, policyKey), p.nextRaw, 0o444); err != nil {
 			return ExitFailed, fmt.Errorf("writing %s: %w", policyKey, err)
-		}
-		if err := trust.Replace(filepath.Join(env.SecretsDir, policyKey+"_pub"), pubPEM, 0o444); err != nil {
-			return ExitFailed, fmt.Errorf("writing %s_pub: %w", policyKey, err)
 		}
 		fmt.Fprintf(env.Stdout, "policy_key is now %s; the old key is kept as %s\n", trust.KeyIDHex(p.next), filepath.Base(oldCopy))
 	} else {
 		fmt.Fprintln(env.Stdout, "the live policy_key is the new key already; restarting the hub")
+	}
+	// The public half is written on every run, the half-done one included: a stop between the two renames leaves policy_key new and
+	// policy_key_pub old, and nothing else would ever repair it (ensureKey refuses the pair from then on).
+	if err := trust.Replace(filepath.Join(env.SecretsDir, policyKey+"_pub"), pubPEM, 0o444); err != nil {
+		return ExitFailed, fmt.Errorf("writing %s_pub: %w", policyKey, err)
 	}
 	// Only the hub holds policy_key (the compose file mounts it nowhere else).
 	if env.Recreate == nil {
@@ -312,13 +314,19 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 	if err := env.Recreate(ctx, []string{"hub"}); err != nil {
 		return ExitPartial, fmt.Errorf("the key is in place but the hub was not restarted (run this again): %w", err)
 	}
-	for _, n := range []string{nextPolicyKey, nextPolicyKey + "_pub"} {
+	// The public half goes first and the private file last: policy_key.next is what marks a cutover as half done (the live key equals
+	// it), so a stop between the two removals is finished by running this again, and never leaves a lone policy_key.next_pub that
+	// would make the next rotation's ensureKey refuse a new key.
+	for _, n := range []string{nextPolicyKey + "_pub", nextPolicyKey} {
 		if err := os.Remove(filepath.Join(env.SecretsDir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return ExitPartial, fmt.Errorf("removing %s: %w", n, err)
 		}
 	}
 	fmt.Fprintln(env.Stdout, "restarted hub; it signs with the new key")
-	fmt.Fprintf(env.Stdout, "next: make the following root with the new key alone (ctrlz root rotate --policy-pub policy_key_pub ...) and install it; the nodes drop the old key with it.\n")
+	// The offline machine holds the public files it was given earlier, so the new key's own is printed here: the policy_key_pub of an
+	// out directory made by `keys --out` before the cutover is still the old key.
+	fmt.Fprintf(env.Stdout, "the new policy key is %s; its public half (the policy_key_next_pub of step 1):\n%s", trust.KeyIDHex(p.next), pubPEM)
+	fmt.Fprintf(env.Stdout, "next: make the following root with the new key alone (ctrlz root rotate --policy-pub policy_key_next_pub ..., the file of step 1 or the PEM above) and install it; the nodes drop the old key with it.\n")
 	// A run that finishes a half-done one does not know the old id (the live key is the new one already), so the files name it.
 	olds, _ := filepath.Glob(filepath.Join(env.SecretsDir, policyKey+".*.old"))
 	for _, o := range olds {

@@ -206,3 +206,35 @@ func TestDoctorRowNamingAHostileFileNameHoldsNoEscape(t *testing.T) {
 		t.Fatalf("the detail prints the name raw: %q", row.Detail)
 	}
 }
+
+// A rotation keeps the old key at 0400 until the owner deletes it (P7 10.6, p6-ops 4.2): the secrets row must not go red for it, and
+// must still go red for an old key that anyone can write, or for a file that only looks like one.
+func TestDoctorAcceptsAKeptOldKeyAt0400Only(t *testing.T) {
+	old := "policy_key." + strings.Repeat("ab", 8) + ".old"
+	for _, c := range []struct {
+		name, file string
+		mode       os.FileMode
+		ok         bool
+	}{
+		{"policy old key 0400", old, 0o400, true},
+		{"catalog old key 0400", "catalog_key.0123456789abcdef.old", 0o400, true},
+		{"old key anyone can write", old, 0o666, false},
+		{"another secret at 0400", "pg_password.old", 0o400, false},
+		{"id that is not hex", "policy_key.not-an-id.old", 0o400, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newDoctorRig(t)
+			path := filepath.Join(r.env.Paths.Secrets, c.file)
+			if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, c.mode); err != nil {
+				t.Fatal(err)
+			}
+			r.owners[path] = [2]int{0, 0}
+			if got := r.run(t)["secrets"]; got.OK != c.ok {
+				t.Fatalf("secrets row OK=%v (want %v): %s", got.OK, c.ok, got.Detail)
+			}
+		})
+	}
+}
