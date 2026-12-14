@@ -12,7 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
 
-// Tests of migrations 0139, 0140 and 0141 (P7 B1, docs/specs/p7-admin-ops.md 3). Each guard has a case that must be refused and one that must pass,
+// Tests of migrations 0139, 0140, 0141 and 0142 (P7 B1, docs/specs/p7-admin-ops.md 3). Each guard has a case that must be refused and one that must pass,
 // as the role that really calls it; the functions have two tenants. They need Postgres 18 and run on GitHub Actions (D69): nothing here was run
 // when it was written.
 
