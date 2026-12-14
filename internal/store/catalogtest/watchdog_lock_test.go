@@ -219,15 +219,26 @@ func TestTheWatchdogLeavesAnHonestWaiterAndItsHolderAlone(t *testing.T) {
 	if _, err := mig.Exec(ctx, "BEGIN"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mig.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant); err != nil {
+	// The migrator owns the table and has no policy, so under FORCE RLS an UPDATE with no tenant named
+	// matches nothing and holds no lock (TestMigratorSeesNothing). It names the tenant the way a backfill
+	// does, and the row count proves it holds the row: without it the second waiter is never blocked and
+	// the migrator's exemption is tested against a lock that does not exist.
+	if _, err := mig.Exec(ctx, "SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)", h.A.Tenant.String()); err != nil {
 		t.Fatal(err)
+	}
+	if tag, err := mig.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("the migrator's transaction does not hold the row: %v", err)
 	}
 	w2, err := h.db.Super(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer w2.Close(context.Background())
-	go func() { _, _ = w2.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant) }()
+	w2Done := make(chan error, 1)
+	go func() {
+		_, err := w2.Exec(ctx, "UPDATE ctrlz.tenants SET status = status WHERE id = $1", h.A.Tenant)
+		w2Done <- err
+	}()
 	awaitBackendInLockWait(t, ctx, h.fresh(), int(w2.PgConn().PID()))
 	time.Sleep(2200 * time.Millisecond)
 	if got := sweep("3600", "1"); got != "0" {
@@ -235,5 +246,13 @@ func TestTheWatchdogLeavesAnHonestWaiterAndItsHolderAlone(t *testing.T) {
 	}
 	if _, err := mig.Exec(ctx, "COMMIT"); err != nil {
 		t.Errorf("the migrator's transaction was ended: %v", err)
+	}
+	select {
+	case err := <-w2Done:
+		if err != nil {
+			t.Errorf("the waiter behind the migrator was ended or failed: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the waiter did not get the row after the migrator committed")
 	}
 }
