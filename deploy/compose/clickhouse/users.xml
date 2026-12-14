@@ -17,6 +17,11 @@
              <grants>, and the server then does not start). OR REPLACE needs the three of each kind. -->
         <query>GRANT CREATE ROW POLICY, ALTER ROW POLICY, DROP ROW POLICY ON *.*</query>
         <query>GRANT CREATE QUOTA, ALTER QUOTA, DROP QUOTA ON *.*</query>
+        <!-- The restore of p7-admin-ops 9.6 item 9 (`ctrlz restore full` with the clickhouse option) runs as this user: it already owns CREATE, INSERT and DROP on
+             ctrlz and ctrlz_meta, which a RESTORE into empty tables needs, and a RESTORE from a disk asks for the source grant READ ON DISK on top.
+             The grant is global, so by itself it would let the user read any disk; backups.allowed_disk of ctrlz.xml refuses every disk but `backups`.
+             Nobody else holds it (TestBackupClickHouseSettings), and ctrlz_backup stays write-only. TestClickHouseBackupUser restores as this user. -->
+        <query>GRANT READ ON DISK</query>
       </grants>
     </ctrlz_migrator>
 

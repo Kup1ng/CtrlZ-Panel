@@ -323,10 +323,12 @@ func TestClickHouseUsersAndConstraints(t *testing.T) {
 			t.Errorf("%s: users.xml has <access_management>; ClickHouse refuses it beside <grants> (BAD_ARGUMENTS) and the server does not start", name)
 		}
 	}
-	// What the migrator needs to make the policies and the quota of access.sql, as grants and nothing wider.
+	// What the migrator needs to make the policies and the quota of access.sql and to restore a backup, as grants and nothing wider.
 	for _, want := range []string{
 		"GRANT CREATE ROW POLICY, ALTER ROW POLICY, DROP ROW POLICY ON *.*",
 		"GRANT CREATE QUOTA, ALTER QUOTA, DROP QUOTA ON *.*",
+		// The source grant of the RESTORE of p7-admin-ops 9.6 item 9, which only the migrator runs (P7B0-r2-1).
+		"GRANT READ ON DISK",
 	} {
 		found := false
 		for _, q := range u.grants["ctrlz_migrator"] {

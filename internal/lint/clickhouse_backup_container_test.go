@@ -10,7 +10,6 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
-	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The ClickHouse half of the backup of p7-admin-ops 9.2 (package B0), on the real image, the real wrapper, users.xml and ctrlz.xml, and the
@@ -104,6 +103,9 @@ func TestClickHouseBackupUser(t *testing.T) {
 		refused("backing up dns_raw (open question 4: the raw log is not backed up)", "BACKUP TABLE ctrlz.dns_raw TO Disk('backups', 'raw.zip')")
 		refused("backing up the whole database", "BACKUP DATABASE ctrlz TO Disk('backups', 'all.zip')")
 		refused("writing outside the disk", "BACKUP TABLE ctrlz.counts_5m TO File('/tmp/outside.zip')")
+		// The only thing that confines the global WRITE ON DISK is backups.allowed_disk (P7B0-r2-3); a File target is refused for other reasons.
+		refused("writing to another disk", "BACKUP TABLE ctrlz.counts_5m TO Disk('default', 'x.zip')")
+		refused("reading a backup back (the restore is the migrator's)", "RESTORE TABLE ctrlz.counts_5m AS ctrlz.counts_5m_nope FROM Disk('backups', 'counts.zip')")
 		refused("reading a row", "SELECT count() FROM ctrlz.counts_5m")
 		refused("reading the system tables", "SELECT name FROM system.disks")
 		refused("inserting", "INSERT INTO ctrlz.counts_5m (tenant_id, ts, endpoint_id, protocol, action, ttl_months, queries) VALUES (generateUUIDv4(), now(), generateUUIDv4(), 'doh', 'block', 12, 1)")
@@ -112,22 +114,15 @@ func TestClickHouseBackupUser(t *testing.T) {
 
 	t.Run("the copy holds the rows of every tenant", func(t *testing.T) {
 		// A row policy never applies to a BACKUP, which copies parts, and ctrlz_backup has no policy at all, which would show it no row through SELECT.
-		// The proof is the copy itself: restored by a probe user into a table of another name, it has every row of both tenants.
-		// The restore is the real restore's business (a later package decides which user runs it, and grants it what it needs); here a
-		// throw-away user of this container proves the copy. It holds every right, READ ON DISK included, which the migrator lacks on purpose.
-		// users.d is watched by the server, so the login is polled until the file is read.
-		restorer, restorerPw := "restore_probe", "Pw"+uuid.NewString()
-		cfg := "<clickhouse><users><" + restorer + "><password>" + restorerPw + "</password><profile>default</profile>" +
-			"<networks><ip>127.0.0.1</ip><ip>::1</ip></networks><grants><query>GRANT ALL ON *.*</query></grants></" + restorer + "></users></clickhouse>"
-		if out, err := deploy.Docker(ctx, "exec", "-u", "root", name, "sh", "-c", "printf '%s' '"+cfg+"' > /etc/clickhouse-server/users.d/zz-restore-probe.xml").CombinedOutput(); err != nil {
-			t.Fatalf("writing the probe user: %v: %s", err, out)
+		// The proof is the copy itself: restored into a table of another name, it has every row of both tenants. The restore runs as the real
+		// restoring user, ctrlz_migrator, with the grants users.xml gives it (READ ON DISK among them, P7B0-r2-1), so the test fails if production
+		// could not restore. A probe user with every right would hide a missing grant.
+		if out, ok := lab.chExec(name, "ctrlz_migrator", pw["migrator"], "RESTORE TABLE ctrlz.counts_5m AS ctrlz.counts_5m_restored FROM Disk('backups', 'counts.zip')"); !ok || !strings.Contains(out, "RESTORED") {
+			t.Fatalf("restore of the copy as ctrlz_migrator: %q (ok %v)", out, ok)
 		}
-		testwait.UntilEvery(t, 60*time.Second, time.Second, "the server to read the probe user", func() bool {
-			_, ok := lab.chExec(name, restorer, restorerPw, "SELECT 1")
-			return ok
-		})
-		if out, ok := lab.chExec(name, restorer, restorerPw, "RESTORE TABLE ctrlz.counts_5m AS ctrlz.counts_5m_restored FROM Disk('backups', 'counts.zip')"); !ok || !strings.Contains(out, "RESTORED") {
-			t.Fatalf("restore of the copy: %q (ok %v)", out, ok)
+		// The global READ ON DISK is confined to the disk backups by backups.allowed_disk, as the global WRITE ON DISK of ctrlz_backup is.
+		if out, ok := lab.chExec(name, "ctrlz_migrator", pw["migrator"], "RESTORE TABLE ctrlz.counts_5m AS ctrlz.counts_5m_other FROM Disk('default', 'counts.zip')"); ok || !strings.Contains(out, "not allowed") {
+			t.Errorf("a restore from the disk default: %q (ok %v); want a refusal that names allowed_disk", out, ok)
 		}
 		got := perTenant(t, mig, "counts_5m_restored")
 		if len(got) != len(want) || got[tenA] != want[tenA] || got[tenB] != want[tenB] {

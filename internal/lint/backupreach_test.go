@@ -176,6 +176,7 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 	us, _ := users.child("users")
 	var got []string
 	seen := false
+	migratorReads := false
 	for _, u := range us.Nodes {
 		name := u.XMLName.Local
 		var grants []string
@@ -186,6 +187,14 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 		}
 		if name != "ctrlz_backup" {
 			for _, q := range grants {
+				// The source grant of a RESTORE from a disk (P7B0-r2-1): the migrator restores (p7-admin-ops 9.6 item 9) and nobody else may read a disk.
+				if strings.Contains(q, "READ ON DISK") {
+					if name == "ctrlz_migrator" {
+						migratorReads = true
+					} else {
+						out = append(out, name+" holds "+q+": only ctrlz_migrator may restore from a disk")
+					}
+				}
 				if strings.Contains(q, "BACKUP") || strings.Contains(q, "ALL") && name != "ctrlz_migrator" {
 					out = append(out, name+" holds "+q+": only ctrlz_backup may back up")
 				}
@@ -194,6 +203,11 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 		}
 		seen = true
 		got = grants
+		for _, q := range grants {
+			if strings.Contains(q, "READ ON DISK") {
+				out = append(out, "ctrlz_backup holds "+q+": it writes backups and never reads one back")
+			}
+		}
 		net, ok := u.child("networks")
 		var ips []string
 		if ok {
@@ -211,6 +225,9 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 	}
 	if !seen {
 		return append(out, "users.xml has no ctrlz_backup")
+	}
+	if !migratorReads {
+		out = append(out, "ctrlz_migrator lacks GRANT READ ON DISK: no user could run the RESTORE of 'ctrlz restore full --clickhouse', and the restore package may not edit users.xml (p7-admin-ops 14)")
 	}
 	var want []string
 	for _, tb := range tables {
@@ -421,6 +438,9 @@ func TestBackupLintsCanFail(t *testing.T) {
 		{"the whole network", compose, replace(usersXML, "<networks><ip>127.0.0.1</ip><ip>::1</ip></networks>", "<networks><ip>::/0</ip></networks>"), serverXML, "the loopback only"},
 		{"another user may back up", compose, replace(usersXML, "<query>GRANT SELECT ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>", "<query>GRANT BACKUP ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>"), serverXML, "only ctrlz_backup may back up"},
 		{"the write grant is missing", compose, replace(usersXML, "        <query>GRANT WRITE ON DISK</query>\n", ""), serverXML, "ctrlz_backup holds"},
+		{"the migrator cannot read the disk", compose, replace(usersXML, "        <query>GRANT READ ON DISK</query>\n", ""), serverXML, "ctrlz_migrator lacks GRANT READ ON DISK"},
+		{"another user reads the disk", compose, replace(usersXML, "<query>GRANT SELECT ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>", "<query>GRANT READ ON DISK</query>\n      </grants>\n    </ctrlz_preview>"), serverXML, "only ctrlz_migrator may restore from a disk"},
+		{"the backup user reads the disk", compose, replace(usersXML, "<query>GRANT WRITE ON DISK</query>", "<query>GRANT WRITE ON DISK</query><query>GRANT READ ON DISK</query>"), serverXML, "it writes backups and never reads one back"},
 		{"the copy pool is not sized", compose, usersXML, replace(serverXML, "<backup_threads>2</backup_threads>", ""), "backup_threads"},
 		{"another disk", compose, usersXML, replace(serverXML, "<allowed_disk>backups</allowed_disk>", "<allowed_disk>default</allowed_disk>"), "backups.allowed_disk"},
 		{"an allowed path", compose, usersXML, replace(serverXML, "<allowed_disk>backups</allowed_disk>", "<allowed_disk>backups</allowed_disk><allowed_path>/tmp/</allowed_path>"), "allowed_path is set"},
