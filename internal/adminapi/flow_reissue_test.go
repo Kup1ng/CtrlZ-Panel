@@ -317,6 +317,34 @@ func TestReissueRefusals(t *testing.T) {
 	b.post("/tenants/not-a-uuid/users/"+ok.User.String()+"/one-time-password", map[string]any{}).want(400, "bad_request")
 }
 
+// TestReissueRefusedByTheResetLimits: the two refusals of p7-admin-ops 5.3 that the re-issue function answers as too_soon and
+// daily_limit are their own codes, and a refusal changes nothing and writes no audit row.
+func TestReissueRefusedByTheResetLimits(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+
+	// A TOTP reset of this user a few minutes ago.
+	soon := r.newOTUser(t, b)
+	r.env.Exec(t, `INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind) VALUES ($1, $2, 'totp')`, soon.Tenant, soon.User)
+	before, audits := r.hashOf(t, soon), r.reissueAudits(t)
+	res, _ := r.reissue(t, b, soon)
+	res.want(409, "reset_too_soon")
+	if r.hashOf(t, soon) != before || r.reissueAudits(t) != audits {
+		t.Error("a re-issue refused as too soon changed something")
+	}
+
+	// The 50 resets of the day are spent.
+	other := r.newOTUser(t, b)
+	r.env.Exec(t, `INSERT INTO ctrlz.admin_action_days (day, kind, n) VALUES ((now() AT TIME ZONE 'UTC')::date, 'reset', 50)
+		ON CONFLICT (day, kind) DO UPDATE SET n = 50`)
+	before, audits = r.hashOf(t, other), r.reissueAudits(t)
+	res, _ = r.reissue(t, b, other)
+	res.want(409, "reset_daily_limit")
+	if r.hashOf(t, other) != before || r.reissueAudits(t) != audits {
+		t.Error("a re-issue refused at the daily limit changed something")
+	}
+}
+
 func mustHash(t *testing.T, r *rig, pw string) string {
 	t.Helper()
 	h, err := r.hasher.Hash(r.env.Ctx, secretOf(pw))

@@ -49,19 +49,19 @@ export function countSms(body: string): SmsCount {
 
 /**
  * The three login-code templates (`otp`, `otp_reset`, `otp_phone`) and the two security notices of Question 19
- * (`notice_passkey`, `notice_recovery`) are held to ONE billed part by the API (owner decision D58): the daily money cap counts one part for each message, so a body that needs two would understate it. This is the
+ * (`notice_passkey`, `notice_recovery`) and the two notices of an administrator's act on an account (`notice_admin_reset`, `notice_admin_delete`) are held to ONE billed part by the API (owner decision D58): the daily money cap counts one part for each message, so a body that needs two would understate it. This is the
  * rule of `sms.CheckBodyLength` (`oneBilledPart`) on the server, with its figures: 64 UCS-2 units in Persian (70 for one part, minus the room
  * for the telecom's opt-out line, «لغو11»), and in English 160 GSM-7 units with every character inside the GSM alphabet (one
  * outside it sends the whole message as UCS-2, 70 units). Other keys are not bounded. A notice has no `{code}`: it takes no value, so its body is counted as typed.
  */
 export const OTP_FA_MAX_UNITS = 64;
 export const OTP_EN_MAX_UNITS = 160;
-const ONE_PART_KEYS: ReadonlySet<string> = new Set(["otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery"]);
+const ONE_PART_KEYS: ReadonlySet<string> = new Set(["otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery", "notice_admin_reset", "notice_admin_delete"]);
 
 export const isOnePartKey = (key: string): boolean => ONE_PART_KEYS.has(key);
 
 /** The two security notices: a text message with no placeholder, so a test send takes no value and the body must hold no `{code}` (the API counts zero markers for them). */
-const NOTICE_KEYS: ReadonlySet<string> = new Set(["notice_passkey", "notice_recovery"]);
+const NOTICE_KEYS: ReadonlySet<string> = new Set(["notice_passkey", "notice_recovery", "notice_admin_reset", "notice_admin_delete"]);
 export const isNoticeKey = (key: string): boolean => NOTICE_KEYS.has(key);
 
 /**

@@ -162,6 +162,13 @@ func (s *Server) ReissueOneTimePassword(ctx context.Context, req gen.ReissueOneT
 		case "ok":
 		case "not_found":
 			return httpx.NotFound()
+		// p7-admin-ops 5.3: a TOTP or passkeys reset under 24 hours ago, and the 51st reset of a day, are their own refusals, not a
+		// statement about the password: the admin page shows the wait or the limit instead of "not a one-time password". Returning
+		// here rolls back the revokes above, like every other refusal.
+		case "too_soon":
+			return httpx.New(http.StatusConflict, httpx.CodeResetTooSoon)
+		case "daily_limit":
+			return httpx.New(http.StatusConflict, httpx.CodeResetDailyLimit)
 		default:
 			return httpx.New(http.StatusConflict, httpx.CodePasswordNotOneTime)
 		}
