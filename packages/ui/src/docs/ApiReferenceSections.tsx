@@ -21,6 +21,8 @@ export const SECTION_IDS = {tokens: "tokens", errors: "errors", operations: "ope
 
 function Table({caption, head, children}: {caption: string; head: ReactNode[]; children: ReactNode}) {
   return (
+    // A table that scrolls sideways at 375 px takes the keyboard, or its far columns are out of reach (axe scrollable-region-focusable).
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div role="region" tabIndex={0} aria-label={caption} className="overflow-x-auto">
       <table className="w-full min-w-80 text-start text-sm">
         <caption className="sr-only">{caption}</caption>
