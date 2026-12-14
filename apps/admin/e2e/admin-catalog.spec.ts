@@ -55,6 +55,18 @@ for (const {lang, dir} of LANGS) {
       expect(w.catalog.state.sources.find((s) => s.id === "bootmortis")?.held_revision_id ?? null).not.toBe(HELD_REVISION_ID);
     });
 
+    test("Changes: a source whose held_revision_id is null gets no card, only the held one does (the route writes null, not a missing field)", async ({page, context, baseURL}) => {
+      const w = world();
+      expect(w.catalog.state.sources.filter((s) => s.held_revision_id === null).length).toBeGreaterThan(1);
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=changes");
+      await expect(page.getByTestId("held-bootmortis")).toBeVisible();
+      // A card for a source that holds nothing would be a skeleton that never ends: the section holds one card per held revision and no placeholder.
+      const held = w.catalog.state.sources.filter((s) => s.held_revision_id !== null).length;
+      await expect(page.getByTestId("changes-held").locator("[data-testid^='held-accept-']")).toHaveCount(held);
+      await expect(page.getByTestId("changes-held").locator("[aria-busy='true']")).toHaveCount(0);
+    });
+
     test("Changes: Take all asks for a build with the digests of the rows that were shown", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});
@@ -87,7 +99,7 @@ for (const {lang, dir} of LANGS) {
       expect(w.catalog.state.services.find((s) => s.slug === "example-music")?.domains.some((d) => d.pattern === "cdn.example.net")).toBe(false);
     });
 
-    test("Services: clearing the regions sends an empty list and never null, and the route's answer has no regions", async ({page, context, baseURL}) => {
+    test("Services: clearing the regions sends an empty list and never null, and the route's answer carries null", async ({page, context, baseURL}) => {
       const w = world();
       w.catalog.state.services.find((s) => s.slug === "example-music")!.allowed_regions = ["IR", "DE"];
       await openAdmin(context, baseURL, {handlers: w.handlers});
@@ -98,7 +110,7 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.catalog.state.writes).toContain("PATCH /catalog/services/{slug}");
       // The route's schema takes a list of codes and no null: an empty list is how the regions are taken away.
       expect(w.catalog.state.bodies.at(-1)).toEqual({allowed_regions: []});
-      expect(w.catalog.state.services.find((s) => s.slug === "example-music")?.allowed_regions).toBeUndefined();
+      expect(w.catalog.state.services.find((s) => s.slug === "example-music")?.allowed_regions).toBeNull();
     });
 
     test("Services: a logo cannot be taken away, so an emptied field is refused before any request", async ({page, context, baseURL}) => {
@@ -182,7 +194,7 @@ for (const {lang, dir} of LANGS) {
     });
 
     test("Status: nothing released yet is said, with no version card", async ({page, context, baseURL}) => {
-      const empty = world({status: statusFixture(Date.now(), {current: undefined, previous: undefined, nodes: []})});
+      const empty = world({status: statusFixture(Date.now(), {current: null, previous: null, nodes: []})});
       await openAdmin(context, baseURL, {handlers: empty.handlers});
       await goto(page, "/catalog");
       await expect(page.getByTestId("status-empty")).toBeVisible();
@@ -209,7 +221,7 @@ for (const {lang, dir} of LANGS) {
     });
 
     test("Changes: a version that cannot be read is an error with Retry, not the green \"nothing waits\"", async ({page, context, baseURL}) => {
-      const quiet = sourcesFixture().map((row) => ({...row, held_revision_id: undefined, rejected_count: 0}));
+      const quiet = sourcesFixture().map((row) => ({...row, held_revision_id: null, rejected_count: 0}));
       const w = world({sources: quiet});
       await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /catalog/versions/{v}": err(503, "service_unavailable")}});
       await goto(page, "/catalog?tab=changes");
@@ -288,7 +300,7 @@ for (const {lang, dir} of LANGS) {
     });
 
     test("Coverage: no version yet says so", async ({page, context, baseURL}) => {
-      const w = world({coverage: {...coverageFixture(), version: undefined}});
+      const w = world({coverage: {...coverageFixture(), version: null}});
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await goto(page, "/catalog?tab=coverage");
       await expect(page.getByTestId("coverage-empty")).toBeVisible();

@@ -144,7 +144,7 @@ function Lookup() {
             <Fact label={t("geoip.lookup.network")}>
               {result.network ? (
                 <span dir="auto">
-                  {result.network} {result.asn !== undefined ? <Tech className="text-muted text-xs">AS{result.asn}</Tech> : null}
+                  {result.network} {result.asn != null ? <Tech className="text-muted text-xs">AS{result.asn}</Tech> : null}
                 </span>
               ) : (
                 <span className="text-muted">{t("geoip.lookup.unknown")}</span>

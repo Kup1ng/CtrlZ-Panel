@@ -49,7 +49,7 @@ export type NodeLag = "current" | "behind" | "none";
 
 /** A node's version against the current one (11.2): none reported, older than the current, or on it. A node newer than the current is on it. */
 export function nodeLag(node: Pick<NodeCatalog, "catalog_version">, current: number | null): NodeLag {
-  if (node.catalog_version === undefined) return "none";
+  if (node.catalog_version == null) return "none";
   if (current === null) return "current";
   return node.catalog_version < current ? "behind" : "current";
 }

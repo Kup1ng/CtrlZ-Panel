@@ -21,8 +21,8 @@ export function CoverageTab() {
   return (
     <div className="flex flex-col gap-8" data-testid="catalog-coverage">
       <QueryStates query={query} loadingLabel={t("coverage.loading")} rows={3} height="h-32" />
-      {data && data.version === undefined ? <EmptyBox testId="coverage-empty" title={t("coverage.empty.title")} text={t("coverage.empty.text")} icon="analytics" /> : null}
-      {data && data.version !== undefined ? (
+      {data && data.version == null ? <EmptyBox testId="coverage-empty" title={t("coverage.empty.title")} text={t("coverage.empty.text")} icon="analytics" /> : null}
+      {data && data.version != null ? (
         <>
           <Block id="gate" title={t("coverage.gate.title", {version: data.version})} text={t("coverage.gate.text")}>
             <Surface>

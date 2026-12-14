@@ -156,7 +156,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
   };
   const enqueue = (kind: string, params: unknown): MockReply => {
     if (open(kind, params)) return fail(409, "request_running");
-    const row = {id: newId(), kind: kind as CatalogRequestRow["kind"], state: "queued" as const, reads: 0, sha: JSON.stringify(params ?? {})};
+    const row = {id: newId(), kind: kind as CatalogRequestRow["kind"], state: "queued" as const, error: null, reads: 0, sha: JSON.stringify(params ?? {})};
     state.requests.push(row);
     return ok({request_id: row.id}, 202);
   };
@@ -207,7 +207,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
     }
     const target = ({protected: "protected", "no-redirect": "no_redirect", "infra-denylist": "infra_denylist"} as const)[name];
     for (const a of body.add ?? []) {
-      if (!rows.some((r) => r.pattern === a.pattern)) rows.unshift({pattern: a.pattern, ...(name === "infra-denylist" ? {} : {scope: a.scope ?? "domain"}), origin: "admin", flags: []});
+      if (!rows.some((r) => r.pattern === a.pattern)) rows.unshift({pattern: a.pattern, scope: name === "infra-denylist" ? null : (a.scope ?? "domain"), origin: "admin", flags: []});
       addOverride(target, a.pattern, "add", a.note);
     }
     for (const r of body.remove ?? []) {
@@ -297,10 +297,10 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       if (row.reads === 1) row.state = "running";
       else if (!settled(row)) {
         row.state = state.requestError ? "failed" : "done";
-        if (state.requestError) row.error = state.requestError;
+        row.error = state.requestError ?? null;
       }
       refreshStatus();
-      return ok({id: row.id, kind: row.kind, state: row.state, ...(row.error ? {error: row.error} : {})});
+      return ok({id: row.id, kind: row.kind, state: row.state, error: row.error ?? null});
     },
 
     // ---- filters ---------------------------------------------------------------------------------------------------------------------
@@ -333,7 +333,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       for (const d of body.domains) {
         const refusal = domainRefusal(draft, d.pattern);
         if (refusal) return refusal;
-        draft.domains.push(domainFixture(d.pattern, {kind: d.kind, origin: "admin", check: "unknown", checked_at: undefined}));
+        draft.domains.push(domainFixture(d.pattern, {kind: d.kind, origin: "admin", check: "unknown", checked_at: null}));
       }
       const created: ServiceDetail = {
         slug: body.slug,
@@ -342,13 +342,13 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
         name_en: body.name_en,
         name_fa: body.name_fa,
         name_fa_reviewed: true,
-        ...(body.logo ? {logo: body.logo} : {}),
+        logo: body.logo ?? null,
         state: "available",
         iranian: body.iranian,
         origin: "admin",
         flags: draft.domains.length === 1 ? ["one_domain"] : [],
         risk: body.risk,
-        ...(body.allowed_regions && body.allowed_regions.length > 0 ? {allowed_regions: body.allowed_regions} : {}),
+        allowed_regions: body.allowed_regions && body.allowed_regions.length > 0 ? body.allowed_regions : null,
         single_reviewed: false,
         domains: draft.domains,
       };
@@ -376,11 +376,8 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       }
       if (body.iranian !== undefined) s.iranian = body.iranian;
       if (body.risk !== undefined) s.risk = body.risk;
-      // An empty list clears the regions (the route has no null, 15.1).
-      if (body.allowed_regions !== undefined) {
-        if (body.allowed_regions.length > 0) s.allowed_regions = body.allowed_regions;
-        else delete s.allowed_regions;
-      }
+      // An empty list clears the regions (the route takes no null, 15.1) and the answer then carries `null`, as the route writes a list with nothing in it.
+      if (body.allowed_regions !== undefined) s.allowed_regions = body.allowed_regions.length > 0 ? body.allowed_regions : null;
       if (body.logo !== undefined) s.logo = body.logo;
       if (body.state !== undefined) s.state = body.state;
       return ok(s);
@@ -396,7 +393,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       for (const a of body.add ?? []) {
         const refusal = domainRefusal(s, a.pattern);
         if (refusal) return refusal;
-        s.domains.push(domainFixture(a.pattern, {kind: a.kind, origin: "admin", check: "unknown", checked_at: undefined}));
+        s.domains.push(domainFixture(a.pattern, {kind: a.kind, origin: "admin", check: "unknown", checked_at: null}));
         addOverride("service_domain", `${s.slug} ${a.pattern}`, "add");
       }
       for (const r of body.remove ?? []) {
@@ -438,7 +435,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       if (!(v4 && v4.slice(1).every((p) => Number(p) <= 255)) && !v6) return fail(400, "validation_failed", [{name: "addr", code: "invalid"}]);
       // 203.0.113.0/24 is a documentation range: the mock gives it a city, any other address a country alone.
       if (addr.startsWith("203.0.113.")) return ok({addr, country: "IR", city: "Tehran", asn: 64496, network: "Example Network"});
-      return ok({addr, country: "DE"});
+      return ok({addr, country: "DE", city: null, asn: null, network: null});
     },
   };
 
@@ -462,7 +459,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
         if (old) old.state = "previous";
         source.accepted_entries = rev.counts.entries;
       } else source.rejected_count += 1;
-      delete source.held_revision_id;
+      source.held_revision_id = null;
       source.state = source.enabled ? "ok" : "off";
     }
     return enqueue(to === "accepted" ? "accept" : to === "rejected" ? "reject" : "reopen", {id});

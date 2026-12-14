@@ -48,10 +48,12 @@ export function sourceFixture(id: string, over: Partial<SourceRow> = {}, now = D
     failures: 0,
     last_checked_at: iso(now, -2 * HOUR),
     last_success_at: iso(now, -2 * HOUR),
+    last_error: null,
     licence: "GPL-3.0",
     max_age_hours: 72,
     near_limit: false,
     accepted_entries: 120_000,
+    held_revision_id: null,
     rejected_count: 0,
     ...over,
   };
@@ -86,6 +88,7 @@ export function revisionFixture(source: string, over: Partial<RevisionRow> = {},
     origin: "online",
     reasons: [],
     fetched_at: iso(now, -2 * HOUR),
+    decided_at: null,
     decided_by_person: false,
     ...over,
   };
@@ -97,6 +100,7 @@ export function revisionDetailFixture(row: RevisionRow, over: Partial<RevisionDe
     sample: {added: ["new-one.example.com", "new-two.example.com", "new-three.example.net"], removed: ["old-one.example.org", "old-two.example.ir"]},
     added_count: 9_400,
     removed_count: 1_100,
+    never_proxied_leaving: null,
     licence_text: "MIT License. Permission is hereby granted, free of charge, to any person obtaining a copy of this software.",
     accepted_counts: {entries: row.counts.entries},
     ...over,
@@ -170,15 +174,17 @@ export function statusFixture(now = Date.now(), over: Partial<CatalogStatus> = {
     current: versionFixture(1_765_000_000, {}, now),
     previous: versionFixture(1_764_900_000, {state: "previous", built_at: iso(now, -27 * HOUR), released_at: iso(now, -27 * HOUR + 180_000)}, now),
     building: false,
+    failed: null,
     held_count: 2,
+    restore_owed: null,
     restore_sources: [
-      {source: "hagezi/pro", replaces: "00000000-0000-4000-8000-000000000b01", person_only: false},
+      {source: "hagezi/pro", replaces: "00000000-0000-4000-8000-000000000b01", leaves: null, person_only: false},
       {source: "bootmortis", replaces: "00000000-0000-4000-8000-000000000b02", leaves: 23_000, person_only: true},
     ],
     nodes: [
       {id: "00000000-0000-4000-8000-000000000c01", name: "tehran-1", catalog_version: 1_765_000_000},
       {id: "00000000-0000-4000-8000-000000000c02", name: "tehran-2", catalog_version: 1_764_900_000},
-      {id: "00000000-0000-4000-8000-000000000c03", name: "shiraz-1"},
+      {id: "00000000-0000-4000-8000-000000000c03", name: "shiraz-1", catalog_version: null},
     ],
     ...over,
   };
@@ -210,7 +216,7 @@ export function filtersFixture(): FilterRow[] {
 }
 
 export function domainFixture(pattern: string, over: Partial<ServiceDomain> = {}, now = Date.now()): ServiceDomain {
-  return {pattern, kind: "domain", origin: "base", check: "alive", checked_at: iso(now, -DAY), ...over};
+  return {pattern, kind: "domain", origin: "base", check: "alive", checked_at: iso(now, -DAY), dead_since: null, reregistered_at: null, ...over};
 }
 
 export function serviceFixture(slug: string, over: Partial<ServiceDetail> = {}, now = Date.now()): ServiceDetail {
@@ -221,11 +227,13 @@ export function serviceFixture(slug: string, over: Partial<ServiceDetail> = {}, 
     name_en: slug,
     name_fa: "نمونه",
     name_fa_reviewed: true,
+    logo: null,
     state: "available",
     iranian: false,
     origin: "base",
     flags: [],
     risk: false,
+    allowed_regions: null,
     single_reviewed: false,
     domains: [domainFixture(`${slug}.example.com`, {}, now)],
     ...over,
@@ -252,8 +260,8 @@ export function listFixture(name: ListName): ListRow[] {
   }
   if (name === "infra-denylist") {
     return [
-      {pattern: "cdn.example.net", origin: "base", flags: []},
-      {pattern: "edge.example.org", origin: "admin", flags: []},
+      {pattern: "cdn.example.net", scope: null, origin: "base", flags: []},
+      {pattern: "edge.example.org", scope: null, origin: "admin", flags: []},
     ];
   }
   return [

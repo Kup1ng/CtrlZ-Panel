@@ -64,6 +64,7 @@ describe("nodes behind", () => {
     expect(nodeLag({catalog_version: 10}, 11)).toBe("behind");
     expect(nodeLag({catalog_version: 11}, 11)).toBe("current");
     expect(nodeLag({catalog_version: 12}, 11)).toBe("current");
+    expect(nodeLag({catalog_version: null}, 11)).toBe("none");
     expect(nodeLag({}, 11)).toBe("none");
     expect(nodeLag({catalog_version: 5}, null)).toBe("current");
   });
@@ -71,7 +72,8 @@ describe("nodes behind", () => {
     const nodes = [
       {id: "a", name: "a", catalog_version: 9},
       {id: "b", name: "b", catalog_version: 10},
-      {id: "c", name: "c"},
+      {id: "c", name: "c", catalog_version: null},
+      {id: "d", name: "d"},
     ];
     expect(behindCount({nodes, current: {version: 10} as never})).toBe(1);
     expect(behindCount({nodes, current: null})).toBe(0);

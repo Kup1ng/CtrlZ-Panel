@@ -50,7 +50,7 @@ export function ChangesTab() {
   const shownTake = take ?? lastTake;
 
   const rows = sources.data?.items ?? [];
-  const held = rows.filter((s) => s.held_revision_id !== undefined);
+  const held = rows.filter((s) => s.held_revision_id != null);
   const rejected = rows.filter((s) => s.rejected_count > 0);
   const version = useVersion(status.data?.current?.version ?? null);
   const kept = version.data?.report.kept_services ?? [];
@@ -217,7 +217,7 @@ function HeldCard({source, onDecide}: {source: SourceRow; onDecide: (verb: "acce
         <Fact label={t("changes.facts.added")}>{format.number(rev.added_count)}</Fact>
         <Fact label={t("changes.facts.removed")}>{format.number(rev.removed_count)}</Fact>
         <Fact label={t("changes.facts.fetched")}>{format.relative(rev.fetched_at)}</Fact>
-        {rev.never_proxied_leaving !== undefined ? (
+        {rev.never_proxied_leaving != null ? (
           <Fact label={t("changes.facts.neverLeaving")}>
             <span className="font-medium text-(--danger-text)" data-testid={`held-leaving-${source.id}`}>
               {format.number(rev.never_proxied_leaving)}

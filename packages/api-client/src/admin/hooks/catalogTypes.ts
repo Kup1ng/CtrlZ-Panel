@@ -4,11 +4,15 @@ import type {Page} from "./opsTypes.ts";
 export type {Page};
 
 // P6 catalogue (p6-catalog 15.1), the shapes of the admin routes under `/catalog`: the types of the generated `admin.d.ts` (the OpenAPI document of A1),
-// named here for the pages. A field that a row may lack is optional and absent from the JSON, never `null` (the Go handlers write the generated
-// structs with `omitempty`), so a page asks `=== undefined` or for truthiness. The constants below are the closed lists the pages and the mock share.
+// named here for the pages. A field the OpenAPI document marks `x-omitempty: false` is written by the route as `null` when it has no value, and
+// `openapi-typescript` shows it only as optional (it is not in `required`). `Wire` below says so in the type, so that a page that tests it with
+// `=== undefined` does not compile: ask `== null`, `?? x` or for truthiness. The constants below are the closed lists the pages and the mock share.
 // The sample of a revision and the lists of 9.1 hold domain names: they are for an admin's eyes only (9.1 item 6) and never reach a tenant.
 
 type S = components["schemas"];
+
+/** The keys `K` of a generated read type that the route sends as `null` when empty (`x-omitempty: false`): optional, and `null` is a value. */
+type Wire<T, K extends keyof T> = Omit<T, K> & {[P in K]?: Exclude<T[P], undefined> | null};
 
 /** The three classes that own a catalogue source (OPS 6.1). */
 export const CATALOG_CLASSES = ["filters", "services", "geoip"] as const;
@@ -41,21 +45,26 @@ export type RequestState = (typeof REQUEST_STATES)[number];
 /** The sources whose loss can take never-proxied names with it (6.5, last row): a revision of these goes back only by a person's request. */
 export const PERSON_ONLY_SOURCES = ["base", "bootmortis", "geosite/category-ir"] as const;
 
-export type VersionSummary = S["CatalogVersionSummary"];
+export type VersionSummary = Wire<S["CatalogVersionSummary"], "built_at" | "released_at">;
 
-/** A node and the catalogue version it reports (`Heartbeat.catalog_version`, 11.2). Absent: it has not reported one. */
-export type NodeCatalog = S["CatalogNodeVersion"];
+/** A node and the catalogue version it reports (`Heartbeat.catalog_version`, 11.2). `null`: it has not reported one. */
+export type NodeCatalog = Wire<S["CatalogNodeVersion"], "catalog_version">;
 
-/** A source that can go back to its previous revision (6.5), with how many never-proxied names leave if it does (absent: the count is not known). */
-export type RestoreSource = S["CatalogRestoreSource"];
+/** A source that can go back to its previous revision (6.5), with how many never-proxied names leave if it does (`null`: the count is not known). */
+export type RestoreSource = Wire<S["CatalogRestoreSource"], "leaves">;
 
-export type CatalogStatus = S["CatalogStatus"];
+export type CatalogStatus = Omit<Wire<S["CatalogStatus"], "current" | "previous" | "failed" | "restore_owed">, "current" | "previous" | "restore_sources" | "nodes"> & {
+  current?: VersionSummary | null;
+  previous?: VersionSummary | null;
+  restore_sources: RestoreSource[];
+  nodes: NodeCatalog[];
+};
 
 export type LocalName = {fa: string; en: string};
 
-export type SourceRow = S["CatalogSourceRow"];
-export type RevisionRow = S["CatalogRevisionRow"];
-export type RevisionDetail = S["CatalogRevisionDetail"];
+export type SourceRow = Wire<S["CatalogSourceRow"], "last_checked_at" | "last_success_at" | "last_error" | "accepted_entries" | "held_revision_id">;
+export type RevisionRow = Wire<S["CatalogRevisionRow"], "upstream_version" | "upstream_time" | "decided_at">;
+export type RevisionDetail = Wire<S["CatalogRevisionDetail"], "upstream_version" | "upstream_time" | "decided_at" | "never_proxied_leaving" | "accepted_counts">;
 
 /** A line of the gate (8.7). `required` is the mark R: it stops a release. */
 export type GateLine = S["CatalogGateLine"];
@@ -81,16 +90,16 @@ export const SERVICE_FLAGS: readonly ServiceFlag[] = ["dead", "registered_again"
 export type ServiceState = "available" | "deprecated";
 
 export type ServiceCategory = S["CatalogServiceCategory"];
-export type ServiceRow = S["CatalogServiceRow"];
+export type ServiceRow = Wire<S["CatalogServiceRow"], "logo">;
 
 export type DomainKind = S["CatalogDomainKind"];
 export type DomainOrigin = S["CatalogOrigin"];
 export type DomainCheck = S["CatalogServiceDomain"]["check"];
-export type ServiceDomain = S["CatalogServiceDomain"];
+export type ServiceDomain = Wire<S["CatalogServiceDomain"], "checked_at" | "dead_since" | "reregistered_at">;
 
-export type ServiceDetail = S["CatalogServiceDetail"];
+export type ServiceDetail = Omit<Wire<S["CatalogServiceDetail"], "logo" | "allowed_regions">, "domains"> & {domains: ServiceDomain[]};
 
-export type ServiceList = S["CatalogServicePage"];
+export type ServiceList = Omit<S["CatalogServicePage"], "items"> & {items: ServiceRow[]};
 
 export type ServiceCreate = S["CatalogServiceCreate"];
 /**
@@ -107,19 +116,19 @@ export type DomainRefusedReason = (typeof DOMAIN_REFUSED_REASONS)[number];
 /** The three lists an admin edits (9.1, 9.2, 8.2). */
 export const LIST_NAMES = ["protected", "no-redirect", "infra-denylist"] as const;
 export type ListName = (typeof LIST_NAMES)[number];
-export type ListRow = S["CatalogListRow"];
+export type ListRow = Wire<S["CatalogListRow"], "scope">;
 export type ListEdit = S["CatalogListEdit"];
 
 export type OverrideRow = S["CatalogOverrideRow"];
 
 export type CategoryCoverage = S["CatalogCategoryCoverage"];
-export type CoverageView = S["CatalogCoverage"];
+export type CoverageView = Wire<S["CatalogCoverage"], "version">;
 
 export const GEOIP_KINDS = ["city", "country", "asn"] as const;
 export type GeoipKind = (typeof GEOIP_KINDS)[number];
 export type GeoipFile = S["CatalogGeoipFile"];
-export type GeoipView = S["CatalogGeoip"];
-export type GeoipLookup = S["CatalogGeoipLookup"];
+export type GeoipView = Wire<S["CatalogGeoip"], "next_try_at">;
+export type GeoipLookup = Wire<S["CatalogGeoipLookup"], "country" | "city" | "asn" | "network">;
 
-export type CatalogRequestRow = S["CatalogRequestRow"];
+export type CatalogRequestRow = Wire<S["CatalogRequestRow"], "error">;
 export type Accepted = S["CatalogAccepted"];

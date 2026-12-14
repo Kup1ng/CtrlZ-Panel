@@ -53,7 +53,7 @@ describe("revisions", () => {
     const first = await m.send("POST /catalog/revisions/{id}:accept", call("POST", `/catalog/revisions/${HELD_REVISION_ID}:accept`, {}));
     expect(first.status).toBe(202);
     const source = m.state.sources.find((s) => s.id === "bootmortis")!;
-    expect(source.held_revision_id).toBeUndefined();
+    expect(source.held_revision_id).toBeNull();
     expect(source.accepted_entries).toBe(38_000);
     expect(m.state.revisions.filter((r) => r.source_id === "bootmortis" && r.state === "previous")).toHaveLength(1);
     const second = await m.send("POST /catalog/revisions/{id}:accept", call("POST", `/catalog/revisions/${HELD_REVISION_ID}:accept`, {}));
@@ -232,64 +232,66 @@ describe("geoip", () => {
   });
 });
 
-// The routes write the generated structs with `omitempty`: a value that is not there is absent from the JSON and never `null`, and the pages ask
-// `=== undefined`. A mock that answered `null` would pass the pages against a server that never says it (the check of A2 that found `allowed_regions: null`
-// and `logo: null` sent to a route whose schema takes neither).
+// The OpenAPI document marks these fields `x-omitempty: false`: the route writes `null` when there is no value and does not leave the field out. A mock
+// that left them out would pass pages that test `=== undefined` against a server that never says it (round 1 of A2: every source read as held).
 describe("the shape of the answers", () => {
-  const nulls = (value: unknown, at: string): string[] => {
-    if (value === null) return [at];
-    if (Array.isArray(value)) return value.flatMap((v, i) => nulls(v, `${at}[${i}]`));
-    if (value && typeof value === "object") return Object.entries(value).flatMap(([k, v]) => nulls(v, `${at}.${k}`));
-    return [];
+  const get = async (key: MockKey, path: string, query?: string) => {
+    const reply = await mock().send(key, call("GET", path, undefined, query));
+    expect(reply.status, `${key} ${path}`).toBe(200);
+    return reply.body as Record<string, unknown>;
   };
-  it("holds no null in any read, whatever the state of the row", async () => {
-    const m = mock();
-    const version = m.state.versions[0]!.version;
-    const reads: [MockKey, string, string?][] = [
-      ["GET /catalog/status", "/catalog/status"],
-      ["GET /catalog/sources", "/catalog/sources"],
-      ["GET /catalog/sources/{id}/revisions", "/catalog/sources/bootmortis/revisions"],
-      ["GET /catalog/revisions/{id}", `/catalog/revisions/${HELD_REVISION_ID}`],
-      ["GET /catalog/revisions/{id}", `/catalog/revisions/${HELD_LICENCE_REVISION_ID}`],
-      ["GET /catalog/versions", "/catalog/versions"],
-      ["GET /catalog/versions/{v}", `/catalog/versions/${version}`],
-      ["GET /catalog/filters", "/catalog/filters"],
-      ["GET /catalog/services", "/catalog/services"],
-      ["GET /catalog/services/{slug}", "/catalog/services/example-music"],
-      ["GET /catalog/services/{slug}", "/catalog/services/example-video"],
-      ["GET /catalog/lists/{list}", "/catalog/lists/protected"],
-      ["GET /catalog/lists/{list}", "/catalog/lists/no-redirect"],
-      ["GET /catalog/lists/{list}", "/catalog/lists/infra-denylist"],
-      ["GET /catalog/overrides", "/catalog/overrides"],
-      ["GET /catalog/coverage", "/catalog/coverage"],
-      ["GET /catalog/geoip", "/catalog/geoip"],
-      ["GET /catalog/geoip/lookup", "/catalog/geoip/lookup", "addr=203.0.113.5"],
-      ["GET /catalog/geoip/lookup", "/catalog/geoip/lookup", "addr=8.8.8.8"],
-    ];
-    for (const [key, path, query] of reads) {
-      const reply = await m.send(key, call("GET", path, undefined, query));
-      expect(reply.status, `${key} ${path}`).toBe(200);
-      expect(nulls(reply.body, path), `${key} ${path}`).toEqual([]);
-    }
+  const hasNull = (row: Record<string, unknown>, field: string) => expect(row[field], field).toBeNull();
+  it("sends null for a source with nothing held, no error and no count", async () => {
+    const rows = ((await get("GET /catalog/sources", "/catalog/sources")).items as Record<string, unknown>[]).filter((r) => r.state !== "held");
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) hasNull(row, "held_revision_id");
+    for (const row of rows.filter((r) => r.state === "ok")) hasNull(row, "last_error");
   });
-  it("holds no null in a service the page just made, and in a request that failed", async () => {
+  it("sends null for a node without a version, a restore source whose count is not known, and a status with nothing failed", async () => {
+    const status = await get("GET /catalog/status", "/catalog/status");
+    hasNull(status, "failed");
+    hasNull(status, "restore_owed");
+    expect((status.nodes as Record<string, unknown>[]).some((n) => n.catalog_version === null)).toBe(true);
+    expect((status.restore_sources as Record<string, unknown>[]).some((r) => r.leaves === null)).toBe(true);
+  });
+  it("sends null for the count of a revision that takes no never-proxied name with it, and for a revision not yet decided", async () => {
+    const detail = await get("GET /catalog/revisions/{id}", `/catalog/revisions/${HELD_LICENCE_REVISION_ID}`);
+    hasNull(detail, "never_proxied_leaving");
+    hasNull(detail, "decided_at");
+  });
+  it("sends null for a service without a logo or regions, and for a domain not yet checked as dead", async () => {
+    const detail = await get("GET /catalog/services/{slug}", "/catalog/services/example-chat");
+    hasNull(detail, "logo");
+    hasNull(detail, "allowed_regions");
+    const row = ((await get("GET /catalog/services", "/catalog/services")).items as Record<string, unknown>[]).find((s) => s.logo === null);
+    expect(row).toBeDefined();
+    const domain = (detail.domains as Record<string, unknown>[])[0]!;
+    hasNull(domain, "dead_since");
+    hasNull(domain, "reregistered_at");
+  });
+  it("sends null for a lookup that found a country alone", async () => {
+    const found = await get("GET /catalog/geoip/lookup", "/catalog/geoip/lookup", "addr=8.8.8.8");
+    for (const field of ["city", "asn", "network"]) hasNull(found, field);
+  });
+  it("sends a service the page just made with null logo and regions, and a failed request with its error", async () => {
     const m = mock();
     m.state.requestError = "build_failed";
     const made = await m.send("POST /catalog/services", call("POST", "/catalog/services", {slug: "new-one", category: "tools", name_en: "New One", name_fa: "جدید", domains: [{pattern: "new-one.example.com", kind: "domain"}], iranian: false, risk: false}));
     expect(made.status).toBe(201);
-    expect(nulls(made.body, "created")).toEqual([]);
+    hasNull(made.body as Record<string, unknown>, "logo");
+    hasNull(made.body as Record<string, unknown>, "allowed_regions");
     const accepted = await m.send("POST /catalog/versions:rebuild", call("POST", "/catalog/versions:rebuild", {}));
     const id = (accepted.body as {request_id: string}).request_id;
-    for (let i = 0; i < 2; i++) {
-      const row = await m.send("GET /catalog/requests/{id}", call("GET", `/catalog/requests/${id}`));
-      expect(nulls(row.body, "request")).toEqual([]);
-    }
+    const rows: Record<string, unknown>[] = [];
+    for (let i = 0; i < 2; i++) rows.push((await m.send("GET /catalog/requests/{id}", call("GET", `/catalog/requests/${id}`))).body as Record<string, unknown>);
+    hasNull(rows[0]!, "error");
+    expect(rows[1]!.error).toBe("build_failed");
   });
-  it("clears the regions of a service with an empty list, as the route does, and keeps them out of the answer", async () => {
+  it("clears the regions of a service with an empty list, as the route does, and the answer then carries null", async () => {
     const m = mock();
     m.state.services.find((s) => s.slug === "example-music")!.allowed_regions = ["IR"];
     const patched = await m.send("PATCH /catalog/services/{slug}", call("PATCH", "/catalog/services/example-music", {allowed_regions: []}));
     expect(patched.status).toBe(200);
-    expect("allowed_regions" in (patched.body as object)).toBe(false);
+    expect((patched.body as {allowed_regions: unknown}).allowed_regions).toBeNull();
   });
 });

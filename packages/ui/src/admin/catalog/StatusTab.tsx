@@ -133,7 +133,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
                       <li key={node.id} className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid={`status-node-${node.name}`} data-lag={lag}>
                         <Tech className="font-medium">{node.name}</Tech>
                         <div className="flex items-center gap-3">
-                          {node.catalog_version !== undefined ? <Tech className="text-muted text-sm">{node.catalog_version}</Tech> : null}
+                          {node.catalog_version != null ? <Tech className="text-muted text-sm">{node.catalog_version}</Tech> : null}
                           <StateChip color={lag === "current" ? "success" : lag === "behind" ? "warning" : "default"} icon={lag === "current" ? "check" : lag === "behind" ? "warning" : "info"} label={t(`status.nodes.lag.${lag}`)} />
                         </div>
                       </li>
@@ -152,7 +152,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
                     <li key={row.source} className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid={`restore-source-${row.source}`}>
                       <div className="flex min-w-0 flex-col gap-1">
                         <Tech className="font-medium">{row.source}</Tech>
-                        {row.person_only ? <p className="text-sm text-(--warning-text)">{row.leaves === undefined ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: row.leaves})}</p> : null}
+                        {row.person_only ? <p className="text-sm text-(--warning-text)">{row.leaves == null ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: row.leaves})}</p> : null}
                       </div>
                       <Button size="sm" variant="tertiary" isDisabled={status.building} onPress={() => setPending({kind: "source", row})} data-testid={`restore-source-open-${row.source}`}>
                         {t("status.restoreSources.open")}
@@ -214,7 +214,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
             </p>
             {shown.row.person_only ? (
               <p className="text-sm font-medium text-(--danger-text)" data-testid="restore-leaves">
-                {shown.row.leaves === undefined ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: shown.row.leaves})}
+                {shown.row.leaves == null ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: shown.row.leaves})}
               </p>
             ) : null}
           </>
