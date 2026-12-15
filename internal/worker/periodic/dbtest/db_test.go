@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/periodic"
 )
@@ -833,5 +834,35 @@ func TestFeedbackSweepDeletesOnlyOldAnsweredItemsOfEachTenant(t *testing.T) {
 		if left(kept) != 1 {
 			t.Errorf("%s went", kept)
 		}
+	}
+}
+
+// One tenant's transaction must delete that tenant's rows only. The worker's policies on feedback_items are permissive (it may read every row
+// and delete every answered one), and Postgres ORs them with tenant_isolation, so only the tenant predicate of the statement keeps tenant A's
+// sweep off tenant B's rows (P7B5-r1-4). The whole job cannot show it: it visits both tenants and ends with both swept.
+func TestFeedbackSweepOfOneTenantLeavesTheOtherTenantsRows(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+	r.env.Exec(t, `DELETE FROM ctrlz.feedback_items`)
+	for _, tn := range []any{a.Tenant, b.Tenant} {
+		r.env.Exec(t, `INSERT INTO ctrlz.feedback_items (tenant_id, kind, body, status, created_at, updated_at)
+			VALUES ($1, 'contact', 'old answered', 'replied', now() - interval '500 days', now() - interval '500 days')`, tn)
+	}
+	var swept int
+	err := r.env.Worker(t).WithTenant(r.env.Ctx, a.Tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
+		swept, err = tx.FeedbackSweep(time.Now().Add(-periodic.FeedbackKeep), 100)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swept != 1 {
+		t.Fatalf("tenant A's sweep deleted %d rows, want 1", swept)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.feedback_items WHERE tenant_id = $1`, a.Tenant); n != 0 {
+		t.Errorf("tenant A kept %d answered rows", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.feedback_items WHERE tenant_id = $1`, b.Tenant); n != 1 {
+		t.Errorf("tenant A's sweep left tenant B %d rows, want 1", n)
 	}
 }

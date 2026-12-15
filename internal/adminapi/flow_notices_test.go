@@ -53,6 +53,7 @@ func (r *rig) visibleTo(t *testing.T, tenant uuid.UUID) []string {
 func TestAnnouncementLifecycle(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
+	r.clearNoticeSeed(t)
 
 	// Validation: a start in the past, an end before the start, a plan with no plan_id, a tenant id on an "all".
 	b.post("/announcements", annBody("all", map[string]any{"starts_at": ts(-2 * time.Hour)})).want(422, "validation_failed")
@@ -132,6 +133,7 @@ func TestAnnouncementLifecycle(t *testing.T) {
 func TestAnnouncementLimit(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
+	r.clearNoticeSeed(t)
 	for i := 0; i < 20; i++ {
 		r.env.Exec(t, `INSERT INTO ctrlz.announcements (audience, body, title, severity, banner) VALUES ('all', $1, 't', 'info', true)`, fmt.Sprintf("seed %d", i))
 	}
@@ -146,6 +148,7 @@ func TestAnnouncementLimit(t *testing.T) {
 func TestAnnouncementReachAndPlanDelivery(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
+	r.clearNoticeSeed(t)
 	a, c := r.newOTUser(t, b), r.newOTUser(t, b)
 	var planA, planB uuid.UUID
 	r.env.Scan(t, `SELECT plan_id FROM ctrlz.tenants WHERE id = $1`, []any{a.Tenant}, &planA)
@@ -224,8 +227,9 @@ func TestMaintenanceBanner(t *testing.T) {
 	if !got.Analytics || got.Active || got.TextFa == "" {
 		t.Fatalf("expired = %+v", got)
 	}
-	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'settings.maintenance'`); n != 3 {
-		t.Fatalf("%d maintenance audit rows, want 3", n)
+	// Two saves were written: the refused ones and the direct UPDATE of the table above leave no audit row.
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'settings.maintenance'`); n != 2 {
+		t.Fatalf("%d maintenance audit rows, want 2", n)
 	}
 }
 
@@ -262,6 +266,7 @@ func fbPath(tenant, id uuid.UUID) string {
 func TestFeedbackInboxStatusAndReply(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
+	r.clearNoticeSeed(t)
 	a, c := r.newOTUser(t, b), r.newOTUser(t, b)
 	fa := r.newFeedback(t, a.Tenant, "false_positive", strings.Repeat("long ", 80))
 	fc := r.newFeedback(t, c.Tenant, "contact", "from C")

@@ -159,6 +159,10 @@
         "title": "An address was suspended",
         "text": "An address of one of your Endpoints was suspended by support, so it no longer identifies your devices. Contact support."
       },
+      "feedback_replied": {
+        "title": "We answered your message",
+        "text": "Support replied to a message you sent. Open Support to read the answer."
+      },
       "ip_claim_linked": {
         "title": "A network was linked to an Endpoint",
         "text": "The address {address} was linked to one of your Endpoints on {when}. If you did not open the link from that network, delete the address on the Endpoint's page and make a New link."

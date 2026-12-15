@@ -389,6 +389,9 @@
   },
   "fieldErrors": {
     "refused": "This value was not accepted.",
+    "before_start": "The end must come after the start.",
+    "in_the_past": "This time has already passed.",
+    "too_far": "This is more than a year ahead.",
     "after_to": "The start must come before the end.",
     "window_too_long": "This window is longer than the counts allow. Choose a shorter one.",
     "same_node": "Choose two different nodes.",
@@ -784,7 +787,8 @@
         "global_pair": "Global pair set",
         "free_dns": "Free DNS changed",
         "domain": "Domain changed",
-        "proxy": "Proxy settings changed"
+        "proxy": "Proxy settings changed",
+        "maintenance": "Statistics banner changed"
       },
       "certificate": {
         "upload": "Certificate uploaded",
@@ -817,6 +821,15 @@
       },
       "update": {
         "class": "Update class switched or fetched now"
+      },
+      "announcement": {
+        "create": "Announcement created",
+        "update": "Announcement changed",
+        "cancel": "Announcement cancelled"
+      },
+      "feedback": {
+        "status": "Feedback moved to another state",
+        "reply": "Feedback answered"
       }
     },
     "params": {
@@ -880,6 +893,13 @@
       "version": "Version",
       "via": "Via",
       "was_expired": "Had expired",
+      "audience": "Audience",
+      "severity": "Severity",
+      "banner": "Shown as a banner",
+      "started": "Already started",
+      "from_analytics": "Was on",
+      "to_analytics": "Is on",
+      "tenant_id": "Tenant",
       "dns_changed": "DNS bind address changed",
       "proxy_changed": "Proxy bind address changed",
       "for": "For the request",

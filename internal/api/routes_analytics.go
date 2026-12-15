@@ -12,6 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -211,7 +212,10 @@ func (s *Server) GetAnalyticsStatus(ctx context.Context, _ gen.GetAnalyticsStatu
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		// Only text is lost. The pipeline state above is what the Statistics, Activity Log and Domain Test pages poll, so a failed read of the
+		// banner must not take it down: the answer goes out without the banner and the next poll tries again.
+		out.Maintenance = nil
+		s.d.Log.Warn("the maintenance banner could not be read", logattr.Enum("error_class", logattr.ErrOther))
 	}
 	return gen.GetAnalyticsStatus200JSONResponse(out), nil
 }

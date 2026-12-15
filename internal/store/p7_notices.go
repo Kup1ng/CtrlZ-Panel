@@ -105,15 +105,22 @@ func (g GlobalTx) AnnouncementLock(id uuid.UUID) (AdminAnnouncement, bool, error
 	return a, ok, err
 }
 
-// $12 is the most announcements that may be live or scheduled at once (D31). The count and the insert are one statement, so a second create
-// that runs after this one commits sees it; two that run at the same instant can both pass, which is a cap of a console that has one admin.
+// $12 is the most announcements that may be live or scheduled at once (D31). The count and the insert are one statement, and AnnouncementCreate
+// runs it only while it holds the row of maintenance_settings, so two creates are ordered: the second waits for the first's commit and its
+// count (a new statement under Read Committed) sees the row the first wrote. Only a create can raise the count (a change cannot move an ended
+// announcement back, and a cancel only lowers it), so ordering the creates is enough.
 const qAnnouncementCreate = `INSERT INTO ctrlz.announcements (audience, plan_id, tenant_id, severity, banner, title, title_en, body, body_en, starts_at, ends_at)
 SELECT $1::text, $2::uuid, $3::uuid, $4::text, $5::boolean, $6::text, $7::text, $8::text, $9::text, $10::timestamptz, $11::timestamptz
 WHERE (SELECT count(*) FROM ctrlz.announcements x WHERE x.cancelled_at IS NULL AND (x.ends_at IS NULL OR x.ends_at > now())) < $12::integer
 RETURNING ` + annColsPlain
 
 // AnnouncementCreate adds one announcement. ok is false when the cap of live and scheduled ones is reached, and nothing is written.
+// The one row of maintenance_settings is the gate of the cap: announcements has no parent row to lock, the row is the console's own settings
+// row that a save of the banner already takes first, and a create is rare, so waiting for a banner save costs nothing that matters.
 func (g GlobalTx) AnnouncementCreate(w AnnouncementWrite, cap int) (AdminAnnouncement, bool, error) {
+	if _, err := g.MaintenanceLock(); err != nil {
+		return AdminAnnouncement{}, false, err
+	}
 	a, err := scanAnnouncement(g.tx.QueryRow(g.ctx, qAnnouncementCreate, w.Audience, w.PlanID, w.TenantID, w.Severity, w.Banner, w.Title, w.TitleEN,
 		w.Body, w.BodyEN, w.StartsAt, w.EndsAt, int32(cap)))
 	ok, err := notFound(err)
@@ -387,12 +394,14 @@ func (g GlobalTx) FeedbackInbox(kind, status string, tenant uuid.UUID, after *Fe
 // ---------------------------------------------------------------------------
 // The sweep of answered feedback (8.2, D31)
 
-// The worker reads tenant_id, id, status and updated_at of feedback_items and deletes (migration 0139). Inside one tenant's transaction the
-// statement is bounded by tenant_isolation. It deletes only rows that were answered or closed, and a row that is neither is not the worker's:
-// the policy worker_feedback_sweep says so as well. Like the unblock sweep it bounds the batch by the age of the limit-th oldest row and not by
+// The worker reads tenant_id, id, status and updated_at of feedback_items and deletes (migration 0139). The statement names its tenant ($3)
+// in the DELETE and in the subselect that sets the batch bound, and does not lean on tenant_isolation: the worker's policies on this table
+// (worker_feedback_read USING (true), worker_feedback_sweep) are permissive and Postgres ORs them with tenant_isolation, so without the
+// predicate one tenant's transaction would delete, and scan, every tenant's answered rows. It deletes only rows that were answered or closed,
+// and a row that is neither is not the worker's: the policy worker_feedback_sweep says so as well. Like the unblock sweep it bounds the batch by the age of the limit-th oldest row and not by
 // a locking subselect, because the worker has no UPDATE on the table and so cannot lock a row first; nobody else deletes a feedback item, and a
 // row that old is not written (a reply or a move makes updated_at current).
-const qFeedbackSweep = `DELETE FROM ctrlz.feedback_items WHERE status IN ('replied', 'closed') AND updated_at < $1::timestamptz AND updated_at <= COALESCE((SELECT f.updated_at FROM ctrlz.feedback_items f WHERE f.status IN ('replied', 'closed') AND f.updated_at < $1::timestamptz ORDER BY f.updated_at OFFSET $2::int - 1 LIMIT 1), $1::timestamptz)`
+const qFeedbackSweep = `DELETE FROM ctrlz.feedback_items WHERE tenant_id = $3::uuid AND status IN ('replied', 'closed') AND updated_at < $1::timestamptz AND updated_at <= COALESCE((SELECT f.updated_at FROM ctrlz.feedback_items f WHERE f.tenant_id = $3::uuid AND f.status IN ('replied', 'closed') AND f.updated_at < $1::timestamptz ORDER BY f.updated_at OFFSET $2::int - 1 LIMIT 1), $1::timestamptz)`
 
 // FeedbackSweep deletes the limit oldest answered or closed items of the tenant whose last change is before cutoff, and says how many. Rows that
 // share the time of the limit-th go with it, so a batch can pass limit by that many.
@@ -400,7 +409,7 @@ func (t Tx) FeedbackSweep(cutoff time.Time, limit int) (int, error) {
 	if limit < 1 {
 		return 0, nil
 	}
-	tag, err := t.tx.Exec(t.ctx, qFeedbackSweep, cutoff, int32(limit))
+	tag, err := t.tx.Exec(t.ctx, qFeedbackSweep, cutoff, int32(limit), t.tenant)
 	if err != nil {
 		return 0, sanitize(err)
 	}

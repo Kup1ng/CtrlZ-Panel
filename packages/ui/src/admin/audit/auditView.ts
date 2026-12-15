@@ -71,6 +71,12 @@ export const AUDIT_ACTIONS = [
   "catalog.request",
   "catalog.override_add",
   "catalog.override_delete",
+  "announcement.create",
+  "announcement.update",
+  "announcement.cancel",
+  "settings.maintenance",
+  "feedback.status",
+  "feedback.reply",
 ] as const;
 
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(AUDIT_ACTIONS);
@@ -84,11 +90,11 @@ export function actionMessageKey(action: string): string | null {
 
 /** The param names that have words in the messages (internal/auth/audit json tags); any other name is shown as it came. */
 export const AUDIT_PARAM_KEYS: ReadonlySet<string> = new Set([
-  "accepted_unknown", "auto_admin", "auto_panel", "bound", "ca", "changed", "class", "cleared", "count", "credentials", "database_cleared", "dns_changed", "eab_changed", "enabled", "failed", "fetch", "fields", "for", "fragment_changed",
-  "from", "from_config_id", "from_enabled", "from_grant_width", "from_rp", "from_zone", "grace_days", "graced", "groups", "hosts_changed", "kept", "key",
+  "accepted_unknown", "audience", "auto_admin", "auto_panel", "banner", "bound", "ca", "changed", "class", "cleared", "count", "credentials", "database_cleared", "dns_changed", "eab_changed", "enabled", "failed", "fetch", "fields", "for", "fragment_changed",
+  "from", "from_analytics", "from_config_id", "from_enabled", "from_grant_width", "from_rp", "from_zone", "grace_days", "graced", "groups", "hosts_changed", "kept", "key",
   "key_number", "kind", "left", "locale", "make_global", "method", "mode", "name", "node_id", "old_dns_ip", "old_free_bind_ip", "old_free_ip", "old_proxy_ip",
-  "priority", "probe_urls", "proxy_blocked", "proxy_changed", "purpose", "qps", "reason", "renamed", "revoked_sessions", "rewritten", "rows", "rules", "size_bytes", "slot", "suspended_at_once", "tag", "to",
-  "to_enabled", "to_grant_width", "to_rp", "to_zone", "transition_days", "ttl_hours", "upstreams", "user_id", "users", "valkey_cleared", "version", "via",
+  "priority", "probe_urls", "proxy_blocked", "proxy_changed", "purpose", "qps", "reason", "renamed", "revoked_sessions", "rewritten", "rows", "rules", "severity", "size_bytes", "slot", "started", "suspended_at_once", "tag", "tenant_id", "to",
+  "to_analytics", "to_enabled", "to_grant_width", "to_rp", "to_zone", "transition_days", "ttl_hours", "upstreams", "user_id", "users", "valkey_cleared", "version", "via",
   "was_expired",
 ]);
 

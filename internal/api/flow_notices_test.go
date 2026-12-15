@@ -149,3 +149,26 @@ func TestStatusCarriesTheMaintenanceBanner(t *testing.T) {
 		t.Fatalf("an ended banner shows %+v", st.Maintenance)
 	}
 }
+
+// The banner is only text. When its read fails, the pipeline state that the Statistics, Activity Log and Domain Test pages poll must still be
+// answered, without the banner (P7B5-r1-3).
+func TestStatusSurvivesAFailedBannerRead(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	a := f.makeSession(A.Tenant, A.User)
+	f.env.Exec(t, `UPDATE ctrlz.maintenance_settings SET analytics = true, text_fa = 'متن', text_en = 'text', until_at = now() + interval '1 day'`)
+	var st struct {
+		Maintenance *struct{ Text string } `json:"maintenance"`
+	}
+	a.get("/analytics/status").want(200, "").json(&st)
+	if st.Maintenance == nil {
+		t.Fatalf("the banner is not read with the table readable")
+	}
+	// Taking the table from the tenant role makes the read fail the way a saturated pool or a broken table would, which the route must not pass on.
+	f.env.Exec(t, `REVOKE ALL ON ctrlz.maintenance_settings FROM ctrlz_tenant`)
+	st.Maintenance = nil
+	a.get("/analytics/status").want(200, "").json(&st)
+	if st.Maintenance != nil {
+		t.Fatalf("a banner that could not be read shows %+v", st.Maintenance)
+	}
+}

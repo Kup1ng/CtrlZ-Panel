@@ -253,6 +253,8 @@ func Bounds() []Bound {
 		{"maxBootstrapRetries", "retry count of a single command-line process"},
 		{"cursorMaxMicro", "range of a decoded cursor value"},
 		{"maxHomeCountries", "length of one request field, written whole under the user's own row"},
+		{"maxLiveAnnouncements", "announcements that may be live or scheduled at once (D31, 20): the count and the INSERT are one statement (qAnnouncementCreate) and GlobalTx.AnnouncementCreate runs it under the row of maintenance_settings, which it locks first, so two creates are ordered and the second counts the first's row; a change or a cancel never raises the count; the admin's own write, with no tenant request and no Won to return (TestAnnouncementCreatesAreOrdered)"},
+		{"maintenanceMaxAhead", "longest a maintenance banner may run (D31, 7 days), judged on the value in hand of one request (maintenanceShape) before the one row is written, and a banner saved with no end gets exactly this; the row is written under its own lock (MaintenanceLock), so nothing is shared that racing actors could spend"},
 		{"maxNotices", "trim of one column, read and written under the admin row locks (qAdminNoticeRows)"},
 		{"maxTransports", "length of one request field"},
 		{"MaxSafeInteger", "largest counter the API shows (2^53-1), compared with a number in hand (hubdomtest drops a result whose config_seq or catalog_version is beyond it); nothing shared that racing actors could spend"},
