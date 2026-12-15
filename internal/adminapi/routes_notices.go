@@ -442,6 +442,15 @@ func feedbackItemOut(f store.FeedbackItem) gen.AdminFeedbackItem {
 	}
 }
 
+// A cursor time outside this range cannot have come from feedbackCursor: every sort key is a creation time of this service. Postgres
+// refuses a timestamptz far outside its own range (22008) with an error that would answer 500 instead of 400, so the decoder refuses
+// it first, as internal/api does for the tenant cursors (tenant-r1-5, P7B5-r3-1). 946684800000000 is 2000-01-01T00:00:00Z and
+// 7258118400000000 is 2200-01-01T00:00:00Z.
+const (
+	cursorMinMicro int64 = 946684800000000
+	cursorMaxMicro int64 = 7258118400000000
+)
+
 // feedbackCursor is the sort key of the inbox as a cursor: the creation time, the tenant and the id. The time is the Unix
 // microsecond count (what the column holds, so nothing is lost), not RFC 3339 text: that text with two UUIDs encodes to 135 to
 // 139 characters, over the 128 the Cursor parameter allows, so the validator answered bad_request to the cursor the route had
@@ -452,7 +461,7 @@ func feedbackCursor(c *string) (*store.FeedbackInboxKey, error) {
 		return nil, err
 	}
 	micros, err := strconv.ParseInt(p[0], 10, 64)
-	if err != nil {
+	if err != nil || micros < cursorMinMicro || micros > cursorMaxMicro {
 		return nil, httpx.BadRequest()
 	}
 	at := time.UnixMicro(micros).UTC()

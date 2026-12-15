@@ -2848,7 +2848,7 @@ export interface paths {
         };
         /**
          * The feedback inbox (p7-admin-ops 8.2)
-         * @description Newest first. A row holds the kind, the state and the first 200 characters of the message. Errors: `validation_failed`.
+         * @description Newest first. A row holds the kind, the state and the first 200 characters of the message. A value outside an enum or a cursor that does not decode is 400 `bad_request` from the validator.
          */
         get: operations["listAdminFeedback"];
         put?: never;
@@ -2874,7 +2874,7 @@ export interface paths {
         /**
          * Move a feedback item between states (p7-admin-ops 8.2)
          * @description `new` to `read`; `new`, `read` and `replied` to `closed`; `closed` to `read`. Only a reply makes `replied`. `updated_at` is the one the page read;
-         *     another value, or another move, is 409. Errors: `not_found`, `conflict`, `validation_failed`.
+         *     another value, or another move, is 409. Errors: `not_found`, `conflict`.
          */
         put: operations["setFeedbackStatus"];
         post?: never;
@@ -2896,7 +2896,7 @@ export interface paths {
         /**
          * Answer a feedback item (p7-admin-ops 8.2)
          * @description Allowed in every state. Sets `admin_reply`, `replied_at` and `replied`, and tells the tenant with a link to `/support`. `updated_at` is the one
-         *     the page read; another value is 409. Errors: `not_found`, `conflict`, `validation_failed`.
+         *     the page read; another value is 409. Errors: `not_found`, `conflict`.
          */
         post: operations["replyFeedback"];
         delete?: never;

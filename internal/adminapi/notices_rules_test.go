@@ -2,12 +2,15 @@ package adminapi
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -204,10 +207,9 @@ func TestNormalizeNewlines(t *testing.T) {
 }
 
 // TestFeedbackCursorFitsTheCursorParameter: the cursor the inbox hands out comes back in the same parameter, which the schema bounds to 128
-// characters. The widest key (a nanosecond-looking time cannot occur, the column holds microseconds, but the far end of the range is tried)
-// must fit and decode to the same key.
+// characters. The far end of the accepted range (the column holds microseconds) must fit and decode to the same key.
 func TestFeedbackCursorFitsTheCursorParameter(t *testing.T) {
-	at := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+	at := time.UnixMicro(cursorMaxMicro).UTC()
 	tenant, id := uuid.New(), uuid.New()
 	c := encodeKey(strconv.FormatInt(at.UnixMicro(), 10), tenant.String(), id.String())
 	if len(c) > 128 {
@@ -216,5 +218,37 @@ func TestFeedbackCursorFitsTheCursorParameter(t *testing.T) {
 	k, err := feedbackCursor(&c)
 	if err != nil || k == nil || !k.At.Equal(at) || k.Tenant != tenant || k.ID != id {
 		t.Fatalf("round trip = %+v, %v", k, err)
+	}
+}
+
+// TestFeedbackCursorRefusesATimeOutsideItsRange: a count Postgres cannot store as a timestamptz is 400 bad_request here, not a 500 from
+// the statement (P7B5-r3-1). The two ends are in, the first count past each is out, and so are the extremes of int64 and a non-number.
+func TestFeedbackCursorRefusesATimeOutsideItsRange(t *testing.T) {
+	tenant, id := uuid.New().String(), uuid.New().String()
+	for micros, ok := range map[string]bool{
+		strconv.FormatInt(cursorMinMicro, 10):   true,
+		strconv.FormatInt(cursorMaxMicro, 10):   true,
+		strconv.FormatInt(cursorMinMicro-1, 10): false,
+		strconv.FormatInt(cursorMaxMicro+1, 10): false,
+		"9223372036854775807":                   false,
+		"-9223372036854775808":                  false,
+		"-1":                                    false,
+		"9223372036854775808":                   false,
+		"x":                                     false,
+	} {
+		c := encodeKey(micros, tenant, id)
+		k, err := feedbackCursor(&c)
+		if ok && (err != nil || k == nil) {
+			t.Errorf("%s was refused: %v", micros, err)
+		}
+		if !ok && (err == nil || k != nil) {
+			t.Errorf("%s was accepted: %+v", micros, k)
+		}
+		if !ok && err != nil {
+			var pe *httpx.Error
+			if !errors.As(err, &pe) || pe.Status != http.StatusBadRequest {
+				t.Errorf("%s gave %v, want 400", micros, err)
+			}
+		}
 	}
 }
