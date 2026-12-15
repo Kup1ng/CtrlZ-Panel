@@ -781,9 +781,12 @@ type AdminUsersQuery struct {
 	Erasing bool
 	// Sort is created_desc (the default), created_asc or last_login_desc.
 	Sort string
-	// After is the id of the last row of the previous page; a keyset over the sort order, so no time or count is carried in a cursor.
+	// After is the id of the last row of the previous page; a keyset over the sort order, so no count is carried in a cursor.
 	After uuid.UUID
-	Limit int
+	// AfterLogin is the last_login_at of that row (nil: it never signed in), read by the last_login_desc order only. The key travels in the cursor and is
+	// not looked up again, so a row that was purged or signed in between two requests cannot end or repeat the list.
+	AfterLogin *time.Time
+	Limit      int
 }
 
 // adminHeldSQL is "held" in the sense of 5.1: the tenant is held, or one Endpoint is, or one claim is suspended.
@@ -809,13 +812,13 @@ WHERE ($1::text = '' OR starts_with(u.phone_e164, $1))
   AND (NOT $6::boolean OR t.status = 'deleting')
   AND `
 
-// The three orders, each a keyset over the id of the last row so a cursor is one uuid. A user that never signed in sorts after every one
-// that did, and the id breaks ties, so the order is total.
+// The three orders, each a keyset. The first two are over the id of the last row. last_login_desc is over (last_login_at, id) of the last row, both
+// carried in the cursor. A user that never signed in sorts after every one that did, and the id breaks ties, so the order is total.
 const (
 	qAdminUsersNewest = adminUsersSelect + `($7::uuid IS NULL OR u.id < $7) ORDER BY u.id DESC LIMIT $8`
 	qAdminUsersOldest = adminUsersSelect + `($7::uuid IS NULL OR u.id > $7) ORDER BY u.id ASC LIMIT $8`
 	qAdminUsersLogin  = adminUsersSelect + `($7::uuid IS NULL OR (COALESCE(u.last_login_at, '-infinity'::timestamptz), u.id) <
-    (SELECT COALESCE(k.last_login_at, '-infinity'::timestamptz), k.id FROM ctrlz.users k WHERE k.id = $7))
+    (COALESCE($9::timestamptz, '-infinity'::timestamptz), $7))
 ORDER BY COALESCE(u.last_login_at, '-infinity'::timestamptz) DESC, u.id DESC LIMIT $8`
 )
 
@@ -835,7 +838,7 @@ func (g GlobalTx) AdminUsersPage(q AdminUsersQuery) ([]AdminUserRow, error) {
 	case "created_asc":
 		rows, err = g.tx.Query(g.ctx, qAdminUsersOldest, args...)
 	case "last_login_desc":
-		rows, err = g.tx.Query(g.ctx, qAdminUsersLogin, args...)
+		rows, err = g.tx.Query(g.ctx, qAdminUsersLogin, append(args[:8:8], q.AfterLogin)...)
 	default:
 		rows, err = g.tx.Query(g.ctx, qAdminUsersNewest, args...)
 	}

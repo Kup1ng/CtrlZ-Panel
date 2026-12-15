@@ -32,7 +32,12 @@ func (s *Server) ListUsers(ctx context.Context, req gen.ListUsersRequestObject) 
 		q.Plan = uuid.UUID(*req.Params.PlanId)
 	}
 	var err error
-	if q.After, err = uuidCursor(req.Params.Cursor); err != nil {
+	if q.Sort == "last_login_desc" {
+		q.After, q.AfterLogin, err = loginCursor(req.Params.Cursor)
+	} else {
+		q.After, err = uuidCursor(req.Params.Cursor)
+	}
+	if err != nil {
 		return nil, err
 	}
 	limit := pageLimit(req.Params.Limit)
@@ -45,7 +50,12 @@ func (s *Server) ListUsers(ctx context.Context, req gen.ListUsersRequestObject) 
 		}
 		if len(rows) > limit {
 			rows = rows[:limit]
-			out.NextCursor = ptr(encodeKey(rows[len(rows)-1].UserID.String()))
+			last := rows[len(rows)-1]
+			if q.Sort == "last_login_desc" {
+				out.NextCursor = ptr(loginCursorOf(last.UserID, last.LastLoginAt))
+			} else {
+				out.NextCursor = ptr(encodeKey(last.UserID.String()))
+			}
 		}
 		for _, r := range rows {
 			out.Items = append(out.Items, gen.AdminUserRow{
@@ -102,7 +112,7 @@ func (s *Server) CreateUser(ctx context.Context, req gen.CreateUserRequestObject
 			if known, err := g.AdminPlanExists(plan); err != nil {
 				return err
 			} else if !known {
-				return errValidation("plan_id", "unknown")
+				return httpx.NotFound() // the contract says not_found: the plan is a thing the admin names, not a field value that is malformed
 			}
 		}
 		r, ok, err := g.CreateUser(e164, hash, locale)

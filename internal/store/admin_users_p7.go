@@ -156,14 +156,18 @@ func (t Tx) AdminTenantCoreRead() (AdminTenantCore, bool, error) {
 	return c, ok, err
 }
 
-// LimitKeys are the eleven limits of a plan in the order a page shows them (the PlanLimitKey of the admin document).
-var LimitKeys = [11]string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
-	"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+// LimitKeys are the eleven limits of a plan in the order a page shows them (the PlanLimitKey of the admin document). A function and not a
+// package variable, so no caller can change the list for the others; each call returns a fresh slice.
+func LimitKeys() []string {
+	return []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+}
 
-// AdminLimits are the plan's value and the tenant's own override for each of the eleven limits, in LimitKeys order. A nil override follows the plan.
+// AdminLimits are the plan's value and the tenant's own override for each of the eleven limits, in LimitKeys order. A nil override follows the
+// plan. Slices of eleven and not arrays, so a copy of the struct does not copy the limits.
 type AdminLimits struct {
-	Plan      [11]int
-	Overrides [11]*int
+	Plan      []int
+	Overrides []*int
 }
 
 const qAdminTenantLimits = `SELECT p.max_profiles, p.max_endpoints, p.max_clients_per_endpoint, p.max_authorized_ips, p.max_api_tokens, p.max_rules_per_request,
@@ -177,8 +181,9 @@ WHERE t.id = $1`
 
 // AdminTenantLimits reads the plan of the tenant beside the overrides.
 func (t Tx) AdminTenantLimits() (AdminLimits, error) {
-	var l AdminLimits
-	dest := make([]any, 0, 22)
+	n := len(LimitKeys())
+	l := AdminLimits{Plan: make([]int, n), Overrides: make([]*int, n)}
+	dest := make([]any, 0, 2*n)
 	for i := range l.Plan {
 		dest = append(dest, &l.Plan[i])
 	}

@@ -113,10 +113,17 @@ func TestAdminTenantStatementsAreTenantScoped(t *testing.T) {
 		[]uuid.UUID{f.A.Tenant, f.B.Tenant}); err != nil {
 		t.Fatal(err)
 	}
+	// The hold is a transaction of its own: a transaction takes its rows in the order of internal/lockrank (profiles before endpoints) and the
+	// checker counts a statement that finds no row, so a hold followed by an unlock in one transaction is a violation the routes never commit.
 	if err := admin.WithTenant(f.ctx, f.A.Tenant, store.TxOpts{}, func(tx store.Tx) error {
 		if _, found, err := tx.AdminEndpointHold(f.B.Endpoint, true); err != nil || found {
 			t.Errorf("hold of tenant B's Endpoint from tenant A: found %v, %v", found, err)
 		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.WithTenant(f.ctx, f.A.Tenant, store.TxOpts{}, func(tx store.Tx) error {
 		if _, found, err := tx.AdminProfileUnlock(f.B.Profile); err != nil || found {
 			t.Errorf("unlock of tenant B's profile from tenant A: found %v, %v", found, err)
 		}

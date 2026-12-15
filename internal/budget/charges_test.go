@@ -62,7 +62,7 @@ var scopeWrappers = map[string][]string{
 var genericEntryPoints = map[string]bool{
 	"Charge": true, "ChargeProof": true, "Clear": true, "Refund": true, "Counted": true,
 	// Not request paths: the console command and the wiring.
-	"Unlock": true, "WithRefund": true, "WithCeilingHook": true, "WithRefusalHook": true,
+	"Unlock": true, "UnlockOwner": true, "OwnerScopeCount": true, "WithRefund": true, "WithCeilingHook": true, "WithRefusalHook": true,
 }
 
 // alsoSpent lists a subject-keyed scope that a route spends and does not declare in Verifies. Each is a

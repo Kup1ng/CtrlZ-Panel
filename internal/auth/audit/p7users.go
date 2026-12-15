@@ -165,7 +165,7 @@ func p7UserEvents() []AdminEvent {
 
 // ThrottleCleared is the tenant's own record that an operator cleared the login throttle of the account from the host (`ctrlz unlock-user`,
 // p7-admin-ops 5.8). It is a tenant event, not an admin one: the command runs on the host with no admin session, and the tenant's trail is
-// where the owner of a locked-out account looks. Scopes is how many throttle keys were reset, and nothing names the number or the user.
+// where the owner of a locked-out account looks. Scopes is how many throttle keys the command asked to reset, and nothing names the number or the user.
 type ThrottleCleared struct {
 	Scopes int `json:"scopes"`
 }

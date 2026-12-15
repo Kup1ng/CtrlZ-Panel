@@ -73,16 +73,17 @@ func runUnlockUser(ctx context.Context, env Env, args []string) error {
 	if !found {
 		return errors.New("no such account")
 	}
-	n, clearErr := throttle.NewUser(t.Store.Auth(), t.Keys).UnlockOwner(ctx, throttle.Who{Phone: owner.Phone, User: owner.ID, Tenant: tenant})
-	// The row is written whatever the clear did: the scopes are reset one by one, so a command that failed half way has still changed what
-	// locks the user out, and a clear that leaves no trace is the hole the audit exists to close (rule console-state-change-is-audited).
+	svc := throttle.NewUser(t.Store.Auth(), t.Keys)
+	// The row comes first and the clear only follows a row that committed: the scopes are reset one by one outside any transaction, so a row
+	// written after them could be lost to a crash or a lost connection between the two and leave a lock-out lifted with no trace, which is the
+	// hole the audit exists to close (rule console-state-change-is-audited). A clear that then fails half way still has its row.
 	auditErr := t.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
-		return audit.Tenant(tx, uuid.Nil, netip.Addr{}, audit.ThrottleCleared{Scopes: n})
+		return audit.Tenant(tx, uuid.Nil, netip.Addr{}, audit.ThrottleCleared{Scopes: svc.OwnerScopeCount()})
 	})
 	if auditErr != nil {
-		return errors.New("the throttle clear could not be recorded in the account's audit log")
+		return errors.New("the throttle clear could not be recorded in the account's audit log, so nothing was cleared")
 	}
-	if clearErr != nil {
+	if _, clearErr := svc.UnlockOwner(ctx, throttle.Who{Phone: owner.Phone, User: owner.ID, Tenant: tenant}); clearErr != nil {
 		// The lock-out itself is not cleared (or not all of it): that is a failed unlock. No error text: it may name a key.
 		return errors.New("the login throttle could not be cleared")
 	}

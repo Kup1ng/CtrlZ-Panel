@@ -48,6 +48,12 @@ func (s *Server) tenantTx(ctx context.Context, tenant uuid.UUID, fn func(store.T
 	return adminError(s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, fn))
 }
 
+// tenantRead is tenantTx for a GET: the support page is read in a read-only transaction, so a write added to the view later is refused by
+// the database and not found in review (5.10).
+func (s *Server) tenantRead(ctx context.Context, tenant uuid.UUID, fn func(store.Tx) error) error {
+	return adminError(s.d.Store.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, fn))
+}
+
 // auditTenant writes the chained audit row of an act in the tenant's own transaction, so the act cannot commit without it.
 func (s *Server) auditTenant(tx store.Tx, admin uuid.UUID, ev audit.AdminEvent) error {
 	_, err := audit.Admin(audit.OnTenant(tx), s.now(), admin, httpx.ClientIPFrom(tx.Context()), ev)
@@ -72,7 +78,7 @@ func tenantStateOrNotFound(tx store.Tx) error {
 // GetTenant is the support page of one account (5.1): facts and counts, no name of anything the tenant made but its locked profiles.
 func (s *Server) GetTenant(ctx context.Context, req gen.GetTenantRequestObject) (gen.GetTenantResponseObject, error) {
 	var view gen.TenantView
-	err := s.tenantTx(ctx, uuid.UUID(req.TenantId), func(tx store.Tx) error {
+	err := s.tenantRead(ctx, uuid.UUID(req.TenantId), func(tx store.Tx) error {
 		v, err := s.tenantView(tx)
 		view = v
 		return err
@@ -130,13 +136,13 @@ func (s *Server) tenantView(tx store.Tx) (gen.TenantView, error) {
 		AdminHold: core.AdminHold, CreatedAt: core.CreatedAt.UTC(), LastLoginAt: utcPtr(core.LastLoginAt), Locale: gen.LocaleCode(core.Locale),
 		PhoneE164: core.Phone, PlanId: core.PlanID, PlanName: core.PlanName, Status: gen.TenantViewStatus(core.Status), OpenFeedback: feedback,
 		Claims: []gen.AdminIpClaim{}, Endpoints: []gen.AdminEndpointRow{}, Events: []gen.TenantAdminEvent{}, LockedProfiles: []gen.LockedProfileRow{},
-		Limits: make([]gen.LimitUsage, 0, len(store.LimitKeys)),
+		Limits: make([]gen.LimitUsage, 0, len(store.LimitKeys())),
 		Security: gen.TenantSecurityFacts{
 			EnforcePasskey: core.Enforce, LivePasskeys: sec.LivePasskeys, LiveSessions: sec.LiveSessions, LiveApiTokens: usage["max_api_tokens"],
 			OneTimePasswordExpiresAt: utcPtr(core.OneTimeExpiresAt), PasswordSet: usage["password_set"] > 0, TotpEnabled: core.TOTPOn,
 		},
 	}
-	for i, key := range store.LimitKeys {
+	for i, key := range store.LimitKeys() {
 		lu := gen.LimitUsage{Key: gen.PlanLimitKey(key), Limit: limits.Plan[i]}
 		if o := limits.Overrides[i]; o != nil {
 			lu.Limit, lu.Custom, v.HasOverrides = *o, true, true
@@ -308,7 +314,7 @@ func (s *Server) ActivateTenant(ctx context.Context, req gen.ActivateTenantReque
 	return gen.ActivateTenant200JSONResponse(view), nil
 }
 
-// SetEndpointHold is POST /tenants/{tenant_id}/endpoints/{endpoint_id}:hold. The Endpoint is looked up under the tenant of the path.
+// SetEndpointHold is PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold. The Endpoint is looked up under the tenant of the path.
 func (s *Server) SetEndpointHold(ctx context.Context, req gen.SetEndpointHoldRequestObject) (gen.SetEndpointHoldResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()

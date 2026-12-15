@@ -2505,7 +2505,7 @@ export interface paths {
         /**
          * Make a new link for a pending or expired invite (p7-admin-ops 5.6)
          * @description Revokes the invite and makes one for the same phone in one transaction. The link is in this response and nowhere else. Errors: `not_found`,
-         *     `conflict`.
+         *     `conflict`, `phone_unavailable` (the number has an account since the invite was made; the old link stays live).
          */
         post: operations["renewInvite"];
         delete?: never;

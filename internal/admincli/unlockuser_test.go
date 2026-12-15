@@ -28,12 +28,13 @@ func TestUnlockUser(t *testing.T) {
 	}
 	svc := throttle.NewUser(st.Auth(), ring)
 	ctx := reqledger.With(context.Background())
-	ip := netip.MustParseAddr("203.0.113.9")
+	// The lock-out is the phone-only scope (login_phone, 20 an hour), which is what the command clears. Hits from one address stop at the
+	// phone-and-network scope after five, which the command leaves (it ends by its window), so each hit comes from a network of its own.
 	lock := func(phone string) {
 		t.Helper()
 		var tm *throttle.TooManyError
-		for i := 0; i < 30; i++ {
-			if err := svc.LoginHits(ctx, phone, ip); errors.As(err, &tm) {
+		for i := 0; i < 40; i++ {
+			if err := svc.LoginHits(ctx, phone, netip.AddrFrom4([4]byte{203, 0, byte(i), 9})); errors.As(err, &tm) {
 				return
 			}
 		}

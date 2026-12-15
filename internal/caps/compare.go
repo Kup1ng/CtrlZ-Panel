@@ -159,7 +159,7 @@ func LimitStatements() []LimitStatement {
 		{"qAnalyticsPlan", "internal/store", "0c0bc2ff7839fb73", "reads the tenant's number of Real-Time places so that opening a stream can count the open ones in the api's memory against it (P5 8.3); it compares nothing in SQL, the places are spent by admission and not by a counter row"},
 		{"qAdminUsersNewest", "internal/store", "6303849042853ac6", "GET /users: says whether the tenant has an override (any of its limit columns is set) for the has_overrides mark of a row; compares nothing (P7 5.1)"},
 		{"qAdminUsersOldest", "internal/store", "cc5951103b0212db", "the same list in the other order"},
-		{"qAdminUsersLogin", "internal/store", "7b0a4536a1660118", "the same list in the order of the last login"},
+		{"qAdminUsersLogin", "internal/store", "a57c1ffb9ef22b38", "the same list in the order of the last login"},
 		{"qAdminTenantLimits", "internal/store", "c3ac7ddc85a9d5e9", "GET /tenants/{id}: reads the plan's eleven limits and the tenant's eleven overrides for the support page; the used count is a database function and nothing is compared or spent here (P7 5.1)"},
 		{"qCompilerTenant", "internal/store", "dac278b07b043f35", "reads the effective per-Endpoint client cap (the tenant override, else its plan's value) for the compiler to write into each record (P4 6.2); enforces nothing, the cap is spent by Tx.ClientInsert"},
 	}

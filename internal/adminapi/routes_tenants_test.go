@@ -88,7 +88,7 @@ func TestSuspendActivateFlow(t *testing.T) {
 	}
 	// Unknown tenant, bad reason: 404 and 422, nothing written.
 	b.post(tpath(uuid.New(), ":suspend"), act()).want(404, "")
-	b.post(tpath(u.Tenant, ":suspend"), map[string]any{"reason": "because"}).want(422, "")
+	b.post(tpath(u.Tenant, ":suspend"), map[string]any{"reason": "because"}).want(400, "bad_request") // an enum of the schema: refused before the handler
 }
 
 // TestActivateRefusedWhileNumbersAreUnsettled is 5.2's phone_unsettled: the seeded tenants carry a number to settle after a restore.
@@ -114,7 +114,7 @@ func TestEndpointHoldFlowAndTenantScope(t *testing.T) {
 	b, _ := r.admin(t)
 	a, bb := r.env.A, r.env.B
 	hold := func(tn uuid.UUID, ep uuid.UUID, held bool) *aresp {
-		return b.post(tpath(tn, "/endpoints/"+ep.String()+"/hold"), map[string]any{"held": held, "reason": "abuse", "note": noteBody})
+		return b.put(tpath(tn, "/endpoints/"+ep.String()+"/hold"), map[string]any{"held": held, "reason": "abuse", "note": noteBody})
 	}
 	held := func(ep uuid.UUID) bool {
 		var h bool
@@ -599,15 +599,14 @@ func TestCreateUserWithPlan(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	var plan uuid.UUID
-	r.env.Scan(t, `SELECT id FROM ctrlz.plans WHERE NOT is_default ORDER BY id LIMIT 1`, nil, &plan)
-	if plan == uuid.Nil {
-		r.env.Scan(t, `INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
-		  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
-		  SELECT 'b2-test-plan', max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
-		  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims FROM ctrlz.plans WHERE is_default RETURNING id`, nil, &plan)
-	}
+	// A second plan with the default plan's limits. The seed holds the default only, so there is nothing to look up first: a lookup that finds
+	// no row fails the scan, and an insert that follows it never runs.
+	r.env.Scan(t, `INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
+	  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
+	  SELECT 'b2-test-plan', max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
+	  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims FROM ctrlz.plans WHERE is_default RETURNING id`, nil, &plan)
 	before := r.count(t, `SELECT count(*) FROM ctrlz.tenants`)
-	b.post("/users", map[string]any{"phone": nextPhone(), "plan_id": uuid.NewString()}).want(422, "")
+	b.post("/users", map[string]any{"phone": nextPhone(), "plan_id": uuid.NewString()}).want(404, "not_found")
 	if r.count(t, `SELECT count(*) FROM ctrlz.tenants`) != before {
 		t.Fatal("a user with an unknown plan was made")
 	}
@@ -708,4 +707,32 @@ func TestInviteRenewAndStates(t *testing.T) {
 	}
 	b.post("/invites/"+used+":renew", nil).want(409, "conflict")
 	refused(t, b.get("/invites?state=weird"))
+}
+
+// TestUserListByLoginKeepsItsPlaceWhenTheCursorRowChanges is 5.1's last_login_desc order: the cursor carries the key of the last row, so the
+// row it names changing its last sign-in (or being purged) between two requests neither ends the list nor repeats a row.
+func TestUserListByLoginKeepsItsPlaceWhenTheCursorRowChanges(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	u := r.newOTUser(t, b)
+	r.env.Exec(t, `UPDATE ctrlz.users SET last_login_at = now() - interval '3 days' WHERE id = $1`, r.env.A.User)
+	r.env.Exec(t, `UPDATE ctrlz.users SET last_login_at = now() - interval '2 days' WHERE id = $1`, r.env.B.User)
+	r.env.Exec(t, `UPDATE ctrlz.users SET last_login_at = now() - interval '1 day' WHERE id = $1`, u.User)
+	var page struct {
+		Items []struct {
+			UserID string `json:"user_id"`
+		} `json:"items"`
+		Next string `json:"next_cursor"`
+	}
+	b.get("/users?sort=last_login_desc&limit=1").want(200, "").json(&page)
+	if len(page.Items) != 1 || page.Items[0].UserID != u.User.String() || page.Next == "" {
+		t.Fatalf("the first page is %+v, want the user who signed in last", page)
+	}
+	// The row of the cursor loses its sign-in time before the next request: a cursor that looked the row up again would now sort it last.
+	r.env.Exec(t, `UPDATE ctrlz.users SET last_login_at = NULL WHERE id = $1`, u.User)
+	b.get("/users?sort=last_login_desc&limit=1&cursor="+page.Next).want(200, "").json(&page)
+	if len(page.Items) != 1 || page.Items[0].UserID != r.env.B.User.String() {
+		t.Fatalf("the second page is %+v, want tenant B's user", page)
+	}
+	b.get("/users?sort=last_login_desc&cursor="+encodeKey("not-a-uuid", "-")).want(400, "bad_request")
 }

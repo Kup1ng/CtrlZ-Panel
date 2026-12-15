@@ -258,12 +258,12 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		}, func() *aresp { return e.b.post("/tenants/"+tenantB()+":activate", e.act()) }),
 		"setEndpointHold": e.changes(200, func(w isolation.Who) { e.login() },
 			func() *aresp {
-				return e.b.post("/tenants/"+tenantB()+"/endpoints/"+r.env.B.Endpoint.String()+"/hold", map[string]any{"held": true, "reason": "test", "note": "iso"})
+				return e.b.put("/tenants/"+tenantB()+"/endpoints/"+r.env.B.Endpoint.String()+"/hold", map[string]any{"held": true, "reason": "test", "note": "iso"})
 			}),
 		"resetUser": e.changes(200, func(w isolation.Who) {
 			e.login()
 			// A passkey for the user, which a passkeys reset takes (a reset needs something to take).
-			r.env.Exec(t, `INSERT INTO ctrlz.webauthn_credentials (tenant_id, user_id, credential_id, public_key, rp_id) VALUES ($1, $2, convert_to('iso-pk-' || $1::text, 'UTF8'), '\x01'::bytea, 'example.test')`,
+			r.env.Exec(t, `INSERT INTO ctrlz.webauthn_credentials (tenant_id, user_id, credential_id, public_key, rp_id) VALUES ($1, $2, convert_to('iso-pk-' || gen_random_uuid()::text, 'UTF8'), '\x01'::bytea, 'example.test')`,
 				e.of(w).Tenant, e.of(w).User)
 		}, func() *aresp {
 			return e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+":reset", map[string]any{"kind": "passkeys", "reason": "support", "note": "iso"})
