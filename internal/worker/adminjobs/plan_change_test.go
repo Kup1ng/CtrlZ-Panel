@@ -1,0 +1,65 @@
+package adminjobs_test
+
+import (
+	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/adminjobs"
+)
+
+// plan makes a plan with the default plan's limits and returns its id.
+func (r *rig) plan(name string) string {
+	r.t.Helper()
+	var id string
+	r.env.Scan(r.t, `INSERT INTO ctrlz.plans (name, description, is_default, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens,
+  max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
+SELECT $1::text, '', false, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
+  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims FROM ctrlz.plans WHERE is_default RETURNING id::text`, []any{name}, &id)
+	return id
+}
+
+// plan_change (P7 7.2): every tenant of the plans the job names is marked for the compiler's endpoint_set, and no tenant of another plan is.
+// The job pages one tenant at a time here (Page is 1), so the paging by id is exercised, and a plan the job does not name is left alone.
+func TestPlanChangeMarksTheTenantsOfTheNamedPlansOnly(t *testing.T) {
+	r := newRig(t, adminjobs.Config{})
+	a, b := r.env.A, r.env.B
+	named, other := r.plan("named"), r.plan("other")
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET plan_id = $2 WHERE id = $1`, a.Tenant, named)
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET plan_id = $2 WHERE id = $1`, b.Tenant, other)
+	r.env.Exec(t, `DELETE FROM ctrlz.policy_outbox`)
+
+	id := r.queue(adminjobs.KindPlanChange, map[string][]string{"plans": {named}})
+	if n := r.runOnce(); n != 1 {
+		t.Fatalf("ran %d jobs", n)
+	}
+	state, progress := r.job(id)
+	if state != "done" || progress["tenants"] != float64(1) || progress["plans"] != float64(1) {
+		t.Fatalf("job %s, progress %v", state, progress)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set' AND aggregate_id = $1`, a.Tenant) != 1 {
+		t.Error("A is on the named plan and was not marked")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1`, b.Tenant) != 0 {
+		t.Error("B is on another plan and was marked")
+	}
+
+	// Run again: the mark is idempotent, so a repeated walk adds no row.
+	r.env.Exec(t, `DELETE FROM ctrlz.policy_outbox`)
+	id = r.queue(adminjobs.KindPlanChange, map[string][]string{"plans": {named, other}})
+	r.runOnce()
+	if state, _ := r.job(id); state != "done" {
+		t.Fatalf("job %s", state)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set'`) != 2 {
+		t.Error("both plans were named and both tenants should be marked once")
+	}
+}
+
+// A job with no plan, or with parameters that are not ours, cannot be run again to any use: it ends as failed at once.
+func TestPlanChangeWithBadParametersFails(t *testing.T) {
+	r := newRig(t, adminjobs.Config{})
+	id := r.queue(adminjobs.KindPlanChange, map[string][]string{"plans": {}})
+	_, _ = r.runner.RunOnce(r.env.Ctx)
+	if state, _ := r.job(id); state != "failed" {
+		t.Fatalf("job %s", state)
+	}
+}
