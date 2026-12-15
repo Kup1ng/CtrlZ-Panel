@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The tests of package B3 (p7-admin-ops 6 and 13.1): the claim routes of the admin console. They need the database, so they run on GitHub
@@ -139,6 +140,22 @@ func TestSuspendClaims(t *testing.T) {
 		t.Fatal("a claim moved through the other tenant's id")
 	}
 
+	// The nil UUID passes the schema pattern but names no tenant: its item is not_found and the items around it are still done (the call used to
+	// answer 500 there, after the earlier items were committed). A released claim is claim_state, like any claim that is not active.
+	nilTenant := "00000000-0000-0000-0000-000000000000"
+	fourth := r.plantClaim(t, bb.Tenant, bb.Endpoint, "198.51.100.9/32", "link")
+	released := r.plantClaim(t, bb.Tenant, bb.Endpoint, "198.51.100.10/32", "link")
+	r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE id = $1`, released)
+	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": []any{
+		item(bb.Tenant, fourth), item(nilTenant, fourth), item(bb.Tenant, released),
+	}}).want(200, "").json(&got)
+	if len(got.Results) != 3 || got.Results[0].Outcome != "suspended" || got.Results[1].Outcome != "not_found" || got.Results[2].Outcome != "claim_state" {
+		t.Fatalf("nil tenant and released results = %+v", got)
+	}
+	if r.claimState(t, fourth) != "suspended" || r.claimState(t, released) != "released" {
+		t.Fatal("the items around the nil tenant item were not handled on their own")
+	}
+
 	// The request itself: the reason is closed, a list has one to 200 items, an item is a pair of ids.
 	b.post("/ip-claims:suspend", map[string]any{"reason": "because", "items": []any{item(bb.Tenant, bb.Claim)}}).want(400, "")
 	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": []any{}}).want(400, "")
@@ -147,6 +164,29 @@ func TestSuspendClaims(t *testing.T) {
 		over[i] = item(bb.Tenant, bb.Claim)
 	}
 	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": over}).want(400, "")
+}
+
+// TestSuspendClaimsShareOneBatch holds that one call is one batch for the compiler: the endpoint_set marks of all its transactions, of both
+// tenants, carry one batch_id, so the nodes get one config entry for a runbook of 200 claims and not one for each.
+func TestSuspendClaimsShareOneBatch(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a, bb := r.env.A, r.env.B
+	second := r.plantClaim(t, bb.Tenant, bb.Endpoint, "198.51.100.17/32", "link")
+	third := r.plantClaim(t, a.Tenant, a.Endpoint, "198.51.100.18/32", "link")
+	var from time.Time
+	r.env.Scan(t, `SELECT clock_timestamp()`, []any{}, &from)
+	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": []any{
+		map[string]any{"tenant_id": bb.Tenant.String(), "claim_id": bb.Claim.String()},
+		map[string]any{"tenant_id": bb.Tenant.String(), "claim_id": second},
+		map[string]any{"tenant_id": a.Tenant.String(), "claim_id": third},
+	}}).want(200, "")
+	if n := r.count(t, `SELECT count(DISTINCT batch_id) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set' AND created_at > $1`, from); n != 1 {
+		t.Fatalf("%d batch ids for one call", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set' AND created_at > $1`, from); n != 2 {
+		t.Fatalf("%d marks, want one for each of the two tenants", n)
+	}
 }
 
 // TestSuspendClaimsRollsBackWithTheRowsItWrote is the fault row of 13.4: a database that refuses the last statement of the transaction (the
@@ -176,10 +216,12 @@ func TestLiftClaim(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	a, bb := r.env.A, r.env.B
+	const nilTenant = "00000000-0000-0000-0000-000000000000"
 	lift := func(tenant, claim any) *aresp {
 		return b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:lift", tenant, claim), map[string]any{"reason": "support", "note": "owner called"})
 	}
 	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": []any{map[string]any{"tenant_id": bb.Tenant.String(), "claim_id": bb.Claim.String()}}}).want(200, "")
+	marks := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, bb.Tenant)
 
 	// Another tenant's id, an unknown claim and an active claim: refused, and nothing moves.
 	aRows, bRows := r.tenantRows(t, a.Tenant), r.tenantRows(t, bb.Tenant)
@@ -188,6 +230,8 @@ func TestLiftClaim(t *testing.T) {
 	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:lift", bb.Tenant, a.Claim), map[string]any{"reason": "support"}).want(404, "not_found")
 	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:lift", bb.Tenant, "00000000-0000-7000-8000-00000000dead"), map[string]any{"reason": "support"}).want(404, "not_found")
 	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:lift", a.Tenant, a.Claim), map[string]any{"reason": "support"}).want(409, "claim_state")
+	// The nil UUID passes the schema pattern and names no tenant: 404, not the 500 of the store's refusal.
+	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:lift", nilTenant, bb.Claim), map[string]any{"reason": "support"}).want(404, "not_found")
 	if r.tenantRows(t, a.Tenant) != aRows || r.tenantRows(t, bb.Tenant) != bRows || r.claimAudits(t, "claim.lift") != audits {
 		t.Fatal("a refused lift left a row behind")
 	}
@@ -216,6 +260,10 @@ func TestLiftClaim(t *testing.T) {
 	}
 	if r.tenantRows(t, a.Tenant) != aRows {
 		t.Fatal("A's rows moved when B's claim was lifted")
+	}
+	// A suspended claim was never compiled, so a lift marks nothing for the nodes (6.3 as built).
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, bb.Tenant); n != marks {
+		t.Fatalf("a lift wrote an endpoint_set mark: %d before, %d after", marks, n)
 	}
 	// The second lift finds a released claim.
 	lift(bb.Tenant, bb.Claim).want(409, "claim_state")
@@ -246,6 +294,9 @@ func TestClaimApprovalRoutesRefuseAndWriteNothing(t *testing.T) {
 	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", a.Tenant, bb.Claim), body).want(404, "not_found")
 	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:approve", bb.Tenant, a.Claim), body).want(404, "not_found")
 	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", bb.Tenant, "00000000-0000-7000-8000-00000000dead"), body).want(404, "not_found")
+	// The nil UUID names no tenant: 404 and not the 500 of the store's refusal.
+	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:approve", "00000000-0000-0000-0000-000000000000", bb.Claim), body).want(404, "not_found")
+	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", "00000000-0000-0000-0000-000000000000", bb.Claim), body).want(404, "not_found")
 	if r.tenantRows(t, a.Tenant) != aRows || r.count(t, `SELECT count(*) FROM ctrlz.audit_log`) != audits {
 		t.Fatal("an approval route wrote a row")
 	}
@@ -302,6 +353,12 @@ func TestListClaims(t *testing.T) {
 	b.get("/ip-claims?view=all&tenant_id="+bb.Tenant.String()).want(200, "").json(&page)
 	if len(page.Items) != 1 || page.Items[0].TenantID != bb.Tenant.String() || page.Items[0].CIDR != bb.Prefix {
 		t.Fatalf("B's claims = %+v", page.Items)
+	}
+
+	// A filter on the nil UUID names no tenant: an empty page, and never every tenant's claims.
+	b.get("/ip-claims?view=all&tenant_id=00000000-0000-0000-0000-000000000000").want(200, "").json(&page)
+	if len(page.Items) != 0 {
+		t.Fatalf("the nil tenant filter listed %+v", page.Items)
 	}
 
 	// B's claim is suspended and A holds a range over its address: the suspended row says another tenant's live claim overlaps it, and the

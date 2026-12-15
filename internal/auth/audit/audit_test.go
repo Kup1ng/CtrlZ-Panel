@@ -88,6 +88,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.NodeBundleFetch{Node: id, Kind: audit.BundleXray, Version: 7}, audit.UpdateClassChange{Class: audit.ClassDNSRoot, Enabled: true, Fetch: false},
 		audit.CatalogSourceSwitch{Class: audit.CatalogClassFilters, Enabled: false}, audit.CatalogRequestQueue{Request: id, Kind: audit.CatalogAccept, Revision: id},
 		audit.CatalogOverrideAdd{Override: id, Kind: audit.CatalogTargetService, Op: audit.CatalogOpAdd}, audit.CatalogOverrideDelete{Override: id, Kind: audit.CatalogTargetNoRedirect, Op: audit.CatalogOpRemove},
+		audit.ClaimSuspend{Claim: id, Tenant: id, Reason: audit.ReasonSupport}, audit.ClaimLift{Claim: id, Tenant: id, Reason: audit.ReasonSupport},
 	}
 }
 

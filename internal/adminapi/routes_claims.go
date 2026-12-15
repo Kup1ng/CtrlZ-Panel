@@ -71,6 +71,10 @@ func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestOb
 	}
 	limit := pageLimit(req.Params.Limit)
 	out := gen.AdminIpClaimPage{Items: []gen.AdminIpClaim{}}
+	// A filter on the nil UUID is a filter on a tenant that does not exist: an empty page, not the store's "no filter" (which lists every tenant).
+	if req.Params.TenantId != nil && tenant == uuid.Nil {
+		return gen.ListIpClaims200JSONResponse(out), nil
+	}
 	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
 		rows, err := g.AdminClaimsPage(view, tenant, before, limit+1)
 		if err != nil {
@@ -116,6 +120,9 @@ func (s *Server) UnapproveIpClaim(ctx context.Context, req gen.UnapproveIpClaimR
 
 // claimIsRefusedAlways is the tenant check of the two routes that cannot succeed: a claim that is not this tenant's is 404, as everywhere.
 func (s *Server) claimIsRefusedAlways(ctx context.Context, tenant, claim uuid.UUID) error {
+	if tenant == uuid.Nil { // passes the schema pattern, names no tenant (WithTenant refuses it with ErrNilTenant, which would be a 500)
+		return httpx.NotFound()
+	}
 	err := s.d.Store.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
 		if _, ok, err := tx.AdminClaimGet(claim); err != nil {
 			return err
@@ -156,8 +163,12 @@ const (
 // suspendClaim moves one claim to suspended in one transaction of the claim's tenant (6.3). Order of the statements, by the lock order: the
 // notice (rank 440), the Endpoint's row, which every claim function takes first (p3 3.7), the claim, the event row, the mark of the outbox
 // and the audit row last. A refusal is returned as a claimRefusal, which rolls the whole transaction back.
-func (s *Server) suspendClaim(ctx context.Context, p session.AdminPrincipal, tenant, claim uuid.UUID, reason audit.AdminReason, note string) error {
-	return s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+func (s *Server) suspendClaim(ctx context.Context, p session.AdminPrincipal, batch, tenant, claim uuid.UUID, reason audit.AdminReason, note string) error {
+	// The nil UUID passes the schema pattern but names no tenant; WithTenant would answer ErrNilTenant (a 500 here), so it is a claim that is not found.
+	if tenant == uuid.Nil {
+		return refusedNotFound
+	}
+	return s.d.Store.WithTenant(ctx, tenant, store.TxOpts{Batch: batch}, func(tx store.Tx) error {
 		row, ok, err := tx.AdminClaimGet(claim)
 		if err != nil {
 			return err
@@ -217,6 +228,12 @@ func (s *Server) SuspendIpClaims(ctx context.Context, req gen.SuspendIpClaimsReq
 		return nil, err
 	}
 	note := deref(req.Body.Note)
+	// One batch id for the whole call, so the endpoint_set marks of up to 200 transactions become one config entry for the nodes (as the
+	// registration sweep does), where a batch id of each transaction would send up to 200 of them at the moment of an incident.
+	batch, err := uuid.NewV7()
+	if err != nil {
+		return nil, adminError(err)
+	}
 	type result = struct {
 		ClaimId  openapi_types.UUID                      `json:"claim_id"`
 		Outcome  gen.SuspendIpClaimsResultResultsOutcome `json:"outcome"`
@@ -225,7 +242,7 @@ func (s *Server) SuspendIpClaims(ctx context.Context, req gen.SuspendIpClaimsReq
 	out := gen.SuspendIpClaimsResult{Results: make([]result, 0, len(req.Body.Items))}
 	for _, it := range req.Body.Items {
 		outcome := gen.SuspendIpClaimsResultResultsOutcomeSuspended
-		err := s.suspendClaim(ctx, p, uuid.UUID(it.TenantId), uuid.UUID(it.ClaimId), reason, note)
+		err := s.suspendClaim(ctx, p, batch, uuid.UUID(it.TenantId), uuid.UUID(it.ClaimId), reason, note)
 		var r claimRefusal
 		switch {
 		case err == nil:
@@ -258,6 +275,9 @@ func (s *Server) LiftIpClaim(ctx context.Context, req gen.LiftIpClaimRequestObje
 	}
 	note := deref(req.Body.Note)
 	tenant, claim := uuid.UUID(req.TenantId), uuid.UUID(req.ClaimId)
+	if tenant == uuid.Nil { // see suspendClaim
+		return nil, httpx.NotFound()
+	}
 	var out store.AdminClaimRow
 	err = s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 		row, ok, err := tx.AdminClaimGet(claim)

@@ -815,6 +815,10 @@
         "override_add": "Catalogue override added",
         "override_delete": "Catalogue override removed"
       },
+      "claim": {
+        "suspend": "Address claim suspended",
+        "lift": "Address claim suspension lifted"
+      },
       "update": {
         "class": "Update class switched or fetched now"
       }
@@ -867,6 +871,7 @@
       "suspended_at_once": "Suspended at once",
       "target": "Target",
       "tag": "Tag",
+      "tenant_id": "Tenant",
       "to": "To",
       "to_enabled": "Is enabled",
       "to_grant_width": "New grant width",
