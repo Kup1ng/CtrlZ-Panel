@@ -90,7 +90,8 @@ func TestAnnouncementLifecycle(t *testing.T) {
 	if len(page.Items) != 1 || page.Next == nil {
 		t.Fatalf("first page = %+v next %v", page.Items, page.Next)
 	}
-	b.get("/announcements?state=nonsense").want(422, "validation_failed")
+	// A value outside the enum breaks the schema, which the validator answers before any handler runs (bad_request, no detail).
+	b.get("/announcements?state=nonsense").want(400, "bad_request")
 
 	// A live one changes its texts and its end only. Anything about who or when is announcement_started.
 	var edited annOut
@@ -314,7 +315,7 @@ func TestFeedbackInboxStatusAndReply(t *testing.T) {
 	if len(second.Items) != 1 || second.Items[0].ID == inbox.Items[0].ID {
 		t.Fatalf("second page = %+v", second.Items)
 	}
-	b.get("/feedback?kind=nonsense").want(422, "validation_failed")
+	b.get("/feedback?kind=nonsense").want(400, "bad_request")
 
 	// The item reads with its context, and the stored key domain is named reported_domain.
 	var item fbOut
@@ -341,11 +342,11 @@ func TestFeedbackInboxStatusAndReply(t *testing.T) {
 	}
 	b.put(fbPath(a.Tenant, fa), map[string]any{"status": "closed", "updated_at": stale}).want(409, "conflict")
 	b.put(fbPath(a.Tenant, fa), map[string]any{"status": "read", "updated_at": item.UpdatedAt}).want(409, "conflict")
-	b.put(fbPath(a.Tenant, fa), map[string]any{"status": "nonsense", "updated_at": item.UpdatedAt}).want(422, "validation_failed")
+	b.put(fbPath(a.Tenant, fa), map[string]any{"status": "nonsense", "updated_at": item.UpdatedAt}).want(400, "bad_request")
 
 	// A reply: the item is replied, the tenant gets the notice with the link, the other tenant gets nothing.
 	b.post(fbReplyPath(a.Tenant, fa), map[string]any{"text": "thanks", "updated_at": stale}).want(409, "conflict")
-	b.post(fbReplyPath(a.Tenant, fa), map[string]any{"text": "", "updated_at": item.UpdatedAt}).want(422, "validation_failed")
+	b.post(fbReplyPath(a.Tenant, fa), map[string]any{"text": "", "updated_at": item.UpdatedAt}).want(400, "bad_request")
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE kind = 'feedback_replied'`); n != 0 {
 		t.Fatalf("a refused reply left %d notices", n)
 	}

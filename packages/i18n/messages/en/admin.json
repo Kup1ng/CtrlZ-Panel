@@ -392,6 +392,7 @@
     "before_start": "The end must come after the start.",
     "in_the_past": "This time has already passed.",
     "too_far": "This is more than a year ahead.",
+    "too_far_week": "This is more than 7 days ahead.",
     "after_to": "The start must come before the end.",
     "window_too_long": "This window is longer than the counts allow. Choose a shorter one.",
     "same_node": "Choose two different nodes.",

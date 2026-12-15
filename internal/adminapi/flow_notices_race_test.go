@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The guards that decide a lost race in package B5 (p7-admin-ops 8.1, 8.2). A route reads before it writes, so a test that sends a stale
@@ -156,10 +157,14 @@ func TestAnnouncementCreatesAreOrdered(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		go func() { codes <- b.post("/announcements", annBody("all", nil)).Code }()
 	}
+	// Both creates are queued on the held row: the condition the test needs, read from the server and not guessed from a pause.
+	testwait.UntilEvery(t, 30*time.Second, 25*time.Millisecond, "both creates to wait for the gate row", func() bool {
+		return r.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 2
+	})
 	select {
 	case c := <-codes:
 		t.Fatalf("a create answered %d while the gate row was held", c)
-	case <-time.After(750 * time.Millisecond):
+	default:
 	}
 	if err := tx.Commit(r.env.Ctx); err != nil {
 		t.Fatal(err)
@@ -168,12 +173,7 @@ func TestAnnouncementCreatesAreOrdered(t *testing.T) {
 
 	got := map[int]int{}
 	for i := 0; i < 2; i++ {
-		select {
-		case c := <-codes:
-			got[c]++
-		case <-time.After(30 * time.Second):
-			t.Fatal("a create never answered after the gate row was released")
-		}
+		got[testwait.Receive(t, codes, 30*time.Second, "a create to answer after the gate row was released")]++
 	}
 	if got[201] != 1 || got[409] != 1 {
 		t.Fatalf("answers = %v, want one 201 and one 409", got)

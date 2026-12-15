@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -441,16 +442,20 @@ func feedbackItemOut(f store.FeedbackItem) gen.AdminFeedbackItem {
 	}
 }
 
-// feedbackCursor is the sort key of the inbox as a cursor: the creation time, the tenant and the id.
+// feedbackCursor is the sort key of the inbox as a cursor: the creation time, the tenant and the id. The time is the Unix
+// microsecond count (what the column holds, so nothing is lost), not RFC 3339 text: that text with two UUIDs encodes to 135 to
+// 139 characters, over the 128 the Cursor parameter allows, so the validator answered bad_request to the cursor the route had
+// handed out itself. With the count it is 120.
 func feedbackCursor(c *string) (*store.FeedbackInboxKey, error) {
 	p, err := decodeKey(c, 3)
 	if err != nil || p == nil {
 		return nil, err
 	}
-	at, err := time.Parse(time.RFC3339Nano, p[0])
+	micros, err := strconv.ParseInt(p[0], 10, 64)
 	if err != nil {
 		return nil, httpx.BadRequest()
 	}
+	at := time.UnixMicro(micros).UTC()
 	tenant, err := uuid.Parse(p[1])
 	if err != nil {
 		return nil, httpx.BadRequest()
@@ -493,7 +498,7 @@ func (s *Server) ListAdminFeedback(ctx context.Context, req gen.ListAdminFeedbac
 		if len(rows) > limit {
 			rows = rows[:limit]
 			last := rows[len(rows)-1]
-			out.NextCursor = ptr(encodeKey(last.CreatedAt.UTC().Format(time.RFC3339Nano), last.TenantID.String(), last.ID.String()))
+			out.NextCursor = ptr(encodeKey(strconv.FormatInt(last.CreatedAt.UnixMicro(), 10), last.TenantID.String(), last.ID.String()))
 		}
 		for _, r := range rows {
 			out.Items = append(out.Items, gen.AdminFeedbackRow{

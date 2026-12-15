@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -130,8 +131,9 @@ func TestMaintenanceShape(t *testing.T) {
 	if end, bad := maintenanceShape(true, "x", "", nil, ruleNow); len(bad) != 0 || end == nil || !end.Equal(week) {
 		t.Errorf("on with no end: %v %v", end, bad)
 	}
-	if _, bad := maintenanceShape(true, "x", "", &over, ruleNow); len(bad) == 0 {
-		t.Error("end over 7 days")
+	// The banner's limit is its own code: the shared too_far reads "a year ahead", which is the limit of an announcement's start.
+	if _, bad := maintenanceShape(true, "x", "", &over, ruleNow); len(bad) != 1 || bad[0].Name != "until" || bad[0].Code != "too_far_week" {
+		t.Errorf("end over 7 days: %v", bad)
 	}
 	if _, bad := maintenanceShape(false, "x", "", &over, ruleNow); len(bad) == 0 {
 		t.Error("an end over 7 days is refused with the switch off too")
@@ -198,5 +200,21 @@ func TestFeedbackContextRenamesDomain(t *testing.T) {
 func TestNormalizeNewlines(t *testing.T) {
 	if got := normalizeNewlines("a\r\nb\rc\nd"); got != "a\nb\nc\nd" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// TestFeedbackCursorFitsTheCursorParameter: the cursor the inbox hands out comes back in the same parameter, which the schema bounds to 128
+// characters. The widest key (a nanosecond-looking time cannot occur, the column holds microseconds, but the far end of the range is tried)
+// must fit and decode to the same key.
+func TestFeedbackCursorFitsTheCursorParameter(t *testing.T) {
+	at := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+	tenant, id := uuid.New(), uuid.New()
+	c := encodeKey(strconv.FormatInt(at.UnixMicro(), 10), tenant.String(), id.String())
+	if len(c) > 128 {
+		t.Fatalf("the cursor is %d characters, the parameter allows 128", len(c))
+	}
+	k, err := feedbackCursor(&c)
+	if err != nil || k == nil || !k.At.Equal(at) || k.Tenant != tenant || k.ID != id {
+		t.Fatalf("round trip = %+v, %v", k, err)
 	}
 }

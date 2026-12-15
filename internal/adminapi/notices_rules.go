@@ -109,7 +109,7 @@ func maintenanceShape(on bool, textFA, textEN string, until *time.Time, now time
 	limit := now.Add(maintenanceMaxAhead)
 	if until != nil {
 		if until.After(limit) {
-			bad = append(bad, httpx.FieldError{Name: "until", Code: "too_far"})
+			bad = append(bad, httpx.FieldError{Name: "until", Code: "too_far_week"})
 		}
 		if on && !until.After(now) {
 			bad = append(bad, httpx.FieldError{Name: "until", Code: "in_the_past"})
