@@ -66,7 +66,8 @@ func TestPlansFlow(t *testing.T) {
 		t.Fatalf("the list holds the new plan: %v, defaults: %d", found, defaults)
 	}
 
-	// Update: the whole row, and a plan_change job that names the plan.
+	// Update: the whole row. An edit that leaves max_clients_per_endpoint alone (a rename, another limit) queues no plan_change job, because
+	// no tenant's compiled client cap can move with it (P7B4-r1-1).
 	var upd planDoc
 	body := planWithCap("flow-plan-2", 9)
 	body["description"] = "Edited"
@@ -74,13 +75,21 @@ func TestPlansFlow(t *testing.T) {
 	if upd.Name != "flow-plan-2" || upd.MaxProfiles != 9 || upd.Description != "Edited" {
 		t.Fatalf("updated plan %+v", upd)
 	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'plan_change'`); n != 0 {
+		t.Fatalf("%d plan_change jobs after an edit that did not touch the client cap", n)
+	}
+	// An edit that moves it queues the job, and it names the plan.
+	body["max_clients_per_endpoint"] = 8
+	b.put("/plans/"+made.ID, body).want(200, "")
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'plan_change' AND state IN ('queued', 'running') AND params::text LIKE '%' || $1 || '%'`, made.ID); n != 1 {
 		t.Fatalf("%d active plan_change jobs name the plan, want 1", n)
 	}
-	// A second edit supersedes the unfinished job and keeps the plan of the first: one active job, naming both.
+	// A second such edit supersedes the unfinished job and keeps the plan of the first: one active job, naming both.
 	var other planDoc
 	b.post("/plans", planWithCap("flow-other", 3)).want(201, "").json(&other)
-	b.put("/plans/"+other.ID, planWithCap("flow-other", 4)).want(200, "")
+	moved := planWithCap("flow-other", 4)
+	moved["max_clients_per_endpoint"] = 9
+	b.put("/plans/"+other.ID, moved).want(200, "")
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'plan_change' AND state IN ('queued', 'running')`); n != 1 {
 		t.Fatalf("%d active plan_change jobs, want 1", n)
 	}
@@ -196,11 +205,12 @@ func TestTenantPlanAndCaps(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, A); n != 1 {
 		t.Fatalf("%d endpoint_set marks, want 1", n)
 	}
-	// The same plan again moves nothing and marks nothing, but is still an act of an admin that is written.
+	// The same plan again is still an act of an admin that is written, and it marks too: the read of the cap before the write is not locked, so
+	// the route cannot know that a concurrent write did not move it in between (P7B4-r1-5). The compile of an unmoved cap writes nothing.
 	r.env.Exec(t, `DELETE FROM ctrlz.policy_outbox WHERE tenant_id = $1`, A)
 	b.put("/tenants/"+A+"/plan", map[string]any{"plan_id": target.ID, "reason": "support"}).want(200, "")
-	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1`, A); n != 0 {
-		t.Fatalf("%d marks for a plan that did not move the cap", n)
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, A); n != 1 {
+		t.Fatalf("%d endpoint_set marks for a repeated plan, want 1", n)
 	}
 	b.put("/tenants/"+A+"/plan", map[string]any{"plan_id": uuid.NewString(), "reason": "support"}).want(404, "not_found")
 	b.put("/tenants/"+uuid.NewString()+"/plan", map[string]any{"plan_id": target.ID, "reason": "support"}).want(404, "not_found")
@@ -238,7 +248,7 @@ func TestTenantPlanAndCaps(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenants WHERE id = $1 AND plan_id = $2`, B, target.ID); n != 0 {
 		t.Fatal("B moved to the plan with A")
 	}
-	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_admin_events WHERE tenant_id = $1`, B); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_admin_events WHERE tenant_id = $1 AND action IN ('tenant.plan_change', 'tenant.caps_change')`, B); n != 0 {
 		t.Fatal("B has an event of A's acts")
 	}
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_entitlements WHERE tenant_id = $1 AND (max_profiles IS NOT NULL OR max_clients_per_endpoint IS NOT NULL)`, B); n != 0 {

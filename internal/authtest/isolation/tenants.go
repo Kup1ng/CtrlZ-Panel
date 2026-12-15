@@ -63,7 +63,10 @@ func contentTables() []string {
 		// P7: Delete Account writes the request row of the erasure (tenant_begin_delete) for B only; the seed gives each tenant a closed one.
 		"account_erasures",
 		// P7: the re-issue of an admin password writes the log of the 24-hour rule (user_resets) for B only; the seed gives each tenant one old row.
-		"user_resets"}
+		"user_resets",
+		// P7: the plan and caps routes of an admin write the event of the act (tenant_admin_events) for B only; the seed gives each tenant one.
+		// Without it B holds one row more than A for every case sorted after setTenantEntitlements and the harness refuses each of them.
+		"tenant_admin_events"}
 }
 
 // resetTables are emptied for the tenant between two cases: everything a route creates.

@@ -817,6 +817,16 @@
       },
       "update": {
         "class": "Update class switched or fetched now"
+      },
+      "plan": {
+        "create": "Plan created",
+        "update": "Plan edited",
+        "delete": "Plan deleted",
+        "default": "Default plan changed"
+      },
+      "tenant": {
+        "plan_change": "Account moved to another plan",
+        "caps_change": "Own limits of an account changed"
       }
     },
     "params": {
@@ -896,7 +906,19 @@
       "purpose": "Purpose",
       "reason": "Reason",
       "rows": "Rows",
-      "size_bytes": "Size in bytes"
+      "size_bytes": "Size in bytes",
+      "previous": "Previous",
+      "max_profiles": "Profiles",
+      "max_endpoints": "Endpoints",
+      "max_clients_per_endpoint": "Clients in one endpoint",
+      "max_authorized_ips": "Authorized addresses",
+      "max_api_tokens": "API tokens",
+      "max_rules_per_request": "Rules in one request",
+      "max_rules_per_profile": "Rules in one profile",
+      "max_wildcards_per_profile": "Wildcard rules in one profile",
+      "max_realtime_sessions": "Real-time streams",
+      "max_publishes_per_hour": "Publishes an hour",
+      "max_ip_claims": "Address claims"
     }
   }
 }

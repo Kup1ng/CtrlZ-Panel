@@ -177,8 +177,10 @@ func errNotFoundIf(missing bool) error {
 	return nil
 }
 
-// UpdatePlan is PUT /plans/{id} (7.1): the whole row. It queues the plan_change job, whose tenants are marked so that the compiled client
-// cap follows the plan (7.2).
+// UpdatePlan is PUT /plans/{id} (7.1): the whole row. When the plan's max_clients_per_endpoint moves it queues the plan_change job, whose
+// tenants are marked so that the compiled client cap follows the plan (7.2). A tenant's effective cap is its own value or else the plan's, so
+// an edit that leaves this one limit alone cannot change any tenant's cap, override or not, and queues nothing: a rename or another limit
+// must not walk and recompile every account of the plan (P7B4-r1-1).
 func (s *Server) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (gen.UpdatePlanResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()
@@ -191,9 +193,19 @@ func (s *Server) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject
 	in := planWriteIn(*req.Body)
 	var out store.PlanRow
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		// The job first (admin_jobs ranks before plans), then the row.
-		if err := queuePlanChange(g, id, p.AdminID); err != nil {
+		// The job first (admin_jobs ranks before plans), so whether the cap moves is read before the row is locked.
+		committed, found, err := g.PlanClientCap(id)
+		if err != nil {
 			return err
+		}
+		if !found {
+			return httpx.NotFound()
+		}
+		moves := committed != in.Limits.MaxClientsPerEndpoint
+		if moves {
+			if err := queuePlanChange(g, id, p.AdminID); err != nil {
+				return err
+			}
 		}
 		before, found, err := g.PlanLock(id)
 		if err != nil {
@@ -201,6 +213,11 @@ func (s *Server) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject
 		}
 		if !found {
 			return httpx.NotFound()
+		}
+		if !moves && before.Limits.MaxClientsPerEndpoint != in.Limits.MaxClientsPerEndpoint {
+			// Another edit committed between the read and the lock and moved the cap, so this one moves it back or on and needs the job, which
+			// can no longer be queued in rank order. The request is answered as a lost race and the caller repeats it.
+			return store.ErrRetry
 		}
 		if ok, err := g.PlanUpdate(id, in); err != nil {
 			return err
@@ -294,13 +311,7 @@ func (s *Server) MakeDefaultPlan(ctx context.Context, req gen.MakeDefaultPlanReq
 	id := uuid.UUID(req.Id)
 	var out store.PlanRow
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		_, found, err := g.PlanLock(id)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return httpx.NotFound()
-		}
+		// PlanMakeDefault locks the plan and the old default itself, in key order (P7B4-r1-6).
 		// Of two calls at once for different plans the second meets plans_one_default and is 409 conflict (ErrConflict).
 		previous, ok, err := g.PlanMakeDefault(id)
 		if err != nil {
@@ -312,6 +323,7 @@ func (s *Server) MakeDefaultPlan(ctx context.Context, req gen.MakeDefaultPlanReq
 		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.PlanDefault{Plan: id, Previous: previous}); err != nil {
 			return err
 		}
+		var found bool
 		out, found, err = g.PlanLock(id)
 		if err != nil || !found {
 			return errors.Join(err, errNotFoundIf(!found))

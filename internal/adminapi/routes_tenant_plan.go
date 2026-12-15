@@ -71,15 +71,12 @@ func (s *Server) SetTenantPlan(ctx context.Context, req gen.SetTenantPlanRequest
 		if err := tx.AdminEventAdd("tenant.plan_change", string(reason), note, p.AdminID); err != nil {
 			return err
 		}
-		after, _, err := tx.AdminTenantPlan()
-		if err != nil {
+		// Of the limits only max_clients_per_endpoint is compiled (the client_cap of P3 3.2), and the mark is written whether or not it moved in
+		// this transaction's view: that view is not locked, so a plan edit or the other tenant route can commit between the read and the
+		// write and the compiler may already have compiled the value in between. A mark commits with this transaction and the compile that
+		// follows sees its result; for a cap that did not move it writes the same records, which emits nothing (P7B4-r1-5).
+		if err := store.MarkDirty(tx, store.AggregateEndpointSet, tenant); err != nil {
 			return err
-		}
-		// Of the limits only max_clients_per_endpoint is compiled (the client_cap of P3 3.2); the tenant's Endpoint records change when it moves.
-		if before.Effective().MaxClientsPerEndpoint != after.Effective().MaxClientsPerEndpoint {
-			if err := store.MarkDirty(tx, store.AggregateEndpointSet, tenant); err != nil {
-				return err
-			}
 		}
 		if _, err := audit.Admin(audit.OnTenant(tx), s.now(), p.AdminID, httpx.ClientIPFrom(tx.Context()), audit.TenantPlanChange{
 			Tenant: tenant, From: before.PlanID, To: plan, Reason: reason,
@@ -132,10 +129,9 @@ func (s *Server) SetTenantEntitlements(ctx context.Context, req gen.SetTenantEnt
 		if err := tx.AdminEventAdd("tenant.caps_change", string(reason), note, p.AdminID); err != nil {
 			return err
 		}
-		if before.Effective().MaxClientsPerEndpoint != next.Over(before.Plan).MaxClientsPerEndpoint {
-			if err := store.MarkDirty(tx, store.AggregateEndpointSet, tenant); err != nil {
-				return err
-			}
+		// Marked always, for the reason given in SetTenantPlan (P7B4-r1-3, r1-5).
+		if err := store.MarkDirty(tx, store.AggregateEndpointSet, tenant); err != nil {
+			return err
 		}
 		if _, err := audit.Admin(audit.OnTenant(tx), s.now(), p.AdminID, httpx.ClientIPFrom(tx.Context()), audit.TenantCapsChange{
 			Tenant: tenant, Fields: capFieldsChanged(before.Own, next), Reason: reason,

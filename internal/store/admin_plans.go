@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -169,6 +170,16 @@ func (g GlobalTx) PlanLock(id uuid.UUID) (PlanRow, bool, error) {
 	return r, ok, sanitize(err)
 }
 
+// qPlanClientCap reads the one limit a plan edit can move in a compiled record, without a lock. UpdatePlan decides from it whether to queue the
+// plan_change job, which must be queued before the plan row is locked (admin_jobs ranks before plans), so the read cannot be the locked one.
+const qPlanClientCap = `SELECT p.max_clients_per_endpoint FROM ctrlz.plans p WHERE p.id = $1`
+
+// PlanClientCap is the plan's max_clients_per_endpoint as committed now; found is false for no such plan.
+func (g GlobalTx) PlanClientCap(id uuid.UUID) (limit int, found bool, err error) {
+	ok, err := notFound(g.tx.QueryRow(g.ctx, qPlanClientCap, id).Scan(&limit))
+	return limit, ok, sanitize(err)
+}
+
 const qPlansLockAll = `SELECT id FROM ctrlz.plans` + orderedUpdate
 
 // qPlanInsert adds the plan unless caps.MaxPlans plans exist. The comparison is "fewer than the cap" against a count taken after qPlansLockAll
@@ -212,18 +223,48 @@ func (g GlobalTx) PlanUpdate(id uuid.UUID, in PlanWriteIn) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
-// qPlanDefaultLock reads and locks the plan that holds the marker (at most one does), qPlanDemote clears it by its key.
-const qPlanDefaultLock = `SELECT id FROM ctrlz.plans WHERE is_default AND id <> $1` + orderedUpdate
+// qPlanDefaultLock locks the plan to promote and the one that holds the marker, in one statement and in key order. Two statements (the plan,
+// then the default) would take the two rows in the order of the request, and PlanInsert locks every plan row in id order, so a
+// creator and a make-default could each hold one and wait for the other (P7B4-r1-6). One ordered statement takes them in the same order as
+// every other writer of plans.
+const qPlanDefaultLock = `SELECT id, is_default FROM ctrlz.plans WHERE id = $1 OR is_default` + orderedUpdate
 const qPlanDemote = `UPDATE ctrlz.plans SET is_default = false WHERE id = $1`
 const qPlanPromote = `UPDATE ctrlz.plans SET is_default = true WHERE id = $1`
 
 // PlanMakeDefault moves the default marker to the plan: the old default is demoted and this one promoted in the caller's transaction, and
-// previous is the plan that was demoted (the nil id when this one was the default already, or none was). Two moves at once to different plans
-// meet at the unique index plans_one_default, and the second is ErrConflict. found is false for no such plan (the caller has read it under
-// PlanLock, so only a delete between the read and here can do that, and it cannot: it needs the row lock).
+// previous is the plan that was demoted (the nil id when this one was the default already, or none was). It locks both rows itself, so the
+// caller must not hold the plan row first. Two moves at once to different plans queue on the old default's row; the second finds it no
+// longer the default, promotes its own plan and meets the unique index plans_one_default, which is ErrConflict. found is false for no such
+// plan.
 func (g GlobalTx) PlanMakeDefault(id uuid.UUID) (previous uuid.UUID, found bool, err error) {
-	if _, err := notFound(g.tx.QueryRow(g.ctx, qPlanDefaultLock, id).Scan(&previous)); err != nil {
+	rows, err := g.tx.Query(g.ctx, qPlanDefaultLock, id)
+	if err != nil {
 		return uuid.Nil, false, sanitize(err)
+	}
+	var wasDefault bool
+	for rows.Next() {
+		var rid uuid.UUID
+		var def bool
+		if err := rows.Scan(&rid, &def); err != nil {
+			rows.Close()
+			return uuid.Nil, false, sanitize(err)
+		}
+		switch {
+		case rid == id:
+			found, wasDefault = true, def
+		case def:
+			previous = rid
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, false, sanitize(err)
+	}
+	if !found {
+		return uuid.Nil, false, nil
+	}
+	if wasDefault {
+		return uuid.Nil, true, nil
 	}
 	if previous != uuid.Nil {
 		if _, err := g.tx.Exec(g.ctx, qPlanDemote, previous); err != nil {
@@ -241,11 +282,22 @@ func (g GlobalTx) PlanMakeDefault(id uuid.UUID) (previous uuid.UUID, found bool,
 // removing one if the caller ever forgets. A plan a tenant holds fails the restricting foreign key (ErrConstraint).
 const qPlanDelete = `DELETE FROM ctrlz.plans WHERE id = $1 AND NOT is_default`
 
+// restrictAsConstraint reads SQLSTATE 23001 (restrict_violation: tenants.plan_id is ON DELETE RESTRICT, which raises it at once and not 23503 at
+// the end of the statement) as a constraint violation. sanitize leaves 23001 unclassified for the whole store; this delete is the one place
+// that must tell "a tenant is on the plan" from a fault, so the class is set here and not in the central table (P7B4 red-3).
+func restrictAsConstraint(err error) error {
+	var se *Error
+	if errors.As(err, &se) && se.code == "23001" {
+		return &Error{code: se.code, kind: ErrConstraint}
+	}
+	return err
+}
+
 // PlanDelete removes a plan. ErrConstraint means a tenant is on it. deleted is false when no row went (not found, or the default).
 func (g GlobalTx) PlanDelete(id uuid.UUID) (bool, error) {
 	tag, err := g.tx.Exec(g.ctx, qPlanDelete, id)
 	if err != nil {
-		return false, sanitize(err)
+		return false, restrictAsConstraint(sanitize(err))
 	}
 	return tag.RowsAffected() == 1, nil
 }
@@ -346,19 +398,19 @@ func (g GlobalTx) TenantIDsOfPlan(plan, after uuid.UUID, limit int) ([]uuid.UUID
 }
 
 // LimitOrder is the eleven limits in the one order every page and the account document show them (the PlanLimitKey list of the contract).
-func LimitOrder() [11]string {
-	return [11]string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
+func LimitOrder() []string {
+	return []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
 		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
 }
 
 // Array is the limits in LimitOrder.
-func (l Limits) Array() [11]int {
-	return [11]int{l.MaxProfiles, l.MaxEndpoints, l.MaxClientsPerEndpoint, l.MaxAuthorizedIPs, l.MaxAPITokens, l.MaxRulesPerRequest,
+func (l Limits) Array() []int {
+	return []int{l.MaxProfiles, l.MaxEndpoints, l.MaxClientsPerEndpoint, l.MaxAuthorizedIPs, l.MaxAPITokens, l.MaxRulesPerRequest,
 		l.MaxRulesPerProfile, l.MaxWildcardsPerProfile, l.MaxRealtimeSessions, l.MaxPublishesPerHour, l.MaxIPClaims}
 }
 
 // Array is the overrides in LimitOrder.
-func (o LimitOverrides) Array() [11]*int {
-	return [11]*int{o.MaxProfiles, o.MaxEndpoints, o.MaxClientsPerEndpoint, o.MaxAuthorizedIPs, o.MaxAPITokens, o.MaxRulesPerRequest,
+func (o LimitOverrides) Array() []*int {
+	return []*int{o.MaxProfiles, o.MaxEndpoints, o.MaxClientsPerEndpoint, o.MaxAuthorizedIPs, o.MaxAPITokens, o.MaxRulesPerRequest,
 		o.MaxRulesPerProfile, o.MaxWildcardsPerProfile, o.MaxRealtimeSessions, o.MaxPublishesPerHour, o.MaxIPClaims}
 }

@@ -581,10 +581,12 @@ type jobAlert struct {
 	Job    uuid.UUID  `json:"job_id"`
 }
 
-// p4Kind says whether a job is one of the three whose work nobody queues again: a revoked node cannot be revoked twice, and a
-// pair or a domain that changed back is a different change. Their failure is an alert, not a log line.
+// p4Kind says whether a job is one whose work nobody queues again: a revoked node cannot be revoked twice, a pair or a domain that changed
+// back is a different change, and plan_change is the only thing that carries a plan's new client cap into its tenants' compiled records (a
+// walk that is given up leaves nodes on the old cap until each tenant is compiled for another reason, P7B4-r1-2). Their failure is an alert,
+// not a log line, and a lock race or a lost connection keeps the job running.
 func p4Kind(kind string) bool {
-	return kind == KindPairChange || kind == KindDomainChange || kind == KindNodeRevoked
+	return kind == KindPairChange || kind == KindDomainChange || kind == KindNodeRevoked || kind == KindPlanChange
 }
 
 // alertJob raises the alert of a P4 job that ended as failed or keeps failing, open once per job until an admin acknowledges it.

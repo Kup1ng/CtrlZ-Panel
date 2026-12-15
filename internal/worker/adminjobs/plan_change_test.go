@@ -1,8 +1,11 @@
 package adminjobs_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/adminjobs"
 )
 
@@ -61,5 +64,28 @@ func TestPlanChangeWithBadParametersFails(t *testing.T) {
 	_, _ = r.runner.RunOnce(r.env.Ctx)
 	if state, _ := r.job(id); state != "failed" {
 		t.Fatalf("job %s", state)
+	}
+}
+
+// P7B4-r1-2: plan_change is the only carrier of a plan's new client cap to its tenants, so a walk that keeps losing lock races or its connection
+// is not given up, and an admin is told; a walk that fails otherwise ends as failed with an alert.
+func TestAPlanChangeThatKeepsLosingRacesStaysRunningAndAFailedOneAlerts(t *testing.T) {
+	calls := 0
+	r := newRig(t, adminjobs.Config{MaxFailures: 2, Backoff: []time.Duration{time.Nanosecond}, Handlers: map[string]adminjobs.Handler{
+		adminjobs.KindPlanChange: func(context.Context, store.AdminJob, adminjobs.Report) (any, error) {
+			calls++
+			return nil, store.ErrRetry
+		},
+	}})
+	id := r.queue(adminjobs.KindPlanChange, map[string][]string{"plans": {r.plan("racing")}})
+	for i := 0; i < 5; i++ {
+		_, _ = r.runner.RunOnce(r.env.Ctx)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if state, _ := r.job(id); state != "running" || calls < 3 {
+		t.Errorf("the plan change ended as %s after %d runs of lost races", state, calls)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'plan_change' AND params ->> 'reason' = 'job_stuck'`) != 1 {
+		t.Error("no single alert for the stuck plan change")
 	}
 }
