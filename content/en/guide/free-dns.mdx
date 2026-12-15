@@ -1,0 +1,27 @@
+# Free DNS \{#free-dns\}
+
+Free DNS is a pair of addresses that anyone can use with no account. It answers like an ordinary DNS server and does nothing else.
+
+## What it is \{#what-it-is\}
+
+- Plain DNS only, on the standard port 53. There is no DoH, DoT or DoQ on it.
+- No filter, no service and no Redirect. Every name gets its ordinary answer.
+- A main address as DNS 1 and a fallback as DNS 2. If only one is given, use only DNS 1.
+
+The Free DNS page of the site shows the two addresses, with a Copy button for each, and short steps for each kind of device. It also says when Free DNS is off, or on but not ready yet.
+
+## How it differs from an Endpoint \{#difference\}
+
+An Endpoint is yours: it has a Profile, it can be encrypted, and it keeps statistics by your settings. Free DNS has none of that.
+
+There is one case where the two meet. If a network is linked to an Endpoint of a customer for Plain DNS, a query from that network that reaches the Endpoint's Plain DNS addresses follows that customer's rules and log. The free addresses are a different pair, so a query to them is never treated as that customer's.
+
+## When to use it \{#when\}
+
+Use it to try Ctrl Z's speed, or on a device that you cannot set up in any other way. To filter anything, make an Endpoint: see [Quick start](/docs/guide/quick-start).
+
+<Note>
+  Free DNS is plain text. Anyone on the path sees the names you ask for. For privacy use an Endpoint with DoH or DoT.
+</Note>
+
+See also [Main and fallback](/docs/guide/main-and-fallback).
