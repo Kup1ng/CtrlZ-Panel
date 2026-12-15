@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -184,7 +185,12 @@ func TestTenantPlanAndCaps(t *testing.T) {
 			Custom bool   `json:"custom"`
 		} `json:"limits"`
 	}
-	b.put("/tenants/"+A+"/plan", map[string]any{"plan_id": target.ID, "reason": "payment", "note": "upgrade by phone"}).want(200, "").json(&view)
+	r.plantClaim(t, r.env.A.Tenant, r.env.A.Endpoint, "198.51.100.77/32", "link")
+	// The answer is the whole support page (INT22-r1-1): the same document GET /tenants/{id} gives, with the Endpoint and the claim the
+	// tenant holds, so the web hook that caches the answer cannot replace the page's data with a stripped view.
+	planAnswer := b.put("/tenants/"+A+"/plan", map[string]any{"plan_id": target.ID, "reason": "payment", "note": "upgrade by phone"}).want(200, "")
+	planAnswer.json(&view)
+	sameAsTheTenantPage(t, b, A, planAnswer)
 	if view.PlanID != target.ID || view.PlanName != "move-to" {
 		t.Fatalf("view %+v", view)
 	}
@@ -217,7 +223,9 @@ func TestTenantPlanAndCaps(t *testing.T) {
 	b.put("/tenants/"+A+"/plan", map[string]any{"plan_id": target.ID, "reason": "because"}).want(400, "bad_request")
 
 	// Entitlements: the whole row; a null follows the plan; the effective value is the own one.
-	b.put("/tenants/"+A+"/entitlements", entitlementsBody(map[string]any{"max_profiles": 7, "max_clients_per_endpoint": 10})).want(200, "").json(&view)
+	capsAnswer := b.put("/tenants/"+A+"/entitlements", entitlementsBody(map[string]any{"max_profiles": 7, "max_clients_per_endpoint": 10})).want(200, "")
+	capsAnswer.json(&view)
+	sameAsTheTenantPage(t, b, A, capsAnswer)
 	if !view.HasOverrides {
 		t.Fatal("has_overrides is false after an override")
 	}
@@ -253,6 +261,24 @@ func TestTenantPlanAndCaps(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_entitlements WHERE tenant_id = $1 AND (max_profiles IS NOT NULL OR max_clients_per_endpoint IS NOT NULL)`, B); n != 0 {
 		t.Fatal("B has A's own limits")
+	}
+}
+
+// sameAsTheTenantPage fails unless the answer of a write is the document GET /tenants/{id} gives now, and unless that document is not the
+// stripped one (an Endpoint and a claim are in it).
+func sameAsTheTenantPage(t *testing.T, b *browser, tenant string, answer *aresp) {
+	t.Helper()
+	var got, want map[string]any
+	answer.json(&got)
+	b.get("/tenants/"+tenant).want(200, "").json(&want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the answer of the write differs from the support page:\n answer %v\n page   %v", got, want)
+	}
+	if eps, _ := want["endpoints"].([]any); len(eps) == 0 {
+		t.Fatal("the support page holds no Endpoint, so the comparison proves nothing")
+	}
+	if cl, _ := want["claims"].([]any); len(cl) == 0 {
+		t.Fatal("the support page holds no claim, so the comparison proves nothing")
 	}
 }
 

@@ -246,13 +246,13 @@ type AdminClaim struct {
 	Source          string
 	ProvenAt        *time.Time
 	ApprovedByAdmin bool
-	// Overlaps says an active or grace claim of another tenant overlaps this one.
+	// Overlaps says an active claim of another tenant overlaps this one. It asks for state 'active' alone, as qAdminClaimCols does (D82 has no grace), so the partial index ip_claims_live_cidr_idx serves the test (INT22-r1-3).
 	Overlaps  bool
 	CreatedAt time.Time
 }
 
 const qAdminClaims = `SELECT c.id, c.endpoint_id, c.cidr::text, c.state, c.source, c.proven_at, c.approved_by_admin, c.created_at,
-  EXISTS (SELECT 1 FROM ctrlz.ip_claims o WHERE o.tenant_id <> c.tenant_id AND o.state IN ('active', 'grace') AND o.cidr && c.cidr)
+  EXISTS (SELECT 1 FROM ctrlz.ip_claims o WHERE o.tenant_id <> c.tenant_id AND o.state = 'active' AND o.cidr && c.cidr)
 FROM ctrlz.ip_claims c WHERE c.tenant_id = $1 AND c.state <> 'released' ORDER BY c.id LIMIT 256`
 
 // AdminClaims lists the claims of the tenant that are not released.

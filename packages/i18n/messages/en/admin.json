@@ -736,11 +736,14 @@
       },
       "user": {
         "create": "User created",
-        "password_reissue": "One-time password issued again"
+        "password_reissue": "One-time password issued again",
+        "reset": "Sign-in factors of an account reset",
+        "logout": "Sessions and tokens of an account ended"
       },
       "invite": {
         "create": "Invite created",
-        "revoke": "Invite revoked"
+        "revoke": "Invite revoked",
+        "renew": "Invite renewed"
       },
       "registration": {
         "mode_change": "Registration mode changed"
@@ -834,8 +837,18 @@
         "default": "Default plan changed"
       },
       "tenant": {
+        "suspend": "Account suspended",
+        "activate": "Account activated again",
+        "delete": "Account deletion started",
+        "undelete": "Account deletion undone",
         "plan_change": "Account moved to another plan",
         "caps_change": "Own limits of an account changed"
+      },
+      "endpoint": {
+        "hold": "Endpoint held or released"
+      },
+      "profile": {
+        "unlock_admin": "Locked profile unlocked by an admin"
       },
       "announcement": {
         "create": "Announcement created",

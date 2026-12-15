@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
@@ -83,7 +82,7 @@ func (s *Server) SetTenantPlan(ctx context.Context, req gen.SetTenantPlanRequest
 		}); err != nil {
 			return err
 		}
-		out, err = s.tenantViewOf(tx)
+		out, err = s.tenantView(tx)
 		return err
 	}))
 	if err != nil {
@@ -138,7 +137,7 @@ func (s *Server) SetTenantEntitlements(ctx context.Context, req gen.SetTenantEnt
 		}); err != nil {
 			return err
 		}
-		out, err = s.tenantViewOf(tx)
+		out, err = s.tenantView(tx)
 		return err
 	}))
 	if err != nil {
@@ -160,72 +159,4 @@ func capFieldsChanged(before, after store.LimitOverrides) []audit.PlanField {
 		}
 	}
 	return out
-}
-
-// tenantViewOf is the seam of the support page's document (p7-admin-ops 5.1, 7.2). Package B2 owns TenantView and replaces this body with the
-// whole of it (the Endpoints, the claims, the locked profiles, the security counts and the erasure steps). What is here is what the plan routes
-// know: the account, its plan and own limits with the usage beside each, and the newest acts of admins on it. The lists that B2 fills are
-// empty and the security counts zero, so a caller that needs them reads GET /tenants/{id}, which is B2's.
-func (s *Server) tenantViewOf(tx store.Tx) (gen.TenantView, error) {
-	core, found, err := tx.AdminTenantCoreRead()
-	if err != nil {
-		return gen.TenantView{}, err
-	}
-	if !found {
-		return gen.TenantView{}, httpx.NotFound()
-	}
-	pl, found, err := tx.AdminTenantPlan()
-	if err != nil {
-		return gen.TenantView{}, err
-	}
-	if !found {
-		return gen.TenantView{}, httpx.NotFound()
-	}
-	usage, err := tx.AdminTenantUsage(s.now())
-	if err != nil {
-		return gen.TenantView{}, err
-	}
-	events, err := tx.AdminEvents()
-	if err != nil {
-		return gen.TenantView{}, err
-	}
-	keys, eff, own := store.LimitOrder(), pl.Effective().Array(), pl.Own.Array()
-	limits := make([]gen.LimitUsage, 0, len(keys))
-	for i, k := range keys {
-		lu := gen.LimitUsage{Key: gen.PlanLimitKey(k), Limit: eff[i], Custom: own[i] != nil}
-		// max_rules_per_request has no count (7.4); the other ten show what the account holds.
-		if u, ok := usage[k]; ok {
-			lu.Used = ptr(u)
-		}
-		limits = append(limits, lu)
-	}
-	evs := make([]gen.TenantAdminEvent, 0, len(events))
-	for _, e := range events {
-		ev := gen.TenantAdminEvent{Id: openapi_types.UUID(e.ID), Action: e.Action, At: e.At.UTC(), Reason: gen.AdminReason(e.Reason)}
-		if e.AdminID != nil {
-			ev.AdminId = ptr(openapi_types.UUID(*e.AdminID))
-		}
-		if e.Note != "" {
-			ev.Note = ptr(e.Note)
-		}
-		evs = append(evs, ev)
-	}
-	o := pl.Own
-	return gen.TenantView{
-		TenantId: openapi_types.UUID(core.TenantID), UserId: openapi_types.UUID(core.UserID), Status: gen.TenantViewStatus(core.Status),
-		AdminHold: core.AdminHold, PhoneE164: core.Phone, Locale: gen.LocaleCode(core.Locale), CreatedAt: core.CreatedAt.UTC(),
-		LastLoginAt: timePtr(core.LastLoginAt), PlanId: openapi_types.UUID(pl.PlanID), PlanName: pl.PlanName,
-		HasOverrides: o.Any(), Limits: limits, Events: evs,
-		Entitlements: gen.TenantEntitlements{
-			MaxProfiles: o.MaxProfiles, MaxEndpoints: o.MaxEndpoints, MaxClientsPerEndpoint: o.MaxClientsPerEndpoint, MaxAuthorizedIps: o.MaxAuthorizedIPs,
-			MaxApiTokens: o.MaxAPITokens, MaxRulesPerRequest: o.MaxRulesPerRequest, MaxRulesPerProfile: o.MaxRulesPerProfile,
-			MaxWildcardsPerProfile: o.MaxWildcardsPerProfile, MaxRealtimeSessions: o.MaxRealtimeSessions, MaxPublishesPerHour: o.MaxPublishesPerHour,
-			MaxIpClaims: o.MaxIPClaims,
-		},
-		Endpoints: []gen.AdminEndpointRow{}, Claims: []gen.AdminIpClaim{}, LockedProfiles: []gen.LockedProfileRow{},
-		Security: gen.TenantSecurityFacts{
-			EnforcePasskey: core.Enforce, TotpEnabled: core.TOTPOn, OneTimePasswordExpiresAt: timePtr(core.OneTimeExpiresAt),
-			PasswordSet: usage["password_set"] > 0,
-		},
-	}, nil
 }

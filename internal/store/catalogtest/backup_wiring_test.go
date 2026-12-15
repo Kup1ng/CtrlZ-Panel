@@ -48,9 +48,14 @@ func TestTheBackupLayoutRunsInTheContainerTheComposeFileStarts(t *testing.T) {
 		}
 		return strings.TrimSpace(out)
 	}
-	waitFor(t, "the server to accept the superuser on the socket", 90*time.Second, func() bool {
-		_, code, err := w.Exec(ctx, "postgres", "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres", "-X", "-At", "-c", "SELECT 1")
-		return err == nil && code == 0
+	// The first start of an empty data directory runs the image's entrypoint in two steps: a temporary server on the same socket (with the
+	// data directory's own default configuration, so archive_mode is off) takes the init scripts and is shut down, and only then does the
+	// real server start with our configuration. A "SELECT 1" is answered by the temporary one, and the first statement after it can meet its
+	// shutdown (run 49586739546: "the database system is shutting down"). archive_mode is on in our postgresql.conf and off in the
+	// temporary server, so waiting for "on" waits for the real server and nothing earlier.
+	waitFor(t, "the real server (archive_mode on) to accept the superuser on the socket", 90*time.Second, func() bool {
+		out, code, err := w.Exec(ctx, "postgres", "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres", "-X", "-At", "-c", "SHOW archive_mode")
+		return err == nil && code == 0 && strings.TrimSpace(out) == "on"
 	})
 
 	// 1. The settings the file gives, as the server reads them.

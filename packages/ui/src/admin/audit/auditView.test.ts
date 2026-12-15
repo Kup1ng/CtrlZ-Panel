@@ -69,13 +69,23 @@ describe("the list of actions", () => {
   it("is the set the Go registry of admin events writes", () => {
     const dir = path.resolve(import.meta.dirname, "../../../../../internal/auth/audit");
     const registry = readFileSync(path.join(dir, "registry.go"), "utf8");
-    const body = registry.slice(registry.indexOf("func AdminEvents()"));
-    const types = [...body.slice(0, body.indexOf("\n}\n")).matchAll(/\b([A-Za-z]+)\{\}/g)].map((m) => m[1]!);
     // Every source file of the package, so an event that a later package puts in a file of its own is read too, never left out by a list of names.
     const source = readdirSync(dir)
       .filter((f) => f.endsWith(".go") && !f.endsWith("_test.go"))
       .map((f) => readFileSync(path.join(dir, f), "utf8"))
       .join("\n");
+    // AdminEvents() appends its own list to the lists of other files (p7UserEvents), so the zero values are read from the body of every
+    // function the registry calls as well as from its own: reading the body alone passed with the nine events of B2 missing (INT22-r1-2).
+    const bodyOf = (text: string, fn: string): string => {
+      const at = text.indexOf(`func ${fn}()`);
+      if (at < 0) return "";
+      const rest = text.slice(at);
+      return rest.slice(0, rest.indexOf("\n}\n"));
+    };
+    const own = bodyOf(registry, "AdminEvents");
+    const appended = [...own.matchAll(/\b(\w+Events)\(\)/g)].map((m) => bodyOf(source, m[1]!));
+    expect(appended.every((b) => b !== "")).toBe(true);
+    const types = [own, ...appended].flatMap((b) => [...b.matchAll(/\b([A-Za-z]+)\{\}/g)].map((m) => m[1]!));
     const names = new Map([...source.matchAll(/func \((\w+)\) Action\(\) string\s*\{\s*return "([^"]+)"/g)].map((m) => [m[1]!, m[2]!]));
     const written = types.map((t) => names.get(t));
     expect(written.filter((n) => n === undefined)).toEqual([]);
