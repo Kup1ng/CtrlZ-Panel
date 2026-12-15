@@ -166,9 +166,10 @@ func TestSuspendClaims(t *testing.T) {
 	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": over}).want(400, "")
 }
 
-// TestSuspendClaimsShareOneBatch holds that one call is one batch for the compiler: the endpoint_set marks of all its transactions, of both
-// tenants, carry one batch_id, so the nodes get one config entry for a runbook of 200 claims and not one for each.
-func TestSuspendClaimsShareOneBatch(t *testing.T) {
+// TestSuspendClaimsEachKeepTheirOwnMark holds that every suspended claim writes a mark of its own, also when one tenant has several claims in
+// the call. The mark is unique on (tenant, aggregate, batch): under one shared batch id the second claim of a tenant would write nothing, and a
+// compile between the two commits would delete the only mark and leave the second suspension out of the nodes' view (P7B3-r2-1).
+func TestSuspendClaimsEachKeepTheirOwnMark(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	a, bb := r.env.A, r.env.B
@@ -181,11 +182,11 @@ func TestSuspendClaimsShareOneBatch(t *testing.T) {
 		map[string]any{"tenant_id": bb.Tenant.String(), "claim_id": second},
 		map[string]any{"tenant_id": a.Tenant.String(), "claim_id": third},
 	}}).want(200, "")
-	if n := r.count(t, `SELECT count(DISTINCT batch_id) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set' AND created_at > $1`, from); n != 1 {
-		t.Fatalf("%d batch ids for one call", n)
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set' AND created_at > $1`, from); n != 3 {
+		t.Fatalf("%d marks, want one for each of the three claims", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set' AND created_at > $1`, from); n != 2 {
-		t.Fatalf("%d marks, want one for each of the two tenants", n)
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE aggregate_type = 'endpoint_set' AND tenant_id = $1 AND created_at > $2`, bb.Tenant, from); n != 2 {
+		t.Fatalf("%d marks of the tenant with two claims, want 2", n)
 	}
 }
 

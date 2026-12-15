@@ -163,12 +163,12 @@ const (
 // suspendClaim moves one claim to suspended in one transaction of the claim's tenant (6.3). Order of the statements, by the lock order: the
 // notice (rank 440), the Endpoint's row, which every claim function takes first (p3 3.7), the claim, the event row, the mark of the outbox
 // and the audit row last. A refusal is returned as a claimRefusal, which rolls the whole transaction back.
-func (s *Server) suspendClaim(ctx context.Context, p session.AdminPrincipal, batch, tenant, claim uuid.UUID, reason audit.AdminReason, note string) error {
+func (s *Server) suspendClaim(ctx context.Context, p session.AdminPrincipal, tenant, claim uuid.UUID, reason audit.AdminReason, note string) error {
 	// The nil UUID passes the schema pattern but names no tenant; WithTenant would answer ErrNilTenant (a 500 here), so it is a claim that is not found.
 	if tenant == uuid.Nil {
 		return refusedNotFound
 	}
-	return s.d.Store.WithTenant(ctx, tenant, store.TxOpts{Batch: batch}, func(tx store.Tx) error {
+	return s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 		row, ok, err := tx.AdminClaimGet(claim)
 		if err != nil {
 			return err
@@ -228,12 +228,11 @@ func (s *Server) SuspendIpClaims(ctx context.Context, req gen.SuspendIpClaimsReq
 		return nil, err
 	}
 	note := deref(req.Body.Note)
-	// One batch id for the whole call, so the endpoint_set marks of up to 200 transactions become one config entry for the nodes (as the
-	// registration sweep does), where a batch id of each transaction would send up to 200 of them at the moment of an incident.
-	batch, err := uuid.NewV7()
-	if err != nil {
-		return nil, adminError(err)
-	}
+	// Every transaction keeps the batch id WithTenant gives it, on purpose. The outbox mark is unique on (tenant, aggregate, batch), so two
+	// claims of one tenant under one shared batch id write one row: if the compiler reads and deletes that row between the two commits, the
+	// second suspension is never compiled and the nodes keep serving a claim the admin suspended in an incident. A mark of its own per claim
+	// cannot be dropped. The nodes still do not get one entry per claim: the compiler packs the tenants of a pass into entries by size
+	// (compiler pack), not by batch id.
 	type result = struct {
 		ClaimId  openapi_types.UUID                      `json:"claim_id"`
 		Outcome  gen.SuspendIpClaimsResultResultsOutcome `json:"outcome"`
@@ -242,7 +241,7 @@ func (s *Server) SuspendIpClaims(ctx context.Context, req gen.SuspendIpClaimsReq
 	out := gen.SuspendIpClaimsResult{Results: make([]result, 0, len(req.Body.Items))}
 	for _, it := range req.Body.Items {
 		outcome := gen.SuspendIpClaimsResultResultsOutcomeSuspended
-		err := s.suspendClaim(ctx, p, batch, uuid.UUID(it.TenantId), uuid.UUID(it.ClaimId), reason, note)
+		err := s.suspendClaim(ctx, p, uuid.UUID(it.TenantId), uuid.UUID(it.ClaimId), reason, note)
 		var r claimRefusal
 		switch {
 		case err == nil:
