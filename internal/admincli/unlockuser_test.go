@@ -63,7 +63,7 @@ func TestUnlockUser(t *testing.T) {
 	}
 	audits := func(tenant uuid.UUID) int {
 		var n int
-		env.Scan(t, `SELECT count(*) FROM ctrlz.audit_log WHERE tenant_id = $1 AND action = 'throttle.cleared'`, []any{tenant}, &n)
+		env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'throttle.cleared'`, []any{tenant}, &n)
 		return n
 	}
 
@@ -96,9 +96,57 @@ func TestUnlockUser(t *testing.T) {
 	if strings.Contains(out.String()+errb.String(), env.A.Phone) {
 		t.Fatal("the phone reached the console output")
 	}
-	var leaked int
-	env.Scan(t, `SELECT count(*) FROM ctrlz.audit_log WHERE params::text LIKE '%' || $1 || '%'`, []any{env.A.Phone[1:]}, &leaked)
-	if leaked != 0 {
-		t.Fatal("the phone reached the audit log")
+	for _, table := range []string{"tenant_audit_log", "audit_log"} {
+		var leaked int
+		env.Scan(t, `SELECT count(*) FROM ctrlz.`+table+` WHERE params::text LIKE '%' || $1 || '%'`, []any{env.A.Phone[1:]}, &leaked)
+		if leaked != 0 {
+			t.Fatalf("the phone reached %s", table)
+		}
+	}
+}
+
+// TestUnlockUserClearsNothingWhenItsRowCannotBeWritten pins the order of spec 5.10: the throttle.cleared row is written first, and a row that
+// cannot be written stops the command with the lock-out still in place. A trigger that refuses the row stands in for a lost connection or a
+// full disk; a clear-then-audit order would lift the lock-out here and leave no trace of it.
+func TestUnlockUserClearsNothingWhenItsRowCannotBeWritten(t *testing.T) {
+	env := authtest.New(t, cluster)
+	st := env.Tenant(t)
+	ring, err := keyring.NewEphemeral(keyring.DomainAuthMAC, keyring.DomainAdminMAC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := throttle.NewUser(st.Auth(), ring)
+	ctx := reqledger.With(context.Background())
+	var tm *throttle.TooManyError
+	locked := false
+	for i := 0; i < 40 && !locked; i++ {
+		locked = errors.As(svc.LoginHits(ctx, env.A.Phone, netip.AddrFrom4([4]byte{203, 0, byte(i), 9})), &tm)
+	}
+	if !locked {
+		t.Fatal("the phone was never locked out")
+	}
+	stillLocked := func() bool {
+		return errors.As(svc.LoginHits(ctx, env.A.Phone, netip.MustParseAddr("198.51.100.77")), &tm)
+	}
+	env.Exec(t, `CREATE FUNCTION ctrlz.refuse_cleared_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'row refused'; END $$`)
+	env.Exec(t, `CREATE TRIGGER refuse_cleared_row BEFORE INSERT ON ctrlz.tenant_audit_log FOR EACH ROW WHEN (NEW.action = 'throttle.cleared') EXECUTE FUNCTION ctrlz.refuse_cleared_row()`)
+
+	var out, errb bytes.Buffer
+	code := admincli.RunUnlockUser(env.Ctx, []string{env.A.Tenant.String()}, admincli.Env{
+		Stdout: &out, Stderr: &errb,
+		OpenUser: func(context.Context) (*admincli.UserTools, error) {
+			return &admincli.UserTools{Store: st, Keys: ring}, nil
+		},
+	})
+	if code == 0 || strings.TrimSpace(out.String()) == "unlocked" {
+		t.Fatalf("a row that could not be written still ended the command with success: exit %d, out %q", code, out.String())
+	}
+	if !stillLocked() {
+		t.Fatal("the lock-out was cleared although its audit row could not be written")
+	}
+	var rows int
+	env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_audit_log WHERE action = 'throttle.cleared'`, nil, &rows)
+	if rows != 0 {
+		t.Fatalf("%d throttle.cleared rows after a refused write", rows)
 	}
 }

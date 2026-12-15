@@ -210,6 +210,12 @@ func TestAdminUsersPageAndInvites(t *testing.T) {
 	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET status = 'suspended', admin_hold = true WHERE id = $1`, f.A.Tenant); err != nil {
 		t.Fatal(err)
 	}
+	// Two distinct login times, so the page order of the login sort is asserted and not only that the rows differ.
+	for user, ago := range map[uuid.UUID]string{f.A.User: "1 hour", f.B.User: "2 hours"} {
+		if _, err := super.Exec(f.ctx, `UPDATE ctrlz.users SET last_login_at = now() - $2::interval WHERE id = $1`, user, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := admin.WithGlobal(f.ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
 		rows, err := g.AdminUsersPage(store.AdminUsersQuery{Status: "suspended", Limit: 10})
 		if err != nil || len(rows) != 1 || rows[0].TenantID != f.A.Tenant || !rows[0].AdminHold {
@@ -223,7 +229,7 @@ func TestAdminUsersPageAndInvites(t *testing.T) {
 		if err != nil || len(rows) != 1 || rows[0].UserID != f.B.User || rows[0].EndpointCount != 1 || rows[0].ProfileCount != 2 {
 			t.Errorf("by tenant id: %+v %v", rows, err)
 		}
-		for _, sort := range []string{"created_desc", "created_asc", "last_login_desc"} {
+		for _, sort := range []string{"created_desc", "created_asc"} {
 			one, err := g.AdminUsersPage(store.AdminUsersQuery{Sort: sort, Limit: 1})
 			if err != nil || len(one) != 1 {
 				t.Fatalf("%s: %+v %v", sort, one, err)
@@ -232,6 +238,19 @@ func TestAdminUsersPageAndInvites(t *testing.T) {
 			if err != nil || len(next) != 1 || next[0].UserID == one[0].UserID {
 				t.Errorf("%s: the cursor did not continue the list: %+v %v", sort, next, err)
 			}
+		}
+		// The login order keys on (last_login_at, id) and the cursor carries the time (P7B2-r2-3): the first page holds the later login, the
+		// second, asked with AfterLogin, the earlier one. A query that dropped $9 would compare against -infinity and return nothing.
+		first, err := g.AdminUsersPage(store.AdminUsersQuery{Sort: "last_login_desc", Limit: 1})
+		if err != nil || len(first) != 1 || first[0].UserID != f.A.User || first[0].LastLoginAt == nil {
+			t.Fatalf("last_login_desc, first page: %+v %v", first, err)
+		}
+		second, err := g.AdminUsersPage(store.AdminUsersQuery{Sort: "last_login_desc", After: first[0].UserID, AfterLogin: first[0].LastLoginAt, Limit: 1})
+		if err != nil || len(second) != 1 || second[0].UserID != f.B.User {
+			t.Errorf("last_login_desc, second page: %+v %v", second, err)
+		}
+		if rest, err := g.AdminUsersPage(store.AdminUsersQuery{Sort: "last_login_desc", After: second[0].UserID, AfterLogin: second[0].LastLoginAt, Limit: 1}); err != nil || len(rest) != 0 {
+			t.Errorf("last_login_desc, past the last row: %+v %v", rest, err)
 		}
 		if rows, err = g.AdminUsersPage(store.AdminUsersQuery{Plan: uuid.New(), Limit: 10}); err != nil || len(rows) != 0 {
 			t.Errorf("an unknown plan: %+v %v", rows, err)
