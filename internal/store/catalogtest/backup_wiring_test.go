@@ -48,14 +48,15 @@ func TestTheBackupLayoutRunsInTheContainerTheComposeFileStarts(t *testing.T) {
 		}
 		return strings.TrimSpace(out)
 	}
-	// The first start of an empty data directory runs the image's entrypoint in two steps: a temporary server on the same socket (with the
-	// data directory's own default configuration, so archive_mode is off) takes the init scripts and is shut down, and only then does the
-	// real server start with our configuration. A "SELECT 1" is answered by the temporary one, and the first statement after it can meet its
-	// shutdown (run 49586739546: "the database system is shutting down"). archive_mode is on in our postgresql.conf and off in the
-	// temporary server, so waiting for "on" waits for the real server and nothing earlier.
-	waitFor(t, "the real server (archive_mode on) to accept the superuser on the socket", 90*time.Second, func() bool {
-		out, code, err := w.Exec(ctx, "postgres", "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres", "-X", "-At", "-c", "SHOW archive_mode")
-		return err == nil && code == 0 && strings.TrimSpace(out) == "on"
+	// The first start of an empty data directory runs the image's entrypoint in two steps: a temporary server on the same socket takes the
+	// init scripts and is shut down, and only then does the real server start. The temporary one is started with the container's own
+	// arguments (so it reads our postgresql.conf and reports archive_mode on too) plus -c listen_addresses='': it answers a "SELECT 1" or a
+	// "SHOW archive_mode", and the first statement after can meet its shutdown (run 49586739546: "the database system is shutting down").
+	// listen_addresses is empty only on the temporary server and '*' on the real one, the check the compose healthcheck uses, so waiting
+	// for it to be non-empty waits for the real server and nothing earlier.
+	waitFor(t, "the real server (listen_addresses set) to accept the superuser on the socket", 90*time.Second, func() bool {
+		out, code, err := w.Exec(ctx, "postgres", "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres", "-X", "-At", "-c", "SHOW listen_addresses")
+		return err == nil && code == 0 && strings.TrimSpace(out) != ""
 	})
 
 	// 1. The settings the file gives, as the server reads them.

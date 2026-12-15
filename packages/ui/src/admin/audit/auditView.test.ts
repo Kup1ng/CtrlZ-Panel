@@ -83,7 +83,8 @@ describe("the list of actions", () => {
       return rest.slice(0, rest.indexOf("\n}\n"));
     };
     const own = bodyOf(registry, "AdminEvents");
-    const appended = [...own.matchAll(/\b(\w+Events)\(\)/g)].map((m) => bodyOf(source, m[1]!));
+    // The head of the function ("func AdminEvents()") matches the call pattern too: it is skipped, or the body is read twice and every action is listed twice.
+    const appended = [...own.matchAll(/\b(\w+Events)\(\)/g)].filter((m) => m[1] !== "AdminEvents").map((m) => bodyOf(source, m[1]!));
     expect(appended.every((b) => b !== "")).toBe(true);
     const types = [own, ...appended].flatMap((b) => [...b.matchAll(/\b([A-Za-z]+)\{\}/g)].map((m) => m[1]!));
     const names = new Map([...source.matchAll(/func \((\w+)\) Action\(\) string\s*\{\s*return "([^"]+)"/g)].map((m) => [m[1]!, m[2]!]));
