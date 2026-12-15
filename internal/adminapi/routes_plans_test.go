@@ -284,3 +284,56 @@ func TestCapFieldsChanged(t *testing.T) {
 		t.Fatalf("no change must be an empty list, not %v", got)
 	}
 }
+
+// P7B4-r2-3: an edit that sees the cap unmoved (so queues no job) and then finds, once it holds the row, that another edit moved it, must not
+// write: it would put the old cap back with no plan_change job and leave every tenant compiled with the other edit's cap. It is answered
+// 503 (repeat) and the row stays as the other edit left it.
+func TestAPlanEditThatLostTheCapRaceIsToldToRepeat(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	var made planDoc
+	b.post("/plans", planBody("race-cap")).want(201, "").json(&made)
+	// The other edit has moved the cap from 7 to 11 and not committed. The rename below reads the committed 7, so it is "unmoved", and then
+	// waits for the row.
+	release := r.holdUpdate(t, `UPDATE ctrlz.plans SET max_clients_per_endpoint = 11 WHERE id = $1`, made.ID)
+	done := make(chan *aresp, 1)
+	go func() { done <- b.put("/plans/"+made.ID, planBody("race-cap-renamed")) }()
+	r.waitBlocked(t)
+	release()
+	if res := <-done; res.Code != 503 {
+		t.Fatalf("the edit that lost the cap race: %d %s, want 503", res.Code, res.Body)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.plans WHERE id = $1 AND name = 'race-cap' AND max_clients_per_endpoint = 11`, made.ID); n != 1 {
+		t.Fatal("the lost edit wrote the row")
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'plan_change'`); n != 0 {
+		t.Fatalf("%d plan_change jobs from an edit that wrote nothing", n)
+	}
+}
+
+// P7B4-r2-1: two cap-moving edits at once. The second inserts its plan_change job while the first's is uncommitted, waits on the one-active
+// index and loses when the first commits. That is a lost race (503, repeat), not 409 conflict, and the repeat succeeds and supersedes the job.
+func TestTwoCapMovingEditsAtOnceTellTheSecondToRepeat(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	var made planDoc
+	b.post("/plans", planBody("race-jobs")).want(201, "").json(&made)
+	// The first edit's job, inserted and not committed.
+	release := r.holdUpdate(t, `INSERT INTO ctrlz.admin_jobs (kind, params) VALUES ('plan_change', '{"plans":[]}'::jsonb)`)
+	moved := planBody("race-jobs")
+	moved["max_clients_per_endpoint"] = 12
+	done := make(chan *aresp, 1)
+	go func() { done <- b.put("/plans/"+made.ID, moved) }()
+	r.waitBlocked(t)
+	release()
+	if res := <-done; res.Code != 503 {
+		t.Fatalf("the second cap-moving edit: %d %s, want 503", res.Code, res.Body)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.plans WHERE id = $1 AND max_clients_per_endpoint = 7`, made.ID); n != 1 {
+		t.Fatal("the lost edit wrote the row")
+	}
+	b.put("/plans/"+made.ID, moved).want(200, "")
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'plan_change' AND state IN ('queued', 'running') AND params::text LIKE '%' || $1 || '%'`, made.ID); n != 1 {
+		t.Fatalf("%d active plan_change jobs name the plan after the repeat, want 1", n)
+	}
+}

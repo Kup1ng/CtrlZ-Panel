@@ -63,7 +63,12 @@ func queuePlanChange(g store.GlobalTx, plan, admin uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.AdminJobInsert(jobPlanChange, params, admin)
+	if _, err = g.AdminJobInsert(jobPlanChange, params, admin); errors.Is(err, store.ErrConflict) {
+		// The supersede above cannot see a plan_change job another edit has inserted and not yet committed, so this insert waits on
+		// admin_jobs_one_active_uq and loses when that edit commits. The only unique key of the insert is that index, so the conflict is a lost
+		// race and not a fault of the request: the caller repeats it (503), and the repeat supersedes the committed job (P7B4-r2-1).
+		return store.ErrRetry
+	}
 	return err
 }
 
