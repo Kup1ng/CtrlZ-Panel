@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// Each row fails if the order of Of's checks changes: a stale or silent node must stay Unknown even with an old version or an open alert,
-// a node with no release must not be Stopped by an alert, and Stopped carries the alert's time while the other states carry none.
+// Each row fails if the order of Of's checks changes: a stale or silent node must stay Unknown even with an old version or a fault,
+// a node with no release must not be Stopped, the fault (not the alert row) makes a node Stopped, and Stopped carries the open alert's
+// time when there is one while the other states carry none.
 func TestOf(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	at := func(ago time.Duration) *time.Time { v := now.Add(-ago); return &v }
@@ -19,23 +20,28 @@ func TestOf(t *testing.T) {
 		name      string
 		heartbeat *time.Time
 		installed string
+		fault     bool
 		down      *time.Time
 		want      State
 		wantSince bool
 	}{
-		{"never reported", nil, "v26.11.9", nil, Unknown, false},
-		{"never reported, with an alert", nil, "v26.11.9", opened, Unknown, false},
-		{"stale by a second over the limit", at(StaleAfter), "v26.11.9", nil, Unknown, false},
-		{"stale with an open alert", at(time.Hour), "v26.11.9", opened, Unknown, false},
-		{"stale and no release", at(time.Hour), "", nil, Unknown, false},
-		{"just under the limit is recent", at(StaleAfter - time.Second), "v26.11.9", nil, Running, false},
-		{"recent, no release", at(time.Second), "", nil, NotInstalled, false},
-		{"recent, no release, an alert", at(time.Second), "", opened, NotInstalled, false},
-		{"recent, release, no alert", at(time.Second), "v26.11.9", nil, Running, false},
-		{"recent, release, open alert", at(time.Second), "v26.11.9", opened, Stopped, true},
-		{"heartbeat in the future (a wrong clock) is recent", at(-time.Hour), "v26.11.9", nil, Running, false},
+		{"never reported", nil, "v26.11.9", false, nil, Unknown, false},
+		{"never reported, with a fault and an alert", nil, "v26.11.9", true, opened, Unknown, false},
+		{"stale by a second over the limit", at(StaleAfter), "v26.11.9", false, nil, Unknown, false},
+		{"stale with a fault and an open alert", at(time.Hour), "v26.11.9", true, opened, Unknown, false},
+		{"stale and no release", at(time.Hour), "", false, nil, Unknown, false},
+		{"just under the limit is recent", at(StaleAfter - time.Second), "v26.11.9", false, nil, Running, false},
+		{"recent, no release", at(time.Second), "", false, nil, NotInstalled, false},
+		{"recent, no release, a fault and an alert", at(time.Second), "", true, opened, NotInstalled, false},
+		{"recent, release, no fault, no alert", at(time.Second), "v26.11.9", false, nil, Running, false},
+		{"recent, release, fault, open alert", at(time.Second), "v26.11.9", true, opened, Stopped, true},
+		// The alert was acknowledged (closed) or is not raised yet while the fault holds: still stopped, with no time to give.
+		{"recent, release, fault, no open alert", at(time.Second), "v26.11.9", true, nil, Stopped, false},
+		// An alert row alone is no fault: the hub closes it when the fault ends, and a late close must not keep the page on stopped.
+		{"recent, release, open alert, no fault", at(time.Second), "v26.11.9", false, opened, Running, false},
+		{"heartbeat in the future (a wrong clock) is recent", at(-time.Hour), "v26.11.9", false, nil, Running, false},
 	} {
-		got, since := Of(now, c.heartbeat, c.installed, c.down)
+		got, since := Of(now, c.heartbeat, c.installed, c.fault, c.down)
 		if got != c.want {
 			t.Errorf("%s: state %q, want %q", c.name, got, c.want)
 		}

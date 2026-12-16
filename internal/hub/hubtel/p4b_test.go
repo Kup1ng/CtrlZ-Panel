@@ -681,3 +681,39 @@ func TestBlockedUpgradeRaisesAtOnce(t *testing.T) {
 		t.Error("the alert did not close when the upgrade took")
 	}
 }
+
+// The Xray page reads a stopped core from version_info.xray_down, not from the alert row (P4bXS r2-1): an admin who acknowledges the alert
+// closes the row while the node still reports the fault. Fails if beatOf stops writing the flag, if p4bKey leaves it out (the change would
+// wait for the 30 s pace), or if it stays true after the fault ends.
+func TestVersionInfoCarriesTheXrayDownFaultAndWritesItAtOnce(t *testing.T) {
+	w, ps := newP4bWorld(t)
+	n := id(1)
+	send := func(faults ...hubv1.NodeFault) {
+		t.Helper()
+		w.clk.add(time.Second)
+		w.tr.Take(n, hb(w, func(h *hubv1.Heartbeat) { h.XrayVersion = "v26.11.9"; h.Faults = faults }))
+		w.tel.BeatPass(context.Background())
+	}
+	last := func(writes int) string {
+		t.Helper()
+		if len(ps.beats) != writes {
+			t.Fatalf("%d beat writes, want %d (a change of the fault is written at once, not at the 30 s pace)", len(ps.beats), writes)
+		}
+		return string(ps.beats[writes-1].VersionInfo)
+	}
+	send()
+	if vi := last(1); !contains(vi, `"xray_down":false`) {
+		t.Fatalf("version_info %s", vi)
+	}
+	send(hubv1.NodeFault_NODE_FAULT_XRAY_DOWN)
+	if vi := last(2); !contains(vi, `"xray_down":true`) {
+		t.Fatalf("version_info %s lacks xray_down true", vi)
+	}
+	// Another fault beside it does not make it true by itself, and the same report again is no new write.
+	send(hubv1.NodeFault_NODE_FAULT_XRAY_DOWN)
+	last(2)
+	send(hubv1.NodeFault_NODE_FAULT_NFT_FAILED)
+	if vi := last(3); !contains(vi, `"xray_down":false`) {
+		t.Fatalf("version_info %s: xray_down stayed true after the fault ended", vi)
+	}
+}

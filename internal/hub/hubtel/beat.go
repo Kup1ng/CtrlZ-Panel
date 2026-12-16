@@ -46,6 +46,9 @@ type versionInfo struct {
 	BindError   string       `json:"bind_error"`
 	XrayUpgrade *upgradeJSON `json:"xray_upgrade,omitempty"`
 	XrayVersion string       `json:"xray_version"`
+	// XrayDown is whether this Heartbeat carries NODE_FAULT_XRAY_DOWN. The Xray page reads the stopped core from it and not from the
+	// alert row: an admin who acknowledges the alert closes that row while the fault still holds (P4bXS r2-1).
+	XrayDown bool `json:"xray_down"`
 	// SpoolBytes and SpoolDroppedRows are the node's log spool (P5 3.2 item 7): sealed bytes waiting, and rows deleted over its cap since the agent started.
 	SpoolBytes       uint64 `json:"spool_bytes"`
 	SpoolDroppedRows uint64 `json:"spool_dropped_rows"`
@@ -86,9 +89,19 @@ func bindErrorName(e hubv1.BindError) string {
 }
 
 // p4bKey is what a Heartbeat says of the three fields that are written the moment they change and not at the pace of the rest (11):
-// bind_error, xray_upgrade and xray_version. An admin who asks for an upgrade, or changes a bind address, sees the result in seconds.
+// bind_error, xray_upgrade, xray_version and the xray_down fault. An admin who asks for an upgrade, or changes a bind address, sees the result in seconds.
+// hasXrayDown says whether the Heartbeat reports that the node's Xray core is down (three ends in a row, or a rewrite that does not start).
+func hasXrayDown(h *hubv1.Heartbeat) bool {
+	for _, f := range h.Faults {
+		if f == hubv1.NodeFault_NODE_FAULT_XRAY_DOWN {
+			return true
+		}
+	}
+	return false
+}
+
 func p4bKey(h *hubv1.Heartbeat) string {
-	k := bindErrorName(h.BindError) + "|" + h.XrayVersion + "|"
+	k := bindErrorName(h.BindError) + "|" + h.XrayVersion + "|" + strconv.FormatBool(hasXrayDown(h)) + "|"
 	if u := h.XrayUpgrade; u != nil {
 		k += u.Fetched + "|" + u.Version + "|" + strconv.FormatBool(u.Ok)
 		for _, id := range u.FailedIds {
@@ -104,7 +117,7 @@ func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
 		Isolated: h.Isolated, Quarantined: h.Quarantined, QPS: h.Qps, CacheHitPermille: h.CacheHitPermille,
 		SpoolBytes: h.SpoolBytes, SpoolDroppedRows: h.SpoolDroppedRows,
 		Upstreams: []healthJSON{}, Locations: []healthJSON{},
-		BindError: bindErrorName(h.BindError), XrayVersion: h.XrayVersion,
+		BindError: bindErrorName(h.BindError), XrayVersion: h.XrayVersion, XrayDown: hasXrayDown(h),
 		RootVersion: h.RootVersion, RebootRequired: h.RebootRequired, OSVersion: h.OsVersion, RootZone: rootZoneReport(h.RootZone),
 	}
 	v.Bundles, _ = bundleReports(h.Bundles)
@@ -179,7 +192,7 @@ func (t *Telemetry) BeatPass(ctx context.Context) {
 		if !at.After(last.heard) {
 			continue
 		}
-		// A change of bind_error, xray_upgrade or xray_version is written at once (11), the rest at the pace of BeatEvery.
+		// A change of bind_error, xray_upgrade, xray_version or the xray_down fault is written at once (11), the rest at the pace of BeatEvery.
 		key := p4bKey(hb)
 		t.mu.Lock()
 		same := t.lastP4b[n] == key

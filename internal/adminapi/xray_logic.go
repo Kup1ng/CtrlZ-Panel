@@ -38,6 +38,9 @@ type xrayInfo struct {
 	failedIDs      []string
 	proxyListening *bool
 	proxyOpen      *int
+	// down is version_info.xray_down: the last Heartbeat carried the xray_down fault. The Xray page reads this; the alert row only dates it,
+	// because an admin may acknowledge (close) the alert while the fault still holds.
+	down bool
 }
 
 func parseXrayInfo(raw []byte) xrayInfo {
@@ -54,6 +57,7 @@ func parseXrayInfo(raw []byte) xrayInfo {
 		return ""
 	}
 	x.version = tag(m["xray_version"])
+	_ = json.Unmarshal(m["xray_down"], &x.down) // a value of another type leaves it false
 	var up struct {
 		Fetched   json.RawMessage `json:"fetched"`
 		Version   json.RawMessage `json:"version"`

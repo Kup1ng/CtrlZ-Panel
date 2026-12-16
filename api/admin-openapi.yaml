@@ -5086,10 +5086,10 @@ components:
         node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
         name: {type: string, maxLength: 64, pattern: *content}
         status: {type: string, maxLength: 8, enum: [pending, active, revoked]}
-        # Whether the node's Xray core runs, from the node's last Heartbeat and its open xray_down alert (p4b-proxy 13.1). unknown: no
-        # Heartbeat, or none in the last 150 s (the Nodes page's rule). not_installed: the node reports no release. stopped: xray_down is open.
+        # Whether the node's Xray core runs, from the node's last Heartbeat, which carries the xray_down fault (p4b-proxy 13.1). unknown: no
+        # Heartbeat, or none in the last 150 s (the Nodes page's rule). not_installed: the node reports no release. stopped: the last Heartbeat reports xray_down.
         core: {type: string, maxLength: 13, enum: [running, stopped, not_installed, unknown]}
-        # When the open xray_down alert was opened; present only while core is stopped.
+        # When the open xray_down alert was opened; present only while core is stopped, and left out when the alert was acknowledged.
         core_since: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
         installed: {type: string, maxLength: 32, pattern: *text}
         fetched: {type: string, maxLength: 32, pattern: *text}

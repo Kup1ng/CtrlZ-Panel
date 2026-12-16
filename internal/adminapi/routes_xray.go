@@ -675,7 +675,7 @@ func (s *Server) CopyXrayConfigs(ctx context.Context, req gen.CopyXrayConfigsReq
 
 // ListXrayReleases is GET /xray/releases: the releases this build holds an allow-list for, and per node what it reports and which of its
 // stored configs each release's allow-list refuses. It also says whether each node's Xray core runs (core, core_since): the node's last
-// Heartbeat and the open xray_down alert say so, and nothing here probes the process.
+// Heartbeat (its xray_down fault, kept in version_info) says so, the open xray_down alert only dates it, and nothing here probes the process.
 func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesRequestObject) (gen.ListXrayReleasesResponseObject, error) {
 	releases := xrayschema.Releases()
 	out := gen.XrayReleases{Releases: releases, Nodes: []gen.XrayNodeRelease{}}
@@ -684,7 +684,8 @@ func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesReq
 		if err != nil {
 			return err
 		}
-		// One read of the open xray_down alerts for all nodes: the core state of a node is its last report and that alert (xraycore).
+		// One read of the open xray_down alerts for all nodes. They date a stopped core (core_since); the fact is the fault in the last report,
+		// since an acknowledged alert is closed while the fault still holds (xraycore).
 		down, err := g.OpenNodeAlertSince(store.HubAlertXrayDown)
 		if err != nil {
 			return err
@@ -696,7 +697,7 @@ func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesReq
 			if at, ok := down[n.ID]; ok {
 				downSince = &at
 			}
-			core, coreSince := xraycore.Of(now, n.LastHeartbeatAt, info.version, downSince)
+			core, coreSince := xraycore.Of(now, n.LastHeartbeatAt, info.version, info.down, downSince)
 			row := gen.XrayNodeRelease{Core: gen.XrayNodeReleaseCore(core), CoreSince: coreSince, NodeId: n.ID, Name: n.Name, Status: gen.XrayNodeReleaseStatus(n.Status), Refused: []gen.XrayNodeRefused{},
 				Installed: nonEmpty(info.version), Fetched: nonEmpty(info.fetched), UpgradeVersion: nonEmpty(info.upgradeVersion), UpgradeOk: info.upgradeOK}
 			if len(info.failedIDs) > 0 {

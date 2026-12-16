@@ -1,5 +1,5 @@
-// Package xraycore says whether a node's Xray core runs, from what the panel already holds: the node's last Heartbeat and its open
-// xray_down alert. It is a display of data the hub wrote, not a probe of the process (p4b-proxy 13.1, GET /xray/releases).
+// Package xraycore says whether a node's Xray core runs, from what the panel already holds: the node's last Heartbeat, with its
+// xray_down fault, and the open xray_down alert that dates it. It is a display of data the hub wrote, not a probe of the process (p4b-proxy 13.1, GET /xray/releases).
 package xraycore
 
 import "time"
@@ -11,7 +11,7 @@ const (
 	// Running: the node reports an installed release and no xray_down fault. It does not prove the process is up this second: the agent
 	// sets the fault from the third end of the core (or the third rewrite of a file that does not start) and clears it after a quiet hour.
 	Running State = "running"
-	// Stopped: the node's agent reports xray_down, so the hub holds an open alert for it. All locations of the node are unhealthy then
+	// Stopped: the node's last Heartbeat carries the xray_down fault. All locations of the node are unhealthy then
 	// and its Redirects act as Bypass, while the agent keeps starting the core again by itself.
 	Stopped State = "stopped"
 	// NotInstalled: the node reports no Xray release, so there is no core to run (a release arrives through bundles:fetch).
@@ -27,17 +27,22 @@ const StaleAfter = 150 * time.Second
 
 // Of decides the state. The order is the point: a node that has not reported recently is Unknown whatever an old alert or version says
 // (a stale report cannot say the core runs, and an alert that nobody closed may be old); a node with no release has no core to be down;
-// only then does the open xray_down alert make it Stopped. since is when that alert was opened, set for Stopped only.
+// only then does the reported xray_down fault make it Stopped. The fault, not the alert row, is the fact: an admin who acknowledges the
+// alert closes the row while the fault still holds. since is when the open alert was opened, set for Stopped only and nil when the alert
+// is closed or not raised yet.
 //
 // A clock that is wrong reads as recent, never as a fault, as contactState on the Nodes page does.
-func Of(now time.Time, lastHeartbeat *time.Time, installed string, downSince *time.Time) (state State, since *time.Time) {
+func Of(now time.Time, lastHeartbeat *time.Time, installed string, faultDown bool, downSince *time.Time) (state State, since *time.Time) {
 	if lastHeartbeat == nil || now.Sub(*lastHeartbeat) >= StaleAfter {
 		return Unknown, nil
 	}
 	if installed == "" {
 		return NotInstalled, nil
 	}
-	if downSince != nil {
+	if faultDown {
+		if downSince == nil {
+			return Stopped, nil
+		}
 		t := downSince.UTC()
 		return Stopped, &t
 	}
