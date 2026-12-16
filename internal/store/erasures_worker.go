@@ -55,12 +55,14 @@ func (g GlobalTx) ErasurePurged(tenant uuid.UUID, at time.Time) (bool, error) {
 // The analytics half of an erasure whose owner did not keep them: the account purge of P5 7.3 (reason 'account') masks the rows, and the
 // removal from the disk follows. The masked stamp is set when any purge of the account has masked, and done_at when none is still open, so
 // the row ends only after the data is off the disk. The tenant row is gone by then (purged_at is set), which is why the purge row is
-// found by the tenant id it keeps and not through the tenant.
+// found by the tenant id it keeps and not through the tenant. Only a purge raised since this erasure was requested counts: an admin restore
+// (9.9) brings the same tenant back, and its next ending asks for a new erasure while the 30-day sweep may not have removed the done purge of
+// the earlier ending, which must neither stamp the new record as masked nor stand in for its purge (P7B2F-r3-1).
 const qErasureAnalytics = `UPDATE ctrlz.account_erasures SET analytics_masked_at = COALESCE(analytics_masked_at, $1::timestamptz),
-  done_at = CASE WHEN NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges o WHERE o.tenant_id = account_erasures.tenant_id AND o.reason = 'account' AND o.done_at IS NULL)
+  done_at = CASE WHEN NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges o WHERE o.tenant_id = account_erasures.tenant_id AND o.reason = 'account' AND o.raised_at >= account_erasures.requested_at AND o.done_at IS NULL)
                  THEN $1::timestamptz END
 WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.account_erasures WHERE NOT keep_analytics AND purged_at IS NOT NULL AND` + erasureOpen + `
-    AND EXISTS (SELECT 1 FROM ctrlz.analytics_purges p WHERE p.tenant_id = account_erasures.tenant_id AND p.reason = 'account' AND p.masked_at IS NOT NULL)` +
+    AND EXISTS (SELECT 1 FROM ctrlz.analytics_purges p WHERE p.tenant_id = account_erasures.tenant_id AND p.reason = 'account' AND p.raised_at >= account_erasures.requested_at AND p.masked_at IS NOT NULL)` +
 	erasureAnalyticsDue + keyOrder + ` LIMIT $2::int` + lockNoKeyUpdate + `))
   AND NOT keep_analytics AND purged_at IS NOT NULL AND` + erasureOpen + erasureAnalyticsDue
 
@@ -69,7 +71,7 @@ WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.account_erasures WHERE NOT keep_analy
 // each tick and no higher id ever reached its masked or done stamp (P7B2F-r1-4). Every row the pass selects now moves forward: it gets its
 // masked stamp, or its done stamp.
 const erasureAnalyticsDue = `
-    AND (analytics_masked_at IS NULL OR NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges o WHERE o.tenant_id = account_erasures.tenant_id AND o.reason = 'account' AND o.done_at IS NULL))`
+    AND (analytics_masked_at IS NULL OR NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges o WHERE o.tenant_id = account_erasures.tenant_id AND o.reason = 'account' AND o.raised_at >= account_erasures.requested_at AND o.done_at IS NULL))`
 
 // ErasuresAnalyticsStamp stamps the analytics steps of the erasures whose account is purged and did not keep its analytics, at most limit
 // rows, and says how many it touched. A result of limit says more may wait.

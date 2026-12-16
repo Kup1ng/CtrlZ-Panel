@@ -307,3 +307,61 @@ func TestAccountPurgeOpensOncePerEndingAndAgainAfterTheSweep(t *testing.T) {
 		t.Fatalf("a purge of an earlier ending stood in for this one: %d rows, want 2", rows(f.A.Tenant))
 	}
 }
+
+// The pass reads only the purges raised since the erasure was requested (P7B2F-r3-1). Tenant A was ended before, its account purge is done
+// and the 30-day sweep has not removed it, and an admin restore and a second ending gave it a new erasure: the old row is not the new
+// record's evidence. Tenant B has the same new erasure and a purge raised after it, which counts, and A's old row never reaches B.
+func TestTheAnalyticsPassIgnoresThePurgeOfAnEarlierEnding(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.account_erasures WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at, masked_at, done_at)
+		VALUES ($1, 'all', now(), 'account', now() - interval '10 days', now() - interval '9 days', now() - interval '9 days')`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []uuid.UUID{f.A.Tenant, f.B.Tenant} {
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, nodes_cleared_at, purged_at)
+			VALUES ($1, 'user', false, now(), now())`, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamped := func(tenant uuid.UUID, column string) int {
+		return f.count(t, `SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND `+column+` IS NOT NULL`, tenant)
+	}
+	pass := func(want int) {
+		t.Helper()
+		f.global(t, worker, func(g store.GlobalTx) {
+			if n, err := g.ErasuresAnalyticsStamp(time.Now(), 10); err != nil || n != want {
+				t.Fatalf("the pass touched %d rows (%v), want %d", n, err, want)
+			}
+		})
+	}
+	pass(0)
+	if stamped(f.A.Tenant, "analytics_masked_at") != 0 || stamped(f.A.Tenant, "done_at") != 0 {
+		t.Fatal("the done purge of an earlier ending stamped the new erasure of A")
+	}
+	// B's purge of this ending masks: B moves, A still does not.
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at, masked_at)
+		VALUES ($1, 'all', now(), 'account', now(), now())`, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	pass(1)
+	if stamped(f.B.Tenant, "analytics_masked_at") != 1 || stamped(f.B.Tenant, "done_at") != 0 || stamped(f.A.Tenant, "analytics_masked_at") != 0 {
+		t.Fatal("B's purge of this ending was not read, or A was stamped by it")
+	}
+	// A's own purge of this ending masks and finishes: now A moves, and the old row does not make it finish early or late.
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at, masked_at)
+		VALUES ($1, 'all', now(), 'account', now(), now())`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	pass(1)
+	if stamped(f.A.Tenant, "analytics_masked_at") != 1 || stamped(f.A.Tenant, "done_at") != 0 {
+		t.Fatal("A's purge of this ending masked, so A is masked and not done")
+	}
+}
