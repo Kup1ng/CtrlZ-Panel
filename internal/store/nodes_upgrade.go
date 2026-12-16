@@ -1,0 +1,76 @@
+package store
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// The admin's side of the node upgrade (p7-admin-ops 10.3, package C2): the target of a node and the one read `ctrlz-admin nodes` prints.
+// Both run on a global transaction as ctrlz_admin. nodes is a global table, so no tenant is involved.
+
+const qAdminSetNodeTarget = `SELECT ctrlz_fn.admin_set_node_target($1, $2)`
+
+// AdminSetNodeTarget asks for node to run version of the node bundle, or clears its target (a nil version). The function owns every rule of
+// a raise, so code running as ctrlz_admin cannot restart two nodes together; this only passes the question and returns its word:
+// ok, not_found, not_active, below_installed, other_node_pending or too_soon. Nothing changed unless it is ok. The function writes no audit
+// row (it is no_trail): the caller appends the chained row in the same transaction.
+func (g GlobalTx) AdminSetNodeTarget(node uuid.UUID, version *int64) (string, error) {
+	var arg any
+	if version != nil {
+		arg = *version
+	}
+	var out string
+	if err := g.tx.QueryRow(g.ctx, qAdminSetNodeTarget, node, arg).Scan(&out); err != nil {
+		return "", sanitize(err)
+	}
+	return out, nil
+}
+
+// NodeUpgradeRow is what `ctrlz-admin nodes` needs of one node: the columns of its row and the two counts that no column holds. VersionInfo is
+// the JSON the hub wrote, handed on for the caller to read the keys it knows.
+type NodeUpgradeRow struct {
+	ID              uuid.UUID
+	Slot            int
+	Name            string
+	Status          string
+	TargetVersion   *int64
+	TargetSetAt     *time.Time
+	LastHeartbeatAt *time.Time
+	VersionInfo     []byte
+	AppliedSeq      int64
+	// Head is the newest entry of the config log, the same for every node of a read.
+	Head int64
+	// OpenQuarantine is how many quarantine rows of the node are not cleared.
+	OpenQuarantine int
+	DNSWithdrawn   bool
+	DNSHold        bool
+}
+
+const qNodeUpgradeRows = `SELECT n.id, n.slot, n.name, n.status, n.target_version, n.target_set_at, n.last_heartbeat_at, n.version_info, n.applied_seq,
+  (SELECT COALESCE(max(l.seq), 0) FROM ctrlz.config_log l),
+  (SELECT count(*) FROM ctrlz.node_quarantine q WHERE q.node_id = n.id AND q.cleared_at IS NULL),
+  n.dns_withdrawn, n.dns_hold
+FROM ctrlz.nodes n ORDER BY n.slot, n.id`
+
+// NodeUpgradeRows lists every node, in slot order. At most four exist (D25), so the read is not paged.
+func (g GlobalTx) NodeUpgradeRows() ([]NodeUpgradeRow, error) {
+	rows, err := g.tx.Query(g.ctx, qNodeUpgradeRows)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []NodeUpgradeRow
+	for rows.Next() {
+		var r NodeUpgradeRow
+		var slot int16
+		var quarantine int64
+		if err := rows.Scan(&r.ID, &slot, &r.Name, &r.Status, &r.TargetVersion, &r.TargetSetAt, &r.LastHeartbeatAt, &r.VersionInfo, &r.AppliedSeq,
+			&r.Head, &quarantine, &r.DNSWithdrawn, &r.DNSHold); err != nil {
+			return nil, sanitize(err)
+		}
+		r.Slot, r.OpenQuarantine = int(slot), int(quarantine)
+		out = append(out, r)
+	}
+	return out, sanitize(rows.Err())
+}
