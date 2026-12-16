@@ -29,16 +29,47 @@ import (
 // checked "docker ps" and then assign c.Args to a floating "docker run --privileged alpine:3.20". It offers
 // only the ways to run the command and the two variables compose reads its files from (internal/toolcmd.Cmd is
 // the same construction for go and git).
-type Cmd struct{ c *exec.Cmd }
+type Cmd struct {
+	c *exec.Cmd
+	// ctx and image are set by DockerRun only: the image is made present, with the registry retry of EnsureImage,
+	// before the command runs, so that docker run itself never has to pull it (a pull inside it fails on the
+	// first bad answer of Docker Hub).
+	ctx   context.Context
+	image string
+}
+
+// prepare brings the image of a docker run onto the machine; the other commands have none to bring.
+func (d *Cmd) prepare() error {
+	if d.image == "" {
+		return nil
+	}
+	return EnsureImage(d.ctx, d.image)
+}
 
 // Run runs the command and waits for it.
-func (d *Cmd) Run() error { return d.c.Run() }
+func (d *Cmd) Run() error {
+	if err := d.prepare(); err != nil {
+		return err
+	}
+	return d.c.Run()
+}
 
 // Output runs the command and returns its standard output.
-func (d *Cmd) Output() ([]byte, error) { return d.c.Output() }
+func (d *Cmd) Output() ([]byte, error) {
+	if err := d.prepare(); err != nil {
+		return nil, err
+	}
+	return d.c.Output()
+}
 
-// CombinedOutput runs the command and returns its standard and error output together.
-func (d *Cmd) CombinedOutput() ([]byte, error) { return d.c.CombinedOutput() }
+// CombinedOutput runs the command and returns its standard and error output together. When the image cannot be
+// had the output is the reason, as docker's own would have been.
+func (d *Cmd) CombinedOutput() ([]byte, error) {
+	if err := d.prepare(); err != nil {
+		return []byte(err.Error()), err
+	}
+	return d.c.CombinedOutput()
+}
 
 // WithCompose adds the two variables docker compose takes its project file and its env files from; they name
 // files and choose no program. Any other variable panics.
@@ -79,7 +110,7 @@ func Docker(ctx context.Context, args ...string) *Cmd {
 	if subs != nil && (len(args) < 2 || !subs[args[1]]) {
 		panic(fmt.Sprintf("deploy: docker %s needs one of its allowed sub-commands", args[0]))
 	}
-	return &Cmd{exec.CommandContext(ctx, "docker", args...)}
+	return &Cmd{c: exec.CommandContext(ctx, "docker", args...)}
 }
 
 // DockerRun is `docker run <flags...> <image> <cmd...>`. The image is checked against the pin shape and set after
@@ -98,7 +129,7 @@ func DockerRun(ctx context.Context, image string, flags []string, cmd ...string)
 	args := append([]string{"run"}, flags...)
 	args = append(args, image)
 	args = append(args, cmd...)
-	return &Cmd{exec.CommandContext(ctx, "docker", args...)}
+	return &Cmd{c: exec.CommandContext(ctx, "docker", args...), ctx: ctx, image: image}
 }
 
 // ReaperTag is the image testcontainers starts beside every container test. Its reference is a constant of the
@@ -147,7 +178,7 @@ func pinReaper(ctx context.Context, run dockerCmd) error {
 	if reaperHasDigest(ctx, run) {
 		return nil
 	}
-	if out, err := run(ctx, "pull", "--quiet", reaperRef); err != nil {
+	if out, err := pullImage(ctx, run, reaperRef, pullWait); err != nil {
 		return fmt.Errorf("deploy: the reaper image %s is not on this machine and could not be pulled: %w (%s)", reaperRef, err, firstLine(out))
 	}
 	if out, err := run(ctx, "tag", reaperRef, ReaperTag); err != nil {

@@ -67,6 +67,11 @@ func start(ctx context.Context) (*Server, error) {
 	if err := deploy.PinReaper(ctx); err != nil {
 		return nil, err
 	}
+	// The image is pulled here, with the registry retry (see testpg): the library pulls once and fails on the first
+	// bad answer of Docker Hub.
+	if err := deploy.EnsureImage(ctx, Image()); err != nil {
+		return nil, err
+	}
 	// A fixed host port, as testpg does: a stopped container that is started
 	// again keeps its address, so a client built before the outage finds the
 	// server where it was (the "Valkey back" row of spec 18.3).

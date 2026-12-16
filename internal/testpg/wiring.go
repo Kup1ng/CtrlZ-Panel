@@ -42,6 +42,9 @@ func StartWiring(ctx context.Context, repoRoot string, env map[string]string) (*
 	}
 	// The image the rest of the harness starts (testpg.start): the pin by digest has one source, deploy.Image.
 	image := DefaultImage()
+	if err := deploy.EnsureImage(ctx, image); err != nil {
+		return nil, err
+	}
 	var files []testcontainers.ContainerFile
 	add := func(host, inContainer string) error {
 		b, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(host)))

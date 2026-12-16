@@ -40,6 +40,9 @@ func TestRegistryTransient(t *testing.T) {
 		{errors.New(`Error response from daemon: pull access denied for postgres, repository does not exist`), false},
 		{errors.New(`Error response from daemon: Get "https://registry-1.docker.io/v2/": unauthorized: incorrect credentials`), false},
 		{errors.New(`Error response from daemon: toomanyrequests: You have reached your pull rate limit`), false},
+		// Docker Hub's token service failing an anonymous pull (2026-12-16): no login was sent, so none can be wrong.
+		{errors.New(`Error response from daemon: Get "https://registry-1.docker.io/v2/library/postgres/manifests/sha256:ab": unauthorized: incorrect username or password`), true},
+		{errors.New(`Error response from daemon: Get "https://registry-1.docker.io/v2/library/postgres/manifests/sha256:ab": toomanyrequests: too many failed login attempts for username or IP address`), true},
 		{errors.New(`Error response from daemon: manifest unknown`), false},
 		{errors.New(`context deadline exceeded`), false},
 		{errors.New(`failed to bind host port: address already in use`), false},

@@ -173,28 +173,10 @@ const (
 	pullBackoff  = 5 * time.Second
 )
 
-// RegistryTransient reports whether err is the daemon failing to reach the registry (a timeout, a reset
-// connection, a 5xx answer), which a new try can clear. The daemon words these as `Get "https://...": <network
-// error>` after "Error response from daemon:". A missing or forbidden image ("pull access denied", "manifest
-// unknown", "unauthorized", a rate limit) does not match: repeating those would hide a real failure behind
-// minutes of waiting.
-func RegistryTransient(err error) bool {
-	if err == nil {
-		return false
-	}
-	m := err.Error()
-	if strings.Contains(m, "pull access denied") || strings.Contains(m, "manifest unknown") ||
-		strings.Contains(m, "unauthorized") || strings.Contains(m, "toomanyrequests") {
-		return false
-	}
-	i := strings.Index(m, "Error response from daemon: ")
-	if i < 0 {
-		return false
-	}
-	rest := m[i+len("Error response from daemon: "):]
-	return strings.HasPrefix(rest, `Get "https://`) || strings.HasPrefix(rest, `Head "https://`) ||
-		strings.Contains(rest, "received unexpected HTTP status: 5")
-}
+// RegistryTransient is deploy.RegistryTransient, kept under this name for the callers of the harness: the one
+// judgement of which registry answers a new try can clear (a timeout, a reset, a 5xx, Docker Hub's anonymous
+// token service failing), and which it cannot (a missing or forbidden image, the real pull rate limit).
+func RegistryTransient(err error) bool { return deploy.RegistryTransient(err) }
 
 func start(ctx context.Context, extra []string) (*Cluster, error) {
 	// The reaper testcontainers starts beside this container holds the Docker socket and is named by tag alone:
@@ -207,6 +189,11 @@ func start(ctx context.Context, extra []string) (*Cluster, error) {
 	// bytes nobody reviewed. A developer who wants another build sets POSTGRES_IMAGE, which deploy.Image
 	// accepts only pinned by digest.
 	image := DefaultImage()
+	// Pull it here, with the registry retry of deploy.EnsureImage: the library pulls once and the start fails on
+	// the first bad answer of Docker Hub (the loop of StartWithArgs only repeats whole starts).
+	if err := deploy.EnsureImage(ctx, image); err != nil {
+		return nil, err
+	}
 	c := &Cluster{superPW: randHex(16), passwords: map[string]string{}}
 	for _, r := range loginRoles() {
 		c.passwords[r] = randHex(16)
