@@ -75,7 +75,7 @@ func (g GlobalTx) NodeUpgradeRows() ([]NodeUpgradeRow, error) {
 	return out, sanitize(rows.Err())
 }
 
-const qLockNodesForTarget = `SELECT n.id, n.target_version FROM ctrlz.nodes n ORDER BY n.id FOR NO KEY UPDATE`
+const qLockNodesForTarget = `SELECT n.id, n.target_version FROM ctrlz.nodes n ORDER BY n.id` + lockNoKeyUpdate
 
 // NodeTargetLocked locks every node row in id order, the order admin_set_node_target takes them in, and returns the target of node (nil
 // when it has none or does not exist). The command reads it so that a clear of a target that was never set is not audited as a change: the
