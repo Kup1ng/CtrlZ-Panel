@@ -103,16 +103,20 @@ func (e *Env) CHRun(ctx context.Context) (CHReport, error) {
 		return rep, err
 	}
 	rep.Plain = size
+	appended := false
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
 			return err
 		}
+		appended = true
 		_, err = tx.Append(catalog.Line{Kind: catalog.KindClickHouse, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash})
 		return err
 	})
 	if err != nil {
-		_ = os.Remove(filepath.Join(e.Paths.Repo, "clickhouse", obj)) // no line: not an object
+		if !appended { // see BaseRun: a failed Append may have left its line on the disk (P7B6-r4-1)
+			_ = os.Remove(filepath.Join(e.Paths.Repo, "clickhouse", obj)) // no line: not an object
+		}
 		return rep, err
 	}
 	rep.Object, rep.Size = obj, res.CipherSize

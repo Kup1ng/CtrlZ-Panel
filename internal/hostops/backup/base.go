@@ -102,11 +102,13 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	appended := false
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
 			return err
 		}
+		appended = true
 		_, err = tx.Append(catalog.Line{
 			Kind: catalog.KindBase, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash,
 			Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN,
@@ -116,7 +118,11 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 		return err
 	})
 	if err != nil {
-		_ = os.Remove(filepath.Join(e.Paths.Repo, "base", obj)) // no line: not an object
+		// Only when Append was never reached: a failed Append may still have left the line on the disk (its fsync follows the write), and an
+		// object that a line names must stay. An unnamed one is swept by the next base run (removeOrphanSets) (P7B6-r4-1).
+		if !appended {
+			_ = os.Remove(filepath.Join(e.Paths.Repo, "base", obj)) // no line: not an object
+		}
 		return rep, err
 	}
 	return BaseReport{Object: obj, Size: res.CipherSize, Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN, Duration: end.Sub(start)}, nil

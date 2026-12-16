@@ -173,8 +173,11 @@ func (e *Env) RotateSign(ctx context.Context) (RotateResult, error) {
 		if err := writeNew(e.Paths.signKeyNext(), next.Text(), 0o600); err != nil {
 			return err
 		}
+		// sign.key.next stays when Append fails. The line is written before it is fsynced, so an error from the sync or the close can come
+		// after the line reached the catalog, and then this file is the only copy of the key that line names: deleting it would stop every
+		// writer for good (checkKeyInForce). settleStep handles both outcomes: a named key is put in place by the next writer, and a key
+		// no line names is replaced by the next rotation (P7B6-r4-1).
 		if _, err := tx.Append(catalog.Line{Kind: catalog.KindKey, NewKey: next.PublicBase64(), SysID: last.SysID}); err != nil {
-			_ = os.Remove(e.Paths.signKeyNext())
 			return err
 		}
 		if res.VerifyPub, err = e.recordVerifyPub(old, next); err != nil {

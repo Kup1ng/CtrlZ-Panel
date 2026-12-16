@@ -101,6 +101,10 @@ type Writer struct {
 	// Mode of a new monthly file. The directory's group (ctrlz-pull) is the group of the file, since the repository directory is
 	// setgid.
 	Mode os.FileMode
+	// SyncFile, when set, replaces the fsync of a line that was just written. Only a test sets it: a write that succeeded and a sync that
+	// failed is the case where the line may be on the disk although Append reports an error (P7B6-r4-1), and no real file system fails on
+	// demand.
+	SyncFile func(f *os.File) error
 }
 
 // Tx is the writer inside the lock. Everything a writer decides from the catalog (does this segment have a line yet, which
@@ -407,7 +411,11 @@ func (tx *Tx) write(file string, l Line) (Line, error) {
 	}
 	created := tx.lastFile != file
 	_, werr := f.Write(append(append([]byte(nil), text...), '\n'))
-	serr := f.Sync()
+	sync := (*os.File).Sync
+	if tx.w.SyncFile != nil {
+		sync = tx.w.SyncFile
+	}
+	serr := sync(f)
 	cerr := f.Close()
 	if err := errors.Join(werr, serr, cerr); err != nil {
 		return Line{}, err

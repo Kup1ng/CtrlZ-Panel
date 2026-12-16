@@ -10,6 +10,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -85,6 +86,9 @@ type Env struct {
 	// Disk reads the free and the total bytes of the file system a path is on, for the guards of guard.go. Nil switches the guards off:
 	// only a test leaves it nil, the host tool always sets it.
 	Disk func(path string) (free, total uint64, err error)
+
+	// syncFile is a test seam for the fsync of a catalog line (catalog.Writer.SyncFile); nil is the real one.
+	syncFile func(f *os.File) error
 }
 
 // MaxQueue is the number of waiting segments past which archive.sh writes `.gap` and drops (9.2, D31).

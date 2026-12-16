@@ -113,3 +113,97 @@ func TestAKeyLineWhoseFileIsGoneStopsEveryWriter(t *testing.T) {
 		}
 	}
 }
+
+// P7B6-r4-1: the key line reached the catalog but its fsync failed, so RotateSign got an error. sign.key.next is then the only copy of the
+// key the line names; deleting it would stop every writer for good. The next writer must finish the rotation instead.
+func TestAKeyLineWhoseSyncFailedIsFinishedByTheNextWriter(t *testing.T) {
+	r := secretsRig(t)
+	if _, err := r.env.SecretsRun(testCtx(), false); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	r.env.syncFile = func(f *os.File) error {
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		if fail {
+			fail = false
+			return errors.New("test: fsync failed after the write")
+		}
+		return nil
+	}
+	if _, err := r.env.RotateSign(testCtx()); err == nil {
+		t.Fatal("rotate reported success over a failed sync")
+	}
+	if _, err := os.Stat(r.env.Paths.signKeyNext()); err != nil {
+		t.Fatalf("sign.key.next was removed although its line may be on the disk: %v", err)
+	}
+	var keyLines int
+	for _, l := range r.lines() {
+		if l.Kind == catalog.KindKey {
+			keyLines++
+		}
+	}
+	if keyLines != 1 {
+		t.Fatalf("the key line did not reach the catalog in this test: %d", keyLines)
+	}
+	// The next writer finishes the rotation: sign.key is replaced and the gap line it writes verifies.
+	w, err := r.env.writer()
+	if err != nil {
+		t.Fatalf("a writer stopped after the failed sync: %v", err)
+	}
+	if err := w.Update(testCtx(), func(tx *catalog.Tx) error {
+		last, _, _ := tx.Last()
+		_, aerr := tx.Append(catalog.Line{Kind: catalog.KindGap, Reason: "test", SysID: last.SysID})
+		return aerr
+	}); err != nil {
+		t.Fatalf("the next writer did not finish the rotation: %v", err)
+	}
+	if _, err := os.Stat(r.env.Paths.signKeyNext()); !os.IsNotExist(err) {
+		t.Fatalf("sign.key.next is still there after the rotation was finished: %v", err)
+	}
+	if v := r.verify(); !v.OK() {
+		t.Fatalf("verify after the finished rotation: %+v", v)
+	}
+}
+
+// P7B6-r4-1, same class: a base or ClickHouse line whose fsync failed after the write is on the disk, so the object it names stays;
+// deleting it would make verify report a missing object every night.
+func TestAnObjectWhoseLineSyncFailedStaysNamed(t *testing.T) {
+	failSync := func(f *os.File) error {
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		return errors.New("test: fsync failed after the write")
+	}
+	t.Run("base", func(t *testing.T) {
+		r := newRig(t)
+		r.env.syncFile = failSync
+		if _, err := r.env.BaseRun(testCtx()); err == nil {
+			t.Fatal("a failed sync is a success")
+		}
+		r.env.syncFile = nil
+		ls := r.lines()
+		if len(ls) != 1 || ls[0].Kind != catalog.KindBase {
+			t.Fatalf("the line did not reach the catalog in this test: %+v", ls)
+		}
+		if v := r.verify(); !v.OK() {
+			t.Fatalf("the line names an object that was deleted: %+v", v)
+		}
+	})
+	t.Run("clickhouse", func(t *testing.T) {
+		r, _ := chRig(t)
+		r.env.syncFile = failSync
+		if _, err := r.env.CHRun(testCtx()); err == nil {
+			t.Fatal("a failed sync is a success")
+		}
+		r.env.syncFile = nil
+		ls := r.lines()
+		if len(ls) != 1 || ls[0].Kind != catalog.KindClickHouse {
+			t.Fatalf("the line did not reach the catalog in this test: %+v", ls)
+		}
+		if v := r.verify(); !v.OK() {
+			t.Fatalf("the line names an object that was deleted: %+v", v)
+		}
+	})
+}
