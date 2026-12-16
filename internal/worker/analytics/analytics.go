@@ -122,9 +122,6 @@ type memory struct {
 	// seqSeen is when this process first saw each purge_seq set. The database holds no time of it, so a restart starts the wait of
 	// 7.4 (b) again, which can only make it longer.
 	seqSeen map[uuid.UUID]time.Time
-	// held is the ending accounts whose purge was refused for a hold: their account purge is opened once and not again for every
-	// ten-minute run (C3-r1-4). A restart forgets it, which opens one more purge row and no more.
-	held map[uuid.UUID]bool
 }
 
 // New returns a Janitor.
@@ -132,7 +129,7 @@ func New(c Config) (*Janitor, error) {
 	if c.Store == nil || c.Log == nil {
 		return nil, errors.New("worker analytics: store and log are required")
 	}
-	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, mem: memory{seqSeen: map[uuid.UUID]time.Time{}, held: map[uuid.UUID]bool{}}}
+	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, mem: memory{seqSeen: map[uuid.UUID]time.Time{}}}
 	if j.holder == "" {
 		j.holder = uuid.NewString()
 	}

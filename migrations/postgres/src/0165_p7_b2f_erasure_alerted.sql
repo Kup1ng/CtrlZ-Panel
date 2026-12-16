@@ -14,6 +14,11 @@
 --     reads their purge rows and stamps the rest. The migration role sees no tenants row (FORCE row level security), so the step runs as
 --     ctrlz_auth, which reads every tenant through auth_lookup, as 0139 does; it holds no UPDATE here, so the columns are granted for
 --     the statement and taken back.
+--  3. Those same rows need a purge for the pass to follow (P7B2F-r2-2). The 30-day sweep removes a done account purge, so an erasure of
+--     an account that was purged more than 30 days ago has no purge row left, and the pass would never mask it or finish it. Each such
+--     erasure with no 'account' purge row of its tenant gets one, raised now with a before_ts a day ahead as step (c) of the account
+--     purge raises it; the worker runs it, and the pass ends the erasure after it. analytics_purges has a policy for the tenant and one
+--     for ctrlz_worker and none for ctrlz_auth, so the insert runs under a policy that exists for the statement and is dropped after it.
 
 -- +goose Up
 
@@ -23,7 +28,17 @@ ALTER TABLE ctrlz.account_erasures ADD COLUMN overdue_alerted_at timestamptz;
 GRANT UPDATE (overdue_alerted_at) ON ctrlz.account_erasures TO ctrlz_worker;
 
 GRANT UPDATE (nodes_cleared_at, purged_at, analytics_masked_at, done_at) ON ctrlz.account_erasures TO ctrlz_auth;
+GRANT SELECT (tenant_id, reason) ON ctrlz.analytics_purges TO ctrlz_auth;
+GRANT INSERT (tenant_id, scope, before_ts, reason, raised_at) ON ctrlz.analytics_purges TO ctrlz_auth;
+CREATE POLICY b2f_erasure_backfill ON ctrlz.analytics_purges AS PERMISSIVE FOR ALL TO ctrlz_auth USING (true) WITH CHECK (true);
 SET ROLE ctrlz_auth;
+-- The purge rows come first: the update below sets purged_at, and these rows are chosen by their open record and their missing tenant.
+INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at)
+SELECT a.tenant_id, 'all', pg_catalog.now() + interval '1 day', 'account', pg_catalog.now()
+FROM ctrlz.account_erasures a
+WHERE a.undone_at IS NULL AND a.done_at IS NULL AND NOT a.keep_analytics
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = a.tenant_id)
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges p WHERE p.tenant_id = a.tenant_id AND p.reason = 'account');
 UPDATE ctrlz.account_erasures a SET
   nodes_cleared_at    = COALESCE(a.nodes_cleared_at, pg_catalog.now()),
   purged_at           = pg_catalog.now(),
@@ -32,4 +47,6 @@ UPDATE ctrlz.account_erasures a SET
 WHERE a.undone_at IS NULL AND a.done_at IS NULL AND a.purged_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = a.tenant_id);
 RESET ROLE;
+DROP POLICY b2f_erasure_backfill ON ctrlz.analytics_purges;
+REVOKE SELECT (tenant_id, reason), INSERT (tenant_id, scope, before_ts, reason, raised_at) ON ctrlz.analytics_purges FROM ctrlz_auth;
 REVOKE UPDATE (nodes_cleared_at, purged_at, analytics_masked_at, done_at) ON ctrlz.account_erasures FROM ctrlz_auth;

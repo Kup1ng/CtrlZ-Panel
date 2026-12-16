@@ -633,9 +633,10 @@ func TestTheAlertKeysAreClosedAndDistinct(t *testing.T) {
 	}
 }
 
-// A held account opens its account purge once, not at every ten-minute run: the nights mask it and the next run would open another
-// for a tenant that has nothing left (C3-r1-4).
-func TestAHeldAccountOpensItsPurgeOnceAndTheHoldIsNotRememberedAfterItEnds(t *testing.T) {
+// A held account asks for its account purge at every run: whether one is opened is the store's decision (once for each ending of the account,
+// store.TestAccountPurgeOpensOncePerEndingAndAgainAfterTheSweep), because a process that remembered the hold would not open the purge again
+// after the 30-day sweep removed it during a hold longer than that (P7B2F-r2-2). The purge goes through when the admin ends the hold.
+func TestAHeldAccountAsksForItsPurgeAtEveryRunAndIsPurgedWhenTheHoldEnds(t *testing.T) {
 	id := uuid.New()
 	st := &fakeStore{
 		deleting:   []store.DeletingTenant{{ID: id, HasPurgeSeq: true, PurgeSeq: 5, Aged: true, Applied: true, DeleteAnalytics: true}},
@@ -647,16 +648,15 @@ func TestAHeldAccountOpensItsPurgeOnceAndTheHoldIsNotRememberedAfterItEnds(t *te
 			t.Fatal(err)
 		}
 	}
-	if len(st.accountOpen) != 1 {
-		t.Fatalf("a held account opened %d account purges in three runs, want one", len(st.accountOpen))
+	if len(st.accountOpen) != 3 || len(st.purged) != 0 {
+		t.Fatalf("a held account asked %d times in three runs (want 3) and was purged %v", len(st.accountOpen), st.purged)
 	}
-	// The admin ends the hold: the purge goes through and the memory of the hold goes with the account.
 	st.heldTenant = nil
 	if err := j.AccountStep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(st.purged) != 1 || len(j.mem.held) != 0 {
-		t.Fatalf("purged = %v, held memory = %v", st.purged, j.mem.held)
+	if len(st.purged) != 1 {
+		t.Fatalf("purged = %v after the hold ended", st.purged)
 	}
 }
 

@@ -247,3 +247,63 @@ func TestTheAnalyticsPassIsNotHeldByRowsThatAreMaskedAndWaiting(t *testing.T) {
 		t.Fatal("the third erasure was not stamped: the two in front of it held the batch")
 	}
 }
+
+// The account purge is opened once for each ending of an account, and opened again when the 30-day sweep removed it during a hold that
+// lasted longer (P7B2F-r2-2): the erasure record finishes only by reading the purge row, so a tenant purged with no purge row left would
+// keep its record open for good. Two tenants: the purge row of B never counts for A.
+func TestAccountPurgeOpensOncePerEndingAndAgainAfterTheSweep(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	for _, tenant := range []uuid.UUID{f.A.Tenant, f.B.Tenant} {
+		// Two statements: the trigger that stamps a status moving into 'deleting' sets deleted_at to now().
+		if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, tenant); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '40 days' WHERE id = $1`, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(tenant uuid.UUID) {
+		f.global(t, worker, func(g store.GlobalTx) {
+			now := time.Now()
+			if err := g.AccountPurgeOpen(tenant, now.Add(24*time.Hour), now); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	rows := func(tenant uuid.UUID) int {
+		return f.count(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND reason = 'account'`, tenant)
+	}
+	// A held account asks at every run and gets one row.
+	open(f.A.Tenant)
+	open(f.A.Tenant)
+	if rows(f.A.Tenant) != 1 || rows(f.B.Tenant) != 0 {
+		t.Fatalf("after two asks: A has %d purge rows (want 1), B has %d (want 0)", rows(f.A.Tenant), rows(f.B.Tenant))
+	}
+	// The purge masked and finished: the row still counts, so the next run opens nothing.
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.analytics_purges SET masked_at = now(), done_at = now() WHERE tenant_id = $1`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	open(f.A.Tenant)
+	if rows(f.A.Tenant) != 1 {
+		t.Fatalf("a done purge of this ending was followed by another: %d rows", rows(f.A.Tenant))
+	}
+	// The sweep removed it during the hold: the next ask opens one, and B's own purge is not taken for A's.
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges WHERE tenant_id = $1`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	open(f.B.Tenant)
+	open(f.A.Tenant)
+	if rows(f.A.Tenant) != 1 || rows(f.B.Tenant) != 1 {
+		t.Fatalf("after the sweep: A has %d purge rows and B has %d, want 1 and 1", rows(f.A.Tenant), rows(f.B.Tenant))
+	}
+	// A purge of an earlier ending (raised before this one began) does not count: a restored account that ends again gets its own.
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.analytics_purges SET raised_at = now() - interval '60 days', masked_at = now(), done_at = now() WHERE tenant_id = $1`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	open(f.A.Tenant)
+	if rows(f.A.Tenant) != 2 {
+		t.Fatalf("a purge of an earlier ending stood in for this one: %d rows, want 2", rows(f.A.Tenant))
+	}
+}
