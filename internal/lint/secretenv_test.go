@@ -479,6 +479,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 			"gives every compose command of this host (image names, ports, a directory path); the line restarts the hub and sets no container's environment",
 	},
 	"scripts/web-deps-stamp.sh": {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
+	"scripts/vmlab/lab-release.sh": {`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the three Go tools of the lab release, built on the test machine; no credential, and the subshell that holds them ends with the builds"},
 	"scripts/compose-net-test.sh": {
 		`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch",
 		`if [ -n "$envfile" ]; then docker compose -p "$project" -f "$file" --env-file "$envfile" "$@"`: "Compose's own --env-file: the " +

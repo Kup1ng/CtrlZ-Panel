@@ -71,7 +71,8 @@ wait_ssh() { # ROLE SECONDS
 # ---- the step runner ----------------------------------------------------------------------------------------------------
 ABORT=0
 run_step() { # NAME crit|soft FUNCTION
-  local name=$1 crit=$2 fn=$3 s e st=ok
+  local s e
+  local name=$1 crit=$2 fn=$3 st=ok
   mkdir -p "$OUT/steps"
   s=$(now)
   if [ "$ABORT" = 1 ]; then
@@ -81,10 +82,19 @@ run_step() { # NAME crit|soft FUNCTION
   fi
   log "step $name"
   # A subshell with errexit, so the first failing command ends the step; the step's output goes to its own log, which the
-  # judge reads for secrets and nothing else.
-  if ! ( set -Eeuo pipefail; "$fn" ) >"$OUT/steps/$name.log" 2>&1; then
+  # judge reads for secrets and nothing else. The subshell must NOT stand in an `if`, `!`, `&&` or `||`: bash ignores errexit
+  # for everything inside such a command, even when the subshell sets -e itself, so a step would run to its end and take the
+  # status of its last command (P6O15-r1-1). The caller's own -e is lifted for the one line and put back, so its status can
+  # be read.
+  local rc=0 had_e=0
+  case $- in *e*) had_e=1 ;; esac
+  set +e
+  ( set -Eeuo pipefail; "$fn" ) >"$OUT/steps/$name.log" 2>&1
+  rc=$?
+  [ "$had_e" = 1 ] && set -e
+  if [ "$rc" != 0 ]; then
     st=fail
-    log "step $name FAILED (steps/$name.log)"
+    log "step $name FAILED with status $rc (steps/$name.log)"
     [ "$crit" = crit ] && ABORT=1
   fi
   e=$(now)
@@ -117,7 +127,8 @@ totp_code() { # BASE32SECRET
 # because a command substitution would lose a variable. A caller that wants a failure on a non-2xx uses api_ok.
 API_EXTRA=()
 api() {
-  local m=$1 p=$2 body=${3-} code
+  local code
+  local m=$1 p=$2 body=${3-}
   code=$(printf '%s' "$body" | curl -sS -k --max-time 60 --resolve "$ADMIN_HOST:443:${IP4[panel]}" \
     -b "$WORK/jar" -c "$WORK/jar" -X "$m" -H 'Content-Type: application/json' -H "Origin: https://$ADMIN_HOST" \
     "${API_EXTRA[@]}" --data-binary @- -o "$WORK/api.body" -w '%{http_code}' "https://$ADMIN_HOST/api/v1$p") || code=000
@@ -140,7 +151,8 @@ cat /etc/ctrlz/bootstrap-password
 EOF
 )
   secret_add "$otp"
-  pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | head -c 24)A9z
+  # No `head` at the end of the pipe: with pipefail a reader that quits early would turn a good password into status 141.
+  pw=$(head -c 24 /dev/urandom | base64 -w0 | tr -d '/+=')A9z
   secret_add "$pw"
   state_set admin_password "$pw"
   rm -f "$WORK/jar"

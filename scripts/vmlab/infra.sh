@@ -7,7 +7,8 @@
 # is the one place the script fetches packages, and only on the host that runs the lab, never in a machine of it (those have
 # no route out). The orchestrator announces it with the image fetch (fixed rule 4).
 prepare_host() {
-  local need=() t
+  local t
+  local need=()
   for t in qemu-system-x86_64 qemu-img cloud-localds nft jq xxd openssl base32 curl ssh scp; do
     command -v "$t" >/dev/null 2>&1 || need+=("$t")
   done
@@ -213,9 +214,22 @@ lab_cleanup() {
   net_down
 }
 
+# reset_run_state: a run starts from nothing. The work and log directories persist on the owner's server (O18), and what an
+# earlier run left there is not this run's: the admin's password and TOTP seed (admin_session would log in with them against a
+# new panel), the node ids, the appended result files, and a probe flag of a power case. Only files the script itself writes
+# are removed, by name, so a directory given by mistake loses nothing else (P6O15-r1-8).
+reset_run_state() {
+  local d
+  rm -rf "$WORK/state" "$WORK/jar" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code"
+  mkdir -p "$WORK/state"
+  for d in steps outside check install listeners power soak upgrade; do rm -rf "${OUT:?}/$d"; done
+  rm -f "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.rc "$OUT"/*.env "$OUT"/console-*.log
+  mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
+}
+
 # ---- the whole run ---------------------------------------------------------------------------------------------------------
 lab_main() {
-  mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
+  reset_run_state
   : >"$OUT/steps.tsv"
   : >"$WORK/secrets.list"
   chmod 600 "$WORK/secrets.list"

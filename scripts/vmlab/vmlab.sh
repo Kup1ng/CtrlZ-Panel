@@ -40,10 +40,22 @@ IMAGE_RE='^https://cloud-images\.ubuntu\.com/releases/noble/release-[0-9]{8}/ubu
 say() { printf 'vmlab: %s\n' "$*"; }
 die() { printf 'vmlab: %s\n' "$*" >&2; exit 1; }
 
-# O0's probe. The words of the refusal are the contract of the vmlab job and of internal/vmlab/script_test.go.
-have_kvm() { [ -c "$KVM_DEV" ] && [ -w "$KVM_DEV" ]; }
+# O0's probe. The words of the refusal are the contract of the vmlab job and of internal/vmlab/script_test.go. qemu is started
+# through $SUDO, so root opens the device whatever its mode: the device must exist as a character device, and it must be
+# writable for the user or for root. A runner whose /dev/kvm is root:kvm 0660 until the udev rule is applied has KVM, and the
+# probe must not say it has none (P6O15-r1-7). `sudo -n` so that a probe never waits for a password.
+SUDO=${VMLAB_SUDO-sudo}
+have_kvm() {
+  [ -c "$KVM_DEV" ] || return 1
+  [ -w "$KVM_DEV" ] && return 0
+  [ -n "$SUDO" ] && $SUDO -n test -w "$KVM_DEV" 2>/dev/null
+}
 no_kvm_message() {
-  say "this runner has no /dev/kvm, so the lab does not run here."
+  if [ -c "$KVM_DEV" ]; then
+    say "this runner has $KVM_DEV, but neither the user nor root can write to it, so the lab does not run here."
+  else
+    say "this runner has no /dev/kvm, so the lab does not run here."
+  fi
   say "the script stays for O18, where it runs on the owner's servers (p6-ops 11.6). Nothing else was done."
 }
 
@@ -62,7 +74,8 @@ fetch_image() {
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "VMLAB_IMAGE_SHA256 is not 64 lower-case hex digits (the job fills it from the official SHA256SUMS; a placeholder stops the run)"
   [[ $url =~ $IMAGE_RE ]] || die "VMLAB_IMAGE_URL must be a dated release path of cloud-images.ubuntu.com (releases/noble/release-YYYYMMDD/ubuntu-24.04-server-cloudimg-amd64.img)"
   mkdir -p "$WORK"
-  local dst="$WORK/base.img" got
+  local got
+  local dst="$WORK/base.img"
   if [ -n "$file" ]; then
     [ -f "$file" ] && [ ! -L "$file" ] || die "VMLAB_IMAGE_FILE is not a regular file"
     got=$(sha256sum "$file" | cut -d' ' -f1)
@@ -99,7 +112,6 @@ cmd_run() {
   OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd)
   WORK=$(mkdir -p "$WORK" && cd "$WORK" && pwd)
   REL=$(cd "$REL" && pwd)
-  export OUT WORK REL HERE SOAK_MINUTES
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
   # shellcheck source=infra.sh

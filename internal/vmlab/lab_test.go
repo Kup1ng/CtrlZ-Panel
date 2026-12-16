@@ -128,6 +128,7 @@ func judgeLab(dir string, secrets []string) []string {
 		}
 		add(judgeScan(n, d.rows("listeners/scan-"+n+".tsv"), plan[n], own))
 	}
+	add(judgeNamedOK("positive", d.rows(filePositive), positiveChecks))
 	add(judgeHostFilter(d.rows(fileHostFilter)))
 	add(judgeNamedOK("linux", d.rows(fileLinuxDoT), []string{"install", "resolvectl", "verify", "uninstall"}))
 	add(judgeImports(d.rows(fileImport)))
@@ -145,6 +146,9 @@ func judgeLab(dir string, secrets []string) []string {
 		pr, pp := parseProbes(d.read("power/" + c.name + ".series"))
 		add(pp)
 		add(judgeAvailability("power-"+c.name, pr, off, on, grace, 30, 120, want))
+		if c.name == "primary" {
+			add(judgeFailover(d.rows(fileFailover), failover))
+		}
 		if s, ok := stepByName(steps, c.step); ok && (off < s.Start || on > s.End) {
 			add([]string{"power-" + c.name + ": the power-off lies outside its step"})
 		}
@@ -152,6 +156,7 @@ func judgeLab(dir string, secrets []string) []string {
 	add(judgeReboot(d.rows(fileReboot)))
 	add(judgeProtocols(d.rows(fileRebootAfter), want))
 	add(judgeDoctor(d.read(fileDoctorRC), d.read(fileDoctorOut)))
+	add(judgeAlerts(d.rows(fileAlerts)))
 	soakMin, ok := m.int("SOAK_MINUTES")
 	if !ok || soakMin < 60 {
 		add([]string{"meta: SOAK_MINUTES is not a number of at least 60"})
@@ -177,6 +182,9 @@ func judgeLab(dir string, secrets []string) []string {
 		return nil
 	})
 	add(judgeNoSecrets(files, secrets))
+	// A file the script did not write is a finding of its own. These lines were collected by read and never returned, so a verdict
+	// that accepts an empty file (the alerts, say) passed a lab whose file was missing.
+	add(d.p)
 	return out
 }
 

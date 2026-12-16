@@ -75,6 +75,9 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the panel sent a packet out", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.10", "1.1.1.1", "UDP", 53)}}, "the panel sent a packet outside"},
 		{"the panel sent over IPv6", []mutation{{fileDrops, "", dropLine(mid, "fd77:7a62:1::10", "2606:4700::1111", "TCP", 443)}}, "the panel sent a packet outside"},
 		{"the client sent a packet out", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.20", "9.9.9.9", "TCP", 443)}}, "the client sent a packet outside"},
+		// The canary addresses are exempt for the client's packet only (P6O15-r1-5).
+		{"the panel sent to a canary address", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.10", "192.0.2.1", "UDP", 9)}}, "the panel sent a packet outside"},
+		{"a node sent to a canary address over IPv6", []mutation{{fileDrops, "", dropLine(mid, "fd77:7a62:1::11", "2001:db8::1", "TCP", 443)}}, "the node1 sent a packet outside"},
 		{"a node reached a stranger on 53", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.12", "1.1.1.1", "UDP", 53)}}, "the node2 sent a packet outside"},
 		{"a node reached a root hint on the wrong port", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.11", "198.51.100.3", "TCP", 443)}}, "the node1 sent a packet outside"},
 		{"a node used the other node's upstream", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.12", "203.0.113.53", "TCP", 853)}}, "the node2 sent a packet outside"},
@@ -140,19 +143,41 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 
 		// the Linux client, imports, rotation, unbound
 		{"the client script did not verify", []mutation{{fileLinuxDoT, "verify\tok", "verify\tfail"}}, "verify: fail"},
-		{"the client script left files", []mutation{{fileLinuxDoT, "uninstall\tok\n", ""}}, "uninstall was not recorded"},
-		{"a bundle kind was not imported", []mutation{{fileImport, "geoip\t4\tactive\n", ""}}, "the kind geoip was not imported"},
+		{"a bundle kind was not imported", []mutation{{fileImport, "geoip\t4\tactive\t-\n", ""}}, "the kind geoip was not imported"},
 		{"an import is failed", []mutation{{fileImport, "xray\t7\tactive", "xray\t7\tfailed"}}, "the kind xray is failed"},
-		{"a reserved kind was accepted", []mutation{{fileImport, "certs\t0\trefused", "certs\t3\tstaged"}}, "the reserved kind certs was staged"},
+		{"a reserved kind was accepted", []mutation{{fileImport, "certs\t0\trefused\tkind_refused", "certs\t3\tstaged\t-"}}, "the reserved kind certs ended staged"},
+		// A harness call that failed before the panel saw the file is no refusal (P6O15-r1-3).
+		{"a reserved kind never reached the panel", []mutation{{fileImport, "images\t0\trefused\tkind_refused", "images\t0\tnone\tstart_000"}}, "the reserved kind images ended none with \"start_000\""},
+		{"a reserved kind failed for another reason", []mutation{{fileImport, "certs\t0\trefused\tkind_refused", "certs\t0\tfailed\tbad_file"}}, "the reserved kind certs ended failed with \"bad_file\""},
 		{"the root did not move on a node", []mutation{{fileRotation, "node2\t1\t2", "node2\t2\t2"}}, "node2: the root went from 2 to 2"},
 		{"the root of the panel is not recorded", []mutation{{fileRotation, "panel\t1\t2\n", ""}}, "no root version is recorded for panel"},
-		{"a refused rotation was accepted", []mutation{{fileRotRefusals, "rotate-missing-option\t1\t0", "rotate-missing-option\t0\t1"}}, "rotate-missing-option was accepted"},
-		{"a refused install of a root changed the host", []mutation{{fileRotRefusals, "install-without-host-key\t1\t0", "install-without-host-key\t1\t1"}}, "changed something although it was refused"},
-		{"the unbound upgrade changed nothing", []mutation{{fileUnbound, "1.19.2-1\t1.19.2-2\t1\nrollback", "1.19.2-1\t1.19.2-1\t1\nrollback"}}, "the upgrade left the version"},
-		{"the rollback left the new packages", []mutation{{fileUnbound, "rollback\t1\t1.19.2-2\t1.19.2-2", "rollback\t1\t1.19.2-1\t1.19.2-2"}}, "rollback: the version is 1.19.2-2 after a rollback"},
+		{"a refused rotation was accepted", []mutation{{fileRotRefusals, "rotate-missing-option\t2\t0\t1", "rotate-missing-option\t0\t1\t0"}}, "rotate-missing-option ended 0, the refusal ends 2"},
+		{"a refused install of a root changed the host", []mutation{{fileRotRefusals, "install-without-host-key\t1\t0\t1", "install-without-host-key\t1\t1\t1"}}, "changed something although it was refused"},
+		// Another non-zero status is a slip of the lab: a missing tool is 127 and says nothing (P6O15-r1-3).
+		{"a rotation refusal that is a missing tool", []mutation{{fileRotRefusals, "rotate-missing-option\t2\t0\t1", "rotate-missing-option\t127\t0\t0"}}, "rotate-missing-option ended 127, the refusal ends 2"},
+		{"a refusal without its reason", []mutation{{fileRotRefusals, "install-without-host-key\t1\t0\t1", "install-without-host-key\t1\t0\t0"}}, "install-without-host-key: the tool did not give the reason"},
+		{"a refusal row of the old shape", []mutation{{fileRotRefusals, "install-without-host-key\t1\t0\t1", "install-without-host-key\t1\t0"}}, "a refusal row has 3 fields"},
+		{"the unbound upgrade changed nothing", []mutation{{fileUnbound, "upgrade\t0\t7\t8", "upgrade\t0\t8\t8"}}, "the upgrade left the version"},
+		{"the rollback left the new packages", []mutation{{fileUnbound, "rollback\t1\t8\t8", "rollback\t1\t7\t8"}}, "rollback: the version is 8 after a rollback"},
 		{"the forced failure ended 0", []mutation{{fileUnbound, "rollback\t1\t", "rollback\t0\t"}}, "a forced failure must not succeed"},
-		{"the node did not answer after the rollback", []mutation{{fileUnbound, "1.19.2-2\t1.19.2-2\t1\n", "1.19.2-2\t1.19.2-2\t0\n"}}, "rollback: the node did not answer"},
-		{"the rollback case was not run", []mutation{{fileUnbound, "rollback\t1\t1.19.2-2\t1.19.2-2\t1\n", ""}}, "the case rollback was not run"},
+		{"the node did not answer after the rollback", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t", "rollback\t1\t8\t8\t0\t"}}, "rollback: the node did not answer"},
+		{"the rollback case was not run", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t1\t1\t1\t1\n", ""}}, "the case rollback was not run"},
+		// The rollback row of a lab where nothing was tried: the import was refused, so the version did not move, and the
+		// fetch and the node's command were never reached (P6O15-r1-2).
+		{"the rollback was never tried", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t1\t1\t1\t1", "rollback\t-\t8\t8\t1\t0\t0\t0\t0"}}, "rollback: the upgrade command did not run"},
+		{"the bad package was never imported", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t1\t1\t1\t1", "rollback\t1\t8\t8\t1\t0\t1\t1\t1"}}, "rollback: the panel did not take the file"},
+		{"the panel refused the fetch", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t1\t1\t1\t1", "rollback\t1\t8\t8\t1\t1\t0\t1\t1"}}, "rollback: the panel did not accept the fetch"},
+		{"the node never held the package", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t1\t1\t1\t1", "rollback\t1\t8\t8\t1\t1\t1\t0\t1"}}, "rollback: the node did not report the file ready"},
+		{"the command did not say it put the old set back", []mutation{{fileUnbound, "rollback\t1\t8\t8\t1\t1\t1\t1\t1", "rollback\t1\t8\t8\t1\t1\t1\t1\t0"}}, "rollback: the node did not say that the previous set is back"},
+
+		// the positive checks of the panel row, the failover decision of the hub, the alerts
+		{"the admin page is not served", []mutation{{filePositive, "dashboard-admin\tok", "dashboard-admin\tfail"}}, "dashboard-admin: fail"},
+		{"a publish never reached a node", []mutation{{filePositive, "publish-node2\tok", "publish-node2\tfail"}}, "publish-node2: fail"},
+		{"a positive check was not recorded", []mutation{{filePositive, "dashboard-panel\tok\n", ""}}, "dashboard-panel was not recorded"},
+		{"the hub never withdrew the dead primary", []mutation{{fileFailover, "withdrawn\t28", "withdrawn\tnever"}}, "the hub never withdrew the powered-off primary"},
+		{"the hub withdrew the dead primary too late", []mutation{{fileFailover, "withdrawn\t28", "withdrawn\t95"}}, "withdrew the powered-off primary after 95 seconds"},
+		{"an alert nothing explains", []mutation{{fileAlerts, "", "host_filter\t1\n"}}, "of the kind host_filter are open"},
+		{"a node alert at the end of the run", []mutation{{fileAlerts, "", "proxy_unreachable\t1\n"}}, "of the kind proxy_unreachable are open"},
 
 		// power, reboot, doctor, soak
 		{"a probe failed while the panel was off", []mutation{{"power/panel.series", "1800001510\tdot\tNOERROR\t192.0.2.80", "1800001510\tdot\tSERVFAIL\t-"}}, "power-panel: 1 probes failed"},

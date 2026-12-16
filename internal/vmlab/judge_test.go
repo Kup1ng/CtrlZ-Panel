@@ -111,7 +111,9 @@ func isCanary(d dropRec) bool { return d.Dst == canaryDst4 || d.Dst == canaryDst
 
 // judgeNoEgress is the table of 11.5. recs are the packets the outside link logged, roles map each lab address to its
 // machine, roots are the addresses of the root hints. A record before the window opened (the boot of the machines, whose
-// base image has its own timers) or after it closed (their power-off) is not judged; the canaries are, see judgeCanaries.
+// base image has its own timers) or after it closed (their power-off) is not judged; the canaries are, see judgeCanaries. Only the
+// client's packet to a canary address is exempt: the same destination from the panel or a node is a packet outside the table
+// (P6O15-r1-5).
 //
 // The table, as code: the panel with all sources cut may send nothing to any address that is not a lab machine; the client
 // likewise; a node may send TCP or UDP 53 to a root hint (the live-root test, T-357) and to the addresses its
@@ -126,7 +128,7 @@ func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRu
 		p.add("egress", "the root hints hold %d IPv4 addresses, a real file holds 13: the table would allow too little to mean anything", n)
 	}
 	for _, d := range recs {
-		if d.At < from || d.At > to || isCanary(d) {
+		if d.At < from || d.At > to || (isCanary(d) && roles[d.Src] == roleClient) {
 			continue
 		}
 		role, ok := roles[d.Src]
@@ -604,14 +606,17 @@ func judgeNamedOK(verdict string, rows [][]string, want []string) []string {
 	return p
 }
 
-// judgeImports reads import.tsv rows (kind, version, state): each importable kind is staged or active, and each reserved
-// kind is refused (1.2).
+// judgeImports reads import.tsv rows (kind, version, state, code): each importable kind is staged or active, and each reserved
+// kind is refused by the panel itself. "Refused" is the script's word for an upload the worker answered with the code
+// kind_refused; a call of the script's own that failed before the panel saw the file (start_000, chunk_413, timeout, ...) keeps
+// its own state and code, and a lab whose admin session was broken at the time would otherwise have passed both reserved kinds
+// without the panel ever seeing them (P6O15-r1-3).
 func judgeImports(rows [][]string) []string {
 	var p problems
 	got := map[string][]string{}
 	for _, r := range rows {
-		if len(r) != 3 {
-			p.add("import", "a row has %d fields, want 3", len(r))
+		if len(r) != 4 {
+			p.add("import", "a row has %d fields, want 4", len(r))
 			continue
 		}
 		got[r[0]] = r
@@ -626,7 +631,7 @@ func judgeImports(rows [][]string) []string {
 			p.add("import", "the kind %s has the version %q", k, r[1])
 		}
 		if r[2] != "active" && r[2] != "staged" {
-			p.add("import", "the kind %s is %s after its import", k, r[2])
+			p.add("import", "the kind %s is %s after its import (%s)", k, r[2], r[3])
 		}
 	}
 	for _, k := range refusedKinds {
@@ -635,15 +640,22 @@ func judgeImports(rows [][]string) []string {
 			p.add("import", "the reserved kind %s was not tried", k)
 			continue
 		}
-		if r[2] != "refused" {
-			p.add("import", "the reserved kind %s was %s, it must be refused", k, r[2])
+		if r[2] != "refused" || r[3] != "kind_refused" {
+			p.add("import", "the reserved kind %s ended %s with %q, the panel's own refusal is refused with kind_refused", k, r[2], r[3])
 		}
 	}
 	return p
 }
 
+// refusalCodes are the exit codes the product gives for the two refusals of 11.4: `ctrlz root rotate` with an option left out is
+// a wrong use (2, internal/rootcmd), and `ctrlz-host root install` of a root that lacks this host's key fails (1,
+// internal/hostcli). Any other non-zero status (a tool that is not there, an unknown flag, a file that is missing) is a slip
+// of the lab and not the refusal.
+var refusalCodes = map[string]string{"rotate-missing-option": "2", "install-without-host-key": "1"}
+
 // judgeRotation reads rotation.tsv rows (host, version before, version after) and rotation-refusals.tsv rows (case, rc,
-// changed): every host moved to a higher root, and the two refusals of 11.4 changed nothing.
+// changed, reason): every host moved to a higher root, and the two refusals of 11.4 ended with the exit code of that refusal,
+// said why in the tool's own words, and changed nothing.
 func judgeRotation(rows, refusals [][]string) []string {
 	var p problems
 	seen := map[string]bool{}
@@ -670,19 +682,22 @@ func judgeRotation(rows, refusals [][]string) []string {
 	}
 	cases := map[string]bool{}
 	for _, r := range refusals {
-		if len(r) != 3 {
-			p.add("rotation", "a refusal row has %d fields, want 3", len(r))
+		if len(r) != 4 {
+			p.add("rotation", "a refusal row has %d fields, want 4", len(r))
 			continue
 		}
 		cases[r[0]] = true
-		if r[1] == "0" {
-			p.add("rotation", "%s was accepted, it must be refused", r[0])
+		if want, ok := refusalCodes[r[0]]; ok && r[1] != want {
+			p.add("rotation", "%s ended %s, the refusal ends %s", r[0], r[1], want)
 		}
 		if r[2] != "0" {
 			p.add("rotation", "%s changed something although it was refused", r[0])
 		}
+		if r[3] != "1" {
+			p.add("rotation", "%s: the tool did not give the reason of the refusal in its own words", r[0])
+		}
 	}
-	for _, c := range []string{"rotate-missing-option", "install-without-host-key"} {
+	for c := range refusalCodes {
 		if !cases[c] {
 			p.add("rotation", "the refusal %s was not tried", c)
 		}
@@ -690,31 +705,51 @@ func judgeRotation(rows, refusals [][]string) []string {
 	return p
 }
 
-// judgeUnbound reads unbound.tsv rows (case, rc, version before, version after, answers 0|1): an upgrade that moved the
-// version and still answers, and a forced failure that ended non-zero with the older packages back and answering.
+// judgeUnbound reads unbound.tsv rows (case, rc, version before, version after, answers 0|1, imported 0|1, accepted 0|1,
+// fetched 0|1, rolled 0|1). Every case must have got as far as the node: the panel took the file (imported), accepted the
+// fetch (accepted) and saw the node hold it (fetched), and rc is the exit code of the node's own `upgrade unbound` ("-" when it
+// never ran). An upgrade ends 0 and moves the version. A forced failure ends non-zero, says that the previous set is back
+// (rolled), leaves the version where it was and the node answering: a version that did not move because nothing was tried is
+// no rollback (P6O15-r1-2).
 func judgeUnbound(rows [][]string) []string {
 	var p problems
 	seen := map[string]bool{}
 	for _, r := range rows {
-		if len(r) != 5 {
-			p.add("unbound", "a row has %d fields, want 5", len(r))
+		if len(r) != 9 {
+			p.add("unbound", "a row has %d fields, want 9", len(r))
 			continue
 		}
 		seen[r[0]] = true
 		if r[4] != "1" {
 			p.add("unbound", "%s: the node did not answer after the step", r[0])
 		}
+		for i, what := range []string{5: "the panel did not take the file", 6: "the panel did not accept the fetch", 7: "the node did not report the file ready"} {
+			if what == "" {
+				continue
+			}
+			if r[i] != "1" {
+				p.add("unbound", "%s: %s, so the node never ran the package", r[0], what)
+			}
+		}
+		rc, err := strconv.Atoi(r[1])
+		if err != nil {
+			p.add("unbound", "%s: the upgrade command did not run (rc %q)", r[0], r[1])
+			continue
+		}
 		switch r[0] {
 		case "upgrade":
-			if r[1] != "0" {
-				p.add("unbound", "the upgrade ended %s", r[1])
+			if rc != 0 {
+				p.add("unbound", "the upgrade ended %d", rc)
 			}
 			if r[2] == r[3] {
 				p.add("unbound", "the upgrade left the version at %s", r[3])
 			}
 		default: // every other case is a forced failure
-			if r[1] == "0" {
+			if rc == 0 {
 				p.add("unbound", "%s ended 0, a forced failure must not succeed", r[0])
+			}
+			if r[8] != "1" {
+				p.add("unbound", "%s: the node did not say that the previous set is back", r[0])
 			}
 			if r[2] != r[3] {
 				p.add("unbound", "%s: the version is %s after a rollback, it was %s before", r[0], r[3], r[2])
@@ -724,6 +759,58 @@ func judgeUnbound(rows [][]string) []string {
 	for _, c := range []string{"upgrade", "rollback"} {
 		if !seen[c] {
 			p.add("unbound", "the case %s was not run", c)
+		}
+	}
+	return p
+}
+
+// positiveChecks are the rows of positive.tsv the panel row of 11.5 asks for that no step shows by ending green: the first
+// publish reached each node, and both dashboards (placeholder pages in the lab) answer. Login, enrolment and Heartbeat are what
+// install-nodes does, and judgeSteps requires that step to end ok.
+var positiveChecks = []string{"publish-node1", "publish-node2", "dashboard-panel", "dashboard-admin"}
+
+// judgeFailover reads power/primary.f1 (withdrawn, seconds or never): the hub's own view of the dead primary says its DNS is
+// withdrawn within the failover time (F1), so the client's move to the fallback follows the product's decision and not the
+// script's clock (P6O15-r1-4).
+func judgeFailover(rows [][]string, maxSeconds int) []string {
+	var p problems
+	if len(rows) != 1 || len(rows[0]) != 2 || rows[0][0] != "withdrawn" {
+		p.add("failover", "the file holds %d rows, want one row (withdrawn, seconds)", len(rows))
+		return p
+	}
+	secs, err := strconv.Atoi(rows[0][1])
+	switch {
+	case err != nil:
+		p.add("failover", "the hub never withdrew the powered-off primary (%q)", rows[0][1])
+	case secs < 0 || secs > maxSeconds:
+		p.add("failover", "the hub withdrew the powered-off primary after %d seconds, the limit is %d", secs, maxSeconds)
+	}
+	return p
+}
+
+// allowedAlertKind says whether an alert kind may be open at the end of a lab run: the sources are cut, so the fetches of the
+// updater fail and say so (update_*), and a lab that reached ACME or the SMS gateways would say so with their own (cert_*,
+// acme_*, caa_missing, sms_*). "Nothing else does" is what 11.5 asks: a node alert (host_filter, proxy_unreachable,
+// root_refused, ...) or any other kind is something the lab broke.
+func allowedAlertKind(kind string) bool {
+	for _, pre := range []string{"update_", "cert_", "acme_", "sms_"} {
+		if strings.HasPrefix(kind, pre) {
+			return true
+		}
+	}
+	return kind == "caa_missing"
+}
+
+// judgeAlerts reads alerts.tsv (kind, count of the alerts open at the end of the soak).
+func judgeAlerts(rows [][]string) []string {
+	var p problems
+	for _, r := range rows {
+		if len(r) != 2 {
+			p.add("alerts", "a row has %d fields, want 2", len(r))
+			continue
+		}
+		if !allowedAlertKind(r[0]) {
+			p.add("alerts", "%s alert(s) of the kind %s are open, and nothing in the table of 11.5 explains them", r[1], r[0])
 		}
 	}
 	return p

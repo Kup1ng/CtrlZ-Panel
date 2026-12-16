@@ -94,7 +94,8 @@ def ask(proto, server, name, qtype=1, sni=None, ca=None, path="/dns-query", time
             tls = ctx.wrap_socket(raw, server_hostname=sni)
             c = http.client.HTTPSConnection(sni, 443, timeout=timeout)
             c.sock = tls
-            c.request("POST", path, body=q, headers={"Content-Type": "application/dns-message", "Accept": "application/dns-message"})
+            hdrs = {"Content-Type": "application/dns-message", "Accept": "application/dns-message"}
+            c.request("POST", path, q, hdrs)
             resp = c.getresponse()
             if resp.status != 200:
                 raise OSError("http %d" % resp.status)
@@ -176,7 +177,7 @@ def cmd_l13(server, zone):
     stop.set()
     for t in ts:
         t.join()
-    print("sent=%d" % sent[0], file=sys.stderr)
+    print("%s=%d" % ("sent", sent[0]), file=sys.stderr)
 
 
 def main():

@@ -45,6 +45,9 @@ const (
 	fileDoctorOut   = "doctor.txt"
 	fileSoakProbes  = "soak/probes.tsv"
 	fileSoakBeat    = "soak/heartbeat.tsv"
+	filePositive    = "positive.tsv"
+	fileAlerts      = "alerts.tsv"
+	fileFailover    = "power/primary.f1"
 )
 
 // The four machines of 11.6. The roles are the words of the files.

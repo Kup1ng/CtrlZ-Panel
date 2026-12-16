@@ -80,7 +80,8 @@ sign_pack() { # DIR FILE KEY...
 # make_bundle KIND SRC DEST_FILE HIGHEST KEY...: build dir, sign, pack. Prints the version it made.
 make_bundle() {
   local kind=$1 src=$2 dest=$3 highest=$4; shift 4
-  local d="$W/build-$kind-$highest-$$" v
+  local v
+  local d="$W/build-$kind-$highest-$$"
   rm -rf "$d" "$d.manifest.unsigned.json"
   v=$("$REL/tools/ctrlz-release" build dir --kind "$kind" --from "$src" --out "$d" --highest "$highest" | sed -n 's/.*version \([0-9]*\),.*/\1/p')
   [ -n "$v" ] || die "build dir $kind printed no version"
@@ -107,14 +108,17 @@ cmd_build() {
   cp "$W/root/root.json" "$REL/root.json"
   sha256sum "$REL/root.json" | cut -d' ' -f1 >"$REL/ROOTHASH"
   local r1="$W/root/root-1.key" r2="$W/root/root-2.key" cat="$W/keys/catalog_offline.key"
-  # Root version 2 for the rotation step, and a root that does not grant this host's keys for its refusal.
+  # Root version 2 for the rotation step. The root for its refusal is a version-2 rotation too, signed by the same root keys but
+  # naming a foreign policy key only: `root install` reads a rotation envelope, so a bare root.json would be refused for being
+  # the wrong kind of file, which is not the refusal the step is about (P6O15-r1-3).
   "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --key "$r1" --key "$r2" --out "$REL/root-2.json" --i-understand-online >/dev/null
   "$REL/tools/ctrlz" root keygen --out "$W/keys/foreign.key" >/dev/null
-  "$REL/tools/ctrlz" root init --out-dir "$W/foreign-root" --policy-pub "$W/keys/foreign.key.pub" --i-understand-online >/dev/null
-  cp "$W/foreign-root/root.json" "$REL/root-nohostkey.json"
+  "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --key "$r1" --key "$r2" --policy-pub "$W/keys/foreign.key.pub" \
+    --out "$REL/root-nohostkey.json" --i-understand-online >/dev/null
 
   # Bundles. FIRST-RUN: which kinds are signed by catalog_offline and which by two root keys is read from 9.1 and guessed here.
-  local panel_b="$W/panel-bundles" k v
+  local k v
+  local panel_b="$W/panel-bundles"
   mkdir -p "$panel_b"
   for k in filters services geoip; do
     v=$(make_bundle "$k" "$INPUTS/kinds/$k" "$panel_b/$k-1.ctrlz" 0 "$cat")

@@ -132,21 +132,29 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	put(fileLinuxDoT, "install\tok\nresolvectl\tok\nverify\tok\nuninstall\tok\n")
 	imp := ""
 	for i, k := range importedKinds {
-		imp += fmt.Sprintf("%s\t%d\tactive\n", k, i+2)
+		imp += fmt.Sprintf("%s\t%d\tactive\t-\n", k, i+2)
 	}
 	for _, k := range refusedKinds {
-		imp += k + "\t0\trefused\n"
+		imp += k + "\t0\trefused\tkind_refused\n"
 	}
 	put(fileImport, imp)
 	put(fileRotation, "panel\t1\t2\nnode1\t1\t2\nnode2\t1\t2\n")
-	put(fileRotRefusals, "rotate-missing-option\t1\t0\ninstall-without-host-key\t1\t0\n")
-	put(fileUnbound, "upgrade\t0\t1.19.2-1\t1.19.2-2\t1\nrollback\t1\t1.19.2-2\t1.19.2-2\t1\n")
+	// rc, whether anything changed, whether the tool said why: the usage error of a rotation with no --key ends 2, the refusal of a
+	// root without this host's key ends 1.
+	put(fileRotRefusals, "rotate-missing-option\t2\t0\t1\ninstall-without-host-key\t1\t0\t1\n")
+	// case, rc of `ctrlz-node upgrade unbound`, version before, after, answers, then imported, accepted, fetched, rolled.
+	put(fileUnbound, "upgrade\t0\t7\t8\t1\t1\t1\t1\t0\nrollback\t1\t8\t8\t1\t1\t1\t1\t1\n")
+	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
+	put(fileAlerts, "update_failed\t2\nupdate_stale\t1\n")
 
 	// Power: probes every 10 s from the start of the step to 100 s after the power-on.
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {
 		s := at[c.step][0]
 		off, on := s+10, s+200
 		put("power/"+c.name+".marks", fmt.Sprintf("off\t%d\non\t%d\n", off, on))
+		if c.name == "primary" {
+			put(fileFailover, "withdrawn\t28\n")
+		}
 		var sr strings.Builder
 		for ts := s; ts < on+100; ts += 10 {
 			rc, ans := "NOERROR", want
