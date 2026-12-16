@@ -78,6 +78,8 @@ type ServicesReport struct {
 type ServiceInput struct {
 	Base []base.Service
 	Over Overrides
+	// Kept are the deprecated base services that a new base dropped (8.6), with their stored domains as base domains.
+	Kept []check.Service
 	// Export holds the rules of the lists the services name; nil when no export has an accepted revision (the services keep their
 	// previous rows then, as for any other change that the rows of a build cannot say).
 	Export *Export
@@ -143,6 +145,9 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 	}
 	for _, a := range in.Over.Services {
 		states = append(states, &svcState{cs: a, wire: a.WireID})
+	}
+	for _, k := range in.Kept {
+		states = append(states, &svcState{cs: k, wire: k.WireID})
 	}
 	sort.Slice(states, func(i, j int) bool { return states[i].wire < states[j].wire })
 

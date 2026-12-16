@@ -40,9 +40,12 @@ type Input struct {
 	// Lab turns the floors of S11 off.
 	Lab bool
 
-	Reg   *source.Registry
-	Base  *base.Base
-	Over  Overrides
+	Reg  *source.Registry
+	Base *base.Base
+	Over Overrides
+	// Kept are the services of origin base that the current base no longer lists (8.6): they stay in the tables with their stored domains as
+	// base domains, so a profile that blocks one keeps acting. The caller strips from them every pattern another service owns.
+	Kept  []check.Service
 	Revs  Revisions
 	Store TableStore
 
@@ -138,7 +141,7 @@ func Run(ctx context.Context, in Input) (*Output, error) {
 		return nil, err
 	}
 	svc := BuildServices(ServiceInput{
-		Base: in.Base.Services, Over: in.Over, Export: exp, Denylist: lists.Denylist, Protected: lists.Protected, Parents: lists.Parents,
+		Base: in.Base.Services, Over: in.Over, Kept: in.Kept, Export: exp, Denylist: lists.Denylist, Protected: lists.Protected, Parents: lists.Parents,
 		Sentinels: in.Base.Sentinels, Rows: lists.Rows, Previous: in.PreviousImported, Take: in.Take,
 	})
 	rows, listRep, err := FinalRows(svc, imports, in.RetainedImport, in.Over, in.PreviousRows)

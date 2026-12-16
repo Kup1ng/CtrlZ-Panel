@@ -86,7 +86,7 @@ func (c FileCatalog) Open(_ context.Context, cur store.CatalogVersionRow, wires 
 	// Bypass, D42). A name of another kind of file is not read.
 	var wantFiles []store.CatalogFile
 	for _, f := range cur.Files {
-		if _, ok := fileKinds[f.Kind]; ok {
+		if _, ok := fileTableKind(f.Kind); ok {
 			if err := count(f.Hash); err != nil {
 				return nil, err
 			}
@@ -112,12 +112,13 @@ func (c FileCatalog) Open(_ context.Context, cur store.CatalogVersionRow, wires 
 	}
 	var services, noRedirect *gtable.Table
 	for _, f := range wantFiles {
+		wantKind, _ := fileTableKind(f.Kind)
 		data, err := c.Artifacts.Get(f.Hash)
 		if err != nil {
 			return nil, fmt.Errorf("%w: table file", ErrCatalog)
 		}
 		tab, err := gtable.Open(data)
-		if err != nil || tab.Kind() != fileKinds[f.Kind] || tab.CatalogVersion() != cur.Version {
+		if err != nil || tab.Kind() != wantKind || tab.CatalogVersion() != cur.Version {
 			return nil, fmt.Errorf("%w: table", ErrCatalog)
 		}
 		if tab.Kind() == gtable.KindService {
@@ -135,8 +136,17 @@ func (c FileCatalog) Open(_ context.Context, cur store.CatalogVersionRow, wires 
 	return policy.NewCatalogSet(cat)
 }
 
-// fileKinds maps the kind of a catalog_file row to the table kind the preview opens it as. The category file is not here.
-var fileKinds = map[string]gtable.Kind{"service": gtable.KindService, "no_redirect": gtable.KindNoRedirect}
+// fileTableKind maps the kind of a catalog_file row to the table kind the preview opens it as. The category file is not here. It is a
+// function and not a package-level map so that the package holds no mutable state (the lint of package-level state).
+func fileTableKind(kind string) (gtable.Kind, bool) {
+	switch kind {
+	case "service":
+		return gtable.KindService, true
+	case "no_redirect":
+		return gtable.KindNoRedirect, true
+	}
+	return 0, false
+}
 
 // neverProxied is the predicate of D42 for the preview's environment: the set's own list when it has one, and the built-in `.ir` and
 // `.ایران` rule alone when it has none (a set with no list would otherwise answer true for every name and turn every Redirect into a
