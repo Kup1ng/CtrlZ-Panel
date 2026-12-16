@@ -60,6 +60,16 @@ for (const {lang} of LANGS) {
       expect(mock.count(POST)).toBe(1);
     });
 
+    test("p6-catalog 16.2: a result says which catalogue version it was made on, in the digits of the language", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(link(lang));
+      await run(page, lang);
+      await expect(headline(page)).toBeVisible(RESULT);
+      // The result of the fixture is for catalogue 42. A release between two runs changes the answer, so the version is part of the result.
+      const version = new Intl.NumberFormat(lang === "fa" ? "fa-IR" : "en-US", {useGrouping: false}).format(previewResultFixture().catalog_version);
+      await expect(page.getByTestId("preview-catalog")).toHaveText(P(lang, "catalogVersion", {n: version}));
+    });
+
     test("T-152: the list searches by name, sorts by queries or by name, and shows the approximate ones", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(link(lang));

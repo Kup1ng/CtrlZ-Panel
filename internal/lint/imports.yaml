@@ -164,8 +164,10 @@ third_party:
     why: moby's own seccomp profile types and DefaultProfile, the input of the generator of deploy/compose/seccomp.json (p6-ops 9.5; internal/seccompgen, tools/genseccomp). Generator code only, so no service imports it
   - path: github.com/opencontainers/runtime-spec/specs-go
     why: the architecture, action and argument types that profile is made of (internal/seccompgen); generator code only
+  - path: filippo.io/age
+    why: the one encryption of every backup object (p7-admin-ops 9.3), age with two hybrid post-quantum recipients, the same library as the identity files of the owner; imported only by internal/hostops/seal and the restore that opens objects (internal/hostops/restore, backup init)
   - path: github.com/klauspost/compress/zstd
-    why: the piece files of the hub's ingest are zstd (p5-analytics 5.4 step 2); the pure-Go library the shared module already carries, run with one-way concurrency over bytes in memory (internal/hub/hubingest)
+    why: the piece files of the hub's ingest are zstd (p5-analytics 5.4 step 2); the pure-Go library the shared module already carries, run with one-way concurrency over bytes in memory (internal/hub/hubingest); the backup objects are zstd too (internal/hostops/seal)
   - path: google.golang.org/grpc/encoding
     why: the proto codec the hub's server codec wraps (internal/hub/hubnet, p5-analytics 5.1)
   - path: google.golang.org/grpc/mem

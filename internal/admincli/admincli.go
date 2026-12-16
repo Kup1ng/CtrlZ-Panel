@@ -64,6 +64,8 @@ type Env struct {
 	Open func(ctx context.Context) (*Tools, error)
 	// OpenRekey is Open for the user_totp rekey tool.
 	OpenRekey func(ctx context.Context) (*RekeyTools, error)
+	// OpenUser is Open for `ctrlz unlock-user`, which runs in the api container (unlockuser.go).
+	OpenUser func(ctx context.Context) (*UserTools, error)
 	// OpenOut replaces os.OpenFile for the --out-file of a command that issues a one-time password, so a
 	// test can make the write fail after a real O_EXCL create (admin-r12-1). Nil opens the file itself.
 	OpenOut func(name string, flag int, perm os.FileMode) (io.WriteCloser, error)
@@ -122,6 +124,9 @@ func (e Env) withDefaults() Env {
 			return t, nil
 		}
 	}
+	if e.OpenUser == nil {
+		e.OpenUser = openUser(e.Getenv)
+	}
 	if e.OpenRekey == nil {
 		getenv := e.Getenv
 		e.OpenRekey = func(ctx context.Context) (*RekeyTools, error) {
@@ -140,7 +145,7 @@ func (e Env) withDefaults() Env {
 // added to the switch without a line here, or without a row in the table of what each
 // credential state may do, fails TestCommandsMatchTheDispatch or TestEveryOperationHasARow.
 func Commands() []string {
-	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms", "bundles", "acme"}
+	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms", "bundles", "acme", "trust"}
 }
 
 // Run is `ctrlz-admin <command>`. It returns the process exit code.
@@ -180,6 +185,8 @@ func RunWith(ctx context.Context, args []string, env Env) int {
 		err = runBundles(ctx, env, rest)
 	case "acme":
 		err = runACME(ctx, env, rest)
+	case "trust":
+		err = runTrust(ctx, env, rest)
 	default:
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: unknown command %q\n", cmd)
 		return usage(env.Stderr)
@@ -234,6 +241,7 @@ func usageTo(w io.Writer) {
   sms discard <provider>                       drop those credentials (the panel refuses a new pair while one waits)
   bundles [--kind K] [--json]                  the bundle rows (kind, version, state, error code); install step 6 reads --json
   acme [--json]                                the ACME accounts without a key or an EAB secret
+  trust [--json]                               the root version each node reported (the policy key rotation reads it)
 `)
 }
 

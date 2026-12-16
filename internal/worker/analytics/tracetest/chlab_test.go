@@ -35,7 +35,9 @@ type chLab struct {
 	pw   map[string]string
 }
 
-func chUserList() []string { return []string{"migrator", "ingest", "api", "preview", "janitor"} }
+func chUserList() []string {
+	return []string{"migrator", "ingest", "api", "preview", "janitor", "backup"}
+}
 
 func repoRootOf(t *testing.T) string {
 	t.Helper()

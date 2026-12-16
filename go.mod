@@ -3,6 +3,7 @@ module github.com/Kup1ng/CtrlZ-Panel
 go 1.27.5
 
 require (
+	filippo.io/age v1.3.2
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
 	github.com/Kup1ng/CtrlZ-Shared v0.0.0-00010101000000-000000000000
 	github.com/ccojocar/zxcvbn-go v1.0.4
@@ -44,6 +45,7 @@ require (
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/ClickHouse/ch-go v0.75.0 // indirect
 	github.com/Microsoft/go-winio v0.6.3 // indirect

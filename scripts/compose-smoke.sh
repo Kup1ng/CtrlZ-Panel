@@ -141,6 +141,32 @@ expect_start clickhouse 'the user file is written'
 expect_start migrate-analytics 'migrate-analytics: ok'
 expect_start postgres 'database system is ready to accept connections'
 
+# The backup layout of p7-admin-ops 9.2 (package B0), on the stack as the Compose file starts it: the settings the host tool relies on,
+# the queue of WAL segments, the base backup over the local socket and its check, and the directory of the ClickHouse disk. The Go container
+# tests run the same things in single containers; this proves that the volumes, the mounts and the entrypoint of the real file hold together.
+pgq() { dc exec -T -u postgres postgres psql -U postgres -d postgres --no-psqlrc -X -At -c "$1"; }
+[ "$(pgq 'SHOW archive_mode')" = on ] || fail "archive_mode is not on"
+[ "$(pgq 'SHOW archive_command')" = "sh /ctrlz-postgres/archive.sh %p %f" ] || fail "archive_command is not the one of postgresql.conf"
+[ "$(dc exec -T postgres stat -c '%U %a' /walarchive /backup-staging | tr '\n' ' ')" = "postgres 700 postgres 700 " ] || fail "the backup volumes of postgres are not the server user's"
+# Without `.on` (no recipient yet) a segment is dropped with success; with it, a finished segment is queued under its own name.
+dc exec -T -u postgres postgres touch /walarchive/.on || fail "could not switch the WAL queue on"
+pgq "CREATE TABLE IF NOT EXISTS backup_smoke (i int)" >/dev/null
+pgq "INSERT INTO backup_smoke VALUES (1)" >/dev/null
+pgq "SELECT pg_switch_wal()" >/dev/null
+i=0
+while [ $i -lt 60 ]; do
+  [ -n "$(dc exec -T postgres ls -A /walarchive | grep -E '^[0-9A-F]{24}$' || true)" ] && break
+  i=$((i + 1)); sleep 1
+done
+[ -n "$(dc exec -T postgres ls -A /walarchive | grep -E '^[0-9A-F]{24}$' || true)" ] || fail "no WAL segment reached the queue within a minute of a segment switch"
+[ "$(pgq 'SELECT failed_count FROM pg_stat_archiver')" = 0 ] || fail "archive_command failed"
+dc exec -T -u postgres postgres rm -f /walarchive/.on
+dc exec -T -u postgres postgres pg_basebackup -U postgres -D /backup-staging/smoke -F t -X stream --manifest-checksums=SHA256 -c fast >/dev/null 2>&1 || fail "pg_basebackup over the local socket failed"
+dc exec -T -u postgres postgres pg_verifybackup -F tar -n /backup-staging/smoke >/dev/null 2>&1 || fail "pg_verifybackup refused the base backup"
+dc exec -T -u postgres postgres rm -rf /backup-staging/smoke
+# The disk of the ClickHouse backup: the wrapper made it, and the server user may write it.
+dc exec -T -u clickhouse clickhouse sh -c 'touch /backups/.smoke && rm /backups/.smoke' || fail "the server user cannot write the ClickHouse backup disk"
+
 # The hub logs in to ClickHouse as ctrlz_ingest with the file gen-secrets.sh wrote (it ends in a newline, which the wrapper strips before it hashes).
 # A hub that sent the newline got AUTHENTICATION_FAILED, kept every batch in its WAL and said nothing; the writer's gate now says it (code 516) and,
 # once it is in, one line. Waited for here because the gate asks at most every few seconds.

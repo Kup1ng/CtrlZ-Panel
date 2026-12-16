@@ -60,6 +60,7 @@ var consoleCommandKinds = map[string]consoleKind{
 	"audit":          {kindReads, "verifies the chain and changes nothing"},
 	"bundles":        {kindReads, "lists the bundle rows through a read-only transaction and writes nothing"},
 	"acme":           {kindReads, "lists the ACME accounts without a sealed column through a read-only transaction and writes nothing"},
+	"trust":          {kindReads, "lists the nodes with the root version each reported through a read-only transaction and writes nothing"},
 	"sms":            {kindAudited, "pending reads; confirm makes pending gateway credentials the active ones and discard drops them, each writing sms.gateway_change in the same transaction"},
 }
 
@@ -277,6 +278,10 @@ var consoleSamples = map[string][]consoleSample{
 	},
 	"acme": {
 		{"the accounts", nil, []string{"acme", "--json"}, 0, false},
+	},
+	"trust": {
+		{"the nodes", nil, []string{"trust", "--json"}, 0, false},
+		{"plain", nil, []string{"trust"}, 0, false},
 	},
 }
 

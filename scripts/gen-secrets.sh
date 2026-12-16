@@ -120,9 +120,12 @@ fi
 made=0
 # A root made in this run counts only while it is still there: a run that took it back made none.
 [ "$root_made" -eq 1 ] && [ -e "$root" ] && made=1
+# clickhouse_backup_password (p7-admin-ops 9.2) is the one name here that a release adds to an installed stack: `ctrlz upgrade` runs this
+# script before it starts the new Compose file, and the loop makes only the files that are missing, so an upgrade of a stack made before
+# the backup gets its new secret and no other file is touched.
 for name in pg_superuser_password pg_migrator_password pg_tenant_password pg_hub_password \
             pg_compiler_password pg_worker_password pg_keytool_password pg_domain_apply_password pg_admin_password \
-            clickhouse_migrator_password clickhouse_ingest_password clickhouse_api_password clickhouse_preview_password clickhouse_janitor_password \
+            clickhouse_migrator_password clickhouse_ingest_password clickhouse_api_password clickhouse_preview_password clickhouse_janitor_password clickhouse_backup_password \
             valkey_password_api valkey_password_admin; do
   f="$dir/$name"
   if [ -e "$f" ]; then

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
@@ -14,35 +15,54 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
-// ListUsers is GET /users (spec 10.6). It selects named columns of users and
-// tenants only: never a hash, a secret or a log row (D19, T-334).
+// ListUsers is GET /users (spec 10.6, p7-admin-ops 5.1). It selects named columns of users and tenants only: never a hash, a secret or a log
+// row (D19, T-334). `q` is a phone prefix or an exact tenant or user id; the other filters and the order are the store's one query.
 func (s *Server) ListUsers(ctx context.Context, req gen.ListUsersRequestObject) (gen.ListUsersResponseObject, error) {
-	prefix := ""
-	if q := strings.TrimSpace(deref(req.Params.Q)); q != "" {
-		var err error
-		if prefix, err = phone.SearchPrefix(q); err != nil {
+	q := store.AdminUsersQuery{
+		Status: string(deref(req.Params.Status)), Held: deref(req.Params.Held), Erasing: deref(req.Params.Erasing), Sort: string(deref(req.Params.Sort)),
+	}
+	if t := strings.TrimSpace(deref(req.Params.Q)); t != "" {
+		if id, err := uuid.Parse(t); err == nil {
+			q.ID = id
+		} else if q.Prefix, err = phone.SearchPrefix(t); err != nil {
 			return nil, errValidation("q", "invalid")
 		}
 	}
-	before, err := uuidCursor(req.Params.Cursor)
+	if req.Params.PlanId != nil {
+		q.Plan = uuid.UUID(*req.Params.PlanId)
+	}
+	var err error
+	if q.Sort == "last_login_desc" {
+		q.After, q.AfterLogin, err = loginCursor(req.Params.Cursor)
+	} else {
+		q.After, err = uuidCursor(req.Params.Cursor)
+	}
 	if err != nil {
 		return nil, err
 	}
 	limit := pageLimit(req.Params.Limit)
+	q.Limit = limit + 1 // one more, to know whether a next page exists
 	out := gen.AdminUserPage{Items: []gen.AdminUserRow{}}
 	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
-		rows, err := g.AdminUsersPage(prefix, before, limit+1) // one more, to know whether a next page exists
+		rows, err := g.AdminUsersPage(q)
 		if err != nil {
 			return err
 		}
 		if len(rows) > limit {
 			rows = rows[:limit]
-			out.NextCursor = ptr(encodeKey(rows[len(rows)-1].UserID.String()))
+			last := rows[len(rows)-1]
+			if q.Sort == "last_login_desc" {
+				out.NextCursor = ptr(loginCursorOf(last.UserID, last.LastLoginAt))
+			} else {
+				out.NextCursor = ptr(encodeKey(last.UserID.String()))
+			}
 		}
 		for _, r := range rows {
 			out.Items = append(out.Items, gen.AdminUserRow{
 				TenantId: r.TenantID, UserId: r.UserID, PhoneE164: r.Phone, TenantStatus: r.TenantStatus,
 				CreatedAt: r.CreatedAt, LastLoginAt: timePtr(r.LastLoginAt), OneTimePasswordExpiresAt: timePtr(r.OneTimePasswordExpiresAt),
+				AdminHold: ptr(r.AdminHold), PlanId: ptr(openapi_types.UUID(r.PlanID)), PlanName: ptr(r.PlanName), HasOverrides: ptr(r.HasOverrides),
+				ProfileCount: ptr(r.ProfileCount), EndpointCount: ptr(r.EndpointCount),
 			})
 		}
 		return nil
@@ -81,8 +101,20 @@ func (s *Server) CreateUser(ctx context.Context, req gen.CreateUserRequestObject
 	if err != nil {
 		return nil, adminError(err)
 	}
+	var plan uuid.UUID
+	if req.Body.PlanId != nil {
+		plan = uuid.UUID(*req.Body.PlanId)
+	}
 	var reg store.Registered
 	err = s.global(ctx, func(g store.GlobalTx) error {
+		if plan != uuid.Nil {
+			// An unknown plan is refused before anything is made.
+			if known, err := g.AdminPlanExists(plan); err != nil {
+				return err
+			} else if !known {
+				return httpx.NotFound() // the contract says not_found: the plan is a thing the admin names, not a field value that is malformed
+			}
+		}
 		r, ok, err := g.CreateUser(e164, hash, locale)
 		if err != nil {
 			return err
@@ -96,6 +128,23 @@ func (s *Server) CreateUser(ctx context.Context, req gen.CreateUserRequestObject
 	})
 	if err != nil {
 		return nil, err
+	}
+	// A plan other than the default is put on the new account in a transaction of its own: the global one cannot write a tenant row, and the
+	// account has nothing yet that the plan could cut. If this step fails the account stands on the default plan and the answer is the error;
+	// the administrator sets the plan on the account's page (setTenantPlan, package B4) and re-issues the password (p7-admin-ops 5.6).
+	if plan != uuid.Nil {
+		if err := s.tenantTx(ctx, reg.TenantID, func(tx store.Tx) error {
+			ok, err := tx.AdminNewTenantPlan(plan)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return httpx.NotFound()
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 	// The one place the password is revealed: the JSON encoder writes it once.
 	return gen.CreateUser201JSONResponse{TenantId: reg.TenantID, UserId: reg.UserID, OneTimePassword: pw.Reveal()}, nil

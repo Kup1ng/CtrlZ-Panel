@@ -6,6 +6,7 @@ import {gzipSync} from "node:zlib";
 import {afterAll, beforeAll, describe, expect, it} from "vitest";
 
 import {buildAll} from "../scripts/index.mjs";
+import {apiDocuments, type ApiSearchSource} from "../src/search/api.ts";
 import {buildIndex, documentsOf, IndexTooLargeError} from "../src/search/build.ts";
 import {hitHref, openIndex, searchHits} from "../src/search/client.ts";
 import {MAX_COMPRESSED_BYTES, type SearchDoc} from "../src/search/options.ts";
@@ -107,6 +108,62 @@ describe("the build of the indexes", () => {
     buildAll(dirs_);
     const after = readdirSync(dirs_.outDir).filter((n) => n.startsWith("search-"));
     expect(after.sort()).toEqual(before.sort());
+  });
+});
+
+describe("the entries of the API reference (p7 11.5)", () => {
+  const source: ApiSearchSource = {
+    operations: [
+      {id: "listWidgets", method: "GET", path: "/widgets", summary: "List widgets", description: "Lists the widgets of the account."},
+      {id: "createWidget", method: "POST", path: "/widgets", summary: "Create a widget", description: "Makes one."},
+    ],
+    texts: {listWidgets: "ویجت‌های حساب را فهرست می‌کند."},
+    title: "API",
+    tokens: {title: "Tokens", text: "A read token only reads."},
+    errors: {title: "Errors", text: "The code rate_limited means slow down."},
+  };
+
+  it("has one entry for each operation and one each for the token section and the error table", () => {
+    const docs = apiDocuments(source);
+    expect(docs.map((d) => d.id)).toEqual(["api#tokens", "api#errors", "api#listWidgets", "api#createWidget"]);
+    expect(docs.find((d) => d.id === "api#listWidgets")).toMatchObject({pageId: "api", anchor: "listWidgets", heading: "GET /widgets"});
+  });
+
+  it("holds the Persian text in Persian and the description of the document in English", () => {
+    expect(apiDocuments(source).find((d) => d.anchor === "listWidgets")!.text).toContain("فهرست");
+    expect(apiDocuments({...source, texts: {}}).find((d) => d.anchor === "listWidgets")!.text).toContain("Lists the widgets");
+  });
+
+  it("is found by a path, an id, a code and a word of the text, and opens /docs/api at the anchor", () => {
+    const open = openIndex(JSON.parse(buildIndex("api", apiDocuments({...source, texts: {}}), "en").json), "en");
+    for (const [query, anchor] of [["/widgets", "listWidgets"], ["createWidget", "createWidget"], ["rate_limited", "errors"], ["read token", "tokens"], ["lists the widgets", "listWidgets"]] as const) {
+      const hits = searchHits(open, query, "en");
+      expect(hits.map((h) => h.anchor), query).toContain(anchor);
+      expect(hitHref("guide", hits.find((h) => h.anchor === anchor)!)).toBe("/docs/api#" + anchor);
+    }
+  });
+});
+
+describe("the guide index with the API reference", () => {
+  const repo = path.resolve(import.meta.dirname, "../../..");
+  let built: ReturnType<typeof buildAll>;
+  let base: ReturnType<typeof tree>;
+  beforeAll(() => {
+    base = tree();
+    built = buildAll({...base, uiDocsDir: path.join(repo, "packages/ui/src/docs"), messagesDir: path.join(repo, "packages/i18n/messages")});
+  });
+  const open = (set: string, locale: "fa" | "en") => openIndex(JSON.parse(readFileSync(path.join(base.outDir, built.files.find((f) => f.set === set && f.locale === locale)!.file), "utf8")), locale);
+
+  it("finds an operation by its path in both languages and by its Persian text in Persian", () => {
+    expect(searchHits(open("guide", "en"), "POST /endpoints", "en").map((h) => h.key)).toContain("api#createEndpoints");
+    expect(searchHits(open("guide", "fa"), "createEndpoints", "fa").map((h) => h.key)).toContain("api#createEndpoints");
+    // A word of the Persian text of listAnalyticsLogs that no other text holds as its subject.
+    expect(searchHits(open("guide", "fa"), "گزارش فعالیت", "fa").map((h) => h.key)).toContain("api#listAnalyticsLogs");
+  });
+
+  it("finds the error table by a code, and keeps the API out of the technical index", () => {
+    expect(searchHits(open("guide", "en"), "idempotency_key_reused", "en").map((h) => h.key)).toContain("api#errors");
+    expect(searchHits(open("tech", "en"), "createEndpoints", "en")).toEqual([]);
   });
 });
 

@@ -433,9 +433,18 @@ func TestIsolation(t *testing.T) {
 		if _, pending := p7Pending()[op.ID]; pending {
 			continue
 		}
+		// The two approval routes of p7-admin-ops 6.2 cannot succeed since D82: no claim waits for an approval (routes_claims.go), so they
+		// have no success fixture. TestClaimApprovalRoutesRefuseAndWriteNothing holds what they do answer, for both tenants.
+		if alwaysRefusedClaimRoute(op.ID) {
+			continue
+		}
 		ops = append(ops, isolation.Op{ID: op.ID, Method: op.Method})
 	}
-	isolation.Run(t, ops, e.fixtures(), isolation.Hooks{
+	fixtures := e.fixtures()
+	for id, f := range e.noticeFixtures() {
+		fixtures[id] = f
+	}
+	isolation.Run(t, ops, fixtures, isolation.Hooks{
 		Reset:   func(w isolation.Who) { e.db.Reset(w, "") },
 		Digest:  e.db.Digest,
 		Shape:   e.db.Shape,

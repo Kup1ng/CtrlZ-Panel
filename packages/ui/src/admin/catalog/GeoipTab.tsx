@@ -66,7 +66,8 @@ function FileRow({kind, file}: {kind: (typeof GEOIP_KINDS)[number]; file: GeoipF
       </li>
     );
   }
-  const size = sizeParts(file.size_bytes);
+  // The size is the open file's: a file that is not active or not open has none (15.1 as built by A1, item 5).
+  const size = file.size_bytes === undefined ? null : sizeParts(file.size_bytes);
   return (
     <li className="grid gap-3 p-4 lg:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]" data-testid={`geoip-file-${kind}`} data-active={file.active ? "yes" : "no"}>
       <span className="font-medium">{t(`geoip.kinds.${kind}`)}</span>
@@ -76,9 +77,13 @@ function FileRow({kind, file}: {kind: (typeof GEOIP_KINDS)[number]; file: GeoipF
         </Fact>
         <Fact label={t("geoip.built")}>{format.date(file.built_at)}</Fact>
         <Fact label={t("geoip.size")}>
-          <Tech>
-            {format.number(size.value, {maximumFractionDigits: 1})} {size.unit}
-          </Tech>
+          {size ? (
+            <Tech>
+              {format.number(size.value, {maximumFractionDigits: 1})} {size.unit}
+            </Tech>
+          ) : (
+            <span className="text-muted">{t("geoip.sizeUnknown")}</span>
+          )}
         </Fact>
       </dl>
       <StateChip color={file.active ? "success" : "default"} icon={file.active ? "check" : "info"} label={file.active ? t("geoip.active") : t("geoip.inactive")} />
@@ -139,7 +144,7 @@ function Lookup() {
             <Fact label={t("geoip.lookup.network")}>
               {result.network ? (
                 <span dir="auto">
-                  {result.network} {result.asn !== null ? <Tech className="text-muted text-xs">AS{result.asn}</Tech> : null}
+                  {result.network} {result.asn != null ? <Tech className="text-muted text-xs">AS{result.asn}</Tech> : null}
                 </span>
               ) : (
                 <span className="text-muted">{t("geoip.lookup.unknown")}</span>

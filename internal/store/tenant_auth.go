@@ -1294,7 +1294,7 @@ type AnnouncementItem struct {
 	Read bool
 }
 
-const qAnnouncementsFor = `SELECT a.id, a.audience, a.body, a.starts_at, a.ends_at, (r.announcement_id IS NOT NULL)
+const qAnnouncementsFor = `SELECT a.id, a.audience, a.body, a.starts_at, a.ends_at, a.title, a.title_en, a.body_en, a.severity, a.banner, (r.announcement_id IS NOT NULL)
 FROM ctrlz_fn.announcements_for_tenant() a
 LEFT JOIN ctrlz.announcement_reads r ON r.tenant_id = $1 AND r.user_id = $2 AND r.announcement_id = a.id
 ORDER BY a.starts_at DESC, a.id DESC`
@@ -1311,7 +1311,7 @@ func (t Tx) AnnouncementsFor(user uuid.UUID) ([]AnnouncementItem, error) {
 	var out []AnnouncementItem
 	for rows.Next() {
 		var a AnnouncementItem
-		if err := rows.Scan(&a.ID, &a.Audience, &a.Body, &a.StartsAt, &a.EndsAt, &a.Read); err != nil {
+		if err := rows.Scan(&a.ID, &a.Audience, &a.Body, &a.StartsAt, &a.EndsAt, &a.Title, &a.TitleEN, &a.BodyEN, &a.Severity, &a.Banner, &a.Read); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, a)

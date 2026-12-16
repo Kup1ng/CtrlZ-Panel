@@ -102,7 +102,6 @@ export function revisionDetailFixture(row: RevisionRow, over: Partial<RevisionDe
     removed_count: 1_100,
     never_proxied_leaving: null,
     licence_text: "MIT License. Permission is hereby granted, free of charge, to any person obtaining a copy of this software.",
-    accepted_licence_text: null,
     accepted_counts: {entries: row.counts.entries},
     ...over,
   };

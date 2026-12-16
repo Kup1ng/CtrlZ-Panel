@@ -73,6 +73,10 @@ const MaxSessions = 50
 // both take the last message. The notice is still written past it; only the SMS is not queued.
 const MaxNoticeSMS = 3
 
+// MaxPlans is how many plans exist at most (D31, p7-admin-ops 7.1). It is a cap and not an input bound: GlobalTx.PlanInsert compares it inside
+// the INSERT, after every plan row has been locked, so two creators at once cannot both take the last place.
+const MaxPlans = 50
+
 // Entry is one cap, single use or ending.
 type Entry struct {
 	// Name is the stable id of the entry; the race harness keys its drivers on it.
@@ -180,6 +184,8 @@ func Entries() []Entry {
 		{Name: "max_rules_per_profile", Kind: Cap, Entitlements: []string{"max_rules_per_profile"}, Wins: []string{"Tx.RulesInsert"}},
 		{Name: "max_wildcards_per_profile", Kind: Cap, Entitlements: []string{"max_wildcards_per_profile"}, Wins: []string{"Tx.RuleUpdate"},
 			Slack: "RulesInsert decides the wildcard cap of a batch in its own statement beside the rule cap; RuleUpdate is the one that moves a rule into the wildcard kinds"},
+		// P7 B4: the number of plans. The table has no tenant to lock, so the statement locks every plan row (in id order) and counts after.
+		{Name: "plans.count", Kind: Cap, Consts: []string{"MaxPlans"}, Wins: []string{"GlobalTx.PlanInsert"}},
 		{Name: "max_folders_per_profile", Kind: Cap, Consts: []string{"MaxFoldersPerProfile"}, Wins: []string{"Tx.FolderInsert"}},
 		// The guard steps the profile's version once per writer, and its row lock is what orders them.
 		{Name: "profile.guard", Kind: Step, Wins: []string{"Tx.ProfileGuard"}},
@@ -253,6 +259,8 @@ func Bounds() []Bound {
 		{"maxBootstrapRetries", "retry count of a single command-line process"},
 		{"cursorMaxMicro", "range of a decoded cursor value"},
 		{"maxHomeCountries", "length of one request field, written whole under the user's own row"},
+		{"maxLiveAnnouncements", "announcements that may be live or scheduled at once (D31, 20): the count and the INSERT are one statement (qAnnouncementCreate) and GlobalTx.AnnouncementCreate runs it under the row of maintenance_settings, which it locks first, so two creates are ordered and the second counts the first's row; a change or a cancel never raises the count; the admin's own write, with no tenant request and no Won to return (TestAnnouncementCreatesAreOrdered)"},
+		{"maintenanceMaxAhead", "longest a maintenance banner may run (D31, 7 days), judged on the value in hand of one request (maintenanceShape) before the one row is written, and a banner saved with no end gets exactly this; the row is written under its own lock (MaintenanceLock), so nothing is shared that racing actors could spend"},
 		{"maxNotices", "trim of one column, read and written under the admin row locks (qAdminNoticeRows)"},
 		{"maxTransports", "length of one request field"},
 		{"MaxSafeInteger", "largest counter the API shows (2^53-1), compared with a number in hand (hubdomtest drops a result whose config_seq or catalog_version is beyond it); nothing shared that racing actors could spend"},
@@ -343,9 +351,16 @@ func Bounds() []Bound {
 		{"MaxChainItems", "versions of root.json history one NodeConfig carries (p6-ops 4.2 step 3), a cut of the list the hub reads from the trust directory; nothing shared that racing actors could spend"},
 		{"maxRootFile", "size of one root.json read from the trust directory (internal/trust), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
 		{"maxKeyFile", "size of one key file read by the host tool (internal/trust), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
+		{"maxSafeRootVersion", "largest root_version a node report may name (2^53-1, the last whole number a JSON reader holds exactly), compared with the number in hand when trust.ReportedRootVersion reads one node's version_info; a read of one value, nothing shared that racing actors could spend"},
 		{"maxEnvelopeFile", "size of one rotation envelope file the host tool reads (internal/trust), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
 		{"maxHolder", "length of the command name the host lock file records (internal/hostlock), cut on the value in hand; the lock itself is a flock, so nothing here is a count that racing actors spend"},
 		{"maxRestoreFile", "size of restore.json the host tool reads (internal/hostlock), checked on the file in hand; a file over it counts as an open restore, and nothing is shared that racing actors could spend"},
+		{"MaxQueue", "WAL segments waiting in the archive queue before archive.sh drops one and writes `.gap` (internal/hostops/backup, p7-admin-ops 9.2): a count of files in one volume of this host, read by the one process that archives them; nothing a racing actor could spend"},
+		{"MaxRecipients", "recipients one backup recipients file may name (internal/hostops/seal), judged on the file in hand before anything is encrypted; nothing shared that racing actors could spend"},
+		{"maxAck", "size of the ack file the pull account writes (internal/hostops/backup), checked on the file in hand; a file over it counts for nothing, and nothing is shared that racing actors could spend"},
+		{"maxTotalSize", "bytes of one base the restore extracts (internal/hostops/restore), counted on the stream in hand while it is written into the new data directory; nothing shared that racing actors could spend"},
+		{"maxWAL", "size of one decrypted WAL file the restore feeder writes (internal/hostops/restore), checked while it is written to the tmpfs of the restore; nothing shared that racing actors could spend"},
+		{"maxCatalogFile", "size of one monthly catalog file the off-site pull fetches (internal/hostops/pull, p7-admin-ops 9.5), checked on the file in hand before it is held in memory; nothing shared that racing actors could spend"},
 		{"MaxEntries", "entries one FetchEntries call returns (hubxfer, p4-nodes 5.2): the size of one read of the log; nothing is spent and nothing is shared that racing actors could spend"},
 		{"maxDebMember", "size of one ar member of a .deb, checked on the header of the file in hand (internal/release, the builder on the build machine); one file, nothing shared that racing actors could spend"},
 		{"maxTarScan", "bytes of one decompressed package archive the builder scans for one file, counted on the stream in hand (internal/release); nothing shared that racing actors could spend"},

@@ -21,6 +21,7 @@ describe("parseManifest", () => {
     ["a file that is not a list", {}, /JSON array/],
     ["an entry that is not an object", [1], /must be an object/],
     ["an id with capitals", [page({id: "Welcome"})], /id must be/],
+    ["the id of the API reference entries", [page({id: "api"})], /reserved/],
     ["an id with an underscore", [page({id: "a_b"})], /id must be/],
     ["an unknown set", [page({set: "blog"})], /set must be one of/],
     ["a section of the other set", [page({section: "install"})], /not a section of guide/],

@@ -34,6 +34,7 @@ type box struct {
 	facts       hostcheck.Facts
 	recreated   [][]string
 	recreateErr error
+	nodes       func() ([]trust.NodeRoot, error)
 	stdout      bytes.Buffer
 	stderr      bytes.Buffer
 }
@@ -54,6 +55,9 @@ func (b *box) env(withRecreate bool) Env {
 		Stdin: strings.NewReader(b.stdin), Stdout: &b.stdout, Stderr: &b.stderr, Now: func() time.Time { return now },
 		Facts: func() hostcheck.Facts { return b.facts }, SecretsDir: b.secrets, TrustDir: b.trustDir,
 		LockPath: b.lock, RestorePath: b.restore, LockWait: 150 * time.Millisecond,
+	}
+	if b.nodes != nil {
+		e.NodeRoots = func(context.Context) ([]trust.NodeRoot, error) { return b.nodes() }
 	}
 	if withRecreate {
 		e.Recreate = func(_ context.Context, s []string) error {
@@ -616,5 +620,47 @@ func TestLockPathProblemExitsFailedNotBusy(t *testing.T) {
 	}
 	if got := b2.run(false, "keys", "--out", b2.out); got != ExitFailed {
 		t.Errorf("unopenable lock: exit %d, %q", got, b2.stderr.String())
+	}
+}
+
+// The pull command makes the 20 percent stop (9.5 step 5): its default reads the real disk, and a disk under the floor ends the run
+// before the server is asked for anything (P7A5-r1-5).
+func TestBackupPullStopsOnAFullDisk(t *testing.T) {
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "verify.pub")
+	pub := "ctrlz-catalog-pub1 " + strings.Repeat("A", 43) + "=\n"
+	if err := os.WriteFile(keys, []byte(pub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := Env{LockPath: filepath.Join(dir, "lock"), Backup: BackupDeps{Disk: func(string) (uint64, uint64, error) { return 10, 100, nil }}}
+	code, _, errText := runCLI(t, env, "backup", "pull", "--from", "h.example", "--dir", filepath.Join(dir, "copy"), "--verify-key", keys)
+	if code != ExitFailed || !strings.Contains(errText, "20 percent") {
+		t.Fatalf("a full disk: %d %q", code, errText)
+	}
+}
+
+// `pull --accept chain` renames the copy and `--accept recipients` rewrites its state file, so a pull that is running would undo the
+// owner's accept or write into the wrong tree. Both wait for the host lock like a plain pull (P7A5-r2-4).
+func TestBackupPullAcceptsTakeTheLock(t *testing.T) {
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "verify.pub")
+	if err := os.WriteFile(keys, []byte("ctrlz-catalog-pub1 "+strings.Repeat("A", 43)+"=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(dir, "lock")
+	held, err := hostlock.Acquire(context.Background(), lockPath, "a pull that is running", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	env := Env{LockPath: lockPath, LockWait: 100 * time.Millisecond}
+	for _, accept := range []string{"chain", "recipients"} {
+		code, _, errText := runCLI(t, env, "backup", "pull", "--from", "h.example", "--dir", filepath.Join(dir, "copy"), "--verify-key", keys, "--accept", accept)
+		if code != ExitLockBusy || !strings.Contains(errText, "a pull that is running") {
+			t.Errorf("--accept %s while a pull runs: %d %q", accept, code, errText)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "copy")); !os.IsNotExist(err) {
+		t.Errorf("an accept touched the copy without the lock: %v", err)
 	}
 }

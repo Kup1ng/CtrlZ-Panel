@@ -414,6 +414,7 @@
         "other": "another reason"
       },
       "truncated": "Only the {count} busiest domains were checked.",
+      "catalogVersion": "Checked against catalogue version {n}.",
       "itemsTruncated": "The list shows the {count} changed domains with the most queries; the totals include all of them.",
       "chart": {
         "title": "Queries of the changed domains",

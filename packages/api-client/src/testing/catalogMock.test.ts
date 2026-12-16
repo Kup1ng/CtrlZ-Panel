@@ -72,7 +72,7 @@ describe("revisions", () => {
   });
   it("reads the detail with the licence text beside the accepted one", async () => {
     const m = mock();
-    const detail = (await m.send("GET /catalog/revisions/{id}", call("GET", `/catalog/revisions/${HELD_LICENCE_REVISION_ID}`))).body as {accepted_licence_text: string | null; licence_text: string};
+    const detail = (await m.send("GET /catalog/revisions/{id}", call("GET", `/catalog/revisions/${HELD_LICENCE_REVISION_ID}`))).body as {accepted_licence_text?: string; licence_text: string};
     expect(detail.accepted_licence_text).toBeTruthy();
     expect(detail.licence_text).not.toBe(detail.accepted_licence_text);
     expect((await m.send("GET /catalog/revisions/{id}", call("GET", "/catalog/revisions/nothing"))).status).toBe(404);
@@ -134,7 +134,7 @@ describe("requests, rebuild and restore", () => {
 });
 
 describe("services", () => {
-  const draft = (over: Record<string, unknown> = {}) => ({slug: "new-one", category: "tools", name_en: "New One", name_fa: "جدید", domains: [{pattern: "new-one.example.com", kind: "domain"}], iranian: false, risk: false, allowed_regions: null, ...over});
+  const draft = (over: Record<string, unknown> = {}) => ({slug: "new-one", category: "tools", name_en: "New One", name_fa: "جدید", domains: [{pattern: "new-one.example.com", kind: "domain"}], iranian: false, risk: false, ...over});
   it("filters by text, category, state and flag", async () => {
     const m = mock();
     const list = async (query: string) => ((await m.send("GET /catalog/services", call("GET", "/catalog/services", undefined, query))).body as {items: {slug: string}[]}).items.map((s) => s.slug);
@@ -229,5 +229,69 @@ describe("geoip", () => {
     const bad = await m.send("GET /catalog/geoip/lookup", call("GET", "/catalog/geoip/lookup", undefined, "addr=not-an-address"));
     expect([bad.status, code(bad.body)]).toEqual([400, "validation_failed"]);
     expect((await m.send("GET /catalog/geoip/lookup", call("GET", "/catalog/geoip/lookup", undefined, "addr=999.1.1.1"))).status).toBe(400);
+  });
+});
+
+// The OpenAPI document marks these fields `x-omitempty: false`: the route writes `null` when there is no value and does not leave the field out. A mock
+// that left them out would pass pages that test `=== undefined` against a server that never says it (round 1 of A2: every source read as held).
+describe("the shape of the answers", () => {
+  const get = async (key: MockKey, path: string, query?: string) => {
+    const reply = await mock().send(key, call("GET", path, undefined, query));
+    expect(reply.status, `${key} ${path}`).toBe(200);
+    return reply.body as Record<string, unknown>;
+  };
+  const hasNull = (row: Record<string, unknown>, field: string) => expect(row[field], field).toBeNull();
+  it("sends null for a source with nothing held, no error and no count", async () => {
+    const rows = ((await get("GET /catalog/sources", "/catalog/sources")).items as Record<string, unknown>[]).filter((r) => r.state !== "held");
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) hasNull(row, "held_revision_id");
+    for (const row of rows.filter((r) => r.state === "ok")) hasNull(row, "last_error");
+  });
+  it("sends null for a node without a version, a restore source whose count is not known, and a status with nothing failed", async () => {
+    const status = await get("GET /catalog/status", "/catalog/status");
+    hasNull(status, "failed");
+    hasNull(status, "restore_owed");
+    expect((status.nodes as Record<string, unknown>[]).some((n) => n.catalog_version === null)).toBe(true);
+    expect((status.restore_sources as Record<string, unknown>[]).some((r) => r.leaves === null)).toBe(true);
+  });
+  it("sends null for the count of a revision that takes no never-proxied name with it, and for a revision not yet decided", async () => {
+    const detail = await get("GET /catalog/revisions/{id}", `/catalog/revisions/${HELD_LICENCE_REVISION_ID}`);
+    hasNull(detail, "never_proxied_leaving");
+    hasNull(detail, "decided_at");
+  });
+  it("sends null for a service without a logo or regions, and for a domain not yet checked as dead", async () => {
+    const detail = await get("GET /catalog/services/{slug}", "/catalog/services/example-chat");
+    hasNull(detail, "logo");
+    hasNull(detail, "allowed_regions");
+    const row = ((await get("GET /catalog/services", "/catalog/services")).items as Record<string, unknown>[]).find((s) => s.logo === null);
+    expect(row).toBeDefined();
+    const domain = (detail.domains as Record<string, unknown>[])[0]!;
+    hasNull(domain, "dead_since");
+    hasNull(domain, "reregistered_at");
+  });
+  it("sends null for a lookup that found a country alone", async () => {
+    const found = await get("GET /catalog/geoip/lookup", "/catalog/geoip/lookup", "addr=8.8.8.8");
+    for (const field of ["city", "asn", "network"]) hasNull(found, field);
+  });
+  it("sends a service the page just made with null logo and regions, and a failed request with its error", async () => {
+    const m = mock();
+    m.state.requestError = "build_failed";
+    const made = await m.send("POST /catalog/services", call("POST", "/catalog/services", {slug: "new-one", category: "tools", name_en: "New One", name_fa: "جدید", domains: [{pattern: "new-one.example.com", kind: "domain"}], iranian: false, risk: false}));
+    expect(made.status).toBe(201);
+    hasNull(made.body as Record<string, unknown>, "logo");
+    hasNull(made.body as Record<string, unknown>, "allowed_regions");
+    const accepted = await m.send("POST /catalog/versions:rebuild", call("POST", "/catalog/versions:rebuild", {}));
+    const id = (accepted.body as {request_id: string}).request_id;
+    const rows: Record<string, unknown>[] = [];
+    for (let i = 0; i < 2; i++) rows.push((await m.send("GET /catalog/requests/{id}", call("GET", `/catalog/requests/${id}`))).body as Record<string, unknown>);
+    hasNull(rows[0]!, "error");
+    expect(rows[1]!.error).toBe("build_failed");
+  });
+  it("clears the regions of a service with an empty list, as the route does, and the answer then carries null", async () => {
+    const m = mock();
+    m.state.services.find((s) => s.slug === "example-music")!.allowed_regions = ["IR"];
+    const patched = await m.send("PATCH /catalog/services/{slug}", call("PATCH", "/catalog/services/example-music", {allowed_regions: []}));
+    expect(patched.status).toBe(200);
+    expect((patched.body as {allowed_regions: unknown}).allowed_regions).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import {useState} from "react";
 
 import {Tech} from "../data/Tech.tsx";
 import {CopyBlock} from "../setup/CopyBlock.tsx";
+import {exampleText} from "./apiExamples.ts";
 import {curlOf, isError, proseOf, type Body, type Field, type Operation, type Param, type PublicApi} from "./apiDocsModel.ts";
 
 // One operation of the public API (spec p3 6.5): what it does, which token may call it, its parameters, its request body, its answers and an example
@@ -16,9 +17,10 @@ import {curlOf, isError, proseOf, type Body, type Field, type Operation, type Pa
 
 const MAX_DEPTH = 3;
 
-export function Prose({text}: {text: string}) {
+/** `lang` is the language of the text: the reference text of the document is English and drawn left to right, the Persian text of an operation is drawn right to left. */
+export function Prose({text, lang = "en"}: {text: string; lang?: "en" | "fa"}) {
   return (
-    <div dir="ltr" lang="en" className="flex flex-col gap-2 text-sm">
+    <div dir={lang === "fa" ? "rtl" : "ltr"} lang={lang} className="flex flex-col gap-2 text-sm">
       {proseOf(text).map((paragraph, index) => (
         <p key={index} className="text-start">
           {paragraph.map((piece, at) => (piece.kind === "code" ? <Tech key={at}>{piece.text}</Tech> : <span key={at}>{piece.text}</span>))}
@@ -115,11 +117,21 @@ function ParamList({params}: {params: Param[]}) {
   );
 }
 
-export function OperationBody({op, api}: {op: Operation; api: PublicApi}) {
+/** `text` is the Persian text of the operation (content/fa/api), given only in the Persian interface. */
+export function OperationBody({op, api, text}: {op: Operation; api: PublicApi; text?: string}) {
   const t = useTranslations("api");
   const origin = typeof window === "undefined" ? "" : window.location.origin;
+  // The request example has the members the operation needs and no more; an answer example has them all. Neither is a promise about a limit (reference.exampleNote).
+  const requestExample = exampleText(api, op.request, {requiredOnly: true});
+  const answers = op.responses.filter((r) => !isError(r.status)).map((r) => ({status: r.status, example: exampleText(api, r.body)}));
+  const anyExample = Boolean(requestExample) || answers.some((a) => a.example);
   return (
     <div className="flex flex-col gap-4 pb-2" data-operation={op.id}>
+      {text ? (
+        <div data-testid="api-text-fa">
+          <Prose text={text} lang="fa" />
+        </div>
+      ) : null}
       {op.description ? <Prose text={op.description} /> : null}
       {op.parameters.length > 0 ? (
         <section className="flex flex-col gap-1" aria-label={t("reference.parameters")}>
@@ -131,6 +143,7 @@ export function OperationBody({op, api}: {op: Operation; api: PublicApi}) {
         <section className="flex flex-col gap-1" aria-label={t("reference.request")}>
           <h4 className="text-sm font-semibold">{t("reference.request")}</h4>
           <BodyView body={op.request} api={api} />
+          {requestExample ? <CopyBlock label={t("reference.exampleBody", {name: op.id})} text={requestExample} /> : null}
         </section>
       ) : null}
       <section className="flex flex-col gap-2" aria-label={t("reference.responses")}>
@@ -146,11 +159,15 @@ export function OperationBody({op, api}: {op: Operation; api: PublicApi}) {
               </p>
               {response.shared ? <Prose text={api.shared[response.shared] ?? ""} /> : response.description ? <Prose text={response.description} /> : null}
               {response.body ? <BodyView body={response.body} api={api} /> : null}
+              {answers.find((a) => a.status === response.status)?.example ? (
+                <CopyBlock label={t("reference.exampleResponse", {status: response.status})} text={answers.find((a) => a.status === response.status)!.example!} />
+              ) : null}
             </li>
           ))}
         </ul>
       </section>
       <CopyBlock label={t("reference.example", {name: op.id})} text={curlOf(op, origin, api.server)} />
+      {anyExample ? <p className="text-muted text-xs">{t("reference.exampleNote")}</p> : null}
     </div>
   );
 }

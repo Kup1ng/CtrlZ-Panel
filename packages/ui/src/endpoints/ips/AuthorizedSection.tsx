@@ -11,6 +11,7 @@ import {useCallback, useEffect, useMemo, useState} from "react";
 
 import {SelectionBar} from "../../controls/SelectionBar.tsx";
 import {useListSelection} from "../../controls/useListSelection.ts";
+import {DbipCredit} from "../../data/DbipCredit.tsx";
 import {ListRow, ListRowSkeleton} from "../../data/ListRow.tsx";
 import {Tech} from "../../data/Tech.tsx";
 import {VirtualRows} from "../../data/VirtualRows.tsx";
@@ -197,6 +198,8 @@ export function AuthorizedSection({endpoint, onAdd}: {endpoint: Endpoint; onAdd:
       ) : null}
 
       {body}
+      {/* The credit its licence asks for, only while a row carries a city or an ISP of its data (10.3). */}
+      {rows.some((r) => r.city || r.isp) ? <DbipCredit /> : null}
 
       {deleting ? (
         <DeleteAuthorizedDialog
@@ -262,7 +265,12 @@ function AuthorizedRow({
       subtitle={
         <>
           <span>{t(`ips.authorized.source.${row.source}`)}</span>
-          {place ? <span> · {place}</span> : null}
+          {place ? (
+            <span>
+              {" · "}
+              <bdi>{place}</bdi>
+            </span>
+          ) : null}
           <span> · {seen}</span>
           {why ? (
             <span id={reasonId} className="sr-only">

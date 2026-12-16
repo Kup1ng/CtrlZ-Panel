@@ -47,7 +47,8 @@ for (const {lang, dir} of LANGS) {
       const body = page.locator('[data-operation="getLimits"]');
       await expect(body).toBeVisible();
       await expect(body.getByRole("heading", {name: A("reference.responses")})).toBeVisible();
-      const example = body.getByTestId("copy-block");
+      // The operation has a curl example and, since p7 11.5, an example of its answer: the curl one is the block that holds the command.
+      const example = body.getByTestId("copy-block").filter({hasText: "curl"});
       await expect(example).toContainText("Bearer $CTRLZ_TOKEN");
       await expect(example).toContainText(`${new URL(page.url()).origin}${api.server}/account/limits`);
       // The reference text is the document's own and is drawn left to right in both languages.
@@ -61,7 +62,7 @@ for (const {lang, dir} of LANGS) {
       const op = api.operations.find((o) => o.method === "POST" && o.path === "/endpoints")!;
       await page.getByRole("button", {name: new RegExp(`^${op.tag}\\b`)}).first().click();
       await page.getByRole("button", {name: /POST\s*\/endpoints(?!\/)/}).first().click();
-      const example = page.locator(`[data-operation="${op.id}"]`).getByTestId("copy-block");
+      const example = page.locator(`[data-operation="${op.id}"]`).getByTestId("copy-block").filter({hasText: "curl"});
       await expect(example).toContainText('-H "Idempotency-Key: $(uuidgen)"');
     });
 
@@ -77,6 +78,63 @@ for (const {lang, dir} of LANGS) {
       await body.locator(`[data-field="${nested.name}"]`).first().getByRole("button", {name: A("reference.showSchema", {name: nested.ref!})}).click();
       await expect(body.locator(`[data-field="${nested.name}"]`).first().getByRole("button", {name: A("reference.hideSchema", {name: nested.ref!})})).toBeVisible();
     });
+
+    // p7 11.5 (T-457): the Persian text of an operation, the examples, the token section and the error table.
+    test("T-457: the token section counts the operations of each group, and the error table lists the codes with their statuses", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(apiDocsPath(lang));
+      const tokens = page.getByTestId("api-token-scopes");
+      await expect(tokens.getByRole("heading", {name: A("tokenScopes.title")})).toBeVisible();
+      for (const tag of TAGS) {
+        const row = tokens.locator(`[data-group="${tag}"]`);
+        await expect(row).toContainText(String(api.operations.filter((op) => op.tag === tag).length));
+      }
+      await expect(tokens.locator('[data-group="total"]')).toContainText(String(api.operations.length));
+      const errors = page.getByTestId("api-error-table");
+      await expect(errors.locator("[data-code]")).toHaveCount(30);
+      await expect(errors.locator('[data-code="profile_locked"]')).toContainText("423");
+      await expect(errors.locator('[data-code="rate_limited"]')).toContainText("429");
+      await expect(errors.locator("[data-field-code]")).toHaveCount(7);
+    });
+
+    test("T-457: an operation shows its Persian text only in the Persian interface, then its JSON examples", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(apiDocsPath(lang));
+      const op = api.operations.find((o) => o.id === "createEndpoints")!;
+      await page.getByRole("button", {name: new RegExp(`^${op.tag}\\b`)}).first().click();
+      await page.getByRole("button", {name: /POST\s*\/endpoints(?!\/)/}).first().click();
+      const body = page.locator(`[data-operation="${op.id}"]`);
+      await expect(body).toBeVisible();
+      if (lang === "fa") {
+        await expect(body.getByTestId("api-text-fa").locator('[lang="fa"]')).toHaveAttribute("dir", "rtl");
+        await expect(body.getByTestId("api-text-fa")).toContainText("Idempotency-Key");
+      } else {
+        await expect(body.getByTestId("api-text-fa")).toHaveCount(0);
+      }
+      await expect(body.getByTestId("copy-block").filter({hasText: '"names"'}).first()).toContainText('"profile_id"');
+      await expect(body.getByText(A("reference.exampleNote"))).toBeVisible();
+    });
+
+    test("T-457: an address with the id of an operation opens it, and the search finds it by a word of its Persian text", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`${apiDocsPath(lang)}#getLimits`);
+      await expect(page.locator('[data-operation="getLimits"]')).toBeVisible();
+      if (lang === "fa") {
+        await search(page, "سقف‌های فعال");
+        await expect(page.getByRole("button", {name: /GET\s*\/account\/limits/})).toBeVisible();
+      }
+    });
+
+    // P7D2-r1-1 and r1-2: the sections are drawn after the chunk resolves, so the page brings them into view itself; a broken fragment is no crash.
+    for (const section of ["errors", "tokens"]) {
+      test(`an address with #${section} brings that section into view, and a broken fragment opens the page`, async ({page, context, baseURL}) => {
+        await openProfiles(context, baseURL);
+        await page.goto(`${apiDocsPath(lang)}#${section}`);
+        await expect(page.locator(`section#${section}`)).toBeInViewport();
+        await page.goto(`${apiDocsPath(lang)}#%E0%A4%A`);
+        await expect(page.getByTestId("api-error-table")).toBeVisible();
+      });
+    }
 
     test("T-320: the search narrows the operations by path and opens the groups that match", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);

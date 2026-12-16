@@ -37,6 +37,15 @@ if [ "$(id -u)" = 0 ]; then
 	chmod 03775 /var/run/postgresql || :
 	find "$PGDATA" ! -user postgres -exec chown postgres '{}' +
 	find /var/run/postgresql ! -user postgres -exec chown postgres '{}' +
+	# The two backup volumes (p7-admin-ops 9.2). A new named volume is root's, and archive.sh and pg_basebackup run as the server
+	# user, so each directory is given to it here, in the root phase, and not by a host script. Only the top directory: what lies in
+	# it is made by the server user, or by the host tool, which is root. 0700 because nothing but that user and the host's root
+	# reads it; the repository, with its group for the pull account, is a directory of the host and not of this container.
+	for d in /walarchive /backup-staging; do
+		mkdir -p "$d"
+		chown postgres "$d"
+		chmod 0700 "$d"
+	done
 	exec gosu postgres sh "$0" "$@"
 fi
 

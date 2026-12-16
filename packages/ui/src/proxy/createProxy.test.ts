@@ -294,7 +294,7 @@ describe("session gate", () => {
   // gate-r12-4, the class: the hand lists of testing/routes.ts and the prefixes of prefixes.ts must agree, in both directions and for both apps,
   // so a prefix dropped from either list fails here and not only in the browser run (routesSpec's gateProblems needs the admin's WP10 pages for it).
   describe.each([
-    {name: "panel", proxy: panel, routes: PANEL_ROUTES, prefixes: PANEL_PROTECTED_PREFIXES, open: ["/", "/login", "/register", "/invite", "/forgot-password", "/change-password", "/suspended", "/s/[token]", "/[...rest]"]},
+    {name: "panel", proxy: panel, routes: PANEL_ROUTES, prefixes: PANEL_PROTECTED_PREFIXES, open: ["/", "/login", "/register", "/invite", "/forgot-password", "/change-password", "/suspended", "/s/[token]", "/free-dns", "/[...rest]"]},
     {name: "admin", proxy: admin, routes: ADMIN_ROUTES, prefixes: ADMIN_PROTECTED_PREFIXES, open: ["/", "/login", "/[...rest]"]},
   ] as const)("the $name gate and the page list agree (gate-r12-4)", ({proxy, routes, prefixes, open}) => {
     const behind = (routes as readonly string[]).filter((route) => !(open as readonly string[]).includes(route));

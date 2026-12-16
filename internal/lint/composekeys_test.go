@@ -155,6 +155,10 @@ func realComposeTables() composeTables {
 				"../../migrations/postgres/bootstrap:/ctrlz-bootstrap:ro",
 				"./postgres/entrypoint.sh:/ctrlz-postgres/entrypoint.sh:ro",
 				"./postgres/watchdog.sh:/ctrlz-postgres/watchdog.sh:ro",
+				// p7-admin-ops 9.2: the archive command and the two volumes of the backup (TestBackupReach holds who else may not mount them).
+				"./postgres/archive.sh:/ctrlz-postgres/archive.sh:ro",
+				"walarchive:/walarchive",
+				"backup_staging:/backup-staging",
 			},
 			// P4 3.3: the hub writes hub_tls.spki to hub_public, admin reads it; both read the signed bundles and root.json. The host directories are
 			// p6-ops 3.3 (composeHostMounts holds who may bind each, and how): the hub reads the bundles, the catalogue tables and the trust files
@@ -179,6 +183,7 @@ func realComposeTables() composeTables {
 				"chdata:/var/lib/clickhouse",
 				"./clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro",
 				"./clickhouse/users.xml:/etc/clickhouse-server/users.d/ctrlz-users.xml:ro",
+				"backups:/backups", // the disk of the backup (p7-admin-ops 9.2)
 			},
 			"valkey-api":   valkeyZoneVolumes("api"),
 			"valkey-admin": valkeyZoneVolumes("admin"),

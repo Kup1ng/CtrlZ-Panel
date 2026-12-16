@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
@@ -33,9 +34,10 @@ func (s *Server) ListInvites(ctx context.Context, req gen.ListInvitesRequestObje
 		return nil, err
 	}
 	limit := pageLimit(req.Params.Limit)
+	state := string(deref(req.Params.State))
 	out := gen.InvitePage{Items: []gen.InviteRow{}}
 	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
-		rows, err := g.InvitesPage(before, limit+1)
+		rows, err := g.InvitesPage(state, before, limit+1)
 		if err != nil {
 			return err
 		}
@@ -44,10 +46,14 @@ func (s *Server) ListInvites(ctx context.Context, req gen.ListInvitesRequestObje
 			out.NextCursor = ptr(encodeKey(rows[len(rows)-1].ID.String()))
 		}
 		for _, r := range rows {
-			out.Items = append(out.Items, gen.InviteRow{
+			row := gen.InviteRow{
 				Id: r.ID, PhoneE164: r.Phone, Locale: r.Locale, State: gen.InviteRowState(r.State),
 				ExpiresAt: r.ExpiresAt.UTC(), CreatedAt: r.CreatedAt.UTC(),
-			})
+			}
+			if r.AcceptedTenantID != uuid.Nil {
+				row.AcceptedTenantId = ptr(openapi_types.UUID(r.AcceptedTenantID))
+			}
+			out.Items = append(out.Items, row)
 		}
 		return nil
 	})
@@ -146,4 +152,61 @@ func (s *Server) RevokeInvite(ctx context.Context, req gen.RevokeInviteRequestOb
 		return nil, err
 	}
 	return gen.RevokeInvite204Response{}, nil
+}
+
+// RenewInvite is POST /invites/{id}:renew (p7-admin-ops 5.6). It revokes a pending or expired invite and makes one for the same number in
+// one transaction, so an admin never leaves two live links for a phone and a refusal of the second step (the number has an account by now)
+// puts the first back. The new link lives the default 72 hours; the old row keeps its state in the list as revoked.
+func (s *Server) RenewInvite(ctx context.Context, req gen.RenewInviteRequestObject) (gen.RenewInviteResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	previous := uuid.UUID(req.Id)
+	id, err := uuid.NewV7()
+	if err != nil {
+		return nil, err
+	}
+	ttl := time.Duration(defaultInviteHours) * time.Hour
+	token, hash, err := invite.Mint(s.d.Keys, id, s.now().Add(ttl+inviteSkew))
+	if err != nil {
+		return nil, err
+	}
+	var host string
+	err = s.global(ctx, func(g store.GlobalTx) error {
+		e164, locale, found, err := g.InviteRenewTake(previous)
+		if err != nil {
+			return err
+		}
+		if !found {
+			// Used or already revoked is a conflict; a row that is not there at all is a 404.
+			exists, err := g.InviteExists(previous)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return httpx.NotFound()
+			}
+			return httpx.New(http.StatusConflict, httpx.CodeConflict)
+		}
+		taken, err := g.PhoneHasAccount(e164)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return httpx.New(http.StatusConflict, httpx.CodePhoneUnavailable)
+		}
+		if host, err = s.panelHost(g); err != nil {
+			return err
+		}
+		if _, err = g.InviteCreate(store.NewInvite{ID: id, TokenHash: hash, Phone: e164, Locale: locale, CreatedBy: p.AdminID, TTL: ttl}); err != nil {
+			return err
+		}
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.InviteRenew{Invite: id, Previous: previous, TTLHours: defaultInviteHours})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.RenewInvite201JSONResponse{Id: id, Link: "https://" + host + "/invite#" + token.Reveal()}, nil
 }

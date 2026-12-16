@@ -82,6 +82,8 @@ export const PANEL_ROUTES = [
   "/support",
   // The share page of a link: no shell, no session (spec p3 7.2).
   "/s/[token]",
+  // The free DNS page: the pair of addresses anyone may use, with no shell and no session (p7 11.7, T-558).
+  "/free-dns",
   // The logo menu's pages (P3, T-125).
   "/docs",
   // A page of the written guide (p7 11.1): the pages of content/<locale>/guide, by id.

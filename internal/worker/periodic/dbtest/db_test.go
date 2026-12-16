@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/periodic"
 )
@@ -798,5 +799,70 @@ func TestBlockSweepDoesNotClearALogoThatAPageSaveJustNamed(t *testing.T) {
 	}
 	if r.count(`SELECT count(*) FROM ctrlz.block_pages WHERE tenant_id = $1 AND profile_id = $2 AND logo_asset_id IS NOT NULL`, a.Tenant, a.Profile2) != 1 {
 		t.Error("the page lost its logo")
+	}
+}
+
+// The sweep of p7-admin-ops 8.2: an answered or closed feedback item goes a year after its last change, a new or read one never goes, and a
+// tenant's sweep never touches the other's rows.
+func TestFeedbackSweepDeletesOnlyOldAnsweredItemsOfEachTenant(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+	r.env.Exec(t, `DELETE FROM ctrlz.feedback_items`)
+	item := func(tn any, body, status, age string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.feedback_items (tenant_id, kind, body, status, created_at, updated_at)
+			VALUES ($1, 'contact', $2, $3, now() - $4::interval, now() - $4::interval)`, tn, body, status, age)
+	}
+	item(a.Tenant, "a-replied-old", "replied", "400 days")
+	item(a.Tenant, "a-closed-old", "closed", "400 days")
+	item(a.Tenant, "a-new-old", "new", "400 days")
+	item(a.Tenant, "a-read-old", "read", "400 days")
+	item(a.Tenant, "a-replied-recent", "replied", "300 days")
+	item(b.Tenant, "b-closed-old", "closed", "366 days")
+	item(b.Tenant, "b-closed-recent", "closed", "364 days")
+
+	r.run(periodic.JobFeedback)
+
+	left := func(body string) int {
+		return r.count(`SELECT count(*) FROM ctrlz.feedback_items WHERE body = $1`, body)
+	}
+	for _, gone := range []string{"a-replied-old", "a-closed-old", "b-closed-old"} {
+		if left(gone) != 0 {
+			t.Errorf("%s stayed", gone)
+		}
+	}
+	for _, kept := range []string{"a-new-old", "a-read-old", "a-replied-recent", "b-closed-recent"} {
+		if left(kept) != 1 {
+			t.Errorf("%s went", kept)
+		}
+	}
+}
+
+// One tenant's transaction must delete that tenant's rows only. The worker's policies on feedback_items are permissive (it may read every row
+// and delete every answered one), and Postgres ORs them with tenant_isolation, so only the tenant predicate of the statement keeps tenant A's
+// sweep off tenant B's rows (P7B5-r1-4). The whole job cannot show it: it visits both tenants and ends with both swept.
+func TestFeedbackSweepOfOneTenantLeavesTheOtherTenantsRows(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+	r.env.Exec(t, `DELETE FROM ctrlz.feedback_items`)
+	for _, tn := range []any{a.Tenant, b.Tenant} {
+		r.env.Exec(t, `INSERT INTO ctrlz.feedback_items (tenant_id, kind, body, status, created_at, updated_at)
+			VALUES ($1, 'contact', 'old answered', 'replied', now() - interval '500 days', now() - interval '500 days')`, tn)
+	}
+	var swept int
+	err := r.env.Worker(t).WithTenant(r.env.Ctx, a.Tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
+		swept, err = tx.FeedbackSweep(time.Now().Add(-periodic.FeedbackKeep), 100)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swept != 1 {
+		t.Fatalf("tenant A's sweep deleted %d rows, want 1", swept)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.feedback_items WHERE tenant_id = $1`, a.Tenant); n != 0 {
+		t.Errorf("tenant A kept %d answered rows", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.feedback_items WHERE tenant_id = $1`, b.Tenant); n != 1 {
+		t.Errorf("tenant A's sweep left tenant B %d rows, want 1", n)
 	}
 }

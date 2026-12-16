@@ -304,12 +304,12 @@ func TestClickHouseGrantsMatchTheMigrations(t *testing.T) {
 	}
 }
 
-// TestClickHouseUsersAndConstraints holds 3.4 and 6.3: five users, none with <access_management> (the server
+// TestClickHouseUsersAndConstraints holds 3.4 and 6.3 and p7-admin-ops 9.2: six users, none with <access_management> (the server
 // refuses that element beside <grants> and does not start; the migrator holds the six rights it needs as
 // grants), the readers read-only with every limit constant and the two settings the constraints let them change.
 func TestClickHouseUsersAndConstraints(t *testing.T) {
 	u := loadCHUsers(t)
-	users := []string{"ctrlz_api", "ctrlz_ingest", "ctrlz_janitor", "ctrlz_migrator", "ctrlz_preview"}
+	users := []string{"ctrlz_api", "ctrlz_backup", "ctrlz_ingest", "ctrlz_janitor", "ctrlz_migrator", "ctrlz_preview"}
 	var got []string
 	for n := range u.grants {
 		got = append(got, n)
@@ -323,10 +323,12 @@ func TestClickHouseUsersAndConstraints(t *testing.T) {
 			t.Errorf("%s: users.xml has <access_management>; ClickHouse refuses it beside <grants> (BAD_ARGUMENTS) and the server does not start", name)
 		}
 	}
-	// What the migrator needs to make the policies and the quota of access.sql, as grants and nothing wider.
+	// What the migrator needs to make the policies and the quota of access.sql and to restore a backup, as grants and nothing wider.
 	for _, want := range []string{
 		"GRANT CREATE ROW POLICY, ALTER ROW POLICY, DROP ROW POLICY ON *.*",
 		"GRANT CREATE QUOTA, ALTER QUOTA, DROP QUOTA ON *.*",
+		// The source grant of the RESTORE of p7-admin-ops 9.6 item 9, which only the migrator runs (P7B0-r2-1).
+		"GRANT READ ON DISK",
 	} {
 		found := false
 		for _, q := range u.grants["ctrlz_migrator"] {
@@ -341,7 +343,7 @@ func TestClickHouseUsersAndConstraints(t *testing.T) {
 			t.Errorf("ctrlz_migrator: %q is a global right beyond the policies and the quota", q)
 		}
 	}
-	// The wrapper writes the password of the same five and no other.
+	// The wrapper writes the password of the same six and no other.
 	wrapper := strings.Join(loadCompose(t).Services["clickhouse"].Entrypoint, "\n")
 	for _, name := range users {
 		if !strings.Contains(wrapper, "<"+name+"><password_sha256_hex>") {

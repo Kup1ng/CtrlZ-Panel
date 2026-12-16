@@ -412,7 +412,7 @@ func TestAdminSettingsUsersAndInvites(t *testing.T) {
 
 	f.global(t, s, func(g store.GlobalTx) {
 		// Users: both tenants, the prefix filter, paging.
-		all, err := g.AdminUsersPage("", uuid.Nil, 10)
+		all, err := g.AdminUsersPage(store.AdminUsersQuery{Limit: 10})
 		if err != nil || len(all) != 2 {
 			t.Fatalf("AdminUsersPage: %d %v", len(all), err)
 		}
@@ -421,12 +421,12 @@ func TestAdminSettingsUsersAndInvites(t *testing.T) {
 				t.Errorf("row %+v", r)
 			}
 		}
-		if one, _ := g.AdminUsersPage(f.B.Phone, uuid.Nil, 10); len(one) != 1 || one[0].UserID != f.B.User {
+		if one, _ := g.AdminUsersPage(store.AdminUsersQuery{Prefix: f.B.Phone, Limit: 10}); len(one) != 1 || one[0].UserID != f.B.User {
 			t.Errorf("prefix filter: %+v", one)
 		}
-		if p1, _ := g.AdminUsersPage("", uuid.Nil, 1); len(p1) != 1 {
+		if p1, _ := g.AdminUsersPage(store.AdminUsersQuery{Limit: 1}); len(p1) != 1 {
 			t.Fatal("page 1")
-		} else if p2, _ := g.AdminUsersPage("", p1[0].UserID, 1); len(p2) != 1 || p2[0].UserID == p1[0].UserID {
+		} else if p2, _ := g.AdminUsersPage(store.AdminUsersQuery{After: p1[0].UserID, Limit: 1}); len(p2) != 1 || p2[0].UserID == p1[0].UserID {
 			t.Errorf("page 2: %+v", p2)
 		}
 		if has, _ := g.PhoneHasAccount(f.A.Phone); !has {
@@ -443,7 +443,7 @@ func TestAdminSettingsUsersAndInvites(t *testing.T) {
 		if _, err := g.InviteCreate(store.NewInvite{TokenHash: hash("inv-2"), Phone: "+989121110006", Locale: "fa", TTL: -time.Hour}); err != nil {
 			t.Fatal(err)
 		}
-		rows, err := g.InvitesPage(uuid.Nil, 10)
+		rows, err := g.InvitesPage("", uuid.Nil, 10)
 		if err != nil || len(rows) != 2 || rows[0].State != "expired" || rows[1].State != "pending" || rows[1].ID != id {
 			t.Errorf("InvitesPage: %+v %v", rows, err)
 		}
@@ -453,7 +453,7 @@ func TestAdminSettingsUsersAndInvites(t *testing.T) {
 		if ok, _ := g.InviteRevoke(id); ok {
 			t.Error("revoked twice")
 		}
-		if rows, _ = g.InvitesPage(uuid.Nil, 10); rows[1].State != "revoked" {
+		if rows, _ = g.InvitesPage("", uuid.Nil, 10); rows[1].State != "revoked" {
 			t.Errorf("state after revoke: %s", rows[1].State)
 		}
 	})

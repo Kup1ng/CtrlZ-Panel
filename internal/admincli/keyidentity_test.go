@@ -72,10 +72,12 @@ func notKeyCommands() map[string]string {
 		"ctrlz-admin reset-totp":     "clears an admin's authenticator column; it opens nothing and judges no key",
 		"ctrlz-admin unlock":         "clears throttle rows",
 		"ctrlz-admin audit":          "walks the audit hash chain",
+		"ctrlz unlock-user":          "run in the api container, it loads that container's own key ring with the loader the api service starts with and derives only the throttle keys of one account from the auth MAC key; it opens no sealed value and decides no key identity, and the keys are the ones the api service holds because the files are the same",
 		"ctrlz catalog":              "the lab command that loads a catalog fixture: it reads no key file and judges no sealed value (the catalog key is data of the fixture)",
 		"ctrlz domain-apply":         "opens the sealed key of an uploaded panel or admin certificate with the web intake key (an X25519 key of its own, not a keyring key); it derives no keyring key and decides no keyring identity",
 		"ctrlz-admin bundles":        "lists bundle rows; no key is read and no sealed column is selected",
 		"ctrlz-admin acme":           "lists the ACME accounts without key_ct or eab_hmac_ct, which the admin role cannot select; it opens nothing",
+		"ctrlz-admin trust":          "lists node ids, names, statuses and the root version each node reported; no key is read and no sealed column is selected",
 		"ctrlz-admin sms":            "copies pending sealed SMS credentials over the active ones without opening them; a rekey re-seals both",
 		"ctrlz root":                 "the offline root-of-trust tool (p6-ops 4.1): generates, reads and signs with Ed25519 root key files that a person holds off the host; no keyring key is derived and no sealed value is opened, and the key files are not of the key domains",
 		"ctrlz migrate-analytics":    "applies the ClickHouse migrations with the ClickHouse migrator's own password file; no sealed value, no key file of the key domains and nothing derived",
@@ -425,7 +427,7 @@ func rowGenSecrets(t *testing.T) {
 				// The passwords are not what this matrix is about, and making them costs a
 				// process per secret; they are in place already and the script keeps them.
 				for _, name := range []string{"pg_superuser_password", "pg_migrator_password", "pg_tenant_password", "pg_hub_password",
-					"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_domain_apply_password", "pg_admin_password", "clickhouse_migrator_password", "clickhouse_ingest_password", "clickhouse_api_password", "clickhouse_preview_password", "clickhouse_janitor_password", "valkey_password_api", "valkey_password_admin", "spool_key_prev"} {
+					"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_domain_apply_password", "pg_admin_password", "clickhouse_migrator_password", "clickhouse_ingest_password", "clickhouse_api_password", "clickhouse_preview_password", "clickhouse_janitor_password", "clickhouse_backup_password", "valkey_password_api", "valkey_password_admin", "spool_key_prev"} {
 					if err := os.WriteFile(filepath.Join(dir, name), []byte("Zq3vNn7hQw1xKs9dZq3vNn7hQw1xKs9d\n"), 0o444); err != nil {
 						t.Fatal(err)
 					}

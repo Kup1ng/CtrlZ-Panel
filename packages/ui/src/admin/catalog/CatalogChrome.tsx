@@ -137,8 +137,8 @@ export function RequestNote({id}: {id: string | null}) {
   // A failed read with no row to show is told, with Retry: a note that vanished would leave the admin with a toast and no way to learn what became of it.
   if (!query.data) return query.isPending ? null : <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} />;
   const row = query.data;
-  const error = row.error;
-  const known = error !== null && t.has(`requestErrors.${error}` as never);
+  const error = row.error ?? "";
+  const known = error !== "" && t.has(`requestErrors.${error}` as never);
   const status = row.state === "failed" ? "danger" : row.state === "done" ? "success" : "accent";
   return (
     <Alert status={status} data-testid="catalog-request" data-state={row.state} role={row.state === "failed" ? "alert" : "status"}>

@@ -33,6 +33,8 @@ export const ClientRow = memo(function ClientRow({client: c, profileName, select
   const format = useAppFormat();
   const name = clientName(c);
   const known = [c.hostname, c.ip, c.mac].filter((x): x is string => !!x);
+  // City and ISP of the address, looked up when the API answers and never stored (10.3); the names are the file's own, so the text is isolated from the line.
+  const place = [c.city, c.isp].filter(Boolean).join(" · ");
 
   const subtitle = (
     <>
@@ -49,6 +51,12 @@ export const ClientRow = memo(function ClientRow({client: c, profileName, select
         </span>
       ))}
       {!c.alias && known.length === 0 ? <span>{t("clients.row.nothingKnown")}</span> : null}
+      {place ? (
+        <span>
+          <span aria-hidden="true"> · </span>
+          <bdi>{place}</bdi>
+        </span>
+      ) : null}
     </>
   );
 

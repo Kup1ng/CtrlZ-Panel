@@ -159,6 +159,42 @@
         "title": "An address was suspended",
         "text": "An address of one of your Endpoints was suspended by support, so it no longer identifies your devices. Contact support."
       },
+      "profile_unlocked_by_admin": {
+        "title": "A profile lock was removed",
+        "text": "Support removed the lock on the profile {name}, so it can be changed again. If you did not ask for this, contact support."
+      },
+      "admin_password_reset": {
+        "title": "Support reset your password",
+        "text": "Support reset your account password on {when}, and the sessions that were signed in were ended. If you did not ask for this, contact support at once."
+      },
+      "admin_totp_reset": {
+        "title": "Support reset your authenticator",
+        "text": "Support removed your two-step verification (authenticator) on {when}. Set it up again under Account. If you did not ask for this, contact support at once and change your password."
+      },
+      "admin_passkeys_reset": {
+        "title": "Support removed your passkeys",
+        "text": "Support removed the passkeys of your account on {when}. Add a new passkey under Account. If you did not ask for this, contact support at once and change your password."
+      },
+      "admin_account_delete": {
+        "title": "Support began deleting your account",
+        "text": "Support began deleting your account on {when}. Your sessions, tokens and links ended. If you did not ask for this, contact support within a day, while it can still be undone."
+      },
+      "account_undeleted": {
+        "title": "Your account was restored",
+        "text": "Support restored your account on {when}. The sessions, tokens, links and holds that the deletion ended stay ended, so sign in again. If you did not ask for this, contact support."
+      },
+      "claim_suspended": {
+        "title": "An address was suspended",
+        "text": "Support suspended the address {cidr}, so it no longer filters your devices on that network. {free_dns, select, yes {Devices on that network can still use the free DNS addresses, without filtering.} other {Devices on that network get no answer from us.}} Contact support."
+      },
+      "claim_lifted": {
+        "title": "An address suspension was lifted",
+        "text": "The suspension of {cidr} was lifted and the address is free. To filter again, open your Endpoint's link from that network."
+      },
+      "feedback_replied": {
+        "title": "We answered your message",
+        "text": "Support replied to a message you sent. Open Support to read the answer."
+      },
       "ip_claim_linked": {
         "title": "A network was linked to an Endpoint",
         "text": "The address {address} was linked to one of your Endpoints on {when}. If you did not open the link from that network, delete the address on the Endpoint's page and make a New link."

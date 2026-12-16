@@ -46,7 +46,7 @@ var composeCommandTable = map[string]composeCommandRow{
 	"api.command":               {"69a641e9f97ee422dc24d935c9f43e8f8f0c7ea923f1f04b78af58aa4ab340e7", `the role name "api"`},
 	"api.healthcheck":           {"2d482f019e1994ec705b8d492432c19f19f5d97716c8e4a71c076f3906f063c4", "the Go binary asks its own listener"},
 	"caddy-init.command":        {"295ee0019722b64017322418212c298367b2a71af17c905e69ea2bd334f23bbf", "chown of the two caddy state directories and the hub spool"},
-	"clickhouse.entrypoint":     {"457e544ffa6ede53df00a4daa3e9d6c794c612f40e6add452da20351a8e35695", "the wrapper that checks the five secret files and the two config files, writes the user file from the secrets and starts the server"},
+	"clickhouse.entrypoint":     {"62cbf97998b2857fa4c6c5a3fc7072a3c98fc5e99c82650d963b55c4481c8355", "the wrapper that checks the six secret files and the two config files, writes the user file from the secrets, makes the backup disk directory and starts the server"},
 	"migrate-analytics.command": {"c20653be078d93c82496ce6581c0713a8e0bdec4bd2035f9669fce69ad8799a2", `the subcommand name "migrate-analytics"`},
 	"clickhouse.healthcheck":    {"11c236931b15870fdea63f710bea773fdca339ddec68eda8b66485966aae3f5e", "a ping of the server"},
 	"domain-apply.command":      {"7feaf52df99945b2fc6c526de52d0a1db0580eaf7df30525ae59f68bf494c836", `the role name "domain-apply"`},

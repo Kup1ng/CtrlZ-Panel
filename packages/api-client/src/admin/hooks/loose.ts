@@ -1,7 +1,7 @@
 import {adminApi} from "../client.ts";
 
-// The one seam for admin routes that the generated `admin.d.ts` does not hold yet (P6 operations and the P6 catalogue). The admin client with
-// its path typing set aside, once, so that `opsCalls` and `catalogCalls` each type their own shapes in and out and nothing else casts. When a
+// The one seam for admin routes that the generated `admin.d.ts` does not hold yet (the P6 operations). The admin client with
+// its path typing set aside, once, so that `opsCalls` types its own shapes in and out and nothing else casts. When a
 // route lands in the OpenAPI document, its call becomes an ordinary typed `adminApi` call with the same arguments and this file loses a user.
 
 export type Init = {

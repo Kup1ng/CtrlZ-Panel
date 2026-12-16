@@ -139,6 +139,7 @@ func New(c Config) (*Runner, error) {
 		KindDomainChange:           r.domainChange,
 		KindNodeRevoked:            r.nodeRevoked,
 		KindLocationsChanged:       r.locationsChanged,
+		KindPlanChange:             r.planChange,
 	}
 	for k, h := range c.Handlers {
 		r.handlers[k] = h

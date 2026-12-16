@@ -54,6 +54,7 @@ func StartWiring(ctx context.Context, repoRoot string, env map[string]string) (*
 	for host, in := range map[string]string{
 		"deploy/compose/postgres/entrypoint.sh":   "/ctrlz-postgres/entrypoint.sh",
 		"deploy/compose/postgres/watchdog.sh":     "/ctrlz-postgres/watchdog.sh",
+		"deploy/compose/postgres/archive.sh":      "/ctrlz-postgres/archive.sh", // archive_command of postgresql.conf (p7-admin-ops 9.2)
 		"deploy/compose/postgres/postgresql.conf": "/etc/postgresql/postgresql.conf",
 		"deploy/compose/postgres/pg_hba.conf":     "/etc/postgresql/pg_hba.conf",
 	} {

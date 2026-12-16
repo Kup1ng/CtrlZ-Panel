@@ -48,6 +48,7 @@ func tenantEvents() []audit.TenantEvent {
 		audit.APITokenCreate{TokenID: id}, audit.APITokenUpdate{TokenID: id}, audit.APITokenDelete{TokenID: id},
 		audit.AnalyticsRetention{RawDays: 30, AggregateMonths: 6, Decreased: true}, audit.AnalyticsClear{EndpointID: id}, audit.AccountDelete{KeepAnalytics: true},
 		audit.CleanupSettings{ClientDays: 90, IPDays: 0},
+		audit.ThrottleCleared{Scopes: 4},
 	}
 }
 
@@ -60,6 +61,10 @@ func adminEvents() []audit.AdminEvent {
 		audit.AdminTOTPEnroll{Admin: id}, audit.AdminTOTPFresh{Admin: id}, audit.AdminNoticesAck{Admin: id, Cleared: 1, Kept: 2}, audit.UserCreate{Tenant: id},
 		audit.UserPasswordReissue{Tenant: id, UserID: id, WasExpired: true, RevokedSessions: 2},
 		audit.InviteCreate{Invite: id, TTLHours: 72}, audit.InviteRevoke{Invite: id},
+		audit.TenantSuspend{Tenant: id, Reason: audit.ReasonSupport, StopDNS: true}, audit.TenantActivate{Tenant: id, Reason: audit.ReasonSupport},
+		audit.EndpointHold{Tenant: id, EndpointID: id, Held: true, Reason: audit.ReasonAbuse}, audit.UserReset{Tenant: id, UserID: id, Kind: audit.ResetPassword, Reason: audit.ReasonSupport, RevokedSessions: 1, RevokedTokens: 2},
+		audit.UserLogout{Tenant: id, UserID: id, Tokens: true, Reason: audit.ReasonSecurity, RevokedSessions: 1, RevokedTokens: 2}, audit.TenantDelete{Tenant: id, KeepAnalytics: true, Reason: audit.ReasonUserRequest},
+		audit.TenantUndelete{Tenant: id, Reason: audit.ReasonUserRequest}, audit.ProfileUnlockAdmin{Tenant: id, ProfileID: id, Reason: audit.ReasonSupport}, audit.InviteRenew{Invite: id, Previous: id, TTLHours: 72},
 		audit.RegistrationModeChange{From: "closed", To: "open", Graced: 3, SuspendedAtOnce: 1, GraceDays: 14},
 		audit.WebauthnConfigChange{FromRP: "a.test", ToRP: "b.test", Credentials: 2, Users: 1},
 		audit.SMSGatewayChange{Gateway: id, Fields: []audit.Field{audit.FieldCredentials}}, audit.SMSRoutingChange{Gateway: id, Fields: []audit.Field{audit.FieldPrimary}},
@@ -88,6 +93,12 @@ func adminEvents() []audit.AdminEvent {
 		audit.NodeBundleFetch{Node: id, Kind: audit.BundleXray, Version: 7}, audit.UpdateClassChange{Class: audit.ClassDNSRoot, Enabled: true, Fetch: false},
 		audit.CatalogSourceSwitch{Class: audit.CatalogClassFilters, Enabled: false}, audit.CatalogRequestQueue{Request: id, Kind: audit.CatalogAccept, Revision: id},
 		audit.CatalogOverrideAdd{Override: id, Kind: audit.CatalogTargetService, Op: audit.CatalogOpAdd}, audit.CatalogOverrideDelete{Override: id, Kind: audit.CatalogTargetNoRedirect, Op: audit.CatalogOpRemove},
+		audit.ClaimSuspend{Claim: id, Tenant: id, Reason: audit.ReasonSupport}, audit.ClaimLift{Claim: id, Tenant: id, Reason: audit.ReasonSupport},
+		audit.PlanCreate{Plan: id, MaxProfiles: 5}, audit.PlanUpdate{Plan: id, Fields: []audit.PlanField{audit.PlanFieldName, audit.PlanFieldEndpoints}, MaxEndpoints: 10}, audit.PlanDefault{Plan: id, Previous: id},
+		audit.PlanDelete{Plan: id}, audit.TenantPlanChange{Tenant: id, From: id, To: id, Reason: audit.ReasonSupport}, audit.TenantCapsChange{Tenant: id, Fields: []audit.PlanField{audit.PlanFieldProfiles}, Reason: audit.ReasonPayment},
+		audit.AnnouncementCreate{Announcement: id, Audience: audit.AudiencePlan, Severity: audit.SeverityWarning, Banner: true}, audit.AnnouncementUpdate{Announcement: id, Started: true},
+		audit.AnnouncementCancel{Announcement: id}, audit.MaintenanceChange{FromAnalytics: false, ToAnalytics: true},
+		audit.FeedbackStatus{Feedback: id, Tenant: id}, audit.FeedbackReply{Feedback: id, Tenant: id},
 	}
 }
 
@@ -114,7 +125,7 @@ func TestEveryEventFieldIsClosed(t *testing.T) {
 	// a probe of plain letters and an underscore is inside the NodeName grammar and would be a member.
 	probe := "x_not_a_member_9!"
 	for _, ty := range []reflect.Type{reflect.TypeOf(audit.Method("")), reflect.TypeOf(audit.Via("")), reflect.TypeOf(audit.RegMode("")),
-		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")),
+		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")), reflect.TypeOf(audit.AnnouncementAudience("")), reflect.TypeOf(audit.AnnouncementSeverity("")),
 		reflect.TypeOf(sms.TemplateKey("")), reflect.TypeOf(sms.Locale(""))} {
 		v := reflect.New(ty).Elem()
 		v.SetString(probe)

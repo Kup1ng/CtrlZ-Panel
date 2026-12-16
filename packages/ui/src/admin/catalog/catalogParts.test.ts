@@ -65,6 +65,7 @@ describe("nodes behind", () => {
     expect(nodeLag({catalog_version: 11}, 11)).toBe("current");
     expect(nodeLag({catalog_version: 12}, 11)).toBe("current");
     expect(nodeLag({catalog_version: null}, 11)).toBe("none");
+    expect(nodeLag({}, 11)).toBe("none");
     expect(nodeLag({catalog_version: 5}, null)).toBe("current");
   });
   it("counts the nodes that are behind, not the silent ones", () => {
@@ -72,6 +73,7 @@ describe("nodes behind", () => {
       {id: "a", name: "a", catalog_version: 9},
       {id: "b", name: "b", catalog_version: 10},
       {id: "c", name: "c", catalog_version: null},
+      {id: "d", name: "d"},
     ];
     expect(behindCount({nodes, current: {version: 10} as never})).toBe(1);
     expect(behindCount({nodes, current: null})).toBe(0);
@@ -161,11 +163,11 @@ describe("service dialog value", () => {
 
 describe("a new service", () => {
   const good: ServiceDraft = {...emptyDraft(), slug: "new-one", category: "tools", name_en: "New One", name_fa: "نو", domains: "new-one.example.com", regions: "ir"};
-  it("builds the body with trimmed fields, kind domain, and null regions when none", () => {
+  it("builds the body with trimmed fields, kind domain, and no regions field when none (the route takes a list and not null)", () => {
     const r = buildServiceCreate(good);
     expect(r).toEqual({ok: true, body: {slug: "new-one", category: "tools", name_en: "New One", name_fa: "نو", domains: [{pattern: "new-one.example.com", kind: "domain"}], iranian: false, risk: false, allowed_regions: ["IR"]}});
     const none = buildServiceCreate({...good, regions: " "});
-    expect(none.ok && none.body.allowed_regions).toBeNull();
+    expect(none.ok && "allowed_regions" in none.body).toBe(false);
     const logo = buildServiceCreate({...good, logo: "example-music"});
     expect(logo.ok && logo.body.logo).toBe("example-music");
     expect(buildServiceCreate(good).ok && "logo" in (buildServiceCreate(good) as {body: object}).body).toBe(false);

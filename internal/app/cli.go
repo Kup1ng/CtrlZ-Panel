@@ -96,3 +96,26 @@ func ConnectDomainApply(ctx context.Context, getenv Getenv) (*store.Store, error
 	}
 	return st, nil
 }
+
+// ConnectUser opens what `ctrlz unlock-user` needs (p7-admin-ops 5.8): the api role's configuration and keys, because the throttle keys of a
+// tenant's users are MACs under auth_mac, which only the api container holds, and a one-connection store as ctrlz_tenant, the role that reads
+// the account in WithTenant and writes its audit row. It is run in the api container, so it sees the secret files the api sees.
+func ConnectUser(ctx context.Context, getenv Getenv) (Config, *keyring.Ring, *store.Store, error) {
+	cfg, err := LoadConfig(RoleAPI, getenv)
+	if err != nil {
+		return Config{}, nil, nil, fmt.Errorf("config: %w", err)
+	}
+	if cfg.DBHost == "" {
+		return Config{}, nil, nil, errors.New("config: CTRLZ_DB_HOST is not set")
+	}
+	cfg.DBMaxConns = 1
+	rt, err := newRuntime(cfg, discardLog(), true)
+	if err != nil {
+		return Config{}, nil, nil, err
+	}
+	st, err := store.Open(ctx, cfg.storeConfig(store.RoleTenant, cfg.DBPassword))
+	if err != nil {
+		return Config{}, nil, nil, fmt.Errorf("database: %w", err)
+	}
+	return cfg, rt.Keys, st, nil
+}

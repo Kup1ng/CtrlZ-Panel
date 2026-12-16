@@ -451,6 +451,9 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			}},
 		"getLimits": {Effect: isolation.Shows, Status: 200, Arrange: plain,
 			Call: func() isolation.Result { return result(b().sess.get("/account/limits")) }},
+		// GET /account/plan (P7 B4): the plan, the limits and what B holds; it stores nothing, and the tenant is the session's, with no id in the request.
+		"getAccountPlan": {Effect: isolation.Shows, Status: 200, Arrange: plain,
+			Call: func() isolation.Result { return result(b().sess.get("/account/plan")) }},
 		"listSessions": {Effect: isolation.Shows, Status: 200,
 			Arrange: each(func(n *tn) { n.sess = e.session(n, false); n.otherSess = e.latestSessionID(n); n.note(n.otherSess) }),
 			Sees:    func() []string { return []string{b().otherSess} },
@@ -599,6 +602,23 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Call:        func() isolation.Result { return result(b().sess.post("/notifications/"+b().notifID+"/read", nil)) },
 			CrossStatus: 404,
 			Cross:       func() isolation.Result { return result(b().sess.post("/notifications/"+a().notifID+"/read", nil)) }},
+		// GET /feedback (p7-admin-ops 8.2): B reads B's own messages and nothing of A's; a cursor made for A is 400 for B (the cursor names its tenant).
+		"listFeedback": {Effect: isolation.Shows, Status: 200,
+			Arrange: each(func(n *tn) {
+				tenant, _, _ := user(n)
+				n.sess = e.session(n, false)
+				var id string
+				f.env.Scan(f.t, `INSERT INTO ctrlz.feedback_items (tenant_id, kind, body) VALUES ($1, 'contact', $2) RETURNING id::text`,
+					[]any{tenant, "only for tenant " + n.who.String() + " feedback"}, &id)
+				n.announceID = id // cursorOf builds the cross-tenant cursor from it
+				n.note(id)
+			}),
+			Sees:        func() []string { return []string{"only for tenant B feedback"} },
+			Call:        func() isolation.Result { return result(b().sess.get("/feedback")) },
+			CrossStatus: 400,
+			Cross: func() isolation.Result {
+				return result(b().sess.get("/feedback?cursor=" + a().cursorOf(e.f.env.A.Tenant)))
+			}},
 		"listAnnouncements": {Effect: isolation.Shows, Status: 200,
 			Arrange: each(func(n *tn) {
 				tenant, _, _ := user(n)

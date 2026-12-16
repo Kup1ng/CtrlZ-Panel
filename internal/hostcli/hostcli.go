@@ -30,6 +30,7 @@ const (
 	ExitUsage     = 2
 	ExitNotBuilt  = 3
 	ExitPartial   = 4  // done on disk, the services were not restarted
+	ExitNotReady  = 5  // a rotation step refused because a node does not hold the root yet; nothing was changed
 	ExitRestore   = 30 // a restore is open (restore_open)
 	ExitLockBusy  = 31
 	ExitNoConfirm = 32
@@ -64,12 +65,19 @@ type Env struct {
 	// part on disk and ends with ExitPartial.
 	Recreate func(ctx context.Context, services []string) error
 
+	// NodeRoots reads the root version each node reports (`rotate policy`, p7 10.6). Nil is `ctrlz-admin trust --json` in the admin
+	// container; a test replaces it.
+	NodeRoots func(ctx context.Context) ([]trust.NodeRoot, error)
+
 	// Ops are the seams of the commands of O10 (install, firewall, doctor, status). A nil field is the real host; a test or the lab
 	// replaces one. ImportBundle, the import of 6.2 in this process, is O3b's: while it is nil, `install` ends at step 6 with ExitNotBuilt.
 	Ops hostops.InstallEnv
 
 	// AllowLab lets a root with the lab keys be installed: a lab build only.
 	AllowLab bool
+
+	// Backup are the seams of the backup commands of package A5 (p7-admin-ops 9); the zero value is the real host.
+	Backup BackupDeps
 }
 
 func (e Env) withDefaults() Env {
@@ -113,14 +121,18 @@ type handler func(ctx context.Context, env Env, args []string) int
 // commands is the table of 9.7. A command that is not built has a handler that says whose it is.
 func commands() map[string]handler {
 	return map[string]handler{
-		"keys": runKeys,
-		"root": runRoot,
+		"keys":   runKeys,
+		"root":   runRoot,
+		"rotate": runRotate,
 		// O10: install (with --check and --restore), firewall apply, restore-closed (the ExecCondition of ctrlz-panel.service), doctor, status.
 		"install":        runInstall,
 		"firewall":       runFirewall,
 		"restore-closed": runRestoreClosed,
 		"doctor":         runDoctor,
 		"status":         runStatus,
+		// A5: the backup (p7-admin-ops 9). `restore` waits for the facts of 9.7 (package C1).
+		"backup":  runBackup,
+		"restore": notBuilt("restore", "C1 of P7"),
 		// Seams: bundle import and verify are the import of 6.2 (O3b); os upgrade is the os part of 7.3 on the panel host.
 		"bundle": notBuilt("bundle", "O3b"),
 		"os":     notBuilt("os", "P7"),
@@ -150,8 +162,10 @@ func Run(ctx context.Context, args []string, env Env) int {
 func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "usage: ctrlz-host keys --out DIR | keys --new catalog [--out DIR]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host root install [--yes] FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy [--out DIR] | --status | --cutover [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--profile small|standard] [--ntp a,b] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|nightly | status | verify | init | recipients | keygen | pull")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle | os   (not built yet)")
 	return ExitUsage
 }

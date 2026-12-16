@@ -5,6 +5,7 @@ import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Skeleton} from "@heroui/react";
 import {useTranslations} from "next-intl";
 
+import {DbipLink} from "../data/DbipCredit.tsx";
 import {Tech} from "../data/Tech.tsx";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
@@ -14,9 +15,6 @@ import {PageHeader} from "../shell/PageHeader.tsx";
 // asks for. It is public in the sense of 15.2 (a tenant reads it; it holds no tenant data and no list of names) and it is the page that carries the
 // DB-IP attribution the licence requires: the credit is text with one link, and a source's address is text and never a link. Loading, an error with
 // Retry, and "nothing yet" before the first release are the three states.
-
-/** The one link of the page: DB-IP's licence asks for a credit with a link on every page that shows a result of its data (10.3, 16.2). */
-const DBIP_URL = "https://db-ip.com";
 
 export function DataSourcesScreen() {
   const t = useTranslations("account");
@@ -95,11 +93,7 @@ export function DataSourcesScreen() {
         ) : null}
         <p className="text-muted text-sm" data-testid="data-sources-dbip">
           {t.rich("dataSources.dbip", {
-            link: (chunks) => (
-              <a href={DBIP_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                {chunks}
-              </a>
-            ),
+            link: (chunks) => <DbipLink>{chunks}</DbipLink>,
           })}
         </p>
       </div>

@@ -13,6 +13,8 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest/isolation"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store/catalogtest"
 )
 
 // admIso is the fixture of rule isolation-success-coverage for the admin API. The admin acts on
@@ -89,6 +91,28 @@ func (e *admIso) reads(arrange func(), path string, sees func() []string) isolat
 			}
 		},
 		Call: func() isolation.Result { return aresult(e.b.get(strings.ReplaceAll(path, "{id}", e.id))) },
+	}
+}
+
+// of is the seeded tenant of a side.
+func (e *admIso) of(w isolation.Who) catalogtest.SeedIDs {
+	if w == isolation.B {
+		return e.r.env.B
+	}
+	return e.r.env.A
+}
+
+// act is the body of an act that takes a reason and a note and nothing else.
+func (e *admIso) act() map[string]any {
+	return map[string]any{"reason": "test", "note": "iso"}
+}
+
+// changes is the fixture of an act that writes rows B owns: arrange runs for A and then for B, and the call is B's.
+func (e *admIso) changes(status int, arrange func(w isolation.Who), call func() *aresp) isolation.Fixture {
+	return isolation.Fixture{
+		Effect: isolation.Changes, Status: status,
+		Arrange: arrange,
+		Call:    func() isolation.Result { return aresult(call()) },
 	}
 }
 
@@ -208,6 +232,81 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				return aresult(e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+"/one-time-password", map[string]any{}))
 			}},
 
+		// P7 B3, claims (6). The seed gives each tenant one active claim, so A and B start alike; a suspension moves B's alone.
+		"listIpClaims": {
+			Effect: isolation.Shows, Status: 200,
+			Arrange: func(w isolation.Who) {
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Sees: func() []string { return []string{r.env.B.Prefix} },
+			Call: func() isolation.Result { return aresult(e.b.get("/ip-claims?view=all")) },
+		},
+		"suspendIpClaims": {
+			Effect: isolation.Changes, Status: 200,
+			Arrange: func(w isolation.Who) {
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Call: func() isolation.Result {
+				return aresult(e.b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "note": "isolation", "items": []map[string]any{{"tenant_id": tenantB(), "claim_id": r.env.B.Claim.String()}}}))
+			},
+		},
+		"liftIpClaim": {
+			Effect: isolation.Changes, Status: 200,
+			Arrange: func(w isolation.Who) {
+				id := r.env.A
+				if w == isolation.B {
+					id = r.env.B
+				}
+				r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE tenant_id = $1 AND id = $2`, id.Tenant, id.Claim)
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Call: func() isolation.Result {
+				return aresult(e.b.post("/tenants/"+tenantB()+"/ip-claims/"+r.env.B.Claim.String()+":lift", map[string]any{"reason": "support"}))
+			},
+		},
+
+		// Plans and caps (P7 B4). A plan belongs to no tenant, so its routes are Elsewhere with the audit row as the proof. Each case makes the plan
+		// it acts on, so no case depends on what another left, and none moves a plan a seeded tenant is on.
+		"listPlans": e.reads(login, "/plans", nil),
+		"createPlan": e.elsewhere(201, "makes a plan, which no tenant owns", `SELECT count(*) FROM ctrlz.plans`, login,
+			func() *aresp { return e.b.post("/plans", planBody("iso-create")) }),
+		"updatePlan": e.elsewhere(200, "edits a plan no seeded tenant is on", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'plan.update'`,
+			func() { e.login(); e.id = isoPlan(t, r, "iso-update") },
+			func() *aresp { return e.b.put("/plans/"+e.id, planBody("iso-update-2")) }),
+		"deletePlan": e.elsewhere(204, "deletes a plan no tenant is on", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'plan.delete'`,
+			func() { e.login(); e.id = isoPlan(t, r, "iso-delete") },
+			func() *aresp { return e.b.call("DELETE", "/plans/"+e.id, nil) }),
+		"makeDefaultPlan": e.elsewhere(200, "moves the default marker, which only a new account reads", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'plan.default'`,
+			func() { e.login(); e.id = isoPlan(t, r, "iso-default") },
+			func() *aresp { return e.b.post("/plans/"+e.id+":make-default", nil) }),
+		"setTenantPlan": {
+			Effect: isolation.Changes, Status: 200,
+			Arrange: func(w isolation.Who) {
+				e.id = isoPlan(t, r, "iso-tenant-plan")
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Call: func() isolation.Result {
+				return aresult(e.b.put("/tenants/"+tenantB()+"/plan", map[string]any{"plan_id": e.id, "reason": "support"}))
+			}},
+		"setTenantEntitlements": {
+			Effect: isolation.Changes, Status: 200,
+			Arrange: func(w isolation.Who) {
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Call: func() isolation.Result {
+				return aresult(e.b.put("/tenants/"+tenantB()+"/entitlements", entitlementsBody(map[string]any{"max_profiles": 7})))
+			}},
+
 		"listInvites": e.reads(login, "/invites", nil),
 		"createInvite": e.elsewhere(201, "makes an invite, which belongs to a phone and no tenant", `SELECT count(*) FROM ctrlz.invites`, login,
 			func() *aresp { return e.b.post("/invites", map[string]any{"phone": "09125559901"}) }),
@@ -221,6 +320,60 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				e.id = inv.ID
 			},
 			func() *aresp { return e.b.call("DELETE", "/invites/"+e.id, nil) }),
+
+		// P7 package B2 (p7-admin-ops 5): the routes that act on one account. The harness resets both tenants to the seed before each case; the
+		// seed gives each an active account with one passkey-less user, one Endpoint, one profile and one number "to settle after a restore".
+		"getTenant": e.reads(login, "/tenants/"+r.env.B.Tenant.String(), func() []string { return []string{r.env.B.Phone} }),
+		"suspendTenant": e.changes(200, func(w isolation.Who) { e.login() },
+			func() *aresp { return e.b.post("/tenants/"+tenantB()+":suspend", e.act()) }),
+		"activateTenant": e.changes(200, func(w isolation.Who) {
+			e.login()
+			// The seed leaves the number of a restore to settle, which refuses an activation (9.7): the case is about the move, so it is settled.
+			r.env.Exec(t, `DELETE FROM ctrlz.restore_phones WHERE tenant_id = $1`, e.of(w).Tenant)
+			e.b.post("/tenants/"+e.of(w).Tenant.String()+":suspend", e.act()).want(200, "")
+		}, func() *aresp { return e.b.post("/tenants/"+tenantB()+":activate", e.act()) }),
+		"setEndpointHold": e.changes(200, func(w isolation.Who) { e.login() },
+			func() *aresp {
+				return e.b.put("/tenants/"+tenantB()+"/endpoints/"+r.env.B.Endpoint.String()+"/hold", map[string]any{"held": true, "reason": "test", "note": "iso"})
+			}),
+		"resetUser": e.changes(200, func(w isolation.Who) {
+			e.login()
+			// A passkey for the user, which a passkeys reset takes (a reset needs something to take).
+			r.env.Exec(t, `INSERT INTO ctrlz.webauthn_credentials (tenant_id, user_id, credential_id, public_key, rp_id) VALUES ($1, $2, convert_to('iso-pk-' || gen_random_uuid()::text, 'UTF8'), '\x01'::bytea, 'example.test')`,
+				e.of(w).Tenant, e.of(w).User)
+		}, func() *aresp {
+			return e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+":reset", map[string]any{"kind": "passkeys", "reason": "support", "note": "iso"})
+		}),
+		"logoutUser": e.changes(200, func(w isolation.Who) { e.login() },
+			func() *aresp {
+				return e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+":logout", map[string]any{"tokens": true, "reason": "security"})
+			}),
+		"deleteTenant": e.changes(202, func(w isolation.Who) { e.login() },
+			func() *aresp {
+				return e.b.post("/tenants/"+tenantB()+":delete", map[string]any{"phone": r.env.B.Phone, "keep_analytics": true, "reason": "user_request"})
+			}),
+		"undeleteTenant": e.changes(200, func(w isolation.Who) {
+			e.login()
+			e.b.post("/tenants/"+e.of(w).Tenant.String()+":delete", map[string]any{"phone": e.of(w).Phone, "keep_analytics": true, "reason": "test"}).want(202, "")
+		}, func() *aresp { return e.b.post("/tenants/"+tenantB()+":undelete", e.act()) }),
+		"unlockProfile": e.changes(204, func(w isolation.Who) {
+			e.login()
+			r.env.Exec(t, `UPDATE ctrlz.profiles SET lock_state = 'locked', lock_password_hash = 'argon2id$seed', lock_message = 'iso', locked_by = $2, locked_at = now() WHERE tenant_id = $1 AND id = $3`,
+				e.of(w).Tenant, e.of(w).User, e.of(w).Profile)
+		}, func() *aresp {
+			return e.b.post("/tenants/"+tenantB()+"/profiles/"+r.env.B.Profile.String()+":unlock", e.act())
+		}),
+		"listErasures": e.reads(login, "/erasures", nil),
+		"renewInvite": e.elsewhere(201, "revokes an invite and makes another for the same number", `SELECT count(*) FROM ctrlz.invites`,
+			func() {
+				e.login()
+				var inv struct {
+					ID string `json:"id"`
+				}
+				e.b.post("/invites", map[string]any{"phone": "09125559903"}).want(201, "").json(&inv)
+				e.id = inv.ID
+			},
+			func() *aresp { return e.b.post("/invites/"+e.id+":renew", nil) }),
 
 		"getRegistration":       e.reads(login, "/settings/registration", nil),
 		"getRegistrationImpact": e.reads(login, "/settings/registration/impact?to=open", nil),
@@ -653,4 +806,33 @@ func (e *admIso) startUpload(text string) string {
 	}
 	e.b.post("/bundle-uploads", map[string]any{"size_bytes": len(text), "sha256": isoSHA(text)}).want(201, "").json(&c)
 	return c.ID
+}
+
+// planBody is a whole plan the document accepts; name is the one field a case varies.
+func planBody(name string) map[string]any {
+	return map[string]any{"name": name, "description": "Isolation case", "max_profiles": 5, "max_endpoints": 6, "max_clients_per_endpoint": 7, "max_authorized_ips": 8,
+		"max_api_tokens": 9, "max_rules_per_request": 10, "max_rules_per_profile": 11, "max_wildcards_per_profile": 12, "max_realtime_sessions": 2,
+		"max_publishes_per_hour": 13, "max_ip_claims": 14}
+}
+
+// entitlementsBody is the whole row of own limits: every limit null (the plan value) but those the case names.
+func entitlementsBody(set map[string]any) map[string]any {
+	body := map[string]any{"reason": "payment", "note": "isolation case"}
+	for _, k := range store.LimitOrder() {
+		body[k] = set[k]
+	}
+	return body
+}
+
+// isoPlan makes (or finds) a plan of the given name with the default plan's limits, and returns its id. It is a superuser write: the case is of
+// the route, not of how a plan gets there.
+func isoPlan(t *testing.T, r *rig, name string) string {
+	t.Helper()
+	var id string
+	r.env.Scan(t, `INSERT INTO ctrlz.plans (name, description, is_default, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens,
+  max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
+SELECT $1::text, '', false, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
+  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims FROM ctrlz.plans WHERE is_default
+ON CONFLICT (name) DO UPDATE SET description = '' RETURNING id::text`, []any{name}, &id)
+	return id
 }

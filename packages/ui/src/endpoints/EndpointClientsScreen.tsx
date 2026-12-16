@@ -14,6 +14,7 @@ import {useCallback, useEffect, useMemo, useState} from "react";
 
 import {SelectionBar} from "../controls/SelectionBar.tsx";
 import {useListSelection} from "../controls/useListSelection.ts";
+import {DbipCredit} from "../data/DbipCredit.tsx";
 import {ListRowSkeleton} from "../data/ListRow.tsx";
 import {VirtualRows} from "../data/VirtualRows.tsx";
 import {needsMore, type Window} from "../data/virtualWindow.ts";
@@ -231,6 +232,7 @@ export function EndpointClientsScreen({endpointId}: {endpointId: string}) {
       ) : null}
 
       {body}
+      {clients.some((c) => c.city || c.isp) ? <DbipCredit /> : null}
 
       {devices.dialog === "client" ? <ClientDialog key="new" endpoint={endpoint} client={null} onClose={devices.close} /> : null}
       {editing ? <ClientDialog key={editing.id} endpoint={endpoint} client={editing} onClose={() => setEditing(null)} /> : null}

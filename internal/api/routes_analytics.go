@@ -12,6 +12,8 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // The statistics routes of P5 8.2 and the status of the pipeline behind them. Every handler takes the tenant from the principal of the
@@ -197,6 +199,24 @@ func (s *Server) GetAnalyticsStatus(ctx context.Context, _ gen.GetAnalyticsStatu
 		}
 	}
 	out.Realtime.Used, out.Realtime.Max = s.an.Streams(p.TenantID.String()), acc.MaxRealtime
+	// The banner the admin switched on (p7-admin-ops 8.3). It announces and stops nothing: the state above is what the ingest says, and this is only text.
+	err = s.readTenant(ctx, p.TenantID, func(tx store.Tx) error {
+		text, until, found, err := tx.MaintenanceNotice(p.UserID, s.now())
+		if err != nil || !found {
+			return err
+		}
+		out.Maintenance = &struct {
+			Text  string     `json:"text"`
+			Until *time.Time `json:"until,omitempty"`
+		}{Text: text, Until: until}
+		return nil
+	})
+	if err != nil {
+		// Only text is lost. The pipeline state above is what the Statistics, Activity Log and Domain Test pages poll, so a failed read of the
+		// banner must not take it down: the answer goes out without the banner and the next poll tries again.
+		out.Maintenance = nil
+		s.d.Log.Warn("the maintenance banner could not be read", logattr.Enum("error_class", logattr.ErrOther))
+	}
 	return gen.GetAnalyticsStatus200JSONResponse(out), nil
 }
 

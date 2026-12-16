@@ -306,6 +306,10 @@ function Result({result, windowDays, canAdd, onAddRule}: {result: PreviewResult;
         <Stat label={t("filters.preview.stats.byRule")} value={format.number(result.decided_by_rule)} hint={t("filters.preview.stats.byRuleHint")} />
       </dl>
       {result.truncated ? <p className="text-muted text-xs">{t("filters.preview.truncated", {count: format.number(PREVIEW_NAME_LIMIT)})}</p> : null}
+      {/* Which catalogue the answer is for (16.2): a release between two runs can change it, so a result carries its version. The answer has no date of it. */}
+      <p className="text-muted text-xs" data-testid="preview-catalog">
+        {t("filters.preview.catalogVersion", {n: format.number(result.catalog_version, {useGrouping: false})})}
+      </p>
 
       {noChange(result) ? null : (
         <>

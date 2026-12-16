@@ -122,4 +122,24 @@
   <filesystem_cache_log remove="remove"/>
   <zookeeper_log remove="remove"/>
   <transactions_info_log remove="remove"/>
+
+  <!-- The disk of the backup of p7-admin-ops 9.2. `BACKUP ... TO Disk('backups', ...)` is the only place a backup may go: allowed_disk
+       names it and there is no allowed_path, so TO File(...) and TO S3(...) are refused. The disk is the volume `backups`, which this
+       service alone mounts; the host tool compresses and encrypts the copy and removes it, so nothing plain stays here. The default disk
+       is untouched: no table is given a storage policy that names this one. -->
+  <storage_configuration>
+    <disks>
+      <backups>
+        <type>local</type>
+        <path>/backups/</path>
+      </backups>
+    </disks>
+  </storage_configuration>
+  <backups>
+    <allowed_disk>backups</allowed_disk>
+  </backups>
+  <!-- A BACKUP copies files on the server's own pool (default 16 threads), which the max_threads of the ctrlz_backup profile does not
+       bound. Only the 04:30 backup uses this pool, so two threads cap the load peak it puts on the hub's inserts and the readers. -->
+  <backup_threads>2</backup_threads>
+  <restore_threads>2</restore_threads>
 </clickhouse>

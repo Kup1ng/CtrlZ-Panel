@@ -246,6 +246,8 @@ var named = sync.OnceValue(func() map[Realm]map[string]namedRow {
 			// Read-only (p6-ops 9.3, 9.7): the bundle rows and the ACME accounts, with no sealed column.
 			"bundles": {"", all(Allow)},
 			"acme":    {"", all(Allow)},
+			// Read-only (p7 10.6): the root version each node reported, for the policy key rotation.
+			"trust": {"", all(Allow)},
 		},
 	}
 })
@@ -311,9 +313,12 @@ const (
 	// state, so it has no edge row.
 	UserReissue     Transition = "user_reissue"      // ctrlz_fn.admin_reissue_one_time_password
 	UserSetPassword Transition = "user_set_password" // ctrlz_fn.tenant_set_password
-	AdminBootstrap  Transition = "admin_bootstrap"   // ctrlz_fn.admin_account_bootstrap
-	AdminReset      Transition = "admin_reset"       // ctrlz_fn.admin_account_reset, keeping the authenticator
-	AdminResetTOTP  Transition = "admin_reset_totp"  // ctrlz_fn.admin_account_reset, forgetting it
+	// UserAdminReset is the password kind of ctrlz_fn.admin_user_reset (p7-admin-ops 5.3): an admin puts a new one-time password on a
+	// user whose login asks for TOTP as well. The kinds that take a second factor away leave the password as it is, so they have no edge.
+	UserAdminReset  Transition = "user_admin_reset"
+	AdminBootstrap  Transition = "admin_bootstrap"  // ctrlz_fn.admin_account_bootstrap
+	AdminReset      Transition = "admin_reset"      // ctrlz_fn.admin_account_reset, keeping the authenticator
+	AdminResetTOTP  Transition = "admin_reset_totp" // ctrlz_fn.admin_account_reset, forgetting it
 	AdminSetPass    Transition = "admin_set_password"
 	AdminTOTPEnable Transition = "admin_totp_enable"
 )
@@ -341,6 +346,10 @@ var edges = sync.OnceValue(func() map[Transition]Edge {
 		// 10.7: a re-issue replaces a one-time password that is still the account's password,
 		// live or expired, and never one the user chose.
 		UserReissue: edge(map[State][]State{OneTimeLive: {OneTimeLive}, OneTimeExpired: {OneTimeLive}}),
+		// p7-admin-ops 5.3: the function sets the password of a user with TOTP on from any state a user has, and the new password is a
+		// live one-time password. The state is not the only condition (a user without TOTP is refused whatever the state says), so the
+		// table names the states the edge can start from and internal/store TestAdminUserResetEdge drives the factors.
+		UserAdminReset: edge(map[State][]State{OneTimeLive: {OneTimeLive}, OneTimeExpired: {OneTimeLive}, Ready: {OneTimeLive}}),
 		// 4.4: any state ends in a password the user chose.
 		UserSetPassword: edge(map[State][]State{OneTimeLive: {Ready}, OneTimeExpired: {Ready}, Ready: {Ready}}),
 		// 10.1: the first admin exists only if none does, so there is no source state.

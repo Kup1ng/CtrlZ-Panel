@@ -50,7 +50,7 @@ export function ChangesTab() {
   const shownTake = take ?? lastTake;
 
   const rows = sources.data?.items ?? [];
-  const held = rows.filter((s) => s.held_revision_id !== null);
+  const held = rows.filter((s) => s.held_revision_id != null);
   const rejected = rows.filter((s) => s.rejected_count > 0);
   const version = useVersion(status.data?.current?.version ?? null);
   const kept = version.data?.report.kept_services ?? [];
@@ -174,7 +174,7 @@ export function ChangesTab() {
 function HeldCard({source, onDecide}: {source: SourceRow; onDecide: (verb: "accept" | "reject", revision: RevisionRow) => void}) {
   const t = useTranslations("catalog");
   const format = useAppFormat();
-  const query = useRevision(source.held_revision_id);
+  const query = useRevision(source.held_revision_id ?? null);
   if (query.isPending) return <Loading label={t("changes.loading")} rows={1} height="h-40" />;
   const rev = query.data;
   if (!rev) return <QueryStates query={query} loadingLabel={t("changes.loading")} />;
@@ -217,7 +217,7 @@ function HeldCard({source, onDecide}: {source: SourceRow; onDecide: (verb: "acce
         <Fact label={t("changes.facts.added")}>{format.number(rev.added_count)}</Fact>
         <Fact label={t("changes.facts.removed")}>{format.number(rev.removed_count)}</Fact>
         <Fact label={t("changes.facts.fetched")}>{format.relative(rev.fetched_at)}</Fact>
-        {rev.never_proxied_leaving !== null ? (
+        {rev.never_proxied_leaving != null ? (
           <Fact label={t("changes.facts.neverLeaving")}>
             <span className="font-medium text-(--danger-text)" data-testid={`held-leaving-${source.id}`}>
               {format.number(rev.never_proxied_leaving)}
@@ -260,7 +260,7 @@ function Sample({title, names}: {title: string; names: string[]}) {
   );
 }
 
-function Text({title, text, empty}: {title: string; text: string | null; empty: string}) {
+function Text({title, text, empty}: {title: string; text: string | undefined; empty: string}) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <h3 className="text-muted text-xs">{title}</h3>

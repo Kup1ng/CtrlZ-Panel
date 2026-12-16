@@ -55,6 +55,18 @@ for (const {lang, dir} of LANGS) {
       expect(w.catalog.state.sources.find((s) => s.id === "bootmortis")?.held_revision_id ?? null).not.toBe(HELD_REVISION_ID);
     });
 
+    test("Changes: a source whose held_revision_id is null gets no card, only the held one does (the route writes null, not a missing field)", async ({page, context, baseURL}) => {
+      const w = world();
+      expect(w.catalog.state.sources.filter((s) => s.held_revision_id === null).length).toBeGreaterThan(1);
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=changes");
+      await expect(page.getByTestId("held-bootmortis")).toBeVisible();
+      // A card for a source that holds nothing would be a skeleton that never ends: the section holds one card per held revision and no placeholder.
+      const held = w.catalog.state.sources.filter((s) => s.held_revision_id !== null).length;
+      await expect(page.getByTestId("changes-held").locator("[data-testid^='held-accept-']")).toHaveCount(held);
+      await expect(page.getByTestId("changes-held").locator("[aria-busy='true']")).toHaveCount(0);
+    });
+
     test("Changes: Take all asks for a build with the digests of the rows that were shown", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});
@@ -85,6 +97,53 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId("domain-add").click();
       await expect(page.getByTestId("domain-error")).toContainText(C("domainRefused.denylist"));
       expect(w.catalog.state.services.find((s) => s.slug === "example-music")?.domains.some((d) => d.pattern === "cdn.example.net")).toBe(false);
+    });
+
+    test("Services: clearing the regions sends an empty list and never null, and the route's answer carries null", async ({page, context, baseURL}) => {
+      const w = world();
+      w.catalog.state.services.find((s) => s.slug === "example-music")!.allowed_regions = ["IR", "DE"];
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=services&dialog=service.example-music");
+      await page.getByTestId("service-edit").click();
+      await page.getByTestId("service-edit-form").getByRole("textbox", {name: C("services.fields.regions")}).fill("");
+      await page.getByTestId("service-edit-submit").click();
+      await expect.poll(() => w.catalog.state.writes).toContain("PATCH /catalog/services/{slug}");
+      // The route's schema takes a list of codes and no null: an empty list is how the regions are taken away.
+      expect(w.catalog.state.bodies.at(-1)).toEqual({allowed_regions: []});
+      expect(w.catalog.state.services.find((s) => s.slug === "example-music")?.allowed_regions).toBeNull();
+    });
+
+    test("Services: a logo cannot be taken away, so an emptied field is refused before any request", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=services&dialog=service.example-music");
+      await page.getByTestId("service-edit").click();
+      const form = page.getByTestId("service-edit-form");
+      await form.getByRole("textbox", {name: C("services.fields.logo")}).fill("");
+      await expect(form.getByText(C("services.errors.logoCleared"))).toBeVisible();
+      await expect(page.getByTestId("service-edit-submit")).toBeDisabled();
+      expect(w.catalog.state.writes).not.toContain("PATCH /catalog/services/{slug}");
+      await form.getByRole("textbox", {name: C("services.fields.logo")}).fill("example-video");
+      await expect(page.getByTestId("service-edit-submit")).toBeEnabled();
+    });
+
+    test("Services: a new service with no regions and no logo sends neither, and no null", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=services&dialog=addService");
+      const form = page.getByTestId("service-add");
+      await form.getByRole("textbox", {name: C("services.fields.slug")}).fill("new-one");
+      await form.getByRole("textbox", {name: C("services.fields.nameEn")}).fill("New One");
+      await form.getByRole("textbox", {name: C("services.fields.nameFa")}).fill("جدید");
+      await form.getByRole("textbox", {name: C("services.fields.domains")}).fill("new-one.example.com");
+      await form.getByRole("button", {name: C("services.fields.category")}).click();
+      await page.getByRole("option").first().click();
+      await page.getByTestId("service-add-submit").click();
+      await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/services");
+      const body = w.catalog.state.bodies.at(-1) as Record<string, unknown>;
+      expect(body).not.toHaveProperty("allowed_regions");
+      expect(body).not.toHaveProperty("logo");
+      expect(JSON.stringify(body)).not.toContain("null");
     });
 
     test("Lists: the never-proxied list says it is never shown to users, and a name is added with a note", async ({page, context, baseURL}) => {
@@ -140,6 +199,16 @@ for (const {lang, dir} of LANGS) {
       await goto(page, "/catalog");
       await expect(page.getByTestId("status-empty")).toBeVisible();
       await expect(page.getByTestId("version-current")).toHaveCount(0);
+    });
+
+    test("GeoIP: a file the admin process has not opened shows no size, and one it has shows it", async ({page, context, baseURL}) => {
+      const geoip = geoipFixture();
+      const files = geoip.files.map((f) => (f.kind === "asn" ? {...f, size_bytes: undefined} : f));
+      const w = world({geoip: {...geoip, files}});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=geoip");
+      await expect(page.getByTestId("geoip-file-city")).not.toContainText(C("geoip.sizeUnknown"));
+      await expect(page.getByTestId("geoip-file-asn")).toContainText(C("geoip.sizeUnknown"));
     });
 
     test("Status: a node that is behind and one with no catalogue are told apart", async ({page, context, baseURL}) => {

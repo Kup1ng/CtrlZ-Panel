@@ -1,6 +1,7 @@
 import MiniSearch, {type AsPlainObject} from "minisearch";
 import {normalize, type SearchLocale} from "@ctrlz/i18n/normalize.ts";
 
+import {API_PAGE_ID} from "./api.ts";
 import {indexOptions, type SearchDoc} from "./options.ts";
 
 // The browser side of the search (p7 11.4): open the finished index and ask it. Nothing here builds an index.
@@ -25,4 +26,6 @@ export function searchHits(index: MiniSearch<SearchDoc>, query: string, locale: 
 }
 
 /** The address of a hit inside its set, without the locale. */
-export const hitHref = (set: string, hit: Pick<Hit, "pageId" | "anchor">): string => `/docs/${set}/${hit.pageId}${hit.anchor ? `#${hit.anchor}` : ""}`;
+export const hitHref = (set: string, hit: Pick<Hit, "pageId" | "anchor">): string =>
+  // The API reference is one page of the panel, not a page of the manifest: its entries (an operation, the tokens, the errors) open it at their anchor.
+  hit.pageId === API_PAGE_ID ? `/docs/api#${hit.anchor}` : `/docs/${set}/${hit.pageId}${hit.anchor ? `#${hit.anchor}` : ""}`;

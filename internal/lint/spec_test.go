@@ -118,6 +118,23 @@ func withP6CatalogAudit(t *testing.T, base specTable) specTable {
 	return out
 }
 
+// withP7B2TenantAudit adds the tenant event of the same section (audit-tenant-p7b2, three columns like the AUTH table).
+func withP7B2TenantAudit(t *testing.T, base specTable) specTable {
+	t.Helper()
+	p7, problems := markedTables(readSpecFile(t, "p7-admin-ops.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	extra, ok := p7["audit-tenant-p7b2"]
+	if !ok {
+		t.Fatal("the P7 spec has no table marked <!-- spec-fact: audit-tenant-p7b2 -->")
+	}
+	out := base
+	out.rows = append(append([][]string(nil), base.rows...), extra.rows...)
+	out.lines = append(append([]int(nil), base.lines...), extra.lines...)
+	return out
+}
+
 // proseSections are the sections whose prose may not repeat a life of keyring.Uses.
 var proseSections = []string{"8.1", "8.2", "8.3", "8.4", "8.5"}
 
@@ -157,8 +174,8 @@ func TestSpecFactTables(t *testing.T) {
 			}
 		})
 	}
-	run("audit-tenant", compareAudit(tables["audit-tenant"], tenantAudit, false))
-	run("audit-admin", compareAudit(withP6CatalogAudit(t, withP6Audit(t, withP4bAudit(t, withP4Audit(t, tables["audit-admin"])))), adminAudit, true))
+	run("audit-tenant", compareAudit(withP7B2TenantAudit(t, tables["audit-tenant"]), tenantAudit, false))
+	run("audit-admin", compareAudit(withP7Audit(t, withP6CatalogAudit(t, withP6Audit(t, withP4bAudit(t, withP4Audit(t, tables["audit-admin"]))))), adminAudit, true))
 	run("keyring-domains", compareDomains(tables["keyring-domains"], keyring.Domains()))
 	run("keyring-uses", compareUses(tables["keyring-uses"], keyring.Uses()))
 	run("keyring-prose", compareLifetimeProse(sections, keyring.Uses()))

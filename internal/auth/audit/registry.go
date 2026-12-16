@@ -23,12 +23,13 @@ func TenantEvents() []TenantEvent {
 		ShareLinkCreate{}, ShareLinkRevoke{}, ClaimLinkRotate{}, IPClaimRelease{},
 		APITokenCreate{}, APITokenUpdate{}, APITokenDelete{},
 		AnalyticsRetention{}, AnalyticsClear{}, AccountDelete{}, CleanupSettings{},
+		ThrottleCleared{},
 	}
 }
 
 // AdminEvents lists a zero value of every admin event.
 func AdminEvents() []AdminEvent {
-	return []AdminEvent{
+	return append(p7UserEvents(), []AdminEvent{
 		AdminBootstrap{}, AdminPasswordResetCLI{}, AdminTOTPResetCLI{}, AdminUnlockCLI{},
 		AdminLogin{}, AdminLogout{}, AdminLoginFailed{}, AdminPasswordChange{}, AdminTOTPEnroll{}, AdminTOTPFresh{},
 		AdminNoticesAck{}, UserCreate{}, UserPasswordReissue{}, InviteCreate{}, InviteRevoke{},
@@ -42,5 +43,8 @@ func AdminEvents() []AdminEvent {
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
-	}
+		ClaimSuspend{}, ClaimLift{},
+		PlanCreate{}, PlanUpdate{}, PlanDefault{}, PlanDelete{}, TenantPlanChange{}, TenantCapsChange{},
+		AnnouncementCreate{}, AnnouncementUpdate{}, AnnouncementCancel{}, MaintenanceChange{}, FeedbackStatus{}, FeedbackReply{},
+	}...)
 }

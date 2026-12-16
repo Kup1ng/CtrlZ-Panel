@@ -156,7 +156,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
   };
   const enqueue = (kind: string, params: unknown): MockReply => {
     if (open(kind, params)) return fail(409, "request_running");
-    const row = {id: newId(), kind, state: "queued" as const, error: null, reads: 0, sha: JSON.stringify(params ?? {})};
+    const row = {id: newId(), kind: kind as CatalogRequestRow["kind"], state: "queued" as const, error: null, reads: 0, sha: JSON.stringify(params ?? {})};
     state.requests.push(row);
     return ok({request_id: row.id}, 202);
   };
@@ -297,10 +297,10 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       if (row.reads === 1) row.state = "running";
       else if (!settled(row)) {
         row.state = state.requestError ? "failed" : "done";
-        row.error = state.requestError;
+        row.error = state.requestError ?? null;
       }
       refreshStatus();
-      return ok({id: row.id, kind: row.kind, state: row.state, error: row.error});
+      return ok({id: row.id, kind: row.kind, state: row.state, error: row.error ?? null});
     },
 
     // ---- filters ---------------------------------------------------------------------------------------------------------------------
@@ -319,7 +319,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
           (!st || s.state === st) &&
           (!flag || s.flags.includes(flag as never)),
       );
-      return ok({items: rows.map(rowOf), categories: CATEGORY_FIXTURES, total: rows.length});
+      return ok({items: rows.map(rowOf), categories: CATEGORY_FIXTURES});
     },
     "GET /catalog/services/{slug}": (call) => {
       const s = service(idOf(call));
@@ -348,7 +348,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
         origin: "admin",
         flags: draft.domains.length === 1 ? ["one_domain"] : [],
         risk: body.risk,
-        allowed_regions: body.allowed_regions,
+        allowed_regions: body.allowed_regions && body.allowed_regions.length > 0 ? body.allowed_regions : null,
         single_reviewed: false,
         domains: draft.domains,
       };
@@ -376,7 +376,8 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       }
       if (body.iranian !== undefined) s.iranian = body.iranian;
       if (body.risk !== undefined) s.risk = body.risk;
-      if (body.allowed_regions !== undefined) s.allowed_regions = body.allowed_regions;
+      // An empty list clears the regions (the route takes no null, 15.1) and the answer then carries `null`, as the route writes a list with nothing in it.
+      if (body.allowed_regions !== undefined) s.allowed_regions = body.allowed_regions.length > 0 ? body.allowed_regions : null;
       if (body.logo !== undefined) s.logo = body.logo;
       if (body.state !== undefined) s.state = body.state;
       return ok(s);

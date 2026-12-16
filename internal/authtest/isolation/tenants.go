@@ -63,7 +63,12 @@ func contentTables() []string {
 		// P7: Delete Account writes the request row of the erasure (tenant_begin_delete) for B only; the seed gives each tenant a closed one.
 		"account_erasures",
 		// P7: the re-issue of an admin password writes the log of the 24-hour rule (user_resets) for B only; the seed gives each tenant one old row.
-		"user_resets"}
+		"user_resets",
+		// P7: every act of an administrator on an account writes a row of tenant_admin_events (reason and note, p7-admin-ops 3 item 4) for B only;
+		// the seed gives each tenant one.
+		"tenant_admin_events",
+		// P7 B3: a suspension moves the seed claim of B alone (the seed gives each tenant one ip_claims row).
+		"ip_claims"}
 }
 
 // resetTables are emptied for the tenant between two cases: everything a route creates.
@@ -210,6 +215,9 @@ func (s *Tenants) Reset(w Who, before string) {
 		fmt.Fprintf(&sql, `UPDATE ctrlz.%[1]s x SET (%[2]s) = (SELECT %[2]s FROM jsonb_populate_record(NULL::ctrlz.%[1]s, $j$%[4]s$j$::jsonb)) WHERE x.%[3]s = %[5]s;`,
 			rt.table, cols, rt.key, s.saved[w][rt.table], tl)
 	}
+	// P7: an Endpoint hold of an administrator is a column of a row the seed made, and the other writes to endpoints are not restored (the
+	// tenant API cases add and remove their own), so the one column is put back by name.
+	fmt.Fprintf(&sql, `UPDATE ctrlz.endpoints SET admin_hold = false WHERE tenant_id = %s AND admin_hold;`, tl)
 	// The content tables reference one another and the seed rows reference them: with the foreign key and touch triggers off
 	// (the superuser may), every table is emptied and refilled in any order and the rows come back exactly as they were.
 	sql.WriteString(`SET LOCAL session_replication_role = replica;`)

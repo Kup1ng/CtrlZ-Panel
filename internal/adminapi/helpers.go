@@ -266,3 +266,33 @@ func timePtr(t *time.Time) *time.Time {
 	u := t.UTC()
 	return &u
 }
+
+// The cursor of the user list in last_login_desc order carries the last row's whole sort key, (last sign-in, id), and not the id alone: a
+// cursor that named only the id would have to look the row up again, and a row that was purged or signed in between two requests would end
+// the list with no next page or repeat rows. A user that never signed in has "-" for the time.
+func loginCursorOf(id uuid.UUID, at *time.Time) string {
+	stamp := "-"
+	if at != nil {
+		stamp = at.UTC().Format(time.RFC3339Nano)
+	}
+	return encodeKey(id.String(), stamp)
+}
+
+func loginCursor(c *string) (uuid.UUID, *time.Time, error) {
+	p, err := decodeKey(c, 2)
+	if err != nil || p == nil {
+		return uuid.Nil, nil, err
+	}
+	id, err := uuid.Parse(p[0])
+	if err != nil {
+		return uuid.Nil, nil, httpx.BadRequest()
+	}
+	if p[1] == "-" {
+		return id, nil, nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, p[1])
+	if err != nil {
+		return uuid.Nil, nil, httpx.BadRequest()
+	}
+	return id, &at, nil
+}

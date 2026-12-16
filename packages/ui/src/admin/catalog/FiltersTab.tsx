@@ -122,7 +122,7 @@ function SourceItem({source}: {source: SourceRow}) {
           </Fact>
           <Fact label={t("sources.lastSuccess")}>{source.last_success_at ? format.relative(source.last_success_at) : <span className="text-muted">{t("sources.never")}</span>}</Fact>
           <Fact label={t("sources.lastChecked")}>{source.last_checked_at ? format.relative(source.last_checked_at) : <span className="text-muted">{t("sources.never")}</span>}</Fact>
-          <Fact label={t("sources.entries")}>{source.accepted_entries === null ? <span className="text-muted">{t("sources.never")}</span> : format.number(source.accepted_entries)}</Fact>
+          <Fact label={t("sources.entries")}>{source.accepted_entries == null ? <span className="text-muted">{t("sources.never")}</span> : format.number(source.accepted_entries)}</Fact>
         </dl>
         {source.last_error ? (
           <p className="text-sm text-(--danger-text)" data-testid={`source-error-${source.id}`}>

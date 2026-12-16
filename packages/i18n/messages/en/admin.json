@@ -389,6 +389,10 @@
   },
   "fieldErrors": {
     "refused": "This value was not accepted.",
+    "before_start": "The end must come after the start.",
+    "in_the_past": "This time has already passed.",
+    "too_far": "This is more than a year ahead.",
+    "too_far_week": "This is more than 7 days ahead.",
     "after_to": "The start must come before the end.",
     "window_too_long": "This window is longer than the counts allow. Choose a shorter one.",
     "same_node": "Choose two different nodes.",
@@ -732,11 +736,14 @@
       },
       "user": {
         "create": "User created",
-        "password_reissue": "One-time password issued again"
+        "password_reissue": "One-time password issued again",
+        "reset": "Sign-in factors of an account reset",
+        "logout": "Sessions and tokens of an account ended"
       },
       "invite": {
         "create": "Invite created",
-        "revoke": "Invite revoked"
+        "revoke": "Invite revoked",
+        "renew": "Invite renewed"
       },
       "registration": {
         "mode_change": "Registration mode changed"
@@ -784,7 +791,8 @@
         "global_pair": "Global pair set",
         "free_dns": "Free DNS changed",
         "domain": "Domain changed",
-        "proxy": "Proxy settings changed"
+        "proxy": "Proxy settings changed",
+        "maintenance": "Statistics banner changed"
       },
       "certificate": {
         "upload": "Certificate uploaded",
@@ -815,8 +823,41 @@
         "override_add": "Catalogue override added",
         "override_delete": "Catalogue override removed"
       },
+      "claim": {
+        "suspend": "Address claim suspended",
+        "lift": "Address claim suspension lifted"
+      },
       "update": {
         "class": "Update class switched or fetched now"
+      },
+      "plan": {
+        "create": "Plan created",
+        "update": "Plan edited",
+        "delete": "Plan deleted",
+        "default": "Default plan changed"
+      },
+      "tenant": {
+        "suspend": "Account suspended",
+        "activate": "Account activated again",
+        "delete": "Account deletion started",
+        "undelete": "Account deletion undone",
+        "plan_change": "Account moved to another plan",
+        "caps_change": "Own limits of an account changed"
+      },
+      "endpoint": {
+        "hold": "Endpoint held or released"
+      },
+      "profile": {
+        "unlock_admin": "Locked profile unlocked by an admin"
+      },
+      "announcement": {
+        "create": "Announcement created",
+        "update": "Announcement changed",
+        "cancel": "Announcement cancelled"
+      },
+      "feedback": {
+        "status": "Feedback moved to another state",
+        "reply": "Feedback answered"
       }
     },
     "params": {
@@ -867,6 +908,7 @@
       "suspended_at_once": "Suspended at once",
       "target": "Target",
       "tag": "Tag",
+      "tenant_id": "Tenant",
       "to": "To",
       "to_enabled": "Is enabled",
       "to_grant_width": "New grant width",
@@ -880,6 +922,12 @@
       "version": "Version",
       "via": "Via",
       "was_expired": "Had expired",
+      "audience": "Audience",
+      "severity": "Severity",
+      "banner": "Shown as a banner",
+      "started": "Already started",
+      "from_analytics": "Was on",
+      "to_analytics": "Is on",
       "dns_changed": "DNS bind address changed",
       "proxy_changed": "Proxy bind address changed",
       "for": "For the request",
@@ -896,7 +944,19 @@
       "purpose": "Purpose",
       "reason": "Reason",
       "rows": "Rows",
-      "size_bytes": "Size in bytes"
+      "size_bytes": "Size in bytes",
+      "previous": "Previous",
+      "max_profiles": "Profiles",
+      "max_endpoints": "Endpoints",
+      "max_clients_per_endpoint": "Clients in one endpoint",
+      "max_authorized_ips": "Authorized addresses",
+      "max_api_tokens": "API tokens",
+      "max_rules_per_request": "Rules in one request",
+      "max_rules_per_profile": "Rules in one profile",
+      "max_wildcards_per_profile": "Wildcard rules in one profile",
+      "max_realtime_sessions": "Real-time streams",
+      "max_publishes_per_hour": "Publishes an hour",
+      "max_ip_claims": "Address claims"
     }
   }
 }

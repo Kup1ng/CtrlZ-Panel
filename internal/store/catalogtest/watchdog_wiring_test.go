@@ -75,9 +75,13 @@ func TestTheWatchdogRunsInTheContainerTheComposeFileStarts(t *testing.T) {
 	}
 
 	// 1. The watchdog started, got in over the socket by peer authentication, and says so.
+	// The image's temporary init server answers the socket first and is shut down before the real server starts. It reads our
+	// postgresql.conf too (the entrypoint passes the container's arguments and adds listen_addresses=''), so only listen_addresses, empty
+	// there and '*' on the real server, tells them apart. Without this a statement can meet that shutdown, and pg_postmaster_start_time
+	// below would be the temporary server's, so the real server's start would read as a crash (the race of run 49586739546 in the backup test).
 	waitFor(t, "the watchdog's first successful sweep (the healthcheck half)", 90*time.Second, func() bool {
-		_, code, err := w.Exec(ctx, "postgres", "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres", "-X", "-At", "-c", "SELECT 1")
-		return err == nil && code == 0 && healthy(ctx, w)
+		out, code, err := w.Exec(ctx, "postgres", "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres", "-X", "-At", "-c", "SHOW listen_addresses")
+		return err == nil && code == 0 && strings.TrimSpace(out) != "" && healthy(ctx, w)
 	})
 	started := psql("SELECT pg_postmaster_start_time()")
 

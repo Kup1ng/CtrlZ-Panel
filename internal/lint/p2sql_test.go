@@ -38,13 +38,14 @@ func p2LockColumns() []string {
 	return []string{"lock_state", "lock_password_hash", "lock_message", "locked_by", "locked_at"}
 }
 
-// p2LockWriters are the functions that may write the lock columns and read the hash, each with what it is. P7's
-// admin removal of a lock (T-143) enters when it exists.
+// p2LockWriters are the functions that may write the lock columns and read the hash, each with what it is. P7 (T-143) adds the admin
+// removal of a lock, which clears the five columns without the hash.
 func p2LockWriters() map[string]string {
 	return map[string]string{
-		"ProfileLock":     "Lock (spec 7.1): sets the five lock columns of an unlocked profile",
-		"ProfileUnlock":   "Unlock (spec 7.2): clears them where the hash is the one that was verified",
-		"ProfileLockHash": "reads the hash for Unlock to verify (spec 7.2)",
+		"ProfileLock":        "Lock (spec 7.1): sets the five lock columns of an unlocked profile",
+		"ProfileUnlock":      "Unlock (spec 7.2): clears them where the hash is the one that was verified",
+		"ProfileLockHash":    "reads the hash for Unlock to verify (spec 7.2)",
+		"AdminProfileUnlock": "the administrator's removal of a lock (p7-admin-ops 5.7, T-143): clears the five columns of a locked profile of the tenant without the hash",
 	}
 }
 

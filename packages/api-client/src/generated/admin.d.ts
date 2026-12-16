@@ -2505,7 +2505,7 @@ export interface paths {
         /**
          * Make a new link for a pending or expired invite (p7-admin-ops 5.6)
          * @description Revokes the invite and makes one for the same phone in one transaction. The link is in this response and nowhere else. Errors: `not_found`,
-         *     `conflict`.
+         *     `conflict`, `phone_unavailable` (the number has an account since the invite was made; the old link stays live).
          */
         post: operations["renewInvite"];
         delete?: never;
@@ -2523,8 +2523,9 @@ export interface paths {
         };
         /**
          * Claims for the admin's page (p7-admin-ops 6.1)
-         * @description `view` is `waiting` (wider than /32 and not approved, in `pending_proof`, `grace` or unproven `active`), `suspended` or `all`; `tenant_id` narrows
-         *     any of them to one tenant. A row holds no name and no query. Errors: `validation_failed`.
+         * @description `view` is `waiting`, `suspended` or `all`; `tenant_id` narrows any of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
+         *     holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so `waiting` (the default) is
+         *     always empty: a client that wants live claims asks for `all`. A schema failure is `bad_request`.
          */
         get: operations["listIpClaims"];
         put?: never;
@@ -2546,8 +2547,8 @@ export interface paths {
         put?: never;
         /**
          * Approve a wide claim (p7-admin-ops 6.2)
-         * @description Sets the approval on an IPv4 claim of /24 or narrower in `pending_proof`, `grace` or unproven `active`. Approval proves nothing: the user still
-         *     takes the claim with evidence. A wider claim is refused with the field code `too_wide`. Errors: `not_found`, `claim_state`, `validation_failed`.
+         * @description Since D82 no claim waits for an approval, so this route never succeeds and writes nothing (no audit row, event or notice): a claim that is not the
+         *     tenant's is `not_found`, any claim of the tenant is `claim_state`. Errors: `not_found`, `claim_state`.
          */
         post: operations["approveIpClaim"];
         delete?: never;
@@ -2567,7 +2568,8 @@ export interface paths {
         put?: never;
         /**
          * Take back the approval of a claim (p7-admin-ops 6.2)
-         * @description Only while the claim is not proven; ending a working claim is a suspension. Errors: `not_found`, `claim_state`, `validation_failed`.
+         * @description Refused like `:approve`: nothing is approved since D82, so it never succeeds and writes nothing. Ending a working claim is a suspension.
+         *     Errors: `not_found`, `claim_state`.
          */
         post: operations["unapproveIpClaim"];
         delete?: never;
@@ -2587,8 +2589,9 @@ export interface paths {
         put?: never;
         /**
          * Lift the suspension of a claim (p7-admin-ops 6.3)
-         * @description Moves a `suspended` claim to `pending_proof`, never to `active`: another tenant may hold the address now, and only proof decides. The tenant is
-         *     told, with the link to the proof dialog. Errors: `not_found`, `claim_state`, `validation_failed`.
+         * @description Moves a `suspended` claim to `released`, never to `active`: another tenant may hold the address now, and only a new press of the Endpoint's
+         *     link decides. The tenant is told to open that link. Nothing compiled changes (a suspended claim was never compiled), so there is no mark.
+         *     Errors: `not_found`, `claim_state`.
          */
         post: operations["liftIpClaim"];
         delete?: never;
@@ -2609,7 +2612,8 @@ export interface paths {
         /**
          * Suspend up to 200 claims, each in its own transaction (p7-admin-ops 6.3)
          * @description Serves the compromise runbook, which suspends the claims of a node's report list. An item that cannot be suspended is named in `results` with its
-         *     outcome and does not stop the others. Errors: `validation_failed`.
+         *     outcome (`suspended`, `claim_state` or `not_found`, which also covers the nil tenant UUID) and does not stop the others. A schema failure is
+         *     `bad_request`.
          */
         post: operations["suspendIpClaims"];
         delete?: never;
@@ -2848,7 +2852,7 @@ export interface paths {
         };
         /**
          * The feedback inbox (p7-admin-ops 8.2)
-         * @description Newest first. A row holds the kind, the state and the first 200 characters of the message. Errors: `validation_failed`.
+         * @description Newest first. A row holds the kind, the state and the first 200 characters of the message. A value outside an enum or a cursor that does not decode is 400 `bad_request` from the validator.
          */
         get: operations["listAdminFeedback"];
         put?: never;
@@ -2874,7 +2878,7 @@ export interface paths {
         /**
          * Move a feedback item between states (p7-admin-ops 8.2)
          * @description `new` to `read`; `new`, `read` and `replied` to `closed`; `closed` to `read`. Only a reply makes `replied`. `updated_at` is the one the page read;
-         *     another value, or another move, is 409. Errors: `not_found`, `conflict`, `validation_failed`.
+         *     another value, or another move, is 409. Errors: `not_found`, `conflict`.
          */
         put: operations["setFeedbackStatus"];
         post?: never;
@@ -2896,7 +2900,7 @@ export interface paths {
         /**
          * Answer a feedback item (p7-admin-ops 8.2)
          * @description Allowed in every state. Sets `admin_reply`, `replied_at` and `replied`, and tells the tenant with a link to `/support`. `updated_at` is the one
-         *     the page read; another value is 409. Errors: `not_found`, `conflict`, `validation_failed`.
+         *     the page read; another value is 409. Errors: `not_found`, `conflict`.
          */
         post: operations["replyFeedback"];
         delete?: never;

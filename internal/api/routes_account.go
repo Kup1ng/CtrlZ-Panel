@@ -436,7 +436,7 @@ func (s *Server) ListAnnouncements(ctx context.Context, req gen.ListAnnouncement
 			out.NextCursor = &c
 		}
 		for _, a := range page {
-			out.Items = append(out.Items, gen.Announcement{Id: a.ID, Body: a.Body, StartsAt: a.StartsAt, EndsAt: a.EndsAt, Read: a.Read})
+			out.Items = append(out.Items, announcementOut(a))
 		}
 		return nil
 	})
@@ -464,4 +464,15 @@ func (s *Server) ReadAnnouncement(ctx context.Context, req gen.ReadAnnouncementR
 		return nil, err
 	}
 	return gen.ReadAnnouncement204Response{}, nil
+}
+
+// announcementOut is one announcement of the bell and the banner stack. The fields P7 added (8.1) are left out when the column holds nothing, so an
+// announcement made before them is the object it always was; severity and banner are always known, and the page reads their absence as info and
+// true.
+func announcementOut(a store.AnnouncementItem) gen.Announcement {
+	sev, banner := gen.AnnouncementSeverity(a.Severity), a.Banner
+	return gen.Announcement{
+		Id: a.ID, Body: a.Body, StartsAt: a.StartsAt, EndsAt: a.EndsAt, Read: a.Read,
+		Title: a.Title, TitleEn: a.TitleEN, BodyEn: a.BodyEN, Severity: &sev, Banner: &banner,
+	}
 }

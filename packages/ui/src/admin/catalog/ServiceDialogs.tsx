@@ -288,6 +288,8 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
   // The add form refuses a name over NAME_MAX before the call; the edit form judges it the same way so the route is not the first to say so.
   const enBad = isBlankName(form.name_en) || isLongName(form.name_en);
   const faBad = !hasPersian || isLongName(form.name_fa);
+  // The route takes a logo name and has no way to take one away (15.1), so an emptied field is refused here and not sent as nothing.
+  const logoCleared = (s.logo ?? "") !== "" && stripInvisible(form.logo).trim() === "";
 
   async function submit() {
     // Only what changed is sent, so a field another admin moved is not written back from this form's old copy.
@@ -295,13 +297,14 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
     const nameEn = cleanProse(form.name_en);
     const nameFa = cleanProse(form.name_fa);
     // The button is disabled for this, but Enter in a field submits the form too.
-    if (enBad || faBad) return;
+    if (enBad || faBad || logoCleared) return;
     const logo = stripInvisible(form.logo).trim();
     if (nameEn !== s.name_en) body.name_en = nameEn;
     if (nameFa !== s.name_fa) body.name_fa = nameFa;
     if (form.category !== s.category_id) body.category = form.category;
-    if (logo !== (s.logo ?? "")) body.logo = logo === "" ? null : logo;
-    if (JSON.stringify(regions) !== JSON.stringify(s.allowed_regions ?? [])) body.allowed_regions = regions.length > 0 ? regions : null;
+    if (logo !== (s.logo ?? "") && logo !== "") body.logo = logo;
+    // An empty list is how the route clears the regions; a logo it cannot clear (logoCleared, which keeps the button off).
+    if (JSON.stringify(regions) !== JSON.stringify(s.allowed_regions ?? [])) body.allowed_regions = regions;
     if (form.iranian !== s.iranian) body.iranian = form.iranian;
     if (form.risk !== s.risk) body.risk = form.risk;
     if (Object.keys(body).length === 0) return onDone();
@@ -340,10 +343,11 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
         <Description>{t("services.fields.regionsHint")}</Description>
         <FieldError>{t("services.errors.regions")}</FieldError>
       </TextField>
-      <TextField name="logo" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} value={form.logo} onChange={(v) => set("logo", v)}>
+      <TextField name="logo" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={logoCleared} value={form.logo} onChange={(v) => set("logo", v)}>
         <Label>{t("services.fields.logo")}</Label>
         <Input dir="ltr" />
         <Description>{t("services.fields.logoHint")}</Description>
+        <FieldError>{t("services.errors.logoCleared")}</FieldError>
       </TextField>
       <div className="flex flex-wrap gap-x-6 gap-y-2">
         <Checkbox name="iranian" isSelected={form.iranian} isDisabled={write.pending} onChange={(v) => set("iranian", v)}>
@@ -372,7 +376,7 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
         <Button variant="tertiary" isDisabled={write.pending} onPress={onDone}>
           {c("cancel")}
         </Button>
-        <PrimaryButton type="submit" isPending={write.pending} isDisabled={regionsBad || faBad || enBad} data-testid="service-edit-submit">
+        <PrimaryButton type="submit" isPending={write.pending} isDisabled={regionsBad || faBad || enBad || logoCleared} data-testid="service-edit-submit">
           {c("save")}
         </PrimaryButton>
       </div>

@@ -49,7 +49,7 @@ export type NodeLag = "current" | "behind" | "none";
 
 /** A node's version against the current one (11.2): none reported, older than the current, or on it. A node newer than the current is on it. */
 export function nodeLag(node: Pick<NodeCatalog, "catalog_version">, current: number | null): NodeLag {
-  if (node.catalog_version === null) return "none";
+  if (node.catalog_version == null) return "none";
   if (current === null) return "current";
   return node.catalog_version < current ? "behind" : "current";
 }
@@ -160,7 +160,7 @@ export function buildServiceCreate(d: ServiceDraft): DraftResult {
       domains: domains.map((pattern) => ({pattern, kind: "domain" as const})),
       iranian: d.iranian,
       risk: d.risk,
-      allowed_regions: regions.length > 0 ? regions : null,
+      ...(regions.length > 0 ? {allowed_regions: regions} : {}),
       ...(logo ? {logo} : {}),
     },
   };

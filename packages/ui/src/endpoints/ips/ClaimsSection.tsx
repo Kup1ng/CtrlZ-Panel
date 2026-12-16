@@ -8,6 +8,7 @@ import {Alert, Button, Chip, Label, Switch, Tooltip, toast} from "@heroui/react"
 import {useTranslations} from "next-intl";
 import {useId, useRef, useState} from "react";
 
+import {DbipCredit} from "../../data/DbipCredit.tsx";
 import {ListRow, ListRowSkeleton, RowList} from "../../data/ListRow.tsx";
 import {Tech} from "../../data/Tech.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
@@ -77,6 +78,7 @@ export function ClaimsSection({endpoint}: {endpoint: Endpoint}) {
       <ClaimLinkCard endpoint={endpoint} />
       {body}
       {rows.length > 0 ? <p className="text-muted text-sm">{t("ips.claims.unknown")}</p> : null}
+      {rows.some((r) => r.city || r.isp) ? <DbipCredit /> : null}
       {releasing ? <ReleaseDialog endpoint={endpoint} claim={releasing} onClose={() => setReleasing(null)} /> : null}
     </section>
   );
@@ -150,7 +152,7 @@ function ClaimRow({endpoint, claim, onDelete}: {endpoint: Endpoint; claim: IPCla
           ) : null}
         </span>
       }
-      subtitle={place || t(`ips.claims.source.${claim.source}`)}
+      subtitle={place ? <bdi>{place}</bdi> : t(`ips.claims.source.${claim.source}`)}
       counters={
         <div className="flex flex-col gap-1">
           <div className="text-muted flex flex-wrap gap-x-3 gap-y-0.5 text-xs">

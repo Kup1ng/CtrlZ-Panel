@@ -494,6 +494,74 @@ func (s *Service) Unlock(ctx context.Context, w Who) error {
 	return errors.Join(errs...)
 }
 
+// ownerPart says a key part is one only the account's owner's own identifiers make: the phone, the user and the tenant.
+func ownerPart(p budget.Part) bool {
+	return p == budget.PartPhone || p == budget.PartUser || p == budget.PartTenant
+}
+
+// ownerBuckets are the scopes of this service whose key parts are only the phone, the user or the tenant of one account.
+func (s *Service) ownerBuckets() []budget.Bucket {
+	var out []budget.Bucket
+	for _, b := range budget.Of(budget.Throttle, s.svc) {
+		only := len(b.Parts) > 0
+		for _, p := range b.Parts {
+			only = only && ownerPart(p)
+		}
+		if only {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// OwnerScopeCount is how many keys UnlockOwner asks to reset for one account (a scope with a ceiling has two). It is known before the clear
+// runs, so the console writes its audit row first. It counts keys asked for: the database function ignores a scope outside its own list
+// without saying so, so this is an upper bound of the rows that changed.
+func (s *Service) OwnerScopeCount() int {
+	n := 0
+	for _, b := range s.ownerBuckets() {
+		n++
+		if b.CeilingMax > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// UnlockOwner clears, with their ceilings, the throttle scopes of this service whose key parts are only the phone, the user or the tenant of w
+// (`ctrlz unlock-user`, p7-admin-ops 5.8), and returns how many keys it reset. A scope with a network, a session or a marker part is left:
+// it ends by its window and belongs to other people on the same address as well, so clearing it is not an act for one account. The registry is
+// walked, so a scope added tomorrow with such parts is cleared tomorrow, like Unlock.
+func (s *Service) UnlockOwner(ctx context.Context, w Who) (int, error) {
+	if s.svc == "" {
+		return 0, errors.New("throttle: unlock needs a service")
+	}
+	var errs []error
+	n := 0
+	for _, b := range s.ownerBuckets() {
+		key, _, skip, err := s.keyOf(Scope(b.Name), w)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if skip {
+			continue
+		}
+		errs = append(errs, s.reset(ctx, b.StoreScope(), key))
+		n++
+		if b.CeilingMax > 0 {
+			ckey, err := s.ceilingKeyOf(Scope(b.Name), w)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			errs = append(errs, s.reset(ctx, b.StoreScope(), ckey))
+			n++
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
 // LoginHits counts a password login attempt that carries no device marker proof: the four
 // scopes of 4.5, in the order of the table, stopping at the first refusal. phone is the
 // normalised E.164 number, and the key does not depend on whether the number has an

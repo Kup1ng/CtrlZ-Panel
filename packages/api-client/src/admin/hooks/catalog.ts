@@ -3,12 +3,14 @@ import {infiniteQueryOptions, keepPreviousData, queryOptions, useInfiniteQuery, 
 import {isUserPresent, pollEvery} from "../../activity.ts";
 import {required} from "../../core.ts";
 import {shouldRetry} from "../../queryDefaults.ts";
+import {adminApi} from "../client.ts";
 import type {
   Accepted,
   CatalogRequestRow,
   CatalogStatus,
   CoverageView,
   DomainEdit,
+  DomainOrigin,
   FilterRow,
   GeoipLookup,
   GeoipView,
@@ -24,17 +26,17 @@ import type {
   ServiceFlag,
   ServiceList,
   ServicePatch,
+  ServiceState,
   SourceRow,
   VersionDetail,
   VersionSummary,
 } from "./catalogTypes.ts";
-import {loose} from "./loose.ts";
 
 export * from "./catalogTypes.ts";
 
-// P6 catalogue, p6-catalog 15.1 and 16.1. A1 builds the routes; until the generated `admin.d.ts` holds them, every call goes through
-// `catalogCalls` below, the one seam, typed on both sides by `catalogTypes.ts` over `loose`. Every write is `admin-fresh`, so a screen calls
-// the mutations through `useCheckedWrite().send`. A 202 answers `{request_id}` and the page follows the row of `GET /catalog/requests/{id}`.
+// P6 catalogue, p6-catalog 15.1 and 16.1. Every call goes through `catalogCalls` below, the one seam, over the generated admin client (the routes are in
+// `admin.d.ts` since A1), so a page never builds a path. Every write is `admin-fresh`, so a screen calls the mutations through `useCheckedWrite().send`. A 202
+// answers `{request_id}` and the page follows the row of `GET /catalog/requests/{id}`.
 
 /** The status and the lists move with the worker's runs (minutes); a request moves in seconds. */
 export const CATALOG_POLL_MS = 15_000;
@@ -66,84 +68,92 @@ export const catalogKeys = {
   request: (id: string) => ["admin", "catalog", "request", id] as const,
 };
 
-/** Every call of 15.1 that the pages make, as plain functions. A page never builds a path. */
+/** Every call of 15.1 that the pages make, as plain functions over the generated admin client. A page never builds a path. */
 export const catalogCalls = {
   async status(signal?: AbortSignal): Promise<CatalogStatus> {
-    return required(await loose.GET("/catalog/status", {signal})) as CatalogStatus;
+    return required(await adminApi.GET("/catalog/status", {signal}));
   },
   async sources(signal?: AbortSignal): Promise<{items: SourceRow[]}> {
-    return required(await loose.GET("/catalog/sources", {signal})) as {items: SourceRow[]};
+    return required(await adminApi.GET("/catalog/sources", {signal}));
   },
   async setSourceEnabled(id: string, enabled: boolean): Promise<void> {
-    await loose.PATCH("/catalog/sources/{id}", {params: {path: {id}}, body: {enabled}});
+    await adminApi.PATCH("/catalog/sources/{id}", {params: {path: {id}}, body: {enabled}});
   },
   async revisions(source: string, signal?: AbortSignal): Promise<{items: RevisionRow[]}> {
-    return required(await loose.GET("/catalog/sources/{id}/revisions", {params: {path: {id: source}}, signal})) as {items: RevisionRow[]};
+    return required(await adminApi.GET("/catalog/sources/{id}/revisions", {params: {path: {id: source}}, signal}));
   },
   async revision(id: string, signal?: AbortSignal): Promise<RevisionDetail> {
-    return required(await loose.GET("/catalog/revisions/{id}", {params: {path: {id}}, signal})) as RevisionDetail;
+    return required(await adminApi.GET("/catalog/revisions/{id}", {params: {path: {id}}, signal}));
   },
   async decide(id: string, verb: "accept" | "reject" | "reopen", note?: string): Promise<Accepted> {
-    return required(await loose.POST(`/catalog/revisions/{id}:${verb}`, {params: {path: {id}}, body: note ? {note} : {}})) as Accepted;
+    const init = {params: {path: {id}}, body: note ? {note} : {}};
+    switch (verb) {
+      case "accept":
+        return required(await adminApi.POST("/catalog/revisions/{id}:accept", init));
+      case "reject":
+        return required(await adminApi.POST("/catalog/revisions/{id}:reject", init));
+      case "reopen":
+        return required(await adminApi.POST("/catalog/revisions/{id}:reopen", init));
+    }
   },
   async versions(cursor: string | undefined, signal?: AbortSignal): Promise<Page<VersionSummary>> {
-    return required(await loose.GET("/catalog/versions", {params: {query: {cursor, limit: 20}}, signal})) as Page<VersionSummary>;
+    return required(await adminApi.GET("/catalog/versions", {params: {query: {cursor, limit: 20}}, signal}));
   },
   async version(v: number, signal?: AbortSignal): Promise<VersionDetail> {
-    return required(await loose.GET("/catalog/versions/{v}", {params: {path: {v}}, signal})) as VersionDetail;
+    return required(await adminApi.GET("/catalog/versions/{v}", {params: {path: {v}}, signal}));
   },
   async rebuild(acceptImports?: {slug: string; rows_sha256: string}[]): Promise<Accepted> {
-    return required(await loose.POST("/catalog/versions:rebuild", {body: acceptImports && acceptImports.length > 0 ? {accept_imports: acceptImports} : {}})) as Accepted;
+    return required(await adminApi.POST("/catalog/versions:rebuild", {body: acceptImports && acceptImports.length > 0 ? {accept_imports: acceptImports} : {}}));
   },
   async restore(body: {source?: string; replaces?: string}): Promise<Accepted> {
-    return required(await loose.POST("/catalog/versions:restore", {body})) as Accepted;
+    return required(await adminApi.POST("/catalog/versions:restore", {body}));
   },
   async request(id: string, signal?: AbortSignal): Promise<CatalogRequestRow> {
-    return required(await loose.GET("/catalog/requests/{id}", {params: {path: {id}}, signal})) as CatalogRequestRow;
+    return required(await adminApi.GET("/catalog/requests/{id}", {params: {path: {id}}, signal}));
   },
   async filters(signal?: AbortSignal): Promise<{items: FilterRow[]}> {
-    return required(await loose.GET("/catalog/filters", {signal})) as {items: FilterRow[]};
+    return required(await adminApi.GET("/catalog/filters", {signal}));
   },
   async services(q: ServiceQuery, cursor: string | undefined, signal?: AbortSignal): Promise<ServiceList> {
-    const query = {q: q.q || undefined, category: q.category || undefined, state: q.state || undefined, flag: q.flag || undefined, cursor, limit: SERVICE_PAGE_SIZE};
-    return required(await loose.GET("/catalog/services", {params: {query}, signal})) as ServiceList;
+    const query = {q: q.q || undefined, category: q.category || undefined, state: (q.state || undefined) as ServiceState | undefined, flag: q.flag || undefined, cursor, limit: SERVICE_PAGE_SIZE};
+    return required(await adminApi.GET("/catalog/services", {params: {query}, signal}));
   },
   async service(slug: string, signal?: AbortSignal): Promise<ServiceDetail> {
-    return required(await loose.GET("/catalog/services/{slug}", {params: {path: {slug}}, signal})) as ServiceDetail;
+    return required(await adminApi.GET("/catalog/services/{slug}", {params: {path: {slug}}, signal}));
   },
   async createService(body: ServiceCreate): Promise<ServiceDetail> {
-    return required(await loose.POST("/catalog/services", {body})) as ServiceDetail;
+    return required(await adminApi.POST("/catalog/services", {body}));
   },
   async patchService(slug: string, body: ServicePatch): Promise<ServiceDetail> {
-    return required(await loose.PATCH("/catalog/services/{slug}", {params: {path: {slug}}, body})) as ServiceDetail;
+    return required(await adminApi.PATCH("/catalog/services/{slug}", {params: {path: {slug}}, body}));
   },
   async editDomains(slug: string, body: DomainEdit): Promise<ServiceDetail> {
-    return required(await loose.POST("/catalog/services/{slug}/domains", {params: {path: {slug}}, body})) as ServiceDetail;
+    return required(await adminApi.POST("/catalog/services/{slug}/domains", {params: {path: {slug}}, body}));
   },
   async checkServices(): Promise<Accepted> {
-    return required(await loose.POST("/catalog/services:check")) as Accepted;
+    return required(await adminApi.POST("/catalog/services:check"));
   },
   async list(name: ListName, q: ListQuery, cursor: string | undefined, signal?: AbortSignal): Promise<Page<ListRow>> {
-    const params = {path: {list: name}, query: {q: q.q || undefined, origin: q.origin || undefined, cursor, limit: LIST_PAGE_SIZE}};
-    return required(await loose.GET("/catalog/lists/{list}", {params, signal})) as Page<ListRow>;
+    const query = {q: q.q || undefined, origin: (q.origin || undefined) as DomainOrigin | undefined, cursor, limit: LIST_PAGE_SIZE};
+    return required(await adminApi.GET("/catalog/lists/{list}", {params: {path: {list: name}, query}, signal}));
   },
   async editList(name: ListName, body: ListEdit): Promise<void> {
-    await loose.POST("/catalog/lists/{list}", {params: {path: {list: name}}, body});
+    await adminApi.POST("/catalog/lists/{list}", {params: {path: {list: name}}, body});
   },
   async overrides(signal?: AbortSignal): Promise<{items: OverrideRow[]}> {
-    return required(await loose.GET("/catalog/overrides", {signal})) as {items: OverrideRow[]};
+    return required(await adminApi.GET("/catalog/overrides", {signal}));
   },
   async deleteOverride(id: string): Promise<void> {
-    await loose.DELETE("/catalog/overrides/{id}", {params: {path: {id}}});
+    await adminApi.DELETE("/catalog/overrides/{id}", {params: {path: {id}}});
   },
   async coverage(signal?: AbortSignal): Promise<CoverageView> {
-    return required(await loose.GET("/catalog/coverage", {signal})) as CoverageView;
+    return required(await adminApi.GET("/catalog/coverage", {signal}));
   },
   async geoip(signal?: AbortSignal): Promise<GeoipView> {
-    return required(await loose.GET("/catalog/geoip", {signal})) as GeoipView;
+    return required(await adminApi.GET("/catalog/geoip", {signal}));
   },
   async lookup(addr: string, signal?: AbortSignal): Promise<GeoipLookup> {
-    return required(await loose.GET("/catalog/geoip/lookup", {params: {query: {addr}}, signal})) as GeoipLookup;
+    return required(await adminApi.GET("/catalog/geoip/lookup", {params: {query: {addr}}, signal}));
   },
 };
 

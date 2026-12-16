@@ -177,6 +177,7 @@ read:
   sms_counters.day: "the day the admin statistics chart is drawn for, and the day a refund returns to"
   otp_challenges.created_at: "handed back to the counter refund, which derives the Tehran day of the counted message; never compared with a clock"
   sms_outbox.created_at: "handed back to the counter refund, which derives the Tehran day of the counted message; never compared with a clock"
+  account_erasures.requested_at: "shown on the erasures page and the support page as the time the erasure began; the undo window and the 40 day overdue mark are decided in SQL (p7-admin-ops 5.5)"
 
 # db columns SQL may compare with, or write from, a value Go read from the database and
 # hands back unchanged. The value is never the application clock.

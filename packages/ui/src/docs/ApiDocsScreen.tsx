@@ -8,8 +8,8 @@
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Accordion, Chip, Skeleton, toast} from "@heroui/react";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {useTranslations} from "next-intl";
-import {useEffect, useMemo, useState} from "react";
+import {useLocale, useTranslations} from "next-intl";
+import {useCallback, useEffect, useMemo, useState} from "react";
 import type {Key} from "react-aria-components";
 
 import {downloadFile} from "../data/download.ts";
@@ -21,12 +21,18 @@ import {SectionError} from "../feedback/SectionError.tsx";
 import {PageHeader} from "../shell/PageHeader.tsx";
 import {OperationBody, Prose} from "./ApiOperation.tsx";
 import {groupsOf, matches, type PublicApi} from "./apiDocsModel.ts";
+import {ErrorTable, SECTION_IDS, TokenScopes} from "./ApiReferenceSections.tsx";
 
-type Load = {state: "loading"} | {state: "ready"; api: PublicApi} | {state: "error"; error: unknown};
+/** The Persian text of each operation, by operation id (content/fa/api), only in the Persian interface. */
+type Texts = Readonly<Record<string, string>>;
+const NO_TEXTS: Texts = {};
+
+type Load = {state: "loading"} | {state: "ready"; api: PublicApi; texts: Texts} | {state: "error"; error: unknown};
 
 export function ApiDocsScreen() {
   const t = useTranslations("api");
   const errorText = useErrorText();
+  const locale = useLocale();
   const [load, setLoad] = useState<Load>({state: "loading"});
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
@@ -36,14 +42,15 @@ export function ApiDocsScreen() {
   useEffect(() => {
     let live = true;
     // A lazy chunk of the app: the document is some 130 kB, and only this page reads it.
-    import("./publicApi.generated.json").then(
-      (module) => live && setLoad({state: "ready", api: module.default as unknown as PublicApi}),
+    // The Persian texts are a second small chunk, asked for only in the Persian interface; one failure is one error with one Retry, so the page is never half a reference.
+    Promise.all([import("./publicApi.generated.json"), locale === "fa" ? import("./publicApiTexts.generated.json") : Promise.resolve(null)]).then(
+      ([module, texts]) => live && setLoad({state: "ready", api: module.default as unknown as PublicApi, texts: (texts?.default as {fa: Texts} | undefined)?.fa ?? NO_TEXTS}),
       (error: unknown) => live && setLoad({state: "error", error}),
     );
     return () => {
       live = false;
     };
-  }, [attempt]);
+  }, [attempt, locale]);
 
   // The file of the Download button is the OpenAPI document itself (spec p3 6.5, S8-r2-2), so a client generator or Postman can read it. It is a second lazy
   // chunk, fetched from this origin when the button is pressed and not before, and saved through a Blob: no request outside the panel.
@@ -57,8 +64,41 @@ export function ApiDocsScreen() {
   }
 
   const api = load.state === "ready" ? load.api : null;
+  const texts: Texts = load.state === "ready" ? load.texts : NO_TEXTS;
   const searching = query.trim() !== "";
-  const groups = useMemo(() => (api ? groupsOf(api, api.operations.filter((op) => matches(op, query))) : []), [api, query]);
+  // The search reads the Persian text too, so a word of the explanation finds its operation.
+  const groups = useMemo(() => (api ? groupsOf(api, api.operations.filter((op) => matches(op, query, texts[op.id]))) : []), [api, query, texts]);
+  // An address with `#<operationId>` (a result of the documentation search) opens that operation, its group first, and brings it into view. `#tokens`,
+  // `#errors` and `#operations` are the sections above and between the operations: they exist only once the data is drawn, so the browser's own jump
+  // (which ran before the chunk resolved) found nothing, and this brings them into view after the first draw.
+  const openHash = useCallback(() => {
+    if (!api) return;
+    let id: string;
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      // A truncated or mistyped fragment (`#%`) is no address of ours; the page opens as it is.
+      return;
+    }
+    const op = api.operations.find((o) => o.id === id);
+    if (!op) {
+      if ((Object.values(SECTION_IDS) as string[]).includes(id)) window.setTimeout(() => document.getElementById(id)?.scrollIntoView({block: "start"}), 0);
+      return;
+    }
+    setOpenGroups((keys) => new Set(keys).add(op.tag));
+    setOpenOps((keys) => new Set(keys).add(op.id));
+    window.setTimeout(() => document.querySelector(`[data-op="${CSS.escape(op.id)}"]`)?.scrollIntoView({block: "start"}), 50);
+  }, [api]);
+  useEffect(() => {
+    // Deferred so the first run is not a state change inside the effect itself; later ones come from `hashchange`.
+    const first = window.setTimeout(openHash, 0);
+    window.addEventListener("hashchange", openHash);
+    return () => {
+      window.clearTimeout(first);
+      window.removeEventListener("hashchange", openHash);
+    };
+  }, [openHash]);
+
   const shownCount = groups.reduce((sum, group) => sum + group.operations.length, 0);
 
   return (
@@ -111,6 +151,19 @@ export function ApiDocsScreen() {
               </p>
             </section>
 
+            <nav aria-label={t("refNav.label")} className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {(Object.keys(SECTION_IDS) as (keyof typeof SECTION_IDS)[]).map((key) => (
+                <a key={key} href={`#${SECTION_IDS[key]}`} className="text-foreground font-medium underline underline-offset-2">
+                  {t(`refNav.${key}`)}
+                </a>
+              ))}
+            </nav>
+            <TokenScopes api={api} />
+            <ErrorTable />
+            <h2 id={SECTION_IDS.operations} className="scroll-mt-4 text-base font-semibold">
+              {t("refNav.operations")}
+            </h2>
+
             <p className="text-muted text-xs" data-testid="docs-english">
               {t("apiDocsPage.english")}
             </p>
@@ -157,7 +210,7 @@ export function ApiDocsScreen() {
                             <Accordion.Item key={op.id} id={op.id}>
                               <Accordion.Heading>
                                 <Accordion.Trigger>
-                                  <span dir="ltr" lang="en" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-start">
+                                  <span dir="ltr" lang="en" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-start" data-op={op.id}>
                                     <Tech className="text-xs font-semibold">{op.method}</Tech>
                                     <Tech className="text-sm [overflow-wrap:anywhere]">{op.path}</Tech>
                                     <span lang="en" dir="ltr" className="text-muted w-full text-xs font-normal">{op.summary}</span>
@@ -170,7 +223,7 @@ export function ApiDocsScreen() {
                                 </Accordion.Trigger>
                               </Accordion.Heading>
                               <Accordion.Panel>
-                                <Accordion.Body>{openOps.has(op.id) ? <OperationBody op={op} api={api} /> : null}</Accordion.Body>
+                                <Accordion.Body>{openOps.has(op.id) ? <OperationBody op={op} api={api} {...(texts[op.id] ? {text: texts[op.id]} : {})} /> : null}</Accordion.Body>
                               </Accordion.Panel>
                             </Accordion.Item>
                           ))}

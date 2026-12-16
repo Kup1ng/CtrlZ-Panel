@@ -770,6 +770,11 @@ services:
       - ../../migrations/postgres/bootstrap:/ctrlz-bootstrap:ro
       - ./postgres/entrypoint.sh:/ctrlz-postgres/entrypoint.sh:ro
       - ./postgres/watchdog.sh:/ctrlz-postgres/watchdog.sh:ro
+      # The backup of p7-admin-ops 9.2: archive_command (postgresql.conf), and the two volumes that only this service mounts. The host tool
+      # reads them as root through /var/lib/docker/volumes/ctrlz_<name>/_data (internal/hostops/backup Paths). TestBackupReach holds who mounts what.
+      - ./postgres/archive.sh:/ctrlz-postgres/archive.sh:ro
+      - walarchive:/walarchive
+      - backup_staging:/backup-staging
     shm_size: ${PG_SHM_SIZE:-512m}
     mem_limit: ${MEM_POSTGRES:-1536m}
     healthcheck:
@@ -793,7 +798,7 @@ services:
       start_period: 10s
     networks: [backend]
 
-  # ClickHouse, the 26.8 LTS line (P5 3.4), pinned by digest. Five users, one secret each, and nothing
+  # ClickHouse, the 26.8 LTS line (P5 3.4), pinned by digest. Six users, one secret each, and nothing
   # depends on it: a ClickHouse that is down, full or whose migration fails stops no login, failover or
   # revocation (the lint TestNoServiceDependsOnClickHouse holds this).
   clickhouse:
@@ -814,10 +819,10 @@ services:
     # which then stays in the server's environment for its whole life, writes it
     # in clear into users.d, and puts it in the arguments of clickhouse-client
     # when it creates CLICKHOUSE_DB. This wrapper does the user setup itself
-    # instead: it writes the SHA-256 of each of the five secrets into users.d, removes the
+    # instead: it writes the SHA-256 of each of the six secrets into users.d, removes the
     # built-in "default" user, and tells the entrypoint to leave users alone. The
     # passwords are then in no environment and no argument. The grants, profiles and
-    # constraints of the five users are clickhouse/users.xml (mounted beside the file the
+    # constraints of the six users are clickhouse/users.xml (mounted beside the file the
     # wrapper writes, the two merge). The database "ctrlz" is created by the ClickHouse
     # migrations (migrate-analytics), not by the entrypoint, which would need a password
     # on its command line to do it.
@@ -826,7 +831,7 @@ services:
     # between the server and a user without a password. So it stops, with a
     # non-zero exit, on an empty secret and on a failed write (set -e): the
     # entrypoint would otherwise start with the built-in "default" user and none
-    # of its own localhost-only fallback. All five files are checked before anything is written.
+    # of its own localhost-only fallback. All six files are checked before anything is written.
     # CR and LF are removed from a secret before it is hashed because the Go services
     # read the same file and drop a trailing CR LF (secret.FromFile), while the shell
     # would keep the CR; a file of only CR LF is empty to both.
@@ -856,9 +861,13 @@ services:
           echo "clickhouse: the password file of ctrlz_janitor is empty or unreadable; not starting" >&2
           exit 1
         fi
+        if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_backup_password)" ]; then
+          echo "clickhouse: the password file of ctrlz_backup is empty or unreadable; not starting" >&2
+          exit 1
+        fi
         # The two files that hold the grants, profiles, constraints and the server's access settings. A config
         # user with no <grants> gets ALL, and a server with no ctrlz.xml reads tables that carry no row policy
-        # without a filter, so a missing file must stop the container and not leave five users with every
+        # without a filter, so a missing file must stop the container and not leave six users with every
         # right. Docker makes a missing bind source a directory (not a regular file) and an upgrade that
         # copies the new Compose file but not the new clickhouse/ directory is how that happens.
         for f in /etc/clickhouse-server/users.d/ctrlz-users.xml /etc/clickhouse-server/config.d/ctrlz.xml; do
@@ -872,6 +881,7 @@ services:
         hash_api=$$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1)
         hash_preview=$$(tr -d '\r\n' < /run/secrets/clickhouse_preview_password | sha256sum | cut -d' ' -f1)
         hash_janitor=$$(tr -d '\r\n' < /run/secrets/clickhouse_janitor_password | sha256sum | cut -d' ' -f1)
+        hash_backup=$$(tr -d '\r\n' < /run/secrets/clickhouse_backup_password | sha256sum | cut -d' ' -f1)
         cat > /etc/clickhouse-server/users.d/ctrlz-passwords.xml <<EOT
         <clickhouse>
           <users>
@@ -881,11 +891,18 @@ services:
             <ctrlz_api><password_sha256_hex>$$hash_api</password_sha256_hex><profile>ctrlz_api</profile></ctrlz_api>
             <ctrlz_preview><password_sha256_hex>$$hash_preview</password_sha256_hex><profile>ctrlz_preview</profile></ctrlz_preview>
             <ctrlz_janitor><password_sha256_hex>$$hash_janitor</password_sha256_hex><profile>ctrlz_janitor</profile></ctrlz_janitor>
+            <ctrlz_backup><password_sha256_hex>$$hash_backup</password_sha256_hex><profile>ctrlz_backup</profile></ctrlz_backup>
           </users>
         </clickhouse>
         EOT
         chown clickhouse:clickhouse /etc/clickhouse-server/users.d/ctrlz-passwords.xml
-        unset hash_migrator hash_ingest hash_api hash_preview hash_janitor
+        unset hash_migrator hash_ingest hash_api hash_preview hash_janitor hash_backup
+        # The disk `backups` of ctrlz.xml (p7-admin-ops 9.2). A new named volume is root's and the server runs as its own user, which
+        # could neither make the directory nor write the first backup, and the official entrypoint chowns only the paths it reads from
+        # the server's own settings. Made here, in the root phase, and closed to everyone but the server user (the host tool is root).
+        mkdir -p /backups
+        chown clickhouse:clickhouse /backups
+        chmod 0700 /backups
         # One line that names no value: the server logs at warning level and a healthy start prints
         # nothing, so without it the secret canary of the Compose smoke could not tell a wrapper that ran
         # from a container that never started (round 9, admin-r9-4).
@@ -908,9 +925,12 @@ services:
       CH_INDEX_MARK_CACHE_SIZE: ${CH_INDEX_MARK_CACHE_SIZE:-67108864}
       CH_PRIMARY_INDEX_CACHE_SIZE: ${CH_PRIMARY_INDEX_CACHE_SIZE:-33554432}
       CH_MERGES_SOFT_LIMIT: ${CH_MERGES_SOFT_LIMIT:-419430400}
-    secrets: [clickhouse_migrator_password, clickhouse_ingest_password, clickhouse_api_password, clickhouse_preview_password, clickhouse_janitor_password]
+    secrets: [clickhouse_migrator_password, clickhouse_ingest_password, clickhouse_api_password, clickhouse_preview_password, clickhouse_janitor_password, clickhouse_backup_password]
     volumes:
       - chdata:/var/lib/clickhouse
+      # The one place a BACKUP may write (ctrlz.xml: the disk backups and backups.allowed_disk). Mounted by this service alone; the host
+      # tool reads it as root, compresses and encrypts the copy, and deletes it (p7-admin-ops 9.2).
+      - backups:/backups
       - ./clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/ctrlz-users.xml:ro
     ulimits:
@@ -1091,6 +1111,12 @@ volumes:
   api_spool:
   artifacts:
   hub_spool:
+  # Backup (p7-admin-ops 9.2). walarchive is the queue of finished WAL segments and backup_staging the target of pg_basebackup: both are
+  # postgres's alone. backups is ClickHouse's alone (the disk `backups`, ctrlz.xml). Nothing else mounts any of them, so a service that
+  # parses hostile data can read no backup, plain or not.
+  walarchive:
+  backup_staging:
+  backups:
 
 secrets:
   pg_superuser_password:
@@ -1121,6 +1147,8 @@ secrets:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_preview_password
   clickhouse_janitor_password:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_janitor_password
+  clickhouse_backup_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_backup_password
   valkey_password_api:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/valkey_password_api
   valkey_password_admin:

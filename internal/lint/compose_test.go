@@ -209,6 +209,9 @@ func TestComposeSecretsAreFiles(t *testing.T) {
 		// hashes, holds all five and is excused below like postgres. spool_key_prev is the hub's alone.
 		"clickhouse_migrator_password": {"migrate-analytics"}, "clickhouse_ingest_password": {"hub"}, "clickhouse_api_password": {"api"},
 		"clickhouse_preview_password": {"worker"}, "clickhouse_janitor_password": {"worker"}, "spool_key_prev": {"hub"},
+		// The backup user (p7-admin-ops 9.2) is reached by the host tool through `docker compose exec` in the clickhouse container, so the holder is
+		// that container alone; no Go service has the password.
+		"clickhouse_backup_password": {"clickhouse"},
 		// The three private files of P6 (p6-ops 3.3): `worker` is the only service that mounts each, and the lint below (TestComposeHostMountsAreThoseOfTheSpec)
 		// holds that it mounts no *_intake_key. acme_key_pub, the public half of the first, is the admin's too and holds no secret.
 		"acme_key": {"worker"}, "catalog_key": {"worker"}, "egress_proxy": {"worker"}, "acme_key_pub": {"worker", "admin"},
@@ -508,6 +511,8 @@ var allowedSecretLines = []string{
 	`hash_api=$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1)`,
 	`hash_preview=$(tr -d '\r\n' < /run/secrets/clickhouse_preview_password | sha256sum | cut -d' ' -f1)`,
 	`hash_janitor=$(tr -d '\r\n' < /run/secrets/clickhouse_janitor_password | sha256sum | cut -d' ' -f1)`,
+	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_backup_password)" ]; then`,
+	`hash_backup=$(tr -d '\r\n' < /run/secrets/clickhouse_backup_password | sha256sum | cut -d' ' -f1)`,
 	`if [ "$(grep -c '' "/run/secrets/valkey_password_$zone")" != 1 ] || ! grep -Eqx "[A-Za-z0-9]{32,}$cr?" "/run/secrets/valkey_password_$zone"; then`,
 }
 
@@ -873,8 +878,8 @@ func TestClickHouseWrapperFailsClosed(t *testing.T) {
 	if !strings.Contains(script, `[ ! -f "$f" ] || [ ! -s "$f" ]`) {
 		t.Error("the wrapper does not test that the two config files are regular and non-empty")
 	}
-	// Five users, five files: every one is checked before the first byte is written, so a single empty
-	// file stops the container with no user file at all (P5 3.4). A sixth user without a check would be a
+	// Six users, six files: every one is checked before the first byte is written, so a single empty
+	// file stops the container with no user file at all (P5 3.4). A seventh user without a check would be a
 	// user with no password.
 	checks := 0
 	for i, ln := range lines {
@@ -885,11 +890,11 @@ func TestClickHouseWrapperFailsClosed(t *testing.T) {
 			}
 		}
 	}
-	if checks != 5 {
-		t.Errorf("the wrapper checks %d secret files, want 5 (one for each ClickHouse user)", checks)
+	if checks != 6 {
+		t.Errorf("the wrapper checks %d secret files, want 6 (one for each ClickHouse user)", checks)
 	}
-	if got := strings.Count(script, "<password_sha256_hex>"); got != 5 {
-		t.Errorf("the user file gives %d users a password hash, want 5", got)
+	if got := strings.Count(script, "<password_sha256_hex>"); got != 6 {
+		t.Errorf("the user file gives %d users a password hash, want 6", got)
 	}
 	// set -e does not apply to a command that is part of ||, && or an if, so
 	// the commands that make the file must stand alone.
@@ -967,11 +972,11 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 			t.Fatalf("exit code %d\n%s", code, out)
 		}
 		entries, _ := os.ReadDir(dir)
-		// 13 passwords (two for Valkey, one per service) with the five ClickHouse users in place of one (P5 3.4), the empty spool_key_prev and egress_proxy, the 11 files of the node trust (P4 3.3), the four P6 key files (acme_key, catalog_key and their public halves, p6-ops 3.3), kek_root, 9 key
+		// 13 passwords (two for Valkey, one per service) with the six ClickHouse users in place of one (P5 3.4, and ctrlz_backup of p7-admin-ops 9.2), the empty spool_key_prev and egress_proxy, the 11 files of the node trust (P4 3.3), the four P6 key files (acme_key, catalog_key and their public halves, p6-ops 3.3), kek_root, 9 key
 		// files derived by the (stubbed) throwaway container, the public half of the invite signing key beside them (D67), and
 		// block_root_key, the 32 random bytes of the block page roots (p4b-proxy 10.3).
-		if len(entries) != 45 {
-			t.Errorf("%d secret files, want 45", len(entries))
+		if len(entries) != 46 {
+			t.Errorf("%d secret files, want 46", len(entries))
 		}
 		for _, e := range entries {
 			b, err := os.ReadFile(filepath.Join(dir, e.Name()))

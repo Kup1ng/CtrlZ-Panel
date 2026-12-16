@@ -18,9 +18,9 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
-// chUserNames are the five ClickHouse users of P5 3.4, by the word the secret file and the user name share:
+// chUserNames are the six ClickHouse users (P5 3.4 and the backup user of p7-admin-ops 9.2), by the word the secret file and the user name share:
 // the secret of ctrlz_api is clickhouse_api_password.
-var chUserNames = []string{"migrator", "ingest", "api", "preview", "janitor"}
+var chUserNames = []string{"migrator", "ingest", "api", "preview", "janitor", "backup"}
 
 // clickhouseLab runs the entrypoint wrapper of the clickhouse service exactly as the compose file writes it,
 // in the real image, with the five secret files the test chooses, the same two XML files and the same CH_

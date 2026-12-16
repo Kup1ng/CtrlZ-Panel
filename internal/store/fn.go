@@ -93,13 +93,20 @@ func (t Tx) IPClaimLink(endpoint uuid.UUID, addr netip.Addr) (IPLinkResult, erro
 // Announcement is a notice for the tenant.
 type Announcement struct {
 	ID       uuid.UUID
-	Audience string // "all" or "tenant"
+	Audience string // "all", "plan" or "tenant"
 	Body     string
 	StartsAt time.Time
 	EndsAt   *time.Time
+	// The fields P7 added (8.1). Title and the English texts are nil on an announcement made before they existed; Severity and Banner always have a
+	// value (the columns default to info and true).
+	Title    *string
+	TitleEN  *string
+	BodyEN   *string
+	Severity string
+	Banner   bool
 }
 
-const qAnnouncements = `SELECT id, audience, body, starts_at, ends_at FROM ctrlz_fn.announcements_for_tenant()`
+const qAnnouncements = `SELECT id, audience, body, starts_at, ends_at, title, title_en, body_en, severity, banner FROM ctrlz_fn.announcements_for_tenant()`
 
 // Announcements returns the notices that are live now and addressed to
 // everybody or to this tenant. The table itself is not readable by the tenant
@@ -113,7 +120,7 @@ func (t Tx) Announcements() ([]Announcement, error) {
 	var out []Announcement
 	for rows.Next() {
 		var a Announcement
-		if err := rows.Scan(&a.ID, &a.Audience, &a.Body, &a.StartsAt, &a.EndsAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Audience, &a.Body, &a.StartsAt, &a.EndsAt, &a.Title, &a.TitleEN, &a.BodyEN, &a.Severity, &a.Banner); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, a)

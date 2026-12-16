@@ -120,6 +120,17 @@ describe("the model", () => {
     expect(matches(create, "post profiles")).toBe(false);
   });
 
+  // P7D2-r1-3: the folding of the guide index, so the Persian text is found by the letters of an Arabic keyboard and by a space for a half-space.
+  it("finds the Persian text through the folding of the guide search", () => {
+    const limits = op({id: "getLimits", path: "/account/limits"});
+    const text = "سقف\u200cهای فعال حساب";
+    expect(matches(limits, "سقف های فعال", text)).toBe(true);
+    expect(matches(limits, "سقف\u200cهای", text)).toBe(true);
+    expect(matches(limits, "حسـاب", text)).toBe(true);
+    expect(matches(limits, "ك", "كاربر")).toBe(true);
+    expect(matches(limits, "سقف های دیگر", text)).toBe(false);
+  });
+
   it("writes an example with a placeholder token and the origin it was given, and never invents a body", () => {
     const text = curlOf(
       op({method: "PATCH", path: "/endpoints/{id}/clients/{cid}", request: {mediaType: "application/json", ref: "ClientPatch", required: true}}),

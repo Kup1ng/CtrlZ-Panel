@@ -758,31 +758,134 @@ type AdminUserRow struct {
 	CreatedAt                time.Time
 	LastLoginAt              *time.Time
 	OneTimePasswordExpiresAt *time.Time
+	// AdminHold is the account's "held" of 5.1: the tenant, one of its Endpoints or one of its claims is held or suspended.
+	AdminHold    bool
+	PlanID       uuid.UUID
+	PlanName     string
+	HasOverrides bool
+	// ProfileCount and EndpointCount are two grouped counts over the tenants of the page.
+	ProfileCount  int
+	EndpointCount int
 }
 
-const qAdminUsersPage = `SELECT u.tenant_id, u.id, u.phone_e164, t.status, u.created_at, u.last_login_at,
-  ctrlz.one_time_expiry(u.must_reset, u.password_expires_at)
-FROM ctrlz.users u JOIN ctrlz.tenants t ON t.id = u.tenant_id
-WHERE ($1::text = '' OR starts_with(u.phone_e164, $1)) AND ($2::uuid IS NULL OR u.id < $2)
-ORDER BY u.id DESC LIMIT $3`
+// AdminUsersQuery is what GET /users filters and orders by (p7-admin-ops 5.1). The zero value lists every user newest first.
+type AdminUsersQuery struct {
+	// Prefix is a phone prefix in E.164; ID is an exact tenant or user id. Both empty means no search.
+	Prefix string
+	ID     uuid.UUID
+	// Status is active, suspended or deleting, or empty.
+	Status string
+	Plan   uuid.UUID
+	Held   bool
+	// Erasing keeps the accounts that are ending.
+	Erasing bool
+	// Sort is created_desc (the default), created_asc or last_login_desc.
+	Sort string
+	// After is the id of the last row of the previous page; a keyset over the sort order, so no count is carried in a cursor.
+	After uuid.UUID
+	// AfterLogin is the last_login_at of that row (nil: it never signed in), read by the last_login_desc order only. The key travels in the cursor and is
+	// not looked up again, so a row that was purged or signed in between two requests cannot end or repeat the list.
+	AfterLogin *time.Time
+	Limit      int
+}
 
-// AdminUsersPage lists users newest first, by phone prefix, under the admin_read
-// policies. It selects named columns only: never a hash, a secret or a log row.
-func (g GlobalTx) AdminUsersPage(prefix string, before uuid.UUID, limit int) ([]AdminUserRow, error) {
-	rows, err := g.tx.Query(g.ctx, qAdminUsersPage, prefix, nilUUID(before), int32(limit))
+// adminHeldSQL is "held" in the sense of 5.1: the tenant is held, or one Endpoint is, or one claim is suspended.
+const adminHeldSQL = `(t.admin_hold OR EXISTS (SELECT 1 FROM ctrlz.endpoints e WHERE e.tenant_id = t.id AND e.admin_hold)
+  OR EXISTS (SELECT 1 FROM ctrlz.ip_claims c WHERE c.tenant_id = t.id AND c.state = 'suspended'))`
+
+const adminUsersSelect = `SELECT u.tenant_id, u.id, u.phone_e164, t.status, u.created_at, u.last_login_at,
+  ctrlz.one_time_expiry(u.must_reset, u.password_expires_at),
+  ` + adminHeldSQL + `, t.plan_id, p.name,
+  (te.max_profiles IS NOT NULL OR te.max_endpoints IS NOT NULL OR te.max_clients_per_endpoint IS NOT NULL OR te.max_authorized_ips IS NOT NULL
+   OR te.max_api_tokens IS NOT NULL OR te.max_rules_per_request IS NOT NULL OR te.max_rules_per_profile IS NOT NULL
+   OR te.max_wildcards_per_profile IS NOT NULL OR te.max_realtime_sessions IS NOT NULL OR te.max_publishes_per_hour IS NOT NULL
+   OR te.max_ip_claims IS NOT NULL)
+FROM ctrlz.users u
+JOIN ctrlz.tenants t ON t.id = u.tenant_id
+JOIN ctrlz.plans p ON p.id = t.plan_id
+LEFT JOIN ctrlz.tenant_entitlements te ON te.tenant_id = t.id
+WHERE ($1::text = '' OR starts_with(u.phone_e164, $1))
+  AND ($2::uuid IS NULL OR u.id = $2 OR u.tenant_id = $2)
+  AND ($3::text = '' OR t.status = $3)
+  AND ($4::uuid IS NULL OR t.plan_id = $4)
+  AND (NOT $5::boolean OR ` + adminHeldSQL + `)
+  AND (NOT $6::boolean OR t.status = 'deleting')
+  AND `
+
+// The three orders, each a keyset. The first two are over the id of the last row. last_login_desc is over (last_login_at, id) of the last row, both
+// carried in the cursor. A user that never signed in sorts after every one that did, and the id breaks ties, so the order is total.
+const (
+	qAdminUsersNewest = adminUsersSelect + `($7::uuid IS NULL OR u.id < $7) ORDER BY u.id DESC LIMIT $8`
+	qAdminUsersOldest = adminUsersSelect + `($7::uuid IS NULL OR u.id > $7) ORDER BY u.id ASC LIMIT $8`
+	qAdminUsersLogin  = adminUsersSelect + `($7::uuid IS NULL OR (COALESCE(u.last_login_at, '-infinity'::timestamptz), u.id) <
+    (COALESCE($9::timestamptz, '-infinity'::timestamptz), $7))
+ORDER BY COALESCE(u.last_login_at, '-infinity'::timestamptz) DESC, u.id DESC LIMIT $8`
+)
+
+const qAdminUsersCounts = `SELECT t.id,
+  (SELECT count(*) FROM ctrlz.profiles p WHERE p.tenant_id = t.id),
+  (SELECT count(*) FROM ctrlz.endpoints e WHERE e.tenant_id = t.id)
+FROM ctrlz.tenants t WHERE t.id = ANY($1::uuid[])`
+
+// AdminUsersPage lists users under the admin_read policies. It selects named columns only: never a hash, a secret or a log row. The two
+// counts of each row come from one grouped read over the tenants of the page.
+func (g GlobalTx) AdminUsersPage(q AdminUsersQuery) ([]AdminUserRow, error) {
+	args := []any{q.Prefix, nilUUID(q.ID), q.Status, nilUUID(q.Plan), q.Held, q.Erasing, nilUUID(q.After), int32(q.Limit)}
+	// One call for each order: a statement is a constant at its call (TestNoDynamicSQL), so the choice is made here and not in a variable.
+	var rows pgx.Rows
+	var err error
+	switch q.Sort {
+	case "created_asc":
+		rows, err = g.tx.Query(g.ctx, qAdminUsersOldest, args...)
+	case "last_login_desc":
+		rows, err = g.tx.Query(g.ctx, qAdminUsersLogin, append(args[:8:8], q.AfterLogin)...)
+	default:
+		rows, err = g.tx.Query(g.ctx, qAdminUsersNewest, args...)
+	}
 	if err != nil {
 		return nil, sanitize(err)
 	}
 	defer rows.Close()
 	var out []AdminUserRow
+	var tenants []uuid.UUID
 	for rows.Next() {
 		var r AdminUserRow
-		if err := rows.Scan(&r.TenantID, &r.UserID, &r.Phone, &r.TenantStatus, &r.CreatedAt, &r.LastLoginAt, &r.OneTimePasswordExpiresAt); err != nil {
+		if err := rows.Scan(&r.TenantID, &r.UserID, &r.Phone, &r.TenantStatus, &r.CreatedAt, &r.LastLoginAt, &r.OneTimePasswordExpiresAt,
+			&r.AdminHold, &r.PlanID, &r.PlanName, &r.HasOverrides); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, r)
+		tenants = append(tenants, r.TenantID)
 	}
-	return out, sanitize(rows.Err())
+	if err := rows.Err(); err != nil {
+		return nil, sanitize(err)
+	}
+	rows.Close()
+	if len(out) == 0 {
+		return out, nil
+	}
+	counts, err := g.tx.Query(g.ctx, qAdminUsersCounts, tenants)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer counts.Close()
+	type pair struct{ profiles, endpoints int }
+	byTenant := map[uuid.UUID]pair{}
+	for counts.Next() {
+		var id uuid.UUID
+		var p, e int64
+		if err := counts.Scan(&id, &p, &e); err != nil {
+			return nil, sanitize(err)
+		}
+		byTenant[id] = pair{int(p), int(e)}
+	}
+	if err := counts.Err(); err != nil {
+		return nil, sanitize(err)
+	}
+	for i := range out {
+		out[i].ProfileCount, out[i].EndpointCount = byTenant[out[i].TenantID].profiles, byTenant[out[i].TenantID].endpoints
+	}
+	return out, nil
 }
 
 const qPhoneHasAccount = `SELECT EXISTS (SELECT 1 FROM ctrlz.users WHERE phone_e164 = $1)`
@@ -827,17 +930,20 @@ type InviteRow struct {
 	State     string // pending, used, revoked or expired
 	ExpiresAt time.Time
 	CreatedAt time.Time
+	// AcceptedTenantID is the account a used invite made (p7-admin-ops 5.6); the zero value for any other state.
+	AcceptedTenantID uuid.UUID
 }
 
-const qInvitesPage = `SELECT id, phone_e164, locale,
-  CASE WHEN used_at IS NOT NULL THEN 'used' WHEN revoked_at IS NOT NULL THEN 'revoked'
-       WHEN expires_at <= now() THEN 'expired' ELSE 'pending' END,
-  expires_at, created_at
-FROM ctrlz.invites WHERE ($1::uuid IS NULL OR id < $1) ORDER BY id DESC LIMIT $2`
+// inviteStateSQL is the state of an invite row, decided in SQL on the database clock that stamped expires_at.
+const inviteStateSQL = `CASE WHEN used_at IS NOT NULL THEN 'used' WHEN revoked_at IS NOT NULL THEN 'revoked'
+       WHEN expires_at <= now() THEN 'expired' ELSE 'pending' END`
 
-// InvitesPage lists invites newest first.
-func (g GlobalTx) InvitesPage(before uuid.UUID, limit int) ([]InviteRow, error) {
-	rows, err := g.tx.Query(g.ctx, qInvitesPage, nilUUID(before), int32(limit))
+const qInvitesPage = `SELECT id, phone_e164, locale, ` + inviteStateSQL + `, expires_at, created_at, accepted_tenant_id
+FROM ctrlz.invites WHERE ($1::uuid IS NULL OR id < $1) AND ($2::text = '' OR ` + inviteStateSQL + ` = $2) ORDER BY id DESC LIMIT $3`
+
+// InvitesPage lists invites newest first, narrowed to one state (pending, used, revoked, expired) when state is not empty.
+func (g GlobalTx) InvitesPage(state string, before uuid.UUID, limit int) ([]InviteRow, error) {
+	rows, err := g.tx.Query(g.ctx, qInvitesPage, nilUUID(before), state, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -845,8 +951,12 @@ func (g GlobalTx) InvitesPage(before uuid.UUID, limit int) ([]InviteRow, error) 
 	var out []InviteRow
 	for rows.Next() {
 		var r InviteRow
-		if err := rows.Scan(&r.ID, &r.Phone, &r.Locale, &r.State, &r.ExpiresAt, &r.CreatedAt); err != nil {
+		var accepted *uuid.UUID
+		if err := rows.Scan(&r.ID, &r.Phone, &r.Locale, &r.State, &r.ExpiresAt, &r.CreatedAt, &accepted); err != nil {
 			return nil, sanitize(err)
+		}
+		if accepted != nil {
+			r.AcceptedTenantID = *accepted
 		}
 		out = append(out, r)
 	}
@@ -862,6 +972,26 @@ func (g GlobalTx) InviteRevoke(id uuid.UUID) (bool, error) {
 		return false, sanitize(err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+const qInviteRenewTake = `UPDATE ctrlz.invites SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL AND used_at IS NULL RETURNING phone_e164, locale`
+
+// InviteRenewTake revokes a pending or expired invite and returns the phone and the locale it was for, so the caller can make a new one for
+// the same number in the same transaction (p7-admin-ops 5.6). found is false for an invite that is not there or is already used or revoked;
+// InviteExists tells the two apart.
+func (g GlobalTx) InviteRenewTake(id uuid.UUID) (phone, locale string, found bool, err error) {
+	err = g.tx.QueryRow(g.ctx, qInviteRenewTake, id).Scan(&phone, &locale)
+	found, err = notFound(err)
+	return phone, locale, found, err
+}
+
+const qInviteExists = `SELECT EXISTS (SELECT 1 FROM ctrlz.invites WHERE id = $1)`
+
+// InviteExists says whether an invite row exists, whatever its state.
+func (g GlobalTx) InviteExists(id uuid.UUID) (bool, error) {
+	var b bool
+	err := g.tx.QueryRow(g.ctx, qInviteExists, id).Scan(&b)
+	return b, sanitize(err)
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 
 import {LOCALES, pagesOfSet, parseManifest, SETS} from "../src/manifest.ts";
+import {apiDocuments} from "../src/search/api.ts";
 import {buildIndex, documentsOf} from "../src/search/build.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,10 +29,32 @@ function setupWords(setupDir, locale, platform, version) {
 }
 
 /**
- * @param {{contentDir: string, setupDir: string, outDir: string}} options
+ * The search entries of the API reference, for the index of the guide (p7 11.5): the operations of the public document with the Persian text of each in Persian,
+ * and the words of the token section and of the error table, from the `api` messages of the language.
+ */
+function apiEntries({uiDocsDir, messagesDir, locale}) {
+  const api = JSON.parse(readFileSync(join(uiDocsDir, "publicApi.generated.json"), "utf8"));
+  const texts = locale === "fa" ? JSON.parse(readFileSync(join(uiDocsDir, "publicApiTexts.generated.json"), "utf8")).fa : {};
+  const messages = JSON.parse(readFileSync(join(messagesDir, locale, "api.json"), "utf8"));
+  // A message holds tags and arguments of its own (`<tech>{code}</tech>`): the words of the entry are the sentence with those taken out.
+  const words = (...parts) => parts.join(" ").replace(/<\/?[A-Za-z][\w-]*>/g, "").replace(/\{[^}]*\}/g, "");
+  const scopes = messages.tokenScopes;
+  const errors = messages.errorTable;
+  return apiDocuments({
+    operations: api.operations,
+    texts,
+    title: messages.apiDocsPage.title,
+    tokens: {title: scopes.title, text: words(scopes.intro, scopes.read, scopes.write, scopes.ips, scopes.life, scopes.only, scopes.suspended)},
+    // The keys of `codes` are the codes of the table (errorCatalog.test.ts holds them equal), so a person who types a code lands on the table.
+    errors: {title: errors.title, text: words(errors.intro, ...Object.keys(errors.codes), ...Object.values(errors.codes))},
+  });
+}
+
+/**
+ * @param {{contentDir: string, setupDir: string, outDir: string, uiDocsDir?: string, messagesDir?: string}} options
  * @returns {{files: {set: string, locale: string, file: string, compressed: number}[]}}
  */
-export function buildAll({contentDir, setupDir, outDir}) {
+export function buildAll({contentDir, setupDir, outDir, uiDocsDir, messagesDir}) {
   const {pages, problems} = parseManifest(JSON.parse(readFileSync(join(contentDir, "manifest.json"), "utf8")));
   if (problems.length > 0) throw new Error(`the manifest is wrong: ${problems.join("; ")}`);
   mkdirSync(outDir, {recursive: true});
@@ -42,6 +65,8 @@ export function buildAll({contentDir, setupDir, outDir}) {
     for (const locale of LOCALES) {
       const sources = pagesOfSet(pages, set).map((page) => ({page, source: readFileSync(join(contentDir, locale, set, `${page.id}.mdx`), "utf8")}));
       const docs = documentsOf(sources, (platform, version) => setupWords(setupDir, locale, platform, version));
+      // The API reference is a page of the panel, so its entries are in the index of the guide.
+      if (set === "guide" && uiDocsDir && messagesDir) docs.push(...apiEntries({uiDocsDir, messagesDir, locale}));
       const {json, compressed} = buildIndex(`${set}-${locale}`, docs, locale);
       const hash = createHash("sha256").update(json).digest("hex").slice(0, 12);
       const file = `search-${set}-${locale}-${hash}.json`;
@@ -64,6 +89,8 @@ function main() {
     contentDir: join(ROOT, "content"),
     setupDir: join(ROOT, "packages/ui/src/setup/content"),
     outDir: join(PACKAGE, "generated/search"),
+    uiDocsDir: join(ROOT, "packages/ui/src/docs"),
+    messagesDir: join(ROOT, "packages/i18n/messages"),
   });
   for (const f of files) console.log(`docs index: ${f.file} ${f.compressed} bytes compressed`);
 }

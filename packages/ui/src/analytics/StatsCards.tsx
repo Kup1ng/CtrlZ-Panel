@@ -5,6 +5,7 @@ import {Tabs} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
+import {DbipCredit} from "../data/DbipCredit.tsx";
 import {geoRows} from "./adapt.ts";
 import {CountryList, WorldMap} from "./GeoView.tsx";
 import {RankedList} from "./RankedList.tsx";
@@ -129,7 +130,15 @@ export function GeographyCard({scope, chips, fullOnly, onRefine}: {scope: StatsS
       note={fullOnly ? <p className="text-muted text-xs">{t("full_only")}</p> : undefined}
       body={(top, tab) => {
         const geo = GEO_TABS.find((g) => g.id === tab.id)!;
-        if (!geo.map) return <RankedList rows={rowsOf(geo.by, top)} label={tab.label} onRefine={onRefine} />;
+        if (!geo.map) {
+          // The names of networks are the ASN file's (DB-IP, 10.2): the credit is shown while a row carries one, not when every row is a bare number.
+          return (
+            <>
+              <RankedList rows={rowsOf(geo.by, top)} label={tab.label} onRefine={onRefine} />
+              {top.items.some((item) => item.label) ? <DbipCredit className="mt-2" /> : null}
+            </>
+          );
+        }
         const rows = geoRows(top);
         const selected = chipOf(chips, geo.chip)?.value ?? null;
         const pick = (code: string) => onRefine({kind: geo.chip, value: code.toUpperCase()});

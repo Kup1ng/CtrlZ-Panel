@@ -136,3 +136,23 @@ func (r *Runner) BlockSweep(ctx context.Context) error {
 	})
 	return unfinished(ctx, complete, err)
 }
+
+// FeedbackKeep is how long a replied or closed feedback item is kept after its last change (p7-admin-ops 8.2, D31). An item that is new or read
+// is never swept: nobody has answered it.
+const FeedbackKeep = 365 * 24 * time.Hour
+
+// FeedbackSweep is the daily sweep of answered feedback, tenant by tenant, a bounded batch a transaction like BlockSweep.
+func (r *Runner) FeedbackSweep(ctx context.Context) error {
+	cutoff := r.now().Add(-FeedbackKeep)
+	_, complete, err := r.walkTenants(ctx, uuid.Nil, func(ctx context.Context, tenant uuid.UUID) error {
+		_, err := sweepbatch.Drain(ctx, sweepbatch.Plan{Size: r.batch, Max: 200}, func(ctx context.Context, size int) (n int, more bool, err error) {
+			err = r.db.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+				n, err = tx.FeedbackSweep(cutoff, size)
+				return err
+			})
+			return n, n >= size, err
+		})
+		return err
+	})
+	return unfinished(ctx, complete, err)
+}

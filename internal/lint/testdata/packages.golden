@@ -78,6 +78,11 @@ internal/hostexec
 internal/hostfw
 internal/hostlock
 internal/hostops
+internal/hostops/backup
+internal/hostops/catalog
+internal/hostops/pull
+internal/hostops/restore
+internal/hostops/seal
 internal/httpx
 internal/hub
 internal/hub/hubacme

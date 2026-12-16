@@ -133,7 +133,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
                       <li key={node.id} className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid={`status-node-${node.name}`} data-lag={lag}>
                         <Tech className="font-medium">{node.name}</Tech>
                         <div className="flex items-center gap-3">
-                          {node.catalog_version !== null ? <Tech className="text-muted text-sm">{node.catalog_version}</Tech> : null}
+                          {node.catalog_version != null ? <Tech className="text-muted text-sm">{node.catalog_version}</Tech> : null}
                           <StateChip color={lag === "current" ? "success" : lag === "behind" ? "warning" : "default"} icon={lag === "current" ? "check" : lag === "behind" ? "warning" : "info"} label={t(`status.nodes.lag.${lag}`)} />
                         </div>
                       </li>
@@ -152,7 +152,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
                     <li key={row.source} className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid={`restore-source-${row.source}`}>
                       <div className="flex min-w-0 flex-col gap-1">
                         <Tech className="font-medium">{row.source}</Tech>
-                        {row.person_only ? <p className="text-sm text-(--warning-text)">{row.leaves === null ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: row.leaves})}</p> : null}
+                        {row.person_only ? <p className="text-sm text-(--warning-text)">{row.leaves == null ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: row.leaves})}</p> : null}
                       </div>
                       <Button size="sm" variant="tertiary" isDisabled={status.building} onPress={() => setPending({kind: "source", row})} data-testid={`restore-source-open-${row.source}`}>
                         {t("status.restoreSources.open")}
@@ -214,7 +214,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
             </p>
             {shown.row.person_only ? (
               <p className="text-sm font-medium text-(--danger-text)" data-testid="restore-leaves">
-                {shown.row.leaves === null ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: shown.row.leaves})}
+                {shown.row.leaves == null ? t("status.restoreSources.leavesUnknown") : t("status.restoreSources.leaves", {count: shown.row.leaves})}
               </p>
             ) : null}
           </>
@@ -237,7 +237,7 @@ function VersionCard({version, testId}: {version: VersionSummary; testId: string
         <StateChip color="default" label={t(`trigger.${version.trigger}`)} />
       </div>
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Fact label={t("status.facts.built")}>{format.relative(version.built_at)}</Fact>
+        <Fact label={t("status.facts.built")}>{version.built_at ? format.relative(version.built_at) : <span className="text-muted">{t("status.facts.notBuilt")}</span>}</Fact>
         <Fact label={t("status.facts.released")}>{version.released_at ? format.relative(version.released_at) : <span className="text-muted">{t("status.facts.notReleased")}</span>}</Fact>
         <Fact label={t("status.facts.buildTime")}>{t("status.facts.seconds", {count: Math.round(version.build_ms / 1000)})}</Fact>
         <Fact label={t("status.facts.sources")}>

@@ -74,5 +74,6 @@
     "next": "Next month",
     "dateTime": "Date and time"
   },
-  "copyFailed": "Could not copy. Try again or select the value by hand."
+  "copyFailed": "Could not copy. Try again or select the value by hand.",
+  "dbip": "IP Geolocation by <link>DB-IP</link>"
 }

@@ -6,6 +6,9 @@ export const LOCALES = ["fa", "en"] as const;
 export type DocLocale = (typeof LOCALES)[number];
 
 /** `guide` is shown in the panel (the guide and the concepts), `tech` in the admin app. */
+/** The page id of the search entries of /docs/api. It is no page of the manifest. */
+export const RESERVED_ID = "api";
+
 export const SETS = ["guide", "tech"] as const;
 export type DocSet = (typeof SETS)[number];
 
@@ -48,6 +51,11 @@ export function parseManifest(value: unknown): {pages: ManifestPage[]; problems:
     let ok = true;
     if (typeof id !== "string" || !ID_PATTERN.test(id)) {
       problems.push(`${where}: id must be lower-case words joined by hyphens`);
+      ok = false;
+    }
+    // `api` is the id of the search entries of the API reference (p7 11.5), which hitHref sends to /docs/api; a page of that id would take their place.
+    if (id === RESERVED_ID) {
+      problems.push(`${where}: id "${RESERVED_ID}" is reserved for the API reference`);
       ok = false;
     }
     if (typeof set !== "string" || !(SETS as readonly string[]).includes(set)) {

@@ -157,7 +157,20 @@ func LimitStatements() []LimitStatement {
 		{"qPublicConfig", "internal/store", "fd5c01fd314aacc0", "reads the public configuration for the login page (the cooldown is shown to the client); compares nothing"},
 		{"qLimits", "internal/store", "df5727c3f0103ebf", "reads the effective limits (the tenant override, else the value of its plan) for the account page; enforces nothing"},
 		{"qAnalyticsPlan", "internal/store", "0c0bc2ff7839fb73", "reads the tenant's number of Real-Time places so that opening a stream can count the open ones in the api's memory against it (P5 8.3); it compares nothing in SQL, the places are spent by admission and not by a counter row"},
+		{"qAdminUsersNewest", "internal/store", "6303849042853ac6", "GET /users: says whether the tenant has an override (any of its limit columns is set) for the has_overrides mark of a row; compares nothing (P7 5.1)"},
+		{"qAdminUsersOldest", "internal/store", "cc5951103b0212db", "the same list in the other order"},
+		{"qAdminUsersLogin", "internal/store", "a57c1ffb9ef22b38", "the same list in the order of the last login"},
+		{"qAdminTenantLimits", "internal/store", "c3ac7ddc85a9d5e9", "GET /tenants/{id}: reads the plan's eleven limits and the tenant's eleven overrides for the support page; the used count is a database function and nothing is compared or spent here (P7 5.1)"},
 		{"qCompilerTenant", "internal/store", "dac278b07b043f35", "reads the effective per-Endpoint client cap (the tenant override, else its plan's value) for the compiler to write into each record (P4 6.2); enforces nothing, the cap is spent by Tx.ClientInsert"},
+		{"qPlansList", "internal/store", "e27f56a3962022ad", "lists every plan with its eleven limits and how many tenants are on it, for the plans page (P7 7.1); compares nothing"},
+		{"qPlanLock", "internal/store", "4ec73e62cbaecfb4", "reads one plan with its limits and the tenants on it under the plan row lock, so that an edit, a delete and a make-default each judge the row they changed (P7 7.1); compares nothing"},
+		{"qPlanClientCap", "internal/store", "7c4fd68967d8711d", "reads the plan's own max_clients_per_endpoint without a lock so that a plan edit can tell whether the compiled client cap can move before it queues plan_change (P7 7.2); compares nothing"},
+		{"qPlanInsert", "internal/store", "b9ec7125b7e285f2", "writes the limits of a new plan from the plans page; the CHECK maxima of the table judge the values, and the only comparison is the count of plans against caps.MaxPlans after every plan row is locked (the plans.count driver races it); no limit value is compared"},
+		{"qPlanUpdate", "internal/store", "cb832d81aa6e4ff6", "writes the limits of a plan from the plans page; the CHECK maxima of the table judge the values and nothing is compared"},
+		{"qAdminTenantPlan", "internal/store", "ba7eb13f26fc8dd7", "reads the plan and the own limits of one tenant for the admin page of the account (P7 7.2); compares nothing"},
+		{"qEntitlementsSet", "internal/store", "8551b74a2777e72a", "writes the whole row of a tenant own limits from the admin page (P7 7.2); the CHECK maxima of the table judge the values and nothing is compared"},
+		{"qAccountPlan", "internal/store", "05541d25b23567cf", "reads the effective limits and which of them are the tenant own, for the Plan and usage section of Account (P7 7.4); compares nothing, the numbers are shown beside what is used"},
+		{"qAccountUsage", "internal/store", "f91cc5b81a615823", "counts what the tenant holds of each limit, named by the limit for the Plan and usage section of Account (P7 7.4); the names are labels of the rows and nothing here compares a count with a limit"},
 	}
 }
 

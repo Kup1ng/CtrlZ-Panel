@@ -108,6 +108,7 @@
       "built": "Built",
       "released": "Released",
       "notReleased": "Not released",
+      "notBuilt": "Not built",
       "buildTime": "Build time",
       "seconds": "{count, plural, one {# second} other {# seconds}}",
       "sources": "Sources that changed",
@@ -384,7 +385,8 @@
       "domains": "Add one domain at least.",
       "domains_many": "A service has at most 14 domains.",
       "domain_invalid": "A domain has two labels at least and no space.",
-      "regions": "Write each country as two capital letters."
+      "regions": "Write each country as two capital letters.",
+      "logoCleared": "A logo cannot be taken away once it is set. Choose another name from the list."
     },
     "add": {
       "open": "Add a service",
@@ -545,6 +547,7 @@
     "version": "Version",
     "built": "Built",
     "size": "Size",
+    "sizeUnknown": "Not open",
     "active": "In use",
     "inactive": "Not in use",
     "missing": "Missing",
