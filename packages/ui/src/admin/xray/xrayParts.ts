@@ -119,7 +119,8 @@ export type CoreState = XrayNodeRelease["core"];
  * warning (the page cannot tell). `key` names the messages under `xray.page.xray.core`.
  */
 type CoreColor = "default" | "success" | "danger" | "warning";
-export const CORE_LOOK: Record<CoreState, {color: CoreColor; icon: GeneralIconName; key: "running" | "stopped" | "notInstalled" | "unknown"}> = {
+type CoreKey = "running" | "stopped" | "notInstalled" | "unknown";
+export const CORE_LOOK: Record<CoreState, {color: CoreColor; icon: GeneralIconName; key: CoreKey}> = {
   running: {color: "success", icon: "check", key: "running"},
   stopped: {color: "danger", icon: "error", key: "stopped"},
   not_installed: {color: "default", icon: "info", key: "notInstalled"},
@@ -130,7 +131,15 @@ export const CORE_LOOK: Record<CoreState, {color: CoreColor; icon: GeneralIconNa
  * The look and the two message keys (under `xray.page.xray.core`) of a node's core. A stopped core says since when, and a row that is
  * stopped with no time (the API always sends one) says so without it, so a missing field never prints a blank date.
  */
-export function coreView(n: Pick<XrayNodeRelease, "core" | "core_since">): {color: CoreColor; icon: GeneralIconName; label: string; text: string; since: string | undefined} {
+// The two keys are closed unions, not string: message keys are type-checked (packages/i18n types.d.ts), and a template over `string` is not
+// a known key.
+export function coreView(n: Pick<XrayNodeRelease, "core" | "core_since">): {
+  color: CoreColor;
+  icon: GeneralIconName;
+  label: `${CoreKey}.label`;
+  text: `${CoreKey}.text` | "stopped.textNoSince";
+  since: string | undefined;
+} {
   const look = CORE_LOOK[n.core];
   const since = n.core === "stopped" ? n.core_since : undefined;
   return {
