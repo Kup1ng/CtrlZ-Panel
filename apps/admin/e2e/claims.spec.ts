@@ -35,10 +35,11 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await gotoShell(page, lang as Lang, "/claims", P("claims.title"));
       await expect(page.getByTestId("claims-suspend")).toBeDisabled();
-      // A row is ticked with a click on its checkbox. A script-made focus() on the first one would not do: while the grid holds no focused row it moves the focus of
+      // A row is ticked with a click on the drawn box. The testid sits on the Checkbox root, a column-wide block whose centre can fall beside the 16px label (the widths of an auto-layout
+      // table follow the other columns), so a click on the root may hit nothing. A script-made focus() on the first one would not do: while the grid holds no focused row it moves the focus of
       // whatever enters it onto its first row (as for a Tab from outside), so the Space that follows reaches the row and ticks nothing.
       for (const claim of [wide, second]) {
-        await page.getByTestId(`claim-select-${claim.id}`).click();
+        await page.getByTestId(`claim-select-${claim.id}`).locator('[data-slot="checkbox-control"]').click();
         await expect(page.getByRole("checkbox", {name: P("claims.select", {cidr: claim.cidr})})).toBeChecked();
       }
       await page.getByTestId("claims-suspend").click();
@@ -49,7 +50,7 @@ for (const {lang, dir} of LANGS) {
       expect(w.p7.state.claims.filter((c) => c.state === "suspended")).toHaveLength(2);
     });
 
-    test("a lift puts the claim back to waiting for proof, not to active", async ({page, context, baseURL}) => {
+    test("a lift releases the claim, never back to active", async ({page, context, baseURL}) => {
       const w = p7World({claims: [held]});
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await gotoShell(page, lang as Lang, "/claims?tab=suspended", P("claims.title"));
@@ -57,7 +58,7 @@ for (const {lang, dir} of LANGS) {
       const dialog = dialogOf(page, P("claims.lift.title"));
       await pickReason(page, lang as Lang, dialog, "support");
       await dialog.getByTestId("claim-lift-confirm").click();
-      await expect.poll(() => w.p7.state.claims[0]!.state).toBe("pending_proof");
+      await expect.poll(() => w.p7.state.claims[0]!.state).toBe("released");
     });
 
     test("two tenants: lifting a claim of A changes nothing of B", async ({page, context, baseURL}) => {

@@ -13,7 +13,7 @@ export type AdminIpClaim = S["AdminIpClaim"];
 export type SuspendIpClaimsRequest = S["SuspendIpClaimsRequest"];
 export type SuspendIpClaimsResult = S["SuspendIpClaimsResult"];
 
-// The API still knows a `waiting` view, but since D82 no claim waits for an approval, so it is always empty and the console never asks for it.
+// The API has no `waiting` view since D82: no claim waits for an approval. `all` is its default.
 export const CLAIM_VIEWS = ["all", "suspended"] as const;
 export type ClaimView = (typeof CLAIM_VIEWS)[number];
 /** The serve-the-runbook bound of 6.3: one call suspends at most this many claims. */

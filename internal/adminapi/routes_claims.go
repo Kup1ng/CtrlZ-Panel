@@ -60,7 +60,7 @@ func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestOb
 	if err != nil {
 		return nil, err
 	}
-	view := "waiting"
+	view := "all"
 	if req.Params.View != nil {
 		view = string(*req.Params.View)
 	}

@@ -307,11 +307,13 @@ func TestListClaims(t *testing.T) {
 	a, bb := r.env.A, r.env.B
 	var page claimPage
 
-	// Both seeded claims are live and proven, so nothing waits for an approval and nothing is suspended.
+	// Both seeded claims are live and proven. No view means every claim (the old `waiting` default listed none, whatever the table held), and the
+	// `waiting` view left the contract with the approval (D82), so asking for it is a schema failure.
 	b.get("/ip-claims").want(200, "").json(&page)
-	if len(page.Items) != 0 {
-		t.Fatalf("waiting view = %+v", page.Items)
+	if len(page.Items) != 2 {
+		t.Fatalf("default view = %+v", page.Items)
 	}
+	b.get("/ip-claims?view=waiting").want(400, "")
 	b.get("/ip-claims?view=suspended").want(200, "").json(&page)
 	if len(page.Items) != 0 {
 		t.Fatalf("suspended view = %+v", page.Items)

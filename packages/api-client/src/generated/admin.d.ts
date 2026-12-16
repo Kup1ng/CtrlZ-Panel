@@ -2523,9 +2523,9 @@ export interface paths {
         };
         /**
          * Claims for the admin's page (p7-admin-ops 6.1)
-         * @description `view` is `waiting`, `suspended` or `all`; `tenant_id` narrows any of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
-         *     holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so `waiting` (the default) is
-         *     always empty: a client that wants live claims asks for `all`. A schema failure is `bad_request`.
+         * @description `view` is `suspended` or `all` (the default); `tenant_id` narrows either of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
+         *     holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so there is no `waiting` view. A schema
+         *     failure is `bad_request`.
          */
         get: operations["listIpClaims"];
         put?: never;
@@ -8648,7 +8648,7 @@ export interface operations {
     listIpClaims: {
         parameters: {
             query?: {
-                view?: "waiting" | "suspended" | "all";
+                view?: "suspended" | "all";
                 tenant_id?: string;
                 /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
                 cursor?: components["parameters"]["Cursor"];

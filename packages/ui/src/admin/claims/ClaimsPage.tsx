@@ -75,6 +75,7 @@ export function ClaimsPage() {
           canSuspend(c) ? (
             <Checkbox
               aria-label={t("claims.select", {cidr: c.cidr})}
+              className="w-fit"
               isSelected={selected.has(keyOf(c))}
               onChange={() => setSelected((s) => toggleSelected(s, keyOf(c), SUSPEND_BATCH_MAX))}
               data-testid={`claim-select-${c.id}`}

@@ -427,7 +427,7 @@
       "action": "Lift",
       "title": "Lift the suspension",
       "confirm": "Lift",
-      "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> goes back to waiting for proof, never straight to active: another account may hold the address now."
+      "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> is released, not made active again: another account may hold the address now, so the account proves it again with its Endpoint link."
     },
     "suspend": {
       "action": "Suspend {count, plural, one {# claim} other {# claims}}",

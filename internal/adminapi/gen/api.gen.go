@@ -2908,7 +2908,6 @@ func (e ListInvitesParamsState) Valid() bool {
 const (
 	ListIpClaimsParamsViewAll       ListIpClaimsParamsView = "all"
 	ListIpClaimsParamsViewSuspended ListIpClaimsParamsView = "suspended"
-	ListIpClaimsParamsViewWaiting   ListIpClaimsParamsView = "waiting"
 )
 
 // Valid indicates whether the value is a known member of the ListIpClaimsParamsView enum.
@@ -2917,8 +2916,6 @@ func (e ListIpClaimsParamsView) Valid() bool {
 	case ListIpClaimsParamsViewAll:
 		return true
 	case ListIpClaimsParamsViewSuspended:
-		return true
-	case ListIpClaimsParamsViewWaiting:
 		return true
 	default:
 		return false

@@ -357,10 +357,11 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
       const t = tenant(tenantOf(call));
       if (!t) return fail(404, "not_found");
       const body = call.body as Record<string, number | null>;
+      // A body that breaks the schema is a 400 `bad_request` on this route, never a 422 `validation_failed` (the contract has no such answer here).
       for (const k of LIMIT_KEYS) {
-        if (!(k in body)) return fail(422, "validation_failed", {fields: [{name: k, code: "required"}]});
+        if (!(k in body)) return fail(400, "bad_request");
         const value = body[k];
-        if (value !== null && (!Number.isInteger(value) || (value as number) < 0)) return fail(422, "validation_failed", {fields: [{name: k, code: "invalid"}]});
+        if (value !== null && (!Number.isInteger(value) || (value as number) < 0)) return fail(400, "bad_request");
       }
       t.entitlements = Object.fromEntries(LIMIT_KEYS.map((k) => [k, body[k] ?? null])) as TenantView["entitlements"];
       rebuild(t);
@@ -394,12 +395,11 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
 
     // ---- IP claims -----------------------------------------------------------------------------------------------------------------------
     "GET /ip-claims": (call) => {
-      const view = call.query.get("view") ?? "waiting";
+      const view = call.query.get("view") ?? "all";
       const only = call.query.get("tenant_id");
       const rows = state.claims.filter((c) => {
         if (only && c.tenant_id !== only) return false;
         if (view === "suspended") return c.state === "suspended";
-        if (view === "waiting") return !c.cidr.endsWith("/32") && !c.approved_by_admin && (c.state === "pending_proof" || c.state === "grace" || (c.state === "active" && !c.proven_at));
         return true;
       });
       return paged(rows, call);
@@ -407,9 +407,9 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
     "POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift": write("POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift", (call) => {
       const claim = state.claims.find((c) => c.id === seg(call, 4) && c.tenant_id === tenantOf(call));
       if (!claim) return fail(404, "not_found");
-      // A lift never goes to `active`: another tenant may hold the address now, and only proof decides (6.3).
+      // A lift never goes back to `active`: another tenant may hold the address now, so the claim is released and the tenant presses the Endpoint link again (6.3).
       if (claim.state !== "suspended") return fail(409, "claim_state");
-      claim.state = "pending_proof";
+      claim.state = "released";
       return ok(claim);
     }),
     "POST /ip-claims:suspend": write("POST /ip-claims:suspend", (call) => {

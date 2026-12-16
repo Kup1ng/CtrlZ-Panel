@@ -3146,9 +3146,9 @@ paths:
       operationId: listIpClaims
       summary: Claims for the admin's page (p7-admin-ops 6.1)
       description: |
-        `view` is `waiting`, `suspended` or `all`; `tenant_id` narrows any of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
-        holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so `waiting` (the default) is
-        always empty: a client that wants live claims asks for `all`. A schema failure is `bad_request`.
+        `view` is `suspended` or `all` (the default); `tenant_id` narrows either of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
+        holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so there is no `waiting` view. A schema
+        failure is `bad_request`.
       x-ctrlz-auth: admin
       x-ctrlz-rate: admin-read
       x-ctrlz-token: none
@@ -3156,7 +3156,7 @@ paths:
         - name: view
           in: query
           required: false
-          schema: {type: string, maxLength: 9, enum: [waiting, suspended, all], default: waiting}
+          schema: {type: string, maxLength: 9, enum: [suspended, all], default: all}
         - name: tenant_id
           in: query
           required: false
