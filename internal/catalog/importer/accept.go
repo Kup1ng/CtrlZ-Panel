@@ -888,14 +888,14 @@ func listOthers(tx Tx, id string) (n int64, known bool, err error) {
 		if other == id {
 			continue
 		}
-		revs, err := tx.CatalogRevisionsOf(other, 50)
+		// Asked by state: a source that keeps changing upstream pushes its accepted revision out of any window of the newest ones, and a missed
+		// revision would make the estimate low, the side a hold must not err on (CT1-r3-2).
+		r, ok, err := tx.CatalogRevisionInState(other, revAccepted)
 		if err != nil {
 			return 0, false, err
 		}
-		for _, r := range revs {
-			if r.State == revAccepted {
-				n += parseCounts(r.Counts).Entries
-			}
+		if ok {
+			n += parseCounts(r.Counts).Entries
 		}
 	}
 	return n, true, nil

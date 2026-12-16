@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Shared/gtable"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
@@ -308,5 +309,24 @@ func TestRangeChargesWhatTheListHoldsApartFromTheSource(t *testing.T) {
 	// One base row and the other source's 100 entries; the import row in force and this source's own revision are not charged.
 	if !known || n != 101 {
 		t.Errorf("listOthers = %d, %v, want 101", n, known)
+	}
+}
+
+// CT1-r3-2: the other import source's accepted revision is found by its state, not in a window of its newest revisions; fifty newer rejected
+// revisions of a feed that keeps changing must not drop its entries from the estimate.
+func TestListOthersFindsAcceptedRevisionBehindManyNewerOnes(t *testing.T) {
+	r := newRig(t, baseMap())
+	r.db.revs = append(r.db.revs, &fakeRev{CatalogRevision: store.CatalogRevision{
+		SourceID: sourceCategoryIR, State: revAccepted, Counts: []byte(`{"entries":100}`), FetchedAt: t0.Add(-100 * 24 * time.Hour)}})
+	for i := 0; i < 60; i++ {
+		r.db.revs = append(r.db.revs, &fakeRev{CatalogRevision: store.CatalogRevision{
+			SourceID: sourceCategoryIR, State: "rejected", Counts: []byte(`{"entries":5}`), FetchedAt: t0.Add(-time.Duration(i+1) * time.Hour)}})
+	}
+	var n int64
+	if err := r.cat.do(context.Background(), func(tx Tx) (err error) { n, _, err = listOthers(tx, sourceBootmortis); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if n != 100 {
+		t.Errorf("listOthers = %d, want the accepted revision's 100 entries", n)
 	}
 }
