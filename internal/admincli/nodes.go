@@ -21,6 +21,11 @@ import (
 // `nodes` to decide when a step has ended and raises the target of the next node with `node-target`. Neither prints a key, an address or a
 // certificate: ids, names, versions, times and counts.
 
+// HeartbeatFreshS is the age, in seconds, under which the host tool takes heartbeat_age_s as a node still speaking (p7-admin-ops 10.3). It is
+// twice the hub's 30 s write pace, because the column is written at that pace and not on each Heartbeat (the node sends one every 5 s), so a
+// healthy node can read 35 to 40 s just before its next write.
+const HeartbeatFreshS = 60
+
 // nodeState is one node as `nodes` prints it, one JSON object per node in a list. The field names are a contract with the host tool.
 type nodeState struct {
 	ID     string `json:"id"`
@@ -36,7 +41,9 @@ type nodeState struct {
 	TargetSetAt *time.Time `json:"target_set_at"`
 	// NodeUpgrade is the report of the node's upgrade unit, null for a node that sends none.
 	NodeUpgrade *nodeUpgradeState `json:"node_upgrade"`
-	// HeartbeatAgeS is null for a node that never spoke.
+	// HeartbeatAgeS is null for a node that never spoke. It is the age of nodes.last_heartbeat_at, which the hub writes at most every BeatEvery
+	// (30 s) while the node speaks every 5 s: a healthy node reads between 0 and about 40 s, so a judge's freshness limit must be above that
+	// (HeartbeatFreshS), and the same lag holds for AppliedSeq, which is written in the same statement.
 	HeartbeatAgeS  *int64 `json:"heartbeat_age_s"`
 	Isolated       bool   `json:"isolated"`
 	AppliedSeq     int64  `json:"applied_seq"`
@@ -162,12 +169,21 @@ func runNodeTarget(ctx context.Context, env Env, args []string) error {
 	var outcome string
 	err = withTools(ctx, env, func(t *Tools) error {
 		return t.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-			var err error
+			// The rows are locked before the function runs so that what is read here is what the function sees.
+			before, err := g.NodeTargetLocked(node)
+			if err != nil {
+				return err
+			}
 			if outcome, err = g.AdminSetNodeTarget(node, version); err != nil {
 				return err
 			}
 			if outcome != "ok" {
 				return nil // nothing changed, so nothing is audited
+			}
+			if version == nil && before == nil {
+				// The function answers ok to a clear of a target that was never set and moves nothing, not even target_set_at. A row for it
+				// would read in the chain as a clear that starts the ten minutes of the next raise, which it does not.
+				return nil
 			}
 			// The function writes no row (no_trail); the row is appended in the transaction of the change, so the target cannot commit without it.
 			ev := audit.NodeTarget{Node: node, Cleared: version == nil}

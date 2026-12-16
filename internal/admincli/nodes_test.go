@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/admincli"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtel"
 )
 
 // Container tests: they run on GitHub (D69). nodes is a global table with no tenant, so there is no second tenant to read it from; the isolation
@@ -226,5 +230,35 @@ func TestNodeTargetUsageErrorsChangeNothing(t *testing.T) {
 	}
 	if v := r.targetOf(uuid.MustParse(a)); v != nil {
 		t.Errorf("a usage error set a target")
+	}
+}
+
+// A clear of a target that was never set changes nothing (the function answers ok and leaves target_set_at alone), so the chain must not
+// carry a clear for it: a reader rebuilding the ten-minute rule from the audit rows would read a clear that never started it.
+func TestNodeTargetClearOfAnUnsetTargetWritesNoRow(t *testing.T) {
+	r := newRig(t)
+	r.env.Exec(r.t, `TRUNCATE ctrlz.nodes CASCADE`)
+	a := r.addNode(1, "active", installed(7))
+	if code := r.run("node-target", a.String(), "--clear"); code != 0 {
+		t.Fatalf("clear of an unset target: exit %d: %s", code, r.errb.String())
+	}
+	if !strings.Contains(r.out.String(), `"outcome":"ok"`) {
+		t.Errorf("stdout %q: the answer of the function is still printed", r.out.String())
+	}
+	if n := r.targetRows(); n != 0 {
+		t.Errorf("%d node.target rows for a clear that changed nothing", n)
+	}
+	var setAt *string
+	r.env.Scan(r.t, `SELECT target_set_at::text FROM ctrlz.nodes WHERE id = $1`, []any{a}, &setAt)
+	if setAt != nil {
+		t.Errorf("target_set_at moved to %s", *setAt)
+	}
+}
+
+// heartbeat_age_s is the age of a column the hub writes every BeatEvery, so the limit the host tool judges freshness by must clear that pace
+// with room for the node's own interval, or a healthy node would read as silent.
+func TestHeartbeatFreshLimitClearsTheHubsWritePace(t *testing.T) {
+	if got, least := time.Duration(admincli.HeartbeatFreshS)*time.Second, 2*hubtel.BeatEvery; got < least {
+		t.Errorf("HeartbeatFreshS is %v, below twice the write pace %v", got, least)
 	}
 }

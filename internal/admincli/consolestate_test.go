@@ -531,6 +531,8 @@ const sampleNode = "00000000-0000-4000-8000-0000000000a1"
 
 func plantNode(t *testing.T, r *rig) {
 	t.Helper()
+	// The database is shared by the tests of the package and others leave nodes behind in slot 1; the sample owns the table while it runs.
+	r.env.Exec(t, `TRUNCATE ctrlz.nodes CASCADE`)
 	r.env.Exec(t, `INSERT INTO ctrlz.nodes (id, slot, name, status, dns_advertised_ip, version_info) VALUES ($1, 1, 'sample', 'active', '192.0.2.1',
 	  '{"bundles":[{"kind":"node","version":3,"state":"ready","code":"","installed_version":3}]}')`, sampleNode)
 }

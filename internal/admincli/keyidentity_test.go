@@ -78,6 +78,8 @@ func notKeyCommands() map[string]string {
 		"ctrlz-admin bundles":        "lists bundle rows; no key is read and no sealed column is selected",
 		"ctrlz-admin acme":           "lists the ACME accounts without key_ct or eab_hmac_ct, which the admin role cannot select; it opens nothing",
 		"ctrlz-admin trust":          "lists node ids, names, statuses and the root version each node reported; no key is read and no sealed column is selected",
+		"ctrlz-admin nodes":          "lists node ids, names, versions, times and counts through a read-only transaction; no key is read and no sealed column is selected",
+		"ctrlz-admin node-target":    "asks admin_set_node_target to set or clear the node bundle version a node is asked to run and appends one audit row; no key is read, nothing is derived and no sealed column is selected",
 		"ctrlz-admin sms":            "copies pending sealed SMS credentials over the active ones without opening them; a rekey re-seals both",
 		"ctrlz root":                 "the offline root-of-trust tool (p6-ops 4.1): generates, reads and signs with Ed25519 root key files that a person holds off the host; no keyring key is derived and no sealed value is opened, and the key files are not of the key domains",
 		"ctrlz migrate-analytics":    "applies the ClickHouse migrations with the ClickHouse migrator's own password file; no sealed value, no key file of the key domains and nothing derived",

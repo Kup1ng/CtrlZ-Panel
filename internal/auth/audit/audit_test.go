@@ -99,6 +99,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.AnnouncementCreate{Announcement: id, Audience: audit.AudiencePlan, Severity: audit.SeverityWarning, Banner: true}, audit.AnnouncementUpdate{Announcement: id, Started: true},
 		audit.AnnouncementCancel{Announcement: id}, audit.MaintenanceChange{FromAnalytics: false, ToAnalytics: true},
 		audit.FeedbackStatus{Feedback: id, Tenant: id}, audit.FeedbackReply{Feedback: id, Tenant: id},
+		audit.NodeTarget{Node: id, Version: 22}, audit.NodeTarget{Node: id, Cleared: true},
 	}
 }
 

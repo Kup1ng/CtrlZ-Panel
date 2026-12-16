@@ -74,3 +74,29 @@ func (g GlobalTx) NodeUpgradeRows() ([]NodeUpgradeRow, error) {
 	}
 	return out, sanitize(rows.Err())
 }
+
+const qLockNodesForTarget = `SELECT n.id, n.target_version FROM ctrlz.nodes n ORDER BY n.id FOR NO KEY UPDATE`
+
+// NodeTargetLocked locks every node row in id order, the order admin_set_node_target takes them in, and returns the target of node (nil
+// when it has none or does not exist). The command reads it so that a clear of a target that was never set is not audited as a change: the
+// function answers ok to it and changes nothing. Locking all rows in the function's own order, and not the one row, keeps two callers from
+// waiting on each other; the function's own lock then finds the rows already held.
+func (g GlobalTx) NodeTargetLocked(node uuid.UUID) (*int64, error) {
+	rows, err := g.tx.Query(g.ctx, qLockNodesForTarget)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var target *int64
+	for rows.Next() {
+		var id uuid.UUID
+		var t *int64
+		if err := rows.Scan(&id, &t); err != nil {
+			return nil, sanitize(err)
+		}
+		if id == node {
+			target = t
+		}
+	}
+	return target, sanitize(rows.Err())
+}
