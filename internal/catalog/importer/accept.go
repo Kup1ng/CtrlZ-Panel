@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
@@ -383,9 +384,10 @@ type decideIn struct {
 	// key is the compare key the revision was scanned under, and names reads the new body again for the names behind some of its keys.
 	key   []byte
 	names func(ctx context.Context, want map[uint64]struct{}) []string
-	// listRows is the size of the never-proxied list in force, for a source that gives rows to it (9.1 item 2); listKnown is false for any other source.
-	listRows  int64
-	listKnown bool
+	// listOthers is what the never-proxied list holds that this source does not give (9.1 item 2), counted high; listKnown is false for a source that
+	// gives it no rows. See overNeverProxiedLimit.
+	listOthers int64
+	listKnown  bool
 }
 
 // loaded is the accepted revision of a source with what the judgement needs of it.
@@ -417,7 +419,7 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 		if now, err = tx.CatalogNow(); err != nil {
 			return err
 		}
-		in.listRows, in.listKnown, err = listRows(tx, src.ID)
+		in.listOthers, in.listKnown, err = listOthers(tx, src.ID)
 		return err
 	}); err != nil {
 		return out, err
@@ -700,7 +702,7 @@ func (c *Catalog) judge(in decideIn, next *scanned, acc loaded, cmp *scanned, no
 		if err := parse.CheckStamps(now, next.stamps, parse.Stamps{}); err != nil {
 			return nil, err
 		}
-		if !inRange(src, next, nEntries) || overNeverProxiedLimit(in, 0, nEntries) {
+		if !inRange(src, next, nEntries) || overNeverProxiedLimit(in, nEntries) {
 			add(reasonRange)
 		}
 		if h, ok := src.LicenceHash(); ok {
@@ -757,7 +759,7 @@ func (c *Catalog) judge(in decideIn, next *scanned, acc loaded, cmp *scanned, no
 			add(reasonChurn)
 		}
 	}
-	if overNeverProxiedLimit(in, old.Entries, nEntries) {
+	if overNeverProxiedLimit(in, nEntries) {
 		add(reasonRange)
 	}
 	return reasons, nil
@@ -865,8 +867,11 @@ func (c *Catalog) newNames(ctx context.Context, fsys fs.FS, src source.Source, e
 	return namesOf(ctx, c.cfg.Reg, src, rs, key, want)
 }
 
-// listRows is the size of the never-proxied list in force, read for a source that gives rows to it (9.1 item 2); known is false for any other source.
-func listRows(tx Tx, id string) (n int64, known bool, err error) {
+// listOthers is the most that the never-proxied list can hold apart from the rows of source `id` (9.1 item 2); known is false for a source that gives it no
+// rows. It is the rows in force that no import source gave (the base, the admin and the Iranian services), plus every entry of the accepted revision of the
+// other import source, each counted as a row. The list in force is not enough: the other source's accepted revision may not be built yet, and the rows of the
+// two import sources cannot be told apart by origin. An entry under `.ir` gives no row, so the sum is high, which is the side a hold should err on.
+func listOthers(tx Tx, id string) (n int64, known bool, err error) {
 	if !slices.Contains(importSources(), id) {
 		return 0, false, nil
 	}
@@ -874,12 +879,30 @@ func listRows(tx Tx, id string) (n int64, known bool, err error) {
 	if err != nil {
 		return 0, false, err
 	}
-	return int64(len(rows)), true, nil
+	for _, r := range rows {
+		if r.Origin != string(check.OriginImport) {
+			n++
+		}
+	}
+	for _, other := range importSources() {
+		if other == id {
+			continue
+		}
+		revs, err := tx.CatalogRevisionsOf(other, 50)
+		if err != nil {
+			return 0, false, err
+		}
+		for _, r := range revs {
+			if r.State == revAccepted {
+				n += parseCounts(r.Counts).Entries
+			}
+		}
+	}
+	return n, true, nil
 }
 
-// overNeverProxiedLimit says a revision of an import source could take the never-proxied list over its limit of 14 (6.3 `range`): the list in force
-// with this revision's entries in place of the accepted one's, each entry counted as a row. An entry under `.ir` gives none, so the bound is high, which is
-// the side a hold should err on: a held revision waits for a person, a failed build waits for nobody.
-func overNeverProxiedLimit(in decideIn, accepted, entries int64) bool {
-	return in.listKnown && in.listRows-accepted+entries > source.MaxNoRedirect
+// overNeverProxiedLimit says a revision of an import source could take the never-proxied list over its limit of 14 (6.3 `range`): what the list holds
+// apart from this source, and this revision's entries each counted as a row. A held revision waits for a person, a failed build waits for nobody.
+func overNeverProxiedLimit(in decideIn, entries int64) bool {
+	return in.listKnown && in.listOthers+entries > source.MaxNoRedirect
 }

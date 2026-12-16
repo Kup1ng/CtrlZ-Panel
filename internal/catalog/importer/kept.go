@@ -19,6 +19,28 @@ type kept struct {
 	rows map[string]store.CatalogSvc
 }
 
+// applySetToRow puts the fields of an admin's `set` that change a service's identity on its row, as applySets does on a base service. Risk, regions and
+// state are applied by desiredServices to every row alike.
+func applySetToRow(r store.CatalogSvc, v ServiceValue) store.CatalogSvc {
+	if v.Category != nil {
+		r.Category = *v.Category
+	}
+	if v.NameEN != nil {
+		r.NameEN = *v.NameEN
+	}
+	if v.NameFA != nil {
+		r.NameFA = *v.NameFA
+		r.NameFAReviewed = true
+	}
+	if v.Iranian != nil {
+		r.Iranian = *v.Iranian
+	}
+	if v.Logo != nil {
+		r.Logo = *v.Logo
+	}
+	return r
+}
+
 // keptServices picks the stored services of origin base that neither the base nor the admin lists now. The base the caller passes is the one the build
 // reads (the admin's `set` fields applied). A slug that returns in a base is not here: it becomes `available` through the normal path (8.6).
 func keptServices(s *snapshot, b *base.Base, over overrideSet) kept {
@@ -59,6 +81,11 @@ func keptServices(s *snapshot, b *base.Base, over overrideSet) kept {
 		if listed[sv.Slug] || sv.Origin != string(check.OriginBase) {
 			continue
 		}
+		// The admin's `set` on a service holds for a dropped one as for a listed one: the admin page reads it as in effect (8.6, 9.1 item 1), so the
+		// build and the row written back use it too.
+		if v, ok := over.set[sv.Slug]; ok {
+			sv = applySetToRow(sv, v)
+		}
 		k.rows[sv.Slug] = sv
 	}
 	for _, slug := range slices.Sorted(maps.Keys(k.rows)) {
@@ -84,7 +111,16 @@ func keptServices(s *snapshot, b *base.Base, over overrideSet) kept {
 			if d.Origin == string(check.OriginAdmin) || owned[d.Pattern] || removed[d.Pattern] {
 				continue
 			}
-			cs.Domains = append(cs.Domains, check.Domain{Pattern: d.Pattern, Kind: check.DomainKind(d.Kind), Origin: check.OriginBase, State: check.StateUnknown})
+			// An import domain keeps its origin: as a base domain it would take the import rows related to it off the never-proxied list (9.1 item 3),
+			// and skip the drops an import domain gets. An Iranian service has none (its lists give no import rows).
+			origin := check.OriginBase
+			if d.Origin == string(check.OriginImport) {
+				if cs.Iranian {
+					continue
+				}
+				origin = check.OriginImport
+			}
+			cs.Domains = append(cs.Domains, check.Domain{Pattern: d.Pattern, Kind: check.DomainKind(d.Kind), Origin: origin, State: check.StateUnknown})
 		}
 		k.services = append(k.services, cs)
 	}

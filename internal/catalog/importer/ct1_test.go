@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/build"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -182,21 +183,130 @@ func TestRevisionThatCouldOverflowTheNeverProxiedListIsHeld(t *testing.T) {
 	today := parse.Stamps{Version: t0.Add(-3600e9), Modified: t0.Add(-3600e9)}
 	keys := seqKeys(1, 1000)
 	acc := loaded{has: true, files: true, keys: keys, stamp: yesterday, c: counts{Entries: 1000}}
-	// The same 1,000 names plus 50 new ones: far inside the 5% and 10% limits of the source, so only the size of the list can hold it.
+	// The same 1,000 names plus 50 new ones (1,050 entries, each charged as a row): far inside the 5% and 10% limits of the source, so only the size of the list can hold it.
 	next := &scanned{keys: append(slices.Clone(keys), seqKeys(5000, 50)...), stamps: today, same: true}
 	cmp := &scanned{keys: keys, stamps: yesterday}
 	judge := func(rows int64) []string {
 		t.Helper()
-		got, err := c.judge(decideIn{src: src, listRows: rows, listKnown: true}, next, acc, cmp, t0)
+		got, err := c.judge(decideIn{src: src, listOthers: rows, listKnown: true}, next, acc, cmp, t0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	if got := judge(source.MaxNoRedirect - 50); len(got) != 0 {
+	if got := judge(source.MaxNoRedirect - 1050); len(got) != 0 {
 		t.Errorf("a list that ends at exactly the limit was held for %v", got)
 	}
-	if got := judge(source.MaxNoRedirect - 49); !slices.Equal(got, []string{reasonRange}) {
+	if got := judge(source.MaxNoRedirect - 1049); !slices.Equal(got, []string{reasonRange}) {
 		t.Errorf("a list one row over the limit: %v, want range", got)
+	}
+}
+
+// keptSnapshot is a stored service of origin base with the domains the test names, as the importer reads it before a build.
+func keptSnapshot(iranian bool, domains ...store.CatalogServiceDomain) *snapshot {
+	return &snapshot{
+		services: []store.CatalogSvc{{Slug: "foo", WireID: 900, Category: "tools", NameEN: "Foo", Origin: "base", State: svcAvailable, Iranian: iranian}},
+		domains:  map[string][]store.CatalogServiceDomain{"foo": domains},
+	}
+}
+
+// CT1-r2-1 (9.1 item 3): a kept service keeps the stored origin of its import domains; an Iranian one has none, as its lists give no import rows.
+func TestKeptServiceKeepsTheOriginOfItsImportDomains(t *testing.T) {
+	stored := []store.CatalogServiceDomain{
+		{Slug: "foo", Pattern: "a.example", Kind: "domain", Origin: "import"},
+		{Slug: "foo", Pattern: "b.example", Kind: "domain", Origin: "base"},
+	}
+	k := keptServices(keptSnapshot(false, stored...), &base.Base{}, overrideSet{})
+	if len(k.services) != 1 {
+		t.Fatalf("kept services: %+v", k.services)
+	}
+	for _, d := range k.services[0].Domains {
+		want := map[string]string{"a.example": "import", "b.example": "base"}[d.Pattern]
+		if string(d.Origin) != want {
+			t.Errorf("%s has origin %s, want %s", d.Pattern, d.Origin, want)
+		}
+	}
+	k = keptServices(keptSnapshot(true, stored...), &base.Base{}, overrideSet{})
+	if got := k.services[0].Domains; len(got) != 1 || got[0].Pattern != "b.example" {
+		t.Errorf("an Iranian kept service has domains %+v, want the base one alone", got)
+	}
+}
+
+// CT1-r2-5 (8.6, 9.1 item 1): the admin's `set` holds for a service the base dropped, in the build and in the row written back, so a service marked
+// Iranian gives its non-.ir domains to the never-proxied list.
+func TestAdminSetHoldsForAKeptService(t *testing.T) {
+	yes, name, cat := true, "فو", "shop"
+	set := map[string]ServiceValue{"foo": {Iranian: &yes, NameFA: &name, Category: &cat}}
+	stored := store.CatalogServiceDomain{Slug: "foo", Pattern: "foo.example", Kind: "domain", Origin: "base"}
+	k := keptServices(keptSnapshot(false, stored), &base.Base{}, overrideSet{set: set})
+	if cs := k.services[0]; !cs.Iranian || cs.NameFA != name || !cs.NameFAReviewed || cs.Category != cat {
+		t.Errorf("the kept service as the build reads it: %+v", cs)
+	}
+	desired := desiredServices(&build.Output{Services: []build.Service{{Service: k.services[0]}}}, overrideSet{set: set}, k.rows)
+	if len(desired) != 1 || !desired[0].Iranian || desired[0].State != svcDeprecated || desired[0].NameFA != name || !desired[0].NameFAReviewed {
+		t.Errorf("the row written back: %+v", desired)
+	}
+}
+
+// CT1-r2-3 (9.1 item 4): the release writes the counter of a row the sources no longer give only when the build read a new import revision. Two builds
+// over the same revisions (here forced, as a filter update or an override would cause) leave it as it was; if the release counted them, the next
+// build of a new revision would drop the row after one real run.
+func TestReleaseDoesNotCountABuildOverTheSameImportRevisions(t *testing.T) {
+	r := newRig(t, baseMap())
+	r.step()
+	r.db.noredir["gone.example"] = store.CatalogNoRedirect{Pattern: "gone.example", Scope: "domain", Origin: "import"}
+	for i := 0; i < 2; i++ {
+		res, _, err := r.cat.maybeBuild(context.Background(), buildPlan{trigger: TriggerAdmin, force: true})
+		if err != nil || res != builtReleased {
+			t.Fatalf("build %d: %v %v", i, res, err)
+		}
+		row, ok := r.db.noredir["gone.example"]
+		if !ok {
+			t.Fatalf("build %d dropped a row that its sources stopped giving only once", i)
+		}
+		if row.MissingRuns != 0 {
+			t.Fatalf("build %d over unchanged import revisions counted a run: missing_runs = %d", i, row.MissingRuns)
+		}
+	}
+}
+
+// CT1-r2-2 and CT1-r2-6 (6.3 `range`): the accepted revision's entries are not subtracted from a count of rows, since an entry under `.ir` is no row;
+// what the list holds apart from the source is charged whole, and so is the accepted revision of the other import source.
+func TestRangeChargesWhatTheListHoldsApartFromTheSource(t *testing.T) {
+	reg, err := source.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, _ := reg.Get(sourceBootmortis)
+	c := &Catalog{}
+	yesterday := parse.Stamps{Version: t0.Add(-48 * 3600e9), Modified: t0.Add(-48 * 3600e9)}
+	today := parse.Stamps{Version: t0.Add(-3600e9), Modified: t0.Add(-3600e9)}
+	keys := seqKeys(1, 1000)
+	acc := loaded{has: true, files: true, keys: keys, stamp: yesterday, c: counts{Entries: 1000}}
+	next := &scanned{keys: append(slices.Clone(keys), seqKeys(5000, 50)...), stamps: today, same: true}
+	cmp := &scanned{keys: keys, stamps: yesterday}
+	// With the old formula this was 1,000 under the limit; the accepted revision's 1,000 entries are not rows that this revision replaces.
+	got, err := c.judge(decideIn{src: src, listOthers: source.MaxNoRedirect - 1049, listKnown: true}, next, acc, cmp, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{reasonRange}) {
+		t.Errorf("a revision that can reach the limit was not held: %v", got)
+	}
+
+	r := newRig(t, baseMap())
+	r.db.noredir["base.example"] = store.CatalogNoRedirect{Pattern: "base.example", Scope: "domain", Origin: "base"}
+	r.db.noredir["imported.example"] = store.CatalogNoRedirect{Pattern: "imported.example", Scope: "domain", Origin: "import"}
+	r.db.revs = append(r.db.revs,
+		&fakeRev{CatalogRevision: store.CatalogRevision{SourceID: sourceCategoryIR, State: revAccepted, Counts: []byte(`{"entries":100}`)}},
+		&fakeRev{CatalogRevision: store.CatalogRevision{SourceID: sourceBootmortis, State: revAccepted, Counts: []byte(`{"entries":7}`)}})
+	var n int64
+	var known bool
+	if err := r.cat.do(context.Background(), func(tx Tx) (err error) { n, known, err = listOthers(tx, sourceBootmortis); return err }); err != nil {
+		t.Fatal(err)
+	}
+	// One base row and the other source's 100 entries; the import row in force and this source's own revision are not charged.
+	if !known || n != 101 {
+		t.Errorf("listOthers = %d, %v, want 101", n, known)
 	}
 }

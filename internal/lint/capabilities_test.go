@@ -177,6 +177,7 @@ var moduleStdSafe = map[string]string{
 	"iter":            "iterators of the shared name type",
 	"log":             "the standard logger of a tool",
 	"log/slog":        "logging",
+	"maps":            "Clone and Keys of the maps of the catalogue importer (internal/catalog/importer), over values in memory; no file and no process",
 	"math":            "arithmetic",
 	"math/big":        "arithmetic",
 	"math/bits":       "bit counts of the policy tables",
