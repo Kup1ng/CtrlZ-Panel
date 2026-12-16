@@ -1,0 +1,174 @@
+package store_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+)
+
+// The worker's stamps of an erasure (p7-admin-ops 5.5, package B2F). Two tenants each hold an open erasure; every stamp reaches the row of the
+// tenant it names and no other, never stamps a row twice, and never touches a row that is done or undone.
+func TestErasureStampsReachOneTenantAndOnlyOnce(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.account_erasures WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tenant uuid.UUID
+		keep   bool
+	}{{f.A.Tenant, true}, {f.B.Tenant, false}} {
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', $2)`, c.tenant, c.keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	col := func(tenant uuid.UUID, column string) int {
+		return f.count(t, `SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND `+column+` IS NOT NULL`, tenant)
+	}
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	f.global(t, worker, func(g store.GlobalTx) {
+		if ok, err := g.ErasureNodesCleared(f.A.Tenant, first); err != nil || !ok {
+			t.Fatalf("the nodes step of A: %v %v", ok, err)
+		}
+		// Asked again an hour later (a held account is asked every ten minutes): the first time stays and nothing is touched.
+		if ok, err := g.ErasureNodesCleared(f.A.Tenant, first.Add(time.Hour)); err != nil || ok {
+			t.Fatalf("a second stamp of the nodes step: %v %v", ok, err)
+		}
+	})
+	if col(f.A.Tenant, "nodes_cleared_at") != 1 || col(f.B.Tenant, "nodes_cleared_at") != 0 {
+		t.Fatal("the nodes step of A reached B, or did not reach A")
+	}
+	var at time.Time
+	if err := f.db.Scan(f.ctx, `SELECT nodes_cleared_at FROM ctrlz.account_erasures WHERE tenant_id = $1`, []any{f.A.Tenant}, &at); err != nil || !at.Equal(first) {
+		t.Fatalf("the nodes step holds %v (%v), want the first time", at, err)
+	}
+
+	// The purge of A, which kept its analytics, ends the whole record at once; B's stays open.
+	f.global(t, worker, func(g store.GlobalTx) {
+		if ok, err := g.ErasurePurged(f.A.Tenant, first.Add(2*time.Hour)); err != nil || !ok {
+			t.Fatalf("the purge stamp of A: %v %v", ok, err)
+		}
+		if ok, err := g.ErasurePurged(f.A.Tenant, first.Add(3*time.Hour)); err != nil || ok {
+			t.Fatalf("a purge stamp of a row that is done: %v %v", ok, err)
+		}
+	})
+	for _, c := range []string{"purged_at", "analytics_masked_at", "done_at"} {
+		if col(f.A.Tenant, c) != 1 {
+			t.Errorf("A kept its analytics, so %s is stamped with the purge, and it is not", c)
+		}
+		if col(f.B.Tenant, c) != 0 {
+			t.Errorf("the purge of A stamped %s of B", c)
+		}
+	}
+
+	// B did not keep its analytics: its purge stamp leaves the analytics steps to the pass that reads the purge rows.
+	f.global(t, worker, func(g store.GlobalTx) {
+		if ok, err := g.ErasurePurged(f.B.Tenant, first.Add(4*time.Hour)); err != nil || !ok {
+			t.Fatalf("the purge stamp of B: %v %v", ok, err)
+		}
+		if n, err := g.ErasuresAnalyticsStamp(first.Add(5*time.Hour), 10); err != nil || n != 0 {
+			t.Fatalf("the analytics pass touched %d rows (%v) before any purge masked", n, err)
+		}
+	})
+	if col(f.B.Tenant, "purged_at") != 1 || col(f.B.Tenant, "done_at") != 0 || col(f.B.Tenant, "nodes_cleared_at") != 1 {
+		t.Fatal("B after its purge: purged_at and the nodes step are stamped, done_at is not")
+	}
+	// The account purge masks (a row with another reason does not count), then ends.
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at, masked_at)
+		VALUES ($1, 'all', now(), 'clear', now(), now())`, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		if n, err := g.ErasuresAnalyticsStamp(first.Add(5*time.Hour), 10); err != nil || n != 0 {
+			t.Fatalf("a purge of another reason counted: %d %v", n, err)
+		}
+	})
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at, masked_at)
+		VALUES ($1, 'all', now(), 'account', now(), now())`, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		if n, err := g.ErasuresAnalyticsStamp(first.Add(6*time.Hour), 10); err != nil || n != 1 {
+			t.Fatalf("the pass over a masked purge touched %d rows (%v), want 1", n, err)
+		}
+	})
+	if col(f.B.Tenant, "analytics_masked_at") != 1 || col(f.B.Tenant, "done_at") != 0 {
+		t.Fatal("a masked purge that is not done yet: the masked step is stamped and the record is not done")
+	}
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.analytics_purges SET done_at = now() WHERE tenant_id = $1 AND reason = 'account'`, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		if n, err := g.ErasuresAnalyticsStamp(first.Add(7*time.Hour), 10); err != nil || n != 1 {
+			t.Fatalf("the pass over a done purge touched %d rows (%v), want 1", n, err)
+		}
+	})
+	if col(f.B.Tenant, "done_at") != 1 {
+		t.Fatal("the purge is off the disk and the record is not done")
+	}
+}
+
+// An open erasure past 40 days is listed, one that is done or undone or younger is not, and the sweep removes only the ended rows older than
+// its cutoff: an open one stays however old it is.
+func TestErasuresOverdueAndSweep(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.account_erasures`); err != nil {
+		t.Fatal(err)
+	}
+	row := func(requested, done, undone string) uuid.UUID {
+		var id uuid.UUID
+		if err := f.db.Scan(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at, done_at, undone_at)
+			VALUES (uuidv7(), 'user', true, now() - $1::interval, now() - NULLIF($2, '')::interval, now() - NULLIF($3, '')::interval) RETURNING id`,
+			[]any{requested, done, undone}, &id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	late := row("41 days", "", "")
+	row("39 days", "", "")         // young
+	row("100 days", "50 days", "") // done
+	row("100 days", "", "50 days") // undone
+	var got []uuid.UUID
+	f.global(t, worker, func(g store.GlobalTx) {
+		var err error
+		if got, err = g.ErasuresOverdue(uuid.Nil, 10); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(got) != 1 || got[0] != late {
+		t.Fatalf("overdue = %v, want only %s", got, late)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		after, err := g.ErasuresOverdue(late, 10)
+		if err != nil || len(after) != 0 {
+			t.Fatalf("after the last id: %v %v", after, err)
+		}
+	})
+	cutoff := time.Now().Add(-60 * 24 * time.Hour)
+	var n int
+	f.global(t, worker, func(g store.GlobalTx) {
+		var err error
+		if n, err = g.ErasuresSweep(cutoff, 10); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Done and undone 50 days ago are younger than the cutoff of 60 days: nothing goes, and the open row stays however old.
+	if n != 0 || f.count(t, `SELECT count(*) FROM ctrlz.account_erasures`) != 4 {
+		t.Fatalf("the sweep removed %d rows younger than its cutoff", n)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		var err error
+		if n, err = g.ErasuresSweep(time.Now().Add(-40*24*time.Hour), 10); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if n != 2 || f.count(t, `SELECT count(*) FROM ctrlz.account_erasures WHERE done_at IS NULL AND undone_at IS NULL`) != 2 {
+		t.Fatalf("the sweep removed %d rows, want the two ended ones and neither open row", n)
+	}
+}
