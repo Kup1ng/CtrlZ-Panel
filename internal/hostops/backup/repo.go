@@ -50,7 +50,12 @@ func (e *Env) writer() (*catalog.Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now}, nil
+	// Resolve picks the key again inside the lock: a rotation may have run between this call and the lock (rotatesign.go).
+	resolve := func(tx *catalog.Tx) (*catalog.Signer, error) {
+		s, _, err := e.settleSigner(tx)
+		return s, err
+	}
+	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now, Resolve: resolve}, nil
 }
 
 // sysID asks the database, and falls back to the repository's own last line: a segment that waits in the queue while the database

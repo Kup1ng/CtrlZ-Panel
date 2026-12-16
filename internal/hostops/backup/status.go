@@ -93,15 +93,24 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 		st.Initialised = false
 		return st, nil
 	}
+	// The key is there, so `backup init` ran. A catalog that cannot be read, or that has no line a good while after init (the first minute
+	// run writes one), is a repository that lost what it held: it is a failed check and not a row with nothing to say, which would close
+	// backup_verify_failed and the window alerts behind it (P7B6-r1-19). The first minutes after init are an empty catalog and no fault.
+	failed := func() {
+		f := false
+		st.VerifyOK, st.VerifyAt = &f, tm(e.Now())
+	}
 	files, ferr := catalog.ReadFiles(e.Paths.Repo)
 	if ferr != nil {
+		failed()
 		return st, nil
 	}
 	chain, verr := catalog.Verify(files, keys, nil)
 	if verr != nil {
 		if !errors.Is(verr, catalog.ErrEmpty) {
-			f := false
-			st.VerifyOK, st.VerifyAt = &f, tm(e.Now())
+			failed()
+		} else if armed := opsrec.Time(st.ArmedAt); !armed.IsZero() && e.Now().Sub(armed) > EmptyCatalogGrace {
+			failed()
 		}
 		return st, nil
 	}
@@ -188,5 +197,13 @@ func (e *Env) WriteStatus(ctx context.Context, wal *WALReport) error {
 	if err != nil {
 		return err
 	}
-	return e.Rec.Record(ctx, opsrec.Record{V: 1, Status: &st})
+	// The pace moves even when the send failed: the row is kept in pending/ and goes with the next send, so a down admin container does
+	// not make every minute rebuild the row.
+	sendErr := e.Rec.Record(ctx, opsrec.Record{V: 1, Status: &st})
+	now := e.Now().UTC().Format(catalog.TimeLayout)
+	return errors.Join(sendErr, e.UpdateChecks(ctx, func(c *Checks) { c.StatusAt = now }))
 }
+
+// EmptyCatalogGrace is how long after the recipients were first seen an empty catalog is still the normal state of a new repository: the
+// minute run writes its first line (the gap of a new volume) within a minute, so a quarter of an hour with none is a loss.
+const EmptyCatalogGrace = 15 * time.Minute

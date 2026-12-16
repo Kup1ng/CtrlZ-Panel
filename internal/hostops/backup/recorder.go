@@ -183,18 +183,13 @@ func errCode(err error) string {
 	return "failed"
 }
 
-// AdminNote sends an audit note to the admin container (`ctrlz-admin audit-note EVENT --key value ...`, 9.3). Only the closed events the
-// admin command knows are accepted there; the fields are fingerprints and names, never a secret. A failed note is not retried: the event
-// it describes is also in the status row (recipients_changed_at), which is what raises the alert.
-func (a AdminRecorder) Note(ctx context.Context, event string, fields map[string]string) {
-	_ = a.NoteErr(ctx, event, fields)
-}
-
 // ScriptPath is the host-compose script the recorder runs, for the commands that call another verb of it.
 func (a AdminRecorder) ScriptPath() string { return a.script() }
 
-// NoteErr is Note for the caller that must not go on without the row: a console act that changes state is written to the chain first
-// (rule console-state-change-is-audited), so unlock-user stops when this fails.
+// NoteErr sends an audit note to the admin container (`ctrlz-admin audit-note EVENT --key value ...`, 9.3). Only the closed events the
+// admin command knows are accepted there; the fields are fingerprints and names, never a secret. The caller decides what a failure means:
+// a console act that changes state is written to the chain first (rule console-state-change-is-audited), so unlock-user and the key
+// rotations stop when this fails; the minute run keeps its change pending and sends the note again.
 func (a AdminRecorder) NoteErr(ctx context.Context, event string, fields map[string]string) error {
 	args := []string{a.script(), "admin", "audit-note", event}
 	keys := make([]string, 0, len(fields))

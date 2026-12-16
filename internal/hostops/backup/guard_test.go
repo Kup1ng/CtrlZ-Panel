@@ -87,8 +87,25 @@ func TestQueueGuardStopsKeepingSegmentsBeforeTheDiskFills(t *testing.T) {
 	if _, err := os.Stat(gap); err == nil {
 		t.Fatal("`.gap` made on a disk with room")
 	}
-	// 4 percent free: under the floor.
+	// A disk under the floor with nothing waiting is not the queue's doing: dropping segments would only cost recovery window, and the
+	// next run would ask for a base again every other minute (P7B6-r1-2).
 	r.env.Disk = disks{r.env.Paths.WALArchive: {4 << 30, 100 << 30}}.read
+	for i := 0; i < 3; i++ {
+		rep, err = r.env.WALRun(ctx)
+		if err != nil || rep.QueueGuard || rep.NeedBase {
+			t.Fatalf("an empty queue tripped the guard on run %d: %+v %v", i, rep, err)
+		}
+		if _, err := os.Stat(gap); err == nil {
+			t.Fatal("`.gap` made with nothing in the queue")
+		}
+	}
+	// A segment that cannot be archived stays queued (here the same name with other content): that queue is the one that may fill the disk.
+	r.queue(seg3, "first")
+	if _, err := r.env.WALRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.queue(seg3, "other")
+	// 4 percent free: under the floor.
 	rep, err = r.env.WALRun(ctx)
 	if err != nil || !rep.QueueGuard || !rep.NeedBase {
 		t.Fatalf("the guard did not trip: %+v %v", rep, err)
@@ -96,6 +113,7 @@ func TestQueueGuardStopsKeepingSegmentsBeforeTheDiskFills(t *testing.T) {
 	if _, err := os.Stat(gap); err != nil {
 		t.Fatal("`.gap` was not made")
 	}
+	os.Remove(filepath.Join(r.env.Paths.WALArchive, seg3))
 	// The next run closes the window with a gap line, once.
 	before := len(r.lineKinds(catalog.KindGap))
 	r.env.Disk = disks{r.env.Paths.WALArchive: {40 << 30, 100 << 30}}.read

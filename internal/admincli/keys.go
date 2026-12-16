@@ -568,9 +568,9 @@ func runAuditNote(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usageErr("audit-note needs key.rotated, key.declared_lost, backup.recipients or user.unlock")
+		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients or user.unlock")
 	}
-	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" {
+	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" || pos[0] == "key.policy_rotated" || pos[0] == "key.backup_rotated" {
 		return runHostNote(ctx, env, pos[0], *oldPrint, *newPrint, *tenant)
 	}
 	if !keyring.ValidDomain(*domain) {
@@ -596,12 +596,16 @@ func runAuditNote(ctx context.Context, env Env, args []string) error {
 	})
 }
 
-// runHostNote writes the two notes that carry no key domain. The fingerprints are cut to the closed eight-character form of the audit
+// runHostNote writes the notes of the host that carry no key domain. The fingerprints are cut to the closed eight-character form of the audit
 // registry (audit.RecipientPrintOf), so a longer text from the host never reaches a row; a text that is no hex at all becomes "none"
 // and still writes the row, because the fact that the recipients changed matters more than the print.
 func runHostNote(ctx context.Context, env Env, action, oldPrint, newPrint, tenant string) error {
 	var ev audit.AdminEvent
 	switch action {
+	case "key.policy_rotated":
+		ev = audit.PolicyKeyRotated{}
+	case "key.backup_rotated":
+		ev = audit.BackupSignRotated{}
 	case "backup.recipients":
 		ev = audit.BackupRecipients{Old: audit.RecipientPrintOf(oldPrint), New: audit.RecipientPrintOf(newPrint)}
 	default:

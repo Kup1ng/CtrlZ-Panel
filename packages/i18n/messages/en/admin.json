@@ -765,6 +765,8 @@
       "key": {
         "rotated": "Key rotated",
         "declared_lost": "Key declared lost",
+        "policy_rotated": "Policy key rotation begun on the host",
+        "backup_rotated": "Backup catalog key rotation begun on the host",
         "rekeyed": "Data encrypted again with a new key"
       },
       "alert": {

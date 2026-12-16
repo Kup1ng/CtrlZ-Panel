@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
 
 // CHBackupTables are the tables of the `clickhouse` set (9.2): the five-minute counters and the five aggregates, and the database
@@ -41,6 +43,8 @@ type CHReport struct {
 	Object string
 	Size   int64
 	Plain  int64
+	// RecordErr is the failure to send the ops_runs row of the run (CHRecorded); the row is kept for the next send.
+	RecordErr error
 }
 
 // CHRun takes the ClickHouse set (9.2): BACKUP to the disk, then zstd and age into the repository, then its line, then the plain copy
@@ -69,7 +73,14 @@ func (e *Env) CHRun(ctx context.Context) (CHReport, error) {
 	if err := w.Update(ctx, func(tx *catalog.Tx) error { return removeOrphanSets(tx, e.Paths.Repo, e.Now()) }); err != nil {
 		return rep, err
 	}
-	if err := e.guardRepo(e.newestObjectSize("clickhouse")); err != nil {
+	// Two disks are written: the repository gets the encrypted object, and the volume `backups` (under /var/lib/docker, the disk of the
+	// data directories) gets the whole plain zip first. The zip is about as big as the last object, which zstd barely shrinks, so the
+	// last object's size, with the same margin, is the best guess for both.
+	need := e.newestObjectSize("clickhouse")
+	if err := e.guardRepo(need); err != nil {
+		return rep, err
+	}
+	if err := e.guardDisk(e.Paths.CHBackups, need, "the volume of the ClickHouse copy"); err != nil {
 		return rep, err
 	}
 	start := e.Now().UTC()
@@ -78,15 +89,6 @@ func (e *Env) CHRun(ctx context.Context) (CHReport, error) {
 	if err := e.CH.Backup(ctx, name); err != nil {
 		return rep, err
 	}
-	plain := filepath.Join(e.Paths.CHBackups, name)
-	st, err := os.Lstat(plain)
-	if err != nil {
-		return rep, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
-	}
-	if !st.Mode().IsRegular() || st.Size() == 0 {
-		return rep, errors.New("backup: the copy on the disk is not a plain file or is empty")
-	}
-	rep.Plain = st.Size()
 	n := 1
 	obj := setName(catalog.KindClickHouse, start, n)
 	for {
@@ -96,19 +98,11 @@ func (e *Env) CHRun(ctx context.Context) (CHReport, error) {
 		n++
 		obj = setName(catalog.KindClickHouse, start, n)
 	}
-	f, err := os.Open(plain)
+	size, res, err := e.putCHCopy(name, "clickhouse/"+obj, rc)
 	if err != nil {
 		return rep, err
 	}
-	res, err := e.putObject("clickhouse/"+obj, f, rc)
-	_ = f.Close()
-	if err != nil {
-		return rep, err
-	}
-	if res.PlainSize != st.Size() {
-		_ = os.Remove(filepath.Join(e.Paths.Repo, "clickhouse", obj))
-		return rep, errors.New("backup: the copy on the disk changed while it was read")
-	}
+	rep.Plain = size
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
@@ -187,4 +181,47 @@ func (s ScriptCH) Backup(ctx context.Context, name string) error {
 		return errors.New("backup: ClickHouse did not report the backup as created")
 	}
 	return nil
+}
+
+// putCHCopy encrypts the plain copy `name` of the disk `backups` into the repository at rel. That directory belongs to the clickhouse
+// container, which the SQL users of the panel can reach, so the copy is treated as hostile input the way the pull's ack file is: it is
+// opened through a root on its directory (a link that leaves the directory is refused), opened without waiting (a FIFO does not hang the
+// run under the host lock), looked at on the descriptor (a regular file), read for exactly the size it had, and looked at again after
+// (a file that kept growing is refused). Without this, a swapped name could put kek_root or /etc/shadow into an object that is pulled off
+// site.
+func (e *Env) putCHCopy(name, rel string, rc *seal.Recipients) (int64, seal.Result, error) {
+	root, err := os.OpenRoot(e.Paths.CHBackups)
+	if err != nil {
+		return 0, seal.Result{}, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
+	}
+	defer root.Close()
+	f, err := root.OpenFile(name, os.O_RDONLY|untrustedOpenFlags, 0)
+	if err != nil {
+		return 0, seal.Result{}, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return 0, seal.Result{}, err
+	}
+	if !st.Mode().IsRegular() || st.Size() == 0 {
+		return 0, seal.Result{}, errors.New("backup: the copy on the disk is not a plain file or is empty")
+	}
+	named, err := root.Lstat(name)
+	if err != nil {
+		return 0, seal.Result{}, err
+	}
+	if !named.Mode().IsRegular() || !os.SameFile(st, named) {
+		return 0, seal.Result{}, errors.New("backup: the copy on the disk is not the regular file at its name")
+	}
+	res, err := e.putObject(rel, io.LimitReader(f, st.Size()), rc)
+	if err != nil {
+		return 0, seal.Result{}, err
+	}
+	after, aerr := f.Stat()
+	if aerr != nil || res.PlainSize != st.Size() || after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
+		_ = os.Remove(filepath.Join(e.Paths.Repo, filepath.FromSlash(rel)))
+		return 0, seal.Result{}, errors.New("backup: the copy on the disk changed while it was read")
+	}
+	return st.Size(), res, nil
 }

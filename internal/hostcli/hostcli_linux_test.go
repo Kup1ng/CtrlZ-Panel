@@ -35,8 +35,11 @@ type box struct {
 	recreated   [][]string
 	recreateErr error
 	nodes       func() ([]trust.NodeRoot, error)
-	stdout      bytes.Buffer
-	stderr      bytes.Buffer
+	// notes answers the audit note of a key rotation (callRunner of unlockuser_linux_test.go); failNote makes it refuse.
+	notes    callRunner
+	failNote bool
+	stdout   bytes.Buffer
+	stderr   bytes.Buffer
 }
 
 func newBox(t *testing.T) *box {
@@ -56,6 +59,11 @@ func (b *box) env(withRecreate bool) Env {
 		Facts: func() hostcheck.Facts { return b.facts }, SecretsDir: b.secrets, TrustDir: b.trustDir,
 		LockPath: b.lock, RestorePath: b.restore, LockWait: 150 * time.Millisecond,
 	}
+	b.notes.fail = 0
+	if b.failNote {
+		b.notes.fail = len(b.notes.calls) + 1
+	}
+	e.Backup.Run = &b.notes
 	if b.nodes != nil {
 		e.NodeRoots = func(context.Context) ([]trust.NodeRoot, error) { return b.nodes() }
 	}

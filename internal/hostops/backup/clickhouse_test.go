@@ -20,6 +20,8 @@ type fakeCH struct {
 	fail    bool
 	nothing bool
 	names   []string
+	// swap, when set, is called with the path of the finished copy before the host reads it: the clickhouse container can replace it.
+	swap func(path string) error
 }
 
 func (f *fakeCH) Backup(_ context.Context, name string) error {
@@ -29,6 +31,11 @@ func (f *fakeCH) Backup(_ context.Context, name string) error {
 	}
 	if err := os.WriteFile(filepath.Join(f.dir, name), f.body, 0o600); err != nil {
 		return err
+	}
+	if f.swap != nil {
+		if err := f.swap(filepath.Join(f.dir, name)); err != nil {
+			return err
+		}
 	}
 	if f.fail {
 		return errors.New("backup: the ClickHouse BACKUP failed (1)")

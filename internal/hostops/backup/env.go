@@ -75,7 +75,7 @@ type Env struct {
 	Lock    catalog.Locker
 	Release func() string // the name of the release in use (/opt/ctrlz/current)
 	// Note records an audit note through ctrlz-admin (`audit-note backup.recipients`); it is package B6's seam. A nil Note drops it.
-	Note func(ctx context.Context, event string, fields map[string]string)
+	Note func(ctx context.Context, event string, fields map[string]string) error
 	// CH is the ClickHouse side of a backup (clickhouse.go); nil means no ClickHouse set can be made.
 	CH CH
 	// Rec hands records to the panel (recorder.go); nil drops them.

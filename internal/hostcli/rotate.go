@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -306,6 +307,13 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 				fmt.Fprintln(env.Stdout, "not changed")
 				return ExitNoConfirm, nil
 			}
+		}
+		// The chained log first, and nothing changes when it cannot be written (rule console-state-change-is-audited, P7B6-r1-6): the key
+		// every node trusts is replaced only with a row that says so. A half-done run was noted by the run it finishes.
+		d := env.backupDeps()
+		rec := backup.AdminRecorder{Run: d.Run, Pending: filepath.Join(d.Paths.Ops, "pending")}
+		if err := rec.NoteErr(ctx, "key.policy_rotated", nil); err != nil {
+			return ExitFailed, errors.New("the audit note was not written, so nothing was changed (is the admin container up?)")
 		}
 		oldID := trust.KeyIDHex(p.live)
 		oldCopy := filepath.Join(env.SecretsDir, policyKey+"."+oldID+".old")

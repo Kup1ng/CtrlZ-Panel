@@ -94,6 +94,10 @@ type Writer struct {
 	Signer *Signer
 	Lock   Locker
 	Now    func() time.Time
+	// Resolve, when set, picks the signer again inside the lock, after the catalog was read. A process that built its Writer before the
+	// lock was taken may hold a key that a `key` line has since retired (a rotation ran in between): signing with it would break the chain
+	// at the line after the key line. Update replaces Signer with what Resolve returns.
+	Resolve func(tx *Tx) (*Signer, error)
 	// Mode of a new monthly file. The directory's group (ctrlz-pull) is the group of the file, since the repository directory is
 	// setgid.
 	Mode os.FileMode
@@ -131,6 +135,13 @@ func (w *Writer) Update(ctx context.Context, fn func(tx *Tx) error) error {
 	tx := &Tx{w: w, root: root}
 	if err := tx.load(); err != nil {
 		return err
+	}
+	if w.Resolve != nil {
+		s, err := w.Resolve(tx)
+		if err != nil {
+			return err
+		}
+		w.Signer = s
 	}
 	return fn(tx)
 }

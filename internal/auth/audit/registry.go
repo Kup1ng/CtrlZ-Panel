@@ -44,7 +44,7 @@ func AdminEvents() []AdminEvent {
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
 		ClaimSuspend{}, ClaimLift{},
-		BackupRecipients{}, UserUnlock{},
+		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
 		PlanCreate{}, PlanUpdate{}, PlanDefault{}, PlanDelete{}, TenantPlanChange{}, TenantCapsChange{},
 		AnnouncementCreate{}, AnnouncementUpdate{}, AnnouncementCancel{}, MaintenanceChange{}, FeedbackStatus{}, FeedbackReply{},
 	}...)

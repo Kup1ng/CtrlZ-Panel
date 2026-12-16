@@ -93,7 +93,7 @@ func Time(s string) time.Time { return parse(s) }
 
 // Conditions is the table of 9.5: which alerts hold now. It is pure, so the worker's watch and the page read the same answer. A host that
 // was never installed (no row at all) holds none, because nothing says it should have run; a row that stopped being written holds only
-// backup_status_stale, because every other field of it is then old news.
+// backup_status_stale, because every other field of it is then old news; so does one that does not decode.
 func Conditions(f Facts) []AlertKind {
 	var out []AlertKind
 	add := func(k AlertKind, when bool) {
@@ -106,13 +106,11 @@ func Conditions(f Facts) []AlertKind {
 	if f.StatusAt.IsZero() {
 		return sorted(out)
 	}
-	// A row that does not decode is judged by its age alone: nobody can read a field of it, and a host that writes only such rows is as
-	// silent as one that writes none.
-	if f.Now.Sub(f.StatusAt) > StaleAfter {
+	// A row that does not decode holds backup_status_stale at once, whatever its age: nobody can read a field of it, and its age is the
+	// age of the last write, which a writer of such rows renews every five minutes, so waiting for it to age would never raise anything
+	// (P7B6-r1-18). Like an old row it keeps the alerts that are open, since it says nothing that could end them.
+	if f.Status == nil || f.Now.Sub(f.StatusAt) > StaleAfter {
 		return sorted(append(out, AlertStatusStale))
-	}
-	if f.Status == nil {
-		return sorted(out)
 	}
 	s := f.Status
 	// Before `backup init` a run only records the status: nothing else is judged, the missing recipient is the one thing to say.

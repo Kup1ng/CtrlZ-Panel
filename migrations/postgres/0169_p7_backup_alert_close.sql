@@ -6,14 +6,14 @@
 --
 -- The watch (internal/worker/adminops) raises with INSERT only (the built AlertOnce) under the key `panel` and ends its own alerts when the
 -- condition is gone, and the function is the one door the worker has for that. It knew the fourteen kinds of p6-ops 6.6 and the seven of
--- p6-catalog 6.6 (0121). The fifteen added here are the table of 9.5:
+-- p6-catalog 6.6 (0121). The fourteen added here are the kinds of the table of 9.5 that the watch ends itself:
 --
 --   backup_status_stale  backup_wal_late  backup_base_late  backup_clickhouse_late  backup_gap  backup_no_recipient
---   backup_recipients_changed  backup_verify_failed  audit_chain_broken  backup_no_offsite  backup_offsite_late
+--   backup_verify_failed  audit_chain_broken  backup_no_offsite  backup_offsite_late
 --   backup_disk  old_data_volume  rehearsal_late  upgrade_failed
 --
--- backup_recipients_changed is on the list although the watch never closes it: an admin's ack ends that one (the row says a recipient file
--- changed, and only a person can say that was meant), and the list is the set of kinds this function may end, not a promise that the worker does.
+-- backup_recipients_changed is left off the list on purpose (P7B6-r1-17): only an admin's ack ends it, since the row says that a recipient file
+-- changed and only a person can say that was meant, so the worker, which has egress to SMS gateways, is given no way to close it.
 --
 -- The list of 0121 is repeated whole, because CREATE OR REPLACE replaces the body: the twenty-one it names stay. A later migration that
 -- changes this function must repeat this list too, in whole. The statement keeps the ordered shape of 0117 (db-r16-19). A new file and not an
@@ -42,7 +42,7 @@ BEGIN
                               'catalog_source_stale', 'catalog_change_held', 'catalog_filter_unavailable', 'catalog_sentinel',
                               'catalog_build_failed', 'catalog_restored', 'catalog_failed',
                               'backup_status_stale', 'backup_wal_late', 'backup_base_late', 'backup_clickhouse_late', 'backup_gap',
-                              'backup_no_recipient', 'backup_recipients_changed', 'backup_verify_failed', 'audit_chain_broken',
+                              'backup_no_recipient', 'backup_verify_failed', 'audit_chain_broken',
                               'backup_no_offsite', 'backup_offsite_late', 'backup_disk', 'old_data_volume', 'rehearsal_late',
                               'upgrade_failed']::pg_catalog.text[])
     ORDER BY s.id FOR NO KEY UPDATE));

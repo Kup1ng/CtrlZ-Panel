@@ -164,7 +164,8 @@ func (w *Watch) apply(ctx context.Context, holds []opsrec.AlertKind, f opsrec.Fa
 	// A status row that stopped being written holds only backup_status_stale (every other field of it is old news), and that is no reason to
 	// end the alerts it raised while it was fresh: a gap or a broken chain does not mend because the host went quiet. They end when the host
 	// is back and says so.
-	stale := !f.StatusAt.IsZero() && f.Now.Sub(f.StatusAt) > opsrec.StaleAfter
+	// A row that does not decode is in the same case (opsrec.Conditions): nothing in it can say that an alert is over.
+	stale := !f.StatusAt.IsZero() && (f.Status == nil || f.Now.Sub(f.StatusAt) > opsrec.StaleAfter)
 	var errs []error
 	for _, k := range opsrec.AllAlerts() {
 		switch {

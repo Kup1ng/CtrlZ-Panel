@@ -206,12 +206,13 @@ func TestPageFoldsAlertsToProblemsWorstFirst(t *testing.T) {
 	}
 }
 
-func TestARowThatDoesNotDecodeIsJudgedByItsAgeAlone(t *testing.T) {
+func TestARowThatDoesNotDecodeHoldsTheStaleAlertAtOnce(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	if got := Conditions(Facts{Now: now, StatusAt: now.Add(-time.Hour)}); len(got) != 1 || got[0] != AlertStatusStale {
 		t.Fatalf("%v", got)
 	}
-	if got := Conditions(Facts{Now: now, StatusAt: now}); len(got) != 0 {
+	// A fresh row that does not read is not silence either: its age is the age of the last write (P7B6-r1-18).
+	if got := Conditions(Facts{Now: now, StatusAt: now}); len(got) != 1 || got[0] != AlertStatusStale {
 		t.Fatalf("%v", got)
 	}
 }

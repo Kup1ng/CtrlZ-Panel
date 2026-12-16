@@ -101,3 +101,16 @@ func (e *Env) queueFull() bool {
 	}
 	return free < MinFreeBytes || free*100 < total*QueueFreeFloor
 }
+
+// guardDisk is guardRepo for any other disk a run writes to: the plain copy of a ClickHouse BACKUP lands on the Docker disk, which holds
+// the databases themselves, so a full one stops PostgreSQL and ClickHouse and not only the backup.
+func (e *Env) guardDisk(path string, need uint64, what string) error {
+	free, _, ok, err := e.free(path)
+	if err != nil {
+		return fmt.Errorf("backup: the free space of %s cannot be read: %w", what, err)
+	}
+	if ok && free < need+MinFreeBytes {
+		return fmt.Errorf("%w: %s has %s free, the run needs %s", ErrNoSpace, what, megabytes(free), megabytes(need+MinFreeBytes))
+	}
+	return nil
+}

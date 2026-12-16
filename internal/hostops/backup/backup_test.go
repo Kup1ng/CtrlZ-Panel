@@ -147,10 +147,11 @@ func TestWALRunWithoutRecipients(t *testing.T) {
 func TestWALRunNotesNewRecipients(t *testing.T) {
 	r := newRig(t)
 	var notes []map[string]string
-	r.env.Note = func(_ context.Context, ev string, f map[string]string) {
+	r.env.Note = func(_ context.Context, ev string, f map[string]string) error {
 		if ev == "backup.recipients" {
 			notes = append(notes, f)
 		}
+		return nil
 	}
 	ctx := context.Background()
 	if _, err := r.env.WALRun(ctx); err != nil || len(notes) != 0 {

@@ -32,6 +32,8 @@ type BaseReport struct {
 	StartLSN string
 	EndLSN   string
 	Duration time.Duration
+	// RecordErr is the failure to send the ops_runs row of the run (BaseRecorded); the row is kept for the next send.
+	RecordErr error
 }
 
 // BaseRun takes a base backup (9.2): pg_basebackup into the staging volume, pg_verifybackup, one tar of the three files, zstd, age,

@@ -96,6 +96,8 @@ export const AUDIT_ACTIONS = [
   "feedback.reply",
   "backup.recipients",
   "user.unlock",
+  "key.policy_rotated",
+  "key.backup_rotated",
 ] as const;
 
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(AUDIT_ACTIONS);

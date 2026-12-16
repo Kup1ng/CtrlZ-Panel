@@ -72,7 +72,7 @@ func (e Env) backupEnv(command string) (*backup.Env, BackupDeps) {
 	return &backup.Env{
 		Paths: d.Paths, Now: e.Now, PG: backup.ScriptPG{Run: d.Run}, Release: d.Release,
 		Lock: catalog.FileLock{Path: filepath.Join(d.Paths.Ops, "catalog.lock"), Command: "ctrlz " + command},
-		CH:   backup.ScriptCH{Run: d.Run}, Disk: d.Disk, Rec: rec, Note: rec.Note, Audit: rec,
+		CH:   backup.ScriptCH{Run: d.Run}, Disk: d.Disk, Rec: rec, Note: rec.NoteErr, Audit: rec,
 	}, d
 }
 
@@ -160,6 +160,9 @@ func backupWAL(ctx context.Context, e Env) int {
 func backupBase(ctx context.Context, e Env) int {
 	be, _ := e.backupEnv("backup run base")
 	rep, err := be.BaseRecorded(ctx)
+	if rep.RecordErr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run base: the run record waits to be sent: %v\n", rep.RecordErr)
+	}
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run base: %v\n", err)
 		return ExitFailed
@@ -171,6 +174,9 @@ func backupBase(ctx context.Context, e Env) int {
 func backupClickHouse(ctx context.Context, e Env) int {
 	be, _ := e.backupEnv("backup run clickhouse")
 	rep, err := be.CHRecorded(ctx)
+	if rep.RecordErr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run clickhouse: the run record waits to be sent: %v\n", rep.RecordErr)
+	}
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run clickhouse: %v\n", err)
 		return ExitFailed

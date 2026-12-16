@@ -264,7 +264,7 @@ func TestAFailedReadRaisesAndClosesNothing(t *testing.T) {
 }
 
 func TestEveryAlertKindOfTheTableIsAKindOfTheMigration(t *testing.T) {
-	// The migration teaches worker_alert_close these fifteen names (0169); a kind raised and not on its list could never be closed.
+	// The migration teaches worker_alert_close these names (0169) except backup_recipients_changed, which only an ack ends; a kind the watch raises and ends itself, and not on the list, could never be closed.
 	want := []string{"backup_status_stale", "backup_wal_late", "backup_base_late", "backup_clickhouse_late", "backup_gap", "backup_no_recipient",
 		"backup_recipients_changed", "backup_verify_failed", "audit_chain_broken", "backup_no_offsite", "backup_offsite_late", "backup_disk",
 		"old_data_volume", "rehearsal_late", "upgrade_failed"}
@@ -276,5 +276,28 @@ func TestEveryAlertKindOfTheTableIsAKindOfTheMigration(t *testing.T) {
 		if string(k) != want[i] {
 			t.Errorf("kind %d is %s, the migration lists %s", i, k, want[i])
 		}
+	}
+}
+
+// A fresh row that does not decode raises the stale alert and ends nothing: its age is the age of the last write, so waiting for it to age
+// would leave a broken writer silent for ever (P7B6-r1-18).
+func TestAFreshRowThatDoesNotDecodeRaisesStaleAndKeepsWhatWasOpen(t *testing.T) {
+	w, m := rig(t)
+	m.status = healthy(m.now)
+	m.status.GapAt = m.now.Add(-time.Hour).Format(opsrec.TimeLayout)
+	m.goodNow()
+	if err := w.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	m.status, m.raw = nil, []byte(`{"waiting":"not a number"}`)
+	m.closeAsk = nil
+	if err := w.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.open["backup_status_stale"]; !ok {
+		t.Fatal("a fresh row that cannot be read raised nothing")
+	}
+	if _, ok := m.open["backup_gap"]; !ok || len(m.closeAsk) != 0 {
+		t.Fatalf("the unreadable row ended an alert: open %v, closes %v", m.open, m.closeAsk)
 	}
 }

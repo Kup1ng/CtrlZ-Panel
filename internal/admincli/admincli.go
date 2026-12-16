@@ -192,7 +192,13 @@ func RunWith(ctx context.Context, args []string, env Env) int {
 	case "ops-record":
 		err = runOpsRecord(ctx, env, rest)
 	case "audit-verify":
+		// Only this command tells a broken chain (5) from a check that could not run (1). `audit verify` of AUTH 13.1 keeps its one
+		// failure code, which the owner's scripts and its test already read.
 		err = runAuditVerify(ctx, env, rest)
+		if isAuditBroken(err) {
+			fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
+			return ExitAuditBroken
+		}
 	default:
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: unknown command %q\n", cmd)
 		return usage(env.Stderr)
@@ -214,9 +220,6 @@ func finish(env Env, err error) int {
 	case errors.Is(err, keyring.ErrRootMismatch):
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
 		return ExitRefused
-	case isAuditBroken(err):
-		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
-		return ExitAuditBroken
 	case errors.As(err, new(usageError)):
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
 		return ExitUsage
@@ -245,6 +248,7 @@ func usageTo(w io.Writer) {
   rekey <domain>                               re-encrypt admin_totp or sms_cred under the newest key
   audit-note <key.rotated|key.declared_lost> --domain D --key-number N
   audit-note backup.recipients --old FP --new FP | audit-note user.unlock --tenant ID
+  audit-note key.policy_rotated | audit-note key.backup_rotated
   audit verify                                 walk the audit hash chain
   sms pending                                  list gateway credentials saved in the panel that wait for you
   sms confirm <provider> --hint H --fingerprint F   make those credentials the active ones (the panel cannot); F is what the PUT that saved them returned
