@@ -181,7 +181,9 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 
 		// power, reboot, doctor, soak
 		{"a probe failed while the panel was off", []mutation{{"power/panel.series", "1800001510\tdot\tNOERROR\t192.0.2.80", "1800001510\tdot\tSERVFAIL\t-"}}, "power-panel: 1 probes failed"},
-		{"the primary did not fail over", []mutation{{"power/primary.series", "", "1800001920\tdot\tSERVFAIL\t-\n"}}, "power-primary"},
+		// The primary's step starts at 1800001800 and it is off from +10; the grace is F1's 90 seconds plus one prober cycle, so
+		// only a failure after 1800001930 is held against the product (a probe at 1800001920 sits inside the grace, P6O15-r2-2).
+		{"the primary did not fail over", []mutation{{"power/primary.series", "", "1800001955\tdot\tSERVFAIL\t-\n"}}, "power-primary"},
 		{"the prober died while the panel was off", []mutation{{"power/panel.series", "*", "1800001510\tdot\tNOERROR\t192.0.2.80\n1800001600\tdot\tNOERROR\t192.0.2.80\n"}}, "the prober was silent"},
 		{"the panel did not answer after it came back", []mutation{{"power/panel.series", "*", strings.Join(seriesTo(1800001500, 1800001690, "NOERROR", "192.0.2.80"), "")}}, "no good answer within 120 seconds"},
 		{"a power-off outside its step", []mutation{{"power/panel.marks", "on\t1800001700", "on\t1800009999"}}, "outside its step"},
