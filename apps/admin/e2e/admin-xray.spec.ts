@@ -208,6 +208,23 @@ for (const {lang, dir} of LANGS) {
       await expect(unknown).toContainText(N("xray.page.xray.core.unknown.label"));
     });
 
+    test("a stopped core says why: the guard is off on one node, the core ended on the other", async ({page, context, baseURL}) => {
+      const w = world();
+      const releases = xrayReleasesFixture([w.a, w.b]);
+      // No core_since, so the lines are the ones without a date and the test needs no date format.
+      releases.nodes[0] = {...releases.nodes[0]!, core: "stopped", core_reason: "guard_off"};
+      releases.nodes[1] = {...releases.nodes[1]!, core: "stopped", core_reason: "crashed"};
+      await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /xray/releases": {body: releases}}});
+      await goto(page, "/xray", N("pages.xray.title"));
+      const guard = page.getByTestId("xray-core-tehran-1");
+      await expect(guard).toHaveAttribute("data-reason", "guard_off");
+      await expect(guard).toContainText(N("xray.page.xray.core.stopped.label"));
+      await expect(guard).toContainText(N("xray.page.xray.core.stopped.guardOff.textNoSince"));
+      const crashed = page.getByTestId("xray-core-tehran-2");
+      await expect(crashed).toHaveAttribute("data-reason", "crashed");
+      await expect(crashed).toContainText(N("xray.page.xray.core.stopped.crashed.textNoSince"));
+    });
+
     test("the proxy settings are saved with a fresh code and refuse a repeated probe address before asking the route", async ({page, context, baseURL}) => {
       const w = world();
       const handlers = fresh(w.handlers, "PUT /settings/proxy", {body: {grant_width: "prefix24", probe_urls: ["http://probe-a.example.org/generate_204"]}});

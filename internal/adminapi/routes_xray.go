@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sort"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -675,7 +674,8 @@ func (s *Server) CopyXrayConfigs(ctx context.Context, req gen.CopyXrayConfigsReq
 
 // ListXrayReleases is GET /xray/releases: the releases this build holds an allow-list for, and per node what it reports and which of its
 // stored configs each release's allow-list refuses. It also says whether each node's Xray core runs (core, core_since): the node's last
-// Heartbeat (its xray_down fault, kept in version_info) says so, the open xray_down alert only dates it, and nothing here probes the process.
+// Heartbeat (its xray_down and nft_failed faults, kept in version_info) says so and says why (core_reason), the open alert of that reason only
+// dates it, and nothing here probes the process.
 func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesRequestObject) (gen.ListXrayReleasesResponseObject, error) {
 	releases := xrayschema.Releases()
 	out := gen.XrayReleases{Releases: releases, Nodes: []gen.XrayNodeRelease{}}
@@ -684,22 +684,33 @@ func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesReq
 		if err != nil {
 			return err
 		}
-		// One read of the open xray_down alerts for all nodes. They date a stopped core (core_since); the fact is the fault in the last report,
-		// since an acknowledged alert is closed while the fault still holds (xraycore).
+		// One read of the open xray_down and of the open nft_failed alerts for all nodes. They date a stopped core (core_since); the fact is the
+		// fault in the last report, since an acknowledged alert is closed while the fault still holds (xraycore).
 		down, err := g.OpenNodeAlertSince(store.HubAlertXrayDown)
+		if err != nil {
+			return err
+		}
+		guard, err := g.OpenNodeAlertSince(store.HubAlertNFTFailed)
 		if err != nil {
 			return err
 		}
 		now := s.now()
 		for _, n := range nodes {
 			info := parseXrayInfo(n.VersionInfo)
-			var downSince *time.Time
+			f := xraycore.Facts{LastHeartbeat: n.LastHeartbeatAt, Installed: info.version, XrayDown: info.down, NFTFailed: info.guardOff}
 			if at, ok := down[n.ID]; ok {
-				downSince = &at
+				f.DownSince = &at
 			}
-			core, coreSince := xraycore.Of(now, n.LastHeartbeatAt, info.version, info.down, downSince)
+			if at, ok := guard[n.ID]; ok {
+				f.GuardSince = &at
+			}
+			core, why, coreSince := xraycore.Of(now, f)
 			row := gen.XrayNodeRelease{Core: gen.XrayNodeReleaseCore(core), CoreSince: coreSince, NodeId: n.ID, Name: n.Name, Status: gen.XrayNodeReleaseStatus(n.Status), Refused: []gen.XrayNodeRefused{},
 				Installed: nonEmpty(info.version), Fetched: nonEmpty(info.fetched), UpgradeVersion: nonEmpty(info.upgradeVersion), UpgradeOk: info.upgradeOK}
+			if why != "" {
+				r := gen.XrayNodeReleaseCoreReason(why)
+				row.CoreReason = &r
+			}
 			if len(info.failedIDs) > 0 {
 				row.UpgradeFailedIds = &info.failedIDs
 			}

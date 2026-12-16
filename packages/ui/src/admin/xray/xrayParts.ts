@@ -127,28 +127,31 @@ export const CORE_LOOK: Record<CoreState, {color: CoreColor; icon: GeneralIconNa
   unknown: {color: "warning", icon: "warning", key: "unknown"},
 };
 
+export type CoreReason = NonNullable<XrayNodeRelease["core_reason"]>;
+
 /**
- * The look and the two message keys (under `xray.page.xray.core`) of a node's core. A stopped core says since when, and a row that is
- * stopped with no time (the API always sends one) says so without it, so a missing field never prints a blank date.
+ * The look and the message keys (under `xray.page.xray.core`) of a node's core. A stopped core says why (`core_reason`) and since when
+ * (`core_since`). A row that is stopped with no time says so without it, and one with no reason (the API always sends one) gets the
+ * general text, so a missing field never prints a blank date or a wrong cause.
  */
-// The two keys are closed unions, not string: message keys are type-checked (packages/i18n types.d.ts), and a template over `string` is not
+// The keys are closed unions, not string: message keys are type-checked (packages/i18n types.d.ts), and a template over `string` is not
 // a known key.
-export function coreView(n: Pick<XrayNodeRelease, "core" | "core_since">): {
+type StoppedBase = "stopped" | "stopped.crashed" | "stopped.guardOff";
+const STOPPED_BASE: Record<CoreReason, StoppedBase> = {crashed: "stopped.crashed", guard_off: "stopped.guardOff"};
+export function coreView(n: Pick<XrayNodeRelease, "core" | "core_since" | "core_reason">): {
   color: CoreColor;
   icon: GeneralIconName;
   label: `${CoreKey}.label`;
-  text: `${CoreKey}.text` | "stopped.textNoSince";
+  text: `${Exclude<CoreKey, "stopped">}.text` | `${StoppedBase}.${"text" | "textNoSince"}`;
   since: string | undefined;
 } {
   const look = CORE_LOOK[n.core];
   const since = n.core === "stopped" ? n.core_since : undefined;
-  return {
-    color: look.color,
-    icon: look.icon,
-    label: `${look.key}.label`,
-    text: look.key === "stopped" && since === undefined ? "stopped.textNoSince" : `${look.key}.text`,
-    since,
-  };
+  const text =
+    look.key === "stopped"
+      ? (`${n.core_reason === undefined ? "stopped" : STOPPED_BASE[n.core_reason]}.${since === undefined ? "textNoSince" : "text"}` as const)
+      : (`${look.key}.text` as const);
+  return {color: look.color, icon: look.icon, label: `${look.key}.label`, text, since};
 }
 
 /** A report older than this is stale: the node has not said anything for three of its 30 s rounds and a minute more (6.4). */
