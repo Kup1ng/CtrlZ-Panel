@@ -322,21 +322,24 @@ func (e *Env) gapOnce(ctx context.Context, w *catalog.Writer, rc *seal.Recipient
 // the fingerprints (9.3) and moves that hash only after the note went through: a note that could not be sent (the admin container is down
 // for an upgrade) is tried again by the next run, since the chained log must hold the change. The first run only keeps the hash.
 //
-// recipients.pending names the newest hash whose change was stamped and not yet noted. It is what makes the log complete when the file
-// changes again while a note keeps failing: A to B to C, or A to B and back to A, is noted as A to B and then B to C (or B to A), one row
-// for every recipient set that backups were really encrypted to. A retry also keeps the time the status row reports, since the stamp is
-// written once per pending hash.
+// recipients.pending is the queue of the hashes that were stamped and not yet noted, oldest first, one per line. It is what makes the log
+// complete when the file changes again while a note keeps failing: A to B to C to D is noted as A to B, B to C and C to D, and A to B and
+// back to A as A to B and B to A, one row for every recipient set that backups were really encrypted to. A retry also keeps the time the
+// status row reports, since the stamp is written once per queued hash.
 func (e *Env) noteRecipients(ctx context.Context, rc *seal.Recipients) bool {
 	path := filepath.Join(e.Paths.Ops, "recipients.hash")
 	old, err := readSmall(path, 128)
 	cur := rc.Hash
 	pendingPath := filepath.Join(e.Paths.Ops, "recipients.pending")
-	pb, perr := readSmall(pendingPath, 128)
-	pending := ""
-	if perr == nil {
-		pending = strings.TrimSpace(string(pb))
+	var pend []string
+	if pb, perr := readSmall(pendingPath, 1<<16); perr == nil {
+		for _, l := range strings.Split(string(pb), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				pend = append(pend, l)
+			}
+		}
 	}
-	if err == nil && strings.TrimSpace(string(old)) == cur && pending == "" {
+	if err == nil && strings.TrimSpace(string(old)) == cur && len(pend) == 0 {
 		return false
 	}
 	_ = os.MkdirAll(e.Paths.Ops, 0o700)
@@ -347,35 +350,37 @@ func (e *Env) noteRecipients(ctx context.Context, rc *seal.Recipients) bool {
 		return false
 	}
 	last := strings.TrimSpace(string(old))
-	// step notes last to next and keeps next as the recorded hash; false means the note failed and the next run starts here again.
-	step := func(next string) bool {
-		if e.Note != nil {
-			if nerr := e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(last), "new": seal.Fingerprint(next)}); nerr != nil {
-				return false
-			}
+	savePending := func() {
+		if len(pend) == 0 {
+			_ = os.Remove(pendingPath)
+			return
 		}
-		_ = writeFileAtomic(path, []byte(next+"\n"), 0o600)
-		last = next
-		return true
+		_ = writeFileAtomic(pendingPath, []byte(strings.Join(pend, "\n")+"\n"), 0o600)
 	}
-	if pending != "" && pending != last {
-		// The change to the pending hash was stamped by an earlier run and never reached the log.
-		if !step(pending) {
-			return true
-		}
+	tail := last
+	if len(pend) > 0 {
+		tail = pend[len(pend)-1]
 	}
-	_ = os.Remove(pendingPath)
-	if last == cur {
-		return true // the pending change was noted, and the file is back to what it was before it
-	}
-	if pending != cur {
+	if tail != cur {
+		// A change that no earlier run has seen: its time is the time of the change, kept through every retry.
 		_ = writeFileAtomic(filepath.Join(e.Paths.Ops, "recipients.changed"), []byte(e.Now().UTC().Format(catalog.TimeLayout)+"\n"), 0o600)
+		pend = append(pend, cur)
+		savePending()
 	}
-	_ = writeFileAtomic(pendingPath, []byte(cur+"\n"), 0o600)
-	if !step(cur) {
-		return true // the hash stays old: the next run sends the note again
+	for len(pend) > 0 {
+		next := pend[0]
+		if next != last {
+			if e.Note != nil {
+				if nerr := e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(last), "new": seal.Fingerprint(next)}); nerr != nil {
+					return true // the hash stays old and the queue stays: the next run sends the note again
+				}
+			}
+			_ = writeFileAtomic(path, []byte(next+"\n"), 0o600)
+			last = next
+		}
+		pend = pend[1:]
+		savePending()
 	}
-	_ = os.Remove(pendingPath)
 	return true
 }
 

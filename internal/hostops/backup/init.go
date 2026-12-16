@@ -69,6 +69,9 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 		_ = os.Remove(path)
 		return err
 	}
+	// The name has to survive a power loss as well as the bytes: RotateSign appends the key line that names sign.key.next right after this
+	// returns, and a line that names a file the disk forgot cannot be signed after (P7B6-r3-2).
+	syncDir(filepath.Dir(path))
 	return nil
 }
 

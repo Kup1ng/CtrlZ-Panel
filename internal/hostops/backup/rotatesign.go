@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,34 @@ type settled struct {
 // the rename. A sign.key.next that no key line names, or that is torn, is left alone here (RotateSign removes it): it is not a key the chain asks for, and
 // a writer must never delete a private key on a guess.
 func (e *Env) settleSigner(tx *catalog.Tx) (*catalog.Signer, settled, error) {
+	s, st, err := e.settleStep(tx)
+	if err != nil || st.done {
+		return s, st, err
+	}
+	// Every way out of the step that keeps the live key must agree with the chain's end (P7B6-r3-2).
+	if err := checkKeyInForce(tx, s); err != nil {
+		return nil, st, err
+	}
+	return s, st, nil
+}
+
+// checkKeyInForce refuses a signer that the chain's end does not accept. When the newest line of the catalog is a key line, the next line
+// must be signed by the key it names, and signing with the retired one would give a line that no check follows, with no error at the
+// writer: the runs would report success while every later object fails `backup verify` and a restore. That state is a rotation that died
+// after its key line and lost sign.key.next (a directory entry that did not reach the disk, a full disk, a file cleaned up by hand). The
+// key line is the last line exactly then, since every writer comes through this step and refuses to append, so the last line is all it
+// needs to read (a scan of the whole catalog on every minute run would cost more than it buys). A torn file that no line names is not
+// this case and stays harmless (P7B6-r2-1).
+func checkKeyInForce(tx *catalog.Tx, cur *catalog.Signer) error {
+	last, _, have := tx.Last()
+	if !have || last.Kind != catalog.KindKey || last.NewKey == cur.PublicBase64() {
+		return nil
+	}
+	return fmt.Errorf("backup: the newest key line of the catalog names the key %s, but this host holds no usable file for it (sign.key.next is missing or torn, and sign.key is the retired key): no line is written, because a line signed by the retired key would not verify. Restore the file sign.key.next whose public half is that key", last.NewKey)
+}
+
+// settleStep is the part of settleSigner that finishes a named rotation or hands back the live key.
+func (e *Env) settleStep(tx *catalog.Tx) (*catalog.Signer, settled, error) {
 	var st settled
 	cur, err := e.loadSigner()
 	if err != nil {
