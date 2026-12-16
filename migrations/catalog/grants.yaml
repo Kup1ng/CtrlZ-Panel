@@ -587,7 +587,7 @@ tables:
     scoped: "S I U"
   account_erasures:
     scoped: "S I U(undone_at)"
-    worker: "S U(nodes_cleared_at,purged_at,analytics_masked_at,done_at) D"
+    worker: "S U(nodes_cleared_at,purged_at,analytics_masked_at,done_at,overdue_alerted_at) D"
     admin: "S"
     auth: "S"
   maintenance_settings:

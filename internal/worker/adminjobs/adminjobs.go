@@ -289,6 +289,11 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 		// this run did before it noticed was done under the job's own parameters
 		// and is safe to have done; nothing is left for it to finish.
 		delete(r.failures, j.ID)
+		if j.Kind == KindPlanChange {
+			// The walk may have raised job_stuck before a newer plan edit finished the job. The newer job has another id, so nobody else
+			// closes this one's alert, and the condition it names is gone with the job (P7B2F-r1-2).
+			r.closeJobAlert(ctx, j, reasonJobStuck)
+		}
 		return nil
 	}
 	if err != nil {

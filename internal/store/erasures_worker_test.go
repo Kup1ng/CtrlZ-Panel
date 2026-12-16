@@ -172,3 +172,78 @@ func TestErasuresOverdueAndSweep(t *testing.T) {
 		t.Fatalf("the sweep removed %d rows, want the two ended ones and neither open row", n)
 	}
 }
+
+// P7B2F-r1-1: the erasure remembers its alert. The worker cannot read alerts and an acknowledgement closes the alert, so once the stamp is
+// written the erasure leaves the overdue list for good, and a second stamp says it was there already.
+func TestAnAlertedErasureLeavesTheOverdueListForGood(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.account_erasures`); err != nil {
+		t.Fatal(err)
+	}
+	var late uuid.UUID
+	if err := f.db.Scan(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at)
+		VALUES (uuidv7(), 'user', true, now() - interval '41 days') RETURNING id`, nil, &late); err != nil {
+		t.Fatal(err)
+	}
+	list := func() (got []uuid.UUID) {
+		f.global(t, worker, func(g store.GlobalTx) {
+			var err error
+			if got, err = g.ErasuresOverdue(uuid.Nil, 10); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return got
+	}
+	if got := list(); len(got) != 1 || got[0] != late {
+		t.Fatalf("overdue = %v, want the late erasure", got)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		if ok, err := g.ErasureOverdueAlerted(late, time.Now()); err != nil || !ok {
+			t.Fatalf("the first stamp: %v %v", ok, err)
+		}
+		if ok, err := g.ErasureOverdueAlerted(late, time.Now()); err != nil || ok {
+			t.Fatalf("a second stamp: %v %v", ok, err)
+		}
+	})
+	if got := list(); len(got) != 0 {
+		t.Fatalf("overdue = %v after the alert, want nothing: an acknowledged alert would be raised again", got)
+	}
+}
+
+// P7B2F-r1-4: a row whose analytics are masked but not yet off the disk waits out of the batch, so the rows behind it are reached. With a
+// batch of two and two such rows in front, the pass must still stamp the third.
+func TestTheAnalyticsPassIsNotHeldByRowsThatAreMaskedAndWaiting(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.account_erasures`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges`); err != nil {
+		t.Fatal(err)
+	}
+	var ids []uuid.UUID
+	for i := 0; i < 3; i++ {
+		var tenant, id uuid.UUID
+		if err := f.db.Scan(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, nodes_cleared_at, purged_at, analytics_masked_at)
+			VALUES (uuidv7(), 'user', false, now(), now(), CASE WHEN $1::int < 2 THEN now() END) RETURNING id, tenant_id`, []any{i}, &id, &tenant); err != nil {
+			t.Fatal(err)
+		}
+		// Every account purge has masked and none is off the disk yet.
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at, masked_at)
+			VALUES ($1, 'all', now(), 'account', now(), now())`, tenant); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		if n, err := g.ErasuresAnalyticsStamp(time.Now(), 2); err != nil || n != 1 {
+			t.Fatalf("the pass touched %d rows (%v), want only the third, the one not yet masked", n, err)
+		}
+	})
+	if f.count(t, `SELECT count(*) FROM ctrlz.account_erasures WHERE id = $1 AND analytics_masked_at IS NOT NULL`, ids[2]) != 1 {
+		t.Fatal("the third erasure was not stamped: the two in front of it held the batch")
+	}
+}

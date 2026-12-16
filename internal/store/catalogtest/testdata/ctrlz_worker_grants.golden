@@ -90,7 +90,7 @@ schema ctrlz_fn USAGE
 schema river USAGE
 table account_erasures DELETE
 table account_erasures SELECT
-table account_erasures UPDATE (analytics_masked_at, done_at, nodes_cleared_at, purged_at)
+table account_erasures UPDATE (analytics_masked_at, done_at, nodes_cleared_at, overdue_alerted_at, purged_at)
 table acme_accounts SELECT
 table acme_accounts UPDATE (accepted_terms_url, deactivate_requested_at, error_code, key_ct, kid_url, state, terms_url)
 table acme_challenge_acks SELECT

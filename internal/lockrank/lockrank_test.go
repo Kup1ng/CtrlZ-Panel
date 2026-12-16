@@ -443,3 +443,34 @@ ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_
 		t.Errorf("the write of a page with a logo: %v", err)
 	}
 }
+
+// TestThePurgeOfATenantIsFollowedByItsErasureStamp pins the order of TenantPurge (P7 B2F): worker_purge_tenant cascades into job_outbox,
+// and the erasure of the account is stamped in the same transaction, since the tenant row is gone after it and no later run could stamp it.
+// With account_erasures in the config band (700) that stamp asked for a lock below job_outbox (720) and the guard refused every purge (red run
+// 49798767686); the table now ranks above the outboxes. The alert of the overdue pass comes first in its transaction, so alerts stay below.
+func TestThePurgeOfATenantIsFollowedByItsErasureStamp(t *testing.T) {
+	const purge = `SELECT ctrlz_fn.worker_purge_tenant($1)`
+	const stamp = `UPDATE ctrlz.account_erasures SET purged_at = $2::timestamptz
+WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.account_erasures WHERE tenant_id = $1::uuid AND purged_at IS NULL ORDER BY id LIMIT $3::int FOR NO KEY UPDATE))
+  AND tenant_id = $1::uuid AND purged_at IS NULL`
+	const alert = `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`
+	run := func(seq ...string) error {
+		var st lockrank.State
+		for _, q := range seq {
+			ts, err := lockrank.Analyze(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Acquire(ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := run(purge, stamp); err != nil {
+		t.Errorf("the purge of a tenant, then the stamp of its erasure: %v", err)
+	}
+	if err := run(alert, stamp); err != nil {
+		t.Errorf("the overdue alert, then the stamp of the erasure: %v", err)
+	}
+}

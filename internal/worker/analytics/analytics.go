@@ -52,6 +52,9 @@ type Store interface {
 	ErasureNodesCleared(ctx context.Context, tenant uuid.UUID, at time.Time) error
 	ErasureAnalytics(ctx context.Context, at time.Time, limit int) (int, error)
 	ErasuresOverdue(ctx context.Context, after uuid.UUID, limit int) ([]uuid.UUID, error)
+	// ErasureOverdueAlert raises erasure_overdue for one of them and remembers it on the erasure, so the alert comes once for each erasure
+	// and an acknowledgement is final.
+	ErasureOverdueAlert(ctx context.Context, id uuid.UUID, at time.Time) error
 }
 
 // Part is the janitor's view of one partition of an aggregate table that holds lightweight-deleted rows (system.parts, grouped).

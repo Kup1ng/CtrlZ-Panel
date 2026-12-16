@@ -1,6 +1,7 @@
 package catalogtest_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -416,12 +417,27 @@ func TestP7B2FWorkerAlertCloseTakesPlanChange(t *testing.T) {
 	alert := func(kind, key string) {
 		h.exec(`INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('critical', $1, jsonb_build_object('key', $2::text))`, kind, key)
 	}
+	// call commits when the function runs: h.texts rolls back, so a second close would meet the alert the first one closed as still open.
 	call := func(role, kind, key string) string {
-		got, code := h.texts(role, nil, fmt.Sprintf(`SELECT ctrlz_fn.worker_alert_close('%s', '%s')::text`, kind, key))
-		if code != "" {
-			return code
+		tx, err := h.super.Begin(h.ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return got[0]
+		defer tx.Rollback(context.Background())
+		if _, err := tx.Exec(h.ctx, "SET LOCAL ROLE "+pgx.Identifier{"ctrlz_" + role}.Sanitize()); err != nil {
+			t.Fatalf("set role %s: %v", role, err)
+		}
+		var n string
+		if err := tx.QueryRow(h.ctx, fmt.Sprintf(`SELECT ctrlz_fn.worker_alert_close('%s', '%s')::text`, kind, key)).Scan(&n); err != nil {
+			if pe := pgErr(err); pe != nil {
+				return pe.Code
+			}
+			t.Fatalf("worker_alert_close as %s: %v", role, err)
+		}
+		if err := tx.Commit(h.ctx); err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
 	alert("plan_change", "job_stuck:one")
 	alert("plan_change", "job_stuck:two")

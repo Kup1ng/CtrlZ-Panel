@@ -147,6 +147,7 @@ tables:
     analytics_masked_at: stamp
     done_at: stamp
     undone_at: stamp
+    overdue_alerted_at: stamp
   tenant_admin_events:
     at: stamp
   users:

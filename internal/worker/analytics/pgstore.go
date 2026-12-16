@@ -111,6 +111,23 @@ func (s pgStore) Alert(ctx context.Context, kind AlertKind, id uuid.UUID) error 
 	})
 }
 
+// ErasureOverdueAlert raises the erasure_overdue alert of one erasure and stamps the erasure as alerted, in one transaction. The alert
+// goes first: alerts rank below account_erasures, and a failure of either leaves the erasure listed for the next run, which raises the alert
+// again at worst while it is still open (AlertOnce) and so never twice for an erasure whose alert was acknowledged.
+func (s pgStore) ErasureOverdueAlert(ctx context.Context, id uuid.UUID, at time.Time) error {
+	params, err := closed.NewParams(alertParams{Reason: AlertErasureOverdue, ID: id})
+	if err != nil {
+		return err
+	}
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		if _, err := g.AlertOnce(alertSeverity(AlertErasureOverdue), AlertErasureOverdue.String(), alertKey(AlertErasureOverdue, id), params); err != nil {
+			return err
+		}
+		_, err := g.ErasureOverdueAlerted(id, at)
+		return err
+	})
+}
+
 func (s pgStore) DeletingTenants(ctx context.Context, after uuid.UUID, limit int) (out []store.DeletingTenant, err error) {
 	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
 		out, err = g.DeletingTenants(after, limit)

@@ -22,9 +22,10 @@ const (
 // analytics half of an account that did not keep them (masked, then off the disk), read from its purge rows, and the alert for an erasure
 // that is still open 40 days after its request.
 //
-// The alert is raised once for each erasure (AlertOnce keys it by the erasure's id) and stays until an admin acknowledges it; it names the
-// erasure by its random id and never the tenant. An erasure that finishes late leaves its alert for the same acknowledgement: the admin is
-// told once that the promise was broken, and by how much, from the page of erasures.
+// The alert is raised once for each erasure, for good: the erasure remembers it (overdue_alerted_at, stamped with the alert in one
+// transaction), because an acknowledgement closes the alert and the worker cannot read alerts, so any memory kept there would let an held
+// erasure raise a new critical alert every ten minutes. It names the erasure by its random id and never the tenant. An erasure that finishes
+// late leaves its alert for the same acknowledgement: the admin is told once that the promise was broken, from the page of erasures.
 func (j *Janitor) ErasureStep(ctx context.Context) error {
 	var errs []error
 	if _, err := j.st.ErasureAnalytics(ctx, j.now(), erasureBatch); err != nil {
@@ -38,7 +39,7 @@ func (j *Janitor) ErasureStep(ctx context.Context) error {
 			break
 		}
 		for _, id := range ids {
-			if err := j.st.Alert(ctx, AlertErasureOverdue, id); err != nil && ctx.Err() == nil {
+			if err := j.st.ErasureOverdueAlert(ctx, id, j.now()); err != nil && ctx.Err() == nil {
 				// The next run asks again; one failed alert does not hide the others.
 				j.log.Warn("erasure alert failed", logattr.Enum("error_class", errClass(err)))
 			}

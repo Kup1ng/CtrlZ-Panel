@@ -61,8 +61,15 @@ const qErasureAnalytics = `UPDATE ctrlz.account_erasures SET analytics_masked_at
                  THEN $1::timestamptz END
 WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.account_erasures WHERE NOT keep_analytics AND purged_at IS NOT NULL AND` + erasureOpen + `
     AND EXISTS (SELECT 1 FROM ctrlz.analytics_purges p WHERE p.tenant_id = account_erasures.tenant_id AND p.reason = 'account' AND p.masked_at IS NOT NULL)` +
-	keyOrder + ` LIMIT $2::int` + lockNoKeyUpdate + `))
-  AND NOT keep_analytics AND purged_at IS NOT NULL AND` + erasureOpen
+	erasureAnalyticsDue + keyOrder + ` LIMIT $2::int` + lockNoKeyUpdate + `))
+  AND NOT keep_analytics AND purged_at IS NOT NULL AND` + erasureOpen + erasureAnalyticsDue
+
+// erasureAnalyticsDue keeps a row whose analytics are masked but not yet off the disk out of the pass until its purge is done. Such a row can
+// wait for nights; without this it stayed in the batch of every run, and while 200 of them waited the same 200 lowest ids were rewritten at
+// each tick and no higher id ever reached its masked or done stamp (P7B2F-r1-4). Every row the pass selects now moves forward: it gets its
+// masked stamp, or its done stamp.
+const erasureAnalyticsDue = `
+    AND (analytics_masked_at IS NULL OR NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges o WHERE o.tenant_id = account_erasures.tenant_id AND o.reason = 'account' AND o.done_at IS NULL))`
 
 // ErasuresAnalyticsStamp stamps the analytics steps of the erasures whose account is purged and did not keep its analytics, at most limit
 // rows, and says how many it touched. A result of limit says more may wait.
@@ -77,10 +84,11 @@ func (g GlobalTx) ErasuresAnalyticsStamp(at time.Time, limit int) (int, error) {
 	return int(tag.RowsAffected()), nil
 }
 
-const qErasuresOverdue = `SELECT id FROM ctrlz.account_erasures WHERE id > $1::uuid AND` + erasureOpen + ` AND requested_at < now() - interval '40 days' ORDER BY id LIMIT $2::int`
+const qErasuresOverdue = `SELECT id FROM ctrlz.account_erasures WHERE id > $1::uuid AND` + erasureOpen + ` AND overdue_alerted_at IS NULL AND requested_at < now() - interval '40 days' ORDER BY id LIMIT $2::int`
 
-// ErasuresOverdue lists the ids of the open erasures requested more than 40 days ago, after the id given, in id order (5.5: a row not done 40
-// days after the request raises erasure_overdue). The id is a random id of the erasure and names no one.
+// ErasuresOverdue lists the ids of the open erasures requested more than 40 days ago that have not raised their alert yet, after the id given,
+// in id order (5.5: a row not done 40 days after the request raises erasure_overdue, once). The id is a random id of the erasure and names no
+// one. A row leaves the list when ErasureOverdueAlerted stamps it, so a walk that stops at its page limit goes on from the rest at the next run.
 func (g GlobalTx) ErasuresOverdue(after uuid.UUID, limit int) ([]uuid.UUID, error) {
 	rows, err := g.tx.Query(g.ctx, qErasuresOverdue, after, int32(limit))
 	if err != nil {
@@ -96,6 +104,23 @@ func (g GlobalTx) ErasuresOverdue(after uuid.UUID, limit int) ([]uuid.UUID, erro
 		out = append(out, id)
 	}
 	return out, sanitize(rows.Err())
+}
+
+const qErasureOverdueAlerted = `UPDATE ctrlz.account_erasures SET overdue_alerted_at = $2::timestamptz
+WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.account_erasures WHERE id = $1::uuid AND overdue_alerted_at IS NULL` + keyOrder + ` LIMIT $3::int` + lockNoKeyUpdate + `))
+  AND id = $1::uuid AND overdue_alerted_at IS NULL`
+
+// ErasureOverdueAlerted records that the erasure raised its erasure_overdue alert, so no later run raises it again. The worker cannot read
+// alerts, and the open-key index of alerts forgets an alert the moment an admin acknowledges it, so the memory has to live on the erasure
+// itself (P7B2F-r1-1): an erasure held for 50 days is overdue by design, and an acknowledged alert must stay acknowledged. The caller
+// raises the alert and calls this in one transaction, alert first (alerts rank below account_erasures), so a crash between them cannot
+// leave an erasure that is stamped but never alerted. It says whether it stamped.
+func (g GlobalTx) ErasureOverdueAlerted(id uuid.UUID, at time.Time) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qErasureOverdueAlerted, id, at, int32(1))
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 const qErasuresSweep = `DELETE FROM ctrlz.account_erasures WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.account_erasures WHERE (done_at < $1::timestamptz OR undone_at < $1::timestamptz)` +

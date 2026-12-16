@@ -161,6 +161,17 @@ func (f *fakeStore) ErasuresOverdue(_ context.Context, after uuid.UUID, _ int) (
 	}
 	return out, nil
 }
+func (f *fakeStore) ErasureOverdueAlert(_ context.Context, id uuid.UUID, _ time.Time) error {
+	f.alerts = append(f.alerts, alertCall{AlertErasureOverdue, id})
+	// The real store stamps the erasure, which takes it off the overdue list for good.
+	for i, o := range f.overdue {
+		if o == id {
+			f.overdue = append(f.overdue[:i:i], f.overdue[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
 
 type fakeCH struct {
 	execs    []string
@@ -801,5 +812,21 @@ func TestAnOverdueErasureRaisesItsAlertByItsOwnID(t *testing.T) {
 	}
 	if k := alertKey(AlertErasureOverdue, a); k.String() == "" || k.String() == alertKey(AlertErasureOverdue, b).String() {
 		t.Fatalf("the key of an erasure alert is %q", k.String())
+	}
+}
+
+// P7B2F-r1-1: the alert comes once for each erasure. An admin's acknowledgement closes the alert in the database, where the worker cannot
+// look, so the memory is the erasure's own stamp: a second run finds nothing to raise however long the erasure stays open.
+func TestAnOverdueErasureRaisesItsAlertOnlyOnce(t *testing.T) {
+	a := uuid.New()
+	st := &fakeStore{overdue: []uuid.UUID{a}}
+	j := newJanitor(t, st, nil)
+	for i := 0; i < 3; i++ {
+		if err := j.ErasureStep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(st.alerts) != 1 || st.alerts[0].id != a {
+		t.Fatalf("alerts = %v after three runs, want the one", st.alerts)
 	}
 }
