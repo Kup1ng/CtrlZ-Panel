@@ -991,3 +991,13 @@ func judgeNoSecrets(files map[string]string, secrets []string) []string {
 	}
 	return p
 }
+
+// probeCycleSlack is what the prober needs after the hub withdraws a dead primary before no probe can still be on it: the
+// withdrawal is seen by a poll every 3 seconds, the prober reads the flag once per iteration (a 10 second sleep, then the
+// probe, whose own timeout is 5 seconds plus the ssh hop), and the probe is stamped before it runs. 30 seconds covers the sum
+// with room (P6O15-r2-2).
+const probeCycleSlack = 30
+
+// availabilityGrace is the time after the power-off of the primary in which a failing probe is not held against the product:
+// F1's limit for the hub to withdraw the node, and one prober cycle for the client to follow the hub's decision.
+func availabilityGrace(failover int64) int64 { return failover + probeCycleSlack }

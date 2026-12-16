@@ -394,3 +394,97 @@ func TestKVMProbeAcceptsADeviceOnlyRootCanWrite(t *testing.T) {
 		t.Error("have_kvm requires the invoking user to write the device")
 	}
 }
+
+// have_kvm is run itself, with the user's write test shadowed so that a character device is "not writable for the user" on any
+// machine, and with a function for sudo. The text match above passed a have_kvm whose logic was broken (P6O15-r2-3).
+func TestKVMProbeLogicWithAStubbedSudo(t *testing.T) {
+	const prelude = `
+eval "$(sed -n '/^SUDO=/,/^no_kvm_message/p' "$LABDIR/vmlab.sh" | sed '$d')"
+stubsudo() { echo "$*" >>"$WORK/sudo.calls"; return "${STUB_RC:-0}"; }
+if [ "${USER_CANNOT_WRITE:-0}" = 1 ]; then
+  function [ { if [[ $1 == -w ]]; then return 1; fi; builtin [ "$@"; }
+fi
+if have_kvm; then echo kvm=yes; else echo kvm=no; fi
+if [ -e "$WORK/sudo.calls" ]; then echo "sudo: $(cat "$WORK/sudo.calls")"; else echo "sudo: never"; fi
+`
+	tmp := t.TempDir()
+	regular := filepath.ToSlash(filepath.Join(tmp, "not-a-device"))
+	if err := os.WriteFile(regular, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		env     []string
+		want    string
+		wantSud string
+	}{
+		{"device the user writes: yes, and sudo is not asked", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=stubsudo"}, "kvm=yes", "sudo: never"},
+		{"device only root writes, root can: yes", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=stubsudo", "USER_CANNOT_WRITE=1", "STUB_RC=0"}, "kvm=yes", "sudo: -n test -w /dev/null"},
+		{"device only root writes, root cannot: no", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=stubsudo", "USER_CANNOT_WRITE=1", "STUB_RC=1"}, "kvm=no", "sudo: -n test -w /dev/null"},
+		{"device the user cannot write and no sudo: no", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=", "USER_CANNOT_WRITE=1"}, "kvm=no", "sudo: never"},
+		{"a regular file is no device, even when root could write it", []string{"VMLAB_KVM_DEV=" + regular, "VMLAB_SUDO=stubsudo", "USER_CANNOT_WRITE=1", "STUB_RC=0"}, "kvm=no", "sudo: never"},
+		{"no device at all", []string{"VMLAB_KVM_DEV=" + filepath.ToSlash(filepath.Join(tmp, "absent")), "VMLAB_SUDO=stubsudo"}, "kvm=no", "sudo: never"},
+	} {
+		out, _, _ := runBash(t, prelude, append(c.env, "KVM_DEV="+envValue(c.env, "VMLAB_KVM_DEV"))...)
+		if !strings.Contains(out, c.want+"\n") || !strings.Contains(out, c.wantSud) {
+			t.Errorf("%s: got %q, want %s and %q", c.name, out, c.want, c.wantSud)
+		}
+	}
+}
+
+func envValue(env []string, key string) string {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// A jq program is a string of its own language: only a doubled backslash, \", \/, \b, \f, \n, \r, \t, \uXXXX and \( are
+// escapes, so a regex written with one backslash before a dot does not compile. Every jq call of the lab ends in a fallback that hides a compile error as a
+// default value, and the soak's heartbeat rows were all 0 for that reason (P6O15-r2-1). jq is not on every machine that runs
+// this test, so the literals are checked for the escape set.
+func TestJqProgramsOfTheLabUseOnlyJqEscapes(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join(scriptDir(t), "*.sh"))
+	seen := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, line := range strings.Split(string(b), "\n") {
+			i := strings.Index(line, "jq ")
+			if i < 0 || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			rest := line[i:]
+			for {
+				a := strings.IndexByte(rest, '\'')
+				if a < 0 {
+					break
+				}
+				e := strings.IndexByte(rest[a+1:], '\'')
+				if e < 0 {
+					break
+				}
+				prog := rest[a+1 : a+1+e]
+				rest = rest[a+e+2:]
+				seen++
+				for k := 0; k < len(prog); k++ {
+					if prog[k] != '\\' {
+						continue
+					}
+					if k+1 >= len(prog) || !strings.ContainsRune(`\"/bfnrtu(`, rune(prog[k+1])) {
+						t.Errorf("%s:%d: a jq program holds a backslash escape jq does not know (write two backslashes for a regex dot): %.80s", filepath.Base(f), n+1, prog)
+						break
+					}
+					k++
+				}
+			}
+		}
+	}
+	if seen < 5 {
+		t.Fatalf("only %d jq programs found in the lab scripts; the scan no longer reads them", seen)
+	}
+}

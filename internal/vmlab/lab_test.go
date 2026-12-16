@@ -139,7 +139,7 @@ func judgeLab(dir string, secrets []string) []string {
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {
 		grace := int64(0) // the panel is no part of the answer path, so no probe may fail at all
 		if c.name == "primary" {
-			grace = int64(failover)
+			grace = availabilityGrace(int64(failover))
 		}
 		marks := d.rows("power/" + c.name + ".marks")
 		off, on := markTimes(marks)

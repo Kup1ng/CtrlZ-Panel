@@ -703,8 +703,9 @@ step_soak() {
       for n in node1 node2; do
         id=$(state_get "node_id_$n")
         # An answer the panel could not give (a session that ran out, a page that is not JSON) is a 0, which the judge counts; it
-        # must not end an hour of soak.
-        alive=$(api GET "/nodes/$id" | jq -r 'if .last_heartbeat_at then (((now - (.last_heartbeat_at | sub("\.[0-9]+";"") | sub("\+00:00$";"Z") | fromdateiso8601)) < 120) | if . then 1 else 0 end) else 0 end' 2>/dev/null) || alive=0
+        # must not end an hour of soak. The doubled backslashes are jq's own string escapes (the regex is \. and \+ once jq has
+        # read the literal); a single one does not compile, and the fallback below would hide that as a 0 on every row (P6O15-r2-1).
+        alive=$(api GET "/nodes/$id" | jq -r 'if .last_heartbeat_at then (((now - (.last_heartbeat_at | sub("\\.[0-9]+";"") | sub("\\+00:00$";"Z") | fromdateiso8601)) < 120) | if . then 1 else 0 end) else 0 end' 2>/dev/null) || alive=0
         printf '%s\t%s\t%s\n' "$t" "$n" "${alive:-0}" | out_append soak/heartbeat.tsv
       done
     fi
