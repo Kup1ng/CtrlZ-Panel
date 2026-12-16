@@ -64,7 +64,7 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 		}
 	}
 	if rs, err := restore.Load(restore.Path(e.Paths.Ops)); err == nil {
-		st.RestoreOpen = rs.FinishedAt == ""
+		// the end of the old volume's keep time only; whether the restore is open comes from the one rule below
 		if rs.PreRestore != "" && rs.StoppedAt != "" {
 			if t, err := time.Parse(time.RFC3339, rs.StoppedAt); err == nil {
 				if _, serr := os.Lstat(rs.PreRestore); serr == nil {
@@ -72,9 +72,9 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 				}
 			}
 		}
-	} else if !errors.Is(err, restore.ErrNoRestore) {
-		st.RestoreOpen = true // a restore.json that does not read keeps the restore open (the lock reads it the same way)
 	}
+	// One rule for the minute run, the lock and this row (P7B6-r2-2): a placeholder in finished_at keeps the restore open here as there.
+	st.RestoreOpen = e.restoreOpen()
 	rc, err := e.loadRecipients()
 	if err == nil {
 		st.Initialised = true

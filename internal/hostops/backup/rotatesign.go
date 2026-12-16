@@ -46,7 +46,7 @@ type settled struct {
 // settleSigner is the Resolve step of every catalog writer of this host. It runs inside the catalog lock, so it cannot meet a rotation
 // half way: it returns the key the chain's end needs. When sign.key.next is named by a key line, the rotation died (or is being resumed)
 // after its line, and the step finishes it: verify.pub first, so a crash between the two leaves nothing a second run cannot repeat, then
-// the rename. A sign.key.next that no key line names is left alone here (RotateSign removes it): it is not a key the chain asks for, and
+// the rename. A sign.key.next that no key line names, or that is torn, is left alone here (RotateSign removes it): it is not a key the chain asks for, and
 // a writer must never delete a private key on a guess.
 func (e *Env) settleSigner(tx *catalog.Tx) (*catalog.Signer, settled, error) {
 	var st settled
@@ -58,12 +58,19 @@ func (e *Env) settleSigner(tx *catalog.Tx) (*catalog.Signer, settled, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return cur, st, nil
 	}
+	// A file that is too big or does not parse is a torn write of RotateSign (a crash or a full disk between the exclusive create and the
+	// end of the write), and no key line can name it: the line is appended only after the file was written and synced. It is unnamed, so it
+	// is left alone here and RotateSign removes it; failing here would stop every catalog writer, and the command that repairs it, with a
+	// message that does not name the file (P7B6-r2-1).
+	if errors.Is(err, errOverCap) {
+		return cur, st, nil
+	}
 	if err != nil {
 		return nil, st, err
 	}
 	next, err := catalog.ParseSigner(b)
 	if err != nil {
-		return nil, st, err
+		return cur, st, nil
 	}
 	if cur.PublicBase64() == next.PublicBase64() {
 		// Cannot come from this code (the rename removes the file); a copy that was put there by hand is not a pending rotation.

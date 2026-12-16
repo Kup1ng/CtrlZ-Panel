@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0169_p7_backup_alert_close.sql
+# newest: 0170_p7_backup_alert_close_round2.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -121,4 +121,5 @@ b4b22fcbe31ac563cfa5e81af5d51a4efdeed3685fd693b7a54a29fea3d5d799  0139_p7_admin_
 522cf9061717c7d89332f6b57fa7d06b04dac75f2153f8ff0d92075d0f9cc4c6  0140_p7_admin_ops_functions.sql
 c4830a50e62adc043b62bc7b56adbe2441e446dff39b67e54649792db8b825cd  0141_p7_admin_ops_round3.sql
 cf9c2e13189ab862873fd1a46f0a20a97652c5e55dd6671f753f8e0b75fb172a  0142_p7_admin_ops_round4.sql
-94c2d5507e4f1d1cd8c355cdb9bcbed559e2a7087004339b5d72b72714a1b16a  0169_p7_backup_alert_close.sql
+99d651d88b599154e99bd675292a375ffe8011aee98f7ef3f390f66e06416b43  0169_p7_backup_alert_close.sql
+65fbcf404b4abc822929c727cee96336f8a1d79343cfc56c30e7a2787ad0a755  0170_p7_backup_alert_close_round2.sql

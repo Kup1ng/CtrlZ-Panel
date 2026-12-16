@@ -6,7 +6,7 @@ import (
 )
 
 // AlertKind is a kind of the worker's backup watch (9.5). The set is closed: an alert reaches the admin page, and the kinds are the
-// strings that migration 0169 teaches worker_alert_close.
+// strings that migrations 0169 and 0170 teach worker_alert_close.
 type AlertKind string
 
 // The alerts of the table of 9.5.

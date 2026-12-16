@@ -318,34 +318,63 @@ func (e *Env) gapOnce(ctx context.Context, w *catalog.Writer, rc *seal.Recipient
 	return wrote, err
 }
 
-// noteRecipients compares the hash of recipients.txt with the one the last run saw, notes a change with the fingerprints (9.3) and keeps
-// the new hash. The first run only keeps it. The hash moves only after the note went through: a note that could not be sent (the admin
-// container is down for an upgrade) is tried again by the next run, since the chained log must hold the change. recipients.pending names
-// the hash whose change time was already stamped, so a retry does not move the time the status row reports.
+// noteRecipients compares the hash of recipients.txt with the one the chained log last recorded (recipients.hash), notes every change with
+// the fingerprints (9.3) and moves that hash only after the note went through: a note that could not be sent (the admin container is down
+// for an upgrade) is tried again by the next run, since the chained log must hold the change. The first run only keeps the hash.
+//
+// recipients.pending names the newest hash whose change was stamped and not yet noted. It is what makes the log complete when the file
+// changes again while a note keeps failing: A to B to C, or A to B and back to A, is noted as A to B and then B to C (or B to A), one row
+// for every recipient set that backups were really encrypted to. A retry also keeps the time the status row reports, since the stamp is
+// written once per pending hash.
 func (e *Env) noteRecipients(ctx context.Context, rc *seal.Recipients) bool {
 	path := filepath.Join(e.Paths.Ops, "recipients.hash")
 	old, err := readSmall(path, 128)
 	cur := rc.Hash
-	if err == nil && strings.TrimSpace(string(old)) == cur {
+	pendingPath := filepath.Join(e.Paths.Ops, "recipients.pending")
+	pb, perr := readSmall(pendingPath, 128)
+	pending := ""
+	if perr == nil {
+		pending = strings.TrimSpace(string(pb))
+	}
+	if err == nil && strings.TrimSpace(string(old)) == cur && pending == "" {
 		return false
 	}
 	_ = os.MkdirAll(e.Paths.Ops, 0o700)
 	if err != nil {
 		// The first run, or a state file that was lost: nothing to compare.
 		_ = writeFileAtomic(path, []byte(cur+"\n"), 0o600)
+		_ = os.Remove(pendingPath)
 		return false
 	}
-	pendingPath := filepath.Join(e.Paths.Ops, "recipients.pending")
-	if p, perr := readSmall(pendingPath, 128); perr != nil || strings.TrimSpace(string(p)) != cur {
-		_ = writeFileAtomic(filepath.Join(e.Paths.Ops, "recipients.changed"), []byte(e.Now().UTC().Format(catalog.TimeLayout)+"\n"), 0o600)
-		_ = writeFileAtomic(pendingPath, []byte(cur+"\n"), 0o600)
+	last := strings.TrimSpace(string(old))
+	// step notes last to next and keeps next as the recorded hash; false means the note failed and the next run starts here again.
+	step := func(next string) bool {
+		if e.Note != nil {
+			if nerr := e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(last), "new": seal.Fingerprint(next)}); nerr != nil {
+				return false
+			}
+		}
+		_ = writeFileAtomic(path, []byte(next+"\n"), 0o600)
+		last = next
+		return true
 	}
-	if e.Note != nil {
-		if nerr := e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(strings.TrimSpace(string(old))), "new": seal.Fingerprint(cur)}); nerr != nil {
-			return true // the hash stays old: the next run sends the note again
+	if pending != "" && pending != last {
+		// The change to the pending hash was stamped by an earlier run and never reached the log.
+		if !step(pending) {
+			return true
 		}
 	}
-	_ = writeFileAtomic(path, []byte(cur+"\n"), 0o600)
+	_ = os.Remove(pendingPath)
+	if last == cur {
+		return true // the pending change was noted, and the file is back to what it was before it
+	}
+	if pending != cur {
+		_ = writeFileAtomic(filepath.Join(e.Paths.Ops, "recipients.changed"), []byte(e.Now().UTC().Format(catalog.TimeLayout)+"\n"), 0o600)
+	}
+	_ = writeFileAtomic(pendingPath, []byte(cur+"\n"), 0o600)
+	if !step(cur) {
+		return true // the hash stays old: the next run sends the note again
+	}
 	_ = os.Remove(pendingPath)
 	return true
 }

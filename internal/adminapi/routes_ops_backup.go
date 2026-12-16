@@ -103,8 +103,10 @@ func buildBackupView(rd backupRead) gen.BackupView {
 		facts.Status = &st
 	}
 	problems := opsrec.Problems(opsrec.Conditions(facts))
-	if facts.Status == nil && len(problems) == 0 {
-		// A fresh row nobody can read: the page says so and does not pretend the backups are fine.
+	if facts.Status == nil {
+		// A row nobody can read: the page says so and nothing else. Conditions holds backup_status_stale for such a row, whatever its age
+		// (P7B6-r1-18, so the worker raises it), which the page would show as "late": a state that blames a timer for a row that was
+		// written on time and is unreadable. The page has its own state for it (9.11), so the alert's folding is replaced, not added to.
 		problems = []opsrec.Problem{opsrec.ProblemReadingFailed}
 	}
 	for _, p := range problems {

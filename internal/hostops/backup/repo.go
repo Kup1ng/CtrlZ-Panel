@@ -205,6 +205,9 @@ func CleanTemp(root string, now time.Time, minAge time.Duration, dirs ...string)
 
 func isTemp(name string) bool { return strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") }
 
+// errOverCap marks a file over the cap of readSmall, so a caller that treats a bad file as absent can tell it from a failed read.
+var errOverCap = errors.New("over the size cap")
+
 func readSmall(path string, max int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -216,7 +219,7 @@ func readSmall(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("backup: %s is over %d bytes", filepath.Base(path), max)
+		return nil, fmt.Errorf("backup: %s is over %d bytes: %w", filepath.Base(path), max, errOverCap)
 	}
 	return b, nil
 }

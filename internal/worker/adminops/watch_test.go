@@ -264,7 +264,7 @@ func TestAFailedReadRaisesAndClosesNothing(t *testing.T) {
 }
 
 func TestEveryAlertKindOfTheTableIsAKindOfTheMigration(t *testing.T) {
-	// The migration teaches worker_alert_close these names (0169) except backup_recipients_changed, which only an ack ends; a kind the watch raises and ends itself, and not on the list, could never be closed.
+	// The migration teaches worker_alert_close these names (0169, 0170) except backup_recipients_changed, which only an ack ends; a kind the watch raises and ends itself, and not on the list, could never be closed.
 	want := []string{"backup_status_stale", "backup_wal_late", "backup_base_late", "backup_clickhouse_late", "backup_gap", "backup_no_recipient",
 		"backup_recipients_changed", "backup_verify_failed", "audit_chain_broken", "backup_no_offsite", "backup_offsite_late", "backup_disk",
 		"old_data_volume", "rehearsal_late", "upgrade_failed"}

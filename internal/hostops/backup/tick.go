@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
@@ -45,13 +46,11 @@ func (e *Env) Tick(ctx context.Context, wal *WALReport) error {
 	return errors.Join(errs...)
 }
 
-// restoreOpen is the rule of hostlock.RestoreOpen: restore.json without a finished_at, and one that does not read, keeps the restore open.
+// restoreOpen is hostlock.RestoreOpen itself, so the minute run and the lock cannot drift: restore.json without a finished_at that is a
+// time, and one that does not read or holds a placeholder, keeps the restore open (P7B6-r2-2).
 func (e *Env) restoreOpen() bool {
-	rs, err := restore.Load(restore.Path(e.Paths.Ops))
-	if err != nil {
-		return !errors.Is(err, restore.ErrNoRestore)
-	}
-	return rs.FinishedAt == ""
+	open, _ := hostlock.RestoreOpen(restore.Path(e.Paths.Ops))
+	return open
 }
 
 // statusDue paces the status row. A run that found something the watch must hear of at once (a conflict, a window event, a changed

@@ -67,7 +67,7 @@ var execPrograms = map[string]string{
 	"dpkg-query": "internal/hostexec runs it as root, with a fixed environment and from a closed list: asks which packages are installed (the refusal of a foreign container engine)",
 	"sh":         "internal/hostexec runs it as root, with a fixed environment and from a closed list: runs the release's own scripts, which are the only place a container runtime is named",
 	"touch":      "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
-	"mkfifo":     "the tests of internal/bundleroot, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
+	"mkfifo":     "the tests of internal/bundleroot, internal/hostops/backup, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
 }
 
 // execProgramFile narrows a program of execPrograms to the files that may start it (HA-r1-2): touch is the drop-in test's
@@ -82,7 +82,7 @@ var execProgramFile = map[string][]string{
 	"dpkg-query": {"internal/hostexec/hostexec.go"},
 	"sh":         {"internal/hostexec/hostexec.go"},
 	"touch":      {"internal/hub/hubtrust/nts_dropin_test.go"},
-	"mkfifo":     {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go"},
+	"mkfifo":     {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go", "internal/hostops/backup/review_r1_linux_test.go"},
 }
 
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
