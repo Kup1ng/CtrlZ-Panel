@@ -88,7 +88,7 @@ func bindErrorName(e hubv1.BindError) string {
 	return "none"
 }
 
-// p4bKey is what a Heartbeat says of the three fields that are written the moment they change and not at the pace of the rest (11):
+// p4bKey is what a Heartbeat says of the four fields that are written the moment they change and not at the pace of the rest (11):
 // bind_error, xray_upgrade, xray_version and the xray_down fault. An admin who asks for an upgrade, or changes a bind address, sees the result in seconds.
 // hasXrayDown says whether the Heartbeat reports that the node's Xray core is down (three ends in a row, or a rewrite that does not start).
 func hasXrayDown(h *hubv1.Heartbeat) bool {
