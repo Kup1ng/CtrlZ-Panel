@@ -1,0 +1,906 @@
+package vmlab
+
+import (
+	"fmt"
+	"net/netip"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Every function below is a verdict: text in, a list of problems out, empty when the lab behaved. None touches a file or
+// a machine.
+
+// ---- steps ----------------------------------------------------------------------------------------------------------
+
+// judgeSteps requires every step of 11.6 once, ok, in the order of the script, and the run inside its budget of four
+// hours. A step that the script skipped is a failure here: the harness never turns a part it could not run into a green.
+func judgeSteps(steps []stepRow, budgetSeconds int64) []string {
+	var p problems
+	pos := map[string]int{}
+	for i, s := range steps {
+		if _, dup := pos[s.Name]; dup {
+			p.add("steps", "%s appears twice", s.Name)
+		}
+		pos[s.Name] = i
+		if s.End < s.Start {
+			p.add("steps", "%s ends before it starts", s.Name)
+		}
+		if i > 0 && s.Start < steps[i-1].Start {
+			p.add("steps", "%s starts before the step above it", s.Name)
+		}
+	}
+	last := -1
+	for _, name := range stepOrder {
+		i, ok := pos[name]
+		if !ok {
+			p.add("steps", "the step %s was never run", name)
+			continue
+		}
+		if i < last {
+			p.add("steps", "the step %s ran out of its order", name)
+		}
+		last = i
+		if st := steps[i].Status; st != "ok" {
+			p.add("steps", "the step %s ended %q", name, st)
+		}
+	}
+	if len(steps) > 0 {
+		first, end := steps[0].Start, steps[0].End
+		for _, s := range steps {
+			end = max(end, s.End)
+		}
+		if end-first > budgetSeconds {
+			p.add("steps", "the run took %d minutes, the budget is %d", (end-first)/60, budgetSeconds/60)
+		}
+	}
+	return p
+}
+
+// ---- no egress (11.5) ----------------------------------------------------------------------------------------------
+
+// egressRule is one line of allow.tsv: a destination the lab configuration gave a node on purpose (a configured
+// upstream, an Xray outbound). The script writes it from the same variables that configure the node, so the rule and the
+// configuration cannot drift.
+type egressRule struct {
+	Role  string
+	Proto string
+	Port  int
+	Dst   netip.Addr
+}
+
+// parseAllow reads outside/allow.tsv. Only a node has a row (the panel with its sources cut and the client have no
+// allowed destination at all, 11.5), and a row is one address and one port: a range or a wildcard would let the test pass
+// by allowing what it exists to find.
+func parseAllow(text string) ([]egressRule, []string) {
+	var out []egressRule
+	var p problems
+	for _, r := range tsvRows(text) {
+		if len(r) != 4 {
+			p.add("allow", "a row has %d fields, want role, proto, port, address", len(r))
+			continue
+		}
+		role, proto := r[0], strings.ToLower(r[1])
+		port, err := strconv.Atoi(r[2])
+		a, aerr := netip.ParseAddr(r[3])
+		switch {
+		case role != "node1" && role != "node2":
+			p.add("allow", "a destination is allowed for %q, and only a node may have one", role)
+		case proto != "tcp" && proto != "udp":
+			p.add("allow", "protocol %q is not tcp or udp", proto)
+		case err != nil || port < 1 || port > 65535:
+			p.add("allow", "port %q is not one port", r[2])
+		case aerr != nil || a.IsUnspecified() || a.IsMulticast():
+			p.add("allow", "%q is not one unicast address", r[3])
+		default:
+			out = append(out, egressRule{Role: role, Proto: proto, Port: port, Dst: a.Unmap()})
+		}
+	}
+	return out, p
+}
+
+// canary destinations: documentation addresses (RFC 5737 and RFC 3849) no real network routes. The client sends one packet
+// to each at the start and the end of the run, so a log that is empty because the capture died fails instead of passing.
+var (
+	canaryDst4 = netip.MustParseAddr("192.0.2.1")
+	canaryDst6 = netip.MustParseAddr("2001:db8::1")
+)
+
+func isCanary(d dropRec) bool { return d.Dst == canaryDst4 || d.Dst == canaryDst6 }
+
+// judgeNoEgress is the table of 11.5. recs are the packets the outside link logged, roles map each lab address to its
+// machine, roots are the addresses of the root hints. A record before the window opened (the boot of the machines, whose
+// base image has its own timers) or after it closed (their power-off) is not judged; the canaries are, see judgeCanaries.
+//
+// The table, as code: the panel with all sources cut may send nothing to any address that is not a lab machine; the client
+// likewise; a node may send TCP or UDP 53 to a root hint (the live-root test, T-357) and to the addresses its
+// configuration names. Anything else is a packet the product let out.
+func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRule, roots []netip.Addr, from, to float64) []string {
+	var p problems
+	rootSet := map[netip.Addr]bool{}
+	for _, a := range roots {
+		rootSet[a] = true
+	}
+	if n := countV4(roots); n < 13 {
+		p.add("egress", "the root hints hold %d IPv4 addresses, a real file holds 13: the table would allow too little to mean anything", n)
+	}
+	for _, d := range recs {
+		if d.At < from || d.At > to || isCanary(d) {
+			continue
+		}
+		role, ok := roles[d.Src]
+		if !ok {
+			p.add("egress", "a packet from %s, which is no machine of the lab, left: %s", d.Src, d)
+			continue
+		}
+		if (role == roleNode1 || role == roleNode2) && nodeMayReach(role, d, rootSet, allow) {
+			continue
+		}
+		p.add("egress", "the %s sent a packet outside the table of 11.5: %s", role, d)
+	}
+	return p
+}
+
+func nodeMayReach(role string, d dropRec, roots map[netip.Addr]bool, allow []egressRule) bool {
+	if (d.Proto == "tcp" || d.Proto == "udp") && d.Port == 53 && roots[d.Dst] {
+		return true
+	}
+	for _, r := range allow {
+		if r.Role == role && r.Proto == d.Proto && r.Port == d.Port && r.Dst == d.Dst {
+			return true
+		}
+	}
+	return false
+}
+
+func countV4(as []netip.Addr) int {
+	n := 0
+	for _, a := range as {
+		if a.Is4() {
+			n++
+		}
+	}
+	return n
+}
+
+// judgeCanaries requires one canary from the client inside each canary step. Without it a silent log proves nothing: the
+// capture, the nft rule and the journal reader may all have stopped.
+func judgeCanaries(recs []dropRec, steps []stepRow, roles map[netip.Addr]string) []string {
+	var p problems
+	for _, name := range []string{"canary-start", "canary-end"} {
+		s, ok := stepByName(steps, name)
+		if !ok {
+			p.add("canary", "the step %s is missing", name)
+			continue
+		}
+		found := false
+		for _, d := range recs {
+			if isCanary(d) && roles[d.Src] == roleClient && d.At >= float64(s.Start-1) && d.At <= float64(s.End+30) {
+				found = true
+			}
+		}
+		if !found {
+			p.add("canary", "the packet the client sent to a documentation address in %s never reached the log of the outside link: the log cannot be trusted to be empty", name)
+		}
+	}
+	return p
+}
+
+// ---- install --check on a fake system (11.6, 9.3 step 1) ----------------------------------------------------------
+
+// checkRefusedCode is the exit code of `ctrlz-host install --check` on a system that is not Ubuntu 24.04 (9.7 as built).
+const checkRefusedCode = 21
+
+// checkCase is what the script keeps of one `install --check`: its exit code, its output, and a hash of the host's files
+// before and after.
+type checkCase struct {
+	RC            string
+	Out           string
+	Before, After string
+}
+
+// judgeCheckRefusal says whether the check refused with its code, with a reason, and touched nothing.
+func judgeCheckRefusal(name string, c checkCase) []string {
+	var p problems
+	if strings.TrimSpace(c.RC) != strconv.Itoa(checkRefusedCode) {
+		p.add("check", "%s: exit code %q, want %d", name, strings.TrimSpace(c.RC), checkRefusedCode)
+	}
+	if strings.TrimSpace(c.Out) == "" {
+		p.add("check", "%s: the refusal printed no reason", name)
+	}
+	b, a := strings.TrimSpace(c.Before), strings.TrimSpace(c.After)
+	if b == "" || a == "" {
+		p.add("check", "%s: no snapshot of the host before or after, so no change can be ruled out", name)
+	} else if b != a {
+		p.add("check", "%s: the refused check changed files on the host", name)
+	}
+	return p
+}
+
+// ---- install ---------------------------------------------------------------------------------------------------------
+
+// judgeInstall reads install/first.tsv (host, rc) and install/repeat.tsv (case, rc, healthy): the first install of the
+// panel and both nodes ended 0, and an install again over a killed run and over a stopped service ended 0 with the stack
+// healthy afterwards.
+func judgeInstall(first, repeat [][]string) []string {
+	var p problems
+	got := map[string]bool{}
+	for _, r := range first {
+		if len(r) != 2 {
+			p.add("install", "a row of first.tsv has %d fields, want 2", len(r))
+			continue
+		}
+		got[r[0]] = true
+		if r[1] != "0" {
+			p.add("install", "the install of %s ended %s", r[0], r[1])
+		}
+	}
+	for _, h := range []string{rolePanel, roleNode1, roleNode2} {
+		if !got[h] {
+			p.add("install", "no install of %s is recorded", h)
+		}
+	}
+	cases := map[string]bool{}
+	for _, r := range repeat {
+		if len(r) != 3 {
+			p.add("install", "a row of repeat.tsv has %d fields, want 3", len(r))
+			continue
+		}
+		cases[r[0]] = true
+		if r[1] != "0" {
+			p.add("install", "the install again over %s ended %s", r[0], r[1])
+		}
+		if r[2] != "1" {
+			p.add("install", "the stack was not healthy after the install again over %s", r[0])
+		}
+	}
+	for _, c := range []string{"killed-run", "stopped-service"} {
+		if !cases[c] {
+			p.add("install", "the install again over %s was not run", c)
+		}
+	}
+	return p
+}
+
+// ---- IPv6 -------------------------------------------------------------------------------------------------------------
+
+// judgeIPv6 reads ipv6.tsv rows (phase, target, rc, http code): the panel's page and 9443 fetched from the client over
+// IPv6, and again after the neighbour entries were gone. The row ("neighbours", "expired", "0") proves the entries were
+// gone, so the second fetch is the one that needs a new neighbour solicitation.
+func judgeIPv6(rows [][]string) []string {
+	var p problems
+	ok := map[string]bool{}
+	expired := false
+	for _, r := range rows {
+		if len(r) != 4 {
+			p.add("ipv6", "a row has %d fields, want 4", len(r))
+			continue
+		}
+		if r[0] == "neighbours" && r[1] == "expired" {
+			expired = r[2] == "0" && r[3] == "0"
+			continue
+		}
+		if r[2] == "0" && r[3] == "200" {
+			ok[r[0]+"/"+r[1]] = true
+		} else {
+			p.add("ipv6", "%s %s: rc %s, http %s", r[0], r[1], r[2], r[3])
+		}
+	}
+	for _, ph := range []string{"fresh", "after-expiry"} {
+		for _, t := range []string{"panel", "9443"} {
+			if !ok[ph+"/"+t] {
+				p.add("ipv6", "no good fetch of %s over IPv6 in the phase %s", t, ph)
+			}
+		}
+	}
+	if !expired {
+		p.add("ipv6", "nothing shows that the neighbour entries were gone before the second fetch")
+	}
+	return p
+}
+
+// ---- L13 end to end -----------------------------------------------------------------------------------------------
+
+// judgeL13 is the end-to-end case of SC 8a.11 L13 on a node that server.sh installed: while a flood of other queries hits
+// the node's DNS_IP, the queries L13 names (the apex NS and ns1) still get an answer on UDP and on TCP. l13.tsv rows are
+// (transport, rcode, answered 0|1); the flood file says how much was sent.
+func judgeL13(rows [][]string, flood string) []string {
+	var p problems
+	per := map[string]int{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("l13", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		per[r[0]]++
+		if r[1] != "NOERROR" || r[2] != "1" {
+			p.add("l13", "a %s query L13 names was not answered (%s, answered=%s) during the flood", r[0], r[1], r[2])
+		}
+	}
+	for _, t := range []string{"udp", "tcp"} {
+		if per[t] < 20 {
+			p.add("l13", "only %d %s queries were made during the flood, want 20", per[t], t)
+		}
+	}
+	sent := 0
+	for _, l := range strings.Split(flood, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "sent="); ok {
+			sent, _ = strconv.Atoi(v)
+		}
+	}
+	if sent < 2000 {
+		p.add("l13", "the flood sent %d queries, want at least 2000: a flood that never came proves nothing", sent)
+	}
+	return p
+}
+
+// ---- protocols ---------------------------------------------------------------------------------------------------------
+
+// judgeProtocols reads protocols.tsv rows (protocol, rcode, answer): each of the five answered NOERROR with the
+// address the lab's test name carries.
+func judgeProtocols(rows [][]string, want string) []string {
+	var p problems
+	got := map[string]bool{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("protocols", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		if r[1] != "NOERROR" || r[2] != want {
+			p.add("protocols", "%s answered %s %q, want NOERROR %q", r[0], r[1], r[2], want)
+			continue
+		}
+		got[r[0]] = true
+	}
+	for _, pr := range protocols {
+		if !got[pr] {
+			p.add("protocols", "no good answer over %s from the client", pr)
+		}
+	}
+	return p
+}
+
+// ---- listeners (T-005) --------------------------------------------------------------------------------------------
+
+// listener is one line of `ss -lntuH`, off loopback.
+type listener struct {
+	Proto string
+	Addr  string // "" for a wildcard
+	Port  int
+}
+
+var reZone = regexp.MustCompile(`%.*$`)
+
+// parseSS reads `ss -lntuH` and drops loopback. A wildcard local address (0.0.0.0, [::], *) has Addr "".
+func parseSS(text string) ([]listener, []string) {
+	var out []listener
+	var p []string
+	for _, l := range strings.Split(text, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 0 {
+			continue
+		}
+		if len(f) < 5 || (f[0] != "tcp" && f[0] != "udp") {
+			p = append(p, fmt.Sprintf("listeners: a line of ss cannot be read: %q", l))
+			continue
+		}
+		local := f[4]
+		i := strings.LastIndex(local, ":")
+		if i < 0 {
+			p = append(p, fmt.Sprintf("listeners: %q has no port", local))
+			continue
+		}
+		port, err := strconv.Atoi(local[i+1:])
+		host := strings.Trim(reZone.ReplaceAllString(local[:i], ""), "[]")
+		if err != nil {
+			p = append(p, fmt.Sprintf("listeners: %q has no port", local))
+			continue
+		}
+		if host == "*" || host == "0.0.0.0" || host == "::" {
+			out = append(out, listener{Proto: f[0], Port: port})
+			continue
+		}
+		a, err := netip.ParseAddr(host)
+		if err != nil {
+			p = append(p, fmt.Sprintf("listeners: %q is not an address", host))
+			continue
+		}
+		if a.IsLoopback() {
+			continue
+		}
+		out = append(out, listener{Proto: f[0], Addr: a.Unmap().String(), Port: port})
+	}
+	return out, p
+}
+
+// listenerPlan is listeners/expect.tsv: rows (node, proto, address, port) the lab configuration says a node listens on.
+type listenerPlan map[string][][3]string // node -> (proto, addr, port)
+
+func parsePlan(rows [][]string) (listenerPlan, []string) {
+	plan := listenerPlan{}
+	var p []string
+	for _, r := range rows {
+		if len(r) != 4 {
+			p = append(p, "listeners: a row of expect.tsv has the wrong number of fields")
+			continue
+		}
+		if _, err := strconv.Atoi(r[3]); err != nil {
+			p = append(p, "listeners: a port of expect.tsv is not a number")
+			continue
+		}
+		plan[r[0]] = append(plan[r[0]], [3]string{r[1], r[2], r[3]})
+	}
+	return plan, p
+}
+
+// judgePlan guards the plan itself: a plan the script weakened would pass any machine. The spec fixes the floor: on the
+// node's DNS_IP TCP 53, 443 and 853, UDP 53, 443 and 853, and SSH on every address.
+func judgePlan(plan listenerPlan, node, dnsIP string) []string {
+	var p problems
+	have := map[string]bool{}
+	for _, e := range plan[node] {
+		have[e[0]+"/"+e[1]+"/"+e[2]] = true
+	}
+	for _, pr := range []string{"tcp", "udp"} {
+		for _, port := range []string{"53", "443", "853"} {
+			if !have[pr+"/"+dnsIP+"/"+port] {
+				p.add("listeners", "the plan of %s leaves out %s %s on its DNS_IP", node, pr, port)
+			}
+		}
+	}
+	return p
+}
+
+// allowedBare are the listeners any lab node may have besides the plan: SSH on every address, and the DHCP clients.
+func allowedBare(l listener) bool {
+	switch {
+	case l.Proto == "tcp" && l.Port == 22 && l.Addr == "":
+		return true
+	case l.Proto == "udp" && (l.Port == 68 || l.Port == 546) && l.Addr == "":
+		return true
+	}
+	return false
+}
+
+// judgeSS is the node half of T-005: ss shows every planned listener, and nothing else off loopback but SSH and the
+// DHCP client. A planned listener that is missing is a service that is not up; an extra one is a port the product opened
+// that the plan does not know.
+func judgeSS(node string, ss []listener, plan [][3]string) []string {
+	var p problems
+	want := map[string]bool{}
+	for _, e := range plan {
+		want[e[0]+"/"+e[1]+"/"+e[2]] = true
+	}
+	seen := map[string]bool{}
+	for _, l := range ss {
+		key := l.Proto + "/" + l.Addr + "/" + strconv.Itoa(l.Port)
+		seen[key] = true
+		if !want[key] && !allowedBare(l) {
+			p.add("listeners", "%s listens on %s %s port %d, which the plan does not name", node, l.Proto, orWild(l.Addr), l.Port)
+		}
+	}
+	for k := range want {
+		if !seen[k] {
+			p.add("listeners", "%s does not listen on %s", node, k)
+		}
+	}
+	return p
+}
+
+func orWild(a string) string {
+	if a == "" {
+		return "every address"
+	}
+	return a
+}
+
+// judgeScan is the client half of T-005: a TCP connect to every port of each node address finds exactly the planned TCP
+// ports, plus SSH on every scanned address. rows are (addr, port) of open ports and ("scanned", addr, count).
+func judgeScan(node string, rows [][]string, plan [][3]string, own []string) []string {
+	var p problems
+	scanned := map[string]bool{}
+	open := map[string]bool{}
+	for _, r := range rows {
+		switch {
+		case len(r) == 3 && r[0] == "scanned":
+			if r[2] == "65535" {
+				scanned[r[1]] = true
+			} else {
+				p.add("scan", "%s: %s was scanned on %s ports, want 65535", node, r[1], r[2])
+			}
+		case len(r) == 2:
+			open[r[0]+"/"+r[1]] = true
+		default:
+			p.add("scan", "%s: a row has the wrong shape", node)
+		}
+	}
+	want := map[string]bool{}
+	addrs := map[string]bool{}
+	for _, a := range own {
+		addrs[a] = true
+	}
+	for _, e := range plan {
+		addrs[e[1]] = true
+		if e[0] == "tcp" {
+			want[e[1]+"/"+e[2]] = true
+		}
+	}
+	for a := range addrs {
+		want[a+"/22"] = true
+		if !scanned[a] {
+			p.add("scan", "%s: the address %s was never scanned", node, a)
+		}
+	}
+	for k := range open {
+		if !want[k] {
+			p.add("scan", "%s: %s is open and the plan does not name it", node, k)
+		}
+	}
+	for k := range want {
+		if !open[k] {
+			p.add("scan", "%s: %s is in the plan and was not found open", node, k)
+		}
+	}
+	return p
+}
+
+// ---- host filter (T-005, 7.5) ---------------------------------------------------------------------------------------
+
+// judgeHostFilter reads hostfilter.tsv rows (phase, fault present 0|1, seconds): no fault before, the fault raised after a
+// foreign drop rule within the agent's period plus the hub's beat, and cleared after the rule was removed.
+func judgeHostFilter(rows [][]string) []string {
+	var p problems
+	want := []struct {
+		phase   string
+		present string
+	}{{"before", "0"}, {"rule", "1"}, {"removed", "0"}}
+	got := map[string][]string{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("hostfilter", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		got[r[0]] = r
+	}
+	for _, w := range want {
+		r, ok := got[w.phase]
+		if !ok {
+			p.add("hostfilter", "the phase %s was not recorded", w.phase)
+			continue
+		}
+		if r[1] != w.present {
+			p.add("hostfilter", "in the phase %s the host_filter fault was %s, want %s", w.phase, r[1], w.present)
+		}
+		if secs, err := strconv.Atoi(r[2]); err != nil || secs < 0 || secs > 15*60 {
+			p.add("hostfilter", "the phase %s took %q seconds, want at most 900 (10 minute check and one beat)", w.phase, r[2])
+		}
+	}
+	return p
+}
+
+// ---- small named checks ----------------------------------------------------------------------------------------------
+
+// judgeNamedOK reads rows (name, ok|fail) and requires each name of want to be ok.
+func judgeNamedOK(verdict string, rows [][]string, want []string) []string {
+	var p problems
+	got := map[string]string{}
+	for _, r := range rows {
+		if len(r) != 2 {
+			p.add(verdict, "a row has %d fields, want 2", len(r))
+			continue
+		}
+		got[r[0]] = r[1]
+	}
+	for _, n := range want {
+		switch got[n] {
+		case "ok":
+		case "":
+			p.add(verdict, "%s was not recorded", n)
+		default:
+			p.add(verdict, "%s: %s", n, got[n])
+		}
+	}
+	return p
+}
+
+// judgeImports reads import.tsv rows (kind, version, state): each importable kind is staged or active, and each reserved
+// kind is refused (1.2).
+func judgeImports(rows [][]string) []string {
+	var p problems
+	got := map[string][]string{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("import", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		got[r[0]] = r
+	}
+	for _, k := range importedKinds {
+		r, ok := got[k]
+		if !ok {
+			p.add("import", "the kind %s was not imported", k)
+			continue
+		}
+		if v, err := strconv.Atoi(r[1]); err != nil || v <= 0 {
+			p.add("import", "the kind %s has the version %q", k, r[1])
+		}
+		if r[2] != "active" && r[2] != "staged" {
+			p.add("import", "the kind %s is %s after its import", k, r[2])
+		}
+	}
+	for _, k := range refusedKinds {
+		r, ok := got[k]
+		if !ok {
+			p.add("import", "the reserved kind %s was not tried", k)
+			continue
+		}
+		if r[2] != "refused" {
+			p.add("import", "the reserved kind %s was %s, it must be refused", k, r[2])
+		}
+	}
+	return p
+}
+
+// judgeRotation reads rotation.tsv rows (host, version before, version after) and rotation-refusals.tsv rows (case, rc,
+// changed): every host moved to a higher root, and the two refusals of 11.4 changed nothing.
+func judgeRotation(rows, refusals [][]string) []string {
+	var p problems
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("rotation", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		b, e1 := strconv.Atoi(r[1])
+		a, e2 := strconv.Atoi(r[2])
+		if e1 != nil || e2 != nil {
+			p.add("rotation", "%s: a version is not a number", r[0])
+			continue
+		}
+		seen[r[0]] = true
+		if a <= b {
+			p.add("rotation", "%s: the root went from %d to %d, it must go up", r[0], b, a)
+		}
+	}
+	for _, h := range []string{rolePanel, roleNode1, roleNode2} {
+		if !seen[h] {
+			p.add("rotation", "no root version is recorded for %s", h)
+		}
+	}
+	cases := map[string]bool{}
+	for _, r := range refusals {
+		if len(r) != 3 {
+			p.add("rotation", "a refusal row has %d fields, want 3", len(r))
+			continue
+		}
+		cases[r[0]] = true
+		if r[1] == "0" {
+			p.add("rotation", "%s was accepted, it must be refused", r[0])
+		}
+		if r[2] != "0" {
+			p.add("rotation", "%s changed something although it was refused", r[0])
+		}
+	}
+	for _, c := range []string{"rotate-missing-option", "install-without-host-key"} {
+		if !cases[c] {
+			p.add("rotation", "the refusal %s was not tried", c)
+		}
+	}
+	return p
+}
+
+// judgeUnbound reads unbound.tsv rows (case, rc, version before, version after, answers 0|1): an upgrade that moved the
+// version and still answers, and a forced failure that ended non-zero with the older packages back and answering.
+func judgeUnbound(rows [][]string) []string {
+	var p problems
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if len(r) != 5 {
+			p.add("unbound", "a row has %d fields, want 5", len(r))
+			continue
+		}
+		seen[r[0]] = true
+		if r[4] != "1" {
+			p.add("unbound", "%s: the node did not answer after the step", r[0])
+		}
+		switch r[0] {
+		case "upgrade":
+			if r[1] != "0" {
+				p.add("unbound", "the upgrade ended %s", r[1])
+			}
+			if r[2] == r[3] {
+				p.add("unbound", "the upgrade left the version at %s", r[3])
+			}
+		default: // every other case is a forced failure
+			if r[1] == "0" {
+				p.add("unbound", "%s ended 0, a forced failure must not succeed", r[0])
+			}
+			if r[2] != r[3] {
+				p.add("unbound", "%s: the version is %s after a rollback, it was %s before", r[0], r[3], r[2])
+			}
+		}
+	}
+	for _, c := range []string{"upgrade", "rollback"} {
+		if !seen[c] {
+			p.add("unbound", "the case %s was not run", c)
+		}
+	}
+	return p
+}
+
+// ---- availability ---------------------------------------------------------------------------------------------------
+
+// judgeAvailability reads a series of probes taken while a machine was off. off and on are the Unix seconds the machine
+// was powered off and on. Every probe at or after off+grace and before on must be NOERROR, at least one such probe must
+// exist at every maxGap seconds (a prober that died is no proof), and after on the answers must be good again within
+// recover seconds.
+func judgeAvailability(verdict string, pr []probe, off, on, grace, maxGap, back int64, want string) []string {
+	var p problems
+	if on <= off || on-off < grace+maxGap {
+		p.add(verdict, "the machine was off for %d seconds, too short to judge", on-off)
+		return p
+	}
+	var prev = off + grace
+	bad := 0
+	for _, x := range pr {
+		if x.At < off+grace || x.At >= on {
+			continue
+		}
+		if x.At-prev > maxGap {
+			p.add(verdict, "no probe between %d and %d seconds after the power-off: the prober was silent", prev-off, x.At-off)
+		}
+		prev = x.At
+		if x.Rcode != "NOERROR" || x.Answer != want {
+			bad++
+		}
+	}
+	if on-prev > maxGap {
+		p.add(verdict, "no probe in the last %d seconds before the machine came back", on-prev)
+	}
+	if bad > 0 {
+		p.add(verdict, "%d probes failed while the machine was off, after the grace of %d seconds", bad, grace)
+	}
+	recovered := false
+	for _, x := range pr {
+		if x.At >= on && x.At <= on+back && x.Rcode == "NOERROR" && x.Answer == want {
+			recovered = true
+		}
+	}
+	if !recovered {
+		p.add(verdict, "no good answer within %d seconds after the machine came back", back)
+	}
+	return p
+}
+
+// judgeReboot reads reboot.tsv rows (vm, boot id before, boot id after, seconds until ssh, services ok 0|1).
+func judgeReboot(rows [][]string) []string {
+	var p problems
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if len(r) != 5 {
+			p.add("reboot", "a row has %d fields, want 5", len(r))
+			continue
+		}
+		seen[r[0]] = true
+		if r[1] == "" || r[2] == "" || r[1] == r[2] {
+			p.add("reboot", "%s: the boot id did not change, so the machine never rebooted", r[0])
+		}
+		if s, err := strconv.Atoi(r[3]); err != nil || s < 0 || s > 600 {
+			p.add("reboot", "%s: back after %q seconds, want at most 600", r[0], r[3])
+		}
+		if r[4] != "1" {
+			p.add("reboot", "%s: its services were not up after the reboot", r[0])
+		}
+	}
+	for _, v := range allRoles {
+		if !seen[v] {
+			p.add("reboot", "%s was not rebooted", v)
+		}
+	}
+	return p
+}
+
+var reDoctorFail = regexp.MustCompile(`(?i)\b(fail|failed|error)\b`)
+
+// judgeDoctor reads the exit code and the output of `ctrlz doctor`: it exits 0, it printed its rows, and no row says
+// failed.
+func judgeDoctor(rc, out string) []string {
+	var p problems
+	if strings.TrimSpace(rc) != "0" {
+		p.add("doctor", "ctrlz doctor exited %q", strings.TrimSpace(rc))
+	}
+	lines := 0
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		lines++
+		if reDoctorFail.MatchString(l) {
+			p.add("doctor", "a row failed: %s", strings.TrimSpace(l))
+		}
+	}
+	if lines < 8 {
+		p.add("doctor", "the output has %d rows, 9.4 lists more than 8 checks", lines)
+	}
+	return p
+}
+
+// judgeSoak is the 60 minute run: the step lasted its minutes, probes ran all the way with no gap over 60 seconds and
+// none failed, and every node was alive at every minute of the panel's view.
+func judgeSoak(s stepRow, minutes int, pr []probe, beats [][]string, want string) []string {
+	var p problems
+	need := int64(minutes) * 60
+	if s.End-s.Start < need-5 {
+		p.add("soak", "the soak lasted %d seconds, want %d", s.End-s.Start, need)
+	}
+	if len(pr) == 0 {
+		p.add("soak", "no probe was made")
+		return p
+	}
+	if pr[0].At > s.Start+60 || pr[len(pr)-1].At < s.End-60 {
+		p.add("soak", "the probes do not span the whole soak")
+	}
+	failed := 0
+	for i, x := range pr {
+		if x.Rcode != "NOERROR" || x.Answer != want {
+			failed++
+		}
+		if i > 0 && x.At-pr[i-1].At > 60 {
+			p.add("soak", "no probe for %d seconds at %d seconds into the soak", x.At-pr[i-1].At, pr[i-1].At-s.Start)
+		}
+	}
+	if failed > 0 {
+		p.add("soak", "%d of %d probes failed", failed, len(pr))
+	}
+	if len(beats) < minutes-2 {
+		p.add("soak", "%d heartbeat rows, want about %d (one a minute)", len(beats), minutes)
+	}
+	for _, r := range beats {
+		if len(r) != 3 {
+			p.add("soak", "a heartbeat row has %d fields, want 3", len(r))
+			continue
+		}
+		if r[2] != "1" {
+			p.add("soak", "%s was not alive at %s", r[1], r[0])
+		}
+	}
+	return p
+}
+
+// ---- secrets ---------------------------------------------------------------------------------------------------------
+
+var rePrivateKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+
+// judgeNoSecrets scans the text of every collected file (name -> text) for a secret value the script knew (the
+// bootstrap password, an enrolment token, a TOTP seed) and for a private key. The list itself lives outside the log
+// directory. A value under 8 characters is refused as a list entry, because it would match anything.
+func judgeNoSecrets(files map[string]string, secrets []string) []string {
+	var p problems
+	if len(secrets) == 0 {
+		p.add("secrets", "the list of secret values is empty: nothing was checked")
+	}
+	for _, s := range secrets {
+		if len(s) < 8 {
+			p.add("secrets", "a value of the secret list is shorter than 8 characters and would match anything")
+		}
+	}
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		t := files[n]
+		if rePrivateKey.MatchString(t) {
+			p.add("secrets", "%s holds a private key", n)
+		}
+		for _, s := range secrets {
+			if len(s) >= 8 && strings.Contains(t, s) {
+				p.add("secrets", "%s holds a secret value of the lab", n)
+				break
+			}
+		}
+	}
+	return p
+}
