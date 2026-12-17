@@ -29,6 +29,7 @@ type Tx interface {
 	CatalogRevisionInsert(r store.CatalogRevisionNew) (uuid.UUID, error)
 	CatalogRevisionGet(id uuid.UUID) (store.CatalogRevision, bool, error)
 	CatalogRevisionsOf(source string, limit int) ([]store.CatalogRevision, error)
+	CatalogRevisionInState(source, state string) (store.CatalogRevision, bool, error)
 	CatalogRevisionsByState(state string, limit int) ([]store.CatalogRevision, error)
 	CatalogRevisionBody(id uuid.UUID) ([]byte, bool, error)
 	CatalogRevisionSetState(id uuid.UUID, state string, reasons []string, by uuid.UUID) (bool, error)

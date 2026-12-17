@@ -55,8 +55,6 @@
     "user_password_reissue": "One-time password issued again",
     "profile_unlock_admin": "Profile unlocked",
     "endpoint_hold": "Endpoint hold changed",
-    "claim_approve": "Address claim approved",
-    "claim_unapprove": "Approval taken back",
     "claim_lift": "Suspension lifted",
     "claim_suspend": "Address claim suspended"
   },
@@ -390,10 +388,9 @@
   },
   "claims": {
     "title": "IP claims",
-    "subtitle": "Claims wider than one address that wait for a person, and suspended ones",
+    "subtitle": "Every address claim of every account, and the suspended ones",
     "tabs": {
       "label": "Claims",
-      "waiting": "Waiting",
       "suspended": "Suspended",
       "all": "All"
     },
@@ -415,7 +412,6 @@
       "suspended": "Suspended",
       "released": "Released"
     },
-    "approved": "Approved",
     "overlaps": "Overlaps another account",
     "source": {
       "link": "Link",
@@ -426,26 +422,12 @@
       "ddns": "Dynamic DNS"
     },
     "unproven": "Not proven",
-    "approve": {
-      "row": "Approve {cidr}",
-      "action": "Approve",
-      "title": "Approve the claim",
-      "confirm": "Approve",
-      "text": "Approving <tech>{cidr}</tech> of <tech>{phone}</tech> proves nothing: the user still has to take the claim with evidence. It only lets a range this wide pass."
-    },
-    "unapprove": {
-      "row": "Take back the approval of {cidr}",
-      "action": "Take back",
-      "title": "Take back the approval",
-      "confirm": "Take back",
-      "text": "The approval of <tech>{cidr}</tech> of <tech>{phone}</tech> is cleared. A claim that is already proven cannot be cleared: suspend it instead."
-    },
     "lift": {
       "row": "Lift the suspension of {cidr}",
       "action": "Lift",
       "title": "Lift the suspension",
       "confirm": "Lift",
-      "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> goes back to waiting for proof, never straight to active: another account may hold the address now."
+      "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> is released, not made active again: another account may hold the address now, so the account proves it again with its Endpoint link."
     },
     "suspend": {
       "action": "Suspend {count, plural, one {# claim} other {# claims}}",
@@ -464,17 +446,13 @@
       "invalid": "This is not an account id."
     },
     "empty": {
-      "waiting": {
-        "title": "No claim is waiting",
-        "text": "Wide claims that need a person appear here."
-      },
       "suspended": {
         "title": "No claim is suspended",
         "text": "Suspended claims appear here."
       },
       "all": {
         "title": "No claim yet",
-        "text": "Every address claim of every account appears here, and an approval can be taken back from here."
+        "text": "Every address claim of every account appears here."
       }
     }
   },

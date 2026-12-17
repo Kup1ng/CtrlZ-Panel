@@ -288,11 +288,20 @@ func (t Tx) PurgeSeqSet() (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
-const qAccountPurgeOpen = `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at) VALUES ($1, 'all', $2, 'account', $3)
+// The purge is opened once for each ending of the account. A purge row of the tenant that was raised since its deleted_at is the proof: it
+// may be open, masked or done, and it counts until the 30-day sweep (PurgesDeleteDone) removes it. Without the proof an account held for
+// longer than the sweep (an admin hold during a dispute) would have no purge row left when the hold ends, and the erasure record, which
+// finishes only by reading the account purge, would stay open for good (P7B2F-r2-2). A purge raised before deleted_at belongs to an earlier
+// ending of the same tenant (a restore brought it back) and does not count. The caller asks for a deleting tenant, so its row is there.
+const qAccountPurgeOpen = `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at)
+SELECT $1::uuid, 'all', $2::timestamptz, 'account', $3::timestamptz
+WHERE NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges p JOIN ctrlz.tenants t ON t.id = p.tenant_id
+                   WHERE p.tenant_id = $1::uuid AND p.reason = 'account' AND p.raised_at >= COALESCE(t.deleted_at, '-infinity'::timestamptz))
 ON CONFLICT (tenant_id, endpoint_id, scope, reason) WHERE masked_at IS NULL DO NOTHING`
 
 // AccountPurgeOpen is step (c): the purge of everything the tenant's analytics hold, with a before_ts one day ahead so no row that
-// could still arrive survives it. An open row of the same kind is left as it is.
+// could still arrive survives it. It opens nothing when the account already has a purge of this ending, so the caller may ask at every
+// run, a held account included, and a purge that the sweep removed during a long hold is opened again.
 func (g GlobalTx) AccountPurgeOpen(tenant uuid.UUID, before, raised time.Time) error {
 	_, err := g.tx.Exec(g.ctx, qAccountPurgeOpen, tenant, before, raised)
 	return sanitize(err)

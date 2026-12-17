@@ -59,7 +59,6 @@ func (j *Janitor) AccountStep(ctx context.Context) error {
 		for id := range j.mem.seqSeen {
 			if !seen[id] {
 				delete(j.mem.seqSeen, id)
-				delete(j.mem.held, id)
 			}
 		}
 		j.mu.Unlock()
@@ -81,14 +80,19 @@ func (j *Janitor) accountOne(ctx context.Context, now time.Time, d store.Deletin
 		first = now
 		j.mem.seqSeen[d.ID] = first
 	}
-	held := j.mem.held[d.ID]
 	j.mu.Unlock()
 	if !d.Aged || !(d.Applied || now.Sub(first) >= accountDay) {
 		return nil
 	}
-	// An account that is held already has its purge (opened, run and masked by the nights since): another one every night would only
-	// pile up rows for a tenant that has none left to remove (C3-r1-4).
-	if d.DeleteAnalytics && !held {
+	// Step (b) is done: the nodes have cleared the account or a day passed. The record of the erasure says so before the purge is tried,
+	// so an account that is refused (held) still shows the step it has passed (p7-admin-ops 5.5).
+	if err := j.st.ErasureNodesCleared(ctx, d.ID, now); err != nil {
+		return fmt.Errorf("stamp erasure nodes: %w", err)
+	}
+	// The store opens the purge once for each ending of the account, so asking at every run piles up nothing (C3-r1-4). The decision is
+	// the database's and not this process's: a held account whose purge row the 30-day sweep removed gets a new one, and the erasure
+	// record has a purge to follow when the hold ends (P7B2F-r2-2).
+	if d.DeleteAnalytics {
 		if err := j.st.AccountPurgeOpen(ctx, d.ID, now.Add(accountDay), now); err != nil {
 			return fmt.Errorf("open account purge: %w", err)
 		}
@@ -98,16 +102,12 @@ func (j *Janitor) accountOne(ctx context.Context, now time.Time, d store.Deletin
 	case err != nil:
 		return fmt.Errorf("purge tenant: %w", err)
 	case isHeld:
-		j.mu.Lock()
-		j.mem.held[d.ID] = true
-		j.mu.Unlock()
 		if err := j.st.Alert(ctx, AlertAccountPurgeHeld, d.ID); err != nil && ctx.Err() == nil {
 			j.log.Warn("account alert failed", logattr.Enum("error_class", errClass(err)))
 		}
 	case deleted:
 		j.mu.Lock()
 		delete(j.mem.seqSeen, d.ID)
-		delete(j.mem.held, d.ID)
 		j.mu.Unlock()
 	}
 	return nil

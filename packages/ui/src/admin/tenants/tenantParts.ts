@@ -76,8 +76,6 @@ export const KNOWN_EVENTS = [
   "user.password_reissue",
   "profile.unlock_admin",
   "endpoint.hold",
-  "claim.approve",
-  "claim.unapprove",
   "claim.lift",
   "claim.suspend",
 ] as const;

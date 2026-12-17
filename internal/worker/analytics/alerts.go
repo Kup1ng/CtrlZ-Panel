@@ -16,10 +16,15 @@ const (
 	AlertPurgeBacklog AlertKind = "purge_backlog"
 	// AlertAccountPurgeHeld is an ending account whose purge was refused because a hold or a suspension landed after it began.
 	AlertAccountPurgeHeld AlertKind = "account_purge_held"
+	// AlertErasureOverdue is an erasure not done 40 days after its request (p7-admin-ops 5.5). It names the erasure by its random id, never
+	// the tenant, and stays open until an admin acknowledges it.
+	AlertErasureOverdue AlertKind = "erasure_overdue"
 )
 
 // Valid reports membership.
-func (k AlertKind) Valid() bool { return k == AlertPurgeBacklog || k == AlertAccountPurgeHeld }
+func (k AlertKind) Valid() bool {
+	return k == AlertPurgeBacklog || k == AlertAccountPurgeHeld || k == AlertErasureOverdue
+}
 
 // String is the text of the kind.
 func (k AlertKind) String() string { return string(k) }

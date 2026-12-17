@@ -167,6 +167,7 @@ var insertOrderExempt = map[string]stmtExempt{
 	"qShareLinkInsert":     {"setup_share_tokens", "one row: the source is a SELECT of the parameters with a WHERE on the live count of the Endpoint's links against the cap, no FROM", "add6ee23824409a091240755288fae6516eb3c9ed137df8ff17c9bfa58f6b13c"},
 	"qAPITokenInsert":      {"api_tokens", "one row: the source is a SELECT of the parameters with a WHERE on the tenant's count of tokens against max_api_tokens, no FROM; the WITH only supplies the tenant's one row of limits (none: the cap reads 0)", "525bfda99a793c0a3356446960db53a135866733253deb7c76a6960ad0662ce6"},
 	"qDownloadLinkInsert":  {"profile_download_tokens", "one row: the source is a SELECT of the parameters with a WHERE on the live count of the tenant's own links against the cap, no FROM", "9c6d02aad24b7bdcb22ea9734eba993f309459d9aca45b7f48ffcf23e622909f"},
+	"qAccountPurgeOpen":    {"analytics_purges", "one row: the source is a SELECT of the parameters with a WHERE on the tenant having no purge of this ending yet, no FROM, so it yields no row or one", "622d53738e3938c32b9d89531c2c3f4695b75f3f9416bf7ba94c5f3a7d020a35"},
 }
 
 // stmtName is the name of the constant a statement is passed as ("" for a literal or any other expression),

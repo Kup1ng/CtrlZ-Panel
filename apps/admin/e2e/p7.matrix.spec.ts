@@ -23,7 +23,7 @@ type Screen = {
   after?: (page: Page, lang: Lang) => Promise<void>;
 };
 
-const claims = [claimFixture(), claimFixture({cidr: "203.0.114.0/24", overlaps: true, approved_by_admin: true}), claimFixture({cidr: "192.0.2.0/24", state: "suspended"})];
+const claims = [claimFixture(), claimFixture({cidr: "203.0.114.0/24", overlaps: true}), claimFixture({cidr: "192.0.2.0/24", state: "suspended"})];
 const announcements = [
   adminAnnouncementFixture({banner: true, severity: "warning"}),
   adminAnnouncementFixture({state: "scheduled", starts_at: "2099-01-01T00:00:00Z"}),

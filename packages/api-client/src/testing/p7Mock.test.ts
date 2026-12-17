@@ -35,9 +35,9 @@ describe("the P7 mock", () => {
   });
 
   it("answers a child of another tenant with 404 and moves nothing", () => {
-    const mock = createP7Mock({claims: [claimFixture({tenant_id: TENANT_B})]});
+    const mock = createP7Mock({claims: [claimFixture({tenant_id: TENANT_B, state: "suspended"})]});
     const before = JSON.stringify(mock.state.claims);
-    const reply = run(mock, "POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve", call("POST", `/tenants/${TENANT_A}/ip-claims/${mock.state.claims[0]!.id}:approve`, {body: {reason: "support"}}));
+    const reply = run(mock, "POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift", call("POST", `/tenants/${TENANT_A}/ip-claims/${mock.state.claims[0]!.id}:lift`, {body: {reason: "support"}}));
     expect(status(reply)).toBe(404);
     expect(JSON.stringify(mock.state.claims)).toBe(before);
   });

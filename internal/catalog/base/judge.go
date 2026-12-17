@@ -245,8 +245,11 @@ func shape(in JudgeInput) check.Result {
 			}
 		}
 		for _, g := range s.Geosite {
+			// A `category-` list is a group of lists (8.2 item 2): it may feed a filter, and as a service's list it would give the service every name of the group.
 			if strings.TrimSpace(g) == "" {
 				add("%s: an empty geosite list name", s.Slug)
+			} else if strings.HasPrefix(g, "category-") {
+				add("%s: %q is a category list, not a service's", s.Slug, g)
 			}
 		}
 		for _, d := range s.Domains {

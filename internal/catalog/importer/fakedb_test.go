@@ -199,6 +199,20 @@ func (t *fakeTx) CatalogRevisionsOf(source string, limit int) ([]store.CatalogRe
 	return out, nil
 }
 
+func (t *fakeTx) CatalogRevisionInState(source, state string) (store.CatalogRevision, bool, error) {
+	var best *store.CatalogRevision
+	for _, r := range t.d.revs {
+		if r.SourceID == source && r.State == state && (best == nil || r.FetchedAt.After(best.FetchedAt)) {
+			c := r.CatalogRevision
+			best = &c
+		}
+	}
+	if best == nil {
+		return store.CatalogRevision{}, false, nil
+	}
+	return *best, true, nil
+}
+
 func (t *fakeTx) CatalogRevisionsByState(state string, limit int) ([]store.CatalogRevision, error) {
 	var out []store.CatalogRevision
 	for _, r := range t.d.revs {

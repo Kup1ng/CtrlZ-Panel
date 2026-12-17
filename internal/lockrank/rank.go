@@ -88,7 +88,14 @@ const (
 	// RankJobOutbox: job_outbox, below the audit log.
 	RankJobOutbox Rank = 720
 
-	// RankAudit is last: the audit log and its advisory lock are taken at the
+	// RankErasure: account_erasures, above the outboxes. The purge of a tenant (worker_purge_tenant) cascades into job_outbox and then
+	// stamps the erasure of the account in the same transaction (P7 B2F): the tenant row is gone after it, so no later run could stamp
+	// it, and a stamp before the DELETE would say purged for a purge the function may refuse. An erasure row is written by the account's
+	// own transaction (begin, undo: both take tenants first and only insert or update it) and by the worker's stamps, none of which
+	// goes on to lock an outbox row, so putting it after the outboxes costs the existing writers nothing.
+	RankErasure Rank = 730
+
+	// RankAudit is last:the audit log and its advisory lock are taken at the
 	// end of a transaction by every admin write, so they can be taken after
 	// anything else and never before.
 	RankAudit Rank = 900
@@ -146,6 +153,7 @@ func buildRanks() map[string]Rank {
 		"tenant_assets": RankProfile,
 
 		"policy_outbox": RankOutbox, "batch_jobs": RankOutbox, "job_outbox": RankJobOutbox,
+		"account_erasures": RankErasure,
 
 		// A login code is locked, then the invite it spends (auth_register_user);
 		// the worker claims codes and outbox messages and only then counts them.
@@ -216,9 +224,9 @@ func configBand() []string {
 		"profile_presets", "proxy_settings", "public_settings",
 		"schedule_windows", "schema_migrations", "setup_share_tokens",
 		"unblock_requests", "update_status",
-		// P7 (migration 0139, p7-admin-ops 3 lock order): the tables of the admin console join the band. A user action takes user_resets and
-		// account_erasures after the alert it raises, which ranks below the band.
-		"tenant_admin_events", "user_resets", "account_erasures", "ops_runs", "ops_status", "maintenance_settings", "restore_state", "restore_phones",
+		// P7 (migration 0139, p7-admin-ops 3 lock order): the tables of the admin console join the band. A user action takes user_resets
+		// after the alert it raises, which ranks below the band. account_erasures is not in the band: see RankErasure.
+		"tenant_admin_events", "user_resets", "ops_runs", "ops_status", "maintenance_settings", "restore_state", "restore_phones",
 	}
 }
 

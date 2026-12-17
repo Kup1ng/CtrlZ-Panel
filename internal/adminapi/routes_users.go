@@ -105,46 +105,32 @@ func (s *Server) CreateUser(ctx context.Context, req gen.CreateUserRequestObject
 	if req.Body.PlanId != nil {
 		plan = uuid.UUID(*req.Body.PlanId)
 	}
-	var reg store.Registered
+	var reg store.CreatedUser
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if plan != uuid.Nil {
-			// An unknown plan is refused before anything is made.
-			if known, err := g.AdminPlanExists(plan); err != nil {
-				return err
-			} else if !known {
-				return httpx.NotFound() // the contract says not_found: the plan is a thing the admin names, not a field value that is malformed
-			}
-		}
-		r, ok, err := g.CreateUser(e164, hash, locale)
+		// One transaction makes the account on its plan, writes the audit row that names the plan, and is the only place the one-time
+		// password can be lost: if it fails, nothing was made and the caller got no password to lose (p7-admin-ops 5.6).
+		r, ok, err := g.CreateUser(e164, hash, locale, plan)
 		if err != nil {
 			return err
 		}
 		if !ok {
+			// Nothing was made: a plan that is not there, or a taken phone. The plan is asked in this transaction, after the attempt, so a
+			// plan deleted between a read and the insert is still 404.
+			if plan != uuid.Nil {
+				if known, err := g.AdminPlanExists(plan); err != nil {
+					return err
+				} else if !known {
+					return httpx.NotFound() // the contract says not_found: the plan is a thing the admin names, not a field value that is malformed
+				}
+			}
 			return httpx.New(http.StatusConflict, httpx.CodePhoneUnavailable)
 		}
 		reg = r
-		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.UserCreate{Tenant: r.TenantID})
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.UserCreate{Tenant: r.TenantID, PlanID: r.PlanID})
 		return err
 	})
 	if err != nil {
 		return nil, err
-	}
-	// A plan other than the default is put on the new account in a transaction of its own: the global one cannot write a tenant row, and the
-	// account has nothing yet that the plan could cut. If this step fails the account stands on the default plan and the answer is the error;
-	// the administrator sets the plan on the account's page (setTenantPlan, package B4) and re-issues the password (p7-admin-ops 5.6).
-	if plan != uuid.Nil {
-		if err := s.tenantTx(ctx, reg.TenantID, func(tx store.Tx) error {
-			ok, err := tx.AdminNewTenantPlan(plan)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return httpx.NotFound()
-			}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
 	}
 	// The one place the password is revealed: the JSON encoder writes it once.
 	return gen.CreateUser201JSONResponse{TenantId: reg.TenantID, UserId: reg.UserID, OneTimePassword: pw.Reveal()}, nil

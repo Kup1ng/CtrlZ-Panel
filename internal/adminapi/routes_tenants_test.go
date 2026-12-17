@@ -594,7 +594,7 @@ func TestUsersListFilters(t *testing.T) {
 	refused(t, b.get("/users?status=gone"))
 }
 
-// TestCreateUserWithPlan is 5.6: plan_id puts the new account on that plan; an unknown plan is refused before anything is made.
+// TestCreateUserWithPlan is 5.6: plan_id puts the new account on that plan; an unknown plan is refused and nothing is made.
 func TestCreateUserWithPlan(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
@@ -618,6 +618,37 @@ func TestCreateUserWithPlan(t *testing.T) {
 	r.env.Scan(t, `SELECT plan_id FROM ctrlz.tenants WHERE id = $1`, []any{out.Tenant}, &got)
 	if got != plan {
 		t.Fatalf("the new account is on plan %s, not %s", got, plan)
+	}
+	// P7B2F: the plan is written by the function that makes the account, and the audit row of the same transaction names it, so the account
+	// and its plan cannot part (P7B2-r1-4, r1-8). The row of an account on the default plan names the default plan.
+	audited := func(tenant uuid.UUID) string {
+		var p string
+		r.env.Scan(t, `SELECT params ->> 'plan_id' FROM ctrlz.audit_log WHERE action = 'user.create' AND target = $1`, []any{"tenant:" + tenant.String()}, &p)
+		return p
+	}
+	if p := audited(out.Tenant); p != plan.String() {
+		t.Fatalf("the audit row of the account on a named plan holds plan %q, want %s", p, plan)
+	}
+	var def uuid.UUID
+	r.env.Scan(t, `SELECT id FROM ctrlz.plans WHERE is_default`, nil, &def)
+	var onDefault struct {
+		Tenant uuid.UUID `json:"tenant_id"`
+	}
+	b.post("/users", map[string]any{"phone": nextPhone()}).want(201, "").json(&onDefault)
+	if p := audited(onDefault.Tenant); p != def.String() {
+		t.Fatalf("the audit row of an account with no plan named holds plan %q, want the default %s", p, def)
+	}
+	// A taken phone on a plan that exists is a conflict, not a missing plan, and nothing is made: no tenant, no audit row.
+	taken := nextPhone()
+	b.post("/users", map[string]any{"phone": taken}).want(201, "")
+	tenants, rows := r.count(t, `SELECT count(*) FROM ctrlz.tenants`), r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'user.create'`)
+	b.post("/users", map[string]any{"phone": taken, "plan_id": plan.String()}).want(409, "phone_unavailable")
+	if r.count(t, `SELECT count(*) FROM ctrlz.tenants`) != tenants || r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'user.create'`) != rows {
+		t.Fatal("a refused creation left a tenant or an audit row")
+	}
+	// Every account made has its audit row, the plan write included: none stands without one.
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenants t WHERE t.plan_id = $1 AND NOT EXISTS (SELECT 1 FROM ctrlz.audit_log a WHERE a.action = 'user.create' AND a.target = 'tenant:' || t.id)`, plan); n != 0 {
+		t.Fatalf("%d accounts on the named plan have no user.create row", n)
 	}
 }
 

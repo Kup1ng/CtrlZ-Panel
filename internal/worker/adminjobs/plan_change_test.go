@@ -114,3 +114,62 @@ func TestAPlanChangeThatFailsOtherwiseEndsFailedWithOneAlert(t *testing.T) {
 		t.Errorf("%d job_stuck alerts for a job that failed", n)
 	}
 }
+
+// P7B2F: the stuck alert names a condition, a walk that loses races. When the same job then finishes, the worker closes that alert itself
+// (worker_alert_close lists plan_change since 0164); an alert left open would send an admin to a job that is done. A job that ends failed
+// keeps its job_failed alert for an admin to acknowledge, so the close touches the stuck one only.
+func TestAPlanChangeThatRecoversClosesItsStuckAlert(t *testing.T) {
+	calls := 0
+	r := newRig(t, adminjobs.Config{MaxFailures: 2, Backoff: []time.Duration{time.Nanosecond}, Handlers: map[string]adminjobs.Handler{
+		adminjobs.KindPlanChange: func(context.Context, store.AdminJob, adminjobs.Report) (any, error) {
+			calls++
+			if calls <= 2 {
+				return nil, store.ErrRetry
+			}
+			return map[string]int{"tenants": 0}, nil
+		},
+	}})
+	id := r.queue(adminjobs.KindPlanChange, map[string][]string{"plans": {r.plan("recovering")}})
+	for i := 0; i < 8; i++ {
+		_, _ = r.runner.RunOnce(r.env.Ctx)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if state, _ := r.job(id); state != "done" {
+		t.Fatalf("the plan change ended as %s after %d runs, want done", state, calls)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'plan_change' AND params ->> 'reason' = 'job_stuck'`); n != 1 {
+		t.Fatalf("%d stuck alerts were raised, want 1 (the test would prove nothing without it)", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'plan_change' AND resolved_at IS NULL`); n != 0 {
+		t.Errorf("%d plan_change alerts are still open after the job is done", n)
+	}
+}
+
+// P7B2F-r1-2: a walk that raised job_stuck and is then superseded by a newer plan edit ends through the superseded branch, not through
+// "done". The newer job has another id, so only this branch can close the alert of the old one.
+func TestASupersededPlanChangeClosesItsStuckAlert(t *testing.T) {
+	calls := 0
+	r := newRig(t, adminjobs.Config{MaxFailures: 2, Backoff: []time.Duration{time.Nanosecond}, Handlers: map[string]adminjobs.Handler{
+		adminjobs.KindPlanChange: func(context.Context, store.AdminJob, adminjobs.Report) (any, error) {
+			calls++
+			if calls <= 2 {
+				return nil, store.ErrRetry
+			}
+			return nil, adminjobs.ErrSuperseded
+		},
+	}})
+	r.queue(adminjobs.KindPlanChange, map[string][]string{"plans": {r.plan("superseded")}})
+	for i := 0; i < 8 && calls < 3; i++ {
+		_, _ = r.runner.RunOnce(r.env.Ctx)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if calls < 3 {
+		t.Fatalf("the handler ran %d times, want the third (the superseded one)", calls)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'plan_change' AND params ->> 'reason' = 'job_stuck'`); n != 1 {
+		t.Fatalf("%d stuck alerts were raised, want 1 (the test would prove nothing without it)", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'plan_change' AND resolved_at IS NULL`); n != 0 {
+		t.Errorf("%d plan_change alerts are still open after the job was superseded", n)
+	}
+}

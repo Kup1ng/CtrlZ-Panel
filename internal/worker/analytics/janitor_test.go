@@ -38,6 +38,11 @@ type fakeStore struct {
 	purged       []uuid.UUID
 	heldTenant   map[uuid.UUID]bool
 
+	// The erasure record: the tenants whose nodes step was stamped, the times of the analytics pass, and the overdue ids to list.
+	nodesCleared []uuid.UUID
+	analyticsAt  []time.Time
+	overdue      []uuid.UUID
+
 	// stale is what the store answers to the backlog read, and staleBefore the cutoff it was asked with.
 	stale       []store.PurgeRow
 	staleBefore time.Time
@@ -137,6 +142,35 @@ func (f *fakeStore) TenantPurge(_ context.Context, t uuid.UUID) (bool, bool, err
 	}
 	f.purged = append(f.purged, t)
 	return true, false, nil
+}
+
+func (f *fakeStore) ErasureNodesCleared(_ context.Context, t uuid.UUID, _ time.Time) error {
+	f.nodesCleared = append(f.nodesCleared, t)
+	return nil
+}
+func (f *fakeStore) ErasureAnalytics(_ context.Context, at time.Time, _ int) (int, error) {
+	f.analyticsAt = append(f.analyticsAt, at)
+	return 0, nil
+}
+func (f *fakeStore) ErasuresOverdue(_ context.Context, after uuid.UUID, _ int) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	for _, id := range f.overdue {
+		if id.String() > after.String() {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) ErasureOverdueAlert(_ context.Context, id uuid.UUID, _ time.Time) error {
+	f.alerts = append(f.alerts, alertCall{AlertErasureOverdue, id})
+	// The real store stamps the erasure, which takes it off the overdue list for good.
+	for i, o := range f.overdue {
+		if o == id {
+			f.overdue = append(f.overdue[:i:i], f.overdue[i+1:]...)
+			break
+		}
+	}
+	return nil
 }
 
 type fakeCH struct {
@@ -599,9 +633,10 @@ func TestTheAlertKeysAreClosedAndDistinct(t *testing.T) {
 	}
 }
 
-// A held account opens its account purge once, not at every ten-minute run: the nights mask it and the next run would open another
-// for a tenant that has nothing left (C3-r1-4).
-func TestAHeldAccountOpensItsPurgeOnceAndTheHoldIsNotRememberedAfterItEnds(t *testing.T) {
+// A held account asks for its account purge at every run: whether one is opened is the store's decision (once for each ending of the account,
+// store.TestAccountPurgeOpensOncePerEndingAndAgainAfterTheSweep), because a process that remembered the hold would not open the purge again
+// after the 30-day sweep removed it during a hold longer than that (P7B2F-r2-2). The purge goes through when the admin ends the hold.
+func TestAHeldAccountAsksForItsPurgeAtEveryRunAndIsPurgedWhenTheHoldEnds(t *testing.T) {
 	id := uuid.New()
 	st := &fakeStore{
 		deleting:   []store.DeletingTenant{{ID: id, HasPurgeSeq: true, PurgeSeq: 5, Aged: true, Applied: true, DeleteAnalytics: true}},
@@ -613,16 +648,15 @@ func TestAHeldAccountOpensItsPurgeOnceAndTheHoldIsNotRememberedAfterItEnds(t *te
 			t.Fatal(err)
 		}
 	}
-	if len(st.accountOpen) != 1 {
-		t.Fatalf("a held account opened %d account purges in three runs, want one", len(st.accountOpen))
+	if len(st.accountOpen) != 3 || len(st.purged) != 0 {
+		t.Fatalf("a held account asked %d times in three runs (want 3) and was purged %v", len(st.accountOpen), st.purged)
 	}
-	// The admin ends the hold: the purge goes through and the memory of the hold goes with the account.
 	st.heldTenant = nil
 	if err := j.AccountStep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(st.purged) != 1 || len(j.mem.held) != 0 {
-		t.Fatalf("purged = %v, held memory = %v", st.purged, j.mem.held)
+	if len(st.purged) != 1 {
+		t.Fatalf("purged = %v after the hold ended", st.purged)
 	}
 }
 
@@ -730,5 +764,69 @@ func TestTheNextTickAfterACleanNightDoesNotShortenItsLease(t *testing.T) {
 	j.attempt(context.Background(), jobNight, func(context.Context) time.Time { ran = true; return time.Time{} })
 	if calls() == held || !ran {
 		t.Fatal("the tick after the hold did not take the lease again")
+	}
+}
+
+// P7B2F: step (b) of the erasure record is stamped for an account whose purge is due, and for one that is held too (it has passed the step
+// even when the purge is refused); an account that is not ready is not stamped.
+func TestTheNodesStepOfTheErasureRecordIsStampedWhenItsTurnComes(t *testing.T) {
+	waiting, ready, held := uuid.New(), uuid.New(), uuid.New()
+	st := &fakeStore{
+		deleting: []store.DeletingTenant{
+			{ID: waiting, HasPurgeSeq: true, PurgeSeq: 5, Aged: true, Applied: false},
+			{ID: ready, HasPurgeSeq: true, PurgeSeq: 5, Aged: true, Applied: true},
+			{ID: held, HasPurgeSeq: true, PurgeSeq: 5, Aged: true, Applied: true},
+		},
+		heldTenant: map[uuid.UUID]bool{held: true},
+	}
+	if err := newJanitor(t, st, nil).AccountStep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, id := range st.nodesCleared {
+		got[id] = true
+	}
+	if got[waiting] || !got[ready] || !got[held] {
+		t.Fatalf("stamped %v: want the ready and the held account, not the one a node has not caught up to", st.nodesCleared)
+	}
+}
+
+// P7B2F: an erasure still open 40 days after its request raises erasure_overdue by its own id, and the analytics pass runs on every tick
+// with the clock of the janitor.
+func TestAnOverdueErasureRaisesItsAlertByItsOwnID(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	st := &fakeStore{overdue: []uuid.UUID{a, b}}
+	if err := newJanitor(t, st, nil).ErasureStep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.alerts) != 2 {
+		t.Fatalf("alerts = %v, want one for each overdue erasure", st.alerts)
+	}
+	for _, al := range st.alerts {
+		if al.kind != AlertErasureOverdue || (al.id != a && al.id != b) {
+			t.Fatalf("alert %+v", al)
+		}
+	}
+	if len(st.analyticsAt) != 1 || !st.analyticsAt[0].Equal(night) {
+		t.Fatalf("the analytics pass ran at %v, want once at the clock of the janitor", st.analyticsAt)
+	}
+	if k := alertKey(AlertErasureOverdue, a); k.String() == "" || k.String() == alertKey(AlertErasureOverdue, b).String() {
+		t.Fatalf("the key of an erasure alert is %q", k.String())
+	}
+}
+
+// P7B2F-r1-1: the alert comes once for each erasure. An admin's acknowledgement closes the alert in the database, where the worker cannot
+// look, so the memory is the erasure's own stamp: a second run finds nothing to raise however long the erasure stays open.
+func TestAnOverdueErasureRaisesItsAlertOnlyOnce(t *testing.T) {
+	a := uuid.New()
+	st := &fakeStore{overdue: []uuid.UUID{a}}
+	j := newJanitor(t, st, nil)
+	for i := 0; i < 3; i++ {
+		if err := j.ErasureStep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(st.alerts) != 1 || st.alerts[0].id != a {
+		t.Fatalf("alerts = %v after three runs, want the one", st.alerts)
 	}
 }

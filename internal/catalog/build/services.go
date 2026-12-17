@@ -78,6 +78,8 @@ type ServicesReport struct {
 type ServiceInput struct {
 	Base []base.Service
 	Over Overrides
+	// Kept are the deprecated base services that a new base dropped (8.6), with their stored domains as base domains.
+	Kept []check.Service
 	// Export holds the rules of the lists the services name; nil when no export has an accepted revision (the services keep their
 	// previous rows then, as for any other change that the rows of a build cannot say).
 	Export *Export
@@ -144,6 +146,9 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 	for _, a := range in.Over.Services {
 		states = append(states, &svcState{cs: a, wire: a.WireID})
 	}
+	for _, k := range in.Kept {
+		states = append(states, &svcState{cs: k, wire: k.WireID})
+	}
 	sort.Slice(states, func(i, j int) bool { return states[i].wire < states[j].wire })
 
 	// Step 1: the domains a service owns (base and admin), and the never-proxied rows its Iranian ones give.
@@ -167,6 +172,12 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 	strong := check.NewNoRedirect(rows)
 
 	// Step 2: the rank of 9.1 item 3 for the domains of the others, then their import rows.
+	sent := check.NewSet()
+	for _, sn := range in.Sentinels {
+		if check.IsCanonical(sn.Host) {
+			sent.Add(sn.Host)
+		}
+	}
 	for _, s := range states {
 		if s.cs.Iranian {
 			continue
@@ -176,6 +187,15 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 			if strong.StrongCovers(d.Pattern) {
 				rep.OwnDrops.add("rank", s.cs.Slug+" "+d.Pattern, check.MaxSamples)
 				continue
+			}
+			// Only a service the base dropped has an import domain among its own (8.6): it is an import row that was stored with the service. It
+			// gets the drops of item 3 again, since the lists that judged it may have changed since, and it stays an import domain, so that it does not
+			// take import rows off the never-proxied list as a base domain would (9.1 item 3).
+			if d.Origin == check.OriginImport {
+				if why := dropReason(s.cs.Slug, s.ownPat, GeoRow{Pattern: d.Pattern, Kind: d.Kind}, in, strong, sent, nil, nil); why != "" {
+					rep.Drops.add(why, s.cs.Slug+" "+d.Pattern, check.MaxSamples)
+					continue
+				}
 			}
 			kept = append(kept, d)
 		}
@@ -193,12 +213,6 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 			} else {
 				baseDomain[d.Pattern] = append(baseDomain[d.Pattern], s.cs.Slug)
 			}
-		}
-	}
-	sent := check.NewSet()
-	for _, sn := range in.Sentinels {
-		if check.IsCanonical(sn.Host) {
-			sent.Add(sn.Host)
 		}
 	}
 	exportOK := in.Export != nil

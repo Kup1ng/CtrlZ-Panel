@@ -44,20 +44,17 @@ func scanAdminClaim(r rowScanner) (AdminClaimRow, error) {
 	return c, sanitize(err)
 }
 
-// The views of 6.1. `waiting` is the old queue of the approval (wider than /32, not approved, not proven). Since D82 no row can be in it,
-// because the CHECKs of ip_claims keep every non-released claim proven and refuse an unproven one; the predicate is kept as the contract
-// words it so a database that holds such a row (a restore of an older one) still shows it.
+// The views of 6.1: `all` and `suspended`. There is no `waiting` view since D82: the CHECKs of ip_claims keep every non-released claim proven and
+// refuse an unproven one, so no row could be in the old queue of the approval.
 const qAdminClaimsPage = `SELECT ` + qAdminClaimCols + `
 FROM ctrlz.ip_claims c
 WHERE ($1::uuid IS NULL OR c.tenant_id = $1)
   AND ($2::uuid IS NULL OR c.id < $2)
   AND (($3::text = 'all')
-    OR ($3::text = 'suspended' AND c.state = 'suspended')
-    OR ($3::text = 'waiting' AND pg_catalog.masklen(c.cidr) < 32 AND NOT c.approved_by_admin
-        AND (c.state IN ('pending_proof', 'grace') OR (c.state = 'active' AND c.proven_at IS NULL))))
+    OR ($3::text = 'suspended' AND c.state = 'suspended'))
 ORDER BY c.id DESC LIMIT $4`
 
-// AdminClaimsPage lists claims newest first, optionally of one tenant. view is waiting, suspended or all.
+// AdminClaimsPage lists claims newest first, optionally of one tenant. view is suspended or all; any other value matches nothing.
 func (g GlobalTx) AdminClaimsPage(view string, tenant, before uuid.UUID, limit int) ([]AdminClaimRow, error) {
 	rows, err := g.tx.Query(g.ctx, qAdminClaimsPage, nilUUID(tenant), nilUUID(before), view, int32(limit))
 	if err != nil {

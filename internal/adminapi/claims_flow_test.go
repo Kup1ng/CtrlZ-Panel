@@ -10,11 +10,6 @@ import (
 // The tests of package B3 (p7-admin-ops 6 and 13.1): the claim routes of the admin console. They need the database, so they run on GitHub
 // (D69). Every case that changes a claim looks at both tenants: B is acted on, and what is A's must be byte for byte as it was.
 
-// alwaysRefusedClaimRoute names the two routes that no claim can pass since D82 (see routes_claims.go).
-func alwaysRefusedClaimRoute(op string) bool {
-	return op == "approveIpClaim" || op == "unapproveIpClaim"
-}
-
 // tenantRows is a fingerprint of everything an act on a claim may touch of one tenant: its claims, notices, admin events and outbox marks.
 func (r *rig) tenantRows(t *testing.T, tenant any) string {
 	t.Helper()
@@ -273,36 +268,21 @@ func TestLiftClaim(t *testing.T) {
 	}
 }
 
-// TestClaimApprovalRoutesRefuseAndWriteNothing holds what the two approval routes answer now that no claim waits for an approval (D82): 404
-// for a claim that is not the tenant's, 409 claim_state for one that is, in every state, and no row of either tenant moves.
-func TestClaimApprovalRoutesRefuseAndWriteNothing(t *testing.T) {
+// TestClaimApprovalRoutesAreGone holds that the admin API has no approval of a claim (D82, package B3X): both old verbs are unknown routes
+// (404) for a claim of either tenant, and a call writes no row. The test fails if a handler for either verb comes back.
+func TestClaimApprovalRoutesAreGone(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	a, bb := r.env.A, r.env.B
 	aRows, bRows := r.tenantRows(t, a.Tenant), r.tenantRows(t, bb.Tenant)
 	audits := r.count(t, `SELECT count(*) FROM ctrlz.audit_log`)
 	body := map[string]any{"reason": "support"}
-	for _, state := range []string{"active", "suspended", "released"} {
-		r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = $2 WHERE id = $1`, bb.Claim, state)
-		bRows = r.tenantRows(t, bb.Tenant)
-		b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:approve", bb.Tenant, bb.Claim), body).want(409, "claim_state")
-		b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", bb.Tenant, bb.Claim), body).want(409, "claim_state")
-		if r.tenantRows(t, bb.Tenant) != bRows {
-			t.Fatalf("an approval route moved B's rows with the claim %s", state)
-		}
+	for _, verb := range []string{"approve", "unapprove"} {
+		b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:%s", bb.Tenant, bb.Claim, verb), body).want(404, "not_found")
+		b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:%s", a.Tenant, bb.Claim, verb), body).want(404, "not_found")
 	}
-	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:approve", a.Tenant, bb.Claim), body).want(404, "not_found")
-	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", a.Tenant, bb.Claim), body).want(404, "not_found")
-	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:approve", bb.Tenant, a.Claim), body).want(404, "not_found")
-	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", bb.Tenant, "00000000-0000-7000-8000-00000000dead"), body).want(404, "not_found")
-	// The nil UUID names no tenant: 404 and not the 500 of the store's refusal.
-	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:approve", "00000000-0000-0000-0000-000000000000", bb.Claim), body).want(404, "not_found")
-	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:unapprove", "00000000-0000-0000-0000-000000000000", bb.Claim), body).want(404, "not_found")
-	if r.tenantRows(t, a.Tenant) != aRows || r.count(t, `SELECT count(*) FROM ctrlz.audit_log`) != audits {
-		t.Fatal("an approval route wrote a row")
-	}
-	if n := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE approved_by_admin`); n != 0 {
-		t.Fatalf("%d claims are approved", n)
+	if r.tenantRows(t, a.Tenant) != aRows || r.tenantRows(t, bb.Tenant) != bRows || r.count(t, `SELECT count(*) FROM ctrlz.audit_log`) != audits {
+		t.Fatal("a call to a removed approval route wrote a row")
 	}
 }
 
@@ -327,11 +307,13 @@ func TestListClaims(t *testing.T) {
 	a, bb := r.env.A, r.env.B
 	var page claimPage
 
-	// Both seeded claims are live and proven, so nothing waits for an approval and nothing is suspended.
+	// Both seeded claims are live and proven. No view means every claim (the old `waiting` default listed none, whatever the table held), and the
+	// `waiting` view left the contract with the approval (D82), so asking for it is a schema failure.
 	b.get("/ip-claims").want(200, "").json(&page)
-	if len(page.Items) != 0 {
-		t.Fatalf("waiting view = %+v", page.Items)
+	if len(page.Items) != 2 {
+		t.Fatalf("default view = %+v", page.Items)
 	}
+	b.get("/ip-claims?view=waiting").want(400, "")
 	b.get("/ip-claims?view=suspended").want(200, "").json(&page)
 	if len(page.Items) != 0 {
 		t.Fatalf("suspended view = %+v", page.Items)

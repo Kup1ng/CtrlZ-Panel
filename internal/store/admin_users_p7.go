@@ -518,22 +518,14 @@ func (g GlobalTx) AdminErasuresPage(state string, before uuid.UUID, limit int) (
 }
 
 // ---------------------------------------------------------------------------
-// The plan of a user the admin makes (5.6).
+// The plan of a user the admin makes (5.6): admin_create_user writes it (CreateUser, admin_a6.go); this tells why it made nothing.
 
 const qAdminPlanExists = `SELECT EXISTS (SELECT 1 FROM ctrlz.plans WHERE id = $1)`
 
-// AdminPlanExists says whether a plan row exists, so POST /users can refuse an unknown plan before it makes anything.
+// AdminPlanExists says whether a plan row exists. POST /users asks it when admin_create_user made nothing, to tell a plan that is not there
+// (404) from a taken phone (409), in the transaction that tried to make the account.
 func (g GlobalTx) AdminPlanExists(plan uuid.UUID) (bool, error) {
 	var b bool
 	err := g.tx.QueryRow(g.ctx, qAdminPlanExists, plan).Scan(&b)
 	return b, sanitize(err)
-}
-
-const qAdminNewTenantPlan = `UPDATE ctrlz.tenants SET plan_id = $2 WHERE id = $1 RETURNING id`
-
-// AdminNewTenantPlan puts a tenant that was just made on a plan other than the default. It is the one write of plan_id in package B2: a plan
-// change of a tenant that has data (and the job that recompiles it) is package B4's route, and this is only for an account with nothing yet.
-func (t Tx) AdminNewTenantPlan(plan uuid.UUID) (bool, error) {
-	var id uuid.UUID
-	return notFound(t.tx.QueryRow(t.ctx, qAdminNewTenantPlan, t.tenant, plan).Scan(&id))
 }

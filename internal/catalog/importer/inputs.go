@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -98,6 +99,9 @@ type snapshot struct {
 	// imported are the import rows of each service in the version in force (8.2 item 5).
 	imported map[string][]build.ImportRow
 	rows     []store.CatalogNoRedirect
+	// domains and aliases are the stored rows of every service, by slug: a service the base dropped keeps them (8.6).
+	domains map[string][]store.CatalogServiceDomain
+	aliases map[string][]string
 	// baseBody is the tar of the accepted base, empty when there is none.
 	baseBody []byte
 	// baseDecided and sourcesDecided say a person decided the accepted revision (S11's waiver, 8.7).
@@ -106,7 +110,7 @@ type snapshot struct {
 
 func (c *Catalog) snapshot(ctx context.Context) (*snapshot, error) {
 	s := &snapshot{sources: map[string]store.CatalogSource{}, accepted: map[string]store.CatalogRevision{}, imported: map[string][]build.ImportRow{},
-		decided: map[string]bool{}}
+		decided: map[string]bool{}, domains: map[string][]store.CatalogServiceDomain{}, aliases: map[string][]string{}}
 	err := c.do(ctx, func(tx Tx) error {
 		var err error
 		if s.now, err = tx.CatalogNow(); err != nil {
@@ -165,9 +169,17 @@ func (c *Catalog) snapshot(ctx context.Context) (*snapshot, error) {
 			return err
 		}
 		for _, d := range doms {
+			s.domains[d.Slug] = append(s.domains[d.Slug], d)
 			if d.Origin == string(check.OriginImport) {
 				s.imported[d.Slug] = append(s.imported[d.Slug], build.ImportRow{Kind: check.DomainKind(d.Kind), Pattern: d.Pattern})
 			}
+		}
+		als, err := tx.CatalogAliasesAll()
+		if err != nil {
+			return err
+		}
+		for _, a := range als {
+			s.aliases[a.Slug] = append(s.aliases[a.Slug], a.Alias)
 		}
 		s.rows, err = tx.CatalogNoRedirectAll()
 		return err
@@ -281,15 +293,22 @@ func (c *Catalog) buildInput(s *snapshot, version int64, key []byte, b *base.Bas
 	for _, sv := range s.services {
 		in.History = append(in.History, check.HistoryEntry{Slug: sv.Slug, WireID: uint32(sv.WireID)})
 	}
+	// A service the base dropped keeps its stored domains as base domains (8.6), so its old import rows are not also passed as the import rows to compare.
+	kp := keptServices(s, in.Base, over)
+	in.Kept = kp.services
 	in.PreviousImported = s.imported
+	if len(kp.rows) > 0 {
+		in.PreviousImported = maps.Clone(s.imported)
+		for slug := range kp.rows {
+			delete(in.PreviousImported, slug)
+		}
+	}
 	var retained []check.Row
-	off := c.importsOff(s)
-	decidedImport := c.importDecided(s)
 	for _, r := range s.rows {
 		in.PreviousRows = append(in.PreviousRows, check.Row{Pattern: r.Pattern, Scope: check.Scope(r.Scope), Origin: check.Origin(r.Origin)})
-		// 9.1 item 4: an import row that its sources no longer give leaves after two runs, or at once in the first build with a revision a person
-		// decided; while one of the two sources is off none leaves.
-		if r.Origin == string(check.OriginImport) && !decidedImport && (off || r.MissingRuns < 1) {
+		// 9.1 item 4: an import row that its sources no longer give leaves after two runs of the sources, or at once in the first build with a revision a
+		// person decided; while one of the two sources is off none leaves, whoever decided (importRowsStay).
+		if r.Origin == string(check.OriginImport) && c.importRowsStay(s, r.MissingRuns) {
 			retained = append(retained, check.Row{Pattern: r.Pattern, Scope: check.Scope(r.Scope), Origin: check.OriginImport})
 		}
 	}
@@ -377,4 +396,37 @@ func (c *Catalog) importDecided(s *snapshot) bool {
 		}
 	}
 	return false
+}
+
+// importRunAdvances says an import source has a revision that the version in force was not built from, so this build is a new run of the sources for
+// 9.1 item 4. A build also runs for a daily filter source, an override or a New Domains step, and over the same import revisions it learns nothing
+// about a row that those sources do not give: counting it would drop a row on unchanged data after two such builds, where the rule says two runs.
+func (c *Catalog) importRunAdvances(s *snapshot) bool {
+	cur := currentVersion(s.versions)
+	if cur == nil {
+		return true
+	}
+	var d inputsDoc
+	if json.Unmarshal(cur.Inputs, &d) != nil {
+		return true
+	}
+	for _, id := range importSources() {
+		if rev, ok := s.accepted[id]; ok && d.Sources[id] != hex.EncodeToString(rev.SHA256) {
+			return true
+		}
+	}
+	return false
+}
+
+// importRowsStay says an import row that its sources no longer give is kept in this build (9.1 item 4): while a source is off, always; otherwise until it
+// has been missing for two runs, and never counted against a build that read the same import revisions as the one in force. A revision a person decided
+// ends the wait at once, but not while a source is off.
+func (c *Catalog) importRowsStay(s *snapshot, missingRuns int16) bool {
+	if c.importsOff(s) {
+		return true
+	}
+	if c.importDecided(s) {
+		return false
+	}
+	return missingRuns < 1 || !c.importRunAdvances(s)
 }

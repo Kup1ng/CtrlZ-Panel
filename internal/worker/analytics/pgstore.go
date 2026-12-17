@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -105,7 +106,24 @@ func (s pgStore) Alert(ctx context.Context, kind AlertKind, id uuid.UUID) error 
 		return err
 	}
 	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		_, err := g.AlertOnce("warning", kind.String(), alertKey(kind, id), params)
+		_, err := g.AlertOnce(alertSeverity(kind), kind.String(), alertKey(kind, id), params)
+		return err
+	})
+}
+
+// ErasureOverdueAlert raises the erasure_overdue alert of one erasure and stamps the erasure as alerted, in one transaction. The alert
+// goes first: alerts rank below account_erasures, and a failure of either leaves the erasure listed for the next run, which raises the alert
+// again at worst while it is still open (AlertOnce) and so never twice for an erasure whose alert was acknowledged.
+func (s pgStore) ErasureOverdueAlert(ctx context.Context, id uuid.UUID, at time.Time) error {
+	params, err := closed.NewParams(alertParams{Reason: AlertErasureOverdue, ID: id})
+	if err != nil {
+		return err
+	}
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		if _, err := g.AlertOnce(alertSeverity(AlertErasureOverdue), AlertErasureOverdue.String(), alertKey(AlertErasureOverdue, id), params); err != nil {
+			return err
+		}
+		_, err := g.ErasureOverdueAlerted(id, at)
 		return err
 	})
 }
@@ -143,6 +161,11 @@ func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, he
 	}
 	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
 		deleted, held, err = g.TenantPurge(tenant)
+		if err != nil || !deleted {
+			return err
+		}
+		// The erasure record says so in the transaction that deleted the tenant: once the row is gone nothing would ask again.
+		_, err = g.ErasurePurged(tenant, appclock.Now())
 		return err
 	}); err != nil || !deleted {
 		return deleted, held, err
@@ -156,4 +179,36 @@ func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, he
 		return err
 	})
 	return deleted, held, err
+}
+
+// alertSeverity is the severity of an alert of this package: an erasure that outlived its 40 days is a broken promise to a user, the rest
+// are warnings an admin reads at leisure.
+func alertSeverity(k AlertKind) string {
+	if k == AlertErasureOverdue {
+		return "critical"
+	}
+	return "warning"
+}
+
+func (s pgStore) ErasureNodesCleared(ctx context.Context, tenant uuid.UUID, at time.Time) error {
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.ErasureNodesCleared(tenant, at)
+		return err
+	})
+}
+
+func (s pgStore) ErasureAnalytics(ctx context.Context, at time.Time, limit int) (n int, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		n, err = g.ErasuresAnalyticsStamp(at, limit)
+		return err
+	})
+	return n, err
+}
+
+func (s pgStore) ErasuresOverdue(ctx context.Context, after uuid.UUID, limit int) (out []uuid.UUID, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.ErasuresOverdue(after, limit)
+		return err
+	})
+	return out, err
 }

@@ -2,11 +2,9 @@
 
 import {
   SUSPEND_BATCH_MAX,
-  useApproveClaim,
   useIpClaims,
   useLiftClaim,
   useSuspendClaims,
-  useUnapproveClaim,
   type AdminIpClaim,
   type ClaimView,
   type SuspendIpClaimsResult,
@@ -26,18 +24,18 @@ import {stripInvisible} from "../../forms/invisible.ts";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {gridState, PagedGrid} from "../shared/PagedGrid.tsx";
 import {ReasonAction} from "../shared/ReasonAction.tsx";
-import {canApprove, canLift, canSuspend, canUnapprove, outcomeCounts, toggleSelected} from "./claimParts.ts";
+import {canLift, canSuspend, outcomeCounts, toggleSelected} from "./claimParts.ts";
 
-// p7-admin-ops 6: the claims wider than a single address that wait for a person, and the suspended ones. Approving proves nothing (the user still takes the claim with
-// evidence); a suspension is one transaction for each claim, so the answer says which were suspended; a lift goes back to `pending_proof`, never to `active`. Each act is a
-// `ReasonAction` (a reason, a note, the fresh code). The tenant search takes the id the user page links with (`?tenant=`), and a text that is not an id is not sent.
+// p7-admin-ops 6: the claims of every account, and the suspended ones. No claim waits for an approval (D82), so there is no Waiting view and no Approve. A suspension is one
+// transaction for each claim, so the answer says which were suspended; a lift ends the suspension and the tenant proves the address again with the Endpoint link, never `active`.
+// Each act is a `ReasonAction` (a reason, a note, the fresh code). The tenant search takes the id the user page links with (`?tenant=`), and a text that is not an id is not sent.
 
-const TABS = ["waiting", "suspended", "all"] as const satisfies readonly ClaimView[];
+const TABS = ["all", "suspended"] as const satisfies readonly ClaimView[];
 type Tab = (typeof TABS)[number];
-const tabOf = (value: string | null): Tab => (value === "suspended" || value === "all" ? value : "waiting");
+const tabOf = (value: string | null): Tab => (value === "suspended" ? value : "all");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Act = {kind: "approve" | "unapprove" | "lift"; claim: AdminIpClaim} | {kind: "suspend"};
+type Act = {kind: "lift"; claim: AdminIpClaim} | {kind: "suspend"};
 
 const keyOf = (c: Pick<AdminIpClaim, "tenant_id" | "id">) => `${c.tenant_id}:${c.id}`;
 
@@ -61,13 +59,13 @@ export function ClaimsPage() {
   const selectTab = (next: Tab) => {
     setSelected(new Set());
     setResult(null);
-    window.history.replaceState(null, "", urlWith(window.location.href, "tab", next === "waiting" ? null : next));
+    window.history.replaceState(null, "", urlWith(window.location.href, "tab", next === "all" ? null : next));
   };
 
   // Not in useMemo: the compiler memoises it, and it refused to keep a hand-written list that closes over the setters.
   const buildColumns = (): DataGridColumn<AdminIpClaim>[] => {
     const cols: DataGridColumn<AdminIpClaim>[] = [];
-    if (tab === "waiting") {
+    if (tab === "all") {
       cols.push({
         id: "select",
         header: <span className="sr-only">{t("claims.columns.select")}</span>,
@@ -77,6 +75,7 @@ export function ClaimsPage() {
           canSuspend(c) ? (
             <Checkbox
               aria-label={t("claims.select", {cidr: c.cidr})}
+              className="w-fit"
               isSelected={selected.has(keyOf(c))}
               onChange={() => setSelected((s) => toggleSelected(s, keyOf(c), SUSPEND_BATCH_MAX))}
               data-testid={`claim-select-${c.id}`}
@@ -113,11 +112,6 @@ export function ClaimsPage() {
             <Chip size="sm" variant="soft" color={c.state === "suspended" ? "danger" : c.state === "active" ? "success" : "default"}>
               <Chip.Label>{t(`claims.state.${c.state}`)}</Chip.Label>
             </Chip>
-            {c.approved_by_admin ? (
-              <Chip size="sm" variant="soft" color="accent">
-                <Chip.Label>{t("claims.approved")}</Chip.Label>
-              </Chip>
-            ) : null}
             {c.overlaps ? (
               <Chip size="sm" variant="soft" color="warning" data-testid={`claim-overlaps-${c.id}`}>
                 <Chip.Label>{t("claims.overlaps")}</Chip.Label>
@@ -141,16 +135,6 @@ export function ClaimsPage() {
         align: "end",
         cell: (c) => (
           <span className="flex flex-wrap justify-end gap-2">
-            {canApprove(c) ? (
-              <Button size="sm" variant="secondary" aria-label={t("claims.approve.row", {cidr: c.cidr})} onPress={() => setAct({kind: "approve", claim: c})} data-testid={`claim-approve-${c.id}`}>
-                {t("claims.approve.action")}
-              </Button>
-            ) : null}
-            {canUnapprove(c) ? (
-              <Button size="sm" variant="tertiary" aria-label={t("claims.unapprove.row", {cidr: c.cidr})} onPress={() => setAct({kind: "unapprove", claim: c})} data-testid={`claim-unapprove-${c.id}`}>
-                {t("claims.unapprove.action")}
-              </Button>
-            ) : null}
             {canLift(c) ? (
               <Button size="sm" variant="secondary" aria-label={t("claims.lift.row", {cidr: c.cidr})} onPress={() => setAct({kind: "lift", claim: c})} data-testid={`claim-lift-${c.id}`}>
                 <Icon name="unlock" className="size-4" />
@@ -190,7 +174,7 @@ export function ClaimsPage() {
                     <Input dir="ltr" autoComplete="off" className="text-start" placeholder={t("claims.tenant.placeholder")} data-testid="claims-tenant" />
                     <Description>{sendable ? t("claims.tenant.hint") : t("claims.tenant.invalid")}</Description>
                   </TextField>
-                  {tab === "waiting" ? (
+                  {tab === "all" ? (
                     <Button variant="danger-soft" isDisabled={selectedClaims.length === 0} onPress={() => setAct({kind: "suspend"})} data-testid="claims-suspend">
                       <Icon name="lock" className="size-4" />
                       {t("claims.suspend.action", {count: selectedClaims.length})}
@@ -237,8 +221,6 @@ function SuspendResult({result, onClose}: {result: SuspendIpClaimsResult; onClos
 
 function ClaimDialog({act, selected, onClose, onSuspended}: {act: Act; selected: readonly AdminIpClaim[]; onClose: () => void; onSuspended: (result: SuspendIpClaimsResult) => void}) {
   const t = useTranslations("p7");
-  const approve = useApproveClaim();
-  const unapprove = useUnapproveClaim();
   const lift = useLiftClaim();
   const suspend = useSuspendClaims();
 
@@ -260,19 +242,18 @@ function ClaimDialog({act, selected, onClose, onSuspended}: {act: Act; selected:
       </ReasonAction>
     );
   }
-  const {kind, claim} = act;
-  const mutation = kind === "approve" ? approve : kind === "unapprove" ? unapprove : lift;
+  const {claim} = act;
   return (
     <ReasonAction
       onClose={onClose}
-      status={kind === "lift" ? "warning" : "accent"}
-      icon={<Icon name={kind === "lift" ? "unlock" : "check"} className="size-5" />}
-      title={t(`claims.${kind}.title`)}
-      confirmLabel={t(`claims.${kind}.confirm`)}
-      testId={`claim-${kind}-confirm`}
-      run={(value) => mutation.mutateAsync({...value, tenantId: claim.tenant_id, claimId: claim.id})}
+      status="warning"
+      icon={<Icon name="unlock" className="size-5" />}
+      title={t("claims.lift.title")}
+      confirmLabel={t("claims.lift.confirm")}
+      testId="claim-lift-confirm"
+      run={(value) => lift.mutateAsync({...value, tenantId: claim.tenant_id, claimId: claim.id})}
     >
-      <p className="text-sm">{t.rich(`claims.${kind}.text`, {cidr: claim.cidr, phone: claim.tenant_phone_e164, tech: (chunks) => <Tech>{chunks}</Tech>})}</p>
+      <p className="text-sm">{t.rich("claims.lift.text", {cidr: claim.cidr, phone: claim.tenant_phone_e164, tech: (chunks) => <Tech>{chunks}</Tech>})}</p>
     </ReasonAction>
   );
 }

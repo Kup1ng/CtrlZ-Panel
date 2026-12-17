@@ -866,3 +866,29 @@ func TestFeedbackSweepOfOneTenantLeavesTheOtherTenantsRows(t *testing.T) {
 		t.Errorf("tenant A's sweep left tenant B %d rows, want 1", n)
 	}
 }
+
+// The sweep of p7-admin-ops 5.5 and 12: an erasure ended 400 days ago (done or undone) goes, a younger one and an open one stay however old
+// it is, because the open one is what the overdue alert is about.
+func TestErasureSweepDeletesOnlyEndedErasuresOlderThan400Days(t *testing.T) {
+	r := newRig(t)
+	r.env.Exec(t, `DELETE FROM ctrlz.account_erasures`)
+	row := func(requested, done, undone string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at, done_at, undone_at)
+			VALUES (uuidv7(), 'user', true, now() - $1::interval, now() - NULLIF($2, '')::interval, now() - NULLIF($3, '')::interval)`, requested, done, undone)
+	}
+	row("500 days", "401 days", "") // done long ago: goes
+	row("500 days", "", "401 days") // undone long ago: goes
+	row("500 days", "399 days", "") // done a little under 400 days ago: stays
+	row("450 days", "", "")         // open and far past 40 days: stays, the alert is about it
+	row("500 days", "", "100 days") // undone recently: stays
+	r.run(periodic.JobErasures)
+	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures`); n != 3 {
+		t.Fatalf("%d erasures are left, want 3", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures WHERE done_at IS NULL AND undone_at IS NULL`); n != 1 {
+		t.Errorf("the open erasure was swept: %d open left", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures WHERE done_at < now() - interval '400 days' OR undone_at < now() - interval '400 days'`); n != 0 {
+		t.Errorf("%d erasures older than 400 days stayed", n)
+	}
+}

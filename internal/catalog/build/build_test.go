@@ -386,7 +386,7 @@ func TestFiltersDropByTheRulesOfSection64(t *testing.T) {
 			"0.0.0.0 apple.com", "0.0.0.0 localhost"}, "\n"))}},
 		// An own cut has an accepted revision when it is on; its bytes are the base file, which the build reads.
 		"own/clickbait": {Files: [][]byte{gz(t, "")}},
-		"hagezi-nrd":    {Modified: now.Add(-24 * time.Hour), Files: [][]byte{nrd(t, "a.example", "b.ir"), nrd(t, "c.example"), nrd(t, "d.example"), nrd(t, "e.example")}},
+		"hagezi-nrd":    {Modified: now.Add(-24 * time.Hour), Files: [][]byte{nrd(t, "a.example", "b.ir", "f.xn--mgba3a4f16a"), nrd(t, "c.example"), nrd(t, "d.example"), nrd(t, "e.example")}},
 	}}
 	key := []byte{1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	var karr [16]byte
@@ -408,7 +408,8 @@ func TestFiltersDropByTheRulesOfSection64(t *testing.T) {
 	if !slices.ContainsFunc(out.Alerts, func(a Alert) bool { return a.Kind == "catalog_sentinel" }) {
 		t.Error("a sentinel hit raised no alert")
 	}
-	if wk, mo := out.Report["new-domains/last_week"], out.Report["new-domains/last_month"]; wk.After != 1 || mo.After != 4 || wk.IR != 1 || mo.IR != 1 {
+	// T-538: .ir and .ایران (xn--mgba3a4f16a) both leave the table and are both counted, in Last Week and in the Last Month that holds it.
+	if wk, mo := out.Report["new-domains/last_week"], out.Report["new-domains/last_month"]; wk.After != 1 || mo.After != 4 || wk.IR != 2 || mo.IR != 2 {
 		t.Errorf("new domains week %+v month %+v", wk, mo)
 	}
 	if !slices.Contains(out.Report["new-domains/last_month"].Registered, "c.example") {

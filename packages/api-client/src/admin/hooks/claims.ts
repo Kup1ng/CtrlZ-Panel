@@ -13,14 +13,15 @@ export type AdminIpClaim = S["AdminIpClaim"];
 export type SuspendIpClaimsRequest = S["SuspendIpClaimsRequest"];
 export type SuspendIpClaimsResult = S["SuspendIpClaimsResult"];
 
-export const CLAIM_VIEWS = ["waiting", "suspended", "all"] as const;
+// The API has no `waiting` view since D82: no claim waits for an approval. `all` is its default.
+export const CLAIM_VIEWS = ["all", "suspended"] as const;
 export type ClaimView = (typeof CLAIM_VIEWS)[number];
 /** The serve-the-runbook bound of 6.3: one call suspends at most this many claims. */
 export const SUSPEND_BATCH_MAX = 200;
 
 export const claimKeys = {all: ["admin", "claims"] as const, list: (view: string, tenant: string) => ["admin", "claims", "list", view, tenant] as const};
 
-export const claimsQueryOptions = (view: ClaimView = "waiting", tenantId = "") =>
+export const claimsQueryOptions = (view: ClaimView = "all", tenantId = "") =>
   infiniteQueryOptions({
     queryKey: claimKeys.list(view, tenantId),
     queryFn: async ({pageParam, signal}) =>
@@ -35,15 +36,12 @@ export function useIpClaims(view: ClaimView, tenantId = "") {
   return useInfiniteQuery({...claimsQueryOptions(view, tenantId), placeholderData: keepPreviousData});
 }
 
-type ClaimAction = "approve" | "unapprove" | "lift";
-
-function useClaimWrite(action: ClaimAction) {
+/** `POST .../ip-claims/{claim_id}:lift`: a suspended claim goes to `released`; the tenant proves the address again with the Endpoint link (6.3). */
+export function useLiftClaim() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({tenantId, claimId, ...body}: AdminReasonRequest & {tenantId: string; claimId: string}) => {
       const params = {path: {tenant_id: tenantId, claim_id: claimId}};
-      if (action === "approve") return required(await adminApi.POST("/tenants/{tenant_id}/ip-claims/{claim_id}:approve", {params, body}));
-      if (action === "unapprove") return required(await adminApi.POST("/tenants/{tenant_id}/ip-claims/{claim_id}:unapprove", {params, body}));
       return required(await adminApi.POST("/tenants/{tenant_id}/ip-claims/{claim_id}:lift", {params, body}));
     },
     onSettled: () => {
@@ -52,10 +50,6 @@ function useClaimWrite(action: ClaimAction) {
     },
   });
 }
-
-export const useApproveClaim = () => useClaimWrite("approve");
-export const useUnapproveClaim = () => useClaimWrite("unapprove");
-export const useLiftClaim = () => useClaimWrite("lift");
 
 /** `POST /ip-claims:suspend`: one transaction for each item, so the answer says which were suspended and which were not (6.3). */
 export function useSuspendClaims() {

@@ -252,9 +252,8 @@ export const FIELD_ERROR_CODES = [
   "last_authorized",
   "reserved_range",
   "unsupported_family",
-  // P7 (p7-admin-ops 5.5, 6.2): the phone typed to confirm a deletion is not the account's, and a claim wider than an admin may approve.
+  // P7 (p7-admin-ops 5.5): the phone typed to confirm a deletion is not the account's.
   "mismatch",
-  "too_wide",
   // The closed `pattern_*` set of the rule parser (P2 3.7). A pattern code this list lacks reads as `pattern_invalid`.
   "pattern_empty",
   "pattern_invalid",

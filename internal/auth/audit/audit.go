@@ -362,8 +362,11 @@ type (
 		Kept    int       `json:"kept"`
 	}
 
+	// UserCreate is POST /users. PlanID is the plan the account was made on: the one the admin named, else the default plan (p7-admin-ops
+	// 5.6, package B2F), so the chain says which plan an account started with and the plan write is audited with the account.
 	UserCreate struct {
 		Tenant uuid.UUID `json:"-"`
+		PlanID uuid.UUID `json:"plan_id"`
 	}
 	// UserPasswordReissue is written only on success (10.7). It records neither
 	// the password nor its expiry.

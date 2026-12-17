@@ -7,7 +7,7 @@ execute ctrlz_fn.admin_account_reset(p_admin_id uuid, p_password_hash text, p_dr
 execute ctrlz_fn.admin_account_set_password(p_admin_id uuid, p_password_hash text)
 execute ctrlz_fn.admin_account_totp_enable(p_admin_id uuid, p_step bigint)
 execute ctrlz_fn.admin_begin_delete(p_delete_analytics boolean)
-execute ctrlz_fn.admin_create_user(p_phone text, p_password_hash text, p_locale text)
+execute ctrlz_fn.admin_create_user(p_phone text, p_password_hash text, p_locale text, p_plan_id uuid)
 execute ctrlz_fn.admin_one_time_state(p_user_id uuid)
 execute ctrlz_fn.admin_reissue_one_time_password(p_user_id uuid, p_password_hash text)
 execute ctrlz_fn.admin_revoke_user_sessions(p_user_id uuid)

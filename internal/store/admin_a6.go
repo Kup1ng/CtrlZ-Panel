@@ -10,14 +10,27 @@ import (
 // Store methods the admin routes and the ctrlz-admin CLI need beyond the ones of
 // work package A1. They run in WithGlobal as ctrlz_admin.
 
-const qGlobalCreateUser = `SELECT tenant_id, user_id FROM ctrlz_fn.admin_create_user($1, $2, $3)`
+const qGlobalCreateUser = `SELECT tenant_id, user_id, plan_id FROM ctrlz_fn.admin_create_user($1, $2, $3, $4)`
 
-// CreateUser is AdminFns.CreateUser inside the caller's global transaction. POST
-// /users uses it so the user.create audit row commits with the user (13.1: a
-// change without its audit row cannot commit). ok is false for a taken phone.
-func (g GlobalTx) CreateUser(phone string, oneTimeHash secret.String, locale string) (Registered, bool, error) {
-	var v Registered
-	err := g.tx.QueryRow(g.ctx, qGlobalCreateUser, phone, oneTimeHash.Reveal(), emptyNull(locale)).Scan(&v.TenantID, &v.UserID)
+// CreatedUser is the account POST /users made: the ids, and the plan it stands on (the default plan when the admin named none), which
+// the audit row names.
+type CreatedUser struct {
+	Registered
+	PlanID uuid.UUID
+}
+
+// CreateUser is AdminFns.CreateUser inside the caller's global transaction. POST /users uses it so the user.create audit row commits
+// with the user (13.1: a change without its audit row cannot commit), and a plan other than the default is written by the same
+// function, so the account never stands on the wrong plan with its one-time password lost (p7-admin-ops 5.6). A nil plan is the
+// default plan. ok is false when nothing was made: a taken phone, or a plan that is not there; the caller tells them apart with
+// AdminPlanExists, in the same transaction.
+func (g GlobalTx) CreateUser(phone string, oneTimeHash secret.String, locale string, plan uuid.UUID) (CreatedUser, bool, error) {
+	var v CreatedUser
+	var p any
+	if plan != uuid.Nil {
+		p = plan
+	}
+	err := g.tx.QueryRow(g.ctx, qGlobalCreateUser, phone, oneTimeHash.Reveal(), emptyNull(locale), p).Scan(&v.TenantID, &v.UserID, &v.PlanID)
 	ok, err := notFound(err)
 	return v, ok, err
 }

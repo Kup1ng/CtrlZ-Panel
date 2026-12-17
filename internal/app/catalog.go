@@ -77,9 +77,8 @@ func loadFixture(ctx context.Context, path string, getenv Getenv, out io.Writer)
 	if err != nil {
 		return err
 	}
-	// Both stores on purpose: the hub serves catalog tables from the tree, but the filter mode preview (worker/preview.FileCatalog) still
-	// opens them from the artifacts volume, so a fixture version written to the tree alone would not preview in the lab. Drop arts only
-	// with the change that moves that reader onto the tree.
+	// Both stores on purpose: the hub and, with CTRLZ_CATALOG_DIR set, the filter mode preview read the tree, and a lab worker with no
+	// catalogue importer has no tree for its preview and reads the artifacts volume (app.previewTablesDir), so a fixture is written to both.
 	res, err := catalogfx.Load(ctx, st, both{tree, arts}, data)
 	if err != nil {
 		return err

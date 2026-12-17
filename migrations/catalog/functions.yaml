@@ -89,9 +89,9 @@ security_definer:
     no_trail: "the route appends the chained admin audit row (audit.AdminTOTPEnroll) in the same transaction"
   - name: admin_create_user
     isolation: create
-    isolation_reason: "makes a new tenant; the caller names no existing one"
-    args: "p_phone text, p_password_hash text, p_locale text"
-    returns: "TABLE(tenant_id uuid, user_id uuid)"
+    isolation_reason: "makes a new tenant; the caller names no existing one (a plan, at most, which is a global row and no tenant)"
+    args: "p_phone text, p_password_hash text, p_locale text, p_plan_id uuid"
+    returns: "TABLE(tenant_id uuid, user_id uuid, plan_id uuid)"
     owner: auth
     auth_owner_reason: "creates a tenant and its first user: INSERT into tenants and users is ctrlz_auth's auth_create policy, and there is no tenant setting yet"
     execute: [admin]
@@ -691,7 +691,7 @@ security_definer:
     args: "p_kind text, p_key text"
     returns: "integer"
     owner: auth
-    auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the fourteen kinds the worker raises (p6-ops 6.6) and the seven of p6-catalog 6.6 (migration 0121); the worker holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
+    auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the fourteen kinds the worker raises (p6-ops 6.6), the seven of p6-catalog 6.6 (migration 0121) and plan_change, which a late plan job closes when it ends (migration 0164); the worker holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
     execute: [worker]
     ranks: [alerts]
 

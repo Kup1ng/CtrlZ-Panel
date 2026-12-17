@@ -18,11 +18,10 @@ import (
 
 // IP claims in the admin console (p7-admin-ops 6, package B3).
 //
-// The model of claims is the one of D82 (p3-endpoints 4.6), which came after the text of section 6: a claim is `active` (proven by a press of
-// the Endpoint's link, or a range support made), `suspended` or `released`, and the CHECKs of ip_claims refuse any other state. So a claim
-// never waits for an approval, and the approve and unapprove routes have nothing to change: each answers 404 for a claim that is not the
-// tenant's and 409 claim_state for one that is. A suspension is lifted to `released` and not to the old `pending_proof`, since the tenant
-// proves the address again only by pressing its link (6.3 as built).
+// The model of claims is the one of D82 (p3-endpoints 4.6), which came after the first text of section 6: a claim is `active` (proven by a press of
+// the Endpoint link, or a range support made), `suspended` or `released`, and the CHECKs of ip_claims refuse any other state. So a claim
+// never waits for an approval and the admin has no route that approves one (package B3X removed them). A suspension is lifted to `released` and
+// not to the old `pending_proof`, since the tenant proves the address again only by pressing its link (6.3 as built).
 
 // claimRefusal is why one claim cannot take the move asked of it. It is an error so that the body of a transaction can end the transaction
 // (a refused move writes nothing, notice and audit row included) and the caller still tell the two refusals apart.
@@ -61,7 +60,7 @@ func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestOb
 	if err != nil {
 		return nil, err
 	}
-	view := "waiting"
+	view := "all"
 	if req.Params.View != nil {
 		view = string(*req.Params.View)
 	}
@@ -93,45 +92,6 @@ func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestOb
 		return nil, err
 	}
 	return gen.ListIpClaims200JSONResponse(out), nil
-}
-
-// ApproveIpClaim is POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve (6.2). See the note at the top: under D82 no claim can wait for an
-// approval, so a claim of the tenant is claim_state and nothing is written, not an audit row, an event or a column.
-func (s *Server) ApproveIpClaim(ctx context.Context, req gen.ApproveIpClaimRequestObject) (gen.ApproveIpClaimResponseObject, error) {
-	if req.Body == nil {
-		return nil, httpx.BadRequest()
-	}
-	if err := s.claimIsRefusedAlways(ctx, uuid.UUID(req.TenantId), uuid.UUID(req.ClaimId)); err != nil {
-		return nil, err
-	}
-	return nil, httpx.New(http.StatusConflict, httpx.CodeClaimState)
-}
-
-// UnapproveIpClaim is POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove (6.2), refused like ApproveIpClaim.
-func (s *Server) UnapproveIpClaim(ctx context.Context, req gen.UnapproveIpClaimRequestObject) (gen.UnapproveIpClaimResponseObject, error) {
-	if req.Body == nil {
-		return nil, httpx.BadRequest()
-	}
-	if err := s.claimIsRefusedAlways(ctx, uuid.UUID(req.TenantId), uuid.UUID(req.ClaimId)); err != nil {
-		return nil, err
-	}
-	return nil, httpx.New(http.StatusConflict, httpx.CodeClaimState)
-}
-
-// claimIsRefusedAlways is the tenant check of the two routes that cannot succeed: a claim that is not this tenant's is 404, as everywhere.
-func (s *Server) claimIsRefusedAlways(ctx context.Context, tenant, claim uuid.UUID) error {
-	if tenant == uuid.Nil { // passes the schema pattern, names no tenant (WithTenant refuses it with ErrNilTenant, which would be a 500)
-		return httpx.NotFound()
-	}
-	err := s.d.Store.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
-		if _, ok, err := tx.AdminClaimGet(claim); err != nil {
-			return err
-		} else if !ok {
-			return refusedNotFound
-		}
-		return nil
-	})
-	return adminError(refusalError(err))
 }
 
 // reasonOf is the audit form of a reason the schema already limited to the list.

@@ -287,7 +287,7 @@ func TestCatalogStatusAndVersions(t *testing.T) {
 	r := newCatRig(t)
 	built := r.now.Add(-time.Hour)
 	rep := func(entries, services int) []byte {
-		return []byte(fmt.Sprintf(`{"modes": {"ads/strict": {"before": 1, "after": %d}}, "categories": {"video": %d},
+		return []byte(fmt.Sprintf(`{"modes": {"ads/strict": {"before": 1, "after": %d}, "new-domains/last_week": {"before": 9, "after": 7, "ir": 2}, "new-domains/last_month": {"before": 9, "after": 9}}, "categories": {"video": %d},
 			"no_redirect": {"added": {"Count": 4}, "removed": {"Count": 1}},
 			"lines": [{"ID": "S1", "Required": true, "Total": 0}, {"ID": "S7", "Required": false, "Total": 2, "Samples": ["foo: one domain, not reviewed"]}],
 			"services": {"drops": {"denylist": {"Count": 9}}}}`, entries, services))
@@ -342,6 +342,13 @@ func TestCatalogStatusAndVersions(t *testing.T) {
 	}
 	if d.Report.Drops["denylist"] == nil {
 		t.Fatalf("drops: %+v", d.Report.Drops)
+	}
+	// T-538: the .ir names New Domains left out are counted in the report, per mode, and a mode with none has no entry.
+	if v, ok := d.Report.Drops["new-domains.last_week.ir"]; !ok || fmt.Sprint(v) != "2" {
+		t.Fatalf("the .ir count of Last Week: %+v", d.Report.Drops)
+	}
+	if _, ok := d.Report.Drops["new-domains.last_month.ir"]; ok {
+		t.Fatalf("a mode with no .ir name has a drop: %+v", d.Report.Drops)
 	}
 	r.get("/catalog/versions/99").want(404, "not_found")
 

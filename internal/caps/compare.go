@@ -196,7 +196,7 @@ func LimitFunctions() []LimitFunction {
 		{"ctrlz_fn.ip_claim_admin_add", "2e6c4afcb5514f34", "compares the count of the tenant's claims, less the claims the range absorbs, with max_ip_claims by hand, under the tenant's advisory lock"},
 		// Round 18 (sms-r18-6): a function that names a limit TABLE is pinned too, because a body that returns the
 		// whole row names no column. These three name one for a value that is not a limit.
-		{"ctrlz_fn.admin_create_user", "380bcb0a4c2c7714", "puts the new tenant on the default plan by id and inserts its entitlement row with every column at its default; reads no limit value"},
+		{"ctrlz_fn.admin_create_user", "bba81018194fbc5d", "puts the new tenant on the plan the admin names, else the default plan, by id and inserts its entitlement row with every column at its default; reads no limit value"},
 		{"ctrlz_fn.auth_register_user", "525b773f25472d9c", "reads registration_mode, a mode and not a limit, and the id of the default plan; compares nothing"},
 		{"ctrlz_fn.tenant_plan", "e915fae383ccecfd", "returns the effective limits of the caller's own tenant (its override in tenant_entitlements, else its plan's value, by COALESCE) and, since P7, the plan's description, for the statements that compare them through ctrlz.cap_reached (Limits, the profile and rule statements); compares nothing itself"},
 		{"ctrlz_fn.admin_tenant_usage", "b71118f980048daa", "counts what one tenant uses of each limit, by the name of the limit, for the admin's page of the account (P7 7.4); it shows the number beside the limit and compares it with nothing, so nothing is spent or refused here"},

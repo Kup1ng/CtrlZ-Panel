@@ -61,6 +61,8 @@ type reportDoc struct {
 	Modes map[string]struct {
 		Before int `json:"before"`
 		After  int `json:"after"`
+		// IR is the number of .ir and .ایران names New Domains dropped from the mode (7 item 5, T-538).
+		IR int `json:"ir"`
 	} `json:"modes"`
 	Services struct {
 		Drops    map[string]struct{ Count int } `json:"drops"`
@@ -926,6 +928,13 @@ func (s *Server) GetCatalogVersion(ctx context.Context, req gen.GetCatalogVersio
 		}
 		for rule, d := range rep.NoRedirect.Import {
 			out.Report.Drops["import."+rule] = d.Count
+		}
+		// The names New Domains left out for being Iranian (T-538), one count a mode: "new-domains.last_week.ir". The rule key shape of the
+		// schema allows the dot and the hyphen, so the page reads it like any other drop.
+		for mode, m := range rep.Modes {
+			if m.IR > 0 {
+				out.Report.Drops[strings.ReplaceAll(mode, "/", ".")+".ir"] = m.IR
+			}
 		}
 		if rep.Truncated {
 			out.Report.Truncated = ptr(true)

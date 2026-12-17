@@ -20,13 +20,18 @@ const (
 )
 
 // desiredServices are the rows of the built services with the admin's `set` fields on them (risk, regions, state).
-func desiredServices(out *build.Output, over overrideSet) []store.CatalogSvc {
+func desiredServices(out *build.Output, over overrideSet, keep map[string]store.CatalogSvc) []store.CatalogSvc {
 	rows := make([]store.CatalogSvc, 0, len(out.Services))
 	for _, s := range out.Services {
 		r := store.CatalogSvc{
 			Slug: s.Slug, WireID: int64(s.WireID), Category: s.Category, NameEN: s.NameEN, NameFA: s.NameFA, NameFAReviewed: s.NameFAReviewed,
 			Source: s.Source, License: s.Licence, Logo: s.Logo, Risk: s.Risk, AllowedRegions: normRegions(s.AllowedRegions), Iranian: s.Iranian,
 			Origin: string(s.Origin), State: svcAvailable,
+		}
+		// A service the base dropped (8.6) is written back as it is stored, and stays deprecated; only its domains came from the build.
+		if old, ok := keep[s.Slug]; ok {
+			r = old
+			r.State = svcDeprecated
 		}
 		if v, ok := over.set[s.Slug]; ok {
 			if v.Risk != nil {
@@ -114,10 +119,21 @@ func diffServices(existing, desired []store.CatalogSvc) serviceDiff {
 }
 
 // desiredDomains are the effective domains of the built services (8.2), with the origin and the source text beside each.
-func desiredDomains(out *build.Output) []store.CatalogServiceDomain {
+func desiredDomains(out *build.Output, keep map[string]store.CatalogSvc, stored []store.CatalogServiceDomain) []store.CatalogServiceDomain {
 	var rows []store.CatalogServiceDomain
+	have := map[domainKey]store.CatalogServiceDomain{}
+	for _, e := range stored {
+		if _, ok := keep[e.Slug]; ok {
+			have[domainKey{e.Slug, e.Pattern}] = e
+		}
+	}
 	for _, s := range out.Services {
 		for _, d := range s.Domains {
+			// A kept service keeps the row it has (origin, source, licence): the build only decided which patterns stay.
+			if e, ok := have[domainKey{s.Slug, d.Pattern}]; ok {
+				rows = append(rows, e)
+				continue
+			}
 			m := s.Meta[d.Pattern]
 			rows = append(rows, store.CatalogServiceDomain{Slug: s.Slug, Pattern: d.Pattern, Kind: string(d.Kind), Origin: string(d.Origin), Source: m.Source, License: m.License})
 		}

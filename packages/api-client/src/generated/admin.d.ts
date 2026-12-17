@@ -2523,55 +2523,13 @@ export interface paths {
         };
         /**
          * Claims for the admin's page (p7-admin-ops 6.1)
-         * @description `view` is `waiting`, `suspended` or `all`; `tenant_id` narrows any of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
-         *     holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so `waiting` (the default) is
-         *     always empty: a client that wants live claims asks for `all`. A schema failure is `bad_request`.
+         * @description `view` is `suspended` or `all` (the default); `tenant_id` narrows either of them to one tenant (the nil UUID names no tenant and gives an empty page). A row
+         *     holds no name and no query. Since D82 a claim is `active`, `suspended` or `released` and none waits for an approval, so there is no `waiting` view. A schema
+         *     failure is `bad_request`.
          */
         get: operations["listIpClaims"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/tenants/{tenant_id}/ip-claims/{claim_id}:approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Approve a wide claim (p7-admin-ops 6.2)
-         * @description Since D82 no claim waits for an approval, so this route never succeeds and writes nothing (no audit row, event or notice): a claim that is not the
-         *     tenant's is `not_found`, any claim of the tenant is `claim_state`. Errors: `not_found`, `claim_state`.
-         */
-        post: operations["approveIpClaim"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/tenants/{tenant_id}/ip-claims/{claim_id}:unapprove": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Take back the approval of a claim (p7-admin-ops 6.2)
-         * @description Refused like `:approve`: nothing is approved since D82, so it never succeeds and writes nothing. Ending a working claim is a suspension.
-         *     Errors: `not_found`, `claim_state`.
-         */
-        post: operations["unapproveIpClaim"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2637,7 +2595,7 @@ export interface paths {
         put?: never;
         /**
          * Make a plan (p7-admin-ops 7.1)
-         * @description A plan states every limit, each within its maximum (p7-admin-ops 7.3). At most 50 plans. Errors: `plan_limit`, `conflict`, `validation_failed`.
+         * @description A plan states every limit, each within its maximum (p7-admin-ops 7.3). At most 50 plans. Errors: `plan_limit`, `conflict`.
          */
         post: operations["createPlan"];
         delete?: never;
@@ -2657,7 +2615,7 @@ export interface paths {
         /**
          * Change a plan (p7-admin-ops 7.1)
          * @description The whole row. Nothing a tenant holds is deleted by a lower limit; an edit queues the paging of the tenants whose compiled cap moves. Errors:
-         *     `not_found`, `conflict`, `validation_failed`.
+         *     `not_found`, `conflict`.
          */
         put: operations["updatePlan"];
         post?: never;
@@ -2702,7 +2660,7 @@ export interface paths {
         get?: never;
         /**
          * Move a user to a plan (p7-admin-ops 7.2)
-         * @description Errors: `not_found`, `validation_failed`.
+         * @description Errors: `not_found`.
          */
         put: operations["setTenantPlan"];
         post?: never;
@@ -2722,8 +2680,7 @@ export interface paths {
         get?: never;
         /**
          * Set a user's own limits (p7-admin-ops 7.2)
-         * @description The whole row of eleven limits; `null` means the plan's value. Each is within its maximum (p7-admin-ops 7.3). Errors: `not_found`,
-         *     `validation_failed`.
+         * @description The whole row of eleven limits; `null` means the plan's value. Each is within its maximum (p7-admin-ops 7.3). Errors: `not_found`.
          */
         put: operations["setTenantEntitlements"];
         post?: never;
@@ -8691,7 +8648,7 @@ export interface operations {
     listIpClaims: {
         parameters: {
             query?: {
-                view?: "waiting" | "suspended" | "all";
+                view?: "suspended" | "all";
                 tenant_id?: string;
                 /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
                 cursor?: components["parameters"]["Cursor"];
@@ -8710,62 +8667,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminIpClaimPage"];
-                };
-            };
-            default: components["responses"]["Problem"];
-        };
-    };
-    approveIpClaim: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_id: components["parameters"]["TenantId"];
-                claim_id: components["parameters"]["ClaimId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminReasonRequest"];
-            };
-        };
-        responses: {
-            /** @description The claim after the change. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminIpClaim"];
-                };
-            };
-            default: components["responses"]["Problem"];
-        };
-    };
-    unapproveIpClaim: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_id: components["parameters"]["TenantId"];
-                claim_id: components["parameters"]["ClaimId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminReasonRequest"];
-            };
-        };
-        responses: {
-            /** @description The claim after the change. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminIpClaim"];
                 };
             };
             default: components["responses"]["Problem"];

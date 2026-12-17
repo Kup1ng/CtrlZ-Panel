@@ -45,6 +45,16 @@ type Store interface {
 	PurgeSeqSet(ctx context.Context, tenant uuid.UUID) (bool, error)
 	AccountPurgeOpen(ctx context.Context, tenant uuid.UUID, before, raised time.Time) error
 	TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, held bool, err error)
+
+	// The erasure record of an ending account (p7-admin-ops 5.5): ErasureNodesCleared stamps step (b), the purge of the tenant stamps (d)
+	// itself in its own transaction, ErasureAnalytics stamps the analytics steps of the accounts that are purged, and ErasuresOverdue lists
+	// the open ones requested over 40 days ago, after the id given.
+	ErasureNodesCleared(ctx context.Context, tenant uuid.UUID, at time.Time) error
+	ErasureAnalytics(ctx context.Context, at time.Time, limit int) (int, error)
+	ErasuresOverdue(ctx context.Context, after uuid.UUID, limit int) ([]uuid.UUID, error)
+	// ErasureOverdueAlert raises erasure_overdue for one of them and remembers it on the erasure, so the alert comes once for each erasure
+	// and an acknowledgement is final.
+	ErasureOverdueAlert(ctx context.Context, id uuid.UUID, at time.Time) error
 }
 
 // Part is the janitor's view of one partition of an aggregate table that holds lightweight-deleted rows (system.parts, grouped).
@@ -112,9 +122,6 @@ type memory struct {
 	// seqSeen is when this process first saw each purge_seq set. The database holds no time of it, so a restart starts the wait of
 	// 7.4 (b) again, which can only make it longer.
 	seqSeen map[uuid.UUID]time.Time
-	// held is the ending accounts whose purge was refused for a hold: their account purge is opened once and not again for every
-	// ten-minute run (C3-r1-4). A restart forgets it, which opens one more purge row and no more.
-	held map[uuid.UUID]bool
 }
 
 // New returns a Janitor.
@@ -122,7 +129,7 @@ func New(c Config) (*Janitor, error) {
 	if c.Store == nil || c.Log == nil {
 		return nil, errors.New("worker analytics: store and log are required")
 	}
-	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, mem: memory{seqSeen: map[uuid.UUID]time.Time{}, held: map[uuid.UUID]bool{}}}
+	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, mem: memory{seqSeen: map[uuid.UUID]time.Time{}}}
 	if j.holder == "" {
 		j.holder = uuid.NewString()
 	}
@@ -325,6 +332,10 @@ func (j *Janitor) nightTick(ctx context.Context) time.Time {
 func (j *Janitor) accountTick(ctx context.Context) time.Time {
 	if err := j.AccountStep(ctx); err != nil && ctx.Err() == nil {
 		j.log.Warn("account purge failed", logattr.Enum("error_class", errClass(err)))
+	}
+	// After the purge, so an account that was purged in this run has its stamps before the overdue read (5.5, 12).
+	if err := j.ErasureStep(ctx); err != nil && ctx.Err() == nil {
+		j.log.Warn("erasure stamps failed", logattr.Enum("error_class", errClass(err)))
 	}
 	return time.Time{}
 }

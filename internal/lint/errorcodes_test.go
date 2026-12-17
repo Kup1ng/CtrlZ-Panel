@@ -38,7 +38,6 @@ import (
 var errorCodeGrandfathered = map[string]string{
 	"GET /erasures validation_failed":                                          "B2",
 	"GET /invites validation_failed":                                           "B2",
-	"POST /plans validation_failed":                                            "B4",
 	"POST /tenants/{tenant_id}/profiles/{profile_id}:unlock conflict":          "B2",
 	"POST /tenants/{tenant_id}/profiles/{profile_id}:unlock validation_failed": "B2",
 	"POST /tenants/{tenant_id}/users/{user_id}:logout validation_failed":       "B2",
@@ -60,10 +59,7 @@ var errorCodeGrandfathered = map[string]string{
 	"POST /tenants/{tenant_id}:suspend validation_failed":                      "B2",
 	"POST /tenants/{tenant_id}:undelete tenant_state":                          "B2",
 	"POST /tenants/{tenant_id}:undelete validation_failed":                     "B2",
-	"PUT /plans/{id} validation_failed":                                        "B4",
 	"PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold validation_failed":  "B2",
-	"PUT /tenants/{tenant_id}/entitlements validation_failed":                  "B4",
-	"PUT /tenants/{tenant_id}/plan validation_failed":                          "B4",
 }
 
 // assertion is one asserted code and the path of the request it was asserted on.

@@ -1,7 +1,6 @@
 package lint_test
 
 import (
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -27,9 +26,30 @@ func withP7Audit(t *testing.T, base specTable) specTable {
 	if len(names) == 0 {
 		t.Fatal("the P7 spec has no table marked <!-- spec-fact: audit-admin-p7... -->")
 	}
+	// A P7 table may restate an action that AUTH 13.2 lists, when P7 changed its params (user.create gained plan_id in package B2F). AUTH
+	// is text a package of P7 does not edit, so the P7 row replaces the AUTH row for that action instead of being a second row of it.
+	restated := map[string]bool{}
+	for _, n := range names {
+		col := p7[n].column("Action")
+		for _, r := range p7[n].rows {
+			for _, a := range ticks(r[col]) {
+				restated[a] = true
+			}
+		}
+	}
 	out := base
-	out.rows = slices.Clone(base.rows)
-	out.lines = slices.Clone(base.lines)
+	out.rows, out.lines = nil, nil
+	baseCol := base.column("Action")
+	for i, r := range base.rows {
+		replaced := false
+		for _, a := range ticks(r[baseCol]) {
+			replaced = replaced || restated[a]
+		}
+		if !replaced {
+			out.rows = append(out.rows, r)
+			out.lines = append(out.lines, base.lines[i])
+		}
+	}
 	for _, n := range names {
 		out.rows = append(out.rows, p7[n].rows...)
 		out.lines = append(out.lines, p7[n].lines...)

@@ -2908,7 +2908,6 @@ func (e ListInvitesParamsState) Valid() bool {
 const (
 	ListIpClaimsParamsViewAll       ListIpClaimsParamsView = "all"
 	ListIpClaimsParamsViewSuspended ListIpClaimsParamsView = "suspended"
-	ListIpClaimsParamsViewWaiting   ListIpClaimsParamsView = "waiting"
 )
 
 // Valid indicates whether the value is a known member of the ListIpClaimsParamsView enum.
@@ -2917,8 +2916,6 @@ func (e ListIpClaimsParamsView) Valid() bool {
 	case ListIpClaimsParamsViewAll:
 		return true
 	case ListIpClaimsParamsViewSuspended:
-		return true
-	case ListIpClaimsParamsViewWaiting:
 		return true
 	default:
 		return false
@@ -6221,14 +6218,8 @@ type SetFeedbackStatusJSONRequestBody = SetFeedbackStatusRequest
 // ReplyFeedbackJSONRequestBody defines body for ReplyFeedback for application/json ContentType.
 type ReplyFeedbackJSONRequestBody = ReplyFeedbackRequest
 
-// ApproveIpClaimJSONRequestBody defines body for ApproveIpClaim for application/json ContentType.
-type ApproveIpClaimJSONRequestBody = AdminReasonRequest
-
 // LiftIpClaimJSONRequestBody defines body for LiftIpClaim for application/json ContentType.
 type LiftIpClaimJSONRequestBody = AdminReasonRequest
-
-// UnapproveIpClaimJSONRequestBody defines body for UnapproveIpClaim for application/json ContentType.
-type UnapproveIpClaimJSONRequestBody = AdminReasonRequest
 
 // SetTenantPlanJSONRequestBody defines body for SetTenantPlan for application/json ContentType.
 type SetTenantPlanJSONRequestBody = SetTenantPlanRequest
@@ -6688,15 +6679,9 @@ type ServerInterface interface {
 	// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
 	// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
 	ReplyFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId)
-	// ApproveIpClaim Approve a wide claim (p7-admin-ops 6.2)
-	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve)
-	ApproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
 	// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
 	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
 	LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
-	// UnapproveIpClaim Take back the approval of a claim (p7-admin-ops 6.2)
-	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove)
-	UnapproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
 	// SetTenantPlan Move a user to a plan (p7-admin-ops 7.2)
 	// (PUT /tenants/{tenant_id}/plan)
 	SetTenantPlan(w http.ResponseWriter, r *http.Request, tenantId TenantId)
@@ -7591,21 +7576,9 @@ func (_ Unimplemented) ReplyFeedback(w http.ResponseWriter, r *http.Request, ten
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ApproveIpClaim Approve a wide claim (p7-admin-ops 6.2)
-// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve)
-func (_ Unimplemented) ApproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
 // (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
 func (_ Unimplemented) LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// UnapproveIpClaim Take back the approval of a claim (p7-admin-ops 6.2)
-// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove)
-func (_ Unimplemented) UnapproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -11553,41 +11526,6 @@ func (siw *ServerInterfaceWrapper) ReplyFeedback(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
-// ApproveIpClaim operation middleware
-func (siw *ServerInterfaceWrapper) ApproveIpClaim(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "tenant_id" -------------
-	var tenantId TenantId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "claim_id" -------------
-	var claimId ClaimId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "claim_id", chi.URLParam(r, "claim_id"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claim_id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ApproveIpClaim(w, r, tenantId, claimId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // LiftIpClaim operation middleware
 func (siw *ServerInterfaceWrapper) LiftIpClaim(w http.ResponseWriter, r *http.Request) {
 
@@ -11614,41 +11552,6 @@ func (siw *ServerInterfaceWrapper) LiftIpClaim(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.LiftIpClaim(w, r, tenantId, claimId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// UnapproveIpClaim operation middleware
-func (siw *ServerInterfaceWrapper) UnapproveIpClaim(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "tenant_id" -------------
-	var tenantId TenantId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "claim_id" -------------
-	var claimId ClaimId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "claim_id", chi.URLParam(r, "claim_id"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claim_id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UnapproveIpClaim(w, r, tenantId, claimId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12847,12 +12750,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/ip-claims", wrapper.ListIpClaims)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:approve", wrapper.ApproveIpClaim)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:unapprove", wrapper.UnapproveIpClaim)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:lift", wrapper.LiftIpClaim)
@@ -18881,51 +18778,6 @@ func (response ReplyFeedbackdefaultJSONResponse) VisitReplyFeedbackResponse(w ht
 	return err
 }
 
-type ApproveIpClaimRequestObject struct {
-	TenantId TenantId `json:"tenant_id"`
-	ClaimId  ClaimId  `json:"claim_id"`
-	Body     *ApproveIpClaimJSONRequestBody
-}
-
-type ApproveIpClaimResponseObject interface {
-	VisitApproveIpClaimResponse(w http.ResponseWriter) error
-}
-
-type ApproveIpClaim200JSONResponse AdminIpClaim
-
-func (response ApproveIpClaim200JSONResponse) VisitApproveIpClaimResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ApproveIpClaimdefaultJSONResponse struct {
-	Body       Error
-	Headers    ProblemResponseHeaders
-	StatusCode int
-}
-
-func (response ApproveIpClaimdefaultJSONResponse) VisitApproveIpClaimResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type LiftIpClaimRequestObject struct {
 	TenantId TenantId `json:"tenant_id"`
 	ClaimId  ClaimId  `json:"claim_id"`
@@ -18957,51 +18809,6 @@ type LiftIpClaimdefaultJSONResponse struct {
 }
 
 func (response LiftIpClaimdefaultJSONResponse) VisitLiftIpClaimResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UnapproveIpClaimRequestObject struct {
-	TenantId TenantId `json:"tenant_id"`
-	ClaimId  ClaimId  `json:"claim_id"`
-	Body     *UnapproveIpClaimJSONRequestBody
-}
-
-type UnapproveIpClaimResponseObject interface {
-	VisitUnapproveIpClaimResponse(w http.ResponseWriter) error
-}
-
-type UnapproveIpClaim200JSONResponse AdminIpClaim
-
-func (response UnapproveIpClaim200JSONResponse) VisitUnapproveIpClaimResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UnapproveIpClaimdefaultJSONResponse struct {
-	Body       Error
-	Headers    ProblemResponseHeaders
-	StatusCode int
-}
-
-func (response UnapproveIpClaimdefaultJSONResponse) VisitUnapproveIpClaimResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -20310,15 +20117,9 @@ type StrictServerInterface interface {
 	// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
 	// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
 	ReplyFeedback(ctx context.Context, request ReplyFeedbackRequestObject) (ReplyFeedbackResponseObject, error)
-	// ApproveIpClaim Approve a wide claim (p7-admin-ops 6.2)
-	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve)
-	ApproveIpClaim(ctx context.Context, request ApproveIpClaimRequestObject) (ApproveIpClaimResponseObject, error)
 	// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
 	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
 	LiftIpClaim(ctx context.Context, request LiftIpClaimRequestObject) (LiftIpClaimResponseObject, error)
-	// UnapproveIpClaim Take back the approval of a claim (p7-admin-ops 6.2)
-	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:unapprove)
-	UnapproveIpClaim(ctx context.Context, request UnapproveIpClaimRequestObject) (UnapproveIpClaimResponseObject, error)
 	// SetTenantPlan Move a user to a plan (p7-admin-ops 7.2)
 	// (PUT /tenants/{tenant_id}/plan)
 	SetTenantPlan(ctx context.Context, request SetTenantPlanRequestObject) (SetTenantPlanResponseObject, error)
@@ -24358,40 +24159,6 @@ func (sh *strictHandler) ReplyFeedback(w http.ResponseWriter, r *http.Request, t
 	}
 }
 
-// ApproveIpClaim operation middleware
-func (sh *strictHandler) ApproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
-	var request ApproveIpClaimRequestObject
-
-	request.TenantId = tenantId
-	request.ClaimId = claimId
-
-	var body ApproveIpClaimJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ApproveIpClaim(ctx, request.(ApproveIpClaimRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ApproveIpClaim")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ApproveIpClaimResponseObject); ok {
-		if err := validResponse.VisitApproveIpClaimResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // LiftIpClaim operation middleware
 func (sh *strictHandler) LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
 	var request LiftIpClaimRequestObject
@@ -24419,40 +24186,6 @@ func (sh *strictHandler) LiftIpClaim(w http.ResponseWriter, r *http.Request, ten
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(LiftIpClaimResponseObject); ok {
 		if err := validResponse.VisitLiftIpClaimResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// UnapproveIpClaim operation middleware
-func (sh *strictHandler) UnapproveIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
-	var request UnapproveIpClaimRequestObject
-
-	request.TenantId = tenantId
-	request.ClaimId = claimId
-
-	var body UnapproveIpClaimJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.UnapproveIpClaim(ctx, request.(UnapproveIpClaimRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UnapproveIpClaim")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UnapproveIpClaimResponseObject); ok {
-		if err := validResponse.VisitUnapproveIpClaimResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -602,3 +602,14 @@ func (r *Runner) alertJob(ctx context.Context, j store.AdminJob, reason failReas
 		r.log.Warn("admin job alert failed", logattr.Enum("error_class", errClass(err)))
 	}
 }
+
+// closeJobAlert closes the alert alertJob raised for the job with that reason, if it is still open. worker_alert_close lists the kinds it
+// may close (plan_change, migration 0164); a key that is not open closes nothing, so calling it for a job that never alerted is harmless.
+func (r *Runner) closeJobAlert(ctx context.Context, j store.AdminJob, reason failReason) {
+	if err := r.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.WorkerAlertClose(j.Kind, closed.NewKey(reason, closed.ID(j.ID)))
+		return err
+	}); err != nil {
+		r.log.Warn("admin job alert close failed", logattr.Enum("error_class", errClass(err)))
+	}
+}

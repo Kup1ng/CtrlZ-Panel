@@ -1,6 +1,7 @@
 package catalogtest_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -406,4 +407,57 @@ func TestP7NoticeSMSOfAdminActs(t *testing.T) {
 		`SELECT (SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND template_key = 'notice_admin_delete')::text || '/' ||
 			(SELECT params ->> 'sms' FROM ctrlz.alerts WHERE kind = 'account_delete_by_admin')`, verified)
 	wantVal(t, "the deletion of an account whose first user has a verified phone queues one message", got, code, "1/true", "")
+}
+
+// TestP7B2FWorkerAlertCloseTakesPlanChange: migration 0164 adds plan_change to the kinds the worker may close, by the key it raised the
+// alert with, and still no other kind: a plan_change alert of another key stays, a neighbouring kind of the hub stays, and only the worker
+// may call it.
+func TestP7B2FWorkerAlertCloseTakesPlanChange(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	alert := func(kind, key string) {
+		h.exec(`INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('critical', $1, jsonb_build_object('key', $2::text))`, kind, key)
+	}
+	// call commits when the function runs: h.texts rolls back, so a second close would meet the alert the first one closed as still open.
+	call := func(role, kind, key string) string {
+		tx, err := h.super.Begin(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err := tx.Exec(h.ctx, "SET LOCAL ROLE "+pgx.Identifier{"ctrlz_" + role}.Sanitize()); err != nil {
+			t.Fatalf("set role %s: %v", role, err)
+		}
+		var n string
+		if err := tx.QueryRow(h.ctx, fmt.Sprintf(`SELECT ctrlz_fn.worker_alert_close('%s', '%s')::text`, kind, key)).Scan(&n); err != nil {
+			if pe := pgErr(err); pe != nil {
+				return pe.Code
+			}
+			t.Fatalf("worker_alert_close as %s: %v", role, err)
+		}
+		if err := tx.Commit(h.ctx); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	alert("plan_change", "job_stuck:one")
+	alert("plan_change", "job_stuck:two")
+	alert("pair_change", "job_stuck:one") // a P4 job kind: an admin acknowledges it, the worker does not close it
+	if got := call("worker", "plan_change", "job_stuck:one"); got != "1" {
+		t.Errorf("the worker closes %s plan_change alerts of its key, want 1", got)
+	}
+	if got := call("worker", "plan_change", "job_stuck:one"); got != "0" {
+		t.Errorf("a second close touched %s rows, want 0", got)
+	}
+	if got := call("worker", "pair_change", "job_stuck:one"); got != "0" {
+		t.Errorf("the worker closed %s pair_change alerts, which are not its kind", got)
+	}
+	var open int
+	if err := h.super.QueryRow(h.ctx, `SELECT count(*) FROM ctrlz.alerts WHERE resolved_at IS NULL`).Scan(&open); err != nil || open != 2 {
+		t.Errorf("%d alerts are open (%v), want the other plan_change key and the pair_change one", open, err)
+	}
+	for _, r := range []string{"admin", "hub", "tenant"} {
+		if got := call(r, "plan_change", "job_stuck:two"); got != "42501" {
+			t.Errorf("%s calls worker_alert_close: %q, want 42501", r, got)
+		}
+	}
 }

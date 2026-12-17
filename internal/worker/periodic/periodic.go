@@ -44,13 +44,14 @@ const (
 	JobBlockSweep  Job = "block_sweep"
 	JobAnalytics   Job = "analytics_sweep"
 	JobFeedback    Job = "feedback_sweep"
+	JobErasures    Job = "erasure_sweep"
 	JobCleanup     Job = "cleanup"
 )
 
 // Valid reports membership.
 func (j Job) Valid() bool {
 	switch j {
-	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep, JobAnalytics, JobFeedback, JobCleanup:
+	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep, JobAnalytics, JobFeedback, JobErasures, JobCleanup:
 		return true
 	}
 	return false
@@ -204,6 +205,7 @@ func (r *Runner) specs() []spec {
 		{job: JobBlockSweep, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.BlockSweep},
 		{job: JobAnalytics, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.AnalyticsSweep},
 		{job: JobFeedback, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.FeedbackSweep},
+		{job: JobErasures, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.ErasureSweep},
 		// Spec 7.5 names the lease `cleanup`, with no phase prefix: the lease table is shared with the analytics worker.
 		{job: JobCleanup, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.Cleanup, lease: "cleanup", before: r.FlushCleanupDay},
 	}

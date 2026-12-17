@@ -2,6 +2,7 @@ package catalogtest_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -437,4 +438,82 @@ func TestPlanMigrationOnAnInstalledDatabase(t *testing.T) {
 	if err := super.QueryRow(ctx, `SELECT to_regclass('ctrlz.entitlement_defaults') IS NULL`).Scan(&gone); err != nil || !gone {
 		t.Errorf("entitlement_defaults is still there (%v): two sources of defaults", err)
 	}
+}
+
+// TestAdminCreateUserOnANamedPlan is P7B2F (migration 0163, P7B2-r1-4): the account is made on the plan the caller names, the function says
+// which plan that is (the default's id when none is named), and a plan that is not there, like a taken phone, makes nothing: no tenant, no
+// user. The old three-argument call still works, because the fourth parameter has a default.
+func TestAdminCreateUserOnANamedPlan(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	pro := h.insertPlan("Pro")
+	var def uuid.UUID
+	if err := h.super.QueryRow(h.ctx, `SELECT id FROM ctrlz.plans WHERE is_default`).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	if def == pro {
+		t.Fatal("the new plan is the default; the test would prove nothing")
+	}
+	h.inTx(h.super, "admin", nil, func(tx pgx.Tx) {
+		// create returns ok=false when the function made nothing (an empty result), and the plan it says it used.
+		create := func(phone string, plan any) (ok bool, said uuid.UUID, tenant uuid.UUID) {
+			t.Helper()
+			var user uuid.UUID
+			err := tx.QueryRow(h.ctx, `SELECT tenant_id, user_id, plan_id FROM ctrlz_fn.admin_create_user($1, 'hash', 'fa', $2)`, phone, plan).Scan(&tenant, &user, &said)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				t.Fatalf("admin_create_user: %v", err)
+			}
+			return err == nil, said, tenant
+		}
+		storedPlan := func(tenant uuid.UUID) (p uuid.UUID) {
+			t.Helper()
+			// The creators run as a service role; the superuser reads what they made, in the same transaction.
+			if _, err := tx.Exec(h.ctx, `RESET ROLE`); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if _, err := tx.Exec(h.ctx, `SET LOCAL ROLE ctrlz_admin`); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			if err := tx.QueryRow(h.ctx, `SELECT plan_id FROM ctrlz.tenants WHERE id = $1`, tenant).Scan(&p); err != nil {
+				t.Fatalf("the new tenant is not there: %v", err)
+			}
+			return p
+		}
+		tenantsAndUsers := func() (n, u int) {
+			t.Helper()
+			if _, err := tx.Exec(h.ctx, `RESET ROLE`); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _, _ = tx.Exec(h.ctx, `SET LOCAL ROLE ctrlz_admin`) }()
+			if err := tx.QueryRow(h.ctx, `SELECT (SELECT count(*) FROM ctrlz.tenants), (SELECT count(*) FROM ctrlz.users)`).Scan(&n, &u); err != nil {
+				t.Fatal(err)
+			}
+			return n, u
+		}
+
+		if ok, said, tenant := create("+989121110101", pro); !ok || said != pro || storedPlan(tenant) != pro {
+			t.Errorf("a named plan: ok %v, said %s, want the account on Pro (%s)", ok, said, pro)
+		}
+		if ok, said, tenant := create("+989121110102", nil); !ok || said != def || storedPlan(tenant) != def {
+			t.Errorf("no plan named: ok %v, said %s, want the default (%s)", ok, said, def)
+		}
+		tenants, users := tenantsAndUsers()
+		if ok, _, _ := create("+989121110104", uuid.New()); ok {
+			t.Error("a plan that is not there made an account")
+		}
+		if ok, _, _ := create("+989121110101", pro); ok {
+			t.Error("a taken phone made an account")
+		}
+		if n, u := tenantsAndUsers(); n != tenants || u != users {
+			t.Errorf("a refusal left rows: tenants %d to %d, users %d to %d", tenants, n, users, u)
+		}
+		// The old call with three arguments is the default plan.
+		var tenant, user uuid.UUID
+		if err := tx.QueryRow(h.ctx, `SELECT tenant_id, user_id FROM ctrlz_fn.admin_create_user('+989121110105', 'hash', 'fa')`).Scan(&tenant, &user); err != nil {
+			t.Errorf("the call with three arguments: %v", err)
+		} else if storedPlan(tenant) != def {
+			t.Error("the call with three arguments did not take the default plan")
+		}
+	})
 }

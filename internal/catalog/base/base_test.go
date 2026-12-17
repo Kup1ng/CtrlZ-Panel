@@ -227,6 +227,10 @@ func TestEachLineFailsAlone(t *testing.T) {
 		{"S7", true, func(f Files) {
 			f[FileServices] = bytes.ReplaceAll(f[FileServices], []byte(`"geosite":["gmail"],"single_reviewed":true`), []byte(`"geosite":["gmail"]`))
 		}},
+		// 8.2 item 2 (T-170): a list named category- is a group of lists, never a service's.
+		{"base", true, func(f Files) {
+			f[FileServices] = bytes.ReplaceAll(f[FileServices], []byte(`"geosite":["gmail"]`), []byte(`"geosite":["category-gmail"]`))
+		}},
 		{"S11", false, func(Files) {}}, // the floors: the fixture has three rows, not 100,000
 		{"base", true, func(f Files) { f[FileNoRedirectDeny] = []byte("Not_A_Name\n") }},
 		{"base", true, func(f Files) {

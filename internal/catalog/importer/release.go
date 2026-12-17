@@ -307,7 +307,8 @@ func (c *Catalog) release(tx Tx, s *snapshot, b *base.Base, out *build.Output, v
 		return err
 	}
 	over := s.override
-	desired := desiredServices(out, over)
+	keep := keptServices(s, applySets(b, over.set), over).rows
+	desired := desiredServices(out, over, keep)
 	sd := diffServices(svcs, desired)
 
 	if _, err := tx.CatalogRelease(version, sd.LocationsChanged); err != nil {
@@ -323,7 +324,7 @@ func (c *Catalog) release(tx Tx, s *snapshot, b *base.Base, out *build.Output, v
 	if err := batches(sd.Deprecate, func(p []string) error { return tx.CatalogServicesDeprecate(version, p) }); err != nil {
 		return err
 	}
-	up, rmS, rmP := diffDomains(doms, desiredDomains(out), built)
+	up, rmS, rmP := diffDomains(doms, desiredDomains(out, keep, doms), built)
 	if err := batches(up, tx.CatalogServiceDomainsUpsert); err != nil {
 		return err
 	}
@@ -354,7 +355,7 @@ func (c *Catalog) release(tx Tx, s *snapshot, b *base.Base, out *build.Output, v
 	if err := batches(drm, tx.CatalogDenylistRemove); err != nil {
 		return err
 	}
-	nup, nrm := diffNoRedirect(nr, desiredNoRedirect(out, b, nr, c.importsOff(s)))
+	nup, nrm := diffNoRedirect(nr, desiredNoRedirect(out, b, nr, c.importsOff(s) || !c.importRunAdvances(s)))
 	if err := batches(nup, tx.CatalogNoRedirectUpsert); err != nil {
 		return err
 	}

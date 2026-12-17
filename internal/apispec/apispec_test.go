@@ -550,9 +550,9 @@ func TestEveryP7MutationDeclaresItsAuditEvent(t *testing.T) {
 		}
 		byEvent[o.Audit] = o.ID
 	}
-	// 24 new mutations of the P7 tags, and createUser, reissueOneTimePassword and renewInvite. A route taken out of the document fails here before a page is left calling it.
-	if mutations != 27 {
-		t.Errorf("%d P7 mutations found, want 27", mutations)
+	// 22 new mutations of the P7 tags (approve and unapprove of /ip-claims left in P7 B3X), and createUser, reissueOneTimePassword and renewInvite. A route taken out of the document fails here before a page is left calling it.
+	if mutations != 25 {
+		t.Errorf("%d P7 mutations found, want 25", mutations)
 	}
 	// The events the spec itself names.
 	for want, id := range map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile", "claim.suspend": "suspendIpClaims",
