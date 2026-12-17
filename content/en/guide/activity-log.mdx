@@ -1,0 +1,38 @@
+# Activity log \{#activity-log\}
+
+**Analytics, Activity log** lists the queries of your Endpoints that are at the Full level, with what was decided and why.
+
+## Read a row \{#read-a-row\}
+
+Each row has the name that was asked, the Endpoint and client, the record type, the protocol, the action and the response code. The action is **Blocked**, **Bypassed**, **Redirected** or **No action**. The reason says what decided it:
+
+| Reason | Meaning |
+|---|---|
+| A custom rule | A rule of yours, with its name |
+| A Geo rule | A Geo rule, with its name |
+| A service | A service, with its name |
+| A filter | A filter, with its name |
+| Default | The Default Rule |
+| System | A rule of the system |
+| Soft disabled | The Endpoint is soft disabled |
+| Exfiltration guard | The protection against data smuggled in DNS names |
+
+A name that was reached through a CNAME is tagged **via CNAME**, because the decision was about the name at the end of the chain.
+
+## Search and filter \{#search\}
+
+- Type a part of a name in the search box. Start with a dot for a suffix, or put the exact name in quotes.
+- Filter by Endpoint, client, action, protocol, response code, record type, filter, service and location. Choose an Endpoint first to filter by its clients.
+- Pick a time range, the last hour, day, week or month, or a custom one. The log is kept for the days you set in Account.
+
+## Real-Time \{#real-time\}
+
+**Real-Time** shows new queries at the top as they arrive. Press **Pause** to read, and **Resume** to go on. The page keeps the newest rows. How many Real-Time views you can open at once depends on your plan.
+
+## Export, and test a name again \{#export\}
+
+**Export** saves the rows of the current search, up to 50,000 rows or 15 MB. Choose a shorter range to get the rest. **Test now** on a row asks the node again, on the same Endpoint, and shows today's decision beside the logged one, which helps after you changed a rule.
+
+<Note>
+  Queries from a Do Not Log folder are in no log. If a name you expect is missing, check the Analytics level of the Endpoint.
+</Note>
