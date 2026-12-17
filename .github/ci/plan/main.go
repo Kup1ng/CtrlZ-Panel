@@ -320,7 +320,46 @@ func listPackages(root, module string) []pkgInfo {
 func ignoredTestFileReasons() map[string]string {
 	return map[string]string{
 		"internal/api/timing_test.go": "build tag timing: opt-in duration probes, not run by scripts/ci.sh either",
+		// The first lab-tagged test files of the root module (lane LABCAT, wave 20). A reason that starts with
+		// labReason is checked by check 0c: go must build the file with that tag, or lab.sh would not run it either.
+		"cmd/ctrlz-release/catalog_lab_test.go": "build tag ctrlz_lab: the lab build only (p6-catalog 13.2); run by the job tests (lab), .github/ci/lab.sh, shard lab-root",
+		"internal/catalog/source/lab_test.go":   "build tag ctrlz_lab: the lab build only (p6-catalog 13.2); run by the job tests (lab), .github/ci/lab.sh, shard lab-root",
 	}
+}
+
+// labReason starts the reason of every file that ignoredTestFileReasons accepts because only the lab build (the tag
+// ctrlz_lab) compiles it. Such a file is not run by the release shards; .github/ci/lab.sh tests every root package whose
+// file lists differ under that tag, so it runs the file, if go builds it with the tag.
+const labReason = "build tag ctrlz_lab:"
+
+// labProblems is check 0c: every file accepted with labReason is a test file that go builds with the tag ctrlz_lab. A
+// file accepted by that reason but left out for a second cause too (another tag in its constraint, a GOOS suffix, a
+// misspelt tag) is in no file list of the lab build either, so lab.sh would not see it and check 0 would accept a test
+// that runs nowhere. The question goes to go, as the other lists do. known is a parameter so that a test can try a tree.
+func labProblems(root string, known map[string]string) []string {
+	var files []string
+	for f, why := range known {
+		if strings.HasPrefix(why, labReason) {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	var out []string
+	for _, f := range files {
+		dir, base := ".", f
+		if i := strings.LastIndex(f, "/"); i >= 0 {
+			dir, base = "./"+f[:i], f[i+1:]
+		}
+		list, err := run(root, "list", "-tags", "ctrlz_lab", "-f", `{{join .TestGoFiles "\n"}}{{"\n"}}{{join .XTestGoFiles "\n"}}`, dir)
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s is accepted in ignoredTestFileReasons as a test of the lab build, but go list -tags ctrlz_lab %s fails (%v), so nothing shows that .github/ci/lab.sh runs it", f, dir, err))
+			continue
+		}
+		if !toSet(strings.Split(strings.TrimSpace(list), "\n"))[base] {
+			out = append(out, fmt.Sprintf("%s is accepted in ignoredTestFileReasons as a test of the lab build, but go does not build it with the tag ctrlz_lab either (a second tag, a GOOS suffix or a misspelt constraint), so .github/ci/lab.sh does not run it and no shard does: fix its build line, or give it the reason of what really builds it", f))
+		}
+	}
+	return out
 }
 
 // unbuiltTestFiles lists the _test.go files of the tree that no package of `go list ./...` builds
@@ -1091,6 +1130,11 @@ func prove(root string, p *Plan) []string {
 	// hold a file of ignoredTestFileReasons (the only way a tagged test file passes check 0), so a second package with
 	// a tagged file is found, and refused because timing.sh runs internal/api only (ci-r23-1).
 	for _, m := range timingProblems(root, known) {
+		add("%s", m)
+	}
+	// 0c. A test file accepted because only the lab build compiles it is run by .github/ci/lab.sh, which tests the root
+	// packages whose file lists differ under the tag ctrlz_lab; go must therefore build it with that tag (labProblems).
+	for _, m := range labProblems(root, known) {
 		add("%s", m)
 	}
 
