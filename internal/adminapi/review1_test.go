@@ -202,7 +202,16 @@ func TestKnownAdminDeviceIsNotLockedOutByStrangers(t *testing.T) {
 	// one do not skip the scope.
 	svc := marker.New(r.keys, r.ck.now)
 	opens := func(v string) bool { return !svc.Open(marker.Admin, v).Zero() }
-	if opens(mk.Value[:len(mk.Value)-2]+"AA") || opens("") || opens("not-a-mk") {
+	// One character of the sealed part is replaced by a different one. A fixed "AA" tail equalled the real tail of one mk in 256
+	// to 4096 (the length of the seal sets how many bits the last characters carry), and the "damaged" value was then the mk
+	// itself. Four from the end carries six bits in every length, so the change always alters a byte of the seal.
+	i := len(mk.Value) - 4
+	repl := "A"
+	if mk.Value[i] == 'A' {
+		repl = "B"
+	}
+	damaged := mk.Value[:i] + repl + mk.Value[i+1:]
+	if opens(damaged) || opens("") || opens("not-a-mk") {
 		t.Fatal("a damaged mk was accepted")
 	}
 	if !opens(mk.Value) {

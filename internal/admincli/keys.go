@@ -554,17 +554,24 @@ func runRekeyUser(ctx context.Context, env Env, args []string) error {
 }
 
 // runAuditNote is `ctrlz-admin audit-note <action>`: the audit row for a
-// rotation or a loss, which happens partly on the host (8.4 step 5).
+// rotation or a loss, which happens partly on the host (8.4 step 5), and the
+// two notes of package B6 (a change of the backup recipients, an unlock).
 func runAuditNote(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "audit-note")
 	domain := fs.String("domain", "", "the key domain")
 	keyNo := fs.Int("key-number", 0, "the key number that was added or lost")
+	oldPrint := fs.String("old", "", "backup.recipients: the fingerprint of the earlier set")
+	newPrint := fs.String("new", "", "backup.recipients: the fingerprint of the set now")
+	tenant := fs.String("tenant", "", "user.unlock: the account's id")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usageErr("audit-note needs key.rotated or key.declared_lost")
+		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients or user.unlock")
+	}
+	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" || pos[0] == "key.policy_rotated" || pos[0] == "key.backup_rotated" {
+		return runHostNote(ctx, env, pos[0], *oldPrint, *newPrint, *tenant)
 	}
 	if !keyring.ValidDomain(*domain) {
 		return usageErr("--domain must be a key domain")
@@ -580,6 +587,33 @@ func runAuditNote(ctx context.Context, env Env, args []string) error {
 		ev = audit.KeyDeclaredLost{Domain: audit.KeyDomainOf(*domain), KeyNumber: *keyNo}
 	default:
 		return usageErr("audit-note takes key.rotated or key.declared_lost")
+	}
+	return withTools(ctx, env, func(t *Tools) error {
+		return t.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+			_, err := audit.Admin(g, env.Now(), uuid.Nil, netip.Addr{}, ev)
+			return err
+		})
+	})
+}
+
+// runHostNote writes the notes of the host that carry no key domain. The fingerprints are cut to the closed eight-character form of the audit
+// registry (audit.RecipientPrintOf), so a longer text from the host never reaches a row; a text that is no hex at all becomes "none"
+// and still writes the row, because the fact that the recipients changed matters more than the print.
+func runHostNote(ctx context.Context, env Env, action, oldPrint, newPrint, tenant string) error {
+	var ev audit.AdminEvent
+	switch action {
+	case "key.policy_rotated":
+		ev = audit.PolicyKeyRotated{}
+	case "key.backup_rotated":
+		ev = audit.BackupSignRotated{}
+	case "backup.recipients":
+		ev = audit.BackupRecipients{Old: audit.RecipientPrintOf(oldPrint), New: audit.RecipientPrintOf(newPrint)}
+	default:
+		id, err := uuid.Parse(tenant)
+		if err != nil || id == uuid.Nil {
+			return usageErr("--tenant is required (the account's id)")
+		}
+		ev = audit.UserUnlock{Tenant: id}
 	}
 	return withTools(ctx, env, func(t *Tools) error {
 		return t.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {

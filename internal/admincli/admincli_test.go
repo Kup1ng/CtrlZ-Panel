@@ -483,6 +483,36 @@ func TestAuditVerify(t *testing.T) {
 	}
 }
 
+// TestAuditNoteOfTheHostNotes writes the two notes of package B6 (p7-admin-ops 9.12): the recipients change with the fingerprints cut to
+// eight characters, and the unlock with the account's id. A text that is no id is a usage error and writes nothing.
+func TestAuditNoteOfTheHostNotes(t *testing.T) {
+	r := newRig(t)
+	r.readyAdmin()
+	if code := r.run("audit-note", "backup.recipients", "--old", "0123456789abcdef", "--new", "FEDCBA9876543210"); code != 0 {
+		t.Fatalf("backup.recipients: exit %d %q", code, r.errb.String())
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'backup.recipients' AND params = '{"old":"01234567","new":"fedcba98"}'::jsonb`); n != 1 {
+		t.Fatalf("%d recipient rows with the eight-character prints", n)
+	}
+	id := uuid.New()
+	if code := r.run("audit-note", "user.unlock", "--tenant", id.String()); code != 0 {
+		t.Fatalf("user.unlock: exit %d %q", code, r.errb.String())
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'user.unlock' AND target = 'tenant:` + id.String() + `'`); n != 1 {
+		t.Fatalf("%d unlock rows", n)
+	}
+	before := r.count(`SELECT count(*) FROM ctrlz.audit_log`)
+	if code := r.run("audit-note", "user.unlock", "--tenant", "not-an-id"); code != 2 {
+		t.Fatalf("a bad id: exit %d", code)
+	}
+	if code := r.run("audit-note", "user.unlock"); code != 2 {
+		t.Fatalf("no id: exit %d", code)
+	}
+	if after := r.count(`SELECT count(*) FROM ctrlz.audit_log`); after != before {
+		t.Fatalf("a refused note wrote %d rows", after-before)
+	}
+}
+
 // TestKeyStatusAndRekey re-encrypts under a second key (8.4): the admin's two
 // domains, the counts before and after, and the one-shot tool for user_totp.
 func TestKeyStatusAndRekey(t *testing.T) {

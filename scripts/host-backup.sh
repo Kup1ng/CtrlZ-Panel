@@ -8,6 +8,9 @@
 #                             fields separated by `|`, no headers (the psql of the postgres container; no port, no password)
 #   basebackup NAME           pg_basebackup -F t -X stream with SHA-256 manifest checksums into NAME below the volume backup_staging
 #   verifybackup NAME         pg_verifybackup -F tar -n on that directory (the checksums of the manifest, not the WAL)
+#   chclient backup|migrator  clickhouse-client inside the clickhouse container (deploy/compose/clickhouse/client.sh), SQL on standard input. It reads the
+#                             password file itself and makes the client config in memory, so no password is an argument or an environment
+#                             variable. `backup` is ctrlz_backup (BACKUP), `migrator` is ctrlz_migrator (the RESTORE of 9.6 step 9)
 #   feed-create               a tmpfs volume of 2 GiB for the decrypted WAL of a restore (it never reaches a disk)
 #   feed-remove               remove that volume
 #   recover-start IMAGE DATA FEED   the recovery container: no network, no key, the data directory and the feed volume only. It runs as
@@ -41,6 +44,11 @@ case "$verb" in
     [ $# -eq 1 ] || { echo "host-backup: verifybackup takes one name" >&2; exit 2; }
     name_ok "$1"
     exec compose exec -T postgres gosu postgres pg_verifybackup -F tar -n "/backup-staging/$1"
+    ;;
+  chclient)
+    [ $# -eq 1 ] || { echo "host-backup: chclient takes backup or migrator" >&2; exit 2; }
+    case "$1" in backup|migrator) ;; *) echo "host-backup: chclient takes backup or migrator" >&2; exit 2 ;; esac
+    exec compose exec -T clickhouse sh /ctrlz-clickhouse/client.sh "$1"
     ;;
   feed-create)
     # The root of the feed is root-owned and not writable by the container (0711): the host side runs as root and follows what the

@@ -37,6 +37,10 @@ type fakeOps struct {
 	certs     []store.CertRow
 	revs      map[uuid.UUID]store.Revocation
 	orderOpen bool
+	// The rows of the backup page (P7 9.11): ops_status as the host wrote it, the database's own clock, and the newest good run of each kind.
+	opsStatusAt, opsNow time.Time
+	opsStatus           []byte
+	opsGood             []store.OpsGood
 	// commitErr is what the commit of a transaction answers after its function succeeded: a context that was cancelled or a restart of Postgres. The
 	// fake keeps what the function wrote, so a test that sets it asserts on the files, which a rollback could not undo.
 	commitErr error
@@ -71,6 +75,15 @@ func (f *fakeOps) AuditAppend(e store.AuditEntry) (int64, error) {
 	f.audits = append(f.audits, e)
 	return int64(len(f.audits)), nil
 }
+
+func (f *fakeOps) OpsStatusGet() (time.Time, time.Time, []byte, bool, error) {
+	if f.opsStatus == nil {
+		return time.Time{}, f.opsNow, nil, false, nil
+	}
+	return f.opsStatusAt, f.opsNow, slices.Clone(f.opsStatus), true, nil
+}
+
+func (f *fakeOps) OpsLastGood() ([]store.OpsGood, error) { return slices.Clone(f.opsGood), nil }
 
 func (f *fakeOps) UpdateStatusAll() ([]store.UpdateClass, error) { return slices.Clone(f.classes), nil }
 

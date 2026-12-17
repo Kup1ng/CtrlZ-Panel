@@ -26,6 +26,14 @@ http_port="${CTRLZ_SMOKE_HTTP_PORT:-18080}"
 https_port="${CTRLZ_SMOKE_HTTPS_PORT:-18443}"
 image="${CTRLZ_IMAGE:-ctrlz/panel:dev}"
 fail() { echo "compose-smoke: $*" >&2; exit 1; }
+# A one-off ctrlz-admin run that failed names its reason on stderr, which is kept in a file and was shown nowhere: run
+# 49864511316 ended with "bootstrap failed" and no cause, and nothing could tell a code defect from a Docker hiccup. The tail is
+# shown on a failure only. ctrlz-admin never prints a password (the canary below scans these files for that), and any token that has
+# the shape of a one-time password is masked anyway, so a failure still names the sink and not a secret.
+show_err() { # file
+  [ -s "$1" ] || { echo "  (no stderr)" >&2; return 0; }
+  tail -n 30 "$1" | tr -d '\r' | sed -E 's/[A-Z2-7]{24}/<masked>/g' | cut -c1-300 | sed 's/^/  /' >&2
+}
 
 docker image inspect "$image" >/dev/null 2>&1 || fail "image $image not found; build it first (docker build -f deploy/docker/Dockerfile -t $image .)"
 
@@ -227,8 +235,8 @@ grep -q -- "--out-file" "$work/exec.out" || fail "the exec refusal did not point
 
 # One-off containers without --rm and with a fixed name, so the logging driver's
 # record of them can be read afterwards. The password goes to the 0600 file only.
-dc run -T --name "${project}-bootstrap" -v "$(host_path "$out"):/out" admin ctrlz-admin bootstrap --username smoke-admin --out-file /out/bootstrap >"$work/bootstrap.stdout" 2>"$work/bootstrap.stderr" || fail "bootstrap failed"
-dc run -T --name "${project}-reset" -v "$(host_path "$out"):/out" admin ctrlz-admin reset-password --user smoke-admin --out-file /out/reset >"$work/reset.stdout" 2>"$work/reset.stderr" || fail "reset-password failed"
+dc run -T --name "${project}-bootstrap" -v "$(host_path "$out"):/out" admin ctrlz-admin bootstrap --username smoke-admin --out-file /out/bootstrap >"$work/bootstrap.stdout" 2>"$work/bootstrap.stderr" || { show_err "$work/bootstrap.stderr"; fail "bootstrap failed"; }
+dc run -T --name "${project}-reset" -v "$(host_path "$out"):/out" admin ctrlz-admin reset-password --user smoke-admin --out-file /out/reset >"$work/reset.stdout" 2>"$work/reset.stderr" || { show_err "$work/reset.stderr"; fail "reset-password failed"; }
 # The files are mode 0600 and owned by uid 65532, which a non-root host user cannot
 # read (Docker Desktop hides this, a Linux runner does not). Read them as root in a
 # throw-away container, so the script does not depend on the host's user (review
@@ -258,7 +266,7 @@ done
 # the clear stops after an empty ZRANGE, and a drop of +unlink from the ACL line would not show.
 curl -sk -o /dev/null -X POST -H 'Content-Type: application/json' -d '{"username":"smoke-admin","password":"not-the-password"}' \
   --resolve "admin.localhost:$https_port:127.0.0.1" "https://admin.localhost:$https_port/api/v1/auth/login" || true
-dc run -T --name "${project}-unlock" admin ctrlz-admin unlock --user smoke-admin >"$work/unlock.stdout" 2>"$work/unlock.stderr" || fail "unlock failed"
+dc run -T --name "${project}-unlock" admin ctrlz-admin unlock --user smoke-admin >"$work/unlock.stdout" 2>"$work/unlock.stderr" || { show_err "$work/unlock.stderr"; fail "unlock failed"; }
 [ "$(tr -d '\r' < "$work/unlock.stdout")" = "unlocked" ] || fail "unlock did not report both stores cleared"
 grep -q '^warning: ' "$work/unlock.stderr" && fail "unlock warned against the real Valkey and database"
 

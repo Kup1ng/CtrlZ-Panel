@@ -18,6 +18,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms/senders"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/adminjobs"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/adminops"
 	workeranalytics "github.com/Kup1ng/CtrlZ-Panel/internal/worker/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/batchjobs"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/periodic"
@@ -129,6 +130,13 @@ func startWorker(ctx context.Context, cfg Config, resolvConf string, rt *Runtime
 	if catalogChecks != nil {
 		loops[loopCatalogChecks] = catalogChecks
 	}
+	// The watch over the backups and the upgrade (P7 9.5): a dead timer raises nothing, so the alerts come from here. It reads only the
+	// two tables the host tool fills and needs no directory or key, so every worker runs it.
+	backupWatch, err := adminops.New(adminops.Config{DB: adminops.PG{S: st}, Log: log})
+	if err != nil {
+		return nil, err
+	}
+	loops[loopBackupWatch] = backupWatch.Run
 	if compilerStore != nil || cfg.ArtifactsDir != "" {
 		if compilerStore == nil || cfg.ArtifactsDir == "" {
 			return nil, errors.New("the compiler needs both CTRLZ_DB_COMPILER_PASSWORD_FILE and CTRLZ_ARTIFACTS_DIR")
@@ -183,6 +191,8 @@ const (
 	loopPeriodic  workerLoop = "periodic"
 	loopAnalytics workerLoop = "analytics"
 	loopUpdates   workerLoop = "updates"
+	// loopBackupWatch is the 5-minute look at ops_status and ops_runs (P7 9.5).
+	loopBackupWatch workerLoop = "backup_watch"
 	// loopCatalogChecks is the daily domain checks of the catalogue (p6-catalog 8.5): up to an hour long, so not a step of the update engine.
 	loopCatalogChecks workerLoop = "catalog_checks"
 	loopStop          workerLoop = "stop" // the goroutine that waits for the loops at shutdown
@@ -190,7 +200,7 @@ const (
 
 // Valid reports membership.
 func (l workerLoop) Valid() bool {
-	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopCatalogChecks || l == loopStop
+	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopBackupWatch || l == loopCatalogChecks || l == loopStop
 }
 
 // resolvConfPath is the file Docker writes the worker's forwarding targets into (see resolvguard). startWorker takes the path as an

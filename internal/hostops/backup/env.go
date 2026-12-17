@@ -10,6 +10,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -23,6 +24,14 @@ type Paths struct {
 	Conf       string // /etc/ctrlz/backup: recipients.txt, sign.key
 	WALArchive string // the host path of the volume `walarchive`
 	Staging    string // the host path of the volume `backup_staging`
+	// SecretsDir, ComposeEnv and TrustDir are the files of the `secrets` set (9.2); an empty one is left out. CHBackups is the host path of
+	// the volume `backups`, the disk a ClickHouse BACKUP writes to.
+	SecretsDir string
+	ComposeEnv string
+	TrustDir   string
+	CHBackups  string
+	// PullAck is the ack file of the pull account (9.5).
+	PullAck string
 }
 
 // DefaultPaths are the real places. The two volume paths are Docker's own for the Compose project `ctrlz`; package B0 may bind
@@ -32,6 +41,8 @@ func DefaultPaths() Paths {
 		Repo: "/var/backups/ctrlz/repo", Ops: "/var/lib/ctrlz-ops", Conf: "/etc/ctrlz/backup",
 		WALArchive: "/var/lib/docker/volumes/ctrlz_walarchive/_data",
 		Staging:    "/var/lib/docker/volumes/ctrlz_backup_staging/_data",
+		SecretsDir: "/srv/ctrlz/secrets", ComposeEnv: "/etc/ctrlz/compose.env", TrustDir: "/etc/ctrlz/trust",
+		CHBackups: "/var/lib/docker/volumes/ctrlz_backups/_data", PullAck: DefaultPullHome + "/ack",
 	}
 }
 
@@ -52,6 +63,9 @@ type PG interface {
 	// BaseBackup runs `pg_basebackup -F t -X stream --manifest-checksums=SHA256` into the staging directory `name` below the
 	// volume backup_staging, then `pg_verifybackup -F tar -n` on it (9.2).
 	BaseBackup(ctx context.Context, name string) error
+	// AuditHash is the entry hash (hex) of the audit_log row with that id, and false when the database has no such row. It is a method of its
+	// own, not a Query, because the id is a value and a statement of this repository is a constant (TestNoDynamicSQL).
+	AuditHash(ctx context.Context, id int64) (hash string, found bool, err error)
 }
 
 // Env is what a run needs from outside.
@@ -62,7 +76,19 @@ type Env struct {
 	Lock    catalog.Locker
 	Release func() string // the name of the release in use (/opt/ctrlz/current)
 	// Note records an audit note through ctrlz-admin (`audit-note backup.recipients`); it is package B6's seam. A nil Note drops it.
-	Note func(ctx context.Context, event string, fields map[string]string)
+	Note func(ctx context.Context, event string, fields map[string]string) error
+	// CH is the ClickHouse side of a backup (clickhouse.go); nil means no ClickHouse set can be made.
+	CH CH
+	// Rec hands records to the panel (recorder.go); nil drops them.
+	Rec Recorder
+	// Audit asks the admin container to walk the audit chain against the catalog heads (auditverify.go); nil means no check can be made.
+	Audit AuditChecker
+	// Disk reads the free and the total bytes of the file system a path is on, for the guards of guard.go. Nil switches the guards off:
+	// only a test leaves it nil, the host tool always sets it.
+	Disk func(path string) (free, total uint64, err error)
+
+	// syncFile is a test seam for the fsync of a catalog line (catalog.Writer.SyncFile); nil is the real one.
+	syncFile func(f *os.File) error
 }
 
 // MaxQueue is the number of waiting segments past which archive.sh writes `.gap` and drops (9.2, D31).

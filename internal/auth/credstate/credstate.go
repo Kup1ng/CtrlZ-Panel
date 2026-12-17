@@ -248,6 +248,13 @@ var named = sync.OnceValue(func() map[Realm]map[string]namedRow {
 			"acme":    {"", all(Allow)},
 			// Read-only (p7 10.6): the root version each node reported, for the policy key rotation.
 			"trust": {"", all(Allow)},
+			// The host tool's own reports (p7 9.1, 9.4): the backup record it writes and the audit chain check it asks for. Neither reads or
+			// changes a credential, so no state of one changes what they do.
+			"ops-record":   {"", all(Allow)},
+			"audit-verify": {"", all(Allow)},
+			// p7 10.3: the per node state of the upgrade (reads) and the target of one node (a change, with its audit row).
+			"nodes":       {"", all(Allow)},
+			"node-target": {"", all(Allow)},
 		},
 	}
 })

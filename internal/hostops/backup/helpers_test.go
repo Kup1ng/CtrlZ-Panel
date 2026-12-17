@@ -36,7 +36,11 @@ type fakePG struct {
 	down   bool
 	extra  string // an extra file to leave in the staging directory
 	manSys string // the System-Identifier the manifest names, when it differs
-	calls  int
+	size   string // the cluster size pg_database_size answers
+	// audit is the audit_log of the fake: id to entry hash. head answers the head statement as seq, id, hash.
+	audit map[int64]string
+	head  []string
+	calls int
 }
 
 func (f *fakePG) Query(_ context.Context, sql string) ([][]string, error) {
@@ -47,6 +51,16 @@ func (f *fakePG) Query(_ context.Context, sql string) ([][]string, error) {
 	switch {
 	case strings.Contains(sql, "system_identifier"):
 		return [][]string{{f.sys}}, nil
+	case strings.Contains(sql, "max(seq)"):
+		if f.head == nil {
+			return [][]string{{"7", "0", ""}}, nil
+		}
+		return [][]string{f.head}, nil
+	case strings.Contains(sql, "pg_database_size"):
+		if f.size == "" {
+			return [][]string{{"1000000000"}}, nil
+		}
+		return [][]string{{f.size}}, nil
 	case strings.Contains(sql, "server_version"):
 		return [][]string{{"18.7 (Debian 18.7-1)"}}, nil
 	case strings.Contains(sql, "schema_migrations"):
@@ -222,4 +236,13 @@ func catalogPubOf(t *testing.T, signKey []byte) string {
 		t.Fatal(err)
 	}
 	return s.PublicText()
+}
+
+func (f *fakePG) AuditHash(_ context.Context, id int64) (string, bool, error) {
+	f.calls++
+	if f.down {
+		return "", false, fmt.Errorf("postgres is down")
+	}
+	h, ok := f.audit[id]
+	return h, ok, nil
 }

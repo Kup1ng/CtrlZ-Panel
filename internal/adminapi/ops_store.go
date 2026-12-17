@@ -59,6 +59,9 @@ type opsTx interface {
 	CertByID(id uuid.UUID) (store.CertRow, error)
 	RevocationRequest(cert uuid.UUID, reason string, by uuid.UUID) error
 	RevocationsFor(ids []uuid.UUID) (map[uuid.UUID]store.Revocation, error)
+
+	OpsStatusGet() (at, now time.Time, detail []byte, found bool, err error)
+	OpsLastGood() ([]store.OpsGood, error)
 }
 
 // opsStore runs fn in one global transaction of the admin role.

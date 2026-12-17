@@ -133,6 +133,8 @@ func commands() map[string]handler {
 		// A5: the backup (p7-admin-ops 9). `restore` waits for the facts of 9.7 (package C1).
 		"backup":  runBackup,
 		"restore": notBuilt("restore", "C1 of P7"),
+		// B6: the host's wrapper of the console act of 5.8.
+		"unlock-user": runUnlockUser,
 		// Seams: bundle import and verify are the import of 6.2 (O3b); os upgrade is the os part of 7.3 on the panel host.
 		"bundle": notBuilt("bundle", "O3b"),
 		"os":     notBuilt("os", "P7"),

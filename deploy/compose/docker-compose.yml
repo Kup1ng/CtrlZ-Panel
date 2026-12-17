@@ -933,6 +933,9 @@ services:
       - backups:/backups
       - ./clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/ctrlz-users.xml:ro
+      # The client of the host tool (p7-admin-ops 9.2, B6): it reads a password file and makes the client config in memory, so no password is an
+      # argument or an environment variable. `docker compose exec` runs it, as ctrlz_backup for BACKUP and as ctrlz_migrator for RESTORE.
+      - ./clickhouse/client.sh:/ctrlz-clickhouse/client.sh:ro
     ulimits:
       nofile: {soft: 262144, hard: 262144}
     mem_limit: ${MEM_CLICKHOUSE:-2304m}
@@ -960,7 +963,12 @@ services:
       CTRLZ_CH_PASSWORD_FILE: /run/secrets/clickhouse_migrator_password
     secrets: [clickhouse_migrator_password]
     mem_limit: 128m
-    networks: [backend]
+    # A fixed address in the upper half of `backend`, so users.xml can let ctrlz_migrator log in from this address and the loopback of the
+    # clickhouse container alone (D138 P7B0-r3-4: the user holds READ ON DISK, and no other container may use its password). Keep this
+    # address and the one in clickhouse/users.xml in step.
+    networks:
+      backend:
+        ipv4_address: 10.213.77.203
 
   # The auth role of R44, once per trust zone (round 16, admin-r16-6, -7, -13): no eviction, append-only
   # file every second, a fixed memory ceiling, and a server of its own for the api and for the admin. One

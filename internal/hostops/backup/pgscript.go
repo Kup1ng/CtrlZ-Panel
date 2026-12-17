@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
@@ -58,3 +59,25 @@ func (s ScriptPG) BaseBackup(ctx context.Context, name string) error {
 	}
 	return nil
 }
+
+// AuditHash implements PG. The id is a number the host tool formats itself (it comes from a line of its own signed catalog), so nothing
+// but digits reaches the statement.
+func (s ScriptPG) AuditHash(ctx context.Context, id int64) (string, bool, error) {
+	if id < 1 {
+		return "", false, errors.New("backup: not an audit id")
+	}
+	out, err := s.Run.RunStdin(ctx, strings.NewReader("SELECT encode(entry_hash, 'hex') FROM ctrlz.audit_log WHERE id = "+strconv.FormatInt(id, 10)+";\n"), "sh", s.script(), "psql")
+	if err != nil {
+		return "", false, fmt.Errorf("backup: the database query failed (%d)", hostops.ExitCode(err))
+	}
+	h := strings.TrimSpace(string(out))
+	if h == "" {
+		return "", false, nil
+	}
+	if !hashHexRe.MatchString(h) {
+		return "", false, errors.New("backup: the database answered a hash that is not hex")
+	}
+	return h, true, nil
+}
+
+var hashHexRe = regexp.MustCompile("^[0-9a-f]{64}$")

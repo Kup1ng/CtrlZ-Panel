@@ -66,3 +66,36 @@ func TestBuildRefusesAChainTheNodeWouldRefuse(t *testing.T) {
 		t.Fatal("a chain of 17 envelopes was built")
 	}
 }
+
+// A target is an order to install (p7-admin-ops 10.3): it goes out as node_target_version, a change of it changes the hash so the hub sends the
+// config again, and a value the wire refuses is sent as no target, never as a config the node would not take.
+func TestBuildCarriesTheNodeTargetVersion(t *testing.T) {
+	r := configRead("hybrid")
+	b := testBuilder()
+	c0, err := b.Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c0.NodeTargetVersion != 0 {
+		t.Fatalf("no target sent as %d", c0.NodeTargetVersion)
+	}
+	r.TargetVersion = 202612160000
+	c1, err := b.Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.NodeTargetVersion != 202612160000 {
+		t.Fatalf("node_target_version %d", c1.NodeTargetVersion)
+	}
+	if bytes.Equal(Hash(c0), Hash(c1)) {
+		t.Fatal("a target left the hash as it was: the node would never be told")
+	}
+	r.TargetVersion = 1<<53 + 1
+	c2, err := b.Build(r)
+	if err != nil {
+		t.Fatalf("a target above the wire's bound kept the node on its last config: %v", err)
+	}
+	if c2.NodeTargetVersion != 0 {
+		t.Fatalf("an out of range target was sent as %d", c2.NodeTargetVersion)
+	}
+}

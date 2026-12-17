@@ -50,7 +50,12 @@ func (e *Env) writer() (*catalog.Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now}, nil
+	// Resolve picks the key again inside the lock: a rotation may have run between this call and the lock (rotatesign.go).
+	resolve := func(tx *catalog.Tx) (*catalog.Signer, error) {
+		s, _, err := e.settleSigner(tx)
+		return s, err
+	}
+	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now, Resolve: resolve, SyncFile: e.syncFile}, nil
 }
 
 // sysID asks the database, and falls back to the repository's own last line: a segment that waits in the queue while the database
@@ -200,6 +205,9 @@ func CleanTemp(root string, now time.Time, minAge time.Duration, dirs ...string)
 
 func isTemp(name string) bool { return strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") }
 
+// errOverCap marks a file over the cap of readSmall, so a caller that treats a bad file as absent can tell it from a failed read.
+var errOverCap = errors.New("over the size cap")
+
 func readSmall(path string, max int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -211,7 +219,7 @@ func readSmall(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("backup: %s is over %d bytes", filepath.Base(path), max)
+		return nil, fmt.Errorf("backup: %s is over %d bytes: %w", filepath.Base(path), max, errOverCap)
 	}
 	return b, nil
 }
@@ -229,5 +237,18 @@ func (e *Env) LocalKeys() ([]ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []ed25519.PublicKey{s.Public()}, nil
+	// After a rotation the chain starts under an older half: this host's verify.pub (rotatesign.go) keeps every half it signed with.
+	keys, ok, err := e.localVerifyKeys()
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return []ed25519.PublicKey{s.Public()}, nil
+	}
+	for _, k := range keys {
+		if k.Equal(s.Public()) {
+			return keys, nil
+		}
+	}
+	return append(keys, s.Public()), nil
 }

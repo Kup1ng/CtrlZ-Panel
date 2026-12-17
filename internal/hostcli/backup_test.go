@@ -1,12 +1,18 @@
 package hostcli
 
 import (
+	"io"
+
 	"bytes"
 	"context"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
 )
 
 func runCLI(t *testing.T, env Env, args ...string) (int, string, string) {
@@ -56,5 +62,60 @@ func TestBackupUsageAndRestoreNotBuilt(t *testing.T) {
 func TestBackupPullHasADiskCheckByDefault(t *testing.T) {
 	if (Env{}).backupDeps().Disk == nil {
 		t.Fatal("the pull has no disk check by default")
+	}
+}
+
+type captureRunner struct{ stdin []string }
+
+func (c *captureRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return c.RunStdin(ctx, nil, name, args...)
+}
+func (c *captureRunner) RunStdin(_ context.Context, in io.Reader, _ string, args ...string) ([]byte, error) {
+	if in != nil && len(args) >= 3 && args[1] == "admin" && args[2] == "ops-record" {
+		b, _ := io.ReadAll(in)
+		c.stdin = append(c.stdin, string(b))
+	}
+	return nil, nil
+}
+
+// Before `backup init` the minute run still writes the status row, so the page can say "not initialised" instead of showing nothing, and
+// it is not a failure of the timer.
+func TestBackupWALBeforeInitWritesAStatusRow(t *testing.T) {
+	root := t.TempDir()
+	cr := &captureRunner{}
+	d := BackupDeps{Run: cr, Paths: backup.Paths{
+		Repo: filepath.Join(root, "repo"), Ops: filepath.Join(root, "ops"), Conf: filepath.Join(root, "conf"),
+		WALArchive: filepath.Join(root, "wal"), Staging: filepath.Join(root, "st"),
+	}}
+	code, _, _ := runCLI(t, Env{Backup: d}, "backup", "run", "wal")
+	if code != ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	if len(cr.stdin) != 1 || !strings.Contains(cr.stdin[0], `"initialised":false`) || !strings.Contains(cr.stdin[0], `"status"`) {
+		t.Fatalf("records %q", cr.stdin)
+	}
+}
+
+// `rotate backup-sign` is a command now (it answered a usage error before B6), takes no argument, and before `backup init` has no key to
+// rotate: it fails and says so, and writes nothing.
+func TestRotateBackupSignBeforeInitFailsAndTakesNoArgument(t *testing.T) {
+	root := t.TempDir()
+	d := BackupDeps{Run: &captureRunner{}, Paths: backup.Paths{
+		Repo: filepath.Join(root, "repo"), Ops: filepath.Join(root, "ops"), Conf: filepath.Join(root, "conf"),
+		WALArchive: filepath.Join(root, "wal"), Staging: filepath.Join(root, "st"),
+	}}
+	e := Env{Backup: d, LockPath: filepath.Join(root, "lock"), RestorePath: filepath.Join(root, "restore.json"), LockWait: 150 * time.Millisecond,
+		Facts: func() hostcheck.Facts {
+			return hostcheck.Facts{Euid: 0, OSRelease: "ID=ubuntu\nVERSION_ID=\"24.04\"\n", Arch: "amd64", PID1: "systemd"}
+		}}
+	code, out, errs := runCLI(t, e, "rotate", "backup-sign")
+	if code != ExitFailed || out != "" || !strings.Contains(errs, "rotate backup-sign") {
+		t.Fatalf("exit %d, out %q, err %q", code, out, errs)
+	}
+	if code, _, _ := runCLI(t, e, "rotate", "backup-sign", "--now"); code != ExitUsage {
+		t.Fatalf("an argument: exit %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(root, "conf", "sign.key")); err == nil {
+		t.Fatal("a failed rotation made a key")
 	}
 }

@@ -522,6 +522,7 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		"getDomainSettings":   e.reads(login, "/settings/domain", nil),
 		"getDomainImpact":     e.reads(login, "/settings/domain/impact", nil),
 		"listCertificates":    e.reads(login, "/certificates", nil),
+		"getOpsBackup":        e.reads(login, "/ops/backup", nil), // P7 B6: reads the host's own rows, which no tenant owns
 		"putFreeDnsSettings": e.elsewhere(200, "changes the free DNS switch", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'settings.free_dns'`,
 			e.login,
 			func() *aresp { return e.b.put("/settings/free-dns", map[string]any{"enabled": false, "qps": 500}) }),

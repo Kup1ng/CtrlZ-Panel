@@ -115,7 +115,7 @@ func valkeyZoneVolumes(zone string) []string {
 var (
 	composeNoDNS    = []string{"192.0.2.53"}
 	composeCaddyDNS = []string{"10.213.78.253"} // app, above its ip_range, apart from caddy's 10.213.78.200
-	composeHubDNS   = []string{"10.213.77.253"} // backend, above its ip_range, apart from .200 to .202
+	composeHubDNS   = []string{"10.213.77.253"} // backend, above its ip_range, apart from .200 to .203
 	// The worker resolves names outside the stack, so it names the pinned resolvers of the host, from compose.env (p6-ops 9.5). Its first is
 	// required, the others default to it. The row is the exact text: the file's own interpolation is not evaluated here.
 	composeWorkerDNS = []string{
@@ -184,6 +184,7 @@ func realComposeTables() composeTables {
 				"./clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro",
 				"./clickhouse/users.xml:/etc/clickhouse-server/users.d/ctrlz-users.xml:ro",
 				"backups:/backups", // the disk of the backup (p7-admin-ops 9.2)
+				"./clickhouse/client.sh:/ctrlz-clickhouse/client.sh:ro", // the host tool's client, which reads the password file itself (B6)
 			},
 			"valkey-api":   valkeyZoneVolumes("api"),
 			"valkey-admin": valkeyZoneVolumes("admin"),

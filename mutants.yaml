@@ -3968,9 +3968,9 @@ mutants:
     edits:
       - file: internal/admincli/consolestate_test.go
         old: |-
-          if tbl != auditTable && writeLetters.MatchString(roles["admin"]) {
+          if tbl != auditTable && !slices.Contains(hostRecordTables, tbl) && writeLetters.MatchString(roles["admin"]) {
         new: |-
-          if false && tbl != auditTable && writeLetters.MatchString(roles["admin"]) {
+          if false && tbl != auditTable && !slices.Contains(hostRecordTables, tbl) && writeLetters.MatchString(roles["admin"]) {
     must_fail:
       - pkg: ./internal/admincli
         tests: [TestTheSnapshotCoversWhatTheConsoleRoleCanWrite]

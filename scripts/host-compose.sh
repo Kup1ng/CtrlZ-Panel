@@ -13,7 +13,8 @@
 #   gen-secrets VER    scripts/gen-secrets.sh into /srv/ctrlz/secrets with the image ctrlz/panel:VER (it runs the image to prove the keys)
 #   admin-bootstrap OUT  ctrlz-admin bootstrap in a one-off admin container, its one-time password written in a private directory of root's and copied to OUT (root 0600); exit 10: an admin exists already
 #   health             one line per service: name, state, health, exit code (doctor)
-#   admin bundles|acme|trust ..   ctrlz-admin inside the running admin container (install step 6; `keys --new acme` reads acme; `rotate policy` reads trust). The first admin is made by admin-bootstrap alone: in the running container the only writable path is the worker's inbox (O10-r2-4)
+#   admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target ..   ctrlz-admin inside the running admin container (install step 6; `keys --new acme` reads acme; `rotate policy` reads trust; the backup
+#                        runs of p7-admin-ops 9.1 write ops-record and ask audit-verify, and the rotations and `unlock-user` write audit-note, B6; `ctrlz upgrade` reads nodes and raises a target with node-target, 10.3). The first admin is made by admin-bootstrap alone: in the running container the only writable path is the worker's inbox (O10-r2-4)
 #
 # Compose runs with the files of 9.2 (docker-compose.yml and the generated release.yml) and the environment file outside the release,
 # /etc/ctrlz/compose.env, so an upgrade replaces the release and keeps the hosts, ports and resolvers the operator wrote. Nothing is
@@ -113,11 +114,21 @@ case "$verb" in
     ;;
   admin)
     need_env
-    case "${1:-}" in bundles|acme|trust) ;; *) echo "host-compose: admin takes bundles, acme or trust" >&2; exit 2 ;; esac
+    case "${1:-}" in bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target) ;; *) echo "host-compose: admin takes bundles, acme, trust, ops-record, audit-verify, audit-note, nodes or node-target" >&2; exit 2 ;; esac
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T admin ctrlz-admin "$@"
     ;;
+  unlock-user)
+    # sudo ctrlz unlock-user TENANT (p7-admin-ops 5.8): the console tool of the api container, which holds the keys of the throttle.
+    # The id is judged here as well as in the host tool, so nothing but the 36 characters of a UUID reaches the container's command line.
+    need_env
+    case "${1:-}" in
+      [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+      *) echo "host-compose: unlock-user takes a tenant id" >&2; exit 2 ;;
+    esac
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T api ctrlz unlock-user "$1"
+    ;;
   *)
-    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | admin bundles|acme|trust ..." >&2
+    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | unlock-user TENANT | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
     exit 2
     ;;
 esac

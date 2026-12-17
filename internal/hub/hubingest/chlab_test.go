@@ -110,9 +110,22 @@ func startCHLab(t *testing.T) *chLab {
 		args = append(args, "-v", p+":/run/secrets/clickhouse_"+u+"_password:ro")
 	}
 	cfg := filepath.Join(root, "deploy", "compose", "clickhouse")
+	// The migrator connects through the published port, so its networks are widened for the lab (deploy.LabUsersXML).
+	realUsers, err := os.ReadFile(filepath.Join(cfg, "users.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	labUsers, err := deploy.LabUsersXML(realUsers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labUsersPath := filepath.Join(dir, "ctrlz-users.xml")
+	if err := os.WriteFile(labUsersPath, labUsers, 0o444); err != nil {
+		t.Fatal(err)
+	}
 	args = append(args,
 		"-v", filepath.Join(cfg, "ctrlz.xml")+":/etc/clickhouse-server/config.d/ctrlz.xml:ro",
-		"-v", filepath.Join(cfg, "users.xml")+":/etc/clickhouse-server/users.d/ctrlz-users.xml:ro",
+		"-v", labUsersPath+":/etc/clickhouse-server/users.d/ctrlz-users.xml:ro",
 		"--ulimit", "nofile=262144:262144",
 		"-p", fmt.Sprintf("127.0.0.1:%d:9000", port),
 		"--entrypoint", "/bin/sh")

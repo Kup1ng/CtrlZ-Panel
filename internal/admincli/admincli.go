@@ -39,7 +39,7 @@ const (
 	ExitOK    = 0
 	ExitFail  = 1
 	ExitUsage = 2
-	// ExitRefused is a key tool declining because the key files are not the root's. It
+	// ExitRefused is a key tool declining because the key files are not the root's, or `node-target` answered with a rule of a raise. It
 	// is its own code so scripts/gen-secrets.sh can tell "nothing was written, take
 	// back the root I just made" from a failure part way (review round 5, key-identity).
 	ExitRefused = 3
@@ -48,6 +48,8 @@ const (
 	// the root is off the host must not carry on here, or the stack fails later at `docker compose up`
 	// with a missing secret and nothing pointing back to the root.
 	ExitRefusedMissing = 4
+	// ExitAuditBroken is audit-verify finding the audit chain, a head or a system.restore row wrong (opsrecord.go).
+	ExitAuditBroken = 5
 )
 
 // Env is everything a command touches outside its own arguments, so a test can
@@ -145,7 +147,7 @@ func (e Env) withDefaults() Env {
 // added to the switch without a line here, or without a row in the table of what each
 // credential state may do, fails TestCommandsMatchTheDispatch or TestEveryOperationHasARow.
 func Commands() []string {
-	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms", "bundles", "acme", "trust"}
+	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms", "bundles", "acme", "trust", "ops-record", "audit-verify", "nodes", "node-target"}
 }
 
 // Run is `ctrlz-admin <command>`. It returns the process exit code.
@@ -187,6 +189,20 @@ func RunWith(ctx context.Context, args []string, env Env) int {
 		err = runACME(ctx, env, rest)
 	case "trust":
 		err = runTrust(ctx, env, rest)
+	case "ops-record":
+		err = runOpsRecord(ctx, env, rest)
+	case "audit-verify":
+		// Only this command tells a broken chain (5) from a check that could not run (1). `audit verify` of AUTH 13.1 keeps its one
+		// failure code, which the owner's scripts and its test already read.
+		err = runAuditVerify(ctx, env, rest)
+		if isAuditBroken(err) {
+			fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
+			return ExitAuditBroken
+		}
+	case "nodes":
+		err = runNodes(ctx, env, rest)
+	case "node-target":
+		err = runNodeTarget(ctx, env, rest)
 	default:
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: unknown command %q\n", cmd)
 		return usage(env.Stderr)
@@ -206,6 +222,9 @@ func finish(env Env, err error) int {
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
 		return ExitRefusedMissing
 	case errors.Is(err, keyring.ErrRootMismatch):
+		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
+		return ExitRefused
+	case errors.As(err, new(refusedError)):
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
 		return ExitRefused
 	case errors.As(err, new(usageError)):
@@ -235,6 +254,8 @@ func usageTo(w io.Writer) {
   keys declare-lost <domain> --key-number N --yes   record the loss (user_totp seeds are then cleared by "ctrlz declare-lost" in the tools container)
   rekey <domain>                               re-encrypt admin_totp or sms_cred under the newest key
   audit-note <key.rotated|key.declared_lost> --domain D --key-number N
+  audit-note backup.recipients --old FP --new FP | audit-note user.unlock --tenant ID
+  audit-note key.policy_rotated | audit-note key.backup_rotated
   audit verify                                 walk the audit hash chain
   sms pending                                  list gateway credentials saved in the panel that wait for you
   sms confirm <provider> --hint H --fingerprint F   make those credentials the active ones (the panel cannot); F is what the PUT that saved them returned
@@ -242,6 +263,11 @@ func usageTo(w io.Writer) {
   bundles [--kind K] [--json]                  the bundle rows (kind, version, state, error code); install step 6 reads --json
   acme [--json]                                the ACME accounts without a key or an EAB secret
   trust [--json]                               the root version each node reported (the policy key rotation reads it)
+  ops-record                                   write the backup run or status record on standard input (the host tool sends it)
+  audit-verify                                 walk the audit chain against the heads and restore lines on standard input
+  nodes                                        per node as JSON: running version, target, upgrade state, heartbeat age, isolation, applied_seq and head, open quarantine, withdrawal and hold
+  node-target NODE VERSION                     ask a node to run that version of the node bundle (one node at a time, 180 s apart)
+  node-target NODE --clear                     take that request back
 `)
 }
 

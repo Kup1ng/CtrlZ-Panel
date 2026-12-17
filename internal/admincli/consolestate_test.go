@@ -61,6 +61,10 @@ var consoleCommandKinds = map[string]consoleKind{
 	"bundles":        {kindReads, "lists the bundle rows through a read-only transaction and writes nothing"},
 	"acme":           {kindReads, "lists the ACME accounts without a sealed column through a read-only transaction and writes nothing"},
 	"trust":          {kindReads, "lists the nodes with the root version each reported through a read-only transaction and writes nothing"},
+	"ops-record":     {kindReads, "writes the host tool's own report into ops_runs and ops_status, which are the host's records and are not watched (hostRecordTables), and writes no audit row"},
+	"audit-verify":   {kindReads, "walks the audit chain through read-only transactions and compares it with the heads on standard input; it changes nothing"},
+	"nodes":          {kindReads, "lists the nodes with their upgrade state through a read-only transaction and writes nothing"},
+	"node-target":    {kindAudited, "sets or clears the version a node is asked to run through admin_set_node_target and writes node.target in the same transaction"},
 	"sms":            {kindAudited, "pending reads; confirm makes pending gateway credentials the active ones and discard drops them, each writing sms.gateway_change in the same transaction"},
 }
 
@@ -96,6 +100,12 @@ const auditTable = "audit_log"
 // grant on them: the set is the catalog's plus these, never less than before.
 var watchedAlways = []string{"admin_users", "users", "sms_gateways"}
 
+// hostRecordTables are the tables the host tool writes through `ops-record` (p7-admin-ops 9.1): its own report of a backup it ran and of the
+// state it found. They are not a change an admin made, so no audit row goes with a write, and the console role holds the grant only so
+// that the one command can write them. The set is closed and named: a table joins it by an edit here, with its reason, and never by
+// being granted.
+var hostRecordTables = []string{"ops_runs", "ops_status"}
+
 var writeLetters = regexp.MustCompile(`[IUD]`)
 
 // consoleWatchedTables is every table the console role can write, read from migrations/catalog/grants.yaml
@@ -115,7 +125,7 @@ func consoleWatchedTables(t *testing.T) []string {
 		set[tbl] = true
 	}
 	for tbl, roles := range fx.Grants.Tables {
-		if tbl != auditTable && writeLetters.MatchString(roles["admin"]) {
+		if tbl != auditTable && !slices.Contains(hostRecordTables, tbl) && writeLetters.MatchString(roles["admin"]) {
 			set[tbl] = true
 		}
 	}
@@ -278,6 +288,17 @@ var consoleSamples = map[string][]consoleSample{
 	},
 	"acme": {
 		{"the accounts", nil, []string{"acme", "--json"}, 0, false},
+	},
+	"ops-record": {
+		{"a status row", func(t *testing.T, r *rig) {
+			r.stdin = `{"v":1,"status":{"at":"2026-12-01T10:00:00Z","initialised":true,"waiting":0,"free_bytes":1,"total_bytes":2}}`
+		}, []string{"ops-record"}, 0, false},
+		{"a finished run", func(t *testing.T, r *rig) {
+			r.stdin = `{"v":1,"run":{"id":"0193a000-0000-7000-8000-000000000001","kind":"base","state":"ok","started_at":"2026-12-01T10:00:00Z","finished_at":"2026-12-01T10:00:05Z"}}`
+		}, []string{"ops-record"}, 0, false},
+	},
+	"audit-verify": {
+		{"no exports", func(t *testing.T, r *rig) { r.stdin = "" }, []string{"audit-verify"}, 0, false},
 	},
 	"trust": {
 		{"the nodes", nil, []string{"trust", "--json"}, 0, false},
@@ -521,5 +542,28 @@ func TestAResetWritesItsPasswordBeforeItClearsAnything(t *testing.T) {
 				t.Error("the file changed after the clear")
 			}
 		})
+	}
+}
+
+// sampleNode is the node that the samples of node-target act on.
+const sampleNode = "00000000-0000-4000-8000-0000000000a1"
+
+func plantNode(t *testing.T, r *rig) {
+	t.Helper()
+	// The database is shared by the tests of the package and others leave nodes behind in slot 1; the sample owns the table while it runs.
+	r.env.Exec(t, `TRUNCATE ctrlz.nodes CASCADE`)
+	r.env.Exec(t, `INSERT INTO ctrlz.nodes (id, slot, name, status, dns_advertised_ip, version_info) VALUES ($1, 1, 'sample', 'active', '192.0.2.1',
+	  '{"bundles":[{"kind":"node","version":3,"state":"ready","code":"","installed_version":3}]}')`, sampleNode)
+}
+
+func init() {
+	consoleSamples["nodes"] = []consoleSample{{"the nodes", plantNode, []string{"nodes"}, 0, false}}
+	consoleSamples["node-target"] = []consoleSample{
+		{"set", plantNode, []string{"node-target", sampleNode, "4"}, 0, true},
+		{"clear", func(t *testing.T, r *rig) {
+			plantNode(t, r)
+			r.env.Exec(t, `UPDATE ctrlz.nodes SET target_version = 4, target_set_at = now() WHERE id = $1`, sampleNode)
+		}, []string{"node-target", sampleNode, "--clear"}, 0, true},
+		{"refused: below installed", plantNode, []string{"node-target", sampleNode, "2"}, 3, false},
 	}
 }

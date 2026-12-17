@@ -205,7 +205,7 @@ type Telemetry struct {
 	dropCountersPart, dropCountersItems, dropCountersRate                 counter
 	wroteBeats, wroteActivity, wroteLearned, wroteFree                    counter
 	unknownFault                                                          counter // a Heartbeat fault this shared does not define (G-XG-32)
-	unknownBundle                                                         counter // a bundles item or a root zone state this shared does not define (SH14-r1-3)
+	unknownBundle                                                         counter // a bundles item, a root zone state or a node_upgrade state this shared does not define (SH14-r1-3, P7 C2)
 
 	alerts alertQ
 
@@ -348,6 +348,7 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 		t.outdated(node, b.Heartbeat)
 		t.p4bBeat(node, b.Heartbeat)
 		t.p6Beat(b.Heartbeat)
+		t.p7Beat(b.Heartbeat)
 		t.spoolDropping(node, b.Heartbeat)
 	case *hubv1.NodeMessage_QuarantineReport:
 		t.quarantineOffer(node, b.QuarantineReport)

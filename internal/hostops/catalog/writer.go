@@ -94,9 +94,17 @@ type Writer struct {
 	Signer *Signer
 	Lock   Locker
 	Now    func() time.Time
+	// Resolve, when set, picks the signer again inside the lock, after the catalog was read. A process that built its Writer before the
+	// lock was taken may hold a key that a `key` line has since retired (a rotation ran in between): signing with it would break the chain
+	// at the line after the key line. Update replaces Signer with what Resolve returns.
+	Resolve func(tx *Tx) (*Signer, error)
 	// Mode of a new monthly file. The directory's group (ctrlz-pull) is the group of the file, since the repository directory is
 	// setgid.
 	Mode os.FileMode
+	// SyncFile, when set, replaces the fsync of a line that was just written. Only a test sets it: a write that succeeded and a sync that
+	// failed is the case where the line may be on the disk although Append reports an error (P7B6-r4-1), and no real file system fails on
+	// demand.
+	SyncFile func(f *os.File) error
 }
 
 // Tx is the writer inside the lock. Everything a writer decides from the catalog (does this segment have a line yet, which
@@ -131,6 +139,13 @@ func (w *Writer) Update(ctx context.Context, fn func(tx *Tx) error) error {
 	tx := &Tx{w: w, root: root}
 	if err := tx.load(); err != nil {
 		return err
+	}
+	if w.Resolve != nil {
+		s, err := w.Resolve(tx)
+		if err != nil {
+			return err
+		}
+		w.Signer = s
 	}
 	return fn(tx)
 }
@@ -396,7 +411,11 @@ func (tx *Tx) write(file string, l Line) (Line, error) {
 	}
 	created := tx.lastFile != file
 	_, werr := f.Write(append(append([]byte(nil), text...), '\n'))
-	serr := f.Sync()
+	sync := (*os.File).Sync
+	if tx.w.SyncFile != nil {
+		sync = tx.w.SyncFile
+	}
+	serr := sync(f)
 	cerr := f.Close()
 	if err := errors.Join(werr, serr, cerr); err != nil {
 		return Line{}, err

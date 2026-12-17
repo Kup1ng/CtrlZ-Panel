@@ -9,7 +9,11 @@
   <users>
     <ctrlz_migrator>
       <profile>default</profile>
-      <networks><ip>::/0</ip></networks>
+      <!-- Narrowed (D138 P7B0-r3-4): the user owns every table and holds READ ON DISK, so it logs in from the one container that migrates
+           (migrate-analytics, fixed at 10.213.77.203 in docker-compose.yml) and from the loopback of this container, which is where the host
+           tool runs the RESTORE of p7-admin-ops 9.6 step 9 (`docker compose exec`, deploy/compose/clickhouse/client.sh). TestBackupClickHouseSettings
+           holds the list equal to the Compose file. -->
+      <networks><ip>10.213.77.203</ip><ip>127.0.0.1</ip><ip>::1</ip></networks>
       <grants>
         <query>GRANT ALL ON ctrlz.*</query>
         <query>GRANT ALL ON ctrlz_meta.*</query>

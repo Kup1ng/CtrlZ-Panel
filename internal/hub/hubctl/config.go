@@ -176,6 +176,11 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 	c.SpoolPublicKey = b.SpoolPublicKey
 	c.RootChain = b.RootChain
 	c.WantedBundles = wantedOf(r.Wanted)
+	// The order to install (p7-admin-ops 10.3). The column only says "above zero", so a value the wire would refuse is sent as no target, as a
+	// wanted version above the bound is left out of the list: one such row must not keep the node on its last config for good.
+	if r.TargetVersion <= wire.MaxBundleVersion {
+		c.NodeTargetVersion = r.TargetVersion
+	}
 	if err := wire.ValidateNodeConfig(c); err != nil {
 		return nil, err
 	}

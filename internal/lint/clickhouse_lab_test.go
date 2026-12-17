@@ -66,6 +66,21 @@ func newClickHouseLab(t *testing.T) *clickhouseLab {
 	}
 }
 
+// labUsers is users.xml with the migrator widened to the bridge gateway, which is where a connection through the published port comes from
+// (deploy.LabUsersXML). The loopback login of the host tool is what the labs that exec into the container use.
+func (l *clickhouseLab) labUsers(path string) []byte {
+	l.t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	out, err := deploy.LabUsersXML(b)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return out
+}
+
 func (l *clickhouseLab) image() string { return deploy.Image("CLICKHOUSE_IMAGE") }
 
 // run starts the wrapper with the same content in all five secret files and returns the container name.
@@ -116,16 +131,17 @@ func (l *clickhouseLab) runWith(files map[string][]byte, usersReadOnly, publish 
 		// users.d holds the real users.xml, so the wrapper's file check passes and only the write of its own
 		// file fails (a directory that is read-only as a whole).
 		ro := l.t.TempDir()
-		b, err := os.ReadFile(abs("users.xml"))
-		if err != nil {
-			l.t.Fatal(err)
-		}
+		b := l.labUsers(abs("users.xml"))
 		if err := os.WriteFile(filepath.Join(ro, "ctrlz-users.xml"), b, 0o444); err != nil {
 			l.t.Fatal(err)
 		}
 		args = append(args, "-v", ro+":/etc/clickhouse-server/users.d:ro")
 	default:
-		args = append(args, "-v", abs("users.xml")+":/etc/clickhouse-server/users.d/ctrlz-users.xml:ro")
+		lu := filepath.Join(l.t.TempDir(), "ctrlz-users.xml")
+		if err := os.WriteFile(lu, l.labUsers(abs("users.xml")), 0o444); err != nil {
+			l.t.Fatal(err)
+		}
+		args = append(args, "-v", lu+":/etc/clickhouse-server/users.d/ctrlz-users.xml:ro")
 	}
 	if publish {
 		args = append(args, "-p", "127.0.0.1::9000")

@@ -51,7 +51,9 @@ func TestSessionRouteWithoutACookieReadsNoBody(t *testing.T) {
 		return w.Code, cb.n
 	}
 	good := boundary.TenantCookie(f.keys, f.ck.now().Add(time.Hour))
-	wrongTag := &http.Cookie{Name: good.Name, Value: good.Value[:len(good.Value)-2] + "AA"}
+	// badTag always differs from the value: a fixed "AA" tail equalled the real tail of one cookie in 4096, and the request then
+	// passed as the good one.
+	wrongTag := &http.Cookie{Name: good.Name, Value: badTag(good.Value)}
 	expired := boundary.TenantCookie(f.keys, f.ck.now().Add(-time.Hour))
 	for name, ck := range map[string]*http.Cookie{"no cookie": nil, "wrong tag": wrongTag, "expired": expired} {
 		if code, read := send(ck); code != 401 || read != 0 {

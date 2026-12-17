@@ -738,7 +738,11 @@
         "create": "User created",
         "password_reissue": "One-time password issued again",
         "reset": "Sign-in factors of an account reset",
-        "logout": "Sessions and tokens of an account ended"
+        "logout": "Sessions and tokens of an account ended",
+        "unlock": "Locked-out account cleared from the console"
+      },
+      "backup": {
+        "recipients": "Backup recipients changed"
       },
       "invite": {
         "create": "Invite created",
@@ -761,6 +765,8 @@
       "key": {
         "rotated": "Key rotated",
         "declared_lost": "Key declared lost",
+        "policy_rotated": "Policy key rotation begun on the host",
+        "backup_rotated": "Backup catalog key rotation begun on the host",
         "rekeyed": "Data encrypted again with a new key"
       },
       "alert": {
@@ -780,7 +786,8 @@
         "dns_request": "Node DNS status requested",
         "resolver_update": "Node resolver replaced",
         "bind_change": "Node bind addresses changed",
-        "bundle_fetch": "Bundle fetch requested for a node"
+        "bundle_fetch": "Bundle fetch requested for a node",
+        "target": "Node upgrade target set or cleared"
       },
       "pair": {
         "create": "Node pair created",
@@ -890,7 +897,9 @@
       "make_global": "Made global",
       "method": "Method",
       "name": "Name",
+      "new": "Recipients now (fingerprint)",
       "node_id": "Node ID",
+      "old": "Recipients before (fingerprint)",
       "old_dns_ip": "Earlier DNS IP",
       "old_free_bind_ip": "Earlier free DNS bind IP",
       "old_free_ip": "Earlier free DNS IP",

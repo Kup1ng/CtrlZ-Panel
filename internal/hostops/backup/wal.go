@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
@@ -30,6 +31,8 @@ type WALReport struct {
 	NeedBase          bool     // the caller starts a base run
 	NoRecipient       bool     // no valid recipient: nothing was written
 	RecipientsChanged bool
+	QueueGuard        bool   // the disk of the queue was under its floor after the drain, and `.gap` was made (guard.go)
+	OldestWaitingAt   string // the modification time of the oldest file left in the queue, a TimeLayout string; empty when it is empty
 }
 
 var queueNameRe = regexp.MustCompile(`^([0-9A-F]{24}(\.partial|\.[0-9A-F]{8}\.backup)?|[0-9A-F]{8}\.history)$`)
@@ -103,6 +106,8 @@ func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
 		}
 		out, err := e.archiveOne(ctx, w, rc, known, name)
 		if err != nil {
+			// A drain that cannot go on (the repository disk is full) is exactly when the queue grows: the guard must still look.
+			e.guardQueue(&rep, gapPath, gapOpen)
 			return rep, err
 		}
 		switch out {
@@ -115,12 +120,32 @@ func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
 			rep.Waiting++
 		}
 	}
+	rep.OldestWaitingAt = e.oldestQueued()
+	e.guardQueue(&rep, gapPath, gapOpen)
 	if gapOpen && rep.Waiting == 0 {
 		if err := os.Remove(gapPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return rep, err
 		}
 	}
 	return rep, nil
+}
+
+// guardQueue makes `.gap` when segments are still waiting and the disk of the queue is under its floor: stop keeping segments before the
+// queue stops the database (9.2). archive.sh drops what it is given while the file exists, and the next run closes the window with a gap
+// line and asks for a base. An empty queue is not what fills a disk, so dropping segments then would only cost recovery window; and a run
+// that has just found `.gap` open (it removes it when the queue is empty) never makes it again in the same pass.
+func (e *Env) guardQueue(rep *WALReport, gapPath string, gapOpen bool) {
+	if gapOpen {
+		return
+	}
+	names, _, err := e.queue()
+	if err != nil || len(names) == 0 || !e.queueFull() {
+		return
+	}
+	if f, err := os.OpenFile(gapPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640); err == nil {
+		_ = f.Close()
+		rep.QueueGuard, rep.NeedBase = true, true
+	}
 }
 
 type outcome int
@@ -293,22 +318,68 @@ func (e *Env) gapOnce(ctx context.Context, w *catalog.Writer, rc *seal.Recipient
 	return wrote, err
 }
 
-// noteRecipients compares the hash of recipients.txt with the one the last run saw, notes a change with the fingerprints (9.3) and
-// keeps the new hash. The first run only keeps it.
+// noteRecipients compares the hash of recipients.txt with the one the chained log last recorded (recipients.hash), notes every change with
+// the fingerprints (9.3) and moves that hash only after the note went through: a note that could not be sent (the admin container is down
+// for an upgrade) is tried again by the next run, since the chained log must hold the change. The first run only keeps the hash.
+//
+// recipients.pending is the queue of the hashes that were stamped and not yet noted, oldest first, one per line. It is what makes the log
+// complete when the file changes again while a note keeps failing: A to B to C to D is noted as A to B, B to C and C to D, and A to B and
+// back to A as A to B and B to A, one row for every recipient set that backups were really encrypted to. A retry also keeps the time the
+// status row reports, since the stamp is written once per queued hash.
 func (e *Env) noteRecipients(ctx context.Context, rc *seal.Recipients) bool {
 	path := filepath.Join(e.Paths.Ops, "recipients.hash")
 	old, err := readSmall(path, 128)
 	cur := rc.Hash
-	if err == nil && strings.TrimSpace(string(old)) == cur {
+	pendingPath := filepath.Join(e.Paths.Ops, "recipients.pending")
+	var pend []string
+	if pb, perr := readSmall(pendingPath, 1<<16); perr == nil {
+		for _, l := range strings.Split(string(pb), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				pend = append(pend, l)
+			}
+		}
+	}
+	if err == nil && strings.TrimSpace(string(old)) == cur && len(pend) == 0 {
 		return false
 	}
 	_ = os.MkdirAll(e.Paths.Ops, 0o700)
-	_ = writeFileAtomic(path, []byte(cur+"\n"), 0o600)
 	if err != nil {
-		return false // the first run, or a state file that was lost: nothing to compare
+		// The first run, or a state file that was lost: nothing to compare.
+		_ = writeFileAtomic(path, []byte(cur+"\n"), 0o600)
+		_ = os.Remove(pendingPath)
+		return false
 	}
-	if e.Note != nil {
-		e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(strings.TrimSpace(string(old))), "new": seal.Fingerprint(cur)})
+	last := strings.TrimSpace(string(old))
+	savePending := func() {
+		if len(pend) == 0 {
+			_ = os.Remove(pendingPath)
+			return
+		}
+		_ = writeFileAtomic(pendingPath, []byte(strings.Join(pend, "\n")+"\n"), 0o600)
+	}
+	tail := last
+	if len(pend) > 0 {
+		tail = pend[len(pend)-1]
+	}
+	if tail != cur {
+		// A change that no earlier run has seen: its time is the time of the change, kept through every retry.
+		_ = writeFileAtomic(filepath.Join(e.Paths.Ops, "recipients.changed"), []byte(e.Now().UTC().Format(catalog.TimeLayout)+"\n"), 0o600)
+		pend = append(pend, cur)
+		savePending()
+	}
+	for len(pend) > 0 {
+		next := pend[0]
+		if next != last {
+			if e.Note != nil {
+				if nerr := e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(last), "new": seal.Fingerprint(next)}); nerr != nil {
+					return true // the hash stays old and the queue stays: the next run sends the note again
+				}
+			}
+			_ = writeFileAtomic(path, []byte(next+"\n"), 0o600)
+			last = next
+		}
+		pend = pend[1:]
+		savePending()
 	}
 	return true
 }
@@ -333,4 +404,22 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// oldestQueued is the time of the oldest file in the queue, or empty: the watch calls a segment that waits 15 minutes a late WAL (9.5).
+func (e *Env) oldestQueued() string {
+	names, _, err := e.queue()
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	var oldest time.Time
+	for _, n := range names {
+		if st, err := os.Stat(filepath.Join(e.Paths.WALArchive, n)); err == nil && (oldest.IsZero() || st.ModTime().Before(oldest)) {
+			oldest = st.ModTime()
+		}
+	}
+	if oldest.IsZero() {
+		return ""
+	}
+	return oldest.UTC().Format(catalog.TimeLayout)
 }

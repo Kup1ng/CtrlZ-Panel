@@ -226,6 +226,9 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 				out = append(out, name+" holds "+q+": only ctrlz_migrator may restore from a disk, and only ctrlz_backup may write to one")
 			}
 		}
+		if name == "ctrlz_migrator" {
+			out = append(out, migratorNetworkProblems(composeText, u)...)
+		}
 		if name != "ctrlz_backup" {
 			for _, q := range grants {
 				if strings.Contains(q, "BACKUP") || strings.Contains(q, "ALL") && name != "ctrlz_migrator" {
@@ -315,11 +318,54 @@ func backupClickHouseProblems(composeText, usersXML, serverXML string, tables []
 	if err := yaml.Unmarshal([]byte(composeText), &doc); err != nil {
 		return append(out, "docker-compose.yml: "+err.Error())
 	}
+	if !contains(doc.Services["clickhouse"].Volumes, "./clickhouse/client.sh:/ctrlz-clickhouse/client.sh:ro") {
+		out = append(out, "clickhouse does not mount client.sh read-only at /ctrlz-clickhouse/client.sh, where the host tool runs its client without a password on a command line")
+	}
 	if !contains(doc.Services["clickhouse"].Volumes, "backups:"+strings.TrimSuffix(diskPath, "/")) {
 		out = append(out, "clickhouse does not mount the volume backups at the path of the disk ("+diskPath+")")
 	}
 	sort.Strings(out)
 	return out
+}
+
+// migratorNetworkProblems holds the networks of ctrlz_migrator to the fixed address of migrate-analytics and the loopback of the clickhouse
+// container (D138 P7B0-r3-4): the user owns every table and holds READ ON DISK, so no other container may log in with its password, and
+// the host tool restores through "docker compose exec", which comes from the loopback. The address is read from the Compose file, so the
+// two cannot drift apart.
+func migratorNetworkProblems(composeText string, u xnode) []string {
+	var doc struct {
+		Services map[string]struct {
+			Networks yaml.Node `yaml:"networks"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(composeText), &doc); err != nil {
+		return []string{"docker-compose.yml: " + err.Error()}
+	}
+	addr := ""
+	if n := doc.Services["migrate-analytics"].Networks; n.Kind == yaml.MappingNode {
+		var m map[string]struct {
+			IPv4 string `yaml:"ipv4_address"`
+		}
+		if err := n.Decode(&m); err == nil {
+			addr = m["backend"].IPv4
+		}
+	}
+	if addr == "" {
+		return []string{"migrate-analytics has no fixed address on backend, so ctrlz_migrator cannot be held to it"}
+	}
+	var ips []string
+	if net, ok := u.child("networks"); ok {
+		for _, ip := range net.Nodes {
+			ips = append(ips, ip.text())
+		}
+	}
+	sort.Strings(ips)
+	want := []string{addr, "127.0.0.1", "::1"}
+	sort.Strings(want)
+	if strings.Join(ips, ",") != strings.Join(want, ",") {
+		return []string{"ctrlz_migrator logs in from " + strings.Join(ips, ",") + "; want only " + strings.Join(want, ",") + " (the address of migrate-analytics and the loopback)"}
+	}
+	return nil
 }
 
 func backupFile(t *testing.T, rel ...string) string {
@@ -466,6 +512,11 @@ func TestBackupLintsCanFail(t *testing.T) {
 		{"the whole network", compose, replace(usersXML, "<networks><ip>127.0.0.1</ip><ip>::1</ip></networks>", "<networks><ip>::/0</ip></networks>"), serverXML, "the loopback only"},
 		{"another user may back up", compose, replace(usersXML, "<query>GRANT SELECT ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>", "<query>GRANT BACKUP ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>"), serverXML, "only ctrlz_backup may back up"},
 		{"the write grant is missing", compose, replace(usersXML, "        <query>GRANT WRITE ON DISK</query>\n", ""), serverXML, "ctrlz_backup holds"},
+		{"the migrator logs in from anywhere", compose, replace(usersXML, "<ip>10.213.77.203</ip><ip>127.0.0.1</ip><ip>::1</ip>", "<ip>::/0</ip>"), serverXML, "ctrlz_migrator logs in from"},
+		{"the migrator keeps a stale address", compose, replace(usersXML, "<ip>10.213.77.203</ip>", "<ip>10.213.77.204</ip>"), serverXML, "ctrlz_migrator logs in from"},
+		{"the migrator cannot restore from the loopback", compose, replace(usersXML, "<ip>10.213.77.203</ip><ip>127.0.0.1</ip><ip>::1</ip>", "<ip>10.213.77.203</ip>"), serverXML, "ctrlz_migrator logs in from"},
+		{"migrate-analytics has no fixed address", replace(compose, "        ipv4_address: 10.213.77.203\n", ""), usersXML, serverXML, "has no fixed address"},
+		{"client.sh is not mounted", replace(compose, "      - ./clickhouse/client.sh:/ctrlz-clickhouse/client.sh:ro\n", ""), usersXML, serverXML, "does not mount client.sh"},
 		{"the migrator cannot read the disk", compose, replace(usersXML, "        <query>GRANT READ ON DISK</query>\n", ""), serverXML, "ctrlz_migrator lacks GRANT READ ON DISK"},
 		{"another user reads the disk", compose, replace(usersXML, "<query>GRANT SELECT ON ctrlz.agg_reason</query>\n      </grants>\n    </ctrlz_preview>", "<query>GRANT READ ON DISK</query>\n      </grants>\n    </ctrlz_preview>"), serverXML, "only ctrlz_migrator may restore from a disk"},
 		{"the backup user reads the disk", compose, replace(usersXML, "<query>GRANT WRITE ON DISK</query>", "<query>GRANT WRITE ON DISK</query><query>GRANT READ ON DISK</query>"), serverXML, "it writes backups and never reads one back"},

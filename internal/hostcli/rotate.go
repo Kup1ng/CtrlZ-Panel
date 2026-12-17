@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -37,10 +38,14 @@ func rotateUsage(env Env) int {
 	fmt.Fprintln(env.Stderr, "usage: ctrlz-host rotate policy [--out DIR]            make the new policy key and show its public half")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy --status                what is pending, and which nodes still lack the root that names it")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy --cutover [--yes]       sign with the new key (every node must hold the root that names it)")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate backup-sign                    a new catalog key, introduced by a key line the old key signs (P7 9.4)")
 	return ExitUsage
 }
 
 func runRotate(ctx context.Context, env Env, args []string) int {
+	if len(args) == 1 && args[0] == "backup-sign" {
+		return runRotateBackupSign(ctx, env)
+	}
 	if len(args) == 0 || args[0] != "policy" {
 		return rotateUsage(env)
 	}
@@ -303,6 +308,13 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 				return ExitNoConfirm, nil
 			}
 		}
+		// The chained log first, and nothing changes when it cannot be written (rule console-state-change-is-audited, P7B6-r1-6): the key
+		// every node trusts is replaced only with a row that says so. A half-done run was noted by the run it finishes.
+		d := env.backupDeps()
+		rec := backup.AdminRecorder{Run: d.Run, Pending: filepath.Join(d.Paths.Ops, "pending")}
+		if err := rec.NoteErr(ctx, "key.policy_rotated", nil); err != nil {
+			return ExitFailed, errors.New("the audit note was not written, so nothing was changed (is the admin container up?)")
+		}
 		oldID := trust.KeyIDHex(p.live)
 		oldCopy := filepath.Join(env.SecretsDir, policyKey+"."+oldID+".old")
 		// The same name is the same key (the id is derived from it), so a copy an earlier run left is the one to keep.
@@ -348,4 +360,26 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 		fmt.Fprintf(env.Stdout, "      Delete the old private key %s once that root is installed.\n", filepath.Base(o))
 	}
 	return ExitOK, nil
+}
+
+// runRotateBackupSign is the command of P7 9.4. It runs under the host's lock like every other write to the repository and the keys, and
+// refuses while a restore is open for the same reason rotate policy does: the chain a restore reads is the one it was given.
+func runRotateBackupSign(ctx context.Context, env Env) int {
+	return guarded(ctx, env, "rotate backup-sign", true, func() int {
+		be, _ := env.backupEnv("rotate backup-sign")
+		res, err := be.RotateSign(ctx)
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "ctrlz-host rotate backup-sign: %v\n", err)
+			return ExitFailed
+		}
+		fmt.Fprintln(env.Stdout, "keep every line below in your offline verify.pub, oldest first:")
+		fmt.Fprint(env.Stdout, res.VerifyPub)
+		if res.Resumed {
+			fmt.Fprintln(env.Stderr, "ctrlz-host rotate backup-sign: finished a rotation that an earlier run left half done")
+		}
+		if res.SecretsErr != nil {
+			fmt.Fprintf(env.Stderr, "ctrlz-host rotate backup-sign: the key is rotated, but the secrets set was not written (the timer will retry): %v\n", res.SecretsErr)
+		}
+		return ExitOK
+	})
 }

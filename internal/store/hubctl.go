@@ -231,6 +231,9 @@ type HubConfigRead struct {
 	Xray []NodeConfigRow
 	// Wanted is NodeConfig.wanted_bundles (p6-ops 7.1), read in the same snapshot as the rest.
 	Wanted []HubWanted
+	// TargetVersion is nodes.target_version (p7-admin-ops 10.3): the version of the node bundle the admin asked this node to run, 0 for none.
+	// It is NodeConfig.node_target_version, and while it is set it replaces the node's own want of kind node in Wanted.
+	TargetVersion uint64
 }
 
 // HubWanted is a kind and version a node may fetch.
@@ -239,14 +242,22 @@ type HubWanted struct {
 	Version uint64
 }
 
-// The active geoip and dnsroot are every node's. A node's own want of node, xray, unbound or os_debs counts while that version is staged or
+// The active geoip and dnsroot are every node's. A node's own want of xray, unbound or os_debs counts while that version is staged or
 // active, so a version the worker dropped, failed or put aside as previous is not offered, and a want for a version that does not exist is
-// nothing. Eight rows at most: the kinds are a closed list of six and a want is one row a kind.
+// nothing. The kind node has two sources (p7-admin-ops 10.3): while nodes.target_version is set it is the target, under the same staged or
+// active rule, and the node's own want of node is not offered at all; with no target it is the own want, as before P7. A target whose bundle
+// is not held therefore offers no node bundle, and never falls back to the want that the admin replaced. Eight rows at most: the kinds are a
+// closed list of six and each kind comes from one row.
 const qHubWanted = `SELECT kind, version FROM ctrlz.bundles WHERE kind IN ('geoip', 'dnsroot') AND state = 'active'
 UNION ALL
 SELECT w.kind, w.version FROM ctrlz.node_bundle_wants w
 JOIN ctrlz.bundles b ON b.kind = w.kind AND b.version = w.version AND b.state IN ('staged', 'active')
-WHERE w.node_id = $1 AND w.kind IN ('node', 'xray', 'unbound', 'os_debs')
+WHERE w.node_id = $1 AND (w.kind IN ('xray', 'unbound', 'os_debs')
+  OR (w.kind = 'node' AND NOT EXISTS (SELECT 1 FROM ctrlz.nodes t WHERE t.id = $1 AND t.target_version IS NOT NULL)))
+UNION ALL
+SELECT b.kind, b.version FROM ctrlz.nodes t
+JOIN ctrlz.bundles b ON b.kind = 'node' AND b.version = t.target_version AND b.state IN ('staged', 'active')
+WHERE t.id = $1
 ORDER BY 1 LIMIT 8`
 
 func hubWantedIn(g GlobalTx, node uuid.UUID) ([]HubWanted, error) {
@@ -283,7 +294,8 @@ func (s *Store) HubWantedBundles(ctx context.Context, node uuid.UUID) (out []Hub
 
 const qHubConfigNode = `SELECT status, spki_sha256, COALESCE(host(dns_bind_ip), ''), COALESCE(host(dns_advertised_ip), ''),
   COALESCE(host(proxy_bind_ip), ''), COALESCE(host(proxy_advertised_ip), ''), COALESCE(host(free_bind_ip), ''), COALESCE(host(free_advertised_ip), ''),
-  resolve_mode, COALESCE((version_info ->> 'config_version_sent')::bigint, 0), xray_rev, COALESCE(version_info ->> 'xray_version', '')
+  resolve_mode, COALESCE((version_info ->> 'config_version_sent')::bigint, 0), xray_rev, COALESCE(version_info ->> 'xray_version', ''),
+  COALESCE(target_version, 0)
 FROM ctrlz.nodes WHERE id = $1`
 
 const qHubConfigUpstreams = `SELECT u.id, u.group_name, u.position, u.kind, u.address, COALESCE(host(u.bootstrap_ip), ''), COALESCE(u.tls_name, ''),
@@ -312,13 +324,14 @@ func addrOf(s string) netip.Addr {
 func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRead, err error) {
 	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true, Isolation: RepeatableRead}, func(g GlobalTx) error {
 		var a, b, c, d, fb, fa string
-		var sent int64
-		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubConfigNode, id).Scan(&r.Status, &r.SPKI, &a, &b, &c, &d, &fb, &fa, &r.ResolveMode, &sent, &r.XrayRev, &r.XraySchemaVersion))
+		var sent, target int64
+		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubConfigNode, id).Scan(&r.Status, &r.SPKI, &a, &b, &c, &d, &fb, &fa, &r.ResolveMode, &sent, &r.XrayRev, &r.XraySchemaVersion, &target))
 		if err != nil || !ok {
 			return err
 		}
 		r.Found = true
 		r.ConfigSent = uint64(max(sent, 0))
+		r.TargetVersion = uint64(max(target, 0))
 		r.DNSBind, r.DNSAdv, r.ProxyBind, r.ProxyAdv = addrOf(a), addrOf(b), addrOf(c), addrOf(d)
 		r.FreeBind, r.FreeAdv = addrOf(fb), addrOf(fa)
 		rows, err := g.tx.Query(g.ctx, qHubConfigUpstreams, id)

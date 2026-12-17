@@ -22,6 +22,7 @@ internal/assets
 internal/auth/adminnotice
 internal/auth/apitoken
 internal/auth/audit
+internal/auth/auditcheck
 internal/auth/bearer
 internal/auth/credstate
 internal/auth/digits
@@ -125,6 +126,7 @@ internal/mobileconfig
 internal/mutant
 internal/netkey
 internal/nodeadmin
+internal/opsrec
 internal/profiles
 internal/publicapi
 internal/ratelimit
@@ -153,6 +155,7 @@ internal/toolcmd
 internal/trust
 internal/updates
 internal/worker/adminjobs
+internal/worker/adminops
 internal/worker/analytics
 internal/worker/batchjobs
 internal/worker/periodic

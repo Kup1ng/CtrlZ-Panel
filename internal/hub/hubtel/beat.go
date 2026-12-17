@@ -56,6 +56,8 @@ type versionInfo struct {
 	RootZone       *rootZoneJSON `json:"root_zone,omitempty"`
 	RebootRequired bool          `json:"reboot_required"`
 	OSVersion      string        `json:"os_version"`
+	// NodeUpgrade is P7's (p7-admin-ops 10.3): the report of the root upgrade unit, absent for a node that sends none.
+	NodeUpgrade *nodeUpgradeJSON `json:"node_upgrade,omitempty"`
 }
 
 type proxyJSON struct {
@@ -95,7 +97,7 @@ func p4bKey(h *hubv1.Heartbeat) string {
 			k += "|" + hex.EncodeToString(id)
 		}
 	}
-	return k + "#" + bundleKey(h)
+	return k + "#" + bundleKey(h) + "#" + upgradeKey(h)
 }
 
 func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
@@ -108,6 +110,7 @@ func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
 		RootVersion: h.RootVersion, RebootRequired: h.RebootRequired, OSVersion: h.OsVersion, RootZone: rootZoneReport(h.RootZone),
 	}
 	v.Bundles, _ = bundleReports(h.Bundles)
+	v.NodeUpgrade = upgradeReport(h.NodeUpgrade)
 	if p := h.Proxy; p != nil {
 		v.Proxy = &proxyJSON{Listening: p.Listening, OpenConnections: p.OpenConnections}
 	}

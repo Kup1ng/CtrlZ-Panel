@@ -68,9 +68,11 @@ func (e Env) backupDeps() BackupDeps {
 
 func (e Env) backupEnv(command string) (*backup.Env, BackupDeps) {
 	d := e.backupDeps()
+	rec := backup.AdminRecorder{Run: d.Run, Pending: filepath.Join(d.Paths.Ops, "pending")}
 	return &backup.Env{
 		Paths: d.Paths, Now: e.Now, PG: backup.ScriptPG{Run: d.Run}, Release: d.Release,
 		Lock: catalog.FileLock{Path: filepath.Join(d.Paths.Ops, "catalog.lock"), Command: "ctrlz " + command},
+		CH:   backup.ScriptCH{Run: d.Run}, Disk: d.Disk, Rec: rec, Note: rec.NoteErr, Audit: rec,
 	}, d
 }
 
@@ -118,7 +120,7 @@ func runBackupRun(ctx context.Context, e Env, args []string) int {
 	case "nightly":
 		return guarded(ctx, e, "backup run nightly", true, func() int { return backupNightly(ctx, e) })
 	case "clickhouse":
-		return notBuilt("backup run clickhouse", "B6")(ctx, e, nil)
+		return guarded(ctx, e, "backup run clickhouse", true, func() int { return backupClickHouse(ctx, e) })
 	}
 	return backupUsage(e)
 }
@@ -132,11 +134,19 @@ func backupWAL(ctx context.Context, e Env) int {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", err)
 		if errors.Is(err, backup.ErrNotInitialised) || errors.Is(err, seal.ErrNoRecipient) {
 			// Before `backup init` the run only records its state and is not a failure of the timer.
+			if terr := be.Tick(ctx, nil); terr != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", terr)
+			}
 			return ExitOK
 		}
 		return ExitFailed
 	}
 	fmt.Fprintf(e.Stdout, "archived %d, waiting %d\n", rep.Archived, rep.Waiting)
+	// The head line, the secrets set when it changed and the status row (9.1). A failure of one is told and does not change the exit
+	// code of the drain, which is what the timer is judged by: the status row says what failed, and its absence is backup_status_stale.
+	if terr := be.Tick(ctx, &rep); terr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", terr)
+	}
 	if len(rep.Conflicts) > 0 {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %d queued file(s) differ from their line (backup_verify_failed)\n", len(rep.Conflicts))
 		return ExitFailed
@@ -149,7 +159,10 @@ func backupWAL(ctx context.Context, e Env) int {
 
 func backupBase(ctx context.Context, e Env) int {
 	be, _ := e.backupEnv("backup run base")
-	rep, err := be.BaseRun(ctx)
+	rep, err := be.BaseRecorded(ctx)
+	if rep.RecordErr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run base: the run record waits to be sent: %v\n", rep.RecordErr)
+	}
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run base: %v\n", err)
 		return ExitFailed
@@ -158,8 +171,22 @@ func backupBase(ctx context.Context, e Env) int {
 	return ExitOK
 }
 
-// backupNightly is verify and retention. The weekly secrets set, the old data volume and the leftovers of a killed run are B6's and
-// C1's; they join this function.
+func backupClickHouse(ctx context.Context, e Env) int {
+	be, _ := e.backupEnv("backup run clickhouse")
+	rep, err := be.CHRecorded(ctx)
+	if rep.RecordErr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run clickhouse: the run record waits to be sent: %v\n", rep.RecordErr)
+	}
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run clickhouse: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(e.Stdout, "clickhouse %s, %d bytes (%d before compression)\n", rep.Object, rep.Size, rep.Plain)
+	return ExitOK
+}
+
+// backupNightly is verify, retention, the weekly secrets set and what a killed run left (9.1). The old data volume of a restore (9.6) is
+// package C1's: it is removed by the restore's own Host, which is not built yet.
 func backupNightly(ctx context.Context, e Env) int {
 	be, _ := e.backupEnv("backup run nightly")
 	keys, err := be.LocalKeys()
@@ -175,6 +202,21 @@ func backupNightly(ctx context.Context, e Env) int {
 	for _, p := range rep.Problems {
 		fmt.Fprintln(e.Stderr, "problem: "+p)
 	}
+	// The result goes to the next status row, which the worker's watch judges (backup_verify_failed, 9.5).
+	if nerr := be.NoteVerify(ctx, rep.OK()); nerr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: %v\n", nerr)
+	}
+	auditOK := true
+	if rep.OK() {
+		// The audit chain is held against the verified heads and restore lines (9.4). A check that could not run keeps the last result.
+		ok, aerr := be.AuditVerify(ctx, rep.Chain)
+		if aerr != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: audit-verify: %v\n", aerr)
+		} else if !ok {
+			auditOK = false
+			fmt.Fprintln(e.Stderr, "problem: the audit chain does not match the catalog heads (audit_chain_broken)")
+		}
+	}
 	if !rep.OK() {
 		// Retention is not run over a repository that does not verify: it would delete what a restore may still need.
 		return ExitFailed
@@ -185,6 +227,13 @@ func backupNightly(ctx context.Context, e Env) int {
 		return ExitFailed
 	}
 	fmt.Fprintf(e.Stdout, "verified %d lines, %d objects, rehashed %d; deleted %d objects, %d catalog files\n", rep.Lines, rep.Objects, rep.Rehashed, r.Objects, r.Files)
+	if xerr := be.NightlyExtras(ctx); xerr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: %v\n", xerr)
+		return ExitFailed
+	}
+	if !auditOK {
+		return ExitFailed
+	}
 	return ExitOK
 }
 
@@ -271,6 +320,17 @@ func runBackupVerify(ctx context.Context, e Env, args []string) int {
 	if !rep.OK() {
 		return ExitFailed
 	}
+	// 9.4: verify also runs audit-verify with every verified head and restore line.
+	ok, aerr := be.AuditVerify(ctx, rep.Chain)
+	if aerr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup verify: audit-verify: %v\n", aerr)
+		return ExitFailed
+	}
+	if !ok {
+		fmt.Fprintln(e.Stderr, "ctrlz-host backup verify: the audit chain does not match the catalog heads")
+		return ExitFailed
+	}
+	fmt.Fprintln(e.Stdout, "the audit chain holds")
 	return ExitOK
 }
 

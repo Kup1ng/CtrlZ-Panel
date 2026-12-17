@@ -461,3 +461,47 @@ func TestP7B2FWorkerAlertCloseTakesPlanChange(t *testing.T) {
 		}
 	}
 }
+
+// TestInt24WorkerAlertCloseKeepsEveryList: the chain ends with migration 0171, and worker_alert_close must still close a kind of each
+// migration that ever replaced it. Package B2F (0164, plan_change) and package B6 (0169 and 0170, the kinds of the backup watch) each wrote
+// the whole list from the one before them, so a chain that stopped at 0170 lost plan_change; this fails when a later replacement drops a
+// kind of 0117, 0121, 0164 or 0169, or when it puts backup_recipients_changed (only an ack ends it) back.
+func TestInt24WorkerAlertCloseKeepsEveryList(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	closes := []string{
+		"update_failed", "host_firewall", // 0117
+		"catalog_source_stale", "catalog_failed", // 0121
+		"plan_change",                                                                   // 0164
+		"backup_status_stale", "upgrade_failed", "audit_chain_broken", "rehearsal_late", // 0169 and 0170
+	}
+	stays := []string{"backup_recipients_changed", "pair_change", "job_failed"}
+	for _, kind := range append(append([]string{}, closes...), stays...) {
+		h.exec(`INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('critical', $1, jsonb_build_object('key', 'panel'))`, kind)
+	}
+	for _, kind := range append(append([]string{}, closes...), stays...) {
+		tx, err := h.super.Begin(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(h.ctx, "SET LOCAL ROLE ctrlz_worker"); err != nil {
+			t.Fatalf("set role: %v", err)
+		}
+		var n int
+		if err := tx.QueryRow(h.ctx, `SELECT ctrlz_fn.worker_alert_close($1::text, 'panel')`, kind).Scan(&n); err != nil {
+			tx.Rollback(context.Background())
+			t.Fatalf("worker_alert_close(%s): %v", kind, err)
+		}
+		if err := tx.Commit(h.ctx); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		for _, c := range closes {
+			if c == kind {
+				want = 1
+			}
+		}
+		if n != want {
+			t.Errorf("worker_alert_close(%s) closed %d alerts, want %d", kind, n, want)
+		}
+	}
+}

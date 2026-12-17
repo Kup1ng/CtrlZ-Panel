@@ -39,11 +39,13 @@ func AdminEvents() []AdminEvent {
 		NodeEnrollmentCreate{}, NodeEnrollmentConfirm{}, NodeEnrollmentReject{},
 		NodeApprove{}, NodeRevoke{}, NodeRemove{}, NodeAddressesChange{}, NodeUpdate{}, NodeDNSRequest{},
 		PairCreate{}, PairUpdate{}, PairDelete{}, GlobalPairSet{},
+		NodeTarget{},
 		FreeDNSChange{}, DomainChange{}, CertificateUpload{}, CertificateRetire{},
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
 		ClaimSuspend{}, ClaimLift{},
+		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
 		PlanCreate{}, PlanUpdate{}, PlanDefault{}, PlanDelete{}, TenantPlanChange{}, TenantCapsChange{},
 		AnnouncementCreate{}, AnnouncementUpdate{}, AnnouncementCancel{}, MaintenanceChange{}, FeedbackStatus{}, FeedbackReply{},
 	}...)

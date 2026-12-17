@@ -48,7 +48,8 @@ func Keygen(outDir string, refuseIfExists []string) (files []string, err error) 
 	return append(files, "recipients.txt"), nil
 }
 
-// writeNew writes a file that must not exist, fsynced.
+// writeNew writes a file that must not exist, fsynced. A failed write or sync removes the file again: an exclusive create that leaves a
+// torn file behind would block the retry, and for sign.key.next it would be read by every writer (P7B6-r2-1).
 func writeNew(path string, data []byte, mode os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
@@ -56,13 +57,22 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
+		_ = os.Remove(path)
 		return err
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
+		_ = os.Remove(path)
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	// The name has to survive a power loss as well as the bytes: RotateSign appends the key line that names sign.key.next right after this
+	// returns, and a line that names a file the disk forgot cannot be signed after (P7B6-r3-2).
+	syncDir(filepath.Dir(path))
+	return nil
 }
 
 // InitResult is what `backup init` prints: the public half of the catalog key, which the owner keeps with the identities as verify.pub.

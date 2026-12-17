@@ -17,19 +17,12 @@ import (
 // outlive its package and an id cannot stay on the list after its handler is built.
 func p7Pending() map[string]string {
 	return map[string]string{
-		"getOpsBackup":  "B6",
 		"getOpsUpgrade": "C3",
 	}
 }
 
 // notBuilt is the answer of a stub.
 func notBuilt() error { return httpx.Unavailable() }
-
-// Package B6: the backup page (p7-admin-ops 9.11).
-
-func (s *Server) GetOpsBackup(_ context.Context, _ gen.GetOpsBackupRequestObject) (gen.GetOpsBackupResponseObject, error) {
-	return nil, notBuilt()
-}
 
 // Package C3: the upgrade page (p7-admin-ops 10.7).
 

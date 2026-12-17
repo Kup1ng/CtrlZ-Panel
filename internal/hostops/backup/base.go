@@ -32,6 +32,8 @@ type BaseReport struct {
 	StartLSN string
 	EndLSN   string
 	Duration time.Duration
+	// RecordErr is the failure to send the ops_runs row of the run (BaseRecorded); the row is kept for the next send.
+	RecordErr error
 }
 
 // BaseRun takes a base backup (9.2): pg_basebackup into the staging volume, pg_verifybackup, one tar of the three files, zstd, age,
@@ -73,6 +75,9 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	if err := removeOldStages(e.Paths.Staging, name); err != nil {
 		return rep, err
 	}
+	if err := e.guardBase(ctx); err != nil {
+		return rep, err
+	}
 	if err := e.PG.BaseBackup(ctx, name); err != nil {
 		return rep, err
 	}
@@ -97,24 +102,53 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	reached := false // set just before the Append: from there appendOrDrop decides about the object
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Append(catalog.Line{
+		reached = true
+		return appendOrDrop(tx, catalog.Line{
 			Kind: catalog.KindBase, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash,
 			Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN,
 			StartTime: start.Format(catalog.TimeLayout), EndTime: end.Format(catalog.TimeLayout),
 			PGVersion: meta.version, Migration: meta.migration, Release: meta.release, Counts: &meta.counts,
 		})
-		return err
 	})
 	if err != nil {
-		_ = os.Remove(filepath.Join(e.Paths.Repo, "base", obj)) // no line: not an object
+		// Before the Append (the lock, the catalog read, sysID) no line can exist: the object is unnamed and goes. After it, appendOrDrop looked
+		// at the catalog itself (P7B64-r1-2).
+		if !reached {
+			_ = os.Remove(filepath.Join(e.Paths.Repo, "base", obj)) // no line: not an object
+		}
 		return rep, err
 	}
 	return BaseReport{Object: obj, Size: res.CipherSize, Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN, Duration: end.Sub(start)}, nil
+}
+
+// appendOrDrop appends l and, when the Append fails, removes the line's object only if the catalog does not name it. A failed Append may
+// still have left its line on the disk (the write precedes the fsync and the close), and an object that a durable line names must stay:
+// without it the off-site pull fails on the missing path and a restore finds a line and no object (P7B6-r4-1). Before the write nothing
+// is on the disk (Sign, Validate, OpenFile, ErrOtherSystem), and then the object is unnamed and goes at once (P7B64-r1-2). When the
+// catalog cannot be read the object stays, and removeOrphanSets sweeps it later (a secrets object after TempMinAge).
+func appendOrDrop(tx *catalog.Tx, l catalog.Line) error {
+	_, err := tx.Append(l)
+	if err == nil {
+		return nil
+	}
+	lines, lerr := tx.Lines()
+	if lerr != nil {
+		return err
+	}
+	path := catalog.ObjectPath(l)
+	for _, x := range lines {
+		if x.Kind.HasObject() && catalog.ObjectPath(x) == path {
+			return err
+		}
+	}
+	_ = tx.Root().Remove(path) // no line: not an object
+	return err
 }
 
 // removeOrphanSets deletes a base, ClickHouse or secrets object that has no line. The object is renamed into place before its line is

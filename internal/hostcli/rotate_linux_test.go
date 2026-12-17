@@ -145,7 +145,7 @@ func TestRotatePolicyBeginRefusesWithoutAKeyOrDuringARestore(t *testing.T) {
 func TestRotatePolicyUsage(t *testing.T) {
 	r := newRotBox(t)
 	for _, args := range [][]string{
-		{"rotate"}, {"rotate", "backup-sign"}, {"rotate", "policy", "extra"}, {"rotate", "policy", "--yes"},
+		{"rotate"}, {"rotate", "backup-sign", "extra"}, {"rotate", "policy", "extra"}, {"rotate", "policy", "--yes"},
 		{"rotate", "policy", "--status", "--cutover"}, {"rotate", "policy", "--cutover", "--out", r.out}, {"rotate", "policy", "--nope"},
 	} {
 		if c := r.run(true, args...); c != ExitUsage {
@@ -216,6 +216,12 @@ func TestRotatePolicyRunsTheWholeRotationInOrder(t *testing.T) {
 	if c := r.run(true, "rotate", "policy", "--cutover"); c != ExitNoConfirm || !sameFiles(before, r.snapshot()) || len(r.recreated) != 0 {
 		t.Fatalf("not confirmed: exit %d", c)
 	}
+	// The audit note comes first: with the admin container down nothing is changed (rule console-state-change-is-audited, P7B6-r1-6).
+	r.stdin, r.failNote = "y\n", true
+	if c := r.run(true, "rotate", "policy", "--cutover"); c != ExitFailed || !sameFiles(before, r.snapshot()) || len(r.recreated) != 0 || !strings.Contains(r.stderr.String(), "audit note") {
+		t.Fatalf("the note could not be written: exit %d, %q", c, r.stderr.String())
+	}
+	r.failNote = false
 	r.stdin = "y\n"
 	if c := r.run(true, "rotate", "policy", "--cutover"); c != 0 {
 		t.Fatalf("cutover: exit %d, %q %q", c, r.stdout.String(), r.stderr.String())
@@ -238,6 +244,9 @@ func TestRotatePolicyRunsTheWholeRotationInOrder(t *testing.T) {
 	}
 	if exists(filepath.Join(r.secrets, "policy_key.next")) || exists(filepath.Join(r.secrets, "policy_key.next_pub")) {
 		t.Errorf("the pending files remain after a finished cutover")
+	}
+	if len(r.notes.calls) == 0 || strings.Join(r.notes.calls[len(r.notes.calls)-1][1:], " ") != "admin audit-note key.policy_rotated" {
+		t.Errorf("the cutover wrote no policy rotation note: %q", r.notes.calls)
 	}
 	if len(r.recreated) != 1 || strings.Join(r.recreated[0], ",") != "hub" {
 		t.Errorf("only the hub holds policy_key; recreated %v", r.recreated)
