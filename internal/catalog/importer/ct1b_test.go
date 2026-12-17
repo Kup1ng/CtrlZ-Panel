@@ -1,6 +1,9 @@
 package importer
 
 import (
+	"context"
+	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -197,15 +200,47 @@ func TestTheVersionOfADropShowsTheKeptServiceAsDeprecated(t *testing.T) {
 	if got := wiresOf(t, r, "gmail.com"); !slices.Equal(got, []uint32{2}) {
 		t.Errorf("the service table of the version names gmail.com with %v", got)
 	}
-	// A second build over the same base keeps the same row: no flip back to available, no second wire id.
-	r.db.now = r.db.now.Add(2 * 3600e9)
-	r.cat.lastHourly.Add(-2 * 3600 * 1e9)
-	r.step()
-	if got := r.db.services["gmail"]; got.State != svcDeprecated || got.WireID != 2 {
-		t.Errorf("gmail after another step: %+v", got)
+	// A second build over the same base keeps the same rows: no flip back to available, no second wire id, no domain moved. The build is forced
+	// because maybeBuild skips one whose inputs equal the version in force, and a moved clock is no input (CT1B-r1-2).
+	svcBefore, domBefore, tabBefore, verBefore := maps.Clone(r.db.services), maps.Clone(r.db.domains), tableOf(t, r, "service"), currentOf(r.db)
+	res, _, err := r.cat.maybeBuild(context.Background(), buildPlan{trigger: TriggerAdmin, force: true})
+	if err != nil || res != builtReleased {
+		t.Fatalf("the second build: %v %v", res, err)
+	}
+	if currentOf(r.db) <= verBefore {
+		t.Fatalf("the forced build made no new version (%d after %d), so the test would read the first build's rows", currentOf(r.db), verBefore)
+	}
+	if !reflect.DeepEqual(svcBefore, r.db.services) {
+		t.Errorf("the service rows moved in a second build over the same base: before %+v, after %+v", svcBefore, r.db.services)
+	}
+	if !reflect.DeepEqual(domBefore, r.db.domains) {
+		t.Errorf("the domain rows moved in a second build over the same base")
 	}
 	if got := wiresOf(t, r, "gmail.com"); !slices.Equal(got, []uint32{2}) {
-		t.Errorf("gmail.com after another step has wire ids %v", got)
+		t.Errorf("gmail.com after the second build has wire ids %v", got)
+	}
+	if tab := tableOf(t, r, "service"); tab.CatalogVersion() == tabBefore.CatalogVersion() {
+		t.Errorf("the service table of the second build is still of version %d", tab.CatalogVersion())
+	}
+}
+
+// CT1B-r1-4 (8.6): the admin's `set` with state `available` does not bring back a service the base dropped; only a base that lists the slug does. The
+// admin pages say so (the question before Make available and the note under it), and this pins what they say: a build over a dropped service keeps it
+// deprecated whatever its `set` holds, and the row comes back as available when a later base lists it again.
+func TestASetToAvailableDoesNotBringBackADroppedService(t *testing.T) {
+	r := newRig(t, baseMap())
+	r.step()
+	r.db.overrides = append(r.db.overrides, ov("service", "gmail", "set", map[string]any{"state": "available"}))
+	dropBase(t, r, baseWithServices(
+		svcJSON("google", 1, "tools", false, "google.com"),
+		svcJSON("youtube", 3, "video", false, "youtube.com"),
+		svcJSON("digikala", 4, "shop", true, "digikala.com", "digikala.ir"),
+	))
+	if got := r.db.services["gmail"]; got.State != svcDeprecated {
+		t.Fatalf("gmail with a set to available is %q, want deprecated while the base does not list it", got.State)
+	}
+	if got := wiresOf(t, r, "gmail.com"); !slices.Equal(got, []uint32{2}) {
+		t.Errorf("gmail.com acts with %v, want the wire id 2 it had", got)
 	}
 }
 

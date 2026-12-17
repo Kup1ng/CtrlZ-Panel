@@ -243,7 +243,7 @@ function Overrides() {
         run={async () => {
           if (pending) await del.mutateAsync(pending.id);
         }}
-        onDone={() => toast.success(t("overrides.confirm.done"))}
+        onDone={() => toast.success(t(last && undoTextKey(last) === "overrides.confirm.textSetService" ? "overrides.confirm.doneSetService" : "overrides.confirm.done"))}
       >
         <p className="text-sm" data-testid="override-effect">
           {shown ? t(undoTextKey(shown), {name: shown.key}) : null}

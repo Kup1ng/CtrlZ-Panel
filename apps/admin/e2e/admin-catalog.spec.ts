@@ -107,6 +107,9 @@ for (const {lang, dir} of LANGS) {
       await goto(page, "/catalog?tab=services&dialog=service.example-old");
       await expect(page.getByTestId("service-panel-example-old")).toBeVisible();
       await expect(page.getByTestId("service-set-note")).toHaveText(C("services.panel.deprecatedSetNote"));
+      // Make available is no promise for a service the base dropped (8.6): the question says so before the admin confirms.
+      await page.getByTestId("service-state").click();
+      await expect(page.getByText(C("services.panel.restoreAsk"))).toBeVisible();
       await goto(page, "/catalog?tab=services&dialog=service.example-music");
       await expect(page.getByTestId("service-panel-example-music")).toBeVisible();
       await expect(page.getByTestId("service-set-note")).toHaveCount(0);
@@ -118,6 +121,8 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await goto(page, "/catalog?tab=lists");
       await page.getByTestId("override-undo-00000000-0000-4000-8000-000000000d09").click();
+      // The intro of the block does not promise a revert for every override either (CT1B-r1-1).
+      await expect(page.getByText(C("overrides.text"))).toBeVisible();
       await expect(page.getByTestId("override-effect")).toHaveText(C("overrides.confirm.textSetService", {name: "example-old"}));
     });
 
