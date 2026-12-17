@@ -171,7 +171,6 @@
     "reserved_range": "This range is reserved.",
     "unsupported_family": "This address family is not supported.",
     "mismatch": "It is not the number of this account.",
-    "too_wide": "The range is wider than an admin may approve.",
     "pattern_empty": "The pattern is empty.",
     "pattern_invalid": "The pattern is not valid.",
     "pattern_too_long": "The pattern is too long.",
