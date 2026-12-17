@@ -134,14 +134,14 @@ function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
   );
 }
 
-// Whether the node's Xray core runs: what the node last reported (its xray_down fault) says, not a probe of the process. A stopped core
+// Whether the node's Xray core runs: what the node last reported (its xray_down and nft_failed faults) says, not a probe of the process. A stopped core
 // is the one state that costs service (the locations of the node do not serve), so it is the one in the danger colour; the page polls like the rest.
 function CoreStatus({n}: {n: XrayNodeRelease}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const view = coreView(n);
   return (
-    <div className="flex flex-col gap-1.5" data-testid={`xray-core-${n.name}`} data-state={n.core}>
+    <div className="flex flex-col gap-1.5" data-testid={`xray-core-${n.name}`} data-state={n.core} data-reason={n.core_reason}>
       <div>
         <Chip size="sm" variant="soft" color={view.color}>
           <Icon name={view.icon} className="size-3.5" />

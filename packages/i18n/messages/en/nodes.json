@@ -1309,7 +1309,15 @@
           "stopped": {
             "label": "Core stopped",
             "text": "The node reports the Xray core stopped since {since}. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
-            "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself."
+            "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
+            "crashed": {
+              "text": "The node reports the Xray core stopped since {since}. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
+              "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself."
+            },
+            "guardOff": {
+              "text": "The node reports that it could not apply its firewall table (reported {since}), so the node agent keeps the Xray core stopped on purpose. The locations of this node do not serve until the core runs again. The agent starts it again by itself once the table is applied.",
+              "textNoSince": "The node reports that it could not apply its firewall table, so the node agent keeps the Xray core stopped on purpose. The locations of this node do not serve until the core runs again. The agent starts it again by itself once the table is applied."
+            }
           },
           "notInstalled": {
             "label": "Not installed",

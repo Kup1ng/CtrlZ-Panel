@@ -482,8 +482,8 @@ const qOpenNodeAlertSince = `SELECT a.params ->> 'key', a.created_at FROM ctrlz.
 WHERE a.kind = $1::text AND a.resolved_at IS NULL AND a.params ->> 'key' IS NOT NULL ORDER BY a.created_at, a.id LIMIT 64`
 
 // OpenNodeAlertSince says, for each node that has an open alert of the kind, when that alert was opened. A node with none is absent.
-// The Xray page uses it for xray_down, to say since when a node's core is reported stopped. It only dates the state: an acknowledged alert
-// is closed while the fault holds, so the state itself comes from version_info.xray_down.
+// The Xray page uses it for xray_down and nft_failed, to say since when a node's core is reported stopped. It only dates the state: an acknowledged alert
+// is closed while the fault holds, so the state itself comes from version_info.xray_down and nft_failed.
 func (g GlobalTx) OpenNodeAlertSince(kind HubAlertKind) (map[uuid.UUID]time.Time, error) {
 	rows, err := g.tx.Query(g.ctx, qOpenNodeAlertSince, string(kind))
 	if err != nil {

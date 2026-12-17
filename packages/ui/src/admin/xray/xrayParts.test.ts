@@ -233,4 +233,19 @@ describe("the state of a node's Xray core", () => {
   it("falls back to the text without a time when a stopped row has none", () => {
     expect(coreView({core: "stopped"})).toMatchObject({label: "stopped.label", text: "stopped.textNoSince", since: undefined});
   });
+
+  // One text for each reason of a stopped core (core_reason): the crash and the firewall guard have different causes and different cures, so
+  // neither may print the other's line. Fails if a reason loses its key, if the time and the reason are mixed up, or if a reason on a state
+  // that is not stopped changes its text.
+  it("names the text of the reason of a stopped core, with and without a time", () => {
+    const at = "2026-12-16T08:30:00Z";
+    expect(coreView({core: "stopped", core_reason: "crashed", core_since: at})).toMatchObject({color: "danger", label: "stopped.label", text: "stopped.crashed.text", since: at});
+    expect(coreView({core: "stopped", core_reason: "crashed"})).toMatchObject({text: "stopped.crashed.textNoSince", since: undefined});
+    expect(coreView({core: "stopped", core_reason: "guard_off", core_since: at})).toMatchObject({color: "danger", label: "stopped.label", text: "stopped.guardOff.text", since: at});
+    expect(coreView({core: "stopped", core_reason: "guard_off"})).toMatchObject({text: "stopped.guardOff.textNoSince", since: undefined});
+    // A reason on a state that is not stopped is ignored.
+    expect(coreView({core: "running", core_reason: "guard_off"}).text).toBe("running.text");
+    expect(coreView({core: "unknown", core_reason: "crashed"}).text).toBe("unknown.text");
+    expect(coreView({core: "not_installed", core_reason: "crashed"}).text).toBe("notInstalled.text");
+  });
 });
