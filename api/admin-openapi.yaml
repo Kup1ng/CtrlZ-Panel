@@ -5087,10 +5087,10 @@ components:
         name: {type: string, maxLength: 64, pattern: *content}
         status: {type: string, maxLength: 8, enum: [pending, active, revoked]}
         # Whether the node's Xray core runs, from the node's last Heartbeat, which carries the xray_down fault (p4b-proxy 13.1). unknown: no
-        # Heartbeat, or none in the last 150 s (the Nodes page's rule). not_installed: the node reports no release. stopped: the last Heartbeat reports xray_down.
+        # Heartbeat, or none in the last 150 s (the Nodes page's rule). not_installed: the node reports no release. stopped: the last Heartbeat reports xray_down or nft_failed (see core_reason).
         core: {type: string, maxLength: 13, enum: [running, stopped, not_installed, unknown]}
         # Why the core is stopped; present only while core is stopped. crashed: the agent reports xray_down (the core ended three times or a file does not start).
-        # guard_off: the agent reports nft_failed, so its firewall table is not in place and it keeps the core stopped on purpose. Both: crashed.
+        # guard_off: the agent reports nft_failed, so it could not apply its firewall table and keeps the core stopped on purpose (the older table stays in the kernel). Both: crashed.
         core_reason: {type: string, maxLength: 9, enum: [crashed, guard_off]}
         # When the condition of core_reason began, as the opening of its open alert (xray_down for crashed, nft_failed for guard_off); present only while core is stopped, and left out when that alert was acknowledged or is not raised yet.
         core_since: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
