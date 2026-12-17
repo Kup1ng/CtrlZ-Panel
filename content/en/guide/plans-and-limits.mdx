@@ -1,0 +1,31 @@
+# Plans and limits \{#plans-and-limits\}
+
+Your account has a plan. A plan is a set of limits, one for each thing you can make. Every new account gets the default plan.
+
+## What is limited \{#what-is-limited\}
+
+| Limit | What it counts |
+|---|---|
+| Profiles | Profiles in your account |
+| Endpoints | Endpoints in your account |
+| API tokens | Tokens you made for scripts |
+| Rules per Profile | Rules in one Profile, wildcards counted too |
+| Rules per request | Rules you can add in one go |
+| Clients per Endpoint | Clients you added by hand to one Endpoint |
+| Authorized IPs | Authorized IP addresses you added by hand |
+| Linked networks | Networks linked to your Endpoints for Plain DNS |
+| Real-Time views | Real-Time streams of the Activity log open at once |
+
+## See your usage \{#your-usage\}
+
+Open **Preferences, Account**. The **Plan and usage** section shows the name of your plan, and a bar for each limit with how much you used. The bar turns to a warning from 80 percent. A limit that support set for your account alone is marked as set for your account.
+
+## When you reach a limit \{#when-you-reach-it\}
+
+The action that would go over is refused, and the message names the limit. Nothing you already have is removed, with one exception: when you open the link of an Endpoint from a new network at the Linked networks limit, Ctrl Z frees an older linked address of that Endpoint that has had no query for three hours, to make room. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity). You can still edit, switch off and delete what you hold, which is the way to make room.
+
+If a limit is lowered under what you already hold, you keep everything, and you cannot add more until you are under it again. A limit of zero closes that feature.
+
+## A higher limit \{#higher\}
+
+Ask support, from the Contact item of the Ctrl Z menu. Support can change your plan or set a limit for your account alone. See [Contact support](/docs/guide/support).
