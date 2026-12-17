@@ -675,3 +675,43 @@ func TestEnrolmentReadsKeyFingerprint(t *testing.T) {
 		t.Error("enrol_node does not read key_fingerprint of the enrolment record")
 	}
 }
+
+// PROBE-r1-1: the QUIC rows come from ctrlz-probe, which exits 1 with "FAIL<TAB>-" when no answer came. A row must stay one line:
+// the first version ran `test -x probe && probe || printf NOPROBE`, so that exit 1 added a second line to a row the probe had
+// already written. NOPROBE is only the answer of a client that has no probe binary.
+func TestProbeOneKeepsOneRowForTheQUICProbe(t *testing.T) {
+	cases := []struct {
+		name, probe, want string
+	}{
+		{"no answer, exit 1", "printf 'FAIL\t-\n'; exit 1", "doq\tFAIL\t-\n"},
+		{"an answer", "printf 'NOERROR\t192.0.2.80\n'; exit 0", "doq\tNOERROR\t192.0.2.80\n"},
+		{"an answer of another rcode", "printf 'NXDOMAIN\t-\n'; exit 0", "doq\tNXDOMAIN\t-\n"},
+		{"bad usage, exit 2, empty output", "exit 2", "doq\tFAIL\t-\n"},
+		{"no probe binary", "", "doq\tNOPROBE\t-\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rd := filepath.ToSlash(t.TempDir())
+			if tc.probe != "" {
+				// The stub records its arguments, so the test also holds the command line the lab runs.
+				writeExec(t, rd+"/ctrlz-probe", "#!/bin/sh\necho \"$*\" >"+rd+"/args\n"+tc.probe+"\n")
+			}
+			out, _, _ := runBash(t, stepsPrelude+`
+RD="`+rd+`"; ZONE=lab.test; PROBE_NAME=ns1.lab.test
+vm() { shift; bash -c "$1"; }
+probe_one doq 10.77.0.111
+`)
+			if out != tc.want {
+				t.Fatalf("probe_one doq printed %q, want %q", out, tc.want)
+			}
+			if tc.probe != "" {
+				args := mustRead(t, rd+"/args")
+				for _, w := range []string{"--proto doq", "--server 10.77.0.111", "--sni lab.test", "--ca " + rd + "/zone-ca.pem", "--name ns1.lab.test"} {
+					if !strings.Contains(args, w) {
+						t.Errorf("the probe was run with %q, which lacks %q", strings.TrimSpace(args), w)
+					}
+				}
+			}
+		})
+	}
+}

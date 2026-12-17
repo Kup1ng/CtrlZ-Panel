@@ -288,8 +288,12 @@ probe_one() { # PROTO SERVER: prints "proto<TAB>rcode<TAB>answer". A query that 
     dot) out=$(vm client "python3 $RD/client-tools.py query dot $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem") || out=$(printf 'FAIL\t-') ;;
     doh) out=$(vm client "python3 $RD/client-tools.py query doh $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem --path /dns-query") || out=$(printf 'FAIL\t-') ;; # the node's DoH handler special-cases only /v, so /dns-query is served
     doq|doh3)
-      # QUIC needs ctrlz-probe, which lab-inputs.sh builds from the Node checkout into the lab release; a release without it makes these two rows say so and the judge fails them.
-      out=$(vm client "test -x $RD/ctrlz-probe && $RD/ctrlz-probe --proto $p --server $s --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME" 2>/dev/null || printf 'NOPROBE\t-') ;;
+      # QUIC needs ctrlz-probe, which lab-inputs.sh builds from the Node checkout into the lab release. NOPROBE is the answer of a release
+      # without it and nothing else: the probe's own row (FAIL<TAB>- with exit 1 when no answer came) must stay the only row, so the test for
+      # the binary is its own step and the probe's exit status is swallowed on the client (`test -x && probe || printf` made two rows).
+      out=$(vm client "test -x $RD/ctrlz-probe || { printf 'NOPROBE\\t-\\n'; exit 0; }; $RD/ctrlz-probe --proto $p --server $s --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME || true" 2>/dev/null) || out=''
+      # A usage error (exit 2) and an unreachable client both print nothing: the row says FAIL, like the python branches.
+      [ -n "$out" ] || out=$(printf 'FAIL\t-') ;;
   esac
   printf '%s\t%s\n' "$p" "$out"
 }

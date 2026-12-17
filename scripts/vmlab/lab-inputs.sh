@@ -87,12 +87,15 @@ sources_require_announced_only() {
   [ "$miss" = 0 ] || exit 70
 }
 
-# build_go DIR OUT PKG [TAGS]: one static linux/amd64 Go binary of a repository checkout.
+# build_go DIR OUT PKG [TAGS [LDFLAGS]]: one static linux/amd64 Go binary of a repository checkout.
 build_go() {
-  local dir=$1 dst=$2 pkg=$3 tags=${4:-}
+  local dir=$1 dst=$2 pkg=$3 tags=${4:-} ldflags=${5:-}
+  local args=(-trimpath)
+  [ -z "$tags" ] || args+=(-tags "$tags")
+  [ -z "$ldflags" ] || args+=(-ldflags "$ldflags")
   ( cd "$dir"
     export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-    if [ -n "$tags" ]; then go build -trimpath -tags "$tags" -o "$dst" "$pkg"; else go build -trimpath -o "$dst" "$pkg"; fi )
+    go build "${args[@]}" -o "$dst" "$pkg" )
 }
 
 # kind_dir NAME SETDIR APPLY_DEBS: the directory of an unbound or os_debs bundle (p6-ops 7.3): apply-debs.sh, packages.txt and debs/.
@@ -119,7 +122,8 @@ do_build() {
   build_go "$node" "$nb/ctrlz-node" ./cmd/ctrlz-node ctrlz_lab
   build_go "$node" "$nb/ctrlz-verify" ./cmd/ctrlz-verify
   build_go "$node" "$nb/ctrlz-bundle" ./cmd/ctrlz-bundle
-  build_go "$node" "$REL/ctrlz-probe" ./cmd/ctrlz-probe
+  # The probe is an ordinary QUIC client: no ctrlz_lab tag, stripped, in the release directory where steps.sh (put_client_tools) reads it.
+  build_go "$node" "$REL/ctrlz-probe" ./cmd/ctrlz-probe "" "-s -w"
 
   say "Ubuntu packages (apt, inside the pinned container)"
   bash "$REPO/scripts/release-debs.sh" gather --out "$IN/gather"

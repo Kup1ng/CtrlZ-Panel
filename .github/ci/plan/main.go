@@ -336,12 +336,19 @@ const labReason = "build tag ctrlz_lab:"
 // file accepted by that reason but left out for a second cause too (another tag in its constraint, a GOOS suffix, a
 // misspelt tag) is in no file list of the lab build either, so lab.sh would not see it and check 0 would accept a test
 // that runs nowhere. The question goes to go, as the other lists do. known is a parameter so that a test can try a tree.
+// A listed path that is not in the tree is no test at all, so it is not asked about: ci/ is one for every branch, and a
+// branch cut before the lane that added the file (or one that deleted it) must not be refused for it (wave 20: the first
+// version asked about it and turned every other Panel branch red).
 func labProblems(root string, known map[string]string) []string {
 	var files []string
 	for f, why := range known {
-		if strings.HasPrefix(why, labReason) {
-			files = append(files, f)
+		if !strings.HasPrefix(why, labReason) {
+			continue
 		}
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f))); os.IsNotExist(err) {
+			continue
+		}
+		files = append(files, f)
 	}
 	sort.Strings(files)
 	var out []string
