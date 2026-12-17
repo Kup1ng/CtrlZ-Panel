@@ -1,17 +1,20 @@
 package app
 
 import (
+	"context"
 	"log/slog"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/geoipimport"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/importer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
 // WireGeoIPForTest exposes wireGeoIP and gives back the function that hands the importer its engine, which updates.New made after it.
-func WireGeoIPForTest(ucfg *updates.Config, dir string, reg *source.Registry, db geoipimport.DB, f *fetcher.Fetcher, online bool, log *slog.Logger) (func(*updates.Engine), error) {
-	seam, err := wireGeoIP(ucfg, dir, reg, db, f, online, log)
+func WireGeoIPForTest(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *source.Registry, db geoipimport.DB, f *fetcher.Fetcher, online bool, log *slog.Logger) (func(*updates.Engine), error) {
+	seam, err := wireGeoIP(ucfg, cat, dir, reg, db, f, online, log)
 	if err != nil {
 		return nil, err
 	}
@@ -24,3 +27,11 @@ func WireCatalogForTest(ucfg *updates.Config, cfg Config) (geoip bool, err error
 	_, seam, err := wireCatalog(ucfg, cfg, nil, nil, nil, "")
 	return seam != nil, err
 }
+
+// NewMaintainStepForTest exposes the hourly pacing of the geoip importer's housekeeping with an injected clock.
+func NewMaintainStepForTest(run func(context.Context) error, now func() time.Time, every time.Duration) updates.Stepper {
+	return &maintainStep{run: run, now: now, every: every}
+}
+
+// GeoipMaintainEveryForTest is the period the worker wires.
+const GeoipMaintainEveryForTest = geoipMaintainEvery

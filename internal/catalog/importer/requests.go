@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -158,6 +159,9 @@ func (c *Catalog) decideRevision(ctx context.Context, kind string, id, by uuid.U
 	if !ok {
 		return errRevisionState, nil
 	}
+	if src.Class == source.ClassGeoIP {
+		return c.decideGeoip(ctx, kind, id, by)
+	}
 	switch kind {
 	case ReqReject:
 		if rev.State != revHeld {
@@ -207,6 +211,12 @@ func (c *Catalog) decideRevision(ctx context.Context, kind string, id, by uuid.U
 // acceptHeld makes a held revision accepted by a person. When its reasons are exactly `licence`, every other held revision whose reasons are exactly
 // that, with the same licence text, is accepted with it, and gets no decided_by (5.5).
 func (c *Catalog) acceptHeld(ctx context.Context, rev store.CatalogRevision, by uuid.UUID) error {
+	// The cascade stays inside the class: a held revision of another class (a geoip month held for the same legalcode text) is released by its own
+	// importer and must not be marked accepted here.
+	class := source.Class("")
+	if s, ok := c.cfg.Reg.Get(rev.SourceID); ok {
+		class = s.Class
+	}
 	return c.do(ctx, func(tx Tx) error {
 		targets := []struct {
 			r  store.CatalogRevision
@@ -218,6 +228,9 @@ func (c *Catalog) acceptHeld(ctx context.Context, rev store.CatalogRevision, by 
 				return err
 			}
 			for _, h := range held {
+				if hs, ok := c.cfg.Reg.Get(h.SourceID); !ok || hs.Class != class {
+					continue
+				}
 				if h.ID != rev.ID && slices.Equal(h.Reasons, []string{reasonLicence}) && h.LicenceText != nil && *h.LicenceText == *rev.LicenceText {
 					targets = append(targets, struct {
 						r  store.CatalogRevision

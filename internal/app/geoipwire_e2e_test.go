@@ -273,7 +273,8 @@ func geoWorker(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g
 		DB: updates.PG{S: st}, Log: log, Holder: "w1", // one name for both starts: a restarted worker takes back its own lease at once
 		BundlesDir: h.bundles, InboxDir: h.inbox, TrustDir: h.trust, CatalogKeyFile: h.key, Catalog: g,
 	}
-	setEngine, err := app.WireGeoIPForTest(&ucfg, h.geoip, reg, geoipimport.PG{S: st}, f, true, log)
+	ucfg.Steppers = append(ucfg.Steppers, cat.Stepper())
+	setEngine, err := app.WireGeoIPForTest(&ucfg, cat, h.geoip, reg, geoipimport.PG{S: st}, f, true, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,4 +458,105 @@ func classRow(t *testing.T, ctx context.Context, st *store.Store, class string) 
 	}
 	t.Fatalf("no class row %s", class)
 	return store.UpdateClass{}
+}
+
+// A month held for a person (here: the licence text changed) is released by the admin's accept through the catalogue's request path, which the
+// worker routes to the geoip importer (p6-catalog 10.2.1 item 9). The three rows turn active, active.json names them and a new signed bundle is
+// published; the catalogue's own accept would have marked the revision accepted and left all of that as it was.
+func TestWorkerAcceptsAHeldGeoIPMonthThroughTheCatalogueRequest(t *testing.T) {
+	c := testpg.Need(t, cluster)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	d := c.NewDB(ctx, t)
+	st := d.Store(ctx, t, store.RoleWorker)
+	h := newGeoHost(t)
+	reg := geoRegistry(t)
+	g := &geoGetter{bodies: map[string][]byte{geoLicenceURL: geoLicence}}
+	g.serve(geoSet(t, appclock.Now().Add(-72*time.Hour), false))
+	e := geoWorker(t, h, st, reg, g)
+	if err := e.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	v1, _, ok, err := e.ActiveBundle(ctx, signv1.Kind_KIND_GEOIP)
+	if err != nil || !ok {
+		t.Fatalf("the first month is not active: ok %v error %v", ok, err)
+	}
+	activeRows := func() map[string]string {
+		t.Helper()
+		var rows []store.GeoipVersion
+		if err := st.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) { rows, err = g.GeoipVersionsActive(); return }); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, r := range rows {
+			out[r.Kind] = hex.EncodeToString(r.SHA256)
+		}
+		return out
+	}
+	first := activeRows()
+
+	// The next month arrives with a changed licence text: held, and nothing active changes.
+	g.set(geoLicenceURL, []byte("CC BY 4.0 licence text, revised.\n"))
+	g.serve(geoSet(t, appclock.Now().Add(-24*time.Hour), false))
+	su, err := d.Super(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer su.Close(ctx)
+	for _, q := range []string{
+		`UPDATE ctrlz.catalog_sources SET last_success_at = now() - interval '40 days' WHERE id = 'dbip'`,
+		`UPDATE ctrlz.update_status SET next_try_at = now() - interval '1 minute' WHERE class = 'geoip'`,
+	} {
+		if _, err := su.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := e.Tick(ctx); err != nil {
+		t.Fatalf("second tick: %v", err)
+	}
+	var held []store.CatalogRevision
+	if err := st.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) { held, err = g.CatalogRevisionsByState("held", 10); return }); err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || held[0].SourceID != "dbip" {
+		t.Fatalf("held revisions %+v, want the one month of dbip", held)
+	}
+	if got := activeRows(); got["country"] != first["country"] {
+		t.Fatalf("a held month changed the active rows: %v, were %v", got, first)
+	}
+
+	// The admin's accept is a catalog_request; the worker's next beat answers it.
+	params := `{"revision":"` + held[0].ID.String() + `"}`
+	var req uuid.UUID
+	sum := sha256.Sum256([]byte(params))
+	if err := su.QueryRow(ctx, `INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256) VALUES ('accept', $1::jsonb, $2) RETURNING id`,
+		params, sum[:]).Scan(&req); err != nil {
+		t.Fatalf("queue the request: %v", err)
+	}
+	if err := e.Tick(ctx); err != nil {
+		t.Fatalf("tick after the request: %v", err)
+	}
+	var state string
+	var code *string
+	if err := su.QueryRow(ctx, `SELECT state, error FROM ctrlz.catalog_requests WHERE id = $1`, req).Scan(&state, &code); err != nil {
+		t.Fatal(err)
+	}
+	if state != "done" || code != nil {
+		t.Fatalf("the request is %s with error %v", state, code)
+	}
+	got := activeRows()
+	if len(got) != 3 || got["country"] == first["country"] || got["city"] == first["city"] || got["asn"] == first["asn"] {
+		t.Fatalf("active rows %v after the accept, were %v: the held month was not activated", got, first)
+	}
+	act, err := geoip.ParseActive(mustRead(t, filepath.Join(h.geoip, geoip.ActiveFile)))
+	if err != nil || act.City != got["city"] || act.ASN != got["asn"] || act.Country != got["country"] {
+		t.Fatalf("active.json %+v (%v) does not name the accepted month %v", act, err, got)
+	}
+	v2, dir, ok, err := e.ActiveBundle(ctx, signv1.Kind_KIND_GEOIP)
+	if err != nil || !ok || v2 <= v1 {
+		t.Fatalf("active bundle version %d (was %d), ok %v, error %v: no new bundle was published", v2, v1, ok, err)
+	}
+	if h := geoHex(mustRead(t, filepath.Join(dir, "country.mmdb"))); h != got["country"] {
+		t.Errorf("the published country file is %s, the active row's is %s", h, got["country"])
+	}
 }

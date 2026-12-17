@@ -126,7 +126,7 @@ func wireCatalog(ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Lo
 	var seam *engineSeam
 	if cfg.GeoIPDir != "" {
 		// The class has the same fetcher and registry as the other two, and the same state table: a source is one row of catalog_sources.
-		if seam, err = wireGeoIP(ucfg, cfg.GeoIPDir, reg, geoipimport.PG{S: st}, f, true, log); err != nil {
+		if seam, err = wireGeoIP(ucfg, cat, cfg.GeoIPDir, reg, geoipimport.PG{S: st}, f, true, log); err != nil {
 			return nil, nil, err
 		}
 	}

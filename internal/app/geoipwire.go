@@ -9,9 +9,12 @@ import (
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 
+	"github.com/google/uuid"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/geoipimport"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/importer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
@@ -92,13 +95,19 @@ func (m *maintainStep) Step(ctx context.Context) error {
 // function of the class (the same fetcher and registry as the other two classes, so a source the registry does not announce is refused and
 // never fetched, D100), the re-signing check that lets the worker sign the active files again under a new date (p6-ops 6.2 item 9), and the
 // step of Maintain at start and hourly. The returned seam is to be set with the engine after updates.New.
-func wireGeoIP(ucfg *updates.Config, dir string, reg *source.Registry, db geoipimport.DB, f *fetcher.Fetcher, online bool, log *slog.Logger) (*engineSeam, error) {
+func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *source.Registry, db geoipimport.DB, f *fetcher.Fetcher, online bool, log *slog.Logger) (*engineSeam, error) {
+	if err := geoipimport.CheckDir(dir); err != nil {
+		return nil, err
+	}
 	seam := &engineSeam{}
 	gi, err := geoipimport.New(geoipimport.Config{Registry: reg, DB: db, Dir: dir, Publisher: seam, Published: seam, Log: log})
 	if err != nil {
 		return nil, err
 	}
 	ucfg.Importers = append(ucfg.Importers, gi)
+	if cat != nil {
+		cat.SetGeoipDecider(geoipDecider{gi})
+	}
 	// A fetch function only where there is something it may fetch. online is false for a registry the panel must never fetch from (the lab
 	// overlay of p6-catalog 13.2): the importer still reads a bundle, but a fetch function would make the engine try a host that does not exist on
 	// every schedule and record a failed class on a healthy lab. And a source the registry does not announce is never fetched (D100): with one
@@ -119,4 +128,24 @@ func wireGeoIP(ucfg *updates.Config, dir string, reg *source.Registry, db geoipi
 	ucfg.Resign = resign
 	ucfg.Steppers = append(ucfg.Steppers, &maintainStep{run: gi.Maintain, now: appclock.Now, every: geoipMaintainEvery})
 	return seam, nil
+}
+
+// geoipDecider is importer.GeoipDecider over the geoip importer: the admin's accept and reject of a held month reach the importer that knows its
+// three files, and its two refusals are the catalogue's own "revision is not in the state this needs".
+type geoipDecider struct{ gi *geoipimport.Importer }
+
+func (d geoipDecider) Accept(ctx context.Context, id, by uuid.UUID) (updates.Result, error) {
+	res, err := d.gi.Accept(ctx, id, by)
+	return res, stateErr(err)
+}
+
+func (d geoipDecider) Reject(ctx context.Context, id, by uuid.UUID) error {
+	return stateErr(d.gi.Reject(ctx, id, by))
+}
+
+func stateErr(err error) error {
+	if errors.Is(err, geoipimport.ErrNotFound) || errors.Is(err, geoipimport.ErrNotHeld) {
+		return importer.ErrRevisionState
+	}
+	return err
 }

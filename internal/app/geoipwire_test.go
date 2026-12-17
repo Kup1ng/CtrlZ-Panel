@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,7 +114,7 @@ func TestGeoIPFetchFunctionFollowsTheRegistryAndTheOnlineSwitch(t *testing.T) {
 				t.Fatal(err)
 			}
 			var ucfg updates.Config
-			if _, err := app.WireGeoIPForTest(&ucfg, t.TempDir(), c.reg, geoipimport.PG{}, f, c.online, nil); err != nil {
+			if _, err := app.WireGeoIPForTest(&ucfg, nil, t.TempDir(), c.reg, geoipimport.PG{}, f, c.online, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, got := ucfg.Fetchers[updates.ClassGeoIP]; got != c.fetch {
@@ -123,5 +124,54 @@ func TestGeoIPFetchFunctionFollowsTheRegistryAndTheOnlineSwitch(t *testing.T) {
 				t.Errorf("importers %d, re-signing check %v, steppers %d: the class lost its other registrations", len(ucfg.Importers), ucfg.Resign[signv1.Kind_KIND_GEOIP] != nil, len(ucfg.Steppers))
 			}
 		})
+	}
+}
+
+// Housekeeping runs on the first beat and then once an hour (p6-catalog 10.1), and an attempt that fails waits the hour too: the engine's beat is
+// 15 s, so a step that ignored its last run would sweep rows and files about 240 times an hour.
+func TestMaintainStepRunsAtStartAndOnceAnHour(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	runs := 0
+	var fail error
+	s := app.NewMaintainStepForTest(func(context.Context) error { runs++; return fail }, func() time.Time { return now }, app.GeoipMaintainEveryForTest)
+	step := func(want int, what string) {
+		t.Helper()
+		_ = s.Step(context.Background())
+		if runs != want {
+			t.Fatalf("%s: %d runs, want %d", what, runs, want)
+		}
+	}
+	step(1, "the first beat")
+	now = now.Add(15 * time.Second)
+	step(1, "the next beat")
+	now = now.Add(59*time.Minute - 15*time.Second)
+	step(1, "59 minutes after the start")
+	now = now.Add(time.Minute)
+	fail = errors.New("disk full")
+	step(2, "an hour after the start")
+	if err := s.Step(context.Background()); err != nil || runs != 2 {
+		t.Fatalf("a beat after a failed attempt: error %v, %d runs, want it to wait", err, runs)
+	}
+	now = now.Add(time.Hour)
+	step(3, "an hour after a failed attempt")
+}
+
+// A GeoIP directory the worker cannot use stops the worker at start, as the catalogue's does, and does not leave a class that fails on every beat.
+func TestGeoIPDirectoryIsCheckedAtStart(t *testing.T) {
+	reg := geoRegistry(t)
+	f, err := fetcher.New(fetcher.Config{Registry: reg, State: stateless{}, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ok updates.Config
+	if _, err := app.WireGeoIPForTest(&ok, nil, t.TempDir(), reg, geoipimport.PG{}, f, true, nil); err != nil {
+		t.Fatalf("a usable directory: %v", err)
+	}
+	var bad updates.Config
+	if _, err := app.WireGeoIPForTest(&bad, nil, filepath.Join(t.TempDir(), "missing"), reg, geoipimport.PG{}, f, true, nil); err == nil {
+		t.Fatal("a directory that does not exist was accepted")
+	}
+	if len(bad.Importers) != 0 || len(bad.Steppers) != 0 {
+		t.Error("the class was registered although the directory is unusable")
 	}
 }
