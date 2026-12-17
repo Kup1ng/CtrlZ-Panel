@@ -1,0 +1,490 @@
+package vmlab
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// These tests hold the lab script to what the judge and the spec rely on. They run bash on the script's refusing paths, which
+// start no machine and change nothing on the host, and they read its text for the contract with the judge. They never skip:
+// the job that runs them has bash, and a machine that has none must fail them.
+
+func scriptDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.Abs(filepath.Join("..", "..", "scripts", "vmlab"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func runScript(t *testing.T, env map[string]string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	sh := bashPath(t)
+	cmd := exec.Command(sh, append([]string{filepath.ToSlash(filepath.Join(scriptDir(t), "vmlab.sh"))}, args...)...)
+	cmd.Env = append(os.Environ(), "VMLAB_SUDO=")
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var o, e bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &o, &e
+	err := cmd.Run()
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("bash cannot be run: %v", err)
+		}
+		code = ee.ExitCode()
+	}
+	return o.String(), e.String(), code
+}
+
+// O0's probe: without /dev/kvm the script says so and does nothing else (11.6).
+func TestScriptStopsWithoutKVMAndDoesNothingElse(t *testing.T) {
+	tmp := t.TempDir()
+	env := map[string]string{
+		"VMLAB_KVM_DEV": filepath.ToSlash(filepath.Join(tmp, "no-kvm")),
+		"VMLAB_OUT":     filepath.ToSlash(filepath.Join(tmp, "out")),
+		"VMLAB_WORK":    filepath.ToSlash(filepath.Join(tmp, "work")),
+	}
+	so, se, code := runScript(t, env, "probe")
+	if code != 0 || !strings.Contains(so, "kvm=no") || !strings.Contains(se, "no /dev/kvm") || !strings.Contains(se, "O18") {
+		t.Fatalf("probe without kvm: code %d, stdout %q, stderr %q", code, so, se)
+	}
+	_, se, code = runScript(t, env, "run")
+	if code != 3 || !strings.Contains(se, "no /dev/kvm") || !strings.Contains(se, "Nothing else was done") {
+		t.Fatalf("run without kvm: code %d, stderr %q", code, se)
+	}
+	for _, d := range []string{"out", "work"} {
+		if _, err := os.Stat(filepath.Join(tmp, d)); err == nil {
+			t.Fatalf("the script made %s although the runner has no kvm", d)
+		}
+	}
+	// With a device present, the probe says yes.
+	env["VMLAB_KVM_DEV"] = "/dev/null"
+	if so, _, _ := runScript(t, env, "probe"); !strings.Contains(so, "kvm=yes") {
+		t.Fatalf("probe with a device: %q", so)
+	}
+}
+
+const datedImage = "https://cloud-images.ubuntu.com/releases/noble/release-20261201/ubuntu-24.04-server-cloudimg-amd64.img"
+
+// The image is held to the hash the job passes in, before the script changes anything on the host.
+func TestScriptHoldsTheImageToItsHash(t *testing.T) {
+	tmp := t.TempDir()
+	img := filepath.Join(tmp, "image")
+	if err := os.WriteFile(img, []byte("not really an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("not really an image"))
+	good := hex.EncodeToString(sum[:])
+	base := func(sha, url string) map[string]string {
+		return map[string]string{
+			"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(tmp, "out")),
+			"VMLAB_WORK": filepath.ToSlash(filepath.Join(tmp, "work")), "VMLAB_IMAGE_FILE": filepath.ToSlash(img),
+			"VMLAB_IMAGE_SHA256": sha, "VMLAB_IMAGE_URL": url,
+		}
+	}
+	for _, tc := range []struct {
+		name, sha, url, want string
+	}{
+		{"a placeholder instead of the hash", "<sha256>", datedImage, "not 64 lower-case hex"},
+		{"an empty hash", "", datedImage, "not 64 lower-case hex"},
+		{"an upper-case hash", strings.ToUpper(good), datedImage, "not 64 lower-case hex"},
+		{"a wrong hash", strings.Repeat("0", 64), datedImage, "sha256 does not match"},
+		{"the current path instead of a dated one", good, "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img", "dated release path"},
+		{"another host", good, "https://example.org/releases/noble/release-20261201/ubuntu-24.04-server-cloudimg-amd64.img", "dated release path"},
+		{"plain http", good, strings.Replace(datedImage, "https", "http", 1), "dated release path"},
+		{"a placeholder date", good, strings.Replace(datedImage, "20261201", "<release-date>", 1), "dated release path"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, se, code := runScript(t, base(tc.sha, tc.url), "image")
+			if code == 0 || !strings.Contains(se, tc.want) {
+				t.Fatalf("code %d, stderr %q, want a refusal naming %q", code, se, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(tmp, "work", "base.img")); err == nil {
+				t.Fatal("a refused image was left in the work directory as base.img")
+			}
+		})
+	}
+	so, se, code := runScript(t, base(good, datedImage), "image")
+	if code != 0 || !strings.Contains(so, "image ok") {
+		t.Fatalf("the image with its right hash was refused: code %d, %q %q", code, so, se)
+	}
+}
+
+// Every .sh of the lab parses.
+func TestLabScriptsParse(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join(scriptDir(t), "*.sh"))
+	if len(files) < 5 {
+		t.Fatalf("only %d scripts found in scripts/vmlab", len(files))
+	}
+	sh := bashPath(t)
+	for _, f := range files {
+		out, err := exec.Command(sh, "-n", filepath.ToSlash(f)).CombinedOutput()
+		if err != nil {
+			t.Errorf("%s does not parse: %v\n%s", filepath.Base(f), err, out)
+		}
+	}
+}
+
+func readScript(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(scriptDir(t), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The steps the script runs are the steps the judge requires, in the same order: a step renamed on one side would otherwise
+// show only in the first real run.
+func TestScriptRunsExactlyTheStepsTheJudgeNames(t *testing.T) {
+	var got []string
+	for _, m := range regexp.MustCompile(`(?m)^\s*run_step (\S+) (?:crit|soft) \S+$`).FindAllStringSubmatch(readScript(t, "infra.sh"), -1) {
+		got = append(got, m[1])
+	}
+	if strings.Join(got, ",") != strings.Join(stepOrder, ",") {
+		t.Fatalf("the script runs\n  %v\nthe judge requires\n  %v", got, stepOrder)
+	}
+	// Every step function the script names exists.
+	steps := readScript(t, "steps.sh")
+	for _, m := range regexp.MustCompile(`(?m)^\s*run_step \S+ (?:crit|soft) (\S+)$`).FindAllStringSubmatch(readScript(t, "infra.sh"), -1) {
+		if !strings.Contains(steps, "\n"+m[1]+"() {") {
+			t.Errorf("run_step names %s and steps.sh does not define it", m[1])
+		}
+	}
+}
+
+// The files of the log directory that the judge reads are the files the script writes.
+func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
+	text := readScript(t, "steps.sh") + readScript(t, "infra.sh")
+	for _, f := range []string{
+		fileMeta, fileSteps, fileDrops, fileAllow, fileRootHints, fileInstall, fileRepeat, fileIPv6, fileL13, fileL13Flood,
+		fileProtocols, fileExpectPorts, fileHostFilter, fileLinuxDoT, fileImport, fileRotation, fileRotRefusals, fileUnbound,
+		fileReboot, fileRebootAfter, fileDoctorRC, fileDoctorOut, fileSoakProbes, fileSoakBeat, filePositive, fileAlerts, "power/$name.f1",
+		"check/$c.rc", "check/$c.out", "check/$c.before", "check/$c.after", "listeners/$n.ss", "listeners/scan-$n.tsv",
+		"power/$name.series", "power/$name.marks",
+	} {
+		if !strings.Contains(text+readScript(t, "lib.sh"), f) {
+			t.Errorf("no script writes %s, which the judge reads", f)
+		}
+	}
+	if !regexp.MustCompile(`log prefix "` + reDropMark.String() + ` "`).MatchString(text) {
+		t.Error("the nft rule of the outside link does not carry the mark the judge looks for")
+	}
+}
+
+// The judge's own secrets: nothing in the script prints a variable that holds one.
+func TestScriptNeverPrintsASecretVariable(t *testing.T) {
+	text := readScript(t, "steps.sh") + readScript(t, "lib.sh")
+	for _, bad := range []string{`echo "$token"`, `echo "$pw"`, `echo "$otp"`, `echo "$secret"`, `echo "$code"`, `set -x`, `bash -x`} {
+		if strings.Contains(text, bad) {
+			t.Errorf("the lab script contains %q", bad)
+		}
+	}
+}
+
+// ---- behaviour of the pieces of the script that a first real run would otherwise be the first to try ------------------------
+
+// bashPath is the host shell, found with LookPath: internal/lint's dockerexec_test.go lists this file in execFromVariable. A
+// machine with no bash fails these tests, as the head of this file says.
+func bashPath(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("bash is needed to run the lab script's tests: %v", err)
+	}
+	return p
+}
+
+// runBash runs a script text with the lab's directories in its environment: WORK and OUT are fresh temporary directories and
+// LABDIR is scripts/vmlab. It returns the combined output and the two directories.
+func runBash(t *testing.T, script string, extra ...string) (out, work, outDir string) {
+	t.Helper()
+	tmp := t.TempDir()
+	work, outDir = filepath.ToSlash(filepath.Join(tmp, "work")), filepath.ToSlash(filepath.Join(tmp, "out"))
+	for _, d := range []string{work, outDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh := bashPath(t)
+	cmd := exec.Command(sh, "-c", script)
+	cmd.Env = append(os.Environ(), "WORK="+work, "OUT="+outDir, "LABDIR="+filepath.ToSlash(scriptDir(t)), "VMLAB_SUDO=")
+	cmd.Env = append(cmd.Env, extra...)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the script failed: %v\n%s", err, b)
+	}
+	return string(b), work, outDir
+}
+
+// run_step must record a step as failed when a command in its middle fails, and a crit step must stop the later ones. Bash
+// ignores errexit in everything that runs inside an `if` condition, so the first version of run_step ran each step to its end
+// and took the status of its last command (P6O15-r1-1).
+func TestRunStepRecordsAStepWithAFailingMiddleCommandAsFailed(t *testing.T) {
+	_, _, outDir := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+mid() { echo before; false; echo after; }
+good() { echo fine; }
+ends_true() { false; true; }
+run_step mid soft mid
+run_step good soft good
+run_step ends-true soft ends_true
+run_step first-crit crit mid
+run_step later soft good
+`)
+	b, err := os.ReadFile(filepath.Join(outDir, "steps.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range tsvRows(string(b)) {
+		got[r[0]] = r[1]
+	}
+	want := map[string]string{"mid": "fail", "good": "ok", "ends-true": "fail", "first-crit": "fail", "later": "skip"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("the step %s was recorded %q, want %q (steps.tsv: %q)", k, got[k], v, string(b))
+		}
+	}
+	log, err := os.ReadFile(filepath.Join(outDir, "steps", "mid.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "before") || strings.Contains(string(log), "after") {
+		t.Errorf("the step went on after its failing command: %q", log)
+	}
+}
+
+// The zone's CA is the last certificate of the chain the node sends, and never the leaf that `s_client` repeats in its "Server
+// certificate" section (P6O15-r1-6).
+func TestFetchZoneCATakesTheChainAndNotTheRepeatedLeaf(t *testing.T) {
+	bin := t.TempDir()
+	cert := func(name string) string {
+		return "-----BEGIN CERTIFICATE-----\n" + name + "\n-----END CERTIFICATE-----\n"
+	}
+	sclient := "CONNECTED(00000003)\n---\nCertificate chain\n 0 s:CN = dns.lab.test\n" + cert("LEAF") + " 1 s:CN = lab CA\n" + cert("CA") +
+		"---\nServer certificate\n" + cert("LEAF") + "subject=CN = dns.lab.test\n---\nSSL handshake has read 2000 bytes\n"
+	single := "CONNECTED(00000003)\n---\nCertificate chain\n 0 s:CN = dns.lab.test\n" + cert("ONLY") + "---\nServer certificate\n" + cert("ONLY") + "---\n"
+	for name, tc := range map[string]struct{ text, want, not string }{
+		"a leaf and a CA": {sclient, "CA", "LEAF"},
+		"a lone leaf":     {single, "ONLY", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub := "#!/bin/sh\ncat <<'EOT'\n" + tc.text + "EOT\n"
+			if err := os.WriteFile(filepath.Join(bin, "openssl"), []byte(stub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rd := filepath.ToSlash(t.TempDir())
+			// A longer chain left by an earlier call must not be taken for this one.
+			if err := os.WriteFile(filepath.Join(rd, "chain9.pem"), []byte(cert("STALE")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			script := `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+RD="` + rd + `"
+vm() { shift; bash -c "$1"; }
+fetch_zone_ca
+cat "$RD/zone-ca.pem"
+`
+			out, _, _ := runBash(t, script, "PATH="+filepath.ToSlash(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if !strings.Contains(out, tc.want) || strings.Contains(out, "STALE") || (tc.not != "" && strings.Contains(out, tc.not)) {
+				t.Fatalf("zone-ca.pem is %q, want the certificate %s and not %s", out, tc.want, tc.not)
+			}
+		})
+	}
+}
+
+// A run starts from nothing: what an earlier run left in the work and log directories is gone, and what the script does not own is
+// not touched (P6O15-r1-8).
+func TestResetRunStateClearsTheFilesOfAnEarlierRun(t *testing.T) {
+	_, work, outDir := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+mkdir -p "$OUT/install" "$OUT/power"
+echo ready >"$WORK/state/admin_ready"; echo old >"$WORK/state/admin_password"
+echo "panel	0" >"$OUT/install/first.tsv"; echo old >"$OUT/ipv6.tsv"; echo old >"$OUT/steps.tsv"; echo old >"$OUT/power/primary.f1"
+echo image >"$WORK/base.img"; echo mine >"$OUT/notes.bin"
+reset_run_state
+`)
+	for _, gone := range []string{"state/admin_ready", "state/admin_password"} {
+		if _, err := os.Stat(filepath.Join(work, filepath.FromSlash(gone))); err == nil {
+			t.Errorf("%s of the earlier run is still there", gone)
+		}
+	}
+	for _, gone := range []string{"install/first.tsv", "ipv6.tsv", "steps.tsv", "power/primary.f1"} {
+		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(gone))); err == nil {
+			t.Errorf("%s of the earlier run is still there", gone)
+		}
+	}
+	for _, kept := range []string{filepath.Join(work, "base.img"), filepath.Join(outDir, "notes.bin")} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("a file the script does not own was removed: %v", err)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(work, "state")); err != nil || !st.IsDir() {
+		t.Error("the state directory is not there for the run")
+	}
+}
+
+// A reserved kind counts as refused only when the worker said kind_refused. A call of the script that failed before the panel saw
+// the file keeps its own state and code, and import_file names the call (P6O15-r1-3).
+func TestImportRecordsARefusalOnlyWhenThePanelMadeIt(t *testing.T) {
+	out, _, outDir := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+REL="$WORK/rel"; mkdir -p "$REL/bundles" "$OUT"
+echo x >"$REL/bundles/reserved-certs.ctrlz"; echo x >"$REL/bundles/reserved-images.ctrlz"
+import_file() { case $2 in certs) printf '0\tfailed\tkind_refused\n' ;; *) printf '0\tnone\tstart_000\n' ;; esac; }
+step_import_kinds
+cat "$OUT/import.tsv"
+# and the real import_file, against a panel that answers 500 to the first call
+admin_fresh() { :; }
+bundle_top() { printf '0\tnone\t-\n'; }
+api() { printf 500 >"$WORK/api.code"; echo '{}'; }
+jq() { :; }
+unset -f import_file
+. "$LABDIR/steps.sh"
+echo "real:$(import_file "$REL/bundles/reserved-certs.ctrlz" certs 5)"
+`)
+	_ = outDir
+	for _, want := range []string{"certs\t0\trefused\tkind_refused", "images\t0\tnone\tstart_000", "real:0\tnone\tstart_500"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// A forced failure whose import was refused ran nothing on the node: the row says so, and the version that did not move is no
+// evidence (P6O15-r1-2).
+func TestUnboundRowOfAnImportThatNeverHappenedShowsNothingWasTried(t *testing.T) {
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+import_file() { printf '0\tnone\tstart_000\n'; }
+unbound_version() { echo 7; }
+echo "row:$(fetch_unbound /nonexistent 7)"
+`)
+	if !strings.Contains(out, "row:0\t0\t0\t-\t0\t7") {
+		t.Fatalf("the row of an unreached node is %q, want imported 0, accepted 0, fetched 0, no exit code, not rolled, version 7", out)
+	}
+	rows := judgeUnbound([][]string{{"rollback", "-", "7", "7", "1", "0", "0", "0", "0"}, {"upgrade", "0", "6", "7", "1", "1", "1", "1", "0"}})
+	if !strings.Contains(strings.Join(rows, "\n"), "rollback: the upgrade command did not run") {
+		t.Fatalf("the judge accepted a rollback that was never tried: %v", rows)
+	}
+}
+
+// The KVM probe asks whether root can open the device when the user cannot, because qemu runs under $SUDO (P6O15-r1-7).
+func TestKVMProbeAcceptsADeviceOnlyRootCanWrite(t *testing.T) {
+	s := readScript(t, "vmlab.sh")
+	if !strings.Contains(s, `$SUDO -n test -w "$KVM_DEV"`) {
+		t.Error("have_kvm does not ask root whether it can write the device")
+	}
+	if strings.Contains(s, `[ -c "$KVM_DEV" ] && [ -w "$KVM_DEV" ]`) {
+		t.Error("have_kvm requires the invoking user to write the device")
+	}
+}
+
+// have_kvm is run itself, with the user's write test shadowed so that a character device is "not writable for the user" on any
+// machine, and with a function for sudo. The text match above passed a have_kvm whose logic was broken (P6O15-r2-3).
+func TestKVMProbeLogicWithAStubbedSudo(t *testing.T) {
+	const prelude = `
+eval "$(sed -n '/^SUDO=/,/^no_kvm_message/p' "$LABDIR/vmlab.sh" | sed '$d')"
+stubsudo() { echo "$*" >>"$WORK/sudo.calls"; return "${STUB_RC:-0}"; }
+if [ "${USER_CANNOT_WRITE:-0}" = 1 ]; then
+  function [ { if [[ $1 == -w ]]; then return 1; fi; builtin [ "$@"; }
+fi
+if have_kvm; then echo kvm=yes; else echo kvm=no; fi
+if [ -e "$WORK/sudo.calls" ]; then echo "sudo: $(cat "$WORK/sudo.calls")"; else echo "sudo: never"; fi
+`
+	tmp := t.TempDir()
+	regular := filepath.ToSlash(filepath.Join(tmp, "not-a-device"))
+	if err := os.WriteFile(regular, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		env     []string
+		want    string
+		wantSud string
+	}{
+		{"device the user writes: yes, and sudo is not asked", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=stubsudo"}, "kvm=yes", "sudo: never"},
+		{"device only root writes, root can: yes", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=stubsudo", "USER_CANNOT_WRITE=1", "STUB_RC=0"}, "kvm=yes", "sudo: -n test -w /dev/null"},
+		{"device only root writes, root cannot: no", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=stubsudo", "USER_CANNOT_WRITE=1", "STUB_RC=1"}, "kvm=no", "sudo: -n test -w /dev/null"},
+		{"device the user cannot write and no sudo: no", []string{"VMLAB_KVM_DEV=/dev/null", "VMLAB_SUDO=", "USER_CANNOT_WRITE=1"}, "kvm=no", "sudo: never"},
+		{"a regular file is no device, even when root could write it", []string{"VMLAB_KVM_DEV=" + regular, "VMLAB_SUDO=stubsudo", "USER_CANNOT_WRITE=1", "STUB_RC=0"}, "kvm=no", "sudo: never"},
+		{"no device at all", []string{"VMLAB_KVM_DEV=" + filepath.ToSlash(filepath.Join(tmp, "absent")), "VMLAB_SUDO=stubsudo"}, "kvm=no", "sudo: never"},
+	} {
+		out, _, _ := runBash(t, prelude, append(c.env, "KVM_DEV="+envValue(c.env, "VMLAB_KVM_DEV"))...)
+		if !strings.Contains(out, c.want+"\n") || !strings.Contains(out, c.wantSud) {
+			t.Errorf("%s: got %q, want %s and %q", c.name, out, c.want, c.wantSud)
+		}
+	}
+}
+
+func envValue(env []string, key string) string {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// A jq program is a string of its own language: only a doubled backslash, \", \/, \b, \f, \n, \r, \t, \uXXXX and \( are
+// escapes, so a regex written with one backslash before a dot does not compile. Every jq call of the lab ends in a fallback that hides a compile error as a
+// default value, and the soak's heartbeat rows were all 0 for that reason (P6O15-r2-1). jq is not on every machine that runs
+// this test, so the literals are checked for the escape set.
+func TestJqProgramsOfTheLabUseOnlyJqEscapes(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join(scriptDir(t), "*.sh"))
+	seen := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, line := range strings.Split(string(b), "\n") {
+			i := strings.Index(line, "jq ")
+			if i < 0 || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			rest := line[i:]
+			for {
+				a := strings.IndexByte(rest, '\'')
+				if a < 0 {
+					break
+				}
+				e := strings.IndexByte(rest[a+1:], '\'')
+				if e < 0 {
+					break
+				}
+				prog := rest[a+1 : a+1+e]
+				rest = rest[a+e+2:]
+				seen++
+				for k := 0; k < len(prog); k++ {
+					if prog[k] != '\\' {
+						continue
+					}
+					if k+1 >= len(prog) || !strings.ContainsRune(`\"/bfnrtu(`, rune(prog[k+1])) {
+						t.Errorf("%s:%d: a jq program holds a backslash escape jq does not know (write two backslashes for a regex dot): %.80s", filepath.Base(f), n+1, prog)
+						break
+					}
+					k++
+				}
+			}
+		}
+	}
+	if seen < 5 {
+		t.Fatalf("only %d jq programs found in the lab scripts; the scan no longer reads them", seen)
+	}
+}
