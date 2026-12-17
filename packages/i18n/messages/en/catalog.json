@@ -531,6 +531,8 @@
       "textSetService": "{name} goes back to what the base says only while the base lists this service. If the base no longer lists it, undoing does not bring back what the base last gave it: the change stays until you set the opposite value.",
       "confirm": "Undo",
       "done": "The override was undone.",
+      "textRemoveService": "{name} is put back as the base and the imports have it, only while the base lists the service. If the base no longer lists it, no source holds the row any more: undoing does not bring it back, and you add it again by hand.",
+      "doneRemoveService": "The override was removed. If the base no longer lists the service, the row stays off until you add it again.",
       "doneSetService": "The override was removed. If the base no longer lists the service, it keeps the values it has now."
     }
   },

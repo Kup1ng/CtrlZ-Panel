@@ -182,11 +182,19 @@ export function ListsTab({q}: {q: string}) {
 
 const TARGET_KEY = {service: "service", service_domain: "serviceDomain", alias: "alias", protected: "protected", no_redirect: "noRedirect", infra_denylist: "infra"} as const;
 
-// The `set` of a service says one more thing than the other overrides (8.6, CT1-r3-1): when the base no longer lists the service, the change is in its
-// stored row and undoing it does not bring back what the base last gave, so the page says so before the admin presses Undo.
+// The `set` of a service, and the removal of one of its domains or aliases, say one more thing than the other overrides (8.6, CT1-r3-1, CT1B-r2-1): when
+// the base no longer lists the service, the change is in its stored rows and undoing it does not bring back what the base last gave. The page cannot
+// tell whether the base lists the service, so the text says both cases before the admin presses Undo.
 function undoTextKey(o: OverrideRow) {
   if (o.target === "service" && o.op === "set") return "overrides.confirm.textSetService";
+  if ((o.target === "service_domain" || o.target === "alias") && o.op === "remove") return "overrides.confirm.textRemoveService";
   return o.op === "remove" ? "overrides.confirm.textRemove" : "overrides.confirm.textAdd";
+}
+
+function undoDoneKey(o: OverrideRow) {
+  const k = undoTextKey(o);
+  if (k === "overrides.confirm.textSetService") return "overrides.confirm.doneSetService";
+  return k === "overrides.confirm.textRemoveService" ? "overrides.confirm.doneRemoveService" : "overrides.confirm.done";
 }
 
 function Overrides() {
@@ -243,7 +251,7 @@ function Overrides() {
         run={async () => {
           if (pending) await del.mutateAsync(pending.id);
         }}
-        onDone={() => toast.success(t(last && undoTextKey(last) === "overrides.confirm.textSetService" ? "overrides.confirm.doneSetService" : "overrides.confirm.done"))}
+        onDone={() => toast.success(t(last ? undoDoneKey(last) : "overrides.confirm.done"))}
       >
         <p className="text-sm" data-testid="override-effect">
           {shown ? t(undoTextKey(shown), {name: shown.key}) : null}

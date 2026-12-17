@@ -126,6 +126,16 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("override-effect")).toHaveText(C("overrides.confirm.textSetService", {name: "example-old"}));
     });
 
+    // CT1B-r2-1: the removal of a domain or an alias of a service the base dropped is in the stored rows, so its undo brings nothing back; the page says so.
+    test("Overrides: undoing the removal of a domain says that the row does not come back if the base dropped the service", async ({page, context, baseURL}) => {
+      const w = world();
+      w.catalog.state.overrides.unshift({id: "00000000-0000-4000-8000-000000000d0a", target: "service_domain", key: "example-old/old.example.test", op: "remove", note: "", created_at: new Date().toISOString()});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=lists");
+      await page.getByTestId("override-undo-00000000-0000-4000-8000-000000000d0a").click();
+      await expect(page.getByTestId("override-effect")).toHaveText(C("overrides.confirm.textRemoveService", {name: "example-old/old.example.test"}));
+    });
+
     test("Services: clearing the regions sends an empty list and never null, and the route's answer carries null", async ({page, context, baseURL}) => {
       const w = world();
       w.catalog.state.services.find((s) => s.slug === "example-music")!.allowed_regions = ["IR", "DE"];

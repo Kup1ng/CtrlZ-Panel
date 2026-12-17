@@ -226,7 +226,7 @@ func TestTheVersionOfADropShowsTheKeptServiceAsDeprecated(t *testing.T) {
 
 // CT1B-r1-4 (8.6): the admin's `set` with state `available` does not bring back a service the base dropped; only a base that lists the slug does. The
 // admin pages say so (the question before Make available and the note under it), and this pins what they say: a build over a dropped service keeps it
-// deprecated whatever its `set` holds, and the row comes back as available when a later base lists it again.
+// deprecated whatever its `set` holds, and the row comes back as available when a later base lists it again (the test follows that return too).
 func TestASetToAvailableDoesNotBringBackADroppedService(t *testing.T) {
 	r := newRig(t, baseMap())
 	r.step()
@@ -241,6 +241,67 @@ func TestASetToAvailableDoesNotBringBackADroppedService(t *testing.T) {
 	}
 	if got := wiresOf(t, r, "gmail.com"); !slices.Equal(got, []uint32{2}) {
 		t.Errorf("gmail.com acts with %v, want the wire id 2 it had", got)
+	}
+	// A base that lists the slug again brings it back as available on the wire id it had, with the stale `set` still stored (CT1B-r2-2).
+	dropBase(t, r, baseWithServices(
+		svcJSON("google", 1, "tools", false, "google.com"),
+		svcJSON("gmail", 2, "tools", false, "gmail.com"),
+		svcJSON("youtube", 3, "video", false, "youtube.com"),
+		svcJSON("digikala", 4, "shop", true, "digikala.com", "digikala.ir"),
+	))
+	if got := r.db.services["gmail"]; got.State != svcAvailable || got.WireID != 2 {
+		t.Errorf("gmail after a base lists it again: %+v, want available on wire 2", got)
+	}
+	if got := wiresOf(t, r, "gmail.com"); !slices.Equal(got, []uint32{2}) {
+		t.Errorf("gmail.com after the return acts with %v, want [2]", got)
+	}
+}
+
+// CT1B-r2-1 (8.6): for a service the base no longer lists, the build reads its domains from the stored rows, so a domain the admin removed is deleted
+// from them and undoing the removal cannot bring it back. The admin pages say so before Undo (a different text from the one for a listed service).
+// Order: remove while listed, drop, undo, build.
+func TestUndoingADomainRemovalOnADroppedServiceDoesNotBringTheRowBack(t *testing.T) {
+	r := newRig(t, baseWithServices(
+		svcJSON("google", 1, "tools", false, "google.com"),
+		svcJSON("gmail", 2, "tools", false, "gmail.com", "mail.example.test"),
+		svcJSON("youtube", 3, "video", false, "youtube.com"),
+		svcJSON("digikala", 4, "shop", true, "digikala.com", "digikala.ir"),
+	))
+	r.step()
+	if _, ok := r.db.domains[domainKey{"gmail", "mail.example.test"}]; !ok {
+		t.Fatalf("control: the second domain of gmail is not stored")
+	}
+	r.db.overrides = append(r.db.overrides, ov("service_domain", "gmail/mail.example.test", "remove", nil))
+	r.db.now = r.db.now.Add(2 * 3600e9)
+	r.cat.lastHourly.Add(-2 * 3600 * 1e9)
+	r.step()
+	if _, ok := r.db.domains[domainKey{"gmail", "mail.example.test"}]; ok {
+		t.Fatalf("control: the removal left the row while gmail is listed")
+	}
+	dropBase(t, r, baseWithServices(
+		svcJSON("google", 1, "tools", false, "google.com"),
+		svcJSON("youtube", 3, "video", false, "youtube.com"),
+		svcJSON("digikala", 4, "shop", true, "digikala.com", "digikala.ir"),
+	))
+	if got := r.db.services["gmail"]; got.State != svcDeprecated {
+		t.Fatalf("gmail was not dropped: %+v", got)
+	}
+	before := currentOf(r.db)
+	r.db.overrides = nil
+	r.db.now = r.db.now.Add(2 * 3600e9)
+	r.cat.lastHourly.Add(-2 * 3600 * 1e9)
+	r.step()
+	if currentOf(r.db) == before {
+		t.Fatalf("the undo caused no build, so the test would read an unchanged row")
+	}
+	if _, ok := r.db.domains[domainKey{"gmail", "mail.example.test"}]; ok {
+		t.Errorf("the removed domain came back on a dropped service: no source holds it, so the page must not promise it")
+	}
+	if _, ok := r.db.domains[domainKey{"gmail", "gmail.com"}]; !ok {
+		t.Errorf("the other domain of the dropped service was lost")
+	}
+	if got := wiresOf(t, r, "gmail.com"); !slices.Equal(got, []uint32{2}) {
+		t.Errorf("gmail.com acts with %v, want [2]", got)
 	}
 }
 
