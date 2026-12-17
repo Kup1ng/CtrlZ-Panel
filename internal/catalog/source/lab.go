@@ -55,8 +55,8 @@ func LabLicence() []byte {
 	return b
 }
 
-// Lab returns the registry of a lab build: the embedded registry with the fixture sources announced and pointed at LabHost. It reads the
-// embedded bytes itself and not Load, so it stays the same whether or not Load answers with it.
+// Lab returns the registry of a lab build: the embedded registry with the fixture sources announced and pointed at LabHost. It starts from
+// LoadEmbedded and not from Load, which answers with this registry in a lab build.
 //
 // What it changes of a source that is online and is not hagezi-nrd: every URL, the checksum URL and the licence URL (to LabHost, keeping the
 // name of the file, which the checksum rule and the GeoIP month placeholder need), `announced`, `licence_sha256` (of LabLicence), and the
@@ -64,11 +64,7 @@ func LabLicence() []byte {
 // Its cuts follow their parent. Nothing else changes: formats, headers, limits and modes are the product's own, so the importer judges a
 // fixture by the rules it judges a real list by.
 func Lab() (*Registry, error) {
-	raw, err := embedded.ReadFile("sources.yaml")
-	if err != nil {
-		return nil, err
-	}
-	r, err := Parse(raw)
+	r, err := LoadEmbedded()
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func labHostOf(t testing.TB, raw string) string {
 // Every source the overlay announces asks LabHost and nothing else, carries the hash of the fixture licence, and is one the real registry
 // has; the one it leaves alone is hagezi-nrd. A real host left in an announced source would be a lab that fetches a real list.
 func TestLabRegistryPointsAnnouncedSourcesAtTheFixtureHost(t *testing.T) {
-	prod, err := Load()
+	prod, err := LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,4 +96,40 @@ func prodAsksNrd(r *Registry, host string) bool {
 		}
 	}
 	return false
+}
+
+// In a lab build Load is the overlay (that is what lets the lab panel and `ctrlz-release build dir` judge the fixture catalogue), and the
+// embedded registry stays reachable beside it, still with nothing announced.
+func TestLoadIsTheOverlayInALabBuild(t *testing.T) {
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab, err := Lab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Sources(), lab.Sources()) {
+		t.Fatal("Load did not answer with the overlay in a lab build")
+	}
+	emb, err := LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range emb.Sources() {
+		for _, u := range s.URLs {
+			if labHostOf(t, u) == LabHost {
+				t.Fatalf("%s: the embedded registry names the fixture host; the overlay must not be written into it", s.ID)
+			}
+		}
+	}
+	announced := 0
+	for _, s := range got.Sources() {
+		if s.Fetchable() {
+			announced++
+		}
+	}
+	if announced == 0 {
+		t.Fatal("the overlay announces nothing")
+	}
 }

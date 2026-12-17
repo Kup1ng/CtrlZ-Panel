@@ -11,9 +11,10 @@ import (
 
 func mustLoad(t *testing.T) *Registry {
 	t.Helper()
-	r, err := Load()
+	// The shipped file, whatever the build: these rules (K2) hold the registry a release carries, and a lab build's Load answers with the overlay.
+	r, err := LoadEmbedded()
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadEmbedded: %v", err)
 	}
 	return r
 }

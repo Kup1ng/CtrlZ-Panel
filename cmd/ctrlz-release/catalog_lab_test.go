@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"io/fs"
@@ -93,20 +94,30 @@ func labGeoIPFiles(t *testing.T) map[string][]byte {
 	}
 }
 
-// TestWriteLabGeoIPFiles regenerates the committed files:
+// TestLabGeoIPFilesAreWhatTheGeneratorWrites holds the committed files to the generator above, byte for byte (BuildEpoch is fixed, so the same
+// input is the same file). The files are committed because the product links no mmdb writer. To regenerate them after a change of the
+// generator, name a directory:
 //
-//	CTRLZ_LABCAT_WRITE=<repo>/internal/catalog/source/labdata go test -tags ctrlz_lab -run TestWriteLabGeoIPFiles ./cmd/ctrlz-release
+//	CTRLZ_LABCAT_WRITE=<repo>/internal/catalog/source/labdata go test -tags ctrlz_lab -run TestLabGeoIPFilesAreWhatTheGeneratorWrites ./cmd/ctrlz-release
 //
-// It does nothing otherwise. The files are committed because the product links no mmdb writer; the test below holds them to what the
-// importer checks, so a change of geoip.Known that the files do not follow fails there and not in a lab run.
-func TestWriteLabGeoIPFiles(t *testing.T) {
+// The test writes there and passes; it never skips, because CI refuses a skip it was not told to expect, and a generator nobody runs is a
+// generator whose output drifts from the files unseen. The next test holds the files to what the importer checks, so a change of geoip.Known
+// that the files do not follow fails there and not in a lab run.
+func TestLabGeoIPFilesAreWhatTheGeneratorWrites(t *testing.T) {
 	dir := os.Getenv("CTRLZ_LABCAT_WRITE")
-	if dir == "" {
-		t.Skip("set CTRLZ_LABCAT_WRITE to a directory to write the fixture GeoIP files")
-	}
-	for name, b := range labGeoIPFiles(t) {
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
-			t.Fatal(err)
+	for name, want := range labGeoIPFiles(t) {
+		if dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, name), want, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		got, err := fs.ReadFile(source.LabData(), name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s: the committed file is not what the generator writes; regenerate it (see the comment of this test)", name)
 		}
 	}
 }
@@ -207,37 +218,103 @@ func TestFixtureDirectoryPassesTheOfflineCheck(t *testing.T) {
 	}
 }
 
-// The release registry never accepts a fixture directory: the sources of the fixture are not announced there, so the check refuses it before
-// anything could be signed. This is the guard that the fixture cannot reach a production panel through `build dir`.
+// A fixture directory cannot pass for a real one. Two things hold it back from a production registry, and this test asserts both without
+// waiting for a source to be announced:
+//
+//   - while the embedded registry announces nothing of a class, offline.Directory refuses the directory (the manifest names a source the
+//     registry does not fetch). Once every source the fixture holds is announced there that check no longer separates them, so the
+//     assertion is dropped for that class and the next one carries it;
+//   - the licence text of every fixture source hashes to something other than the registry's licence_sha256, which is the rule the importers
+//     judge a first revision by (6.3: a changed licence holds it), so a directory that reached a production panel would be held at import.
+//
+// The second is checked against the embedded file whatever it announces, so it still bites after the first source is announced (R1).
 func TestFixtureDirectoryIsRefusedByTheEmbeddedRegistry(t *testing.T) {
-	prod, err := source.Load()
+	prod, err := source.LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lab, err := source.Lab(); err != nil {
+	lab, err := source.Lab()
+	if err != nil {
 		t.Fatal(err)
-	} else if a, b := len(lab.Sources()), len(prod.Sources()); a != b {
+	}
+	if a, b := len(lab.Sources()), len(prod.Sources()); a != b {
 		t.Fatalf("the overlay has %d sources and the registry %d: it must change sources and not add or drop one", a, b)
 	}
+	compared, refused := 0, 0
 	for _, c := range offline.Classes() {
 		dir, _ := runFixture(t, string(c))
+		labRep, err := offline.Directory(os.DirFS(dir), offline.Check{Class: c, Registry: lab, Now: func() time.Time { return labNow }})
+		if err != nil {
+			t.Fatalf("%s: the lab registry does not accept its own fixture: %v", c, err)
+		}
+		allAnnounced := true
+		for _, line := range labRep.Sources {
+			ps, ok := prod.Get(line.ID)
+			if !ok {
+				t.Fatalf("%s: the fixture holds %s, which the embedded registry does not have", c, line.ID)
+			}
+			allAnnounced = allAnnounced && ps.Fetchable()
+			want, ok := ps.LicenceHash()
+			if !ok {
+				// validate refuses an announced source without a hash, so a source with none is not fetched and the directory arm below refuses it.
+				if ps.Fetchable() {
+					t.Fatalf("%s: announced in the embedded registry without a licence hash", line.ID)
+				}
+				continue
+			}
+			// The licence is stored gzipped, like a list; the hash the manifest and the registry hold is of the text.
+			zr, err := os.Open(filepath.Join(dir, ps.Dir(), fetcher.LicenceFile))
+			if err != nil {
+				t.Fatalf("%s: %v", line.ID, err)
+			}
+			gz, err := gzip.NewReader(zr)
+			if err != nil {
+				t.Fatalf("%s: %v", line.ID, err)
+			}
+			text, err := io.ReadAll(gz)
+			zr.Close()
+			if err != nil {
+				t.Fatalf("%s: %v", line.ID, err)
+			}
+			if sum := sha256.Sum256(text); bytes.Equal(sum[:], want) {
+				t.Fatalf("%s: the fixture licence has the hash the embedded registry holds, so an importer would not hold the fixture", line.ID)
+			}
+			compared++
+		}
+		if allAnnounced {
+			continue
+		}
 		chk := offline.Check{Class: c, Registry: prod, Now: func() time.Time { return labNow }}
-		if _, err := offline.Directory(os.DirFS(dir), chk); err == nil && prodHasAnnounced(prod, c) {
+		if _, err := offline.Directory(os.DirFS(dir), chk); err == nil {
 			t.Fatalf("the embedded registry accepted the fixture directory of %s", c)
 		}
+		refused++
+	}
+	if compared+refused == 0 {
+		t.Fatal("nothing was asserted: every class is announced in the embedded registry and none holds a licence hash")
 	}
 }
 
-// prodHasAnnounced is true when the embedded registry has a source of the class that a fetch could ask for. While none is announced the
-// directory is refused for holding no source of the registry, and the test would pass for that reason alone; this keeps the assertion above
-// from claiming more than it can show.
-func prodHasAnnounced(r *source.Registry, c source.Class) bool {
-	for _, s := range r.Sources() {
-		if s.Class == c && s.Fetchable() {
-			return true
+// The seam the lab needs: the wiring of the real binary (realDeps) judges the fixture directory the way the lab registry does, so `build dir`
+// makes the unsigned data bundle that lab-release.sh signs. Before Load answered with the overlay the directory was written and then refused
+// here, by a registry in which no source was announced (LABCAT-r1-1).
+func TestBuildDirAcceptsTheFixtureThroughTheProductionWiring(t *testing.T) {
+	for _, c := range offline.Classes() {
+		dir, _ := runFixture(t, string(c))
+		out := filepath.Join(t.TempDir(), "bundle")
+		var stdout, stderr bytes.Buffer
+		args := []string{"build", "dir", "--kind", string(c), "--from", dir, "--out", out}
+		if code := runWith(args, &stdout, &stderr, labNow, realDeps()); code != 0 {
+			t.Fatalf("%s: build dir exit %d: %s", c, code, stderr.String())
+		}
+		if _, err := os.Stat(out); err != nil {
+			t.Fatalf("%s: no bundle directory: %v", c, err)
+		}
+		var chk bytes.Buffer
+		if err := cmdCatalog(context.Background(), []string{"check", "--class", string(c), "--dir", dir}, &chk, labNow, realDeps()); err != nil {
+			t.Fatalf("%s: catalog check: %v", c, err)
 		}
 	}
-	return false
 }
 
 // The base passes with the floors on (6.1: `filters` waits until it does), and each floor is real: cut to under the floor, the judgement refuses

@@ -324,7 +324,9 @@ func TestCatalogUsage(t *testing.T) {
 	}
 	// With the embedded registry nothing is announced yet, so the real binary asks for nothing and makes no bundle.
 	out := filepath.Join(t.TempDir(), "x")
-	if code, _, e := do(t, "catalog", "fetch", "--class", "filters", "--out", out); code != 1 || !strings.Contains(e, "nothing is announced") {
+	// (The registry is named, and is not whatever the build's Load answers: a lab build's Load announces the fixture sources.)
+	embedded := deps{registry: source.LoadEmbedded, getter: realGetter}
+	if code, _, e := doWith(t, embedded, "catalog", "fetch", "--class", "filters", "--out", out); code != 1 || !strings.Contains(e, "nothing is announced") {
 		t.Errorf("embedded registry: %d %q", code, e)
 	}
 	if _, err := os.Stat(out); err == nil {

@@ -4,6 +4,7 @@ package source
 
 import (
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,28 @@ func TestReleaseRegistryHasNoLabSource(t *testing.T) {
 			if strings.HasSuffix(h, ".invalid") {
 				t.Fatalf("class %s may ask %s", c, h)
 			}
+		}
+	}
+}
+
+// Load is what the importers, the worker, the routes and `ctrlz-release` read, so it is the one place a fixture registry could reach a
+// production binary. In a release build it must be the embedded file exactly: the same sources, none announced by the lab, none at the lab host.
+func TestLoadIsTheEmbeddedRegistryInARelease(t *testing.T) {
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Sources(), want.Sources()) || !reflect.DeepEqual(got.Modes(), want.Modes()) {
+		t.Fatal("Load answered with something other than the embedded registry")
+	}
+	for _, s := range got.Sources() {
+		// "2000-01-01" is the date lab.go announces with; the shipped file announces nothing yet, and a real date is never that one.
+		if s.Announced == "2000-01-01" {
+			t.Fatalf("%s carries the overlay's announcement date", s.ID)
 		}
 	}
 }

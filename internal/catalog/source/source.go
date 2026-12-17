@@ -215,8 +215,22 @@ const monthHole = "{yyyy-mm}"
 // releaseHost is where a GitHub release asset redirects to; the fetch client must be allowed to follow it (5.1).
 const releaseHost = "release-assets.githubusercontent.com"
 
-// Load reads the embedded registry.
+// Load is the registry every consumer of the catalogue reads: the importers, the lab panel's worker, the admin and API routes, and the build
+// side of `ctrlz-release`. In a release build it is the embedded registry. In a lab build it is the fixture overlay of lab.go, so that the
+// catalogue the lab imports (p6-catalog 13.2) is judged by the same registry the fixture was made against; without this the fixture directory
+// could be written but not signed or imported, because the registry that judges it would be one in which no source is announced. labBuild is
+// a constant, so a release binary keeps neither the branch nor the overlay (release.go; TestLoadIsTheEmbeddedRegistryInARelease).
 func Load() (*Registry, error) {
+	if labBuild {
+		return Lab()
+	}
+	return LoadEmbedded()
+}
+
+// LoadEmbedded reads the registry embedded in the binary, whatever the build: the file the project ships, in which a source is fetched only
+// after the owner was told. A test that holds the shipped file to its rules (K2) or builds the registry a production panel has reads this, and
+// not Load, which a lab build answers with the overlay.
+func LoadEmbedded() (*Registry, error) {
 	b, err := embedded.ReadFile("sources.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
