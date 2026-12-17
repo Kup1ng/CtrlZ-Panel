@@ -171,6 +171,9 @@ type Registry struct {
 	byID    map[string]int
 	modes   map[ModeKey][]string
 	order   []ModeKey
+	// offline marks a registry whose URLs the panel must never fetch: the lab overlay, whose sources are announced so that the importer and
+	// the offline fixture can read them, and whose host does not exist (lab.go). The importer and the manifest reader still use it.
+	offline bool
 }
 
 type file struct {
@@ -500,6 +503,14 @@ func validURL(raw string) error {
 	}
 	return nil
 }
+
+// Offline reports that the panel must not schedule fetches from this registry (see the field). Whoever wires a fetch function for the
+// engine asks it; the importer and `ctrlz-release catalog fixture`, which go through a fake client, do not.
+func (r *Registry) Offline() bool { return r.offline }
+
+// MarkOffline marks the registry as one the panel never fetches from. The lab overlay calls it; a test of the wiring uses it to stand
+// for a lab registry in a build without the lab tag.
+func (r *Registry) MarkOffline() { r.offline = true }
 
 // Sources returns every source in registry order.
 func (r *Registry) Sources() []Source { return append([]Source(nil), r.sources...) }

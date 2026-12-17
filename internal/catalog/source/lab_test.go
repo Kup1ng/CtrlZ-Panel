@@ -133,3 +133,29 @@ func TestLoadIsTheOverlayInALabBuild(t *testing.T) {
 		t.Fatal("the overlay announces nothing")
 	}
 }
+
+// LABCAT-r2-1: the overlay announces sources the panel may never fetch, and says so, so the wiring (fetcher.Register) registers no fetch
+// function on it. The embedded registry, announced or not, is not marked.
+func TestLabRegistryIsOffline(t *testing.T) {
+	lab, err := Lab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lab.Offline() {
+		t.Fatal("the lab overlay may be fetched from")
+	}
+	l, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.Offline() {
+		t.Fatal("Load in a lab build answers a registry that may be fetched from")
+	}
+	prod, err := LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prod.Offline() {
+		t.Fatal("the embedded registry is marked offline")
+	}
+}

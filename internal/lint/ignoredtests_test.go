@@ -23,7 +23,9 @@ import (
 // gone) fails, so the list cannot collect names. It does not judge whether the named job exists:
 // that is a fact of the CI repository, written down here so a reader finds it.
 var ignoredTestFiles = map[string]string{
-	"internal/api/timing_test.go": "build tag timing; the nightly job of spec 18.5 runs `go test -tags timing -run TestTiming ./internal/api` (wall-clock medians are too noisy for a shard)",
+	"internal/catalog/source/lab_test.go":   "build tag ctrlz_lab: the fixture overlay of the registry exists only in a lab build; the job tests (lab) (.github/ci/lab.sh) builds the package under the tag and runs it",
+	"cmd/ctrlz-release/catalog_lab_test.go": "build tag ctrlz_lab: the fixture catalogue command exists only in a lab build; the job tests (lab) (.github/ci/lab.sh) builds the package under the tag and runs it",
+	"internal/api/timing_test.go":           "build tag timing; the nightly job of spec 18.5 runs `go test -tags timing -run TestTiming ./internal/api` (wall-clock medians are too noisy for a shard)",
 }
 
 func TestNoTestFileIsSilentlyIgnoredOnLinux(t *testing.T) {

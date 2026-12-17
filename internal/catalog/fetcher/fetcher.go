@@ -763,3 +763,28 @@ func (s *sink) gzipMagic() bool { return len(s.first) == 2 && s.first[0] == 0x1f
 // holds no mutable state; it is the one place the package names syscall, and the test takes the value from here instead of importing
 // syscall itself, because only non-test files of the listed directories may.
 func errDiskFull() error { return syscall.ENOSPC }
+
+// Register puts the online half of the catalogue on the engine's configuration: the fetch functions of the filters and services classes
+// (not geoip, which has no importer here) and the fetch client of the catalogue class with the hosts of the registry. It does nothing for
+// an offline registry (the lab overlay). That registry announces its sources so that the importer and the offline fixture can read them,
+// but its host never resolves, so a fetch function registered on it would make the engine try every source on schedule and record a
+// failed class on a healthy lab (p6-catalog 13.2: a lab fetch never happens). Without a fetch function and a client the classes have no
+// source, and the engine makes no try and records none. `ctrlz-release` does not come through here, so the fixture is still fetched, through
+// its fake client.
+func (f *Fetcher) Register(cfg *updates.Config, proxy string) error {
+	if f.reg.Offline() {
+		return nil
+	}
+	cl, err := fetch.New(fetch.Config{Class: fetch.ClassCatalog, Hosts: Hosts(f.reg), Proxy: proxy})
+	if err != nil {
+		return err
+	}
+	if cfg.Fetchers == nil {
+		cfg.Fetchers = map[updates.Class]updates.FetchFunc{}
+	}
+	cfg.Fetchers[updates.ClassFilters] = f.Func(source.ClassFilters)
+	cfg.Fetchers[updates.ClassServices] = f.Func(source.ClassServices)
+	// The hosts of the registry go to the fetch client's catalogue class, which the engine builds from Config.Catalog.
+	cfg.Catalog = cl
+	return nil
+}

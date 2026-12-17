@@ -107,6 +107,9 @@ func Lab() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// The sources are announced only so that the importer and the fixture can read them (Fetchable). A lab panel takes its catalogue from
+	// bundles, so the engine must register no fetch function on this registry (fetcher.Register).
+	r.MarkOffline()
 	return r, nil
 }
 

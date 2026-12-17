@@ -109,18 +109,11 @@ func wireCatalog(ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Lo
 		return nil, err
 	}
 	ucfg.Importers = append(ucfg.Importers, cat.Importer(source.ClassFilters), cat.Importer(source.ClassServices))
-	if ucfg.Fetchers == nil {
-		ucfg.Fetchers = map[updates.Class]updates.FetchFunc{}
-	}
-	ucfg.Fetchers[updates.ClassFilters] = f.Func(source.ClassFilters)
-	ucfg.Fetchers[updates.ClassServices] = f.Func(source.ClassServices)
 	ucfg.Steppers = append(ucfg.Steppers, cat.Stepper())
-	// The hosts of the registry go to the fetch client's catalogue class, which the engine builds from Config.Catalog.
-	cl, err := fetch.New(fetch.Config{Class: fetch.ClassCatalog, Hosts: fetcher.Hosts(reg), Proxy: proxy})
-	if err != nil {
+	// The fetch functions and the fetch client; a lab registry gets none (fetcher.Register).
+	if err := f.Register(ucfg, proxy); err != nil {
 		return nil, err
 	}
-	ucfg.Catalog = cl
 	var checks func(context.Context) error
 	if resolver != nil {
 		checks = cat.RunChecks // the daily domain checks of 8.5, a loop of their own beside the engine
