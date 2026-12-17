@@ -98,6 +98,7 @@ func bundleImpHostAt(t *testing.T, k *installKit, nodeFloor uint64, trustDir, in
 	var calls []bundleImpChown
 	return BundleImportConfig{
 		TrustDir: trustDir, InboxDir: inbox, Now: func() time.Time { return installNow },
+		Space: bundleImpRoomy,
 		ChownFile: func(f *os.File, uid, gid int) error {
 			calls = append(calls, bundleImpChown{filepath.Base(f.Name()), uid, gid})
 			return nil
@@ -523,5 +524,52 @@ func TestBundleImportTestBuilderMakesWhatReadArchiveReads(t *testing.T) {
 		func(string, uint64) (io.WriteCloser, error) { return bundleDiscard{}, nil })
 	if err != nil || m.Version != ver {
 		t.Fatalf("%v %v", m, err)
+	}
+}
+
+// bundleImpRoomy is a disk of 2 TiB with 1 TiB free, so a test never depends on the free space of the machine it runs on.
+func bundleImpRoomy(string) (free, total uint64, err error) { return 1 << 40, 1 << 41, nil }
+
+// The copy is root's, and root may write into the blocks ext4 keeps back from everyone else: the room is asked before the copy, by the
+// rule of the worker (the size and 10 percent of the filesystem, as a writer who is not root sees it).
+func TestBundleImportRefusesWithoutRoomBeforeCopying(t *testing.T) {
+	k := newInstallKit(t)
+	created, expires, ver := bundleImpNow()
+	p := bundleImpBuild(t, k, signv1.Kind_KIND_NODE, ver, created, expires, nil)
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name         string
+		free, total  uint64
+		spaceErr     error
+		wantImported bool
+	}{
+		{"exactly the size and 10 percent", uint64(st.Size()) + 1000, 10000, nil, true},
+		{"one byte short", uint64(st.Size()) + 999, 10000, nil, false},
+		{"a disk with nothing free", 0, 1 << 41, nil, false},
+		{"a disk that cannot be read", 1 << 40, 1 << 41, errors.New("statfs failed"), false},
+		{"a disk that reports no blocks", 1 << 40, 0, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, calls := bundleImpHost(t, k, ver)
+			cfg.Space = func(string) (uint64, uint64, error) { return tc.free, tc.total, tc.spaceErr }
+			_, err := cfg.Import(context.Background(), p)
+			got := bundleImpInbox(t, cfg)
+			if tc.wantImported {
+				if err != nil || len(got) != 1 {
+					t.Fatalf("err %v, inbox %v", err, got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "not enough free space") {
+				t.Fatalf("err %v, want the free-space refusal", err)
+			}
+			if len(got) != 0 || len(*calls) != 0 {
+				t.Errorf("a refused import touched the inbox %v or chowned %d", got, len(*calls))
+			}
+		})
 	}
 }

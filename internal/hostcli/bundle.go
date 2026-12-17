@@ -3,7 +3,6 @@ package hostcli
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,13 +29,13 @@ func bundleImpInboxDir(srv string) string {
 	return filepath.Join(srv, "inbox")
 }
 
-// bundleImpConfig is the import of this run. e.Ops.Chown is the one seam of a test that does not run as root; it is a path-based chown
-// that the real host never sets (the real one is the fchown on the open handle, which no name can redirect), so it is read here for
-// the command and not for the install.
+// bundleImpConfig is the import of this run. The chown is the fchown of hostops on the open handle. It is never adapted from the
+// path-based Ops.Chown of the install: the inbox belongs to a container user, who could swap the name for a link before a chown by name.
+// A test that is not root changes the config through e.BundleImport.
 func bundleImpConfig(e Env) hostops.BundleImportConfig {
 	c := hostops.BundleImportConfig{TrustDir: e.TrustDir, InboxDir: bundleImpInboxDir(e.Ops.Paths.Srv), Now: e.Now}
-	if chown := e.Ops.Chown; chown != nil {
-		c.ChownFile = func(f *os.File, uid, gid int) error { return chown(f.Name(), uid, gid) }
+	if e.BundleImport != nil {
+		e.BundleImport(&c)
 	}
 	return c
 }

@@ -73,6 +73,10 @@ type Env struct {
 	// replaces one. ImportBundle, the import of 6.2 in this process, is O3b's: while it is nil, `install` ends at step 6 with ExitNotBuilt.
 	Ops hostops.InstallEnv
 
+	// BundleImport adjusts the config of `bundle verify` and `bundle import` before it runs. It is for a test (the chown of a user that is
+	// not root, a full disk); nil is the real host.
+	BundleImport func(*hostops.BundleImportConfig)
+
 	// AllowLab lets a root with the lab keys be installed: a lab build only.
 	AllowLab bool
 

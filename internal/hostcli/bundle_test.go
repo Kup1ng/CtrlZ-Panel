@@ -39,6 +39,7 @@ type bundleImpHost struct {
 	restore        string
 	keys           []ed25519.PrivateKey
 	chowned        []string
+	free           uint64 // the free bytes the disk reports to the import
 	stdout, stderr bytes.Buffer
 	asRoot         bool
 	version        uint64
@@ -49,7 +50,7 @@ type bundleImpHost struct {
 func newBundleImpHost(t *testing.T) *bundleImpHost {
 	t.Helper()
 	d := t.TempDir()
-	h := &bundleImpHost{t: t, trustDir: filepath.Join(d, "trust"), srv: filepath.Join(d, "srv"), lock: filepath.Join(d, "lock"), restore: filepath.Join(d, "restore.json"), asRoot: true}
+	h := &bundleImpHost{t: t, trustDir: filepath.Join(d, "trust"), srv: filepath.Join(d, "srv"), lock: filepath.Join(d, "lock"), restore: filepath.Join(d, "restore.json"), asRoot: true, free: 1 << 40}
 	h.inbox = filepath.Join(h.srv, "inbox")
 	for _, p := range []string{h.trustDir, h.inbox} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
@@ -129,10 +130,14 @@ func (h *bundleImpHost) env() Env {
 		RestorePath: h.restore, LockWait: 150 * time.Millisecond,
 	}
 	e.Ops.Paths.Srv = h.srv
-	// The seam of a test that is not root: it sees the name of the handle's file and changes nothing.
-	e.Ops.Chown = func(name string, uid, gid int) error {
-		h.chowned = append(h.chowned, fmt.Sprintf("%s %d:%d", filepath.Base(name), uid, gid))
-		return nil
+	// The seam of a test that is not root: it sees the handle's file and changes nothing. The disk is a roomy one, so no test depends on
+	// the machine's free space.
+	e.BundleImport = func(c *hostops.BundleImportConfig) {
+		c.ChownFile = func(f *os.File, uid, gid int) error {
+			h.chowned = append(h.chowned, fmt.Sprintf("%s %d:%d", filepath.Base(f.Name()), uid, gid))
+			return nil
+		}
+		c.Space = h.space
 	}
 	return e
 }
@@ -235,10 +240,28 @@ func TestBundleImpSeamWorksOnTheInstallPaths(t *testing.T) {
 			t.Errorf("a .part was left: %s", n)
 		}
 	}
+	if err != nil && strings.Contains(err.Error(), "not enough free space") {
+		t.Skip("the disk of this machine has less than 10 percent free: the paths are not what is under test")
+	}
 	if err != nil && !strings.Contains(err.Error(), "handed to the worker") {
 		t.Errorf("error %v", err)
 	}
 	if err == nil && len(h.inboxNames()) != 1 {
 		t.Errorf("inbox %v", h.inboxNames())
+	}
+}
+
+// space is the Space seam of the import: a disk of 2 TiB with h.free bytes free.
+func (h *bundleImpHost) space(string) (free, total uint64, err error) { return h.free, 1 << 41, nil }
+
+// The chown of the command is the fchown on the open handle. Ops.Chown is the install's path-based chown: if it ever reached the
+// import, root would chown by name a file in a directory the worker's user controls, and a link put at that name would be followed.
+func TestBundleImportConfigNeverTakesTheChownByName(t *testing.T) {
+	h := newBundleImpHost(t)
+	e := Env{TrustDir: h.trustDir}
+	e.Ops.Paths.Srv = h.srv
+	e.Ops.Chown = func(string, int, int) error { t.Error("the path-based chown was called"); return nil }
+	if c := bundleImpConfig(e); c.ChownFile != nil {
+		t.Error("the import config took a chown from Ops.Chown; only the open handle may be chowned")
 	}
 }

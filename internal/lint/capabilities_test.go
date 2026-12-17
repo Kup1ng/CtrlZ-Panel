@@ -335,7 +335,7 @@ var osMembers = map[string][]string{
 	"internal/hostlock":  {"ErrNotExist", "File", "Lstat", "ModeSymlink", "O_CREATE", "O_RDWR", "Open", "OpenFile"},                                        // /run/ctrlz-host.lock opened or created (listed in openExistingDirs), and restore.json read
 	// The host tool of package O10 (p6-ops 9.3 to 9.5, 9.7): it runs as root and writes the host itself. hostops is the install, the firewall apply, the units and doctor, over
 	// scratch paths in tests; hostexec is the closed list of programs it may start. Every write is a temp file and a rename or an exclusive create, and a link is never followed.
-	"internal/hostops": {"Chmod", "Chown", "ErrExist", "ErrNotExist", "File", "FileInfo", "FileMode", "Lstat", "MkdirAll", "MkdirTemp", "ModePerm", "ModeSetgid", "ModeSymlink", "O_CREATE", "O_EXCL", "O_WRONLY", "Open", "OpenFile", "OpenRoot", "ReadDir", "ReadFile", "Readlink", "Remove", "RemoveAll", "Rename", "Stat", "Symlink"},
+	"internal/hostops": {"Chmod", "Chown", "ErrExist", "ErrNotExist", "File", "FileInfo", "FileMode", "Lstat", "MkdirAll", "MkdirTemp", "ModePerm", "ModeSetgid", "ModeSymlink", "O_CREATE", "O_EXCL", "O_RDONLY", "O_WRONLY", "Open", "OpenFile", "OpenRoot", "ReadDir", "ReadFile", "Readlink", "Remove", "RemoveAll", "Rename", "Stat", "Symlink"},
 	// The backup of package A5 (p7-admin-ops 9): the repository, its catalog, the off-site pull and the restore. Every object is written to a temporary name and renamed, an object is never overwritten, and a tar from the repository is extracted only into an os.Root.
 	"internal/hostops/catalog": {"FileMode", "O_APPEND", "O_CREATE", "O_RDONLY", "O_RDWR", "O_WRONLY", "Open", "OpenRoot", "ReadDir", "Root"},                                                                                                                                          // the monthly catalog files: appended whole lines, a tail read, the directory listing
 	"internal/hostops/backup":  {"Chmod", "Chown", "DirEntry", "ErrNotExist", "FileMode", "Lstat", "MkdirAll", "ModeSetgid", "O_CREATE", "O_EXCL", "O_RDONLY", "O_WRONLY", "Open", "OpenFile", "OpenRoot", "ReadDir", "ReadFile", "Remove", "RemoveAll", "Rename", "SameFile", "Stat"}, // objects by temp file and rename, the walarchive queue, the pull account's ack file
@@ -362,9 +362,9 @@ var syscallMembers = map[string][]string{
 	"internal/hub/hubingest":       {"Statfs", "Statfs_t"},                                                    // the free part of the volume the write-ahead logs live on: 10 percent of it stays free (5.3)
 	"internal/fetch":               {"RawConn"},                                                               // the type of the dialer's Control hook, which judges the address a socket is about to connect to (p6-ops 6.5); it calls nothing on the connection
 
-	"internal/hostlock": {"EWOULDBLOCK", "Flock", "LOCK_EX", "LOCK_NB"}, // the exclusive non-blocking flock of /run/ctrlz-host.lock (p6-ops 9.7)
-	"internal/hostops":  {"Stat_t", "Statfs", "Statfs_t", "Umask"},      // Umask: the install unpacks with 022 (p6-ops 9.3 step 2); the owner of a file for doctor, the free space under /srv/ctrlz for install and doctor, and the volume of the install (p6-ops 9.3, 9.4)
-	"cmd/ctrlz-host":    {"SIGTERM"},                                    // the stop signal of the host tool
+	"internal/hostlock": {"EWOULDBLOCK", "Flock", "LOCK_EX", "LOCK_NB"},                        // the exclusive non-blocking flock of /run/ctrlz-host.lock (p6-ops 9.7)
+	"internal/hostops":  {"O_NOFOLLOW", "O_NONBLOCK", "Stat_t", "Statfs", "Statfs_t", "Umask"}, // O_NOFOLLOW and O_NONBLOCK: the flags of the bundle import (p6-ops 6.2 item 1): no final symlink for the file root makes in the worker-owned inbox, and a FIFO named as the bundle cannot hang the open. Umask: the install unpacks with 022 (p6-ops 9.3 step 2); the owner of a file for doctor, the free space under /srv/ctrlz for install and doctor, and the volume of the install (p6-ops 9.3, 9.4)
+	"cmd/ctrlz-host":    {"SIGTERM"},                                                           // the stop signal of the host tool
 
 	"internal/adminapi": {"Statfs", "Statfs_t"}, // the free part of the filesystem the upload inbox lives on: an upload is refused when it would not leave a tenth of it free (p6-ops 6.2 item 3, 10.1)
 }

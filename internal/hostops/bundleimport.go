@@ -18,6 +18,7 @@ import (
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -33,17 +34,23 @@ import (
 // BundleInboxUID is the owner the inbox file is handed to: the uid and gid of the worker (3.3: /srv/ctrlz/inbox is 65532).
 const BundleInboxUID = serviceUID
 
+// BundleChownFunc hands an open file to a user. It acts on the handle, never on a name.
+type BundleChownFunc func(f *os.File, uid, gid int) error
+
 // BundleImportConfig is what the import reads. The zero value of every seam is the real host.
 type BundleImportConfig struct {
 	// TrustDir is /etc/ctrlz/trust: root.json and versions.json.
 	TrustDir string
 	// InboxDir is /srv/ctrlz/inbox.
 	InboxDir string
-	// Now is the clock of the freshness check.
+	// Now is the clock of the freshness check; nil is the application clock.
 	Now func() time.Time
+	// Space is the free and the total bytes of the filesystem of a path, as a non-root writer sees them (Bavail); nil is DiskUsage.
+	// A field so that a test can fill a disk.
+	Space func(path string) (free, total uint64, err error)
 	// ChownFile hands the file to the worker. It acts on the open handle (fchown) and never on a name the worker could have swapped for
 	// a link. A test that does not run as root gives its own.
-	ChownFile func(f *os.File, uid, gid int) error
+	ChownFile BundleChownFunc
 	// betweenPasses runs after the check and before the copy. It is for a test that changes the source there; the real host leaves it nil.
 	betweenPasses func()
 }
@@ -116,8 +123,22 @@ func (c bundleCtxReader) Read(p []byte) (int, error) {
 
 // bundleOpenSource opens the file the operator names. It may be a link (the operator chose it, and its bytes are verified), but not a
 // FIFO or a device: a FIFO would hang the open or the read, and neither is a file.
+//
+// The open goes through an os.Root of the directory that holds the resolved file, not through os.OpenFile: the capability ban lets
+// os.OpenFile open an existing file only for a directory that lists a reason, and a flag it cannot read as os.O_* constants is refused,
+// while O_NONBLOCK is not an os constant. The link is resolved first, so Root sees a real name; a name swapped for a link after that
+// is refused by the Root rather than followed.
 func bundleOpenSource(file string) (*os.File, int64, error) {
-	f, err := os.OpenFile(file, os.O_RDONLY|bundleImpNonBlock, 0)
+	real, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return nil, 0, errors.New("the bundle file is not readable")
+	}
+	dir, err := os.OpenRoot(filepath.Dir(real))
+	if err != nil {
+		return nil, 0, errors.New("the bundle file is not readable")
+	}
+	defer dir.Close()
+	f, err := dir.OpenFile(filepath.Base(real), os.O_RDONLY|bundleImpNonBlock, 0)
 	if err != nil {
 		return nil, 0, errors.New("the bundle file is not readable")
 	}
@@ -140,7 +161,7 @@ func (c BundleImportConfig) verifyPass(ctx context.Context, src io.Reader, forIm
 	if err != nil {
 		return nil, errors.New("versions.json cannot be read")
 	}
-	now := time.Now
+	now := appclock.Now
 	if c.Now != nil {
 		now = c.Now
 	}
@@ -297,6 +318,9 @@ func (c BundleImportConfig) Import(ctx context.Context, file string) (*BundleImp
 		return nil, errors.New("the inbox cannot be opened")
 	}
 	defer in.Close()
+	if !c.roomFor(size) {
+		return nil, errors.New("not enough free space for this bundle: nothing was copied")
+	}
 	part := uuid.NewString() + ".part"
 	f, err := in.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL|bundleImpNoFollow, 0o600)
 	if err != nil {
@@ -341,7 +365,8 @@ func (c BundleImportConfig) Import(ctx context.Context, file string) (*BundleImp
 	}
 	// Best effort: the rename survives a power loss only once the directory is on disk, and a lost file is imported again by the
 	// next run. Some platforms cannot flush a directory handle.
-	if d, err := in.Open("."); err == nil {
+	// The directory is opened by name, not through the Root: the keyring lint cannot type a selector Open on a Root. Only a sync runs on it.
+	if d, err := os.Open(c.InboxDir); err == nil {
 		_ = d.Sync()
 		_ = d.Close()
 	}
@@ -355,4 +380,20 @@ func (c BundleImportConfig) InstallSeam() func(ctx context.Context, file string)
 		_, err := c.Import(ctx, file)
 		return err
 	}
+}
+
+// roomFor is the rule of 6.2 item 3, asked before a byte is copied: the size of the file and 10 percent of the filesystem must be free to
+// a writer that is not root. Root may write into the reserved blocks of ext4, so a root copy that only fails on ENOSPC would run on after
+// Postgres, ClickHouse and the worker already fail, and a file that fits there stays in the inbox as no_space for a day. The worker asks
+// the same question again when it stages the file. An unreadable filesystem answers no.
+func (c BundleImportConfig) roomFor(size int64) bool {
+	space := c.Space
+	if space == nil {
+		space = DiskUsage
+	}
+	free, total, err := space(c.InboxDir)
+	if err != nil || total == 0 || size < 0 {
+		return false
+	}
+	return free >= uint64(size)+total/10
 }

@@ -84,3 +84,14 @@ func TestBundleImportEndsWithRestoreOpenWhileARestoreIsOpen(t *testing.T) {
 		t.Error("an import ran over an open restore")
 	}
 }
+
+func TestBundleImportRefusesWhenTheDiskLacksRoom(t *testing.T) {
+	h := newBundleImpHost(t)
+	h.free = 1 << 20 // below 10 percent of the 2 TiB filesystem
+	if code := h.call("import", h.bundle(signv1.Kind_KIND_NODE)); code != ExitFailed {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stderr.String(), "not enough free space") || len(h.inboxNames()) != 0 || len(h.chowned) != 0 {
+		t.Errorf("stderr %q, inbox %v, chown %v", h.stderr.String(), h.inboxNames(), h.chowned)
+	}
+}
