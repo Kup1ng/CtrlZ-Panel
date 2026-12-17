@@ -3,10 +3,13 @@ package app_test
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
 // The update engine of the worker is configured by three directories that come together, and by two optional files (p6-ops 3.3).
@@ -131,5 +134,41 @@ func TestWorkerRegistersTheCatalogImportersOnlyWithItsDirectory(t *testing.T) {
 		if st, err := os.Stat(filepath.Join(tree, sub)); err != nil || !st.IsDir() {
 			t.Errorf("%s was not made under the catalogue directory: %v", sub, err)
 		}
+	}
+}
+
+// The worker puts the catalogue fetch functions and client on the engine only through fetcher.Register, which gives nothing for an offline registry
+// (p6-catalog 13.2 item 6). The lab registry is offline and the shipped one is not, so one assertion reads both builds: a worker built with the lab tag
+// that goes back to setting the fetchers inline would fetch fixture.ctrlz.invalid on schedule and record a failed class on a healthy lab
+// (LABCAT-r3-3). A release build is the control: the same call must register both classes and the client, so the lab side is not an empty test.
+func TestWorkerRegistersCatalogFetchesOnlyForAnOnlineRegistry(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	if err := os.WriteFile(pw, []byte("pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{"CTRLZ_DB_HOST": "db", "CTRLZ_DB_PASSWORD_FILE": pw, "CTRLZ_BUNDLES_DIR": dir, "CTRLZ_INBOX_DIR": dir, "CTRLZ_TRUST_DIR": dir,
+		"CTRLZ_CATALOG_DIR": filepath.Join(dir, "catalog")}
+	cfg, err := app.LoadConfig(app.RoleWorker, env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := source.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes, client, err := app.WireCatalogForTest(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.Offline() {
+		if len(classes) != 0 || client {
+			t.Fatalf("an offline registry got fetch functions %v (client %v): the engine would try its sources on schedule", classes, client)
+		}
+		return
+	}
+	sort.Slice(classes, func(i, j int) bool { return classes[i] < classes[j] })
+	if len(classes) != 2 || classes[0] != updates.ClassFilters || classes[1] != updates.ClassServices || !client {
+		t.Fatalf("an online registry got fetch functions %v (client %v), want filters and services and the client", classes, client)
 	}
 }

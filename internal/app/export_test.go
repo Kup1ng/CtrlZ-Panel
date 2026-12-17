@@ -34,3 +34,18 @@ var NewUpdatesForTest = func(cfg Config, st *store.Store, log *slog.Logger) (*up
 	e, _, err := newUpdates(cfg, st, log, nil)
 	return e, err
 }
+
+// WireCatalogForTest runs wireCatalog on an empty engine configuration, with no database (the importer only holds the store until its first use) and
+// the resolver of a worker without domain checks, and returns what it put on the configuration: the fetch functions of the classes and whether the
+// catalogue fetch client was set. A test holds with it that the lab registry makes the worker register no fetch (LABCAT-r3-3), which no engine
+// built from the result could show, since the engine keeps both private.
+var WireCatalogForTest = func(cfg Config) (classes []updates.Class, client bool, err error) {
+	var ucfg updates.Config
+	if _, err = wireCatalog(&ucfg, cfg, nil, discardLog(), nil, ""); err != nil {
+		return nil, false, err
+	}
+	for c := range ucfg.Fetchers {
+		classes = append(classes, c)
+	}
+	return classes, ucfg.Catalog != nil, nil
+}

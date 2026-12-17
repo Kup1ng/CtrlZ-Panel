@@ -768,7 +768,7 @@ func errDiskFull() error { return syscall.ENOSPC }
 // (not geoip, which has no importer here) and the fetch client of the catalogue class with the hosts of the registry. It does nothing for
 // an offline registry (the lab overlay). That registry announces its sources so that the importer and the offline fixture can read them,
 // but its host never resolves, so a fetch function registered on it would make the engine try every source on schedule and record a
-// failed class on a healthy lab (p6-catalog 13.2: a lab fetch never happens). Without a fetch function and a client the classes have no
+// failed class on a healthy lab (p6-catalog 13.2 item 6: a lab panel never fetches). Without a fetch function and a client the classes have no
 // source, and the engine makes no try and records none. `ctrlz-release` does not come through here, so the fixture is still fetched, through
 // its fake client.
 func (f *Fetcher) Register(cfg *updates.Config, proxy string) error {
