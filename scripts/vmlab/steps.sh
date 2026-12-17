@@ -311,8 +311,7 @@ step_listeners() {
     for port in 53 443 853; do printf '%s\tudp\t%s\t%s\n' "$n" "${DNS_IP[$n]}" "$port" | out_append listeners/expect.tsv; done
     # P4b's listeners on PROXY_IP are 80 and 443 (internal/proxy binds both, Ports defaulting to the logical port); the Xray slots
     # listen on loopback only, so the scan from the client must find these two and nothing else on that address.
-    printf '%s	tcp	%s	80
-' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
+    printf '%s\ttcp\t%s\t80\n' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
     printf '%s\ttcp\t%s\t443\n' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
     vms "$n" <<'EOF' | out_put "listeners/$n.ss"
 ss -lntuH

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests hold the lab script to what the judge and the spec rely on. They run bash on the script's refusing paths, which
@@ -89,7 +90,7 @@ func TestScriptHoldsTheImageToItsHash(t *testing.T) {
 		return map[string]string{
 			"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(tmp, "out")),
 			"VMLAB_WORK": filepath.ToSlash(filepath.Join(tmp, "work")), "VMLAB_IMAGE_FILE": filepath.ToSlash(img),
-			"VMLAB_IMAGE_SHA256": sha, "VMLAB_IMAGE_URL": url,
+			"VMLAB_IMAGE_SHA256": sha, "VMLAB_IMAGE_URL": url, "RELEASE_ANNOUNCED": announcedCloudImage(t, tmp, "2020-01-01"),
 		}
 	}
 	for _, tc := range []struct {
@@ -486,5 +487,191 @@ func TestJqProgramsOfTheLabUseOnlyJqEscapes(t *testing.T) {
 	}
 	if seen < 5 {
 		t.Fatalf("only %d jq programs found in the lab scripts; the scan no longer reads them", seen)
+	}
+}
+
+// announcedCloudImage writes an announced.tsv of its own with the one row vmlab.sh reads, so a test never depends on the day the
+// orchestrator has written (or not yet) in tools/release/announced.tsv. An empty day is an announcement that was never made.
+func announcedCloudImage(t *testing.T, dir, day string) string {
+	t.Helper()
+	p := filepath.Join(dir, "announced-"+strings.NewReplacer(":", "_", "/", "_").Replace(t.Name())+day+".tsv")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("cloud-image\twhat\tsource\t600 MB\t"+day+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(p)
+}
+
+// LAB-r1-1: `vmlab.sh image` and `run` download the cloud image, so they stop with 70 until its row has a day, whether the image
+// comes from the network or from a file already on disk, and before any hash or URL check (fixed rule 4).
+func TestScriptStopsAtTheCloudImageAnnouncement(t *testing.T) {
+	tmp := t.TempDir()
+	img := filepath.Join(tmp, "image")
+	if err := os.WriteFile(img, []byte("not really an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("not really an image"))
+	good := hex.EncodeToString(sum[:])
+	future := time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")
+	for _, tc := range []struct{ name, day, file string }{
+		{"no day, image on disk", "", filepath.ToSlash(img)},
+		{"no day, from the network", "", ""},
+		{"a day in the future", future, filepath.ToSlash(img)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{
+				"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(tmp, "out")),
+				"VMLAB_WORK": filepath.ToSlash(filepath.Join(tmp, "work")), "VMLAB_IMAGE_FILE": tc.file,
+				"VMLAB_IMAGE_SHA256": good, "VMLAB_IMAGE_URL": datedImage, "VMLAB_RELEASE_DIR": filepath.ToSlash(tmp),
+				"RELEASE_ANNOUNCED": announcedCloudImage(t, tmp, tc.day),
+				// A curl that fails the test loudly if the gate lets the script reach the network.
+				"PATH": stubCurlDir(t, tmp) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			}
+			for _, cmd := range []string{"image", "run"} {
+				_, se, code := runScript(t, env, cmd)
+				if code != 70 || !strings.Contains(se, "cloud-image") {
+					t.Fatalf("%s: code %d, stderr %q, want exit 70 naming cloud-image", cmd, code, se)
+				}
+				if _, err := os.Stat(filepath.Join(tmp, "work", "base.img")); err == nil {
+					t.Fatalf("%s: an image was placed in the work directory before the announcement", cmd)
+				}
+			}
+		})
+	}
+}
+
+func stubCurlDir(t *testing.T, tmp string) string {
+	t.Helper()
+	d := filepath.Join(tmp, "stubbin")
+	writeExec(t, filepath.Join(d, "curl"), "#!/bin/sh\necho 'curl was called before the announcement' >&2\nexit 99\n")
+	return filepath.ToSlash(d)
+}
+
+// LAB-r1-5: the FIRST-RUN fixes of steps.sh were made by reading the code, and only a real four-VM run would show a regression. These
+// tests source steps.sh over stubs for ssh and the API and check what the steps write and ask.
+const stepsPrelude = `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+log() { :; }
+`
+
+// The expectation table the listener scan is judged against lists, for each node, its five DNS listeners and both TCP ports of the
+// proxy (80 and 443), each row of exactly four tab-separated fields (a literal newline inside a printf format once split a row).
+func TestListenerExpectationsHoldBothProxyPorts(t *testing.T) {
+	_, _, outDir := runBash(t, stepsPrelude+`
+mkdir -p "$OUT/listeners"
+vms() { cat >/dev/null; }
+vm() { :; }
+step_listeners
+`)
+	b, err := os.ReadFile(filepath.Join(outDir, "listeners", "expect.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, r := range tsvRows(string(b)) {
+		if len(r) != 4 {
+			t.Fatalf("a row of expect.tsv has %d fields, want 4: %q", len(r), r)
+		}
+		have[strings.Join(r, "|")] = true
+	}
+	for _, n := range []string{"node1", "node2"} {
+		ip := map[string]string{"node1": "10.77.0.211", "node2": "10.77.0.212"}[n]
+		for _, p := range []string{"80", "443"} {
+			if !have[n+"|tcp|"+ip+"|"+p] {
+				t.Errorf("expect.tsv has no row for %s tcp %s:%s (rows: %q)", n, ip, p, string(b))
+			}
+		}
+	}
+	if len(have) != 2*(4+3+2) {
+		t.Errorf("expect.tsv holds %d rows, want 18: %q", len(have), string(b))
+	}
+}
+
+// The node has no ctrlz-node unit: after a reboot its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy.
+func TestRebootChecksTheUnitsANodeRuns(t *testing.T) {
+	out, _, outDir := runBash(t, stepsPrelude+`
+BOOTS=0
+vm() {
+  local r=$1; shift
+  case "$*" in
+    "cat /proc/sys/kernel/random/boot_id") BOOTS=$((BOOTS+1)); echo "boot-$r-$BOOTS" ;;
+    *systemctl\ is-active*) echo "UNITS $r: $*" >&2 ;;
+  esac
+  return 0
+}
+sleep() { :; }
+wait_ssh() { :; }
+panel_healthy() { echo 1; }
+admin_session() { :; }
+put_client_tools() { :; }
+fetch_zone_ca() { :; }
+probe_one() { :; }
+step_reboot
+cat "$OUT/reboot.tsv"
+`)
+	if !strings.Contains(out, "UNITS node1:") || !strings.Contains(out, "ctrlz-agent ctrlz-dns ctrlz-proxy") {
+		t.Errorf("the node check does not ask for ctrlz-agent, ctrlz-dns and ctrlz-proxy: %q", out)
+	}
+	if strings.Contains(out, "ctrlz-node") {
+		t.Errorf("the node check asks for a ctrlz-node unit, which does not exist: %q", out)
+	}
+	rows := tsvRows(mustRead(t, filepath.Join(outDir, "reboot.tsv")))
+	if len(rows) != 4 {
+		t.Fatalf("reboot.tsv has %d rows, want 4", len(rows))
+	}
+	for _, r := range rows {
+		if len(r) != 5 || r[4] != "1" {
+			t.Errorf("the row of %v is not a success with five fields", r)
+		}
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// root.json is protojson, so its uint64 version is a JSON string: the panel's read goes through python3 int() and the node's through
+// jq tonumber. A plain `.version` print would hand the rotation step a string it cannot compare.
+func TestRootVersionIsReadAsANumberFromAStringVersion(t *testing.T) {
+	steps := mustRead(t, filepath.Join(scriptDir(t), "steps.sh"))
+	i := strings.Index(steps, "root_version_of() {")
+	j := strings.Index(steps, "step_root_rotation() {")
+	if i < 0 || j < i {
+		t.Fatal("root_version_of is not where the test looks for it")
+	}
+	body := steps[i:j]
+	for _, want := range []string{"python3", "int(json.load", "tonumber"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("root_version_of does not hold %q", want)
+		}
+	}
+	// With jq on the machine the node branch is run as well, over the string the panel's API returns.
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Logf("jq is not installed here; the node branch was checked by its text only")
+		return
+	}
+	out, _, _ := runBash(t, stepsPrelude+`
+api() { echo '{"root_version":"2"}'; }
+state_get() { echo nid; }
+echo "v=$(root_version_of node1)"
+`)
+	if !strings.Contains(out, "v=2") {
+		t.Errorf("a root version \"2\" was read as %q", out)
+	}
+}
+
+// The enrolment fingerprint is the field key_fingerprint of NodeEnrollmentRow, not fingerprint.
+func TestEnrolmentReadsKeyFingerprint(t *testing.T) {
+	steps := mustRead(t, filepath.Join(scriptDir(t), "steps.sh"))
+	if !strings.Contains(steps, "select(.id==$id) | .key_fingerprint // empty") {
+		t.Error("enrol_node does not read key_fingerprint of the enrolment record")
 	}
 }

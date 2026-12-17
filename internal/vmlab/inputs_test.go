@@ -109,7 +109,7 @@ var requireCall = regexp.MustCompile(`announced_require\s+"\$ANNOUNCED"\s+([a-z0
 // to a script without a row, or a row nobody reads, shows here and not in the first real run.
 func TestEveryDownloadRowIsGatedByAScript(t *testing.T) {
 	text := ""
-	for _, f := range []string{"scripts/vmlab/lab-inputs.sh", "scripts/release-debs.sh"} {
+	for _, f := range []string{"scripts/vmlab/lab-inputs.sh", "scripts/release-debs.sh", "scripts/vmlab/vmlab.sh"} {
 		b, err := os.ReadFile(repoPath(t, filepath.FromSlash(f)))
 		if err != nil {
 			t.Fatal(err)
@@ -146,6 +146,13 @@ func TestEveryDownloadRowIsGatedByAScript(t *testing.T) {
 	i := strings.Index(string(inputs), "do_build() {")
 	if i < 0 || !strings.HasPrefix(strings.TrimLeft(string(inputs)[i+len("do_build() {"):], " \n"), "do_gate") {
 		t.Error("do_build does not start with do_gate")
+	}
+	// vmlab.sh downloads the cloud image in fetch_image, reached by `image` and `run` without lab-inputs.sh (LAB-r1-1): the gate
+	// stands before everything else in it, the on-disk branch included.
+	vm, _ := os.ReadFile(repoPath(t, "scripts", "vmlab", "vmlab.sh"))
+	j := strings.Index(string(vm), "fetch_image() {")
+	if j < 0 || !strings.Contains(strings.SplitN(string(vm)[j:], "[[ $want", 2)[0], `announced_require "$ANNOUNCED" cloud-image`) {
+		t.Error("fetch_image does not call announced_require for cloud-image before it checks or downloads anything")
 	}
 }
 
@@ -278,7 +285,7 @@ case $me in
           panel) b=$(opt bundles "$@"); ls "$b" >"$FAKE_TREE"; d=$(opt out "$@"); mkdir -p "$d"; echo '{}' >"$d.manifest.unsigned.json" ;;
           *) exit 9 ;;
         esac ;;
-      pack) echo p >"$(opt out "$@")" ;;
+      pack) [ -z "${FAKE_PACK_FAIL:-}" ] || { echo "pack refused" >&2; exit 5; }; echo p >"$(opt out "$@")" ;;
       *) exit 9 ;;
     esac ;;
   mkreserved) echo m >"$(opt out "$@")" ;;
@@ -290,6 +297,15 @@ type labRelease struct {
 }
 
 func newLabRelease(t *testing.T) labRelease {
+	l, r := buildLabRelease(t, nil)
+	if r.code != 0 {
+		t.Fatalf("lab-release.sh build: exit %d\n%s", r.code, r.stderr)
+	}
+	return l
+}
+
+// buildLabRelease runs lab-release.sh build over the fake tools and returns what it did; extra is added to the environment.
+func buildLabRelease(t *testing.T, extra []string) (labRelease, bashRun) {
 	t.Helper()
 	tmp := t.TempDir()
 	l := labRelease{
@@ -324,12 +340,9 @@ func newLabRelease(t *testing.T) labRelease {
 			"prebuilt/node.manifest.unsigned.json": "{}", "prebuilt/node-next.manifest.unsigned.json": "{}",
 			"prebuilt/xray.manifest.unsigned.json": "{}", "prebuilt/xray-next.manifest.unsigned.json": "{}",
 		})
-	r := runBashFile(t, []string{"FAKE_LOG=" + l.log, "FAKE_TREE=" + l.tree, "VMLAB_INPUTS=" + l.inputs, "TMPDIR=" + tmp},
+	r := runBashFile(t, append([]string{"FAKE_LOG=" + l.log, "FAKE_TREE=" + l.tree, "VMLAB_INPUTS=" + l.inputs, "TMPDIR=" + tmp}, extra...),
 		repoPath(t, "scripts", "vmlab", "lab-release.sh"), "build", "--out", l.rel, "--host-pubs", pubs)
-	if r.code != 0 {
-		t.Fatalf("lab-release.sh build: exit %d\n%s", r.code, r.stderr)
-	}
-	return l
+	return l, r
 }
 
 func (l labRelease) names(t *testing.T, dir string) []string {
@@ -474,5 +487,44 @@ func TestLabReleaseSignsTheReservedKindsWithTheirOwnRole(t *testing.T) {
 	}
 	if strings.Count(images, "--key ") != 2 || !strings.Contains(images, "root-1.key") || !strings.Contains(images, "root-2.key") {
 		t.Errorf("images is signed with %q, want root keys 1 and 2", images)
+	}
+}
+
+// LAB-r1-2: make_bundle and make_named run inside $(...), where bash ignores errexit. A pack that refuses must still stop the build
+// with a message, not leave a bundle missing for the later import step to find after the machines are up.
+func TestLabReleaseStopsWhenAPackFails(t *testing.T) {
+	_, r := buildLabRelease(t, []string{"FAKE_PACK_FAIL=1"})
+	if r.code == 0 {
+		t.Fatalf("lab-release.sh build exited 0 although every pack failed\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stderr, "sign or pack") {
+		t.Errorf("the refusal does not say which step failed: %q", r.stderr)
+	}
+	if strings.Contains(r.stdout, "panel.ctrlz in") {
+		t.Errorf("the build went on to the panel bundle: %q", r.stdout)
+	}
+}
+
+// LAB-r1-3: `pins` must not read an unreadable sources.yaml as "nothing to pin". A ctrlz-release that fails stops it with 70, and
+// one that lists an unannounced input still names it.
+func TestLabInputsPinsStopsWhenTheSourcesCannotBeRead(t *testing.T) {
+	tmp := t.TempDir()
+	script := repoPath(t, "scripts", "vmlab", "lab-inputs.sh")
+	rel := filepath.ToSlash(filepath.Join(tmp, "rel"))
+	bad := filepath.ToSlash(filepath.Join(tmp, "bad-release"))
+	writeExec(t, bad, "#!/usr/bin/env bash\necho 'sources.yaml: parse error' >&2\nexit 3\n")
+	r := runBashFile(t, []string{"VMLAB_RELEASE_BIN=" + bad}, script, "pins", "--out", rel)
+	if r.code != 70 || !strings.Contains(r.stderr, "could not read") {
+		t.Errorf("a failing ctrlz-release: exit %d, stderr %q, want 70", r.code, r.stderr)
+	}
+	fake := filepath.ToSlash(filepath.Join(tmp, "ctrlz-release"))
+	writeExec(t, fake, sourcesFake)
+	r = runBashFile(t, []string{"VMLAB_RELEASE_BIN=" + fake, "FAKE_SOURCES=xray\tfile\tunannounced\tunpinned"}, script, "pins", "--out", rel)
+	if r.code != 70 || !strings.Contains(r.stderr, "xray is not announced") {
+		t.Errorf("an unannounced input: exit %d, stderr %q", r.code, r.stderr)
+	}
+	r = runBashFile(t, []string{"VMLAB_RELEASE_BIN=" + fake, "FAKE_SOURCES="}, script, "pins", "--out", rel)
+	if r.code != 70 {
+		t.Errorf("an empty table: exit %d, stderr %q, want 70", r.code, r.stderr)
 	}
 }

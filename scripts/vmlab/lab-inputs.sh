@@ -56,9 +56,19 @@ do_gate() {
   sources_require "$BIN" "$SOURCES"
 }
 
+# sources_list: the `sources` table of ctrlz-release, read once and stopped on when it cannot be read. A process substitution would
+# hide the failure: an unreadable sources.yaml printed nothing, and `pins` then reported nothing to pin with exit 0.
+sources_list() {
+  local list
+  list=$("$BIN" sources --sources "$SOURCES") || { echo "release: ctrlz-release could not read $SOURCES" >&2; exit 70; }
+  [ -n "$list" ] || { echo "release: $SOURCES lists no input" >&2; exit 70; }
+  printf '%s\n' "$list"
+}
+
 do_pins() {
   need_release_tool
-  sources_require_announced_only
+  local list; list=$(sources_list)
+  sources_require_announced_only "$list"
   local name kind state pin cache=$REL/pin-cache
   mkdir -p "$cache"
   while read -r name kind state pin; do
@@ -66,14 +76,14 @@ do_pins() {
     say "first fetch of $name, to read its size and SHA-256"
     echo "== $name"
     "$BIN" pin --sources "$SOURCES" --cache "$cache" "$name"
-  done < <("$BIN" sources --sources "$SOURCES")
+  done <<<"$list"
 }
 # `pins` is how a pin is first made, so it needs the announcement and not the pin that sources_require also asks for.
 sources_require_announced_only() {
   local name kind state pin miss=0
   while read -r name kind state pin; do
     [ "$state" = announced ] || { echo "release: $name is not announced ($kind in sources.yaml, fixed rule 4)" >&2; miss=1; }
-  done < <("$BIN" sources --sources "$SOURCES")
+  done <<<"$1"
   [ "$miss" = 0 ] || exit 70
 }
 

@@ -92,6 +92,9 @@ gid=$2
 shift 2
 cd /out
 apt-get update -qq
+# A second gather into the same --out must not keep the first one's files: after an archive update the set would hold two versions
+# of one package, `cp unbound_*.deb` would copy both, repack would name two files, and ctrlz-bundle would pack both.
+rm -rf panel-debs node-debs unbound-debs os-debs
 # fetch DIR PACKAGE...: download the packages and what they need that the image does not have; apt refuses a file whose hash is not
 # in the signed index. Nothing is installed. The sandbox user is root because /out belongs to the runner's user, not to _apt.
 fetch() {

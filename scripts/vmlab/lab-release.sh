@@ -73,7 +73,7 @@ sign_pack() { # DIR FILE KEY...
   local dir=$1 file=$2; shift 2
   local k args=()
   for k in "$@"; do args+=(--key "$k"); done
-  "$REL/tools/ctrlz" root sign-manifest --root "$REL/root.json" "${args[@]}" --out "$dir/manifest.json" --i-understand-online "$dir.manifest.unsigned.json" >/dev/null
+  "$REL/tools/ctrlz" root sign-manifest --root "$REL/root.json" "${args[@]}" --out "$dir/manifest.json" --i-understand-online "$dir.manifest.unsigned.json" >/dev/null &&
   "$REL/tools/ctrlz-release" pack --dir "$dir" --root "$REL/root.json" --out "$file" >/dev/null
 }
 
@@ -88,7 +88,9 @@ make_bundle() {
   v=$("$REL/tools/ctrlz-release" build dir --kind "$kind" --from "$src" --out "$d" --highest "$highest" | sed -n 's/.*version \([0-9]*\),.*/\1/p')
   [ -n "$v" ] || die "build dir $kind printed no version"
   mkdir -p "$destdir"
-  sign_pack "$d" "$destdir/$kind-$v.ctrlz" "$@"
+  # `|| die`: bash switches errexit off inside the $(...) that every caller wraps this function in, so a failed sign or pack
+  # would otherwise fall through to the echo and the script would go on to build four VMs on a missing file.
+  sign_pack "$d" "$destdir/$kind-$v.ctrlz" "$@" || die "sign or pack of $kind $v failed"
   echo "$v"
 }
 
@@ -98,7 +100,7 @@ make_named() {
   local v tmp="$W/named-$$"
   rm -rf "$tmp"; mkdir -p "$tmp"
   v=$(make_bundle "$kind" "$src" "$tmp" "$highest" "$@")
-  mv "$tmp/$kind-$v.ctrlz" "$dest"
+  mv "$tmp/$kind-$v.ctrlz" "$dest" || die "no $kind-$v.ctrlz to move to $dest"
   echo "$v"
 }
 
@@ -111,7 +113,7 @@ make_prebuilt() {
   rm -rf "$W/pre-$name" "$W/pre-$name.manifest.unsigned.json"
   cp -r "$INPUTS/prebuilt/$name" "$W/pre-$name"; cp "$INPUTS/prebuilt/$name.manifest.unsigned.json" "$W/pre-$name.manifest.unsigned.json"
   mkdir -p "$destdir"
-  sign_pack "$W/pre-$name" "$destdir/$kind-$v.ctrlz" "$@"
+  sign_pack "$W/pre-$name" "$destdir/$kind-$v.ctrlz" "$@" || die "sign or pack of $name failed"
   echo "$v"
 }
 

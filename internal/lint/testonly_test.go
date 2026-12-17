@@ -314,6 +314,7 @@ func TestTestOnlyImportsLintCanFail(t *testing.T) {
 		{"internal/xraycorpus/t.go", `var X int`},
 		{"internal/store/growth/t.go", `var X int`},
 		{"internal/worker/analytics/tracetest/t.go", `var X int`},
+		{"internal/vmlab/mkreserved/t.go", `var X int`},
 		{"deploy/t.go", `var X int`},
 	}
 	cases := []struct {

@@ -11,9 +11,11 @@
 # the better part of an hour in eight shards, and the tag changes nothing for the packages that hold no
 # lab file. So the root module is built and vetted under the tag (a lab file that does not compile is
 # found by every branch), and its tests run only for the packages whose file list differs between the
-# lab build and the default one. Today that is none, and the step says so and does nothing; the planner
-# (.github/ci/plan: prove) still refuses a lab-tagged *test* file of the root module, so the first one
-# comes with the change that teaches it, and then this step is what runs it.
+# lab build and the default one (the shard lab-root). The planner (.github/ci/plan: prove) refuses a
+# lab-tagged *test* file of the root module unless ignoredTestFileReasons names it with the lab reason, and
+# check 0c there proves that go builds each such file with the tag, so this step is what runs it. The first
+# ones came with lane LABCAT (wave 20): cmd/ctrlz-release/catalog_lab_test.go and
+# internal/catalog/source/lab_test.go. With no package that differs, the step says so and does nothing.
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 "$here/scripts/go-pin-check.sh"

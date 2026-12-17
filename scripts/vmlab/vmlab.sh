@@ -31,6 +31,12 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+# The cloud image is a download sources.yaml does not list, so fixed rule 4 reaches it here and not only in lab-inputs.sh: `image` and
+# `run` are entries of their own, and a run that skipped `lab-inputs.sh build` must still stop at the announcement.
+# shellcheck source=../release-announced.sh
+. "$REPO/scripts/release-announced.sh"
+ANNOUNCED=${RELEASE_ANNOUNCED:-$REPO/tools/release/announced.tsv}
 OUT=${VMLAB_OUT:-./vmlab-logs}
 WORK=${VMLAB_WORK:-./vmlab-work}
 KVM_DEV=${VMLAB_KVM_DEV:-/dev/kvm}
@@ -71,6 +77,8 @@ cmd_probe() {
 # The image is fetched and verified before the script changes anything on the host, so a wrong hash costs nothing.
 fetch_image() {
   local url=${VMLAB_IMAGE_URL:-} want=${VMLAB_IMAGE_SHA256:-} file=${VMLAB_IMAGE_FILE:-}
+  # Before the curl and before the on-disk branch: exit 70 until the orchestrator has written the day it told the owner.
+  announced_require "$ANNOUNCED" cloud-image
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "VMLAB_IMAGE_SHA256 is not 64 lower-case hex digits (the job fills it from the official SHA256SUMS; a placeholder stops the run)"
   [[ $url =~ $IMAGE_RE ]] || die "VMLAB_IMAGE_URL must be a dated release path of cloud-images.ubuntu.com (releases/noble/release-YYYYMMDD/ubuntu-24.04-server-cloudimg-amd64.img)"
   mkdir -p "$WORK"
