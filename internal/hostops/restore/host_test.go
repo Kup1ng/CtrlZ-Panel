@@ -1,0 +1,356 @@
+package restore
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
+)
+
+// scriptRunner stands in for hostops.Runner: it records every verb of host-backup.sh and answers the psql verb from a function of the
+// script on its standard input.
+type scriptRunner struct {
+	mu    sync.Mutex
+	verbs []string
+	psql  func(script string) (string, error)
+	fail  map[string]bool
+}
+
+func (r *scriptRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if name != "sh" || len(args) < 2 {
+		return nil, errors.New("only sh <script> <verb> is run")
+	}
+	verb := args[1]
+	r.verbs = append(r.verbs, verb)
+	if r.fail[verb] {
+		return nil, errors.New("failed")
+	}
+	if verb == "pg-image" {
+		return []byte("postgres:18\n"), nil
+	}
+	return nil, nil
+}
+
+func (r *scriptRunner) RunStdin(_ context.Context, in io.Reader, name string, args ...string) ([]byte, error) {
+	b, _ := io.ReadAll(in)
+	r.mu.Lock()
+	r.verbs = append(r.verbs, args[1])
+	r.mu.Unlock()
+	if r.psql == nil {
+		return nil, nil
+	}
+	out, err := r.psql(string(b))
+	return []byte(out), err
+}
+
+func (r *scriptRunner) did(verb string) bool {
+	for _, v := range r.verbs {
+		if v == verb {
+			return true
+		}
+	}
+	return false
+}
+
+func newHost(t *testing.T) (*RealHost, *scriptRunner) {
+	t.Helper()
+	root := t.TempDir()
+	r := &scriptRunner{}
+	h := &RealHost{
+		Run: r, Script: "/x/host-backup.sh", PGData: filepath.Join(root, "data"), ConfDir: filepath.Join(root, "conf"),
+		Feed: filepath.Join(root, "feed"), Ops: filepath.Join(root, "ops"), PGUID: -1, SysID: "42",
+		Now: func() time.Time { return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC) },
+	}
+	for _, d := range []string{h.PGData, h.ConfDir, h.Feed, h.Ops} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h, r
+}
+
+// P7A5-r2-1: a resume that finds a data directory in place again while the old data sits under its saved name is refused, and neither
+// directory is touched (a shell `mv data name` would put the fresh cluster inside the old one).
+func TestRealHostRefusesAResumeOverAPresentDataDirectory(t *testing.T) {
+	h, _ := newHost(t)
+	name := h.PGData + ".pre-restore-20261201T100000Z"
+	if err := os.MkdirAll(filepath.Join(name, "base"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.PGData, "PG_VERSION"), []byte("18"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := h.MoveAsideData(context.Background(), name)
+	if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), h.PGData) {
+		t.Fatalf("a resume over a present data directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(name, "base")); err != nil {
+		t.Error("the old data was touched")
+	}
+	if _, err := os.Stat(filepath.Join(h.PGData, "PG_VERSION")); err != nil {
+		t.Error("the fresh data directory was touched")
+	}
+	if _, err := os.Stat(filepath.Join(name, "data")); err == nil {
+		t.Error("the fresh cluster was moved into the old one")
+	}
+}
+
+func TestMoveAsideRenamesAndIsIdempotent(t *testing.T) {
+	h, _ := newHost(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(h.PGData, "PG_VERSION"), []byte("18"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := h.PlanMoveAside(ctx)
+	if err != nil || !strings.HasPrefix(name, h.PGData+".pre-restore-") {
+		t.Fatalf("plan %q %v", name, err)
+	}
+	if err := h.MoveAsideData(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(name, "PG_VERSION")); err != nil {
+		t.Fatal("the data is not under the new name")
+	}
+	if err := h.MoveAsideData(ctx, name); err != nil {
+		t.Fatalf("a move that happened already is not an error: %v", err)
+	}
+	if n, _ := h.PlanMoveAside(ctx); n != "" {
+		t.Errorf("a plan with no data directory named %q", n)
+	}
+	for _, bad := range []string{filepath.Join(filepath.Dir(h.PGData), "elsewhere"), filepath.Join(t.TempDir(), filepath.Base(h.PGData)+".pre-restore-x")} {
+		if err := h.MoveAsideData(ctx, bad); err == nil {
+			t.Errorf("a name that is not beside the data directory was accepted: %s", bad)
+		}
+	}
+}
+
+func TestInstallConfigReplacesTheFourFilesAndMakesTheFeed(t *testing.T) {
+	h, r := newHost(t)
+	for n, c := range map[string]string{"postgresql.conf": "release-conf", "pg_hba.conf": "release-hba"} {
+		if err := os.WriteFile(filepath.Join(h.ConfDir, n), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"postgresql.conf", "pg_hba.conf", "pg_ident.conf", "postgresql.auto.conf"} {
+		os.WriteFile(filepath.Join(h.PGData, n), []byte("old system"), 0o600)
+	}
+	if err := h.InstallConfig(context.Background(), h.PGData); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"postgresql.conf": "release-conf", "pg_hba.conf": "release-hba"} {
+		if b, _ := os.ReadFile(filepath.Join(h.PGData, n)); string(b) != want {
+			t.Errorf("%s: %q", n, b)
+		}
+	}
+	for _, n := range []string{"pg_ident.conf", "postgresql.auto.conf"} {
+		if b, _ := os.ReadFile(filepath.Join(h.PGData, n)); strings.Contains(string(b), "old system") {
+			t.Errorf("%s kept the old system's settings", n)
+		}
+	}
+	if !r.did("feed-create") {
+		t.Error("the feed was not made: req/ and out/ cannot be prepared without it (P7A5-r3-1)")
+	}
+	if err := h.InstallConfig(context.Background(), filepath.Join(t.TempDir(), "other")); err == nil {
+		t.Error("a config was installed into a directory that is not the restore's")
+	}
+	os.Remove(filepath.Join(h.ConfDir, "postgresql.conf"))
+	if err := h.InstallConfig(context.Background(), h.PGData); err == nil {
+		t.Error("a release without postgresql.conf was accepted")
+	}
+}
+
+func TestAfterPromotionReadsTheNewTimelineAndQueuesItsHistory(t *testing.T) {
+	h, _ := newHost(t)
+	wal := filepath.Join(h.PGData, "pg_wal")
+	os.MkdirAll(wal, 0o700)
+	os.WriteFile(filepath.Join(wal, "00000002.history"), []byte("1\t0/3000000\tno recovery target specified\n"), 0o600)
+	os.WriteFile(filepath.Join(wal, "00000003.history"), []byte("1\t0/3000000\tx\n2\t0/5000028\ty\n"), 0o600)
+	rec := Recovery{Timeline: 2}
+	conf := "shared_buffers = 1GB\n" + confMarker + rec.AutoConf()
+	os.WriteFile(filepath.Join(h.PGData, "postgresql.auto.conf"), []byte(conf), 0o600)
+	os.WriteFile(filepath.Join(h.PGData, "recovery.signal"), nil, 0o600)
+	at := time.Date(2026, 12, 1, 10, 5, 0, 0, time.UTC)
+	pr, err := h.afterPromotion(rec, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Timeline != 3 || pr.ForkLSN != "0/5000028" || !pr.At.Equal(at) {
+		t.Fatalf("promotion %+v", pr)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.PGData, "postgresql.auto.conf")); strings.Contains(string(b), "restore_command") || !strings.Contains(string(b), "shared_buffers") {
+		t.Errorf("recovery settings are still in postgresql.auto.conf: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(h.PGData, "recovery.signal")); err == nil {
+		t.Error("recovery.signal is left")
+	}
+	// The container ran with archive_mode off, so no `.ready` was made: without one the history file of the new timeline is never archived
+	// and the next restore cannot find its way through it.
+	if _, err := os.Stat(filepath.Join(wal, "archive_status", "00000003.history.ready")); err != nil {
+		t.Error("the new timeline's history file is not queued for the archive")
+	}
+	// A server that promoted without a history file above the base's timeline is a failure, not a timeline 0.
+	os.Remove(filepath.Join(wal, "00000003.history"))
+	os.Remove(filepath.Join(wal, "00000002.history"))
+	if _, err := h.afterPromotion(rec, at); err == nil {
+		t.Error("a promotion with no history file was accepted")
+	}
+}
+
+func TestReopenPurgesSQLIsOneTransactionOfTheRightTime(t *testing.T) {
+	s := reopenPurgesSQL(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	if !strings.HasPrefix(s, "BEGIN;") || !strings.HasSuffix(strings.TrimSpace(s), "COMMIT;") {
+		t.Error("not one transaction")
+	}
+	if !strings.Contains(s, "'2026-12-01 09:00:00+00'::timestamptz") {
+		t.Errorf("the cutoff is not in the statement: %s", s)
+	}
+	for _, want := range []string{"account_erasures", "keep_analytics", "'account'"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+// fakePG answers what the real database would for the facts reader.
+func fakePG(sysid string) func(string) (string, error) {
+	return func(script string) (string, error) {
+		switch {
+		case strings.Contains(script, "pg_control_system"):
+			return "sysid|" + sysid + "\n", nil
+		case strings.Contains(script, "pg_attribute"):
+			var b strings.Builder
+			for _, s := range facts.Sources() {
+				for _, c := range append([]string{"id"}, s.Cols...) {
+					b.WriteString("col|" + s.Table + "|" + c + "\n")
+				}
+			}
+			return b.String(), nil
+		case strings.Contains(script, "REPEATABLE READ"):
+			return "nodes|{\"id\":\"n1\"}\nschema|175\n", nil
+		}
+		return "", nil
+	}
+}
+
+// Step 2 takes the facts from the live database when it is the system's own, pins them (0600 file, hash into restore.json by Config) and
+// step 10 removes them. The stop comes first: a service that writes after the facts would be missing from them.
+func TestStopServicesPinsTheFactsAndStartServicesRemovesThem(t *testing.T) {
+	h, r := newHost(t)
+	r.psql = fakePG("42")
+	if err := h.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path, sum := h.PinnedFacts()
+	if path == "" || sum == "" {
+		t.Fatal("nothing pinned")
+	}
+	if len(r.verbs) == 0 || r.verbs[0] != "svc-stop" {
+		t.Fatalf("the services were not stopped first: %v", r.verbs)
+	}
+	f, err := facts.Load(path, sum)
+	if err != nil || len(f.Rows["nodes"]) != 1 {
+		t.Fatalf("pinned facts do not load: %v", err)
+	}
+	// A second StopServices (a run that goes on) takes new facts and leaves one file.
+	if err := h.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := filepath.Glob(filepath.Join(h.Ops, "facts-*.jsonl")); len(ents) != 1 {
+		t.Fatalf("pinned files after a second run: %v", ents)
+	}
+	// A start that fails leaves the facts for the run that goes on.
+	r.fail = map[string]bool{"up": true}
+	if err := h.StartServices(context.Background()); err == nil {
+		t.Fatal("a failed start reported success")
+	}
+	if p, _ := h.PinnedFacts(); p == "" {
+		t.Error("the facts were removed although the services did not start")
+	}
+	r.fail = nil
+	if err := h.StartServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := filepath.Glob(filepath.Join(h.Ops, "facts-*.jsonl")); len(ents) != 0 || !r.did("feed-remove") {
+		t.Fatalf("after a start the pinned facts are %v", ents)
+	}
+}
+
+// On a new server the live database is the fresh one that `install --restore` made: its system identifier is not the catalog's, so the
+// restored state is the newest one and nothing is replayed.
+func TestStopServicesOnANewServerPinsNothing(t *testing.T) {
+	h, r := newHost(t)
+	r.psql = fakePG("999")
+	var out strings.Builder
+	h.Out = &out
+	if err := h.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := h.PinnedFacts(); p != "" {
+		t.Error("facts were taken from a database that is not the system's")
+	}
+}
+
+func TestReplayWithoutFactsRefusesAPointInTime(t *testing.T) {
+	h, r := newHost(t)
+	r.psql = func(s string) (string, error) { return "head|5|abcd\n", nil }
+	if _, err := h.ReplayFacts(context.Background(), State{To: "2026-12-01T09:00:00Z"}); err == nil {
+		t.Fatal("a restore to a time with no facts was run")
+	}
+	hd, err := h.ReplayFacts(context.Background(), State{})
+	if err != nil || hd.HeadID != 5 {
+		t.Fatalf("a restore to the end of the WAL: %+v %v", hd, err)
+	}
+}
+
+func TestFlagsOfRestoreJSON(t *testing.T) {
+	o := optionsOf([]string{"closing-only:mistake", "stale-facts:compromise", "clickhouse"})
+	if !o.ClosingOnly || !o.Stale || o.Undelete {
+		t.Fatalf("%+v", o)
+	}
+	if !hasFlag([]string{"clickhouse"}, "clickhouse") || hasFlag([]string{"undelete:test"}, "clickhouse") {
+		t.Fatal("hasFlag")
+	}
+	if runtime.GOOS == "" {
+		t.Skip()
+	}
+}
+
+// TestReplayFactsRestartsTheLogAboveEveryHeadItKnows (9.8): step 8 ends with the restart script, whose floor is the greatest of the facts' log head, a node's
+// applied sequence and the catalog's head line; with no facts it is the catalog's alone, and a failing script fails the step.
+func TestReplayFactsRestartsTheLogAboveEveryHeadItKnows(t *testing.T) {
+	h, r := newHost(t)
+	var restart []string
+	r.psql = func(s string) (string, error) {
+		if strings.Contains(s, "log_restart_wanted") {
+			restart = append(restart, s)
+		}
+		return "head|5|abcd\n", nil
+	}
+	h.Lines = []catalog.Line{{Kind: catalog.KindHead, Head: &catalog.HeadInfo{ConfigSeq: 700}}, {Kind: catalog.KindHead, Head: &catalog.HeadInfo{ConfigSeq: 650}}}
+	if _, err := h.ReplayFacts(context.Background(), State{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(restart) != 1 || !strings.Contains(restart[0], ", 700)") || !strings.Contains(restart[0], "DELETE FROM ctrlz.config_log") {
+		t.Fatalf("restart scripts: %q", restart)
+	}
+	r.psql = func(s string) (string, error) {
+		if strings.Contains(s, "log_restart_wanted") {
+			return "", errors.New("exit 3")
+		}
+		return "head|5|abcd\n", nil
+	}
+	if _, err := h.ReplayFacts(context.Background(), State{}); err == nil {
+		t.Fatal("a refused restart script did not fail the step")
+	}
+}

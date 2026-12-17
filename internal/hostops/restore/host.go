@@ -1,0 +1,718 @@
+package restore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
+)
+
+// DefaultBackupScript is scripts/host-backup.sh of the release in use: every docker call of a restore is a verb of it, run by `sh`
+// through the host tool's Runner (the repository lets no Go file name a container runtime).
+const DefaultBackupScript = "/opt/ctrlz/current/scripts/host-backup.sh"
+
+// Default places on the panel host (p6-ops 9, p7-admin-ops 9.2). The data directory of the PostgreSQL 18 image is below the volume
+// `pgdata`, which Compose mounts at /var/lib/postgresql.
+const (
+	DefaultPGData   = "/var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker"
+	DefaultFeed     = "/run/ctrlz-walfeed"
+	DefaultConfDir  = "/opt/ctrlz/current/deploy/compose/postgres"
+	feedTmpfsBytes  = 2 << 30
+	maxConfBytes    = 1 << 20
+	promotionWaitIv = time.Second
+)
+
+// Psql is the facts.Scripter of the real host: the `psql` verb of host-backup.sh in the database ctrlz, the script on standard input
+// (never on a command line, so it is in no process list).
+type Psql struct {
+	Run    hostops.Runner
+	Script string
+}
+
+func (p Psql) script() string {
+	if p.Script != "" {
+		return p.Script
+	}
+	return DefaultBackupScript
+}
+
+// RunScript implements facts.Scripter. An error carries the exit code only: psql's own text may hold a row of the facts.
+func (p Psql) RunScript(ctx context.Context, script string) (string, error) {
+	out, err := p.Run.RunStdin(ctx, strings.NewReader(script), "sh", p.script(), "psql")
+	if err != nil {
+		return "", fmt.Errorf("the database script failed (%d)", hostops.ExitCode(err))
+	}
+	return string(out), nil
+}
+
+// RealHost is the Host of a restore on a real panel server (p7-admin-ops 9.6). It owns no logic of the restore: the order of the steps, the
+// state file and the refusals are Config's. It does the work on the machine, through verbs of host-backup.sh and a few file operations that
+// it keeps inside the directories it was given, and it calls the replay of the facts (package facts).
+type RealHost struct {
+	Run    hostops.Runner
+	Script string
+	// PGData is the host path of the data directory, ConfDir the release's postgres configuration, Feed the tmpfs of the WAL feed, Ops the
+	// directory of restore.json (/var/lib/ctrlz-ops).
+	PGData, ConfDir, Feed, Ops string
+	// PGUID is the postgres user of the image, which owns the data directory and the files of the new timeline's archive notice.
+	PGUID int
+	Now   func() time.Time
+	// Drain runs the `wal` run until its queue is empty (step 3); the host tool wires it to backup.Env.WALRun, which this package cannot
+	// import (backup imports restore).
+	Drain func(ctx context.Context) error
+	// SysID is the system identifier the catalog names: the live database is "the newest database there is" only when it has it.
+	SysID string
+	// Lines are the verified catalog lines, for the heads the restore line carries and the audit sequence.
+	Lines []catalog.Line
+	// Ask is given the differences of a closing-only replay and returns the typed answers `facts` or `restored`; nil means none are given.
+	Ask func(diffs []string) (machines, domain string, err error)
+	// AuditVerify runs `ctrlz-admin audit-verify` against the verified heads and restore lines; nil skips it.
+	AuditVerify func(ctx context.Context) (ok bool, err error)
+	// ClickHouse restores the newest ClickHouse set (step 9, `--clickhouse`); nil refuses the flag.
+	ClickHouse func(ctx context.Context) error
+	// Out receives what the restore prints (counts, the Endpoints to rotate, masked phones); never a secret or a whole number.
+	Out io.Writer
+	// Poll is the pause between looks at the recovery container; a test sets it short.
+	Poll time.Duration
+
+	// Container names the container of the scratch verbs ("" is the default scratch of a tenant restore): a rehearsal has one of its own.
+	Container string
+
+	pinned, pinnedSHA string
+	promotion         Promotion
+}
+
+func (h *RealHost) script() string {
+	if h.Script != "" {
+		return h.Script
+	}
+	return DefaultBackupScript
+}
+
+func (h *RealHost) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
+
+func (h *RealHost) pguid() int {
+	if h.PGUID == 0 {
+		return DefaultPGUID
+	}
+	return h.PGUID
+}
+
+func (h *RealHost) say(format string, a ...any) {
+	if h.Out != nil {
+		fmt.Fprintf(h.Out, format+"\n", a...)
+	}
+}
+
+func (h *RealHost) verb(ctx context.Context, verb string, args ...string) (string, error) {
+	out, err := h.Run.Run(ctx, "sh", append([]string{h.script(), verb}, args...)...)
+	if err != nil {
+		return "", fmt.Errorf("%s failed (%d)", verb, hostops.ExitCode(err))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (h *RealHost) psql() Psql { return Psql{Run: h.Run, Script: h.script()} }
+
+// factsPrefix names the pinned files: facts-<random>.jsonl in the ops directory.
+const factsPrefix, factsSuffix = "facts-", ".jsonl"
+
+// removeFacts removes every pinned facts file of the ops directory, the one of this run and whatever an earlier run left: a restore that is
+// killed leaves a file as secret as a base, and the next run takes new facts anyway (9.6 step 2).
+func (h *RealHost) removeFacts() error {
+	ents, err := os.ReadDir(h.Ops)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range ents {
+		n := e.Name()
+		if strings.HasPrefix(n, factsPrefix) && strings.HasSuffix(n, factsSuffix) {
+			errs = append(errs, facts.Remove(filepath.Join(h.Ops, n)))
+		}
+	}
+	h.pinned, h.pinnedSHA = "", ""
+	return errors.Join(errs...)
+}
+
+// PinnedFacts implements FactsPinner.
+func (h *RealHost) PinnedFacts() (string, string) { return h.pinned, h.pinnedSHA }
+
+// StopServices is step 2: every service but postgres stops, then the facts are taken and pinned (9.7). A run that goes on before step 3
+// has finished calls it again, so what happened in between counts. The facts come from the live database only when it is the system's own
+// (its identifier is the catalog's): on a new server the live database is the fresh one `install --restore` made, and the newest state is
+// the restored one itself.
+func (h *RealHost) StopServices(ctx context.Context) error {
+	if _, err := h.verb(ctx, "svc-stop"); err != nil {
+		return err
+	}
+	if err := h.removeFacts(); err != nil {
+		return err
+	}
+	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
+	if err != nil {
+		// A database that does not answer is a system that is stopped already: the old volume holds the newest state (9.7), and recovering
+		// it in a container is not built here, so the run stops before anything is moved.
+		return fmt.Errorf("the live database does not answer, so the facts cannot be taken: %w", err)
+	}
+	if !strings.Contains(out, "sysid|"+h.SysID) || h.SysID == "" {
+		h.say("the live database is not this system's (a new server): the facts need a scratch recovery or the old volume, and there is no live state to replay")
+		return nil
+	}
+	f, err := facts.Take(ctx, h.psql())
+	if err != nil {
+		return err
+	}
+	path, sum, err := facts.Pin(h.Ops, f)
+	if err != nil {
+		return err
+	}
+	h.pinned, h.pinnedSHA = path, sum
+	for _, l := range f.LeftOut {
+		h.say("facts: left out, the schema lacks it: %s", l)
+	}
+	return nil
+}
+
+// DrainWAL is step 3's first half: postgres stops, then the `wal` run repeats until its queue is empty, so the repository holds every segment
+// and history file of the old timeline.
+func (h *RealHost) DrainWAL(ctx context.Context) error {
+	if _, err := h.verb(ctx, "pg-stop"); err != nil {
+		return err
+	}
+	if h.Drain == nil {
+		return errors.New("no WAL drain is wired")
+	}
+	return h.Drain(ctx)
+}
+
+// PlanMoveAside names where the data directory goes: beside it, in the same volume, so the move is a rename and nothing is copied. "" when
+// there is no data directory.
+func (h *RealHost) PlanMoveAside(ctx context.Context) (string, error) {
+	if _, err := os.Lstat(h.PGData); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return h.PGData + ".pre-restore-" + h.now().UTC().Format("20060102T150405Z"), nil
+}
+
+// MoveAsideData renames the data directory to name and nothing else. P7A5-r2-1: a resume that finds the fresh data directory in place (a
+// service restart ran initdb) while the old data is under name is refused, with the two paths, and never merged or nested: a shell `mv data
+// name` would put the fresh cluster inside the old one. A directory that is gone while name exists is a move that already happened.
+func (h *RealHost) MoveAsideData(ctx context.Context, name string) error {
+	if filepath.Dir(name) != filepath.Dir(h.PGData) || !strings.HasPrefix(filepath.Base(name), filepath.Base(h.PGData)+".pre-restore-") {
+		return errors.New("the name for the old data is not beside the data directory")
+	}
+	_, dataErr := os.Lstat(h.PGData)
+	_, nameErr := os.Lstat(name)
+	dataThere, nameThere := dataErr == nil, nameErr == nil
+	if dataErr != nil && !errors.Is(dataErr, os.ErrNotExist) {
+		return dataErr
+	}
+	if nameErr != nil && !errors.Is(nameErr, os.ErrNotExist) {
+		return nameErr
+	}
+	switch {
+	case dataThere && nameThere:
+		return fmt.Errorf("the old data is already under %s and a data directory is in place again at %s: decide by hand which one is the old data (a restore never merges them)", name, h.PGData)
+	case !dataThere && nameThere:
+		return nil
+	case !dataThere && !nameThere:
+		return fmt.Errorf("neither the data directory %s nor %s exists", h.PGData, name)
+	}
+	return os.Rename(h.PGData, name)
+}
+
+// DataDir and FeedDir are the host paths of the new data directory and of the WAL feed.
+func (h *RealHost) DataDir() string { return h.PGData }
+func (h *RealHost) FeedDir() string { return h.Feed }
+
+// InstallConfig replaces the four files of the data directory by the release's own (step 5), and makes the feed (a tmpfs of the host, 2 GiB,
+// root-owned). The feed is made here because it must exist when Config.prepareFeed makes req/ and out/ in it, and the files in it must be
+// there before the container starts: a Docker tmpfs volume exists only while a container mounts it (P7A5-r3-1).
+func (h *RealHost) InstallConfig(ctx context.Context, dataDir string) error {
+	if dataDir != h.PGData {
+		return errors.New("the configuration goes to the data directory of the restore only")
+	}
+	for _, name := range []string{"postgresql.conf", "pg_hba.conf", "pg_ident.conf", "postgresql.auto.conf"} {
+		b, err := os.ReadFile(filepath.Join(h.ConfDir, name))
+		switch {
+		case err == nil:
+			if len(b) > maxConfBytes {
+				return fmt.Errorf("%s of the release is over its size limit", name)
+			}
+		case errors.Is(err, os.ErrNotExist) && (name == "pg_ident.conf" || name == "postgresql.auto.conf"):
+			// The release has no file of either name: an empty one replaces what the base brought, so no mapping and no setting of the old
+			// system survives (a base taken under another release comes with that release's own).
+			b = []byte("# ctrlz restore: the release has none\n")
+		default:
+			return err
+		}
+		tmp, err := os.CreateTemp(dataDir, ".conf-*")
+		if err != nil {
+			return err
+		}
+		_, err = tmp.Write(b)
+		if cerr := tmp.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = os.Chmod(tmp.Name(), 0o600)
+		}
+		if err == nil {
+			err = os.Rename(tmp.Name(), filepath.Join(dataDir, name))
+		}
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+			return err
+		}
+	}
+	_, err := h.verb(ctx, "feed-create")
+	return err
+}
+
+var (
+	imageRe   = regexp.MustCompile(`^[0-9A-Za-z._:@/-]+$`)
+	historyRe = regexp.MustCompile(`^([0-9A-F]{8})\.history$`)
+)
+
+// Recover is step 6: fetch.sh goes into the feed, the container starts with no network and no key, and the host answers its WAL requests
+// until the server accepts writes. The new timeline is then read from its history file, the container is removed, the recovery settings
+// are taken out of postgresql.auto.conf, and the history file is marked for archiving: with archive_mode off in the container PostgreSQL
+// made no `.ready` for it, and a chain without it could never be restored through (9.6 step 6: "the new timeline is archived from here").
+func (h *RealHost) Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (Promotion, error) {
+	if err := h.putFetchScript(); err != nil {
+		return Promotion{}, err
+	}
+	image, err := h.verb(ctx, "pg-image")
+	if err != nil {
+		return Promotion{}, err
+	}
+	if !imageRe.MatchString(image) {
+		return Promotion{}, errors.New("the postgres image name is not a plain name")
+	}
+	// A container of an earlier try is removed first: the name is fixed, so a second start would fail.
+	if _, err := h.verb(ctx, "recover-stop"); err != nil {
+		return Promotion{}, err
+	}
+	if _, err := h.verb(ctx, "recover-start", image, h.PGData, h.Feed); err != nil {
+		return Promotion{}, err
+	}
+	stop := func() { _, _ = h.Run.Run(context.WithoutCancel(ctx), "sh", h.script(), "recover-stop") }
+	poll := h.Poll
+	if poll == 0 {
+		poll = promotionWaitIv
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			stop()
+			return Promotion{}, err
+		}
+		if err := pump(ctx); err != nil {
+			stop()
+			return Promotion{}, err
+		}
+		state, err := h.verb(ctx, "recover-state")
+		if err != nil {
+			stop()
+			return Promotion{}, err
+		}
+		if strings.HasPrefix(state, "exited") || state == "none" {
+			stop()
+			return Promotion{}, fmt.Errorf("the recovery container ended before it promoted (%s)", state)
+		}
+		if p, err := h.verb(ctx, "recover-promoted"); err == nil && p == "t" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			stop()
+			return Promotion{}, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+	at := h.now()
+	// Stopped, not killed: PostgreSQL ends its checkpoint, and the history file and the first segment of the new timeline are on disk.
+	stop()
+	pr, err := h.afterPromotion(rec, at)
+	if err != nil {
+		return Promotion{}, err
+	}
+	h.promotion = pr
+	return pr, nil
+}
+
+func (h *RealHost) putFetchScript() error {
+	root, err := os.OpenRoot(h.Feed)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	// Written through the root so a link the container planted cannot redirect it; 0755 root-owned, so the container can run it and not change it.
+	f, err := root.OpenFile("fetch.sh", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(FetchScript())
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return root.Chmod("fetch.sh", 0o755)
+}
+
+// afterPromotion reads the new timeline, takes the recovery settings away and queues the history file for the archive.
+func (h *RealHost) afterPromotion(rec Recovery, at time.Time) (Promotion, error) {
+	walDir := filepath.Join(h.PGData, "pg_wal")
+	ents, err := os.ReadDir(walDir)
+	if err != nil {
+		return Promotion{}, err
+	}
+	best, name := 0, ""
+	for _, e := range ents {
+		if m := historyRe.FindStringSubmatch(e.Name()); m != nil {
+			n, _ := strconv.ParseUint(m[1], 16, 32)
+			if int(n) > best {
+				best, name = int(n), e.Name()
+			}
+		}
+	}
+	if best <= rec.Timeline {
+		return Promotion{}, fmt.Errorf("the server promoted but wrote no history file above timeline %d", rec.Timeline)
+	}
+	b, err := os.ReadFile(filepath.Join(walDir, name))
+	if err != nil {
+		return Promotion{}, err
+	}
+	fork := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 {
+			fork = f[1] // the last line is the newest fork: where the new timeline left its parent
+		}
+	}
+	if fork == "" {
+		return Promotion{}, errors.New("the history file of the new timeline names no fork position")
+	}
+	if err := h.dropRecoverySettings(); err != nil {
+		return Promotion{}, err
+	}
+	// The archiver of the real server picks up `.ready` files at its start. Created by root, then given to the postgres user: a file that
+	// the user cannot rename to `.done` would be archived again at every start.
+	ready := filepath.Join(walDir, "archive_status", name+".ready")
+	if err := os.MkdirAll(filepath.Dir(ready), 0o700); err != nil {
+		return Promotion{}, err
+	}
+	// Exclusive: a marker that is there already (a run that goes on) is the marker.
+	f, err := os.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		err = f.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return Promotion{}, err
+	}
+	if u := h.pguid(); u >= 0 {
+		if err := os.Lchown(ready, u, u); err != nil {
+			return Promotion{}, err
+		}
+	}
+	return Promotion{At: at, Timeline: best, ForkLSN: fork}, nil
+}
+
+// dropRecoverySettings cuts the block step 5 appended (confMarker to the end) and removes recovery.signal if PostgreSQL left it.
+func (h *RealHost) dropRecoverySettings() error {
+	path := filepath.Join(h.PGData, "postgresql.auto.conf")
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if i := strings.Index(string(b), confMarker); i >= 0 {
+		tmp, err := os.CreateTemp(h.PGData, ".auto.conf-*")
+		if err != nil {
+			return err
+		}
+		_, err = tmp.WriteString(string(b)[:i])
+		if cerr := tmp.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = os.Chmod(tmp.Name(), 0o600)
+		}
+		if err == nil && h.pguid() >= 0 {
+			err = os.Lchown(tmp.Name(), h.pguid(), h.pguid())
+		}
+		if err == nil {
+			err = os.Rename(tmp.Name(), path)
+		}
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+			return err
+		}
+	}
+	if err := os.Remove(filepath.Join(h.PGData, "recovery.signal")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Verify is step 7: the real server starts on the recovered data, every login role gets its password from its secret file, the bootstrap
+// repair and `migrate` (with its CheckReach) run, and the result must be on a timeline above the base's and at the base's migration level or
+// above.
+func (h *RealHost) Verify(ctx context.Context, base catalog.Line) error {
+	for _, v := range []string{"pg-up", "set-passwords", "bootstrap-repair", "migrate"} {
+		if _, err := h.verb(ctx, v); err != nil {
+			return err
+		}
+	}
+	out, err := h.psql().RunScript(ctx, "SELECT 'tl|' || timeline_id FROM pg_control_checkpoint();\nSELECT 'mig|' || coalesce(max(version_id), 0) FROM ctrlz.schema_migrations;\n")
+	if err != nil {
+		return err
+	}
+	var tl, mig int
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok {
+			continue
+		}
+		n, _ := strconv.Atoi(v)
+		switch k {
+		case "tl":
+			tl = n
+		case "mig":
+			mig = n
+		}
+	}
+	if tl <= base.Timeline {
+		return fmt.Errorf("the recovered server is on timeline %d, which is not above the base's %d", tl, base.Timeline)
+	}
+	if mig < base.Migration {
+		return fmt.Errorf("the recovered schema is at migration %d, below the base's %d", mig, base.Migration)
+	}
+	return nil
+}
+
+// ReplayFacts is step 8: the facts replay (9.7), the audit sequence, the audit-verify, and the heads of the restore line. With no pinned facts
+// (a new server) a restore to the end of the WAL is itself the newest state and replays nothing; a restore to a time needs the facts, and
+// without them it is refused rather than run with the restored state's own flags, damages and rotations left alone.
+func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
+	var heads Heads
+	f := (*facts.Facts)(nil)
+	if st.FactsFile != "" {
+		var err error
+		if f, err = facts.Load(st.FactsFile, st.FactsSHA256); err != nil {
+			return heads, err
+		}
+	} else if st.To != "" {
+		return heads, errors.New("a restore to a time on this server needs facts from a newer database, and none was taken (a scratch recovery for them is not built)")
+	}
+	opts := optionsOf(st.Flags)
+	var rep facts.Report
+	if f != nil {
+		var err error
+		if opts.ClosingOnly && h.Ask != nil {
+			// Differences are printed and answered with one word; the dry run is the same script that ends in a rollback.
+			dry, err := facts.Replay(ctx, h.psql(), f, withDry(opts))
+			if err != nil {
+				return heads, err
+			}
+			if len(dry.Diffs) > 0 {
+				if opts.MachinesAnswer, opts.DomainAnswer, err = h.Ask(dry.Diffs); err != nil {
+					return heads, err
+				}
+			}
+		}
+		if rep, err = facts.Replay(ctx, h.psql(), f, opts); err != nil {
+			return heads, err
+		}
+		for _, c := range rep.Counts {
+			h.say("replay: %s %d %s", c.Rule, c.N, c.Why)
+		}
+		for _, p := range rep.Phones {
+			h.say("restore_phones: %s (an admin settles it with `ctrlz restore phone`)", p)
+		}
+		for _, d := range rep.Diffs {
+			h.say("difference: %s", d)
+		}
+		for _, e := range rep.Rotate {
+			heads.Rotate = append(heads.Rotate, e.Tenant+" "+e.ID)
+		}
+	} else {
+		// No replay: the head is whatever the restored chain ends with.
+		out, err := h.psql().RunScript(ctx, "SELECT 'head|' || id || '|' || encode(entry_hash, 'hex') FROM ctrlz.audit_log ORDER BY id DESC LIMIT 1;\n")
+		if err != nil {
+			return heads, err
+		}
+		if rep, err = facts.ParseReport(out); err != nil {
+			return heads, err
+		}
+	}
+	heads.HeadID = rep.HeadID
+	// A catalog head above the chain the replay left is a cut: the lines name it, so audit-verify may accept it (9.7 Audit). The sequence then
+	// continues above every id any catalog line names, so no id is used twice.
+	maxID, cutID, cutHash := catalogAuditIDs(h.Lines)
+	if cutID > rep.HeadID {
+		heads.CutHeadID, heads.CutHeadHash = cutID, cutHash
+	}
+	if err := facts.SetAuditSequence(ctx, h.psql(), maxID); err != nil {
+		return heads, err
+	}
+	if h.AuditVerify != nil {
+		ok, err := h.AuditVerify(ctx)
+		if err != nil {
+			return heads, err
+		}
+		if !ok {
+			return heads, errors.New("audit-verify does not accept the chain the replay left")
+		}
+	}
+	// The log restart (9.8): the restored log is older than what the nodes hold, so it is emptied and the compiler starts a new one above the floor. The
+	// catalog's newest head line is a head of the log too, so the floor is above it.
+	floor, err := facts.RestartLog(ctx, h.psql(), f, catalogConfigSeq(h.Lines), st.To)
+	if err != nil {
+		return heads, err
+	}
+	h.say("log restart: the new log starts above %d", floor)
+	return heads, nil
+}
+
+// catalogConfigSeq is the highest config_log.seq any head line of the catalog names.
+func catalogConfigSeq(lines []catalog.Line) int64 {
+	var max int64
+	for _, l := range lines {
+		if l.Kind == catalog.KindHead && l.Head != nil && l.Head.ConfigSeq > max {
+			max = l.Head.ConfigSeq
+		}
+	}
+	return max
+}
+
+func withDry(o facts.Options) facts.Options { o.DryRun = true; return o }
+
+// optionsOf reads the flags that the command wrote into restore.json (`closing-only:mistake`, `undelete:mistake`, `stale-facts:mistake`).
+func optionsOf(flags []string) facts.Options {
+	var o facts.Options
+	for _, f := range flags {
+		switch name, _, _ := strings.Cut(f, ":"); name {
+		case "closing-only":
+			o.ClosingOnly = true
+		case "undelete":
+			o.Undelete = true
+		case "stale-facts":
+			o.Stale = true
+		}
+	}
+	return o
+}
+
+func hasFlag(flags []string, want string) bool {
+	for _, f := range flags {
+		if name, _, _ := strings.Cut(f, ":"); name == want {
+			return true
+		}
+	}
+	return false
+}
+
+// catalogAuditIDs is the highest audit id any line names (head lines and the values of restore lines) and the newest head line's id and hash.
+func catalogAuditIDs(lines []catalog.Line) (maxID, headID int64, headHash string) {
+	for _, l := range lines {
+		switch {
+		case l.Kind == catalog.KindHead && l.Head != nil:
+			if l.Head.AuditID > maxID {
+				maxID = l.Head.AuditID
+			}
+			if l.Head.AuditID > headID {
+				headID, headHash = l.Head.AuditID, l.Head.AuditHash
+			}
+		case l.Kind == catalog.KindRestore && l.Restore != nil:
+			for _, id := range []int64{l.Restore.HeadID, l.Restore.CutHeadID} {
+				if id > maxID {
+					maxID = id
+				}
+			}
+		}
+	}
+	return
+}
+
+// RestoreOthers is step 9: ClickHouse is kept as it is, or with `--clickhouse` restored; then the purges that the restored database may have
+// lost are opened again (9.6 step 9). The secrets set of a new server is not restored here.
+func (h *RealHost) RestoreOthers(ctx context.Context, st State) error {
+	if hasFlag(st.Flags, "clickhouse") {
+		if h.ClickHouse == nil {
+			return errors.New("--clickhouse was asked for and no ClickHouse restore is wired")
+		}
+		if _, err := h.verb(ctx, "ch-up"); err != nil {
+			return err
+		}
+		if err := h.ClickHouse(ctx); err != nil {
+			return err
+		}
+	}
+	start, err := time.Parse(catalog.TimeLayout, baseStart(h.Lines, st.BaseLine))
+	if err != nil {
+		return errors.New("the base line has no start time, so the purges cannot be judged")
+	}
+	_, err = h.psql().RunScript(ctx, reopenPurgesSQL(start.Add(-time.Hour)))
+	return err
+}
+
+func baseStart(lines []catalog.Line, n int64) string {
+	for _, l := range lines {
+		if l.N == n && l.Kind == catalog.KindBase {
+			return l.StartTime
+		}
+	}
+	return ""
+}
+
+// reopenPurgesSQL builds the statement of 9.6 step 9 for the cutoff t (a time the host formatted itself; only digits and punctuation of one
+// layout reach the text). Every analytics_purges row whose masked_at or done_at is NULL or later than t loses masked_at, done_at and
+// applied_ts, unless another row of the same key is open or is reopened first (the unique index admits one open row a key), and each erased
+// tenant without keep_analytics whose masking is NULL or later than t gets a new `account` purge. Floors are not touched.
+func reopenPurgesSQL(t time.Time) string {
+	ts := "'" + t.UTC().Format("2006-01-02 15:04:05+00") + "'::timestamptz"
+	return `BEGIN;
+UPDATE ctrlz.analytics_purges p SET masked_at = NULL, done_at = NULL, applied_ts = NULL
+ WHERE p.masked_at IS NOT NULL AND (p.done_at IS NULL OR p.masked_at > ` + ts + ` OR p.done_at > ` + ts + `)
+   AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges q
+                    WHERE q.tenant_id = p.tenant_id AND q.endpoint_id IS NOT DISTINCT FROM p.endpoint_id AND q.scope = p.scope AND q.reason = p.reason AND q.id <> p.id
+                      AND (q.masked_at IS NULL OR (q.id < p.id AND q.masked_at IS NOT NULL AND (q.done_at IS NULL OR q.masked_at > ` + ts + ` OR q.done_at > ` + ts + `))));
+INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason)
+  SELECT e.tenant_id, NULL, 'all', now(), 'account' FROM ctrlz.account_erasures e
+   WHERE e.undone_at IS NULL AND NOT e.keep_analytics AND (e.analytics_masked_at IS NULL OR e.analytics_masked_at > ` + ts + `)
+  ON CONFLICT DO NOTHING;
+COMMIT;
+`
+}
+
+// StartServices is step 10's last half: the real stack starts, the pinned facts and the feed are removed. A restore that is aborted comes
+// here too. Nothing is removed before the services are up, so a failed start leaves the facts for the run that goes on.
+func (h *RealHost) StartServices(ctx context.Context) error {
+	if _, err := h.Run.Run(ctx, "sh", h.hostCompose(), "up", "600"); err != nil {
+		return fmt.Errorf("the services did not start (%d)", hostops.ExitCode(err))
+	}
+	_, ferr := h.verb(ctx, "feed-remove")
+	return errors.Join(h.removeFacts(), ferr)
+}
+
+func (h *RealHost) hostCompose() string {
+	return filepath.Join(filepath.Dir(h.script()), "host-compose.sh")
+}
