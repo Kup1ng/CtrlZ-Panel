@@ -1,0 +1,127 @@
+package app_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/geoipimport"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
+)
+
+// The geoip class is registered by the worker (p6-catalog 10.2.1 item 9, closed by this wiring): with its directory the engine has an
+// importer for the kind, a fetch function for the class, a re-signing check and a step for the importer's housekeeping; without it the
+// class is left as it was, staging what it is given. If the registration is dropped this test fails, and so does the worker-level test
+// of geoipwire_e2e_test.go.
+func TestWorkerRegistersTheGeoIPClassWithItsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	if err := os.WriteFile(pw, []byte("pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(extra map[string]string) app.Config {
+		m := map[string]string{"CTRLZ_DB_HOST": "db", "CTRLZ_DB_PASSWORD_FILE": pw, "CTRLZ_BUNDLES_DIR": dir, "CTRLZ_INBOX_DIR": dir, "CTRLZ_TRUST_DIR": dir,
+			"CTRLZ_CATALOG_DIR": filepath.Join(t.TempDir(), "catalog")}
+		for k, v := range extra {
+			m[k] = v
+		}
+		cfg, err := app.LoadConfig(app.RoleWorker, env(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	registered := func(ucfg updates.Config) (importer, fetcher, resign bool) {
+		for _, imp := range ucfg.Importers {
+			if imp.Kind() == signv1.Kind_KIND_GEOIP {
+				importer = true
+			}
+		}
+		_, fetcher = ucfg.Fetchers[updates.ClassGeoIP]
+		_, resign = ucfg.Resign[signv1.Kind_KIND_GEOIP]
+		return
+	}
+
+	var without updates.Config
+	if geo, err := app.WireCatalogForTest(&without, load(nil)); err != nil || geo {
+		t.Fatalf("with no GeoIP directory: geoip %v, error %v", geo, err)
+	}
+	if i, f, r := registered(without); i || f || r {
+		t.Fatalf("with no GeoIP directory the class has an importer %v, a fetch function %v, a re-signing check %v", i, f, r)
+	}
+	if len(without.Steppers) != 1 {
+		t.Fatalf("%d steppers without the GeoIP directory, want the catalogue's alone", len(without.Steppers))
+	}
+
+	geoDir := t.TempDir()
+	var with updates.Config
+	if geo, err := app.WireCatalogForTest(&with, load(map[string]string{"CTRLZ_GEOIP_DIR": geoDir})); err != nil || !geo {
+		t.Fatalf("with the GeoIP directory: geoip %v, error %v", geo, err)
+	}
+	// The shipped registry does not announce DB-IP yet (D100), so the class is registered for bundles and has no fetch function: it must not
+	// run weekly and report a success with nothing fetched.
+	if i, f, r := registered(with); !i || f || !r {
+		t.Fatalf("the geoip class has an importer %v, a fetch function %v, a re-signing check %v; want an importer and a check, and no fetch function for an unannounced source", i, f, r)
+	}
+	if len(with.Steppers) != 2 {
+		t.Fatalf("%d steppers, want the catalogue's and the geoip importer's housekeeping", len(with.Steppers))
+	}
+	// The engine takes the set as it is: a fetch function with no importer, or a second importer of a kind, would be refused here.
+	if e, err := app.NewUpdatesForTest(load(map[string]string{"CTRLZ_GEOIP_DIR": geoDir}), nil, nil); e == nil || err != nil {
+		t.Fatalf("the worker with both directories: engine %v, error %v", e, err)
+	}
+}
+
+// stateless is a fetch state that knows no source, enough to build a fetcher whose function is only looked at.
+type stateless struct{}
+
+func (stateless) Source(context.Context, string) (fetcher.SourceState, error) {
+	return fetcher.SourceState{}, nil
+}
+
+// The fetch function of the class is registered for a source the registry announces and online allows, and for no other (D100, and the lab
+// overlay of 13.2 that never fetches). The importer, the re-signing check and the housekeeping step are registered in every case.
+func TestGeoIPFetchFunctionFollowsTheRegistryAndTheOnlineSwitch(t *testing.T) {
+	announced := geoRegistry(t)
+	unannounced, err := source.Parse([]byte(strings.Replace(geoRegistryText(), `    announced: "2026-12-01"`+"\n", "", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := unannounced.Get("dbip"); s.Fetchable() {
+		t.Fatal("the registry of the test still announces the source")
+	}
+	for name, c := range map[string]struct {
+		reg    *source.Registry
+		online bool
+		fetch  bool
+	}{
+		"announced and online":     {announced, true, true},
+		"announced and not online": {announced, false, false},
+		"not announced":            {unannounced, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := fetcher.New(fetcher.Config{Registry: c.reg, State: stateless{}, Now: time.Now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ucfg updates.Config
+			if _, err := app.WireGeoIPForTest(&ucfg, t.TempDir(), c.reg, geoipimport.PG{}, f, c.online, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, got := ucfg.Fetchers[updates.ClassGeoIP]; got != c.fetch {
+				t.Errorf("fetch function registered %v, want %v", got, c.fetch)
+			}
+			if len(ucfg.Importers) != 1 || ucfg.Importers[0].Kind() != signv1.Kind_KIND_GEOIP || ucfg.Resign[signv1.Kind_KIND_GEOIP] == nil || len(ucfg.Steppers) != 1 {
+				t.Errorf("importers %d, re-signing check %v, steppers %d: the class lost its other registrations", len(ucfg.Importers), ucfg.Resign[signv1.Kind_KIND_GEOIP] != nil, len(ucfg.Steppers))
+			}
+		})
+	}
+}
