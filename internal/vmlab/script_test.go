@@ -504,8 +504,9 @@ func announcedCloudImage(t *testing.T, dir, day string) string {
 	return filepath.ToSlash(p)
 }
 
-// LAB-r1-1: `vmlab.sh image` and `run` download the cloud image, so they stop with 70 until its row has a day, whether the image
-// comes from the network or from a file already on disk, and before any hash or URL check (fixed rule 4).
+// `vmlab.sh image` and `run` stop with 70 until the cloud image's row has a day, and before any byte is fetched (fixed rule 4).
+// An image already on disk (VMLAB_IMAGE_FILE, or base.img in the work directory) downloads nothing, so it is held to its hash only
+// (LAB-r1-3). Only `image` runs on the disk cases: `run` would go on to start the lab.
 func TestScriptStopsAtTheCloudImageAnnouncement(t *testing.T) {
 	tmp := t.TempDir()
 	img := filepath.Join(tmp, "image")
@@ -515,27 +516,44 @@ func TestScriptStopsAtTheCloudImageAnnouncement(t *testing.T) {
 	sum := sha256.Sum256([]byte("not really an image"))
 	good := hex.EncodeToString(sum[:])
 	future := time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")
-	for _, tc := range []struct{ name, day, file string }{
-		{"no day, image on disk", "", filepath.ToSlash(img)},
-		{"no day, from the network", "", ""},
-		{"a day in the future", future, filepath.ToSlash(img)},
+	for _, tc := range []struct {
+		name, day, file string
+		cmds            []string
+		want70          bool
+	}{
+		{"no day, from the network", "", "", []string{"image", "run"}, true},
+		{"a day in the future, from the network", future, "", []string{"image", "run"}, true},
+		{"no day, image file on disk", "", filepath.ToSlash(img), []string{"image"}, false},
+		{"a day in the future, image file on disk", future, filepath.ToSlash(img), []string{"image"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
 			env := map[string]string{
-				"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(tmp, "out")),
-				"VMLAB_WORK": filepath.ToSlash(filepath.Join(tmp, "work")), "VMLAB_IMAGE_FILE": tc.file,
+				"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(work, "out")),
+				"VMLAB_WORK": filepath.ToSlash(filepath.Join(work, "work")), "VMLAB_IMAGE_FILE": tc.file,
 				"VMLAB_IMAGE_SHA256": good, "VMLAB_IMAGE_URL": datedImage, "VMLAB_RELEASE_DIR": filepath.ToSlash(tmp),
 				"RELEASE_ANNOUNCED": announcedCloudImage(t, tmp, tc.day),
-				// A curl that fails the test loudly if the gate lets the script reach the network.
+				// A curl that fails the test loudly if the script reaches the network before the announcement.
 				"PATH": stubCurlDir(t, tmp) + string(os.PathListSeparator) + os.Getenv("PATH"),
 			}
-			for _, cmd := range []string{"image", "run"} {
-				_, se, code := runScript(t, env, cmd)
-				if code != 70 || !strings.Contains(se, "cloud-image") {
-					t.Fatalf("%s: code %d, stderr %q, want exit 70 naming cloud-image", cmd, code, se)
+			for _, cmd := range tc.cmds {
+				so, se, code := runScript(t, env, cmd)
+				if tc.want70 {
+					if code != 70 || !strings.Contains(se, "cloud-image") {
+						t.Fatalf("%s: code %d, stderr %q, want exit 70 naming cloud-image", cmd, code, se)
+					}
+					if _, err := os.Stat(filepath.Join(work, "work", "base.img")); err == nil {
+						t.Fatalf("%s: an image was placed in the work directory before the announcement", cmd)
+					}
+				} else if code != 0 || !strings.Contains(so, "image ok") {
+					t.Fatalf("%s: an image already on disk was refused: code %d, %q %q", cmd, code, so, se)
 				}
-				if _, err := os.Stat(filepath.Join(tmp, "work", "base.img")); err == nil {
-					t.Fatalf("%s: an image was placed in the work directory before the announcement", cmd)
+			}
+			if !tc.want70 {
+				// The second run finds base.img in the work directory: still no download, so still no announcement needed.
+				env["VMLAB_IMAGE_FILE"] = ""
+				if so, se, code := runScript(t, env, "image"); code != 0 || !strings.Contains(so, "image ok") {
+					t.Fatalf("the image already in the work directory was refused: code %d, %q %q", code, so, se)
 				}
 			}
 		})
@@ -668,11 +686,50 @@ echo "v=$(root_version_of node1)"
 	}
 }
 
-// The enrolment fingerprint is the field key_fingerprint of NodeEnrollmentRow, not fingerprint.
-func TestEnrolmentReadsKeyFingerprint(t *testing.T) {
+// The enrolment fingerprint is the field key_fingerprint of NodeEnrollmentRow, not fingerprint, and it is set by the node's first
+// Enroll, which comes after server.sh has returned: the lab polls for it (LAB-r1-1). The stub answers the record without the field
+// for the first two reads (a counter in a file, since api_ok runs in a command substitution).
+func TestEnrolmentWaitsForKeyFingerprint(t *testing.T) {
+	cases := []struct {
+		name, secs, want string
+		code             string
+	}{
+		{"set on the third read", "30", "ab:cd", "0"},
+		{"never set, time is out", "0", "", "1"},
+	}
+	_, jqErr := exec.LookPath("jq")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if jqErr != nil {
+				t.Skip("jq is not installed here; the text of the wait is checked below, the behaviour on the runner")
+			}
+			cnt := filepath.ToSlash(filepath.Join(t.TempDir(), "n"))
+			set := "ab:cd"
+			if tc.want == "" {
+				set = ""
+			}
+			out, _, _ := runBash(t, stepsPrelude+`
+ENROL_POLL=0
+api_ok() {
+  n=$(cat "`+cnt+`" 2>/dev/null || echo 0); n=$((n+1)); echo $n >"`+cnt+`"
+  fp=""; [ $n -ge 3 ] && fp="`+set+`"
+  printf '{"items":[{"id":"other","key_fingerprint":"zz"},{"id":"e1","key_fingerprint":"%s"}]}' "$fp"
+}
+rc=0; got=$(wait_fingerprint e1 `+tc.secs+`) || rc=$?
+echo "rc=$rc got=$got reads=$(cat "`+cnt+`")"
+`)
+			want := "rc=" + tc.code + " got=" + tc.want
+			if !strings.HasPrefix(strings.TrimSpace(out), want) {
+				t.Fatalf("wait_fingerprint gave %q, want it to start with %q", out, want)
+			}
+		})
+	}
 	steps := mustRead(t, filepath.Join(scriptDir(t), "steps.sh"))
 	if !strings.Contains(steps, "select(.id==$id) | .key_fingerprint // empty") {
-		t.Error("enrol_node does not read key_fingerprint of the enrolment record")
+		t.Error("the enrolment wait does not read key_fingerprint of the enrolment record")
+	}
+	if !strings.Contains(steps, "wait_fingerprint \"$id\"") {
+		t.Error("enrol_node does not wait for the fingerprint")
 	}
 }
 

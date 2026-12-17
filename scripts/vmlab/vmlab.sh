@@ -77,8 +77,6 @@ cmd_probe() {
 # The image is fetched and verified before the script changes anything on the host, so a wrong hash costs nothing.
 fetch_image() {
   local url=${VMLAB_IMAGE_URL:-} want=${VMLAB_IMAGE_SHA256:-} file=${VMLAB_IMAGE_FILE:-}
-  # Before the curl and before the on-disk branch: exit 70 until the orchestrator has written the day it told the owner.
-  announced_require "$ANNOUNCED" cloud-image
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "VMLAB_IMAGE_SHA256 is not 64 lower-case hex digits (the job fills it from the official SHA256SUMS; a placeholder stops the run)"
   [[ $url =~ $IMAGE_RE ]] || die "VMLAB_IMAGE_URL must be a dated release path of cloud-images.ubuntu.com (releases/noble/release-YYYYMMDD/ubuntu-24.04-server-cloudimg-amd64.img)"
   mkdir -p "$WORK"
@@ -95,6 +93,9 @@ fetch_image() {
     say "image already in the work directory"
     return
   fi
+  # Only a download is announced (fixed rule 4): the two branches above read a file that is already on disk and fetch nothing.
+  # Exit 70 here, before the first byte, until the orchestrator has written the day it told the owner.
+  announced_require "$ANNOUNCED" cloud-image
   rm -f "$dst" "$dst.part"
   say "fetching the Ubuntu 24.04 cloud image (amd64) from cloud-images.ubuntu.com"
   curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-redirs 3 --retry 3 -o "$dst.part" "$url"

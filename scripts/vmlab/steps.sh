@@ -107,6 +107,19 @@ EOF
   [ "$rc" = 0 ] # exit 3 here is step 6 of the install: `ImportBundle` (O3b) is not wired in ctrlz-host yet
 }
 
+# wait_fingerprint ID SECONDS: the key_fingerprint of an enrolment record, once the node's first Enroll has set it (the panel sets it
+# nowhere else). Prints it; fails when the time is out. At least one read is made, whatever SECONDS is.
+wait_fingerprint() {
+  local fp
+  local end=$(( $(now) + $2 ))
+  while :; do
+    fp=$(api_ok GET /node-enrollments 2>/dev/null | jq -r --arg id "$1" '.items[]? | select(.id==$id) | .key_fingerprint // empty' | sed -n 1p) || fp=
+    [ -z "$fp" ] || { printf '%s' "$fp"; return 0; }
+    [ "$(now)" -lt "$end" ] || return 1
+    sleep "${ENROL_POLL:-5}"
+  done
+}
+
 enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, approve. Prints the node id.
   local body resp id cmd hash token opts fp node tok
   local r=$1 rc=0
@@ -129,10 +142,9 @@ exit $rc
 EOF
   printf '%s\t%s\n' "$r" "$rc" | out_append install/first.tsv
   [ "$rc" = 0 ] || return 1
-  # The record waits for the admin to type the fingerprint the host showed.
-  # The field is `key_fingerprint` (NodeEnrollmentRow); it stays empty until the node's first call, which server.sh's end has made.
-  fp=$(api_ok GET /node-enrollments | jq -r --arg id "$id" '.items[]? | select(.id==$id) | .key_fingerprint // empty' | sed -n 1p)
-  [ -n "$fp" ] || { log "no fingerprint on the enrolment record"; return 1; }
+  # The record waits for the admin to type the fingerprint the host showed. The field is `key_fingerprint` (NodeEnrollmentRow).
+  # The agent is only started when server.sh ends and sends its Enroll on its own schedule, so the field is polled for.
+  fp=$(wait_fingerprint "$id" "${ENROL_WAIT:-180}") || { log "no fingerprint on the enrolment record"; return 1; }
   node=$(api_ok POST "/node-enrollments/$id:confirm" "$(jq -cn --arg f "$fp" --arg n "lab-$r" '{fingerprint:$f,name:$n}')" | jq -r .node_id)
   tok=$(admin_stepup POST "/nodes/$node:approve")
   API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
