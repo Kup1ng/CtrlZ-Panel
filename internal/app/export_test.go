@@ -3,6 +3,7 @@ package app
 import (
 	"log/slog"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
@@ -38,10 +39,16 @@ var NewUpdatesForTest = func(cfg Config, st *store.Store, log *slog.Logger) (*up
 // WireCatalogForTest runs wireCatalog on an empty engine configuration, with no database (the importer only holds the store until its first use) and
 // the resolver of a worker without domain checks, and returns what it put on the configuration: the fetch functions of the classes and whether the
 // catalogue fetch client was set. A test holds with it that the lab registry makes the worker register no fetch (LABCAT-r3-3), which no engine
-// built from the result could show, since the engine keeps both private.
-var WireCatalogForTest = func(cfg Config) (classes []updates.Class, client bool, err error) {
+// built from the result could show, since the engine keeps both private. A nil registry is the one the build's own source.Load answers; a test passes
+// one (marked offline, say) to hold the wiring in a build that has no lab tag (LABCAT-r4-1).
+var WireCatalogForTest = func(cfg Config, reg *source.Registry) (classes []updates.Class, client bool, err error) {
 	var ucfg updates.Config
-	if _, err = wireCatalog(&ucfg, cfg, nil, discardLog(), nil, ""); err != nil {
+	if reg == nil {
+		_, err = wireCatalog(&ucfg, cfg, nil, discardLog(), nil, "")
+	} else {
+		_, err = wireCatalogOn(reg, &ucfg, cfg, nil, discardLog(), nil, "")
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	for c := range ucfg.Fetchers {

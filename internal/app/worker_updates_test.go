@@ -138,9 +138,10 @@ func TestWorkerRegistersTheCatalogImportersOnlyWithItsDirectory(t *testing.T) {
 }
 
 // The worker puts the catalogue fetch functions and client on the engine only through fetcher.Register, which gives nothing for an offline registry
-// (p6-catalog 13.2 item 6). The lab registry is offline and the shipped one is not, so one assertion reads both builds: a worker built with the lab tag
-// that goes back to setting the fetchers inline would fetch fixture.ctrlz.invalid on schedule and record a failed class on a healthy lab
-// (LABCAT-r3-3). A release build is the control: the same call must register both classes and the client, so the lab side is not an empty test.
+// (p6-catalog 13.2 item 6). The lab registry is offline and the shipped one is not. The offline case is built here by marking the shipped registry
+// offline, so it runs in every job and not only in the one that builds the lab tag: a wireCatalog that goes back to setting the fetchers inline would
+// fetch fixture.ctrlz.invalid on schedule and record a failed class on a healthy lab (LABCAT-r3-3, LABCAT-r4-1). The online case is the control: the
+// same call must register both classes and the client, so the offline assertion is not an empty test.
 func TestWorkerRegistersCatalogFetchesOnlyForAnOnlineRegistry(t *testing.T) {
 	dir := t.TempDir()
 	pw := filepath.Join(dir, "pw")
@@ -153,22 +154,43 @@ func TestWorkerRegistersCatalogFetchesOnlyForAnOnlineRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := source.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	classes, client, err := app.WireCatalogForTest(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reg.Offline() {
-		if len(classes) != 0 || client {
-			t.Fatalf("an offline registry got fetch functions %v (client %v): the engine would try its sources on schedule", classes, client)
+	shipped := func() *source.Registry {
+		reg, err := source.LoadEmbedded()
+		if err != nil {
+			t.Fatal(err)
 		}
-		return
+		return reg
+	}
+
+	offline := shipped()
+	offline.MarkOffline()
+	classes, client, err := app.WireCatalogForTest(cfg, offline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(classes) != 0 || client {
+		t.Fatalf("an offline registry got fetch functions %v (client %v): the engine would try its sources on schedule", classes, client)
+	}
+
+	classes, client, err = app.WireCatalogForTest(cfg, shipped())
+	if err != nil {
+		t.Fatal(err)
 	}
 	sort.Slice(classes, func(i, j int) bool { return classes[i] < classes[j] })
 	if len(classes) != 2 || classes[0] != updates.ClassFilters || classes[1] != updates.ClassServices || !client {
 		t.Fatalf("an online registry got fetch functions %v (client %v), want filters and services and the client", classes, client)
+	}
+
+	// The registry the build itself loads (nil): the lab overlay in a lab build, the shipped file otherwise. Offline() decides for it as for the two above.
+	reg, err := source.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes, client, err = app.WireCatalogForTest(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.Offline() != (len(classes) == 0 && !client) {
+		t.Fatalf("the build's registry is offline=%v but got fetch functions %v (client %v)", reg.Offline(), classes, client)
 	}
 }

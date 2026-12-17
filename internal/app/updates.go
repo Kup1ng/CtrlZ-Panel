@@ -92,6 +92,13 @@ func wireCatalog(ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Lo
 	if err != nil {
 		return nil, err
 	}
+	return wireCatalogOn(reg, ucfg, cfg, st, log, resolver, proxy)
+}
+
+// wireCatalogOn is the whole of wireCatalog once the registry is chosen. It is a seam for one reason: whether the fetch functions are registered depends
+// on reg.Offline(), which only a lab build's registry says, and a test in a release build can hand it an offline registry here, so the wiring is held in
+// every job and not only in the one that builds the lab tag (LABCAT-r4-1).
+func wireCatalogOn(reg *source.Registry, ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Logger, resolver importer.Resolver, proxy string) (func(context.Context) error, error) {
 	disk, err := importer.OpenDisk(cfg.CatalogDir)
 	if err != nil {
 		return nil, err
