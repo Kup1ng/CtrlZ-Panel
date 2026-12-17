@@ -1,0 +1,11 @@
+[Unit]
+Description=Ctrl Z public certificate renewal, twice a day
+
+[Timer]
+OnCalendar=*-*-* 03,15:00:00
+RandomizedDelaySec=3h
+Persistent=true
+Unit=ctrlz-acme-renew.service
+
+[Install]
+WantedBy=timers.target
