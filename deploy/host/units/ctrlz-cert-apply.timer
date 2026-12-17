@@ -1,0 +1,11 @@
+[Unit]
+Description=Ctrl Z apply renewed panel and admin certificates, daily
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Asia/Tehran
+RandomizedDelaySec=10min
+Persistent=true
+Unit=ctrlz-cert-apply.service
+
+[Install]
+WantedBy=timers.target

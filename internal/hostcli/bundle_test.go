@@ -1,0 +1,244 @@
+package hostcli
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
+)
+
+var bundleImpNow = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+const bundleImpMarker = "bundle-cli-test-content-9876543210"
+
+// bundleImpHost is a panel host as far as the command reads it: a trust directory with a root that two keys sign for, an inbox, and a
+// bundle signed by them.
+type bundleImpHost struct {
+	t              *testing.T
+	trustDir, srv  string
+	inbox, lock    string
+	restore        string
+	keys           []ed25519.PrivateKey
+	chowned        []string
+	stdout, stderr bytes.Buffer
+	asRoot         bool
+	version        uint64
+	root           *signv1.Root
+	rootJSON       []byte
+}
+
+func newBundleImpHost(t *testing.T) *bundleImpHost {
+	t.Helper()
+	d := t.TempDir()
+	h := &bundleImpHost{t: t, trustDir: filepath.Join(d, "trust"), srv: filepath.Join(d, "srv"), lock: filepath.Join(d, "lock"), restore: filepath.Join(d, "restore.json"), asRoot: true}
+	h.inbox = filepath.Join(h.srv, "inbox")
+	for _, p := range []string{h.trustDir, h.inbox} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pubs []*signv1.PublicKey
+	for i := 0; i < 2; i++ {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.keys = append(h.keys, priv)
+		pubs = append(pubs, &signv1.PublicKey{KeyId: manifest.KeyID(pub), Ed25519: pub})
+	}
+	far := int64(1) << 40
+	h.root = &signv1.Root{Version: 1, ExpiresAt: far, Keys: pubs, Threshold: 2, RootKeyIds: [][]byte{pubs[0].KeyId, pubs[1].KeyId},
+		Roles: []*signv1.RoleGrant{{Role: signv1.Role_ROLE_BUNDLE, KeyIds: [][]byte{pubs[0].KeyId, pubs[1].KeyId}, Threshold: 2, ExpiresAt: far}}}
+	b, err := protojson.Marshal(h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.rootJSON = b
+	h.version = manifest.VersionNumber(bundleImpNow.Unix())
+	h.write(trust.RootFile, string(b))
+	h.write(trust.VersionsFile, `{"panel":"1","node":0,"os_debs":0,"reboot_required":false}`)
+	return h
+}
+
+func (h *bundleImpHost) write(name, content string) {
+	h.t.Helper()
+	if err := os.WriteFile(filepath.Join(h.trustDir, name), []byte(content), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// bundle writes a signed file of kind and returns its path.
+func (h *bundleImpHost) bundle(kind signv1.Kind) string {
+	h.t.Helper()
+	body := []byte(bundleImpMarker)
+	sum := sha256.Sum256(body)
+	m := &signv1.Manifest{Kind: kind, Version: h.version, MinVersion: 1, CreatedAt: bundleImpNow.Unix(), ExpiresAt: bundleImpNow.Add(24 * time.Hour).Unix(), Tag: "cli\x1b[2Jtag",
+		Files: []*signv1.FileEntry{{Path: "a.txt", Sha256: sum[:], Size: uint64(len(body))}}}
+	payload, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	env := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(kind), Payload: payload}
+	for _, k := range h.keys {
+		env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(k.Public().(ed25519.PublicKey)), Sig: ed25519.Sign(k, manifest.SigningInput(env.PayloadType, env.Payload))})
+	}
+	var buf bytes.Buffer
+	if err := manifest.WriteArchive(&buf, env, m, func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }); err != nil {
+		h.t.Fatal(err)
+	}
+	p := filepath.Join(h.t.TempDir(), "b.ctrlz")
+	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+	return p
+}
+
+func (h *bundleImpHost) env() Env {
+	h.stdout.Reset()
+	h.stderr.Reset()
+	euid := 1000
+	if h.asRoot {
+		euid = 0
+	}
+	e := Env{
+		Stdout: &h.stdout, Stderr: &h.stderr, Now: func() time.Time { return bundleImpNow },
+		Facts: func() hostcheck.Facts {
+			return hostcheck.Facts{Euid: euid, OSRelease: "ID=ubuntu\nVERSION_ID=\"24.04\"\n", Arch: "amd64", PID1: "systemd"}
+		},
+		TrustDir:    h.trustDir,
+		LockPath:    h.lock,
+		RestorePath: h.restore, LockWait: 150 * time.Millisecond,
+	}
+	e.Ops.Paths.Srv = h.srv
+	// The seam of a test that is not root: it sees the name of the handle's file and changes nothing.
+	e.Ops.Chown = func(name string, uid, gid int) error {
+		h.chowned = append(h.chowned, fmt.Sprintf("%s %d:%d", filepath.Base(name), uid, gid))
+		return nil
+	}
+	return e
+}
+
+func (h *bundleImpHost) inboxNames() []string {
+	h.t.Helper()
+	ents, err := os.ReadDir(h.inbox)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var out []string
+	for _, e := range ents {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// call runs the handler itself: the table of Run is hostcli.go's, and the bundle row is added there when the install lands the
+// hookup. The tests below hold the handler, so they hold with and without that row.
+func (h *bundleImpHost) call(args ...string) int {
+	h.t.Helper()
+	return runBundle(context.Background(), h.env(), args)
+}
+
+func TestBundleCommandRefusesBadArguments(t *testing.T) {
+	h := newBundleImpHost(t)
+	for _, args := range [][]string{nil, {"verify"}, {"import"}, {"verify", "a", "b"}, {"frob", "x"}, {"verify", "-x"}, {"import", ""}} {
+		if got := h.call(args...); got != ExitUsage {
+			t.Errorf("%v: exit %d, want %d", args, got, ExitUsage)
+		}
+		if !strings.Contains(h.stderr.String(), "usage:") {
+			t.Errorf("%v: no usage line: %q", args, h.stderr.String())
+		}
+	}
+}
+
+func TestBundleVerifyPrintsTheManifestAndKeyIDsOnly(t *testing.T) {
+	h := newBundleImpHost(t)
+	h.asRoot = false // verify reads only, and asks for no root
+	src := h.bundle(signv1.Kind_KIND_NODE)
+	if got := h.call("verify", src); got != ExitOK {
+		t.Fatalf("exit %d: %s", got, h.stderr.String())
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"kind:      node", fmt.Sprintf("version:   %d", h.version), "files:     1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	for _, k := range h.keys {
+		if id := hex.EncodeToString(manifest.KeyID(k.Public().(ed25519.PublicKey))); !strings.Contains(out, id) {
+			t.Errorf("output lacks the key id %s", id)
+		}
+	}
+	if strings.Contains(out, bundleImpMarker) || strings.ContainsRune(out, 0x1b) {
+		t.Errorf("the output carries a file byte or a raw escape sequence: %q", out)
+	}
+	if len(h.inboxNames()) != 0 || len(h.chowned) != 0 {
+		t.Error("verify changed the inbox")
+	}
+}
+
+func TestBundleVerifyFailsWithTheReasonAndExitOne(t *testing.T) {
+	h := newBundleImpHost(t)
+	src := h.bundle(signv1.Kind_KIND_NODE)
+	b, _ := os.ReadFile(src)
+	b[bytes.Index(b, []byte(bundleImpMarker))] ^= 1
+	if err := os.WriteFile(src, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.call("verify", src); got != ExitFailed || !strings.Contains(h.stderr.String(), "does not match its manifest") {
+		t.Errorf("exit %d: %q", got, h.stderr.String())
+	}
+	if h.stdout.Len() != 0 {
+		t.Errorf("a file that failed printed a verdict: %q", h.stdout.String())
+	}
+}
+
+func TestBundleImportAsAnotherUserTouchesNothing(t *testing.T) {
+	h := newBundleImpHost(t)
+	h.asRoot = false
+	if got := h.call("import", h.bundle(signv1.Kind_KIND_NODE)); got != hostcheck.CodeNotRoot {
+		t.Errorf("exit %d, want %d", got, hostcheck.CodeNotRoot)
+	}
+	if len(h.inboxNames()) != 0 || len(h.chowned) != 0 {
+		t.Error("a non-root run reached the inbox")
+	}
+}
+
+// The install's seam must open the same inbox and read the same trust directory as the command, from the paths the install holds.
+func TestBundleImpSeamWorksOnTheInstallPaths(t *testing.T) {
+	h := newBundleImpHost(t)
+	o := hostops.InstallEnv{Now: func() time.Time { return bundleImpNow }}
+	o.Paths.Trust, o.Paths.Srv = h.trustDir, h.srv
+	// Not root here, so the real fchown to 65532 may fail: what this test holds is the paths. The file is either in the inbox under its
+	// hash name, or the error is the chown's, and in both cases the inbox holds no .part.
+	err := bundleImpSeam(o)(context.Background(), h.bundle(signv1.Kind_KIND_NODE))
+	for _, n := range h.inboxNames() {
+		if strings.HasSuffix(n, ".part") {
+			t.Errorf("a .part was left: %s", n)
+		}
+	}
+	if err != nil && !strings.Contains(err.Error(), "handed to the worker") {
+		t.Errorf("error %v", err)
+	}
+	if err == nil && len(h.inboxNames()) != 1 {
+		t.Errorf("inbox %v", h.inboxNames())
+	}
+}

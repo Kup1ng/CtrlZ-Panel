@@ -1,0 +1,358 @@
+package hostops
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
+)
+
+// The host half of the import of p6-ops 6.2 item 1: `ctrlz-host bundle verify FILE` and `bundle import FILE`, and the seam that step 6 of
+// the install calls (InstallEnv.ImportBundle). The worker does the rest (6.2 items 2 to 5) and stays the authority: it reads the file again
+// from the inbox with the same ReadArchive, and refuses a name that is not the hash of the bytes. What this half adds is that the operator
+// hears at once, with a reason, about a file the worker would refuse, and that a file reaches the inbox the way the worker wants it.
+//
+// The inbox is the one place where root writes into a directory that a container user (the worker, 65532) controls. So nothing here
+// follows a link there, nothing is read back from it, and root's handle is the only thing that ever acts on the file before the worker may
+// see it (fchown, then rename).
+
+// BundleInboxUID is the owner the inbox file is handed to: the uid and gid of the worker (3.3: /srv/ctrlz/inbox is 65532).
+const BundleInboxUID = serviceUID
+
+// BundleImportConfig is what the import reads. The zero value of every seam is the real host.
+type BundleImportConfig struct {
+	// TrustDir is /etc/ctrlz/trust: root.json and versions.json.
+	TrustDir string
+	// InboxDir is /srv/ctrlz/inbox.
+	InboxDir string
+	// Now is the clock of the freshness check.
+	Now func() time.Time
+	// ChownFile hands the file to the worker. It acts on the open handle (fchown) and never on a name the worker could have swapped for
+	// a link. A test that does not run as root gives its own.
+	ChownFile func(f *os.File, uid, gid int) error
+	// betweenPasses runs after the check and before the copy. It is for a test that changes the source there; the real host leaves it nil.
+	betweenPasses func()
+}
+
+// BundleInfo is what a verified file says about itself. It holds no file byte, only what the signed manifest names and key ids, which
+// are public.
+type BundleInfo struct {
+	Kind      string
+	Version   uint64
+	CreatedAt int64
+	Tag       string
+	Files     int
+	Size      int64
+	SHA256    string
+	// KeyIDs are the keys of the root whose signature on the manifest verified, in the order the envelope lists them.
+	KeyIDs []string
+}
+
+// BundleImported is the result of a copy into the inbox: what the file is and the name the worker will find it under.
+type BundleImported struct {
+	BundleInfo
+	Name string
+}
+
+// BundleKindRefusedError is a kind the host does not import (6.2 item 2): `panel` is taken by the host tool itself, and `certs` and
+// `images` are reserved. It is returned before any byte is copied.
+type BundleKindRefusedError struct{ Kind string }
+
+func (e *BundleKindRefusedError) Error() string {
+	if e.Kind == "panel" {
+		return "a panel bundle is not imported: `ctrlz-host install` and `ctrlz upgrade` take it"
+	}
+	return fmt.Sprintf("the bundle kind %q is reserved and is not imported", e.Kind)
+}
+
+// errBundleKindRefused stops ReadArchive from reading on after the manifest of a kind that is refused; the caller then knows the file is
+// genuine and says why it is not taken.
+var errBundleKindRefused = errors.New("hostops: bundle kind refused on import")
+
+// bundleImportRefused is the three kinds of 6.2 item 2.
+func bundleImportRefused(k signv1.Kind) bool {
+	switch k {
+	case signv1.Kind_KIND_PANEL, signv1.Kind_KIND_CERTS, signv1.Kind_KIND_IMAGES:
+		return true
+	}
+	return false
+}
+
+func bundleKindName(k signv1.Kind) string {
+	return strings.ToLower(strings.TrimPrefix(k.String(), "KIND_"))
+}
+
+type bundleDiscard struct{}
+
+func (bundleDiscard) Write(p []byte) (int, error) { return len(p), nil }
+func (bundleDiscard) Close() error                { return nil }
+
+// bundleCtxReader ends a read of a large file when the context ends, so an interrupted command does not keep reading gigabytes.
+type bundleCtxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c bundleCtxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// bundleOpenSource opens the file the operator names. It may be a link (the operator chose it, and its bytes are verified), but not a
+// FIFO or a device: a FIFO would hang the open or the read, and neither is a file.
+func bundleOpenSource(file string) (*os.File, int64, error) {
+	f, err := os.OpenFile(file, os.O_RDONLY|bundleImpNonBlock, 0)
+	if err != nil {
+		return nil, 0, errors.New("the bundle file is not readable")
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, 0, errors.New("the bundle file is not a regular file")
+	}
+	return f, fi.Size(), nil
+}
+
+// verifyPass reads src once through ReadArchive against the installed root, and hashes every byte it reads. forImport makes a refused
+// kind end the read at its manifest, so a panel bundle of gigabytes is not read to the end only to be refused.
+func (c BundleImportConfig) verifyPass(ctx context.Context, src io.Reader, forImport bool) (*BundleInfo, error) {
+	root, err := trust.ReadRootFile(filepath.Join(c.TrustDir, trust.RootFile))
+	if err != nil {
+		return nil, errors.New("the root of trust cannot be read: is this host installed?")
+	}
+	vers, err := trust.ReadVersions(c.TrustDir)
+	if err != nil {
+		return nil, errors.New("versions.json cannot be read")
+	}
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	var kind signv1.Kind
+	// The anti-rollback floor the host itself holds (3.3). The worker holds the rest, the highest version of each kind in its own rows,
+	// and applies it again when it reads the file.
+	highest := func(k signv1.Kind) uint64 {
+		kind = k
+		switch k {
+		case signv1.Kind_KIND_NODE:
+			return vers.Node
+		case signv1.Kind_KIND_OS_DEBS:
+			return vers.OSDebs
+		}
+		return 0
+	}
+	var first *capture
+	refused := false
+	open := func(name string, _ uint64) (io.WriteCloser, error) {
+		if forImport && bundleImportRefused(kind) {
+			refused = true
+			return nil, errBundleKindRefused
+		}
+		if name == manifest.ArchiveManifestName {
+			first = &capture{}
+			return first, nil
+		}
+		return bundleDiscard{}, nil
+	}
+	sum := sha256.New()
+	tee := io.TeeReader(bundleCtxReader{ctx: ctx, r: src}, sum)
+	m, err := manifest.ReadArchive(tee, root, signv1.Kind_KIND_UNSPECIFIED, now().Unix(), highest, open)
+	if err != nil {
+		if refused {
+			return nil, &BundleKindRefusedError{Kind: bundleKindName(kind)}
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		return nil, errors.New(bundleClassify(err))
+	}
+	// ReadArchive has read to the end of the file; this only keeps the hash whole if a reader ever stops short of it.
+	if _, err := io.Copy(io.Discard, tee); err != nil {
+		return nil, err
+	}
+	info := &BundleInfo{
+		Kind: bundleKindName(m.Kind), Version: m.Version, CreatedAt: m.CreatedAt, Tag: m.Tag, Files: len(m.Files),
+		SHA256: hex.EncodeToString(sum.Sum(nil)),
+	}
+	if first != nil {
+		info.KeyIDs = bundleSigners(first.buf.Bytes(), root)
+	}
+	if bundleImportRefused(m.Kind) && forImport {
+		return nil, &BundleKindRefusedError{Kind: info.Kind}
+	}
+	return info, nil
+}
+
+// bundleSigners lists the ids of the root's keys that signed the manifest, by verifying each signature. A signature of a key the root
+// does not list says nothing and is left out.
+func bundleSigners(raw []byte, root *signv1.Root) []string {
+	env, err := trust.DecodeEnvelope(raw)
+	if err != nil {
+		return nil
+	}
+	pub := map[string]ed25519.PublicKey{}
+	for _, k := range root.Keys {
+		pub[string(k.KeyId)] = k.Ed25519
+	}
+	msg := manifest.SigningInput(env.PayloadType, env.Payload)
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range env.Signatures {
+		key, ok := pub[string(s.KeyId)]
+		if !ok || seen[string(s.KeyId)] || len(key) != ed25519.PublicKeySize || len(s.Sig) != ed25519.SignatureSize {
+			continue
+		}
+		if ed25519.Verify(key, msg, s.Sig) {
+			seen[string(s.KeyId)] = true
+			out = append(out, hex.EncodeToString(s.KeyId))
+		}
+	}
+	return out
+}
+
+// bundleClassify gives the reason for a refusal in fixed words: it names the kind of failure and no byte of a file that may be hostile.
+func bundleClassify(err error) string {
+	switch {
+	case errors.Is(err, manifest.ErrBadArchive), errors.Is(err, manifest.ErrArchiveOrder), errors.Is(err, manifest.ErrArchiveMissing),
+		errors.Is(err, manifest.ErrArchiveTrailing), errors.Is(err, manifest.ErrNotRegular), errors.Is(err, manifest.ErrNotListed),
+		errors.Is(err, manifest.ErrSizeMismatch), errors.Is(err, manifest.ErrBadPath):
+		return "the file is not a bundle archive, or it is damaged"
+	case errors.Is(err, manifest.ErrHashMismatch):
+		return "a file inside the bundle does not match its manifest"
+	case errors.Is(err, manifest.ErrTooLarge):
+		return "the manifest is too large"
+	case errors.Is(err, manifest.ErrFuture):
+		return "the bundle is dated ahead of this host's clock: check the clock"
+	case errors.Is(err, manifest.ErrManifestExpired):
+		return "the bundle has expired"
+	case errors.Is(err, manifest.ErrRollback):
+		return "the bundle is older than the version this host already holds"
+	}
+	return "the signature, the dates or the version do not pass"
+}
+
+// Verify is `bundle verify FILE`: it reads the file and the trust directory and changes nothing. A panel bundle verifies (the answer says
+// its kind); it is `Import` that refuses it.
+func (c BundleImportConfig) Verify(ctx context.Context, file string) (*BundleInfo, error) {
+	src, size, err := bundleOpenSource(file)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	info, err := c.verifyPass(ctx, src, false)
+	if err != nil {
+		return nil, err
+	}
+	info.Size = size
+	return info, nil
+}
+
+// Import is `bundle import FILE` and step 6 of the install. The caller holds the host lock (the command takes it, the install already
+// has it). It verifies the file, refuses a kind the host does not import before any byte is copied, then copies it into the inbox:
+//
+//	<uuid>.part, created O_EXCL|O_NOFOLLOW through one os.Root of the inbox -> bytes and their hash -> fsync -> fchown 65532:65532
+//	-> rename to <sha256>.ctrlz
+//
+// The file is read twice from the operator's own handle and the two hashes must agree, so a source that changes between the check and
+// the copy is not imported. Nothing is read back from the inbox. On any failure the .part is removed.
+func (c BundleImportConfig) Import(ctx context.Context, file string) (*BundleImported, error) {
+	src, size, err := bundleOpenSource(file)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	info, err := c.verifyPass(ctx, src, true)
+	if err != nil {
+		return nil, err
+	}
+	info.Size = size
+	if c.betweenPasses != nil {
+		c.betweenPasses()
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return nil, errors.New("the bundle file cannot be read twice")
+	}
+	// The inbox must be the directory itself: a link at its name would make root write wherever the link points.
+	if fi, err := os.Lstat(c.InboxDir); err != nil || !fi.IsDir() {
+		return nil, errors.New("the inbox is not a directory: is this host installed?")
+	}
+	in, err := os.OpenRoot(c.InboxDir)
+	if err != nil {
+		return nil, errors.New("the inbox cannot be opened")
+	}
+	defer in.Close()
+	part := uuid.NewString() + ".part"
+	f, err := in.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL|bundleImpNoFollow, 0o600)
+	if err != nil {
+		return nil, errors.New("a file cannot be made in the inbox")
+	}
+	fail := func(e error) (*BundleImported, error) {
+		_ = f.Close()
+		_ = in.Remove(part)
+		return nil, e
+	}
+	sum := sha256.New()
+	// One byte more than the first pass saw: a file that grew is not the file that was verified.
+	n, err := io.Copy(io.MultiWriter(f, sum), bundleCtxReader{ctx: ctx, r: io.LimitReader(src, size+1)})
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return fail(cerr)
+		}
+		return fail(errors.New("the file could not be written to the inbox: is there room?"))
+	}
+	if n != size || hex.EncodeToString(sum.Sum(nil)) != info.SHA256 {
+		return fail(errors.New("the bundle file changed while it was read: nothing was imported"))
+	}
+	if err := f.Sync(); err != nil {
+		return fail(errors.New("the file could not be flushed to disk"))
+	}
+	chown := c.ChownFile
+	if chown == nil {
+		chown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+	}
+	// Before the rename: the worker ignores a .part, so it never meets a file it cannot read.
+	if err := chown(f, BundleInboxUID, BundleInboxUID); err != nil {
+		return fail(errors.New("the file could not be handed to the worker's user"))
+	}
+	if err := f.Close(); err != nil {
+		_ = in.Remove(part)
+		return nil, errors.New("the file could not be closed")
+	}
+	name := info.SHA256 + ".ctrlz"
+	if err := in.Rename(part, name); err != nil {
+		_ = in.Remove(part)
+		return nil, errors.New("the file could not be moved into place in the inbox")
+	}
+	// Best effort: the rename survives a power loss only once the directory is on disk, and a lost file is imported again by the
+	// next run. Some platforms cannot flush a directory handle.
+	if d, err := in.Open("."); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return &BundleImported{BundleInfo: *info, Name: name}, nil
+}
+
+// InstallSeam is the value of InstallEnv.ImportBundle: step 6 of the install imports each file of the release through the same function
+// as the command, under the lock the install holds. It prints nothing; step 6 prints the refusal or the state the worker reached.
+func (c BundleImportConfig) InstallSeam() func(ctx context.Context, file string) error {
+	return func(ctx context.Context, file string) error {
+		_, err := c.Import(ctx, file)
+		return err
+	}
+}

@@ -1,0 +1,28 @@
+# What each protocol shows the network \{#protocols\}
+
+Between your device and Ctrl Z there is a network: your Wi-Fi, your provider, sometimes a hotel or an office. Each way of asking shows that network something different.
+
+## Plain DNS \{#plain\}
+
+Everything is open. The network sees every name you ask for and every answer, and anyone on the path can change an answer. It works on any device that has a DNS field, which is its only strength. It uses port 53, and it needs a linked network (see [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity)).
+
+## DoH, DoH3, DoT and DoQ \{#encrypted\}
+
+The names and answers are hidden. What the network can still see is that you connect to the host name of your Endpoint, and when and how much. That host name contains the ID of your Endpoint, and for DoT and DoQ the label of the client too, so do not put a person's name in a client label.
+
+| Protocol | Looks like | Port |
+|---|---|---|
+| DoH | Ordinary web traffic over HTTPS | 443 |
+| DoH3 | The same, over HTTP/3 | 443, UDP |
+| DoT | DNS wrapped in TLS, easy to spot and to block | 853 |
+| DoQ | DNS over QUIC, easy to spot and to block | 853, UDP |
+
+## Which one to choose \{#which\}
+
+Use DoH where you can, because it blends with web traffic and gets through the most networks. Use DoT where a device offers it by host name, as Android does. Keep Plain DNS for devices that take only an address, such as many TVs and routers.
+
+A browser setting protects the browser only. A setting of the whole device, such as Private DNS on Android or the profile on an iPhone, protects every app.
+
+<Note>
+  Free DNS, the open pair of addresses without any filter, is Plain DNS only. See [Free DNS](/docs/guide/free-dns).
+</Note>
