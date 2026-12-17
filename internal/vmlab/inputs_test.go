@@ -147,12 +147,27 @@ func TestEveryDownloadRowIsGatedByAScript(t *testing.T) {
 	if i < 0 || !strings.HasPrefix(strings.TrimLeft(string(inputs)[i+len("do_build() {"):], " \n"), "do_gate") {
 		t.Error("do_build does not start with do_gate")
 	}
-	// vmlab.sh downloads the cloud image in fetch_image, reached by `image` and `run` without lab-inputs.sh (LAB-r1-1): the gate
-	// stands before everything else in it, the on-disk branch included.
+	// vmlab.sh downloads the cloud image in fetch_image, reached by `image` and `run` without lab-inputs.sh (LAB-r1-1). Only a
+	// download is announced (fixed rule 4), so the gate stands after the two branches that read a file already on disk and before
+	// the first command that removes or fetches anything (LAB r2 moved it there; the first version gated the on-disk branches too).
 	vm, _ := os.ReadFile(repoPath(t, "scripts", "vmlab", "vmlab.sh"))
 	j := strings.Index(string(vm), "fetch_image() {")
-	if j < 0 || !strings.Contains(strings.SplitN(string(vm)[j:], "[[ $want", 2)[0], `announced_require "$ANNOUNCED" cloud-image`) {
-		t.Error("fetch_image does not call announced_require for cloud-image before it checks or downloads anything")
+	if j < 0 {
+		t.Fatal("vmlab.sh has no fetch_image")
+	}
+	body := strings.SplitN(string(vm)[j:], "\n}\n", 2)[0]
+	g := strings.Index(body, `announced_require "$ANNOUNCED" cloud-image`)
+	if g < 0 {
+		t.Fatal("fetch_image does not call announced_require for cloud-image")
+	}
+	if d := strings.Index(body, "curl "); d < 0 || g > d {
+		t.Error("fetch_image calls announced_require for cloud-image after it downloads")
+	}
+	if r := strings.Index(body, "rm -f"); r < 0 || g > r {
+		t.Error("fetch_image calls announced_require for cloud-image after it removes the image on disk")
+	}
+	if f := strings.Index(body, `[ -n "$file" ]`); f < 0 || g < f {
+		t.Error("fetch_image gates the VMLAB_IMAGE_FILE branch, which fetches nothing")
 	}
 }
 
