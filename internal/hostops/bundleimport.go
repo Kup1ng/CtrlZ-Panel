@@ -126,8 +126,9 @@ func (c bundleCtxReader) Read(p []byte) (int, error) {
 //
 // The open goes through an os.Root of the directory that holds the resolved file, not through os.OpenFile: the capability ban lets
 // os.OpenFile open an existing file only for a directory that lists a reason, and a flag it cannot read as os.O_* constants is refused,
-// while O_NONBLOCK is not an os constant. The link is resolved first, so Root sees a real name; a name swapped for a link after that
-// is refused by the Root rather than followed.
+// while O_NONBLOCK is not an os constant. The link is resolved first, so Root sees a real name; a link swapped in after that is
+// followed only while it stays inside the directory (the Root refuses one that leaves it), and the bytes are verified and hashed from
+// the one handle either way.
 func bundleOpenSource(file string) (*os.File, int64, error) {
 	real, err := filepath.EvalSymlinks(file)
 	if err != nil {

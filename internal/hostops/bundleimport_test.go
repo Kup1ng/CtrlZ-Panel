@@ -177,6 +177,26 @@ func TestBundleImportLandsInTheInbox(t *testing.T) {
 	}
 }
 
+// The operator may name a link (spec: its bytes are verified), also one whose target lies in another directory.
+func TestBundleImportAcceptsALinkAsTheBundleFile(t *testing.T) {
+	k := newInstallKit(t)
+	created, expires, ver := bundleImpNow()
+	src := bundleImpBuild(t, k, signv1.Kind_KIND_NODE, ver, created, expires, nil)
+	link := filepath.Join(t.TempDir(), "link-to-node.ctrlz")
+	if err := os.Symlink(src, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	cfg, _ := bundleImpHost(t, k, ver)
+	res, err := cfg.Import(context.Background(), link)
+	if err != nil {
+		t.Fatalf("a link to a good bundle: %v", err)
+	}
+	want := bundleImpHash(t, src) + ".ctrlz"
+	if got := bundleImpInbox(t, cfg); len(got) != 1 || got[0] != want || res.Name != want {
+		t.Fatalf("the inbox holds %v and the result %q, want only %s (the hash name, not the link name)", got, res.Name, want)
+	}
+}
+
 func TestBundleImportOfACatalogKindNeedsTheCatalogRole(t *testing.T) {
 	k := newInstallKit(t)
 	created, expires, ver := bundleImpNow()
