@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -167,8 +168,9 @@ func TestAKeyLineWhoseSyncFailedIsFinishedByTheNextWriter(t *testing.T) {
 	}
 }
 
-// P7B6-r4-1, same class: a base or ClickHouse line whose fsync failed after the write is on the disk, so the object it names stays;
-// deleting it would make verify report a missing object every night.
+// P7B6-r4-1, same class (and P7B64-r1-1 for the secrets set): a base, ClickHouse or secrets line whose fsync failed after the write is on
+// the disk, so the object it names stays. Deleting it would leave a durable line whose path is gone: the off-site pull (rsync
+// --files-from) fails on the missing file every run, and verify counts it as aged and says nothing, so the test looks at the file itself.
 func TestAnObjectWhoseLineSyncFailedStaysNamed(t *testing.T) {
 	failSync := func(f *os.File) error {
 		if err := f.Sync(); err != nil {
@@ -176,20 +178,28 @@ func TestAnObjectWhoseLineSyncFailedStaysNamed(t *testing.T) {
 		}
 		return errors.New("test: fsync failed after the write")
 	}
+	check := func(t *testing.T, r *rig, kind catalog.Kind) {
+		t.Helper()
+		r.env.syncFile = nil
+		ls := r.lines()
+		last := ls[len(ls)-1]
+		if last.Kind != kind {
+			t.Fatalf("the line did not reach the catalog in this test: %+v", ls)
+		}
+		if _, err := os.Lstat(filepath.Join(r.env.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(last)))); err != nil {
+			t.Fatalf("the line names an object that was deleted: %v", err)
+		}
+		if v := r.verify(); !v.OK() || v.Aged != 0 {
+			t.Fatalf("verify after the failed sync: %+v", v)
+		}
+	}
 	t.Run("base", func(t *testing.T) {
 		r := newRig(t)
 		r.env.syncFile = failSync
 		if _, err := r.env.BaseRun(testCtx()); err == nil {
 			t.Fatal("a failed sync is a success")
 		}
-		r.env.syncFile = nil
-		ls := r.lines()
-		if len(ls) != 1 || ls[0].Kind != catalog.KindBase {
-			t.Fatalf("the line did not reach the catalog in this test: %+v", ls)
-		}
-		if v := r.verify(); !v.OK() {
-			t.Fatalf("the line names an object that was deleted: %+v", v)
-		}
+		check(t, r, catalog.KindBase)
 	})
 	t.Run("clickhouse", func(t *testing.T) {
 		r, _ := chRig(t)
@@ -197,13 +207,45 @@ func TestAnObjectWhoseLineSyncFailedStaysNamed(t *testing.T) {
 		if _, err := r.env.CHRun(testCtx()); err == nil {
 			t.Fatal("a failed sync is a success")
 		}
-		r.env.syncFile = nil
-		ls := r.lines()
-		if len(ls) != 1 || ls[0].Kind != catalog.KindClickHouse {
-			t.Fatalf("the line did not reach the catalog in this test: %+v", ls)
-		}
-		if v := r.verify(); !v.OK() {
-			t.Fatalf("the line names an object that was deleted: %+v", v)
-		}
+		check(t, r, catalog.KindClickHouse)
 	})
+	t.Run("secrets", func(t *testing.T) {
+		r := secretsRig(t)
+		r.env.syncFile = failSync
+		if _, err := r.env.SecretsRun(testCtx(), false); err == nil {
+			t.Fatal("a failed sync is a success")
+		}
+		check(t, r, catalog.KindSecrets)
+	})
+}
+
+// P7B64-r1-2: an Append that fails before anything is written (here Validate: no size or hash) leaves no line, so its object is removed at once;
+// the sync test above covers the other side, where the line is on the disk and the object stays.
+func TestAnObjectWhoseAppendWroteNothingIsRemoved(t *testing.T) {
+	r := newRig(t)
+	w, err := r.env.writer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "base-20261201T100000Z-1.zst.age"
+	obj := filepath.Join(r.env.Paths.Repo, "base", name)
+	if err := os.MkdirAll(filepath.Dir(obj), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obj, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := len(r.lines())
+	err = w.Update(testCtx(), func(tx *catalog.Tx) error {
+		return appendOrDrop(tx, catalog.Line{Kind: catalog.KindBase, Name: name, SysID: "1"})
+	})
+	if err == nil {
+		t.Fatal("a line without a size or a hash was appended")
+	}
+	if n := len(r.lines()); n != before {
+		t.Fatalf("a line was written: %d lines, %d before", n, before)
+	}
+	if _, err := os.Lstat(obj); !os.IsNotExist(err) {
+		t.Fatalf("an object without a line is still there: %v", err)
+	}
 }

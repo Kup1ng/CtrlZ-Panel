@@ -233,8 +233,8 @@ func (e *Env) SecretsRun(ctx context.Context, force bool) (SecretsReport, error)
 			_ = tx.Root().Remove("secrets/" + obj) // no line: not an object
 			return err
 		}
-		if _, err := tx.Append(catalog.Line{Kind: catalog.KindSecrets, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash}); err != nil {
-			_ = tx.Root().Remove("secrets/" + obj)
+		// A failed Append keeps the object when its line reached the disk (appendOrDrop, P7B64-r1-1).
+		if err := appendOrDrop(tx, catalog.Line{Kind: catalog.KindSecrets, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash}); err != nil {
 			return err
 		}
 		rep.Written, rep.Object, rep.Size = true, obj, res.CipherSize
