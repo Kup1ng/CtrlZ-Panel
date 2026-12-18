@@ -1,0 +1,34 @@
+# Analytics levels \{#analytics-levels\}
+
+Each Endpoint has an Analytics level. It decides what Ctrl Z remembers about the questions of that Endpoint. Filtering works the same at every level.
+
+## The three levels \{#the-levels\}
+
+| Level | What is kept |
+|---|---|
+| None | Nothing. No query is logged. |
+| Some | Counts and the overall result only, with no domain names. |
+| Full | The domain and the result of every query. |
+
+Set the level in the Add or Edit dialog of the Endpoint, under **Analytics**.
+
+## What each page needs \{#what-needs-what\}
+
+- **Statistics** works with Some and Full. Parts that show names, such as top domains, need Full.
+- **Activity log** shows only Endpoints at Full. If some of your Endpoints are not, the page says that their queries are not in the list.
+- **Domain test** asks the DNS node what it would answer, and adds nothing to the log, so it works at every level. The preview of a filter mode reads the log, so it needs an Endpoint at Full.
+- With None, the pages say that analytics is off for these Endpoints.
+
+## Choosing \{#choosing\}
+
+Use Full where you want to see why a name was blocked, such as your own devices. Use Some or None for an Endpoint of someone who should not be watched, such as a child's or a guest's device.
+
+A rule in a **Do Not Log** folder is in no statistic and no log, at any level. See [Custom rules](/docs/guide/custom-rules).
+
+## How long it is kept \{#how-long\}
+
+You choose how long the Activity log and the counters are kept, in the Account page. A shorter time hides older data at once, and it leaves our disks within 35 days. A longer time applies only to data recorded from then on. See [Your data](/docs/guide/your-data).
+
+<Note>
+  A change of level applies to the queries from then on. Data already recorded keeps the level it was recorded with.
+</Note>
