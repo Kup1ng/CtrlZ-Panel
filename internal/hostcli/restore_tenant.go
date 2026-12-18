@@ -187,8 +187,8 @@ func runRestorePhone(ctx context.Context, e Env, d RestoreDeps, args []string) i
 	})
 }
 
-// runRestoreRotate is the host door of 9.9: the rotation that a `restore tenant` run did not finish, or that the replay of a restore of
-// everything left (step 10, restore.json), is done again. It reads the lists both of them keep.
+// runRestoreRotate is the host door of 9.9: the rotation that a `restore tenant` run did not finish (tenant-restore.json). The list that a
+// restore of everything left in restore.json is not read here: the command is refused while restore.json is open, and `restore full --resume` finishes that list.
 func runRestoreRotate(ctx context.Context, e Env, d RestoreDeps, args []string) int {
 	if len(args) != 0 {
 		return restoreUsage(e)

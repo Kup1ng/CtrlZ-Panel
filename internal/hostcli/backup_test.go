@@ -67,6 +67,34 @@ func TestBackupUsageAndRestoreRouted(t *testing.T) {
 	}
 }
 
+// Every restore subcommand is reached through the merged table and sits behind guarded(): a caller that is not root is refused with
+// code 20 before a lock is taken or a host is read. A row that went back to notBuilt would answer 3, and one that lost its guarded()
+// call would not answer 20, so either change fails here (INT27-r1-2).
+func TestRestoreSubcommandsRoutedAndRootOnly(t *testing.T) {
+	const tenantID = "0b1c2d3e-4f50-4162-8374-95a6b7c8d9e0"
+	notRoot := Env{Facts: func() hostcheck.Facts {
+		return hostcheck.Facts{Euid: 1000, OSRelease: "ID=ubuntu\nVERSION_ID=\"24.04\"\n", Arch: "amd64", PID1: "systemd"}
+	}}
+	for _, args := range [][]string{
+		{"restore", "full"},
+		{"restore", "abort"},
+		{"restore", "cleanup"},
+		{"restore", "tenant", "--tenant", tenantID, "--to", "2026-12-01T10:00:00Z"},
+		{"restore", "phone", tenantID},
+		{"restore", "rotate-endpoint"},
+		{"restore", "rehearse", "--release", "r.tar", "--root-hash", "abc", "--here"},
+	} {
+		code, _, errText := runCLI(t, notRoot, args...)
+		if code != hostcheck.CodeNotRoot || !strings.Contains(errText, "root") {
+			t.Errorf("%v as a non-root caller: exit %d %q", args, code, errText)
+		}
+	}
+	// A shape error is answered before the root check, with the usage text.
+	if code, _, errText := runCLI(t, notRoot, "restore", "cleanup", "extra"); code != ExitUsage || !strings.Contains(errText, "restore full") {
+		t.Errorf("restore cleanup extra: exit %d %q", code, errText)
+	}
+}
+
 // The pull reads the real disk unless a test gives one (P7A5-r1-5): without a default the 20 percent stop of 9.5 step 5 was never made.
 func TestBackupPullHasADiskCheckByDefault(t *testing.T) {
 	if (Env{}).backupDeps().Disk == nil {

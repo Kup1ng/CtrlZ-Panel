@@ -300,6 +300,10 @@
     "node_ahead_of_log": {
       "title": "Node {node} is ahead of the panel's log",
       "text": "This node reports a configuration number above the head of the panel's log. It usually follows a restore that went back in time. The node is never fed backwards and keeps serving what it has. Check the restore, and when the log has caught up the alert closes by itself. Until then, leave this node out of an upgrade."
+    },
+    "catalog_node_lag": {
+      "title": "Node {node} is not on the released catalogue",
+      "text": "This node has run a catalogue version other than the released one for more than 30 minutes. It may still be fetching the files, or it may be short of disk space or have failed to open them. Check the node, and the alert closes by itself once it agrees with the release."
     }
   },
   "users": {
