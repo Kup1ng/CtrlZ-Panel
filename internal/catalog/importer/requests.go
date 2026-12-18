@@ -211,12 +211,6 @@ func (c *Catalog) decideRevision(ctx context.Context, kind string, id, by uuid.U
 // acceptHeld makes a held revision accepted by a person. When its reasons are exactly `licence`, every other held revision whose reasons are exactly
 // that, with the same licence text, is accepted with it, and gets no decided_by (5.5).
 func (c *Catalog) acceptHeld(ctx context.Context, rev store.CatalogRevision, by uuid.UUID) error {
-	// The cascade stays inside the class: a held revision of another class (a geoip month held for the same legalcode text) is released by its own
-	// importer and must not be marked accepted here.
-	class := source.Class("")
-	if s, ok := c.cfg.Reg.Get(rev.SourceID); ok {
-		class = s.Class
-	}
 	return c.do(ctx, func(tx Tx) error {
 		targets := []struct {
 			r  store.CatalogRevision
@@ -228,7 +222,9 @@ func (c *Catalog) acceptHeld(ctx context.Context, rev store.CatalogRevision, by 
 				return err
 			}
 			for _, h := range held {
-				if hs, ok := c.cfg.Reg.Get(h.SourceID); !ok || hs.Class != class {
+				// Only the geoip class is left out: a geoip month held for the same legalcode text is released by its own importer and must not be
+				// marked accepted here. Filters and services still go together (5.5), and a source that has left the registry keeps the old behaviour.
+				if hs, ok := c.cfg.Reg.Get(h.SourceID); ok && hs.Class == source.ClassGeoIP {
 					continue
 				}
 				if h.ID != rev.ID && slices.Equal(h.Reasons, []string{reasonLicence}) && h.LicenceText != nil && *h.LicenceText == *rev.LicenceText {

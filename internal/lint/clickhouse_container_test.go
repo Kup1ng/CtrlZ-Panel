@@ -567,28 +567,36 @@ func TestClickHouseTwoTenants(t *testing.T) {
 			defer cancel()
 			return pconn.QueryRow(c, query).Scan(new(uint64))
 		}
-		// A query that runs for about 1.5 s (three rows of tenant A, half a second each in one block) and is
-		// abandoned by the client after 300 ms (a deadline of the context, which the driver also sends as a maximum of 5 s plus the seconds, far above 300 ms): the driver closes the connection, which is what a browser that
-		// goes away does to the reader.
+		// A query that runs for about 2.4 s (three rows of tenant A, 0.8 s each in one block, under the 3 s a block may
+		// sleep) and is abandoned by the client after 300 ms (a deadline of the context, which the driver also sends as a
+		// maximum of 5 s plus the seconds, far above 300 ms): the driver closes the connection, which is what a browser
+		// that goes away does to the reader. The run is long so that the server, which looks at the connection between
+		// the steps of its pipeline and not inside a function, has many looks while the client is gone and the query is
+		// still running. GitHub run 50177245397 saw a 1.5 s query end with no charge within 20 s; the cause was not
+		// reproduced (D69: no container here), so this is a margin and a retry (see again below), not a proven fix.
 		cancelled := func(key string) error {
 			base, stop := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer stop()
 			c := clickhouse.Context(base,
 				clickhouse.WithSettings(clickhouse.Settings{"SQL_tenant_id": clickhouse.CustomSetting{Value: tenA.String()}}),
 				clickhouse.WithQuotaKey(key))
-			return pconn.QueryRow(c, "SELECT sum(row_id + sleepEachRow(0.5)) FROM ctrlz.dns_raw").Scan(new(uint64))
+			return pconn.QueryRow(c, "SELECT sum(row_id + sleepEachRow(0.8)) FROM ctrlz.dns_raw").Scan(new(uint64))
 		}
 		cases := []struct {
 			name, key string
 			run       func(key string) error
+			// again says a charge that has not shown is made again while it is waited for: a cancel is judged by the server after the fact,
+			// and a query it finished before it looked at the closed connection is no cancel at all, so one that is never charged must
+			// still fail the case, only not on one lost race.
+			again bool
 		}{
 			{"a refusal at analysis (unknown column)", "ra", func(k string) error {
 				return serverQuery(k, "SELECT no_such_column FROM ctrlz.dns_raw")
-			}},
+			}, false},
 			{"a refusal by a grant (system.users)", "rg", func(k string) error {
 				return serverQuery(k, "SELECT count() FROM system.users")
-			}},
-			{"a client cancel", "rc", cancelled},
+			}, false},
+			{"a client cancel", "rc", cancelled, true},
 		}
 		for _, c := range cases {
 			// One error is at the maximum and two are over it, so two failures are made; the server's choice of
@@ -598,7 +606,13 @@ func TestClickHouseTwoTenants(t *testing.T) {
 			}
 			testwait.UntilEvery(t, 20*time.Second, 500*time.Millisecond, c.name+" to be charged to the errors unit", func() bool {
 				var ex *clickhouse.Exception
-				return errors.As(probe(c.key), &ex) && ex.Code == chQuotaExceeded
+				if errors.As(probe(c.key), &ex) && ex.Code == chQuotaExceeded {
+					return true
+				}
+				if c.again {
+					_ = c.run(c.key)
+				}
+				return false
 			})
 		}
 		// The keys are separate, and an unrelated key is not refused.

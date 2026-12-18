@@ -106,7 +106,7 @@ func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *sou
 	}
 	ucfg.Importers = append(ucfg.Importers, gi)
 	if cat != nil {
-		cat.SetGeoipDecider(geoipDecider{gi})
+		cat.SetGeoipDecider(geoipDecider{gi: gi, settle: seam})
 	}
 	// A fetch function only where there is something it may fetch. online is false for a registry the panel must never fetch from (the lab
 	// overlay of p6-catalog 13.2): the importer still reads a bundle, but a fetch function would make the engine try a host that does not exist on
@@ -131,16 +131,51 @@ func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *sou
 }
 
 // geoipDecider is importer.GeoipDecider over the geoip importer: the admin's accept and reject of a held month reach the importer that knows its
-// three files, and its two refusals are the catalogue's own "revision is not in the state this needs".
-type geoipDecider struct{ gi *geoipimport.Importer }
+// three files, and its two refusals are the catalogue's own "revision is not in the state this needs". The importer answers in its own tables
+// and the engine only sees the class row through its tries, so a decision is also told to the engine (settle); otherwise the page of the class
+// would keep saying `held`, with last month's version, until some later month was imported.
+type geoipDecider struct {
+	gi     *geoipimport.Importer
+	settle classSettler
+}
+
+// classSettler is what the decider needs of the engine: the engineSeam gives it, and a test replaces it.
+type classSettler interface {
+	SettleDecided(ctx context.Context, kind updates.Kind, version uint64) error
+}
+
+// SettleDecided is classSettler over the engine behind the seam.
+func (s *engineSeam) SettleDecided(ctx context.Context, kind updates.Kind, version uint64) error {
+	e, err := s.engine()
+	if err != nil {
+		return err
+	}
+	return e.SettleDecided(ctx, kind, version)
+}
 
 func (d geoipDecider) Accept(ctx context.Context, id, by uuid.UUID) (updates.Result, error) {
 	res, err := d.gi.Accept(ctx, id, by)
-	return res, stateErr(err)
+	if err = stateErr(err); err != nil {
+		return res, err
+	}
+	// files_missing is the one failure that leaves the revision held and the rows untouched, so the note stays. Any other answer comes after the
+	// release was committed: the rows are active and the wait is over, and only an Activated result names a version the nodes are offered (a
+	// refused publish leaves the row's version as it was; the importer's next pass repeats the publish).
+	if res.Outcome() == updates.OutcomeFailed && res.Code() == updates.CodeFilesMissing {
+		return res, nil
+	}
+	var version uint64
+	if res.Outcome() == updates.OutcomeActivated {
+		version = res.Version()
+	}
+	return res, d.settle.SettleDecided(ctx, d.gi.Kind(), version)
 }
 
 func (d geoipDecider) Reject(ctx context.Context, id, by uuid.UUID) error {
-	return stateErr(d.gi.Reject(ctx, id, by))
+	if err := stateErr(d.gi.Reject(ctx, id, by)); err != nil {
+		return err
+	}
+	return d.settle.SettleDecided(ctx, d.gi.Kind(), 0)
 }
 
 func stateErr(err error) error {

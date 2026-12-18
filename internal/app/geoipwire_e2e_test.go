@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 
@@ -460,13 +461,24 @@ func classRow(t *testing.T, ctx context.Context, st *store.Store, class string) 
 	return store.UpdateClass{}
 }
 
-// A month held for a person (here: the licence text changed) is released by the admin's accept through the catalogue's request path, which the
-// worker routes to the geoip importer (p6-catalog 10.2.1 item 9). The three rows turn active, active.json names them and a new signed bundle is
-// published; the catalogue's own accept would have marked the revision accepted and left all of that as it was.
-func TestWorkerAcceptsAHeldGeoIPMonthThroughTheCatalogueRequest(t *testing.T) {
+// geoHeld is a worker with an active first month and a second one held for a person (the licence text changed).
+type geoHeld struct {
+	ctx     context.Context
+	st      *store.Store
+	su      *pgx.Conn
+	e       *updates.Engine
+	h       geoHost
+	held    store.CatalogRevision
+	first   map[string]string
+	v1      uint64
+	rowsNow func() map[string]string
+}
+
+func newGeoHeld(t *testing.T) geoHeld {
+	t.Helper()
 	c := testpg.Need(t, cluster)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	d := c.NewDB(ctx, t)
 	st := d.Store(ctx, t, store.RoleWorker)
 	h := newGeoHost(t)
@@ -502,7 +514,7 @@ func TestWorkerAcceptsAHeldGeoIPMonthThroughTheCatalogueRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer su.Close(ctx)
+	t.Cleanup(func() { su.Close(ctx) })
 	for _, q := range []string{
 		`UPDATE ctrlz.catalog_sources SET last_success_at = now() - interval '40 days' WHERE id = 'dbip'`,
 		`UPDATE ctrlz.update_status SET next_try_at = now() - interval '1 minute' WHERE class = 'geoip'`,
@@ -524,39 +536,72 @@ func TestWorkerAcceptsAHeldGeoIPMonthThroughTheCatalogueRequest(t *testing.T) {
 	if got := activeRows(); got["country"] != first["country"] {
 		t.Fatalf("a held month changed the active rows: %v, were %v", got, first)
 	}
+	// What the page of the class shows while the month waits.
+	if row := classRow(t, ctx, st, "geoip"); row.LastError != "held" || row.AvailableNote == "" || row.ActiveVersion == nil || uint64(*row.ActiveVersion) != v1 {
+		t.Fatalf("class row %+v while a month is held, want held with its reason and the first month's version %d", row, v1)
+	}
+	return geoHeld{ctx: ctx, st: st, su: su, e: e, h: h, held: held[0], first: first, v1: v1, rowsNow: activeRows}
+}
 
-	// The admin's accept is a catalog_request; the worker's next beat answers it.
-	params := `{"revision":"` + held[0].ID.String() + `"}`
+// decide queues the admin's accept or reject of the held month as a catalog_request and lets the worker's next beat answer it.
+func (g geoHeld) decide(t *testing.T, kind string) {
+	t.Helper()
+	params := `{"revision":"` + g.held.ID.String() + `"}`
 	var req uuid.UUID
 	sum := sha256.Sum256([]byte(params))
-	if err := su.QueryRow(ctx, `INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256) VALUES ('accept', $1::jsonb, $2) RETURNING id`,
-		params, sum[:]).Scan(&req); err != nil {
+	if err := g.su.QueryRow(g.ctx, `INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256) VALUES ($1, $2::jsonb, $3) RETURNING id`,
+		kind, params, sum[:]).Scan(&req); err != nil {
 		t.Fatalf("queue the request: %v", err)
 	}
-	if err := e.Tick(ctx); err != nil {
+	if err := g.e.Tick(g.ctx); err != nil {
 		t.Fatalf("tick after the request: %v", err)
 	}
 	var state string
 	var code *string
-	if err := su.QueryRow(ctx, `SELECT state, error FROM ctrlz.catalog_requests WHERE id = $1`, req).Scan(&state, &code); err != nil {
+	if err := g.su.QueryRow(g.ctx, `SELECT state, error FROM ctrlz.catalog_requests WHERE id = $1`, req).Scan(&state, &code); err != nil {
 		t.Fatal(err)
 	}
 	if state != "done" || code != nil {
-		t.Fatalf("the request is %s with error %v", state, code)
+		t.Fatalf("the %s request is %s with error %v", kind, state, code)
 	}
-	got := activeRows()
-	if len(got) != 3 || got["country"] == first["country"] || got["city"] == first["city"] || got["asn"] == first["asn"] {
-		t.Fatalf("active rows %v after the accept, were %v: the held month was not activated", got, first)
+}
+
+// A month held for a person is released by the admin's accept through the catalogue's request path, which the worker routes to the geoip
+// importer (p6-catalog 10.2.1 item 9). The three rows turn active, active.json names them and a new signed bundle is published; the catalogue's
+// own accept would have marked the revision accepted and left all of that as it was. The class row of update_status follows (GEOW-r2-1).
+func TestWorkerAcceptsAHeldGeoIPMonthThroughTheCatalogueRequest(t *testing.T) {
+	g := newGeoHeld(t)
+	g.decide(t, "accept")
+	got := g.rowsNow()
+	if len(got) != 3 || got["country"] == g.first["country"] || got["city"] == g.first["city"] || got["asn"] == g.first["asn"] {
+		t.Fatalf("active rows %v after the accept, were %v: the held month was not activated", got, g.first)
 	}
-	act, err := geoip.ParseActive(mustRead(t, filepath.Join(h.geoip, geoip.ActiveFile)))
+	act, err := geoip.ParseActive(mustRead(t, filepath.Join(g.h.geoip, geoip.ActiveFile)))
 	if err != nil || act.City != got["city"] || act.ASN != got["asn"] || act.Country != got["country"] {
 		t.Fatalf("active.json %+v (%v) does not name the accepted month %v", act, err, got)
 	}
-	v2, dir, ok, err := e.ActiveBundle(ctx, signv1.Kind_KIND_GEOIP)
-	if err != nil || !ok || v2 <= v1 {
-		t.Fatalf("active bundle version %d (was %d), ok %v, error %v: no new bundle was published", v2, v1, ok, err)
+	v2, dir, ok, err := g.e.ActiveBundle(g.ctx, signv1.Kind_KIND_GEOIP)
+	if err != nil || !ok || v2 <= g.v1 {
+		t.Fatalf("active bundle version %d (was %d), ok %v, error %v: no new bundle was published", v2, g.v1, ok, err)
 	}
 	if h := geoHex(mustRead(t, filepath.Join(dir, "country.mmdb"))); h != got["country"] {
 		t.Errorf("the published country file is %s, the active row's is %s", h, got["country"])
+	}
+	row := classRow(t, g.ctx, g.st, "geoip")
+	if row.LastError != "" || row.AvailableNote != "" || row.ActiveVersion == nil || uint64(*row.ActiveVersion) != v2 {
+		t.Fatalf("class row %+v after the accept, want no held note and the new version %d", row, v2)
+	}
+}
+
+// The reject of the held month ends the wait too: the page must not keep showing `held` for a month nobody holds, and the active month stays.
+func TestWorkerRejectsAHeldGeoIPMonthThroughTheCatalogueRequest(t *testing.T) {
+	g := newGeoHeld(t)
+	g.decide(t, "reject")
+	if got := g.rowsNow(); len(got) != 3 || got["country"] != g.first["country"] || got["city"] != g.first["city"] || got["asn"] != g.first["asn"] {
+		t.Fatalf("active rows %v after the reject, were %v: a rejected month changed what is active", got, g.first)
+	}
+	row := classRow(t, g.ctx, g.st, "geoip")
+	if row.LastError != "" || row.AvailableNote != "" || row.ActiveVersion == nil || uint64(*row.ActiveVersion) != g.v1 {
+		t.Fatalf("class row %+v after the reject, want no held note and the version %d still active", row, g.v1)
 	}
 }

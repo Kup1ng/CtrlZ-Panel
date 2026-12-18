@@ -126,3 +126,18 @@ func TestLicenceCascadeStaysInTheClass(t *testing.T) {
 		t.Errorf("the geoip revision is %s after the accept of a filter's: the cascade left its class", geo.State)
 	}
 }
+
+// Only geoip is left out of the cascade: 5.5 says every other held revision with the same licence text is accepted with it, so a services source
+// held for the text of a filters source goes with it (GEOW-r2-2). Both ids are catalogue sources of the shipped registry.
+func TestLicenceCascadeStillJoinsFiltersAndServices(t *testing.T) {
+	r := newRig(t, baseMap())
+	const text = "MIT licence text"
+	filter := r.putRev("nocoin", revHeld, []string{reasonLicence}, text)
+	svc := r.putRev("bootmortis", revHeld, []string{reasonLicence}, text)
+	if err := r.cat.acceptHeld(context.Background(), filter.CatalogRevision, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if filter.State != revAccepted || svc.State != revAccepted {
+		t.Errorf("filter %s, services %s: the accept of one must take the other with the same text", filter.State, svc.State)
+	}
+}
