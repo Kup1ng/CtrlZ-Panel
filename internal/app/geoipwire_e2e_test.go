@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 
@@ -376,17 +375,12 @@ func TestWorkerImportsAFetchedGeoIPMonthAndKeepsTheActiveOneOnARefusal(t *testin
 
 	// A month whose Country file has a known address in the wrong country is refused. The class says so and everything above stays.
 	g.serve(geoSet(t, appclock.Now().Add(-24*time.Hour), true))
-	su, err := d.Super(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer su.Close(ctx)
 	for _, q := range []string{
 		// The source's last success is old enough for the fetch function to ask again, and the class is due.
 		`UPDATE ctrlz.catalog_sources SET last_success_at = now() - interval '40 days' WHERE id = 'dbip'`,
 		`UPDATE ctrlz.update_status SET next_try_at = now() - interval '1 minute' WHERE class = 'geoip'`,
 	} {
-		if _, err := su.Exec(ctx, q); err != nil {
+		if err := d.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -465,7 +459,7 @@ func classRow(t *testing.T, ctx context.Context, st *store.Store, class string) 
 type geoHeld struct {
 	ctx     context.Context
 	st      *store.Store
-	su      *pgx.Conn
+	d       *testpg.DB
 	e       *updates.Engine
 	h       geoHost
 	held    store.CatalogRevision
@@ -510,16 +504,11 @@ func newGeoHeld(t *testing.T) geoHeld {
 	// The next month arrives with a changed licence text: held, and nothing active changes.
 	g.set(geoLicenceURL, []byte("CC BY 4.0 licence text, revised.\n"))
 	g.serve(geoSet(t, appclock.Now().Add(-24*time.Hour), false))
-	su, err := d.Super(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { su.Close(ctx) })
 	for _, q := range []string{
 		`UPDATE ctrlz.catalog_sources SET last_success_at = now() - interval '40 days' WHERE id = 'dbip'`,
 		`UPDATE ctrlz.update_status SET next_try_at = now() - interval '1 minute' WHERE class = 'geoip'`,
 	} {
-		if _, err := su.Exec(ctx, q); err != nil {
+		if err := d.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -540,7 +529,7 @@ func newGeoHeld(t *testing.T) geoHeld {
 	if row := classRow(t, ctx, st, "geoip"); row.LastError != "held" || row.AvailableNote == "" || row.ActiveVersion == nil || uint64(*row.ActiveVersion) != v1 {
 		t.Fatalf("class row %+v while a month is held, want held with its reason and the first month's version %d", row, v1)
 	}
-	return geoHeld{ctx: ctx, st: st, su: su, e: e, h: h, held: held[0], first: first, v1: v1, rowsNow: activeRows}
+	return geoHeld{ctx: ctx, st: st, d: d, e: e, h: h, held: held[0], first: first, v1: v1, rowsNow: activeRows}
 }
 
 // decide queues the admin's accept or reject of the held month as a catalog_request and lets the worker's next beat answer it.
@@ -549,8 +538,8 @@ func (g geoHeld) decide(t *testing.T, kind string) {
 	params := `{"revision":"` + g.held.ID.String() + `"}`
 	var req uuid.UUID
 	sum := sha256.Sum256([]byte(params))
-	if err := g.su.QueryRow(g.ctx, `INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256) VALUES ($1, $2::jsonb, $3) RETURNING id`,
-		kind, params, sum[:]).Scan(&req); err != nil {
+	if err := g.d.Scan(g.ctx, `INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256) VALUES ($1, $2::jsonb, $3) RETURNING id`,
+		[]any{kind, params, sum[:]}, &req); err != nil {
 		t.Fatalf("queue the request: %v", err)
 	}
 	if err := g.e.Tick(g.ctx); err != nil {
@@ -558,7 +547,7 @@ func (g geoHeld) decide(t *testing.T, kind string) {
 	}
 	var state string
 	var code *string
-	if err := g.su.QueryRow(g.ctx, `SELECT state, error FROM ctrlz.catalog_requests WHERE id = $1`, req).Scan(&state, &code); err != nil {
+	if err := g.d.Scan(g.ctx, `SELECT state, error FROM ctrlz.catalog_requests WHERE id = $1`, []any{req}, &state, &code); err != nil {
 		t.Fatal(err)
 	}
 	if state != "done" || code != nil {

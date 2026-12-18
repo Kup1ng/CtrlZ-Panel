@@ -1,12 +1,15 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
@@ -139,5 +142,40 @@ func TestLicenceCascadeStillJoinsFiltersAndServices(t *testing.T) {
 	}
 	if filter.State != revAccepted || svc.State != revAccepted {
 		t.Errorf("filter %s, services %s: the accept of one must take the other with the same text", filter.State, svc.State)
+	}
+}
+
+// A geoip month held while a later release has dropped dbip from sources.yaml is still a geoip month (GEOW-r3-5): the cascade must not mark it
+// accepted, which would demote the active month with no rows of its own behind the new one. The class is known by the source id, not only by
+// the registry, because the revision rows outlive the registry entry.
+func TestLicenceCascadeLeavesAGeoipMonthWhoseSourceLeftTheRegistry(t *testing.T) {
+	r := newRig(t, baseMap())
+	b, err := os.ReadFile("../source/sources.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := bytes.Index(b, []byte("  - id: dbip\n"))
+	to := bytes.Index(b, []byte("\n# The filter modes of the seed"))
+	if from < 0 || to < from {
+		t.Fatal("the registry has no dbip entry in the expected shape")
+	}
+	without, err := source.Parse(append(append([]byte{}, b[:from]...), b[to:]...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := without.Get(source.GeoIPSourceID); ok {
+		t.Fatal("the registry still announces dbip")
+	}
+	r.cat.cfg.Reg = without
+
+	const text = "CC BY 4.0 legalcode"
+	filter := r.putRev("nocoin", revHeld, []string{reasonLicence}, text)
+	active := r.putRev(source.GeoIPSourceID, revAccepted, nil, "")
+	geo := r.putRev(source.GeoIPSourceID, revHeld, []string{reasonLicence}, text)
+	if err := r.cat.acceptHeld(context.Background(), filter.CatalogRevision, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if geo.State != revHeld || active.State != revAccepted {
+		t.Errorf("geoip held %s, geoip active %s: the cascade reached a month of a source the registry no longer lists", geo.State, active.State)
 	}
 }

@@ -15,13 +15,19 @@ import (
 // accept whose signed bundle could not be published yet. The held note goes either way, because the decision ended the wait. Only a `held`
 // last_error is cleared; a failure code is the source's and stays, and so does the try, the success and the failure count: a decision is
 // not a try of the class, as a rollback is not.
-func (e *Engine) SettleDecided(ctx context.Context, kind Kind, version uint64) error {
+//
+// failed is the code of an accept that committed the month but could not finish (the signed bundle was refused, no signing key): the nodes
+// keep the old month, so this is a failed try of the class. Without it the row would go from `held` to clean and the failure would raise no
+// alert until the importer's next pass succeeded, which it cannot while the cause stands. It is counted and alerted as any failed try is
+// (the streak rules of alerts.go) and the active version is left as it was. Empty for a reject or a good accept.
+func (e *Engine) SettleDecided(ctx context.Context, kind Kind, version uint64, failed Code) error {
 	class, known := ClassOfKind(kind)
 	spec, ok := specOf(class)
 	if !known || !ok {
 		return nil
 	}
-	return e.db.Do(ctx, func(tx Tx) error {
+	now := e.now()
+	err := e.db.Do(ctx, func(tx Tx) error {
 		return e.editClassTx(tx, spec, func(st *store.UpdateClass) {
 			if st.LastError == string(CodeHeld) {
 				st.LastError = ""
@@ -31,6 +37,16 @@ func (e *Engine) SettleDecided(ctx context.Context, kind Kind, version uint64) e
 				v := int64(version)
 				st.ActiveVersion = &v
 			}
+			if failed != "" {
+				*st = applyOutcome(spec, *st, outcome{code: failed}, now)
+			}
 		})
 	})
+	if err != nil {
+		return err
+	}
+	if failed != "" {
+		e.noteStreak(class, outcome{code: failed}, now)
+	}
+	return nil
 }

@@ -31,6 +31,11 @@ const (
 	ClassGeoIP    Class = "geoip"
 )
 
+// GeoIPSourceID is the one source of the geoip class (p6-catalog 5.4). It is a name here, and not only a registry lookup, so that code which
+// must tell a geoip revision from a catalogue one still can when a later release has dropped the source from sources.yaml: the rows of the
+// revision outlive the registry entry.
+const GeoIPSourceID = "dbip"
+
 // Format is how a source's file is read (6.2). FormatMMDB and FormatBase are not list formats: a GeoIP file and the base
 // of a services bundle have their own readers in later packages.
 type Format string

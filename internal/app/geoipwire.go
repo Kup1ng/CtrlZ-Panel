@@ -135,22 +135,29 @@ func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *sou
 // and the engine only sees the class row through its tries, so a decision is also told to the engine (settle); otherwise the page of the class
 // would keep saying `held`, with last month's version, until some later month was imported.
 type geoipDecider struct {
-	gi     *geoipimport.Importer
+	gi     geoipLifecycle
 	settle classSettler
+}
+
+// geoipLifecycle is what the decider needs of the geoip importer; a test replaces it with a fake that answers each Result.
+type geoipLifecycle interface {
+	Kind() updates.Kind
+	Accept(ctx context.Context, id, by uuid.UUID) (updates.Result, error)
+	Reject(ctx context.Context, id, by uuid.UUID) error
 }
 
 // classSettler is what the decider needs of the engine: the engineSeam gives it, and a test replaces it.
 type classSettler interface {
-	SettleDecided(ctx context.Context, kind updates.Kind, version uint64) error
+	SettleDecided(ctx context.Context, kind updates.Kind, version uint64, failed updates.Code) error
 }
 
 // SettleDecided is classSettler over the engine behind the seam.
-func (s *engineSeam) SettleDecided(ctx context.Context, kind updates.Kind, version uint64) error {
+func (s *engineSeam) SettleDecided(ctx context.Context, kind updates.Kind, version uint64, failed updates.Code) error {
 	e, err := s.engine()
 	if err != nil {
 		return err
 	}
-	return e.SettleDecided(ctx, kind, version)
+	return e.SettleDecided(ctx, kind, version, failed)
 }
 
 func (d geoipDecider) Accept(ctx context.Context, id, by uuid.UUID) (updates.Result, error) {
@@ -159,23 +166,29 @@ func (d geoipDecider) Accept(ctx context.Context, id, by uuid.UUID) (updates.Res
 		return res, err
 	}
 	// files_missing is the one failure that leaves the revision held and the rows untouched, so the note stays. Any other answer comes after the
-	// release was committed: the rows are active and the wait is over, and only an Activated result names a version the nodes are offered (a
-	// refused publish leaves the row's version as it was; the importer's next pass repeats the publish).
-	if res.Outcome() == updates.OutcomeFailed && res.Code() == updates.CodeFilesMissing {
-		return res, nil
-	}
+	// release was committed: the rows are active and the wait is over. Only an Activated result names a version the nodes are offered; a
+	// failure after the commit (a refused publish, no signing key) leaves the row's version as it was and is a failed try of the class, so the
+	// page and the alert say so instead of showing a healthy class while the nodes keep the old month. The importer's next pass repeats the
+	// publish.
 	var version uint64
-	if res.Outcome() == updates.OutcomeActivated {
+	var failed updates.Code
+	switch res.Outcome() {
+	case updates.OutcomeActivated:
 		version = res.Version()
+	case updates.OutcomeFailed:
+		if res.Code() == updates.CodeFilesMissing {
+			return res, nil
+		}
+		failed = res.Code()
 	}
-	return res, d.settle.SettleDecided(ctx, d.gi.Kind(), version)
+	return res, d.settle.SettleDecided(ctx, d.gi.Kind(), version, failed)
 }
 
 func (d geoipDecider) Reject(ctx context.Context, id, by uuid.UUID) error {
 	if err := stateErr(d.gi.Reject(ctx, id, by)); err != nil {
 		return err
 	}
-	return d.settle.SettleDecided(ctx, d.gi.Kind(), 0)
+	return d.settle.SettleDecided(ctx, d.gi.Kind(), 0, "")
 }
 
 func stateErr(err error) error {

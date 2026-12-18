@@ -46,7 +46,7 @@ import (
 )
 
 // SourceID is the one source of the class (5.4).
-const SourceID = "dbip"
+const SourceID = source.GeoIPSourceID
 
 // ActiveBundle is the geoip bundle the update engine has active: its version and the directory of its files.
 type ActiveBundle struct {
