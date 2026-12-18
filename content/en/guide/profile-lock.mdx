@@ -1,0 +1,34 @@
+# The profile lock \{#profile-lock\}
+
+A lock stops anyone from changing a Profile without a password. Parents use it so a child cannot undo the filters, and teams use it so one person cannot change what the others rely on.
+
+## Lock a profile \{#lock\}
+
+<Steps>
+
+1. Open the Profile and go to its **Options** tab.
+2. In the **Lock profile** row, choose to lock it.
+3. Enter a lock password of 6 to 128 characters. It belongs to this Profile alone and is not your account password.
+4. Optionally write a message of up to 256 characters. Whoever opens the Profile sees it.
+
+</Steps>
+
+## What a lock does \{#what-it-does\}
+
+While the Profile is locked, every control in it is off. Reading, exporting and duplicating stay open. A copy has no lock.
+
+A change to an Endpoint that would take it away from a locked Profile asks for the lock password too. One change can ask for the passwords of up to 8 Profiles. If it needs more, make the change for fewer Endpoints at a time.
+
+The lock does not guard the Plain DNS addresses of an Endpoint against a link. If someone opens the link of another Endpoint from the same network, the address moves to that Endpoint even when the Profile is locked, and the lock password is asked only when you delete an address yourself. For a device that must stay filtered, use DoH or DoT, which are not tied to an address. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+
+## Unlock \{#unlock\}
+
+Open the Profile, press **Unlock** in the banner at the top and enter the lock password.
+
+## If you forget the password \{#forgot\}
+
+The password cannot be read or recovered, not even by support. Support can remove the lock from the Profile when you ask and they have checked it is your account. You get a notice in the bell that says the Profile was unlocked by an administrator.
+
+<Warning>
+  Choose the password so that the person you lock out cannot guess it, and do not reuse your account password.
+</Warning>
