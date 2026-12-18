@@ -5,6 +5,7 @@ import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {digits, header, openMenu, profileFile, profileRow, profileRows, regionName, rowNames, searchField} from "./profiles-list-support.ts";
+import {sessionsFixture} from "./account-support.ts";
 import {LANGS, PROFILE, openProfiles, openProfileMenu, profilePath, profilesPath, screen, text, type Lang} from "./profiles-support.ts";
 
 // The profile list and its dialogs (package S1 of P2, spec p2 9.1 and 9.2), in mock mode: T-127, T-128, T-129, T-131, T-132, T-133, T-134,
@@ -291,6 +292,28 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.add.submit")}).click();
       await expect(dialog.getByText(lang === "fa" ? /به سقف/ : /reached the limit/).first()).toBeVisible();
       await expect(dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")})).toHaveValue("One more");
+    });
+
+    // p7-admin-ops 7.4 (T-564): the 422 `exceeded` of one of the eleven limits links to "Plan and usage" in Account, where the figure, the use and the
+    // mark of a limit the admin set for this account are shown. The dialog keeps what was typed until the link is followed.
+    test("a limit on profiles links to Plan and usage, and the link opens that section of Account", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of 422/);
+      await openProfiles(context, baseURL, {
+        limits: {max_profiles: 5},
+        handlers: {"GET /account/sessions": {body: {sessions: sessionsFixture()}}, "GET /account/passkeys": {body: {passkeys: []}}},
+      });
+      await page.goto(`${profilesPath(lang)}?profileDialog=add`);
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("One more");
+      await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.add.submit")}).click();
+      const link = page.getByTestId("capacity-plan-link");
+      await expect(link).toBeVisible();
+      await expect(link).toHaveText(text(lang, "errors", "limits.seePlan"));
+      await expect(dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")})).toHaveValue("One more");
+      await link.click();
+      await page.waitForURL(new RegExp(`/${lang}/preferences/account#plan$`));
+      await expect(page.getByTestId("plan-usage")).toBeVisible();
+      await expect(page.getByTestId("plan-limit-max_profiles")).toBeVisible();
     });
 
     // ---- Import: T-134 ----

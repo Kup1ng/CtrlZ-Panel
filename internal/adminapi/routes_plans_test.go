@@ -223,6 +223,9 @@ func TestTenantPlanAndCaps(t *testing.T) {
 	b.put("/tenants/"+A+"/plan", map[string]any{"plan_id": target.ID, "reason": "because"}).want(400, "bad_request")
 
 	// Entitlements: the whole row; a null follows the plan; the effective value is the own one.
+	// 7.2: an own max_clients_per_endpoint is the one compiled limit, so PUT /entitlements marks endpoint_set for A (and for no other tenant). The
+	// marks are cleared first so that a mark left by the plan calls above cannot satisfy the count.
+	r.env.Exec(t, `DELETE FROM ctrlz.policy_outbox`)
 	capsAnswer := b.put("/tenants/"+A+"/entitlements", entitlementsBody(map[string]any{"max_profiles": 7, "max_clients_per_endpoint": 10})).want(200, "")
 	capsAnswer.json(&view)
 	sameAsTheTenantPage(t, b, A, capsAnswer)
@@ -240,6 +243,12 @@ func TestTenantPlanAndCaps(t *testing.T) {
 				t.Fatalf("max_endpoints is custom: %+v", l)
 			}
 		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, A); n != 1 {
+		t.Fatalf("%d endpoint_set marks after PUT /entitlements, want 1 (an own client cap moves the compiled record)", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id <> $1`, A); n != 0 {
+		t.Fatalf("PUT /entitlements of A marked %d rows of other tenants", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.caps_change' AND params->'fields' @> '["max_profiles","max_clients_per_endpoint"]'::jsonb`); n != 1 {
 		t.Fatal("the caps audit row does not name the two fields")

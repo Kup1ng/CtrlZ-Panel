@@ -459,6 +459,25 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("stats-kpis")).toHaveCount(0);
     });
 
+    test("p7 8.3 (T-350): the admin's maintenance notice stands over Statistics with its text and the fixed sentence, stops nothing, and is absent when none is set", async ({page, context, baseURL}) => {
+      await openStatistics(context, baseURL, {scenario: {status: statusFixture({maintenance: {text: "Statistics are being rebuilt.", until: "2099-01-01T00:00:00Z"}})}});
+      await page.goto(statisticsPath(lang));
+      const notice = page.getByTestId("stats-admin-maintenance");
+      await expect(notice).toBeVisible();
+      await expect(page.getByTestId("stats-admin-maintenance-text")).toHaveText("Statistics are being rebuilt.");
+      await expect(notice).toContainText(lang === "en" ? "DNS filtering is not affected." : "فیلترینگ DNS تحت تاثیر نیست.");
+      // The notice announces and stops nothing: the data under it is drawn, and the automatic maintenance state of T-126 is not what this is.
+      await expect(page.getByTestId("stats-kpis")).toBeVisible();
+      await expect(page.getByTestId("stats-maintenance")).toHaveCount(0);
+    });
+
+    test("p7 8.3 (T-350): no admin maintenance notice is drawn on Statistics when the status carries none", async ({page, context, baseURL}) => {
+      await openStatistics(context, baseURL, {});
+      await page.goto(statisticsPath(lang));
+      await expect(page.getByTestId("stats-kpis")).toBeVisible();
+      await expect(page.getByTestId("stats-admin-maintenance")).toHaveCount(0);
+    });
+
     test("a widget that fails fails alone, and a range that is too heavy says so", async ({page, context, baseURL}) => {
       await openStatistics(context, baseURL, {
         scenario: {summary: tooHeavy(), top: (by) => (by === "endpoint" ? {status: 500, body: errorBody("internal")} : topFixture(by))},

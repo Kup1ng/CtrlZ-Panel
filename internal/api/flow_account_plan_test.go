@@ -3,6 +3,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 type planLimitDoc struct {
@@ -107,4 +109,113 @@ FROM ctrlz.plans, (VALUES ('Alpha plan', 'Alpha words'), ('Beta plan', 'Beta wor
 	}
 	// No session is no answer.
 	f.client().get("/account/plan").want(401, "session_expired")
+}
+
+// TestAccountPlanUsedIsEachLimitsOwnCount is 7.4 (T-564) for the number beside every limit: each count is read from rows this test makes, so a count
+// that drifts from what its cap compares fails here. It runs through GET /account/plan with two tenants: A gets rows of every kind, B none, and B's
+// numbers are the ones it had, in the same answer shape.
+//
+// What each cap counts (qAccountUsage, written in the terms of the statement that enforces the cap):
+//   - max_authorized_ips: the manual addresses only, not the ones secure DNS or a DDNS host learned;
+//   - max_api_tokens: every token row, a revoked one included, since the cap compares the table;
+//   - max_ip_claims: every claim that is not released, a suspended one included;
+//   - max_clients_per_endpoint: the manual clients of the one Endpoint that holds the most, named by `per`;
+//   - max_rules_per_profile and max_wildcards_per_profile: of the one profile that holds the most, named by `per`; a wildcard is a subdomains or glob rule.
+func TestAccountPlanUsedIsEachLimitsOwnCount(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A, B := f.env.A, f.env.B
+	a := f.makeSession(A.Tenant, A.User)
+	b := f.makeSession(B.Tenant, B.User)
+	read := func(c *client) map[string]planLimitDoc {
+		t.Helper()
+		var doc accountPlanDoc
+		c.get("/account/plan").want(200, "").json(&doc)
+		m := map[string]planLimitDoc{}
+		for _, l := range doc.Limits {
+			m[l.Key] = l
+		}
+		return m
+	}
+	b0 := read(b)
+
+	// A second Endpoint with fewer manual clients than the seeded one, so `per` has to pick between two.
+	quiet := f.newEndpoint(a, "quiet")
+	exec := func(sql string, args ...any) { t.Helper(); f.env.Exec(t, sql, args...) }
+
+	// Addresses: two manual and two learned by secure DNS. The seed holds one manual address.
+	for i, src := range []string{"manual", "manual", "secure_dns", "secure_dns"} {
+		exec(`INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr, source) VALUES ($1, $2, $3::cidr, $4)`, A.Tenant, A.Endpoint, "192.0.2."+string(rune('1'+i))+"0/32", src)
+	}
+	// Tokens: two more rows, one of them revoked. The seed holds one.
+	for i := 0; i < 2; i++ {
+		exec(`INSERT INTO ctrlz.api_tokens (tenant_id, user_id, name, kind, token_hash, token_prefix, allowed_ips, expires_at, revoked_at)
+		  VALUES ($1, $2, $3, 'read', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'czt_u', '{}', now() + interval '30 days', CASE WHEN $4 THEN now() END)`,
+			A.Tenant, A.User, "usage-"+string(rune('a'+i)), i == 1)
+	}
+	// Claims: a suspended one counts, a released one does not. The seed holds one active claim.
+	for _, c := range []struct{ cidr, state string }{{"198.51.100.61/32", "suspended"}, {"198.51.100.62/32", "released"}} {
+		exec(`INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source) VALUES ($1, $2, $3::cidr, $4, 'link', now(), 'link')`,
+			A.Tenant, A.Endpoint, c.cidr, c.state)
+	}
+	// Clients: four manual and three automatic on the seeded Endpoint, two manual on the other one.
+	for i := 1; i <= 4; i++ {
+		exec(`INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source) VALUES ($1, $2, $3, 'manual')`, A.Tenant, A.Endpoint, "m"+string(rune('0'+i)))
+	}
+	for i := 1; i <= 3; i++ {
+		exec(`INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source) VALUES ($1, $2, $3, 'auto')`, A.Tenant, A.Endpoint, "auto"+string(rune('0'+i)))
+	}
+	for i := 1; i <= 2; i++ {
+		exec(`INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source) VALUES ($1, $2, $3, 'manual')`, A.Tenant, uuid.MustParse(quiet), "q"+string(rune('0'+i)))
+	}
+	// Rules: profile "two" gets five, three of them wildcards; profile "one" keeps its one seeded rule and gets
+	// two plain ones. "two" holds the most of both.
+	for _, r := range []struct {
+		profile   uuid.UUID
+		key, kind string
+	}{
+		{A.Profile2, "p1.example.test", "domain"}, {A.Profile2, "s1.example.test", "subdomains"}, {A.Profile2, "s2.example.test", "subdomains"},
+		{A.Profile2, "g*.example.test", "glob"}, {A.Profile2, "d2.example.test", "domain"},
+		{A.Profile, "o1.example.test", "domain"}, {A.Profile, "o2.example.test", "domain"},
+	} {
+		exec(`INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action) VALUES ($1, $2, $3, $4, 'block')`, A.Tenant, r.profile, r.key, r.kind)
+	}
+
+	got := read(a)
+	want := []struct {
+		key  string
+		used int
+		per  string
+	}{
+		{"max_profiles", 2, ""},
+		{"max_endpoints", 2, ""}, // the seeded Endpoint and "quiet"
+		{"max_authorized_ips", 3, ""},
+		{"max_api_tokens", 3, ""},
+		{"max_ip_claims", 2, ""},
+		{"max_clients_per_endpoint", 4, "laptop"},
+		{"max_rules_per_profile", 5, "two"},
+		{"max_wildcards_per_profile", 3, "two"},
+		{"max_realtime_sessions", 0, ""},
+	}
+	for _, w := range want {
+		l := got[w.key]
+		if l.Used == nil || *l.Used != w.used {
+			t.Errorf("%s: used = %v, want %d", w.key, l.Used, w.used)
+		}
+		if (w.per == "") != (l.Per == nil) || (l.Per != nil && *l.Per != w.per) {
+			t.Errorf("%s: per = %v, want %q", w.key, l.Per, w.per)
+		}
+	}
+	// A request is not stored and nothing enforces the publish limit: neither has a count (7.3).
+	for _, k := range []string{"max_rules_per_request", "max_publishes_per_hour"} {
+		if got[k].Used != nil {
+			t.Errorf("%s has a count of %d", k, *got[k].Used)
+		}
+	}
+	// Two tenants: nothing A made reached B's numbers.
+	b1 := read(b)
+	for k, l := range b0 {
+		if (l.Used == nil) != (b1[k].Used == nil) || (l.Used != nil && *l.Used != *b1[k].Used) {
+			t.Errorf("B's %s moved from %v to %v with A's rows", k, l.Used, b1[k].Used)
+		}
+	}
 }

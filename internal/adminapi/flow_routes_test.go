@@ -951,6 +951,16 @@ func TestAnAdminMadeLinkRegistersTheInvitee(t *testing.T) {
 	if got := r.count(t, `SELECT count(*) FROM ctrlz.tenants`); got != tenantsBefore+2 {
 		t.Fatalf("%d tenants after two invitations, want %d", got, tenantsBefore+2)
 	}
+	// 5.6 and D56: a person who accepts an invite gets the default plan, so the tenant row must name the default's id.
+	var defaultPlan string
+	r.env.Scan(t, `SELECT id::text FROM ctrlz.plans WHERE is_default`, nil, &defaultPlan)
+	for i, p := range people {
+		var plan string
+		r.env.Scan(t, `SELECT plan_id::text FROM ctrlz.tenants WHERE id = $1`, []any{p.tenant}, &plan)
+		if plan != defaultPlan {
+			t.Errorf("invitee %d is on plan %s, want the default plan %s", i, plan, defaultPlan)
+		}
+	}
 	// Neither sees the other, nor a seeded tenant: each /me names its own phone only.
 	for i, p := range people {
 		body := string(p.b.callOn(r.tenant, panelHost, "GET", "/me", nil).want(200, "").Body)

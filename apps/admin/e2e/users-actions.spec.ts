@@ -1,3 +1,4 @@
+import {inviteFixture} from "@ctrlz/api-client/testing/adminFixtures.ts";
 import {PLAN_PLUS, TENANT_A, TENANT_B, tenantFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
@@ -158,6 +159,65 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: P("tenant.logout.confirm")}).click();
       await expect.poll(() => w.p7.state.writes).toContain("POST /tenants/{tenant_id}/users/{user_id}:logout");
       expect(JSON.stringify(w.p7.state.tenants.find((t) => t.tenant_id === TENANT_B))).toBe(before);
+    });
+
+    // p7-admin-ops 5.6 (T-335): the state filter, the link to the user of a used invite, and "Make a new link" with its dialog and result.
+    test("Invites: the filter asks for its state, a used invite links to its user, and a new link is made and shown once", async ({page, context, baseURL}) => {
+      const pending = inviteFixture({id: "10000000-0000-4000-8000-0000000000b1", phone_e164: "+989350002001"});
+      const expired = inviteFixture({id: "10000000-0000-4000-8000-0000000000b2", phone_e164: "+989350002002", state: "expired"});
+      const used = inviteFixture({id: "10000000-0000-4000-8000-0000000000b3", phone_e164: "+989350002003", state: "used", accepted_tenant_id: TENANT_B});
+      const w = p7World({invites: [pending, expired, used]});
+      // The list handler of the model, wrapped to record which state each read asked for: the filter must reach the server, not hide rows in the page.
+      const asked: (string | null)[] = [];
+      const list = w.p7.handlers["GET /invites"]!;
+      await openAdmin(context, baseURL, {
+        handlers: {
+          ...w.handlers,
+          "GET /invites": (call, state) => {
+            asked.push(call.query.get("state"));
+            return list(call, state);
+          },
+        },
+      });
+      await gotoShell(page, lang as Lang, "/invites", adm(lang as Lang, "pages.invites.title"));
+      const grid = page.getByRole("grid", {name: adm(lang as Lang, "invites.gridLabel")});
+      await expect(grid.getByRole("row")).toHaveCount(4);
+      // A used invite has the link to its user, and no other row has one; Make a new link is for a pending and an expired invite only.
+      await expect(page.getByTestId(`invite-user-${used.id}`)).toHaveAttribute("href", new RegExp(`/users/${TENANT_B}$`));
+      await expect(page.getByTestId(`invite-user-${pending.id}`)).toHaveCount(0);
+      await expect(page.getByTestId(`invite-renew-${pending.id}`)).toBeVisible();
+      await expect(page.getByTestId(`invite-renew-${expired.id}`)).toBeVisible();
+      await expect(page.getByTestId(`invite-renew-${used.id}`)).toHaveCount(0);
+
+      // The filter: "Used" sends state=used and the grid holds that row only.
+      await page.getByTestId("invites-filter").getByRole("button").click();
+      await page.getByRole("option", {name: adm(lang as Lang, "invites.state.used")}).click();
+      await expect.poll(() => asked).toContain("used");
+      await expect(grid.getByRole("row")).toHaveCount(2);
+      await expect(grid.getByRole("row").nth(1)).toContainText("+989350002003");
+      await page.getByTestId("invites-filter").getByRole("button").click();
+      await page.getByRole("option", {name: P("invites.all")}).click();
+      await expect(grid.getByRole("row")).toHaveCount(4);
+
+      // Make a new link: the dialog says the old link stops, the call is the :renew of that invite and nothing else, and the result shows the link.
+      await page.getByTestId(`invite-renew-${pending.id}`).click();
+      const dialog = dialogOf(page, P("invites.renew.title"));
+      await expect(dialog).toBeVisible();
+      expect(w.p7.state.writes).not.toContain("POST /invites/{id}:renew");
+      await dialog.getByTestId("renew-confirm").click();
+      await expect.poll(() => w.p7.state.writes).toContain("POST /invites/{id}:renew");
+      const result = page.getByRole("dialog", {name: adm(lang as Lang, "invites.result.title")});
+      await expect(result).toBeVisible();
+      await expect(result.getByTestId("one-time-link")).toHaveText("https://panel.example.ir/invite#renewed-fixture");
+      // The old invite is revoked by the renewal, and the grid read again shows it so; the other rows are as they were.
+      expect(w.p7.state.invites.find((i) => i.id === pending.id)?.state).toBe("revoked");
+      expect(w.p7.state.invites.find((i) => i.id === expired.id)?.state).toBe("expired");
+      expect(w.p7.state.invites.find((i) => i.id === used.id)?.state).toBe("used");
+      await result.getByRole("checkbox", {name: adm(lang as Lang, "result.saved")}).locator("xpath=ancestor::label").click();
+      await result.getByRole("button", {name: commonText(lang as Lang, "done")}).click();
+      await expect(page.getByTestId("one-time-link")).toHaveCount(0);
+      // The list was read again: the made link is a new pending row beside the three that were there.
+      await expect(grid.getByRole("row")).toHaveCount(5);
     });
   });
 }

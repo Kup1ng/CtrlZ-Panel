@@ -360,6 +360,25 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("log-maintenance")).toBeVisible();
     });
 
+    test("p7 8.3 (T-350): the admin's maintenance notice stands over the Activity Log with its text and the fixed sentence, and keeps the rows", async ({page, context, baseURL}) => {
+      await openActivity(context, baseURL, {scenario: {status: statusFixture({maintenance: {text: "The log is being rebuilt.", until: "2099-01-01T00:00:00Z"}})}});
+      await page.goto(activityPath(lang));
+      const notice = page.getByTestId("log-admin-maintenance");
+      await expect(notice).toBeVisible();
+      await expect(page.getByTestId("log-admin-maintenance-text")).toHaveText("The log is being rebuilt.");
+      await expect(notice).toContainText(lang === "en" ? "DNS filtering is not affected." : "فیلترینگ DNS تحت تاثیر نیست.");
+      // It announces and stops nothing: the rows are there, and the automatic state of T-126 (a banner of its own) is not drawn.
+      await expect(page.getByTestId("log-row").first()).toBeVisible();
+      await expect(page.getByTestId("log-maintenance-banner")).toHaveCount(0);
+    });
+
+    test("p7 8.3 (T-350): no admin maintenance notice is drawn on the Activity Log when the status carries none", async ({page, context, baseURL}) => {
+      await openActivity(context, baseURL, {});
+      await page.goto(activityPath(lang));
+      await expect(page.getByTestId("log-row").first()).toBeVisible();
+      await expect(page.getByTestId("log-admin-maintenance")).toHaveCount(0);
+    });
+
     test("D1-r2-1: a hub that has reported no time keeps the log rows under the delayed banner, with no maintenance", async ({page, context, baseURL}) => {
       const silent = statusFixture({state: "delayed", newest_ts: undefined});
       await openActivity(context, baseURL, {scenario: {status: silent}});

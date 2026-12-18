@@ -1,8 +1,8 @@
-import {LIMIT_KEYS, PLAN_FREE, PLAN_PLUS} from "@ctrlz/api-client/testing/p7Fixtures.ts";
+import {LIMIT_KEYS, PLAN_FREE, PLAN_PLUS, TENANT_A, TENANT_B} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {allowAdminErrors, createTrigger, gotoShell, LANGS, openAdmin, p7Text, type Lang} from "./admin-support.ts";
-import {dialogOf, p7World} from "./p7-support.ts";
+import {dialogOf, p7World, pickReason} from "./p7-support.ts";
 
 // p7-admin-ops 13.7 `plans.spec`: the Plans page on the mock of `p7Mock.ts`. A new plan, an edit that lowers a limit (says that nothing is deleted),
 // a limit of zero (says what it closes), make-default, the delete that is refused for the default and for a plan with accounts, and the
@@ -80,6 +80,81 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByTestId("plan-save").click();
       await expect.poll(() => w.p7.state.writes).toContain("PUT /plans/{id}");
       expect(JSON.stringify(w.p7.state.tenants)).toBe(before);
+    });
+
+    // p7-admin-ops 7.2 to 7.4 (T-336): the caps editor of the user's Plan and limits tab. The whole row is sent, an unticked limit is null, a limit
+    // below the use is marked, a zero warns, an empty box cannot be saved, and the other account is not touched.
+    test("the caps editor sends the whole row, marks a limit below the use, warns of a zero, and an unticked limit is null", async ({page, context, baseURL}) => {
+      const w = p7World();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await gotoShell(page, lang as Lang, `/users/${TENANT_A}?tab=plan`, "+989120001001");
+      const otherBefore = JSON.stringify(w.p7.state.tenants.find((t) => t.tenant_id === TENANT_B));
+      const tick = (key: string) => page.getByTestId(`cap-${key}`).getByRole("checkbox").locator("xpath=ancestor::label").click();
+      const box = (key: string) => page.getByTestId(`cap-${key}`).locator(`input[name="${key}"]`);
+      const save = page.getByTestId("caps-save");
+      const sent = () => w.p7.state.bodies["PUT /tenants/{tenant_id}/entitlements"] as Record<string, unknown>[] | undefined;
+
+      await page.getByTestId("caps-edit").click();
+      await expect(page.getByTestId("caps-editor")).toBeVisible();
+      // Nothing is changed yet: every limit follows the plan, no warning shows, Save is off.
+      for (const key of LIMIT_KEYS) await expect(page.getByTestId(`cap-${key}`)).toContainText(P("tenant.caps.followsPlan"));
+      await expect(save).toBeDisabled();
+      await expect(page.getByTestId("caps-below")).toHaveCount(0);
+      await expect(page.getByTestId("caps-zero")).toHaveCount(0);
+
+      // A limit below what the account uses (Tenant A has 2 profiles) is marked, and equal to the use is not.
+      await tick("max_profiles");
+      await box("max_profiles").fill("1");
+      await expect(page.getByTestId("caps-below")).toBeVisible();
+      await expect(save).toBeEnabled();
+      await box("max_profiles").fill("2");
+      await expect(page.getByTestId("caps-below")).toHaveCount(0);
+      await box("max_profiles").fill("1");
+      await expect(page.getByTestId("caps-below")).toBeVisible();
+
+      // A zero warns that the feature closes, and a value above the use takes the warning away.
+      await tick("max_endpoints");
+      await box("max_endpoints").fill("0");
+      await expect(page.getByTestId("caps-zero")).toBeVisible();
+      await box("max_endpoints").fill("4");
+      await expect(page.getByTestId("caps-zero")).toHaveCount(0);
+      // An empty box is no number: it cannot be saved, and nothing is sent.
+      await box("max_endpoints").fill("");
+      await expect(save).toBeDisabled();
+      await box("max_endpoints").fill("4");
+      await expect(save).toBeEnabled();
+      expect(sent()).toBeUndefined();
+
+      await save.click();
+      const dialog = dialogOf(page, P("tenant.caps.dialog.title"));
+      await expect(dialog).toBeVisible();
+      await pickReason(page, lang as Lang, dialog, "support");
+      await dialog.getByTestId("caps-confirm").click();
+      await expect.poll(() => sent()?.length ?? 0).toBe(1);
+      // The whole row: the two own limits as numbers and the other nine as null, never left out (a missing key is a 400).
+      const row = sent()![0]!;
+      for (const key of LIMIT_KEYS) expect(row, key).toHaveProperty(key);
+      expect(row).toMatchObject({max_profiles: 1, max_endpoints: 4});
+      for (const key of LIMIT_KEYS.filter((k) => k !== "max_profiles" && k !== "max_endpoints")) expect(row[key], key).toBeNull();
+      expect(row).toHaveProperty("reason", "support");
+      await expect(page.getByTestId("caps-editor")).toHaveCount(0);
+      await expect(page.getByTestId("limit-max_profiles")).toHaveAttribute("data-custom", "true");
+      await expect(page.getByTestId("limit-max_profiles")).toHaveAttribute("data-level", "over");
+      await expect(page.getByTestId("limit-max_clients_per_endpoint")).toHaveAttribute("data-custom", "false");
+
+      // Unticking a limit sends null for it and keeps the other own limit in the row.
+      await page.getByTestId("caps-edit").click();
+      await tick("max_profiles");
+      await expect(page.getByTestId("cap-max_profiles")).toContainText(P("tenant.caps.followsPlan"));
+      await save.click();
+      const again = dialogOf(page, P("tenant.caps.dialog.title"));
+      await pickReason(page, lang as Lang, again, "support");
+      await again.getByTestId("caps-confirm").click();
+      await expect.poll(() => sent()?.length ?? 0).toBe(2);
+      expect(sent()![1]).toMatchObject({max_profiles: null, max_endpoints: 4});
+      await expect(page.getByTestId("limit-max_profiles")).toHaveAttribute("data-custom", "false");
+      // Two tenants: both writes were for A, and the account of B is as it was.
+      expect(JSON.stringify(w.p7.state.tenants.find((t) => t.tenant_id === TENANT_B))).toBe(otherBefore);
     });
   });
 }

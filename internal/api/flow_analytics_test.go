@@ -542,6 +542,24 @@ func TestAnalyticsStream(t *testing.T) {
 	if st.Realtime.Used != 1 || st.Realtime.Max != 1 {
 		t.Errorf("realtime %+v while one stream runs on a plan of one", st.Realtime)
 	}
+	// p7-admin-ops 7.4 (T-564): the plan section counts the same place as the status: Real-Time is used 1 for A while its stream runs, and 0 for B.
+	realtimeUsed := func(c *client) int {
+		var doc accountPlanDoc
+		c.get("/account/plan").want(200, "").json(&doc)
+		for _, l := range doc.Limits {
+			if l.Key == "max_realtime_sessions" && l.Used != nil {
+				return *l.Used
+			}
+		}
+		t.Fatal("the plan section has no count for max_realtime_sessions")
+		return -1
+	}
+	if n := realtimeUsed(r.a); n != 1 {
+		t.Errorf("the plan section counts %d real-time places for A while one stream runs, want 1", n)
+	}
+	if n := realtimeUsed(r.f.makeSession(B.Tenant, B.User)); n != 0 {
+		t.Errorf("the plan section counts %d real-time places for B, who has no stream", n)
+	}
 	got := <-first
 	got.want(200, "")
 	if ct := got.H.Get("Content-Type"); ct != "text/event-stream" {
