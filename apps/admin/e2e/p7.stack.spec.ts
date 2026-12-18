@@ -1,6 +1,6 @@
-import type {APIRequestContext, BrowserContext, Playwright} from "@playwright/test";
+import type {APIRequestContext, BrowserContext} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
-import {adminSession, createUser, nextCode, opsTime, PANEL_ORIGIN, readSeed, runOpsRecord, runPsql, signInMadeUser, type MadeUser} from "@ctrlz/ui/testing/stack.ts";
+import {adminSession, createUser, nextCode, opsTime, PANEL_ORIGIN, readSeed, runOpsRecord, runPsql, signInMadeUser, type MadeUser, type Playwright} from "@ctrlz/ui/testing/stack.ts";
 
 import {p7Text, typeCode} from "./admin-support.ts";
 import {dialogOf, headerAction, pickReason} from "./p7-support.ts";

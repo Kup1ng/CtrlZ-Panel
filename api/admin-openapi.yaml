@@ -1740,7 +1740,6 @@ paths:
       x-ctrlz-auth: admin-fresh
       x-ctrlz-rate: admin-write
       x-ctrlz-token: none
-      x-ctrlz-audit: xray_config.copy
       parameters:
         - {$ref: "#/components/parameters/Id"}
       requestBody:
@@ -3264,7 +3263,6 @@ paths:
       x-ctrlz-auth: admin-fresh
       x-ctrlz-rate: admin-write
       x-ctrlz-token: none
-      x-ctrlz-audit: claim.suspend
       x-ctrlz-max-body: 65536
       requestBody:
         required: true

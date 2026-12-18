@@ -116,6 +116,11 @@ func TestSuspendClaims(t *testing.T) {
 			t.Errorf("item %d is %s, want %s", i, got.Results[i].Outcome, w)
 		}
 	}
+	// One row for each claim the batch suspended and none for the refused items: why suspendIpClaims is named in apispec.AuditExempt and declares no
+	// single event (X1, p7-admin-ops 13.2).
+	if n := r.claimAudits(t, "claim.suspend") - audits; n != 2 {
+		t.Errorf("a batch that suspended 2 claims left %d claim.suspend rows, want 2", n)
+	}
 	// B's third claim was named with A's tenant id first: that is not_found and the claim stayed active until the item that named B.
 	if r.claimState(t, second) != "suspended" || r.claimState(t, third) != "suspended" {
 		t.Fatal("a claim that was asked for with its own tenant is not suspended")

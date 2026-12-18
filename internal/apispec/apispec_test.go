@@ -535,6 +535,10 @@ func TestEveryAdminMutationDeclaresItsAuditEvent(t *testing.T) {
 	exempt, shared, host := apispec.AuditExempt(), apispec.AuditShared(), apispec.AuditHostSide()
 	byEvent := map[string][]string{}
 	mutations, declared, exemptSeen := 0, 0, map[string]bool{}
+	// X1: every mutation is admin-fresh, and the ones that are not are these seven (p1-auth 10.5: no session yet, or the account is in setup, or
+	// the call is the proof itself) and nothing else. An operation added with auth admin or admin-setup, or an admin-fresh one put in the table
+	// under a false "not admin-fresh" reason, makes the set differ.
+	notFresh := []string{}
 	for _, o := range ops {
 		if o.Method == "GET" {
 			if o.Audit != "" {
@@ -543,6 +547,9 @@ func TestEveryAdminMutationDeclaresItsAuditEvent(t *testing.T) {
 			continue
 		}
 		mutations++
+		if o.Auth != apispec.AdminFresh {
+			notFresh = append(notFresh, o.ID)
+		}
 		ex, isExempt := exempt[o.ID]
 		switch {
 		case o.Audit != "" && isExempt:
@@ -567,6 +574,11 @@ func TestEveryAdminMutationDeclaresItsAuditEvent(t *testing.T) {
 			byEvent[o.Audit] = append(byEvent[o.Audit], o.ID)
 		}
 	}
+	sort.Strings(notFresh)
+	wantNotFresh := []string{"ackAdminNotices", "adminLogin", "adminLogout", "adminTotpConfirm", "adminTotpFresh", "adminTotpSetup", "changeAdminPassword"}
+	if !slices.Equal(notFresh, wantNotFresh) {
+		t.Errorf("the mutations that are not admin-fresh are %v, X1 allows %v", notFresh, wantNotFresh)
+	}
 	for id := range exempt {
 		if !exemptSeen[id] {
 			t.Errorf("the exemption %q matches no mutation of the document", id)
@@ -587,13 +599,13 @@ func TestEveryAdminMutationDeclaresItsAuditEvent(t *testing.T) {
 			t.Errorf("apispec.AuditShared lists %s, which fewer than two operations declare", ev)
 		}
 	}
-	// A route taken out of the document fails here before a page is left calling it. The count is 95 mutations: 25 audited by P7, 54 by this
-	// rule, 16 exempt.
+	// A route taken out of the document fails here before a page is left calling it. The count is 95 mutations: 24 audited by P7, 53 by this
+	// rule, 18 exempt (seven that are not admin-fresh, four that write no row, seven that write one row for each item).
 	if mutations != declared+len(exemptSeen) || mutations < 95 {
 		t.Errorf("%d mutations, %d declared and %d exempt (95 at the last count)", mutations, declared, len(exemptSeen))
 	}
 	// The events the P7 spec itself names.
-	p7 := map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile", "claim.suspend": "suspendIpClaims",
+	p7 := map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile",
 		"plan.create": "createPlan", "plan.update": "updatePlan", "plan.default": "makeDefaultPlan", "plan.delete": "deletePlan", "tenant.plan_change": "setTenantPlan",
 		"tenant.caps_change": "setTenantEntitlements", "feedback.status": "setFeedbackStatus", "feedback.reply": "replyFeedback", "tenant.delete": "deleteTenant"}
 	for want, id := range p7 {
@@ -635,7 +647,7 @@ func TestAuditDeclarationsAreReadFromTheRealDocument(t *testing.T) {
 			n++
 		}
 	}
-	if n < 79 {
-		t.Errorf("%d operations declare an audit event, want at least 79", n)
+	if n < 77 {
+		t.Errorf("%d operations declare an audit event, want at least 77", n)
 	}
 }

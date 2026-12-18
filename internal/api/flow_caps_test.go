@@ -83,6 +83,8 @@ func TestAFullLimitIsA422WithItsColumnForEveryLimitARequestFills(t *testing.T) {
 	sb().post("/endpoints/"+b.ep+"/authorized-ips", map[string]any{"cidrs": []string{"198.18.0.0/16"}}).want(201, "")
 
 	// max_rules_per_profile, and max_wildcards_per_profile alone: a plain rule goes in where only wildcards are full.
+	// A's max_profiles is still 0 from the first case: give it room before the profile the rule cases need is made.
+	setOwnLimit(f, "max_profiles", A.Tenant, 1000)
 	pa, pb := sa().mustProfile("Caps A", "custom"), sb().mustProfile("Caps B", "custom")
 	ra, rb := "/profiles/"+pa.ID.String()+"/rules", "/profiles/"+pb.ID.String()+"/rules"
 	setOwnLimit(f, "max_rules_per_profile", A.Tenant, 0)

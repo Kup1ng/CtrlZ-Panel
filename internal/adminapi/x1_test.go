@@ -71,6 +71,13 @@ func TestX1AStaleWindowOrAMissingTokenWritesNothing(t *testing.T) {
 		r.ck.add(2 * time.Second)
 	}
 	audits := func() int { return r.count(t, `SELECT count(*) FROM ctrlz.audit_log`) }
+	// idle is the sliding idle limit of the live session. The session gate slides it (one pool ask of its own, AdminTouch) on the first call
+	// after the touch margin has passed, whatever the route is, so a call that moved it asked the pool once for the gate and not for a handler.
+	idle := func() time.Time {
+		var at time.Time
+		r.env.Scan(t, `SELECT max(idle_expires_at) FROM ctrlz.admin_sessions WHERE revoked_at IS NULL`, nil, &at)
+		return at
+	}
 
 	type refusal struct {
 		op    apispec.Operation
@@ -84,9 +91,12 @@ func TestX1AStaleWindowOrAMissingTokenWritesNothing(t *testing.T) {
 			}
 			p, body := sampleRequest(t, op)
 			pace(op)
-			rows, asked0 := audits(), r.adm.Asked()
+			rows, asked0, idle0 := audits(), r.adm.Asked(), idle()
 			res := b.call(op.Method, p, body, sampleHeader(t, op))
 			asked := r.adm.Asked() - asked0
+			if !idle().Equal(idle0) {
+				asked-- // the gate's own touch, not a handler's ask
+			}
 			res.want(403, wantCode(op))
 			if n := audits(); n != rows {
 				t.Errorf("%s %s: the refused call left %d audit rows", label, op.Key(), n-rows)
@@ -188,6 +198,10 @@ func (e *admIso) x1Hooks(byID map[string]apispec.Operation) isolation.Hooks {
 			}
 			if op.StepUp {
 				got = slices.DeleteFunc(got, func(a string) bool { return a == "admin.totp_fresh" })
+			}
+			// An exemption lets an operation write other rows than one, not none: a per-item operation whose call changed an item leaves a row.
+			if ex.PerItem && len(got) == 0 {
+				return []string{fmt.Sprintf("%s is exempt as a per-item operation (%v) and its call left no audit row", id, ex.Writes)}
 			}
 			for _, a := range got {
 				if !slices.Contains(ex.Writes, a) {

@@ -1,6 +1,6 @@
-import type {APIRequestContext, Playwright} from "@playwright/test";
+import type {APIRequestContext} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
-import {adminSession, createUser, opsTime, readSeed, signInMadeUser, type MadeUser} from "@ctrlz/ui/testing/stack.ts";
+import {adminSession, createUser, opsTime, readSeed, signInMadeUser, type MadeUser, type Playwright} from "@ctrlz/ui/testing/stack.ts";
 
 import enProfiles from "../../../packages/i18n/messages/en/profiles.json";
 

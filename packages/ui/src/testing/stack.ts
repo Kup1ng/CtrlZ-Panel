@@ -3,7 +3,10 @@ import {createHmac, randomInt} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 
-import type {APIRequestContext, Playwright} from "@playwright/test";
+
+// The `playwright` fixture of the runner. @playwright/test exports no type of that name, so it is read from the fixture list.
+export type Playwright = PlaywrightWorkerArgs["playwright"];
+import type {APIRequestContext, PlaywrightWorkerArgs} from "@playwright/test";
 
 // No `expect` of the runner here: the pure parts of this file are held by a unit test of vitest, which cannot load the Playwright runner.
 function must(ok: boolean, what: string): void {

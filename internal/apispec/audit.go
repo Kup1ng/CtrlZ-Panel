@@ -11,6 +11,10 @@ package apispec
 type AuditExemption struct {
 	Writes []string
 	Reason string
+	// PerItem marks an operation whose success case writes one row for each item it changes, so a call that changed at least one item leaves
+	// at least one row. The flow test of X1 holds it to that: without it an exemption would weaken "one row for each mutation" to "at most
+	// the listed actions", and a handler that stopped auditing would pass.
+	PerItem bool
 }
 
 // AuditExempt is a fresh copy each call (no package-level mutable state), keyed by operationId of the admin document.
@@ -18,26 +22,28 @@ func AuditExempt() map[string]AuditExemption {
 	return map[string]AuditExemption{
 		// The calls that are not admin-fresh by construction (p1-auth 10.5: the account is in setup, or the call proves the code). The extension
 		// is refused on them, so the event of each is named here.
-		"adminLogin":          {[]string{"admin.login", "admin.login_failed"}, "no session yet: it writes admin.login on a success and admin.login_failed for an account that exists, never both"},
-		"adminLogout":         {[]string{"admin.logout"}, "a call of the setup class, which writes its own row and is not admin-fresh"},
-		"adminTotpFresh":      {[]string{"admin.totp_fresh"}, "the call that proves a code and opens the window, so it cannot ask for one"},
-		"ackAdminNotices":     {[]string{"admin.notices_ack"}, "a call of the setup class: the banner of the account itself"},
-		"changeAdminPassword": {[]string{"admin.password_change"}, "a call of the setup class: the first password may be set while the account is in setup"},
-		"adminTotpSetup":      {nil, "starts the enrolment of the authenticator and writes nothing until the code is confirmed (adminTotpConfirm)"},
-		"adminTotpConfirm":    {[]string{"admin.totp_enroll"}, "a call of the setup class: the enrolment completes while the account is in setup"},
+		"adminLogin":          {Writes: []string{"admin.login", "admin.login_failed"}, Reason: "no session yet: it writes admin.login on a success and admin.login_failed for an account that exists, never both"},
+		"adminLogout":         {Writes: []string{"admin.logout"}, Reason: "a call of the setup class, which writes its own row and is not admin-fresh"},
+		"adminTotpFresh":      {Writes: []string{"admin.totp_fresh"}, Reason: "the call that proves a code and opens the window, so it cannot ask for one"},
+		"ackAdminNotices":     {Writes: []string{"admin.notices_ack"}, Reason: "a call of the setup class: the banner of the account itself"},
+		"changeAdminPassword": {Writes: []string{"admin.password_change"}, Reason: "a call of the setup class: the first password may be set while the account is in setup"},
+		"adminTotpSetup":      {Writes: nil, Reason: "starts the enrolment of the authenticator and writes nothing until the code is confirmed (adminTotpConfirm)"},
+		"adminTotpConfirm":    {Writes: []string{"admin.totp_enroll"}, Reason: "a call of the setup class: the enrolment completes while the account is in setup"},
 
 		// Operations that write no row because they change nothing the audit is for.
-		"parseXrayText":      {nil, "reads a pasted text and answers what it holds; nothing is stored"},
-		"startBundleUpload":  {nil, "opens a staging area for a bundle; the bundle.upload row is written when the upload is finished and its signature is checked"},
-		"putBundleChunk":     {nil, "one chunk of an upload in progress, at most thousands of calls for one bundle; the bundle.upload row of finishBundleUpload is the event"},
-		"deleteBundleUpload": {nil, "removes the staging area of an upload that was never finished, which no node and no tenant ever saw; the finished one is audited as bundle.upload"},
+		"parseXrayText":      {Writes: nil, Reason: "reads a pasted text and answers what it holds; nothing is stored"},
+		"startBundleUpload":  {Writes: nil, Reason: "opens a staging area for a bundle; the bundle.upload row is written when the upload is finished and its signature is checked"},
+		"putBundleChunk":     {Writes: nil, Reason: "one chunk of an upload in progress, at most thousands of calls for one bundle; the bundle.upload row of finishBundleUpload is the event"},
+		"deleteBundleUpload": {Writes: nil, Reason: "removes the staging area of an upload that was never finished, which no node and no tenant ever saw; the finished one is audited as bundle.upload"},
 
 		// Operations that write one row for each item of the request. The count is the count of items, so no single event can be exactly once.
-		"createXrayConfigs":         {[]string{"xray_config.create"}, "one xray_config.create row for each configuration of the request (a paste of several)"},
-		"createCatalogService":      {[]string{"catalog.override_add"}, "one catalog.override_add row for the service and one for each domain it starts with"},
-		"patchCatalogService":       {[]string{"catalog.override_add", "catalog.override_delete"}, "replaces the merged override of the service: a catalog.override_delete row for the old one and a catalog.override_add row for the new"},
-		"editCatalogServiceDomains": {[]string{"catalog.override_add", "catalog.override_delete"}, "one row for each domain added or taken back; a domain that is already in the asked state writes none"},
-		"editCatalogList":           {[]string{"catalog.override_add", "catalog.override_delete"}, "one row for each pattern added or taken back; a pattern that is already in the asked state writes none"},
+		"createXrayConfigs":         {Writes: []string{"xray_config.create"}, Reason: "one xray_config.create row for each configuration of the request (a paste of several)", PerItem: true},
+		"copyXrayConfigs":           {Writes: []string{"xray_config.copy"}, Reason: "one xray_config.copy row for each configuration copied (ids holds 1 to 64)", PerItem: true},
+		"suspendIpClaims":           {Writes: []string{"claim.suspend"}, Reason: "one claim.suspend row for each claim of the batch, written in the transaction of that claim (1 to 200 items)", PerItem: true},
+		"createCatalogService":      {Writes: []string{"catalog.override_add"}, Reason: "one catalog.override_add row for the service and one for each domain it starts with", PerItem: true},
+		"patchCatalogService":       {Writes: []string{"catalog.override_add", "catalog.override_delete"}, Reason: "replaces the merged override of the service: a catalog.override_delete row for the old one and a catalog.override_add row for the new", PerItem: true},
+		"editCatalogServiceDomains": {Writes: []string{"catalog.override_add", "catalog.override_delete"}, Reason: "one row for each domain added or taken back; a domain that is already in the asked state writes none", PerItem: true},
+		"editCatalogList":           {Writes: []string{"catalog.override_add", "catalog.override_delete"}, Reason: "one row for each pattern added or taken back; a pattern that is already in the asked state writes none", PerItem: true},
 	}
 }
 
