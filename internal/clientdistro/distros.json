@@ -1,0 +1,11 @@
+{
+  "comment": "The distributions of spec p7-admin-ops 13.8 (T-367), one job each. The workflow hands a job its id and the base image as CTRLZ_DISTRO_IMAGE, pinned by tag and sha256 digest (the digest is the orchestrator's: a tag here and a digest there cannot drift apart because the test refuses an image whose name and tag are not the ones of its row). family is the package manager, init the path of systemd inside the image, resolv the shape /etc/resolv.conf has on a fresh install of that distribution (stub: the link to the resolved stub, file: an ordinary file, which the script only takes over with --link-stub), bundle the file the distribution's CA tool writes, which holds every trusted root.",
+  "distros": [
+    {"id": "ubuntu-22.04", "family": "debian", "image": "ubuntu", "tag": "22.04", "init": "/sbin/init", "resolv": "stub", "bundle": "/etc/ssl/certs/ca-certificates.crt"},
+    {"id": "ubuntu-24.04", "family": "debian", "image": "ubuntu", "tag": "24.04", "init": "/sbin/init", "resolv": "stub", "bundle": "/etc/ssl/certs/ca-certificates.crt"},
+    {"id": "debian-12", "family": "debian", "image": "debian", "tag": "12", "init": "/sbin/init", "resolv": "file", "bundle": "/etc/ssl/certs/ca-certificates.crt"},
+    {"id": "debian-13", "family": "debian", "image": "debian", "tag": "13", "init": "/sbin/init", "resolv": "file", "bundle": "/etc/ssl/certs/ca-certificates.crt"},
+    {"id": "fedora-44", "family": "fedora", "image": "fedora", "tag": "44", "init": "/usr/lib/systemd/systemd", "resolv": "stub", "bundle": "/etc/pki/tls/certs/ca-bundle.crt"},
+    {"id": "fedora-45", "family": "fedora", "image": "fedora", "tag": "45", "init": "/usr/lib/systemd/systemd", "resolv": "stub", "bundle": "/etc/pki/tls/certs/ca-bundle.crt"}
+  ]
+}
