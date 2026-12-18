@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -105,6 +106,14 @@ func TestEndpointDeleteRetriesAFoundDeadlock(t *testing.T) {
 	var before int64
 	f.scan(t, `SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`, nil, &before)
 
+	// Which transaction of a cycle the database aborts is the one whose own deadlock_timeout runs out first, if the cycle exists by then;
+	// a cycle that is closed after the delete's look has found nothing is found by the test's transaction, and it is the victim (the first
+	// GitHub run of this test, on a loaded runner, lost that race with the default second). So the wait is made long enough for any
+	// runner: five seconds on the database, which every connection opened after this line has. The delete runs on a store of its own
+	// opened here, since the pool of f.st holds connections that began with the default.
+	f.exec(t, "ALTER DATABASE "+pgx.Identifier{f.db.Name}.Sanitize()+" SET deadlock_timeout = '5s'")
+	st := f.db.Store(f.ctx, t, store.RoleTenant)
+
 	x, err := f.db.Super(f.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +128,7 @@ func TestEndpointDeleteRetriesAFoundDeadlock(t *testing.T) {
 	}
 	a := f.auth(A, &fakeVerifier{})
 	done := make(chan error, 1)
-	go func() { done <- f.env.Delete(f.ctx, f.st, A, opts, a, []uuid.UUID{ep.ID}) }()
+	go func() { done <- f.env.Delete(f.ctx, st, A, opts, a, []uuid.UUID{ep.ID}) }()
 	// The delete is waiting for the Endpoint row when a lock wait is on a statement that locks the Endpoints of the tenant.
 	testwait.Until(t, 20*time.Second, "the delete to wait for the Endpoint row", func() bool {
 		var n int
@@ -127,7 +136,7 @@ func TestEndpointDeleteRetriesAFoundDeadlock(t *testing.T) {
 			[]any{"%FROM ctrlz.endpoints WHERE tenant_id = $1 AND id = ANY%"}, &n)
 		return n > 0
 	})
-	// The cycle is made well inside the second the database waits before it looks for one, so the delete, which has waited
+	// The cycle is made well inside the five seconds the database waits before it looks for one, so the delete, which has waited
 	// longer, is the one it aborts.
 	if _, err := tx.Exec(f.ctx, `UPDATE ctrlz.clients SET last_seen_at = now() WHERE id = $1`, client); err != nil {
 		t.Fatalf("the test's transaction was chosen as the victim of the deadlock: %v", err)

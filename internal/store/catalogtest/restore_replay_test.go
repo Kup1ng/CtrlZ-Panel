@@ -2,6 +2,7 @@ package catalogtest_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -45,7 +46,33 @@ type replayLab struct {
 func newReplayLab(t *testing.T) *replayLab {
 	t.Helper()
 	c := testpg.Need(t, cluster)
-	return &replayLab{live: newHarness(t, c), old: newHarness(t, c)}
+	// The seed ids are random, so the restored database is seeded with the ids of the newest one: the replay matches tenants, Endpoints and
+	// claims by id, and with two unrelated seeds it would find nothing in common.
+	live := newHarness(t, c)
+	l := &replayLab{live: live, old: newHarnessWith(t, c, live.A, live.B)}
+	// The seed leaves each tenant a closed erasure record (done, never purged) so that a table has a row to count. No real account has one
+	// and is still there, since the purge deletes the tenant before it stamps the record, and the replay reads such a record as an erasure
+	// that is in force. These tests are about the replay's other rules, so the record goes.
+	l.execLive("DELETE FROM ctrlz.account_erasures")
+	l.execOld("DELETE FROM ctrlz.account_erasures")
+	l.alignRowIDs()
+	return l
+}
+
+// alignRowIDs gives the seeded rows of the restored database the ids that the newest database's rows have, for the tables whose id the seed
+// leaves to a default. They are the same rows in a real pair of databases (one is the other, older), and a facts row of another id would meet
+// the table's own unique key (a passkey's credential id, a floor's tenant, Endpoint and scope) instead of the row it stands for.
+func (l *replayLab) alignRowIDs() {
+	l.old.t.Helper()
+	for _, tbl := range []string{"webauthn_credentials", "recovery_codes", "api_tokens", "user_resets", "analytics_read_floors"} {
+		for _, tenant := range []any{l.live.A.Tenant, l.live.B.Tenant} {
+			var id any
+			if err := l.live.super.QueryRow(l.live.ctx, "SELECT id FROM ctrlz."+tbl+" WHERE tenant_id = $1", tenant).Scan(&id); err != nil {
+				l.live.t.Fatalf("%s: %v", tbl, err)
+			}
+			l.execOld("UPDATE ctrlz."+tbl+" SET id = $1 WHERE tenant_id = $2", id, tenant)
+		}
+	}
 }
 
 func (l *replayLab) execLive(sql string, args ...any) {
@@ -333,5 +360,128 @@ func TestRestoreReplayClosingOnlyKeepsARemovedNodeOut(t *testing.T) {
 				t.Errorf("its key is not retired: %d %v", retired, err)
 			}
 		})
+	}
+}
+
+// tokenIPs reads the list and the revocation of the tenant's one API token.
+func tokenIPs(h *harness, tenant any) (ips string, revoked bool) {
+	h.t.Helper()
+	if err := h.super.QueryRow(h.ctx, "SELECT allowed_ips::text, revoked_at IS NOT NULL FROM ctrlz.api_tokens WHERE tenant_id = $1", tenant).Scan(&ips, &revoked); err != nil {
+		h.t.Fatal(err)
+	}
+	return ips, revoked
+}
+
+// C1-r3-1: the allowed_ips of an API token. Normal: the facts' list replaces the restored one, an empty list (any address) too. Closing-only:
+// an empty restored list takes the facts' list, a non-empty one is cut to the entries both lists have, an empty cut revokes the token, and a
+// facts list that is empty (any address) keeps the restored list. B's token is the same in both databases and is never touched.
+func TestRestoreReplayAPITokenAllowedIPs(t *testing.T) {
+	const seedB = "{198.51.100.0/24}"
+	for _, tc := range []struct {
+		name        string
+		closing     bool
+		live, old   string
+		wantIPs     string
+		wantRevoked bool
+	}{
+		{"normal: the facts' list", false, "{10.0.0.0/8}", "{198.51.100.0/24}", "{10.0.0.0/8}", false},
+		{"normal: the facts say any address", false, "{}", "{198.51.100.0/24}", "{}", false},
+		{"closing only: restored any address takes the facts' list", true, "{10.0.0.0/8}", "{}", "{10.0.0.0/8}", false},
+		{"closing only: the common entries", true, "{10.0.0.0/8}", "{10.0.0.0/8,192.0.2.0/24}", "{10.0.0.0/8}", false},
+		{"closing only: nothing in common revokes", true, "{10.0.0.0/8}", "{192.0.2.0/24}", "{}", true},
+		{"closing only: the facts say any address", true, "{}", "{192.0.2.0/24}", "{192.0.2.0/24}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newReplayLab(t)
+			l.execLive("UPDATE ctrlz.api_tokens SET allowed_ips = $1::text::cidr[] WHERE tenant_id = $2", tc.live, l.live.A.Tenant)
+			l.execOld("UPDATE ctrlz.api_tokens SET allowed_ips = $1::text::cidr[] WHERE tenant_id = $2", tc.old, l.old.A.Tenant)
+			l.replay(facts.Options{ClosingOnly: tc.closing})
+			gotIPs, gotRevoked := tokenIPs(l.old, l.old.A.Tenant)
+			if gotIPs != tc.wantIPs || gotRevoked != tc.wantRevoked {
+				t.Errorf("A's token: %s revoked %v, want %s revoked %v", gotIPs, gotRevoked, tc.wantIPs, tc.wantRevoked)
+			}
+			if bIPs, bRevoked := tokenIPs(l.old, l.old.B.Tenant); bIPs != seedB || bRevoked {
+				t.Errorf("B's token changed: %s revoked %v", bIPs, bRevoked)
+			}
+		})
+	}
+}
+
+// C1-r3-2: a facts row of a token that lacks its list keeps the restored list (an empty one would lift the token's address limit), and a list
+// that is not a JSON array stops the replay with nothing kept.
+func TestRestoreReplayAPITokenListNeverWidens(t *testing.T) {
+	cut := func(t *testing.T, l *replayLab, edit func(m map[string]any)) *facts.Facts {
+		t.Helper()
+		f, err := facts.Take(l.live.ctx, psqlIn{db: l.live.db.Name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, raw := range f.Rows["api_tokens"] {
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			edit(m)
+			b, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Rows["api_tokens"][i] = b
+		}
+		return f
+	}
+	for _, closing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("absent key, closing only %v", closing), func(t *testing.T) {
+			l := newReplayLab(t)
+			f := cut(t, l, func(m map[string]any) { delete(m, "allowed_ips") })
+			if _, err := facts.Replay(l.old.ctx, psqlIn{db: l.old.db.Name}, f, facts.Options{ClosingOnly: closing}); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			if ips, revoked := tokenIPs(l.old, l.old.A.Tenant); ips != "{198.51.100.0/24}" || revoked {
+				t.Errorf("a token whose facts row has no list: %s revoked %v", ips, revoked)
+			}
+		})
+		t.Run(fmt.Sprintf("not an array, closing only %v", closing), func(t *testing.T) {
+			l := newReplayLab(t)
+			f := cut(t, l, func(m map[string]any) { m["allowed_ips"] = "{198.51.100.0/24}" })
+			if _, err := facts.Replay(l.old.ctx, psqlIn{db: l.old.db.Name}, f, facts.Options{ClosingOnly: closing}); err == nil {
+				t.Fatal("a list that is not a JSON array was replayed")
+			}
+			// The failed script rolled back: the token is as restored.
+			if ips, revoked := tokenIPs(l.old, l.old.A.Tenant); ips != "{198.51.100.0/24}" || revoked {
+				t.Errorf("a failed replay changed the token: %s revoked %v", ips, revoked)
+			}
+		})
+	}
+}
+
+// The newest database finished and deleted a purge and raised a later one for the same key; the restored database still holds the first as
+// open. The seed gives both databases such a pair (the ids are random, the key is the same), so every replay meets it: one open purge is left
+// for the key, the facts' own.
+func TestRestoreReplayOpenPurgeOfTheSameKeyIsFolded(t *testing.T) {
+	l := newReplayLab(t)
+	var liveID, oldID string
+	if err := l.live.super.QueryRow(l.live.ctx, "SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", l.live.A.Tenant).Scan(&liveID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.old.super.QueryRow(l.old.ctx, "SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", l.old.A.Tenant).Scan(&oldID); err != nil || oldID == liveID {
+		t.Fatalf("the two databases do not hold two different open purges: %s %s %v", oldID, liveID, err)
+	}
+	l.replay(facts.Options{})
+	var ids []string
+	rows, err := l.old.super.Query(l.old.ctx, "SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", l.old.A.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if len(ids) != 1 || ids[0] != liveID {
+		t.Errorf("the open purges of A after the replay: %v, want only %s", ids, liveID)
 	}
 }

@@ -11,10 +11,16 @@
 
 CREATE FUNCTION pg_temp.flag(k text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT coalesce((SELECT v = '1' FROM pg_temp.p WHERE k = $1), false) $$;
 -- A JSON array of CIDR texts as a cidr[]. The facts keep a list column as a JSON array, and casting its text ('["a"]') to an array type is
--- a malformed array literal, so every list read from a facts row goes through here. A missing or null list is the empty list.
-CREATE FUNCTION pg_temp.jcidrs(j jsonb) RETURNS cidr[] LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE WHEN jsonb_typeof(j) = 'array' THEN coalesce((SELECT array_agg(e::cidr ORDER BY o) FROM jsonb_array_elements_text(j) WITH ORDINALITY a(e, o)), '{}'::cidr[]) ELSE '{}'::cidr[] END
-$$;
+-- a malformed array literal, so every list read from a facts row goes through here. Anything that is not a JSON array raises: for an API
+-- token the empty list means any address, so a list that was lost or mis-encoded must stop the restore and never widen a token. The caller
+-- that may meet an absent key tests it first (x.r ? 'allowed_ips').
+CREATE FUNCTION pg_temp.jcidrs(j jsonb) RETURNS cidr[] LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF jsonb_typeof(j) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'facts: a list column is not a JSON array';
+  END IF;
+  RETURN coalesce((SELECT array_agg(e::cidr ORDER BY o) FROM jsonb_array_elements_text(j) WITH ORDINALITY a(e, o)), '{}'::cidr[]);
+END $$;
 CREATE FUNCTION pg_temp.note(rule text, n bigint, why text DEFAULT '') RETURNS void LANGUAGE sql AS $$ INSERT INTO pg_temp.rep VALUES ($1, $2, $3) $$;
 
 -- A random Endpoint identity (P3 8.1: 26 characters of base32 lower case; the token hash is 32 random bytes).
@@ -317,9 +323,10 @@ UPDATE ctrlz.setup_share_tokens t SET revoked_at = now() WHERE t.revoked_at IS N
 DELETE FROM ctrlz.profile_download_tokens t WHERE t.tenant_id IN (SELECT id FROM pg_temp.ft)
   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'profile_download_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id);
 -- allowed_ips and expires_at of a live token: the facts' / the earlier end and the entries that both lists have (an empty list stands for all);
--- a token with none left is revoked.
+-- a token with none left is revoked. A facts row without the key keeps the restored list (it is not an empty list, which would be any address).
 UPDATE ctrlz.api_tokens t SET
-    allowed_ips = CASE WHEN pg_temp.flag('closing_only')
+    allowed_ips = CASE WHEN NOT x.r ? 'allowed_ips' THEN t.allowed_ips
+                       WHEN pg_temp.flag('closing_only')
                        THEN (CASE WHEN cardinality(t.allowed_ips) = 0 THEN pg_temp.jcidrs(x.r->'allowed_ips')
                                   WHEN cardinality(pg_temp.jcidrs(x.r->'allowed_ips')) = 0 THEN t.allowed_ips
                                   ELSE coalesce((SELECT array_agg(a) FROM unnest(t.allowed_ips) a WHERE a = ANY (pg_temp.jcidrs(x.r->'allowed_ips'))), '{}'::cidr[]) END)
@@ -328,7 +335,7 @@ UPDATE ctrlz.api_tokens t SET
   FROM pg_temp.facts x WHERE x.t = 'api_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id AND t.revoked_at IS NULL;
 UPDATE ctrlz.api_tokens t SET revoked_at = now()
  WHERE pg_temp.flag('closing_only') AND t.revoked_at IS NULL AND cardinality(t.allowed_ips) = 0
-   AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'api_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id AND cardinality(pg_temp.jcidrs(x.r->'allowed_ips')) > 0
+   AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'api_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id AND CASE WHEN x.r ? 'allowed_ips' THEN cardinality(pg_temp.jcidrs(x.r->'allowed_ips')) > 0 ELSE false END
                AND t.allowed_ips = '{}');
 
 -- 9. Machines (nodes, pairs, upstreams, rules, retired SPKIs, bundles, wants) --------------------------------------------------------
@@ -490,6 +497,15 @@ UPDATE ctrlz.catalog_requests SET state = 'failed', error = 'restore', finished_
 UPDATE ctrlz.node_dns_requests SET state = 'expired', decided_at = now() WHERE state = 'pending';
 UPDATE ctrlz.node_enrollments SET state = 'expired' WHERE state IN ('issued', 'pending_approval');
 -- Floors: a later floor is written; purges as the facts have them (same in both modes).
+-- An open purge of the restored database that the facts do not have by id but do have as an open one of the same key (tenant, Endpoint, scope,
+-- reason) is the same request in an older form: the newest database finished and deleted it, and a later request raised a new one. Only one
+-- open row may exist per key (analytics_purges_open_uq), so the older row goes and the facts' row, which is later, takes its place.
+DELETE FROM ctrlz.analytics_purges o
+ WHERE o.masked_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'analytics_purges' AND (x.r->>'tenant_id')::uuid = o.tenant_id AND (x.r->>'id')::uuid = o.id)
+   AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'analytics_purges' AND (x.r->>'tenant_id')::uuid = o.tenant_id
+                 AND (x.r->>'endpoint_id')::uuid IS NOT DISTINCT FROM o.endpoint_id AND x.r->>'scope' = o.scope AND x.r->>'reason' = o.reason
+                 AND (x.r->>'masked_at') IS NULL);
 SELECT pg_temp.note('read_floors', pg_temp.put('analytics_read_floors', 'analytics_read_floors', ARRAY['tenant_id', 'id'], true,
   $w$EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
 SELECT pg_temp.note('purges', pg_temp.put('analytics_purges', 'analytics_purges', ARRAY['tenant_id', 'id'], true,
