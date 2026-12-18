@@ -375,6 +375,109 @@ func TestFeedbackInboxStatusAndReply(t *testing.T) {
 	}
 }
 
+// TestFeedbackEveryKindIsReadAndEveryStateTakesAReply is 8.2 (T-351) for what the main flow leaves out: all four kinds read through the inbox, its
+// kind filter and the item (false_negative and feature included), and a reply from `new`, from `replied` and from `closed` ("allowed in every
+// state"), each one writing its notice to the tenant of the item and to no other.
+func TestFeedbackEveryKindIsReadAndEveryStateTakesAReply(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.clearNoticeSeed(t)
+	a, c := r.newOTUser(t, b), r.newOTUser(t, b)
+	kinds := []string{"false_positive", "false_negative", "feature", "contact"}
+	ids := map[string]uuid.UUID{}
+	for _, k := range kinds {
+		ids[k] = r.newFeedback(t, a.Tenant, k, "message of kind "+k)
+	}
+	other := r.newFeedback(t, c.Tenant, "false_negative", "from C")
+
+	// The kind filter returns the items of that kind of every tenant and nothing of another kind.
+	for _, k := range kinds {
+		var inbox struct {
+			Items []struct {
+				ID   uuid.UUID `json:"id"`
+				Kind string    `json:"kind"`
+			} `json:"items"`
+		}
+		b.get("/feedback?kind="+k).want(200, "").json(&inbox)
+		want := 1
+		if k == "false_negative" {
+			want = 2 // tenant C's item is in the inbox too: the inbox is every tenant's, the filter is by kind
+		}
+		if len(inbox.Items) != want {
+			t.Fatalf("kind %s: %d items, want %d", k, len(inbox.Items), want)
+		}
+		found := false
+		for _, it := range inbox.Items {
+			if it.Kind != k {
+				t.Fatalf("kind filter %s returned an item of kind %s", k, it.Kind)
+			}
+			found = found || it.ID == ids[k]
+		}
+		if !found {
+			t.Fatalf("kind filter %s does not hold item %s", k, ids[k])
+		}
+		var item fbOut
+		b.get(fbPath(a.Tenant, ids[k])).want(200, "").json(&item)
+		if item.Kind != k || item.Status != "new" || item.Context == nil || item.Context.ReportedDomain != "example.com" {
+			t.Fatalf("the item of kind %s reads as %+v", k, item)
+		}
+	}
+	replied := func(who uuid.UUID) int {
+		return r.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'feedback_replied' AND link = '/support'`, who)
+	}
+	read := func(id uuid.UUID) fbOut {
+		var item fbOut
+		b.get(fbPath(a.Tenant, id)).want(200, "").json(&item)
+		return item
+	}
+
+	// A reply to a new item (the false negative): it becomes replied and the tenant is told once.
+	fn := read(ids["false_negative"])
+	var out fbOut
+	b.post(fbReplyPath(a.Tenant, fn.ID), map[string]any{"text": "first answer", "updated_at": fn.UpdatedAt}).want(200, "").json(&out)
+	if out.Status != "replied" || out.AdminReply == nil || *out.AdminReply != "first answer" {
+		t.Fatalf("a reply to a new item: %+v", out)
+	}
+	if replied(a.Tenant) != 1 {
+		t.Fatalf("%d reply notices after the first reply, want 1", replied(a.Tenant))
+	}
+	// A reply to a replied item: another answer replaces the text, the state stays replied, and the tenant is told again.
+	b.post(fbReplyPath(a.Tenant, fn.ID), map[string]any{"text": "second answer", "updated_at": out.UpdatedAt}).want(200, "").json(&out)
+	if out.Status != "replied" || out.AdminReply == nil || *out.AdminReply != "second answer" {
+		t.Fatalf("a reply to a replied item: %+v", out)
+	}
+	if replied(a.Tenant) != 2 {
+		t.Fatalf("%d reply notices after the second reply, want 2", replied(a.Tenant))
+	}
+	// A reply to a closed item (the feature request): closed moves to replied, and only a reply makes replied.
+	ft := read(ids["feature"])
+	b.put(fbPath(a.Tenant, ft.ID), map[string]any{"status": "closed", "updated_at": ft.UpdatedAt}).want(200, "").json(&ft)
+	if ft.Status != "closed" {
+		t.Fatalf("the feature request did not close: %+v", ft)
+	}
+	b.post(fbReplyPath(a.Tenant, ft.ID), map[string]any{"text": "we will look", "updated_at": ft.UpdatedAt}).want(200, "").json(&out)
+	if out.Status != "replied" || out.AdminReply == nil || *out.AdminReply != "we will look" {
+		t.Fatalf("a reply to a closed item: %+v", out)
+	}
+	if replied(a.Tenant) != 3 {
+		t.Fatalf("%d reply notices after the third reply, want 3", replied(a.Tenant))
+	}
+	// Tenant C was told nothing and its item is as it was; the items of A that got no reply are still new.
+	if replied(c.Tenant) != 0 {
+		t.Fatalf("tenant C has %d reply notices", replied(c.Tenant))
+	}
+	var st string
+	r.env.Scan(t, `SELECT status FROM ctrlz.feedback_items WHERE id = $1`, []any{other}, &st)
+	if st != "new" {
+		t.Fatalf("tenant C's item is %s after replies to tenant A", st)
+	}
+	for _, k := range []string{"false_positive", "contact"} {
+		if got := read(ids[k]); got.Status != "new" || got.AdminReply != nil {
+			t.Fatalf("the item of kind %s moved without a reply: %+v", k, got)
+		}
+	}
+}
+
 func annPath(id uuid.UUID) string       { return "/announcements/" + id.String() }
 func annCancelPath(id uuid.UUID) string { return "/announcements/" + id.String() + ":cancel" }
 func fbReplyPath(tenant, id uuid.UUID) string {

@@ -110,3 +110,48 @@ func TestAFullLimitIsA422WithItsColumnForEveryLimitARequestFills(t *testing.T) {
 		}
 	}
 }
+
+// TestAFullClaimLimitIsA422WithItsColumnOverHTTP is the max_ip_claims row of the table above (T-564), which the table leaves to its own test: a claim
+// press at the limit, with nothing quiet to release, is the one 422 `validation_failed` with the code `exceeded` and `fields[].name` =
+// `max_ip_claims`, writes nothing, and is A's alone: B, with room, presses the same kind of link and is served. The press is the public route of the
+// claim host (P3 7.5), the only way a request makes a claim; the service-level test in internal/endpoints checks the kind and not the name.
+func TestAFullClaimLimitIsA422WithItsColumnOverHTTP(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A, B := f.env.A, f.env.B
+	// The seeds hold one active claim each; a limit of two leaves room for exactly one press, and a claim that was queried a moment ago is
+	// not quiet, so a full tenant has nothing to release (the release of a quiet claim is the other half of the rule, 4.6).
+	setOwnLimit(f, "max_ip_claims", A.Tenant, 2)
+	setOwnLimit(f, "max_ip_claims", B.Tenant, 100)
+	a, b := f.makeSession(A.Tenant, A.User), f.makeSession(B.Tenant, B.User)
+	aLink, bLink := f.linkOf(a, f.newEndpoint(a, "claims")), f.linkOf(b, B.Endpoint.String())
+	liveOf := func(tenant any) int {
+		return f.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND state <> 'released'`, tenant)
+	}
+	var p pPress
+	f.press(a.ip, map[string]any{"link": aLink, "confirm": true}, nil).want(200, "").json(&p)
+	if p.Outcome != "linked" || liveOf(A.Tenant) != 2 {
+		t.Fatalf("the press that fills the limit: %+v, %d live claims", p, liveOf(A.Tenant))
+	}
+	f.env.Exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() WHERE tenant_id = $1`, A.Tenant)
+	before := f.count(`SELECT count(*) FROM ctrlz.ip_claims`)
+
+	// 198.51.100.0/24 is TEST-NET-2, a reserved range: a press from it is refused as /source reserved_range before the limit is read. The refused
+	// source must be a public address, and freshIP is one (198.51.N.9, N never 100 for the few addresses this test takes).
+	refusedIP := f.freshIP()
+	var fl fieldList
+	f.press(refusedIP, map[string]any{"link": aLink, "confirm": true}, nil).want(422, "validation_failed").json(&fl)
+	if len(fl.Fields) != 1 || !fl.has("max_ip_claims", "exceeded") {
+		t.Fatalf("fields %+v, want exactly max_ip_claims exceeded", fl.Fields)
+	}
+	if after := f.count(`SELECT count(*) FROM ctrlz.ip_claims`); after != before || liveOf(A.Tenant) != 2 {
+		t.Fatalf("the refused press wrote: %d rows before, %d after", before, after)
+	}
+	if f.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = $2`, A.Tenant, refusedIP+"/32") != 0 {
+		t.Fatal("the refused address is claimed")
+	}
+	// B has room and its own link: the same kind of press is served, and A's refusal moved nothing of B's.
+	f.press(f.freshIP(), map[string]any{"link": bLink, "confirm": true}, nil).want(200, "").json(&p)
+	if p.Outcome != "linked" {
+		t.Fatalf("B's press: %+v", p)
+	}
+}

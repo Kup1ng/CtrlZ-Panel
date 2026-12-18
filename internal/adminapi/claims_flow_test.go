@@ -391,3 +391,60 @@ func TestListClaims(t *testing.T) {
 	b.get("/ip-claims?tenant_id=not-a-uuid").want(400, "")
 	b.get("/ip-claims?cursor=!!").want(400, "")
 }
+
+// serviceRows fingerprints everything of one tenant that is its service apart from the one claim named: the account row, the Endpoints with their
+// protocols and switches, addresses, clients, schedule and profiles with their options and rules, and its other claims. A suspension of one claim
+// may change that claim and nothing here (6.3: the tenant loses only its filtered service on that address).
+func (r *rig) serviceRows(t *testing.T, tenant any, except string) string {
+	t.Helper()
+	agg := func(table, key string) string {
+		return fmt.Sprintf(`(SELECT coalesce(string_agg(x::text, ',' ORDER BY x::text), '') FROM ctrlz.%s x WHERE x.%s = $1)`, table, key)
+	}
+	var s string
+	r.env.Scan(t, `SELECT md5(concat_ws('|', `+strings.Join([]string{
+		agg("tenants", "id"), agg("endpoints", "tenant_id"), agg("endpoint_ddns_hosts", "tenant_id"), agg("authorized_ips", "tenant_id"),
+		agg("clients", "tenant_id"), agg("schedule_windows", "tenant_id"), agg("profiles", "tenant_id"), agg("profile_options", "tenant_id"),
+		agg("rules", "tenant_id"),
+		`(SELECT coalesce(string_agg(x::text, ',' ORDER BY x::text), '') FROM ctrlz.ip_claims x WHERE x.tenant_id = $1 AND x.id <> $2::uuid)`,
+	}, ",")+`))`, []any{tenant, except}, &s)
+	return s
+}
+
+// TestSuspendClaimLeavesTheRestOfTheTenantsService is 6.3 (T-355) for "the tenant loses only the filtered service on that address": the suspension
+// changes the claim row to suspended and nothing else of the tenant's service, not its Endpoint (and so none of its protocols or switches), not its
+// other claims, and the same for a claim the tenant had suspended and then had lifted; the other tenant's service is untouched throughout.
+func TestSuspendClaimLeavesTheRestOfTheTenantsService(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a, bb := r.env.A, r.env.B
+	target := r.plantClaim(t, bb.Tenant, bb.Endpoint, "198.51.100.21/32", "link")
+	r.plantClaim(t, bb.Tenant, bb.Endpoint, "198.51.100.22/32", "link")
+	r.plantClaim(t, a.Tenant, a.Endpoint, "198.51.100.23/32", "link")
+	beforeB, beforeA := r.serviceRows(t, bb.Tenant, target), r.serviceRows(t, a.Tenant, target)
+	otherClaims := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND id <> $2::uuid AND state = 'active'`, bb.Tenant, target)
+	if otherClaims == 0 {
+		t.Fatal("the tenant has no other active claim, so the comparison proves nothing")
+	}
+	item := []any{map[string]any{"tenant_id": bb.Tenant.String(), "claim_id": target}}
+	b.post("/ip-claims:suspend", map[string]any{"reason": "abuse", "items": item}).want(200, "")
+	if r.claimState(t, target) != "suspended" {
+		t.Fatal("the claim was not suspended")
+	}
+	if got := r.serviceRows(t, bb.Tenant, target); got != beforeB {
+		t.Fatal("suspending one claim changed something else of the tenant's service (an Endpoint, a protocol, a switch, a client, a profile or another claim)")
+	}
+	if got := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND id <> $2::uuid AND state = 'active'`, bb.Tenant, target); got != otherClaims {
+		t.Fatalf("the tenant has %d other active claims after the suspension, was %d", got, otherClaims)
+	}
+	if got := r.serviceRows(t, a.Tenant, target); got != beforeA {
+		t.Fatal("suspending B's claim changed A's service")
+	}
+	// The lift ends in released and moves nothing else of the service either.
+	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:lift", bb.Tenant, target), map[string]any{"reason": "support"}).want(200, "")
+	if s := r.claimState(t, target); s != "released" {
+		t.Fatalf("the lifted claim is %s, want released (never active, 6.3)", s)
+	}
+	if got := r.serviceRows(t, bb.Tenant, target); got != beforeB {
+		t.Fatal("lifting a claim changed something else of the tenant's service")
+	}
+}

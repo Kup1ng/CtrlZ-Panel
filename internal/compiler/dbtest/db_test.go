@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata" // the zone of a seeded Endpoint, in a runner with no zoneinfo
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/quarantine"
@@ -750,5 +751,198 @@ func TestFailedVersionsReadIgnoresAHugeReportTable(t *testing.T) {
 	}
 	if cur != "current" {
 		t.Fatalf("the two reports among the noise did not swap the failed version back: %d is %s", v1.Version, cur)
+	}
+}
+
+// TestAnOwnClientCapReachesTheCompiledRecordOfThatTenantOnly is p7-admin-ops 7.2 (T-336): of the eleven limits only max_clients_per_endpoint is
+// compiled, and its effective value is the tenant's own row, else the plan's. The routes of the console write that row and the mark; this test
+// takes the same two writes (as the superuser, since the compiler's role may write neither) and reads what the node ends with. Without it nothing
+// shows that an own limit leaves the table: the route tests stop at the mark.
+func TestAnOwnClientCapReachesTheCompiledRecordOfThatTenantOnly(t *testing.T) {
+	w := newWorld(t)
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+	st := w.node(t)
+	planCapA, planCapB := st.Endpoints[w.A.Endpoint].GetClientCap(), st.Endpoints[w.B.Endpoint].GetClientCap()
+	if planCapA == 0 || planCapA != planCapB {
+		t.Fatalf("both seeded tenants are on the default plan, yet their caps are %d and %d", planCapA, planCapB)
+	}
+	hashB := string(st.Endpoints[w.B.Endpoint].Base.Profile1Hash)
+	// A change of A marks A; B is marked too, so the compiler reads B's tenant afresh after every change of A. Without that B would never be
+	// recompiled and its record would be the old output carried over, which no wrong tenant filter could change.
+	mark := func() {
+		t.Helper()
+		for _, tn := range []any{w.A.Tenant, w.B.Tenant} {
+			if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, 'endpoint_set', $1, gen_random_uuid())`, tn); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.run(t, c)
+	}
+
+	// An own limit: the record of A carries it, and the record of B is as it was.
+	own := planCapA + 7
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.tenant_entitlements (tenant_id, max_clients_per_endpoint) VALUES ($1, $2)
+	  ON CONFLICT (tenant_id) DO UPDATE SET max_clients_per_endpoint = EXCLUDED.max_clients_per_endpoint`, w.A.Tenant, int(own)); err != nil {
+		t.Fatal(err)
+	}
+	mark()
+	st = w.node(t)
+	if got := st.Endpoints[w.A.Endpoint].GetClientCap(); got != own {
+		t.Fatalf("A has its own limit %d and the node's record says %d (the plan's is %d)", own, got, planCapA)
+	}
+	if got := st.Endpoints[w.B.Endpoint].GetClientCap(); got != planCapB || string(st.Endpoints[w.B.Endpoint].Base.Profile1Hash) != hashB {
+		t.Fatalf("A's own limit moved the record of B: cap %d, want %d", got, planCapB)
+	}
+
+	// The own limit lower than the plan's, and zero (which closes the feature, 7.3): the record follows each.
+	for _, v := range []int{1, 0} {
+		if err := w.db.Exec(w.ctx, `UPDATE ctrlz.tenant_entitlements SET max_clients_per_endpoint = $2 WHERE tenant_id = $1`, w.A.Tenant, v); err != nil {
+			t.Fatal(err)
+		}
+		mark()
+		if got := w.node(t).Endpoints[w.A.Endpoint].GetClientCap(); int(got) != v {
+			t.Fatalf("A's own limit is %d and the record says %d", v, got)
+		}
+		if got := w.node(t).Endpoints[w.B.Endpoint]; got.GetClientCap() != planCapB || string(got.Base.Profile1Hash) != hashB {
+			t.Fatalf("A's own limit %d moved the recompiled record of B: cap %d, want %d", v, got.GetClientCap(), planCapB)
+		}
+	}
+
+	// NULL means the plan's value again.
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.tenant_entitlements SET max_clients_per_endpoint = NULL WHERE tenant_id = $1`, w.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	mark()
+	st = w.node(t)
+	if got := st.Endpoints[w.A.Endpoint].GetClientCap(); got != planCapA {
+		t.Fatalf("with no own limit the record says %d, want the plan's %d", got, planCapA)
+	}
+	if got := st.Endpoints[w.B.Endpoint].GetClientCap(); got != planCapB {
+		t.Fatalf("the record of B says %d, want %d", got, planCapB)
+	}
+}
+
+// TestASuspendedClaimLeavesTheCompiledSetAndNothingElseMoves is p7-admin-ops 6.3 (T-355): `:suspend` moves an active claim to suspended and marks
+// endpoint_set; the compiler then reads claims in active or grace only, so the claim leaves the node's view and a claim Revocation (DelClaims) is
+// the entry that carries it. The tenant "loses only its filtered service on that address": its Endpoint record, its other claims and every claim
+// of the other tenant are as they were. The route tests stop at the mark; this reads what the node ends with.
+func TestASuspendedClaimLeavesTheCompiledSetAndNothingElseMoves(t *testing.T) {
+	w := newWorld(t)
+	c := w.compiler(t, "w1")
+	// A claim is compiled only for an Endpoint with legacy_dns on (P3 3.2), so both seeded Endpoints get it.
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE id IN ($1, $2)`, w.A.Endpoint, w.B.Endpoint); err != nil {
+		t.Fatal(err)
+	}
+	plant := func(tenant, endpoint any, cidr string) [16]byte {
+		t.Helper()
+		var id string
+		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source) VALUES ($1, $2, $3::cidr, 'active', 'link', now(), 'link') RETURNING id::text`,
+			[]any{tenant, endpoint, cidr}, &id); err != nil {
+			t.Fatal(err)
+		}
+		return uuid.MustParse(id)
+	}
+	mark := func(tenant any) {
+		t.Helper()
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, 'endpoint_set', $1, gen_random_uuid())`, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// markBoth marks the tenant that changed and the other one too, so the other tenant is compiled afresh and its record is proved by a compile,
+	// not by the earlier output carried over.
+	markBoth := func() {
+		t.Helper()
+		mark(w.A.Tenant)
+		mark(w.B.Tenant)
+	}
+	suspended := plant(w.A.Tenant, w.A.Endpoint, "198.51.100.7/32")
+	kept := plant(w.A.Tenant, w.A.Endpoint, "198.51.100.8/32")
+	other := plant(w.B.Tenant, w.B.Endpoint, "203.0.113.9/32")
+	mark(w.A.Tenant)
+	mark(w.B.Tenant)
+	w.run(t, c)
+
+	before := w.node(t)
+	for name, id := range map[string][16]byte{"the claim to suspend": suspended, "A's other claim": kept, "B's claim": other} {
+		if before.Claims[id] == nil {
+			t.Fatalf("%s is not in the compiled set before the suspension (%d claims)", name, len(before.Claims))
+		}
+	}
+	// The seeds hold one active claim per tenant on the Endpoint (catalogtest.SeedTenant), and both Endpoints compile claims now: two seeded and
+	// three planted.
+	const seeded, planted = 2, 3
+	if len(before.Claims) != seeded+planted {
+		t.Fatalf("%d claims before, want %d (%d seeded and %d planted)", len(before.Claims), seeded+planted, seeded, planted)
+	}
+	var seqBefore uint64
+	if err := w.db.Scan(w.ctx, `SELECT coalesce(max(seq), 0) FROM ctrlz.config_log`, nil, &seqBefore); err != nil {
+		t.Fatal(err)
+	}
+
+	// What the console does: active to suspended, and the mark of the tenant's Endpoint set.
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE id = $1`, uuid.UUID(suspended)); err != nil {
+		t.Fatal(err)
+	}
+	markBoth()
+	w.run(t, c)
+
+	after := w.node(t)
+	if after.Claims[suspended] != nil {
+		t.Fatal("a suspended claim is still in the node's compiled set")
+	}
+	if len(after.Claims) != seeded+planted-1 {
+		t.Fatalf("the suspension left %d claims, want %d", len(after.Claims), seeded+planted-1)
+	}
+	// Every claim but the suspended one, the seeded ones included, is in the set with the same record.
+	for id, was := range before.Claims {
+		if id == suspended {
+			continue
+		}
+		if now := after.Claims[id]; now == nil || !proto.Equal(now, was) {
+			t.Fatalf("the suspension of one claim moved the claim %x", id)
+		}
+	}
+	// The tenant keeps its Endpoint: the record of A's Endpoint (profiles, schedule, authorized addresses, caps, admin state) and all of B's are the same bytes.
+	for name, id := range map[string][16]byte{"A's Endpoint": w.A.Endpoint, "B's Endpoint": w.B.Endpoint} {
+		if after.Endpoints[id] == nil || !proto.Equal(after.Endpoints[id], before.Endpoints[id]) {
+			t.Fatalf("%s changed with the suspension of one claim", name)
+		}
+	}
+
+	// The node learns it from the log: the entries after the suspension revoke that claim and no other.
+	var revoked [][16]byte
+	if err := w.st.WithGlobal(w.ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
+		rows, err := g.CompilerLogAfter(seqBefore, 100)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			entry, err := wire.DecodeEntry(r.Payload)
+			if err != nil {
+				return err
+			}
+			for _, id := range entry.DelClaims {
+				var k [16]byte
+				copy(k[:], id)
+				revoked = append(revoked, k)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(revoked) != 1 || revoked[0] != suspended {
+		t.Fatalf("the log after the suspension revokes %d claims, want only the suspended one", len(revoked))
+	}
+
+	// Lifting moves it to released, never back to active, so nothing is compiled for it afterwards.
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE id = $1`, uuid.UUID(suspended)); err != nil {
+		t.Fatal(err)
+	}
+	markBoth()
+	w.run(t, c)
+	if w.node(t).Claims[suspended] != nil {
+		t.Fatal("a lifted claim came back into the compiled set")
 	}
 }
