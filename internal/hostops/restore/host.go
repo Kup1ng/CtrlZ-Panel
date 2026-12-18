@@ -184,25 +184,28 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 		return err
 	}
 	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
-	if err != nil {
-		if h.dbStopped {
-			switch {
-			case h.keepNone:
-				h.pinned, h.pinnedSHA = "", ""
-				h.say("the live database is stopped and the first run found no state of this system to take facts from: none are taken")
-				return nil
-			case h.keptFacts():
-				h.pinned, h.pinnedSHA = h.keepPath, h.keepSHA
-				h.say("the live database is stopped: the facts of the first run are kept")
-				return nil
-			}
-			return errors.New("the live database is stopped and the pinned facts of the first run are missing or changed, so they cannot be taken again: the old data is under the pre-restore name in restore.json")
+	ours := err == nil && h.SysID != "" && strings.Contains(out, "sysid|"+h.SysID)
+	if h.dbStopped && !ours {
+		// Step 3 has recorded that the data was moved, so whatever answers now (nothing, or a fresh cluster that a service restart initialised
+		// with a new system identifier) is not the state the facts were taken from. The first run's decision stands (C1-r2-2).
+		switch {
+		case h.keepNone:
+			h.pinned, h.pinnedSHA = "", ""
+			h.say("the live database is stopped or is not this system's and the first run found no state of this system to take facts from: none are taken")
+			return nil
+		case h.keptFacts():
+			h.pinned, h.pinnedSHA = h.keepPath, h.keepSHA
+			h.say("the live database is stopped or is not this system's: the facts of the first run are kept")
+			return nil
 		}
+		return errors.New("the live database is stopped or is not this system's and the pinned facts of the first run are missing or changed, so they cannot be taken again: the old data is under the pre-restore name in restore.json")
+	}
+	if err != nil {
 		// A database that does not answer is a system that is stopped already: the old volume holds the newest state (9.7), and recovering
 		// it in a container is not built here, so the run stops before anything is moved.
 		return fmt.Errorf("the live database does not answer, so the facts cannot be taken: %w", err)
 	}
-	if !strings.Contains(out, "sysid|"+h.SysID) || h.SysID == "" {
+	if !ours {
 		if err := h.removeFacts(""); err != nil {
 			return err
 		}

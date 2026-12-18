@@ -3,6 +3,7 @@ package hostcli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -158,6 +159,60 @@ func TestRestoreCleanupCommand(t *testing.T) {
 	}
 	if code, out, errs = runCleanup(e, d, false); code != ExitOK || out != "" || errs != "" {
 		t.Fatalf("the nightly run over an open restore: %d %q %q", code, out, errs)
+	}
+}
+
+// sweepStubHost is a cleanup host that can sweep scratch, and counts the sweeps (C1-r2-1).
+type sweepStubHost struct {
+	cleanupStubHost
+	sweeps *int
+	err    error
+}
+
+func (h sweepStubHost) SweepScratch(context.Context) error { *h.sweeps++; return h.err }
+
+// The nightly run and `restore cleanup` both sweep what a killed tenant restore or rehearsal left, unless a restore is open; a failure is told
+// and does not stop the volume cleanup.
+func TestRestoreCleanupSweepsScratch(t *testing.T) {
+	e, ops := restoreEnv(t)
+	data := filepath.Join(t.TempDir(), "data")
+	var sweeps int
+	var sweepErr error
+	d := RestoreDeps{Host: func(*backup.Env, []catalog.Line, io.Writer) restore.Host {
+		return sweepStubHost{cleanupStubHost: cleanupStubHost{data: data}, sweeps: &sweeps, err: sweepErr}
+	}}
+	for _, now := range []bool{false, true} {
+		sweeps = 0
+		// No restore has run: the sweep still happens (a tenant restore never opens one).
+		if code, _, errs := runCleanup(e, d, now); sweeps != 1 || errs != "" || (now && code != ExitOK) {
+			t.Fatalf("now=%v, no restore: %d sweeps, exit %d, err %q", now, sweeps, code, errs)
+		}
+	}
+	st := restore.State{StartedAt: "2026-12-01T12:00:00Z", StoppedAt: "2026-12-01T12:00:00Z", FinishedAt: "2026-12-01T13:00:00Z", Step: 10}
+	if err := restore.Save(restore.Path(ops), st); err != nil {
+		t.Fatal(err)
+	}
+	sweeps = 0
+	if code, _, errs := runCleanup(e, d, false); code != ExitOK || sweeps != 1 || errs != "" {
+		t.Fatalf("a finished restore: exit %d, %d sweeps, err %q", code, sweeps, errs)
+	}
+	// An open restore owns the recovery container: no sweep, and the nightly run is silent.
+	st.FinishedAt = ""
+	if err := restore.Save(restore.Path(ops), st); err != nil {
+		t.Fatal(err)
+	}
+	sweeps = 0
+	if code, out, errs := runCleanup(e, d, false); code != ExitOK || sweeps != 0 || out != "" || errs != "" {
+		t.Fatalf("an open restore: exit %d, %d sweeps, out %q, err %q", code, sweeps, out, errs)
+	}
+	// A failed sweep is told and the rest of the cleanup still runs.
+	st.FinishedAt = "2026-12-01T13:00:00Z"
+	if err := restore.Save(restore.Path(ops), st); err != nil {
+		t.Fatal(err)
+	}
+	sweepErr = errors.New("psql down")
+	if code, _, errs := runCleanup(e, d, false); code != ExitOK || !strings.Contains(errs, "psql down") {
+		t.Fatalf("a failed sweep: exit %d, err %q", code, errs)
 	}
 }
 

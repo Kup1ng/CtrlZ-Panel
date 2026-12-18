@@ -77,6 +77,10 @@ func (h *fakeHost) Rotate(_ context.Context, items []string, save func([]string)
 	if err := h.rec("rotate"); err != nil {
 		return items, err
 	}
+	// The real host saves what is left after every chunk, which empties the caller's list on a full success.
+	if err := save(h.left); err != nil {
+		return items, err
+	}
 	return h.left, nil
 }
 
@@ -258,8 +262,13 @@ func TestKilledBeforeTheRotation(t *testing.T) {
 	}
 	// The host door finishes it.
 	h3 := newFake()
-	if n, err := FinishRotation(context.Background(), h3, o.Ops, nil); err != nil || n != 0 {
+	var said strings.Builder
+	if n, err := FinishRotation(context.Background(), h3, o.Ops, &said); err != nil || n != 0 {
 		t.Fatalf("finish: %d %v", n, err)
+	}
+	// C1-r2-6: the count is of the Endpoints that were rotated, not of what the save callback left in the list.
+	if !strings.Contains(said.String(), "1 Endpoints were rotated") {
+		t.Fatalf("the success line: %q", said.String())
 	}
 	if _, err := os.Stat(statePath(o.Ops)); err == nil {
 		t.Fatal("the list stayed after it was finished")

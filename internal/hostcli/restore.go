@@ -429,6 +429,11 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 		host = d.Host(nil, nil, e.Stdout)
 	}
 	cfg := restore.Config{Ops: bd.Paths.Ops, Host: host, Now: e.Now}
+	// What a killed `restore tenant` or rehearsal left (a plain recovered cluster and the live tenant_extract schema, which every base backup would
+	// copy for the whole retention) goes on both paths. An open restore owns the recovery container, so it is left alone; the volume step below says so.
+	if serr := restore.SweepScratch(ctx, bd.Paths.Ops, host); serr != nil && !errors.Is(serr, restore.ErrRestoreOpen) {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: scratch: %v\n", serr)
+	}
 	if !now {
 		// What a killed run left in plain text goes with the nightly run (13.4 item 4). A failure here is told and does not stop the rest.
 		if _, serr := restore.SweepBaseTars(restore.DefaultPGData); serr != nil {

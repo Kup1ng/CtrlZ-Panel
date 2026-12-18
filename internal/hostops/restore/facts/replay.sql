@@ -10,6 +10,11 @@
 -- address again by pressing the Endpoint's link.
 
 CREATE FUNCTION pg_temp.flag(k text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT coalesce((SELECT v = '1' FROM pg_temp.p WHERE k = $1), false) $$;
+-- A JSON array of CIDR texts as a cidr[]. The facts keep a list column as a JSON array, and casting its text ('["a"]') to an array type is
+-- a malformed array literal, so every list read from a facts row goes through here. A missing or null list is the empty list.
+CREATE FUNCTION pg_temp.jcidrs(j jsonb) RETURNS cidr[] LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN jsonb_typeof(j) = 'array' THEN coalesce((SELECT array_agg(e::cidr ORDER BY o) FROM jsonb_array_elements_text(j) WITH ORDINALITY a(e, o)), '{}'::cidr[]) ELSE '{}'::cidr[] END
+$$;
 CREATE FUNCTION pg_temp.note(rule text, n bigint, why text DEFAULT '') RETURNS void LANGUAGE sql AS $$ INSERT INTO pg_temp.rep VALUES ($1, $2, $3) $$;
 
 -- A random Endpoint identity (P3 8.1: 26 characters of base32 lower case; the token hash is 32 random bytes).
@@ -315,15 +320,15 @@ DELETE FROM ctrlz.profile_download_tokens t WHERE t.tenant_id IN (SELECT id FROM
 -- a token with none left is revoked.
 UPDATE ctrlz.api_tokens t SET
     allowed_ips = CASE WHEN pg_temp.flag('closing_only')
-                       THEN (CASE WHEN cardinality(t.allowed_ips) = 0 THEN (x.r->>'allowed_ips')::cidr[]
-                                  WHEN cardinality((x.r->>'allowed_ips')::cidr[]) = 0 THEN t.allowed_ips
-                                  ELSE coalesce((SELECT array_agg(a) FROM unnest(t.allowed_ips) a WHERE a = ANY ((x.r->>'allowed_ips')::cidr[])), '{}'::cidr[]) END)
-                       ELSE (x.r->>'allowed_ips')::cidr[] END,
+                       THEN (CASE WHEN cardinality(t.allowed_ips) = 0 THEN pg_temp.jcidrs(x.r->'allowed_ips')
+                                  WHEN cardinality(pg_temp.jcidrs(x.r->'allowed_ips')) = 0 THEN t.allowed_ips
+                                  ELSE coalesce((SELECT array_agg(a) FROM unnest(t.allowed_ips) a WHERE a = ANY (pg_temp.jcidrs(x.r->'allowed_ips'))), '{}'::cidr[]) END)
+                       ELSE pg_temp.jcidrs(x.r->'allowed_ips') END,
     expires_at = CASE WHEN pg_temp.flag('closing_only') THEN least(t.expires_at, (x.r->>'expires_at')::timestamptz) ELSE (x.r->>'expires_at')::timestamptz END
   FROM pg_temp.facts x WHERE x.t = 'api_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id AND t.revoked_at IS NULL;
 UPDATE ctrlz.api_tokens t SET revoked_at = now()
  WHERE pg_temp.flag('closing_only') AND t.revoked_at IS NULL AND cardinality(t.allowed_ips) = 0
-   AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'api_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id AND cardinality((x.r->>'allowed_ips')::cidr[]) > 0
+   AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'api_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id AND cardinality(pg_temp.jcidrs(x.r->'allowed_ips')) > 0
                AND t.allowed_ips = '{}');
 
 -- 9. Machines (nodes, pairs, upstreams, rules, retired SPKIs, bundles, wants) --------------------------------------------------------

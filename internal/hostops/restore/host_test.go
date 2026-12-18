@@ -410,3 +410,48 @@ func TestARepeatedStopServicesOnANewServerKeepsNoFacts(t *testing.T) {
 		t.Error("facts appeared from nowhere")
 	}
 }
+
+// C1-r2-2 and C1-r2-5: after step 3 moved the data aside, a service restart may initialise a fresh cluster that answers with a new system
+// identifier. A repeated step 2 must not take that for "a new server" and delete the pinned facts, the only copy of what happened after the point.
+func TestARepeatedStopServicesOverAFreshClusterKeepsThePinnedFacts(t *testing.T) {
+	h, r := newHost(t)
+	r.psql = fakePG("42")
+	if err := h.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path, sum := h.PinnedFacts()
+	r.psql = fakePG("9999") // the fresh cluster
+	h2 := *h
+	h2.pinned, h2.pinnedSHA = "", ""
+	h2.ResumeFacts(path, sum, false, true)
+	if err := h2.StopServices(context.Background()); err != nil {
+		t.Fatalf("the resume failed: %v", err)
+	}
+	if p, s := h2.PinnedFacts(); p != path || s != sum {
+		t.Fatalf("the resume names %q, want the first run's file", p)
+	}
+	if _, err := facts.Load(path, sum); err != nil {
+		t.Fatalf("a fresh cluster made the repeat delete the pinned file: %v", err)
+	}
+	// The first run's decision that there are no facts stands too.
+	h3 := *h
+	h3.ResumeFacts("", "", true, true)
+	if err := h3.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := h3.PinnedFacts(); p != "" {
+		t.Error("facts appeared from nowhere")
+	}
+	// A changed file is refused, and is not deleted by the step.
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h4 := *h
+	h4.ResumeFacts(path, sum, false, true)
+	if err := h4.StopServices(context.Background()); err == nil {
+		t.Fatal("a changed pinned file was kept")
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("the refused repeat deleted the file: %v", err)
+	}
+}

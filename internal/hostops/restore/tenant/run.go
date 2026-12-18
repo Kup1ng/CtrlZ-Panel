@@ -123,6 +123,7 @@ func FinishRotation(ctx context.Context, h Rotator, ops string, out io.Writer) (
 	if len(s.Rotate) == 0 {
 		return 0, clearState(ops)
 	}
+	total := len(s.Rotate) // the save callback below shrinks s.Rotate, so the count is taken first
 	// The list is written after every chunk: the services run, and a repeat that rotated an Endpoint again would end the identity its tenant
 	// already set up (C1-r1-3).
 	left, err := h.Rotate(ctx, s.Rotate, func(rest []string) error {
@@ -130,7 +131,7 @@ func FinishRotation(ctx context.Context, h Rotator, ops string, out io.Writer) (
 		return saveState(ops, *s)
 	})
 	if len(left) == 0 && err == nil {
-		fmt.Fprintf(out, "%d Endpoints were rotated\n", len(s.Rotate))
+		fmt.Fprintf(out, "%d Endpoints were rotated\n", total)
 		return 0, clearState(ops)
 	}
 	s.Rotate = left
