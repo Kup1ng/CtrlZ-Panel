@@ -173,9 +173,9 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {
         handlers: {
           ...w.handlers,
-          "GET /invites": (call) => {
+          "GET /invites": (call, state) => {
             asked.push(call.query.get("state"));
-            return list(call);
+            return list(call, state);
           },
         },
       });

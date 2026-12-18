@@ -107,7 +107,7 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {
         handlers: {
           ...w.handlers,
-          "PUT /settings/maintenance": (call) => (++calls === 1 ? err(503, "service_unavailable") : put(call)),
+          "PUT /settings/maintenance": (call, state) => (++calls === 1 ? err(503, "service_unavailable") : put(call, state)),
         },
       });
       await gotoShell(page, lang as Lang, "/announcements?tab=maintenance", P("announcements.title"));

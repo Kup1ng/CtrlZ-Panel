@@ -768,10 +768,14 @@ func TestAnOwnClientCapReachesTheCompiledRecordOfThatTenantOnly(t *testing.T) {
 		t.Fatalf("both seeded tenants are on the default plan, yet their caps are %d and %d", planCapA, planCapB)
 	}
 	hashB := string(st.Endpoints[w.B.Endpoint].Base.Profile1Hash)
+	// A change of A marks A; B is marked too, so the compiler reads B's tenant afresh after every change of A. Without that B would never be
+	// recompiled and its record would be the old output carried over, which no wrong tenant filter could change.
 	mark := func() {
 		t.Helper()
-		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, 'endpoint_set', $1, gen_random_uuid())`, w.A.Tenant); err != nil {
-			t.Fatal(err)
+		for _, tn := range []any{w.A.Tenant, w.B.Tenant} {
+			if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, 'endpoint_set', $1, gen_random_uuid())`, tn); err != nil {
+				t.Fatal(err)
+			}
 		}
 		w.run(t, c)
 	}
@@ -799,6 +803,9 @@ func TestAnOwnClientCapReachesTheCompiledRecordOfThatTenantOnly(t *testing.T) {
 		mark()
 		if got := w.node(t).Endpoints[w.A.Endpoint].GetClientCap(); int(got) != v {
 			t.Fatalf("A's own limit is %d and the record says %d", v, got)
+		}
+		if got := w.node(t).Endpoints[w.B.Endpoint]; got.GetClientCap() != planCapB || string(got.Base.Profile1Hash) != hashB {
+			t.Fatalf("A's own limit %d moved the recompiled record of B: cap %d, want %d", v, got.GetClientCap(), planCapB)
 		}
 	}
 
@@ -842,6 +849,13 @@ func TestASuspendedClaimLeavesTheCompiledSetAndNothingElseMoves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// markBoth marks the tenant that changed and the other one too, so the other tenant is compiled afresh and its record is proved by a compile,
+	// not by the earlier output carried over.
+	markBoth := func() {
+		t.Helper()
+		mark(w.A.Tenant)
+		mark(w.B.Tenant)
+	}
 	suspended := plant(w.A.Tenant, w.A.Endpoint, "198.51.100.7/32")
 	kept := plant(w.A.Tenant, w.A.Endpoint, "198.51.100.8/32")
 	other := plant(w.B.Tenant, w.B.Endpoint, "203.0.113.9/32")
@@ -855,8 +869,11 @@ func TestASuspendedClaimLeavesTheCompiledSetAndNothingElseMoves(t *testing.T) {
 			t.Fatalf("%s is not in the compiled set before the suspension (%d claims)", name, len(before.Claims))
 		}
 	}
-	if len(before.Claims) != 3 {
-		t.Fatalf("%d claims before, want 3", len(before.Claims))
+	// The seeds hold one active claim per tenant on the Endpoint (catalogtest.SeedTenant), and both Endpoints compile claims now: two seeded and
+	// three planted.
+	const seeded, planted = 2, 3
+	if len(before.Claims) != seeded+planted {
+		t.Fatalf("%d claims before, want %d (%d seeded and %d planted)", len(before.Claims), seeded+planted, seeded, planted)
 	}
 	var seqBefore uint64
 	if err := w.db.Scan(w.ctx, `SELECT coalesce(max(seq), 0) FROM ctrlz.config_log`, nil, &seqBefore); err != nil {
@@ -867,18 +884,24 @@ func TestASuspendedClaimLeavesTheCompiledSetAndNothingElseMoves(t *testing.T) {
 	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE id = $1`, uuid.UUID(suspended)); err != nil {
 		t.Fatal(err)
 	}
-	mark(w.A.Tenant)
+	markBoth()
 	w.run(t, c)
 
 	after := w.node(t)
 	if after.Claims[suspended] != nil {
 		t.Fatal("a suspended claim is still in the node's compiled set")
 	}
-	if after.Claims[kept] == nil || after.Claims[other] == nil || len(after.Claims) != 2 {
-		t.Fatalf("the suspension moved another claim: %d claims left", len(after.Claims))
+	if len(after.Claims) != seeded+planted-1 {
+		t.Fatalf("the suspension left %d claims, want %d", len(after.Claims), seeded+planted-1)
 	}
-	if !proto.Equal(after.Claims[kept], before.Claims[kept]) || !proto.Equal(after.Claims[other], before.Claims[other]) {
-		t.Fatal("a claim that was not suspended changed its record")
+	// Every claim but the suspended one, the seeded ones included, is in the set with the same record.
+	for id, was := range before.Claims {
+		if id == suspended {
+			continue
+		}
+		if now := after.Claims[id]; now == nil || !proto.Equal(now, was) {
+			t.Fatalf("the suspension of one claim moved the claim %x", id)
+		}
 	}
 	// The tenant keeps its Endpoint: the record of A's Endpoint (profiles, schedule, authorized addresses, caps, admin state) and all of B's are the same bytes.
 	for name, id := range map[string][16]byte{"A's Endpoint": w.A.Endpoint, "B's Endpoint": w.B.Endpoint} {
@@ -917,7 +940,7 @@ func TestASuspendedClaimLeavesTheCompiledSetAndNothingElseMoves(t *testing.T) {
 	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE id = $1`, uuid.UUID(suspended)); err != nil {
 		t.Fatal(err)
 	}
-	mark(w.A.Tenant)
+	markBoth()
 	w.run(t, c)
 	if w.node(t).Claims[suspended] != nil {
 		t.Fatal("a lifted claim came back into the compiled set")

@@ -135,19 +135,22 @@ func TestAFullClaimLimitIsA422WithItsColumnOverHTTP(t *testing.T) {
 	f.env.Exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() WHERE tenant_id = $1`, A.Tenant)
 	before := f.count(`SELECT count(*) FROM ctrlz.ip_claims`)
 
+	// 198.51.100.0/24 is TEST-NET-2, a reserved range: a press from it is refused as /source reserved_range before the limit is read. The refused
+	// source must be a public address, and freshIP is one (198.51.N.9, N never 100 for the few addresses this test takes).
+	refusedIP := f.freshIP()
 	var fl fieldList
-	f.press("198.51.100.77", map[string]any{"link": aLink, "confirm": true}, nil).want(422, "validation_failed").json(&fl)
+	f.press(refusedIP, map[string]any{"link": aLink, "confirm": true}, nil).want(422, "validation_failed").json(&fl)
 	if len(fl.Fields) != 1 || !fl.has("max_ip_claims", "exceeded") {
 		t.Fatalf("fields %+v, want exactly max_ip_claims exceeded", fl.Fields)
 	}
 	if after := f.count(`SELECT count(*) FROM ctrlz.ip_claims`); after != before || liveOf(A.Tenant) != 2 {
 		t.Fatalf("the refused press wrote: %d rows before, %d after", before, after)
 	}
-	if f.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '198.51.100.77/32'`, A.Tenant) != 0 {
+	if f.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = $2`, A.Tenant, refusedIP+"/32") != 0 {
 		t.Fatal("the refused address is claimed")
 	}
 	// B has room and its own link: the same kind of press is served, and A's refusal moved nothing of B's.
-	f.press("198.51.100.78", map[string]any{"link": bLink, "confirm": true}, nil).want(200, "").json(&p)
+	f.press(f.freshIP(), map[string]any{"link": bLink, "confirm": true}, nil).want(200, "").json(&p)
 	if p.Outcome != "linked" {
 		t.Fatalf("B's press: %+v", p)
 	}

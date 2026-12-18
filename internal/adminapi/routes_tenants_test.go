@@ -37,8 +37,12 @@ func (r *rig) eventCount(t *testing.T, tenant uuid.UUID, action string) int {
 	return r.count(t, `SELECT count(*) FROM ctrlz.tenant_admin_events WHERE tenant_id = $1 AND action = $2`, tenant, action)
 }
 
-// liveCreds counts what lets a user in or keeps them in: sessions, refresh tokens and API tokens that are not revoked, and open tickets.
-type liveCreds struct{ Sessions, Refresh, Tokens, Tickets int }
+// liveCreds counts what lets a user in or keeps them in: sessions, refresh tokens and API tokens that are not revoked, open tickets, and the
+// recovery codes (they are not a way in by themselves, but a reset of any kind but TOTP must leave them).
+type liveCreds struct{ Sessions, Refresh, Tokens, Tickets, Codes int }
+
+// seeded is what seedLiveCredentials makes: one of each.
+var seeded = liveCreds{Sessions: 1, Refresh: 1, Tokens: 1, Tickets: 1, Codes: 1}
 
 // seedLiveCredentials gives the user exactly one live credential of each kind (and one recovery code), after deleting what an earlier case
 // left. It writes as the superuser of the test database, so what it makes is what the login would have made.
@@ -50,8 +54,8 @@ func (r *rig) seedLiveCredentials(t *testing.T, tn, user uuid.UUID) {
 	r.env.Exec(t, `DELETE FROM ctrlz.auth_tickets WHERE subject_user = $1`, user)
 	r.env.Exec(t, `DELETE FROM ctrlz.recovery_codes WHERE user_id = $1`, user)
 	var session uuid.UUID
-	r.env.Scan(t, `INSERT INTO ctrlz.sessions (tenant_id, user_id, token_hash, idle_expires_at, absolute_expires_at)
-	  VALUES ($1, $2, sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now() + interval '1 hour', now() + interval '1 day') RETURNING id`,
+	r.env.Scan(t, `INSERT INTO ctrlz.sessions (tenant_id, user_id, token_hash, idle_expires_at, absolute_expires_at, last_seen_at)
+	  VALUES ($1, $2, sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now() + interval '1 hour', now() + interval '1 day', now()) RETURNING id`,
 		[]any{tn, user}, &session)
 	r.env.Exec(t, `INSERT INTO ctrlz.refresh_tokens (tenant_id, user_id, session_id, family_id, token_hash, expires_at)
 	  VALUES ($1, $2, $3, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now() + interval '1 day')`, tn, user, session)
@@ -69,8 +73,9 @@ func (r *rig) liveCredentials(t *testing.T, user uuid.UUID) liveCreds {
 	  (SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL)::int,
 	  (SELECT count(*) FROM ctrlz.refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL)::int,
 	  (SELECT count(*) FROM ctrlz.api_tokens WHERE user_id = $1 AND revoked_at IS NULL)::int,
-	  (SELECT count(*) FROM ctrlz.auth_tickets WHERE subject_user = $1 AND consumed_at IS NULL)::int`,
-		[]any{user}, &c.Sessions, &c.Refresh, &c.Tokens, &c.Tickets)
+	  (SELECT count(*) FROM ctrlz.auth_tickets WHERE subject_user = $1 AND consumed_at IS NULL)::int,
+	  (SELECT count(*) FROM ctrlz.recovery_codes WHERE user_id = $1)::int`,
+		[]any{user}, &c.Sessions, &c.Refresh, &c.Tokens, &c.Tickets, &c.Codes)
 	return c
 }
 
@@ -184,6 +189,15 @@ func TestEndpointHoldFlowAndTenantScope(t *testing.T) {
 	}
 }
 
+// assertOthersKept: the owner of tenant A, seeded with the same credentials as the user being reset in tenant B, still holds every one of them,
+// recovery code included. An admin reset acts on one user (5.3 item 4).
+func (r *rig) assertOthersKept(t *testing.T) {
+	t.Helper()
+	if got := r.liveCredentials(t, r.env.A.User); got != seeded {
+		t.Fatalf("a reset of the user of tenant B moved the credentials of the owner of tenant A: %+v", got)
+	}
+}
+
 // TestResetOutcomes is the X4-style table of 5.3: for each situation of a user, the answer of a reset and what stayed. A refused reset moves no
 // column, writes no audit row and no row of the log; an accepted one writes exactly one audit row and never the password in it.
 func TestResetOutcomes(t *testing.T) {
@@ -191,11 +205,12 @@ func TestResetOutcomes(t *testing.T) {
 	b, _ := r.admin(t)
 	tn, user := r.env.B.Tenant, r.env.B.User
 	const (
-		own       = `must_reset = false, password_expires_at = NULL`
-		live      = `must_reset = true, password_expires_at = now() + interval '40 hours'`
-		expired   = `must_reset = true, password_expires_at = now() - interval '1 hour'`
-		totp      = `totp_enabled_at = now(), totp_secret_ct = 'ct'`
-		noTOTP    = `totp_enabled_at = NULL, totp_secret_ct = NULL`
+		own     = `must_reset = false, password_expires_at = NULL`
+		live    = `must_reset = true, password_expires_at = now() + interval '40 hours'`
+		expired = `must_reset = true, password_expires_at = now() - interval '1 hour'`
+		// Every column a TOTP reset must clear (5.3 item 3) is set, so a function that skips one is seen.
+		totp      = `totp_enabled_at = now(), totp_secret_ct = 'ct', totp_last_step = 5, totp_pending_at = now()`
+		noTOTP    = `totp_enabled_at = NULL, totp_secret_ct = NULL, totp_last_step = NULL, totp_pending_at = NULL`
 		enforced  = `enforce_passkey = true, enforce_lift_at = NULL`
 		unenforce = `enforce_passkey = false, enforce_lift_at = NULL`
 		lifted    = `enforce_passkey = true, enforce_lift_at = now() + interval '1 day'`
@@ -217,6 +232,7 @@ func TestResetOutcomes(t *testing.T) {
 	}{
 		{"own password, no second factor", "password", own + "," + noTOTP + "," + unenforce, false, 409, "use_forgot_password"},
 		{"own password, TOTP on", "password", own + "," + totp + "," + unenforce, false, 200, ""},
+		{"own password, TOTP on and a passkey", "password", own + "," + totp + "," + unenforce, true, 200, ""},
 		{"own password, Enforce with a live passkey", "password", own + "," + noTOTP + "," + enforced, true, 409, "use_forgot_password"},
 		{"own password, Enforce with a lift time", "password", own + "," + noTOTP + "," + lifted, true, 409, "use_forgot_password"},
 		{"own password, a passkey alone", "password", own + "," + noTOTP + "," + unenforce, true, 409, "use_forgot_password"},
@@ -229,9 +245,11 @@ func TestResetOutcomes(t *testing.T) {
 		{"TOTP reset while the one-time password is live", "totp", live + "," + totp + "," + unenforce, false, 409, "reset_too_soon"},
 		{"TOTP reset after the one-time password ended", "totp", expired + "," + totp + "," + unenforce, false, 409, "use_forgot_password"},
 		{"TOTP reset of a user with TOTP", "totp", own + "," + totp + "," + unenforce, false, 200, ""},
+		{"TOTP reset of a user with TOTP and a passkey", "totp", own + "," + totp + "," + unenforce, true, 200, ""},
 		{"passkeys reset of a user with none", "passkeys", own + "," + noTOTP + "," + unenforce, false, 409, "nothing_to_reset"},
 		{"passkeys reset of a user with one", "passkeys", own + "," + noTOTP + "," + unenforce, true, 200, ""},
 		{"passkeys reset of a user with Enforce and a lift time", "passkeys", own + "," + noTOTP + "," + lifted, true, 200, ""},
+		{"passkeys reset of a user with a passkey and TOTP", "passkeys", own + "," + totp + "," + unenforce, true, 200, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -244,6 +262,9 @@ func TestResetOutcomes(t *testing.T) {
 			// A live session, refresh token, API token, recovery code and open ticket of the user: 5.3 item 4 says an accepted reset ends
 			// all of them, and a refused one leaves them alone. They are made fresh for each case so a case cannot lean on the last one.
 			r.seedLiveCredentials(t, tn, user)
+			// The same for the owner of tenant A, who is nobody's business in this call: a reset that reached further than the one user (a revoke
+			// keyed on the tenant, or on nothing) would end these too.
+			r.seedLiveCredentials(t, r.env.A.Tenant, r.env.A.User)
 			var hash string
 			r.env.Scan(t, `SELECT md5(password_hash) FROM ctrlz.users WHERE id = $1`, []any{user}, &hash)
 			audits := r.auditCount(t, "user.reset")
@@ -257,31 +278,61 @@ func TestResetOutcomes(t *testing.T) {
 				if r.auditCount(t, "user.reset") != audits+1 || logRows != 1 {
 					t.Fatalf("an accepted reset left %d audit rows more and %d rows of the log", r.auditCount(t, "user.reset")-audits, logRows)
 				}
-				if creds != (liveCreds{}) {
-					t.Fatalf("an accepted %s reset left live credentials of the user (5.3 item 4): %+v", c.kind, creds)
+				// Nothing that lets the user in is left; only the recovery codes, which a TOTP reset takes and the other kinds leave.
+				wantCodes := 1
+				if c.kind == "totp" {
+					wantCodes = 0
 				}
-				// What each kind takes, read from the rows themselves (5.3 item 3): the kind takes its own factor and no other.
-				var st struct{ TOTP, Codes, Passkeys, Enforce, Lift, MustReset, Expiry int }
-				r.env.Scan(t, `SELECT (totp_enabled_at IS NOT NULL OR totp_secret_ct IS NOT NULL OR totp_last_step IS NOT NULL OR totp_pending_at IS NOT NULL)::int,
-				  (SELECT count(*) FROM ctrlz.recovery_codes WHERE user_id = $1)::int,
+				if creds != (liveCreds{Codes: wantCodes}) {
+					t.Fatalf("an accepted %s reset left live credentials of the user or took recovery codes wrongly (5.3 items 3 and 4): %+v", c.kind, creds)
+				}
+				// What each kind takes, read from the rows themselves (5.3 item 3): the kind takes its own factor and no other. Each of the four
+				// TOTP columns is read on its own, so one that is not cleared cannot hide behind the others.
+				var st struct{ Enabled, Secret, LastStep, Pending, Passkeys, Enforce, Lift, MustReset, Expiry int }
+				r.env.Scan(t, `SELECT (totp_enabled_at IS NOT NULL)::int, (totp_secret_ct IS NOT NULL)::int, (totp_last_step IS NOT NULL)::int, (totp_pending_at IS NOT NULL)::int,
 				  (SELECT count(*) FROM ctrlz.webauthn_credentials WHERE user_id = $1)::int,
 				  enforce_passkey::int, (enforce_lift_at IS NOT NULL)::int, must_reset::int,
 				  (password_expires_at > now() + interval '71 hours' AND password_expires_at <= now() + interval '72 hours')::int
-				  FROM ctrlz.users WHERE id = $1`, []any{user}, &st.TOTP, &st.Codes, &st.Passkeys, &st.Enforce, &st.Lift, &st.MustReset, &st.Expiry)
+				  FROM ctrlz.users WHERE id = $1`, []any{user}, &st.Enabled, &st.Secret, &st.LastStep, &st.Pending, &st.Passkeys, &st.Enforce, &st.Lift, &st.MustReset, &st.Expiry)
+				hadTOTP, hadPasskey := 0, 0
+				if strings.Contains(c.set, "totp_secret_ct = 'ct'") {
+					hadTOTP = 1
+				}
+				if c.passkey {
+					hadPasskey = 1
+				}
+				totpCols := []int{st.Enabled, st.Secret, st.LastStep, st.Pending}
 				switch c.kind {
 				case "totp":
-					if st.TOTP != 0 || st.Codes != 0 {
-						t.Fatalf("a TOTP reset left the seed or the recovery codes: %+v", st)
+					if st.Enabled != 0 || st.Secret != 0 || st.LastStep != 0 || st.Pending != 0 {
+						t.Fatalf("a TOTP reset left one of the four TOTP columns: %+v", st)
+					}
+					if st.Passkeys != hadPasskey {
+						t.Fatalf("a TOTP reset changed the passkeys: %d, had %d", st.Passkeys, hadPasskey)
 					}
 				case "passkeys":
 					if st.Passkeys != 0 || st.Enforce != 0 || st.Lift != 0 {
 						t.Fatalf("a passkeys reset left a credential, Enforce or its lift time: %+v", st)
 					}
+					for _, v := range totpCols {
+						if v != hadTOTP {
+							t.Fatalf("a passkeys reset changed the TOTP columns (had TOTP %d): %+v", hadTOTP, st)
+						}
+					}
 				case "password":
-					if st.TOTP == 0 || st.MustReset != 1 || st.Expiry != 1 {
-						t.Fatalf("a password reset must keep the second factor and make a one-time password of 72 hours: %+v", st)
+					if st.MustReset != 1 || st.Expiry != 1 {
+						t.Fatalf("a password reset must make a one-time password of 72 hours: %+v", st)
+					}
+					for _, v := range totpCols {
+						if v != hadTOTP {
+							t.Fatalf("a password reset changed the TOTP columns (had TOTP %d): %+v", hadTOTP, st)
+						}
+					}
+					if st.Passkeys != hadPasskey {
+						t.Fatalf("a password reset changed the passkeys: %d, had %d", st.Passkeys, hadPasskey)
 					}
 				}
+				r.assertOthersKept(t)
 				if c.kind == "password" {
 					var out struct {
 						Password string `json:"one_time_password"`
@@ -299,10 +350,11 @@ func TestResetOutcomes(t *testing.T) {
 				}
 				return
 			}
+			r.assertOthersKept(t)
 			if r.auditCount(t, "user.reset") != audits || logRows != 0 || after != hash {
 				t.Fatalf("a refused reset (%s) wrote %d audit rows, %d log rows, and the hash moved: %v", c.code, r.auditCount(t, "user.reset")-audits, logRows, after != hash)
 			}
-			if creds != (liveCreds{Sessions: 1, Refresh: 1, Tokens: 1, Tickets: 1}) {
+			if creds != seeded {
 				t.Fatalf("a refused reset (%s) ended some of the user's credentials: %+v", c.code, creds)
 			}
 		})

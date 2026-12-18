@@ -70,9 +70,9 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {
         handlers: {
           ...w.handlers,
-          "GET /feedback": (call) => {
+          "GET /feedback": (call, state) => {
             asked.push(`${call.query.get("kind") ?? ""}|${call.query.get("status") ?? ""}`);
-            return list(call);
+            return list(call, state);
           },
         },
       });
@@ -167,8 +167,8 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {
         handlers: {
           ...w.handlers,
-          "GET /feedback": (call) => (down ? err(503, "service_unavailable") : list(call)),
-          "GET /tenants/{tenant_id}/feedback/{feedback_id}": (call) => (readDown ? err(503, "service_unavailable") : read(call)),
+          "GET /feedback": (call, state) => (down ? err(503, "service_unavailable") : list(call, state)),
+          "GET /tenants/{tenant_id}/feedback/{feedback_id}": (call, state) => (readDown ? err(503, "service_unavailable") : read(call, state)),
         },
       });
       await gotoShell(page, lang as Lang, "/feedback", P("feedback.title"));
