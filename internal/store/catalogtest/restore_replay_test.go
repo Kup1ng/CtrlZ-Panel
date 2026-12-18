@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
@@ -483,5 +486,68 @@ func TestRestoreReplayOpenPurgeOfTheSameKeyIsFolded(t *testing.T) {
 	rows.Close()
 	if len(ids) != 1 || ids[0] != liveID {
 		t.Errorf("the open purges of A after the replay: %v, want only %s", ids, liveID)
+	}
+}
+
+// The older open row of a folded pair is the one whose cut the restored ClickHouse still needs: a retention purge after a retention increase
+// carries the smaller before_ts in the later row. The facts' row is kept, and takes the greater cuts of the two.
+func TestRestoreReplayFoldedPurgeKeepsTheGreaterCuts(t *testing.T) {
+	l := newReplayLab(t)
+	l.execOld("UPDATE ctrlz.analytics_purges SET before_ts = before_ts + interval '10 days', redo_until = now() + interval '10 days' WHERE tenant_id = $1 AND masked_at IS NULL", l.old.A.Tenant)
+	var liveID string
+	var oldBefore, oldRedo time.Time
+	if err := l.live.super.QueryRow(l.live.ctx, "SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", l.live.A.Tenant).Scan(&liveID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.old.super.QueryRow(l.old.ctx, "SELECT before_ts, redo_until FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", l.old.A.Tenant).Scan(&oldBefore, &oldRedo); err != nil {
+		t.Fatal(err)
+	}
+	l.replay(facts.Options{})
+	var id string
+	var before, redo time.Time
+	if err := l.old.super.QueryRow(l.old.ctx, "SELECT id::text, before_ts, redo_until FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", l.old.A.Tenant).Scan(&id, &before, &redo); err != nil {
+		t.Fatalf("one open purge of A must be left: %v", err)
+	}
+	if id != liveID {
+		t.Errorf("the open purge of A is %s, want the facts' %s", id, liveID)
+	}
+	if !before.Equal(oldBefore) || !redo.Equal(oldRedo) {
+		t.Errorf("the kept purge has before_ts %v and redo_until %v, want the greater cuts of the older row, %v and %v", before, redo, oldBefore, oldRedo)
+	}
+}
+
+// A purge row outlives its tenant (migration 0108 has no foreign key to tenants), and the replay keeps it as the facts have it. X is a
+// tenant that was erased and purged after the point: the restored database has no row of it, and the facts' open account purge is the only
+// instruction that its analytics go. Y has an open purge in both databases under two ids, and its tenant is in neither: the fold of the
+// older row may not leave the key with no row at all.
+func TestRestoreReplayKeepsThePurgeOfATenantTheRestoredDatabaseDoesNotHave(t *testing.T) {
+	l := newReplayLab(t)
+	x, y := uuid.NewString(), uuid.NewString()
+	const ins = "INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason) VALUES ($1, 'all', now(), 'account')"
+	l.execLive(ins, x)
+	l.execLive(ins, y)
+	l.execOld(ins, y)
+	var xLive, yLive string
+	if err := l.live.super.QueryRow(l.live.ctx, "SELECT (SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $1), (SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $2)", x, y).Scan(&xLive, &yLive); err != nil {
+		t.Fatal(err)
+	}
+	l.replay(facts.Options{})
+	for _, c := range []struct{ name, tenant, want string }{{"X", x, xLive}, {"Y", y, yLive}} {
+		var ids []string
+		rows, err := l.old.super.Query(l.old.ctx, "SELECT id::text FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND masked_at IS NULL", c.tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if len(ids) != 1 || ids[0] != c.want {
+			t.Errorf("the open purges of %s after the replay: %v, want only %s", c.name, ids, c.want)
+		}
 	}
 }

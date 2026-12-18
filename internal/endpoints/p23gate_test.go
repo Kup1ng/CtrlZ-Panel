@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -111,8 +110,13 @@ func TestEndpointDeleteRetriesAFoundDeadlock(t *testing.T) {
 	// GitHub run of this test, on a loaded runner, lost that race with the default second). So the wait is made long enough for any
 	// runner: five seconds on the database, which every connection opened after this line has. The delete runs on a store of its own
 	// opened here, since the pool of f.st holds connections that began with the default.
-	f.exec(t, "ALTER DATABASE "+pgx.Identifier{f.db.Name}.Sanitize()+" SET deadlock_timeout = '5s'")
+	// The database quotes its own name (format %I), so no driver type is needed here: the pgx import belongs to the store alone.
+	f.exec(t, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET deadlock_timeout = ''5s''', current_database()); END $$`)
 	st := f.db.Store(f.ctx, t, store.RoleTenant)
+	// The delete's own lock wait must be longer than the deadlock wait. With the two equal (the 5s of opts), lock_timeout and
+	// deadlock_timeout of the delete's wait are armed together and the test passed only on the order in which the server checks
+	// them; a lock timeout first is 55P03, which is retried, and no deadlock is ever found. Fifteen seconds leaves the margin.
+	dopts := store.TxOpts{LockWait: 15 * time.Second}
 
 	x, err := f.db.Super(f.ctx)
 	if err != nil {
@@ -128,7 +132,7 @@ func TestEndpointDeleteRetriesAFoundDeadlock(t *testing.T) {
 	}
 	a := f.auth(A, &fakeVerifier{})
 	done := make(chan error, 1)
-	go func() { done <- f.env.Delete(f.ctx, st, A, opts, a, []uuid.UUID{ep.ID}) }()
+	go func() { done <- f.env.Delete(f.ctx, st, A, dopts, a, []uuid.UUID{ep.ID}) }()
 	// The delete is waiting for the Endpoint row when a lock wait is on a statement that locks the Endpoints of the tenant.
 	testwait.Until(t, 20*time.Second, "the delete to wait for the Endpoint row", func() bool {
 		var n int

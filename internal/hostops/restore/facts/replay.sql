@@ -499,17 +499,28 @@ UPDATE ctrlz.node_enrollments SET state = 'expired' WHERE state IN ('issued', 'p
 -- Floors: a later floor is written; purges as the facts have them (same in both modes).
 -- An open purge of the restored database that the facts do not have by id but do have as an open one of the same key (tenant, Endpoint, scope,
 -- reason) is the same request in an older form: the newest database finished and deleted it, and a later request raised a new one. Only one
--- open row may exist per key (analytics_purges_open_uq), so the older row goes and the facts' row, which is later, takes its place.
-DELETE FROM ctrlz.analytics_purges o
- WHERE o.masked_at IS NULL
-   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'analytics_purges' AND (x.r->>'tenant_id')::uuid = o.tenant_id AND (x.r->>'id')::uuid = o.id)
-   AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'analytics_purges' AND (x.r->>'tenant_id')::uuid = o.tenant_id
-                 AND (x.r->>'endpoint_id')::uuid IS NOT DISTINCT FROM o.endpoint_id AND x.r->>'scope' = o.scope AND x.r->>'reason' = o.reason
-                 AND (x.r->>'masked_at') IS NULL);
+-- open row may exist per key (analytics_purges_open_uq), so the older row goes and the facts' row, which is later, takes its place. The older
+-- row's cuts are kept in purge_fold and raised onto the facts' row below: the restored ClickHouse may still hold rows that only the older
+-- row's before_ts covers (a retention purge after a retention increase has the smaller cut in the later row).
+-- The condition has no tenant filter, and the put below has none either: a purge row is the record that ClickHouse rows must go, and it outlives
+-- its tenant (migration 0108 has no foreign key), so a purge of a tenant that the restored database does not have is kept as the facts have it.
+CREATE TEMP TABLE purge_fold ON COMMIT DROP AS
+  WITH d AS (
+    DELETE FROM ctrlz.analytics_purges o
+     WHERE o.masked_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'analytics_purges' AND (x.r->>'tenant_id')::uuid = o.tenant_id AND (x.r->>'id')::uuid = o.id)
+       AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'analytics_purges' AND (x.r->>'tenant_id')::uuid = o.tenant_id
+                     AND (x.r->>'endpoint_id')::uuid IS NOT DISTINCT FROM o.endpoint_id AND x.r->>'scope' = o.scope AND x.r->>'reason' = o.reason
+                     AND (x.r->>'masked_at') IS NULL)
+    RETURNING o.tenant_id, o.endpoint_id, o.scope, o.reason, o.before_ts, o.redo_until)
+  SELECT * FROM d;
 SELECT pg_temp.note('read_floors', pg_temp.put('analytics_read_floors', 'analytics_read_floors', ARRAY['tenant_id', 'id'], true,
   $w$EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
-SELECT pg_temp.note('purges', pg_temp.put('analytics_purges', 'analytics_purges', ARRAY['tenant_id', 'id'], true,
-  $w$EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
+SELECT pg_temp.note('purges', pg_temp.put('analytics_purges', 'analytics_purges', ARRAY['tenant_id', 'id'], true));
+-- The folded row's cuts only grow (as qPurgeRaise does within one open row): GREATEST ignores a NULL redo_until.
+UPDATE ctrlz.analytics_purges p SET before_ts = greatest(p.before_ts, f.before_ts), redo_until = greatest(p.redo_until, f.redo_until)
+  FROM pg_temp.purge_fold f
+ WHERE p.masked_at IS NULL AND p.tenant_id = f.tenant_id AND p.endpoint_id IS NOT DISTINCT FROM f.endpoint_id AND p.scope = f.scope AND p.reason = f.reason;
 -- Any of the above, or --to, or a flag: every session, refresh token, ticket and OTP of users and admins ends. A revocation stays (trigger
 -- revocation_stays), so a session that was revoked after the point is not brought back by this either.
 UPDATE ctrlz.sessions SET revoked_at = now() WHERE revoked_at IS NULL;
