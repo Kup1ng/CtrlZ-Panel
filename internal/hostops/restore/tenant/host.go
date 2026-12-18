@@ -2,8 +2,8 @@ package tenant
 
 import (
 	"context"
-	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
@@ -37,7 +37,7 @@ func (r *Real) Live(ctx context.Context, script string) (string, error) {
 func (r *Real) RecoverScratch(ctx context.Context) error {
 	sc := r.scratch()
 	// A dump that a killed run left holds a tenant's rows in plain text: the next run removes it before it starts (13.2 X6).
-	if _, err := restore.SweepStageFiles(r.LiveHost.Ops, "", time.Now(), 0); err != nil {
+	if _, err := restore.SweepStageFiles(r.LiveHost.Ops, "", appclock.Now(), 0); err != nil {
 		return err
 	}
 	if err := sc.ScratchStop(ctx); err != nil {
@@ -62,8 +62,8 @@ func (r *Real) Note(ctx context.Context, fields map[string]string) error {
 	return r.Audit.NoteErr(ctx, "tenant.restore", fields)
 }
 
-func (r *Real) Rotate(ctx context.Context, items []string) ([]string, error) {
-	return r.LiveHost.RotateEndpoints(ctx, items)
+func (r *Real) Rotate(ctx context.Context, items []string, save func([]string) error) ([]string, error) {
+	return r.LiveHost.RotateEndpoints(ctx, items, save)
 }
 
 var _ Host = (*Real)(nil)

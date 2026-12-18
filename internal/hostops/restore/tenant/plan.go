@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -23,30 +22,32 @@ import (
 
 // Never lists the tenant tables that a restore of one tenant does not copy, with the reason (9.9). A table that is neither here nor
 // copied fails TestEveryTenantTableIsCopiedOrListed.
-var Never = map[string]string{
-	"webauthn_credentials":    "a passkey of the point in time may be one that was removed on purpose",
-	"recovery_codes":          "the codes of the point may be ones that were replaced because they leaked",
-	"sessions":                "a session is a login; the person signs in again",
-	"refresh_tokens":          "a login",
-	"api_tokens":              "a token is a secret that may have been revoked",
-	"setup_share_tokens":      "a link that was shared; the tenant makes a new one",
-	"profile_download_tokens": "a link that was shared",
-	"phone_change_requests":   "a request that was open at the point",
-	"idempotency_keys":        "an answer kept for a retry",
-	"batch_jobs":              "a job that ran or was running",
-	"policy_outbox":           "work for the compiler; the restore marks what it changed",
-	"job_outbox":              "work for the workers",
-	"notifications":           "what the tenant was told, not what it holds",
-	"announcement_reads":      "what the tenant read",
-	"user_resets":             "a reset that was open at the point",
-	"restore_phones":          "the phones of a full restore's replay, never of a tenant's",
-	"filter_preview_jobs":     "a preview",
-	"filter_preview_results":  "a preview",
-	"domain_tests":            "a test that ran",
-	// Not in the list of 9.9 but in its last sentence ("Analytics is not restored"): a floor or a purge row is an instruction to the
-	// analytics store, and bringing back a purge that an erasure wrote would erase again what the restore means to keep.
-	"analytics_purges":      "an instruction to the analytics store, and analytics is not restored",
-	"analytics_read_floors": "a floor of the analytics store, and analytics is not restored",
+func Never() map[string]string {
+	return map[string]string{
+		"webauthn_credentials":    "a passkey of the point in time may be one that was removed on purpose",
+		"recovery_codes":          "the codes of the point may be ones that were replaced because they leaked",
+		"sessions":                "a session is a login; the person signs in again",
+		"refresh_tokens":          "a login",
+		"api_tokens":              "a token is a secret that may have been revoked",
+		"setup_share_tokens":      "a link that was shared; the tenant makes a new one",
+		"profile_download_tokens": "a link that was shared",
+		"phone_change_requests":   "a request that was open at the point",
+		"idempotency_keys":        "an answer kept for a retry",
+		"batch_jobs":              "a job that ran or was running",
+		"policy_outbox":           "work for the compiler; the restore marks what it changed",
+		"job_outbox":              "work for the workers",
+		"notifications":           "what the tenant was told, not what it holds",
+		"announcement_reads":      "what the tenant read",
+		"user_resets":             "a reset that was open at the point",
+		"restore_phones":          "the phones of a full restore's replay, never of a tenant's",
+		"filter_preview_jobs":     "a preview",
+		"filter_preview_results":  "a preview",
+		"domain_tests":            "a test that ran",
+		// Not in the list of 9.9 but in its last sentence ("Analytics is not restored"): a floor or a purge row is an instruction to the
+		// analytics store, and bringing back a purge that an erasure wrote would erase again what the restore means to keep.
+		"analytics_purges":      "an instruction to the analytics store, and analytics is not restored",
+		"analytics_read_floors": "a floor of the analytics store, and analytics is not restored",
+	}
 }
 
 // fk is one line of foreign_keys.yaml.
@@ -66,7 +67,8 @@ type fixtures struct {
 	order  []string // the copied tables, parents first
 }
 
-var load = sync.OnceValues(func() (*fixtures, error) {
+func load() (*fixtures, error) {
+	never := Never()
 	tb, err := fs.ReadFile(catalogfixtures.FS, "tables.yaml")
 	if err != nil {
 		return nil, err
@@ -108,13 +110,13 @@ var load = sync.OnceValues(func() (*fixtures, error) {
 		c.fks[k.Child] = append(c.fks[k.Child], k)
 	}
 	for _, name := range t.Tenant {
-		if _, never := Never[name]; !never && name != "tenants" {
+		if _, never := never[name]; !never && name != "tenants" {
 			c.tenant = append(c.tenant, name)
 		}
 	}
 	c.order, err = topo(c)
 	return c, err
-})
+}
 
 func split(s string) []string {
 	var out []string

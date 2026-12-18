@@ -26,7 +26,7 @@ const qRestoreStateRead = `SELECT log_restart_wanted, head_floor, restored_to FR
 
 // A row lock and not a plain read: two compilers that both believe they hold the lease (a pass longer than the lease) meet here, and
 // the second must see the flag the first cleared.
-const qRestoreStateLock = `SELECT log_restart_wanted, head_floor, restored_to FROM ctrlz.restore_state WHERE singleton FOR UPDATE`
+const qRestoreStateLock = `SELECT log_restart_wanted, head_floor, restored_to FROM ctrlz.restore_state WHERE singleton` + lockUpdate
 
 func scanRestoreState(row interface{ Scan(...any) error }) (RestoreState, error) {
 	var (

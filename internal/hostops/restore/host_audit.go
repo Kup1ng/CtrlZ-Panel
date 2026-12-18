@@ -66,9 +66,12 @@ func (h *RealHost) NoteRestore(ctx context.Context, st State) error {
 }
 
 // RotateEndpoints runs `ctrlz rotate-endpoint TENANT ID...` in the api container for each tenant of the list ("TENANT ID" entries) and
-// answers the entries that were not rotated, so a killed or failed run is repeated with what is left. An Endpoint that is gone (the tenant
+// answers the entries that were not rotated, so a killed or failed run is repeated with what is left. save is called after every chunk with
+// the entries still to do, in the order they came, and the caller writes them to its record: the services run during the rotation, a tenant
+// that is already given its identity sets its devices up, and a repeat that rotated it again would end that identity (C1-r1-3). A failing save
+// stops the run, since going on would rotate more than the record knows. An Endpoint that is gone (the tenant
 // deleted it in the meantime) is "missing" and is dropped: there is nothing to rotate. The output is read for its closed words only.
-func (h *RealHost) RotateEndpoints(ctx context.Context, items []string) ([]string, error) {
+func (h *RealHost) RotateEndpoints(ctx context.Context, items []string, save func(left []string) error) ([]string, error) {
 	byTenant := map[string][]string{}
 	var tenants []string
 	for _, it := range items {
@@ -84,6 +87,7 @@ func (h *RealHost) RotateEndpoints(ctx context.Context, items []string) ([]strin
 	sort.Strings(tenants)
 	var left []string
 	var firstErr error
+	finished := map[string]bool{}
 	for _, t := range tenants {
 		ids := byTenant[t]
 		if ctx.Err() != nil { // a stopped run keeps what it did not reach
@@ -110,9 +114,22 @@ func (h *RealHost) RotateEndpoints(ctx context.Context, items []string) ([]strin
 			for _, id := range chunk {
 				if !done[id] {
 					left = append(left, t+" "+id)
+				} else {
+					finished[t+" "+id] = true
 				}
 			}
 			h.say("rotate-endpoint: %d of %d Endpoints of tenant %s are done", len(chunk)-countLeft(left, t, chunk), len(chunk), t)
+			if save != nil {
+				var rest []string
+				for _, it := range items {
+					if !finished[it] {
+						rest = append(rest, it)
+					}
+				}
+				if err := save(rest); err != nil {
+					return rest, errors.Join(firstErr, err)
+				}
+			}
 		}
 	}
 	if firstErr == nil && ctx.Err() != nil {

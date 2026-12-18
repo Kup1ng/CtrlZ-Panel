@@ -237,3 +237,27 @@ func SweepBaseTars(dataDir string) (removed int, err error) {
 	}
 	return removed, errors.Join(errs...)
 }
+
+// scratchSweeper is a Host that can remove the scratch databases and the staging schema of a killed run (RealHost.SweepScratch).
+type scratchSweeper interface {
+	SweepScratch(ctx context.Context) error
+}
+
+// SweepScratch is the nightly part of C1-r1-8: the plain copies of the whole database that a killed `restore tenant` or rehearsal left. An open
+// restore owns the recovery container and the feed, so it is left alone and ErrRestoreOpen is answered; a Host that has no scratch (a test's) does
+// nothing. The host lock is held by the caller.
+func SweepScratch(ctx context.Context, ops string, h Host) error {
+	sw, ok := h.(scratchSweeper)
+	if !ok {
+		return nil
+	}
+	st, err := Load(Path(ops))
+	switch {
+	case errors.Is(err, ErrNoRestore):
+	case err != nil:
+		return err
+	case st.FinishedAt == "":
+		return ErrRestoreOpen
+	}
+	return sw.SweepScratch(ctx)
+}

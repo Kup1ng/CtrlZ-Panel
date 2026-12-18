@@ -34,7 +34,7 @@ type Host interface {
 	// Note writes `tenant.restore` to the audit chain, through the admin container.
 	Note(ctx context.Context, fields map[string]string) error
 	// Rotate gives the Endpoints ("TENANT ID") a working identity in the api container and answers the ones it did not reach.
-	Rotate(ctx context.Context, items []string) (left []string, err error)
+	Rotate(ctx context.Context, items []string, save func(left []string) error) (left []string, err error)
 }
 
 // Options are the command line of `restore tenant`.
@@ -109,7 +109,7 @@ func (o Options) say(format string, a ...any) {
 // It answers how many were left.
 // Rotator is the one thing of a Host that finishing a rotation needs.
 type Rotator interface {
-	Rotate(ctx context.Context, items []string) (left []string, err error)
+	Rotate(ctx context.Context, items []string, save func(left []string) error) (left []string, err error)
 }
 
 func FinishRotation(ctx context.Context, h Rotator, ops string, out io.Writer) (int, error) {
@@ -123,7 +123,12 @@ func FinishRotation(ctx context.Context, h Rotator, ops string, out io.Writer) (
 	if len(s.Rotate) == 0 {
 		return 0, clearState(ops)
 	}
-	left, err := h.Rotate(ctx, s.Rotate)
+	// The list is written after every chunk: the services run, and a repeat that rotated an Endpoint again would end the identity its tenant
+	// already set up (C1-r1-3).
+	left, err := h.Rotate(ctx, s.Rotate, func(rest []string) error {
+		s.Rotate = rest
+		return saveState(ops, *s)
+	})
 	if len(left) == 0 && err == nil {
 		fmt.Fprintf(out, "%d Endpoints were rotated\n", len(s.Rotate))
 		return 0, clearState(ops)
@@ -210,6 +215,11 @@ func Run(ctx context.Context, h Host, o Options) error {
 			err = errors.New("Endpoints of an earlier tenant restore are still to rotate")
 		}
 		return fmt.Errorf("tenant restore: %w (nothing new was started)", err)
+	}
+	// A staging schema that a killed run left holds a tenant's rows with their password hashes and sealed seeds, in the live database where every base
+	// backup copies it: it goes before anything else is looked at (C1-r1-8). The host lock keeps another run from owning it.
+	if _, err := h.Live(ctx, DropScript); err != nil {
+		return fmt.Errorf("tenant restore: the live database did not answer: %w", err)
 	}
 	out, err := h.Live(ctx, fmt.Sprintf("SELECT 'tenant|' || status FROM ctrlz.tenants WHERE id = '%[1]s';\n"+
 		"SELECT 'erasure|' || count(*) FROM ctrlz.account_erasures WHERE tenant_id = '%[1]s' AND undone_at IS NULL;\n", o.Tenant))

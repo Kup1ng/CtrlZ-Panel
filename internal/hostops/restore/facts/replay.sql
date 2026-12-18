@@ -135,6 +135,13 @@ UPDATE ctrlz.endpoints e SET
   FROM pg_temp.fe f WHERE f.tenant_id = e.tenant_id AND f.id = e.id
    AND e.claim_link_hash IS DISTINCT FROM (CASE WHEN f.r->>'claim_link_hash' IS NULL THEN NULL ELSE decode(substr(f.r->>'claim_link_hash', 3), 'hex') END);
 
+-- 3b3. An Endpoint that the facts do not have (3a, or one kept by --undelete) has no link in the newest database, so none is valid: a tenant that
+-- deleted its Endpoint to end a leaked link must not get the link back with the Endpoint. The rotation of step 10 does not clear the link, and
+-- the column is a credential of its own (C1-r1-7). Both modes.
+UPDATE ctrlz.endpoints e SET claim_link_hash = NULL, claim_link_ct = NULL, claim_link_key = NULL, claim_link_at = NULL
+ WHERE e.tenant_id IN (SELECT id FROM pg_temp.ft) AND e.claim_link_hash IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.fe f WHERE f.tenant_id = e.tenant_id AND f.id = e.id);
+
 -- 3c. Status, hold and access columns: as the facts say / a suspension or hold only and the stricter value of each switch.
 UPDATE ctrlz.endpoints e SET
     admin_state = CASE WHEN pg_temp.flag('closing_only')
@@ -339,6 +346,17 @@ SELECT pg_temp.note('nodes', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('
 UPDATE ctrlz.nodes n SET status = CASE WHEN x.r->>'status' = 'revoked' AND n.status <> 'revoked' THEN 'revoked' ELSE n.status END,
     dns_hold = n.dns_hold OR (x.r->>'dns_hold')::boolean, role_held = n.role_held OR (x.r->>'role_held')::boolean, proxy_blocked = n.proxy_blocked OR (x.r->>'proxy_blocked')::boolean
   FROM pg_temp.facts x WHERE pg_temp.flag('closing_only') AND NOT pg_temp.machines_all() AND x.t = 'nodes' AND (x.r->>'id')::uuid = n.id;
+-- Closing-only without `facts`: a node that the facts lack was removed after the point. A removal ended something, so it holds whatever the
+-- typed answer is (C1-r1-5): the node is revoked and not deleted, since a pair and the global pair still name it and a revoked node stays in the
+-- pair tables with an empty key; the trigger node_spki_retire_on_revoke puts its key into node_spki_retired. Without this the row comes back
+-- `active` and the NULL serials below let any certificate with its key in. A pending node goes through `active` first (nodes_revoked_terminal).
+UPDATE ctrlz.nodes n SET status = 'active'
+ WHERE pg_temp.flag('closing_only') AND NOT pg_temp.machines_all() AND n.status = 'pending'
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = n.id);
+WITH r AS (UPDATE ctrlz.nodes n SET status = 'revoked'
+ WHERE pg_temp.flag('closing_only') AND NOT pg_temp.machines_all() AND n.status = 'active'
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = n.id) RETURNING 1)
+SELECT pg_temp.note('node_removed_stays_revoked', count(*)) FROM r;
 SELECT pg_temp.note('pairs', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('node_pairs', 'node_pairs', ARRAY['id'], true) ELSE 0 END);
 UPDATE ctrlz.public_settings s SET global_pair_id = (x.r->>'global_pair_id')::uuid
   FROM pg_temp.facts x WHERE pg_temp.machines_all() AND x.t = 'public_settings' AND s.global_pair_id IS DISTINCT FROM (x.r->>'global_pair_id')::uuid;

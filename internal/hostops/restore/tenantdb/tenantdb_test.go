@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/phone"
@@ -24,50 +23,23 @@ var cluster *testpg.Cluster
 
 func TestMain(m *testing.M) { os.Exit(testpg.RunMain(m, func(c *testpg.Cluster) { cluster = c })) }
 
-// rig is one database with tenants A and B, and a superuser connection.
+// rig is one database with tenants A and B. Each script runs in a session of its own, as the host tool starts psql once per script.
 type rig struct {
 	t    *testing.T
 	env  *authtest.Env
-	conn *pgx.Conn
 	A, B uuid.UUID
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	env := authtest.New(t, cluster)
-	conn, err := env.DB.Super(env.Ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close(context.Background()) })
-	return &rig{t: t, env: env, conn: conn, A: env.A.Tenant, B: env.B.Tenant}
+	return &rig{t: t, env: env, A: env.A.Tenant, B: env.B.Tenant}
 }
 
-// run sends a whole script and returns the text of every one-column row it printed, as psql -At would.
+// run sends a whole script and returns the text of every one-column row it printed, as psql -At would. A failed script ends its session, so
+// nothing of it is left open, as when psql exits.
 func (r *rig) run(script string) (string, error) {
-	mrr := r.conn.PgConn().Exec(r.env.Ctx, script)
-	var b strings.Builder
-	var first error
-	for mrr.NextResult() {
-		rr := mrr.ResultReader()
-		for rr.NextRow() {
-			if v := rr.Values(); len(v) == 1 {
-				b.Write(v[0])
-				b.WriteByte('\n')
-			}
-		}
-		if _, err := rr.Close(); err != nil && first == nil {
-			first = err
-		}
-	}
-	if err := mrr.Close(); err != nil && first == nil {
-		first = err
-	}
-	if first != nil {
-		// A failed script leaves its transaction open and aborted, as psql would exit and drop the session.
-		_, _ = r.conn.Exec(r.env.Ctx, "ROLLBACK")
-	}
-	return b.String(), first
+	return r.env.DB.RunScript(r.env.Ctx, script)
 }
 
 func (r *rig) must(script string) string {
@@ -101,7 +73,7 @@ func (r *rig) eraseTenant(tn uuid.UUID) {
 	for _, t := range tables {
 		fmt.Fprintf(&b, "DELETE FROM ctrlz.%s WHERE tenant_id = '%s';\n", t, tn)
 	}
-	for n := range tenant.Never {
+	for n := range tenant.Never() {
 		fmt.Fprintf(&b, "DELETE FROM ctrlz.%s WHERE tenant_id = '%s';\n", n, tn)
 	}
 	fmt.Fprintf(&b, "DELETE FROM ctrlz.tenants WHERE id = '%s';\nCOMMIT;\n", tn)
@@ -131,7 +103,7 @@ func (r *rig) snapshot(tn uuid.UUID) map[string]int {
 	for _, n := range tables {
 		out[n] = r.rows(n, tn)
 	}
-	for n := range tenant.Never {
+	for n := range tenant.Never() {
 		out[n] = r.rows(n, tn)
 	}
 	return out
@@ -191,9 +163,12 @@ func TestRestoreOfAPurgedTenant(t *testing.T) {
 		}
 	}
 	after := r.snapshot(A.Tenant)
-	for n := range tenant.Never {
-		if after[n] != 0 {
-			t.Errorf("%s came back with %d rows though it is never copied", n, after[n])
+	// Two of the never-copied tables get rows of the copy's own: the marks that make the compiler rebuild the tenant (one endpoint_set and two profile
+	// marks, asserted by kind below) and the notice of the restore. They are not the old rows, which the seed gave more of, or none.
+	own := map[string]int{"policy_outbox": 3, "notifications": 1}
+	for n := range tenant.Never() {
+		if after[n] != own[n] {
+			t.Errorf("%s came back with %d rows though it is never copied (the copy writes %d of its own)", n, after[n], own[n])
 		}
 	}
 	tables, _ := tenant.Tables()
@@ -345,7 +320,8 @@ UPDATE ctrlz.profiles SET name = 'edited' WHERE tenant_id = '%[1]s' AND id = '%[
 COMMIT;`, A.Tenant, A.Profile))
 	aBefore := r.snapshot(A.Tenant)
 
-	if _, err := r.copy(tenant.Spec{Tenant: A.Tenant, Mode: tenant.ModeOnly}); err == nil {
+	// The script is refused before it reaches the database (r.copy would end the test on that error, as it should for every other caller).
+	if _, err := tenant.CopyScript(tenant.Spec{Tenant: A.Tenant, Mode: tenant.ModeOnly}); err == nil {
 		t.Fatal("a live tenant with no --only was accepted")
 	}
 	rep, err := r.copy(tenant.Spec{Tenant: A.Tenant, Mode: tenant.ModeOnly, Only: []tenant.Only{{Kind: "profile", ID: A.Profile}}})

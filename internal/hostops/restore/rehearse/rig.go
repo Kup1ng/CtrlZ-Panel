@@ -60,15 +60,19 @@ func (r *RealRig) Cleanup(ctx context.Context) error { return r.Host.ScratchStop
 
 // baseTables are the tables that a base line counts (9.4), by the name of its Counts field. The statement is built from this list and from
 // nothing a record or a line holds.
-var baseTables = []struct {
+type baseTable struct {
 	table string
 	count func(c *catalog.Counts) int64
-}{
-	{"admin_users", func(c *catalog.Counts) int64 { return int64(c.AdminUsers) }},
-	{"plans", func(c *catalog.Counts) int64 { return int64(c.Plans) }},
-	{"tenants", func(c *catalog.Counts) int64 { return int64(c.Tenants) }},
-	{"users", func(c *catalog.Counts) int64 { return int64(c.Users) }},
-	{"audit_log", func(c *catalog.Counts) int64 { return int64(c.AuditLog) }},
+}
+
+func baseTables() []baseTable {
+	return []baseTable{
+		{"admin_users", func(c *catalog.Counts) int64 { return int64(c.AdminUsers) }},
+		{"plans", func(c *catalog.Counts) int64 { return int64(c.Plans) }},
+		{"tenants", func(c *catalog.Counts) int64 { return int64(c.Tenants) }},
+		{"users", func(c *catalog.Counts) int64 { return int64(c.Users) }},
+		{"audit_log", func(c *catalog.Counts) int64 { return int64(c.AuditLog) }},
+	}
 }
 
 // amcheckAndCounts is check 4: pg_amcheck finds nothing, and each table that the base line counts has rows where the line has. No other count
@@ -82,7 +86,7 @@ func (r *RealRig) amcheckAndCounts(ctx context.Context) (map[string]int, error) 
 		return nil, errors.New("the base line carries no counts")
 	}
 	var sb strings.Builder
-	for _, t := range baseTables {
+	for _, t := range baseTables() {
 		fmt.Fprintf(&sb, "SELECT '%[1]s|' || count(*) FROM ctrlz.%[1]s;\n", t.table)
 	}
 	out, err := r.Host.ScratchRun(ctx, sb.String())
@@ -100,7 +104,7 @@ func (r *RealRig) amcheckAndCounts(ctx context.Context) (map[string]int, error) 
 	}
 	facts := map[string]int{}
 	var empty []string
-	for _, t := range baseTables {
+	for _, t := range baseTables() {
 		n, ok := got[t.table]
 		if !ok {
 			return nil, fmt.Errorf("the scratch database did not answer for %s", t.table)

@@ -53,9 +53,9 @@ func Sources() []Source {
 		{Name: "catalog_overrides_lists", Table: "catalog_overrides", Where: "target IN ('no_redirect', 'protected', 'infra_denylist')", Order: "id"},
 		{Name: "catalog_overrides_service", Table: "catalog_overrides", Where: `target = 'service' AND value @> '{"iranian": true}'`, Order: "id"},
 		{Name: "catalog_overrides_domains", Table: "catalog_overrides", Where: `target = 'service_domain' AND op = 'add' AND split_part(key, '/', 1) IN (SELECT o.key FROM ctrlz.catalog_overrides o WHERE o.target = 'service' AND o.value @> '{"iranian": true}')`, Order: "id"},
-		// The base rows of the three lists of the newest version. They come back as `add` overrides with the note `restore` (replay.sql).
-		{Name: "base_protected", Table: "catalog_protected_domains", Where: "origin = 'base' AND version = (SELECT max(version) FROM ctrlz.catalog_protected_domains)", Order: "pattern", Cols: []string{"pattern"}},
-		{Name: "base_infra_denylist", Table: "catalog_infra_denylist", Where: "origin = 'base' AND version = (SELECT max(version) FROM ctrlz.catalog_infra_denylist)", Order: "pattern", Cols: []string{"pattern"}},
+		// The base rows of the three lists (each table holds one version at a time: the pattern is the key, there is no version column). They come back as `add` overrides with the note `restore` (replay.sql).
+		{Name: "base_protected", Table: "catalog_protected_domains", Where: "origin = 'base'", Order: "pattern", Cols: []string{"pattern"}},
+		{Name: "base_infra_denylist", Table: "catalog_infra_denylist", Where: "origin = 'base'", Order: "pattern", Cols: []string{"pattern"}},
 		{Name: "base_no_redirect", Table: "catalog_no_redirect_domain", Where: "origin = 'base'", Order: "pattern", Cols: []string{"pattern"}},
 		{Name: "audit_log", Table: "audit_log", Where: "at >= now() - interval '36 days'", Order: "id"},
 		// The head of the log of the newest database: one number, the greatest sequence any node can hold (9.8). The log itself is not a fact; the restore

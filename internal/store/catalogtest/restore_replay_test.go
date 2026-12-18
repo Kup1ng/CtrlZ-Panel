@@ -289,3 +289,49 @@ func TestRestoreReplayClaimLinks(t *testing.T) {
 		})
 	}
 }
+
+// C1-r1-7: an Endpoint that the newest database does not have (its tenant deleted it, perhaps to end a leaked claim link) comes back
+// hard_disabled with a random identity, and its claim link does not come back with it, in both modes and with --undelete.
+func TestRestoreReplayVoidsTheLinkOfAnEndpointTheFactsDoNotHave(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		o    facts.Options
+	}{{"normal", facts.Options{}}, {"closing only", facts.Options{ClosingOnly: true}}, {"undelete", facts.Options{Undelete: true}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newReplayLab(t)
+			l.execOld(`INSERT INTO ctrlz.endpoints (tenant_id, id, name, type, group_id, resolver_id, profile_id, profile2_id, claim_link_hash, claim_link_ct, claim_link_key, claim_link_at)
+ SELECT tenant_id, gen_random_uuid(), 'deleted later', 'doh_client', group_id, 'cdefghijklmnopqrstuvwxyz23', profile_id, profile2_id, decode(repeat('dd', 32), 'hex'), '\x01', 1, now()
+   FROM ctrlz.endpoints WHERE id = $1`, l.old.A.Endpoint)
+			l.replay(tc.o)
+			var n int
+			if err := l.old.super.QueryRow(l.old.ctx, "SELECT count(*) FROM ctrlz.endpoints WHERE name = 'deleted later' AND claim_link_hash IS NOT NULL").Scan(&n); err != nil || n != 0 {
+				t.Fatalf("the link of an Endpoint the facts do not have survived the replay: %d %v", n, err)
+			}
+		})
+	}
+}
+
+// C1-r1-5: a node that was removed after the point is not in the facts. With --closing-only and the answer `restored` it does not come back
+// active (and with NULL serials, which would let any certificate with its key in): it is revoked and its key is retired.
+func TestRestoreReplayClosingOnlyKeepsARemovedNodeOut(t *testing.T) {
+	for _, answer := range []string{"", "restored"} {
+		t.Run("answer "+answer, func(t *testing.T) {
+			l := newReplayLab(t)
+			l.execOld(`INSERT INTO ctrlz.nodes (slot, name, dns_advertised_ip, spki_sha256, cert_serial) VALUES (4, 'removed later', '192.0.2.4', decode(repeat('ee', 32), 'hex'), 'serial')`)
+			l.execOld(`UPDATE ctrlz.nodes SET status = 'active' WHERE name = 'removed later'`)
+			l.replay(facts.Options{ClosingOnly: true, MachinesAnswer: answer, DomainAnswer: answer})
+			var status string
+			var serial *string
+			if err := l.old.super.QueryRow(l.old.ctx, "SELECT status, cert_serial FROM ctrlz.nodes WHERE name = 'removed later'").Scan(&status, &serial); err != nil {
+				t.Fatal(err)
+			}
+			if status != "revoked" {
+				t.Errorf("a node removed after the point came back %s", status)
+			}
+			var retired int
+			if err := l.old.super.QueryRow(l.old.ctx, "SELECT count(*) FROM ctrlz.node_spki_retired WHERE spki_sha256 = decode(repeat('ee', 32), 'hex')").Scan(&retired); err != nil || retired != 1 {
+				t.Errorf("its key is not retired: %d %v", retired, err)
+			}
+		})
+	}
+}

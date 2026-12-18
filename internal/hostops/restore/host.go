@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
@@ -88,8 +89,10 @@ type RealHost struct {
 	// Container names the container of the scratch verbs ("" is the default scratch of a tenant restore): a rehearsal has one of its own.
 	Container string
 
-	pinned, pinnedSHA string
-	promotion         Promotion
+	keepPath, keepSHA   string
+	keepNone, dbStopped bool
+	pinned, pinnedSHA   string
+	promotion           Promotion
 }
 
 func (h *RealHost) script() string {
@@ -99,12 +102,7 @@ func (h *RealHost) script() string {
 	return DefaultBackupScript
 }
 
-func (h *RealHost) now() time.Time {
-	if h.Now != nil {
-		return h.Now()
-	}
-	return time.Now()
-}
+func (h *RealHost) now() time.Time { return appclock.Or(h.Now)() }
 
 func (h *RealHost) pguid() int {
 	if h.PGUID == 0 {
@@ -132,9 +130,9 @@ func (h *RealHost) psql() Psql { return Psql{Run: h.Run, Script: h.script()} }
 // factsPrefix names the pinned files: facts-<random>.jsonl in the ops directory.
 const factsPrefix, factsSuffix = "facts-", ".jsonl"
 
-// removeFacts removes every pinned facts file of the ops directory, the one of this run and whatever an earlier run left: a restore that is
-// killed leaves a file as secret as a base, and the next run takes new facts anyway (9.6 step 2).
-func (h *RealHost) removeFacts() error {
+// removeFacts removes every pinned facts file of the ops directory but keep ("" keeps none): a restore that is killed leaves a file as secret as
+// a base, and a repeated step 2 takes new facts (9.6 step 2). Nothing is removed before the replacement exists.
+func (h *RealHost) removeFacts(keep string) error {
 	ents, err := os.ReadDir(h.Ops)
 	if err != nil {
 		return err
@@ -142,35 +140,72 @@ func (h *RealHost) removeFacts() error {
 	var errs []error
 	for _, e := range ents {
 		n := e.Name()
-		if strings.HasPrefix(n, factsPrefix) && strings.HasSuffix(n, factsSuffix) {
+		if filepath.Join(h.Ops, n) != keep && strings.HasPrefix(n, factsPrefix) && strings.HasSuffix(n, factsSuffix) {
 			errs = append(errs, facts.Remove(filepath.Join(h.Ops, n)))
 		}
 	}
-	h.pinned, h.pinnedSHA = "", ""
+	if keep == "" {
+		h.pinned, h.pinnedSHA = "", ""
+	}
 	return errors.Join(errs...)
 }
 
 // PinnedFacts implements FactsPinner.
 func (h *RealHost) PinnedFacts() (string, string) { return h.pinned, h.pinnedSHA }
 
+// ResumeFacts implements FactsResumer: what the first step 2 decided, read from restore.json by a run that repeats the step.
+func (h *RealHost) ResumeFacts(path, sum string, none, dbStopped bool) {
+	h.keepPath, h.keepSHA, h.keepNone, h.dbStopped = path, sum, none, dbStopped
+}
+
+// keptFacts says whether the facts that restore.json names are still the pinned file: inside the ops directory, named as such a file is, and
+// with the recorded hash. A file that fails any of these is not kept.
+func (h *RealHost) keptFacts() bool {
+	if h.keepPath == "" || filepath.Dir(h.keepPath) != filepath.Clean(h.Ops) {
+		return false
+	}
+	n := filepath.Base(h.keepPath)
+	if !strings.HasPrefix(n, factsPrefix) || !strings.HasSuffix(n, factsSuffix) {
+		return false
+	}
+	return facts.Verify(h.keepPath, h.keepSHA) == nil
+}
+
 // StopServices is step 2: every service but postgres stops, then the facts are taken and pinned (9.7). A run that goes on before step 3
 // has finished calls it again, so what happened in between counts. The facts come from the live database only when it is the system's own
 // (its identifier is the catalog's): on a new server the live database is the fresh one `install --restore` made, and the newest state is
 // the restored one itself.
+//
+// A repeat after step 3 has stopped postgres cannot ask it for anything. It then keeps what the first run decided: the pinned file, when the
+// file is still there with its hash, or the finding that there are no facts to take. It never deletes the file before it knows what
+// replaces it, since without the facts a restore to a time stops at step 8 with the old data already moved (C1-r1-1).
 func (h *RealHost) StopServices(ctx context.Context) error {
 	if _, err := h.verb(ctx, "svc-stop"); err != nil {
 		return err
 	}
-	if err := h.removeFacts(); err != nil {
-		return err
-	}
 	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
 	if err != nil {
+		if h.dbStopped {
+			switch {
+			case h.keepNone:
+				h.pinned, h.pinnedSHA = "", ""
+				h.say("the live database is stopped and the first run found no state of this system to take facts from: none are taken")
+				return nil
+			case h.keptFacts():
+				h.pinned, h.pinnedSHA = h.keepPath, h.keepSHA
+				h.say("the live database is stopped: the facts of the first run are kept")
+				return nil
+			}
+			return errors.New("the live database is stopped and the pinned facts of the first run are missing or changed, so they cannot be taken again: the old data is under the pre-restore name in restore.json")
+		}
 		// A database that does not answer is a system that is stopped already: the old volume holds the newest state (9.7), and recovering
 		// it in a container is not built here, so the run stops before anything is moved.
 		return fmt.Errorf("the live database does not answer, so the facts cannot be taken: %w", err)
 	}
 	if !strings.Contains(out, "sysid|"+h.SysID) || h.SysID == "" {
+		if err := h.removeFacts(""); err != nil {
+			return err
+		}
 		h.say("the live database is not this system's (a new server): the facts need a scratch recovery or the old volume, and there is no live state to replay")
 		return nil
 	}
@@ -182,7 +217,11 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The older files go only now that the new one is on disk.
 	h.pinned, h.pinnedSHA = path, sum
+	if err := h.removeFacts(path); err != nil {
+		return err
+	}
 	for _, l := range f.LeftOut {
 		h.say("facts: left out, the schema lacks it: %s", l)
 	}
@@ -555,6 +594,10 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 		}
 	} else {
 		// No replay: the head is whatever the restored chain ends with.
+		// A flag that holds the restore to the facts has nothing to hold it to here, and an operator who typed it believes it was applied (C1-r1-4).
+		if opts.ClosingOnly || opts.Undelete || opts.Stale {
+			h.say("no facts were taken (a new server, restoring to the end of the WAL): --closing-only, --undelete and --stale-facts have nothing to apply and changed nothing")
+		}
 		out, err := h.psql().RunScript(ctx, "SELECT 'head|' || id || '|' || encode(entry_hash, 'hex') FROM ctrlz.audit_log ORDER BY id DESC LIMIT 1;\n")
 		if err != nil {
 			return heads, err
@@ -582,11 +625,14 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 			return heads, errors.New("audit-verify does not accept the chain the replay left")
 		}
 	}
-	// The log restart (9.8): the restored log is older than what the nodes hold, so it is emptied and the compiler starts a new one above the floor. The
+	// The log restart (9.8): the restored log is older than what the nodes hold (the newest database's own head, taken in step 2), so it is emptied and the compiler starts a new one above the floor. The
 	// catalog's newest head line is a head of the log too, so the floor is above it.
 	floor, err := facts.RestartLog(ctx, h.psql(), f, catalogConfigSeq(h.Lines), st.To)
 	if err != nil {
 		return heads, err
+	}
+	if n, _ := facts.NodesAhead(f, floor); n > 0 {
+		h.say("log restart: %d nodes report an applied sequence above every head the restore knows; the floor ignores it", n)
 	}
 	h.say("log restart: the new log starts above %d", floor)
 	return heads, nil
@@ -594,13 +640,13 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 
 // catalogConfigSeq is the highest config_log.seq any head line of the catalog names.
 func catalogConfigSeq(lines []catalog.Line) int64 {
-	var max int64
+	var top int64
 	for _, l := range lines {
-		if l.Kind == catalog.KindHead && l.Head != nil && l.Head.ConfigSeq > max {
-			max = l.Head.ConfigSeq
+		if l.Kind == catalog.KindHead && l.Head != nil && l.Head.ConfigSeq > top {
+			top = l.Head.ConfigSeq
 		}
 	}
-	return max
+	return top
 }
 
 func withDry(o facts.Options) facts.Options { o.DryRun = true; return o }
@@ -710,7 +756,7 @@ func (h *RealHost) StartServices(ctx context.Context) error {
 		return fmt.Errorf("the services did not start (%d)", hostops.ExitCode(err))
 	}
 	_, ferr := h.verb(ctx, "feed-remove")
-	return errors.Join(h.removeFacts(), ferr)
+	return errors.Join(h.removeFacts(""), ferr)
 }
 
 func (h *RealHost) hostCompose() string {

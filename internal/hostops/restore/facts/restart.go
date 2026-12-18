@@ -27,7 +27,7 @@ func RestartScript(floor uint64, restoredTo string) string {
 	}
 	return fmt.Sprintf(`BEGIN;
 UPDATE ctrlz.restore_state SET log_restart_wanted = true,
-  head_floor = greatest(coalesce(head_floor, 0), coalesce((SELECT max(seq) FROM ctrlz.config_log), 0), coalesce((SELECT max(applied_seq) FROM ctrlz.nodes), 0), %d),
+  head_floor = greatest(coalesce(head_floor, 0), coalesce((SELECT max(seq) FROM ctrlz.config_log), 0), %d),
   restored_to = %s
  WHERE singleton;
 DELETE FROM ctrlz.node_quarantine;
@@ -37,8 +37,12 @@ COMMIT;
 `, floor, at)
 }
 
-// FloorOf is the greatest head the facts and the catalog's head lines name: the log head and every node's applied sequence of the newest database, and the
-// config sequence of the newest head line of the catalog. The restored tables' own values are read in the script, where they are.
+// FloorOf is the greatest head the facts and the catalog's head lines name: the log head of the newest database and the config sequence of the newest
+// head line of the catalog. The restored log's own head is read in the script, where it is.
+//
+// A node's applied_seq is not a head and is not read: it is what the node says in its Heartbeat, stored with no bound, and a node can never be ahead of
+// the log head of the newest database, so a value above the heads is only a choice of the node (a compromised one could pick the end of a bigint and break
+// the new log for every node, C1-r1-6). NodesAhead names the ones that claim to be.
 func FloorOf(f *Facts, catalogSeq int64) (uint64, error) {
 	var floor uint64
 	if catalogSeq > 0 {
@@ -58,6 +62,16 @@ func FloorOf(f *Facts, catalogSeq int64) (uint64, error) {
 			floor = uint64(*row.Seq)
 		}
 	}
+	return floor, nil
+}
+
+// NodesAhead counts the nodes of the facts whose applied_seq is above the floor: a node is never ahead of the log, so each is a report that cannot be true
+// (it is also raised by the hub as node_ahead_of_log). The floor ignores them.
+func NodesAhead(f *Facts, floor uint64) (int, error) {
+	if f == nil {
+		return 0, nil
+	}
+	n := 0
 	for _, r := range f.Rows["nodes"] {
 		var row struct {
 			Applied *int64 `json:"applied_seq"`
@@ -66,10 +80,10 @@ func FloorOf(f *Facts, catalogSeq int64) (uint64, error) {
 			return 0, errors.New("facts: a node row has no readable applied_seq")
 		}
 		if row.Applied != nil && *row.Applied > 0 && uint64(*row.Applied) > floor {
-			floor = uint64(*row.Applied)
+			n++
 		}
 	}
-	return floor, nil
+	return n, nil
 }
 
 // RestartLog runs the script. restoredTo is the time of a restore to a time (RFC 3339) or "" for the end of the WAL; it is parsed and written back in one

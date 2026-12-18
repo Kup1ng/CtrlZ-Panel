@@ -209,3 +209,17 @@ func TestALargeSystemRestartsInConsecutiveEntries(t *testing.T) {
 		t.Fatalf("the node holds %d endpoints", len(st.Endpoints))
 	}
 }
+
+// C1-r1-6: a head floor near the end of a bigint is no head anyone holds (a node's own report is not trusted): the restart writes no log at a negative
+// sequence, raises log_restart_failed and keeps the flag.
+func TestTheRestartRefusesAFloorThatNoLogCanStartAbove(t *testing.T) {
+	floor := uint64(1<<63 - 1)
+	e, _ := restartEnv(t, &floor, nil)
+	e.clk.add(0)
+	if err := e.c.Tick(e.ctx); !errors.Is(err, ErrFloorTooHigh) {
+		t.Fatalf("tick: %v", err)
+	}
+	if e.m.seqs() != 0 || !e.m.restore.LogRestartWanted || !e.m.hasAlert(ReasonLogRestart) {
+		t.Fatalf("a refused restart left %d entries, flag %v, alert %v", e.m.seqs(), e.m.restore.LogRestartWanted, e.m.hasAlert(ReasonLogRestart))
+	}
+}

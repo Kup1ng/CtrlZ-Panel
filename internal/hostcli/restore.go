@@ -42,10 +42,13 @@ type RestoreDeps struct {
 	Rehearse RehearseDeps
 }
 
-// reasons are the REASON values of 9.7: `mistake`, `compromise` or a value of 3 item 4. No free text: the audit chain is kept for good.
-var reasons = map[string]bool{
-	"mistake": true, "compromise": true, "user_request": true, "support": true, "abuse": true, "payment": true,
-	"security": true, "legal": true, "test": true, "other": true,
+// reasonOK says whether v is one of the REASON values of 9.7: `mistake`, `compromise` or a value of 3 item 4. No free text: the audit chain is kept for good.
+func reasonOK(v string) bool {
+	switch v {
+	case "mistake", "compromise", "user_request", "support", "abuse", "payment", "security", "legal", "test", "other":
+		return true
+	}
+	return false
 }
 
 // reasonFlag collects `--stale-facts REASON` and the like: the flag takes the reason, and its name goes into restore.json with it.
@@ -57,7 +60,7 @@ type reasonFlag struct {
 
 func (r *reasonFlag) String() string { return r.reason }
 func (r *reasonFlag) Set(v string) error {
-	if !reasons[v] {
+	if !reasonOK(v) {
 		return fmt.Errorf("--%s takes one of mistake, compromise, user_request, support, abuse, payment, security, legal, test, other", r.name)
 	}
 	r.set, r.reason = true, v
@@ -224,6 +227,22 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	target, flags := rf.target, rf.flags
 
 	be, bd := e.backupEnv("restore full")
+	// The identity on standard input is read to its end, and a closing-only restore asks its two answers on the same stream: refused here, before
+	// anything is read or stops, since the run would reach step 8 with the old data moved and the base extracted and then find no answer
+	// (C1-r1-2). The flags of a resume are the ones restore.json holds.
+	fl := rf.flags
+	if rf.resume {
+		if st, lerr := restore.Load(restore.Path(bd.Paths.Ops)); lerr == nil {
+			fl = st.Flags
+			if len(rf.flags) > 0 {
+				fmt.Fprintln(e.Stdout, "--resume follows the flags that restore.json holds; the flags given now are ignored")
+			}
+		}
+	}
+	if rf.identity == "-" && hasClosingOnly(fl) {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --closing-only asks its answers on standard input, so the identity cannot come from there: give --identity FILE (and remove the file afterwards)")
+		return ExitUsage
+	}
 	// Step 2 stops every service but the database, so the audit-verify of step 8 cannot exec in a running admin container: it runs in a
 	// one-off one (host-compose.sh admin-oneoff).
 	be.Audit = backup.AdminRecorder{Run: bd.Run, Pending: filepath.Join(bd.Paths.Ops, "pending"), Oneoff: true}
@@ -272,19 +291,19 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	host := d.host(be, bd, lines, e.Stdout)
 	if rh, ok := host.(*restore.RealHost); ok {
 		rh.AuditVerify = func(ctx context.Context) (bool, error) { return be.AuditVerify(ctx, rep.Chain) }
-		if rf.clickhouse {
-			rh.ClickHouse = func(ctx context.Context) error {
-				// The target is the one restore.json holds, so a resumed run restores the set of the same point.
-				var to time.Time
-				if st, err := restore.Load(restore.Path(bd.Paths.Ops)); err == nil && st.To != "" {
-					t, perr := time.Parse(catalog.TimeLayout, st.To)
-					if perr != nil {
-						return errors.New("restore.json holds a bad time")
-					}
-					to = t
+		// Wired whatever this command line says: RestoreOthers runs it only when restore.json holds the flag, and a resume has to follow the
+		// first run's flags, not its own (C1-r1-4).
+		rh.ClickHouse = func(ctx context.Context) error {
+			// The target is the one restore.json holds, so a resumed run restores the set of the same point.
+			var to time.Time
+			if st, err := restore.Load(restore.Path(bd.Paths.Ops)); err == nil && st.To != "" {
+				t, perr := time.Parse(catalog.TimeLayout, st.To)
+				if perr != nil {
+					return errors.New("restore.json holds a bad time")
 				}
-				return be.CHRestore(ctx, ids, lines, to)
+				to = t
 			}
+			return be.CHRestore(ctx, ids, lines, to)
 		}
 		rh.Ask = func(diffs []string) (string, string, error) { return askAnswers(e, diffs) }
 	}
@@ -405,7 +424,7 @@ func restoreAbort(ctx context.Context, e Env, d RestoreDeps) int {
 // the nightly run, which removes what is past its seven days. The host lock is held by the caller, so no restore starts while it runs.
 func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	_, bd := e.backupEnv("restore cleanup")
-	var host restore.Host = &restore.RealHost{PGData: restore.DefaultPGData}
+	var host restore.Host = &restore.RealHost{PGData: restore.DefaultPGData, Run: bd.Run, Ops: bd.Paths.Ops}
 	if d.Host != nil {
 		host = d.Host(nil, nil, e.Stdout)
 	}
@@ -437,4 +456,14 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 		fmt.Fprintln(e.Stdout, "there is no old data volume to remove")
 	}
 	return ExitOK
+}
+
+// hasClosingOnly says whether the flags of a restore hold `--closing-only`.
+func hasClosingOnly(flags []string) bool {
+	for _, f := range flags {
+		if strings.HasPrefix(f, "closing-only:") {
+			return true
+		}
+	}
+	return false
 }

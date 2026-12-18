@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -65,5 +66,32 @@ func TestRestoreAbort(t *testing.T) {
 	}
 	if _, err := os.Stat(restore.Path(ops)); err != nil {
 		t.Fatal("a refused abort removed restore.json")
+	}
+}
+
+// C1-r1-2: an identity read from standard input leaves nothing there for the typed answers of a closing-only restore, so the pair is refused
+// before an identity is read, for a new restore and for a resume whose restore.json holds the flag.
+func TestAnIdentityOnStdinIsRefusedWithAClosingOnlyRestore(t *testing.T) {
+	e, ops := restoreEnv(t)
+	read := false
+	d := RestoreDeps{Identities: func(string, io.Reader) ([]age.Identity, error) { read = true; return nil, nil }}
+	if code, _, errs := runRestoreCLI(t, e, d, "full", "--closing-only", "mistake", "--identity", "-"); code != ExitUsage || !strings.Contains(errs, "--identity FILE") {
+		t.Fatalf("a new restore: exit %d, %q", code, errs)
+	}
+	if err := restore.Save(restore.Path(ops), restore.State{StartedAt: "2026-12-01T10:00:00Z", Step: 2, Flags: []string{"closing-only:mistake"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runRestoreCLI(t, e, d, "full", "--resume", "--identity", "-"); code != ExitUsage {
+		t.Fatalf("a resume: exit %d", code)
+	}
+	if read {
+		t.Error("an identity was read")
+	}
+	// Without the flag the identity may come from standard input: the run goes on to the repository, which this test has not made.
+	if err := restore.Save(restore.Path(ops), restore.State{StartedAt: "2026-12-01T10:00:00Z", Step: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runRestoreCLI(t, e, d, "full", "--resume", "--identity", "-"); code == ExitUsage {
+		t.Fatalf("a restore without the flag was refused as usage")
 	}
 }

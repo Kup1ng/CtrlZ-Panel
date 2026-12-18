@@ -88,7 +88,7 @@ func TestRotateEndpointsKeepsWhatIsLeft(t *testing.T) {
 		return []byte(out.String()), errors.New("some not rotated")
 	}}
 	h := &RealHost{Run: r, Script: "/x/host-backup.sh"}
-	left, err := h.RotateEndpoints(context.Background(), []string{tenA + " " + epA1, tenB + " " + epB1, tenA + " " + epA2})
+	left, err := h.RotateEndpoints(context.Background(), []string{tenA + " " + epA1, tenB + " " + epB1, tenA + " " + epA2}, nil)
 	if err == nil {
 		t.Fatal("a failed call was swallowed")
 	}
@@ -112,19 +112,19 @@ func TestRotateEndpointsKeepsWhatIsLeft(t *testing.T) {
 	}
 	// A call that does not run at all leaves every entry.
 	r.do = func([]string) ([]byte, error) { return nil, errors.New("api container down") }
-	left, err = h.RotateEndpoints(context.Background(), []string{tenA + " " + epA1, tenB + " " + epB1})
+	left, err = h.RotateEndpoints(context.Background(), []string{tenA + " " + epA1, tenB + " " + epB1}, nil)
 	if err == nil || len(left) != 2 {
 		t.Fatalf("left %v, err %v", left, err)
 	}
 	// An entry that is no pair of ids never reaches a command line.
 	r.calls = nil
-	if _, err := h.RotateEndpoints(context.Background(), []string{tenA + " x; reboot"}); err == nil || len(r.calls) != 0 {
+	if _, err := h.RotateEndpoints(context.Background(), []string{tenA + " x; reboot"}, nil); err == nil || len(r.calls) != 0 {
 		t.Fatalf("a bad entry was run: %v %v", err, r.calls)
 	}
 	// A stopped run keeps everything it did not reach.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	left, err = h.RotateEndpoints(ctx, []string{tenA + " " + epA1, tenB + " " + epB1})
+	left, err = h.RotateEndpoints(ctx, []string{tenA + " " + epA1, tenB + " " + epB1}, nil)
 	if err == nil || len(left) != 2 {
 		t.Fatalf("a cancelled run: left %v, err %v", left, err)
 	}
@@ -134,6 +134,7 @@ func TestRotateEndpointsKeepsWhatIsLeft(t *testing.T) {
 type reportHost struct {
 	*fakeHost
 	noteErr, rotErr error
+	killAfterSave   bool
 	rotate          []string
 	notes           int
 }
@@ -146,8 +147,13 @@ func (h *reportHost) NoteRestore(context.Context, State) error {
 	h.notes++
 	return nil
 }
-func (h *reportHost) RotateEndpoints(_ context.Context, items []string) ([]string, error) {
+func (h *reportHost) RotateEndpoints(_ context.Context, items []string, save func([]string) error) ([]string, error) {
 	h.calls = append(h.calls, "rotate")
+	if h.killAfterSave {
+		// The first Endpoint is rotated and written down, and the process dies before the second.
+		_ = save(items[1:])
+		panic("killed in the rotation")
+	}
 	if h.rotErr != nil {
 		return items[1:], h.rotErr
 	}
@@ -214,5 +220,66 @@ func TestRunStep10StopsWhenTheAuditRowIsNotWritten(t *testing.T) {
 		if c == "start" {
 			t.Fatalf("the services started without the audit row: %v", rh.calls)
 		}
+	}
+}
+
+// C1-r1-3: the list that is still to do is handed to save after every chunk, so a run killed in the middle repeats only what was not rotated,
+// and a save that fails stops the run before it rotates more than the record knows.
+func TestRotateEndpointsSavesTheRestAfterEveryChunk(t *testing.T) {
+	r := &argRunner{do: func(a []string) ([]byte, error) {
+		var out strings.Builder
+		for _, id := range a[3:] {
+			out.WriteString("rotated " + id + "\n")
+		}
+		return []byte(out.String()), nil
+	}}
+	h := &RealHost{Run: r, Script: "/x/host-backup.sh"}
+	items := []string{tenB + " " + epB1, tenA + " " + epA1, tenA + " " + epA2}
+	var saved [][]string
+	left, err := h.RotateEndpoints(context.Background(), items, func(rest []string) error {
+		saved = append(saved, append([]string(nil), rest...))
+		return nil
+	})
+	if err != nil || len(left) != 0 {
+		t.Fatalf("left %v, err %v", left, err)
+	}
+	// Tenant A goes first (sorted), then B: after A's call only B's entry is left, after B's call nothing.
+	if len(saved) != 2 || len(saved[0]) != 1 || saved[0][0] != tenB+" "+epB1 || len(saved[1]) != 0 {
+		t.Fatalf("saved lists: %v", saved)
+	}
+	// A save that fails (the disk is full) stops the run: the second tenant is not touched, and what is left is answered.
+	r.calls = nil
+	left, err = h.RotateEndpoints(context.Background(), items, func([]string) error { return errors.New("disk full") })
+	if err == nil || len(r.calls) != 1 || len(left) != 1 || left[0] != tenB+" "+epB1 {
+		t.Fatalf("a failed save: calls %d, left %v, err %v", len(r.calls), left, err)
+	}
+}
+
+// C1-r1-3 at the level of restore.json: a process killed between two chunks of the rotation leaves the list as the save wrote it, so the
+// resume rotates only the Endpoint that was not reached.
+func TestAKillInTheRotationLeavesOnlyTheRest(t *testing.T) {
+	r := newRunRig(t)
+	rh := &reportHost{fakeHost: r.host, killAfterSave: true}
+	r.cfg.Host = rh
+	ctx := context.Background()
+	p, err := r.cfg.Start(ctx, r.in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = r.cfg.Run(ctx, p, r.lines)
+	}()
+	st, err := Load(Path(r.cfg.Ops))
+	if err != nil || len(st.Rotate) != 1 || st.Rotate[0] != tenA+" "+epA2 || st.FinishedAt != "" {
+		t.Fatalf("state after the kill: %+v, %v", st, err)
+	}
+	rh.killAfterSave = false
+	rh.rotate = nil
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	if len(rh.rotate) != 1 || rh.rotate[0] != tenA+" "+epA2 {
+		t.Fatalf("the resume rotated %v", rh.rotate)
 	}
 }

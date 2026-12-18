@@ -68,3 +68,16 @@ func TestRestoreEventsWriteTheirRows(t *testing.T) {
 		t.Errorf("HashPrintOf %q", got)
 	}
 }
+
+// The reasons of a restore flag are written out in RestoreReason.Valid so that the closed-Valid lint can judge them: this holds the list to
+// AdminReason's, so a reason added there is refused here until it is added to both.
+func TestRestoreReasonHoldsEveryAdminReason(t *testing.T) {
+	for _, r := range []AdminReason{ReasonUserRequest, ReasonSupport, ReasonAbuse, ReasonPayment, ReasonSecurity, ReasonLegal, ReasonTest, ReasonOther} {
+		if !RestoreReason(r).Valid() {
+			t.Errorf("%q is an AdminReason and not a RestoreReason", r)
+		}
+	}
+	if HashPrint("abcdef012").Valid() || HashPrint("ABCDEF01").Valid() || !HashPrint("abcdef01").Valid() || !HashPrintNone.Valid() {
+		t.Error("HashPrint.Valid is not eight lower-case hex characters or none")
+	}
+}

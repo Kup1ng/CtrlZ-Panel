@@ -26,6 +26,8 @@ type fakeHost struct {
 	left     []string // what Rotate leaves
 	rotated  [][]string
 	dumps    int
+	// savePanics makes Rotate write its rest after the first entry and die, as a killed process does.
+	savePanics bool
 }
 
 func (h *fakeHost) rec(c string) error {
@@ -66,7 +68,11 @@ func (h *fakeHost) Note(_ context.Context, f map[string]string) error {
 	h.notes = append(h.notes, f)
 	return h.rec("note")
 }
-func (h *fakeHost) Rotate(_ context.Context, items []string) ([]string, error) {
+func (h *fakeHost) Rotate(_ context.Context, items []string, save func([]string) error) ([]string, error) {
+	if h.savePanics {
+		_ = save(items[1:])
+		panic("killed in the rotation")
+	}
 	h.rotated = append(h.rotated, items)
 	if err := h.rec("rotate"); err != nil {
 		return items, err
@@ -93,7 +99,7 @@ func TestRunOrderForADeletedTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(h.calls, ",")
-	want := "preflight,recover,extract,dump,drop,load,scratch-stop,dry,note,copy,rotate,drop"
+	want := "drop,preflight,recover,extract,dump,drop,load,scratch-stop,dry,note,copy,rotate,drop" // the first drop is the sweep of a killed run's staging schema
 	// scratch-stop runs when stageRows returns, before the dry run.
 	if got != want {
 		t.Fatalf("calls:\n got %s\nwant %s", got, want)
@@ -133,7 +139,7 @@ func TestRunRefusals(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		for _, call := range h.calls {
-			if call != "preflight" {
+			if call != "preflight" && call != "drop" { // the sweep of a killed run's schema comes first and holds nothing of this run
 				t.Errorf("%s: %s ran after a refusal", name, call)
 			}
 		}
@@ -291,5 +297,24 @@ func TestADryRunLeavesTheOpenRotation(t *testing.T) {
 	}
 	if st, _ := loadState(o.Ops); st == nil || len(st.Rotate) != 1 {
 		t.Fatal("the list was touched")
+	}
+}
+
+// C1-r1-3: a rotation killed after its first entry leaves the rest in the record, so the next run does not rotate the first again.
+func TestARotationKilledInTheMiddleLeavesTheRest(t *testing.T) {
+	o := opts(t)
+	e2 := epA.String()[:len(epA.String())-1] + "9"
+	if err := saveState(o.Ops, state{Tenant: tnA.String(), Rotate: []string{tnA.String() + " " + epA.String(), tnA.String() + " " + e2}}); err != nil {
+		t.Fatal(err)
+	}
+	h := newFake()
+	h.savePanics = true
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = FinishRotation(context.Background(), h, o.Ops, nil)
+	}()
+	st, _ := loadState(o.Ops)
+	if st == nil || len(st.Rotate) != 1 || st.Rotate[0] != tnA.String()+" "+e2 {
+		t.Fatalf("state after the kill: %+v", st)
 	}
 }

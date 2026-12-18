@@ -77,6 +77,12 @@ type FactsPinner interface {
 	PinnedFacts() (path, sha256hex string)
 }
 
+// FactsResumer is implemented by a Host that takes facts in step 2. Run calls it before a repeated step 2 with what the first one decided, so the
+// repeat does not delete the pinned file or ask a stopped database for new facts (C1-r1-1).
+type FactsResumer interface {
+	ResumeFacts(path, sha256hex string, none, dbStopped bool)
+}
+
 // RestoreNoter is implemented by a Host that writes the `system.restore` row of the audit chain (9.7 Audit). Step 10 calls it after the signed
 // `restore` line and before the services start; the state carries every value the row holds.
 type RestoreNoter interface {
@@ -86,7 +92,7 @@ type RestoreNoter interface {
 // EndpointRotator is implemented by a Host that gives the Endpoints that the replay brought back a working identity (`ctrlz rotate-endpoint`
 // in the api container, 9.9). It answers the entries it could not rotate, which Step 10 keeps in restore.json.
 type EndpointRotator interface {
-	RotateEndpoints(ctx context.Context, items []string) (left []string, err error)
+	RotateEndpoints(ctx context.Context, items []string, save func(left []string) error) (left []string, err error)
 }
 
 // Heads are the audit values of the restore line (9.7): the head the replay left, and the catalog head above it when there is one.
@@ -182,15 +188,26 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 	}{
 		{2, "stop services", func(ctx context.Context, s *State) error {
 			s.StoppedAt = stamp(c.Now())
+			if r, ok := c.Host.(FactsResumer); ok {
+				r.ResumeFacts(s.FactsFile, s.FactsSHA256, s.FactsNone, s.DBStopped)
+			}
 			if err := c.Host.StopServices(ctx); err != nil {
 				return err
 			}
 			if fp, ok := c.Host.(FactsPinner); ok {
 				s.FactsFile, s.FactsSHA256 = fp.PinnedFacts()
+				s.FactsNone = s.FactsFile == ""
 			}
 			return nil
 		}},
 		{3, "drain the WAL and move the data aside", func(ctx context.Context, s *State) error {
+			// Saved before postgres is told to stop: a repeated step 2 then knows that it cannot ask the database for facts.
+			if !s.DBStopped {
+				s.DBStopped = true
+				if err := Save(Path(c.Ops), *s); err != nil {
+					return err
+				}
+			}
 			if err := c.Host.DrainWAL(ctx); err != nil {
 				return err
 			}
@@ -443,7 +460,11 @@ func (c Config) finish(ctx context.Context, s *State) error {
 	// The Endpoints that came back with a random identity get a working one now that the api container runs (9.9). What was not rotated stays in
 	// restore.json and the next run goes on with it.
 	if r, ok := c.Host.(EndpointRotator); ok && len(s.Rotate) > 0 {
-		left, err := r.RotateEndpoints(ctx, s.Rotate)
+		// Every chunk is written to restore.json as it is done, so a kill in the middle repeats only what was not rotated (C1-r1-3).
+		left, err := r.RotateEndpoints(ctx, s.Rotate, func(rest []string) error {
+			s.Rotate = rest
+			return Save(Path(c.Ops), *s)
+		})
 		s.Rotate = left
 		if serr := Save(Path(c.Ops), *s); serr != nil {
 			return errors.Join(err, serr)

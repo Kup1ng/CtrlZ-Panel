@@ -3,7 +3,7 @@ package facts
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,13 +12,20 @@ import (
 	"strings"
 )
 
-// replaySQL is replay.sql: the rules of the table of 9.7, a constant.
+// replayFS holds replay.sql: the rules of the table of 9.7, a constant baked in at build time.
 //
 //go:embed replay.sql
-var replaySQL string
+var replayFS embed.FS
 
-// ReplaySQL returns the text of the replay, for the structural tests that read it (X8 pins its rules against restore.yaml).
-func ReplaySQL() string { return replaySQL }
+// ReplaySQL returns the text of the replay, for the structural tests that read it (X8 pins its rules against restore.yaml). The file is part of the
+// binary, so a read that fails is a build that is wrong, and the text is then empty, which every caller refuses.
+func ReplaySQL() string {
+	b, err := replayFS.ReadFile("replay.sql")
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
 
 // Options are the flags and the typed answers of a restore (9.6, 9.7).
 type Options struct {
@@ -56,6 +63,10 @@ func BuildReplay(f *Facts, o Options) (string, error) {
 		T string          `json:"t"`
 		R json.RawMessage `json:"r"`
 	}
+	replay := ReplaySQL()
+	if replay == "" {
+		return "", errors.New("facts: replay.sql is not in the binary")
+	}
 	var items []item
 	for _, s := range Sources() {
 		for _, r := range f.Rows[s.Name] {
@@ -84,7 +95,7 @@ func BuildReplay(f *Facts, o Options) (string, error) {
 		"'), ('machines_answer', '" + o.MachinesAnswer + "'), ('domain_answer', '" + o.DomainAnswer + "');\n")
 	b.WriteString("CREATE TEMP TABLE rep (rule text NOT NULL, n bigint NOT NULL, why text NOT NULL) ON COMMIT DROP;\n")
 	b.WriteString("CREATE TEMP TABLE rotate (tenant_id uuid NOT NULL, id uuid NOT NULL) ON COMMIT DROP;\n")
-	b.WriteString(replaySQL)
+	b.WriteString(replay)
 	b.WriteString("\n")
 	b.WriteString(reportSQL)
 	if o.DryRun {

@@ -30,7 +30,7 @@ func TestTheFloorIsTheGreatestHeadAnyoneCouldHold(t *testing.T) {
 	}{
 		{"the log head", f, 100, 500},
 		{"the catalog", f, 900, 900},
-		{"a node ahead of the log head", &Facts{Rows: map[string][]json.RawMessage{"log_head": rows(`{"seq":10}`), "nodes": rows(`{"applied_seq":77}`)}}, 0, 77},
+		{"a node ahead of the log head is not a head", &Facts{Rows: map[string][]json.RawMessage{"log_head": rows(`{"seq":10}`), "nodes": rows(`{"applied_seq":77}`)}}, 0, 10},
 		{"no facts", nil, 42, 42},
 		{"nothing at all", nil, 0, 0},
 		{"facts with no row", &Facts{Rows: map[string][]json.RawMessage{}}, 0, 0},
@@ -43,6 +43,15 @@ func TestTheFloorIsTheGreatestHeadAnyoneCouldHold(t *testing.T) {
 	if _, err := FloorOf(&Facts{Rows: map[string][]json.RawMessage{"log_head": rows(`{"seq":"x"}`)}}, 0); err == nil {
 		t.Error("a log head that is not a number was accepted")
 	}
+	if n, err := NodesAhead(f, 400); err != nil || n != 0 {
+		t.Errorf("nodes ahead of 400: %d %v", n, err)
+	}
+	if n, err := NodesAhead(f, 200); err != nil || n != 1 {
+		t.Errorf("nodes ahead of 200: %d %v", n, err)
+	}
+	if _, err := NodesAhead(&Facts{Rows: map[string][]json.RawMessage{"nodes": rows(`{"applied_seq":"x"}`)}}, 0); err == nil {
+		t.Error("an applied_seq that is not a number was accepted")
+	}
 }
 
 // TestTheRestartScriptIsOneTransactionThatEmptiesTheLogAndNeverLowersTheFloor: the flag, the floor and the three tables are in one transaction, the floor is the
@@ -52,7 +61,7 @@ func TestTheRestartScriptIsOneTransactionThatEmptiesTheLogAndNeverLowersTheFloor
 	if !strings.HasPrefix(s, "BEGIN;") || !strings.HasSuffix(strings.TrimSpace(s), "COMMIT;") {
 		t.Fatalf("not one transaction: %s", s)
 	}
-	for _, want := range []string{"log_restart_wanted = true", "greatest(coalesce(head_floor, 0)", "max(seq) FROM ctrlz.config_log", "max(applied_seq) FROM ctrlz.nodes", "1234", "restored_to = restored_to",
+	for _, want := range []string{"log_restart_wanted = true", "greatest(coalesce(head_floor, 0)", "max(seq) FROM ctrlz.config_log", "1234", "restored_to = restored_to",
 		"DELETE FROM ctrlz.node_quarantine", "DELETE FROM ctrlz.config_snapshot", "DELETE FROM ctrlz.config_log"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the script lacks %q", want)

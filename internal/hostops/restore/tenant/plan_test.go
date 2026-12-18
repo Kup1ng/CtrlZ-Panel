@@ -37,7 +37,7 @@ func TestEveryTenantTableIsCopiedOrListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range all {
-		_, never := Never[n]
+		_, never := Never()[n]
 		inCopy := slices.Contains(copied, n)
 		switch {
 		case n == "tenants":
@@ -48,7 +48,7 @@ func TestEveryTenantTableIsCopiedOrListed(t *testing.T) {
 			t.Errorf("tenant table %s: copied=%v listed=%v (it must be exactly one)", n, inCopy, never)
 		}
 	}
-	for n, why := range Never {
+	for n, why := range Never() {
 		if !slices.Contains(all, n) {
 			t.Errorf("Never lists %s, which tables.yaml does not have", n)
 		}
@@ -125,7 +125,7 @@ func TestEveryGeneratedStatementNamesTheTenant(t *testing.T) {
 				t.Errorf("a foreign id in the script: %s", id)
 			}
 		}
-		for n := range Never {
+		for n := range Never() {
 			if strings.Contains(script, "put('"+n+"'") {
 				t.Errorf("%s is copied though it is listed as never", n)
 			}

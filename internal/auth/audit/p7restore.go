@@ -21,6 +21,16 @@ const (
 	RestoreReasonNone       RestoreReason = "none"
 	RestoreReasonMistake    RestoreReason = "mistake"
 	RestoreReasonCompromise RestoreReason = "compromise"
+	// The values of 3 item 4 (AdminReason). They are written out so that Valid is one switch over constants, which the closed-Valid lint can judge;
+	// a test holds this list to AdminReason's.
+	RestoreReasonUserRequest RestoreReason = RestoreReason(ReasonUserRequest)
+	RestoreReasonSupport     RestoreReason = RestoreReason(ReasonSupport)
+	RestoreReasonAbuse       RestoreReason = RestoreReason(ReasonAbuse)
+	RestoreReasonPayment     RestoreReason = RestoreReason(ReasonPayment)
+	RestoreReasonSecurity    RestoreReason = RestoreReason(ReasonSecurity)
+	RestoreReasonLegal       RestoreReason = RestoreReason(ReasonLegal)
+	RestoreReasonTest        RestoreReason = RestoreReason(ReasonTest)
+	RestoreReasonOther       RestoreReason = RestoreReason(ReasonOther)
 )
 
 // ParseRestoreReason is the one way a text becomes a RestoreReason; ok is false for anything off the list, "none" included, since a flag
@@ -33,10 +43,11 @@ func ParseRestoreReason(s string) (RestoreReason, bool) {
 // Valid reports membership.
 func (r RestoreReason) Valid() bool {
 	switch r {
-	case RestoreReasonNone, RestoreReasonMistake, RestoreReasonCompromise:
+	case RestoreReasonNone, RestoreReasonMistake, RestoreReasonCompromise,
+		RestoreReasonUserRequest, RestoreReasonSupport, RestoreReasonAbuse, RestoreReasonPayment, RestoreReasonSecurity, RestoreReasonLegal, RestoreReasonTest, RestoreReasonOther:
 		return true
 	}
-	return AdminReason(r).Valid()
+	return false
 }
 
 // RestoreScope is what a tenant restore was asked for (9.9): the whole tenant, or the part `--only` named.
@@ -50,6 +61,12 @@ const (
 	RestoreScopeEndpoint RestoreScope = "endpoint"
 	RestoreScopeErasure  RestoreScope = "erasure"
 )
+
+// ParseRestoreScope is the one way a text becomes a RestoreScope; ok is false for anything that is not a member.
+func ParseRestoreScope(s string) (RestoreScope, bool) {
+	r := RestoreScope(s)
+	return r, r.Valid()
+}
 
 // Valid reports membership.
 func (s RestoreScope) Valid() bool {
@@ -71,7 +88,7 @@ const HashPrintNone HashPrint = "none"
 func HashPrintOf(s string) HashPrint { return HashPrint(RecipientPrintOf(s)) }
 
 // Valid reports membership.
-func (p HashPrint) Valid() bool { return RecipientPrint(p).Valid() }
+func (p HashPrint) Valid() bool { return p == HashPrintNone || recipientPrintGrammar(string(p)) }
 
 // PhoneChoice is how a restored account's phone number was settled (9.7): the number the account has was kept, or one of the numbers that
 // the restore had kept aside was put in its place.
@@ -82,6 +99,12 @@ const (
 	PhoneKept    PhoneChoice = "kept"
 	PhoneChanged PhoneChoice = "changed"
 )
+
+// ParsePhoneChoice is the one way a text becomes a PhoneChoice; ok is false for anything that is not a member.
+func ParsePhoneChoice(s string) (PhoneChoice, bool) {
+	r := PhoneChoice(s)
+	return r, r.Valid()
+}
 
 // Valid reports membership.
 func (c PhoneChoice) Valid() bool { return c == PhoneKept || c == PhoneChanged }

@@ -33,9 +33,15 @@ var (
 	ErrPartial  = errors.New("rehearse: only a part of this check is built")
 )
 
-// Names are the ten checks of 9.10, by number.
-var Names = [11]string{"", "chain_and_objects", "recovery_and_promotion", "migrate_and_reach", "amcheck_and_counts", "audit_heads", "secrets_open",
-	"clickhouse_restore", "tenant_restore", "log_restart", "summary"}
+// Name is the name of check n of the ten of 9.10, "" for a number that is no check.
+func Name(n int) string {
+	names := [11]string{"", "chain_and_objects", "recovery_and_promotion", "migrate_and_reach", "amcheck_and_counts", "audit_heads", "secrets_open",
+		"clickhouse_restore", "tenant_restore", "log_restart", "summary"}
+	if n < 0 || n >= len(names) {
+		return ""
+	}
+	return names[n]
+}
 
 // Rig is the machine side of a rehearsal. Check runs check n and returns the numbers it measured (counts and sizes, never a value of a
 // row); Cleanup removes every volume, container and plain file the rehearsal made, and runs on every way out.
@@ -106,7 +112,7 @@ func Run(ctx context.Context, c Config) (Report, error) {
 	func() {
 		defer func() { cleanupErr = c.Rig.Cleanup(context.WithoutCancel(ctx)) }()
 		for n := 1; n <= 10; n++ {
-			r := Result{N: n, Name: Names[n]}
+			r := Result{N: n, Name: Name(n)}
 			t0 := c.Now()
 			switch {
 			case n == 10:

@@ -528,3 +528,48 @@ func TestRunGivesTheRecoverySettingsToThePostgresUser(t *testing.T) {
 		t.Error("out/ was given to the container: it could plant a link for the root feeder")
 	}
 }
+
+// pinHost is a fakeHost that pins facts in step 2 and wants to hear, on a repeat, what the first run decided.
+type pinHost struct {
+	*fakeHost
+	path, sum        string
+	gotPath, gotSum  string
+	gotNone, gotDown bool
+	resumeCalls      int
+}
+
+func (h *pinHost) PinnedFacts() (string, string) { return h.path, h.sum }
+func (h *pinHost) ResumeFacts(p, s string, none, down bool) {
+	h.resumeCalls++
+	h.gotPath, h.gotSum, h.gotNone, h.gotDown = p, s, none, down
+}
+
+// C1-r1-1: step 3 saves that postgres was told to stop before it does it, and a repeated step 2 is told the pinned file, its hash and that fact.
+func TestARepeatedStepTwoIsToldWhatTheFirstOneDecided(t *testing.T) {
+	r := newRunRig(t)
+	ph := &pinHost{fakeHost: r.host, path: "/ops/facts-1.jsonl", sum: "abc"}
+	r.cfg.Host = ph
+	ctx := context.Background()
+	p, err := r.cfg.Start(ctx, r.in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.host.failAt = "drain"
+	if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+		t.Fatal("the failure was swallowed")
+	}
+	st, err := Load(Path(r.cfg.Ops))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Step != 2 || st.FactsFile != ph.path || !st.DBStopped || st.FactsNone {
+		t.Fatalf("state after a failed drain: %+v", st)
+	}
+	r.host.failAt = ""
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	if ph.resumeCalls != 2 || ph.gotPath != ph.path || ph.gotSum != "abc" || ph.gotNone || !ph.gotDown {
+		t.Fatalf("the repeat was told %q %q none=%v down=%v after %d calls", ph.gotPath, ph.gotSum, ph.gotNone, ph.gotDown, ph.resumeCalls)
+	}
+}

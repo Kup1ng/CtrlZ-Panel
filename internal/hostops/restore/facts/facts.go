@@ -269,6 +269,28 @@ func Load(path, sum string) (*Facts, error) {
 	return Decode(b)
 }
 
+// Verify says whether the file at path is the pinned file whose hash is sum, reading it as a stream (a resumed step 2 asks this of a file that
+// may be a few hundred MiB and has no use for its rows).
+func Verify(path, sum string) error {
+	fh, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer fh.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(fh, MaxFile+1))
+	if err != nil {
+		return err
+	}
+	if n > MaxFile {
+		return errors.New("facts: the pinned file is over its size limit")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != sum {
+		return errors.New("facts: the pinned file does not match its hash in restore.json")
+	}
+	return nil
+}
+
 // MaxFile bounds the pinned file: 36 days of audit rows and the configuration rows are a few hundred MiB at the most on the largest
 // deployment this product plans for; the bound stops a file that was swapped for something else from filling the memory.
 const MaxFile = 1 << 30

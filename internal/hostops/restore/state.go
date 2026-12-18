@@ -45,6 +45,10 @@ type State struct {
 	// the file back and refuses one whose hash differs.
 	FactsFile   string `json:"facts_file,omitempty"`
 	FactsSHA256 string `json:"facts_sha256,omitempty"`
+	// FactsNone says step 2 found no live state of this system to take facts from (a new server), and DBStopped says step 3 has begun, so postgres
+	// was told to stop and a repeated step 2 cannot ask it anything: it keeps what the first one decided (C1-r1-1).
+	FactsNone bool `json:"facts_none,omitempty"`
+	DBStopped bool `json:"db_stopped,omitempty"`
 	// Rotate lists the Endpoints ("TENANT ID") that the replay gave a random identity and that step 10 has still to rotate (9.7, 9.9); an entry
 	// leaves the list when its rotation went through, so a killed run repeats only what is left. AuditNoted says the `system.restore` row is written.
 	Rotate     []string `json:"rotate,omitempty"`

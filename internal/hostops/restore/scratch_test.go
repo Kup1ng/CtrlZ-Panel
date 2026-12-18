@@ -68,7 +68,7 @@ func TestScratchHostIsABeside(t *testing.T) {
 	}
 	r.do = func(a []string) ([]byte, error) {
 		if a[1] == "pg-image" {
-			return []byte("postgres:18\n"), nil
+			return []byte("pgimage-stub\n"), nil
 		}
 		return nil, nil
 	}
@@ -76,7 +76,7 @@ func TestScratchHostIsABeside(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := r.calls[len(r.calls)-1]
-	if last[1] != "scratch-start" || last[2] != "postgres:18" || last[3] != sc.PGData {
+	if last[1] != "scratch-start" || last[2] != "pgimage-stub" || last[3] != sc.PGData {
 		t.Fatalf("scratch-start: %v", last)
 	}
 	// ScratchStop does every verb and removes the directory even when one verb fails.
@@ -178,7 +178,7 @@ func TestRehearsalHostHasItsOwnDirectoryAndContainer(t *testing.T) {
 	}
 	r.do = func(a []string) ([]byte, error) {
 		if a[1] == "pg-image" {
-			return []byte("postgres:18\n"), nil
+			return []byte("pgimage-stub\n"), nil
 		}
 		return nil, nil
 	}
@@ -202,4 +202,58 @@ func TestRehearsalHostHasItsOwnDirectoryAndContainer(t *testing.T) {
 	if err := live.ScratchRemoveData(); err == nil {
 		t.Fatal("the live host removes its data")
 	}
+}
+
+// C1-r1-8: the nightly sweep removes the plain scratch data directories that a killed tenant restore and rehearsal left, with their containers,
+// and drops the staging schema from the live database; an open restore is left alone.
+func TestSweepScratchRemovesWhatAKilledRunLeft(t *testing.T) {
+	h, r := newHost(t)
+	var scripts []string
+	r.psql = func(s string) (string, error) { scripts = append(scripts, s); return "", nil }
+	for _, suf := range []string{ScratchSuffix, RehearsalSuffix} {
+		if err := os.MkdirAll(filepath.Join(h.PGData+suf, "base"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An open restore comes first: nothing is touched.
+	if err := Save(Path(h.Ops), State{StartedAt: "2026-12-01T10:00:00Z", Step: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SweepScratch(context.Background(), h.Ops, h); !errors.Is(err, ErrRestoreOpen) {
+		t.Fatalf("an open restore: %v", err)
+	}
+	if len(r.verbs) != 0 || len(scripts) != 0 {
+		t.Fatalf("an open restore was touched: %v %v", r.verbs, scripts)
+	}
+	if err := Save(Path(h.Ops), State{StartedAt: "2026-12-01T10:00:00Z", Step: 10, FinishedAt: "2026-12-01T11:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SweepScratch(context.Background(), h.Ops, h); err != nil {
+		t.Fatal(err)
+	}
+	for _, suf := range []string{ScratchSuffix, RehearsalSuffix} {
+		if _, err := os.Lstat(h.PGData + suf); !os.IsNotExist(err) {
+			t.Errorf("the scratch %s is still there: %v", suf, err)
+		}
+	}
+	if n := countVerb(r.verbs, "scratch-stop"); n != 2 {
+		t.Errorf("scratch-stop ran %d times: %v", n, r.verbs)
+	}
+	if len(scripts) != 1 || !strings.Contains(scripts[0], "DROP SCHEMA IF EXISTS "+ExtractSchema+" CASCADE") {
+		t.Errorf("the staging schema was not dropped: %q", scripts)
+	}
+	// The live data directory is never one of them.
+	if _, err := os.Lstat(h.PGData); err != nil {
+		t.Errorf("the live data directory is gone: %v", err)
+	}
+}
+
+func countVerb(verbs []string, v string) int {
+	n := 0
+	for _, x := range verbs {
+		if x == v {
+			n++
+		}
+	}
+	return n
 }

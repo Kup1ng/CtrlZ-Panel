@@ -37,7 +37,7 @@ func (r *scriptRunner) Run(_ context.Context, name string, args ...string) ([]by
 		return nil, errors.New("failed")
 	}
 	if verb == "pg-image" {
-		return []byte("postgres:18\n"), nil
+		return []byte("pgimage-stub\n"), nil
 	}
 	return nil, nil
 }
@@ -352,5 +352,61 @@ func TestReplayFactsRestartsTheLogAboveEveryHeadItKnows(t *testing.T) {
 	}
 	if _, err := h.ReplayFacts(context.Background(), State{}); err == nil {
 		t.Fatal("a refused restart script did not fail the step")
+	}
+}
+
+// C1-r1-1: a step 2 that repeats after step 3 stopped postgres keeps the pinned file, since the stopped database cannot answer and the file
+// is the only copy of the facts. Before the fix the repeat deleted the file first and then failed on the dead database.
+func TestARepeatedStopServicesOnAStoppedDatabaseKeepsThePinnedFacts(t *testing.T) {
+	h, r := newHost(t)
+	r.psql = fakePG("42")
+	if err := h.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path, sum := h.PinnedFacts()
+	// Postgres is stopped (step 3), and a new process resumes with what restore.json holds.
+	r.psql = func(string) (string, error) { return "", errors.New("down") }
+	h2 := *h
+	h2.pinned, h2.pinnedSHA = "", ""
+	h2.ResumeFacts(path, sum, false, true)
+	if err := h2.StopServices(context.Background()); err != nil {
+		t.Fatalf("the resume failed: %v", err)
+	}
+	if p, s := h2.PinnedFacts(); p != path || s != sum {
+		t.Fatalf("the resume names %q, want the first run's file", p)
+	}
+	if _, err := facts.Load(path, sum); err != nil {
+		t.Fatalf("the pinned file is gone or changed: %v", err)
+	}
+	// A database that does not answer while step 3 has not begun is still an error, and the file stays.
+	h3 := *h
+	h3.ResumeFacts(path, sum, false, false)
+	if err := h3.StopServices(context.Background()); err == nil {
+		t.Fatal("a database that is down before step 3 was taken for a resume")
+	}
+	if _, err := facts.Load(path, sum); err != nil {
+		t.Fatalf("a refused repeat deleted the file: %v", err)
+	}
+	// A pinned file that changed is not kept.
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h4 := *h
+	h4.ResumeFacts(path, sum, false, true)
+	if err := h4.StopServices(context.Background()); err == nil {
+		t.Fatal("a changed pinned file was kept")
+	}
+}
+
+// The first run of a new server decided that there are no facts; a resume with the database stopped keeps that decision.
+func TestARepeatedStopServicesOnANewServerKeepsNoFacts(t *testing.T) {
+	h, r := newHost(t)
+	r.psql = func(string) (string, error) { return "", errors.New("down") }
+	h.ResumeFacts("", "", true, true)
+	if err := h.StopServices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := h.PinnedFacts(); p != "" {
+		t.Error("facts appeared from nowhere")
 	}
 }

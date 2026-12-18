@@ -38,8 +38,8 @@ func (o *onlyFlag) Set(v string) error {
 // rotator gives the real host the one method that finishing a rotation needs.
 type rotator struct{ live *restore.RealHost }
 
-func (r rotator) Rotate(ctx context.Context, items []string) ([]string, error) {
-	return r.live.RotateEndpoints(ctx, items)
+func (r rotator) Rotate(ctx context.Context, items []string, save func([]string) error) ([]string, error) {
+	return r.live.RotateEndpoints(ctx, items, save)
 }
 
 // phoneReal is the live database and the audit note of `restore phone`.

@@ -191,3 +191,23 @@ func (h *RealHost) ScratchAmcheck(ctx context.Context) error {
 	}
 	return nil
 }
+
+// ExtractSchema is the staging schema of `restore tenant` (package tenant names it too): a tenant's rows, password hashes and sealed seeds among them.
+const ExtractSchema = "tenant_extract"
+
+// SweepScratch removes what a killed `restore tenant` or rehearsal left (C1-r1-8): the plain data directory of each scratch, with its container
+// and the feed, and the staging schema in the live database, which every base backup would otherwise copy for the whole retention. Nothing else
+// removes them when the process dies before its defers run. The caller holds the host lock and has found no open restore, since the recovery
+// container and the feed belong to an open one. Every part is tried, and the first failures are returned together.
+func (h *RealHost) SweepScratch(ctx context.Context) error {
+	var errs []error
+	for _, s := range []*RealHost{h.ForScratch(), h.ForRehearsal()} {
+		if err := s.ScratchStop(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if _, err := h.psql().RunScript(ctx, "DROP SCHEMA IF EXISTS "+ExtractSchema+" CASCADE;\n"); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}

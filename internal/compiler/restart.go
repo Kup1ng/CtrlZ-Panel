@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -23,6 +24,12 @@ import (
 // the floor all the same. The first entry has 32 zero bytes as its previous hash, as the first entry of any log has: a node whose head is below N finds no entry
 // that follows its own and takes the snapshot the signed head vouches for (logwork.go of the node). One entry is the usual case and the snapshot is then at N; a
 // system whose tenants do not fit one entry writes several, consecutive from N, and the snapshot is at the last of them.
+
+// maxRestartFirst leaves room below the end of a bigint for the entries of the restart and for the log that follows it.
+const maxRestartFirst = math.MaxInt64 - 1<<32
+
+// ErrFloorTooHigh is a head floor that no log can start above.
+var ErrFloorTooHigh = errors.New("compiler: the head floor is too high for a log to start above it")
 
 // restartBuf holds what a restart pass has built and not yet written.
 type restartBuf struct {
@@ -54,6 +61,13 @@ func logRestartFirst(now time.Time, floor *uint64) (first uint64, clockBehind bo
 // and an error when the pass must be tried again; the flag is then still set and nothing was written.
 func (c *Compiler) restartLog(ctx context.Context, now time.Time, st store.RestoreState) error {
 	first, clockBehind := logRestartFirst(now, st.HeadFloor)
+	// The sequence is a bigint in config_log and a uint64 at the nodes: a floor so high that the log would pass the bigint is not a head anyone holds
+	// (a node's own report is not a head), and writing it would give a negative sequence. The flag stays and the operator corrects restore_state
+	// (C1-r1-6).
+	if first > maxRestartFirst {
+		c.alert(ctx, Alert{Reason: ReasonLogRestart}, now)
+		return ErrFloorTooHigh
+	}
 	// Nothing learned from an older log is true of the new one: the view, the owners, the retries and the budgets start from nothing.
 	c.drop()
 	v := NewView(1)

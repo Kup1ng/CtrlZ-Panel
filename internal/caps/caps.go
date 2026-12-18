@@ -490,5 +490,13 @@ func Bounds() []Bound {
 		{"maxAuditExport", "bytes of standard input `ctrlz-admin audit-verify` reads (internal/admincli opsrecord.go), checked on the stream in hand; a bound of one pipe, nothing shared that racing actors could spend"},
 		{"maxStatusJSON", "bytes of one status record kept below the CHECK of ops_status.detail (internal/admincli opsrecord.go), checked on the value in hand; the row is one the host tool writes, nothing shared that racing actors could spend"},
 		{"maxAuditExportLines", "lines the host tool sends to `ctrlz-admin audit-verify` (internal/hostops/backup auditverify.go), cut on the list in hand, newest kept; nothing shared that racing actors could spend"},
+		// Package C1, the restore (p7-admin-ops 9.6 to 9.10): sizes and counts of the host tool's own commands, checked on the bytes or the list in hand.
+		{"MaxFile", "bytes of the pinned facts file a restore reads back (internal/hostops/restore/facts), cut on the stream in hand before it is decoded; the file is the host tool's own, root-only, and nothing shared that racing actors could spend"},
+		{"StageMaxAge", "age at which the nightly run removes a plain staging dump or ClickHouse copy that a killed restore left (internal/hostops/restore cleanup.go), compared with the host's clock on the file in hand; a time, nothing that racing actors could spend"},
+		{"maxConfBytes", "size of one configuration file of the release that a restore copies into the recovered data directory (internal/hostops/restore host.go), checked on the file in hand"},
+		{"maxRotateArgs", "Endpoint ids on one command line of `ctrlz rotate-endpoint` that the host tool sends (internal/hostops/restore host_audit.go), cut on the list in hand so the line stays short; nothing shared that racing actors could spend"},
+		{"maxRotate", "Endpoint ids one `ctrlz rotate-endpoint` call accepts (internal/admincli rotateendpoint.go), checked on the arguments in hand; nothing shared that racing actors could spend"},
+		{"maxHeads", "newest head lines of the catalog that check 5 of a rehearsal lists in one scratch statement (internal/hostops/restore/rehearse rig.go), cut on the list in hand; a read of a scratch database, nothing shared that racing actors could spend"},
+		{"maxRestartFirst", "the highest first sequence a restarted log may start at (internal/compiler restart.go), a bound on the head floor in hand so the log has room above it; a number checked on one restart pass, nothing shared that racing actors could spend"},
 	}
 }

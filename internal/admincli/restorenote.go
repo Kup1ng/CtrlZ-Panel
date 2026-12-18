@@ -80,8 +80,8 @@ func runRestoreNote(ctx context.Context, env Env, action, tenant string, f *rest
 		if err != nil || id == uuid.Nil {
 			return usageErr("--tenant is required (the account's id)")
 		}
-		c := audit.PhoneChoice(*f.choice)
-		if !c.Valid() {
+		c, ok := audit.ParsePhoneChoice(*f.choice)
+		if !ok {
 			return usageErr("--choice is kept or changed")
 		}
 		ev = audit.UserPhoneSettled{Tenant: id, Choice: c}
@@ -148,8 +148,8 @@ func (f *restoreNote) tenantRestore(tenant string) (audit.TenantRestore, error) 
 	ev.Only = []audit.RestoreScope{}
 	ev.OnlyIDs = []uuid.UUID{}
 	for _, s := range strings.Split(*f.only, ",") {
-		sc := audit.RestoreScope(s)
-		if !sc.Valid() {
+		sc, ok := audit.ParseRestoreScope(s)
+		if !ok {
 			return ev, usageErr("--only takes whole, erasure, profile, rules or endpoint, comma-separated")
 		}
 		ev.Only = append(ev.Only, sc)

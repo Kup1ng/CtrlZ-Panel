@@ -8,11 +8,13 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 )
 
 // Schema is the staging schema: in the scratch database it holds this tenant's rows cut out of the recovered point, and the dump of it is
 // loaded under the same name into the live database, where the copy reads it and the transaction of the copy drops it.
-const Schema = "tenant_extract"
+const Schema = restore.ExtractSchema
 
 // Mode says what a restore of this tenant does, from what the live database holds (the host decides it before anything is copied).
 type Mode string
@@ -410,16 +412,16 @@ CREATE TEMP TABLE rotate (id uuid NOT NULL) ON COMMIT DROP;
 CREATE TEMP TABLE ep_new (id uuid NOT NULL) ON COMMIT DROP;
 CREATE TEMP TABLE batch (b uuid NOT NULL) ON COMMIT DROP;
 INSERT INTO batch VALUES (gen_random_uuid());
-CREATE FUNCTION pg_temp.rand_resolver() RETURNS text LANGUAGE sql AS $$
+CREATE OR REPLACE FUNCTION pg_temp.rand_resolver() RETURNS text LANGUAGE sql AS $$
   SELECT (SELECT string_agg(substr('abcdefghijklmnopqrstuvwxyz234567', 1 + (get_byte(u, i) & 31), 1), '') FROM (SELECT uuid_send(gen_random_uuid()) u) s, generate_series(0, 12) i)
       || (SELECT string_agg(substr('abcdefghijklmnopqrstuvwxyz234567', 1 + (get_byte(u, i) & 31), 1), '') FROM (SELECT uuid_send(gen_random_uuid()) u) s, generate_series(0, 12) i)
 $$;
-CREATE FUNCTION pg_temp.rand_hash() RETURNS bytea LANGUAGE sql AS $$ SELECT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())) $$;
+CREATE OR REPLACE FUNCTION pg_temp.rand_hash() RETURNS bytea LANGUAGE sql AS $$ SELECT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())) $$;
 -- put(): the rows of the staging table that pass WHERE go into ctrlz.TBL, for the columns that both have (a column that the live schema added
 -- keeps its default; one that it dropped is ignored). A column named in OVER takes that expression instead. A row whose key exists is left, and
 -- so is a row that a unique value refuses; the report tells the three apart. SCOPE is the rows the part asked for, WHERE adds the parents that
 -- the row needs in the live database.
-CREATE FUNCTION pg_temp.put(tbl text, scope text, cond text, ov jsonb) RETURNS void LANGUAGE plpgsql AS $f$
+CREATE OR REPLACE FUNCTION pg_temp.put(tbl text, scope text, cond text, ov jsonb) RETURNS void LANGUAGE plpgsql AS $f$
 DECLARE cols text; sel text; pk text; n_scope bigint; n_present bigint := 0; n_ins bigint;
 BEGIN
   IF to_regclass(format('` + Schema + `.%I', tbl)) IS NULL THEN

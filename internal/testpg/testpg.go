@@ -741,3 +741,34 @@ func terminateFresh(ctx context.Context, c interface {
 	defer cancel()
 	_ = c.Terminate(tctx)
 }
+
+// RunScript runs a whole script (several statements, transactions and all) as the superuser on a connection of its own, the way `psql -f` would,
+// and returns the text of every one-column row it printed, one per line. A session of its own matters: the temporary functions and tables of a
+// script live as long as the session, as they do for the host tool, which starts psql once per script. It keeps pgx out of the packages that
+// are not allowed to import it.
+func (d *DB) RunScript(ctx context.Context, script string) (string, error) {
+	c, err := d.Super(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close(ctx)
+	mrr := c.PgConn().Exec(ctx, script)
+	var b strings.Builder
+	var first error
+	for mrr.NextResult() {
+		rr := mrr.ResultReader()
+		for rr.NextRow() {
+			if v := rr.Values(); len(v) == 1 {
+				b.Write(v[0])
+				b.WriteByte('\n')
+			}
+		}
+		if _, err := rr.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	if err := mrr.Close(); err != nil && first == nil {
+		first = err
+	}
+	return b.String(), first
+}
