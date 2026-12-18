@@ -21,8 +21,17 @@ export type BellEntry = {
   kind?: string;
   /** Notifications only: ICU params. Escaped by ICU, never HTML. */
   params?: Record<string, string | number | boolean>;
-  /** Announcements only: plain text, in whichever language the admin wrote. */
+  /** Announcements only: plain text, in whichever language the admin wrote (Persian; `bodyEn` is the English one, when there is one). */
   body?: string;
+  /** Announcements only: absent on one made before titles existed. */
+  title?: string;
+  titleEn?: string;
+  bodyEn?: string;
+  /** Announcements only: whether it is also a banner until read (p7-admin-ops 8.1). A row with no value is one made before the flag, which the API reads as true. */
+  banner?: boolean;
+  /** Announcements only: the end of its window, when it has one. */
+  endsAt?: string;
+  /** An announcement is `info` or `warning` (absent is `info`); a notification may also be `critical`. */
   severity?: "info" | "warning" | "critical";
   /** Only a path that starts with one `/` is followed (safeInternalPath). */
   link?: string;
@@ -137,6 +146,12 @@ export function bellModel(feed: Feed, announcements: Announcement[]): {entries: 
         source: "announcement",
         id: a.id,
         body: a.body,
+        title: a.title,
+        titleEn: a.title_en,
+        bodyEn: a.body_en,
+        banner: a.banner ?? true,
+        endsAt: a.ends_at,
+        severity: a.severity ?? "info",
         createdAt: a.starts_at,
         oldestAt: a.starts_at,
         read: a.read,

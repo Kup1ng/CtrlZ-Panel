@@ -193,6 +193,10 @@
     "setPassword": {
       "title": "Set a password for your account",
       "text": "Text messages cannot be sent right now and your account has no password. Set one in Account so you can sign in."
+    },
+    "maintenance": {
+      "notAffected": "DNS filtering is not affected.",
+      "until": "Until {time}."
     }
   },
   "idle": {
@@ -205,6 +209,7 @@
     "notice": "You have reached the limit of {what}.",
     "noticeCap": "You have reached the limit of {what}: {limit}.",
     "noticeUsed": "You have reached the limit of {what}: {used} of {limit}.",
+    "seePlan": "See your plan and usage",
     "names": {
       "max_profiles": "profiles",
       "max_rules_per_profile": "rules in one profile",

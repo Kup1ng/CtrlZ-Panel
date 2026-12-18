@@ -4,11 +4,12 @@ import {Accordion, Alert, Button, buttonVariants} from "@heroui/react";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link, useRouter} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {useTranslations} from "next-intl";
+import {useLocale, useTranslations} from "next-intl";
 import {useId, useRef} from "react";
 import type {Key} from "react-aria-components";
 
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
+import {announcementBody, announcementTitle} from "./announcementText.ts";
 import {useNoticeText} from "./noticeText.ts";
 import {announceRowLink, securityActions} from "./securityNotice.ts";
 import {safeInternalPath, type BellEntry} from "./useBellData.ts";
@@ -40,6 +41,7 @@ export function NotificationList({entries, security, onOpen, onMark, hasMore = f
   const format = useAppFormat();
   const router = useRouter();
   const textOf = useNoticeText();
+  const locale = useLocale();
   // Opening is what marks an entry read, and the set that comes back holds every
   // open item, so only keys that were not in the last set count as newly opened.
   const open = useRef<Set<string>>(new Set());
@@ -67,7 +69,10 @@ export function NotificationList({entries, security, onOpen, onMark, hasMore = f
           }}
         >
           {entries.map((entry) => {
-            const {title, body} = entry.source === "announcement" ? {title: t("bell.announcement"), body: entry.body} : textOf(entry);
+            const {title, body} =
+              entry.source === "announcement"
+                ? {title: announcementTitle(entry, locale) ?? t("bell.announcement"), body: announcementBody(entry, locale)}
+                : textOf(entry);
             const path = safeInternalPath(entry.link);
             return (
               <Accordion.Item key={entry.key} id={entry.key}>
@@ -97,7 +102,9 @@ export function NotificationList({entries, security, onOpen, onMark, hasMore = f
                         // The slot of the dot stays on a read row, so the titles of read and unread rows start at the same place.
                         <span className="size-2 shrink-0" aria-hidden="true" />
                       )}
-                      <span className="min-w-0 flex-1 truncate text-start text-sm">{title}</span>
+                      <span dir={entry.source === "announcement" ? "auto" : undefined} className="min-w-0 flex-1 truncate text-start text-sm">
+                        {title}
+                      </span>
                       {/* A real <time>: the relative text is what is shown, the machine value and the full date are behind it. */}
                       <time dateTime={entry.createdAt} title={format.dateTime(entry.createdAt)} data-testid="notice-time" className="text-muted shrink-0 text-xs">
                         {format.relative(entry.createdAt)}

@@ -758,6 +758,7 @@
       "due": "Due",
       "late": "Late"
     },
+    "restoreOpen": "A restore is open on the server. Until it ends, backups write only the log segments and the status, so the newest objects below stop moving.",
     "oldVolume": "Old data volume kept until"
   },
   "upgrade": {

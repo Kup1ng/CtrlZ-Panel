@@ -484,33 +484,59 @@ func compareP7Routes(tb specTable, routes map[string]routeFact) []string {
 
 var methodPathRE = regexp.MustCompile(`^(GET|PUT|POST|PATCH|DELETE) (/.*)$`)
 
-func compareFresh(tb specTable, routes map[string]routeFact) []string {
-	if problems := tb.needColumns("Route", "Phase"); len(problems) > 0 {
+// compareFresh holds the AUTH 10.5 table to the document. routes are the P1 operations (the ones AUTH 15.2 lists, with the four P7 changes
+// taken out), all is every operation of the admin document. The rules: a P1 route is listed and admin-fresh; an operation that exists in the
+// document and is a P1 one is marked P1; a route named in any row exists, is admin-fresh, and the Audit cell of the row is exactly the set
+// of x-ctrlz-audit events of the routes it names (p7-admin-ops 13.2 X1), so a row with no route names none. The nodes and P7 routes are
+// held to their own tables as well (p4-nodes 9.2, p7-admin-ops 4); this column only says the same thing here.
+func compareFresh(tb specTable, routes, all map[string]routeFact) []string {
+	if problems := tb.needColumns("Route", "Phase", "Audit"); len(problems) > 0 {
 		return problems
 	}
 	var problems []string
 	listed := map[string]bool{}
 	for i, r := range tb.rows {
 		at := specAt(tb.name, tb.lines[i])
+		events := map[string]bool{}
 		for _, rt := range ticks(r[tb.column("Route")]) {
 			if !methodPathRE.MatchString(rt) {
 				continue
 			}
 			if r[tb.column("Phase")] != "P1" {
-				// A later phase's route does not exist yet; one that does must say P1.
+				// A route of a later phase that is a P1 operation of the document must say P1 (the nodes and P7 routes are not in routes).
 				if _, exists := routes[rt]; exists {
 					problems = append(problems, fmt.Sprintf("%s: %s exists in the document but is marked %s", at, rt, r[tb.column("Phase")]))
 				}
+			} else {
+				listed[rt] = true
+				f, ok := routes[rt]
+				switch {
+				case !ok:
+					problems = append(problems, fmt.Sprintf("%s: %s is listed for P1 and is not in the admin document", at, rt))
+				case f.Auth != "admin-fresh":
+					problems = append(problems, fmt.Sprintf("%s: %s is listed but its auth is %q", at, rt, f.Auth))
+				}
+			}
+			f, ok := all[rt]
+			if !ok {
+				if r[tb.column("Phase")] != "P1" {
+					problems = append(problems, fmt.Sprintf("%s: %s is named in a row of phase %s and is not in the admin document", at, rt, r[tb.column("Phase")]))
+				}
 				continue
 			}
-			listed[rt] = true
-			f, ok := routes[rt]
-			switch {
-			case !ok:
-				problems = append(problems, fmt.Sprintf("%s: %s is listed for P1 and is not in the admin document", at, rt))
-			case f.Auth != "admin-fresh":
-				problems = append(problems, fmt.Sprintf("%s: %s is listed but its auth is %q", at, rt, f.Auth))
+			if f.Auth != "admin-fresh" && r[tb.column("Phase")] != "P1" {
+				problems = append(problems, fmt.Sprintf("%s: %s is named here and its auth is %q, not admin-fresh", at, rt, f.Auth))
 			}
+			if f.Audit != "" {
+				events[f.Audit] = true
+			}
+		}
+		want := make([]string, 0, len(events))
+		for e := range events {
+			want = append(want, e)
+		}
+		if got := ticks(r[tb.column("Audit")]); !sameSet(got, want) {
+			problems = append(problems, fmt.Sprintf("%s: the row has audit events {%s} in the spec, its routes declare {%s} in the document", at, show(got), show(want)))
 		}
 	}
 	for key, f := range routes {

@@ -1,6 +1,8 @@
 package apispec_test
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -516,50 +518,136 @@ func TestAuditIsParsedAndChecked(t *testing.T) {
 	}
 }
 
-// p7Tags are the tags of the routes P7 adds to the admin document (p7-admin-ops 4); p7P1Ops are the three routes of P1 that P7 completes with an
-// audit event of their own. Every state-changing operation of either set declares x-ctrlz-audit, and no two declare the same event, so the flow
-// test of X1 ("exactly one audit row of that event") can name the operation from the row. The rest of the console is held by the same rule
-// when package D1 makes X1 cover all phases.
-var (
-	p7Tags  = map[string]bool{"tenants": true, "claims": true, "plans": true, "announcements": true, "feedback": true, "ops": true}
-	p7P1Ops = map[string]bool{"createUser": true, "reissueOneTimePassword": true, "renewInvite": true}
-)
-
-func TestEveryP7MutationDeclaresItsAuditEvent(t *testing.T) {
+// TestEveryAdminMutationDeclaresItsAuditEvent is X1 (p7-admin-ops 13.2) over every tag of the admin document: an operation that is not a read
+// declares the one audit event its flow writes, or is named in apispec.AuditExempt with the reason it cannot. The two are held apart (an
+// operation that does both fails), an event is declared by one operation unless apispec.AuditShared names the operations that share it, and
+// the declared events are the typed events of internal/auth/audit and every typed admin event has a writer: a route, an exemption or the
+// host command. The flow test of internal/adminapi (x1_test.go) holds the real rows to the same table.
+func TestEveryAdminMutationDeclaresItsAuditEvent(t *testing.T) {
 	ops, err := apispec.Parse(api.Admin(), ratelimit.Admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byEvent := map[string]string{}
-	mutations := 0
+	typed := map[string]bool{}
+	for _, ev := range audit.AdminEvents() {
+		typed[ev.Action()] = true
+	}
+	exempt, shared, host := apispec.AuditExempt(), apispec.AuditShared(), apispec.AuditHostSide()
+	byEvent := map[string][]string{}
+	mutations, declared, exemptSeen := 0, 0, map[string]bool{}
+	// X1: every mutation is admin-fresh, and the ones that are not are these seven (p1-auth 10.5: no session yet, or the account is in setup, or
+	// the call is the proof itself) and nothing else. An operation added with auth admin or admin-setup, or an admin-fresh one put in the table
+	// under a false "not admin-fresh" reason, makes the set differ.
+	notFresh := []string{}
 	for _, o := range ops {
-		p7 := p7P1Ops[o.ID]
-		for _, tag := range o.Tags {
-			p7 = p7 || p7Tags[tag]
-		}
-		if !p7 || o.Method == "GET" {
+		if o.Method == "GET" {
+			if o.Audit != "" {
+				t.Errorf("%s is a read and declares %s", o.ID, o.Audit)
+			}
 			continue
 		}
 		mutations++
-		if o.Audit == "" {
-			t.Errorf("%s (%s) changes state and declares no x-ctrlz-audit", o.ID, o.Key())
-			continue
+		if o.Auth != apispec.AdminFresh {
+			notFresh = append(notFresh, o.ID)
 		}
-		if prev, dup := byEvent[o.Audit]; dup {
-			t.Errorf("%s and %s both declare %s", prev, o.ID, o.Audit)
+		ex, isExempt := exempt[o.ID]
+		switch {
+		case o.Audit != "" && isExempt:
+			t.Errorf("%s declares %s and is also exempt (%s): it is one or the other", o.ID, o.Audit, ex.Reason)
+		case o.Audit == "" && !isExempt:
+			t.Errorf("%s (%s) changes state and declares no x-ctrlz-audit and has no exemption", o.ID, o.Key())
+		case isExempt:
+			exemptSeen[o.ID] = true
+			if strings.TrimSpace(ex.Reason) == "" {
+				t.Errorf("the exemption of %s has no reason", o.ID)
+			}
+			for _, a := range ex.Writes {
+				if !typed[a] {
+					t.Errorf("the exemption of %s names %q, which is no typed admin event", o.ID, a)
+				}
+			}
+		default:
+			declared++
+			if !typed[o.Audit] {
+				t.Errorf("%s declares %q, which is no typed admin event of internal/auth/audit", o.ID, o.Audit)
+			}
+			byEvent[o.Audit] = append(byEvent[o.Audit], o.ID)
 		}
-		byEvent[o.Audit] = o.ID
 	}
-	// 22 new mutations of the P7 tags (approve and unapprove of /ip-claims left in P7 B3X), and createUser, reissueOneTimePassword and renewInvite. A route taken out of the document fails here before a page is left calling it.
-	if mutations != 25 {
-		t.Errorf("%d P7 mutations found, want 25", mutations)
+	sort.Strings(notFresh)
+	wantNotFresh := []string{"ackAdminNotices", "adminLogin", "adminLogout", "adminTotpConfirm", "adminTotpFresh", "adminTotpSetup", "changeAdminPassword"}
+	if !slices.Equal(notFresh, wantNotFresh) {
+		t.Errorf("the mutations that are not admin-fresh are %v, X1 allows %v", notFresh, wantNotFresh)
 	}
-	// The events the spec itself names.
-	for want, id := range map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile", "claim.suspend": "suspendIpClaims",
+	for id := range exempt {
+		if !exemptSeen[id] {
+			t.Errorf("the exemption %q matches no mutation of the document", id)
+		}
+	}
+	for ev, ids := range byEvent {
+		sort.Strings(ids)
+		want, isShared := shared[ev]
+		switch {
+		case len(ids) > 1 && !isShared:
+			t.Errorf("%s is declared by %v: an event is declared once unless apispec.AuditShared names the operations", ev, ids)
+		case isShared && !slices.Equal(ids, want):
+			t.Errorf("%s is declared by %v, apispec.AuditShared says %v", ev, ids, want)
+		}
+	}
+	for ev := range shared {
+		if len(byEvent[ev]) < 2 {
+			t.Errorf("apispec.AuditShared lists %s, which fewer than two operations declare", ev)
+		}
+	}
+	// A route taken out of the document fails here before a page is left calling it. The count is 95 mutations: 24 audited by P7, 53 by this
+	// rule, 18 exempt (seven that are not admin-fresh, four that write no row, seven that write one row for each item).
+	if mutations != declared+len(exemptSeen) || mutations < 95 {
+		t.Errorf("%d mutations, %d declared and %d exempt (95 at the last count)", mutations, declared, len(exemptSeen))
+	}
+	// The events the P7 spec itself names.
+	p7 := map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile",
 		"plan.create": "createPlan", "plan.update": "updatePlan", "plan.default": "makeDefaultPlan", "plan.delete": "deletePlan", "tenant.plan_change": "setTenantPlan",
-		"tenant.caps_change": "setTenantEntitlements", "feedback.status": "setFeedbackStatus", "feedback.reply": "replyFeedback"} {
-		if byEvent[want] != id {
-			t.Errorf("%s should declare %s, has %q", id, want, byEvent[want])
+		"tenant.caps_change": "setTenantEntitlements", "feedback.status": "setFeedbackStatus", "feedback.reply": "replyFeedback", "tenant.delete": "deleteTenant"}
+	for want, id := range p7 {
+		if !slices.Equal(byEvent[want], []string{id}) {
+			t.Errorf("%s should be declared by %s alone, has %v", want, id, byEvent[want])
 		}
+	}
+	// The other direction: every typed admin event has a writer.
+	for a := range typed {
+		_, hostSide := host[a]
+		named := len(byEvent[a]) > 0 || hostSide
+		for _, ex := range exempt {
+			named = named || slices.Contains(ex.Writes, a)
+		}
+		if !named {
+			t.Errorf("the admin event %s is declared by no route, named by no exemption and not in apispec.AuditHostSide", a)
+		}
+	}
+	for a := range host {
+		if !typed[a] {
+			t.Errorf("apispec.AuditHostSide names %q, which is no typed admin event", a)
+		}
+		if len(byEvent[a]) > 0 {
+			t.Errorf("%s is host side and also declared by %v", a, byEvent[a])
+		}
+	}
+}
+
+// The rule is judged over what it reads: a document with a mutation that has neither a declaration nor an exemption must not pass. The
+// real document is the evidence above; this pins that Parse hands the mutations over with the field the rule reads.
+func TestAuditDeclarationsAreReadFromTheRealDocument(t *testing.T) {
+	ops, err := apispec.Parse(api.Admin(), ratelimit.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, o := range ops {
+		if o.Method != "GET" && o.Audit != "" {
+			n++
+		}
+	}
+	if n < 77 {
+		t.Errorf("%d operations declare an audit event, want at least 77", n)
 	}
 }

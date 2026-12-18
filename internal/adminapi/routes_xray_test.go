@@ -839,3 +839,20 @@ VALUES ($1, $2, 'auto.example.com', 'domain', 'redirect', 'auto')`, r.env.A.Tena
 		}
 	}
 }
+
+// TestCopyXrayConfigsWritesOneRowForEachConfig holds why copyXrayConfigs is named in apispec.AuditExempt and declares no single event
+// (X1, p7-admin-ops 13.2): a copy of three configurations leaves three xray_config.copy rows, one for each new configuration.
+func TestCopyXrayConfigsWritesOneRowForEachConfig(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	ids := []string{r.xrayCreate(t, b, seedNode1, "multi-a").ID, r.xrayCreate(t, b, seedNode1, "multi-b").ID, r.xrayCreate(t, b, seedNode1, "multi-c").ID}
+	before := r.auditCount(t, "xray_config.copy")
+	var l xrayList
+	b.post(fmt.Sprintf("/nodes/%s/xray-configs:copy", seedNode1), map[string]any{"to_node_id": seedNode2, "ids": ids}).want(201, "").json(&l)
+	if len(l.Items) != len(ids) {
+		t.Fatalf("copied %d configs, want %d", len(l.Items), len(ids))
+	}
+	if n := r.auditCount(t, "xray_config.copy") - before; n != len(ids) {
+		t.Errorf("a copy of %d configs left %d xray_config.copy rows, want one for each", len(ids), n)
+	}
+}

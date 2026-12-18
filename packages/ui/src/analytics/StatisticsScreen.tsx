@@ -26,6 +26,7 @@ import {MiniSelect} from "../profiles/rules/MiniSelect.tsx";
 import {kpiTiles, seriesPoints, stepMs} from "./adapt.ts";
 import {CategoriesCard} from "./CategoriesCard.tsx";
 import {KpiRow} from "./KpiRow.tsx";
+import {MaintenanceNotice} from "./MaintenanceNotice.tsx";
 import {CustomRangeDialog, CustomShown, RangeSelect} from "./RangeControls.tsx";
 import {RefineChips} from "./RefineChips.tsx";
 import {SecurityOverview} from "./SecurityOverview.tsx";
@@ -130,6 +131,7 @@ export function StatisticsScreen() {
 
         <RefineChips chips={view.chips} onRemove={view.unrefine} onClear={view.clear} />
 
+        <MaintenanceNotice notice={status.data?.maintenance} testId="stats-admin-maintenance" />
         {maintenance ? (
           <Alert status="warning" data-testid="stats-maintenance">
             <Alert.Indicator />

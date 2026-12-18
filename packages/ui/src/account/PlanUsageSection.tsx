@@ -3,6 +3,7 @@
 import {useAccountPlan, type PlanLimit} from "@ctrlz/api-client/hooks/plan.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {useTranslations} from "next-intl";
+import {useEffect, useRef} from "react";
 
 import {SectionError} from "../feedback/SectionError.tsx";
 import {LoadingBlock} from "../forms/LoadingBlock.tsx";
@@ -17,8 +18,14 @@ import {AccountSection} from "./AccountSection.tsx";
 export function PlanUsageSection() {
   const t = useTranslations("account");
   const plan = useAccountPlan();
+  const anchor = useRef<HTMLDivElement>(null);
+  // The browser scrolls to `#plan` when the page is drawn, but this section exists only once the session has answered, so a link that opens Account
+  // cold (the link of a 422 `exceeded`) would otherwise land at the top. Once, when the section appears with the fragment in the address.
+  useEffect(() => {
+    if (window.location.hash === "#plan") anchor.current?.scrollIntoView({block: "start"});
+  }, []);
   return (
-    <div id="plan">
+    <div id="plan" ref={anchor} className="scroll-mt-4">
       <AccountSection id="plan-usage" title={t("plan.title")} busy={plan.isPending}>
         {plan.isPending ? (
           <LoadingBlock rows={3} />

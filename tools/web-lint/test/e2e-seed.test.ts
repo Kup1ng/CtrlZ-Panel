@@ -3,7 +3,7 @@ import {fileURLToPath} from "node:url";
 
 import {describe, expect, it} from "vitest";
 
-import {base32Decode, COMPOSE_FILES, composeArgs, describeRun, generatePassword, generatePhone, PROJECT, readContainerFile, readerImage, stepOf, totp} from "../../../scripts/e2e-seed.mjs";
+import {base32Decode, COMPOSE_FILES, composeArgs, describeRun, generatePassword, generatePhone, PROJECT, readContainerFile, readerImage, SMS_TEMPLATES, stepOf, totp} from "../../../scripts/e2e-seed.mjs";
 
 // The parts of scripts/e2e-seed.mjs that run without Docker. The rest of that script (the bootstrap
 // container, Caddy's CA, the HTTPS calls) has not been executed: it is listed in deferred_runs.
@@ -123,5 +123,16 @@ describe("readContainerFile", () => {
   it("takes the reader image from the digest-pinned literal of caddy-init in the Compose file", () => {
     const compose = readFileSync(fileURLToPath(new URL("../../../deploy/compose/docker-compose.yml", import.meta.url)), "utf8");
     expect(readerImage(compose)).toMatch(/^busybox:[0-9.]+@sha256:[0-9a-f]{64}$/);
+  });
+});
+
+// The noop gateway needs a mapping for every key the router can send, or the text is retried for ever (D1 group d: a deletion and a reset by an administrator
+// send two notices the seed did not map). The keys are read from the Go file, so a template added there that the seed does not map fails here and not on a stack run.
+describe("the SMS templates of the seed", () => {
+  it("are every template of internal/sms/templates.go", () => {
+    const go = readFileSync(fileURLToPath(new URL("../../../internal/sms/templates.go", import.meta.url)), "utf8");
+    const keys = [...go.matchAll(/^\s*Template\w+\s*=\s*"([a-z_]+)"/gm)].map((m) => m[1]!);
+    expect(keys.length).toBeGreaterThanOrEqual(8);
+    expect(SMS_TEMPLATES.map(([key]) => key).sort()).toEqual([...keys].sort());
   });
 });

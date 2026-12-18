@@ -6,7 +6,9 @@ const row = (over: Partial<Parameters<typeof canSuspend>[0]> = {}) => ({state: "
 
 describe("which act a claim row offers", () => {
   it("suspends a live claim and lifts a suspended one", () => {
-    for (const state of ["active", "grace", "pending_proof"] as const) expect([canSuspend(row({state})), canLift(row({state}))]).toEqual([true, false]);
+    expect([canSuspend(row({state: "active"})), canLift(row({state: "active"}))]).toEqual([true, false]);
+    // The two states the contract still names cannot be held since D82, and the API would refuse them, so the page does not offer them.
+    for (const state of ["grace", "pending_proof"] as const) expect([canSuspend(row({state})), canLift(row({state}))]).toEqual([false, false]);
     expect([canSuspend(row({state: "suspended"})), canLift(row({state: "suspended"}))]).toEqual([false, true]);
     expect(canSuspend(row({state: "released"}))).toBe(false);
   });

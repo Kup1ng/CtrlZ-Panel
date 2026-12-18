@@ -224,7 +224,7 @@ func TestSpecFactTables(t *testing.T) {
 	p7 := p7Tables(t)
 	run("routes-admin-p7", compareP7Routes(p7["routes-admin-p7"], p7AdminRoutes(t)))
 	run("routes-tenant-p7", compareRoutes(p7["routes-tenant-p7"], p7TenantRoutes(t)))
-	run("admin-fresh", compareFresh(tables["admin-fresh"], adminRoutes(t)))
+	run("admin-fresh", compareFresh(tables["admin-fresh"], adminRoutes(t), allAdminRoutes(t)))
 	ix := buildTestIndex(t)
 	run("coverage", compareCoverage(tables["coverage"], ix))
 	run("test-names", compareTestNames(lines, ix))
@@ -355,7 +355,19 @@ func TestSpecFactsCanFail(t *testing.T) {
 
 	// The admin-fresh set.
 	af := tables["admin-fresh"]
-	expectFail("a fresh route dropped from the list", compareFresh(edit(af, rowOf(af, 0, "Registration switch"), af.column("Route"), ""), adminRoutesNow))
+	allNow := allAdminRoutes(t)
+	// The Audit column (p7-admin-ops 13.2 X1): an event dropped from a row, one added to a row with no route, and an event the document changed.
+	expectFail("an audit event dropped from a fresh row", compareFresh(edit(af, rowOf(af, 0, "Registration switch"), af.column("Audit"), ""), adminRoutesNow, allNow))
+	expectFail("an audit event named by a row with no route", compareFresh(edit(af, rowOf(af, 0, "Restore"), af.column("Audit"), "`plan.update`"), adminRoutesNow, allNow))
+	reaudited := map[string]routeFact{}
+	for k, v := range allNow {
+		reaudited[k] = v
+	}
+	au := reaudited["PUT /settings/registration"]
+	au.Audit = "plan.update"
+	reaudited["PUT /settings/registration"] = au
+	expectFail("an audit event changed in the document", compareFresh(af, adminRoutesNow, reaudited))
+	expectFail("a fresh route dropped from the list", compareFresh(edit(af, rowOf(af, 0, "Registration switch"), af.column("Route"), ""), adminRoutesNow, allNow))
 	downgraded := map[string]routeFact{}
 	for k, v := range adminRoutesNow {
 		downgraded[k] = v
@@ -363,7 +375,7 @@ func TestSpecFactsCanFail(t *testing.T) {
 	f := downgraded["PUT /settings/registration"]
 	f.Auth = "admin"
 	downgraded["PUT /settings/registration"] = f
-	expectFail("a route downgraded in the document", compareFresh(af, downgraded))
+	expectFail("a route downgraded in the document", compareFresh(af, downgraded, allNow))
 	upgraded := map[string]routeFact{}
 	for k, v := range adminRoutesNow {
 		upgraded[k] = v
@@ -371,7 +383,7 @@ func TestSpecFactsCanFail(t *testing.T) {
 	g := upgraded["GET /alerts"]
 	g.Auth = "admin-fresh"
 	upgraded["GET /alerts"] = g
-	expectFail("a route upgraded in the document", compareFresh(af, upgraded))
+	expectFail("a route upgraded in the document", compareFresh(af, upgraded, allNow))
 
 	// The definer functions (db-r5-4).
 	ft := tables["functions"]

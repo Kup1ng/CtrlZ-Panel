@@ -183,7 +183,7 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
       const onlyHeld = call.query.get("held") === "true";
       const erasing = call.query.get("erasing") === "true";
       const sort = call.query.get("sort") ?? "created_desc";
-      if (q && !/^[0-9+\-\s()]+$/.test(q) && !/^[0-9a-f-]{36}$/i.test(q)) return fail(400, "validation_failed");
+      if (q && !/^[0-9+\-\s()]+$/.test(q) && !/^[0-9a-f-]{36}$/i.test(q)) return fail(422, "validation_failed", {fields: [{name: "q", code: "invalid"}]});
       const rows = state.tenants
         .filter((t) => {
           if (q && !(digits(t.phone_e164).includes(digits(q)) || t.tenant_id === q || t.user_id === q)) return false;
@@ -201,7 +201,8 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
     // A user made by the admin: the plan is the one named in the body, and the default plan when the body has none (the API picks it itself).
     "POST /users": write("POST /users", (call) => {
       const body = call.body as {phone: string; locale: "fa" | "en"; plan_id?: string};
-      if (!/^(\+98|0)9\d{9}$/.test(body.phone)) return fail(422, "validation_failed", {fields: [{name: "phone", code: "invalid_phone"}]});
+      // The API names a number it cannot read by the top-level code, not by a field (routes_users.go, errInvalidPhone).
+      if (!/^(\+98|0)9\d{9}$/.test(body.phone)) return fail(422, "invalid_phone");
       const chosen = body.plan_id === undefined ? state.plans.find((p) => p.is_default) : plan(body.plan_id);
       if (!chosen) return fail(404, "not_found");
       const phone = "+98" + body.phone.replace(/^(\+98|0)/, "");
@@ -383,6 +384,25 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
         call,
       );
     },
+    "POST /invites": write("POST /invites", (call) => {
+      const body = call.body as {phone: string; locale?: "fa" | "en"; ttl_hours?: number};
+      if (!/^(\+98|0)9\d{9}$/.test(body.phone)) return fail(422, "invalid_phone");
+      const hours = body.ttl_hours ?? 72;
+      if (!Number.isInteger(hours) || hours < 1 || hours > 720) return fail(422, "validation_failed", {fields: [{name: "ttl_hours", code: "out_of_range"}]});
+      const phone = "+98" + body.phone.replace(/^(\+98|0)/, "");
+      if (state.tenants.some((t) => t.phone_e164 === phone)) return fail(409, "phone_unavailable");
+      const made: InviteRow = {id: p7Id(), phone_e164: phone, locale: body.locale ?? "fa", state: "pending", created_at: new Date().toISOString(), expires_at: new Date(Date.now() + hours * 3_600_000).toISOString()};
+      state.invites.unshift(made);
+      // The link is in this answer and in no list, and it ends in a fragment that never reaches a server.
+      return ok({id: made.id, link: "https://panel.example.ir/invite#created-fixture"}, 201);
+    }),
+    "DELETE /invites/{id}": write("DELETE /invites/{id}", (call) => {
+      const row = state.invites.find((i) => i.id === seg(call, 2));
+      // A used or revoked invite is not revoked again: the route answers 404 for it, as for one that is not there (InviteRevoke affects no row).
+      if (!row || row.state === "used" || row.state === "revoked") return fail(404, "not_found");
+      row.state = "revoked";
+      return {status: 204};
+    }),
     "POST /invites/{id}:renew": write("POST /invites/{id}:renew", (call) => {
       const row = state.invites.find((i) => i.id === seg(call, 2));
       if (!row) return fail(404, "not_found");
@@ -414,12 +434,13 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
     }),
     "POST /ip-claims:suspend": write("POST /ip-claims:suspend", (call) => {
       const items = (call.body as {items: {tenant_id: string; claim_id: string}[]}).items;
-      if (items.length < 1 || items.length > 200) return fail(422, "validation_failed", {fields: [{name: "items", code: "count"}]});
+      // One to 200 items is the schema's, so the validator answers 400 `bad_request` before the handler runs.
+      if (items.length < 1 || items.length > 200) return fail(400, "bad_request");
       return ok({
         results: items.map((item) => {
           const claim = state.claims.find((c) => c.id === item.claim_id && c.tenant_id === item.tenant_id);
           if (!claim) return {...item, outcome: "not_found" as const};
-          if (!["active", "grace", "pending_proof"].includes(claim.state)) return {...item, outcome: "claim_state" as const};
+          if (claim.state !== "active") return {...item, outcome: "claim_state" as const};
           claim.state = "suspended";
           return {...item, outcome: "suspended" as const};
         }),
@@ -481,7 +502,7 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
       if (body.audience === "plan" && !plan(body.plan_id ?? "")) return fail(404, "not_found");
       if (body.audience === "tenant" && !tenant(body.tenant_id ?? "")) return fail(404, "not_found");
       const start = Date.parse(body.starts_at);
-      if (start > Date.now() + 365 * DAY_MS) return fail(422, "validation_failed", {fields: [{name: "starts_at", code: "range"}]});
+      if (start > Date.now() + 365 * DAY_MS) return fail(422, "validation_failed", {fields: [{name: "starts_at", code: "too_far"}]});
       const now = new Date().toISOString();
       const made: AdminAnnouncement = {...body, id: p7Id(), state: start > Date.now() ? "scheduled" : "live", created_at: now, updated_at: now};
       state.announcements.unshift(made);
@@ -510,7 +531,7 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
     "GET /settings/maintenance": () => ok(state.maintenance),
     "PUT /settings/maintenance": write("PUT /settings/maintenance", (call) => {
       const body = call.body as {analytics: boolean; text_fa?: string; text_en?: string; until?: string};
-      if (body.until && Date.parse(body.until) > Date.now() + 7 * DAY_MS) return fail(422, "validation_failed", {fields: [{name: "until", code: "range"}]});
+      if (body.until && Date.parse(body.until) > Date.now() + 7 * DAY_MS) return fail(422, "validation_failed", {fields: [{name: "until", code: "too_far_week"}]});
       const ended = body.until !== undefined && Date.parse(body.until) <= Date.now();
       state.maintenance = {...body, active: body.analytics && !ended, updated_at: new Date().toISOString()};
       return ok(state.maintenance);

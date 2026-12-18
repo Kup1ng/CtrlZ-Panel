@@ -624,3 +624,7 @@ func functionFacts(t *testing.T) []functionFact {
 	}
 	return out
 }
+
+// allAdminRoutes is every operation of the admin document, the P7 and nodes routes too, which adminRoutes leaves to their own tables. The
+// Audit column of AUTH 10.5 is read against it.
+func allAdminRoutes(t *testing.T) map[string]routeFact { return routeFacts(t, api.Admin()) }

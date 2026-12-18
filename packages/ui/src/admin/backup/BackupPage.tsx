@@ -66,6 +66,15 @@ function BackupBody({view}: {view: BackupView}) {
           {view.status_at ? <span className="text-muted text-xs">{t("backup.readAt", {when: format.relative(view.status_at)})}</span> : null}
         </p>
         <p className="text-sm">{t(`backup.state.${view.state}Text`)}</p>
+        {/* A restore is a root act on the server (9.6). While one is open the minute run writes segments and its status row only (9.13 item 4), so the numbers below are older than they look. */}
+        {view.restore_open ? (
+          <Alert status="warning" data-testid="backup-restore-open">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{t("backup.restoreOpen")}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
         {view.problems.length > 0 ? (
           <ul className="flex flex-wrap gap-1.5" aria-label={t("backup.problems")} data-testid="backup-problems">
             {view.problems.map((p) => (

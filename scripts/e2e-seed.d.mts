@@ -13,3 +13,4 @@ export function readContainerFile(
   name: string,
   options?: {read?: (path: string) => string; run?: (dir: string, name: string, image: string) => string; image?: string},
 ): string;
+export const SMS_TEMPLATES: [string, string[]][];

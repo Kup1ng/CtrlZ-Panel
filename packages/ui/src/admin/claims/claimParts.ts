@@ -5,8 +5,10 @@ import type {AdminIpClaim} from "@ctrlz/api-client/admin/hooks/claims.ts";
 
 type Row = Pick<AdminIpClaim, "state">;
 
+// Only an `active` claim: since migration 0107 (D82) a claim is `active`, `suspended` or `released`, and the API refuses any other state with `claim_state`. The
+// contract still lists `pending_proof` and `grace`, which no row can hold now.
 export function canSuspend(row: Row): boolean {
-  return row.state === "active" || row.state === "grace" || row.state === "pending_proof";
+  return row.state === "active";
 }
 
 export function canLift(row: Row): boolean {

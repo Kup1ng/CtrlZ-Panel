@@ -23,6 +23,7 @@ import {useErrorText} from "../../feedback/errorText.ts";
 import {useDebouncedValue} from "../../hooks/useDebouncedValue.ts";
 import {MiniSelect} from "../../profiles/rules/MiniSelect.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {MaintenanceNotice} from "../MaintenanceNotice.tsx";
 import {CustomRangeDialog, CustomShown} from "../RangeControls.tsx";
 import {ReportDialog, type ReportContext} from "../ReportDialog.tsx";
 import {PartialBadge} from "../StatCard.tsx";
@@ -304,6 +305,7 @@ export function ActivityLogScreen() {
           </div>
         </div>
 
+        <MaintenanceNotice notice={status.data?.maintenance} testId="log-admin-maintenance" />
         {maintenance ? (
           <Alert status="warning" data-testid="log-maintenance-banner">
             <Alert.Indicator />

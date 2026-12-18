@@ -1,5 +1,6 @@
 "use client";
 
+import {useAnalyticsStatus} from "@ctrlz/api-client/hooks/analytics.ts";
 import {useEndpoints, type Endpoint} from "@ctrlz/api-client/hooks/endpoints.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Input, Label, TextField, FieldError, Description} from "@heroui/react";
@@ -18,6 +19,7 @@ import {NO_MANAGER} from "../../forms/noAutofill.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {useApiForm} from "../../forms/useApiForm.ts";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {MaintenanceNotice} from "../MaintenanceNotice.tsx";
 import {DomainTestOutput} from "./DomainTestOutput.tsx";
 import {EndpointPicker} from "./EndpointPicker.tsx";
 import {useDomainTestRun} from "./useDomainTestRun.ts";
@@ -37,6 +39,8 @@ export function DomainTestScreen() {
   const e = useTranslations("errors");
 
   const all = useEndpoints({sort: "name"});
+  // The admin's maintenance banner (p7-admin-ops 8.3). The status route is Postgres alone, so it answers when the test itself cannot.
+  const status = useAnalyticsStatus();
   const [chosen, setChosen] = useState<Endpoint | null>(null);
   const [domain, setDomain] = useState("");
   const [client, setClient] = useState("");
@@ -72,6 +76,7 @@ export function DomainTestScreen() {
     return (
       <div data-screen="domain-test">
         {header}
+        <MaintenanceNotice notice={status.data?.maintenance} testId="test-admin-maintenance" />
         <SectionEmpty
           icon="endpoints"
           title={t("domainTest.noEndpoints.title")}
@@ -90,6 +95,7 @@ export function DomainTestScreen() {
     <div data-screen="domain-test">
       {header}
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 pb-8">
+        <MaintenanceNotice notice={status.data?.maintenance} testId="test-admin-maintenance" />
         <section aria-label={t("domainTest.form.label")} className="bg-surface flex flex-col gap-4 rounded-(--radius-box) p-4 shadow-surface sm:p-5">
           {all.isError && !all.data ? (
             <SectionError error={all.error} onRetry={() => void all.refetch()} />

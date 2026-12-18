@@ -3,7 +3,7 @@ import {NextIntlClientProvider} from "next-intl";
 import type {ReactNode} from "react";
 import {renderToString} from "react-dom/server";
 import {I18nProvider} from "react-aria-components";
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 
 import {ApiError} from "@ctrlz/api-client/errors.ts";
 import {accountKeys} from "@ctrlz/api-client/hooks/profileKeys.ts";
@@ -18,6 +18,9 @@ import {DateTimePicker} from "../calendar/DateTimePicker.tsx";
 import {CapacityNotice} from "../feedback/CapacityNotice.tsx";
 import {CardGrid, ItemTile} from "./CardGrid.tsx";
 import {TechCopyRow} from "./TechCopyRow.tsx";
+
+// The notice links to Account, and the link of next-intl needs the router of a running page.
+vi.mock("@ctrlz/i18n/navigation.ts", () => ({Link: ({href, children}: {href: string; children: unknown}) => <a href={href}>{children as never}</a>}));
 
 const messagesOf = (locale: "en" | "fa") => (locale === "en" ? {common: commonEn, errors: errorsEn, rules: rulesEn} : {common: commonFa, errors: errorsFa, rules: rulesFa});
 
@@ -80,6 +83,17 @@ describe("CapacityNotice", () => {
   it("names the limit that was reached", () => {
     expect(render(<CapacityNotice error={over("max_profiles")} />)).toContain("You have reached the limit of profiles.");
     expect(render(<CapacityNotice error={over("max_brand_new")} />)).toContain("this section");
+  });
+
+  it("links the limits of the plan to Plan and usage in Account, and no other", () => {
+    for (const name of ["max_profiles", "max_endpoints", "max_authorized_ips", "max_api_tokens", "max_ip_claims", "max_rules_per_request"]) {
+      const html = render(<CapacityNotice error={over(name)} />);
+      expect(html, name).toContain('href="/preferences/account#plan"');
+      expect(html, name).toContain("See your plan and usage");
+    }
+    // A constant of the API has no row in Plan and usage, and an unknown name is not a plan limit.
+    for (const name of ["lock_passwords", "max_endpoint_groups", "max_brand_new"]) expect(render(<CapacityNotice error={over(name)} />), name).not.toContain("#plan");
+    expect(render(<CapacityNotice error={over("max_profiles")} />, "fa")).toContain("مشاهده طرح و مصرف");
   });
 
   it("adds the number when the account's limits are known, in the person's digits", () => {

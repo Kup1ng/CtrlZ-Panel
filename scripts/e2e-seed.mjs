@@ -89,6 +89,23 @@ export function generatePassword() {
 /** An Iranian mobile number in the local form, random per run: no SMS leaves the stack (`noop`). */
 export const generatePhone = () => `0912${String(randomInt(0, 10_000_000)).padStart(7, "0")}`;
 
+/**
+ * The keys of internal/sms/templates.go with the parameter names the noop gateway is given. An invite is never texted (D67), so there is no `invite` key: the admin
+ * API answers 404 for it. account_exists and the notices carry no value, so they map no parameter name. The two notices of an administrator's act (notice_admin_reset
+ * and notice_admin_delete) are here because the stack specs of the P7 pages delete and reset accounts, and the router retries for ever a text whose template has no
+ * mapping.
+ */
+export const SMS_TEMPLATES = [
+  ["otp", ["code"]],
+  ["otp_reset", ["code"]],
+  ["otp_phone", ["code"]],
+  ["account_exists", []],
+  ["notice_passkey", []],
+  ["notice_recovery", []],
+  ["notice_admin_reset", []],
+  ["notice_admin_delete", []],
+];
+
 /** The argument vector of one `docker compose` call: the project, the env file of the stack, the files, then `args`. */
 export function composeArgs(args, {envFile} = {}) {
   const files = COMPOSE_FILES.flatMap((f) => ["-f", join(composeDir, f)]);
@@ -276,10 +293,8 @@ async function seed(out, envFile) {
     // The router sends nothing for a template the gateway has no mapping for (code no_template, the worker logs it and the message is
     // retried for ever), noop included, so every flow that sends a text needs its mapping. Both locales: the router falls back to the
     // other one, but a test that asks for either must not depend on that. The ids and names are placeholders that only noop sees.
-    // The keys are the ones of internal/sms/templates.go. An invite is never texted (D67), so there is no `invite` key: the admin API
-    // answers 404 for it. account_exists and the two security notices of Question 19 carry no value, so they map no parameter name.
-    const templates = [["otp", ["code"]], ["otp_reset", ["code"]], ["otp_phone", ["code"]], ["account_exists", []], ["notice_passkey", []], ["notice_recovery", []]];
-    for (const [key, params] of templates) {
+    // The keys are the ones of internal/sms/templates.go (SMS_TEMPLATES above, held against that file by tools/web-lint/test/e2e-seed.test.ts).
+    for (const [key, params] of SMS_TEMPLATES) {
       for (const locale of ["fa", "en"]) {
         await expectStatus(`sms template ${key}/${locale}`, await admin.call("PUT", `/sms/gateways/noop/templates/${key}/${locale}`, {provider_template_id: "1", param_names: params}), 200);
       }

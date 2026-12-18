@@ -167,7 +167,7 @@ export function claimFixture(over: Partial<AdminIpClaim> = {}): AdminIpClaim {
     tenant_phone_e164: "+989120001001",
     endpoint_id: "00000000-0000-4000-8000-0000000a2001",
     cidr: "203.0.113.0/24",
-    state: "pending_proof",
+    state: "active",
     source: "manual",
     approved_by_admin: false,
     overlaps: false,

@@ -1,15 +1,16 @@
 "use client";
 
 import {Alert, Button, buttonVariants, CloseButton} from "@heroui/react";
-import {isAnnouncementLive, useAnnouncementFeed, useAnnouncementNow, useMarkAnnouncementRead} from "@ctrlz/api-client/hooks/announcements.ts";
+import {useAnnouncementFeed, useAnnouncementNow, useMarkAnnouncementRead} from "@ctrlz/api-client/hooks/announcements.ts";
 import {usePublicConfig} from "@ctrlz/api-client/hooks/config.ts";
 import {useSession} from "@ctrlz/api-client/hooks/me.ts";
 import {useMarkNotificationRead, useNotificationFeed} from "@ctrlz/api-client/hooks/notifications.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
-import {useTranslations} from "next-intl";
+import {useLocale, useTranslations} from "next-intl";
 import {useEffect, useRef, useState, useSyncExternalStore} from "react";
 
+import {announcementBannerStatus, announcementBody, announcementTitle, bannerAnnouncements} from "./announcementText.ts";
 import {useNoticeText} from "./noticeText.ts";
 import {announceRowLink, securityActions, type SecurityActionId} from "./securityNotice.ts";
 import {useAdminBanners} from "./useAdminBanners.ts";
@@ -32,6 +33,8 @@ export type ShellBanner = {
   text?: string;
   /** The text is written by a person in an unknown language (announcements), so it picks its own direction. */
   textAuto?: boolean;
+  /** The same for the title, which an announcement also has from its admin. */
+  titleAuto?: boolean;
   /** Absent means the banner cannot be dismissed (offline goes by itself). */
   onDismiss?: () => void;
   /** Internal links under the text (a security notice sends the person to the password and the sessions). Addresses are checked before they get here. */
@@ -60,6 +63,7 @@ function subscribeOnline(cb: () => void) {
 function useServerBanners(): ShellBanner[] {
   const t = useTranslations("shell");
   const e = useTranslations("errors");
+  const locale = useLocale();
   const {status, me} = useSession();
   // This is the one place that loads further pages by itself (see useNotificationFeed): a flood of notices must not hide an unread security notice on a page nobody asks for, up to the cap (past it the banners say that more is unread).
   const notifications = useNotificationFeed({autoPage: true});
@@ -113,11 +117,19 @@ function useServerBanners(): ShellBanner[] {
     out.push({id: `n:${n.id}`, status: "danger", title, text: known ? body : undefined, onDismiss: () => readNotification(n.id)});
   }
 
-  const live = announcements.items
-    .filter((a) => !a.read && isAnnouncementLive(a, now))
-    .sort((a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at));
-  for (const a of live) {
-    out.push({id: `a:${a.id}`, status: "accent", title: t("bell.announcement"), text: a.body, textAuto: true, onDismiss: () => readAnnouncement(a.id)});
+  // Only an announcement the admin made a banner of (p7-admin-ops 8.1); the others are in the bell. A row with no flag predates it and was always a banner.
+  for (const a of bannerAnnouncements(announcements.items, now)) {
+    const texts = {title: a.title, titleEn: a.title_en, body: a.body, bodyEn: a.body_en};
+    out.push({
+      id: `a:${a.id}`,
+      status: announcementBannerStatus(a),
+      title: announcementTitle(texts, locale) ?? t("bell.announcement"),
+      text: announcementBody(texts, locale),
+      textAuto: true,
+      // The title is the admin's words as well, so it picks its own direction.
+      titleAuto: true,
+      onDismiss: () => readAnnouncement(a.id),
+    });
   }
 
   if (noPassword && config.data?.sms_available === false) {
@@ -180,7 +192,9 @@ function BannerList({banners}: {banners: ShellBanner[]}) {
           <Alert.Indicator />
           {/* min-w-0: a flex item cannot shrink below its content, and an announcement can hold a URL with no break in it. */}
           <Alert.Content className="min-w-0">
-            <Alert.Title className="[overflow-wrap:anywhere]">{b.title}</Alert.Title>
+            <Alert.Title dir={b.titleAuto ? "auto" : undefined} className="[overflow-wrap:anywhere]">
+              {b.title}
+            </Alert.Title>
             {b.text ? (
               <Alert.Description
                 dir={b.textAuto ? "auto" : undefined}

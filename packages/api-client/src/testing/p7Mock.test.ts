@@ -52,7 +52,7 @@ describe("the P7 mock", () => {
     const mock = createP7Mock({tenants: [tenantFixture(), tenantFixture({tenant_id: TENANT_B, phone_e164: "+989350002002"})]});
     const list = (q: string) => run(mock, "GET /users", call("GET", "/users", {query: new URLSearchParams({q})})) as {body: {items: unknown[]}};
     expect(list("9350").body.items).toHaveLength(1);
-    expect(status(list("hello"))).toBe(400);
+    expect(status(list("hello"))).toBe(422);
   });
 
   it("makes a user on the default plan when the body names none, and on the named plan otherwise", () => {
@@ -66,6 +66,31 @@ describe("the P7 mock", () => {
     expect(mock.state.tenants.find((t) => t.tenant_id === second.body.tenant_id)?.plan_id).toBe(other.id);
     expect(code(create({phone: "09121110002", locale: "fa"}))).toBe("phone_unavailable");
     expect(mock.state.writes).toEqual(["POST /users", "POST /users"]);
+  });
+
+  it("answers an unreadable number with the code invalid_phone, as the API does, and a number that has an account with phone_unavailable", () => {
+    const mock = createP7Mock();
+    const create = (body: Record<string, unknown>) => run(mock, "POST /users", call("POST", "/users", {body}));
+    expect(code(create({phone: "12345", locale: "fa"}))).toBe("invalid_phone");
+    const invite = (body: Record<string, unknown>) => run(mock, "POST /invites", call("POST", "/invites", {body}));
+    expect(code(invite({phone: "12345", ttl_hours: 72}))).toBe("invalid_phone");
+    expect(code(invite({phone: "09120001001", ttl_hours: 72}))).toBe("phone_unavailable");
+    expect(code(invite({phone: "09121110009", ttl_hours: 721}))).toBe("validation_failed");
+    expect(mock.state.writes).toEqual([]);
+  });
+
+  it("makes an invite whose link is in the answer only, and revokes it once", () => {
+    const mock = createP7Mock();
+    const made = run(mock, "POST /invites", call("POST", "/invites", {body: {phone: "09121110009", ttl_hours: 72}})) as {status: number; body: {id: string; link: string}};
+    expect(made.status).toBe(201);
+    expect(made.body.link).toContain("/invite#");
+    const list = run(mock, "GET /invites", call("GET", "/invites")) as {body: {items: Record<string, unknown>[]}};
+    expect(list.body.items.map((i) => i.id)).toContain(made.body.id);
+    expect(JSON.stringify(list.body)).not.toContain("/invite#");
+    const revoke = () => run(mock, "DELETE /invites/{id}", call("DELETE", `/invites/${made.body.id}`));
+    expect(status(revoke())).toBe(204);
+    expect(status(revoke())).toBe(404);
+    expect(mock.state.invites.find((i) => i.id === made.body.id)?.state).toBe("revoked");
   });
 
   it("shows the effective limit of a tenant with an override, and a plan write moves no account row", () => {

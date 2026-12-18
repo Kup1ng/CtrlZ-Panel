@@ -56,6 +56,25 @@ export function exceededCap(error: unknown): {name: KnownCap | "other"; field: F
   return {name: KNOWN.has(bare) ? (bare as KnownCap) : "other", field};
 }
 
+// The limits that Account shows under "Plan and usage" (p7-admin-ops 7.4, `GET /account/plan`). The other caps above are constants of the API with no row there,
+// so a link to the plan page for one of them would lead to a page that does not mention it.
+const PLAN_CAPS: ReadonlySet<string> = new Set<LimitName>([
+  "max_profiles",
+  "max_endpoints",
+  "max_clients_per_endpoint",
+  "max_authorized_ips",
+  "max_api_tokens",
+  "max_rules_per_request",
+  "max_rules_per_profile",
+  "max_wildcards_per_profile",
+  "max_realtime_sessions",
+  "max_publishes_per_hour",
+  "max_ip_claims",
+]);
+
+/** Whether the limit a 422 named is one of the plan's eleven, which Account explains at `/preferences/account#plan`. */
+export const isPlanCap = (name: string): boolean => PLAN_CAPS.has(name);
+
 /** The number of a cap if `Limits` holds it. */
 export function capOf(limits: Limits | undefined, name: KnownCap | "other"): number | undefined {
   return limits && name !== "other" && name in limits ? limits[name as LimitName] : undefined;
