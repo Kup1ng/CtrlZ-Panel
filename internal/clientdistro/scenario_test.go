@@ -1,0 +1,490 @@
+package clientdistro
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestLinuxScriptOnADistribution is spec p7-admin-ops 13.8 (T-367): the real scripts/client/ctrlz-linux.sh on a real
+// distribution, in a container with systemd as process 1, against the lab of lab_test.go. One job runs it per
+// distribution (CTRLZ_DISTRO_ID), after scripts/client/distro/host-setup.sh as root and with the image of the row pulled by
+// digest (CTRLZ_DISTRO_IMAGE).
+//
+// What each scenario guards, in the words of the spec:
+//
+//	main address first         the primary node takes every query while it is healthy; the fallback none
+//	no query on the plain one  not one query reaches a plain server, in a good run, a failover, a stop or a refusal
+//	resolution ends            with both encrypted services stopped (the plain port still answering) every query fails
+//	files of before            after uninstall, and after a failed install undoes itself, the footprint is the one of
+//	                           before the script ran, /etc/resolv.conf and the trust store included
+//	wrong certificate          a certificate of an unknown authority, one for another name, and a good one whose CA the
+//	                           machine was not told to trust, are each refused before any query is sent
+//
+// The skip below is the by-design one of a shard that has no Docker: shardrun lists this test, with CTRLZ_DISTRO_TEST=1
+// turning the rule off in the job that must not skip it.
+func TestLinuxScriptOnADistribution(t *testing.T) {
+	if os.Getenv("CTRLZ_DISTRO_TEST") != "1" {
+		t.Skip("CTRLZ_DISTRO_TEST is not 1: this test boots a systemd container of a distribution, so only the job distro runs it")
+	}
+	// The boot and the install each wait up to 15 minutes and six scenarios follow, so go test's default of 10 minutes
+	// would end the run with a bare panic that names no scenario. Say what the job must set instead.
+	if dl, ok := t.Deadline(); ok && time.Until(dl) < minDistroBudget {
+		t.Fatalf("this test needs go test -timeout %s or more (the job distro sets it), and the deadline is in %s", minDistroBudget*3/2, time.Until(dl).Round(time.Second))
+	}
+	d := distroByID(t, os.Getenv("CTRLZ_DISTRO_ID"))
+	image := imageFor(t, d)
+	primary, fallback := getenvDefault("CTRLZ_DISTRO_PRIMARY", defaultPrimary), getenvDefault("CTRLZ_DISTRO_FALLBACK", defaultFallback)
+	l := startLab(t, labConfig{
+		Zone: labZone, Host: labHost, Addr: [2]string{primary, fallback}, Listen: [2]string{primary, fallback},
+		DoTPort: 853, DoHPort: 443, PlainPort: 53, Token: randomHex(t, 16),
+	})
+
+	m := startMachine(t, d, image)
+	m.prepare(d)
+	m.reach(l.cfg.Addr)
+	m.put(filepath.Join(repoRoot(t), "scripts", "client", "ctrlz-linux.sh"), "/root/ctrlz-linux.sh", "644")
+	m.putData("/root/code-dot.txt", "600", []byte(l.setupCode(false)+"\n"))
+	m.putData("/root/code-doh.txt", "600", []byte(l.setupCode(true)+"\n"))
+
+	e := &env{t: t, d: d, m: m, lab: l}
+	e.before = e.snapshot()
+	e.version = strings.TrimSpace(m.run(time.Minute, "dnscrypt-proxy -version 2>/dev/null | head -n 1").out)
+	t.Logf("%s: dnscrypt-proxy %q, systemd %s", d.ID, e.version, strings.TrimSpace(m.run(time.Minute, "systemctl --version | head -n 1").out))
+
+	for _, sc := range []struct {
+		name string
+		run  func(*env)
+	}{
+		{"dot-lifecycle", func(e *env) { e.lifecycle(false) }},
+		{"dot-failover-and-stop", func(e *env) { e.failover(false) }},
+		{"dot-wrong-certificate", func(e *env) { e.wrongCertificates(false) }},
+		{"doh-lifecycle", func(e *env) { e.lifecycle(true) }},
+		{"doh-failover-and-stop", func(e *env) { e.failover(true) }},
+		{"doh-wrong-certificate", func(e *env) { e.wrongCertificates(true) }},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			se := *e
+			se.t = t
+			se.m = &machine{t: t, name: m.name}
+			se.clean()
+			t.Cleanup(se.tidy)
+			sc.run(&se)
+		})
+	}
+}
+
+// minDistroBudget is the least time left on the test's deadline at its start that the run is given a fair chance in.
+const minDistroBudget = 40 * time.Minute
+
+// The lab addresses are the ones host-setup.sh puts on the loopback device (TestHostSetupAndTheTestAgreeOnTheLabAddresses).
+const (
+	defaultPrimary  = "192.0.2.10"
+	defaultFallback = "192.0.2.11"
+	labZone         = "dns.ctrlz-lab.org"
+	labHost         = "abcdefghijklmnopqrstuvwxyz." + labZone
+)
+
+func getenvDefault(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// env is a distribution under test.
+type env struct {
+	t       *testing.T
+	d       distro
+	m       *machine
+	lab     *lab
+	before  string // the footprint of the script before anything ran
+	version string // dnscrypt-proxy -version
+}
+
+func modeName(doh bool) string {
+	if doh {
+		return "doh"
+	}
+	return "dot"
+}
+
+// snapshotScript lists what the script can touch: the directories it creates and fills (with every file's hash and mode),
+// the unit and link files of systemd (files and links only, because systemd makes its own .wants directories), the
+// resolver link, and the CA anchor directories of the four distribution families.
+const snapshotScript = `
+{
+for d in /etc/systemd/resolved.conf.d /etc/ctrlz /var/lib/ctrlz-linux /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/ca-certificates/trust-source/anchors /etc/pki/trust/anchors; do
+  if [ -e "$d" ]; then find "$d" -printf 'tree %p %y %m %u:%g %l\n'; find "$d" -type f -exec sha256sum {} + ; else echo "absent $d"; fi
+done
+find /etc/systemd -maxdepth 1 -type d -printf 'dir %p\n'
+find /etc/systemd/system \( -type f -o -type l \) -printf 'unit %p %y %m %l\n'
+if [ -L /etc/resolv.conf ]; then echo "resolv link $(readlink /etc/resolv.conf)"; else echo "resolv file $(sha256sum < /etc/resolv.conf)"; fi
+find /etc/ssl/certs /etc/pki/ca-trust/source -name 'ctrlz*' -printf 'cafile %p\n' 2>/dev/null
+} | sort
+`
+
+func (e *env) snapshot() string {
+	e.t.Helper()
+	r := e.m.run(2*time.Minute, snapshotScript)
+	if r.rc != 0 {
+		e.t.Fatalf("the snapshot of the machine failed (%d): %s", r.rc, clip(r.out))
+	}
+	return r.out
+}
+
+// problems reports what a judge found, with what the lab saw.
+func (e *env) problems(what string, ps []string) {
+	e.t.Helper()
+	if len(ps) > 0 {
+		e.t.Errorf("%s:\n  %s\nthe lab saw:\n%s", what, strings.Join(ps, "\n  "), e.lab.events())
+	}
+}
+
+// want fails the test (and stops it: later steps depend on this one) when a command did not end as expected.
+func (e *env) want(r result, rc int, what string) {
+	e.t.Helper()
+	if r.rc != rc {
+		e.t.Fatalf("%s: exit status %d, want %d\n%s\nthe lab saw:\n%s", what, r.rc, rc, clip(r.out), e.lab.events())
+	}
+}
+
+func (e *env) script(args string) result {
+	return e.m.run(10*time.Minute, "sh /root/ctrlz-linux.sh "+args)
+}
+
+// install runs `install` with the setup code on standard input, the way the guide tells a user to.
+func (e *env) install(doh bool, flags ...string) result {
+	args := []string{"install"}
+	if doh {
+		args = append(args, "--doh")
+	}
+	if e.d.Resolv == "file" {
+		// Debian does not ship the resolved stub as /etc/resolv.conf, so the script must be told to link it.
+		args = append(args, "--link-stub")
+	}
+	args = append(args, flags...)
+	return e.m.run(15*time.Minute, "sh /root/ctrlz-linux.sh "+strings.Join(args, " ")+" < /root/code-"+modeName(doh)+".txt")
+}
+
+// query asks the machine's resolver for a name nobody asked before, so no cache answers it.
+func (e *env) query() result {
+	name := randomHex(e.t, 8) + ".verify." + e.lab.cfg.Zone
+	return e.m.run(3*time.Minute, "timeout 90 resolvectl query --legend=no "+name)
+}
+
+// queryOK asks until one answer comes, for a client that needs a moment to see that a node is gone.
+func (e *env) queryOK(tries int) (result, bool) {
+	var r result
+	for i := 0; i < tries; i++ {
+		if r = e.query(); r.rc == 0 {
+			return r, true
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return r, false
+}
+
+// caTrusted says whether the lab's CA is in the distribution's bundle of roots: one line of its PEM body is looked for.
+func (e *env) caTrusted() bool {
+	lines := strings.Split(strings.TrimSpace(e.lab.certs.caPEM), "\n")
+	if len(lines) < 5 {
+		e.t.Fatal("the lab CA PEM is too short")
+	}
+	r := e.m.run(time.Minute, "grep -cF '"+lines[3]+"' "+e.d.Bundle)
+	if r.rc > 1 {
+		e.t.Fatalf("looking for the lab CA in %s: exit %d\n%s", e.d.Bundle, r.rc, clip(r.out))
+	}
+	return r.rc == 0
+}
+
+// fileMode is "mode:owner" of a path, or "absent".
+func (e *env) fileMode(path string) string {
+	r := e.m.run(time.Minute, "stat -c '%a:%U' "+path+" 2>/dev/null || echo absent")
+	return strings.TrimSpace(r.out)
+}
+
+// clean returns the machine and the lab to the state before any scenario: nothing installed, every service up, the good
+// certificate, the counters at zero. A machine that does not come back to its first snapshot stops the run, because every
+// verdict after it would be about a dirty machine.
+func (e *env) clean() {
+	e.t.Helper()
+	_ = e.script("uninstall")
+	e.lab.setMode(certGood)
+	e.lab.startSecure(e.t)
+	e.lab.reset()
+	if now := e.snapshot(); now != e.before {
+		e.t.Fatalf("the machine is not back to its first state:\n  %s", strings.Join(judgeSnapshots(e.before, now), "\n  "))
+	}
+}
+
+// tidy is clean without the verdict: it runs when a scenario has ended, whatever way, and leaves the machine for the next
+// one, which judges it.
+func (e *env) tidy() {
+	_ = e.script("uninstall")
+	e.lab.setMode(certGood)
+	e.lab.startSecure(e.t)
+	e.lab.reset()
+}
+
+// leaks are the texts of a machine that must not hold the DoH path token.
+func (e *env) leaks(named map[string]string) map[string]string {
+	for k, script := range map[string]string{
+		"the process list":             "ps -eo args",
+		"the unit as systemd shows it": "systemctl show ctrlz-doh.service -p ExecStart -p Environment -p LoadCredential 2>&1",
+		"the journal":                  "journalctl --no-pager -o cat 2>&1",
+	} {
+		named[k] = e.m.run(3*time.Minute, script).out
+	}
+	return named
+}
+
+// afterUninstall judges the machine once the script has been removed.
+func (e *env) afterUninstall(r result, doh bool) {
+	e.t.Helper()
+	e.want(r, 0, "uninstall")
+	if !strings.Contains(r.out, "removed") {
+		e.t.Errorf("uninstall did not say it removed anything:\n%s", clip(r.out))
+	}
+	e.problems("files after uninstall", judgeSnapshots(e.before, e.snapshot()))
+	if e.caTrusted() {
+		e.t.Error("the lab CA is still in the system's trust store after uninstall")
+	}
+	if st := e.m.run(time.Minute, "resolvectl status").out; strings.Contains(st, e.lab.cfg.Addr[primaryNode]) {
+		e.t.Errorf("resolved still names the primary address after uninstall:\n%s", clip(st))
+	}
+	if doh {
+		if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active ctrlz-doh.service").out); a == "active" {
+			e.t.Error("the DoH client is still running after uninstall")
+		}
+	}
+	if s := e.script("status"); s.rc != 3 || !strings.Contains(s.out, "not installed") {
+		e.t.Errorf("status after uninstall: exit %d, %q (want 3 and not installed)", s.rc, clip(s.out))
+	}
+	e.problems("plain DNS after uninstall", judgeNoPlain(e.lab.counts()))
+}
+
+// lifecycle: dry run, install, verify, queries, status, uninstall.
+func (e *env) lifecycle(doh bool) {
+	t := e.t
+	mode := modeName(doh)
+	places := map[string]string{}
+
+	if doh && !dohSupported(e.version) {
+		// The distribution's package is older than the script accepts: the refusal must come before a file is written.
+		r := e.install(true, "--trust-ca")
+		if r.rc == 0 || !strings.Contains(r.out, "too old") {
+			t.Fatalf("dnscrypt-proxy %q is older than 2.1 and the script must refuse --doh with \"too old\"; exit %d\n%s", e.version, r.rc, clip(r.out))
+		}
+		e.problems("files after a refused install", judgeSnapshots(e.before, e.snapshot()))
+		e.problems("queries after a refused install", append(judgeNoPlain(e.lab.counts()), judgeNoEncryptedQuery(e.lab.counts())...))
+		return
+	}
+
+	dry := e.install(doh, "--trust-ca", "--dry-run")
+	e.want(dry, 0, "install --dry-run")
+	if !strings.Contains(dry.out, "dry run") {
+		t.Errorf("--dry-run did not say so:\n%s", clip(dry.out))
+	}
+	places["the output of --dry-run"] = dry.out
+	e.problems("files after --dry-run", judgeSnapshots(e.before, e.snapshot()))
+	c := e.lab.counts()
+	e.problems("traffic of --dry-run", append(judgeNoPlain(c), judgeNoEncryptedQuery(c)...))
+
+	inst := e.install(doh, "--trust-ca")
+	e.want(inst, 0, "install --trust-ca")
+	if !strings.Contains(inst.out, "done.") {
+		t.Errorf("install did not end with done:\n%s", clip(inst.out))
+	}
+	places["the output of install"] = inst.out
+	// The script's own verification already asked: it must have asked the main address, and only it.
+	c = e.lab.counts()
+	e.problems("the queries of the install's own check", judgeInstallCheck(mode, c))
+	if !e.caTrusted() {
+		t.Error("--trust-ca did not put the lab CA in the system's trust store")
+	}
+	e.checkWritten(doh)
+
+	e.lab.reset()
+	for i := 0; i < 6; i++ {
+		q := e.query()
+		if q.rc != 0 {
+			t.Fatalf("query %d failed (%d):\n%s\nthe lab saw:\n%s", i, q.rc, clip(q.out), e.lab.events())
+		}
+		if n := answerNode(q.out, e.lab.cfg.Addr); n != primaryNode {
+			t.Errorf("query %d was answered by node %d (-1 is neither), want the primary:\n%s", i, n, clip(q.out))
+		}
+	}
+	c = e.lab.counts()
+	e.problems("six queries on a healthy pair", append(judgePrimaryFirst(mode, c), judgeNoPlain(c)...))
+
+	st := e.script("status")
+	e.want(st, 0, "status")
+	if !strings.Contains(st.out, "installed") || !strings.Contains(st.out, "mode="+mode) {
+		t.Errorf("status does not show an installed %s:\n%s", mode, clip(st.out))
+	}
+	places["the output of status"] = st.out
+
+	if doh {
+		e.problems("the DoH path token", judgeSecret(e.lab.cfg.Token, e.leaks(places)))
+	}
+	un := e.script("uninstall")
+	places["the output of uninstall"] = un.out
+	e.afterUninstall(un, doh)
+	if doh {
+		e.problems("the DoH path token after uninstall", judgeSecret(e.lab.cfg.Token, e.leaks(places)))
+	}
+}
+
+// checkWritten judges the files of a good install: modes, the strict TLS line, the order of the two addresses, the DoH
+// client's loopback address.
+func (e *env) checkWritten(doh bool) {
+	t := e.t
+	if got := e.fileMode("/etc/systemd/resolved.conf.d/90-ctrlz.conf"); got != "644:root" {
+		t.Errorf("the resolved drop-in is %s, want 644:root", got)
+	}
+	body := e.m.run(time.Minute, "cat /etc/systemd/resolved.conf.d/90-ctrlz.conf").out
+	if strings.Contains(body, "opportunistic") {
+		t.Errorf("the drop-in names opportunistic TLS:\n%s", body)
+	}
+	if !doh {
+		want := "DNS=" + e.lab.cfg.Addr[primaryNode] + "#" + e.lab.cfg.Host + " " + e.lab.cfg.Addr[fallbackNode] + "#" + e.lab.cfg.Host
+		for _, line := range []string{"DNSOverTLS=yes", "Domains=~.", "FallbackDNS=", want} {
+			if !strings.Contains(body, line+"\n") {
+				t.Errorf("the DoT drop-in lacks the line %q:\n%s", line, body)
+			}
+		}
+		return
+	}
+	for path, want := range map[string]string{
+		"/etc/ctrlz":                            "700:root",
+		"/etc/ctrlz/ctrlz-doh.toml":             "600:root",
+		"/etc/systemd/system/ctrlz-doh.service": "644:root",
+	} {
+		if got := e.fileMode(path); got != want {
+			t.Errorf("%s is %s, want %s", path, got, want)
+		}
+	}
+	if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active ctrlz-doh.service").out); a != "active" {
+		t.Errorf("the DoH client is %q, want active", a)
+	}
+	e.problems("the listeners of the DoH client", judgeListeners(e.m.run(time.Minute, "ss -H -lntu").out))
+}
+
+// failover: the primary stops, then the fallback too.
+func (e *env) failover(doh bool) {
+	t := e.t
+	mode := modeName(doh)
+	if doh && !dohSupported(e.version) {
+		t.Skipf("dnscrypt-proxy %q is older than 2.1, which the script refuses; doh-lifecycle holds that check", e.version)
+	}
+	// Every command's output is searched for the DoH path token at the end, as in the lifecycle: an error line of
+	// status or uninstall with a node down is where a script would print the URL.
+	places := map[string]string{}
+	inst := e.install(doh, "--trust-ca")
+	e.want(inst, 0, "install --trust-ca")
+	places["the output of install"] = inst.out
+	e.lab.reset()
+
+	e.lab.stopSecure(primaryNode)
+	r, ok := e.queryOK(6)
+	if !ok {
+		t.Fatalf("with the primary stopped the fallback must still answer, and no query did (%d):\n%s\nthe lab saw:\n%s", r.rc, clip(r.out), e.lab.events())
+	}
+	if n := answerNode(r.out, e.lab.cfg.Addr); n != fallbackNode {
+		t.Errorf("with the primary stopped the answer came from node %d (-1 is neither), want the fallback:\n%s", n, clip(r.out))
+	}
+	places["the output of a query with the primary stopped"] = r.out
+	c := e.lab.counts()
+	used := c.DoT
+	if doh {
+		used = c.DoH
+	}
+	if used[fallbackNode] == 0 {
+		t.Errorf("the fallback node got no %s query while the primary was stopped", mode)
+	}
+	e.problems("a failover to the second node", judgeNoPlain(c))
+
+	// Both stopped: the plain port of each node still answers, so any answer would mean the client went around TLS.
+	e.lab.stopSecure(fallbackNode)
+	e.lab.reset()
+	for i := 0; i < 2; i++ {
+		q := e.query()
+		places["the output of a query with both nodes stopped"] += q.out
+		if q.rc == 0 {
+			t.Errorf("a query was answered with both encrypted services stopped (a plain server would answer it):\n%s\nthe lab saw:\n%s", clip(q.out), e.lab.events())
+		}
+	}
+	c = e.lab.counts()
+	e.problems("both nodes stopped", append(judgeNoPlain(c), judgeNoEncryptedQuery(c)...))
+	if doh {
+		e.problems("the DoH path token after failures", judgeSecret(e.lab.cfg.Token, e.leaks(copyPlaces(places))))
+	}
+
+	// status must still work on a machine whose resolver is down, and uninstall must still restore everything.
+	st := e.script("status")
+	places["the output of status with both nodes stopped"] = st.out
+	e.want(st, 0, "status with both nodes stopped")
+	e.lab.startSecure(t)
+	un := e.script("uninstall")
+	places["the output of uninstall"] = un.out
+	e.afterUninstall(un, doh)
+	if doh {
+		e.problems("the DoH path token after uninstall", judgeSecret(e.lab.cfg.Token, e.leaks(places)))
+	}
+}
+
+// copyPlaces keeps the texts gathered so far apart from the ones leaks adds, so the same map can be judged again later.
+func copyPlaces(m map[string]string) map[string]string {
+	c := make(map[string]string, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
+}
+
+// wrongCertificates: an install against nodes whose certificate the machine must refuse is undone and no query is sent.
+func (e *env) wrongCertificates(doh bool) {
+	t := e.t
+	if doh && !dohSupported(e.version) {
+		t.Skipf("dnscrypt-proxy %q is older than 2.1, which the script refuses; doh-lifecycle holds that check", e.version)
+	}
+	for _, tc := range []struct {
+		name  string
+		mode  certMode
+		flags []string
+		hint  string
+	}{
+		{"an authority the machine does not know", certForeign, []string{"--trust-ca"}, ""},
+		{"a name that is not the node's", certWrongName, []string{"--trust-ca"}, ""},
+		{"a good certificate and a CA nobody trusted", certGood, nil, "--trust-ca"},
+	} {
+		e.clean()
+		e.lab.setMode(tc.mode)
+		r := e.install(doh, tc.flags...)
+		if r.rc == 0 {
+			t.Errorf("%s: install succeeded against a certificate it must refuse\n%s", tc.name, clip(r.out))
+		}
+		if !strings.Contains(r.out, "the check failed") {
+			t.Errorf("%s: install did not end in its failed check:\n%s", tc.name, clip(r.out))
+		}
+		if tc.hint != "" && !strings.Contains(r.out, tc.hint) {
+			t.Errorf("%s: the refusal does not name %s:\n%s", tc.name, tc.hint, clip(r.out))
+		}
+		c := e.lab.counts()
+		e.problems(tc.name+": queries sent to a node with a certificate to refuse", append(judgeNoEncryptedQuery(c), judgeNoPlain(c)...))
+		if !doh && c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
+			t.Errorf("%s: the resolver never reached a node, so the refusal says nothing about the certificate\n%s", tc.name, clip(r.out))
+		}
+		e.problems(tc.name+": files after the failed install", judgeSnapshots(e.before, e.snapshot()))
+		if e.caTrusted() {
+			t.Errorf("%s: the lab CA stayed in the trust store after the failed install", tc.name)
+		}
+		if doh {
+			e.problems(tc.name+": the DoH path token", judgeSecret(e.lab.cfg.Token, e.leaks(map[string]string{"the output of install": r.out})))
+		}
+		e.lab.setMode(certGood)
+	}
+}

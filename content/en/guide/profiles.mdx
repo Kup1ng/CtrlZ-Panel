@@ -1,0 +1,44 @@
+# Profiles \{#profiles\}
+
+A Profile is the set of decisions that an Endpoint follows. It has four tabs: **Filters**, **Services**, **Rules** and **Options**.
+
+## Create one \{#create\}
+
+<Steps>
+
+1. Open **Profiles** and press **Create profile**.
+2. Give it a name of 1 to 64 characters.
+3. Choose what to **Start from**. The dialog says what each choice switches on before you create it.
+4. Press **Create**, then add filters, services and rules.
+
+</Steps>
+
+| Start from | What it does |
+|---|---|
+| Custom | Starts empty. You choose everything. |
+| Developer | Light cleanup for daily work: ads, trackers, malware and phishing, with gentle blocking. |
+| Gaming | Stays out of the way of games: malware and phishing stay blocked, ads lightly. |
+| Kids | Adult content, gambling, dating, drugs, torrents and VPNs blocked, with safe search on. |
+| Privacy | Strict against trackers and device telemetry, and against data leaving through DNS. |
+| Focus | Blocks social networks, games, clickbait and other distractions. |
+| VPN replacement | Light filtering, and traffic goes through a fitting location automatically. |
+
+A start is only a start. Change anything afterwards.
+
+## Give it to an Endpoint \{#attach\}
+
+A Profile does nothing until an Endpoint uses it. The Profile page lists its Endpoints and has **Add Endpoint**. An Endpoint can also have a second Profile, which applies after the first. A schedule can switch Profiles by the hour: see [Schedule](/docs/guide/schedule).
+
+## Rename, duplicate, export, import, delete \{#manage\}
+
+- **Rename** and **Duplicate** are on the Profile. The copy has the same filters, services, rules and options, and no lock.
+- **Export** saves a JSON file. **Import profile**, in the menu of the list, makes a new Profile from a file that Ctrl Z exported, up to 4 MB, with no lock.
+- **Delete** is refused while an Endpoint still uses the Profile, and while it is locked.
+
+A big copy or import can take a moment, and only one large job runs at a time.
+
+## Pause one \{#pause\}
+
+**Disable this profile** in the Options stops the filtering for 5 minutes, an hour, a day or a time you pick. Every name is then answered as if the Profile had no rules. It switches itself back on at the end.
+
+See also [Profile options](/docs/guide/profile-options) and [The profile lock](/docs/guide/profile-lock).
