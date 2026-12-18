@@ -1,4 +1,4 @@
-import type {XrayCandidate, XrayConfigView, XrayLocation, XrayLocationRow} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import type {XrayCandidate, XrayConfigView, XrayLocation, XrayLocationRow, XrayNodeRelease} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {cleanName, nameLength, stripInvisible} from "../../forms/invisible.ts";
 import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
 
@@ -110,6 +110,49 @@ export const STATE_LOOK: Record<StateKey, {color: "default" | "success" | "dange
 };
 
 export const stateKeyOf = (c: Pick<XrayConfigView, "enabled" | "state">): StateKey => (c.enabled ? c.state.state : "disabled");
+
+export type CoreState = XrayNodeRelease["core"];
+
+/**
+ * How the Xray page draws whether a node's core runs (p4b-proxy 14.1, 13.1 `core`). The colour, the icon and the word each say it, so no
+ * one of them is alone: running is success, stopped is danger, not installed is muted (it is a fact, not a fault), no recent report is a
+ * warning (the page cannot tell). `key` names the messages under `xray.page.xray.core`.
+ */
+type CoreColor = "default" | "success" | "danger" | "warning";
+type CoreKey = "running" | "stopped" | "notInstalled" | "unknown";
+export const CORE_LOOK: Record<CoreState, {color: CoreColor; icon: GeneralIconName; key: CoreKey}> = {
+  running: {color: "success", icon: "check", key: "running"},
+  stopped: {color: "danger", icon: "error", key: "stopped"},
+  not_installed: {color: "default", icon: "info", key: "notInstalled"},
+  unknown: {color: "warning", icon: "warning", key: "unknown"},
+};
+
+export type CoreReason = NonNullable<XrayNodeRelease["core_reason"]>;
+
+/**
+ * The look and the message keys (under `xray.page.xray.core`) of a node's core. A stopped core says why (`core_reason`) and since when
+ * (`core_since`). A row that is stopped with no time says so without it, and one with no reason (the API always sends one) gets the
+ * general text, so a missing field never prints a blank date or a wrong cause.
+ */
+// The keys are closed unions, not string: message keys are type-checked (packages/i18n types.d.ts), and a template over `string` is not
+// a known key.
+type StoppedBase = "stopped" | "stopped.crashed" | "stopped.guardOff";
+const STOPPED_BASE: Record<CoreReason, StoppedBase> = {crashed: "stopped.crashed", guard_off: "stopped.guardOff"};
+export function coreView(n: Pick<XrayNodeRelease, "core" | "core_since" | "core_reason">): {
+  color: CoreColor;
+  icon: GeneralIconName;
+  label: `${CoreKey}.label`;
+  text: `${Exclude<CoreKey, "stopped">}.text` | `${StoppedBase}.${"text" | "textNoSince"}`;
+  since: string | undefined;
+} {
+  const look = CORE_LOOK[n.core];
+  const since = n.core === "stopped" ? n.core_since : undefined;
+  const text =
+    look.key === "stopped"
+      ? (`${n.core_reason === undefined ? "stopped" : STOPPED_BASE[n.core_reason]}.${since === undefined ? "textNoSince" : "text"}` as const)
+      : (`${look.key}.text` as const);
+  return {color: look.color, icon: look.icon, label: `${look.key}.label`, text, since};
+}
 
 /** A report older than this is stale: the node has not said anything for three of its 30 s rounds and a minute more (6.4). */
 export const STALE_AFTER_MS = 150_000;

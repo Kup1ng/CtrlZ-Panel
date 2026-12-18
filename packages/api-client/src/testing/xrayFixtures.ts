@@ -58,7 +58,7 @@ export function xrayLocationRowFixture(nodes: string[], over: Partial<XrayLocati
 export function xrayReleasesFixture(nodes: {id: string; name: string}[], over: Partial<XrayReleases> = {}): XrayReleases {
   return {
     releases: ["v26.11.9"],
-    nodes: nodes.map((n) => ({node_id: n.id, name: n.name, status: "active" as const, installed: "v26.11.9", refused: []})),
+    nodes: nodes.map((n) => ({node_id: n.id, name: n.name, status: "active" as const, core: "running" as const, installed: "v26.11.9", refused: []})),
     ...over,
   };
 }

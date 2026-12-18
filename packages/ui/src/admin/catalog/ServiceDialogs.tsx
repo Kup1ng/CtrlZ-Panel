@@ -267,6 +267,11 @@ function Details({service: s, categories, onEdit}: {service: ServiceDetail; cate
         )}
       </div>
       {!deprecated && confirm ? <p className="text-muted text-sm">{t("services.panel.deprecateText")}</p> : null}
+      {deprecated ? (
+        <p className="text-muted text-sm" data-testid="service-set-note">
+          {t("services.panel.deprecatedSetNote")}
+        </p>
+      ) : null}
     </div>
   );
 }

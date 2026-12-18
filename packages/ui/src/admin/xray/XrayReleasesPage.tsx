@@ -3,7 +3,8 @@
 import {useNodeXrayConfigs, useXrayReleases, type XrayNodeRelease} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
-import {Card, Skeleton} from "@heroui/react";
+import {Icon} from "@ctrlz/icons/Icon.tsx";
+import {Card, Chip, Skeleton} from "@heroui/react";
 import {useTranslations} from "next-intl";
 
 import {Tech} from "../../data/Tech.tsx";
@@ -13,7 +14,7 @@ import {PageHeader} from "../../shell/PageHeader.tsx";
 import {CopyButton} from "../shared/CopyButton.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
-import {refusedCount} from "./xrayParts.ts";
+import {coreView, refusedCount} from "./xrayParts.ts";
 
 // p4b-proxy 14.1, "Xray" (`/xray`) and 7.7: the releases this panel can check, what each node runs, has fetched, the result
 // of its last upgrade, and the stored exits that the allow-list of each release would refuse, so they are edited before the upgrade. The
@@ -73,6 +74,7 @@ function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
         </Card.Title>
       </Card.Header>
       <Card.Content className="flex flex-col gap-4">
+        <CoreStatus n={n} />
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
           <Fact label={t("xray.page.xray.columns.installed")} value={n.installed} none={t("xray.page.xray.notReported")} />
           <Fact label={t("xray.page.xray.columns.fetched")} value={n.fetched} none={t("xray.page.xray.none")} />
@@ -129,6 +131,25 @@ function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
         </div>
       </Card.Content>
     </Card>
+  );
+}
+
+// Whether the node's Xray core runs: what the node last reported (its xray_down and nft_failed faults) says, not a probe of the process. A stopped core
+// is the one state that costs service (the locations of the node do not serve), so it is the one in the danger colour; the page polls like the rest.
+function CoreStatus({n}: {n: XrayNodeRelease}) {
+  const t = useTranslations("nodes");
+  const format = useAppFormat();
+  const view = coreView(n);
+  return (
+    <div className="flex flex-col gap-1.5" data-testid={`xray-core-${n.name}`} data-state={n.core} data-reason={n.core_reason}>
+      <div>
+        <Chip size="sm" variant="soft" color={view.color}>
+          <Icon name={view.icon} className="size-3.5" />
+          <Chip.Label>{t(`xray.page.xray.core.${view.label}`)}</Chip.Label>
+        </Chip>
+      </div>
+      <p className="text-sm">{t(`xray.page.xray.core.${view.text}`, view.since ? {since: format.dateTime(view.since)} : undefined)}</p>
+    </div>
   );
 }
 

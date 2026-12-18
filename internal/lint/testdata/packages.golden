@@ -8,6 +8,7 @@ cmd/ctrlz-release
 internal/acme
 internal/adminapi
 internal/adminapi/gen
+internal/adminapi/xraycore
 internal/admincli
 internal/adminname
 internal/admission

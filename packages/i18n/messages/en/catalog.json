@@ -406,8 +406,9 @@
       "deprecateText": "It stays in every profile that has it and keeps acting, but it is no longer offered when a profile chooses a service.",
       "deprecated": "{name} is deprecated.",
       "restore": "Make available",
-      "restoreAsk": "Offer this service again?",
-      "restored": "{name} is available again.",
+      "restoreAsk": "Offer this service again? If the base dropped it, it stays deprecated.",
+      "restored": "The change was saved. {name} is offered again at the next build, unless the base dropped it.",
+      "deprecatedSetNote": "If the base dropped this service, a change to its category, names, Iranian flag, logo, risk or regions stays until you set the opposite value, and Make available does not bring it back: it stays deprecated until a base lists it again.",
       "keep": "Keep"
     },
     "domains": {
@@ -504,7 +505,7 @@
   },
   "overrides": {
     "title": "Overrides",
-    "text": "Every change an admin made on top of the base and the imports. Undo puts the earlier state back at the next build.",
+    "text": "Every change an admin made on top of the base and the imports. Undo puts the earlier state back at the next build, except for a service the base no longer lists: its change stays until you set the opposite value.",
     "loading": "Loading the overrides",
     "empty": "No override yet.",
     "undo": "Undo",
@@ -527,8 +528,12 @@
       "title": "Undo this override?",
       "textAdd": "{name} goes back to what the base and the imports say.",
       "textRemove": "{name} is put back as the base and the imports have it.",
+      "textSetService": "{name} goes back to what the base says only while the base lists this service. If the base no longer lists it, undoing does not bring back what the base last gave it: the change stays until you set the opposite value.",
       "confirm": "Undo",
-      "done": "The override was undone."
+      "done": "The override was undone.",
+      "textRemoveService": "{name} is put back as the base and the imports have it, only while the base lists the service. If the base no longer lists it, no source holds the row any more: undoing does not bring it back, and you add it again by hand.",
+      "doneRemoveService": "The override was removed. If the base no longer lists the service, the row stays off until you add it again.",
+      "doneSetService": "The override was removed. If the base no longer lists the service, it keeps the values it has now."
     }
   },
   "geoip": {

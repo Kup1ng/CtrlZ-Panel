@@ -1300,7 +1300,34 @@
         "commandTitle": "Then, on the host of the node",
         "commandText": "The command checks the bundle again, tests every exit with the new release, and switches only when the new slot is as healthy as the old one. Do one node at a time, the fallback first.",
         "copyCommand": "Copy the command",
-        "notReported": "Not reported yet"
+        "notReported": "Not reported yet",
+        "core": {
+          "running": {
+            "label": "Core running",
+            "text": "The last report of this node shows no fault in the Xray core."
+          },
+          "stopped": {
+            "label": "Core stopped",
+            "text": "The node reports the Xray core stopped since {since}. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
+            "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
+            "crashed": {
+              "text": "The node reports the Xray core stopped since {since}. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
+              "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself."
+            },
+            "guardOff": {
+              "text": "The node reports that it could not apply its firewall table (reported {since}), so the node agent keeps the Xray core stopped on purpose. The locations of this node do not serve until the core runs again. The agent starts it again by itself once the table is applied.",
+              "textNoSince": "The node reports that it could not apply its firewall table, so the node agent keeps the Xray core stopped on purpose. The locations of this node do not serve until the core runs again. The agent starts it again by itself once the table is applied."
+            }
+          },
+          "notInstalled": {
+            "label": "Not installed",
+            "text": "This node reports no Xray release, so there is no core to run. Ask for a release in the Versions tab of the node."
+          },
+          "unknown": {
+            "label": "No recent report",
+            "text": "This node has sent no recent report, so the state of its Xray core is not known."
+          }
+        }
       }
     },
     "proxy": {

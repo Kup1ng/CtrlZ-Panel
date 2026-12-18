@@ -3,6 +3,8 @@ import {describe, expect, it} from "vitest";
 
 import {
   batchConfigs,
+  CORE_LOOK,
+  coreView,
   candidateSavable,
   candidateStatus,
   groupByCountry,
@@ -199,5 +201,51 @@ describe("what a paste carries that nobody sees", () => {
     expect(normalizeProbe("\u200ehttp://probe.example.org/204\u200f")).toBe("http://probe.example.org/204");
     expect(probeFormProblem("http://probe.example.org/204", "http://probe.example.org/2\u200e05")).toBeUndefined();
     expect(probeFormProblem("http://probe.example.org/204", "\u200ehttp://probe.example.org/204")).toBe("second-same");
+  });
+});
+
+// The status chip of a node card on the Xray page. Fails if a state loses its colour, its own message, or if the time of a stop shows on
+// a state that is not stopped.
+describe("the state of a node's Xray core", () => {
+  const states = ["running", "stopped", "not_installed", "unknown"] as const;
+
+  it("has one look for each state of the API, with its own colour and its own messages", () => {
+    expect(Object.keys(CORE_LOOK).sort()).toEqual([...states].sort());
+    expect(CORE_LOOK.running.color).toBe("success");
+    expect(CORE_LOOK.stopped.color).toBe("danger");
+    expect(CORE_LOOK.not_installed.color).toBe("default");
+    expect(CORE_LOOK.unknown.color).toBe("warning");
+    expect(new Set(states.map((s) => CORE_LOOK[s].key)).size).toBe(4);
+    expect(new Set(states.map((s) => CORE_LOOK[s].icon)).size).toBe(4);
+  });
+
+  it("names the message keys of the state and passes the time of a stop only for stopped", () => {
+    const at = "2026-12-16T08:30:00Z";
+    expect(coreView({core: "running"})).toEqual({color: "success", icon: "check", label: "running.label", text: "running.text", since: undefined});
+    expect(coreView({core: "stopped", core_since: at})).toMatchObject({color: "danger", label: "stopped.label", text: "stopped.text", since: at});
+    expect(coreView({core: "not_installed"})).toMatchObject({color: "default", label: "notInstalled.label", text: "notInstalled.text", since: undefined});
+    expect(coreView({core: "unknown"})).toMatchObject({color: "warning", label: "unknown.label", text: "unknown.text", since: undefined});
+    // A time on any other state is ignored: the line of that state does not name it.
+    expect(coreView({core: "running", core_since: at}).since).toBeUndefined();
+    expect(coreView({core: "unknown", core_since: at}).since).toBeUndefined();
+  });
+
+  it("falls back to the text without a time when a stopped row has none", () => {
+    expect(coreView({core: "stopped"})).toMatchObject({label: "stopped.label", text: "stopped.textNoSince", since: undefined});
+  });
+
+  // One text for each reason of a stopped core (core_reason): the crash and the firewall guard have different causes and different cures, so
+  // neither may print the other's line. Fails if a reason loses its key, if the time and the reason are mixed up, or if a reason on a state
+  // that is not stopped changes its text.
+  it("names the text of the reason of a stopped core, with and without a time", () => {
+    const at = "2026-12-16T08:30:00Z";
+    expect(coreView({core: "stopped", core_reason: "crashed", core_since: at})).toMatchObject({color: "danger", label: "stopped.label", text: "stopped.crashed.text", since: at});
+    expect(coreView({core: "stopped", core_reason: "crashed"})).toMatchObject({text: "stopped.crashed.textNoSince", since: undefined});
+    expect(coreView({core: "stopped", core_reason: "guard_off", core_since: at})).toMatchObject({color: "danger", label: "stopped.label", text: "stopped.guardOff.text", since: at});
+    expect(coreView({core: "stopped", core_reason: "guard_off"})).toMatchObject({text: "stopped.guardOff.textNoSince", since: undefined});
+    // A reason on a state that is not stopped is ignored.
+    expect(coreView({core: "running", core_reason: "guard_off"}).text).toBe("running.text");
+    expect(coreView({core: "unknown", core_reason: "crashed"}).text).toBe("unknown.text");
+    expect(coreView({core: "not_installed", core_reason: "crashed"}).text).toBe("notInstalled.text");
   });
 });

@@ -46,6 +46,13 @@ type versionInfo struct {
 	BindError   string       `json:"bind_error"`
 	XrayUpgrade *upgradeJSON `json:"xray_upgrade,omitempty"`
 	XrayVersion string       `json:"xray_version"`
+	// XrayDown is whether this Heartbeat carries NODE_FAULT_XRAY_DOWN. The Xray page reads the stopped core from it and not from the
+	// alert row: an admin who acknowledges the alert closes that row while the fault still holds (P4bXS r2-1).
+	XrayDown bool `json:"xray_down"`
+	// NFTFailed is whether this Heartbeat carries NODE_FAULT_NFT_FAILED. While it holds, the node's guard is off and the agent keeps both Xray
+	// slots stopped on purpose, with no xray_down fault, so the Xray page needs it to say why the core is stopped (P4bXS2). Like XrayDown it is
+	// the report and not the alert row, which an admin may acknowledge while the fault lasts.
+	NFTFailed bool `json:"nft_failed"`
 	// SpoolBytes and SpoolDroppedRows are the node's log spool (P5 3.2 item 7): sealed bytes waiting, and rows deleted over its cap since the agent started.
 	SpoolBytes       uint64 `json:"spool_bytes"`
 	SpoolDroppedRows uint64 `json:"spool_dropped_rows"`
@@ -87,10 +94,27 @@ func bindErrorName(e hubv1.BindError) string {
 	return "none"
 }
 
-// p4bKey is what a Heartbeat says of the three fields that are written the moment they change and not at the pace of the rest (11):
-// bind_error, xray_upgrade and xray_version. An admin who asks for an upgrade, or changes a bind address, sees the result in seconds.
+// hasFault says whether the Heartbeat reports the fault f.
+func hasFault(h *hubv1.Heartbeat, f hubv1.NodeFault) bool {
+	for _, x := range h.Faults {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+// hasXrayDown says whether the Heartbeat reports that the node's Xray core is down (three ends in a row, or a rewrite that does not start).
+func hasXrayDown(h *hubv1.Heartbeat) bool { return hasFault(h, hubv1.NodeFault_NODE_FAULT_XRAY_DOWN) }
+
+// hasNFTFailed says whether the Heartbeat reports a guard that is off after a failed or rejected apply of the nftables table.
+func hasNFTFailed(h *hubv1.Heartbeat) bool { return hasFault(h, hubv1.NodeFault_NODE_FAULT_NFT_FAILED) }
+
+// p4bKey is what a Heartbeat says of the fields that are written the moment they change and not at the pace of the rest (11):
+// bind_error, xray_upgrade, xray_version, the xray_down and nft_failed faults, and the bundle reports. An admin who asks for an upgrade, or
+// changes a bind address, sees the result in seconds.
 func p4bKey(h *hubv1.Heartbeat) string {
-	k := bindErrorName(h.BindError) + "|" + h.XrayVersion + "|"
+	k := bindErrorName(h.BindError) + "|" + h.XrayVersion + "|" + strconv.FormatBool(hasXrayDown(h)) + "|" + strconv.FormatBool(hasNFTFailed(h)) + "|"
 	if u := h.XrayUpgrade; u != nil {
 		k += u.Fetched + "|" + u.Version + "|" + strconv.FormatBool(u.Ok)
 		for _, id := range u.FailedIds {
@@ -106,7 +130,7 @@ func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
 		Isolated: h.Isolated, Quarantined: h.Quarantined, QPS: h.Qps, CacheHitPermille: h.CacheHitPermille,
 		SpoolBytes: h.SpoolBytes, SpoolDroppedRows: h.SpoolDroppedRows,
 		Upstreams: []healthJSON{}, Locations: []healthJSON{},
-		BindError: bindErrorName(h.BindError), XrayVersion: h.XrayVersion,
+		BindError: bindErrorName(h.BindError), XrayVersion: h.XrayVersion, XrayDown: hasXrayDown(h), NFTFailed: hasNFTFailed(h),
 		RootVersion: h.RootVersion, RebootRequired: h.RebootRequired, OSVersion: h.OsVersion, RootZone: rootZoneReport(h.RootZone),
 	}
 	v.Bundles, _ = bundleReports(h.Bundles)
@@ -182,7 +206,7 @@ func (t *Telemetry) BeatPass(ctx context.Context) {
 		if !at.After(last.heard) {
 			continue
 		}
-		// A change of bind_error, xray_upgrade or xray_version is written at once (11), the rest at the pace of BeatEvery.
+		// A change of bind_error, xray_upgrade, xray_version or the xray_down or nft_failed fault is written at once (11), the rest at the pace of BeatEvery.
 		key := p4bKey(hb)
 		t.mu.Lock()
 		same := t.lastP4b[n] == key

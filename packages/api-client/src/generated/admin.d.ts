@@ -3875,6 +3875,12 @@ export interface components {
             name: string;
             /** @enum {string} */
             status: "pending" | "active" | "revoked";
+            /** @enum {string} */
+            core: "running" | "stopped" | "not_installed" | "unknown";
+            /** @enum {string} */
+            core_reason?: "crashed" | "guard_off";
+            /** Format: date-time */
+            core_since?: string;
             installed?: string;
             fetched?: string;
             upgrade_version?: string;

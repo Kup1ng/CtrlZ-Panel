@@ -2652,6 +2652,48 @@ func (e XrayConfigStateState) Valid() bool {
 	}
 }
 
+// Defines values for XrayNodeReleaseCore.
+const (
+	XrayNodeReleaseCoreNotInstalled XrayNodeReleaseCore = "not_installed"
+	XrayNodeReleaseCoreRunning      XrayNodeReleaseCore = "running"
+	XrayNodeReleaseCoreStopped      XrayNodeReleaseCore = "stopped"
+	XrayNodeReleaseCoreUnknown      XrayNodeReleaseCore = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the XrayNodeReleaseCore enum.
+func (e XrayNodeReleaseCore) Valid() bool {
+	switch e {
+	case XrayNodeReleaseCoreNotInstalled:
+		return true
+	case XrayNodeReleaseCoreRunning:
+		return true
+	case XrayNodeReleaseCoreStopped:
+		return true
+	case XrayNodeReleaseCoreUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for XrayNodeReleaseCoreReason.
+const (
+	Crashed  XrayNodeReleaseCoreReason = "crashed"
+	GuardOff XrayNodeReleaseCoreReason = "guard_off"
+)
+
+// Valid indicates whether the value is a known member of the XrayNodeReleaseCoreReason enum.
+func (e XrayNodeReleaseCoreReason) Valid() bool {
+	switch e {
+	case Crashed:
+		return true
+	case GuardOff:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for XrayNodeReleaseStatus.
 const (
 	XrayNodeReleaseStatusActive  XrayNodeReleaseStatus = "active"
@@ -5638,16 +5680,25 @@ type XrayNodeRefused struct {
 
 // XrayNodeRelease defines model for XrayNodeRelease.
 type XrayNodeRelease struct {
-	Fetched          *string               `json:"fetched,omitempty"`
-	Installed        *string               `json:"installed,omitempty"`
-	Name             string                `json:"name"`
-	NodeId           openapi_types.UUID    `json:"node_id"`
-	Refused          []XrayNodeRefused     `json:"refused"`
-	Status           XrayNodeReleaseStatus `json:"status"`
-	UpgradeFailedIds *[]string             `json:"upgrade_failed_ids,omitempty"`
-	UpgradeOk        *bool                 `json:"upgrade_ok,omitempty"`
-	UpgradeVersion   *string               `json:"upgrade_version,omitempty"`
+	Core             XrayNodeReleaseCore        `json:"core"`
+	CoreReason       *XrayNodeReleaseCoreReason `json:"core_reason,omitempty"`
+	CoreSince        *time.Time                 `json:"core_since,omitempty"`
+	Fetched          *string                    `json:"fetched,omitempty"`
+	Installed        *string                    `json:"installed,omitempty"`
+	Name             string                     `json:"name"`
+	NodeId           openapi_types.UUID         `json:"node_id"`
+	Refused          []XrayNodeRefused          `json:"refused"`
+	Status           XrayNodeReleaseStatus      `json:"status"`
+	UpgradeFailedIds *[]string                  `json:"upgrade_failed_ids,omitempty"`
+	UpgradeOk        *bool                      `json:"upgrade_ok,omitempty"`
+	UpgradeVersion   *string                    `json:"upgrade_version,omitempty"`
 }
+
+// XrayNodeReleaseCore defines model for XrayNodeRelease.Core.
+type XrayNodeReleaseCore string
+
+// XrayNodeReleaseCoreReason defines model for XrayNodeRelease.CoreReason.
+type XrayNodeReleaseCoreReason string
 
 // XrayNodeReleaseStatus defines model for XrayNodeRelease.Status.
 type XrayNodeReleaseStatus string

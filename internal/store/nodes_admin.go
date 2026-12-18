@@ -474,3 +474,32 @@ func (g GlobalTx) ActiveNodeVersions() ([]NodeVersion, error) {
 	}
 	return out, sanitize(rows.Err())
 }
+
+// qOpenNodeAlertSince reads the open alerts of one kind keyed by a node. The key is text in params, so a row whose key is no uuid is
+// left out here rather than failing a cast for every node. LIMIT is a ceiling (at most four nodes exist, D25, and the unique index
+// alerts_open_key_uq allows one open alert per kind and key).
+const qOpenNodeAlertSince = `SELECT a.params ->> 'key', a.created_at FROM ctrlz.alerts a
+WHERE a.kind = $1::text AND a.resolved_at IS NULL AND a.params ->> 'key' IS NOT NULL ORDER BY a.created_at, a.id LIMIT 64`
+
+// OpenNodeAlertSince says, for each node that has an open alert of the kind, when that alert was opened. A node with none is absent.
+// The Xray page uses it for xray_down and nft_failed, to say since when a node's core is reported stopped. It only dates the state: an acknowledged alert
+// is closed while the fault holds, so the state itself comes from version_info.xray_down and nft_failed.
+func (g GlobalTx) OpenNodeAlertSince(kind HubAlertKind) (map[uuid.UUID]time.Time, error) {
+	rows, err := g.tx.Query(g.ctx, qOpenNodeAlertSince, string(kind))
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]time.Time{}
+	for rows.Next() {
+		var key string
+		var at time.Time
+		if err := rows.Scan(&key, &at); err != nil {
+			return nil, sanitize(err)
+		}
+		if id, err := uuid.Parse(key); err == nil {
+			out[id] = at
+		}
+	}
+	return out, sanitize(rows.Err())
+}
