@@ -287,12 +287,13 @@ func TestResetOutcomes(t *testing.T) {
 					t.Fatalf("an accepted %s reset left live credentials of the user or took recovery codes wrongly (5.3 items 3 and 4): %+v", c.kind, creds)
 				}
 				// What each kind takes, read from the rows themselves (5.3 item 3): the kind takes its own factor and no other. Each of the four
-				// TOTP columns is read on its own, so one that is not cleared cannot hide behind the others.
+				// TOTP columns is read on its own, so one that is not cleared cannot hide behind the others. The expiry is coalesced: a TOTP or
+				// passkeys reset leaves password_expires_at NULL, and a NULL comparison would not scan into an int.
 				var st struct{ Enabled, Secret, LastStep, Pending, Passkeys, Enforce, Lift, MustReset, Expiry int }
 				r.env.Scan(t, `SELECT (totp_enabled_at IS NOT NULL)::int, (totp_secret_ct IS NOT NULL)::int, (totp_last_step IS NOT NULL)::int, (totp_pending_at IS NOT NULL)::int,
 				  (SELECT count(*) FROM ctrlz.webauthn_credentials WHERE user_id = $1)::int,
 				  enforce_passkey::int, (enforce_lift_at IS NOT NULL)::int, must_reset::int,
-				  (password_expires_at > now() + interval '71 hours' AND password_expires_at <= now() + interval '72 hours')::int
+				  coalesce(password_expires_at > now() + interval '71 hours' AND password_expires_at <= now() + interval '72 hours', false)::int
 				  FROM ctrlz.users WHERE id = $1`, []any{user}, &st.Enabled, &st.Secret, &st.LastStep, &st.Pending, &st.Passkeys, &st.Enforce, &st.Lift, &st.MustReset, &st.Expiry)
 				hadTOTP, hadPasskey := 0, 0
 				if strings.Contains(c.set, "totp_secret_ct = 'ct'") {
