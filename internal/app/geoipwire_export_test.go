@@ -54,3 +54,18 @@ type ClassSettlerForTest interface {
 func NewGeoipDeciderForTest(gi GeoipLifecycleForTest, settle ClassSettlerForTest) importer.GeoipDecider {
 	return geoipDecider{gi: gi, settle: settle}
 }
+
+// GeoipMaintainerForTest and RepairSettlerForTest are the two sides of the hourly step a test fakes.
+type GeoipMaintainerForTest interface {
+	Kind() updates.Kind
+	MaintainPublished(ctx context.Context) (version uint64, published bool, err error)
+}
+
+type RepairSettlerForTest interface {
+	SettleRepaired(ctx context.Context, kind updates.Kind, version uint64) error
+}
+
+// MaintainAndSettleForTest builds the hourly run over fakes.
+func MaintainAndSettleForTest(gi GeoipMaintainerForTest, settle RepairSettlerForTest) func(context.Context) error {
+	return maintainAndSettle(gi, settle)
+}

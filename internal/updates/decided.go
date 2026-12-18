@@ -50,3 +50,42 @@ func (e *Engine) SettleDecided(ctx context.Context, kind Kind, version uint64, f
 	}
 	return nil
 }
+
+// SettleRepaired tells the engine that the importer's own housekeeping published the active rows as a signed bundle, version being the
+// version the nodes are offered now. It is the other half of SettleDecided's failure: an accept whose publish was refused leaves the class
+// failing with import_failed, and only the hourly repair of the importer can publish that month later. Without this call the row would keep
+// the old active_version and its failure, and raise update_failed a day later for a class whose nodes already serve the new month, with
+// no scheduled try to clear it while the source is unannounced (GEOW-r4-1, GEOW-r4-3).
+//
+// The version is always written. The failure is cleared only when it is import_failed, the one code that says "the signed bundle was not
+// published": another code (unreachable, a bad file) is the source's and the repair of an old bundle does not answer it. A cleared failure is
+// a success of the class, so the streak ends and the alert closes with it.
+func (e *Engine) SettleRepaired(ctx context.Context, kind Kind, version uint64) error {
+	class, known := ClassOfKind(kind)
+	spec, ok := specOf(class)
+	if !known || !ok || version == 0 {
+		return nil
+	}
+	now := e.now()
+	cleared := false
+	err := e.db.Do(ctx, func(tx Tx) error {
+		cleared = false
+		return e.editClassTx(tx, spec, func(st *store.UpdateClass) {
+			v := int64(version)
+			st.ActiveVersion = &v
+			if st.LastError == string(CodeImportFailed) {
+				t := now
+				st.Failures, st.LastError, st.LastOKAt = 0, "", &t
+				st.State = stateOf(spec, *st, now)
+				cleared = true
+			}
+		})
+	})
+	if err != nil {
+		return err
+	}
+	if cleared {
+		e.noteStreak(class, outcome{}, now)
+	}
+	return nil
+}

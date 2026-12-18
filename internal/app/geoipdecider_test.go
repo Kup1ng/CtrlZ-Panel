@@ -89,3 +89,60 @@ func TestGeoipDeciderSettlesWhatTheDecisionCameTo(t *testing.T) {
 		t.Errorf("reject of a revision not held: error %v, settled %+v", err, s.calls)
 	}
 }
+
+type fakeMaintainer struct {
+	version   uint64
+	published bool
+	err       error
+}
+
+func (fakeMaintainer) Kind() updates.Kind { return signv1.Kind_KIND_GEOIP }
+func (f fakeMaintainer) MaintainPublished(context.Context) (uint64, bool, error) {
+	return f.version, f.published, f.err
+}
+
+type fakeRepairSettler struct {
+	versions []uint64
+	err      error
+}
+
+func (s *fakeRepairSettler) SettleRepaired(_ context.Context, _ updates.Kind, version uint64) error {
+	s.versions = append(s.versions, version)
+	return s.err
+}
+
+// The hourly step tells the engine only when the importer published (GEOW-r4-1): a healthy hour settles nothing, a repair names its version,
+// and an error of either side is returned.
+func TestMaintainTellsTheEngineWhenItPublished(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("maintain")
+	settleErr := errors.New("settle")
+	cases := []struct {
+		name     string
+		m        fakeMaintainer
+		settleEr error
+		want     []uint64
+		wantErrs []error
+	}{
+		{"a healthy hour", fakeMaintainer{}, nil, nil, nil},
+		{"a repair names its version", fakeMaintainer{version: 7, published: true}, nil, []uint64{7}, nil},
+		{"a failed sweep after a repair still settles", fakeMaintainer{version: 7, published: true, err: boom}, nil, []uint64{7}, []error{boom}},
+		{"a failed repair settles nothing", fakeMaintainer{err: boom}, nil, nil, []error{boom}},
+		{"a failed settle is returned", fakeMaintainer{version: 7, published: true}, settleErr, []uint64{7}, []error{settleErr}},
+	}
+	for _, c := range cases {
+		s := &fakeRepairSettler{err: c.settleEr}
+		err := app.MaintainAndSettleForTest(c.m, s)(ctx)
+		if len(s.versions) != len(c.want) || (len(c.want) == 1 && s.versions[0] != c.want[0]) {
+			t.Errorf("%s: settled %v, want %v", c.name, s.versions, c.want)
+		}
+		if len(c.wantErrs) == 0 && err != nil {
+			t.Errorf("%s: error %v", c.name, err)
+		}
+		for _, w := range c.wantErrs {
+			if !errors.Is(err, w) {
+				t.Errorf("%s: error %v, want %v", c.name, err, w)
+			}
+		}
+	}
+}

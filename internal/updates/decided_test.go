@@ -80,3 +80,55 @@ func TestSettleDecidedRecordsAFailureAfterTheCommit(t *testing.T) {
 		t.Fatalf("alerts %+v, want update_failed for geoip once the failure has lasted a day", al)
 	}
 }
+
+// A failed accept is repaired by the importer's hourly Maintain (GEOW-r4-1, GEOW-r4-3): once it publishes, the class row names the new
+// version, loses the import_failed failure and its streak, and no alert follows a day later. A failure that is not import_failed is the
+// source's, so the repair names the version and leaves it.
+func TestSettleRepairedClearsAFailedAcceptsFailure(t *testing.T) {
+	k := newKit(t, nil)
+	tried := k.clock.Now().Add(-time.Hour)
+	active := int64(5)
+	st := k.db.status["geoip"]
+	st.Enabled, st.LastError, st.LastTryAt, st.LastOKAt, st.Failures, st.ActiveVersion = true, "held", &tried, &tried, 0, &active
+	k.db.status["geoip"] = st
+	ctx := context.Background()
+
+	if err := k.eng.SettleDecided(ctx, signv1.Kind_KIND_GEOIP, 0, updates.CodeImportFailed); err != nil {
+		t.Fatal(err)
+	}
+	k.clock.Add(2 * time.Hour)
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 9); err != nil {
+		t.Fatal(err)
+	}
+	st = k.db.class("geoip")
+	if st.LastError != "" || st.Failures != 0 || st.ActiveVersion == nil || *st.ActiveVersion != 9 || st.State == "failing" {
+		t.Fatalf("class row %+v, want clean at version 9", st)
+	}
+	if st.LastOKAt == nil || !st.LastOKAt.After(tried) {
+		t.Fatalf("class row %+v: the repair is a success of the class", st)
+	}
+	k.clock.Add(48 * time.Hour)
+	k.tick()
+	if al := k.db.openAlerts("update_failed"); len(al) != 0 {
+		t.Fatalf("alerts %+v, want none for a class the repair made good", al)
+	}
+
+	// The source's own failure stays; only the version moves.
+	st = k.db.class("geoip")
+	st.LastError, st.Failures = "unreachable", 2
+	k.db.status["geoip"] = st
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 10); err != nil {
+		t.Fatal(err)
+	}
+	st = k.db.class("geoip")
+	if st.LastError != "unreachable" || st.Failures != 2 || *st.ActiveVersion != 10 {
+		t.Fatalf("class row %+v: another code is not the repair's to clear", st)
+	}
+	// A kind that is no class and a zero version change nothing.
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_UNSPECIFIED, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 0); err != nil || *k.db.class("geoip").ActiveVersion != 10 {
+		t.Fatalf("version 0: error %v", err)
+	}
+}

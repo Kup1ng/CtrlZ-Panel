@@ -126,8 +126,43 @@ func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *sou
 	}
 	resign[gi.Kind()] = gi.ResignCheck
 	ucfg.Resign = resign
-	ucfg.Steppers = append(ucfg.Steppers, &maintainStep{run: gi.Maintain, now: appclock.Now, every: geoipMaintainEvery})
+	ucfg.Steppers = append(ucfg.Steppers, &maintainStep{run: maintainAndSettle(gi, seam), now: appclock.Now, every: geoipMaintainEvery})
 	return seam, nil
+}
+
+// geoipMaintainer is what the hourly step needs of the geoip importer, and repairSettler what it needs of the engine; a test replaces both.
+type geoipMaintainer interface {
+	Kind() updates.Kind
+	MaintainPublished(ctx context.Context) (version uint64, published bool, err error)
+}
+
+type repairSettler interface {
+	SettleRepaired(ctx context.Context, kind updates.Kind, version uint64) error
+}
+
+// SettleRepaired is repairSettler over the engine behind the seam.
+func (s *engineSeam) SettleRepaired(ctx context.Context, kind updates.Kind, version uint64) error {
+	e, err := s.engine()
+	if err != nil {
+		return err
+	}
+	return e.SettleRepaired(ctx, kind, version)
+}
+
+// maintainAndSettle is the importer's hourly housekeeping that also tells the engine when it published. Maintain is where a publish an
+// admin's accept could not finish is repaired, and the class row marked that failure; without this the row would stay failing, with the old
+// version, for a class whose nodes already have the new month (GEOW-r4-1). A failed settle is joined to the housekeeping's own errors and
+// shows in the engine's log; the repair does not publish a second time, so the row is then cleared by the next month's import as before.
+func maintainAndSettle(gi geoipMaintainer, settle repairSettler) func(context.Context) error {
+	return func(ctx context.Context) error {
+		version, published, err := gi.MaintainPublished(ctx)
+		if published {
+			if serr := settle.SettleRepaired(ctx, gi.Kind(), version); serr != nil {
+				err = errors.Join(err, serr)
+			}
+		}
+		return err
+	}
 }
 
 // geoipDecider is importer.GeoipDecider over the geoip importer: the admin's accept and reject of a held month reach the importer that knows its

@@ -220,8 +220,17 @@ func (im *Importer) ResignCheck(ctx context.Context, kind updates.Kind, dir stri
 // rows while they differ; the rows of revisions that no longer hold a place are deleted; and the files that no row names are removed once
 // they are an hour old. It repairs what a crash between two steps of an import left, and does nothing on a healthy system.
 func (im *Importer) Maintain(ctx context.Context) error {
+	_, _, err := im.MaintainPublished(ctx)
+	return err
+}
+
+// MaintainPublished is Maintain that also says whether it published a bundle and which version. The worker needs it because the repair of a
+// publish an admin's accept could not finish happens here and nowhere else, and the class row of the engine (which that failure marked) can
+// only be cleared by someone who knows the repair worked (GEOW-r4-1).
+func (im *Importer) MaintainPublished(ctx context.Context) (version uint64, published bool, err error) {
 	var errs []error
-	if _, _, err := im.syncPublished(ctx, &updates.Manifest{}, false); err != nil {
+	version, published, err = im.syncPublished(ctx, &updates.Manifest{}, false)
+	if err != nil {
 		errs = append(errs, err)
 	}
 	if err := im.sweepRows(ctx); err != nil {
@@ -230,7 +239,7 @@ func (im *Importer) Maintain(ctx context.Context) error {
 	if err := im.sweepFiles(ctx); err != nil {
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	return version, published, errors.Join(errs...)
 }
 
 // sweepRows keeps the rows of the accepted, the held and the newest previous revision that still holds its rows, and every active row, and
