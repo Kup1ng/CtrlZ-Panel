@@ -1,0 +1,171 @@
+{
+  "guideTitle": "Guide",
+  "techTitle": "Technical documents",
+  "sets": {
+    "guide": "Guide",
+    "tech": "Technical"
+  },
+  "sections": {
+    "getting-started": "Getting started",
+    "set-up-a-device": "Set up a device",
+    "filters-and-services": "Filters and services",
+    "rules": "Rules",
+    "endpoints-and-clients": "Endpoints and clients",
+    "analytics": "Analytics",
+    "account-and-security": "Account and security",
+    "problems": "Problems",
+    "concepts": "Concepts",
+    "servers-and-ports": "Servers and ports",
+    "install": "Install and first login",
+    "root-ceremony": "The root ceremony",
+    "nodes": "Nodes",
+    "domain-and-certificates": "Domain and certificates",
+    "sms": "SMS",
+    "backup-and-restore": "Backup, restore and rehearsal",
+    "upgrade-and-rollback": "Upgrade and rollback",
+    "key-rotation": "Key rotation",
+    "compromise": "If a key or a server is lost",
+    "growth": "Growth"
+  },
+  "nav": {
+    "label": "Pages of the documentation",
+    "onThisPage": "On this page",
+    "all": "All documents",
+    "empty": "There are no pages yet."
+  },
+  "search": {
+    "label": "Search the documentation",
+    "placeholder": "Search",
+    "idle": "Type a word to search.",
+    "loading": "Loading the search",
+    "none": "Nothing found for \"{query}\".",
+    "tips": "Try fewer or shorter words, or the name of the setting.",
+    "failed": "The search could not be loaded.",
+    "retry": "Try again",
+    "results": "{count, plural, one {# result} other {# results}}"
+  },
+  "callout": {
+    "note": "Note",
+    "warning": "Warning"
+  },
+  "steps": {
+    "label": "Steps",
+    "step": "Step {n}"
+  },
+  "code": {
+    "label": "Sample"
+  },
+  "values": {
+    "title": "Your values",
+    "endpoint": "Endpoint",
+    "choose": "Choose an Endpoint to see your own values here.",
+    "none": "You have no Endpoint yet, so these are placeholders.",
+    "notReady": "This Endpoint is not ready yet, so these are placeholders.",
+    "loading": "Loading your values",
+    "failed": "Your values could not be loaded. These are placeholders.",
+    "placeholder": {
+      "host": "your host name",
+      "doh_url": "your DoH address",
+      "dns1": "the main address",
+      "dns2": "the fallback address",
+      "resolved_conf": "the drop-in file"
+    }
+  },
+  "setupSteps": {
+    "version": "Version",
+    "failed": "The steps could not be loaded.",
+    "retry": "Try again"
+  },
+  "figure": {
+    "licence": "Licence: {licence}"
+  },
+  "freeDns": {
+    "title": "Free DNS",
+    "subtitle": "A pair of addresses that anyone can use, with no account.",
+    "loading": "Loading the addresses",
+    "addresses": {
+      "title": "The addresses to type",
+      "dns1": "DNS 1",
+      "dns2": "DNS 2",
+      "main": "The main address. Type it first.",
+      "fallback": "The fallback address. A device uses it only when the main one does not answer.",
+      "onlyOne": "Only one address is available right now. Type it as DNS 1 and leave DNS 2 empty."
+    },
+    "what": {
+      "title": "What it is",
+      "plain": "Plain DNS on the standard port 53. It is not encrypted, and DoH, DoT and DoQ are not offered on it.",
+      "none": "No filter, no service rule and no redirect. Every name gets its ordinary answer.",
+      "account": "No account is needed, and it never uses the rules or the log of anyone's account.",
+      "privacy": "Because it is not encrypted, anyone on the path can see the names you ask for. For privacy, make an Endpoint and use DoH or DoT."
+    },
+    "difference": {
+      "title": "How it differs from an Endpoint",
+      "text": "An Endpoint is yours: it has a Profile with your filters and rules, it can be encrypted, and it keeps the activity you chose. Free DNS has none of that. Its addresses are a separate pair, so a query sent to them is never counted as a query of an Endpoint, even from a network that an account has linked."
+    },
+    "steps": {
+      "title": "Set it up on a device",
+      "hint": "Short steps for plain DNS. The menu names vary a little between versions.",
+      "windows": {
+        "name": "Windows",
+        "s1": "Open Settings, go to Network and internet and choose your connection.",
+        "s2": "Next to DNS server assignment choose Edit and change it from Automatic to Manual.",
+        "s3": "Turn on the address type that matches the addresses above. Type DNS 1 as the preferred DNS and DNS 2 as the alternate DNS.",
+        "s4": "Save, then open any site to check that it loads."
+      },
+      "mac": {
+        "name": "macOS",
+        "s1": "Open System Settings, choose Network and then your connection.",
+        "s2": "Choose Details, then DNS.",
+        "s3": "Remove the addresses in the list, press the plus button and add DNS 1, then DNS 2.",
+        "s4": "Press OK and open any site to check that it loads."
+      },
+      "ios": {
+        "name": "iPhone and iPad",
+        "s1": "Open Settings, choose Wi-Fi and press the information button beside your network.",
+        "s2": "Choose Configure DNS and change it from Automatic to Manual.",
+        "s3": "Remove the servers in the list and add DNS 1, then DNS 2.",
+        "s4": "Save. This is set for this Wi-Fi network only, so repeat it for each network you use."
+      },
+      "android": {
+        "name": "Android",
+        "s1": "Open Settings, go to Network and internet and press the gear beside your Wi-Fi network.",
+        "s2": "Open the advanced options and change IP settings from DHCP to Static.",
+        "s3": "Keep the address, gateway and prefix that the phone shows, and type DNS 1 and DNS 2 in the two DNS fields.",
+        "s4": "Save. Mobile data cannot be set this way, so use it on Wi-Fi or set your router."
+      },
+      "linux": {
+        "name": "Linux",
+        "s1": "Open the network settings of your desktop and choose your connection.",
+        "s2": "In the IPv4 section change the DNS from Automatic to a manual list.",
+        "s3": "Type DNS 1 and DNS 2, separated by a comma.",
+        "s4": "Apply, reconnect, and look up any name to check that it answers."
+      },
+      "router": {
+        "name": "Router",
+        "s1": "Sign in to the settings page of the router.",
+        "s2": "Open the internet page, sometimes called WAN, and find the DNS server fields.",
+        "s3": "Type DNS 1 in the first field and DNS 2 in the second, then save.",
+        "s4": "Restart the router, or reconnect each device, so that devices take the new addresses."
+      }
+    },
+    "states": {
+      "off": {
+        "title": "Free DNS is off for now",
+        "text": "These addresses are not answering at the moment. Make an Endpoint to filter your DNS, or come back later."
+      },
+      "notReady": {
+        "title": "Free DNS is not ready yet",
+        "text": "It is on, but no address is ready to be shown. Try again in a little while."
+      },
+      "failed": {
+        "title": "The state could not be read",
+        "text": "This page could not find out whether free DNS is on, so it shows nothing about it. Try again.",
+        "retry": "Try again"
+      }
+    },
+    "account": {
+      "text": "Already have an account?",
+      "signIn": "Sign in"
+    }
+  }
+}
