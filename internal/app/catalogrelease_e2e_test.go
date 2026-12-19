@@ -206,6 +206,19 @@ func protectedRows(t *testing.T, ctx context.Context, d *testpg.DB) string {
 	return s
 }
 
+// dropSeedPatternConflicts leaves each pattern of the seeded service domains with one owner. The seed gives bbc.co.uk and bbc.com to both bbc-news
+// and bbc-iplayer, and a release keeps every base service that the test's small base does not list (keptServices), so the gate S3 (no pattern has two
+// owners, required) refuses the build before it reaches the part under test. The shipped base decides these two services in a real run; the test only
+// needs a seed that the gate accepts, and it keeps the first slug of each pattern.
+func dropSeedPatternConflicts(t *testing.T, ctx context.Context, d *testpg.DB) {
+	t.Helper()
+	if err := d.Exec(ctx, `DELETE FROM ctrlz.catalog_service_domain x USING (
+		SELECT pattern, min(slug) AS keep FROM ctrlz.catalog_service_domain GROUP BY pattern HAVING count(*) > 1) k
+		WHERE x.pattern = k.pattern AND x.slug <> k.keep`); err != nil {
+		t.Fatalf("make the seeded patterns single-owner: %v", err)
+	}
+}
+
 // T-157 (a), p6-catalog 6.3: the release of the importer over the real store fills catalog_protected_domains from the base's protected.txt (origin
 // base) and the admin's protected adds (origin admin), read back with the store's own CatalogProtectedAll for the diff, and trims it by difference.
 //   - First release: base p1 and p2, admin adds p3 and p1; the rows are p1 admin (a name both hold takes the admin's origin), p2 base, p3 admin.
@@ -225,6 +238,7 @@ func TestCatalogReleaseKeepsTheProtectedRowsOverRealSQL(t *testing.T) {
 	d := c.NewDB(ctx, t)
 	st := d.Store(ctx, t, store.RoleWorker)
 	reg := onlineCatalogRegistry(t)
+	dropSeedPatternConflicts(t, ctx, d)
 
 	admin := uuid.New()
 	if err := d.Exec(ctx, `INSERT INTO ctrlz.admin_users (id, username, password_hash) VALUES ($1, 'protected-admin', 'x')`, admin.String()); err != nil {
@@ -313,6 +327,7 @@ func TestFailedCatalogFetchOverTheWorkerWiringKeepsTheCurrentVersion(t *testing.
 	st := d.Store(ctx, t, store.RoleWorker)
 	h := newGeoHost(t)
 	reg := onlineCatalogRegistry(t)
+	dropSeedPatternConflicts(t, ctx, d)
 	catDir := filepath.Join(t.TempDir(), "catalog")
 
 	// A current version of the importer's own release.
