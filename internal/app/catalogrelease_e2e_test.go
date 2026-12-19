@@ -189,7 +189,7 @@ func (r *catalogRig) explain() string {
 	if err := r.d.Scan(r.ctx, `SELECT coalesce(string_agg(state || ' ' || coalesce(reasons::text, ''), '; '), '') FROM ctrlz.catalog_revisions WHERE source_id = 'base'`, nil, &revs); err != nil {
 		revs = "unreadable: " + err.Error()
 	}
-	if err := r.d.Scan(r.ctx, `SELECT coalesce(string_agg(version::text || ' ' || state || ' ' || left(coalesce(report::text, ''), 1500), E'\n'), '') FROM ctrlz.catalog_versions`, nil, &vers); err != nil {
+	if err := r.d.Scan(r.ctx, `SELECT coalesce(string_agg(version::text || ' ' || state || ' ' || coalesce((SELECT string_agg(l->>'ID' || ' total ' || (l->>'Total') || ' ' || coalesce(l->>'Samples', ''), '; ') FROM jsonb_array_elements(report->'lines') l WHERE l->>'Required' = 'true' AND (l->>'Total')::int > 0), 'no required line failed'), E'\n'), '') FROM ctrlz.catalog_versions`, nil, &vers); err != nil {
 		vers = "unreadable: " + err.Error()
 	}
 	return fmt.Sprintf("base revisions: [%s]; versions: [%s]", revs, vers)
@@ -206,10 +206,13 @@ func protectedRows(t *testing.T, ctx context.Context, d *testpg.DB) string {
 	return s
 }
 
-// dropSeedPatternConflicts leaves each pattern of the seeded service domains with one owner. The seed gives bbc.co.uk and bbc.com to both bbc-news
-// and bbc-iplayer, and a release keeps every base service that the test's small base does not list (keptServices), so the gate S3 (no pattern has two
-// owners, required) refuses the build before it reaches the part under test. The shipped base decides these two services in a real run; the test only
-// needs a seed that the gate accepts, and it keeps the first slug of each pattern.
+// dropSeedPatternConflicts makes the seeded catalogue acceptable to the build of a small test base. Two things in the seed stand in the way, and
+// the shipped base decides both in a real run; the test only needs a seed that the build accepts, so that it reaches the part under test.
+//   - The seed gives bbc.co.uk and bbc.com to both bbc-news and bbc-iplayer. A release keeps every base service that the test's base does not list
+//     (keptServices), so the gate S3 (no pattern has two owners, required) refused the build. Each pattern keeps its first slug.
+//   - The seed holds about fifty never-proxied rows, and the build reads the stored rows as the current version's (PreviousRows). S11 (required) then
+//     asks the new list to keep 95% of them, and the test base lists three. The first build of a real database meets this as a person's decision
+//     (Waived); a test that releases without a person's accept starts from an empty stored list instead.
 func dropSeedPatternConflicts(t *testing.T, ctx context.Context, d *testpg.DB) {
 	t.Helper()
 	if err := d.Exec(ctx, `DELETE FROM ctrlz.catalog_service_domain x USING (
@@ -217,6 +220,27 @@ func dropSeedPatternConflicts(t *testing.T, ctx context.Context, d *testpg.DB) {
 		WHERE x.pattern = k.pattern AND x.slug <> k.keep`); err != nil {
 		t.Fatalf("make the seeded patterns single-owner: %v", err)
 	}
+	if err := d.Exec(ctx, `DELETE FROM ctrlz.catalog_no_redirect_domain`); err != nil {
+		t.Fatalf("empty the seeded never-proxied list: %v", err)
+	}
+}
+
+// requireCurrent fails with the report unless a version newer than previous was released and is the current one. A release that the build refused
+// leaves a failed version with a higher number, so the number alone would read as a release.
+func (r *catalogRig) requireCurrent(step string, previous int64) int64 {
+	r.t.Helper()
+	v := newestVersion(r.t, r.ctx, r.d)
+	if v <= previous {
+		r.t.Fatalf("%s: no catalogue version was released (newest %d, was %d): %s", step, v, previous, r.explain())
+	}
+	var state string
+	if err := r.d.Scan(r.ctx, `SELECT state FROM ctrlz.catalog_versions WHERE version = $1`, []any{v}, &state); err != nil {
+		r.t.Fatalf("%s: read the state of version %d: %v", step, v, err)
+	}
+	if state != "current" {
+		r.t.Fatalf("%s: version %d is %q, want current: %s", step, v, state, r.explain())
+	}
+	return v
 }
 
 // T-157 (a), p6-catalog 6.3: the release of the importer over the real store fills catalog_protected_domains from the base's protected.txt (origin
@@ -252,10 +276,7 @@ func TestCatalogReleaseKeepsTheProtectedRowsOverRealSQL(t *testing.T) {
 
 	release := func(step, want string, previous int64) int64 {
 		t.Helper()
-		v := newestVersion(t, ctx, d)
-		if v <= previous {
-			t.Fatalf("%s: no catalogue version was released (newest %d, was %d): %s", step, v, previous, rig.explain())
-		}
+		v := rig.requireCurrent(step, previous)
 		if got := protectedRows(t, ctx, d); got != want {
 			t.Fatalf("%s: catalog_protected_domains has %q, want %q", step, got, want)
 		}
