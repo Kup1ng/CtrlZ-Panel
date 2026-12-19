@@ -47,6 +47,9 @@ type kit struct {
 	// that does not verify.
 	tag     string
 	garbage []int
+	// tamper, when set, changes the envelope after it is signed and before it is written (a payload edited under a good signature, a signer
+	// the root does not hold): the reader must refuse what no honest maker could have produced.
+	tamper func(env *signv1.Envelope)
 	// lastPut is the modification time of the file put last.
 	lastPut time.Time
 }
@@ -179,6 +182,9 @@ func (k *kit) archiveAt(kind signv1.Kind, version uint64, created, life int64, f
 	for _, i := range signers {
 		pub := k.priv[i].Public().(ed25519.PublicKey)
 		env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: ed25519.Sign(k.priv[i], manifest.SigningInput(env.PayloadType, env.Payload))})
+	}
+	if k.tamper != nil {
+		k.tamper(env)
 	}
 	var buf bytes.Buffer
 	err = manifest.WriteArchive(&buf, env, m, func(p string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader([]byte(files[p]))), nil })

@@ -111,3 +111,38 @@ func TestCatalogContentRefusesAnOversizeBatch(t *testing.T) {
 func hasDomain(l []store.CatalogServiceDomain, slug, pattern string) bool {
 	return slices.ContainsFunc(l, func(d store.CatalogServiceDomain) bool { return d.Slug == slug && d.Pattern == pattern })
 }
+
+// T-157 (a) over the real SQL, p6-catalog 6.3: the statements the release uses for catalog_protected_domains. An upsert of a name that is already there
+// takes the new origin (the admin adding a name the base holds, so the base dropping it later does not unprotect it), an untouched name keeps its
+// own, and a remove deletes only the names it is given. The importer's test reads a fake of these two statements; this reads the table.
+// Mutations that fail it: an upsert that is DO NOTHING or leaves the origin alone; a remove that is not keyed on the pattern; an upsert that writes
+// the origin of the first row to all.
+func TestCatalogProtectedRowsKeepTheirOriginAndRemoveByPattern(t *testing.T) {
+	ctx, db := p6Setup(t)
+	worker := db.Store(ctx, t, store.RoleWorker)
+	rows := func() string {
+		t.Helper()
+		var s string
+		if err := db.Scan(ctx, `SELECT coalesce(string_agg(pattern || '=' || origin, ',' ORDER BY pattern), '') FROM ctrlz.catalog_protected_domains WHERE pattern ~ '^p[0-9][.]example$'`, nil, &s); err != nil {
+			t.Fatalf("read the table: %v", err)
+		}
+		return s
+	}
+	step := func(name string, f func(g store.GlobalTx) error, want string) {
+		t.Helper()
+		global(t, ctx, worker, f)
+		if got := rows(); got != want {
+			t.Fatalf("%s: rows %q, want %q", name, got, want)
+		}
+	}
+	base := func(p string) store.CatalogListRow { return store.CatalogListRow{Pattern: p, Origin: "base"} }
+	admin := func(p string) store.CatalogListRow { return store.CatalogListRow{Pattern: p, Origin: "admin"} }
+	step("release 1", func(g store.GlobalTx) error {
+		return g.CatalogProtectedUpsert([]store.CatalogListRow{base("p1.example"), base("p2.example"), admin("p3.example")})
+	}, "p1.example=base,p2.example=base,p3.example=admin")
+	step("the admin takes a base name", func(g store.GlobalTx) error {
+		return g.CatalogProtectedUpsert([]store.CatalogListRow{admin("p2.example")})
+	}, "p1.example=base,p2.example=admin,p3.example=admin")
+	step("the base loses p1 only", func(g store.GlobalTx) error { return g.CatalogProtectedRemove([]string{"p1.example"}) },
+		"p2.example=admin,p3.example=admin")
+}

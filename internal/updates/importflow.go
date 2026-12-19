@@ -16,7 +16,9 @@ import (
 // closes the file as usual and ends the pass.
 func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origin) (code Code, done bool, err error) {
 	if res.code != "" {
-		e.log.Warn("bundle refused", logattr.Enum("code", res.code))
+		// The origin says how the file arrived (upload, cli or mirror): with no class and no alert for a forged file, it is what an operator has
+		// to go on. The file name (its hash) is not logged: logattr takes no plain text, and the hash is no more than what the inbox held.
+		e.log.Warn("bundle refused", logattr.Enum("code", res.code), logattr.Enum("origin", origin))
 		// A file the scheduler fetched is recorded by the scheduler, once, with its backoff: recording here too would count one failure twice.
 		if res.class != "" && origin != OriginMirror {
 			return res.code, false, e.record(ctx, res.class, outcome{code: res.code})

@@ -203,6 +203,9 @@ func (g *geoGetter) serve(city, asn, country []byte) {
 // geoHost is a panel host as the engine sees it: the three directories, the root of trust and the panel's own signing key.
 type geoHost struct {
 	trust, bundles, inbox, geoip, key string
+	// offline is the private half of catalog_offline, the key that signs a bundle built on the build machine (p6-catalog 13). A test that puts a
+	// file in the inbox signs it with this.
+	offline ed25519.PrivateKey
 }
 
 func newGeoHost(t *testing.T) geoHost {
@@ -250,11 +253,19 @@ func newGeoHost(t *testing.T) geoHost {
 			t.Fatal(err)
 		}
 	}
+	h.offline = priv[4]
 	return h
 }
 
 // geoWorker is one start of the worker's update engine with the geoip class wired the way wireCatalog does it.
 func geoWorker(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g fetch.Getter) *updates.Engine {
+	t.Helper()
+	return geoWorkerOn(t, h, st, reg, g, true)
+}
+
+// geoWorkerOn is geoWorker with the choice wireCatalog makes from the registry: online false is a host that must never fetch (the lab overlay), so
+// the class has its importer and no fetch function and only a file in the inbox moves it.
+func geoWorkerOn(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g fetch.Getter, online bool) *updates.Engine {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	disk, err := importer.OpenDisk(filepath.Join(t.TempDir(), "catalog"))
@@ -274,7 +285,7 @@ func geoWorker(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g
 		BundlesDir: h.bundles, InboxDir: h.inbox, TrustDir: h.trust, CatalogKeyFile: h.key, Catalog: g,
 	}
 	ucfg.Steppers = append(ucfg.Steppers, cat.Stepper())
-	setEngine, err := app.WireGeoIPForTest(&ucfg, cat, h.geoip, reg, geoipimport.PG{S: st}, f, true, log)
+	setEngine, err := app.WireGeoIPForTest(&ucfg, cat, h.geoip, reg, geoipimport.PG{S: st}, f, online, log)
 	if err != nil {
 		t.Fatal(err)
 	}
