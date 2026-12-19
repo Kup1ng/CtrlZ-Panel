@@ -1,0 +1,33 @@
+# Domain test \{#domain-test\}
+
+**Analytics, Domain test** tells you what your Profile would do with a name, without using any device. It is the quickest way to answer "why is this site blocked" or "will this rule work".
+
+## Run a test \{#run\}
+
+<Steps>
+
+1. Open **Domain test**.
+2. Type the domain. IP addresses and wildcards are not accepted.
+3. Choose the **Endpoint**, and a **Client** if you want to test one device's Profile.
+4. Choose the **Record type**, A or AAAA. Domain test covers these two only.
+5. Press **Run test**.
+
+</Steps>
+
+The test asks the DNS node that serves the Endpoint what it would answer now, with the Profile as it is. Nothing is added to your statistics or log, so you can test as often as you like.
+
+## Read the result \{#read\}
+
+The result gives the action, which is Blocked, Bypassed, Redirected or Not filtered, and what decided it: a rule, a Geo rule, a service, a filter, the Default Rule or the system, by name. If a rule of yours does not seem to work, the result shows which earlier decision beat it.
+
+## When it cannot answer \{#errors\}
+
+| Message | What to do |
+|---|---|
+| No node is connected | No DNS node that serves the Endpoint is connected right now. Try again in a moment. |
+| The node does not know this Endpoint yet | The settings have not reached the node yet. Wait a little. |
+| This Endpoint is disabled | An administrator disabled it, so it answers nothing. |
+| The node is busy | Try again in a few seconds. |
+| No result came | No result arrived within 12 seconds. Try again. |
+
+See also [A site is blocked](/docs/guide/a-site-is-blocked).

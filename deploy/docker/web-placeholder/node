@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stand-in for node in the web placeholder image, for one use: the healthcheck of docker-compose.yml
+#   node -e "fetch('http://127.0.0.1:3000/fa/login',{redirect:'manual'}).then((r)=>process.exit(r.status===200?0:1),()=>process.exit(1))"
+# It ignores its arguments and asks the same question: does /fa/login on port 3000 answer 200. busybox wget exits 0 for a 2xx
+# answer and non-zero for anything else, a refused connection included, and httpd serves /fa/login as a file, so it never
+# redirects. It is not a node: anything else that runs it gets the same answer.
+exec wget -q -O /dev/null http://127.0.0.1:3000/fa/login
