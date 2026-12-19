@@ -1,0 +1,222 @@
+package hostcli
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/rehearse"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
+)
+
+// `ctrlz-host restore rehearse` (p7-admin-ops 9.10). It restores the repository into a scratch database of its own and judges ten checks.
+// What is built: the release file is verified and must be the one that is installed, checks 1, 2 and 4 and the first half of 5 run, and the
+// record is written; checks 3 and 6 to 9 answer "not built", so the record is not good and the due date of the next rehearsal does not move.
+// The bare-machine path (unpack the release, load its images, no network) is not built either: the machine must be the server, and the
+// command says so.
+
+// RehearseDeps are the seams of the rehearsal; nil is the real one.
+type RehearseDeps struct {
+	// VerifyRelease checks the release file against the hash of the root and returns its release tag.
+	VerifyRelease func(e Env, file, rootHash string) (string, error)
+	// Installed is the release this host runs ("" when none is installed).
+	Installed func(e Env) string
+	// Rig builds the machine side of the run.
+	Rig func(live *restore.RealHost, cfg restore.Config, plan restore.Plan, lines []catalog.Line, target time.Time) rehearse.Rig
+}
+
+func realVerifyRelease(e Env, file, rootHash string) (string, error) {
+	rootBytes, err := os.ReadFile(filepath.Join(e.TrustDir, trust.RootFile))
+	if err != nil {
+		return "", errors.New("the installed root file is not readable")
+	}
+	sum := sha256.Sum256(rootBytes)
+	if !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(rootHash)) {
+		return "", errors.New("--root-hash is not the hash of the root file on this host")
+	}
+	root, err := trust.DecodeRoot(rootBytes)
+	if err != nil {
+		return "", errors.New("the root file is not a root")
+	}
+	m, err := hostops.VerifyFirstEntry(file, root, e.Now())
+	if err != nil {
+		return "", err
+	}
+	return m.GetTag(), nil
+}
+
+func realInstalled(e Env) string {
+	v, err := trust.ReadVersions(e.TrustDir)
+	if err != nil {
+		return ""
+	}
+	return v.Panel
+}
+
+func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string) int {
+	fs := flag.NewFlagSet("restore rehearse", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	release := fs.String("release", "", "the panel archive of the release the base names")
+	rootHash := fs.String("root-hash", "", "the sha256 of root.json")
+	to := fs.String("to", "", "the second to restore, RFC 3339 UTC; a random second of the window without it")
+	here := fs.Bool("here", false, "allow this machine, which is the live panel server")
+	idfile := fs.String("identity", "", "the owner's age identity file, - for standard input")
+	vkey := fs.String("verify-key", "", "the owner's verify.pub")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
+		}
+		return restoreUsage(e)
+	}
+	if *release == "" || *rootHash == "" {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: --release and --root-hash are required")
+		return ExitUsage
+	}
+	var target time.Time
+	if *to != "" {
+		t, err := time.Parse(catalog.TimeLayout, *to)
+		if err != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: --to is a UTC time such as 2026-12-01T10:00:00Z")
+			return ExitUsage
+		}
+		target = t
+	}
+	rd := d.Rehearse
+	installed := rd.Installed
+	if installed == nil {
+		installed = realInstalled
+	}
+	// It hands the host the identity, so the live server needs an explicit word (9.10).
+	if installed(e) != "" && !*here {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: this machine is the live panel server and the rehearsal hands it the identity: add --here, or run it on another machine")
+		return ExitUsage
+	}
+	return guarded(ctx, e, "restore rehearse", true, func() int {
+		verify := rd.VerifyRelease
+		if verify == nil {
+			verify = realVerifyRelease
+		}
+		tag, err := verify(e, *release, *rootHash)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: the release file is refused: %v\n", err)
+			return ExitFailed
+		}
+		if inst := installed(e); inst == "" || inst != tag {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: the release file is %q and this host runs %q: the rehearsal of a bare machine (unpack the release, load its images) is not built, so only the installed release can be rehearsed\n", tag, inst)
+			return ExitNotBuilt
+		}
+		be, bd := e.backupEnv("restore rehearse")
+		var keys []ed25519.PublicKey
+		if *vkey != "" {
+			b, rerr := os.ReadFile(*vkey)
+			if rerr == nil {
+				keys, rerr = catalog.ParseVerifyKeys(b)
+			}
+			if rerr != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", rerr)
+				return ExitFailed
+			}
+		} else if keys, err = be.LocalKeys(); err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
+			return ExitFailed
+		}
+		started := e.Now()
+		rep, err := be.Verify(ctx, keys, nil, false)
+		if err != nil || !rep.OK() {
+			if err != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
+			}
+			for _, p := range rep.Problems {
+				fmt.Fprintln(e.Stderr, "problem: "+p)
+			}
+			return ExitFailed
+		}
+		lines := rep.Chain.Lines
+		exists := func(l catalog.Line) bool {
+			_, err := os.Lstat(filepath.Join(bd.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
+			return err == nil
+		}
+		if target.IsZero() {
+			if target, err = randomSecond(lines, exists); err != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
+				return ExitFailed
+			}
+			fmt.Fprintf(e.Stdout, "target: %s (a random second of the window)\n", target.UTC().Format(catalog.TimeLayout))
+		}
+		plan, err := restore.Choose(restore.Inputs{Lines: lines, To: target, Exists: exists})
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
+			return ExitFailed
+		}
+		getID := d.Identities
+		if getID == nil {
+			getID = readIdentities
+		}
+		ids, err := getID(*idfile, e.Stdin)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
+			return ExitFailed
+		}
+		live := d.realHost(be, bd, lines, e.Stdout)
+		cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Identities: ids, Now: e.Now}
+		var rig rehearse.Rig
+		if rd.Rig != nil {
+			rig = rd.Rig(live, cfg, plan, lines, target)
+		} else {
+			h := live.ForRehearsal()
+			cfg.Host = h
+			rig = &rehearse.RealRig{Cfg: cfg, Host: h, Plan: plan, Lines: lines, Target: target}
+		}
+		out, runErr := rehearse.Run(ctx, rehearse.Config{Rig: rig, Ops: bd.Paths.Ops, Now: e.Now, Release: tag, Target: target,
+			Sizes: map[string]int{"base_bytes": int(min(plan.Base.Size, 1<<31-1))}})
+		for _, r := range out.Results {
+			fmt.Fprintf(e.Stdout, "check %2d %-24s %s\n", r.N, r.Name, r.Status)
+		}
+		if out.File != "" {
+			fmt.Fprintf(e.Stdout, "record: %s (sha256 %s)\n", filepath.Base(out.File), out.SHA256)
+		}
+		// The record is for the page and the alerts (9.11): only a good rehearsal is an ok row, so the due date moves for no other.
+		if rerr := be.RecordRun(ctx, opsrec.KindRehearsal, started, runErr, backup.RunDetail(out.Detail())); rerr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: the run record was not written")
+		}
+		if runErr != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", runErr)
+			return ExitFailed
+		}
+		return ExitOK
+	})
+}
+
+// randomSecond picks a second of the newest recovery window that a base can start (9.10: without --to a random second of the window).
+func randomSecond(lines []catalog.Line, exists func(catalog.Line) bool) (time.Time, error) {
+	ws := backup.Windows(lines, exists)
+	if len(ws) == 0 {
+		return time.Time{}, errors.New("the catalog has no recovery window")
+	}
+	w := ws[len(ws)-1]
+	span := int64(w.To.Sub(w.From) / time.Second)
+	if span <= 0 {
+		return w.To, nil
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(span+1))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return w.From.Add(time.Duration(n.Int64()) * time.Second), nil
+}
