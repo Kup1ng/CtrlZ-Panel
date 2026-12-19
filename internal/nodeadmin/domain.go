@@ -109,10 +109,31 @@ func HostsInForce(in DomainInput, cur DomainState) []DomainHost {
 	return out
 }
 
-// FailedDomainField names the first value CheckDomain refuses for a reason of text (the zone, a host grammar, a host
-// under a zone, the same name twice), or "" when none does.
+// transitionRuns says that an earlier zone change is still in its transition window, which refuses another change of zone.
+func transitionRuns(cur DomainState, now time.Time) bool {
+	return cur.PrevDNSZone != "" && cur.TransitionUntil != nil && now.Before(*cur.TransitionUntil)
+}
+
+// nestedWithLive says that a new zone equals, lies below or lies above a zone the nodes serve now. A node picks the zone of a name by
+// suffix, and a wildcard leaf covers one label only, so two zones where one sits under the other would make the names of the inner zone
+// ambiguous (T-345, p4-nodes 9.2): the clients of the outer zone would break in the reverse change, which a transition window is meant to avoid.
+func nestedWithLive(zone string, cur DomainState, now time.Time) bool {
+	for _, z := range cur.LiveZones(now) {
+		if Below(zone, z) || Below(z, zone) {
+			return true
+		}
+	}
+	return false
+}
+
+// FailedDomainField names the first value CheckDomain refuses for a reason of text (the zone, a new zone nested with a live one, a
+// host grammar, a host under a zone, the same name twice), or "" when none does.
 func FailedDomainField(in DomainInput, cur DomainState, now time.Time) string {
 	if !ValidZone(in.DNSZone) {
+		return "dns_zone"
+	}
+	// Only a change that can run is judged for nesting: during a window every change of zone is ErrTransition, and its 409 stays as it is.
+	if in.DNSZone != cur.DNSZone && !transitionRuns(cur, now) && nestedWithLive(in.DNSZone, cur, now) {
 		return "dns_zone"
 	}
 	zones := append(cur.LiveZones(now), in.DNSZone)
@@ -136,7 +157,8 @@ func FailedDomainField(in DomainInput, cur DomainState, now time.Time) string {
 	return ""
 }
 
-// CheckDomain judges a requested change against the current state. A host must lie outside every live zone and the new
+// CheckDomain judges a requested change against the current state. A new zone must not equal, lie below or lie above a live zone (T-345,
+// 9.2), unless a transition runs, which refuses the change as ErrTransition first of the two. A host must lie outside every live zone and the new
 // one (R17): a panel served under the zone the nodes answer would be answered by a node. That holds for the host that
 // keeps serving when the request names none, too, since a zone change can swallow it. The two hosts must differ, since
 // Caddy would serve both services from one name.
@@ -145,7 +167,7 @@ func CheckDomain(in DomainInput, cur DomainState, now time.Time) error {
 		return ErrDomain
 	}
 	// A change of zone is refused while the earlier one is still being phased out; a repeat of the same zone is no change.
-	if in.DNSZone != cur.DNSZone && cur.PrevDNSZone != "" && cur.TransitionUntil != nil && now.Before(*cur.TransitionUntil) {
+	if in.DNSZone != cur.DNSZone && transitionRuns(cur, now) {
 		return ErrTransition
 	}
 	return nil

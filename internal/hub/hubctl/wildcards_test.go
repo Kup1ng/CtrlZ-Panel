@@ -27,6 +27,7 @@ import (
 // sealed to an intake key whose private half is the hub's.
 type wildFixture struct {
 	roots    *x509.CertPool
+	rootDER  []byte // the root the leaf chains to; the chain stored in row has only the leaf
 	chainPEM string
 	leafKey  *ecdsa.PrivateKey
 	hubKey   []byte // the hub's intake private key, PKCS #8 PEM
@@ -70,7 +71,7 @@ func uploadedWildcard(t *testing.T, zone string, now time.Time) wildFixture {
 		t.Fatal(err)
 	}
 	hubKey, intake := newIntake(t)
-	f := wildFixture{roots: roots, leafKey: leafKey, hubKey: hubKey, intake: intake,
+	f := wildFixture{roots: roots, rootDER: rootDER, leafKey: leafKey, hubKey: hubKey, intake: intake,
 		chainPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}))}
 	f.row = store.HubWildcardRow{ID: uuid.New(), ChainPEM: f.chainPEM, SealedKey: f.seal(t, leafKey, intakeseal.Wildcard)}
 	return f
@@ -415,5 +416,23 @@ func TestTheAlertOfACertificateThatIsNoLongerChosenEnds(t *testing.T) {
 	want := "wildcard_unusable/" + bad.ID.String()
 	if len(al.ended) != 1 || al.ended[0] != want {
 		t.Fatalf("ended %v, want %s once", al.ended, want)
+	}
+}
+
+// T345F-SEC-R5-1: a row stored before the upload check dropped self-signed roots still holds its root in the table. The hub sends the
+// chain Choose returns, so the node never sees that root, and it stays out of the chain even for the rows already stored.
+func TestARowStoredWithItsRootIsSentWithoutIt(t *testing.T) {
+	clk := &clock{t: time.Now()}
+	f := uploadedWildcard(t, "dns.example.test", clk.now())
+	f.row.ChainPEM = f.chainPEM + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.rootDER}))
+	rows := &wildRows{rows: []store.HubWildcardRow{f.row}}
+	u := hubctl.NewUploadedWildcards(rows, f.hubKey, clk.now).WithRoots(f.roots)
+
+	chain, _, _, found, err := u.Covering(context.Background(), "dns.example.test")
+	if err != nil || !found {
+		t.Fatalf("the covering wildcard: found %v, %v", found, err)
+	}
+	if string(chain) != f.chainPEM {
+		t.Fatalf("the chain sent holds %d certificates, want the leaf alone", strings.Count(string(chain), "BEGIN CERTIFICATE"))
 	}
 }

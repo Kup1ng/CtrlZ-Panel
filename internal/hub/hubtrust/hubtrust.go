@@ -166,6 +166,53 @@ func LiveZones(z store.HubZones, now time.Time) []string {
 	return zones
 }
 
+// ProbeLead is how long before transition_until the hub's probes move from the previous zone to the new one.
+//
+// Why a rule on time and not "the first live zone". LiveZones is sorted, so its first entry depends on how the two names
+// compare, not on which zone is the one the nodes have held longer. The probe needs a zone every node already has a leaf for:
+// at the start of a window that is the previous zone (the new zone gets its leaf only after the next trust pass reissues the
+// zone CA and the CertBundle follows, and three failing rounds mark a node down), and at the end it is the new zone, which has
+// been on the nodes for the whole window. Moving 60 s ahead of transition_until keeps the probe off the old zone before the CA
+// is reissued without it and the nodes drop it.
+const ProbeLead = 60 * time.Second
+
+// ProbeZone is the zone the hub probes and role-checks through at now: prev_dns_zone while it is set, differs from dns_zone, passes
+// the zone rule and the window has more than ProbeLead left; otherwise dns_zone; otherwise the placeholder.
+//
+// Only a zone the zone CA covers is ever chosen. CAs.usable drops a live zone that fails hubpki.ValidZone from the CA, so a dns_zone
+// that fails the rule (a row written by SQL or restored from a backup) has no leaf on any node: probing it would fail every node at
+// once. Such a zone falls back to a valid previous zone, then to the placeholder, which is what the CA keeps.
+func ProbeZone(z store.HubZones, now time.Time) string {
+	prevOK := z.PrevDNSZone != "" && z.PrevDNSZone != z.DNSZone && hubpki.ValidZone(z.PrevDNSZone)
+	curOK := z.DNSZone != "" && hubpki.ValidZone(z.DNSZone)
+	switch {
+	case prevOK && !z.TransitionUntil.IsZero() && now.Before(z.TransitionUntil.Add(-ProbeLead)):
+		return z.PrevDNSZone
+	case curOK:
+		return z.DNSZone
+	case prevOK && z.TransitionUntil.After(now):
+		// The current zone is not one the CA covers, but the previous one is still live and is.
+		return z.PrevDNSZone
+	}
+	return PlaceholderZone
+}
+
+// NextZoneChange is the next instant at which ProbeZone or LiveZones answers differently without the settings changing: the end of
+// the previous-zone probing (transition_until minus ProbeLead) and then transition_until. It is the zero time when none is ahead.
+// A cache of the answers reads again no later than this, so the probe zone moves on time and the old zone leaves the live list on time.
+func NextZoneChange(z store.HubZones, now time.Time) time.Time {
+	if z.PrevDNSZone == "" || z.PrevDNSZone == z.DNSZone || z.TransitionUntil.IsZero() {
+		return time.Time{}
+	}
+	if at := z.TransitionUntil.Add(-ProbeLead); now.Before(at) {
+		return at
+	}
+	if now.Before(z.TransitionUntil) {
+		return z.TransitionUntil
+	}
+	return time.Time{}
+}
+
 // CAs keeps the node CA row and the zone CA and its row.
 type CAs struct {
 	Node    *hubpki.NodeCA

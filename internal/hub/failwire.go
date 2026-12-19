@@ -44,7 +44,7 @@ func (h *Hub) logView(d Deps, signer *hubsign.Signer) (hubtel.Directory, hubctl.
 		Store: d.Stores.Eval, View: h.view, Beats: h.trackers, Lease: h.lease, Signer: signer,
 		Alert: h.raise, Resolve: h.resolve,
 		// An unknown zone counts as probing: the prober has nothing to probe through, so no round completes and Ready is false.
-		Probing: func() bool { zone, known := h.zones.get(d); return !known || zone != "" },
+		Probing: h.probing(d),
 		Now:     d.Now, Log: d.Log,
 	})
 	if dir == nil {
@@ -98,6 +98,12 @@ func (h *Hub) wireFailover(d Deps) {
 		h.Roll.SetRelease(h.fail)
 	}
 	h.feed.Before = h.catch
+}
+
+// probing is the failover loop's Probing hook: an unknown zone counts as probing. A method of its own so that a test reads the closure
+// the loop gets.
+func (h *Hub) probing(d Deps) func() bool {
+	return func() bool { zone, known := h.zones.get(d); return !known || zone != "" }
 }
 
 // proberConfig is the prober's wiring, with the alert sinks as parameters so that a test sees what the proxy part of a round raises.
@@ -225,66 +231,96 @@ func (h *Hub) zoneRoots() *x509.CertPool {
 	return pool
 }
 
-// zoneCache is the live zone the prober probes through, read from domain_settings at most every 30 s.
+// zoneCache is the zone the prober probes through and the live zones the ACME relay follows, from domain_settings read at most every 30 s.
 //
 // Three answers are told apart (H-r1-5, H-r1-10). A zone is live. No zone is live, which is a fact about the settings and lets
 // the hub decide with no probe round (SC 8a.11 L4). Nothing is known yet, because no read has succeeded: that is not "no zone",
-// so the hub is not ready on the strength of it. Every attempt, a failed one or an empty answer too, stamps the cache, so a
-// database that is slow or down costs one read of 2 s per window and not one per call.
+// so the hub is not ready on the strength of it. Every attempt, a failed one or an empty answer too, sets the deadline of the next
+// read, so a database that is slow or down costs one read of 2 s per window and not one per call.
+//
+// What is kept is the settings row, not the answers computed from it (T345F-SEC-r2-1). The probe zone and the live list move with the clock
+// (transition_until minus ProbeLead, and transition_until), and EnsureZone and the config pass move with the same clock whether or not this
+// cache could read. Answers stored at read time would stay on the old zone after those instants while a read keeps failing: the zone CA
+// is reissued without the old zone and the nodes drop it, and every probe of every node would still ask for it. Computing from the row on
+// each call makes the two switches happen on time with the database down; a read is only needed to see the settings change.
+//
+// The probe zone is hubtrust.ProbeZone (T-345): it is not the first of the sorted live zones, which depends on how two zone names
+// compare and not on which one the nodes hold a leaf for. The cache still reads again at the two instants where that answer or the live
+// list changes by itself, so the row it holds is fresh when they pass.
 type zoneCache struct {
-	zone  atomic.Pointer[string]   // the last successful answer, "" when none was live
-	all   atomic.Pointer[[]string] // every live zone of that answer, for what must follow a zone while it moves (the ACME relay)
-	at    atomic.Int64             // unix nanos the window of the next read counts from, 0 for none
-	known atomic.Bool              // a read has succeeded at least once
+	row  atomic.Pointer[store.HubZones] // the last successful read; nil until one has succeeded
+	next atomic.Int64                   // unix nanos before which no read is made, 0 for none
+	last atomic.Int64                   // unix nanos of the highest clock any call has seen since the last read attempt, 0 for none
 }
 
 const (
 	zoneEvery = 30 * time.Second
 	zoneRetry = 5 * time.Second // the window after a failed read
+	// zoneSlack is how far behind the highest clock seen a call may be before it counts as a clock step back. The prober, the role check
+	// and live() call get at the same time: one that read the clock just before another stored a later value is reordering, not a step,
+	// and must not cost a second read of 2 s.
+	zoneSlack = time.Second
 )
 
-func (z *zoneCache) last() (string, bool) {
-	known := z.known.Load()
-	if p := z.zone.Load(); p != nil {
-		return *p, known
+// seen raises last to now, never lowers it: a call that notices a step back must not hide the step from the next one (T345F-SEC-R5-2).
+func (z *zoneCache) seen(now time.Time) {
+	n := now.UnixNano()
+	for {
+		l := z.last.Load()
+		if n <= l || z.last.CompareAndSwap(l, n) {
+			return
+		}
 	}
-	return "", known
 }
 
-// live returns every live zone: the last answer get kept, read again at most as often as get reads (so a caller that asks every second does not
-// make the hub read every second).
+// answer computes the probe zone and the live zones from the last row at now. known is false until a read has succeeded.
+func (z *zoneCache) answer(now time.Time) (zone string, live []string, known bool) {
+	row := z.row.Load()
+	if row == nil {
+		return "", nil, false
+	}
+	return hubtrust.ProbeZone(*row, now), hubtrust.LiveZones(*row, now), true
+}
+
+// live returns every live zone at the clock's now, from the row get keeps current (read again at most as often as get reads, so a
+// caller that asks every second does not make the hub read every second).
 func (z *zoneCache) live(d Deps) []string {
 	z.get(d)
-	if p := z.all.Load(); p != nil {
-		return *p
-	}
-	return nil
+	_, live, _ := z.answer(d.Now())
+	return live
 }
 
-// get returns the live zone ("" for none) and whether the answer is known.
+// get returns the zone to probe through and whether the answer is known.
 func (z *zoneCache) get(d Deps) (zone string, known bool) {
 	now := d.Now()
-	if at := z.at.Load(); at != 0 && now.Sub(time.Unix(0, at)) < zoneEvery {
-		return z.last()
+	// A clock that stepped back (now is more than zoneSlack before the highest clock any call has seen) is not waited out: next is an
+	// absolute instant, so after a step of D it would hide a settings change for up to D + 30 s. Every call raises the mark, not only a
+	// read, so a step that does not reach the last read but does reach a later cached call is still seen (T345F-SEC-R5-2). One read at
+	// the stepped-back clock sets both marks again (T345F-SEC-r3-1). The probe zone itself still follows the clock, as ProbeZone is a
+	// function of the row and the time.
+	if next, last := z.next.Load(), z.last.Load(); next != 0 && !now.Before(time.Unix(0, last).Add(-zoneSlack)) && now.Before(time.Unix(0, next)) {
+		z.seen(now)
+		zone, _, known = z.answer(now)
+		return zone, known
 	}
-	// No lock is held across the read: two callers that read at once both store the same answer.
+	z.last.Store(now.UnixNano()) // a read resets the mark to this clock, so a step back is read once and not at every call
+	// No lock is held across the read: two callers that read at once both store the same row.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	zs, err := d.Stores.Control.HubLiveZones(ctx)
 	if err != nil {
-		z.at.Store(now.Add(zoneRetry - zoneEvery).UnixNano())
-		return z.last() // the last answer stands; unknown until the first read succeeds
+		z.next.Store(now.Add(zoneRetry).UnixNano())
+		zone, _, known = z.answer(now) // the last row stands, moved to now; unknown until the first read succeeds
+		return zone, known
 	}
-	live := hubtrust.LiveZones(zs, now)
-	var cur string
-	if len(live) > 0 {
-		cur = live[0]
+	deadline := now.Add(zoneEvery)
+	if at := hubtrust.NextZoneChange(zs, now); !at.IsZero() && at.Before(deadline) {
+		deadline = at
 	}
-	z.zone.Store(&cur)
-	z.all.Store(&live)
-	z.known.Store(true)
-	z.at.Store(now.UnixNano())
-	return cur, true
+	z.row.Store(&zs)
+	z.next.Store(deadline.UnixNano())
+	zone, _, known = z.answer(now)
+	return zone, known
 }
 
 // keepRevocations ticks the revocation keeper once a second: it drops what every node has applied, sends again to the nodes that lag
@@ -308,8 +344,11 @@ func (h *Hub) keepRevocations(ctx context.Context) {
 // wireRole builds the role check of SC 5.2b (D82). It needs the zone and the control pool and nothing of the failover loop. Its alerts go
 // through the telemetry pool's writer like every other, and a change of the hold reaches the node's streams through the Control server,
 // which is built after it (the closure is called only once the hub runs).
-func (h *Hub) wireRole(d Deps) {
-	h.role = hubrole.New(hubrole.Config{
+func (h *Hub) wireRole(d Deps) { h.role = hubrole.New(h.roleConfig(d)) }
+
+// roleConfig is the role check's wiring, apart from its construction so that a test sees which zone the check asks about.
+func (h *Hub) roleConfig(d Deps) hubrole.Config {
+	return hubrole.Config{
 		Store: d.Stores.Control,
 		Probe: hubprobe.New(hubprobe.Config{Now: d.Now, Log: d.Log}),
 		Zone:  func() string { zone, _ := h.zones.get(d); return zone },
@@ -327,7 +366,7 @@ func (h *Hub) wireRole(d Deps) {
 			return freeBindFault(h.ctl.HasFault)(node)
 		},
 		Raise: h.raiseNoted, Resolve: h.resolve, Now: d.Now, Log: d.Log,
-	})
+	}
 }
 
 // freeBindFault is the question the role check asks of the Control server: does this node's stream report FREE_BIND_FAILED. It is a

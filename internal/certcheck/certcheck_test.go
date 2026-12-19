@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -281,5 +282,64 @@ func TestParseKey(t *testing.T) {
 		if _, _, err := certcheck.ParseKey(in); !errors.Is(err, certcheck.ErrInvalid) {
 			t.Errorf("%s: got %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+// T345F-SEC-R5-1: a chain uploaded with its self-signed root is stored without it. The nodes take a self-signed certificate of a bundle
+// for the zone CA, and a public root pinned that way would fail every probe of the zone once it expires. The stored chain still verifies
+// against the roots the check used, and the leaf and the intermediate are kept.
+func TestStoredChainDropsTheSelfSignedRoot(t *testing.T) {
+	c := newCA(t)
+	chain, key := c.issue(t, leafSpec{names: zoneNames})
+	full := chain + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.root.Raw}))
+	res, err := certcheck.Check([]byte(full), certcheck.Wildcard, certcheck.Scope{Zones: []string{"dns.example.ir"}}, now, opts(c, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := certcheck.ParseChain([]byte(res.ChainPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[1].Equal(c.inter) {
+		t.Fatalf("stored chain has %d certificates, want leaf and intermediate", len(got))
+	}
+	// What is stored is still a chain the check accepts, with the root held by the checker.
+	if _, err := certcheck.Check([]byte(res.ChainPEM), certcheck.Wildcard, certcheck.Scope{Zones: []string{"dns.example.ir"}}, now, opts(c, key)); err != nil {
+		t.Fatalf("the stored chain is refused: %v", err)
+	}
+}
+
+// T345F-SEC-R6-1: Go's CheckSignatureFrom refuses a SHA-1 signature, so a check built on it kept an old SHA-1 root (AddTrust, AAA) that the
+// upload carried. The root is judged by its own signature without that refusal. Before the fix the chain here had three certificates.
+func TestStoredChainDropsASHA1SelfSignedRoot(t *testing.T) {
+	c := newCA(t)
+	chain, key := c.issue(t, leafSpec{names: zoneNames})
+	rkey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "old sha1 root"}, NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(1000 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, SignatureAlgorithm: x509.SHA1WithRSA}
+	rder, err := x509.CreateCertificate(rand.Reader, rt, rt, &rkey.PublicKey, rkey)
+	if err != nil {
+		// Not a skip: a skip would turn the R6-1 guard into silence. If a Go release stops signing with SHA-1, build the root from fixed DER
+		// (as the node vectors do) instead of passing without the check.
+		t.Fatalf("this Go cannot sign with SHA-1, so the SHA-1 root guard is not tested: %v", err)
+	}
+	root, _ := x509.ParseCertificate(rder)
+	if root.CheckSignatureFrom(root) == nil {
+		t.Fatal("the fixture is not a SHA-1 root that CheckSignatureFrom refuses")
+	}
+	full := chain + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rder}))
+	res, err := certcheck.Check([]byte(full), certcheck.Wildcard, certcheck.Scope{Zones: []string{"dns.example.ir"}}, now, opts(c, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := certcheck.ParseChain([]byte(res.ChainPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("stored chain has %d certificates, want leaf and intermediate", len(got))
 	}
 }

@@ -117,3 +117,53 @@ func TestCheckDomainJudgesTheHostThatServes(t *testing.T) {
 		t.Errorf("a host over the length of a snippet name: %v", err)
 	}
 }
+
+// T-345 (D2): a new zone nested with a live one is refused as domain_invalid on dns_zone, in both directions. A node chooses the zone of a
+// name by suffix, so with dns.example.ir and dns.x.dns.example.ir live the names under the inner one cannot be told apart from the outer's,
+// and the reverse change would break the clients of the zone that is leaving.
+func TestCheckDomainRefusesNestedZones(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	later, earlier := now.Add(24*time.Hour), now.Add(-24*time.Hour)
+	outer := nodeadmin.DomainState{DNSZone: "dns.example.ir"}
+	inner := nodeadmin.DomainState{DNSZone: "dns.x.dns.example.ir"}
+	// The window ended with the previous zone nested under the current one: it is no longer live, so it judges nothing.
+	endedNested := nodeadmin.DomainState{DNSZone: "dns.example.ir", PrevDNSZone: "dns.x.dns.example.ir", TransitionUntil: &earlier}
+	// The window ended with a previous zone disjoint from the current one. Going back to it is a change to a zone that is not live, so it
+	// is not compared with the stored prev: a version that counted an expired prev as live would refuse it (R4-1).
+	endedDisjoint := nodeadmin.DomainState{DNSZone: "dns.new.ir", PrevDNSZone: "dns.old.ir", TransitionUntil: &earlier}
+	// A running window: every change of zone is the 409, nested or not.
+	running := nodeadmin.DomainState{DNSZone: "dns.example.ir", PrevDNSZone: "dns.old.ir", TransitionUntil: &later}
+	cases := []struct {
+		name string
+		zone string
+		cur  nodeadmin.DomainState
+		want error
+	}{
+		{"below the live zone", "dns.x.dns.example.ir", outer, nodeadmin.ErrDomain},
+		{"above the live zone", "dns.example.ir", inner, nodeadmin.ErrDomain},
+		{"two labels below", "dns.y.x.dns.example.ir", outer, nodeadmin.ErrDomain},
+		{"unchanged zone", "dns.example.ir", outer, nil},
+		{"disjoint change", "dns.other.ir", outer, nil},
+		{"a sibling that only ends like it", "dns.xdns.example.ir", outer, nil},
+		{"a sibling under the same parent", "dns.y.example.ir", outer, nil},
+		{"first set", "dns.example.ir", nodeadmin.DomainState{}, nil},
+		{"after the window ended, the previous zone was nested and is not live", "dns.other.ir", endedNested, nil},
+		{"return to the old zone after the window ended", "dns.old.ir", endedDisjoint, nil},
+		{"nested during a running window is the transition refusal", "dns.x.dns.example.ir", running, nodeadmin.ErrTransition},
+		{"back to the old zone during a window", "dns.old.ir", running, nodeadmin.ErrTransition},
+	}
+	for _, tc := range cases {
+		in := nodeadmin.DomainInput{DNSZone: tc.zone}
+		err := nodeadmin.CheckDomain(in, tc.cur, now)
+		if !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+		wantField := ""
+		if errors.Is(tc.want, nodeadmin.ErrDomain) {
+			wantField = "dns_zone"
+		}
+		if got := nodeadmin.FailedDomainField(in, tc.cur, now); got != wantField {
+			t.Errorf("%s: field %q, want %q", tc.name, got, wantField)
+		}
+	}
+}
