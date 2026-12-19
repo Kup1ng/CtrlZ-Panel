@@ -593,3 +593,63 @@ func TestAnalyticsAccessSaysWhenTheHubIsSilent(t *testing.T) {
 	set(`INSERT INTO ctrlz.analytics_ingest_state (stream, state) VALUES ('logs', 'stopped'), ('counters', 'ok')`)
 	both("a stopped stream that reports", false, "stopped")
 }
+
+// T-336 (p7-admin-ops 7.2 to 7.4): an own max_realtime_sessions in tenant_entitlements is what stream admission reads. The one statement that
+// decides it is ctrlz_fn.tenant_plan(), read into AnalyticsAccessRow.MaxRealtime, and every stream test in internal/api injects a fake Access, so a
+// tenant_plan() that ignored the own value (or read a plan column in its place) would leave those green. Here the real function answers, for two
+// tenants on the same plan: only the tenant with the own value changes, NULL falls back to the plan, and an own 0 is a limit of 0, not "unset".
+func TestAnOwnRealtimeLimitDecidesAnalyticsAccessMaxRealtime(t *testing.T) {
+	f := newFixture(t)
+	s := f.db.Store(f.ctx, t, store.RoleTenant)
+
+	var plan int
+	if err := f.db.Scan(f.ctx, `SELECT p.max_realtime_sessions FROM ctrlz.plans p JOIN ctrlz.tenants t ON t.plan_id = p.id WHERE t.id = $1`, []any{f.A.Tenant}, &plan); err != nil {
+		t.Fatal(err)
+	}
+	var planB int
+	if err := f.db.Scan(f.ctx, `SELECT p.max_realtime_sessions FROM ctrlz.plans p JOIN ctrlz.tenants t ON t.plan_id = p.id WHERE t.id = $1`, []any{f.B.Tenant}, &planB); err != nil {
+		t.Fatal(err)
+	}
+	// An own value below the plan's, and distinct from 0, so that each of the three answers below differs from the other two.
+	if plan != planB || plan < 2 {
+		t.Fatalf("the seed gives plan limits %d and %d: the test needs one shared plan with at least 2 Real-Time places", plan, planB)
+	}
+	own := plan - 1
+
+	read := func(tenant uuid.UUID) int {
+		t.Helper()
+		var got int
+		f.inTenant(t, s, tenant, func(tx store.Tx) {
+			a, err := tx.AnalyticsAccess()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = a.MaxRealtime
+		})
+		return got
+	}
+	set := func(value any) {
+		t.Helper()
+		if err := f.db.Exec(f.ctx, `UPDATE ctrlz.tenant_entitlements SET max_realtime_sessions = $2 WHERE tenant_id = $1`, f.A.Tenant, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step string, wantA int) {
+		t.Helper()
+		if got := read(f.A.Tenant); got != wantA {
+			t.Errorf("%s: tenant A MaxRealtime = %d, want %d", step, got, wantA)
+		}
+		// B never has an own value here: whatever is done to A, B keeps its plan's number.
+		if got := read(f.B.Tenant); got != plan {
+			t.Errorf("%s: tenant B MaxRealtime = %d, want its plan's %d", step, got, plan)
+		}
+	}
+
+	check("no own value", plan)
+	set(own)
+	check("own value below the plan", own)
+	set(0)
+	check("own 0", 0)
+	set(nil)
+	check("own value cleared to NULL", plan)
+}

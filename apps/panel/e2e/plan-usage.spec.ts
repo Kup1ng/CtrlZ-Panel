@@ -30,6 +30,40 @@ for (const {lang, dir} of LANGS) {
       await expect(section.getByTestId("plan-limit-max_rules_per_request")).toBeVisible();
     });
 
+    // T-564: the number beside each cap, in the digits of the language, and the name of the parent that holds the most. The values are those of
+    // accountPlanFixture (5, 2 / 50, 12 in "Home router" / 500 / 120); the Persian row is spelled out so that a format that fell back to Latin digits fails.
+    test("each limit shows its use of its limit, the parent that holds the most, and no bar where nothing is counted", async ({page, context, baseURL}) => {
+      await open(context, baseURL, {handlers: withPlan()});
+      await gotoAccount(page, lang);
+      const section = page.getByTestId("plan-usage");
+      const digits = lang === "fa" ? {2: "۲", 5: "۵", 12: "۱۲", 50: "۵۰", 500: "۵۰۰", 120: "۱۲۰"} : {2: "2", 5: "5", 12: "12", 50: "50", 500: "500", 120: "120"};
+      const usedOf = (used: 2 | 12, limit: 5 | 50) => A("plan.usedOf", {used: digits[used], limit: digits[limit]});
+      // "2 of 5" / "۲ از ۵": the profiles' own use of its own limit.
+      expect(usedOf(2, 5)).toBe(lang === "fa" ? "۲ از ۵" : "2 of 5");
+      const profiles = section.getByTestId("plan-limit-max_profiles");
+      await expect(profiles).toContainText(usedOf(2, 5));
+      await expect(profiles.getByRole("meter")).toHaveAttribute("aria-valuenow", "2");
+      await expect(profiles.getByRole("meter")).toHaveAttribute("aria-valuemax", "5");
+      // The per-parent limit shows the largest count and names the parent that holds it.
+      const clients = section.getByTestId("plan-limit-max_clients_per_endpoint");
+      await expect(clients).toContainText(usedOf(12, 50));
+      await expect(clients).toContainText(A("plan.per", {name: "Home router"}));
+      await expect(clients.getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
+      await expect(clients.getByRole("meter")).toHaveAttribute("aria-valuemax", "50");
+      // A limit with nothing to count shows its limit alone: no "of", no bar, no parent. The word is read from the message so that the check follows the language.
+      const of = A("plan.usedOf", {used: "", limit: ""}).trim();
+      for (const [key, limit] of [
+        ["max_rules_per_request", digits[500]],
+        ["max_publishes_per_hour", digits[120]],
+      ] as const) {
+        const row = section.getByTestId(`plan-limit-${key}`);
+        await expect(row).toContainText(limit);
+        await expect(row).not.toContainText(of);
+        await expect(row.getByRole("meter")).toHaveCount(0);
+        await expect(row).not.toContainText(A("plan.per", {name: ""}).trim());
+      }
+    });
+
     test("a limit close to its end is warned about, and a limit that is over says that nothing was removed", async ({page, context, baseURL}) => {
       const plan = accountPlanFixture({
         limits: accountPlanFixture().limits.map((l) => (l.key === "max_profiles" ? {...l, limit: 5, used: 5} : l.key === "max_endpoints" ? {...l, limit: 2, used: 3} : l)),

@@ -37,6 +37,8 @@ FROM ctrlz.plans, (VALUES ('Alpha plan', 'Alpha words'), ('Beta plan', 'Beta wor
 	f.env.Exec(t, `UPDATE ctrlz.tenants SET plan_id = (SELECT id FROM ctrlz.plans WHERE name = 'Beta plan') WHERE id = $1`, B.Tenant)
 	f.env.Exec(t, `INSERT INTO ctrlz.tenant_entitlements (tenant_id, max_profiles) VALUES ($1, 3) ON CONFLICT (tenant_id) DO UPDATE SET max_profiles = 3`, A.Tenant)
 	f.env.Exec(t, `INSERT INTO ctrlz.tenant_entitlements (tenant_id, max_endpoints) VALUES ($1, 2) ON CONFLICT (tenant_id) DO UPDATE SET max_endpoints = 2`, B.Tenant)
+	// A's own publish limit (T-336), below the plan's 120: the number and the custom mark can only come from the own value, and B keeps its plan's.
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_publishes_per_hour = 7 WHERE tenant_id = $1`, A.Tenant)
 
 	a, b := f.client(), f.client()
 	a.mustLogin(A.Phone, pwA)
@@ -83,6 +85,9 @@ FROM ctrlz.plans, (VALUES ('Alpha plan', 'Alpha words'), ('Beta plan', 'Beta wor
 	}
 	if kb["max_endpoints"].Limit != 2 || !kb["max_endpoints"].Custom || ka["max_endpoints"].Custom {
 		t.Fatalf("max_endpoints: A %+v, B %+v", ka["max_endpoints"], kb["max_endpoints"])
+	}
+	if p := ka["max_publishes_per_hour"]; p.Limit != 7 || !p.Custom || kb["max_publishes_per_hour"].Custom || kb["max_publishes_per_hour"].Limit == 7 {
+		t.Fatalf("max_publishes_per_hour: A %+v, B %+v", p, kb["max_publishes_per_hour"])
 	}
 	// The counts are the caller's own rows, counted as the caps count them.
 	wantProfiles := f.count(`SELECT count(*) FROM ctrlz.profiles WHERE tenant_id = $1`, A.Tenant)

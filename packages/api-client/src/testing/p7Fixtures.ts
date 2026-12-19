@@ -228,7 +228,7 @@ export function accountPlanFixture(over: Partial<AccountPlan> = {}): AccountPlan
       {key: "max_rules_per_profile", limit: 1000, custom: false, used: 40, per: "Kids"},
       {key: "max_wildcards_per_profile", limit: 100, custom: false, used: 3, per: "Kids"},
       {key: "max_realtime_sessions", limit: 3, custom: false, used: 0},
-      {key: "max_publishes_per_hour", limit: 120, custom: false, used: 6},
+      {key: "max_publishes_per_hour", limit: 120, custom: false},
       {key: "max_ip_claims", limit: 8, custom: false, used: 1},
     ],
     ...over,
