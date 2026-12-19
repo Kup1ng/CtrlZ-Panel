@@ -312,16 +312,33 @@ func TestCatalogReleaseKeepsTheProtectedRowsOverRealSQL(t *testing.T) {
 	release("the add of p1 removed", "p1.example=base,p3.example=admin", v)
 }
 
-// unreachableGetter answers every request of the catalogue fetch client as an unreachable host and counts the requests.
+// unreachableGetter answers every request of the catalogue fetch client as an unreachable host and counts the requests, until goodNow is called:
+// from then on it is a host that serves the licence text and answers 304 to a request that carries a validator (and is unreachable to one that does
+// not, so a source whose validator the fetcher did not send fails loudly instead of passing).
 type unreachableGetter struct {
 	mu    sync.Mutex
 	asked int
+	good  bool
 }
 
-func (g *unreachableGetter) Get(context.Context, fetch.Request, io.Writer) (fetch.Response, error) {
+// goodNow turns the host into the one that answers 304 to a validator.
+func (g *unreachableGetter) goodNow() { g.mu.Lock(); g.good = true; g.mu.Unlock() }
+
+func (g *unreachableGetter) Get(_ context.Context, req fetch.Request, dst io.Writer) (fetch.Response, error) {
 	g.mu.Lock()
 	g.asked++
+	good := g.good
 	g.mu.Unlock()
+	switch {
+	case !good:
+	case strings.HasSuffix(req.URL, "/LICENSE"):
+		if _, err := io.WriteString(dst, catalogTestLicence); err != nil {
+			return fetch.Response{}, err
+		}
+		return fetch.Response{Status: 200}, nil
+	case req.ETag != "":
+		return fetch.Response{Status: 304, NotModified: true, ETag: req.ETag}, nil
+	}
 	return fetch.Response{}, &fetch.Error{Code: fetch.CodeUnreachable}
 }
 
@@ -415,4 +432,63 @@ func TestFailedCatalogFetchOverTheWorkerWiringKeepsTheCurrentVersion(t *testing.
 		t.Fatalf("second tick: %v", err)
 	}
 	check("the second failed fetch", 2)
+
+	// T-348 (c), p6-ops 6.6: two failures raise nothing, the third raises one update_failed alert per class that names the code, a fourth adds none,
+	// and a good fetch ends the streak and resolves the alerts (they stay as resolved rows).
+	classes := []string{"filters", "services"}
+	alerts := func(step string, open, resolved int64, code string) {
+		t.Helper()
+		for _, class := range classes {
+			if o, r, c := updateFailedAlerts(t, ctx, d, class); o != open || r != resolved || c != code {
+				t.Fatalf("%s: class %s has %d open and %d resolved update_failed alerts with code %q, want %d, %d and %q", step, class, o, r, c, open, resolved, code)
+			}
+		}
+	}
+	alerts("after two failures", 0, 0, "")
+	dueNow(t, ctx, d, classes...)
+	if err := e.Tick(ctx); err != nil {
+		t.Fatalf("third tick: %v", err)
+	}
+	check("the third failed fetch", 3)
+	alerts("after three failures", 1, 0, "unreachable")
+	dueNow(t, ctx, d, classes...)
+	if err := e.Tick(ctx); err != nil {
+		t.Fatalf("fourth tick: %v", err)
+	}
+	check("the fourth failed fetch", 4)
+	alerts("after four failures", 1, 0, "unreachable")
+
+	// A good fetch over the same wiring. Each source answers 304 to the validator of its last body, which is the one fetch that ends well and builds
+	// nothing: a body that the importer accepted would also make a build, and that build is the release test's business, not the alert's. The validator
+	// and a revision that carries the licence text are put where the importer's own acceptance would have left them (a rejected revision, so the inputs
+	// of the version in force are not touched), because the fetcher sends the validator only for a source whose newest revision has the licence text
+	// it just fetched.
+	for _, id := range []string{"nocoin", "bootmortis"} {
+		if err := d.Exec(ctx, `UPDATE ctrlz.catalog_sources SET etag = '"ctrlz-test"' WHERE id = $1`, id); err != nil {
+			t.Fatalf("the validator of %s: %v", id, err)
+		}
+		if err := d.Exec(ctx, `INSERT INTO ctrlz.catalog_revisions (source_id, sha256, origin, state, licence_text)
+			VALUES ($1, sha256(convert_to($1, 'UTF8')), 'online', 'rejected', $2)`, id, catalogTestLicence); err != nil {
+			t.Fatalf("a revision of %s: %v", id, err)
+		}
+	}
+	get.goodNow()
+	for i := 0; i < 3; i++ {
+		dueNow(t, ctx, d, classes...)
+		if err := e.Tick(ctx); err != nil {
+			t.Fatalf("tick of the good fetch: %v", err)
+		}
+		if classRow(t, ctx, st, "filters").Failures == 0 && classRow(t, ctx, st, "services").Failures == 0 {
+			break
+		}
+	}
+	for _, class := range classes {
+		if row := classRow(t, ctx, st, class); row.Failures != 0 || row.LastError != "" || row.State != "ok" {
+			t.Fatalf("after a good fetch class %s row %+v, want ok with no failure", class, row)
+		}
+	}
+	alerts("after a good fetch", 0, 1, "")
+	if got := catalogVersions(t, ctx, d); got != before {
+		t.Fatalf("after a good fetch catalog_versions = %q, was %q", got, before)
+	}
 }

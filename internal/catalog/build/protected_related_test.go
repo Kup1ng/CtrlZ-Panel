@@ -154,3 +154,58 @@ func TestServicesDropAProtectedNameItsParentAndItsChild(t *testing.T) {
 		})
 	}
 }
+
+// T-157 (a), spec 9.2: the release path (Run) hands the effective protected set to the filter build. TestEveryFilterDropsAProtectedNameItsParentAndItsChild
+// calls BuildFilters with a set it made itself, so a Run that stopped passing lists.Protected (or passed a set built from the base file alone, ignoring the
+// admin's add) would leave every test green. Here one nocoin file carries the base protected name, one name under it, one above it, a name only the admin
+// protects, and an ordinary name; Run builds it twice, once with the base set alone and once with the admin's add. Replacing `Protected: lists.Protected` in
+// Run with an empty set drops 0 and fails both runs; passing the base set without ApplyOverrides' admin add fails the second run (3 drops, not 4).
+func TestRunPassesTheEffectiveProtectedSetToTheFilterBuild(t *testing.T) {
+	const adminOnly = "club.admin.example"
+	for _, c := range []struct {
+		name  string
+		add   []string
+		drops int
+		held  []string // listed names that must still be in the table
+		gone  []string // listed names that must be out of it
+	}{
+		{"base set alone", nil, 3, []string{adminOnly, "keep.example"}, []string{protEqual, protUnder, protAbove}},
+		{"with the admin's add", []string{adminOnly}, 4, []string{"keep.example"}, []string{protEqual, protUnder, protAbove, adminOnly}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runInput(t)
+			files := baseFiles()
+			files[base.FileProtected] = []byte("shaparak.ir\nbank.example\n" + protEqual + "\n")
+			b, err := base.Parse(files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.in.Base = b
+			r.in.Over = Overrides{ProtectedAdd: c.add}
+			r.in.Revs.(*MemRevisions).Sources["nocoin"] = MemSource{Files: [][]byte{gz(t,
+				"0.0.0.0 "+protEqual+"\n0.0.0.0 "+protUnder+"\n0.0.0.0 "+protAbove+"\n0.0.0.0 "+adminOnly+"\n0.0.0.0 keep.example\n")}}
+			out, err := Run(context.Background(), r.in)
+			if err != nil {
+				t.Fatalf("%v\n%+v", err, out)
+			}
+			const mode = source.ModeKey("crypto/standard")
+			rep := out.Report.Modes[string(mode)]
+			if rep == nil || rep.Before != 5 || rep.Drops.Total("protected") != c.drops || rep.After != 5-c.drops {
+				t.Fatalf("crypto/standard report = %+v, want 5 before, %d protected drops", rep, c.drops)
+			}
+			var key [16]byte
+			copy(key[:], r.in.Key)
+			fo := &FiltersOutput{Tables: out.Filters}
+			for _, n := range c.gone {
+				if tableHolds(t, r.st, fo, mode, key[:], n, true) {
+					t.Errorf("%s is in the table of %s but is protected", n, mode)
+				}
+			}
+			for _, n := range c.held {
+				if !tableHolds(t, r.st, fo, mode, key[:], n, true) {
+					t.Errorf("%s is not in the table of %s but no rule drops it", n, mode)
+				}
+			}
+		})
+	}
+}

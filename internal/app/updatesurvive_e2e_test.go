@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -309,5 +310,139 @@ func TestAWronglySignedGeoIPFileOverRealSQLKeepsEverythingAndRaisesNoClassAlert(
 			}
 			a.snapshot(t).same(t, step, was)
 		}
+	}
+}
+
+// T-361 (an offline file refused after its class is known), p6-ops 6.2 item 5 and 6.6, over the real SQL. TestARefusedOfflineFileKeepsTheActiveVersionAndAlertsOnce
+// of internal/updates says it over a fake database; here the same promise runs through bundle_uploads, update_status, bundles and alerts.
+//
+// While a geoip version is active, three files in turn, each validly signed with catalog_offline and otherwise a good bundle, lie in the inbox with an
+// upload row `received`: one of a version below the active one (a replay), one whose manifest expired ten days ago, and a second replay. The archive
+// reader refuses each after it has read the kind, so unlike a wrong signature each names its class. After each beat:
+//   - the upload row is `failed` with not_fresh, and the inbox is empty;
+//   - the class row counts n failures with last_error not_fresh and state failing, and keeps its active version, last_ok_at and next_try_at (an
+//     imported file is not the scheduler's try, so it moves no timer); every other class row is whole;
+//   - the bundle rows, the three active rows, the files of both trees, the active version and the number of alerts equal the snapshot, but for the
+//     one update_failed alert of the third beat: none after one failure and after two, exactly one open alert naming not_fresh after three.
+//
+// Mutations that fail it: a refusal that names no class (no failure counted); a failure counted twice or not at all; an upload row left `received` or
+// answered with another code; a refused file that leaves a bundles row or touches the active rows or trees; an alert raised before the third failure or
+// twice; a refusal that moves next_try_at (the next scheduled fetch would then be due at once, or never); the code left out of the alert.
+func TestARefusedOfflineGeoIPFileOverRealSQLCountsAgainstItsClassAndAlertsOnAThirdFailure(t *testing.T) {
+	c := testpg.Need(t, cluster)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	d := c.NewDB(ctx, t)
+	st := d.Store(ctx, t, store.RoleWorker)
+	a := newGeoActive(t, ctx, d, st)
+	reg := geoRegistry(t)
+	// One beat with no file, so the snapshot is of a steady state and not of a first pass.
+	if err := a.e.Tick(ctx); err != nil {
+		t.Fatalf("idle beat: %v", err)
+	}
+	was := a.snapshot(t)
+	var wasGeo store.UpdateClass
+	for _, cl := range was.classes {
+		if cl.Class == "geoip" {
+			wasGeo = cl
+		}
+	}
+	if wasGeo.ActiveVersion == nil || wasGeo.LastOKAt == nil || wasGeo.NextTryAt == nil || wasGeo.Failures != 0 {
+		t.Fatalf("the class row before the files is %+v, want an active version, a last success and a next try", wasGeo)
+	}
+
+	offline := func(env *signv1.Envelope) {
+		pub := a.h.offline.Public().(ed25519.PublicKey)
+		env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: ed25519.Sign(a.h.offline, manifest.SigningInput(env.PayloadType, env.Payload))})
+	}
+	cases := []struct {
+		name       string
+		ahead, age time.Duration
+	}{
+		// The active version is the minute of the first beat, so two days back is below it, and the manifest is young.
+		{"a version below the active one", -48 * time.Hour, 0},
+		// The version is above the active one (an hour ahead is inside the day CheckManifestFresh allows); only the 90 days of the manifest are over.
+		{"an expired manifest", time.Hour, 100 * 24 * time.Hour},
+		{"another version below the active one", -72 * time.Hour, 0},
+	}
+	for i, cs := range cases {
+		n := i + 1
+		step := cs.name
+		city, asn, country := geoSet(t, appclock.Now().Add(-time.Duration(30-n)*time.Hour), false)
+		file, _ := geoBundleAged(t, a.h, reg, city, asn, country, cs.ahead, cs.age, offline)
+		sum := sha256.Sum256(file)
+		var up uuid.UUID
+		if err := d.Scan(ctx, `INSERT INTO ctrlz.bundle_uploads (admin_id, size_bytes, sha256, state) VALUES ($1, $2, $3, 'received') RETURNING id`,
+			[]any{a.admin.String(), int64(len(file)), sum[:]}, &up); err != nil {
+			t.Fatalf("%s: the upload row: %v", step, err)
+		}
+		if err := os.WriteFile(filepath.Join(a.h.inbox, hex.EncodeToString(sum[:])+".ctrlz"), file, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.e.Tick(ctx); err != nil {
+			t.Fatalf("%s: tick: %v", step, err)
+		}
+
+		var state, code string
+		if err := d.Scan(ctx, `SELECT state, coalesce(error_code, '') FROM ctrlz.bundle_uploads WHERE id = $1`, []any{up}, &state, &code); err != nil {
+			t.Fatal(err)
+		}
+		if state != "failed" || code != string(updates.CodeNotFresh) {
+			t.Fatalf("%s: upload row %q with %q, want failed with not_fresh", step, state, code)
+		}
+		if left, err := os.ReadDir(a.h.inbox); err != nil || len(left) != 0 {
+			t.Fatalf("%s: the inbox holds %d entries after the beat (%v), want none", step, len(left), err)
+		}
+
+		row := classRow(t, ctx, st, "geoip")
+		if row.Failures != n || row.LastError != string(updates.CodeNotFresh) || row.State != "failing" || row.LastTryAt == nil {
+			t.Fatalf("%s: class row %+v, want %d failures with not_fresh", step, row, n)
+		}
+		if !reflect.DeepEqual(row.ActiveVersion, wasGeo.ActiveVersion) || !reflect.DeepEqual(row.LastOKAt, wasGeo.LastOKAt) || !reflect.DeepEqual(row.NextTryAt, wasGeo.NextTryAt) {
+			t.Fatalf("%s: the class row moved more than its failure: %+v, was %+v", step, row, wasGeo)
+		}
+
+		now := a.snapshot(t)
+		for _, cl := range now.classes {
+			if cl.Class == "geoip" {
+				continue
+			}
+			for _, w := range was.classes {
+				if w.Class == cl.Class && !reflect.DeepEqual(cl, w) {
+					t.Fatalf("%s: the row of class %s moved: %+v, was %+v", step, cl.Class, cl, w)
+				}
+			}
+		}
+		if len(now.classes) != len(was.classes) {
+			t.Fatalf("%s: %d class rows, were %d", step, len(now.classes), len(was.classes))
+		}
+		wantAlerts := was.alerts
+		if n == 3 {
+			wantAlerts++
+		}
+		if now.alerts != wantAlerts {
+			t.Fatalf("%s: %d alerts, want %d", step, now.alerts, wantAlerts)
+		}
+		// What is left to compare is the rest of the snapshot, whole.
+		now.classes, now.alerts = was.classes, was.alerts
+		now.same(t, step, was)
+
+		open, resolved, alertCode := updateFailedAlerts(t, ctx, d, "geoip")
+		switch {
+		case n < 3 && (open != 0 || resolved != 0):
+			t.Fatalf("%s: %d open and %d resolved update_failed alerts, want none before the third failure", step, open, resolved)
+		case n == 3 && (open != 1 || resolved != 0 || alertCode != string(updates.CodeNotFresh)):
+			t.Fatalf("%s: %d open, %d resolved, code %q, want exactly one open alert naming not_fresh", step, open, resolved, alertCode)
+		}
+	}
+	// T-361, p6-ops 6.6: the alert is a warning and names the version still in force, which is the class row's active version, with the class and the
+	// code. The loop above reads it by kind, key and code alone, so a raise that passed another version or severity would have stayed green.
+	var severity, alertClass, alertVersion, alertCode string
+	if err := d.Scan(ctx, `SELECT severity, coalesce(params ->> 'class', ''), coalesce(params ->> 'version', ''), coalesce(params ->> 'code', '')
+		FROM ctrlz.alerts WHERE kind = 'update_failed' AND params ->> 'key' = 'geoip' AND resolved_at IS NULL`, nil, &severity, &alertClass, &alertVersion, &alertCode); err != nil {
+		t.Fatalf("read the open alert: %v", err)
+	}
+	if want := strconv.FormatInt(*wasGeo.ActiveVersion, 10); severity != "warning" || alertClass != "geoip" || alertVersion != want || alertCode != string(updates.CodeNotFresh) {
+		t.Fatalf("the alert is %q for class %q at version %q with code %q, want a warning for geoip at the version in force %s with not_fresh", severity, alertClass, alertVersion, alertCode, want)
 	}
 }

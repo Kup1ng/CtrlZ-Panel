@@ -23,8 +23,8 @@ func TestAnOwnRealtimeLimitDecidesTheStatusMaxAndTheStreamAdmission(t *testing.T
 	f.env.Scan(t, `SELECT p.max_realtime_sessions FROM ctrlz.plans p JOIN ctrlz.tenants t ON t.plan_id = p.id WHERE t.id = $1`, []any{B.Tenant}, &planB)
 	f.env.Scan(t, `SELECT (SELECT plan_id FROM ctrlz.tenants WHERE id = $1) = (SELECT plan_id FROM ctrlz.tenants WHERE id = $2)`, []any{A.Tenant, B.Tenant}, &samePlan)
 	// An own value below the plan's and above 0, so that the own value, 0 and the plan's number are three different answers.
-	if !samePlan || plan != planB || plan < 2 {
-		t.Fatalf("the seed gives plan limits %d and %d (same plan %v): the test needs one shared plan with at least 2 Real-Time places", plan, planB, samePlan)
+	if !samePlan || plan != planB || plan < 2 || plan+2 > 20 {
+		t.Fatalf("the seed gives plan limits %d and %d (same plan %v): the test needs one shared plan with 2 to 18 Real-Time places (the own column allows up to 20 and a step sets plan+2)", plan, planB, samePlan)
 	}
 	own := plan - 1
 	setOwnNull := func() {
@@ -82,6 +82,14 @@ func TestAnOwnRealtimeLimitDecidesTheStatusMaxAndTheStreamAdmission(t *testing.T
 	check("own value below the plan", own)
 	admitted("own value below the plan", "A", a, true)
 	admitted("own value below the plan", "B", b, true)
+
+	// An own value ABOVE the plan's still decides for A (COALESCE(own, plan), not a cap by the plan; the column allows 0 to 20, see 0003 and
+	// 0139 in migrations/postgres/src). It fails when tenant_plan() takes LEAST(own, plan) for this column (A reads the plan's number), and
+	// when A's value leaks to B (B reads plan+2). A's stream is admitted at the larger limit as at the others.
+	setOwnLimit(f, "max_realtime_sessions", A.Tenant, plan+2)
+	check("own value above the plan", plan+2)
+	admitted("own value above the plan", "A", a, true)
+	admitted("own value above the plan", "B", b, true)
 
 	// An own 0 is a limit of 0 and closes Real-Time for A: 409 for A, B is served as before. It fails when 0 is treated as unset (the
 	// status says the plan's number and the stream is admitted), and when the zero reaches B (its stream is a 409).

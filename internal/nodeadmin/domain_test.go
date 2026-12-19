@@ -81,6 +81,33 @@ func TestCheckDomain(t *testing.T) {
 	}
 }
 
+// T-345: the admin gate agrees with the hub on the exact instant. The hub lists the old zone while now is before transition_until, so the window
+// has ended at the instant itself, and a change of zone is allowed there; one nanosecond earlier it is still refused. Mutation it fails on:
+// transitionRuns changed from now.Before(until) to !now.After(until), which the plus and minus 24 h cases of TestCheckDomain do not see.
+func TestCheckDomainTransitionBoundary(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	in := nodeadmin.DomainInput{DNSZone: "dns.new.ir"}
+	for _, tc := range []struct {
+		name  string
+		until time.Time
+		want  error
+	}{
+		{"now equals the end", now, nil},
+		{"now is a nanosecond before the end", now.Add(time.Nanosecond), nodeadmin.ErrTransition},
+		{"now is a nanosecond after the end", now.Add(-time.Nanosecond), nil},
+	} {
+		until := tc.until
+		cur := nodeadmin.DomainState{DNSZone: "dns.example.ir", PrevDNSZone: "dns.old.ir", TransitionUntil: &until}
+		if err := nodeadmin.CheckDomain(in, cur, now); !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+		// The gate and the list of live zones say the same about the instant: the old zone is live exactly when the change is refused.
+		if live := len(cur.LiveZones(now)) == 2; live != (tc.want != nil) {
+			t.Errorf("%s: old zone live %v, but the change is judged %v", tc.name, live, tc.want)
+		}
+	}
+}
+
 // A request that names no host leaves the host that serves now in force, and a zone must not swallow it (R34-r1-10); a
 // host too long for the name of its Caddy snippet is refused where the admin can still change it (R34-r1-12).
 func TestCheckDomainJudgesTheHostThatServes(t *testing.T) {

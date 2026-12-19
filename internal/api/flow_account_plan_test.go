@@ -89,6 +89,38 @@ FROM ctrlz.plans, (VALUES ('Alpha plan', 'Alpha words'), ('Beta plan', 'Beta wor
 	if p := ka["max_publishes_per_hour"]; p.Limit != 7 || !p.Custom || kb["max_publishes_per_hour"].Custom || kb["max_publishes_per_hour"].Limit == 7 {
 		t.Fatalf("max_publishes_per_hour: A %+v, B %+v", p, kb["max_publishes_per_hour"])
 	}
+	// The own publish limit read in three more states (T-336), each re-read through GET /account/plan, with B on its plan's number and not custom at
+	// every step. The plan's number comes from the plan row, which the steps need apart from 0, 7 and 500.
+	var planPublishes int
+	f.env.Scan(t, `SELECT p.max_publishes_per_hour FROM ctrlz.plans p JOIN ctrlz.tenants t ON t.plan_id = p.id WHERE t.id = $1`, []any{A.Tenant}, &planPublishes)
+	if planPublishes != 120 {
+		t.Fatalf("the plan's publish limit is %d, want the seeded 120", planPublishes)
+	}
+	for _, step := range []struct {
+		name       string
+		sql        string
+		limit      int
+		wantCustom bool
+	}{
+		// Fails when 0 is treated as unset (Limit 120, not custom).
+		{"own 0", `UPDATE ctrlz.tenant_entitlements SET max_publishes_per_hour = 0 WHERE tenant_id = $1`, 0, true},
+		// Fails when NULL does not fall back to the plan (Limit stays 0), or the custom mark stays.
+		{"own NULL", `UPDATE ctrlz.tenant_entitlements SET max_publishes_per_hour = NULL WHERE tenant_id = $1`, planPublishes, false},
+		// Above the plan, inside the column's CHECK of 3600 (0139). Fails when tenant_plan() takes LEAST(own, plan) (Limit 120).
+		{"own above the plan", `UPDATE ctrlz.tenant_entitlements SET max_publishes_per_hour = 500 WHERE tenant_id = $1`, 500, true},
+	} {
+		f.env.Exec(t, step.sql, A.Tenant)
+		da2, _ := read(a)
+		db2, _ := read(b)
+		pa, pb := byKey(da2)["max_publishes_per_hour"], byKey(db2)["max_publishes_per_hour"]
+		if pa.Limit != step.limit || pa.Custom != step.wantCustom {
+			t.Errorf("%s: A's max_publishes_per_hour is %+v, want Limit %d Custom %v", step.name, pa, step.limit, step.wantCustom)
+		}
+		// Fails when A's own value leaks to B (B reads 0 or 500) or marks B custom.
+		if pb.Limit != planPublishes || pb.Custom {
+			t.Errorf("%s: B's max_publishes_per_hour is %+v, want Limit %d and not custom", step.name, pb, planPublishes)
+		}
+	}
 	// The counts are the caller's own rows, counted as the caps count them.
 	wantProfiles := f.count(`SELECT count(*) FROM ctrlz.profiles WHERE tenant_id = $1`, A.Tenant)
 	wantEndpoints := f.count(`SELECT count(*) FROM ctrlz.endpoints WHERE tenant_id = $1`, A.Tenant)

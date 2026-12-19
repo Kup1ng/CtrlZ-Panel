@@ -6,19 +6,16 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
@@ -352,6 +349,14 @@ func geoBundle(t *testing.T, h geoHost, reg *source.Registry, city, asn, country
 // with bytes that do not verify), so a test can make the file a forger would send and know that everything else in it is a good bundle.
 func geoBundleSigned(t *testing.T, h geoHost, reg *source.Registry, city, asn, country []byte, ahead time.Duration, sign func(*signv1.Envelope)) (archive []byte, version uint64) {
 	t.Helper()
+	return geoBundleAged(t, h, reg, city, asn, country, ahead, 0, sign)
+}
+
+// geoBundleAged is geoBundleSigned for a manifest made `age` ago: created_at is that far back and the 90 days of its life count from there, so an
+// age past 90 days is a bundle that expired. The version stays that of `ahead`, so an expired file is not also a replay, and a replay (an `ahead` below
+// the active version) is not also expired.
+func geoBundleAged(t *testing.T, h geoHost, reg *source.Registry, city, asn, country []byte, ahead, age time.Duration, sign func(*signv1.Envelope)) (archive []byte, version uint64) {
+	t.Helper()
 	ctx := context.Background()
 	g := &geoGetter{bodies: map[string][]byte{geoLicenceURL: geoLicence}}
 	g.serve(city, asn, country)
@@ -382,29 +387,7 @@ func geoBundleSigned(t *testing.T, h geoHost, reg *source.Registry, city, asn, c
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := make([]string, 0, len(files))
-	for n := range files {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	now := appclock.Now()
-	version = manifest.VersionNumber(now.Add(ahead).Unix())
-	m := &signv1.Manifest{Kind: signv1.Kind_KIND_GEOIP, Version: version, MinVersion: 1, CreatedAt: now.Unix(), ExpiresAt: now.Unix() + 90*86_400, Tag: "bundle"}
-	for _, n := range names {
-		sum := sha256.Sum256(files[n])
-		m.Files = append(m.Files, &signv1.FileEntry{Path: n, Sha256: sum[:], Size: uint64(len(files[n]))})
-	}
-	payload, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(signv1.Kind_KIND_GEOIP), Payload: payload}
-	sign(env)
-	var buf bytes.Buffer
-	if err := manifest.WriteArchive(&buf, env, m, func(p string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(files[p])), nil }); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes(), version
+	return packBundle(t, signv1.Kind_KIND_GEOIP, files, ahead, age, sign)
 }
 
 // activeGeoRows reads the three active rows of geoip_versions as kind to hash.
