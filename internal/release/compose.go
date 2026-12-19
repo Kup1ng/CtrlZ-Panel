@@ -221,6 +221,10 @@ func releaseArchives(compose, releaseYML []byte, imagesDir string) ([]string, er
 		}
 	}
 	sort.Strings(files)
+	// A lab image in a release for a real host (labimage.go). Last, so the plan's own refusals keep their words.
+	if err := refuseLabImages(imagesDir, files, builderIsLab); err != nil {
+		return nil, err
+	}
 	return files, nil
 }
 

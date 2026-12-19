@@ -314,3 +314,31 @@ func sweepable(name string) bool {
 }
 
 func wrapf(what string, err error) error { return fmt.Errorf("geoipimport: %s: %w", what, err) }
+
+// CheckDir proves the worker can create and remove a file in the directory of the DB-IP files. The worker calls it at start, as the catalogue's
+// OpenDisk is called, so a directory that is missing or not writable by the worker's user stops the start with a plain message. Left to the first
+// import it would fail every fetch and every hourly repair with an error the engine counts as the machinery's: the class would stay due, fetch the
+// files again on every beat, and starve the classes behind it. The directory is not made here: Compose mounts it and the README makes it with its
+// owner, and a directory Docker made for a missing path is root's, which this check refuses. The probe has the temporary prefix, so the sweep
+// takes it if the removal below fails.
+func CheckDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return wrapf("the directory of the files", err)
+	}
+	defer root.Close()
+	rnd, err := randomSuffix()
+	if err != nil {
+		return err
+	}
+	name := tmpPrefix + "probe-" + rnd
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
+	if err != nil {
+		return wrapf("the directory of the files is not writable", err)
+	}
+	_ = f.Close()
+	if err := root.Remove(name); err != nil {
+		return wrapf("the probe file could not be removed", err)
+	}
+	return nil
+}

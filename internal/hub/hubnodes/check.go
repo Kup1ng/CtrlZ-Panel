@@ -60,10 +60,18 @@ type PrevClearer interface {
 	HubClearPrevSerial(ctx context.Context, node uuid.UUID, current string) error
 }
 
+// SerialAdopter writes the serial of the first certificate a node presents after a restore cleared both of its serials (control pool, best effort).
+type SerialAdopter interface {
+	HubAdoptSerial(ctx context.Context, node uuid.UUID, spki []byte, serial string) error
+}
+
 // Checker judges a node's certificate against its row.
 type Checker struct {
 	Open  NodeReader  // the L3 pool
 	Clear PrevClearer // the control pool
+	// Adopt, if set, writes the serial a node presents when its row has none (p7-admin-ops 9.7, P4 4.4). Without it a row with no serial is still
+	// accepted and the serial stays unwritten, so the next call is accepted the same way; nothing is lost but the write.
+	Adopt SerialAdopter
 	Log   *slog.Logger
 	// Seen, if set, is told the node and the source address of every connection that passed the check: the
 	// set of node addresses that may use the reserved handshake slots follows the nodes that really
@@ -82,11 +90,20 @@ type Checker struct {
 func errDenied() error { return status.Error(codes.Unauthenticated, "certificate not accepted") }
 func errDown() error   { return status.Error(codes.Unavailable, "try again") }
 
+// noSerials says the row holds neither serial: a restore sets both to NULL (p7-admin-ops 9.7), because the serials of the restored moment would lock
+// out every node that renewed since. HubNodeLoad reads a NULL as "".
+func noSerials(n store.HubNode) bool { return n.CertSerial == "" && n.PrevCertSerial == "" }
+
 // valid says whether a node row accepts the certificate: active, the certificate's key is the row's,
-// and its serial is the current or the previous one (4.3, 4.4).
+// and its serial is the current or the previous one (4.3, 4.4). A row with neither serial accepts any certificate that passes every other check
+// (the chain, the time, the key): a certificate for that key exists only for the node that holds it, so this opens nothing for another party, and
+// the first one the node presents is written as its serial (CheckOpen).
 func valid(n store.HubNode, found bool, cert *x509.Certificate) bool {
 	if !found || n.Status != "active" || !bytes.Equal(n.SPKI, hubpki.CertSPKISHA256(cert)) {
 		return false
+	}
+	if noSerials(n) {
+		return true
 	}
 	s := hubpki.SerialText(cert)
 	return (n.CertSerial != "" && s == n.CertSerial) || (n.PrevCertSerial != "" && s == n.PrevCertSerial)
@@ -130,6 +147,16 @@ func (c *Checker) CheckOpen(ctx context.Context, method string) (hubnet.Identity
 	}
 	if c.Seen != nil {
 		c.Seen(id.NodeID, id.Source)
+	}
+	if noSerials(n) && c.Adopt != nil {
+		// Written off the pool of the check, which stays read-only, and not waited for: a lost write is made again by the next call, which finds the
+		// row as it was.
+		serial, spki := hubpki.SerialText(id.Cert), hubpki.CertSPKISHA256(id.Cert)
+		safego.Go(c.Log, unitClear, func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), OpenTimeout)
+			defer cancel()
+			_ = c.Adopt.HubAdoptSerial(cctx, id.NodeID, spki, serial)
+		})
 	}
 	if n.PrevCertSerial != "" && hubpki.SerialText(id.Cert) == n.CertSerial && c.Clear != nil {
 		// The first RPC with the new serial: the old one is no longer needed (4.3). Best effort, off the

@@ -256,6 +256,8 @@ func usageTo(w io.Writer) {
   audit-note <key.rotated|key.declared_lost> --domain D --key-number N
   audit-note backup.recipients --old FP --new FP | audit-note user.unlock --tenant ID
   audit-note key.policy_rotated | audit-note key.backup_rotated
+  audit-note system.restore --timeline N --parent N --fork-lsn HI/LO --stopped-at S --promoted-at S --head-id N [--to T] [--stale-facts|--closing-only|--undelete REASON] [--clickhouse] [--cut-head-id N --cut-head HASH]
+  audit-note tenant.restore --tenant ID --only SCOPE,.. [--only-ids ID,..] --inserted N --refused N [--reason R] | audit-note user.phone_settled --tenant ID --choice kept|changed
   audit verify                                 walk the audit hash chain
   sms pending                                  list gateway credentials saved in the panel that wait for you
   sms confirm <provider> --hint H --fingerprint F   make those credentials the active ones (the panel cannot); F is what the PUT that saved them returned

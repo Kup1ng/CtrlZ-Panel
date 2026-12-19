@@ -15,7 +15,7 @@ import (
 )
 
 // OldVolumeKeep is how long the old data volume of a restore stays (9.6, D31).
-const OldVolumeKeep = 7 * 24 * time.Hour
+const OldVolumeKeep = restore.OldVolumeKeep
 
 func tm(t time.Time) string {
 	if t.IsZero() {

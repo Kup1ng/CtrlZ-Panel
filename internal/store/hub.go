@@ -174,8 +174,25 @@ func (s *Store) HubNodeLoad(ctx context.Context, id uuid.UUID) (n HubNode, found
 // A renewal. The serial presented is either the current one (it becomes the previous one, so the node
 // that never gets the response keeps working) or the previous one (the response was lost: the lost
 // serial is dropped and the previous one stays, because the node still holds that certificate).
-const qHubNodeRenew = `UPDATE ctrlz.nodes SET prev_cert_serial = CASE WHEN cert_serial = $4 THEN cert_serial ELSE prev_cert_serial END, cert_serial = $2
-WHERE id = $1 AND status = 'active' AND spki_sha256 = $3 AND (cert_serial = $4 OR prev_cert_serial = $4) RETURNING id`
+//
+// A row with no serial at all (a restore sets both to NULL, p7-admin-ops 9.7, P4 4.4) renews on the strength of the certificate's key, which
+// the check at open tied to the row: the presented serial becomes the previous one, as a current serial would have, so a lost response
+// leaves the node its old certificate and its next try is not refused.
+const qHubNodeRenew = `UPDATE ctrlz.nodes SET prev_cert_serial = CASE WHEN cert_serial = $4 OR (cert_serial IS NULL AND prev_cert_serial IS NULL) THEN $4 ELSE prev_cert_serial END, cert_serial = $2
+WHERE id = $1 AND status = 'active' AND spki_sha256 = $3 AND (cert_serial = $4 OR prev_cert_serial = $4 OR (cert_serial IS NULL AND prev_cert_serial IS NULL)) RETURNING id`
+
+// The first RPC of a node whose serials a restore cleared writes the serial it presented (p7-admin-ops 9.7). Only a row with neither serial,
+// and only the key the row holds: the write cannot move a serial that is set, and a second certificate that arrives a moment later finds the
+// first one's serial and is judged by it.
+const qHubAdoptSerial = `UPDATE ctrlz.nodes SET cert_serial = $2 WHERE id = $1 AND status = 'active' AND spki_sha256 = $3 AND cert_serial IS NULL AND prev_cert_serial IS NULL`
+
+// HubAdoptSerial records the serial of the certificate a node presented, for a row that has none.
+func (s *Store) HubAdoptSerial(ctx context.Context, node uuid.UUID, spki []byte, serial string) error {
+	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
+		_, err := g.tx.Exec(g.ctx, qHubAdoptSerial, node, serial, spki)
+		return sanitize(err)
+	})
+}
 
 // HubRenewCert writes a renewal: the node_certs row and the node's serials, in one transaction, only
 // while the node is active with this key and the presented serial is one of its two. ErrNodeGone
@@ -461,6 +478,10 @@ const (
 	// HubAlertCatalogNodeLag says an active node's Heartbeat.catalog_version has differed from the released catalogue version for 30 minutes (p6-catalog 11.2, 6.6).
 	// Keyed by the node's id and closed by the same ctrlz_fn.node_alert_close (migration 0121 gives it thirteen kinds).
 	HubAlertCatalogNodeLag HubAlertKind = "catalog_node_lag"
+
+	// HubAlertNodeAheadOfLog says a node's Heartbeat.applied_seq is above the head of the panel's log (p7-admin-ops 9.8). It follows a restore whose
+	// head floor missed what a node holds; the node is never fed backwards. Critical, keyed by the node's id, closed by node_alert_close (migration 0175).
+	HubAlertNodeAheadOfLog HubAlertKind = "node_ahead_of_log"
 )
 
 // HubAlertIsNodeKind says whether a kind is one of P4b's, which ctrlz_fn.node_alert_close ends (it closes these kinds and no other,
@@ -469,7 +490,7 @@ func HubAlertIsNodeKind(kind HubAlertKind) bool {
 	switch kind {
 	case HubAlertNFTFailed, HubAlertXrayDown, HubAlertBlockKeyMissing, HubAlertGrantsFull, HubAlertXrayStuck, HubAlertLocationDown,
 		HubAlertXrayUpgradeBlocked, HubAlertProxyUnreachable,
-		HubAlertRootRefused, HubAlertRootZoneRefused, HubAlertRootStaleIsolated, HubAlertHostFilter, HubAlertCatalogNodeLag:
+		HubAlertRootRefused, HubAlertRootZoneRefused, HubAlertRootStaleIsolated, HubAlertHostFilter, HubAlertCatalogNodeLag, HubAlertNodeAheadOfLog:
 		return true
 	}
 	return false

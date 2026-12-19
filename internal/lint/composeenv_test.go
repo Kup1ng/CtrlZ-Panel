@@ -100,6 +100,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_INBOX_DIR": "/srv/ctrlz/inbox", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
 		"CTRLZ_CATALOG_KEY_FILE": composeEnvFile, "CTRLZ_EGRESS_PROXY_FILE": composeEnvFile,
 		"CTRLZ_CATALOG_DIR": "/srv/ctrlz/catalog",
+		"CTRLZ_GEOIP_DIR":   "/srv/ctrlz/geoip",
 		"GOMEMLIMIT":        "${GOMEMLIMIT_WORKER:-560MiB}",
 	},
 	"hub": {

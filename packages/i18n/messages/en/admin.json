@@ -249,6 +249,14 @@
       "title": "A service catalogue was missing",
       "text": "A tenant had a service or filter switched on while no catalogue was current, so none of them acted on DNS. The settings are saved and start to work when a catalogue is published. Domain rules are not affected. This alert is not closed by itself: if a catalogue is published now, acknowledge it."
     },
+    "compiler_log_restart_failed": {
+      "title": "The log could not be restarted after a restore",
+      "text": "The restore asked the compiler to start a new log, and writing it failed. Nodes keep serving what they have, and the hub accepts no new node stream until the log is written. The compiler tries again by itself. If this stays open, check the database and the compiler log."
+    },
+    "compiler_log_restart_clock": {
+      "title": "The clock is behind the restored log",
+      "text": "The server clock is not above the highest log number a restore recorded. The new log started above that number all the same, so nodes are not affected. Check the time on the server."
+    },
     "zone_ca_reissued": {
       "title": "The root certificate of the DNS zones was issued again",
       "text": "The hub made a new root certificate for the DNS zones. Nodes receive it. Devices that accepted the old root may need the new one installed."
@@ -288,6 +296,14 @@
     "node_ca_changed": {
       "title": "The CA of the node certificates was replaced",
       "text": "The authority that issues node certificates changed, and certificates the old one issued no longer chain to the new one. Check that every node still connects."
+    },
+    "node_ahead_of_log": {
+      "title": "Node {node} is ahead of the panel's log",
+      "text": "This node reports a configuration number above the head of the panel's log. It usually follows a restore that went back in time. The node is never fed backwards and keeps serving what it has. Check the restore, and when the log has caught up the alert closes by itself. Until then, leave this node out of an upgrade."
+    },
+    "catalog_node_lag": {
+      "title": "Node {node} is not on the released catalogue",
+      "text": "This node has run a catalogue version other than the released one for more than 30 minutes. It may still be fetching the files, or it may be short of disk space or have failed to open them. Check the node, and the alert closes by itself once it agrees with the release."
     }
   },
   "users": {
@@ -739,7 +755,8 @@
         "password_reissue": "One-time password issued again",
         "reset": "Sign-in factors of an account reset",
         "logout": "Sessions and tokens of an account ended",
-        "unlock": "Locked-out account cleared from the console"
+        "unlock": "Locked-out account cleared from the console",
+        "phone_settled": "Phone number of a restored account settled"
       },
       "backup": {
         "recipients": "Backup recipients changed"
@@ -761,6 +778,9 @@
         "template_change": "SMS template changed",
         "limits_change": "SMS limits changed",
         "test_send": "Test SMS sent"
+      },
+      "system": {
+        "restore": "Whole system restored from backup"
       },
       "key": {
         "rotated": "Key rotated",
@@ -849,7 +869,8 @@
         "delete": "Account deletion started",
         "undelete": "Account deletion undone",
         "plan_change": "Account moved to another plan",
-        "caps_change": "Own limits of an account changed"
+        "caps_change": "Own limits of an account changed",
+        "restore": "Account restored from backup"
       },
       "endpoint": {
         "hold": "Endpoint held or released"

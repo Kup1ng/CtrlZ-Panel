@@ -262,6 +262,9 @@ func Bounds() []Bound {
 		{"maxLiveAnnouncements", "announcements that may be live or scheduled at once (D31, 20): the count and the INSERT are one statement (qAnnouncementCreate) and GlobalTx.AnnouncementCreate runs it under the row of maintenance_settings, which it locks first, so two creates are ordered and the second counts the first's row; a change or a cancel never raises the count; the admin's own write, with no tenant request and no Won to return (TestAnnouncementCreatesAreOrdered)"},
 		{"maintenanceMaxAhead", "longest a maintenance banner may run (D31, 7 days), judged on the value in hand of one request (maintenanceShape) before the one row is written, and a banner saved with no end gets exactly this; the row is written under its own lock (MaintenanceLock), so nothing is shared that racing actors could spend"},
 		{"maxNotices", "trim of one column, read and written under the admin row locks (qAdminNoticeRows)"},
+		{"labEntryMax", "size of one JSON entry read out of one image archive, counted on the bytes in hand by internal/release while it builds an image set (labimage.go); a local read of files the build owns, nothing shared that racing actors could spend"},
+		{"labTotalMax", "bytes kept in memory for one image archive, summed in the one build process that reads it (internal/release labimage.go); nothing shared that racing actors could spend"},
+		{"labDepthMax", "how deep one OCI index may nest indexes, counted in the walk in hand (internal/release labimage.go); in process, nothing shared that racing actors could spend"},
 		{"maxTransports", "length of one request field"},
 		{"MaxSafeInteger", "largest counter the API shows (2^53-1), compared with a number in hand (hubdomtest drops a result whose config_seq or catalog_version is beyond it); nothing shared that racing actors could spend"},
 		{"maxSafeInt", "largest count the Overview shows for a node's spool (2^53-1, the schema's maximum), compared with a number in hand that the hub wrote into the Heartbeat summary (internal/adminapi parseVersionInfo); a read, nothing shared that racing actors could spend"},
@@ -490,5 +493,13 @@ func Bounds() []Bound {
 		{"maxAuditExport", "bytes of standard input `ctrlz-admin audit-verify` reads (internal/admincli opsrecord.go), checked on the stream in hand; a bound of one pipe, nothing shared that racing actors could spend"},
 		{"maxStatusJSON", "bytes of one status record kept below the CHECK of ops_status.detail (internal/admincli opsrecord.go), checked on the value in hand; the row is one the host tool writes, nothing shared that racing actors could spend"},
 		{"maxAuditExportLines", "lines the host tool sends to `ctrlz-admin audit-verify` (internal/hostops/backup auditverify.go), cut on the list in hand, newest kept; nothing shared that racing actors could spend"},
+		// Package C1, the restore (p7-admin-ops 9.6 to 9.10): sizes and counts of the host tool's own commands, checked on the bytes or the list in hand.
+		{"MaxFile", "bytes of the pinned facts file a restore reads back (internal/hostops/restore/facts), cut on the stream in hand before it is decoded; the file is the host tool's own, root-only, and nothing shared that racing actors could spend"},
+		{"StageMaxAge", "age at which the nightly run removes a plain staging dump or ClickHouse copy that a killed restore left (internal/hostops/restore cleanup.go), compared with the host's clock on the file in hand; a time, nothing that racing actors could spend"},
+		{"maxConfBytes", "size of one configuration file of the release that a restore copies into the recovered data directory (internal/hostops/restore host.go), checked on the file in hand"},
+		{"maxRotateArgs", "Endpoint ids on one command line of `ctrlz rotate-endpoint` that the host tool sends (internal/hostops/restore host_audit.go), cut on the list in hand so the line stays short; nothing shared that racing actors could spend"},
+		{"maxRotate", "Endpoint ids one `ctrlz rotate-endpoint` call accepts (internal/admincli rotateendpoint.go), checked on the arguments in hand; nothing shared that racing actors could spend"},
+		{"maxHeads", "newest head lines of the catalog that check 5 of a rehearsal lists in one scratch statement (internal/hostops/restore/rehearse rig.go), cut on the list in hand; a read of a scratch database, nothing shared that racing actors could spend"},
+		{"maxRestartFirst", "the highest first sequence a restarted log may start at (internal/compiler restart.go), a bound on the head floor in hand so the log has room above it; a number checked on one restart pass, nothing shared that racing actors could spend"},
 	}
 }

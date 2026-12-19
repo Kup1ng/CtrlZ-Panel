@@ -122,6 +122,7 @@ type Stores struct {
 type ControlStore interface {
 	hubnodes.Renewer
 	hubnodes.PrevClearer
+	hubnodes.SerialAdopter
 	hubtrust.Rows
 	// hubrole.Store is the role check of SC 5.2b: the active nodes with their hold, and the guarded write of the hold.
 	hubrole.Store
@@ -282,7 +283,7 @@ func Build(ctx context.Context, d Deps) (*Hub, error) {
 		h.nodeAddr.replace(addrs)
 	}
 
-	h.checker = &hubnodes.Checker{Open: d.Stores.L3, Clear: d.Stores.Control, Log: d.Log, Seen: h.nodeAddr.add, Reg: h.Streams, Now: d.Now}
+	h.checker = &hubnodes.Checker{Open: d.Stores.L3, Clear: d.Stores.Control, Adopt: d.Stores.Control, Log: d.Log, Seen: h.nodeAddr.add, Reg: h.Streams, Now: d.Now}
 	h.recheck = &hubnodes.Rechecker{Reg: h.Streams, Nodes: d.Stores.Control, Log: d.Log, Now: d.Now}
 
 	enrollSrv := grpc.NewServer(grpc.MaxRecvMsgSize(hubnet.EnrollBodyBytes), grpc.ChainUnaryInterceptor(hubnodes.RecoverUnary(d.Log), hubnodes.EnrollmentGuard()), grpc.ChainStreamInterceptor(hubnodes.RecoverStream(d.Log)))

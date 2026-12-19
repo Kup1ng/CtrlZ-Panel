@@ -25,8 +25,9 @@ func imagesFor(t *testing.T, p *Plan, version string, skip string) string {
 		if im.Name == skip {
 			continue
 		}
-		list, _ := json.Marshal([]map[string]any{{"RepoTags": []string{im.Tag(version)}}})
-		raw := tarOf(t, map[string]string{"manifest.json": string(list), "blobs/layer": strings.Repeat("x", 2000)})
+		// A real docker save names the config of each image; the lab check (labimage.go) reads it.
+		list, _ := json.Marshal([]map[string]any{{"Config": "cfg.json", "RepoTags": []string{im.Tag(version)}}})
+		raw := tarOf(t, map[string]string{"manifest.json": string(list), "cfg.json": `{"config":{}}`, "blobs/layer": strings.Repeat("x", 2000)})
 		if err := os.WriteFile(filepath.Join(dir, strings.ReplaceAll(im.Name, "/", "_")+".tar"), raw, 0o644); err != nil {
 			t.Fatal(err)
 		}

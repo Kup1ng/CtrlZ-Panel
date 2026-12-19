@@ -31,6 +31,12 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+# The cloud image is a download sources.yaml does not list, so fixed rule 4 reaches it here and not only in lab-inputs.sh: `image` and
+# `run` are entries of their own, and a run that skipped `lab-inputs.sh build` must still stop at the announcement.
+# shellcheck source=../release-announced.sh
+. "$REPO/scripts/release-announced.sh"
+ANNOUNCED=${RELEASE_ANNOUNCED:-$REPO/tools/release/announced.tsv}
 OUT=${VMLAB_OUT:-./vmlab-logs}
 WORK=${VMLAB_WORK:-./vmlab-work}
 KVM_DEV=${VMLAB_KVM_DEV:-/dev/kvm}
@@ -87,6 +93,9 @@ fetch_image() {
     say "image already in the work directory"
     return
   fi
+  # Only a download is announced (fixed rule 4): the two branches above read a file that is already on disk and fetch nothing.
+  # Exit 70 here, before the first byte, until the orchestrator has written the day it told the owner.
+  announced_require "$ANNOUNCED" cloud-image
   rm -f "$dst" "$dst.part"
   say "fetching the Ubuntu 24.04 cloud image (amd64) from cloud-images.ubuntu.com"
   curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-redirs 3 --retry 3 -o "$dst.part" "$url"

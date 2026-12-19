@@ -185,8 +185,8 @@ func backupClickHouse(ctx context.Context, e Env) int {
 	return ExitOK
 }
 
-// backupNightly is verify, retention, the weekly secrets set and what a killed run left (9.1). The old data volume of a restore (9.6) is
-// package C1's: it is removed by the restore's own Host, which is not built yet.
+// backupNightly is verify, retention, the weekly secrets set and what a killed run left (9.1). The old data volume of a restore (9.6) is removed
+// after its seven days by the last step.
 func backupNightly(ctx context.Context, e Env) int {
 	be, _ := e.backupEnv("backup run nightly")
 	keys, err := be.LocalKeys()
@@ -230,6 +230,10 @@ func backupNightly(ctx context.Context, e Env) int {
 	if xerr := be.NightlyExtras(ctx); xerr != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: %v\n", xerr)
 		return ExitFailed
+	}
+	// The old data volume of a finished restore goes seven days after the services stopped (9.6 step 3, D148).
+	if code := restoreCleanup(ctx, e, RestoreDeps{}, false); code != ExitOK {
+		return code
 	}
 	if !auditOK {
 		return ExitFailed

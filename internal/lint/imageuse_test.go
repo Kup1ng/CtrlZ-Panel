@@ -266,11 +266,13 @@ var dockerValueFlags = map[string]bool{
 // holds the Panel image would fetch docker.io/ctrlz/panel from whoever owns the namespace and hand it every
 // secret of the stack (round 17 fix gate, admin-r17-16). scripts/release-images.sh pulls only the `pull REF TAG` lines that
 // ctrlz-release prints for third-party images, each pinned by digest in the Compose file and announced to the owner; the
-// images of this tree are `built` lines that it only inspects (p6-ops 9.2).
+// images of this tree are `built` lines that it only inspects (p6-ops 9.2). scripts/release-debs.sh pulls the one Ubuntu image that apt runs
+// in, pinned by digest in RELEASE_APT_IMAGE and announced to the owner (tools/release/announced.tsv) before the pull.
 var pullAllowed = map[string]string{
 	"scripts/compose-net-test.sh": "$bb",
 	"scripts/compose-smoke.sh":    "$bb",
 	"scripts/release-images.sh":   "$ref",
+	"scripts/release-debs.sh":     "$image",
 }
 
 // composeSubcommands are the `docker compose` subcommands a script may run. `pull` and `build` are not on it:

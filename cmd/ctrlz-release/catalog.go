@@ -53,6 +53,8 @@ func cmdCatalog(ctx context.Context, args []string, out io.Writer, now time.Time
 		return catalogFetch(ctx, args[1:], out, now, d)
 	case "check":
 		return catalogCheck(args[1:], out, now, d)
+	case "fixture":
+		return catalogFixture(ctx, args[1:], out, now)
 	}
 	return errors.New("usage: catalog fetch|check ...")
 }

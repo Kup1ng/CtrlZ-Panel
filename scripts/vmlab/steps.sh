@@ -104,7 +104,20 @@ printf '%s\n' "$7" | sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-s
   --root-hash "$3" --root "$1/root.json" --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small "$1/panel.ctrlz"
 EOF
   printf 'panel\t%s\n' "$rc" | out_append install/first.tsv
-  [ "$rc" = 0 ] # exit 3 here is step 6 of the install: `ImportBundle` (O3b) is not wired in ctrlz-host yet
+  [ "$rc" = 0 ] # exit 3 here would be a nil `ImportBundle`; ctrlz-host fills it with the real import (hostcli.opsEnv), so a non-zero exit is the import's own refusal
+}
+
+# wait_fingerprint ID SECONDS: the key_fingerprint of an enrolment record, once the node's first Enroll has set it (the panel sets it
+# nowhere else). Prints it; fails when the time is out. At least one read is made, whatever SECONDS is.
+wait_fingerprint() {
+  local fp
+  local end=$(( $(now) + $2 ))
+  while :; do
+    fp=$(api_ok GET /node-enrollments 2>/dev/null | jq -r --arg id "$1" '.items[]? | select(.id==$id) | .key_fingerprint // empty' | sed -n 1p) || fp=
+    [ -z "$fp" ] || { printf '%s' "$fp"; return 0; }
+    [ "$(now)" -lt "$end" ] || return 1
+    sleep "${ENROL_POLL:-5}"
+  done
 }
 
 enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, approve. Prints the node id.
@@ -129,10 +142,9 @@ exit $rc
 EOF
   printf '%s\t%s\n' "$r" "$rc" | out_append install/first.tsv
   [ "$rc" = 0 ] || return 1
-  # The record waits for the admin to type the fingerprint the host showed.
-  # FIRST-RUN: the name of the fingerprint field of the record is guessed as the first key that holds "fingerprint".
-  fp=$(api_ok GET /node-enrollments | jq -r --arg id "$id" '.items[]? | select(.id==$id) | to_entries[] | select(.key|test("fingerprint")) | .value' | sed -n 1p)
-  [ -n "$fp" ] || { log "no fingerprint on the enrolment record"; return 1; }
+  # The record waits for the admin to type the fingerprint the host showed. The field is `key_fingerprint` (NodeEnrollmentRow).
+  # The agent is only started when server.sh ends and sends its Enroll on its own schedule, so the field is polled for.
+  fp=$(wait_fingerprint "$id" "${ENROL_WAIT:-180}") || { log "no fingerprint on the enrolment record"; return 1; }
   node=$(api_ok POST "/node-enrollments/$id:confirm" "$(jq -cn --arg f "$fp" --arg n "lab-$r" '{fingerprint:$f,name:$n}')" | jq -r .node_id)
   tok=$(admin_stepup POST "/nodes/$node:approve")
   API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
@@ -269,9 +281,9 @@ step_l13() {
   vm client "cat $RD/flood.txt" | out_put l13-flood.txt
 }
 
-# fetch_zone_ca: the zone's certificate chain as the node presents it on 853, the last certificate of it (FIRST-RUN: this holds
-# only when the node sends the CA beside the leaf; if it does not, the CA must come from the panel's database, and the last
-# certificate is the leaf, which a client that checks the chain refuses, and the dot and doh rows say so).
+# fetch_zone_ca: the zone's certificate chain as the node presents it on 853, the last certificate of it. The node sends the whole chain
+# it holds (internal/dnsrole setZoneKey), and the hub builds that chain as the leaf followed by the zone CA (hubctl certs.go), so the last
+# certificate is the CA the client must trust.
 # `s_client -showcerts` prints the chain and then a "Server certificate" section that repeats the leaf, so the awk keeps only the
 # blocks between the two headings: the last block of the whole output would always be the leaf (P6O15-r1-6). Old chain files
 # are removed first, so a longer chain of an earlier call cannot be picked up.
@@ -286,10 +298,14 @@ probe_one() { # PROTO SERVER: prints "proto<TAB>rcode<TAB>answer". A query that 
   case $p in
     plain) out=$(vm client "python3 $RD/client-tools.py query plain $s $PROBE_NAME") || out=$(printf 'FAIL\t-') ;;
     dot) out=$(vm client "python3 $RD/client-tools.py query dot $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem") || out=$(printf 'FAIL\t-') ;;
-    doh) out=$(vm client "python3 $RD/client-tools.py query doh $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem --path /dns-query") || out=$(printf 'FAIL\t-') ;; # FIRST-RUN: the DoH path of a name-only query
+    doh) out=$(vm client "python3 $RD/client-tools.py query doh $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem --path /dns-query") || out=$(printf 'FAIL\t-') ;; # the node's DoH handler special-cases only /v, so /dns-query is served
     doq|doh3)
-      # SEAM: QUIC needs ctrlz-probe in the lab release; until it exists these two rows say so and the judge fails them.
-      out=$(vm client "test -x $RD/ctrlz-probe && $RD/ctrlz-probe --proto $p --server $s --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME" 2>/dev/null || printf 'SEAM\t-') ;;
+      # QUIC needs ctrlz-probe, which lab-inputs.sh builds from the Node checkout into the lab release. NOPROBE is the answer of a release
+      # without it and nothing else: the probe's own row (FAIL<TAB>- with exit 1 when no answer came) must stay the only row, so the test for
+      # the binary is its own step and the probe's exit status is swallowed on the client (`test -x && probe || printf` made two rows).
+      out=$(vm client "test -x $RD/ctrlz-probe || { printf 'NOPROBE\\t-\\n'; exit 0; }; $RD/ctrlz-probe --proto $p --server $s --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME || true" 2>/dev/null) || out=''
+      # A usage error (exit 2) and an unreachable client both print nothing: the row says FAIL, like the python branches.
+      [ -n "$out" ] || out=$(printf 'FAIL\t-') ;;
   esac
   printf '%s\t%s\n' "$p" "$out"
 }
@@ -309,7 +325,9 @@ step_listeners() {
   for n in node1 node2; do
     for port in 53 443 853 9444; do printf '%s\ttcp\t%s\t%s\n' "$n" "${DNS_IP[$n]}" "$port" | out_append listeners/expect.tsv; done
     for port in 53 443 853; do printf '%s\tudp\t%s\t%s\n' "$n" "${DNS_IP[$n]}" "$port" | out_append listeners/expect.tsv; done
-    # FIRST-RUN: P4b's ports are guessed as 443 on PROXY_IP; the first run shows what the node really opens.
+    # P4b's listeners on PROXY_IP are 80 and 443 (internal/proxy binds both, Ports defaulting to the logical port); the Xray slots
+    # listen on loopback only, so the scan from the client must find these two and nothing else on that address.
+    printf '%s\ttcp\t%s\t80\n' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
     printf '%s\ttcp\t%s\t443\n' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
     vms "$n" <<'EOF' | out_put "listeners/$n.ss"
 ss -lntuH
@@ -388,8 +406,8 @@ step_linux_dot() {
 }
 
 # ---- bundles: import of each kind from a file ---------------------------------------------------------------------------------
-# The upload route of the admin API is the import of 6.2 that is built; `ctrlz-host bundle import` still answers "not built"
-# (O3b), so this is also how the run imports. A file goes in chunks of 1 MiB and the worker takes it from the inbox.
+# The upload route of the admin API is how this run imports each kind, although `ctrlz-host bundle import FILE` is built (6.2, hooked into the
+# command table by int-26) and would do as well. A file goes in chunks of 1 MiB and the worker takes it from the inbox.
 
 # bundle_top KIND: "version<TAB>state<TAB>code" of the newest row of the kind in the panel's list, 0 and none when it has none.
 bundle_top() {
@@ -471,12 +489,12 @@ trust_hash() { vms panel <<'EOF'
 find /etc/ctrlz/trust -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
 EOF
 }
-root_version_of() { # ROLE: FIRST-RUN: the field of root.json is guessed to be "version"
+root_version_of() { # ROLE: prints the version of the root the host holds, 0 when unknown. root.json is protojson, so a uint64 `version` is a JSON string.
   case $1 in
     panel) vms panel <<'EOF' ;;
-jq -r '.version // 0' /etc/ctrlz/trust/root.json
+python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("version", 0) or 0))' /etc/ctrlz/trust/root.json
 EOF
-    *) api GET "/nodes/$(state_get "node_id_$1")/bundles" | jq -r '.root_version // 0' ;;
+    *) api GET "/nodes/$(state_get "node_id_$1")/bundles" | jq -r '(.root_version // 0) | tonumber' ;;
   esac
 }
 
@@ -655,7 +673,8 @@ step_reboot() {
     ok=0
     case $r in
       panel) sleep 60; [ "$(panel_healthy)" = 1 ] && ok=1 ;;
-      node*) sleep 30; vm "$r" 'systemctl is-active --quiet ctrlz-node' && ok=1 ;; # FIRST-RUN: the node's unit name
+      # The node has no ctrlz-node unit: its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy (apply.sh ENABLED_UNITS).
+      node*) sleep 30; vm "$r" 'for u in ctrlz-agent ctrlz-dns ctrlz-proxy; do systemctl is-active --quiet $u || exit 1; done' && ok=1 ;;
       client) ok=1 ;;
     esac
     printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$b0" "$b1" "$up" "$ok" | out_append reboot.tsv

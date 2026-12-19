@@ -30,9 +30,20 @@ type AdminRecorder struct {
 	Run     hostops.Runner
 	Script  string // scripts/host-compose.sh of the release; empty is hostexec's default
 	Pending string // /var/lib/ctrlz-ops/pending
+	// Oneoff sends through `admin-oneoff`, a one-off admin container, for a restore (9.6): no admin container runs between step 2 and step 10.
+	Oneoff bool
 }
 
 const defaultComposeScript = "/opt/ctrlz/current/scripts/host-compose.sh"
+
+// adminVerb is the verb of host-compose.sh that reaches ctrlz-admin: `admin` execs in the running admin container, `admin-oneoff` runs one
+// in a container of its own, which a restore needs because step 2 stopped every service but the database.
+func (a AdminRecorder) adminVerb() string {
+	if a.Oneoff {
+		return "admin-oneoff"
+	}
+	return "admin"
+}
 
 func (a AdminRecorder) script() string {
 	if a.Script != "" {
@@ -51,7 +62,7 @@ func pendingName(rec opsrec.Record) string {
 }
 
 func (a AdminRecorder) send(ctx context.Context, b []byte) error {
-	if _, err := a.Run.RunStdin(ctx, bytes.NewReader(b), "sh", a.script(), "admin", "ops-record"); err != nil {
+	if _, err := a.Run.RunStdin(ctx, bytes.NewReader(b), "sh", a.script(), a.adminVerb(), "ops-record"); err != nil {
 		return fmt.Errorf("backup: ops-record failed (%d)", hostops.ExitCode(err))
 	}
 	return nil
@@ -191,7 +202,7 @@ func (a AdminRecorder) ScriptPath() string { return a.script() }
 // a console act that changes state is written to the chain first (rule console-state-change-is-audited), so unlock-user and the key
 // rotations stop when this fails; the minute run keeps its change pending and sends the note again.
 func (a AdminRecorder) NoteErr(ctx context.Context, event string, fields map[string]string) error {
-	args := []string{a.script(), "admin", "audit-note", event}
+	args := []string{a.script(), a.adminVerb(), "audit-note", event}
 	keys := make([]string, 0, len(fields))
 	for k := range fields {
 		keys = append(keys, k)

@@ -30,6 +30,7 @@ type fakeDB struct {
 	kinds      []store.HubAlertKind
 	ended      []string
 	alertErr   error // when set, an alert insert fails
+	restart    bool  // restore_state.log_restart_wanted
 	replaceErr error // when set, a CA row write fails
 	loads      int
 	downErr    error // when set, node reads fail (a database outage)
@@ -179,13 +180,24 @@ func (d *fakeDB) HubRenewCert(_ context.Context, node uuid.UUID, nodeSPKI []byte
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	n := d.nodes[node]
-	if n == nil || n.status != "active" || !bytes.Equal(n.spki, nodeSPKI) || (n.serial != presented && n.prev != presented) {
+	// A row with neither serial renews on the key alone (a restore cleared them, 9.7), as qHubNodeRenew does.
+	bare := n != nil && n.serial == "" && n.prev == ""
+	if n == nil || n.status != "active" || !bytes.Equal(n.spki, nodeSPKI) || (!bare && n.serial != presented && n.prev != presented) {
 		return store.ErrNodeGone
 	}
-	if n.serial == presented {
-		n.prev = n.serial
+	if n.serial == presented || bare {
+		n.prev = presented
 	}
 	n.serial = serial
+	return nil
+}
+
+func (d *fakeDB) HubAdoptSerial(_ context.Context, node uuid.UUID, spki []byte, serial string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if n := d.nodes[node]; n != nil && n.status == "active" && bytes.Equal(n.spki, spki) && n.serial == "" && n.prev == "" {
+		n.serial = serial
+	}
 	return nil
 }
 

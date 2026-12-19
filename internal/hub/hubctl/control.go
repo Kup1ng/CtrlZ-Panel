@@ -102,6 +102,13 @@ type Config struct {
 	// Accepting, when set, says whether the hub takes Control streams yet: the start event of 5.6 runs before the first one (SC 8a.4
 	// Versions), so a stream opened earlier is told to come back (UNAVAILABLE, which a node retries with backoff).
 	Accepting func() bool
+	// Restart gates the stream after a restore (p7-admin-ops 9.8): while the log waits for the compiler's restart the hub takes no stream, and a node is told
+	// UNAVAILABLE and retries with backoff, serving its last image meanwhile. A stream sends HeadNotice from a log that is empty or is not the one the node
+	// holds, and a node that was told a lower head than it has applied would not know which side was wrong. Nil means no gate; a flag that cannot be
+	// read closes it.
+	Restart interface {
+		LogRestartWanted(ctx context.Context) (bool, error)
+	}
 	// Opened is told once per stream, right after its first ServerTime and the push behind it and before any HeadNotice: the
 	// outstanding revocations of 5.5 go out then.
 	Opened func(node uuid.UUID)
@@ -284,6 +291,12 @@ func (s *Server) Control(stream grpc.BidiStreamingServer[hubv1.NodeMessage, hubv
 	}
 	if a := s.cfg.Accepting; a != nil && !a() {
 		return status.Error(codes.Unavailable, "the hub is starting")
+	}
+	if g := s.cfg.Restart; g != nil {
+		// Before the session exists: nothing is attached, counted or sent for a stream that is turned away.
+		if wanted, err := g.LogRestartWanted(ctx); err != nil || wanted {
+			return status.Error(codes.Unavailable, "the log is restarting")
+		}
 	}
 	sum := sha256.Sum256(spki)
 

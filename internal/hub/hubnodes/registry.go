@@ -193,7 +193,9 @@ func (c *Rechecker) Pass(ctx context.Context) (ended int) {
 			if !found || n.Status != "active" || !bytes.Equal(n.SPKI, spki) {
 				return false
 			}
-			return (n.CertSerial != "" && serial == n.CertSerial) || (n.PrevCertSerial != "" && serial == n.PrevCertSerial)
+			// A row with no serial (a restore cleared both, 9.7) still accepts the stream the check at open let in: its serial may not have been
+			// written yet, and ending the stream for that would make every node reconnect after a restore.
+			return noSerials(n) || (n.CertSerial != "" && serial == n.CertSerial) || (n.PrevCertSerial != "" && serial == n.PrevCertSerial)
 		})
 	}
 	return ended

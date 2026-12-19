@@ -3,6 +3,7 @@ package compiler
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 
@@ -309,7 +310,7 @@ func (d *DB) PutSnapshot(ctx context.Context, s store.SnapshotRow, drop []uint64
 func (d *DB) Alert(ctx context.Context, a Alert) error {
 	sev, kind, key := "warning", AlertKind, a.key()
 	switch a.Reason {
-	case ReasonChain, ReasonCommit, ReasonLoad:
+	case ReasonChain, ReasonCommit, ReasonLoad, ReasonLogRestart:
 		sev = "critical"
 	case ReasonCatalog:
 		// A reference the validator refuses is the alert kind of p6-catalog 6.6, critical and keyed by the release, which the worker closes at its
@@ -320,4 +321,112 @@ func (d *DB) Alert(ctx context.Context, a Alert) error {
 		_, err := g.AlertOnce(sev, kind, key, a.params())
 		return err
 	})
+}
+
+// RestoreState reads restore_state.
+func (d *DB) RestoreState(ctx context.Context) (st store.RestoreState, err error) {
+	err = d.st.WithGlobal(ctx, readOnly(), func(g store.GlobalTx) (err error) {
+		st, err = g.RestoreStateRead()
+		return err
+	})
+	return st, err
+}
+
+// RestartLog writes the new log after a restore in one transaction under the log lock (p7-admin-ops 9.8): the entries, the snapshot of the last one, the
+// collection mark of every blob the new log does not bind, the outbox rows the entries stand for, and the clearing of the flag. All or none: a crash or a refusal
+// leaves the log empty and the flag set, so the next pass starts again, and a flag that is clear always has a log behind it.
+func (d *DB) RestartLog(ctx context.Context, r *Restart) error {
+	return d.st.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		if err := g.ConfigLogLock(); err != nil {
+			return err
+		}
+		held, err := g.CompilerLeaseHeld(leaseName, r.Holder)
+		if err != nil {
+			return err
+		}
+		if !held {
+			return ErrLeaseLost
+		}
+		// The row is locked until the end: a second compiler that thinks it holds the lease waits here and finds the flag clear.
+		st, err := g.RestoreStateLock()
+		if err != nil {
+			return err
+		}
+		if !st.LogRestartWanted {
+			return ErrRestartDone
+		}
+		if _, _, found, err := g.CompilerHead(); err != nil {
+			return err
+		} else if found {
+			return ErrLogNotEmpty
+		}
+		if snaps, err := g.CompilerSnapshots(1); err != nil {
+			return err
+		} else if len(snaps) != 0 {
+			return ErrLogNotEmpty
+		}
+		if len(r.Commits) != 0 {
+			if st.HeadFloor != nil && r.First <= *st.HeadFloor {
+				// The new log must start above everything a node may hold; a first sequence at or below the floor is a compiler that read an older floor.
+				return errors.New("compiler: the first entry of the restart is not above the head floor")
+			}
+			if err := restartAppend(g, r); err != nil {
+				return err
+			}
+		}
+		return g.CompilerRestartClear()
+	})
+}
+
+// restartAppend writes the entries of a restart and what hangs on them.
+func restartAppend(g store.GlobalTx, r *Restart) error {
+	bound := map[string]bool{}
+	for i, c := range r.Commits {
+		if c.Seq != r.First+uint64(i) {
+			return errors.New("compiler: the entries of the restart are not consecutive")
+		}
+		if i == 0 && (len(c.PrevHash) != 32 || !bytes.Equal(c.PrevHash, make([]byte, 32))) {
+			return errors.New("compiler: the first entry of the restart does not start the chain")
+		}
+		for _, a := range c.Put {
+			bound[string(a.Hash)] = true
+		}
+	}
+	// Every blob the old log bound and the new one does not is unbound at the first entry: it goes once no node and no kept snapshot can need it (6.5).
+	// The rows the new log binds are written below, which clears the mark.
+	rows, err := g.CompilerArtifacts()
+	if err != nil {
+		return err
+	}
+	for _, a := range rows {
+		if a.GCAfter == 0 && !bound[string(a.Hash)] {
+			if err := g.CompilerArtifactGC(a.Hash, r.First); err != nil {
+				return err
+			}
+		}
+	}
+	var marks []uuid.UUID
+	for _, c := range r.Commits {
+		if c.Files != nil {
+			if err := c.Files(); err != nil {
+				return err
+			}
+		}
+		if err := g.CompilerAppend(store.LogAppend{Seq: c.Seq, Class: c.Class, PrevHash: c.PrevHash, EntryHash: c.EntryHash, Payload: c.Payload}); err != nil {
+			return err
+		}
+		for _, a := range c.Put {
+			if err := g.CompilerArtifactPut(a); err != nil {
+				return err
+			}
+		}
+		marks = append(marks, c.Outbox...)
+	}
+	if r.Snapshot != nil {
+		if err := g.CompilerSnapshotPut(*r.Snapshot); err != nil {
+			return err
+		}
+	}
+	_, err = g.CompilerOutboxDelete(marks)
+	return err
 }

@@ -31,6 +31,11 @@ const (
 	ClassGeoIP    Class = "geoip"
 )
 
+// GeoIPSourceID is the one source of the geoip class (p6-catalog 5.4). It is a name here, and not only a registry lookup, so that code which
+// must tell a geoip revision from a catalogue one still can when a later release has dropped the source from sources.yaml: the rows of the
+// revision outlive the registry entry.
+const GeoIPSourceID = "dbip"
+
 // Format is how a source's file is read (6.2). FormatMMDB and FormatBase are not list formats: a GeoIP file and the base
 // of a services bundle have their own readers in later packages.
 type Format string
@@ -171,6 +176,9 @@ type Registry struct {
 	byID    map[string]int
 	modes   map[ModeKey][]string
 	order   []ModeKey
+	// offline marks a registry whose URLs the panel must never fetch: the lab overlay, whose sources are announced so that the importer and
+	// the offline fixture can read them, and whose host does not exist (lab.go). The importer and the manifest reader still use it.
+	offline bool
 }
 
 type file struct {
@@ -215,8 +223,22 @@ const monthHole = "{yyyy-mm}"
 // releaseHost is where a GitHub release asset redirects to; the fetch client must be allowed to follow it (5.1).
 const releaseHost = "release-assets.githubusercontent.com"
 
-// Load reads the embedded registry.
+// Load is the registry every consumer of the catalogue reads: the importers, the lab panel's worker, the admin and API routes, and the build
+// side of `ctrlz-release`. In a release build it is the embedded registry. In a lab build it is the fixture overlay of lab.go, so that the
+// catalogue the lab imports (p6-catalog 13.2) is judged by the same registry the fixture was made against; without this the fixture directory
+// could be written but not signed or imported, because the registry that judges it would be one in which no source is announced. labBuild is
+// a constant, so a release binary keeps neither the branch nor the overlay (release.go; TestLoadIsTheEmbeddedRegistryInARelease).
 func Load() (*Registry, error) {
+	if labBuild {
+		return Lab()
+	}
+	return LoadEmbedded()
+}
+
+// LoadEmbedded reads the registry embedded in the binary, whatever the build: the file the project ships, in which a source is fetched only
+// after the owner was told. A test that holds the shipped file to its rules (K2) or builds the registry a production panel has reads this, and
+// not Load, which a lab build answers with the overlay.
+func LoadEmbedded() (*Registry, error) {
 	b, err := embedded.ReadFile("sources.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
@@ -486,6 +508,14 @@ func validURL(raw string) error {
 	}
 	return nil
 }
+
+// Offline reports that the panel must not schedule fetches from this registry (see the field). Whoever wires a fetch function for the
+// engine asks it; the importer and `ctrlz-release catalog fixture`, which go through a fake client, do not.
+func (r *Registry) Offline() bool { return r.offline }
+
+// MarkOffline marks the registry as one the panel never fetches from. The lab overlay calls it; a test of the wiring uses it to stand
+// for a lab registry in a build without the lab tag.
+func (r *Registry) MarkOffline() { r.offline = true }
 
 // Sources returns every source in registry order.
 func (r *Registry) Sources() []Source { return append([]Source(nil), r.sources...) }

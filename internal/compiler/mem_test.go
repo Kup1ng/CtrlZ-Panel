@@ -64,6 +64,20 @@ type memBackend struct {
 	logAfterErr map[uint64]error
 	// logCalls counts the calls of LogAfter.
 	logCalls int
+	// restore is restore_state; restarts counts the RestartLog calls that wrote, restartErr makes the next one fail with its error, once.
+	restore    store.RestoreState
+	restarts   int
+	restartErr error
+}
+
+// head is the newest entry of the log: its seq and hash, and 0 and nil for an empty log. A restart starts a log at a seq far above 1, so the position of an
+// entry in the slice is not its seq.
+func (m *memBackend) head() (uint64, []byte) {
+	if len(m.log) == 0 {
+		return 0, nil
+	}
+	last := m.log[len(m.log)-1]
+	return last.Seq, last.EntryHash
 }
 
 func newMem() *memBackend {
@@ -103,7 +117,7 @@ func (m *memBackend) fenced(holder string, seq uint64, head []byte) error {
 	if !m.leaseHeld(holder) {
 		return ErrLeaseLost
 	}
-	if uint64(len(m.log)) != seq || (seq != 0 && string(m.log[seq-1].EntryHash) != string(head)) {
+	if at, hash := m.head(); at != seq || (seq != 0 && string(hash) != string(head)) {
 		return ErrHeadMoved
 	}
 	return nil
@@ -290,10 +304,7 @@ func (m *memBackend) Commit(_ context.Context, c *Commit) error {
 	if !m.leaseHeld(c.Holder) {
 		return ErrLeaseLost
 	}
-	if uint64(len(m.log))+1 != c.Seq {
-		return ErrHeadMoved
-	}
-	if len(m.log) > 0 && string(m.log[len(m.log)-1].EntryHash) != string(c.PrevHash) {
+	if at, hash := m.head(); at+1 != c.Seq || (at != 0 && string(hash) != string(c.PrevHash)) {
 		return ErrHeadMoved
 	}
 	if c.Files != nil {
@@ -313,6 +324,71 @@ func (m *memBackend) Commit(_ context.Context, c *Commit) error {
 		}
 	}
 	m.dropMarks(c.Outbox)
+	return nil
+}
+
+func (m *memBackend) RestoreState(context.Context) (store.RestoreState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.restore, nil
+}
+
+// RestartLog is DB.RestartLog in memory: all or nothing, refused unless the flag is set and the log is empty, and the flag is cleared with the entries.
+func (m *memBackend) RestartLog(_ context.Context, r *Restart) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.restartErr != nil {
+		err := m.restartErr
+		m.restartErr = nil
+		return err
+	}
+	if !m.leaseHeld(r.Holder) {
+		return ErrLeaseLost
+	}
+	if !m.restore.LogRestartWanted {
+		return ErrRestartDone
+	}
+	if len(m.log) != 0 || len(m.snaps) != 0 {
+		return ErrLogNotEmpty
+	}
+	if len(r.Commits) != 0 && m.restore.HeadFloor != nil && r.First <= *m.restore.HeadFloor {
+		return errors.New("the first entry of the restart is not above the head floor")
+	}
+	for i, c := range r.Commits {
+		if c.Seq != r.First+uint64(i) {
+			return errors.New("the entries of the restart are not consecutive")
+		}
+		if c.Files != nil {
+			if err := c.Files(); err != nil {
+				return err
+			}
+		}
+	}
+	bound := map[string]bool{}
+	for _, c := range r.Commits {
+		for _, a := range c.Put {
+			bound[string(a.Hash)] = true
+		}
+	}
+	for h, a := range m.arts {
+		if a.GCAfter == 0 && !bound[h] {
+			a.GCAfter = r.First
+			m.arts[h] = a
+		}
+	}
+	for _, c := range r.Commits {
+		m.log = append(m.log, store.LogRow{Seq: c.Seq, Class: c.Class, PrevHash: c.PrevHash, EntryHash: c.EntryHash, Payload: c.Payload})
+		for _, a := range c.Put {
+			a.GCAfter = 0
+			m.arts[string(a.Hash)] = a
+		}
+		m.dropMarks(c.Outbox)
+	}
+	if r.Snapshot != nil {
+		m.snaps = append(m.snaps, *r.Snapshot)
+	}
+	m.restore.LogRestartWanted = false
+	m.restarts++
 	return nil
 }
 

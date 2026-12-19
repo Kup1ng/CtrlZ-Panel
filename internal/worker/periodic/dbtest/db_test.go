@@ -892,3 +892,42 @@ func TestErasureSweepDeletesOnlyEndedErasuresOlderThan400Days(t *testing.T) {
 		t.Errorf("%d erasures older than 400 days stayed", n)
 	}
 }
+
+// The sweep of p7-admin-ops 12: a host-run record older than 400 days goes, except the newest row of its kind and the newest ok row of its kind,
+// which the alerts and the page measure from. Younger rows stay.
+func TestOpsRunsSweepKeepsTheNewestAndTheNewestGoodOfEachKind(t *testing.T) {
+	r := newRig(t)
+	r.env.Exec(t, `DELETE FROM ctrlz.ops_runs`)
+	row := func(kind, state, age string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.ops_runs (kind, state, started_at, finished_at) VALUES ($1, $2, now() - $3::interval, now() - $3::interval)`, kind, state, age)
+	}
+	// base: three old rows, the newest of them failed. The newest ok one (500 days) and the newest (450 days) stay, the 600 days one goes.
+	row("base", "ok", "600 days")
+	row("base", "ok", "500 days")
+	row("base", "failed", "450 days")
+	// rehearsal: one old row only, which is both the newest and the newest ok: it stays.
+	row("rehearsal", "ok", "700 days")
+	// secrets: a recent row and an old one: the old one is neither, so it goes.
+	row("secrets", "ok", "10 days")
+	row("secrets", "ok", "401 days")
+	// upgrade: an old failed row with no ok one: it is the newest, so it stays.
+	row("upgrade", "failed", "800 days")
+	r.run(periodic.JobOpsRuns)
+	if n := r.count(`SELECT count(*) FROM ctrlz.ops_runs`); n != 5 {
+		t.Fatalf("%d rows are left, want 5", n)
+	}
+	for _, c := range []struct {
+		q    string
+		want int
+	}{
+		{`SELECT count(*) FROM ctrlz.ops_runs WHERE kind = 'base' AND started_at < now() - interval '550 days'`, 0},
+		{`SELECT count(*) FROM ctrlz.ops_runs WHERE kind = 'base'`, 2},
+		{`SELECT count(*) FROM ctrlz.ops_runs WHERE kind = 'rehearsal'`, 1},
+		{`SELECT count(*) FROM ctrlz.ops_runs WHERE kind = 'secrets' AND started_at < now() - interval '400 days'`, 0},
+		{`SELECT count(*) FROM ctrlz.ops_runs WHERE kind = 'upgrade'`, 1},
+	} {
+		if n := r.count(c.q); n != c.want {
+			t.Errorf("%s: %d, want %d", c.q, n, c.want)
+		}
+	}
+}

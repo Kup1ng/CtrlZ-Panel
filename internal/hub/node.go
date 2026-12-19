@@ -170,6 +170,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 			FreeOn:          func() bool { return h.feed != nil && h.feed.FreeOn() },
 			CatalogReleased: h.catalogReleased,
 			Live:            keeperNodes{h}.Members,
+			Head:            h.logHead,
 		}
 		if blockKeys != nil {
 			cfg.BlockKeys = blockKeys
@@ -205,13 +206,25 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	h.feed = &hubctl.Feed{St: d.Stores.Stream, Roll: h.Roll, Log: d.Log}
 	h.wireRole(d)
 	decider := &hubctl.LeaseDecider{Lease: h.lease, Trackers: tr, Eval: eval, Streams: func() int { return h.ctl.Streams() }}
-	h.ctl = hubctl.New(hubctl.Config{
+	// The gates of p7-admin-ops 9.8: GetHead is read on the transfer pool and the Control stream on the control pool (p4-nodes 5.7).
+	var ctlGate, xferGate *restartGate
+	if g, ok := gateOf(d.Stores.Stream); ok {
+		ctlGate = &g
+	}
+	if g, ok := gateOf(d.Stores.Transfer); ok {
+		xferGate = &g
+	}
+	ctlCfg := hubctl.Config{
 		Roll: h.Roll, Store: d.Stores.Stream, Decider: decider, Trackers: tr, Free: h.feed, Intake: intake, Now: d.Now, Log: d.Log,
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
 		Role:      h.role,
 		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch, SpoolPublicKey: spoolPub, RootChain: chain},
 		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent,
-	})
+	}
+	if ctlGate != nil {
+		ctlCfg.Restart = ctlGate // set only when there is one: a nil *restartGate in the interface would not be nil
+	}
+	h.ctl = hubctl.New(ctlCfg)
 	if blockKeys != nil {
 		blockKeys.Server = h.ctl
 	}
@@ -223,7 +236,11 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	}
 	h.wireFailover(d)
 	h.feed.OnFreeOff = h.ctl.FreeOff
-	xfer := hubxfer.New(hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Catalog: h.catalogFiles(), Bundles: install, Wanted: d.Stores.Wanted, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log})
+	xferSvc := hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Catalog: h.catalogFiles(), Bundles: install, Wanted: d.Stores.Wanted, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log}
+	if xferGate != nil {
+		xferSvc.Restart = xferGate
+	}
+	xfer := hubxfer.New(xferSvc)
 	return &nodeHub{ctl: h.ctl, xfer: xfer, tel: h.tel}, nil
 }
 

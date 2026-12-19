@@ -244,7 +244,8 @@ func TestTheApiNeedsASpoolDirectoryOutsideTest(t *testing.T) {
 	}
 }
 
-// CTRLZ_GEOIP_DIR is the api's directory of GeoIP files (p6-catalog 10.3): optional, and read by no other role.
+// CTRLZ_GEOIP_DIR is the directory of GeoIP files (p6-catalog 10.3): optional, read by the api and the admin (read-only) and by the worker (which writes it, 10.1),
+// and by no other role.
 func TestTheGeoIPDirectoryIsTheApisAndOptional(t *testing.T) {
 	load := func(role app.Role, m map[string]string) app.Config {
 		cfg, err := app.LoadConfig(role, func(k string) string { return m[k] })
@@ -259,7 +260,10 @@ func TestTheGeoIPDirectoryIsTheApisAndOptional(t *testing.T) {
 	if got := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "test", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip"}).GeoIPDir; got != "/srv/ctrlz/geoip" {
 		t.Errorf("the api read %q", got)
 	}
-	if got := load(app.RoleWorker, map[string]string{"CTRLZ_ENV": "test", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip"}).GeoIPDir; got != "" {
-		t.Errorf("the worker took the api's directory: %q", got)
+	if got := load(app.RoleWorker, map[string]string{"CTRLZ_ENV": "test", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip"}).GeoIPDir; got != "/srv/ctrlz/geoip" {
+		t.Errorf("the worker, which writes the files, read %q", got)
+	}
+	if got := load(app.RoleHub, map[string]string{"CTRLZ_ENV": "test", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip"}).GeoIPDir; got != "" {
+		t.Errorf("the hub took the directory: %q", got)
 	}
 }

@@ -73,6 +73,7 @@ func notKeyCommands() map[string]string {
 		"ctrlz-admin unlock":         "clears throttle rows",
 		"ctrlz-admin audit":          "walks the audit hash chain",
 		"ctrlz unlock-user":          "run in the api container, it loads that container's own key ring with the loader the api service starts with and derives only the throttle keys of one account from the auth MAC key; it opens no sealed value and decides no key identity, and the keys are the ones the api service holds because the files are the same",
+		"ctrlz rotate-endpoint":      "run in the api container, it loads that container's own key ring with the loader the api service starts with and seals one new DoH token per Endpoint with the key the service already holds; it opens no sealed value, derives no key and decides no key identity",
 		"ctrlz catalog":              "the lab command that loads a catalog fixture: it reads no key file and judges no sealed value (the catalog key is data of the fixture)",
 		"ctrlz domain-apply":         "opens the sealed key of an uploaded panel or admin certificate with the web intake key (an X25519 key of its own, not a keyring key); it derives no keyring key and decides no keyring identity",
 		"ctrlz-admin bundles":        "lists bundle rows; no key is read and no sealed column is selected",

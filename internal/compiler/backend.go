@@ -28,6 +28,14 @@ var ErrLeaseLost = errors.New("compiler: the lease is not held")
 // collector took it between the put and the lock. The pass ends, the marks stay, and the next one puts the file again.
 var ErrBlobGone = errors.New("compiler: a blob file is gone")
 
+// ErrRestartDone is what RestartLog returns when restore_state no longer asks for the restart: another compiler wrote it first. The caller drops
+// its view and loads the log as it is.
+var ErrRestartDone = errors.New("compiler: the log restart is already done")
+
+// ErrLogNotEmpty is what RestartLog returns when the log or the snapshots are not empty. A restore empties them in the transaction that sets the flag, so
+// this is a database someone wrote to by hand; the restart refuses to put a second chain beside the first.
+var ErrLogNotEmpty = errors.New("compiler: the log is not empty at its restart")
+
 // Fence says who writes and what the writer believes the log to be, for a write that is not an entry (the delete of marks
 // no entry stands for, the row of a snapshot): the database takes the log lock and refuses it when the lease is not the
 // holder's, or when the head is not Seq and Head.
@@ -57,6 +65,19 @@ type Commit struct {
 	// ErrBlobGone for one that is not there. It runs after the head is checked and
 	// before the entry is appended, so a collection of blobs (which deletes under the same lock) never interleaves with it.
 	Files func() error
+}
+
+// Restart is everything the log restart of p7-admin-ops 9.8 writes, in one transaction under the log lock: the entries (the first with a previous hash of 32
+// zero bytes, as a first entry has, at the sequence First), the snapshot of the last one, and the clearing of the flag. A restart with no entry (a system with no
+// tenant, no node and no pair) has none of the first two and only clears the flag.
+type Restart struct {
+	Holder string
+	// First is the sequence of the first entry: the greater of the head floor plus 1 and the clock in Unix milliseconds. The transaction refuses a First that is
+	// not above the head floor it reads under the lock.
+	First   uint64
+	Commits []*Commit
+	// Snapshot is the row of the snapshot of the last entry; the file is in the artifact store before the call.
+	Snapshot *store.SnapshotRow
 }
 
 // Backend is the compiler's door to the database. internal/compiler/db.go implements it over the store; a test
@@ -90,6 +111,11 @@ type Backend interface {
 	// CatalogCompensate fails the catalog version bad and returns to the previous one, under the release lock and by the states it reads
 	// after taking it (p6-catalog 6.5).
 	CatalogCompensate(ctx context.Context, bad int64) (store.CatalogCompensation, error)
+	// RestoreState reads restore_state (p7-admin-ops 9.8): the compiler looks at it at the start of each pass, before it reads an outbox row.
+	RestoreState(ctx context.Context) (store.RestoreState, error)
+	// RestartLog writes the new log after a restore, in one transaction. ErrRestartDone when the flag is already clear, ErrLogNotEmpty when the log is not
+	// empty, ErrLeaseLost when the lease is not the holder's; nothing is written then.
+	RestartLog(ctx context.Context, r *Restart) error
 	// Snapshots lists the newest snapshots, newest first.
 	Snapshots(ctx context.Context, limit int) ([]store.SnapshotRow, error)
 	// LogAfter hands up to limit entries after seq, in order, to each one at a time: an entry may be 15 MiB, and a load

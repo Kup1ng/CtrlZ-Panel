@@ -170,7 +170,7 @@ type Config struct {
 	// and must be writable.
 	SpoolDir string
 
-	// GeoIPDir is /srv/ctrlz/geoip (CTRLZ_GEOIP_DIR), the files the worker writes and the api and the admin read (p6-catalog 10.3): the api for the
+	// GeoIPDir is /srv/ctrlz/geoip (CTRLZ_GEOIP_DIR), the files the worker writes (read-write there) and the api and the admin read (read-only there) (p6-catalog 10.3): the api for the
 	// city and ISP of an address and the names of networks, the admin for the lookup box and the file sizes of the GeoIP tab. Empty means no GeoIP.
 	// A directory that is set but has no files yet is not an error: the reader keeps looking, because the first import comes after the first start.
 	GeoIPDir string
@@ -243,7 +243,7 @@ type Getenv func(string) string
 //	CTRLZ_VALKEY_ADDR, _PASSWORD_FILE      rate limit store (optional)
 //	CTRLZ_TRUSTED_PROXY            api and admin: addresses or prefixes allowed to set X-Forwarded-For (required in production)
 //	CTRLZ_SPOOL_DIR                api: the spool directory of the heavy operations (required outside test)
-//	CTRLZ_GEOIP_DIR                api: the directory of the GeoIP files the worker writes, read-only (optional)
+//	CTRLZ_GEOIP_DIR                api and admin: the directory of the GeoIP files the worker writes, read-only; worker: the same directory, read-write, which with CTRLZ_CATALOG_DIR registers the geoip importer (optional)
 //	CTRLZ_NOOP_SMS_FILE                    dev and test only
 func LoadConfig(role Role, getenv Getenv) (Config, error) {
 	c := Config{
@@ -364,6 +364,8 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 		c.BundlesDir, c.InboxDir, c.TrustDir = getenv("CTRLZ_BUNDLES_DIR"), getenv("CTRLZ_INBOX_DIR"), getenv("CTRLZ_TRUST_DIR")
 		c.CatalogKeyFile, c.EgressProxyFile, c.ReleaseMirror = getenv("CTRLZ_CATALOG_KEY_FILE"), getenv("CTRLZ_EGRESS_PROXY_FILE"), getenv("CTRLZ_RELEASE_MIRROR")
 		c.CatalogDir, c.CatalogBaseDir = getenv("CTRLZ_CATALOG_DIR"), getenv("CTRLZ_CATALOG_BASE_DIR")
+		// The GeoIP directory is the worker's to write (p6-catalog 10.1): the geoip importer is registered only when it is set, next to the catalogue directory.
+		c.GeoIPDir = getenv("CTRLZ_GEOIP_DIR")
 	}
 	if a := getenv("CTRLZ_CH_ADDR"); a != "" && role == RoleWorker {
 		f := getenv("CTRLZ_CH_PASSWORD_FILE")

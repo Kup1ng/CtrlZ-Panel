@@ -120,6 +120,12 @@ type Wanted interface {
 	HubWantedBundles(ctx context.Context, node uuid.UUID) ([]store.HubWanted, error)
 }
 
+// Restart says whether the log waits for its restart after a restore (p7-admin-ops 9.8). While it does, the log the hub reads is empty or
+// is not the log the nodes hold, and a head from it would tell a node that the panel has nothing newer.
+type Restart interface {
+	LogRestartWanted(ctx context.Context) (bool, error)
+}
+
 // Signer signs a head.
 type Signer interface {
 	Head(seq uint64, entryHash []byte, createdAt int64) (*signv1.Envelope, error)
@@ -136,6 +142,9 @@ type Service struct {
 	// Wanted gates FetchBundle. Nil wants nothing for anyone: a hub built without it serves no bundle file, the safe side of a missing wire.
 	Wanted Wanted
 	Signer Signer
+	// Restart gates GetHead (9.8): while a restore's log restart is wanted the answer is Unavailable, which a node retries with backoff and
+	// meanwhile serves its last image. Nil means no gate (a hub built without the store that holds restore_state). A read that fails closes the gate too.
+	Restart Restart
 	// Deciding says whether this hub holds the hub-decider lease; nil means it always does. A hub without it signs no head: a second
 	// hub started by mistake would otherwise sign heads that the first one's release point withholds (H-r1-9).
 	Deciding func() bool
@@ -237,6 +246,12 @@ func (s *Service) GetHead(ctx context.Context, _ *hubv1.GetHeadRequest) (*signv1
 	}
 	if s.Deciding != nil && !s.Deciding() {
 		return nil, status.Error(codes.Unavailable, "not ready")
+	}
+	// The gate of 9.8, before the bound is read: the release point of a hub that started on the emptied log is not one a node may be told of.
+	if s.Restart != nil {
+		if wanted, err := s.Restart.LogRestartWanted(ctx); err != nil || wanted {
+			return nil, status.Error(codes.Unavailable, "not ready")
+		}
 	}
 	b, err := s.bound(node)
 	if err != nil {

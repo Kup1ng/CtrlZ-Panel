@@ -41,7 +41,7 @@ describe("alertText", () => {
   });
 
   it("has a line for each node alert of P4 and P4b, and names the node by the start of its id", () => {
-    const kinds = ["nft_failed", "xray_down", "block_key_missing", "grants_full", "xray_stuck", "location_down", "xray_upgrade_blocked", "proxy_unreachable", "node_stream_lost", "node_clock_skew"];
+    const kinds = ["nft_failed", "xray_down", "block_key_missing", "grants_full", "xray_stuck", "location_down", "xray_upgrade_blocked", "proxy_unreachable", "node_stream_lost", "node_clock_skew", "catalog_node_lag"];
     const id = "0f5c9a2e-1111-4222-8333-444455556666";
     for (const lang of ["en", "fa"]) {
       const there = has(catalogue(lang));
@@ -58,7 +58,7 @@ describe("alertText", () => {
     const kinds = [
       "failover_membership", "failover_withdrawal", "failover_withdrawal_resolve", "failover_failback", "failover_hold", "failover_release", "failover_force_failback",
       "failover_flapping", "failover_event_not_committed", "zone_ca_reissued", "zone_invalid", "wildcard_unusable", "nts_leaf_written", "node_outdated_free",
-      "node_address_role", "node_cannot_resolve", "node_revocation_pending", "node_quarantine_two_nodes", "node_ca_changed",
+      "node_address_role", "node_cannot_resolve", "node_revocation_pending", "node_quarantine_two_nodes", "node_ca_changed", "node_ahead_of_log",
     ];
     for (const lang of ["en", "fa"]) {
       const there = has(catalogue(lang));
@@ -112,6 +112,18 @@ describe("alertText", () => {
       expect(alertText({kind: "compiler", params: {reason: "catalog_missing"}}, there), lang).toMatchObject({titleKey: "compiler_catalog_missing.title", textKey: "compiler_catalog_missing.text", code: "catalog_missing"});
       expect(there("compiler_catalog_missing.title") && there("compiler_catalog_missing.text"), lang).toBe(true);
       expect(alertText({kind: "compiler", params: {reason: "profile_failed"}}, there), lang).toMatchObject({titleKey: "generic.title"});
+    }
+  });
+
+  it("has words in both languages for the compiler's two log restart reasons (p7-admin-ops 9.8), and names the node that is ahead of the log", () => {
+    const id = "0f5c9a2e-1111-4222-8333-444455556666";
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const reason of ["log_restart_failed", "log_restart_clock"]) {
+        expect(alertText({kind: "compiler", params: {reason}}, there), `${lang} ${reason}`).toMatchObject({titleKey: `compiler_${reason}.title`, textKey: `compiler_${reason}.text`, code: reason});
+        expect(there(`compiler_${reason}.title`) && there(`compiler_${reason}.text`), `${lang} ${reason}`).toBe(true);
+      }
+      expect(alertText({kind: "node_ahead_of_log", params: {node_id: id, applied_seq: 9, head: 3}}, there), lang).toMatchObject({titleKey: "node_ahead_of_log.title", textKey: "node_ahead_of_log.text", values: {node: "0f5c9a2e"}});
     }
   });
 

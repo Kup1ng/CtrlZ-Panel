@@ -100,6 +100,9 @@ func adminEvents() []audit.AdminEvent {
 		audit.AnnouncementCancel{Announcement: id}, audit.MaintenanceChange{FromAnalytics: false, ToAnalytics: true},
 		audit.FeedbackStatus{Feedback: id, Tenant: id}, audit.FeedbackReply{Feedback: id, Tenant: id},
 		audit.BackupRecipients{Old: "01234567", New: "89abcdef"}, audit.UserUnlock{Tenant: id}, audit.PolicyKeyRotated{}, audit.BackupSignRotated{},
+		audit.TenantRestore{Tenant: id, Only: []audit.RestoreScope{audit.RestoreScopeProfile}, OnlyIDs: []uuid.UUID{id}, Inserted: 5, Refused: 1, Reason: audit.RestoreReasonNone},
+		audit.SystemRestore{To: 1, StaleFacts: audit.RestoreReasonMistake, ClosingOnly: audit.RestoreReasonNone, Undelete: audit.RestoreReasonNone, Timeline: 2, Parent: 1, ForkLSNHi: 0, ForkLSNLo: 3, StoppedAt: 1, PromotedAt: 2, HeadID: 3, CutHead: audit.HashPrintNone},
+		audit.UserPhoneSettled{Tenant: id, Choice: audit.PhoneKept},
 		audit.NodeTarget{Node: id, Version: 22}, audit.NodeTarget{Node: id, Cleared: true},
 	}
 }
@@ -127,7 +130,7 @@ func TestEveryEventFieldIsClosed(t *testing.T) {
 	// a probe of plain letters and an underscore is inside the NodeName grammar and would be a member.
 	probe := "x_not_a_member_9!"
 	for _, ty := range []reflect.Type{reflect.TypeOf(audit.Method("")), reflect.TypeOf(audit.Via("")), reflect.TypeOf(audit.RegMode("")),
-		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")), reflect.TypeOf(audit.AnnouncementAudience("")), reflect.TypeOf(audit.AnnouncementSeverity("")),
+		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")), reflect.TypeOf(audit.AnnouncementAudience("")), reflect.TypeOf(audit.AnnouncementSeverity("")), reflect.TypeOf(audit.RestoreReason("")), reflect.TypeOf(audit.RestoreScope("")), reflect.TypeOf(audit.HashPrint("")), reflect.TypeOf(audit.PhoneChoice("")),
 		reflect.TypeOf(sms.TemplateKey("")), reflect.TypeOf(sms.Locale(""))} {
 		v := reflect.New(ty).Elem()
 		v.SetString(probe)

@@ -34,6 +34,8 @@ type fakeHost struct {
 	promoted time.Time
 	// killAfterMove panics once the data is moved, the way a SIGKILL ends the process before restore.json is written again.
 	killAfterMove bool
+	// killAt panics right after the named call has done its work, for every step (13.2 X6).
+	killAt string
 	// moved is true once the data directory is gone from its place. movedOnFail makes a failing move do its rename first, the way a
 	// move that fails in its last sync has.
 	moved, movedOnFail bool
@@ -41,6 +43,9 @@ type fakeHost struct {
 
 func (h *fakeHost) rec(s string) error {
 	h.calls = append(h.calls, s)
+	if h.killAt == s {
+		panic("killed after " + s)
+	}
 	if h.failAt == s {
 		return errors.New("boom " + s)
 	}
@@ -76,9 +81,9 @@ func (h *fakeHost) MoveAsideData(_ context.Context, name string) error {
 func (h *fakeHost) StartServices(context.Context) error { return h.rec("start") }
 func (h *fakeHost) DataDir() string                     { return h.data }
 func (h *fakeHost) FeedDir() string                     { return h.feed }
-func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (time.Time, string, error) {
+func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (Promotion, error) {
 	if err := h.rec("recover"); err != nil {
-		return time.Time{}, "", err
+		return Promotion{}, err
 	}
 	conf, _ := os.ReadFile(filepath.Join(h.data, "postgresql.auto.conf"))
 	if !strings.Contains(string(conf), "recovery_target_timeline = '1'") || !strings.Contains(string(conf), DefaultFetchPath) {
@@ -90,11 +95,11 @@ func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.
 	// The container asks; the host's pump answers.
 	os.WriteFile(filepath.Join(h.feed, "req", h.needed), nil, 0o600)
 	if err := pump(ctx); err != nil {
-		return time.Time{}, "", err
+		return Promotion{}, err
 	}
 	b, _ := os.ReadFile(filepath.Join(h.feed, "out", h.needed))
 	h.gotWAL = string(b)
-	return h.promoted, "0/5000000", nil
+	return Promotion{At: h.promoted, Timeline: 2, ForkLSN: "0/5000000"}, nil
 }
 func (h *fakeHost) Verify(context.Context, catalog.Line) error { return h.rec("verify") }
 func (h *fakeHost) ReplayFacts(context.Context, State) (Heads, error) {
@@ -206,7 +211,7 @@ func TestRunFullRestore(t *testing.T) {
 		t.Fatalf("state: %+v", st)
 	}
 	last := lastLine(t, r.repo)
-	if last.Kind != catalog.KindRestore || last.Restore.Timeline != 1 || last.Restore.ForkLSN != "0/5000000" || last.Restore.Flags[0] != "no-replay" {
+	if last.Kind != catalog.KindRestore || last.Restore.Timeline != 2 || last.Restore.Parent != 1 || last.Restore.ForkLSN != "0/5000000" || last.Restore.Flags[0] != "no-replay" {
 		t.Fatalf("restore line: %+v", last)
 	}
 	if last.Restore.HeadID != 70 || last.Restore.CutHeadID != 90 || last.Restore.CutHeadHash != strings.Repeat("c", 64) {
@@ -521,5 +526,50 @@ func TestRunGivesTheRecoverySettingsToThePostgresUser(t *testing.T) {
 	}
 	if _, ok := chowned[filepath.ToSlash(filepath.Join(r.host.feed, "out"))]; ok {
 		t.Error("out/ was given to the container: it could plant a link for the root feeder")
+	}
+}
+
+// pinHost is a fakeHost that pins facts in step 2 and wants to hear, on a repeat, what the first run decided.
+type pinHost struct {
+	*fakeHost
+	path, sum        string
+	gotPath, gotSum  string
+	gotNone, gotDown bool
+	resumeCalls      int
+}
+
+func (h *pinHost) PinnedFacts() (string, string) { return h.path, h.sum }
+func (h *pinHost) ResumeFacts(p, s string, none, down bool) {
+	h.resumeCalls++
+	h.gotPath, h.gotSum, h.gotNone, h.gotDown = p, s, none, down
+}
+
+// C1-r1-1: step 3 saves that postgres was told to stop before it does it, and a repeated step 2 is told the pinned file, its hash and that fact.
+func TestARepeatedStepTwoIsToldWhatTheFirstOneDecided(t *testing.T) {
+	r := newRunRig(t)
+	ph := &pinHost{fakeHost: r.host, path: "/ops/facts-1.jsonl", sum: "abc"}
+	r.cfg.Host = ph
+	ctx := context.Background()
+	p, err := r.cfg.Start(ctx, r.in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.host.failAt = "drain"
+	if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+		t.Fatal("the failure was swallowed")
+	}
+	st, err := Load(Path(r.cfg.Ops))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Step != 2 || st.FactsFile != ph.path || !st.DBStopped || st.FactsNone {
+		t.Fatalf("state after a failed drain: %+v", st)
+	}
+	r.host.failAt = ""
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	if ph.resumeCalls != 2 || ph.gotPath != ph.path || ph.gotSum != "abc" || ph.gotNone || !ph.gotDown {
+		t.Fatalf("the repeat was told %q %q none=%v down=%v after %d calls", ph.gotPath, ph.gotSum, ph.gotNone, ph.gotDown, ph.resumeCalls)
 	}
 }

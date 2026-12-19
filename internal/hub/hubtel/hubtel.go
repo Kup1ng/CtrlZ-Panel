@@ -179,6 +179,10 @@ type Config struct {
 	// FreeOn says free DNS is switched on, for the alert of the version re-check (SC 5.2b). Nil means never: no alert is raised.
 	FreeOn func() bool
 
+	// Head is the highest entry of the panel's log that the hub has read, and known is false until it has read one (hubroll.Roll.Latest). A Heartbeat above it
+	// raises node_ahead_of_log (p7-admin-ops 9.8). Nil means no node is judged.
+	Head func() (seq uint64, known bool)
+
 	// Tunables for tests; zero takes the values above.
 	BeatTick, ActivityTick, CoverageTick time.Duration
 	KeysPerNode, KeysTotal               int
@@ -222,6 +226,7 @@ type Telemetry struct {
 	skewOpen     *hubalert.Open // the end of a clock alert: a node within SkewLimit for SkewClearAfter
 	outdatedOpen *hubalert.Open // the end of a node_outdated_free alert: the node reports a D82 version
 	spoolOpen    *hubalert.Open // the end of a node_spool_dropping alert: SpoolCalmBeats Heartbeats whose count did not rise
+	aheadOpen    *hubalert.Open // the end of a node_ahead_of_log alert: the node's applied_seq is not above the log's head
 	quar         map[uuid.UUID]*hourWindow
 	quarQ        quarQueue
 	batchAt      map[uuid.UUID]stamp // last accepted ActivityBatch of each node
@@ -297,6 +302,7 @@ func New(cfg Config) *Telemetry {
 	t.skewOpen = hubalert.NewOpen(store.HubAlertNodeClockSkew, t.Resolve, cfg.Now)
 	t.outdatedOpen = hubalert.NewOpen(store.HubAlertNodeOutdatedFree, t.Resolve, cfg.Now)
 	t.spoolOpen = hubalert.NewOpen(store.HubAlertNodeSpoolDropping, t.Resolve, cfg.Now)
+	t.aheadOpen = hubalert.NewOpen(store.HubAlertNodeAheadOfLog, t.Resolve, cfg.Now)
 	t.p4b = newP4bState(t)
 	t.act = newActivity(t)
 	t.out = newOutside(t)
@@ -346,6 +352,7 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 	case *hubv1.NodeMessage_Heartbeat:
 		t.skew(node, b.Heartbeat)
 		t.outdated(node, b.Heartbeat)
+		t.ahead(node, b.Heartbeat)
 		t.p4bBeat(node, b.Heartbeat)
 		t.p6Beat(b.Heartbeat)
 		t.p7Beat(b.Heartbeat)

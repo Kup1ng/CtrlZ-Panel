@@ -45,10 +45,10 @@ type Host interface {
 	// release's own (step 5). A base taken under an older release comes with that release's archive_command and rules otherwise.
 	InstallConfig(ctx context.Context, dataDir string) error
 	// Recover starts the recovery container with the settings of rec, waits until PostgreSQL has promoted and returns the new
-	// timeline's fork position. It stops the container when ctx ends (step 6). The host calls pump now and then while it waits: pump
-	// answers the requests of restore_command, since the identity is in this process and the container has no key (no goroutine
-	// is needed, the waiting loop is the host's).
-	Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (promoted time.Time, forkLSN string, err error)
+	// timeline and where it left its parent. It stops the container when ctx ends (step 6). The host calls pump now and then while it
+	// waits: pump answers the requests of restore_command, since the identity is in this process and the container has no key (no
+	// goroutine is needed, the waiting loop is the host's).
+	Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (Promotion, error)
 	// Verify checks the recovered database: the migration level the base line recorded, the table counts, and that recovery ended
 	// at the timeline asked for (step 7).
 	Verify(ctx context.Context, base catalog.Line) error
@@ -61,11 +61,47 @@ type Host interface {
 	StartServices(ctx context.Context) error
 }
 
+// Promotion is what step 6 learned from the promoted server. Timeline is the NEW timeline (its history file names it) and ForkLSN is
+// where it left the timeline that was restored: the restore line of 9.7 names the new timeline and its parent, and the next restore
+// finds its path through them (choose.go pathOf). The first version of this seam returned no timeline, so the line named the timeline
+// that was restored from, and a path through it would have been that timeline's own.
+type Promotion struct {
+	At       time.Time
+	Timeline int
+	ForkLSN  string
+}
+
+// FactsPinner is implemented by a Host that takes the facts of 9.7 in step 2. Run asks for the pinned file after the step so that
+// restore.json carries its hash; the replay of step 8 reads the file back and refuses one whose hash differs.
+type FactsPinner interface {
+	PinnedFacts() (path, sha256hex string)
+}
+
+// FactsResumer is implemented by a Host that takes facts in step 2. Run calls it before a repeated step 2 with what the first one decided, so the
+// repeat does not delete the pinned file or ask a stopped database for new facts (C1-r1-1).
+type FactsResumer interface {
+	ResumeFacts(path, sha256hex string, none, dbStopped bool)
+}
+
+// RestoreNoter is implemented by a Host that writes the `system.restore` row of the audit chain (9.7 Audit). Step 10 calls it after the signed
+// `restore` line and before the services start; the state carries every value the row holds.
+type RestoreNoter interface {
+	NoteRestore(ctx context.Context, st State) error
+}
+
+// EndpointRotator is implemented by a Host that gives the Endpoints that the replay brought back a working identity (`ctrlz rotate-endpoint`
+// in the api container, 9.9). It answers the entries it could not rotate, which Step 10 keeps in restore.json.
+type EndpointRotator interface {
+	RotateEndpoints(ctx context.Context, items []string, save func(left []string) error) (left []string, err error)
+}
+
 // Heads are the audit values of the restore line (9.7): the head the replay left, and the catalog head above it when there is one.
 type Heads struct {
 	HeadID      int64
 	CutHeadID   int64
 	CutHeadHash string
+	// Rotate names the Endpoints ("TENANT ID") that the replay gave a random identity: the owner rotates them in step 10 (9.9).
+	Rotate []string
 }
 
 // Config is one `restore full`.
@@ -99,8 +135,13 @@ func (c Config) pguid() int {
 // Start does step 1 and records the open restore. It returns the plan, which the caller shows. The services are not touched yet, so a
 // refusal here (no base, a hole in the WAL, a target in the gap) leaves the system running.
 func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, error) {
-	if _, err := Load(Path(c.Ops)); err == nil {
-		return Plan{}, errors.New("restore: a restore is recorded already; run `restore full --resume` or `restore abort`")
+	if prev, err := Load(Path(c.Ops)); err == nil {
+		if prev.FinishedAt == "" {
+			return Plan{}, errors.New("restore: a restore is recorded already; run `restore full --resume` or `restore abort`")
+		}
+		// A finished restore is history, and a second one may follow it (a point that was chosen wrongly is restored again). Its record
+		// moves aside and keeps the name of its old data volume, which the cleanup and the nightly run still have to find. It moves only
+		// after step 1 has chosen and checked everything, below, so a refusal leaves the record where it was.
 	} else if !errors.Is(err, ErrNoRestore) {
 		return Plan{}, err
 	}
@@ -111,6 +152,11 @@ func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, err
 	// Every hash is checked before anything stops (9.6 step 1): Choose read lines, and this reads the objects.
 	if err := VerifyObjects(c.Repo, in.Lines, p); err != nil {
 		return p, err
+	}
+	if prev, err := Load(Path(c.Ops)); err == nil {
+		if err := archiveFinished(c.Ops, prev); err != nil {
+			return p, err
+		}
 	}
 	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags}
 	if !p.Target.IsZero() {
@@ -131,6 +177,10 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 	if st.FinishedAt != "" {
 		return errors.New("restore: this restore is finished already")
 	}
+	// Every start removes the plain tar that a killed run left beside the data directory, whichever step it died in (13.2 X6).
+	if _, err := SweepBaseTars(c.Host.DataDir()); err != nil {
+		return err
+	}
 	steps := []struct {
 		n    int
 		name string
@@ -138,9 +188,26 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 	}{
 		{2, "stop services", func(ctx context.Context, s *State) error {
 			s.StoppedAt = stamp(c.Now())
-			return c.Host.StopServices(ctx)
+			if r, ok := c.Host.(FactsResumer); ok {
+				r.ResumeFacts(s.FactsFile, s.FactsSHA256, s.FactsNone, s.DBStopped)
+			}
+			if err := c.Host.StopServices(ctx); err != nil {
+				return err
+			}
+			if fp, ok := c.Host.(FactsPinner); ok {
+				s.FactsFile, s.FactsSHA256 = fp.PinnedFacts()
+				s.FactsNone = s.FactsFile == ""
+			}
+			return nil
 		}},
 		{3, "drain the WAL and move the data aside", func(ctx context.Context, s *State) error {
+			// Saved before postgres is told to stop: a repeated step 2 then knows that it cannot ask the database for facts.
+			if !s.DBStopped {
+				s.DBStopped = true
+				if err := Save(Path(c.Ops), *s); err != nil {
+					return err
+				}
+			}
 			if err := c.Host.DrainWAL(ctx); err != nil {
 				return err
 			}
@@ -198,6 +265,7 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			h, err := c.Host.ReplayFacts(ctx, *s)
 			if err == nil {
 				s.HeadID, s.CutHeadID, s.CutHeadHash = h.HeadID, h.CutHeadID, h.CutHeadHash
+				s.Rotate = h.Rotate
 			}
 			return err
 		}},
@@ -237,6 +305,10 @@ func (c Config) extract(p Plan) error {
 	// The base object is age, then zstd, then tar. seal.Open yields the plain (zstd) bytes; the line signed the ciphertext hash, so a
 	// changed object is refused before a byte is trusted.
 	dir := c.Host.DataDir()
+	// A tar that a killed run left is a whole database in plain text; the next start removes it before it makes another (13.2 X6).
+	if _, err := SweepBaseTars(dir); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dir), ".base-*.tar")
 	if err != nil {
 		return err
@@ -327,11 +399,14 @@ func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *St
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pump := func(ctx context.Context) error { _, err := fd.Step(ctx); return err }
-	promoted, fork, err := c.Host.Recover(rctx, Recovery{Target: p.Target, Timeline: p.Timeline, FetchPath: DefaultFetchPath}, pump)
+	pr, err := c.Host.Recover(rctx, Recovery{Target: p.Target, Timeline: p.Timeline, FetchPath: DefaultFetchPath}, pump)
 	if err != nil {
 		return err
 	}
-	s.PromotedAt, s.ForkLSN = stamp(promoted), fork
+	if pr.Timeline <= p.Timeline {
+		return fmt.Errorf("the promoted server is on timeline %d, which is not above %d", pr.Timeline, p.Timeline)
+	}
+	s.PromotedAt, s.ForkLSN, s.NewTimeline = stamp(pr.At), pr.ForkLSN, pr.Timeline
 	return nil
 }
 
@@ -349,7 +424,7 @@ func (c Config) finish(ctx context.Context, s *State) error {
 			return err
 		}
 		for _, l := range all {
-			if l.Kind == catalog.KindRestore && l.Restore.Of == 0 && l.Restore.Timeline == s.Timeline &&
+			if l.Kind == catalog.KindRestore && l.Restore.Of == 0 && l.Restore.Timeline == s.NewTimeline &&
 				l.Restore.PromotedAt == s.PromotedAt && l.Restore.StoppedAt == s.StoppedAt {
 				return nil
 			}
@@ -357,7 +432,7 @@ func (c Config) finish(ctx context.Context, s *State) error {
 		_, err = tx.Append(catalog.Line{
 			Kind: catalog.KindRestore, SysID: last.SysID,
 			Restore: &catalog.RestoreInfo{
-				To: s.To, Flags: s.Flags, Timeline: s.Timeline, Parent: s.Parent, ForkLSN: s.ForkLSN,
+				To: s.To, Flags: s.Flags, Timeline: s.NewTimeline, Parent: s.Timeline, ForkLSN: s.ForkLSN,
 				StoppedAt: s.StoppedAt, PromotedAt: s.PromotedAt,
 				HeadID: s.HeadID, CutHeadID: s.CutHeadID, CutHeadHash: s.CutHeadHash,
 			},
@@ -367,7 +442,38 @@ func (c Config) finish(ctx context.Context, s *State) error {
 	if err != nil {
 		return err
 	}
-	return c.Host.StartServices(ctx)
+	// The row of the audit chain comes after the signed line and before the services start (9.7 Audit): once the services run they write
+	// rows of their own, and a restore row among them would be a row without its place. A kill between the note and the save below writes the
+	// row a second time on the run that goes on; a repeated row is a record of the same restore, never a missing one.
+	if n, ok := c.Host.(RestoreNoter); ok && !s.AuditNoted {
+		if err := n.NoteRestore(ctx, *s); err != nil {
+			return fmt.Errorf("the system.restore row of the audit chain was not written: %w", err)
+		}
+		s.AuditNoted = true
+		if err := Save(Path(c.Ops), *s); err != nil {
+			return err
+		}
+	}
+	if err := c.Host.StartServices(ctx); err != nil {
+		return err
+	}
+	// The Endpoints that came back with a random identity get a working one now that the api container runs (9.9). What was not rotated stays in
+	// restore.json and the next run goes on with it.
+	if r, ok := c.Host.(EndpointRotator); ok && len(s.Rotate) > 0 {
+		// Every chunk is written to restore.json as it is done, so a kill in the middle repeats only what was not rotated (C1-r1-3).
+		left, err := r.RotateEndpoints(ctx, s.Rotate, func(rest []string) error {
+			s.Rotate = rest
+			return Save(Path(c.Ops), *s)
+		})
+		s.Rotate = left
+		if serr := Save(Path(c.Ops), *s); serr != nil {
+			return errors.Join(err, serr)
+		}
+		if err != nil {
+			return fmt.Errorf("the Endpoints that came back were not all rotated (%d left): %w", len(left), err)
+		}
+	}
+	return nil
 }
 
 // Abort drops the record of a restore that has not moved the data aside and starts the services again (9.6 step 2: allowed until step 3

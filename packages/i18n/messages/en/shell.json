@@ -139,6 +139,10 @@
         "title": "Passkey-only sign-in was lifted",
         "text": "{users, plural, one {# user was} other {# users were}} left with no working passkey, so the passkey-only requirement was lifted for them. They can sign in with a password again and should add a new passkey."
       },
+      "tenant_restored": {
+        "title": "Part of your account was restored from a backup",
+        "text": "Support restored some of your settings from an earlier point. Any device Endpoint that came back is turned off and has a new address and token: turn it on and set your devices up again. If you did not ask for this, contact support."
+      },
       "pair_changed": {
         "title": "The DNS server addresses changed",
         "text": "Devices and routers that use plain DNS must now use {primary} and {fallback}. Update each one that still has the old addresses."

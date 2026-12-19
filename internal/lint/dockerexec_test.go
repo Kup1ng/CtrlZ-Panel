@@ -94,6 +94,7 @@ var execFromVariable = map[string]string{
 	"internal/clientdistro/host_test.go":          "runs scripts/client/distro/up.sh with the host shell, which starts the systemd container of a distribution from CTRLZ_DISTRO_IMAGE (pinned by digest, never pulled by the script), and parses the three scripts of the harness with sh -n",
 	"internal/lint/serverscript_test.go":          "runs scripts/install/server.sh with the host shell, against a scratch tree and stand-in commands",
 	"internal/lint/hostcompose_admin_test.go":     "runs scripts/host-compose.sh admin against a stub docker on the PATH, with the host shell",
+	"internal/lint/hostcompose_restore_test.go":   "runs the verbs rotate-endpoint and admin-oneoff of scripts/host-compose.sh against a stub docker on the PATH, with the host shell",
 	"internal/lint/composenet_test.go":            "runs scripts/compose-net-test.sh with the host shell",
 	"internal/lint/domainapplyscript_test.go":     "runs scripts/domain-apply.sh against a stub docker on the PATH, with the host shell",
 	"internal/lint/domainapplycerts_test.go":      "runs scripts/domain-apply.sh --certs-only against a stub docker on the PATH, with the host shell",
@@ -105,6 +106,7 @@ var execFromVariable = map[string]string{
 	"internal/lint/rotatespool_test.go":           "runs scripts/rotate-spool-key.sh against a stub docker on the PATH, with the host shell",
 	"internal/lint/hostcompose_bootstrap_test.go": "runs the admin-bootstrap verb of scripts/host-compose.sh against a stub docker on the PATH, with the host shell",
 	"internal/vmlab/script_test.go":               "runs scripts/vmlab/vmlab.sh on its refusing paths and sources its other scripts (run_step, the zone CA, the reset, the import rows) with stub commands, with the host shell found by LookPath; the lab script runs machines only through qemu, never a container",
+	"internal/vmlab/inputs_test.go":               "runs scripts/vmlab/lab-inputs.sh, scripts/release-debs.sh and scripts/vmlab/lab-release.sh on their refusing paths and, for the last, on stand-in tools, with the host shell found by LookPath; nothing is fetched and no container starts",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what

@@ -57,6 +57,9 @@ type Config struct {
 // nothing of the importer's state but atomic fields.
 type Catalog struct {
 	cfg Config
+	// geoip decides the held revisions of the geoip class (SetGeoipDecider); nil until the worker has a geoip importer. It is set before the engine
+	// runs and read only on the engine's goroutine.
+	geoip GeoipDecider
 	// lastHourly and lastChecks are Unix nanoseconds, zero for never: not a time.Time beside the mutex, which is the shape of a hand-written cache.
 	// lastHourly is when the hourly step last began (panel clock): a process restart runs it at once, which is what 3.3 wants of "at start".
 	lastHourly atomic.Int64

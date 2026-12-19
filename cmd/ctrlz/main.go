@@ -12,6 +12,7 @@
 //	ctrlz keys derive       write the per-domain key files from kek_root (no database)
 //	ctrlz rekey user_totp   re-encrypt TOTP seeds under the newest key (one-shot, worker role)
 //	ctrlz unlock-user TENANT   clear the login throttle of a locked-out account (run in the api container by `sudo ctrlz unlock-user`, p7-admin-ops 5.8)
+//	ctrlz rotate-endpoint TENANT ID...   give Endpoints that a restore brought back a working identity (run in the api container by the host tool, p7-admin-ops 9.6, 9.9)
 //	ctrlz declare-lost user_totp --key-number N --yes   clear seeds of a lost key (one-shot, worker role)
 //	ctrlz catalog load-fixture FILE   a catalog version from a fixture file of shared/vectors (lab and dev only, P4 6.3)
 //	ctrlz catalog gate --base DIR --now DATE ...   the offline service gate over a base (p6-catalog.md 8.7, scripts/service-gate)
@@ -81,6 +82,8 @@ func run(args []string) int {
 		return rootcmd.Run(ctx, args[1:], rootcmd.Env{})
 	case "unlock-user":
 		return admincli.RunUnlockUser(ctx, args[1:], admincli.Env{})
+	case "rotate-endpoint":
+		return admincli.RunRotateEndpoint(ctx, args[1:], admincli.Env{})
 	case "declare-lost":
 		return admincli.RunDeclareLost(ctx, args[1:], admincli.Env{})
 	case "domain-apply":
@@ -126,6 +129,7 @@ func usage() int {
 	fmt.Fprintln(os.Stderr, "       ctrlz rekey <domain>")
 	fmt.Fprintln(os.Stderr, "       ctrlz domain-apply [--commit|--prune]")
 	fmt.Fprintln(os.Stderr, "       ctrlz unlock-user TENANT")
+	fmt.Fprintln(os.Stderr, "       ctrlz rotate-endpoint TENANT ID...")
 	fmt.Fprintln(os.Stderr, "       ctrlz declare-lost user_totp --key-number N --yes")
 	fmt.Fprintln(os.Stderr, "       ctrlz root keygen|init|rotate|sign-manifest ...")
 	fmt.Fprintln(os.Stderr, "       ctrlz ctrlz-admin <command>")

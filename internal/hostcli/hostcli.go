@@ -70,8 +70,12 @@ type Env struct {
 	NodeRoots func(ctx context.Context) ([]trust.NodeRoot, error)
 
 	// Ops are the seams of the commands of O10 (install, firewall, doctor, status). A nil field is the real host; a test or the lab
-	// replaces one. ImportBundle, the import of 6.2 in this process, is O3b's: while it is nil, `install` ends at step 6 with ExitNotBuilt.
+	// replaces one. ImportBundle, the import of 6.2 in this process, is the real one (bundleImpSeam) unless a test gives its own.
 	Ops hostops.InstallEnv
+
+	// BundleImport adjusts the config of `bundle verify` and `bundle import` before it runs. It is for a test (the chown of a user that is
+	// not root, a full disk); nil is the real host.
+	BundleImport func(*hostops.BundleImportConfig)
 
 	// AllowLab lets a root with the lab keys be installed: a lab build only.
 	AllowLab bool
@@ -130,13 +134,14 @@ func commands() map[string]handler {
 		"restore-closed": runRestoreClosed,
 		"doctor":         runDoctor,
 		"status":         runStatus,
-		// A5: the backup (p7-admin-ops 9). `restore` waits for the facts of 9.7 (package C1).
+		// A5 and C1: the backup (p7-admin-ops 9.2 to 9.5) and the restore (9.6 to 9.10). The parts of `restore` that C1 left for a later
+		// group (--release, --secrets, the rehearsal of a bare machine) answer ExitNotBuilt from inside runRestore, not from this table.
 		"backup":  runBackup,
-		"restore": notBuilt("restore", "C1 of P7"),
+		"restore": runRestore,
 		// B6: the host's wrapper of the console act of 5.8.
 		"unlock-user": runUnlockUser,
-		// Seams: bundle import and verify are the import of 6.2 (O3b); os upgrade is the os part of 7.3 on the panel host.
-		"bundle": notBuilt("bundle", "O3b"),
+		// bundle verify and bundle import are the import of 6.2 (bundle.go); os upgrade is the os part of 7.3 on the panel host and is not built.
+		"bundle": runBundle,
 		"os":     notBuilt("os", "P7"),
 	}
 }
@@ -168,7 +173,9 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--profile small|standard] [--ntp a,b] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|nightly | status | verify | init | recipients | keygen | pull")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle | os   (not built yet)")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse (restore alone lists the flags)")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host os   (not built yet)")
 	return ExitUsage
 }
 

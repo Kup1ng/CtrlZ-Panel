@@ -46,6 +46,7 @@ func AdminEvents() []AdminEvent {
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
 		ClaimSuspend{}, ClaimLift{},
 		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
+		TenantRestore{}, SystemRestore{}, UserPhoneSettled{},
 		PlanCreate{}, PlanUpdate{}, PlanDefault{}, PlanDelete{}, TenantPlanChange{}, TenantCapsChange{},
 		AnnouncementCreate{}, AnnouncementUpdate{}, AnnouncementCancel{}, MaintenanceChange{}, FeedbackStatus{}, FeedbackReply{},
 	}...)

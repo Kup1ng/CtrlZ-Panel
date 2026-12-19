@@ -562,13 +562,17 @@ func runAuditNote(ctx context.Context, env Env, args []string) error {
 	keyNo := fs.Int("key-number", 0, "the key number that was added or lost")
 	oldPrint := fs.String("old", "", "backup.recipients: the fingerprint of the earlier set")
 	newPrint := fs.String("new", "", "backup.recipients: the fingerprint of the set now")
-	tenant := fs.String("tenant", "", "user.unlock: the account's id")
+	tenant := fs.String("tenant", "", "user.unlock, tenant.restore, user.phone_settled: the account's id")
+	rf := restoreNoteFlags(fs)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients or user.unlock")
+		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients, user.unlock, system.restore, tenant.restore or user.phone_settled")
+	}
+	if pos[0] == "system.restore" || pos[0] == "tenant.restore" || pos[0] == "user.phone_settled" {
+		return runRestoreNote(ctx, env, pos[0], *tenant, rf)
 	}
 	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" || pos[0] == "key.policy_rotated" || pos[0] == "key.backup_rotated" {
 		return runHostNote(ctx, env, pos[0], *oldPrint, *newPrint, *tenant)

@@ -117,6 +117,7 @@ var sweepNotASweep = map[string]string{
 	"qUnblockSweep":                     "deletes only the requests older than 90 days (11), which no other statement touches; the worker can read only created_at (a system column such as ctid needs the table-level SELECT it lacks), so a keyed subselect is not possible and the batch is bounded by the age of the limit-th oldest row",
 	"qFeedbackSweep":                    "deletes only the answered or closed feedback items older than a year (8.2), which no other statement touches; the worker has no UPDATE and no row lock, so the batch is bounded by the age of the limit-th oldest row like the unblock sweep",
 	"qMaintenanceSet":                   sweepSingle,
+	"qCompilerRestartClear":             sweepSingle,
 	"qFreeCountersSweep":                "deletes only the counters older than 30 days (PS 5): one day's rows leave each day, a few hundred at most (a node writes a bucket a minute), which the hub never touches again; the worker can read only bucket_start, so a keyed subselect is not possible",
 	"qFreeBatchesSweep":                 "deletes only the dedupe rows of batches older than 30 days (PS 5): one day's rows leave each day, as many as the batches the nodes sent (one per 30 s per node); the worker can read only received_at, so a keyed subselect is not possible",
 	"qRegistrationSet":                  sweepSingle,

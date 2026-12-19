@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests hold the lab script to what the judge and the spec rely on. They run bash on the script's refusing paths, which
@@ -89,7 +90,7 @@ func TestScriptHoldsTheImageToItsHash(t *testing.T) {
 		return map[string]string{
 			"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(tmp, "out")),
 			"VMLAB_WORK": filepath.ToSlash(filepath.Join(tmp, "work")), "VMLAB_IMAGE_FILE": filepath.ToSlash(img),
-			"VMLAB_IMAGE_SHA256": sha, "VMLAB_IMAGE_URL": url,
+			"VMLAB_IMAGE_SHA256": sha, "VMLAB_IMAGE_URL": url, "RELEASE_ANNOUNCED": announcedCloudImage(t, tmp, "2020-01-01"),
 		}
 	}
 	for _, tc := range []struct {
@@ -486,5 +487,288 @@ func TestJqProgramsOfTheLabUseOnlyJqEscapes(t *testing.T) {
 	}
 	if seen < 5 {
 		t.Fatalf("only %d jq programs found in the lab scripts; the scan no longer reads them", seen)
+	}
+}
+
+// announcedCloudImage writes an announced.tsv of its own with the one row vmlab.sh reads, so a test never depends on the day the
+// orchestrator has written (or not yet) in tools/release/announced.tsv. An empty day is an announcement that was never made.
+func announcedCloudImage(t *testing.T, dir, day string) string {
+	t.Helper()
+	p := filepath.Join(dir, "announced-"+strings.NewReplacer(":", "_", "/", "_").Replace(t.Name())+day+".tsv")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("cloud-image\twhat\tsource\t600 MB\t"+day+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(p)
+}
+
+// `vmlab.sh image` and `run` stop with 70 until the cloud image's row has a day, and before any byte is fetched (fixed rule 4).
+// An image already on disk (VMLAB_IMAGE_FILE, or base.img in the work directory) downloads nothing, so it is held to its hash only
+// (LAB-r1-3). Only `image` runs on the disk cases: `run` would go on to start the lab.
+func TestScriptStopsAtTheCloudImageAnnouncement(t *testing.T) {
+	tmp := t.TempDir()
+	img := filepath.Join(tmp, "image")
+	if err := os.WriteFile(img, []byte("not really an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("not really an image"))
+	good := hex.EncodeToString(sum[:])
+	future := time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")
+	for _, tc := range []struct {
+		name, day, file string
+		cmds            []string
+		want70          bool
+	}{
+		{"no day, from the network", "", "", []string{"image", "run"}, true},
+		{"a day in the future, from the network", future, "", []string{"image", "run"}, true},
+		{"no day, image file on disk", "", filepath.ToSlash(img), []string{"image"}, false},
+		{"a day in the future, image file on disk", future, filepath.ToSlash(img), []string{"image"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			env := map[string]string{
+				"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(work, "out")),
+				"VMLAB_WORK": filepath.ToSlash(filepath.Join(work, "work")), "VMLAB_IMAGE_FILE": tc.file,
+				"VMLAB_IMAGE_SHA256": good, "VMLAB_IMAGE_URL": datedImage, "VMLAB_RELEASE_DIR": filepath.ToSlash(tmp),
+				"RELEASE_ANNOUNCED": announcedCloudImage(t, tmp, tc.day),
+				// A curl that fails the test loudly if the script reaches the network before the announcement.
+				"PATH": stubCurlDir(t, tmp) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			}
+			for _, cmd := range tc.cmds {
+				so, se, code := runScript(t, env, cmd)
+				if tc.want70 {
+					if code != 70 || !strings.Contains(se, "cloud-image") {
+						t.Fatalf("%s: code %d, stderr %q, want exit 70 naming cloud-image", cmd, code, se)
+					}
+					if _, err := os.Stat(filepath.Join(work, "work", "base.img")); err == nil {
+						t.Fatalf("%s: an image was placed in the work directory before the announcement", cmd)
+					}
+				} else if code != 0 || !strings.Contains(so, "image ok") {
+					t.Fatalf("%s: an image already on disk was refused: code %d, %q %q", cmd, code, so, se)
+				}
+			}
+			if !tc.want70 {
+				// The second run finds base.img in the work directory: still no download, so still no announcement needed.
+				env["VMLAB_IMAGE_FILE"] = ""
+				if so, se, code := runScript(t, env, "image"); code != 0 || !strings.Contains(so, "image ok") {
+					t.Fatalf("the image already in the work directory was refused: code %d, %q %q", code, so, se)
+				}
+			}
+		})
+	}
+}
+
+func stubCurlDir(t *testing.T, tmp string) string {
+	t.Helper()
+	d := filepath.Join(tmp, "stubbin")
+	writeExec(t, filepath.Join(d, "curl"), "#!/bin/sh\necho 'curl was called before the announcement' >&2\nexit 99\n")
+	return filepath.ToSlash(d)
+}
+
+// LAB-r1-5: the FIRST-RUN fixes of steps.sh were made by reading the code, and only a real four-VM run would show a regression. These
+// tests source steps.sh over stubs for ssh and the API and check what the steps write and ask.
+const stepsPrelude = `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+log() { :; }
+`
+
+// The expectation table the listener scan is judged against lists, for each node, its five DNS listeners and both TCP ports of the
+// proxy (80 and 443), each row of exactly four tab-separated fields (a literal newline inside a printf format once split a row).
+func TestListenerExpectationsHoldBothProxyPorts(t *testing.T) {
+	_, _, outDir := runBash(t, stepsPrelude+`
+mkdir -p "$OUT/listeners"
+vms() { cat >/dev/null; }
+vm() { :; }
+step_listeners
+`)
+	b, err := os.ReadFile(filepath.Join(outDir, "listeners", "expect.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, r := range tsvRows(string(b)) {
+		if len(r) != 4 {
+			t.Fatalf("a row of expect.tsv has %d fields, want 4: %q", len(r), r)
+		}
+		have[strings.Join(r, "|")] = true
+	}
+	for _, n := range []string{"node1", "node2"} {
+		ip := map[string]string{"node1": "10.77.0.211", "node2": "10.77.0.212"}[n]
+		for _, p := range []string{"80", "443"} {
+			if !have[n+"|tcp|"+ip+"|"+p] {
+				t.Errorf("expect.tsv has no row for %s tcp %s:%s (rows: %q)", n, ip, p, string(b))
+			}
+		}
+	}
+	if len(have) != 2*(4+3+2) {
+		t.Errorf("expect.tsv holds %d rows, want 18: %q", len(have), string(b))
+	}
+}
+
+// The node has no ctrlz-node unit: after a reboot its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy.
+func TestRebootChecksTheUnitsANodeRuns(t *testing.T) {
+	out, _, outDir := runBash(t, stepsPrelude+`
+BOOTS=0
+vm() {
+  local r=$1; shift
+  case "$*" in
+    "cat /proc/sys/kernel/random/boot_id") BOOTS=$((BOOTS+1)); echo "boot-$r-$BOOTS" ;;
+    *systemctl\ is-active*) echo "UNITS $r: $*" >&2 ;;
+  esac
+  return 0
+}
+sleep() { :; }
+wait_ssh() { :; }
+panel_healthy() { echo 1; }
+admin_session() { :; }
+put_client_tools() { :; }
+fetch_zone_ca() { :; }
+probe_one() { :; }
+step_reboot
+cat "$OUT/reboot.tsv"
+`)
+	if !strings.Contains(out, "UNITS node1:") || !strings.Contains(out, "ctrlz-agent ctrlz-dns ctrlz-proxy") {
+		t.Errorf("the node check does not ask for ctrlz-agent, ctrlz-dns and ctrlz-proxy: %q", out)
+	}
+	if strings.Contains(out, "ctrlz-node") {
+		t.Errorf("the node check asks for a ctrlz-node unit, which does not exist: %q", out)
+	}
+	rows := tsvRows(mustRead(t, filepath.Join(outDir, "reboot.tsv")))
+	if len(rows) != 4 {
+		t.Fatalf("reboot.tsv has %d rows, want 4", len(rows))
+	}
+	for _, r := range rows {
+		if len(r) != 5 || r[4] != "1" {
+			t.Errorf("the row of %v is not a success with five fields", r)
+		}
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// root.json is protojson, so its uint64 version is a JSON string: the panel's read goes through python3 int() and the node's through
+// jq tonumber. A plain `.version` print would hand the rotation step a string it cannot compare.
+func TestRootVersionIsReadAsANumberFromAStringVersion(t *testing.T) {
+	steps := mustRead(t, filepath.Join(scriptDir(t), "steps.sh"))
+	i := strings.Index(steps, "root_version_of() {")
+	j := strings.Index(steps, "step_root_rotation() {")
+	if i < 0 || j < i {
+		t.Fatal("root_version_of is not where the test looks for it")
+	}
+	body := steps[i:j]
+	for _, want := range []string{"python3", "int(json.load", "tonumber"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("root_version_of does not hold %q", want)
+		}
+	}
+	// With jq on the machine the node branch is run as well, over the string the panel's API returns.
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Logf("jq is not installed here; the node branch was checked by its text only")
+		return
+	}
+	out, _, _ := runBash(t, stepsPrelude+`
+api() { echo '{"root_version":"2"}'; }
+state_get() { echo nid; }
+echo "v=$(root_version_of node1)"
+`)
+	if !strings.Contains(out, "v=2") {
+		t.Errorf("a root version \"2\" was read as %q", out)
+	}
+}
+
+// The enrolment fingerprint is the field key_fingerprint of NodeEnrollmentRow, not fingerprint, and it is set by the node's first
+// Enroll, which comes after server.sh has returned: the lab polls for it (LAB-r1-1). The stub answers the record without the field
+// for the first two reads (a counter in a file, since api_ok runs in a command substitution).
+func TestEnrolmentWaitsForKeyFingerprint(t *testing.T) {
+	cases := []struct {
+		name, secs, want string
+		code             string
+	}{
+		{"set on the third read", "30", "ab:cd", "0"},
+		{"never set, time is out", "0", "", "1"},
+	}
+	_, jqErr := exec.LookPath("jq")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if jqErr != nil {
+				t.Skip("jq is not installed here; the text of the wait is checked below, the behaviour on the runner")
+			}
+			cnt := filepath.ToSlash(filepath.Join(t.TempDir(), "n"))
+			set := "ab:cd"
+			if tc.want == "" {
+				set = ""
+			}
+			out, _, _ := runBash(t, stepsPrelude+`
+ENROL_POLL=0
+api_ok() {
+  n=$(cat "`+cnt+`" 2>/dev/null || echo 0); n=$((n+1)); echo $n >"`+cnt+`"
+  fp=""; [ $n -ge 3 ] && fp="`+set+`"
+  printf '{"items":[{"id":"other","key_fingerprint":"zz"},{"id":"e1","key_fingerprint":"%s"}]}' "$fp"
+}
+rc=0; got=$(wait_fingerprint e1 `+tc.secs+`) || rc=$?
+echo "rc=$rc got=$got reads=$(cat "`+cnt+`")"
+`)
+			want := "rc=" + tc.code + " got=" + tc.want
+			if !strings.HasPrefix(strings.TrimSpace(out), want) {
+				t.Fatalf("wait_fingerprint gave %q, want it to start with %q", out, want)
+			}
+		})
+	}
+	steps := mustRead(t, filepath.Join(scriptDir(t), "steps.sh"))
+	if !strings.Contains(steps, "select(.id==$id) | .key_fingerprint // empty") {
+		t.Error("the enrolment wait does not read key_fingerprint of the enrolment record")
+	}
+	if !strings.Contains(steps, "wait_fingerprint \"$id\"") {
+		t.Error("enrol_node does not wait for the fingerprint")
+	}
+}
+
+// PROBE-r1-1: the QUIC rows come from ctrlz-probe, which exits 1 with "FAIL<TAB>-" when no answer came. A row must stay one line:
+// the first version ran `test -x probe && probe || printf NOPROBE`, so that exit 1 added a second line to a row the probe had
+// already written. NOPROBE is only the answer of a client that has no probe binary.
+func TestProbeOneKeepsOneRowForTheQUICProbe(t *testing.T) {
+	cases := []struct {
+		name, probe, want string
+	}{
+		{"no answer, exit 1", "printf 'FAIL\t-\n'; exit 1", "doq\tFAIL\t-\n"},
+		{"an answer", "printf 'NOERROR\t192.0.2.80\n'; exit 0", "doq\tNOERROR\t192.0.2.80\n"},
+		{"an answer of another rcode", "printf 'NXDOMAIN\t-\n'; exit 0", "doq\tNXDOMAIN\t-\n"},
+		{"bad usage, exit 2, empty output", "exit 2", "doq\tFAIL\t-\n"},
+		{"no probe binary", "", "doq\tNOPROBE\t-\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rd := filepath.ToSlash(t.TempDir())
+			if tc.probe != "" {
+				// The stub records its arguments, so the test also holds the command line the lab runs.
+				writeExec(t, rd+"/ctrlz-probe", "#!/bin/sh\necho \"$*\" >"+rd+"/args\n"+tc.probe+"\n")
+			}
+			out, _, _ := runBash(t, stepsPrelude+`
+RD="`+rd+`"; ZONE=lab.test; PROBE_NAME=ns1.lab.test
+vm() { shift; bash -c "$1"; }
+probe_one doq 10.77.0.111
+`)
+			if out != tc.want {
+				t.Fatalf("probe_one doq printed %q, want %q", out, tc.want)
+			}
+			if tc.probe != "" {
+				args := mustRead(t, rd+"/args")
+				for _, w := range []string{"--proto doq", "--server 10.77.0.111", "--sni lab.test", "--ca " + rd + "/zone-ca.pem", "--name ns1.lab.test"} {
+					if !strings.Contains(args, w) {
+						t.Errorf("the probe was run with %q, which lacks %q", strings.TrimSpace(args), w)
+					}
+				}
+			}
+		})
 	}
 }

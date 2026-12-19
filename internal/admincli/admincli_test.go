@@ -1094,3 +1094,48 @@ func (r *rig) lastOutExists() bool {
 	_, err := os.Stat(r.lastOut)
 	return err == nil
 }
+
+// TestAuditNoteOfTheRestoreNotes writes the three notes of the restore commands (p7-admin-ops 9.12, package C1): each row holds its closed
+// words and numbers, the fork point as two halves, the cut head as an eight-character print; a reason or a choice off the list, a free
+// scope and a head that is not in order are usage errors and write nothing.
+func TestAuditNoteOfTheRestoreNotes(t *testing.T) {
+	r := newRig(t)
+	r.readyAdmin()
+	id, prof := uuid.New(), uuid.New()
+	if code := r.run("audit-note", "tenant.restore", "--tenant", id.String(), "--only", "profile", "--only-ids", prof.String(), "--inserted", "7", "--refused", "2"); code != 0 {
+		t.Fatalf("tenant.restore: exit %d %q", code, r.errb.String())
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.restore' AND target = 'tenant:` + id.String() + `' AND params = '{"only":["profile"],"only_ids":["` + prof.String() + `"],"inserted":7,"refused":2,"reason":"none"}'::jsonb`); n != 1 {
+		t.Fatalf("%d tenant.restore rows", n)
+	}
+	if code := r.run("audit-note", "user.phone_settled", "--tenant", id.String(), "--choice", "changed"); code != 0 {
+		t.Fatalf("user.phone_settled: exit %d %q", code, r.errb.String())
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'user.phone_settled' AND target = 'tenant:` + id.String() + `' AND params = '{"choice":"changed"}'::jsonb`); n != 1 {
+		t.Fatalf("%d user.phone_settled rows", n)
+	}
+	if code := r.run("audit-note", "system.restore", "--to", "2026-12-01T10:00:00Z", "--closing-only", "compromise", "--clickhouse", "yes", "--timeline", "3", "--parent", "2",
+		"--fork-lsn", "0/3000060", "--stopped-at", "1000", "--promoted-at", "1100", "--head-id", "9", "--cut-head-id", "12", "--cut-head", "0123456789abcdef0123"); code != 0 {
+		t.Fatalf("system.restore: exit %d %q", code, r.errb.String())
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'system.restore' AND params->>'closing_only' = 'compromise' AND (params->>'clickhouse')::boolean AND params->>'stale_facts' = 'none' AND (params->>'fork_lsn_lo')::bigint = 50331744 AND params->>'cut_head' = '01234567'`); n != 1 {
+		t.Fatalf("%d system.restore rows", n)
+	}
+	before := r.count(`SELECT count(*) FROM ctrlz.audit_log`)
+	for _, bad := range [][]string{
+		{"user.phone_settled", "--tenant", id.String(), "--choice", "+989121234567"},
+		{"tenant.restore", "--tenant", id.String(), "--only", "everything"},
+		{"tenant.restore", "--tenant", id.String(), "--only", "whole", "--reason", "because"},
+		{"system.restore", "--timeline", "2", "--parent", "3", "--fork-lsn", "0/1", "--stopped-at", "1", "--promoted-at", "2"},
+		{"system.restore", "--timeline", "3", "--parent", "2", "--fork-lsn", "bad", "--stopped-at", "1", "--promoted-at", "2"},
+		{"system.restore", "--stale-facts", "mistake", "--timeline", "3", "--parent", "2", "--fork-lsn", "0/1", "--stopped-at", "5", "--promoted-at", "2"},
+		{"system.restore", "--undelete", "none", "--timeline", "3", "--parent", "2", "--fork-lsn", "0/1", "--stopped-at", "1", "--promoted-at", "2"},
+	} {
+		if code := r.run(append([]string{"audit-note"}, bad...)...); code != 2 {
+			t.Errorf("%v: exit %d", bad, code)
+		}
+	}
+	if after := r.count(`SELECT count(*) FROM ctrlz.audit_log`); after != before {
+		t.Fatalf("refused notes wrote %d rows", after-before)
+	}
+}

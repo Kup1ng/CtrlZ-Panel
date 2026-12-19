@@ -84,6 +84,10 @@ internal/hostops/backup
 internal/hostops/catalog
 internal/hostops/pull
 internal/hostops/restore
+internal/hostops/restore/facts
+internal/hostops/restore/phone
+internal/hostops/restore/rehearse
+internal/hostops/restore/tenant
 internal/hostops/seal
 internal/httpx
 internal/hub

@@ -73,7 +73,7 @@ func (e *Env) AuditVerify(ctx context.Context, chain *catalog.Chain) (bool, erro
 
 // Verify implements AuditChecker over the host-compose verb.
 func (a AdminRecorder) Verify(ctx context.Context, in io.Reader) (bool, error) {
-	_, err := a.Run.RunStdin(ctx, in, "sh", a.script(), "admin", "audit-verify")
+	_, err := a.Run.RunStdin(ctx, in, "sh", a.script(), a.adminVerb(), "audit-verify")
 	if err == nil {
 		return true, nil
 	}

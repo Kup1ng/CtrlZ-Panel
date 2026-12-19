@@ -47,14 +47,51 @@ func TestBackupKeygen(t *testing.T) {
 	}
 }
 
-func TestBackupUsageAndRestoreNotBuilt(t *testing.T) {
+// The restore row of commands() is runRestore (C1): `restore` alone is a usage error, no longer "not built", and the parts that C1 left for a
+// later group still answer ExitNotBuilt through the same table, before any lock or host is touched.
+func TestBackupUsageAndRestoreRouted(t *testing.T) {
 	for _, args := range [][]string{{"backup"}, {"backup", "run"}, {"backup", "run", "weekly"}, {"backup", "pull"}, {"backup", "init"}} {
 		if code, _, _ := runCLI(t, Env{}, args...); code != ExitUsage {
 			t.Errorf("%v: exit %d", args, code)
 		}
 	}
-	if code, _, _ := runCLI(t, Env{}, "restore", "full"); code != ExitNotBuilt {
-		t.Errorf("restore: exit %d", code)
+	for _, args := range [][]string{{"restore"}, {"restore", "nonsense"}, {"restore", "abort", "extra"}} {
+		if code, _, errText := runCLI(t, Env{}, args...); code != ExitUsage || !strings.Contains(errText, "restore full") {
+			t.Errorf("%v: exit %d %q", args, code, errText)
+		}
+	}
+	for _, args := range [][]string{{"restore", "full", "--release", "3"}, {"restore", "full", "--secrets"}} {
+		if code, _, _ := runCLI(t, Env{}, args...); code != ExitNotBuilt {
+			t.Errorf("%v: exit %d", args, code)
+		}
+	}
+}
+
+// Every restore subcommand is reached through the merged table and sits behind guarded(): a caller that is not root is refused with
+// code 20 before a lock is taken or a host is read. A row that went back to notBuilt would answer 3, and one that lost its guarded()
+// call would not answer 20, so either change fails here (INT27-r1-2).
+func TestRestoreSubcommandsRoutedAndRootOnly(t *testing.T) {
+	const tenantID = "0b1c2d3e-4f50-4162-8374-95a6b7c8d9e0"
+	notRoot := Env{Facts: func() hostcheck.Facts {
+		return hostcheck.Facts{Euid: 1000, OSRelease: "ID=ubuntu\nVERSION_ID=\"24.04\"\n", Arch: "amd64", PID1: "systemd"}
+	}}
+	for _, args := range [][]string{
+		{"restore", "full"},
+		{"restore", "abort"},
+		{"restore", "cleanup"},
+		{"restore", "tenant", "--tenant", tenantID, "--to", "2026-12-01T10:00:00Z"},
+		{"restore", "phone", tenantID},
+		{"restore", "rotate-endpoint"},
+		{"restore", "rehearse", "--release", "r.tar", "--root-hash", "abc", "--here"},
+	} {
+		code, _, errText := runCLI(t, notRoot, args...)
+		if code != hostcheck.CodeNotRoot || !strings.Contains(errText, "root") {
+			t.Errorf("%v as a non-root caller: exit %d %q", args, code, errText)
+		}
+	}
+	// A shape error is answered before the root check, with the usage text.
+	if code, _, errText := runCLI(t, notRoot, "restore", "cleanup", "extra"); code != ExitUsage || !strings.Contains(errText, "restore full") {
+		t.Errorf("restore cleanup extra: exit %d %q", code, errText)
 	}
 }
 

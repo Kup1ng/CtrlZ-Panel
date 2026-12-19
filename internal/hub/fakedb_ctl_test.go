@@ -88,3 +88,17 @@ func (d *fakeDB) HubLeaseTake(context.Context, string, string, int) (bool, error
 
 // HubConfigSent takes no row of its own here: the checks of this package do not read the version back.
 func (d *fakeDB) HubConfigSent(context.Context, uuid.UUID, uint64) error { return nil }
+
+// HubLogRestartWanted is restore_state.log_restart_wanted of the fake (p7-admin-ops 9.8): the default wiring finds it on the Stream and the Transfer
+// store of the harness and gates GetHead and Control on it.
+func (d *fakeDB) HubLogRestartWanted(context.Context) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.restart, nil
+}
+
+func (d *fakeDB) setRestart(v bool) {
+	d.mu.Lock()
+	d.restart = v
+	d.mu.Unlock()
+}

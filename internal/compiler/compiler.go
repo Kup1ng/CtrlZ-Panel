@@ -187,6 +187,8 @@ type Compiler struct {
 	// compensateAt is when the node reports were last read (compensate). It is in memory only: a new lease reads them again at once. Nothing
 	// is remembered about what was answered, because the store call is idempotent and what it answered can change with a release.
 	compensateAt time.Time
+	// restart is set only while restartLog builds the new log of a restore (9.8): write keeps the entries it makes instead of committing each one.
+	restart *restartBuf
 	// compile is CompileTenantWith; a test replaces it.
 	compile func(in *TenantInput, now time.Time, prev func(string) *policyv1.EndpointRecord) *Output
 }
@@ -295,6 +297,22 @@ func (c *Compiler) Tick(ctx context.Context) error {
 			return nil
 		}
 		c.leased = now
+	}
+	// The flag of 9.8 is looked at before anything of the outbox is read, in every pass: a restore stops the services, so the flag is set before this
+	// process runs, but a compiler that holds the lease while another restore starts must not write on the old log.
+	st, err := c.cfg.Backend.RestoreState(ctx)
+	if err != nil {
+		return err
+	}
+	if st.LogRestartWanted {
+		if now.Before(c.retryAt) {
+			return nil
+		}
+		if err := c.restartLog(ctx, now, st); err != nil {
+			c.retryAt = now.Add(c.cfg.Debounce)
+			return err
+		}
+		return nil
 	}
 	if !c.loaded {
 		// A load that fails reads the snapshot and the tail again on every try; twice a second that is heavy for a log that
@@ -1537,6 +1555,10 @@ func (c *Compiler) putBlobs(ctx context.Context, d *diff, out *Output, full bool
 // fence is what a write that is not an entry carries, so the database refuses it when this compiler is no longer the writer
 // or the log is not where the view says (PS 10).
 func (c *Compiler) fence() Fence {
+	if c.restart != nil {
+		// The database still holds the empty log while the restart is built: the checks ask whether it is empty, not where the view is.
+		return Fence{Holder: c.cfg.Holder}
+	}
 	return Fence{Holder: c.cfg.Holder, Seq: c.view.Seq, Head: c.view.Head}
 }
 
@@ -1596,8 +1618,16 @@ func (c *Compiler) write(ctx context.Context, ch *chunk, now time.Time, outbox [
 	if err := c.renew(ctx); err != nil {
 		return err
 	}
-	err = c.cfg.Backend.Commit(ctx, &Commit{Seq: b.entry.Seq, Class: classOf(b.entry.Class), PrevHash: v.Head, EntryHash: b.hash,
-		Payload: b.payload, Put: b.put, GC: b.gc, Outbox: outbox, Holder: c.cfg.Holder, Files: files})
+	com := &Commit{Seq: b.entry.Seq, Class: classOf(b.entry.Class), PrevHash: v.Head, EntryHash: b.hash,
+		Payload: b.payload, Put: b.put, GC: b.gc, Outbox: outbox, Holder: c.cfg.Holder, Files: files}
+	if c.restart != nil {
+		// The log restart writes every entry, the snapshot and the flag in one transaction (restart.go); the view moves on as if each were written, so the
+		// next entry chains to this one.
+		c.restart.commits = append(c.restart.commits, com)
+		err = nil
+	} else {
+		err = c.cfg.Backend.Commit(ctx, com)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrHeadMoved) && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, ErrBlobGone) {
 			c.alert(ctx, Alert{Reason: ReasonCommit}, now)

@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0171_p7_int24_alert_close_plan_change.sql
+# newest: 0175_p7_c1_node_ahead_of_log.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -127,3 +127,4 @@ e6e107cdb698bb47743ec7582c1d422d5efaeb5ba6dd21484980c78ffd3049c6  0165_p7_b2f_er
 99d651d88b599154e99bd675292a375ffe8011aee98f7ef3f390f66e06416b43  0169_p7_backup_alert_close.sql
 65fbcf404b4abc822929c727cee96336f8a1d79343cfc56c30e7a2787ad0a755  0170_p7_backup_alert_close_round2.sql
 eccddb5213b412b2b804943d566b667d837cf3c1b843c58670568a1f701bfe34  0171_p7_int24_alert_close_plan_change.sql
+a6912f6a441317bb0807b3a73c5f0d55efb417d3f100beea9c77aa000f85fbef  0175_p7_c1_node_ahead_of_log.sql

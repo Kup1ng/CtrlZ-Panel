@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -158,6 +159,9 @@ func (c *Catalog) decideRevision(ctx context.Context, kind string, id, by uuid.U
 	if !ok {
 		return errRevisionState, nil
 	}
+	if src.Class == source.ClassGeoIP {
+		return c.decideGeoip(ctx, kind, id, by)
+	}
 	switch kind {
 	case ReqReject:
 		if rev.State != revHeld {
@@ -218,6 +222,14 @@ func (c *Catalog) acceptHeld(ctx context.Context, rev store.CatalogRevision, by 
 				return err
 			}
 			for _, h := range held {
+				// Only the geoip class is left out: a geoip month held for the same legalcode text is released by its own importer and must not be
+				// marked accepted here (it has no active rows from this code, and demote would turn the month the nodes use into `previous`).
+				// Filters and services still go together (5.5). The class is known by the source's id as well as by the registry, because a
+				// release may drop dbip from sources.yaml while a month is held; decideRevision refuses a decision on such a revision for the same
+				// reason, so the cascade must not be the one way to reach it.
+				if hs, ok := c.cfg.Reg.Get(h.SourceID); h.SourceID == source.GeoIPSourceID || (ok && hs.Class == source.ClassGeoIP) {
+					continue
+				}
 				if h.ID != rev.ID && slices.Equal(h.Reasons, []string{reasonLicence}) && h.LicenceText != nil && *h.LicenceText == *rev.LicenceText {
 					targets = append(targets, struct {
 						r  store.CatalogRevision

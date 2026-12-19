@@ -115,7 +115,8 @@ type InstallEnv struct {
 	Acquire    func(ctx context.Context, path, command string, wait time.Duration) (func(), error)
 	// MemKiB is the host's memory, for the choice of the profile.
 	MemKiB int64
-	// ImportBundle is the import of 6.2 in this process, under the lock the install already holds (O3b). Nil: step 6 says so and the
+	// ImportBundle is the import of 6.2 in this process, under the lock the install already holds. The real ctrlz-host fills this seam
+	// with the P6IMP import; a test or a build without it leaves it nil. Nil: step 6 says so and the
 	// run ends with InstallNotBuilt after the steps that do not need it.
 	ImportBundle func(ctx context.Context, file string) error
 	// Sleep and PollEvery make step 6's wait testable; WaitBundle is the 10 minutes of D31.

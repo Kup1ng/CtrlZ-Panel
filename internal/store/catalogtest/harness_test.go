@@ -46,6 +46,13 @@ type harness struct {
 
 func newHarness(t *testing.T, c *testpg.Cluster) *harness {
 	t.Helper()
+	return newHarnessWith(t, c, catalogtest.NewSeedIDs(1), catalogtest.NewSeedIDs(2))
+}
+
+// newHarnessWith seeds the two tenants with the ids it is given. A test that needs two databases to hold the same tenants (the restore
+// replay: the newest database and the restored one) makes the second from the ids of the first, since the seed ids are random.
+func newHarnessWith(t *testing.T, c *testpg.Cluster, a, b catalogtest.SeedIDs) *harness {
+	t.Helper()
 	// TestMutations used about half of a three minute context on a loaded
 	// machine, and TestReleaseLoopCannotCollectChallenges once took two minutes
 	// of it, and TestMutations used all ten on a loaded machine
@@ -61,7 +68,7 @@ func newHarness(t *testing.T, c *testpg.Cluster) *harness {
 	}
 	t.Cleanup(func() { super.Close(context.Background()) })
 	h := &harness{t: t, ctx: ctx, fx: fx, db: db, super: super,
-		A: catalogtest.NewSeedIDs(1), B: catalogtest.NewSeedIDs(2),
+		A: a, B: b,
 		columns: map[string][]string{}, privs: map[string]map[string][]catalogtest.Priv{}}
 	if err := catalogtest.SeedGlobal(ctx, super); err != nil {
 		t.Fatalf("seed global: %v", err)

@@ -13,6 +13,8 @@
 #   gen-secrets VER    scripts/gen-secrets.sh into /srv/ctrlz/secrets with the image ctrlz/panel:VER (it runs the image to prove the keys)
 #   admin-bootstrap OUT  ctrlz-admin bootstrap in a one-off admin container, its one-time password written in a private directory of root's and copied to OUT (root 0600); exit 10: an admin exists already
 #   health             one line per service: name, state, health, exit code (doctor)
+#   rotate-endpoint TENANT ID..  ctrlz rotate-endpoint in the running api container: new identity for each Endpoint a restore brought back (P3 8.1, p7-admin-ops 9.6, 9.9)
+#   admin-oneoff audit-verify|audit-note|ops-record  ctrlz-admin in a one-off admin container (a restore has stopped the running one), stdin passed
 #   admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target ..   ctrlz-admin inside the running admin container (install step 6; `keys --new acme` reads acme; `rotate policy` reads trust; the backup
 #                        runs of p7-admin-ops 9.1 write ops-record and ask audit-verify, and the rotations and `unlock-user` write audit-note, B6; `ctrlz upgrade` reads nodes and raises a target with node-target, 10.3). The first admin is made by admin-bootstrap alone: in the running container the only writable path is the worker's inbox (O10-r2-4)
 #
@@ -127,8 +129,28 @@ case "$verb" in
     esac
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T api ctrlz unlock-user "$1"
     ;;
+  admin-oneoff)
+    # `admin` in a one-off container, for a restore: step 2 stopped every service but postgres, so there is no running admin container to exec in.
+    # Only the three commands a restore needs (audit-verify of step 8, audit-note of step 10, ops-record of its run), standard input passed through.
+    need_env
+    case "${1:-}" in audit-verify|audit-note|ops-record) ;; *) echo "host-compose: admin-oneoff takes audit-verify, audit-note or ops-record" >&2; exit 2 ;; esac
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T admin ctrlz-admin "$@"
+    ;;
+  rotate-endpoint)
+    # sudo ctrlz restore ... then `ctrlz rotate-endpoint TENANT ID..` in the api container (p3 8.1, p7-admin-ops 9.6 step 10 and 9.9), the one
+    # that holds the key of the DoH token. Every argument is judged here as a UUID, so nothing else reaches the container's command line.
+    need_env
+    [ $# -ge 2 ] || { echo "host-compose: rotate-endpoint takes a tenant id and at least one Endpoint id" >&2; exit 2; }
+    for a in "$@"; do
+      case "$a" in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+        *) echo "host-compose: rotate-endpoint takes ids only" >&2; exit 2 ;;
+      esac
+    done
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T api ctrlz rotate-endpoint "$@"
+    ;;
   *)
-    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | unlock-user TENANT | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
+    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | unlock-user TENANT | rotate-endpoint TENANT ID.. | admin-oneoff audit-verify|audit-note|ops-record | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
     exit 2
     ;;
 esac

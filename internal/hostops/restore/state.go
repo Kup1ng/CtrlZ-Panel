@@ -19,23 +19,40 @@ type State struct {
 	Version   int    `json:"version"`
 	StartedAt string `json:"started_at"`
 	// Step is the number of the last step that finished (1 to 10).
-	Step     int      `json:"step"`
-	To       string   `json:"to,omitempty"`
-	Flags    []string `json:"flags,omitempty"`
-	Timeline int      `json:"timeline"`
-	Parent   int      `json:"parent"`
+	Step  int      `json:"step"`
+	To    string   `json:"to,omitempty"`
+	Flags []string `json:"flags,omitempty"`
+	// Timeline is the timeline chosen to restore from (step 1) and Parent is its own parent. NewTimeline is the one the promotion made
+	// (step 6): the restore line names it, with Timeline as its parent.
+	Timeline    int `json:"timeline"`
+	Parent      int `json:"parent"`
+	NewTimeline int `json:"new_timeline,omitempty"`
 	// BaseName is the object of the chosen base, so a resumed run extracts the same one even if retention ran in between.
 	BaseName string `json:"base_name"`
 	BaseLine int64  `json:"base_line"`
 	// PreRestore is where the data directory of the stopped system was moved to (step 3), or "" when there was none.
 	PreRestore string `json:"pre_restore,omitempty"`
-	StoppedAt  string `json:"stopped_at,omitempty"`
-	PromotedAt string `json:"promoted_at,omitempty"`
-	ForkLSN    string `json:"fork_lsn,omitempty"`
+	// PreRestoreRemovedAt is when `restore cleanup` or the nightly run removed that directory (9.6 step 3).
+	PreRestoreRemovedAt string `json:"pre_restore_removed_at,omitempty"`
+	StoppedAt           string `json:"stopped_at,omitempty"`
+	PromotedAt          string `json:"promoted_at,omitempty"`
+	ForkLSN             string `json:"fork_lsn,omitempty"`
 	// HeadID, CutHeadID and CutHeadHash are what step 8 learned from the audit chain, for the restore line of step 10.
 	HeadID      int64  `json:"head_id,omitempty"`
 	CutHeadID   int64  `json:"cut_head_id,omitempty"`
 	CutHeadHash string `json:"cut_head_hash,omitempty"`
+	// FactsFile and FactsSHA256 name the pinned facts of 9.7 (root, 0600, as secret as a base) and their hash: step 2 sets them, step 8 reads
+	// the file back and refuses one whose hash differs.
+	FactsFile   string `json:"facts_file,omitempty"`
+	FactsSHA256 string `json:"facts_sha256,omitempty"`
+	// FactsNone says step 2 found no live state of this system to take facts from (a new server), and DBStopped says step 3 has begun, so postgres
+	// was told to stop and a repeated step 2 cannot ask it anything: it keeps what the first one decided (C1-r1-1).
+	FactsNone bool `json:"facts_none,omitempty"`
+	DBStopped bool `json:"db_stopped,omitempty"`
+	// Rotate lists the Endpoints ("TENANT ID") that the replay gave a random identity and that step 10 has still to rotate (9.7, 9.9); an entry
+	// leaves the list when its rotation went through, so a killed run repeats only what is left. AuditNoted says the `system.restore` row is written.
+	Rotate     []string `json:"rotate,omitempty"`
+	AuditNoted bool     `json:"audit_noted,omitempty"`
 	// FinishedAt is an RFC 3339 UTC time once the restore is complete: hostlock.RestoreOpen accepts nothing else as closed.
 	FinishedAt string `json:"finished_at,omitempty"`
 }
