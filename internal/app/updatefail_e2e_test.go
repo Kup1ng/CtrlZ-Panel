@@ -342,6 +342,16 @@ func (bundleSource) Source(context.Context, string) (fetcher.SourceState, error)
 // the one before and none is more than a day in the future (CheckManifestFresh).
 func geoBundle(t *testing.T, h geoHost, reg *source.Registry, city, asn, country []byte, ahead time.Duration) (archive []byte, version uint64) {
 	t.Helper()
+	return geoBundleSigned(t, h, reg, city, asn, country, ahead, func(env *signv1.Envelope) {
+		pub := h.offline.Public().(ed25519.PublicKey)
+		env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: ed25519.Sign(h.offline, manifest.SigningInput(env.PayloadType, env.Payload))})
+	})
+}
+
+// geoBundleSigned is geoBundle with the signing left to the caller: sign puts the signatures on the envelope (none, a stray key's, a granted key's id
+// with bytes that do not verify), so a test can make the file a forger would send and know that everything else in it is a good bundle.
+func geoBundleSigned(t *testing.T, h geoHost, reg *source.Registry, city, asn, country []byte, ahead time.Duration, sign func(*signv1.Envelope)) (archive []byte, version uint64) {
+	t.Helper()
 	ctx := context.Background()
 	g := &geoGetter{bodies: map[string][]byte{geoLicenceURL: geoLicence}}
 	g.serve(city, asn, country)
@@ -389,8 +399,7 @@ func geoBundle(t *testing.T, h geoHost, reg *source.Registry, city, asn, country
 		t.Fatal(err)
 	}
 	env := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(signv1.Kind_KIND_GEOIP), Payload: payload}
-	pub := h.offline.Public().(ed25519.PublicKey)
-	env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: ed25519.Sign(h.offline, manifest.SigningInput(env.PayloadType, env.Payload))})
+	sign(env)
 	var buf bytes.Buffer
 	if err := manifest.WriteArchive(&buf, env, m, func(p string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(files[p])), nil }); err != nil {
 		t.Fatal(err)

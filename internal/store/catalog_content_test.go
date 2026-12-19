@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"regexp"
 	"slices"
 	"testing"
 
@@ -145,4 +146,96 @@ func TestCatalogProtectedRowsKeepTheirOriginAndRemoveByPattern(t *testing.T) {
 	}, "p1.example=base,p2.example=admin,p3.example=admin")
 	step("the base loses p1 only", func(g store.GlobalTx) error { return g.CatalogProtectedRemove([]string{"p1.example"}) },
 		"p2.example=admin,p3.example=admin")
+}
+
+// T-157 (a) over the real SQL, p6-catalog 6.3: CatalogProtectedAll, the read that feeds the release's diffList, returns the exact (pattern, origin)
+// pairs of the table, and a release that is driven by that read alone (the same rule as importer.desiredList: the base's names with origin base, the
+// admin's adds with origin admin, and a name in both is the admin's) ends with the table the rule says. The three releases are the ones of the
+// importer's own test (TestReleaseFillsAndTrimsTheProtectedRowsWithTheirOrigins): the first fills base p1 and p2 and admin p3, with p1 also an admin
+// add; the second has a base without p2; the third drops the admin's add of p1. The importer's test runs these over a fake of the store; this one is
+// the read over Postgres, so a SELECT that drops the origin column, orders by something else, or returns another table's rows fails it.
+//
+// Scope: this checks the read and the store statements (upsert, remove) over Postgres, not the importer's desiredList or diffList, which the closure
+// below rebuilds by hand. Why not the whole release here: the importer's release over Postgres is held by TestCatalogReleaseKeepsTheProtectedRowsOverRealSQL in internal/app,
+// which needs the worker wiring this package does not have. Mutations that fail this one: CatalogProtectedAll that selects a constant origin or
+// no origin; one that reads the denylist's table; an upsert that does not take the new origin (p1 stays base in the first release).
+func TestCatalogProtectedAllReadsThePairsTheReleaseDiffs(t *testing.T) {
+	ctx, db := p6Setup(t)
+	worker := db.Store(ctx, t, store.RoleWorker)
+	mine := regexp.MustCompile(`^p[0-9][.]example$`)
+	// pairs is what CatalogProtectedAll gives for the test's own names, in the order it gave them: the order is part of what a diff relies on.
+	pairs := func() []string {
+		t.Helper()
+		var out []string
+		global(t, ctx, worker, func(g store.GlobalTx) error {
+			rows, err := g.CatalogProtectedAll()
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if mine.MatchString(r.Pattern) {
+					out = append(out, r.Pattern+"="+r.Origin)
+				}
+			}
+			return nil
+		})
+		return out
+	}
+	// release is the diff of the importer's release, written from the read alone: what the read says is in the table is compared with what the
+	// rule wants, and only the differences are written.
+	release := func(baseNames, adminAdds []string) {
+		t.Helper()
+		desired := map[string]string{}
+		for _, n := range baseNames {
+			desired[n] = "base"
+		}
+		for _, n := range adminAdds {
+			desired[n] = "admin"
+		}
+		global(t, ctx, worker, func(g store.GlobalTx) error {
+			have, err := g.CatalogProtectedAll()
+			if err != nil {
+				return err
+			}
+			haveOrigin := map[string]string{}
+			for _, r := range have {
+				if mine.MatchString(r.Pattern) {
+					haveOrigin[r.Pattern] = r.Origin
+				}
+			}
+			var up []store.CatalogListRow
+			for p, o := range desired {
+				if haveOrigin[p] != o {
+					up = append(up, store.CatalogListRow{Pattern: p, Origin: o})
+				}
+			}
+			var rm []string
+			for p := range haveOrigin {
+				if _, ok := desired[p]; !ok {
+					rm = append(rm, p)
+				}
+			}
+			if err := g.CatalogProtectedUpsert(up); err != nil {
+				return err
+			}
+			return g.CatalogProtectedRemove(rm)
+		})
+	}
+	expect := func(step string, want ...string) {
+		t.Helper()
+		if got := pairs(); !slices.Equal(got, want) {
+			t.Fatalf("%s: CatalogProtectedAll gives %v, want %v", step, got, want)
+		}
+	}
+
+	expect("before any release")
+	release([]string{"p1.example", "p2.example"}, []string{"p3.example", "p1.example"})
+	expect("first release", "p1.example=admin", "p2.example=base", "p3.example=admin")
+	release([]string{"p1.example"}, []string{"p3.example", "p1.example"})
+	expect("a base without p2", "p1.example=admin", "p3.example=admin")
+	release([]string{"p1.example"}, []string{"p3.example"})
+	expect("the admin's add of p1 removed", "p1.example=base", "p3.example=admin")
+	// The same release twice writes nothing and reads the same.
+	release([]string{"p1.example"}, []string{"p3.example"})
+	expect("a repeated release", "p1.example=base", "p3.example=admin")
 }

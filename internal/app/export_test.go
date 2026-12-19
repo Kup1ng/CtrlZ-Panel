@@ -64,3 +64,14 @@ func WireCatalogConfigForTest(cfg Config, reg *source.Registry) (updates.Config,
 	_, _, err := wireCatalogOn(reg, &ucfg, cfg, nil, discardLog(), nil, "")
 	return ucfg, err
 }
+
+// WireCatalogOnForTest runs wireCatalogOn on an empty engine configuration with a real store, the registry the test chooses and a catalogue
+// directory of its own, and returns the configuration it filled: the importers, the fetch functions and the catalogue fetch client, the way the
+// worker hands them to updates.New. The test sets what the worker's process sets around them (the database, the directories, the holder) and may
+// replace the fetch client; nothing the wiring built is touched. WireCatalogConfigForTest cannot do this: it passes no store, so its importers
+// cannot run.
+func WireCatalogOnForTest(reg *source.Registry, catalogDir string, st *store.Store) (updates.Config, error) {
+	var ucfg updates.Config
+	_, _, err := wireCatalogOn(reg, &ucfg, Config{CatalogDir: catalogDir}, st, discardLog(), nil, "")
+	return ucfg, err
+}
