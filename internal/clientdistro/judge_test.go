@@ -249,3 +249,61 @@ func redactToken(s, token string) string {
 	}
 	return strings.ReplaceAll(s, token, "<token>")
 }
+
+// judgeUnprivileged reads the Uid, Gid and Cap lines of /proc/<pid>/status of a DoH client's main process and says whether it is
+// the unprivileged shape the security review of T-367 asks for: no id of 0 anywhere (real, effective, saved, file system), a
+// capability set of exactly CAP_NET_BIND_SERVICE (bit 10) in the effective, permitted and ambient sets and in the bounding set.
+// A client that runs as root reads every root-owned 0600 file as their owner, with no capability at all.
+func judgeUnprivileged(status string) []string {
+	const bindService = "0000000000000400"
+	var p []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(status, "\n") {
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		seen[key] = true
+		switch key {
+		case "Uid", "Gid":
+			if len(f) != 4 {
+				p = append(p, fmt.Sprintf("%s line is %q, want four ids", key, strings.TrimSpace(rest)))
+				continue
+			}
+			for _, id := range f {
+				if id == "0" {
+					p = append(p, fmt.Sprintf("the %s of the process is 0 (%s): the client runs as root", strings.ToLower(key), strings.TrimSpace(rest)))
+					break
+				}
+			}
+		case "CapEff", "CapPrm", "CapAmb", "CapBnd":
+			if len(f) != 1 || f[0] != bindService {
+				p = append(p, fmt.Sprintf("%s is %q, want %s (CAP_NET_BIND_SERVICE only)", key, strings.TrimSpace(rest), bindService))
+			}
+		}
+	}
+	for _, k := range []string{"Uid", "Gid", "CapEff", "CapPrm", "CapAmb", "CapBnd"} {
+		if !seen[k] {
+			p = append(p, "no "+k+" line in the status of the process")
+		}
+	}
+	return p
+}
+
+// skippedDoH lists the distributions whose DoH scenarios are a refusal and a skip, with the reason of the row, and the ones that
+// run them. A distribution that moves from one list to the other is a change of the table that the next test sees.
+func skippedDoH(ds []distro) (skipped map[string]string, exercised []string) {
+	skipped = map[string]string{}
+	for _, d := range ds {
+		switch {
+		case d.NoDnscrypt != "":
+			skipped[d.ID] = d.NoDnscrypt
+		case d.DohFloorSkip != "":
+			skipped[d.ID] = d.DohFloorSkip
+		default:
+			exercised = append(exercised, d.ID)
+		}
+	}
+	return skipped, exercised
+}

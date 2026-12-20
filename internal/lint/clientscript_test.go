@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/setup"
 )
 
 // scripts/client/ctrlz-linux.sh (spec p6-ops 9.9, T-367). The tests run the real script against a scratch tree
@@ -651,27 +654,46 @@ func TestClientScriptDoHWritesOneAddressStampPerNodeInTwoRootOnlyConfigurationsA
 			}
 		}
 		unit := b.read("etc/systemd/system/" + n.unit)
-		// The unit reads the root-only configuration where it is, as root with no capability but the one that binds port 53:
-		// the LoadCredential shape lost its credentials directory on Debian 13 (third run of T-367). The token is in no line of
-		// the unit, and nothing in it names a file of the service's own beyond the configuration.
-		execLine := ""
-		for _, l := range strings.Split(unit, "\n") {
-			if strings.HasPrefix(l, "ExecStart=") {
-				execLine = l
+		// The unit is not root (T367-S1-1): a DynamicUser service whose configuration is a 0400 copy made by a root-run
+		// ExecStartPre in its own runtime directory. Neither LoadCredential (no credentials directory on Debian 13) nor a root
+		// process (uid 0 reads every root-owned 0600 file with no capability) is the shape. The token is in no line of the unit.
+		svc := unit[strings.Index(unit, "[Service]"):]
+		run := "/run/" + n.name
+		directives := map[string]string{}
+		for _, l := range strings.Split(svc, "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(l, "[") {
+				directives[k] = v
 			}
 		}
-		if want := " -config " + filepath.ToSlash(b.path("etc/ctrlz/"+n.name+".toml")); !strings.HasSuffix(execLine, want) || strings.Contains(execLine, "%") ||
-			strings.Contains(execLine, "/bin/sh") || strings.Contains(unit, clToken) {
+		if ex := directives["ExecStart"]; !strings.HasSuffix(ex, " -config "+run+"/config.toml") {
+			t.Errorf("unit %s ExecStart %q, want ... -config %s/config.toml", n.unit, ex, run)
+		}
+		if ex := directives["ExecStart"]; strings.Contains(ex, "%") || strings.Contains(ex, "/bin/sh") || strings.Contains(ex, "/etc/ctrlz") || strings.Contains(unit, clToken) {
 			t.Errorf("unit %s:\n%s", n.unit, unit)
 		}
-		for _, bad := range []string{"LoadCredential", "DynamicUser", "CREDENTIALS_DIRECTORY"} {
-			if strings.Contains(unit[strings.Index(unit, "[Service]"):], bad) {
-				t.Errorf("unit %s still depends on %s:\n%s", n.unit, bad, unit)
+		pre := directives["ExecStartPre"]
+		if !strings.HasPrefix(pre, "+/bin/sh -c '") || !strings.Contains(pre, "install -m 0400 -o $$(stat -c %%u "+run+") ") ||
+			!strings.HasSuffix(pre, " "+filepath.ToSlash(b.path("etc/ctrlz/"+n.name+".toml"))+" "+run+"/config.toml'") {
+			t.Errorf("unit %s ExecStartPre %q: the root-run copy of the configuration into the runtime directory, owned by the dynamic user", n.unit, pre)
+		}
+		for _, bad := range []string{"LoadCredential", "CREDENTIALS_DIRECTORY"} {
+			if strings.Contains(svc, bad) {
+				t.Errorf("unit %s depends on %s, which Debian 13 did not give a unit:\n%s", n.unit, bad, unit)
 			}
 		}
-		for _, want := range []string{"\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n", "\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n", "\nNoNewPrivileges=yes\n", "\nProtectSystem=strict\n", "\nProtectHome=yes\n", "\nPrivateTmp=yes\n"} {
-			if !strings.Contains(unit, want) {
-				t.Errorf("unit %s lacks %q:\n%s", n.unit, strings.TrimSpace(want), unit)
+		if strings.Contains(svc, "\nUser=root") || strings.Contains(svc, "\nUser=0") {
+			t.Errorf("unit %s names root as its user:\n%s", n.unit, unit)
+		}
+		for k, want := range map[string]string{
+			"DynamicUser": "yes", "RuntimeDirectory": n.name, "RuntimeDirectoryMode": "0700",
+			"CapabilityBoundingSet": "CAP_NET_BIND_SERVICE", "AmbientCapabilities": "CAP_NET_BIND_SERVICE", "NoNewPrivileges": "yes",
+			"ProtectSystem": "strict", "ProtectHome": "yes", "PrivateTmp": "yes", "PrivateDevices": "yes", "ProtectProc": "invisible",
+			"ProtectKernelTunables": "yes", "ProtectKernelModules": "yes", "ProtectKernelLogs": "yes", "ProtectControlGroups": "yes",
+			"RestrictAddressFamilies": "AF_INET AF_INET6", "RestrictNamespaces": "yes", "LockPersonality": "yes",
+			"SystemCallFilter": "@system-service", "InaccessiblePaths": "-/run/systemd/private -/run/dbus",
+		} {
+			if directives[k] != want {
+				t.Errorf("unit %s: %s=%q, want %q:\n%s", n.unit, k, directives[k], want, unit)
 			}
 		}
 		if runtime.GOOS != "windows" {
@@ -726,14 +748,53 @@ func TestClientScriptDoHNeedsItsPathAndTheDistributionsProxy(t *testing.T) {
 	before := b.files()
 	// A dnscrypt-proxy installed on this machine must not decide the test.
 	b.hide("dnscrypt-proxy")
-	out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
-	if rc == 0 || !strings.Contains(out, "apt install dnscrypt-proxy") {
-		t.Fatalf("exit %d\n%s", rc, out)
-	}
-	for _, word := range []string{"curl", "wget", "http"} {
-		if strings.Contains(out, word) {
-			t.Errorf("output mentions %q", word)
+	// T367-R1-1: the command is printed only where apt would install a dnscrypt-proxy that the script then accepts. The
+	// stand-in apt-cache answers what apt-cache policy says on each release: a candidate of 2.1 or newer, a 2.0 one (Ubuntu
+	// 22.04 and 24.04), none, and a name apt does not know at all (Debian 12).
+	aptCache := func(candidate string) {
+		body := "#!/bin/sh\necho 'dnscrypt-proxy:'\necho '  Installed: (none)'\necho '  Candidate: " + candidate + "'\n"
+		if candidate == "" {
+			body = "#!/bin/sh\necho 'N: Unable to locate package dnscrypt-proxy' >&2\n"
 		}
+		if err := os.WriteFile(filepath.Join(b.bin, "apt-cache"), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, candidate string
+		install         bool   // the apt install line is printed
+		words           string // what the lines say besides
+	}{
+		{"candidate 2.1", "2.1.8-1", true, "2.1 or newer"},
+		{"candidate with an epoch", "1:2.1.5-2", true, "2.1 or newer"},
+		{"candidate 2.0 (Ubuntu 22.04, 24.04)", "2.0.45+ds1-1build1", false, "older than the 2.1"},
+		{"no candidate", "(none)", false, "no dnscrypt-proxy package"},
+		{"no such package (Debian 12)", "", false, "no dnscrypt-proxy package"},
+	} {
+		aptCache(c.candidate)
+		out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
+		if rc == 0 || !strings.Contains(out, "dnscrypt-proxy is not installed") || !strings.Contains(out, c.words) {
+			t.Errorf("%s: exit %d\n%s", c.name, rc, out)
+		}
+		if got := strings.Contains(out, "apt install dnscrypt-proxy"); got != c.install {
+			t.Errorf("%s: the apt install line is printed: %v, want %v\n%s", c.name, got, c.install, out)
+		}
+		if !c.install && !strings.Contains(out, "without --doh") {
+			t.Errorf("%s: the dead end does not name DoT as the way on\n%s", c.name, out)
+		}
+		for _, word := range []string{"curl", "wget", "http"} {
+			if strings.Contains(out, word) {
+				t.Errorf("%s: output mentions %q", c.name, word)
+			}
+		}
+	}
+	// No apt-cache on the machine: the plain command, with the version it needs said.
+	if err := os.Remove(filepath.Join(b.bin, "apt-cache")); err != nil {
+		t.Fatal(err)
+	}
+	b.hide("dnscrypt-proxy", "apt-cache")
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh"); rc == 0 || !strings.Contains(out, "apt install dnscrypt-proxy") || !strings.Contains(out, "2.1 or newer") {
+		t.Fatalf("no apt-cache: exit %d\n%s", rc, out)
 	}
 	b.dohProxy()
 	// A code with no doh_path cannot make a DoH configuration.
@@ -1585,4 +1646,88 @@ func TestClientScriptResetsAFailedResolverBeforeRestartingItAndSaysWhyItGivesUp(
 			t.Errorf("the second uninstall left %v", after)
 		}
 	})
+}
+
+// T367-S1-2: put() wrote to a fixed "<path>.ctrlz-new" with cat and chmod, both of which follow a link, so a member of the
+// group that owns a group-writable directory (root:staff 2775 for /usr/local/share/ca-certificates) could plant that name as
+// a link to any root file and have the next install overwrite it and open its mode up.
+func TestClientScriptPutNeverWritesThroughALinkAtItsTemporaryName(t *testing.T) {
+	b := newClBox(t)
+	dir := b.path("etc/systemd/resolved.conf.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "shadow")
+	const secret = "root:!:19000:::::\n"
+	if err := os.WriteFile(victim, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"90-ctrlz.conf.ctrlz-new"} {
+		if err := os.Symlink(victim, filepath.Join(dir, name)); err != nil {
+			t.Skipf("no symbolic link here: %v", err)
+		}
+	}
+	if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != secret {
+		t.Errorf("the file behind the planted link was written through: %q, %v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(victim); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("the mode of the file behind the planted link changed: %v, %v", st, err)
+		}
+	}
+	if got := b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf"); !strings.Contains(got, "DNSOverTLS=yes") {
+		t.Errorf("the drop-in is not the one the install wrote:\n%s", got)
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	for _, f := range b.files() {
+		if strings.Contains(f, ".ctrlz-new") {
+			t.Errorf("a temporary file was left: %s", f)
+		}
+	}
+}
+
+// T367-R1-2: the address stamps the panel shows for a DoH app (internal/setup, SC 8a.8) and the ones this script writes for
+// dnscrypt-proxy are the same bytes. They parted once: the stamps of the panel carried a bootstrap_ipi tail, which
+// dnscrypt-proxy 2.1.8 and 2.1.14 refuse ("garbage after end"), so a customer who pasted them got the failure the script had
+// worked around. The test builds both from the same resolver and compares them whole, and looks for the tail in the panel's.
+func TestClientScriptStampIsTheAddressStampOfThePanel(t *testing.T) {
+	b := newClBox(t)
+	b.dohProxy()
+	b.okDoH()
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh", "--keep"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	view, err := setup.View(setup.Input{
+		ResolverID: strings.TrimSuffix(clHost, "."+clZone), DoHToken: clToken, Zone: clZone,
+		Primary: netip.MustParseAddr(clPrimary), Fallback: netip.MustParseAddr(clFallback),
+	})
+	if err != nil || view.Stamps == nil {
+		t.Fatalf("the view of the panel: %v", err)
+	}
+	if len(view.Stamps.DoH.AddressStamps) != 2 {
+		t.Fatalf("%d address stamps", len(view.Stamps.DoH.AddressStamps))
+	}
+	for i, n := range []string{"ctrlz-doh", "ctrlz-doh-fallback"} {
+		var script string
+		for _, l := range strings.Split(b.read("etc/ctrlz/"+n+".toml"), "\n") {
+			if tl := strings.TrimSpace(l); strings.HasPrefix(tl, "stamp = ") {
+				script = strings.Trim(strings.TrimPrefix(tl, "stamp = "), "'")
+			}
+		}
+		gen := view.Stamps.DoH.AddressStamps[i].Stamp
+		if s := clDecodeStamp(gen); s.malformed || s.trailing || len(s.bootstrap) != 0 {
+			t.Errorf("address stamp %d of the panel carries a tail that dnscrypt-proxy refuses: %+v", i, s)
+		}
+		if script != gen {
+			t.Errorf("the address stamp of %s differs from the one of the panel for the same node:\n  script %s\n  panel  %s", n, script, gen)
+		}
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
 }

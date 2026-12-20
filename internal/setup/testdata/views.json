@@ -15,11 +15,11 @@
         "address_stamps": [
           {
             "ip": "203.0.113.10",
-            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4xMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tIS9hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejIzNDU2N4wyMDMuMC4xMTMuMTAMMjAzLjAuMTEzLjIw"
+            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4xMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tIS9hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejIzNDU2Nw"
           },
           {
             "ip": "203.0.113.20",
-            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4yMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tIS9hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejIzNDU2N4wyMDMuMC4xMTMuMTAMMjAzLjAuMTEzLjIw"
+            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4yMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tIS9hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejIzNDU2Nw"
           }
         ]
       },
@@ -28,11 +28,11 @@
         "address_stamps": [
           {
             "ip": "203.0.113.10",
-            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4xMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tjDIwMy4wLjExMy4xMAwyMDMuMC4xMTMuMjA"
+            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4xMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29t"
           },
           {
             "ip": "203.0.113.20",
-            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4yMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tjDIwMy4wLjExMy4xMAwyMDMuMC4xMTMuMjA"
+            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4yMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29t"
           }
         ]
       },
@@ -41,11 +41,11 @@
         "address_stamps": [
           {
             "ip": "203.0.113.10",
-            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4xMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tjDIwMy4wLjExMy4xMAwyMDMuMC4xMTMuMjA"
+            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4xMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29t"
           },
           {
             "ip": "203.0.113.20",
-            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4yMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29tjDIwMy4wLjExMy4xMAwyMDMuMC4xMTMuMjA"
+            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4yMAAqYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIuZG5zLmV4YW1wbGUuY29t"
           }
         ]
       }
@@ -67,11 +67,11 @@
         "address_stamps": [
           {
             "ip": "203.0.113.10",
-            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4xMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbSEvYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoyMzQ1NjeMMjAzLjAuMTEzLjEwDDIwMy4wLjExMy4yMA"
+            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4xMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbSEvYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoyMzQ1Njc"
           },
           {
             "ip": "203.0.113.20",
-            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4yMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbSEvYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoyMzQ1NjeMMjAzLjAuMTEzLjEwDDIwMy4wLjExMy4yMA"
+            "stamp": "sdns://AgAAAAAAAAAADDIwMy4wLjExMy4yMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbSEvYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoyMzQ1Njc"
           }
         ]
       },
@@ -80,11 +80,11 @@
         "address_stamps": [
           {
             "ip": "203.0.113.10",
-            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4xMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbYwyMDMuMC4xMTMuMTAMMjAzLjAuMTEzLjIw"
+            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4xMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbQ"
           },
           {
             "ip": "203.0.113.20",
-            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4yMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbYwyMDMuMC4xMTMuMTAMMjAzLjAuMTEzLjIw"
+            "stamp": "sdns://AwAAAAAAAAAADDIwMy4wLjExMy4yMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbQ"
           }
         ]
       },
@@ -93,11 +93,11 @@
         "address_stamps": [
           {
             "ip": "203.0.113.10",
-            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4xMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbYwyMDMuMC4xMTMuMTAMMjAzLjAuMTEzLjIw"
+            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4xMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbQ"
           },
           {
             "ip": "203.0.113.20",
-            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4yMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbYwyMDMuMC4xMTMuMTAMMjAzLjAuMTEzLjIw"
+            "stamp": "sdns://BAAAAAAAAAAADDIwMy4wLjExMy4yMAA0YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eTIta2lkLXBob25lLmRucy5leGFtcGxlLmNvbQ"
           }
         ]
       }
@@ -119,11 +119,11 @@
         "address_stamps": [
           {
             "ip": "2001:db8::10",
-            "stamp": "sdns://AgAAAAAAAAAADlsyMDAxOmRiODo6MTBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmchL2FiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MjM0NTY3jlsyMDAxOmRiODo6MTBdDlsyMDAxOmRiODo6MjBd"
+            "stamp": "sdns://AgAAAAAAAAAADlsyMDAxOmRiODo6MTBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmchL2FiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MjM0NTY3"
           },
           {
             "ip": "2001:db8::20",
-            "stamp": "sdns://AgAAAAAAAAAADlsyMDAxOmRiODo6MjBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmchL2FiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MjM0NTY3jlsyMDAxOmRiODo6MTBdDlsyMDAxOmRiODo6MjBd"
+            "stamp": "sdns://AgAAAAAAAAAADlsyMDAxOmRiODo6MjBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmchL2FiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MjM0NTY3"
           }
         ]
       },
@@ -132,11 +132,11 @@
         "address_stamps": [
           {
             "ip": "2001:db8::10",
-            "stamp": "sdns://AwAAAAAAAAAADlsyMDAxOmRiODo6MTBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmeOWzIwMDE6ZGI4OjoxMF0OWzIwMDE6ZGI4OjoyMF0"
+            "stamp": "sdns://AwAAAAAAAAAADlsyMDAxOmRiODo6MTBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmc"
           },
           {
             "ip": "2001:db8::20",
-            "stamp": "sdns://AwAAAAAAAAAADlsyMDAxOmRiODo6MjBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmeOWzIwMDE6ZGI4OjoxMF0OWzIwMDE6ZGI4OjoyMF0"
+            "stamp": "sdns://AwAAAAAAAAAADlsyMDAxOmRiODo6MjBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmc"
           }
         ]
       },
@@ -145,11 +145,11 @@
         "address_stamps": [
           {
             "ip": "2001:db8::10",
-            "stamp": "sdns://BAAAAAAAAAAADlsyMDAxOmRiODo6MTBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmeOWzIwMDE6ZGI4OjoxMF0OWzIwMDE6ZGI4OjoyMF0"
+            "stamp": "sdns://BAAAAAAAAAAADlsyMDAxOmRiODo6MTBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmc"
           },
           {
             "ip": "2001:db8::20",
-            "stamp": "sdns://BAAAAAAAAAAADlsyMDAxOmRiODo6MjBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmeOWzIwMDE6ZGI4OjoxMF0OWzIwMDE6ZGI4OjoyMF0"
+            "stamp": "sdns://BAAAAAAAAAAADlsyMDAxOmRiODo6MjBdACphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5Mi5kbnMuZXhhbXBsZS5vcmc"
           }
         ]
       }

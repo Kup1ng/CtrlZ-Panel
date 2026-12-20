@@ -19,7 +19,7 @@
 #
 # Everything written is recorded in /var/lib/ctrlz-linux/manifest before it is written, so `uninstall`, and a failed
 # verification, remove exactly that and a killed run can still be undone. The DoH config holds the path token inside
-# its stamps: it is root 0600, is read by the unit in place (root, no capability but binding port 53), and no command here prints it.
+# its stamps: it is root 0600 in /etc/ctrlz, reaches the unit as a 0400 copy in the unit's own runtime directory (the unit is not root: see render_unit), and no command here prints it.
 #
 # CTRLZ_LINUX_ROOT is a path prefix for every file this script touches and turns the root check off. It exists so the
 # tests run the real script against a scratch tree with stand-ins for systemctl, resolvectl and openssl; on a machine
@@ -463,7 +463,7 @@ ca_refresh() {
   esac
 }
 
-# ---- DNS stamps (the format of internal/setup/stamp.go) -----------------------------------------------------------
+# ---- DNS stamps (the address stamps of internal/setup/stamp.go, without the bootstrap_ipi tail) -----------------------
 hexs() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 lp_hex() { printf '%02x%s' "${#1}" "$(hexs "$1")"; }
 
@@ -483,12 +483,12 @@ stamp_addr() {
   case $1 in *:*) printf '[%s]' "$1" ;; *) printf '%s' "$1" ;; esac
 }
 
-# One DoH address stamp for dnscrypt-proxy: no properties, no hashes, the node's address, the hostname and the path. The
-# stamps of the panel (internal/setup/stamp.go) end with a list of both nodes as bootstrap_ipi (SC 8a.8), but dnscrypt-proxy
-# does not read that optional tail: 2.1.8 (Debian 13) and 2.1.14 (Fedora 44 and 45) both stop with "Invalid stamp (garbage
-# after end)" and the client never starts (first red run of T-367, run 50591749960). The address is in the stamp, so nothing
-# has to be looked up and the tail has no use here. The hostname stamp is not written: dnscrypt-proxy takes the two address
-# stamps.
+# One DoH address stamp for dnscrypt-proxy: no properties, no hashes, the node's address, the hostname and the path, and no
+# bootstrap_ipi tail: dnscrypt-proxy does not read that optional tail (2.1.8 on Debian 13 and 2.1.14 on Fedora 44 and 45 both
+# stop with "Invalid stamp (garbage after end)" and the client never starts, first red run of T-367, run 50591749960). The
+# address is in the stamp, so nothing has to be looked up and the tail has no use here. The address stamps of the panel
+# (internal/setup/stamp.go, SC 8a.8) are the same bytes, since T-367's review: TestClientScriptStampIsTheAddressStampOfThePanel
+# holds the two together. The hostname stamp is not written: dnscrypt-proxy takes the address stamps.
 doh_stamp() {
   ds_hex="02""0000000000000000"$(lp_hex "$(stamp_addr "$1")")"00"$(lp_hex "$V_HOST")$(lp_hex "$V_DOH")
   printf 'sdns://%s' "$(hex_to_b64url "$ds_hex")"
@@ -528,18 +528,27 @@ render_dropin_doh() {
   line "DNSSEC=no"
 }
 
-# render_unit <configuration file> <description>: the unit of one of the two clients.
+# render_unit <configuration file> <description> <runtime directory name>: the unit of one of the two clients.
 #
-# The configuration holds the DoH path token, so it is root 0600 and the service reads it where it is. The service runs as
-# root with no capability but CAP_NET_BIND_SERVICE (it needs port 53): root reads a root-owned 0600 file as its owner, which
-# takes no capability, and with ProtectSystem=strict it can write nowhere. An earlier shape was a DynamicUser service that
-# got the file through LoadCredential. On Debian 13 (systemd 257.13, in a container) the credentials directory of the unit was
-# not there at all, so the client stopped with "Unable to load the configuration file" on every restart (third run of
-# T-367: a probe with the same sandbox options found an empty /run/credentials). The cause inside systemd was not found;
-# the unit no longer depends on the feature, which also drops the systemd 247 floor it had. The path of the file is no
-# secret: no command line or environment of the service holds the token.
+# dnscrypt-proxy parses remote TLS, HTTP and DNS data, so it never runs as root: uid 0 reads every root-owned 0600 file
+# (shadow, host keys, our own manifest) as their owner, with no capability at all, and CapabilityBoundingSet does not change
+# that. The unit is a DynamicUser service, and the configuration (which holds the DoH path token, root 0600 in /etc/ctrlz)
+# reaches it by a copy that a root-run "+" ExecStartPre makes in the unit's own runtime directory, owned by the dynamic user,
+# 0400, and that goes away when the unit stops. An earlier shape gave the file through LoadCredential; on Debian 13
+# (systemd 257.13, in a container) the credentials directory of the unit was not there (third run of T-367), and the fourth
+# run's answer, running as root, was refused by the security review (T367-S1-1: uid 0 can read everything the machine keeps). A
+# runtime directory is a plain directory systemd makes and chowns itself, which no distribution lacks; it does not depend on
+# systemd 247's credentials. The "+" prefix needs systemd 231 and the other directives 247 at most, under the floor of 248.
+# The path of the file is no secret: no command line or environment of the service holds the token. In the unit file "$$" is
+# one dollar sign and "%%" one percent sign, which is why the uid of the directory is read by a shell: a specifier
+# of the unit (%U) is the uid of the manager, not of the dynamic user.
+#
+# The sandbox is the narrowest the client needs: it speaks IPv4 and IPv6 and binds port 53 (the one capability), it needs no
+# device, no kernel setting, no namespace, no other socket family (so no D-Bus and no private socket of systemd, which
+# are also hidden), and it makes ordinary system calls only.
 render_unit() {
   ru_conf=$1
+  ru_run=/run/$3
   line "$MARK"
   line "[Unit]"
   line "Description=$2"
@@ -548,7 +557,11 @@ render_unit() {
   line ""
   line "[Service]"
   line "Type=simple"
-  line "ExecStart=$DOH_BIN -config $ru_conf"
+  line "DynamicUser=yes"
+  line "RuntimeDirectory=$3"
+  line "RuntimeDirectoryMode=0700"
+  line "ExecStartPre=+/bin/sh -c 'install -m 0400 -o \$\$(stat -c %%u $ru_run) $ru_conf $ru_run/config.toml'"
+  line "ExecStart=$DOH_BIN -config $ru_run/config.toml"
   line "Restart=on-failure"
   line "RestartSec=2"
   line "AmbientCapabilities=CAP_NET_BIND_SERVICE"
@@ -557,6 +570,17 @@ render_unit() {
   line "ProtectSystem=strict"
   line "ProtectHome=yes"
   line "PrivateTmp=yes"
+  line "PrivateDevices=yes"
+  line "ProtectProc=invisible"
+  line "ProtectKernelTunables=yes"
+  line "ProtectKernelModules=yes"
+  line "ProtectKernelLogs=yes"
+  line "ProtectControlGroups=yes"
+  line "RestrictAddressFamilies=AF_INET AF_INET6"
+  line "RestrictNamespaces=yes"
+  line "LockPersonality=yes"
+  line "SystemCallFilter=@system-service"
+  line "InaccessiblePaths=-/run/systemd/private -/run/dbus"
   line ""
   line "[Install]"
   line "WantedBy=multi-user.target"
@@ -602,12 +626,24 @@ render_doh_conf() {
 record() { printf '%s\n' "$*" >>"$MANIFEST"; }
 
 # A file we write: recorded first, written beside its place and renamed, so a half-written file is never read.
+#
+# The temporary file is made beside its place (so it takes the SELinux label of the directory, which a file moved in from
+# /var/lib would not) by mktemp, which creates it with O_EXCL under a name that is not ours to guess, not by a fixed name:
+# /usr/local/share/ca-certificates is root:staff 2775 on Debian and Ubuntu, and with a fixed name a member of that group
+# could plant a link there and have cat and chmod overwrite and open up any root file. Between mktemp and the write that
+# group could still swap the file for a link, so the result is looked at again before chmod and mv, and a link is refused;
+# mv replaces the destination itself, a link there included, and never writes through it. The names are
+# <place>.ctrlz-new.XXXXXX, which the undo removes too.
 put() {
   pu_path=$1
   pu_mode=$2
   record "W $pu_path"
-  pu_tmp="$pu_path.ctrlz-new"
+  pu_tmp=$(mktemp "$pu_path.ctrlz-new.XXXXXX") || die "cannot make a temporary file beside $pu_path"
   cat >"$pu_tmp"
+  if [ -L "$pu_tmp" ] || [ ! -f "$pu_tmp" ]; then
+    rm -f "$pu_tmp"
+    die "$pu_tmp was replaced while it was written; nothing was installed there"
+  fi
   chmod "$pu_mode" "$pu_tmp"
   mv -f "$pu_tmp" "$pu_path"
 }
@@ -665,7 +701,7 @@ undo() {
         un_reload=1
         ;;
       W)
-        rm -f "$un_arg" "$un_arg.ctrlz-new" || un_fail=1
+        rm -f "$un_arg" "$un_arg.ctrlz-new" "$un_arg".ctrlz-new.?????? || un_fail=1
         case $un_arg in
           */90-ctrlz.conf) un_resolved=1 ;;
           */ctrlz-doh.service | */ctrlz-doh-fallback.service) un_reload=1 ;;
@@ -737,6 +773,27 @@ check_system() {
   fi
 }
 
+# True when $1 is a version that can be read and is older than 2.1. The one rule of the DoH client's version: the configuration
+# uses bootstrap_resolvers and an address stamp without a tail, which 2.0.x (Ubuntu 22.04 and 24.04 ship 2.0.45) does not know. A
+# package version may carry an epoch ("1:") and a suffix ("+ds1-1"); a version that cannot be read is never "old" (the check at
+# the end of the install decides then).
+doh_old() {
+  do_v=${1#*:}
+  case $do_v in [0-9]*.[0-9]*) ;; *) return 1 ;; esac
+  do_major=${do_v%%.*}
+  do_rest=${do_v#*.}
+  do_minor=${do_rest%%[!0-9]*}
+  case $do_major in '' | *[!0-9]*) return 1 ;; esac
+  case $do_minor in '' | *[!0-9]*) return 1 ;; esac
+  [ "$do_major" -lt 2 ] || { [ "$do_major" -eq 2 ] && [ "$do_minor" -lt 1 ]; }
+}
+
+# What a user can do when dnscrypt-proxy is not installed. DoH needs 2.1 or newer, so a package manager's answer is not offered
+# blindly: Debian 12 has no such package (apt says "Unable to locate package") and Ubuntu 22.04 and 24.04 install 2.0.45, which
+# this script then refuses as too old, so a user who followed a bare "apt install" would be sent into a second refusal. On Debian
+# and Ubuntu the version apt would install is asked of apt-cache and the command is printed only when it is 2.1 or newer;
+# otherwise the lines say that this release has no usable package and that DoT (this script without --doh) is the way.
+# The text holds no address and no part of the setup code.
 doh_install_hint() {
   dh_id=""
   dh_like=""
@@ -745,12 +802,32 @@ doh_install_hint() {
     dh_like=$(sed -n 's/^ID_LIKE=//p' "$ROOT/etc/os-release" | tr -d '"' | head -n1)
   fi
   case " $dh_id $dh_like " in
-    *" debian "* | *" ubuntu "*) say "  sudo apt install dnscrypt-proxy" ;;
-    *" fedora "* | *" rhel "* | *" centos "*) say "  sudo dnf install dnscrypt-proxy" ;;
-    *" arch "*) say "  sudo pacman -S dnscrypt-proxy" ;;
-    *" suse "* | *" opensuse"*) say "  sudo zypper install dnscrypt-proxy" ;;
-    *) say "  install the dnscrypt-proxy package of your distribution" ;;
+    *" debian "* | *" ubuntu "*)
+      dh_cand=""
+      if command -v apt-cache >/dev/null 2>&1; then
+        dh_cand=$(apt-cache policy dnscrypt-proxy 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n1)
+        case $dh_cand in '' | '(none)') dh_cand=none ;; esac
+      fi
+      if [ "$dh_cand" = none ]; then
+        say "  This release has no dnscrypt-proxy package (after 'sudo apt update', if the lists are old), and DoH needs dnscrypt-proxy 2.1 or newer."
+        say "  Use DoT instead: run this script again without --doh."
+      elif [ -n "$dh_cand" ] && doh_old "$dh_cand"; then
+        say "  This release offers dnscrypt-proxy $dh_cand, which is older than the 2.1 that DoH needs, so installing it would not help."
+        say "  Use DoT instead: run this script again without --doh."
+      else
+        say "  Install it, then run this again:"
+        say "  sudo apt install dnscrypt-proxy"
+        say "  (DoH needs dnscrypt-proxy 2.1 or newer; the script checks the version after it is installed.)"
+      fi
+      return 0
+      ;;
+    *" fedora "* | *" rhel "* | *" centos "*) dh_cmd="sudo dnf install dnscrypt-proxy" ;;
+    *" arch "*) dh_cmd="sudo pacman -S dnscrypt-proxy" ;;
+    *" suse "* | *" opensuse"*) dh_cmd="sudo zypper install dnscrypt-proxy" ;;
+    *) dh_cmd="" ;;
   esac
+  say "  Install it, then run this again (DoH needs dnscrypt-proxy 2.1 or newer):"
+  say "  ${dh_cmd:-the dnscrypt-proxy package of your distribution}"
 }
 
 # The configuration uses bootstrap_resolvers, a key of dnscrypt-proxy 2.1; 2.0.x (Ubuntu 22.04 ships 2.0.45) calls it
@@ -766,12 +843,8 @@ check_doh_version() {
       return 0
       ;;
   esac
-  dv_major=${dv_v%%.*}
-  dv_rest=${dv_v#*.}
-  dv_minor=${dv_rest%%.*}
-  case $dv_major$dv_minor in *[!0-9]* | '') return 0 ;; esac
-  if [ "$dv_major" -lt 2 ] || { [ "$dv_major" -eq 2 ] && [ "$dv_minor" -lt 1 ]; }; then
-    die "dnscrypt-proxy $dv_v is too old: the DoH client needs 2.1 or newer (install a newer package, or use DoT)"
+  if doh_old "$dv_v"; then
+    die "dnscrypt-proxy $dv_v is too old: the DoH client needs 2.1 or newer (install a newer package, or use DoT: run again without --doh)"
   fi
 }
 
@@ -844,7 +917,7 @@ do_install() {
   if [ "$MODE" = doh ]; then
     DOH_BIN=$(command -v dnscrypt-proxy 2>/dev/null || true)
     if [ -z "$DOH_BIN" ]; then
-      warn "dnscrypt-proxy is not installed, and this script downloads nothing. Install it, then run this again:"
+      warn "dnscrypt-proxy is not installed, and this script downloads nothing."
       doh_install_hint >&2
       exit 1
     fi
@@ -873,8 +946,8 @@ do_install() {
     if [ -n "$CA_DEST" ]; then say "would add the CA certificate to the system store as $CA_DEST"; fi
     if [ "$MODE" = doh ]; then
       say "would write $DOH_CONF and $DOH_CONF2 (root 0600; they hold the DoH path, not shown) and the units $UNIT and $UNIT2:"
-      render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address"
-      render_unit "$DOH_CONF2" "Ctrl Z DNS over HTTPS client, fallback address"
+      render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address" ctrlz-doh
+      render_unit "$DOH_CONF2" "Ctrl Z DNS over HTTPS client, fallback address" ctrlz-doh-fallback
     fi
     say "would write $DROPIN:"
     if [ "$MODE" = doh ]; then render_dropin_doh; else render_dropin_dot; fi
@@ -927,9 +1000,9 @@ do_install() {
     ensure_dir "$CONF_DIR" 700
     printf '%s\n' "$DOH_TEXT" | put "$DOH_CONF" 600
     ensure_dir "$(dirname "$UNIT")" 755
-    render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address" | put "$UNIT" 644
+    render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address" ctrlz-doh | put "$UNIT" 644
     printf '%s\n' "$DOH_TEXT2" | put "$DOH_CONF2" 600
-    render_unit "$DOH_CONF2" "Ctrl Z DNS over HTTPS client, fallback address" | put "$UNIT2" 644
+    render_unit "$DOH_CONF2" "Ctrl Z DNS over HTTPS client, fallback address" ctrlz-doh-fallback | put "$UNIT2" 644
     systemctl daemon-reload || die "systemctl daemon-reload failed"
     record "U $UNIT_NAME"
     systemctl enable --now "$UNIT_NAME" >/dev/null 2>&1 || die "the $UNIT_NAME service did not start; see: systemctl status $UNIT_NAME"

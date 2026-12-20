@@ -104,8 +104,12 @@ func (s stamp) encode() (string, error) {
 // protocol. The hostname stamp comes first: an app that takes one stamp must get
 // the one that resolves the hostname through the nodes and follows the failover
 // of SC 8a.3. An address stamp alone would pin it to one node for good. The
-// address stamps keep the hostname and the bootstrap list ("otherwise the
-// same", SC 8a.8), so the TLS name check is the same on every one.
+// address stamps keep the hostname, so the TLS name check is the same on every
+// one, but not the bootstrap list: the address is in the stamp, so nothing is
+// looked up and the list has no use there, and dnscrypt-proxy 2.1.8 and 2.1.14
+// refuse a stamp that carries it ("Invalid stamp (garbage after end)", found by
+// the distribution test of T-367). The Linux client script writes the same
+// bytes for its DoH clients, and a test of internal/lint holds the two together.
 func protocolStamps(kind byte, host, path string, primary, fallback netip.Addr) (ProtocolStamps, error) {
 	boot := []string{stampAddr(primary), stampAddr(fallback)}
 	base := stamp{kind: kind, host: host, path: path, bootstrap: boot}
@@ -117,6 +121,7 @@ func protocolStamps(kind byte, host, path string, primary, fallback netip.Addr) 
 	for _, ip := range []netip.Addr{primary, fallback} {
 		s := base
 		s.addr = stampAddr(ip)
+		s.bootstrap = nil
 		text, err := s.encode()
 		if err != nil {
 			return ProtocolStamps{}, err

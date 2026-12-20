@@ -279,3 +279,48 @@ func TestHostSetupAndTheTestAgreeOnTheLabAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeUnprivilegedRefusesARootClient(t *testing.T) {
+	status := func(uid, gid, eff, prm, amb, bnd string) string {
+		return "Uid:\t" + uid + "\nGid:\t" + gid + "\nCapPrm:\t" + prm + "\nCapEff:\t" + eff + "\nCapBnd:\t" + bnd + "\nCapAmb:\t" + amb + "\n"
+	}
+	const bind = "0000000000000400"
+	dyn := "61234\t61234\t61234\t61234"
+	if p := judgeUnprivileged(status(dyn, dyn, bind, bind, bind, bind)); len(p) != 0 {
+		t.Errorf("the dynamic user with the one capability was refused: %v", p)
+	}
+	for name, tc := range map[string]struct{ in, want string }{
+		"root, as the fourth run had it":  {status("0\t0\t0\t0", "0\t0\t0\t0", bind, bind, bind, bind), "runs as root"},
+		"a root saved id":                 {status("61234\t61234\t0\t61234", dyn, bind, bind, bind, bind), "uid"},
+		"a root group":                    {status(dyn, "0\t0\t0\t0", bind, bind, bind, bind), "gid"},
+		"every capability":                {status(dyn, dyn, "000001ffffffffff", bind, bind, bind), "CapEff"},
+		"a bounding set that is not ours": {status(dyn, dyn, bind, bind, bind, "000001ffffffffff"), "CapBnd"},
+		"no capability, port 53 fails":    {status(dyn, dyn, "0000000000000000", bind, bind, bind), "CapEff"},
+		"an empty status":                 {"", "no Uid line"},
+	} {
+		if p := strings.Join(judgeUnprivileged(tc.in), "|"); !strings.Contains(p, tc.want) {
+			t.Errorf("%s: %q, want a problem with %q", name, p, tc.want)
+		}
+	}
+}
+
+// The rows that skip DoH are the ones the table names with a reason, and DoH runs on the three distributions that can: if one of
+// those moved into a skip the DoH cells would turn into a green refusal there, which is the silent weakening this test stops.
+func TestDoHIsExercisedWhereTheTableSaysItCan(t *testing.T) {
+	skipped, exercised := skippedDoH(loadDistros(t))
+	for id, why := range skipped {
+		if len(why) < 20 {
+			t.Errorf("%s: the reason for skipping DoH is %q, which says nothing", id, why)
+		}
+		t.Logf("DoH is skipped on %s: %s", id, why)
+	}
+	want := []string{"debian-13", "fedora-44", "fedora-45"}
+	if strings.Join(exercised, ",") != strings.Join(want, ",") {
+		t.Errorf("DoH is exercised on %v, want %v: a row moved to or from a skip, which is a change of what the job proves (record it in the spec, 13.8)", exercised, want)
+	}
+	for _, id := range []string{"ubuntu-22.04", "ubuntu-24.04", "debian-12"} {
+		if skipped[id] == "" {
+			t.Errorf("%s has no reason to skip DoH in distros.json", id)
+		}
+	}
+}

@@ -59,6 +59,16 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 	if have := m.run(time.Minute, "command -v dnscrypt-proxy").rc == 0; have == (d.NoDnscrypt != "") {
 		t.Fatalf("%s: dnscrypt-proxy installed is %v, but distros.json says no_dnscrypt = %q; fix the row or the boot", d.ID, have, d.NoDnscrypt)
 	}
+	// The same for the 2.1 floor, in both directions: a Fedora or Debian 13 package that reads as older (or an Ubuntu one that
+	// reads as newer) is a finding, not a DoH cell that turns into a green refusal.
+	if d.NoDnscrypt == "" && (d.DohFloorSkip != "") != !dohSupported(e.version) {
+		t.Fatalf("%s: dnscrypt-proxy reports %q, which is supported for DoH: %v, but distros.json says doh_floor_skip = %q; fix the row or the package", d.ID, e.version, dohSupported(e.version), d.DohFloorSkip)
+	}
+	if why, _ := e.dohRefusal(); why != "" {
+		t.Logf("%s: DoH is NOT exercised on this distribution: %s; doh-lifecycle holds the refusal and the other two DoH scenarios skip", d.ID, why)
+	} else {
+		t.Logf("%s: DoH is exercised (lifecycle, failover, wrong certificate)", d.ID)
+	}
 
 	for _, sc := range []struct {
 		name string
@@ -117,8 +127,8 @@ func (e *env) dohRefusal() (why, words string) {
 	if e.d.NoDnscrypt != "" {
 		return "this release has no dnscrypt-proxy package (" + e.d.NoDnscrypt + ")", "is not installed"
 	}
-	if !dohSupported(e.version) {
-		return fmt.Sprintf("dnscrypt-proxy %q is older than 2.1", e.version), "too old"
+	if e.d.DohFloorSkip != "" {
+		return fmt.Sprintf("dnscrypt-proxy %q is older than 2.1 (%s)", e.version, e.d.DohFloorSkip), "too old"
 	}
 	return "", ""
 }
@@ -252,7 +262,7 @@ func (e *env) tidy() {
 func (e *env) leaks(named map[string]string) map[string]string {
 	for k, script := range map[string]string{
 		"the process list":             "ps -eo args",
-		"the unit as systemd shows it": "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p ExecStart -p Environment 2>&1",
+		"the unit as systemd shows it": "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p ExecStart -p ExecStartPre -p Environment 2>&1",
 		"the journal":                  "journalctl --no-pager -o cat 2>&1",
 	} {
 		named[k] = e.m.run(3*time.Minute, script).out
@@ -395,6 +405,19 @@ func (e *env) checkWritten(doh bool) {
 			t.Errorf("the DoH client %s is %q, want active", u, a)
 		}
 	}
+	// The client parses remote TLS, HTTP and DNS data, so it must not be root (T367-S1-1): uid 0 reads every root-owned 0600
+	// file with no capability at all. The main process of each unit has no id of 0 (real, effective, saved, file system) and
+	// no capability but the one that binds port 53 (CAP_NET_BIND_SERVICE is bit 10, 0x400).
+	for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+		r := e.m.run(time.Minute, "pid=$(systemctl show -p MainPID --value "+u+"); [ -n \"$pid\" ] && [ \"$pid\" != 0 ] || { echo no-main-process; exit 1; }; awk '/^(Uid|Gid|CapEff|CapPrm|CapBnd|CapAmb):/' /proc/$pid/status")
+		if r.rc != 0 {
+			t.Errorf("the main process of %s could not be read: %s", u, clip(r.out))
+			continue
+		}
+		for _, p := range judgeUnprivileged(r.out) {
+			t.Errorf("%s: %s\n%s", u, p, clip(r.out))
+		}
+	}
 	e.problems("the listeners of the DoH client", judgeListeners(e.m.run(time.Minute, "ss -H -lntu").out))
 }
 
@@ -500,18 +523,22 @@ func (e *env) wrongCertificates(doh bool) {
 		}
 		c := e.lab.counts()
 		e.problems(tc.name+": queries sent to a node with a certificate to refuse", append(judgeNoEncryptedQuery(c), judgeNoPlain(c)...))
-		// DoH too: the first run (50591749960) passed all three DoH cells on three distributions while dnscrypt-proxy rejected
-		// its stamp and never started, because a refusal that happens before any connection was not told from a refused certificate.
-		if c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
-			t.Errorf("%s: the resolver never reached a node, so the refusal says nothing about the certificate\n%s", tc.name, clip(r.out))
-			t.Logf("%s: the machine after the install was run again with --keep:\n%s", tc.name, e.diagnose(doh, tc.flags...))
-		}
+		// What the failed install's own undo left is judged before anything else touches the machine: diagnose runs the install
+		// again and ends in an uninstall, so judged after it the footprint would be that of a manual uninstall, and a leftover
+		// of the failed install (the manifest of the first run on ubuntu-24.04) would be hidden exactly where something is
+		// already red.
 		e.problems(tc.name+": files after the failed install", judgeSnapshots(e.before, e.snapshot()))
 		if e.caTrusted() {
 			t.Errorf("%s: the lab CA stayed in the trust store after the failed install", tc.name)
 		}
 		if doh {
 			e.problems(tc.name+": the DoH path token", judgeSecret(e.lab.cfg.Token, e.leaks(map[string]string{"the output of install": r.out})))
+		}
+		// DoH too: the first run (50591749960) passed all three DoH cells on three distributions while dnscrypt-proxy rejected
+		// its stamp and never started, because a refusal that happens before any connection was not told from a refused certificate.
+		if c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
+			t.Errorf("%s: the resolver never reached a node, so the refusal says nothing about the certificate\n%s", tc.name, clip(r.out))
+			t.Logf("%s: the machine after the install was run again with --keep:\n%s", tc.name, e.diagnose(doh, tc.flags...))
 		}
 		e.lab.setMode(certGood)
 	}
@@ -549,14 +576,11 @@ func (e *env) diagnose(doh bool, flags ...string) string {
 		// seconds with every level on, on another loopback address, in a copy that is removed again; the 32 hex digits of the
 		// token are cut out of the output below.
 		{"dnscrypt-proxy, every log level, 12 seconds", "if [ -f /etc/ctrlz/ctrlz-doh.toml ]; then t=$(mktemp); sed -e \"s/^log_level = .*/log_level = 0/\" -e \"s/^listen_addresses = .*/listen_addresses = ['127.0.53.99:53']/\" /etc/ctrlz/ctrlz-doh.toml >$t; timeout 12 dnscrypt-proxy -config $t 2>&1 | head -n 40; rm -f $t; fi"},
-		// The unit reads the configuration in place as root with the one capability of port 53 (the LoadCredential shape lost its
-		// directory on Debian 13). This asks the same sandbox whether root can read the 0600 file; the mode and the owner are
-		// shown, the content never.
-		{"the configuration as the unit's sandbox sees it", "systemd-run --wait --collect --pipe -p CapabilityBoundingSet=CAP_NET_BIND_SERVICE -p AmbientCapabilities=CAP_NET_BIND_SERVICE -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes /bin/sh -c 'id; ls -ld /etc/ctrlz /etc/ctrlz/ctrlz-doh.toml; test -r /etc/ctrlz/ctrlz-doh.toml && echo readable || echo not-readable' 2>&1 | head -n 12"},
-		// What a DynamicUser service of the unit's own sandbox finds in its credentials directory: the first red run on Debian 13
-		// (dnscrypt-proxy 2.1.8, systemd 257) had the client stop with "Unable to load the configuration file", which that
-		// program prints only when the file is not there (os.IsNotExist), while Fedora started the same unit. Names and modes only.
-		{"the credentials directory as the unit's sandbox sees it", "systemd-run --wait --collect --pipe -p DynamicUser=yes -p LoadCredential=probe.toml:/etc/ctrlz/ctrlz-doh.toml -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes /bin/sh -c 'id; echo \"dir=$CREDENTIALS_DIRECTORY\"; ls -la \"$CREDENTIALS_DIRECTORY\" /run/credentials 2>&1; test -r \"$CREDENTIALS_DIRECTORY/probe.toml\" && echo readable || echo not-readable' 2>&1 | head -n 20"},
+		// The units are DynamicUser services that read a 0400 copy of the configuration, made by a root-run ExecStartPre in their
+		// runtime directory (names, owners and modes are shown, the content never). A client that stops with "Unable to load the
+		// configuration file" has a copy that is missing or not owned by the service's uid, and these lines say which.
+		{"the runtime copies of the configuration", "ls -ldn /run/ctrlz-doh /run/ctrlz-doh-fallback 2>&1; ls -ln /run/ctrlz-doh /run/ctrlz-doh-fallback 2>&1"},
+		{"the units' own account", "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p DynamicUser -p User -p MainPID -p Result -p ExecMainStatus -p ExecStartPre -p CapabilityBoundingSet 2>&1"},
 		{"the system bus", "ls -l /run/dbus 2>&1 | head -n 5; systemctl is-active dbus.socket dbus.service dbus-broker.service dbus-daemon.service 2>&1"},
 		{"listeners", "ss -H -lntu 2>&1"},
 		{"openssl, DoT port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":853 -servername " + host + " -verify_hostname " + host + " 2>&1 | grep -E 'Verif|verify|error|Protocol' | head -n 8"},
