@@ -96,7 +96,17 @@ case "$verb" in
   image)
     [ $# -eq 1 ] || { echo "host-rehearsal: image takes one service" >&2; exit 2; }
     case "$1" in migrate|worker) ;; *) echo "host-rehearsal: image takes migrate or worker" >&2; exit 2 ;; esac
-    compose config --images "$1" | head -n 1
+    # The service's own image, read from its own entry of the resolved configuration. `config --images SERVICE` lists the images of the whole closure that
+    # Compose selects with the service (migrate depends on postgres, the worker on migrate and the services behind it), so its first line can be a
+    # dependency's image, and the one-off would then start that image with the command `migrate` (R6-6). The JSON is indented two spaces a level, which the
+    # patterns rely on; output of any other shape finds nothing and fails closed. The spaces are spelled out because interval expressions are not in every awk.
+    img=$(compose config --format json "$1" | awk -v svc="$1" '
+      $0 == "    \"" svc "\": {" { inside = 1; next }
+      inside && ($0 == "    }" || $0 == "    },") { exit }
+      inside && index($0, "      \"image\": \"") == 1 { s = substr($0, 17); sub(/",?$/, "", s); print s; exit }')
+    [ -n "$img" ] || { echo "host-rehearsal: the service has no image in the configuration" >&2; exit 1; }
+    image_ok "$img"
+    printf '%s\n' "$img"
     ;;
   run)
     [ $# -eq 2 ] || { echo "host-rehearsal: run takes migrate or worker and an image" >&2; exit 2; }

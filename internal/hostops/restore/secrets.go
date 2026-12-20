@@ -614,6 +614,38 @@ func (c Config) writer() (*catalog.Writer, error) {
 	return c.OpenWriter()
 }
 
+// seedServerCatalog gives the repository of this server the verified catalog of --repo when it has none (copyCatalog), whatever the secrets mode is. It runs
+// as the first act of step 3, before the WAL drain: the drain appends its lines to the repository of this server, and with the directory moved aside or empty it
+// would fail (no catalog to list, no system identifier to sign with), or, if it wrote the first line itself, make a chain that starts at nothing and that the
+// copy then takes for the server's own (C1R-R2-3, C1R-SEC-r2-1). It also runs in the live secrets mode, where the placing returns early, so the writer of step
+// 10 never meets an empty catalog.
+func (c Config) seedServerCatalog(lines []catalog.Line) error {
+	// Under --last the chain of this server must be the verified one. copyCatalog leaves a repository that has files and no marker alone as "the server's own
+	// chain", which is right for a run that goes on after its own seed and for the live server, and wrong for a repository where something wrote a first line
+	// since the operator emptied it (the per-minute WAL run does, with no host lock): that chain starts at nothing, the restore would sign on it, and the off-site
+	// pull refuses it from then on, with nothing said (C1R-SEC-r3-1). So the files it holds must begin with the verified lines (this run's own seed, followed by
+	// what its drain appended); anything else stops the run here, before the data moves.
+	if c.Last != "" && c.ServerRepo != "" && c.ServerRepo != c.Repo {
+		own, err := HoldsOwnCatalog(c.ServerRepo)
+		if err != nil {
+			return err
+		}
+		if own {
+			if err := serverChainStartsWith(c.ServerRepo, lines); err != nil {
+				return err
+			}
+		}
+	}
+	_, dropped, err := copyCatalog(c.Repo, c.ServerRepo, lines, c.Last != "")
+	if err != nil {
+		return fmt.Errorf("the catalog could not be copied into this server's repository: %w", err)
+	}
+	if dropped > 0 && c.Out != nil {
+		fmt.Fprintf(c.Out, "the catalog copy stops at the --last line: %d rows after it were left out and are not on this server\n", dropped)
+	}
+	return nil
+}
+
 // placeSecrets is the secrets half of step 4. The mode is read from the disk each time; a new server saves the flag word `secrets` first, so a run
 // killed after the first file went in reads the next time that a file exists and still replaces (the mode of a repeat is `replace`, the same work).
 func (c Config) placeSecrets(ctx context.Context, s *State, lines []catalog.Line) error {
@@ -637,10 +669,10 @@ func (c Config) placeSecrets(ctx context.Context, s *State, lines []catalog.Line
 			return err
 		}
 	}
-	// Every placing mode copies: a new-server run saves the flag word first, so a run killed in the middle of the copy resumes as `replace`, and
-	// copyCatalog finishes the copy by the marker it left (a server that has its own chain is skipped, C1R-6).
-	if _, err := copyCatalog(c.Repo, c.ServerRepo, lines); err != nil {
-		return fmt.Errorf("the catalog could not be copied into this server's repository: %w", err)
+	// The copy normally ran at the start of step 3 (seedServerCatalog) and is a no-op here; it stays as the repeat that a run killed in the middle of the
+	// copy finishes by its marker, and for a state that an older run left (a server that has its own chain is skipped, C1R-6).
+	if err := c.seedServerCatalog(lines); err != nil {
+		return err
 	}
 	pl, err := sp.PlaceSecrets(ctx, *s, mode)
 	if err != nil {

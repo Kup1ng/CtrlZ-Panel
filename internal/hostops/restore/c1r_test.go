@@ -460,7 +460,7 @@ func TestCopyCatalogOnlyWhenTheServerHasNone(t *testing.T) {
 	lines, rows := gapLines(t, 3)
 	wf(t, filepath.Join(from, "catalog-202611.jsonl"), rows[0], 0o640)
 	wf(t, filepath.Join(from, "catalog-202612.jsonl"), rows[1]+rows[2], 0o640)
-	n, err := copyCatalog(from, to, lines)
+	n, _, err := copyCatalog(from, to, lines, false)
 	if err != nil || n != 2 {
 		t.Fatalf("copied %d, %v", n, err)
 	}
@@ -468,13 +468,13 @@ func TestCopyCatalogOnlyWhenTheServerHasNone(t *testing.T) {
 		t.Fatalf("copy: %q", b)
 	}
 	wf(t, filepath.Join(to, "catalog-202612.jsonl"), "server\n", 0o640)
-	if n, err := copyCatalog(from, to, lines); err != nil || n != 0 {
+	if n, _, err := copyCatalog(from, to, lines, false); err != nil || n != 0 {
 		t.Fatalf("second copy %d, %v", n, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(to, "catalog-202612.jsonl")); string(b) != "server\n" {
 		t.Fatalf("the server's file was replaced: %q", b)
 	}
-	if n, err := copyCatalog(from, from, lines); err != nil || n != 0 {
+	if n, _, err := copyCatalog(from, from, lines, false); err != nil || n != 0 {
 		t.Fatalf("same directory: %d %v", n, err)
 	}
 }

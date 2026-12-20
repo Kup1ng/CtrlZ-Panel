@@ -285,7 +285,7 @@ func TestCopyCatalogRefusesFilesThatChangedAfterTheVerification(t *testing.T) {
 		return from, to
 	}
 	from, to := mk(rows[0], rows[1])
-	if n, err := copyCatalog(from, to, lines); err != nil || n != 2 {
+	if n, _, err := copyCatalog(from, to, lines, false); err != nil || n != 2 {
 		t.Fatalf("the verified files: %d %v", n, err)
 	}
 	for name, c := range map[string][2]string{
@@ -294,14 +294,14 @@ func TestCopyCatalogRefusesFilesThatChangedAfterTheVerification(t *testing.T) {
 		"dropped": {rows[0], ""},
 	} {
 		from, to := mk(c[0], c[1])
-		if n, err := copyCatalog(from, to, lines); err == nil || n != 0 {
+		if n, _, err := copyCatalog(from, to, lines, false); err == nil || n != 0 {
 			t.Errorf("%s: copied %d, %v", name, n, err)
 		}
 		if names, _ := catalog.ListFiles(to); len(names) != 0 {
 			t.Errorf("%s: files were written: %v", name, names)
 		}
 	}
-	if _, err := copyCatalog(from, t.TempDir(), nil); err == nil {
+	if _, _, err := copyCatalog(from, t.TempDir(), nil, false); err == nil {
 		t.Error("a copy with no verified lines passed")
 	}
 }

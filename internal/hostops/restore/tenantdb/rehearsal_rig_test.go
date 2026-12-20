@@ -102,6 +102,19 @@ func TestRehearsalCheck8WithOneTenantIsPartial(t *testing.T) {
 	}
 }
 
+// TestRehearsalCheck8WithNoTenantIsPartial (C1R-R2-6): a rehearsal database that holds no tenant restored and compared nothing, so the check is partial and
+// the record is never good on it. Mutation: removing the rule makes this return nil, or index an empty list. GitHub only (it needs the migrated database).
+func TestRehearsalCheck8WithNoTenantIsPartial(t *testing.T) {
+	r := newRig(t)
+	r.eraseTenant(r.A)
+	r.eraseTenant(r.B)
+	rr := check8Rig(t, r)
+	facts, err := rr.Check(context.Background(), 8)
+	if !errors.Is(err, rehearse.ErrPartial) || facts["others_judged"] != 0 {
+		t.Fatalf("%v %v", facts, err)
+	}
+}
+
 func keyText(domain string, n int) []byte {
 	raw := make([]byte, 32)
 	for i := range raw {

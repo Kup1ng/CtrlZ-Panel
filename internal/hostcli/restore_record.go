@@ -73,6 +73,13 @@ func printRestoreSummary(e Env, st restore.State) {
 	if st.KeyLines > 0 {
 		todo = append(todo, fmt.Sprintf("%d key lines were put back below the newest: finish each domain by AUTH 8.4 (rekey, then take the old line out by hand)", st.KeyLines))
 	}
+	if st.Last != "" {
+		// The anchor says the owner doubted the chain after it. The restore line and the new base are signed with the sign.key that was on the server, and a new
+		// server got the same key from the secrets set (C1R-SEC-r1-3).
+		// The replacement of the key and its chain (spec 9.4, `backup init --new --verify-key --last --repo`) is not built, and `rotate backup-sign` cannot do it: it
+		// introduces the new key by a line the old key signs, so a thief who holds the old key stays inside the chain (C1R-R2-5). Say so and name only what is true.
+		todo = append(todo, "the restore ran with --last, so the catalog key may be in a thief's hands, and it still signs this chain. The command that replaces the key and the chain it signs (`backup init --new`, p7-admin-ops 9.4) is not built, and `rotate backup-sign` does not shut the old key out. Until it exists: do not trust a line this server signs without comparing it with the off-site copy, and keep the owner's own copy of the chain up to the --last line as the anchor of any later restore")
+	}
 	todo = append(todo,
 		"settle each phone the restore listed under restore_phones with `ctrlz restore phone TENANT`",
 		"the old data volume stays seven days: `ctrlz restore cleanup` removes it earlier",

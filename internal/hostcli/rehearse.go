@@ -160,6 +160,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 			}
 			return ExitFailed
 		}
+		sayAnchor(e.Stdout, anchor, rep)
 		lines := rep.Chain.Lines
 		exists := func(l catalog.Line) bool {
 			_, err := os.Lstat(filepath.Join(bd.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))

@@ -142,7 +142,7 @@ func (r *RealRig) tenantRestore(ctx context.Context) (map[string]int, error) {
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
-		return nil, errors.New("the rehearsal database has no tenant to restore")
+		return nil, fmt.Errorf("%w: the rehearsal database has no tenant, so nothing was restored or compared", ErrPartial)
 	}
 	sort.Strings(ids)
 	pick, err := randomIndex(len(ids))

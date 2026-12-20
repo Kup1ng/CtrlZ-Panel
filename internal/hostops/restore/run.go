@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -125,6 +126,10 @@ type Config struct {
 	// ServerRepo is the repository of this server when --repo reads the catalog from elsewhere; step 4 copies the verified catalog files into it when
 	// it has no line (9.4). Empty means Repo is the server's own.
 	ServerRepo string
+	// Last is the anchor `LINE:HASH` of --last. Start writes it into restore.json so that a resume reads the same chain (State.Last).
+	Last string
+	// Out is where step 4 tells what it left out of the catalog copy; nil is silent.
+	Out io.Writer
 	// NewRunID makes the id of the ops_runs row of this restore (9.13 item 17); nil leaves it empty and no row is written.
 	NewRunID func() string
 	Now      func() time.Time
@@ -174,7 +179,7 @@ func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, err
 			return p, err
 		}
 	}
-	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags}
+	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags, Last: c.Last}
 	if c.NewRunID != nil {
 		st.RunID = c.NewRunID()
 	}
@@ -224,6 +229,10 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			return nil
 		}},
 		{3, "drain the WAL and move the data aside", func(ctx context.Context, s *State) error {
+			// Before postgres stops and before the drain writes its first line: the repository of this server must hold the verified catalog by then.
+			if err := c.seedServerCatalog(lines); err != nil {
+				return err
+			}
 			// Saved before postgres is told to stop: a repeated step 2 then knows that it cannot ask the database for facts.
 			if !s.DBStopped {
 				s.DBStopped = true
@@ -360,6 +369,12 @@ func (c Config) extract(p Plan) error {
 	if _, err := SweepBaseTars(dir); err != nil {
 		return err
 	}
+	// On a new server Compose never ran (install --restore skips the stack), so the directory the data goes into, and the volume above it, do not exist
+	// yet; ExtractBase makes the data directory itself, but only after this file (C1R-R2-2). Root-owned 0755 is what the image makes for the level
+	// above its PGDATA, and the postgres user has to pass through it.
+	if err := makeParent(filepath.Dir(dir)); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dir), ".base-*.tar")
 	if err != nil {
 		return err
@@ -386,6 +401,40 @@ func (c Config) extract(p Plan) error {
 		return err
 	}
 	return c.chownTree(dir)
+}
+
+// makeParent makes the directory that holds the data directory when it is missing, with mode 0755 whatever the umask is. A directory that exists is left
+// exactly as it is.
+func makeParent(dir string) error {
+	// MkdirAll applies the umask to every directory it makes, and on a new server it makes several (`ctrlz_pgdata`, `_data` and the version directory). `_data` is the
+	// root of the volume the postgres container (uid 999) mounts, so a 0700 one under root's umask 077 locks the database out after the data was extracted
+	// (C1R-R3-2). The missing ones are listed first and each is set to 0755; one that already exists is left as it is.
+	var made []string
+	for p := filepath.Clean(dir); ; {
+		if _, err := os.Lstat(p); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		made = append(made, p)
+		up := filepath.Dir(p)
+		if up == p {
+			break
+		}
+		p = up
+	}
+	if len(made) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, p := range made {
+		if err := os.Chmod(p, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // chownTree gives the extracted data directory to the postgres user of the container. The host runs as root and extracts as root, and

@@ -97,5 +97,8 @@ type Env struct {
 // MaxQueue is the number of waiting segments past which archive.sh writes `.gap` and drops (9.2, D31).
 const MaxQueue = 1024
 
+// ErrCatalogMissingInRestore is the wal run that finds no catalog file while a restore is open (C1R-SEC-r3-1).
+var ErrCatalogMissingInRestore = errors.New("backup: a restore is open and the repository holds no catalog: the run waits for the restore to seed it")
+
 // ErrNotInitialised is returned where the repository or the key does not exist: before `backup init` a run only records ops_status.
 var ErrNotInitialised = errors.New("backup: the repository is not initialised (ctrlz backup init)")

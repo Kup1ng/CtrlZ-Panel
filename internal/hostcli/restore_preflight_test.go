@@ -14,6 +14,7 @@ func okDeps(live bool) PreflightDeps {
 	return PreflightDeps{
 		FreeBytes:    func(string) (uint64, error) { return 500 << 30, nil },
 		MemAvailable: func() (uint64, error) { return 8 << 30, nil },
+		MemTotal:     func() (uint64, error) { return 16 << 30, nil },
 		LiveDatabase: func() bool { return live },
 	}
 }
@@ -72,14 +73,21 @@ func TestPreflightRefusesAClockBehindTheCatalogAndTooLittleDiskOrMemory(t *testi
 		t.Errorf("a clock before the catalog: %v", pr)
 	}
 	small := okDeps(true)
-	small.FreeBytes = func(string) (uint64, error) { return 10 << 30, nil } // 4 GiB base: 5x plus 1 GiB is 21
+	small.FreeBytes = func(string) (uint64, error) { return 10 << 30, nil } // 4 GiB base: 5x, twice (tar and tree), plus 1 GiB is 41
 	if pr := preflightProblems(p, small, now, typed, false); !strings.Contains(problemsText(pr), "disk") {
 		t.Errorf("a disk that is too small: %v", pr)
 	}
-	low := okDeps(true)
-	low.MemAvailable = func() (uint64, error) { return 1 << 30, nil }
-	if pr := preflightProblems(p, low, now, typed, false); !strings.Contains(problemsText(pr), "memory") {
-		t.Errorf("memory under 2 GiB: %v", pr)
+	// R6-2: step 4 holds the plain tar and the extracted tree together, so a disk with between one and two copies free is refused. 30 GiB is above one copy
+	// (4 GiB * 5 + 1 = 21) and under two (41). Mutation: counting the extracted base once passes it and the disk fills in step 4, after the old data moved.
+	between := okDeps(true)
+	between.FreeBytes = func(string) (uint64, error) { return 30 << 30, nil }
+	if pr := preflightProblems(p, between, now, typed, false); !strings.Contains(problemsText(pr), "disk") {
+		t.Errorf("a disk between one and two copies of the base: %v", pr)
+	}
+	enough := okDeps(true)
+	enough.FreeBytes = func(string) (uint64, error) { return 41 << 30, nil }
+	if pr := preflightProblems(p, enough, now, typed, false); len(pr) != 0 {
+		t.Errorf("a disk with the tar and the tree and the growth: %v", pr)
 	}
 	broken := okDeps(true)
 	broken.FreeBytes = func(string) (uint64, error) { return 0, errors.New("x") }

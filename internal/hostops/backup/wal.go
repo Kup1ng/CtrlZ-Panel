@@ -46,6 +46,15 @@ func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	// While a restore is open the repository must already hold a catalog: the restore seeds it from the verified chain before its own drain (restore
+	// seedServerCatalog). A run that found none would sign line 1 of a chain with no history in a directory the operator had just emptied, and the restore
+	// would then take that for the server's own chain (C1R-SEC-r3-1). The queue waits; the restore's drain empties it once the catalog is there. Outside a
+	// restore the first line of a new repository is still the first run's (`backup init` writes none).
+	if e.restoreOpen() {
+		if names, lerr := catalog.ListFiles(e.Paths.Repo); (lerr == nil && len(names) == 0) || errors.Is(lerr, os.ErrNotExist) {
+			return rep, ErrCatalogMissingInRestore
+		}
+	}
 	// Only what a run without the host lock cannot be writing right now: a base run may be mid-object in base/ (P7A5-r2-1).
 	if err := CleanTemp(e.Paths.Repo, e.Now(), TempMinAge, "secrets", "wal"); err != nil {
 		return rep, err

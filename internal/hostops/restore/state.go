@@ -65,6 +65,10 @@ type State struct {
 	// CHSwapBegun is written before the first TRUNCATE of step 9 (WithSwapMark): from then on the live analytics tables may be part restored, and a
 	// skip of the step keeps the set of CHLine in the purge cutoff instead of dropping it (R3-7).
 	CHSwapBegun bool `json:"ch_swap_begun,omitempty"`
+	// Last is the `--last LINE:HASH` anchor the run was started with, or "". It lives here and not only on the command line because a resume must
+	// read the same chain: a resume typed without the flag would verify the whole chain again, and a `secrets` line that a thief signed with the
+	// stolen sign.key after the anchor would become the newest set (13.4 item 2). The hash is public, so holding it puts no secret in the file.
+	Last string `json:"last,omitempty"`
 	// Release is the kept release `--release N` moves to (package C3). Nothing sets it yet; the seam of step 4 reads it.
 	Release string `json:"release,omitempty"`
 	// Until is the time the database is restored to: the target, or the end of the WAL window when there is none. Step 9 judges the age of the ClickHouse set

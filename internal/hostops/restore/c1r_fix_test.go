@@ -88,7 +88,7 @@ func TestCopyCatalogCutInTheMiddleIsCompletedNotForked(t *testing.T) {
 	wf(t, filepath.Join(to, copyMarker), "catalog-202611.jsonl\ncatalog-202612.jsonl\n", 0o640)
 	wf(t, filepath.Join(to, "catalog-202611.jsonl"), rows[0], 0o640)
 	wf(t, filepath.Join(to, ".tmp-deadbeef"), "half", 0o600)
-	n, err := copyCatalog(from, to, lines)
+	n, _, err := copyCatalog(from, to, lines, false)
 	if err != nil || n != 1 {
 		t.Fatalf("copied %d, %v", n, err)
 	}
@@ -102,13 +102,13 @@ func TestCopyCatalogCutInTheMiddleIsCompletedNotForked(t *testing.T) {
 		t.Fatalf("files %v", names)
 	}
 	// finished, so the same call is now the server's own chain
-	if n, err := copyCatalog(from, to, lines); err != nil || n != 0 {
+	if n, _, err := copyCatalog(from, to, lines, false); err != nil || n != 0 {
 		t.Fatalf("after the copy %d %v", n, err)
 	}
 	// a marker of another catalog
 	other := t.TempDir()
 	wf(t, filepath.Join(other, copyMarker), "catalog-209901.jsonl\n", 0o640)
-	if _, err := copyCatalog(from, other, lines); err == nil {
+	if _, _, err := copyCatalog(from, other, lines, false); err == nil {
 		t.Fatal("a copy of another catalog was continued")
 	}
 }

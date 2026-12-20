@@ -23,8 +23,10 @@ type VerifyReport struct {
 	Objects  int // object lines whose file is in the repository
 	Aged     int // object lines whose file is gone: aged out, not a fault (9.4)
 	Rehashed int
-	Problems []string
-	Chain    *catalog.Chain
+	// AfterAnchor counts the objects in the tree that only a line after --last names: never read, and not a problem (C1R-SEC-r1-1).
+	AfterAnchor int
+	Problems    []string
+	Chain       *catalog.Chain
 }
 
 // OK is true when nothing was found.
@@ -79,6 +81,10 @@ func (e *Env) Verify(ctx context.Context, keys []ed25519.PublicKey, last *catalo
 	}
 	for _, p := range e.treeObjects() {
 		if _, ok := known[p]; !ok {
+			if chain.IgnoredObjects[p] {
+				rep.AfterAnchor++
+				continue
+			}
 			rep.Problems = append(rep.Problems, "an object has no line: "+p)
 		}
 	}

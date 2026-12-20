@@ -85,6 +85,8 @@ type RealHost struct {
 	Out io.Writer
 	// Poll is the pause between looks at the recovery container; a test sets it short.
 	Poll time.Duration
+	// MemAvailable measures the memory the feed tmpfs may take at step 5; nil reads /proc/meminfo.
+	MemAvailable func() (uint64, error)
 
 	// Container names the container of the scratch verbs ("" is the default scratch of a tenant restore): a rehearsal has one of its own.
 	Container string
@@ -192,8 +194,7 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 	if _, err := h.verb(ctx, "svc-stop"); err != nil {
 		return err
 	}
-	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
-	ours := err == nil && h.SysID != "" && strings.Contains(out, "sysid|"+h.SysID)
+	ours, err := h.ownDatabase(ctx)
 	if h.dbStopped && !ours {
 		// Step 3 has recorded that the data was moved, so whatever answers now (nothing, or a fresh cluster that a service restart initialised
 		// with a new system identifier) is not the state the facts were taken from. The first run's decision stands (C1-r2-2).
@@ -208,6 +209,16 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 			return nil
 		}
 		return errors.New("the live database is stopped or is not this system's and the pinned facts of the first run are missing or changed, so they cannot be taken again: the old data is under the pre-restore name in restore.json")
+	}
+	if err != nil && h.noDataDirectory() {
+		// `install --restore` leaves no cluster: it skips the stack, so Compose never made the pgdata volume or the data directory in it, and
+		// no postgres container exists to answer. There is nothing to take facts from and nothing to lose, which is the new server this command
+		// exists for (C1R-R2-1). A database that does not answer while a data directory exists is another case, below.
+		if err := h.removeFacts(""); err != nil {
+			return err
+		}
+		h.say("there is no database on this server yet (a new server): the facts need a scratch recovery or the old volume, and there is no live state to replay")
+		return nil
 	}
 	if err != nil {
 		// A database that does not answer is a system that is stopped already: the old volume holds the newest state (9.7), and recovering
@@ -238,6 +249,27 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 		h.say("facts: left out, the schema lacks it: %s", l)
 	}
 	return nil
+}
+
+// ownDatabase asks the live database for its system identifier and says whether it is the one the catalog names. err is the database not answering
+// (stopped, or not there yet), which is not the same as a database of another system.
+func (h *RealHost) ownDatabase(ctx context.Context) (bool, error) {
+	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
+	return err == nil && h.SysID != "" && strings.Contains(out, "sysid|"+h.SysID), err
+}
+
+// noDataDirectory says that the data directory is not there at all: a server whose stack has never run. Any other answer of the file system (a
+// directory, a file, an error that is not "not found") means a cluster may exist, and the caller must not take it for a new server.
+func (h *RealHost) noDataDirectory() bool {
+	_, err := os.Lstat(h.PGData)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// OwnDatabase implements DatabaseOwner: true only when the live database answers and has the system identifier of the catalog. A fresh cluster that
+// `install --restore` made on a new server answers with another identifier, so it is not the newest state of this system (R6-1 of the C1R review).
+func (h *RealHost) OwnDatabase(ctx context.Context) bool {
+	ours, _ := h.ownDatabase(ctx)
+	return ours
 }
 
 // DrainWAL is step 3's first half: postgres stops, then the `wal` run repeats until its queue is empty, so the repository holds every segment
@@ -335,6 +367,14 @@ func (h *RealHost) InstallConfig(ctx context.Context, dataDir string) error {
 		}
 		if err != nil {
 			_ = os.Remove(tmp.Name())
+			return err
+		}
+	}
+	// Only a full restore makes the check: it has stopped the stack, so MemAvailable is what the tmpfs can have. A scratch recovery of `restore tenant` and
+	// a rehearsal run beside the whole running stack, where MemAvailable is low on a healthy server and the feed holds at most the segments it prefetches, so
+	// refusing there would refuse every tenant's request and every rehearsal (C1R-SEC-r2-2).
+	if !h.isScratch() {
+		if err := h.checkFeedMemory(ctx); err != nil {
 			return err
 		}
 	}
@@ -847,3 +887,9 @@ func (h *RealHost) hostCompose() string {
 // ReopenPurgesSQL is reopenPurgesSQL for the database test that runs the statement against the real schema of analytics_purges (13.4 item 3), whose partial
 // unique index and grants are what the statement meets. The host tool itself calls only the unexported form.
 func ReopenPurgesSQL(cut time.Time) string { return reopenPurgesSQL(cut) }
+
+// DatabaseOwner is implemented by a Host that can say whether the live database is this system's own. The preflight of `restore full` judges the facts by
+// the live database only then; on a new server, or when the database does not answer, the newest recoverable state is the end of the archived WAL.
+type DatabaseOwner interface {
+	OwnDatabase(ctx context.Context) bool
+}

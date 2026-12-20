@@ -295,11 +295,18 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 			fmt.Fprintln(e.Stdout, "the ClickHouse step is skipped: the set is not restored and the analytics purges are judged by the base alone")
 		}
 	}
+	// last is the anchor the chain is read with: the one typed, or on a resume the one restore.json holds (F1 of the C1R review).
+	last := rf.last
 	if rf.resume {
 		if st, lerr := restore.Load(restore.Path(bd.Paths.Ops)); lerr == nil {
 			fl = st.Flags
 			if len(rf.flags) > 0 {
 				fmt.Fprintln(e.Stdout, "--resume follows the flags that restore.json holds; the flags given now are ignored")
+			}
+			var aerr error
+			if last, aerr = resumeAnchor(st.Last, rf.last); aerr != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", aerr)
+				return ExitUsage
 			}
 		}
 	}
@@ -326,7 +333,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	}
 	// Every object that the plan reads is hashed again by Config.Start; here the chain and the objects that have a line are checked as
 	// `backup verify --all` does, so a tree with an object that has no line stops the restore before it starts.
-	rep, err := be.Verify(ctx, keys, rf.last, false)
+	rep, err := be.Verify(ctx, keys, last, false)
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		return ExitFailed
@@ -337,6 +344,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		}
 		return ExitFailed
 	}
+	sayAnchor(e.Stdout, last, rep)
 	lines := rep.Chain.Lines
 	getID := d.Identities
 	if getID == nil {
@@ -360,7 +368,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		rh.Ask = func(diffs []string) (string, string, error) { return askAnswers(e, diffs) }
 	}
 	cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Host: host, Identities: ids, Now: e.Now,
-		OpenWriter: serverBe.CatalogWriter, ServerRepo: serverRepo, NewRunID: uuid.NewString}
+		OpenWriter: serverBe.CatalogWriter, ServerRepo: serverRepo, NewRunID: uuid.NewString, Last: formatLast(last), Out: e.Stdout}
 	started := e.Now()
 	in := restore.Inputs{Lines: lines, To: target, Exists: func(l catalog.Line) bool {
 		_, err := os.Lstat(filepath.Join(bd.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
@@ -425,8 +433,30 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		}
 	}
 	printPlan(e, p, flags)
-	// The preflight of 9.6: disk, memory, the clock and the time the operator types (stale facts). Nothing has stopped and restore.json is not written.
-	if problems := preflightProblems(p, d.Preflight, e.Now(), rf.lastWorked, hasFlagPrefix(flags, "stale-facts")); len(problems) > 0 {
+	// An anchored run must not sign its restore line on top of lines the anchor left out: refused before restore.json is written (C1R-SEC-r1-3).
+	if last != nil {
+		if aerr := anchorRepoProblem(bd.Paths.Repo, serverRepo, rep.Chain.Ignored); aerr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", aerr)
+			return ExitFailed
+		}
+	}
+	// A restore to a time brings the facts back at step 8; without a database of this system to take them from it would run steps 3 to 7 and fail there with
+	// `restore abort` refused (C1R-R3-1). Refused here, with nothing changed.
+	if prob := factsSourceProblem(ctx, host, p); prob != "" {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", prob)
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: nothing was changed")
+		return ExitFailed
+	}
+	// The preflight of 9.6: disk, the clock and the time the operator types (stale facts). Nothing has stopped and restore.json is not written. The live
+	// database is the newest state only when it is this system's own (R6-1); memory is a warning here and a refusal at step 5 (C1R-SEC-r1-5).
+	pf := d.Preflight
+	if pf.LiveDatabase == nil {
+		pf.LiveDatabase = ownDatabaseOf(ctx, host)
+	}
+	if note := memoryNote(pf); note != "" {
+		fmt.Fprintln(e.Stdout, note)
+	}
+	if problems := preflightProblems(p, pf, e.Now(), rf.lastWorked, hasFlagPrefix(flags, "stale-facts")); len(problems) > 0 {
 		for _, pr := range problems {
 			fmt.Fprintln(e.Stderr, "preflight: "+pr)
 		}
@@ -482,7 +512,7 @@ func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Pla
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		fmt.Fprintln(e.Stderr, "the restore is recorded: fix the cause and run `restore full --resume`, or `restore abort` before the data moved")
 		if repo != "" {
-			fmt.Fprintln(e.Stderr, "give the same --repo DIR and --last to --resume: restore.json keeps neither")
+			fmt.Fprintln(e.Stderr, "give the same --repo DIR to --resume: restore.json does not keep it (the --last anchor it does)")
 		}
 		return ExitFailed
 	}

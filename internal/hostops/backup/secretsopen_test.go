@@ -235,18 +235,20 @@ func TestAnchorKeepsAForgedSecretsLineOut(t *testing.T) {
 		t.Fatalf("without the anchor the newest set holds %q", got)
 	}
 	anchor := &catalog.Anchor{N: owner.N, Hash: ownerHash}
-	// On the compromised repository itself the forged object is an object with no line once the chain is cut at the anchor, and the check refuses it: nothing
-	// after the anchor is trusted, not even by name.
-	if rep, err := r.env.Verify(ctx, r.keys, anchor, true); err != nil || rep.OK() {
-		t.Fatalf("the forged object beside a cut chain was not refused: %v", err)
+	// On the compromised repository itself the forged object is named only by a line after the anchor: the chain is cut there, the object is counted as left
+	// out and never read, and the check is not refused (C1R-SEC-r1-1, -2). An object that no line names at all is still a problem.
+	rep, err := r.env.Verify(ctx, r.keys, anchor, true)
+	if err != nil || !rep.OK() || rep.AfterAnchor == 0 {
+		t.Fatalf("the forged object beside a cut chain: err %v, problems %v, left out %d", err, rep.Problems, rep.AfterAnchor)
 	}
-	// A copy of the chain whose forged object is gone (aged, or never pulled) is cut at the anchor and reads the owner's set.
-	for _, l := range r.secretLines() {
-		if l.N > owner.N {
-			if err := os.Remove(filepath.Join(r.env.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l)))); err != nil {
-				t.Fatal(err)
-			}
-		}
+	if err := os.WriteFile(filepath.Join(r.env.Paths.Repo, "secrets", "secrets-20990101T000000Z-1.zst.age"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := r.env.Verify(ctx, r.keys, anchor, true); err != nil || rep.OK() {
+		t.Fatalf("an object that no line names was not refused: %v", err)
+	}
+	if err := os.Remove(filepath.Join(r.env.Paths.Repo, "secrets", "secrets-20990101T000000Z-1.zst.age")); err != nil {
+		t.Fatal(err)
 	}
 	got, ignored, line := read(anchor)
 	if got != "pw1" || line.N != owner.N || ignored == 0 {
