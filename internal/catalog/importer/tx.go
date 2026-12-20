@@ -23,6 +23,7 @@ type Tx interface {
 	CatalogSources() ([]store.CatalogSource, error)
 	CatalogSourceGet(id string) (store.CatalogSource, bool, error)
 	CatalogSourceChecked(id, state string, failures int32, lastError, etag *string, success bool, contentAt *time.Time) error
+	CatalogSourceStateMove(id, from, to string) (bool, error)
 	CatalogSourceParsing(id string, sha256 []byte) (int16, error)
 	CatalogSourceParsingClear(id string) error
 	CatalogSourceEtagClear(id string) error

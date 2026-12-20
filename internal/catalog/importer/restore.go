@@ -268,7 +268,7 @@ func (c *Catalog) runOwedRestore(ctx context.Context) (bool, int64, error) {
 	if err != nil || !swapped {
 		return false, 0, err
 	}
-	c.applyAlerts(ctx, []alertOp{scopeOp(AlertRestored, sevCritical, scopeRelease, true, 0)})
+	c.applyAlerts(ctx, []alertOp{scopeOp(AlertRestored, sevCritical, scopeRelease, true, 0)}, nil)
 	if len(revs) == 0 {
 		return false, 0, nil
 	}

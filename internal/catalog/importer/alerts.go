@@ -26,8 +26,6 @@ const (
 const (
 	sevWarning  = "warning"
 	sevCritical = "critical"
-	// nrdStaleAfter is the age after which New Domains raises the stale alert (6.6: 72 h), whatever its registry max_age.
-	nrdStaleAfter = 72 * time.Hour
 )
 
 // scope is the key part of the alerts that name no source: the one build, the one release, the services as a whole. Its list is the three words.
@@ -83,10 +81,15 @@ func scopeOp(kind, sev string, sc scope, on bool, version int64) alertOp {
 	return alertOp{kind: kind, severity: sev, key: closed.NewKey(sc), params: p, on: on}
 }
 
-// applyAlerts raises or closes each alert in one transaction of its own: an alert ranks above the band of the catalogue tables (lockrank), so it never
-// shares a transaction with a write of the catalogue, and a failed alert never undoes a release.
-func (c *Catalog) applyAlerts(ctx context.Context, ops []alertOp) {
-	if len(ops) == 0 {
+// stateMove is the change of a source's state that goes with its stale alert: ok to stale when the alert is raised, stale to ok when it is closed.
+type stateMove struct{ id, from, to string }
+
+// applyAlerts raises or closes each alert, and then makes the state moves, in one transaction of its own: it never shares a transaction with a write of the
+// catalogue tables that a release makes, and a failed alert never undoes a release. The moves share the transaction of the alerts so that the `state` of a
+// source on the admin page and its alert cannot disagree for want of one commit. Alerts rank below the configuration band that catalog_sources belongs to
+// (lockrank), so every alert is written before the first move.
+func (c *Catalog) applyAlerts(ctx context.Context, ops []alertOp, moves []stateMove) {
+	if len(ops) == 0 && len(moves) == 0 {
 		return
 	}
 	_ = c.do(ctx, func(tx Tx) error {
@@ -101,12 +104,17 @@ func (c *Catalog) applyAlerts(ctx context.Context, ops []alertOp) {
 				return err
 			}
 		}
+		for _, m := range moves {
+			if _, err := tx.CatalogSourceStateMove(m.id, m.from, m.to); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
 
 func (c *Catalog) raiseBuildFailed(ctx context.Context) {
-	c.applyAlerts(ctx, []alertOp{scopeOp(AlertBuildFailed, sevCritical, scopeBuild, true, 0)})
+	c.applyAlerts(ctx, []alertOp{scopeOp(AlertBuildFailed, sevCritical, scopeBuild, true, 0)}, nil)
 }
 
 // afterRelease closes what a release ends and raises what it found (6.6): `catalog_build_failed` ends with a release, and `catalog_restored` with a
@@ -115,7 +123,7 @@ func (c *Catalog) afterRelease(ctx context.Context, out *build.Output, trigger s
 	ops := []alertOp{scopeOp(AlertBuildFailed, sevCritical, scopeBuild, false, 0)}
 	ops = append(ops, scopeOp(AlertRestored, sevCritical, scopeRelease, trigger == TriggerRestore, int64(out.Version)))
 	ops = append(ops, scopeOp(AlertCatalogFailed, sevCritical, scopeRelease, false, 0))
-	c.applyAlerts(ctx, ops)
+	c.applyAlerts(ctx, ops, nil)
 	c.syncAlerts(ctx)
 }
 
@@ -160,6 +168,7 @@ func (c *Catalog) syncAlerts(ctx context.Context) {
 		hel[r.SourceID] = true
 	}
 	var ops []alertOp
+	var moves []stateMove
 	for _, s := range sources {
 		if !isCatalogClass(s.Class) {
 			continue
@@ -174,16 +183,21 @@ func (c *Catalog) syncAlerts(ctx context.Context) {
 			if r.UpstreamTime != nil {
 				at = *r.UpstreamTime
 			}
-			limit := src.MaxAge.Std()
-			if len(src.ExpectModes) > 0 {
-				limit = nrdStaleAfter
-			}
-			if limit == 0 {
-				limit = 30 * 24 * time.Hour
-			}
-			stale = now.Sub(at) > limit
+			// The registry is the one source of the limit: its parser fills the default of 30 days and the entry of New Domains says 72 h (the registry's
+			// parse test owns both values), so no second table of ages lives here to drift from it.
+			stale = now.Sub(at) > src.MaxAge.Std()
 		}
 		ops = append(ops, subjectOp(AlertSourceStale, sevWarning, s.ID, stale, 0))
+		// The state follows the alert (5.5 row 2), but only between `ok` and `stale`: a source that is `failing` or `held` keeps that state, because a failed
+		// check or a revision waiting for a person is what the admin must see first, and the stale alert says the rest. The move is a compare-and-set, so a
+		// check that committed after the rows were read is not undone. A check that ends `ok` (a 304, an unchanged body) leaves a `stale` row `stale`
+		// (qCatalogSourceChecked), so only this sync moves it back, after a fresh revision; there is no flap in between.
+		switch {
+		case stale && s.State == stateOK:
+			moves = append(moves, stateMove{id: s.ID, from: stateOK, to: stateStale})
+		case !stale && s.State == stateStale:
+			moves = append(moves, stateMove{id: s.ID, from: stateStale, to: stateOK})
+		}
 		ops = append(ops, subjectOp(AlertChangeHeld, sevWarning, s.ID, hel[s.ID] && s.Enabled, 0))
 	}
 	var rep build.Report
@@ -201,5 +215,5 @@ func (c *Catalog) syncAlerts(ctx context.Context) {
 		ops = append(ops, subjectOp(AlertSentinel, sevWarning, f.ID, sentinel[f.ID] > 0, sentinel[f.ID]))
 	}
 	ops = append(ops, scopeOp(AlertChangeHeld, sevWarning, scopeServices, len(rep.Services.Held) > 0, int64(len(rep.Services.Held))))
-	c.applyAlerts(ctx, ops)
+	c.applyAlerts(ctx, ops, moves)
 }

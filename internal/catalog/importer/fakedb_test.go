@@ -40,6 +40,12 @@ type fakeDB struct {
 	overrides []store.CatalogOverride
 	requests  []*store.CatalogRequest
 	alerts    map[string]bool
+	// alertParams is the params of each open alert by the same key, so a test can read the count an alert carries.
+	alertParams map[string][]byte
+	// stateWrites is the state each write of a source row carried, in order, so a test can say a check never wrote `ok` over a stale row.
+	stateWrites map[string][]string
+	// raised counts each alert that was opened (an open one that is raised again counts once), so a test can see an alert that a later step closed.
+	raised map[string]int
 
 	// writes counts the rows the by-difference statements carried, so a test can say a release wrote only what changed.
 	writes map[string]int
@@ -62,7 +68,7 @@ func newFakeDB(now time.Time) *fakeDB {
 		files: map[int64][]store.CatalogFile{}, rewrites: map[int64]int{}, common: map[int64]int{}, services: map[string]store.CatalogSvc{},
 		domains: map[domainKey]store.CatalogServiceDomain{}, aliases: map[string]store.CatalogAlias{}, protected: map[string]store.CatalogListRow{},
 		denylist: map[string]store.CatalogListRow{}, noredir: map[string]store.CatalogNoRedirect{}, public: map[string]string{}, alerts: map[string]bool{},
-		writes: map[string]int{},
+		alertParams: map[string][]byte{}, stateWrites: map[string][]string{}, raised: map[string]int{}, writes: map[string]int{},
 	}
 }
 
@@ -109,6 +115,11 @@ func (t *fakeTx) CatalogSourceGet(id string) (store.CatalogSource, bool, error) 
 
 func (t *fakeTx) CatalogSourceChecked(id, state string, failures int32, lastError, etag *string, success bool, contentAt *time.Time) error {
 	s := t.d.sources[id]
+	// The store's statement keeps a `stale` row `stale` when the check says `ok` (qCatalogSourceChecked).
+	if state == stateOK && s.State == stateStale {
+		state = stateStale
+	}
+	t.d.stateWrites[id] = append(t.d.stateWrites[id], state)
 	s.State, s.Failures, s.LastError = state, failures, lastError
 	if etag != nil {
 		s.ETag = etag
@@ -123,6 +134,17 @@ func (t *fakeTx) CatalogSourceChecked(id, state string, failures int32, lastErro
 		s.LastSuccessAt = &at
 	}
 	return nil
+}
+
+// CatalogSourceStateMove is the store's compare-and-set: it writes the state and nothing else.
+func (t *fakeTx) CatalogSourceStateMove(id, from, to string) (bool, error) {
+	s, ok := t.d.sources[id]
+	if !ok || s.State != from {
+		return false, nil
+	}
+	t.d.stateWrites[id] = append(t.d.stateWrites[id], to)
+	s.State = to
+	return true, nil
 }
 
 func (t *fakeTx) CatalogSourceParsing(id string, sha []byte) (int16, error) {
@@ -627,12 +649,14 @@ func (t *fakeTx) CatalogPublicSourcesKeep(keep []string) error {
 	return nil
 }
 
-func (t *fakeTx) AlertOnce(_, kind string, key closed.Key, _ closed.Params) (bool, error) {
+func (t *fakeTx) AlertOnce(_, kind string, key closed.Key, p closed.Params) (bool, error) {
 	k := kind + "|" + key.String()
 	if t.d.alerts[k] {
 		return false, nil
 	}
 	t.d.alerts[k] = true
+	t.d.raised[k]++
+	t.d.alertParams[k] = p.JSON()
 	return true, nil
 }
 
@@ -640,6 +664,7 @@ func (t *fakeTx) WorkerAlertClose(kind string, key closed.Key) (int, error) {
 	k := kind + "|" + key.String()
 	if t.d.alerts[k] {
 		delete(t.d.alerts, k)
+		delete(t.d.alertParams, k)
 		return 1, nil
 	}
 	return 0, nil

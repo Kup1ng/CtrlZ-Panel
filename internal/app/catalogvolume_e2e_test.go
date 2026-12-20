@@ -351,6 +351,17 @@ func TestAnOfflineFiltersBundleOverTheWorkerWiringIsRefusedByTheFloorOfS11(t *te
 	if err := d.Scan(ctx, `SELECT count(*) FROM ctrlz.catalog_revisions WHERE source_id = 'nocoin' AND state = 'accepted'`, nil, &accepted); err != nil || accepted != 1 {
 		t.Fatalf("the accepted nocoin revisions: %d (%v), want 1", accepted, err)
 	}
+	// T-361 (p6-catalog 6.6): the refused build raises catalog_build_failed, critical, key `build`, once, and the release in force stays the current one.
+	// Mutation: failStaged without raiseBuildFailed (no row), a second row on every beat (count 2), a warning severity, a key other than build.
+	var open int64
+	var severity string
+	if err := d.Scan(ctx, `SELECT count(*), coalesce(max(severity::text), '') FROM ctrlz.alerts WHERE kind = 'catalog_build_failed' AND params ->> 'key' = 'build' AND resolved_at IS NULL`,
+		nil, &open, &severity); err != nil {
+		t.Fatal(err)
+	}
+	if open != 1 || severity != "critical" {
+		t.Fatalf("%d open catalog_build_failed alerts of severity %q after a refused build, want 1 critical", open, severity)
+	}
 }
 
 // T-157 (9.2), over real SQL: the admin can remove a base name from the protected list (override `protected`, op `remove`). The base protects p1 and p2;

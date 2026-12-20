@@ -57,6 +57,7 @@ const (
 	stateOK           = "ok"
 	stateFailing      = "failing"
 	stateHeld         = "held"
+	stateStale        = "stale"
 	lastErrEmpty      = "empty"
 	originOnline      = "online"
 	originBundle      = "bundle"
