@@ -46,18 +46,19 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: handlers()});
       await page.goto(`/${lang}/users`);
       const nav = page.locator("aside.sidebar");
-      // The sidebar is a React Aria Tree: its entries are rows (role "row"), not links. The label is `pointer-events: none` (the row's content div takes
-      // the pointer), so the click goes to the row, found by its label, the way the panel specs click a sidebar entry. The entry is the last of the list.
-      // Sidebar.Content is a scroll area of its own above Sidebar.Footer (the account menu), so a row scrolled to the end of the list must lie clear of the
-      // footer, with its centre taking the pointer. Three red runs (50567282512, 50580903548, 50593844539) showed the footer taking the click or the centre.
-      // The cause found in the code: the footer grew after the one scroll this test made (the account menu drew nothing until /me answered, then took
-      // about 53px), which shrinks the scroll area under a list that stays where it was. The product now keeps the footer's height from the first paint
-      // (AdminUserMenu, shell.css). The test also follows a late layout change the way a visitor's scroll does: it scrolls the row into view inside the
-      // poll, after the fonts are in, and measures after that. The comparison stays exact (no tolerance), and a failure prints every number it was made
-      // from (a bare boolean told nothing: review finding DS-1).
+      // The sidebar is a React Aria Tree: its entries are rows (role "row"), not links. The label is `pointer-events: none` (the row's content div
+      // takes the pointer), so the click goes to the row, found by its label, the way the panel specs click a sidebar entry. The entry is the last of
+      // the list. Sidebar.Content is a scroll area of its own above Sidebar.Footer (the account menu), so a row scrolled to the end of the list must
+      // lie clear of the footer, with its centre taking the pointer. Three red runs (50567282512, 50580903548, 50593844539) showed the footer taking
+      // the click or the centre. The probable cause, read from the code and to be confirmed by the numbers a red run prints: the footer grew after
+      // the one scroll this test made (the account menu drew nothing until /me answered, then took about 53px), which shrinks the scroll area under a
+      // list that stays where it was. The product now keeps the footer's height from the first paint (AdminUserMenu, shell.css). The test also
+      // follows a late layout change the way a visitor's scroll does: it scrolls the row into view inside the poll, after the fonts are in, and
+      // measures after that. The comparison stays exact (no tolerance), and a failure prints every number it was made from (a bare boolean told
+      // nothing: review finding DS-1).
       const entry = nav.locator(".sidebar__menu-item").filter({has: page.getByText(admin.nav.docs!, {exact: true})});
       await expect(entry).toBeVisible();
-      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
       const geometry = () =>
         entry.evaluate(async (row) => {
           await document.fonts.ready;

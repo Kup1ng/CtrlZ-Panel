@@ -40,6 +40,23 @@ describe("shell.css", () => {
     expect(cssWithoutComments).toMatch(new RegExp(String.raw`(^|[\s,}])\.${name}\s*[{,]`, "m"));
   });
 
+  // DS2-1: the footer under the sidebar list must not change height when `/me` answers, or the last entry slides under it. The e2e test now scrolls
+  // inside its poll and no longer sees a late shift, so this holds the guard: the placeholder and the trigger take their height from one declaration,
+  // and no other rule for either sets a height of its own.
+  it("gives the account menu's placeholder and trigger one fixed height", () => {
+    const rules = [...cssWithoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+      selectors: m[1].split(",").map((s) => s.trim()),
+      body: m[2],
+    }));
+    const height = /(^|[;\s])(block-size|height|min-block-size|max-block-size|min-height|max-height)\s*:/;
+    const shared = rules.filter((r) => r.selectors.includes(".admin-user-trigger") && r.selectors.includes(".admin-user-placeholder"));
+    expect(shared.filter((r) => /(^|[;\s])block-size\s*:/.test(r.body))).toHaveLength(1);
+    const others = rules.filter(
+      (r) => !shared.includes(r) && r.selectors.some((s) => /\.admin-user-(trigger|placeholder)(?![\w-])/.test(s)) && height.test(r.body),
+    );
+    expect(others.map((r) => r.selectors.join(", "))).toEqual([]);
+  });
+
   it("hides the logo name and the bell in the collapsed rail but never the account code", () => {
     expect(css).toMatch(/\.sidebar\[data-state="collapsed"\] \.shell-logo-name/);
     expect(css).not.toMatch(/\.sidebar\[data-state="collapsed"\][^{]*\.shell-account-code/);

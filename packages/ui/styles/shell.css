@@ -347,7 +347,12 @@
   font-weight: 500;
 }
 
+/* One line, like the name: the trigger has a fixed height, so a time that wrapped (a narrow sheet, large text) would spill out of the footer. */
 .admin-user-fresh {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: var(--text-xs);
 }
