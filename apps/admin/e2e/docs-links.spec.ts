@@ -49,29 +49,61 @@ for (const {lang, dir} of LANGS) {
       // The sidebar is a React Aria Tree: its entries are rows (role "row"), not links. The label is `pointer-events: none` (the row's content div takes
       // the pointer), so the click goes to the row, found by its label, the way the panel specs click a sidebar entry. The entry is the last of the list.
       // Sidebar.Content is a scroll area of its own above Sidebar.Footer (the account menu), so a row scrolled to the end of the list must lie clear of the
-      // footer. The first red run (50567282512) showed the footer button taking the click on Playwright's first scroll, so that is asserted here, with the
-      // geometry in the failure message, and not taken on trust. The second red run (50580903548) showed the last entry up to half a pixel below the
-      // footer (fractional rows, whole-pixel scroll offsets), so shell.css gives Sidebar.Content a 4px padding and scroll-padding at both block ends; the
-      // comparison below stays exact (no tolerance), so that room is what it guards.
+      // footer, with its centre taking the pointer. Three red runs (50567282512, 50580903548, 50593844539) showed the footer taking the click or the centre.
+      // The cause found in the code: the footer grew after the one scroll this test made (the account menu drew nothing until /me answered, then took
+      // about 53px), which shrinks the scroll area under a list that stays where it was. The product now keeps the footer's height from the first paint
+      // (AdminUserMenu, shell.css). The test also follows a late layout change the way a visitor's scroll does: it scrolls the row into view inside the
+      // poll, after the fonts are in, and measures after that. The comparison stays exact (no tolerance), and a failure prints every number it was made
+      // from (a bare boolean told nothing: review finding DS-1).
       const entry = nav.locator(".sidebar__menu-item").filter({has: page.getByText(admin.nav.docs!, {exact: true})});
       await expect(entry).toBeVisible();
-      await entry.scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.fonts.ready);
       const geometry = () =>
-        entry.evaluate((row) => {
+        entry.evaluate(async (row) => {
+          await document.fonts.ready;
+          const round = (n: number) => Math.round(n * 100) / 100;
+          // What a visitor's scroll does: bring the entry into the scroll area, honouring its scroll padding.
+          row.scrollIntoView({block: "nearest", behavior: "instant"});
           const box = row.getBoundingClientRect();
+          const scroller = row.closest(".sidebar__content");
+          const scrollBox = scroller?.getBoundingClientRect();
           const footer = row.closest("aside.sidebar")?.querySelector(".sidebar__footer")?.getBoundingClientRect();
           const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
           return {
-            rowBottom: Math.round(box.bottom),
-            footerTop: footer ? Math.round(footer.top) : null,
             clearOfFooter: footer ? box.bottom <= footer.top : false,
             takesPointer: !!hit && row.contains(hit),
+            rowTop: round(box.top),
+            rowBottom: round(box.bottom),
+            footerTop: footer ? round(footer.top) : null,
+            footerHeight: footer ? round(footer.height) : null,
+            scrollerTop: scrollBox ? round(scrollBox.top) : null,
+            scrollerBottom: scrollBox ? round(scrollBox.bottom) : null,
+            scrollTop: scroller ? round(scroller.scrollTop) : null,
+            scrollHeight: scroller ? scroller.scrollHeight : null,
+            clientHeight: scroller ? scroller.clientHeight : null,
+            direction: document.documentElement.dir,
+            fontsLoaded: document.fonts.status === "loaded",
+            atCentre: hit
+              ? {
+                  tag: hit.tagName.toLowerCase(),
+                  classes: hit.getAttribute("class"),
+                  ariaLabel: hit.getAttribute("aria-label"),
+                  insideFooter: !!hit.closest(".sidebar__footer"),
+                }
+              : null,
           };
         });
-      await expect.poll(geometry, {message: "the last sidebar entry lies above the footer and takes the pointer at its centre"}).toMatchObject({
-        clearOfFooter: true,
-        takesPointer: true,
-      });
+      // The poll's value is "clear" or the whole measurement as text: toBe prints the received value in full, where toMatchObject printed only the two
+      // booleans it was given.
+      await expect
+        .poll(
+          async () => {
+            const g = await geometry();
+            return g.clearOfFooter && g.takesPointer ? "clear" : JSON.stringify(g);
+          },
+          {message: "the last sidebar entry lies above the footer and takes the pointer at its centre"},
+        )
+        .toBe("clear");
       await entry.click();
       await expect(page).toHaveURL(new RegExp(`/${lang}/docs$`));
       await expect(page.getByRole("heading", {level: 1, name: docs.techTitle})).toBeVisible();

@@ -28,6 +28,7 @@ const classes = [
   "not-found",
   "not-found--standalone",
   "admin-user-trigger",
+  "admin-user-placeholder",
   "admin-user-text",
   "admin-user-name",
   "admin-user-fresh",

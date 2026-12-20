@@ -314,12 +314,19 @@
 /* ---- Admin user menu (WP10, spec 13) ------------------------------------ */
 
 /* The trigger is a ghost button the width of the sidebar: avatar, name, and under it the fresh-TOTP line. */
-.admin-user-trigger {
+/* The height is fixed, and the placeholder that stands in before /me answers has the same one: the footer is then the same height from the first paint
+   to the last, with or without the fresh-TOTP line (53px of content), so the scroll area of the entries above it never changes under a visitor
+   who has scrolled. */
+.admin-user-trigger,
+.admin-user-placeholder {
   inline-size: 100%;
+  block-size: calc(var(--spacing) * 13);
+}
+
+.admin-user-trigger {
   min-inline-size: 0;
   justify-content: flex-start;
   gap: calc(var(--spacing) * 2);
-  block-size: auto;
   padding-block: calc(var(--spacing) * 2);
 }
 
