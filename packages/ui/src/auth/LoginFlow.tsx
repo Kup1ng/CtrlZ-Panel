@@ -259,6 +259,10 @@ function SignInStep({state, dispatch, applyResult, onError, step, config}: Login
             {t("login.invite")}
           </Link>
         ) : null}
+        {/* The free pair of addresses needs no account, so a visitor who cannot sign in can still use it (p7 11.7). */}
+        <Link href="/free-dns" isDisabled={busy}>
+          {t("login.freeDns")}
+        </Link>
       </div>
     </AuthCard>
   );

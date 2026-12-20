@@ -70,34 +70,60 @@ for (const {lang, dir} of LANGS) {
       await expect(page.locator("body")).not.toContainText("203.0.113.53");
     });
 
-    test("route failed with no earlier answer: the state could not be read, with Retry, and neither on nor off is said; Retry reads again", async ({page, context}) => {
-      let status = 503;
-      const mock = await openAnonymous(context, {
-        "GET /public/free-dns": () => (status === 503 ? {status, body: errorBody("service_unavailable")} : {body: PAIR}),
-      });
-      await page.goto(`/${lang}/free-dns`);
-      const failed = page.getByTestId("free-dns-failed");
-      await expect(failed).toContainText(docs.freeDns.states.failed.title);
-      await expect(page.locator("body")).not.toContainText("203.0.113");
-      await expect(page.getByTestId("free-dns-off")).toHaveCount(0);
-      status = 200;
-      await failed.getByRole("button", {name: docs.freeDns.states.failed.retry}).click();
-      await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
-      expect(mock.count("GET /public/free-dns")).toBeGreaterThanOrEqual(2);
-    });
+    // Each way the route can refuse (T-558: 429 and 5xx), once with no earlier answer and once after a good one. The pair of an earlier answer is
+    // the tab's own memory and is kept; with none the page says it could not read, with Retry, and shows no address.
+    const REFUSALS = [
+      {status: 429, code: "rate_limited"},
+      {status: 503, code: "service_unavailable"},
+      {status: 500, code: "internal"},
+    ] as const;
 
-    test("a failure after a good answer keeps the addresses of this tab, and a return to the tab reads again", async ({page, context}) => {
-      let answer: {status?: number; body: unknown} = {body: PAIR};
-      const mock = await openAnonymous(context, {"GET /public/free-dns": () => answer});
+    for (const refusal of REFUSALS) {
+      test(`route ${refusal.status} with no earlier answer: the state could not be read, with Retry, and neither on nor off is said; Retry reads again`, async ({page, context}) => {
+        let failing = true;
+        const mock = await openAnonymous(context, {
+          "GET /public/free-dns": () => (failing ? {status: refusal.status, body: errorBody(refusal.code)} : {body: PAIR}),
+        });
+        await page.goto(`/${lang}/free-dns`);
+        const failed = page.getByTestId("free-dns-failed");
+        await expect(failed).toContainText(docs.freeDns.states.failed.title);
+        await expect(page.locator("body")).not.toContainText("203.0.113");
+        await expect(page.getByTestId("free-dns-off")).toHaveCount(0);
+        failing = false;
+        await failed.getByRole("button", {name: docs.freeDns.states.failed.retry}).click();
+        await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
+        expect(mock.count("GET /public/free-dns")).toBeGreaterThanOrEqual(2);
+      });
+
+      test(`route ${refusal.status} after a good answer keeps the addresses of this tab, and a return to the tab reads again`, async ({page, context}) => {
+        let answer: {status?: number; body: unknown} = {body: PAIR};
+        const mock = await openAnonymous(context, {"GET /public/free-dns": () => answer});
+        await page.goto(`/${lang}/free-dns`);
+        await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
+        answer = {status: refusal.status, body: errorBody(refusal.code)};
+        // TanStack Query v5 reads a return to the tab from visibilitychange, not from the window focus event.
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", {bubbles: true})));
+        await expect.poll(() => mock.count("GET /public/free-dns")).toBeGreaterThanOrEqual(2);
+        // Inside the five minutes of the tab's own memory the page still shows what it had.
+        await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
+        await expect(page.getByTestId("free-dns-failed")).toHaveCount(0);
+      });
+    }
+
+    // The live read (T-558): the global pair changes in the panel, and the next read of a tab that is open shows the new addresses and not the old.
+    test("a changed global pair shows the new addresses after a return to the tab, and the old ones are gone", async ({page, context}) => {
+      let answer = PAIR;
+      const mock = await openAnonymous(context, {"GET /public/free-dns": () => ({body: answer})});
       await page.goto(`/${lang}/free-dns`);
-      await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
-      answer = {status: 429, body: errorBody("rate_limited")};
-      // TanStack Query v5 reads a return to the tab from visibilitychange, not from the window focus event.
+      const addresses = page.getByTestId("free-dns-addresses");
+      await expect(addresses).toContainText("203.0.113.53");
+      answer = {enabled: true, primary_free_ip: "203.0.113.55", fallback_free_ip: "203.0.113.56"};
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", {bubbles: true})));
       await expect.poll(() => mock.count("GET /public/free-dns")).toBeGreaterThanOrEqual(2);
-      // Inside the five minutes of the tab's own memory the page still shows what it had.
-      await expect(page.getByTestId("free-dns-addresses")).toContainText("203.0.113.53");
-      await expect(page.getByTestId("free-dns-failed")).toHaveCount(0);
+      await expect(addresses).toContainText("203.0.113.55");
+      await expect(addresses).toContainText("203.0.113.56");
+      await expect(page.locator("body")).not.toContainText("203.0.113.53");
+      await expect(page.locator("body")).not.toContainText("203.0.113.54");
     });
   });
 }

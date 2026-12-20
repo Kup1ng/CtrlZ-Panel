@@ -110,6 +110,19 @@
   font-weight: 600;
 }
 
+/*
+ * The scroll area of the entries (Sidebar.Content) keeps a little room at both block ends, and scrolling to an entry honours it.
+ * Why: the layout is fractional (--spacing is 4.25px, so a row is 38.25px), while a scroll offset is a whole pixel. An entry scrolled to the
+ * end of the list therefore stopped up to half a pixel past the bottom of the scroll area, that is under the top of Sidebar.Footer (measured
+ * in 1539 heights of the shell: 739 of them, the last entry 0.48px low). Nothing is visibly cut, but the last entry did not lie clear of
+ * the footer, which a test of the geometry (apps/admin/e2e/docs-links.spec.ts) rightly refuses, and the stock sheet of HeroUI beta.11 has
+ * no room at all for the focus ring of the first and the last entry (ring 2px plus its offset), which the scroll area clips. Both are the same 4px.
+ */
+.sidebar__content {
+  padding-block: 4px;
+  scroll-padding-block: 4px;
+}
+
 /* Collapsed to the icon rail (48px): only the mark stays. */
 .sidebar[data-state="collapsed"] .shell-logo-name,
 .sidebar[data-state="collapsed"] .shell-logo-caret,
@@ -301,12 +314,19 @@
 /* ---- Admin user menu (WP10, spec 13) ------------------------------------ */
 
 /* The trigger is a ghost button the width of the sidebar: avatar, name, and under it the fresh-TOTP line. */
-.admin-user-trigger {
+/* The height is fixed, and the placeholder that stands in before /me answers has the same one: the footer is then the same height from the first paint
+   to the last, with or without the fresh-TOTP line (53px of content), so the scroll area of the entries above it never changes under a visitor
+   who has scrolled. */
+.admin-user-trigger,
+.admin-user-placeholder {
   inline-size: 100%;
+  block-size: calc(var(--spacing) * 13);
+}
+
+.admin-user-trigger {
   min-inline-size: 0;
   justify-content: flex-start;
   gap: calc(var(--spacing) * 2);
-  block-size: auto;
   padding-block: calc(var(--spacing) * 2);
 }
 
@@ -327,7 +347,12 @@
   font-weight: 500;
 }
 
+/* One line, like the name: the trigger has a fixed height, so a time that wrapped (a narrow sheet, large text) would spill out of the footer. */
 .admin-user-fresh {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: var(--text-xs);
 }

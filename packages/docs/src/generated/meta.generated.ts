@@ -337,9 +337,81 @@ export const PAGES: readonly ManifestPage[] = [
     "order": 4
   },
   {
+    "id": "add-a-node",
+    "set": "tech",
+    "section": "nodes",
+    "order": 0
+  },
+  {
+    "id": "backup",
+    "set": "tech",
+    "section": "backup-and-restore",
+    "order": 0
+  },
+  {
+    "id": "certificates",
+    "set": "tech",
+    "section": "domain-and-certificates",
+    "order": 1
+  },
+  {
+    "id": "change-the-domain",
+    "set": "tech",
+    "section": "domain-and-certificates",
+    "order": 0
+  },
+  {
+    "id": "compromise",
+    "set": "tech",
+    "section": "compromise",
+    "order": 0
+  },
+  {
+    "id": "first-login",
+    "set": "tech",
+    "section": "install",
+    "order": 1
+  },
+  {
+    "id": "growth",
+    "set": "tech",
+    "section": "growth",
+    "order": 0
+  },
+  {
+    "id": "install",
+    "set": "tech",
+    "section": "install",
+    "order": 0
+  },
+  {
+    "id": "key-rotation",
+    "set": "tech",
+    "section": "key-rotation",
+    "order": 0
+  },
+  {
     "id": "overview",
     "set": "tech",
     "section": "servers-and-ports",
+    "order": 0
+  },
+  {
+    "id": "restore",
+    "set": "tech",
+    "section": "backup-and-restore",
+    "order": 1
+  },
+  {
+    "id": "root-ceremony",
+    "set": "tech",
+    "section": "root-ceremony",
+    "order": 0
+  },
+  {
+    "id": "sms-gateways",
+    "set": "tech",
+    "section": "sms",
     "order": 0
   }
 ];
@@ -3410,6 +3482,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "ports"
       },
       {
+        "depth": 3,
+        "text": "سرور پنل",
+        "id": "panel-ports"
+      },
+      {
         "depth": 2,
         "text": "بررسی یک نود",
         "id": "check-a-node"
@@ -3430,9 +3507,1024 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "ports"
       },
       {
+        "depth": 3,
+        "text": "The panel server",
+        "id": "panel-ports"
+      },
+      {
         "depth": 2,
         "text": "Check a node",
         "id": "check-a-node"
+      }
+    ]
+  },
+  "fa/tech/install": {
+    "title": "نصب سرور پنل",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "نصب سرور پنل",
+        "id": "install"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی لازم دارید",
+        "id": "requirements"
+      },
+      {
+        "depth": 2,
+        "text": "راه کوتاه",
+        "id": "path"
+      },
+      {
+        "depth": 2,
+        "text": "کلیدهای سرور را بسازید",
+        "id": "keys"
+      },
+      {
+        "depth": 2,
+        "text": "بررسی",
+        "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "نصب",
+        "id": "install-run"
+      },
+      {
+        "depth": 2,
+        "text": "هفت گام",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "اگر رد کند",
+        "id": "refusals"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی چاپ می‌کند",
+        "id": "output"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از نصب",
+        "id": "after"
+      },
+      {
+        "depth": 2,
+        "text": "سرور تازه برای بازیابی",
+        "id": "restore-server"
+      }
+    ]
+  },
+  "en/tech/install": {
+    "title": "Install the panel server",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Install the panel server",
+        "id": "install"
+      },
+      {
+        "depth": 2,
+        "text": "What you need",
+        "id": "requirements"
+      },
+      {
+        "depth": 2,
+        "text": "The way in short",
+        "id": "path"
+      },
+      {
+        "depth": 2,
+        "text": "Make the keys of the server",
+        "id": "keys"
+      },
+      {
+        "depth": 2,
+        "text": "Check",
+        "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "Install",
+        "id": "install-run"
+      },
+      {
+        "depth": 2,
+        "text": "The seven steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "If it refuses",
+        "id": "refusals"
+      },
+      {
+        "depth": 2,
+        "text": "What it prints",
+        "id": "output"
+      },
+      {
+        "depth": 2,
+        "text": "After the install",
+        "id": "after"
+      },
+      {
+        "depth": 2,
+        "text": "A new server for a restore",
+        "id": "restore-server"
+      }
+    ]
+  },
+  "fa/tech/first-login": {
+    "title": "ادمین اول و اولین ورود",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "ادمین اول و اولین ورود",
+        "id": "first-login"
+      },
+      {
+        "depth": 2,
+        "text": "ادمین اول را بسازید",
+        "id": "bootstrap"
+      },
+      {
+        "depth": 2,
+        "text": "اولین ورود",
+        "id": "first-sign-in"
+      },
+      {
+        "depth": 2,
+        "text": "اگر گذرواژه یا برنامهٔ احراز هویت گم شد",
+        "id": "lost"
+      }
+    ]
+  },
+  "en/tech/first-login": {
+    "title": "The first admin and the first sign-in",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "The first admin and the first sign-in",
+        "id": "first-login"
+      },
+      {
+        "depth": 2,
+        "text": "Make the first admin",
+        "id": "bootstrap"
+      },
+      {
+        "depth": 2,
+        "text": "The first sign-in",
+        "id": "first-sign-in"
+      },
+      {
+        "depth": 2,
+        "text": "If a password or an authenticator is lost",
+        "id": "lost"
+      }
+    ]
+  },
+  "fa/tech/root-ceremony": {
+    "title": "ریشهٔ آفلاین",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "ریشهٔ آفلاین",
+        "id": "root-ceremony"
+      },
+      {
+        "depth": 2,
+        "text": "این فرمان‌ها کجا اجرا می‌شوند",
+        "id": "where"
+      },
+      {
+        "depth": 2,
+        "text": "ریشهٔ اول را بسازید",
+        "id": "init"
+      },
+      {
+        "depth": 2,
+        "text": "کدام فایل‌ها بیرون می‌روند",
+        "id": "files"
+      },
+      {
+        "depth": 2,
+        "text": "ریشه را بعداً عوض کنید",
+        "id": "rotate"
+      },
+      {
+        "depth": 2,
+        "text": "امضای یک بسته",
+        "id": "sign-manifest"
+      },
+      {
+        "depth": 2,
+        "text": "یک کلید اضافه",
+        "id": "keygen"
+      }
+    ]
+  },
+  "en/tech/root-ceremony": {
+    "title": "The offline root",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "The offline root",
+        "id": "root-ceremony"
+      },
+      {
+        "depth": 2,
+        "text": "Where these commands run",
+        "id": "where"
+      },
+      {
+        "depth": 2,
+        "text": "Make the first root",
+        "id": "init"
+      },
+      {
+        "depth": 2,
+        "text": "Which files leave",
+        "id": "files"
+      },
+      {
+        "depth": 2,
+        "text": "Change the root later",
+        "id": "rotate"
+      },
+      {
+        "depth": 2,
+        "text": "Sign a bundle",
+        "id": "sign-manifest"
+      },
+      {
+        "depth": 2,
+        "text": "One extra key",
+        "id": "keygen"
+      }
+    ]
+  },
+  "fa/tech/add-a-node": {
+    "title": "افزودن نود",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "افزودن نود",
+        "id": "add-a-node"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی لازم دارید",
+        "id": "needs"
+      },
+      {
+        "depth": 2,
+        "text": "فرمان نصب را بسازید",
+        "id": "command"
+      },
+      {
+        "depth": 2,
+        "text": "تایید و تصویب",
+        "id": "confirm"
+      },
+      {
+        "depth": 2,
+        "text": "چهار جایگاه",
+        "id": "slots"
+      },
+      {
+        "depth": 2,
+        "text": "جفت سراسری",
+        "id": "pair"
+      },
+      {
+        "depth": 2,
+        "text": "کنار گذاشتن، جابه‌جایی، لو رفتن",
+        "id": "runbook"
+      }
+    ]
+  },
+  "en/tech/add-a-node": {
+    "title": "Add a node",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Add a node",
+        "id": "add-a-node"
+      },
+      {
+        "depth": 2,
+        "text": "What you need",
+        "id": "needs"
+      },
+      {
+        "depth": 2,
+        "text": "Make the install command",
+        "id": "command"
+      },
+      {
+        "depth": 2,
+        "text": "Confirm and approve",
+        "id": "confirm"
+      },
+      {
+        "depth": 2,
+        "text": "The four slots",
+        "id": "slots"
+      },
+      {
+        "depth": 2,
+        "text": "The global pair",
+        "id": "pair"
+      },
+      {
+        "depth": 2,
+        "text": "Retire, move, compromise",
+        "id": "runbook"
+      }
+    ]
+  },
+  "fa/tech/change-the-domain": {
+    "title": "عوض کردن دامنه",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "عوض کردن دامنه",
+        "id": "change-the-domain"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی را می‌شود عوض کرد",
+        "id": "fields"
+      },
+      {
+        "depth": 2,
+        "text": "تغییر را ذخیره کنید",
+        "id": "save"
+      },
+      {
+        "depth": 2,
+        "text": "روی سرور اعمالش کنید",
+        "id": "apply"
+      },
+      {
+        "depth": 2,
+        "text": "گام روزانهٔ گواهی",
+        "id": "timer"
+      }
+    ]
+  },
+  "en/tech/change-the-domain": {
+    "title": "Change the domain",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Change the domain",
+        "id": "change-the-domain"
+      },
+      {
+        "depth": 2,
+        "text": "What you can change",
+        "id": "fields"
+      },
+      {
+        "depth": 2,
+        "text": "Save the change",
+        "id": "save"
+      },
+      {
+        "depth": 2,
+        "text": "Apply it on the server",
+        "id": "apply"
+      },
+      {
+        "depth": 2,
+        "text": "The daily certificate step",
+        "id": "timer"
+      }
+    ]
+  },
+  "fa/tech/certificates": {
+    "title": "گواهی‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "گواهی‌ها",
+        "id": "certificates"
+      },
+      {
+        "depth": 2,
+        "text": "چهار کارت",
+        "id": "cards"
+      },
+      {
+        "depth": 2,
+        "text": "حالت‌ها",
+        "id": "states"
+      },
+      {
+        "depth": 2,
+        "text": "چه کارهایی می‌شود کرد",
+        "id": "actions"
+      },
+      {
+        "depth": 2,
+        "text": "مرجع‌های خصوصی",
+        "id": "private-ca"
+      },
+      {
+        "depth": 2,
+        "text": "حساب‌های ACME",
+        "id": "acme"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از آپلود",
+        "id": "after-upload"
+      }
+    ]
+  },
+  "en/tech/certificates": {
+    "title": "Certificates",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Certificates",
+        "id": "certificates"
+      },
+      {
+        "depth": 2,
+        "text": "The four cards",
+        "id": "cards"
+      },
+      {
+        "depth": 2,
+        "text": "The states",
+        "id": "states"
+      },
+      {
+        "depth": 2,
+        "text": "What you can do",
+        "id": "actions"
+      },
+      {
+        "depth": 2,
+        "text": "The private CAs",
+        "id": "private-ca"
+      },
+      {
+        "depth": 2,
+        "text": "ACME accounts",
+        "id": "acme"
+      },
+      {
+        "depth": 2,
+        "text": "After an upload",
+        "id": "after-upload"
+      }
+    ]
+  },
+  "fa/tech/sms-gateways": {
+    "title": "درگاه‌های پیامک",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "درگاه‌های پیامک",
+        "id": "sms-gateways"
+      },
+      {
+        "depth": 2,
+        "text": "پنج زبانه",
+        "id": "tabs"
+      },
+      {
+        "depth": 2,
+        "text": "اعتبارنامه کنسول می‌خواهد",
+        "id": "credentials"
+      },
+      {
+        "depth": 2,
+        "text": "مسیریابی",
+        "id": "routing"
+      },
+      {
+        "depth": 2,
+        "text": "متن‌ها",
+        "id": "texts"
+      },
+      {
+        "depth": 2,
+        "text": "اگر کلید اعتبارنامه‌ها گم شد",
+        "id": "lost-key"
+      }
+    ]
+  },
+  "en/tech/sms-gateways": {
+    "title": "SMS gateways",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "SMS gateways",
+        "id": "sms-gateways"
+      },
+      {
+        "depth": 2,
+        "text": "The five tabs",
+        "id": "tabs"
+      },
+      {
+        "depth": 2,
+        "text": "Credentials need the console",
+        "id": "credentials"
+      },
+      {
+        "depth": 2,
+        "text": "Routing",
+        "id": "routing"
+      },
+      {
+        "depth": 2,
+        "text": "The texts",
+        "id": "texts"
+      },
+      {
+        "depth": 2,
+        "text": "If the key of the credentials is lost",
+        "id": "lost-key"
+      }
+    ]
+  },
+  "fa/tech/backup": {
+    "title": "بکاپ‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "بکاپ‌ها",
+        "id": "backup"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی ذخیره می‌شود",
+        "id": "what"
+      },
+      {
+        "depth": 2,
+        "text": "چطور نگه داشته می‌شود",
+        "id": "how"
+      },
+      {
+        "depth": 2,
+        "text": "هویت‌ها را آفلاین بسازید",
+        "id": "keygen"
+      },
+      {
+        "depth": 2,
+        "text": "بکاپ‌گیری را شروع کنید",
+        "id": "init"
+      },
+      {
+        "depth": 2,
+        "text": "اجراها",
+        "id": "runs"
+      },
+      {
+        "depth": 2,
+        "text": "بکاپ‌ها را بسنجید",
+        "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "صفحهٔ بکاپ و هشدارهایش",
+        "id": "page"
+      },
+      {
+        "depth": 2,
+        "text": "تا کی نگه داشته می‌شود",
+        "id": "retention"
+      }
+    ]
+  },
+  "en/tech/backup": {
+    "title": "Backups",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Backups",
+        "id": "backup"
+      },
+      {
+        "depth": 2,
+        "text": "What is saved",
+        "id": "what"
+      },
+      {
+        "depth": 2,
+        "text": "How it is kept",
+        "id": "how"
+      },
+      {
+        "depth": 2,
+        "text": "Make the identities offline",
+        "id": "keygen"
+      },
+      {
+        "depth": 2,
+        "text": "Start the backups",
+        "id": "init"
+      },
+      {
+        "depth": 2,
+        "text": "The runs",
+        "id": "runs"
+      },
+      {
+        "depth": 2,
+        "text": "Check the backups",
+        "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "The Backup page and its alerts",
+        "id": "page"
+      },
+      {
+        "depth": 2,
+        "text": "How long it is kept",
+        "id": "retention"
+      }
+    ]
+  },
+  "fa/tech/restore": {
+    "title": "بازیابی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "بازیابی",
+        "id": "restore"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی لازم دارید",
+        "id": "before"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع این‌ها را بدانید",
+        "id": "limits"
+      },
+      {
+        "depth": 2,
+        "text": "همه‌چیز را بازیابی کنید",
+        "id": "full"
+      },
+      {
+        "depth": 3,
+        "text": "ده گام",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی بازیابی نمی‌شود",
+        "id": "facts"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از بازیابی",
+        "id": "after"
+      },
+      {
+        "depth": 2,
+        "text": "اگر وسط کار ایستاد",
+        "id": "stop"
+      },
+      {
+        "depth": 2,
+        "text": "بازیابی یک حساب",
+        "id": "tenant"
+      }
+    ]
+  },
+  "en/tech/restore": {
+    "title": "Restore",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Restore",
+        "id": "restore"
+      },
+      {
+        "depth": 2,
+        "text": "What you need",
+        "id": "before"
+      },
+      {
+        "depth": 2,
+        "text": "Limits to know first",
+        "id": "limits"
+      },
+      {
+        "depth": 2,
+        "text": "Restore everything",
+        "id": "full"
+      },
+      {
+        "depth": 3,
+        "text": "The ten steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "What a restore does not bring back",
+        "id": "facts"
+      },
+      {
+        "depth": 2,
+        "text": "After a restore",
+        "id": "after"
+      },
+      {
+        "depth": 2,
+        "text": "If it stops",
+        "id": "stop"
+      },
+      {
+        "depth": 2,
+        "text": "Restore one account",
+        "id": "tenant"
+      }
+    ]
+  },
+  "fa/tech/key-rotation": {
+    "title": "عوض کردن کلیدها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "عوض کردن کلیدها",
+        "id": "key-rotation"
+      },
+      {
+        "depth": 2,
+        "text": "کلیدها در یک نگاه",
+        "id": "overview"
+      },
+      {
+        "depth": 2,
+        "text": "کلید policy",
+        "id": "policy"
+      },
+      {
+        "depth": 2,
+        "text": "کلید catalog",
+        "id": "catalog"
+      },
+      {
+        "depth": 2,
+        "text": "کلیدهای بکاپ",
+        "id": "backup-keys"
+      },
+      {
+        "depth": 2,
+        "text": "کلیدهای دامنه",
+        "id": "domain-keys"
+      },
+      {
+        "depth": 2,
+        "text": "کلید صف هاب",
+        "id": "spool"
+      },
+      {
+        "depth": 2,
+        "text": "هنوز در دسترس نیست",
+        "id": "not-yet"
+      }
+    ]
+  },
+  "en/tech/key-rotation": {
+    "title": "Rotating keys",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Rotating keys",
+        "id": "key-rotation"
+      },
+      {
+        "depth": 2,
+        "text": "The keys at a glance",
+        "id": "overview"
+      },
+      {
+        "depth": 2,
+        "text": "The policy key",
+        "id": "policy"
+      },
+      {
+        "depth": 2,
+        "text": "The catalog key",
+        "id": "catalog"
+      },
+      {
+        "depth": 2,
+        "text": "The backup keys",
+        "id": "backup-keys"
+      },
+      {
+        "depth": 2,
+        "text": "The domain keys",
+        "id": "domain-keys"
+      },
+      {
+        "depth": 2,
+        "text": "The hub spool key",
+        "id": "spool"
+      },
+      {
+        "depth": 2,
+        "text": "Not yet available",
+        "id": "not-yet"
+      }
+    ]
+  },
+  "fa/tech/compromise": {
+    "title": "اگر کلید یا سروری گم شد",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "اگر کلید یا سروری گم شد",
+        "id": "compromise"
+      },
+      {
+        "depth": 2,
+        "text": "مورد خود را پیدا کنید",
+        "id": "cases"
+      },
+      {
+        "depth": 2,
+        "text": "نود دزدیده‌شده",
+        "id": "node"
+      },
+      {
+        "depth": 2,
+        "text": "کلید policy لو رفته",
+        "id": "policy-key"
+      },
+      {
+        "depth": 2,
+        "text": "کلید گم‌شدهٔ یک دامنه",
+        "id": "domain-key"
+      },
+      {
+        "depth": 2,
+        "text": "ریشهٔ کلیدها گم شد",
+        "id": "kek-root"
+      },
+      {
+        "depth": 2,
+        "text": "گذرواژه یا برنامهٔ احراز هویت گم‌شدهٔ ادمین",
+        "id": "admin"
+      },
+      {
+        "depth": 2,
+        "text": "سرور پنل گم یا دزدیده شد",
+        "id": "server"
+      },
+      {
+        "depth": 2,
+        "text": "هنوز در دسترس نیست",
+        "id": "not-yet"
+      }
+    ]
+  },
+  "en/tech/compromise": {
+    "title": "If a key or a server is lost",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "If a key or a server is lost",
+        "id": "compromise"
+      },
+      {
+        "depth": 2,
+        "text": "Find your case",
+        "id": "cases"
+      },
+      {
+        "depth": 2,
+        "text": "A stolen node",
+        "id": "node"
+      },
+      {
+        "depth": 2,
+        "text": "A leaked policy key",
+        "id": "policy-key"
+      },
+      {
+        "depth": 2,
+        "text": "A lost domain key",
+        "id": "domain-key"
+      },
+      {
+        "depth": 2,
+        "text": "A lost kek_root",
+        "id": "kek-root"
+      },
+      {
+        "depth": 2,
+        "text": "A lost admin password or authenticator",
+        "id": "admin"
+      },
+      {
+        "depth": 2,
+        "text": "A lost or stolen panel server",
+        "id": "server"
+      },
+      {
+        "depth": 2,
+        "text": "Not yet available",
+        "id": "not-yet"
+      }
+    ]
+  },
+  "fa/tech/growth": {
+    "title": "مسیر رشد",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "مسیر رشد",
+        "id": "growth"
+      },
+      {
+        "depth": 2,
+        "text": "سه مرحله",
+        "id": "stages"
+      },
+      {
+        "depth": 2,
+        "text": "مرحلهٔ 1: یک سرور",
+        "id": "stage-1"
+      },
+      {
+        "depth": 2,
+        "text": "مرحلهٔ 2: پایگاه‌های داده روی سروری دیگر",
+        "id": "stage-2"
+      },
+      {
+        "depth": 2,
+        "text": "مرحلهٔ 3: شارد و بیش از یک هاب",
+        "id": "stage-3"
+      },
+      {
+        "depth": 3,
+        "text": "تحلیل",
+        "id": "analytics"
+      },
+      {
+        "depth": 3,
+        "text": "بیش از یک هاب",
+        "id": "hubs"
+      }
+    ]
+  },
+  "en/tech/growth": {
+    "title": "Growth path",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Growth path",
+        "id": "growth"
+      },
+      {
+        "depth": 2,
+        "text": "The three stages",
+        "id": "stages"
+      },
+      {
+        "depth": 2,
+        "text": "Stage 1: one server",
+        "id": "stage-1"
+      },
+      {
+        "depth": 2,
+        "text": "Stage 2: the databases on another server",
+        "id": "stage-2"
+      },
+      {
+        "depth": 2,
+        "text": "Stage 3: shards and more than one hub",
+        "id": "stage-3"
+      },
+      {
+        "depth": 3,
+        "text": "Analytics",
+        "id": "analytics"
+      },
+      {
+        "depth": 3,
+        "text": "More than one hub",
+        "id": "hubs"
       }
     ]
   }

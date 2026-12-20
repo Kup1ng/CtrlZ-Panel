@@ -15,6 +15,7 @@ import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {TechDocLink} from "../shared/TechDocLink.tsx";
 import {CertUploadDialog} from "../domain/CertUploadDialog.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry, restoreFocusLater} from "../shared/restoreFocus.ts";
@@ -58,6 +59,7 @@ export function CertificatesPage() {
         subtitle={t("pages.certificates.subtitle")}
         actions={[{id: "acme", label: t("acme.open"), icon: "settings", direct: true, onAction: () => acme.open(ACME_DIALOG)}]}
       />
+      <TechDocLink id="certificates" />
       <OpsAlerts kinds={CERT_ALERT_KINDS} testId="cert-alerts" />
       {domain.isPending || certs.isPending ? <ListSkeleton label={t("certs.loading")} rows={3} /> : null}
       {!ready && !domain.isPending && !certs.isPending ? <SectionError error={domain.error ?? certs.error} onRetry={keepRetry(() => Promise.all([domain.refetch(), certs.refetch()]))} /> : null}

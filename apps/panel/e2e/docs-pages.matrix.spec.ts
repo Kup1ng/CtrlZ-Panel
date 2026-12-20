@@ -1,5 +1,8 @@
 import {expectAccessible} from "@ctrlz/ui/testing/axe.ts";
 import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
+import {readFileSync} from "node:fs";
+import path from "node:path";
+
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
@@ -15,11 +18,27 @@ import {openProfiles} from "./profiles-support.ts";
 const PAGES = [
   {name: "docs-index", path: "/docs"},
   {name: "docs-guide-welcome", path: "/docs/guide/welcome"},
+  // The pages of 11.1 that carry the new links to the Free DNS page, one platform page with its steps, and a page with tables.
+  {name: "docs-guide-quick-start", path: "/docs/guide/quick-start"},
+  {name: "docs-guide-free-dns", path: "/docs/guide/free-dns"},
+  {name: "docs-guide-protocols", path: "/docs/guide/protocols"},
+  {name: "docs-guide-choose-a-setup", path: "/docs/guide/choose-a-setup"},
+  {name: "docs-guide-windows", path: "/docs/guide/windows"},
+  {name: "docs-guide-router", path: "/docs/guide/router"},
+  {name: "docs-guide-plain-dns-identity", path: "/docs/guide/plain-dns-identity"},
 ];
 
-for (const page_ of PAGES) {
+// Every other page of the guide in the manifest (T-452: every page passes axe in both languages and themes, 11.6), so a page added later is covered
+// with no edit here. The twelve projects run the pages above. These pages, about forty, run in the four desktop projects (both languages and both
+// themes) and in the two light phone projects, where a long line of code or a wide table overflows first.
+const MANIFEST = JSON.parse(readFileSync(path.resolve(__dirname, "../../../content/manifest.json"), "utf8")) as {id: string; set: string; platform?: string}[];
+const NAMED = new Set(PAGES.map((p) => p.path));
+const REST = MANIFEST.filter((entry) => entry.set === "guide" && !NAMED.has(`/docs/guide/${entry.id}`)).map((entry) => ({name: `docs-guide-${entry.id}`, path: `/docs/guide/${entry.id}`, spread: true}));
+
+for (const page_ of [...PAGES.map((p) => ({...p, spread: false})), ...REST]) {
   test(`${page_.name}: language, direction, theme, no overflow, accessible`, async ({page, context, baseURL, matrix}) => {
     expect(matrix, "this spec runs only in the 12 matrix projects").not.toBeNull();
+    test.skip(page_.spread && !(matrix!.width === 1280 || (matrix!.width === 375 && matrix!.theme === "light")), "the other pages run in six of the twelve projects");
     await openProfiles(context, baseURL, {theme: matrix!.theme});
     const response = await page.goto(`/${matrix!.lang}${page_.path}`);
     await expect(page.getByRole("heading", {level: 1}).first()).toBeVisible();
@@ -59,4 +78,28 @@ test("the guide page shows the heading anchors and a contents block that links t
   const href = await first.getAttribute("href");
   expect(href).toMatch(/^#[a-z0-9-]+$/);
   await expect(page.locator(href!)).toBeAttached();
+});
+
+// T-455: the guide page of a platform draws the steps of the wizard's own file for that platform, so the two cannot say different things. One list
+// per version of the file, with the number of steps the file has once the verification step (which belongs to the wizard) is left out.
+type WizardFile = {versions: {id: string; steps: {verify?: boolean}[]}[]};
+const PLATFORM_PAGES = MANIFEST.filter((entry) => entry.set === "guide" && entry.platform);
+
+test("T-455: each platform page shows, for every version, the steps of the wizard file of that platform", async ({page, context, baseURL, matrix}) => {
+  // 14 pages, each a full load in one test: a slow dev-server load in a narrow or dark project must not end the case on the default 60 s.
+  test.setTimeout(180_000);
+  expect(matrix).not.toBeNull();
+  expect(PLATFORM_PAGES.length).toBeGreaterThan(0);
+  await openProfiles(context, baseURL, {theme: matrix!.theme});
+  for (const entry of PLATFORM_PAGES) {
+    const file = JSON.parse(
+      readFileSync(path.resolve(__dirname, `../../../packages/ui/src/setup/content/${matrix!.lang}/${entry.platform}.json`), "utf8"),
+    ) as WizardFile;
+    await page.goto(`/${matrix!.lang}/docs/guide/${entry.id}`);
+    for (const version of file.versions) {
+      const block = page.locator(`[data-docs-setup="${entry.platform}"][data-docs-setup-version="${version.id}"]`);
+      await expect(block, `${entry.id} ${version.id}`).toBeVisible();
+      await expect(block.locator("[data-docs-steps]")).toHaveAttribute("data-docs-steps", String(version.steps.filter((step) => !step.verify).length));
+    }
+  }
 });

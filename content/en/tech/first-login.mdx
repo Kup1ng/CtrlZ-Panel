@@ -1,0 +1,69 @@
+# The first admin and the first sign-in \{#first-login\}
+
+A new panel has no admin. This page says how the first one is made, how it signs in, and what to do when it loses the password or the authenticator.
+
+## Make the first admin \{#bootstrap\}
+
+The install is meant to make the first admin in its last step, with the command `ctrlz-admin bootstrap`. At this release it cannot: step 7 runs the command with no username and no input, so the command cannot ask for one, and the install ends with exit code 1 and the message "the first admin was not created". Steps 1 to 6 are done, and running the install again fails the same way. Make the first admin by hand, as below. See [Install the panel server](/docs/tech/install).
+
+The tool `ctrlz-admin` is not on the host. It is in the admin container. The command below makes a private folder that only root can read, runs the tool in a one-off admin container that sees only that folder, and reads the file. Run it on the panel server. `owner` is an example name.
+
+```
+cd /opt/ctrlz/current/deploy/compose
+sudo install -d -m 700 -o 65532 -g 65532 /run/ctrlz-otp
+sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env \
+  run --rm --no-deps -T -v /run/ctrlz-otp:/out admin \
+  ctrlz-admin bootstrap --username owner --out-file /out/otp
+sudo cat /run/ctrlz-otp/otp
+sudo rm -rf /run/ctrlz-otp
+```
+
+- `--username` is the admin's name: 1 to 64 characters, with no spaces and no control characters. Without it the command asks `username:` on standard input, and that is what the install cannot give.
+- `--out-file` is required. It must be a new file, and its path is a path inside the container, here the folder you made. The command makes the file with mode 0600 and refuses one that exists. The one-time password goes there and nowhere else: the tool never prints it and never logs it.
+- It refuses when an admin exists already, with the message "an admin already exists", and makes no new password.
+- `cat` shows the password on your own terminal. Use it once, and let the last line remove the folder.
+
+A later release is meant to run this in step 7 and to leave the password in `/etc/ctrlz/bootstrap-password`. Until then that file does not exist.
+
+## The first sign-in \{#first-sign-in\}
+
+<Steps>
+
+1. Open the admin address, the host you gave with `--admin-host`. You land on the [sign-in page](/login).
+2. Type the username and the one-time password. Leave the authenticator field empty this first time.
+3. The page "Set up your account" opens. In the Password step, type the one-time password once more, then a new password of at least 14 characters. The one-time password works for 24 hours.
+4. In the Authenticator step, scan the QR code with an authenticator app, or type the key into it. Type the six-digit code the app shows, then press Turn on.
+5. The last page says you are all set. Go on to Users.
+
+</Steps>
+
+<Note>
+  An admin has no recovery codes. If the authenticator is lost, the person who runs the server resets it, as the next part says.
+</Note>
+
+## If a password or an authenticator is lost \{#lost\}
+
+These commands run in the admin container of the panel, on the panel server, from the compose folder of the release. A command that gives out a one-time password needs a folder the container can write, so it runs in a one-off container with a private folder, as the first admin does. Make the folder first (the first two lines of the command above) and remove it after you read the file.
+
+```
+sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env \
+  run --rm --no-deps -T -v /run/ctrlz-otp:/out admin \
+  ctrlz-admin reset-password --user X --out-file /out/otp
+```
+
+`unlock` writes no file, so it runs in the admin container that is already up:
+
+```
+sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env \
+  exec -T admin ctrlz-admin unlock --user X
+```
+
+- `reset-password --user X --out-file PATH` gives that admin a new one-time password, valid 24 hours, in the new file at PATH (mode 0600). The old password stops working, every session of that admin ends, and the login lock is cleared.
+- `reset-totp --user X --out-file PATH` does the same and also forgets the authenticator, so the next sign-in goes through the setup again. Run it in the same form as `reset-password`.
+- `unlock --user X` clears the login lock of that admin and changes nothing else.
+
+An account of a customer that is locked out is cleared on the host, not in the admin container. The command writes a note to the audit log first, and stops if it cannot.
+
+```
+sudo ctrlz unlock-user TENANT-ID
+```

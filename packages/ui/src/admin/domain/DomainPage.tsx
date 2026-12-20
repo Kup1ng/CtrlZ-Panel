@@ -6,6 +6,7 @@ import {useTranslations} from "next-intl";
 
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {TechDocLink} from "../shared/TechDocLink.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {CertificatesSection} from "./CertificatesSection.tsx";
@@ -22,6 +23,7 @@ export function DomainPage() {
   return (
     <>
       <PageHeader icon="domain" title={t("pages.domain.title")} subtitle={t("pages.domain.subtitle")} />
+      <TechDocLink id="change-the-domain" />
       <div className="flex flex-col gap-8">
         {domain.isPending ? (
           <div role="status" aria-busy="true" aria-label={t("domain.loadingLabel")} className="flex flex-col gap-4">

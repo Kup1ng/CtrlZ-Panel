@@ -2,6 +2,7 @@
 
 import {Tabs} from "@heroui/react";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {TechDocLink} from "../shared/TechDocLink.tsx";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
@@ -26,6 +27,7 @@ export function SmsPage() {
   return (
     <>
       <PageHeader icon="sms" title={t("pages.sms.title")} subtitle={t("pages.sms.subtitle")} />
+      <TechDocLink id="sms-gateways" />
       <SmsAlerts />
       <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as TabId)} className="w-full">
         <Tabs.ListContainer className="overflow-x-auto">

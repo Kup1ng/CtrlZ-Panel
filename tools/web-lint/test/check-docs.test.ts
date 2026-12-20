@@ -1,3 +1,6 @@
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+
 import {describe, expect, it} from "vitest";
 
 import {checkDocs, checkSource, checkSvg, clientRuleProblems, linkProblems, textProblems} from "../check-docs.mjs";
@@ -13,6 +16,8 @@ const LICENCES = {"dns-path": {licence: "own"}};
 
 const page = (...parts: string[]) => parts.join("\n\n") + "\n";
 const check = (source: string) => checkSource(source, {file: "p.mdx", images: IMAGES, licences: LICENCES});
+const FENCE = "`".repeat(3);
+const fenced = (line: string) => [FENCE, line, FENCE].join("\n");
 const GOOD = page(h(1, "Title", "title"), "Some words of the page.", h(2, "Part", "part"), "More words and a [link](/profiles).");
 
 describe("a page that follows every rule", () => {
@@ -81,6 +86,12 @@ describe("what a page may not contain", () => {
     ["a step that puts the fallback first", page(h(1, "T", "t"), "<Steps>\n\n1. Enter the fallback address first, then the main address\n2. Done\n\n</Steps>"), /fallback address is named before/],
     ["inline code that turns the check off", page(h(1, "T", "t"), "Run `curl --insecure https://dns.example.test` to try."), /certificate check/],
     ["a paragraph that sets Private DNS to opportunistic", page(h(1, "T", "t"), "Set Private DNS to opportunistic and go on."), /private DNS mode/],
+    ["a sample with Windows AllowFallbackToUdp true", page(h(1, "T", "t"), fenced("Add-DnsClientDohServerAddress -ServerAddress 192.0.2.53 -AllowFallbackToUdp $True")), /AllowFallbackToUdp/],
+    ["a Code sample with DnsOverHttpsMode automatic", page(h(1, "T", "t"), '<Code text="DnsOverHttpsMode = automatic" />'), /DnsOverHttpsMode/],
+    ["a sample with Firefox network.trr.mode 2", page(h(1, "T", "t"), fenced("user_pref(\"network.trr.mode\", 2);")), /network.trr.mode/],
+    ["a sample with a Firefox policy that has Fallback true", page(h(1, "T", "t"), fenced("\"Fallback\": true")), /Fallback true/],
+    ["a sentence that tells the reader to choose Increased Protection", page(h(1, "T", "t"), "Choose Increased Protection in the Firefox settings."), /Increased Protection/],
+    ["a Values that names dns2 before dns1", page(h(1, "T", "t"), '<Values keys="dns2 dns1" />'), /dns2 before dns1/],
     ["MDX that does not parse", page(h(1, "T", "t"), "<Note>Words"), /does not read it/],
   ];
   it.each(refused)("refuses %s", (_name, source, finding) => {
@@ -114,6 +125,28 @@ describe("clientRuleProblems (SC 8a.8)", () => {
   });
   it("lets through the strict mode and the main address first", () => {
     for (const text of ["DNSOverTLS=yes", "main address, then the fallback address", "DNS1 then DNS2"]) expect(clientRuleProblems(text, "w"), text).toEqual([]);
+  });
+});
+
+describe("clientRuleProblems, the Never column of the client table (SC 8a.8)", () => {
+  const never = [
+    "Add-DnsClientDohServerAddress -ServerAddress 192.0.2.53 -AllowFallbackToUdp $True",
+    '"DnsOverHttpsMode": "automatic"',
+    'user_pref("network.trr.mode", 2);',
+    "network.trr.mode = 1",
+    '"Fallback": true',
+  ];
+  const strict = ["-AllowFallbackToUdp $False", '"DnsOverHttpsMode": "secure"', "network.trr.mode = 3", '"Fallback": false', "network.trr.mode = 12"];
+  it("refuses each setting in a sample, whatever the words around it", () => {
+    for (const text of never) expect(clientRuleProblems(text, "w"), text).not.toEqual([]);
+    // Prose is judged by sentence: a setting name holds full stops, and they do not end the sentence.
+    expect(clientRuleProblems("Set network.trr.mode = 2. Then go on.", "w", {prose: true})).not.toEqual([]);
+  });
+  it("lets through the strict value of each, and a sentence that only warns against the setting", () => {
+    for (const text of strict) expect(clientRuleProblems(text, "w"), text).toEqual([]);
+    for (const text of ["Never set network.trr.mode to 2. Use 3.", "Do not choose Increased Protection.", "Do not use -AllowFallbackToUdp $True here."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).toEqual([]);
+    }
   });
 });
 
@@ -243,6 +276,36 @@ describe("checkSvg", () => {
     ]) {
       expect(checkSvg("a.svg", bad), bad).not.toEqual([]);
     }
+  });
+});
+
+// p7 11.1: the technical set also ships as plain files (internal/release/panel.go), so a person with a terminal and no admin app yet reads the source of
+// install and first-login. The commands must sit in fenced blocks, each on its own lines, with no tag or heading escape inside them; a tag stands on a line of its own.
+describe("the technical pages read as plain text", () => {
+  const TAG = /<\/?(?:Note|Warning|Steps|Tech|Code|Values|Figure|SetupSteps)\b/;
+  const ALONE = /^<\/?(?:Note|Warning|Steps)>$/;
+  const cases = ["install", "first-login"].flatMap((id) => ["fa", "en"].map((lang) => [lang, id] as const));
+  it.each(cases)("%s/%s keeps the commands on lines of their own", (lang, id) => {
+    const lines = readFileSync(join(import.meta.dirname, "../../..", "content", lang, "tech", `${id}.mdx`), "utf8").split(/\r?\n/);
+    let fenced = false;
+    let blocks = 0;
+    for (const [index, line] of lines.entries()) {
+      const where = `${lang}/${id}:${index + 1}`;
+      if (line.startsWith("```")) {
+        fenced = !fenced;
+        if (fenced) blocks += 1;
+        continue;
+      }
+      if (fenced) {
+        expect(TAG.test(line) || line.includes("\\{#"), `${where}: a tag or a heading escape inside a command block`).toBe(false);
+      } else {
+        // A tag shares its line with nothing, and a command never starts a line of prose.
+        if (TAG.test(line) && !line.startsWith("<Figure")) expect(ALONE.test(line.trim()), `${where}: a tag with text on its line`).toBe(true);
+        expect(/^\s*sudo\s/.test(line), `${where}: a command outside a fenced block`).toBe(false);
+      }
+    }
+    expect(fenced, `${lang}/${id}: a fenced block is never closed`).toBe(false);
+    expect(blocks, `${lang}/${id}: no command block`).toBeGreaterThan(0);
   });
 });
 

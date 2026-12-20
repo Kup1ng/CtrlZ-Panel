@@ -9,6 +9,7 @@ import {useTranslations} from "next-intl";
 import {Tech} from "../../data/Tech.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {TechDocLink} from "../shared/TechDocLink.tsx";
 import {Facts, NodeCard, NotReported} from "../nodes/NodeCard.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 import {HostCommands} from "../shared/HostCommands.tsx";
@@ -26,6 +27,8 @@ export function BackupPage() {
   return (
     <>
       <PageHeader icon="audit" title={t("backup.title")} subtitle={t("backup.subtitle")} />
+      <TechDocLink id="backup" />
+      <TechDocLink id="restore" />
       {backup.isPending ? (
         <BlockSkeleton height="h-64" />
       ) : !backup.data ? (

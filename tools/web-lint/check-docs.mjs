@@ -12,7 +12,8 @@
 // - A link goes to a place on the same page, or to a path of the app (a page of the set, or a route that exists). An image is a `<Figure>` of
 //   content/images with a licence entry, an alternative text, and an SVG that holds no script and no address.
 // - Every heading has an explicit id, ids are unique in a page, and there is one level-one heading, first.
-// - SC 8a.8 over every sample and step: the main address before the fallback, no check turned off, no plain-text fallback.
+// - SC 8a.8 over every sample and step: the main address before the fallback, no check turned off, no plain-text fallback, and none of the settings
+//   of the Never column (Windows AllowFallbackToUdp, Chrome DnsOverHttpsMode automatic, Firefox trr.mode 1 or 2 or a policy with Fallback true).
 // - The two languages have the same pages, the same heading ids, the same number of steps and samples, the same figures and platforms.
 // - Every platform of the wizard has a guide page in both languages, and every platform page shows a wizard file (`platform-sync`).
 import {existsSync, readdirSync, readFileSync} from "node:fs";
@@ -76,6 +77,32 @@ export function textProblems(text, where) {
   return problems;
 }
 
+// The settings of the Never column of the client table (SC 8a.8, 8a.10): each lets a client fall back to plain DNS or leaves the check of the
+// server to chance. A sample is refused whatever its words. In prose a sentence that warns against a setting is fine, so only a sentence with
+// no negation is refused ("never set network.trr.mode to 2" names the mode to forbid it).
+const NEVER_SETTINGS = [
+  [/\bAllowFallbackToUdp\b[\s:=]*\$?(?:true|1)\b/i, "Windows AllowFallbackToUdp set to true"],
+  [/\bDnsOverHttpsMode\b["'\s:=,]*(?:automatic|opportunistic)\b/i, "DnsOverHttpsMode set to automatic"],
+  [/\bnetwork\.trr\.mode\b["'\s:=,]*[12]\b/i, "Firefox network.trr.mode 1 or 2"],
+  [/\bFallback["']?\s*:\s*true\b/i, "a Firefox policy with Fallback true"],
+  [/\bIncreased Protection\b/i, "Firefox Increased Protection (mode 2)"],
+];
+// The Persian words are never (`هرگز`), must not (`نباید`), do not (`نکن`) and do not put (`نگذار`).
+const NEVER_WARNED = /\b(?:not|never|avoid|unless|without|instead of)\b|n['’]t|هرگز|نباید|نکن|نگذار/i;
+
+function neverSettingProblems(text, where, prose) {
+  // A full stop inside a setting name (`network.trr.mode`) does not end a sentence: only a stop followed by a space or the end does.
+  const units = prose ? text.replace(/\s+/g, " ").split(/[!?؟]+|\.(?=\s|$)/) : text.split(/\r?\n/);
+  const problems = [];
+  for (const unit of units) {
+    if (prose && NEVER_WARNED.test(unit)) continue;
+    for (const [pattern, name] of NEVER_SETTINGS) {
+      if (pattern.test(unit)) problems.push(`${where}: ${name}, which is in the Never column (SC 8a.8)`);
+    }
+  }
+  return problems;
+}
+
 /**
  * SC 8a.8 over what a page shows a person to type, paste or choose: the main address first wherever two are given, no certificate check
  * turned off, and no plain-text fallback beside an encrypted setting. A sample is judged line by line; `prose` judges a sentence (a line
@@ -89,6 +116,7 @@ export function clientRuleProblems(text, where, {prose = false} = {}) {
     problems.push(`${where}: a sample turns the certificate check off (SC 8a.8)`);
   }
   if (/\bDNSOverTLS\s*=\s*(?:no|opportunistic)\b/i.test(text)) problems.push(`${where}: DNSOverTLS must be yes, never no or opportunistic (SC 8a.8)`);
+  problems.push(...neverSettingProblems(text, where, prose));
   // A prose sentence is a run up to a full stop, with a line break read as a space.
   const sentences = prose ? text.replace(/\s+/g, " ").split(/[.!?\u061f]+/) : text.split(/\r?\n/);
   for (const sentence of sentences) {
@@ -270,6 +298,11 @@ export function checkSource(source, {file, images, licences}) {
           else info.setup.push(`${values.platform}${values.version ? `@${values.version}` : ""}`);
         }
         if (name === "Values" && !values.keys) problem(node, "<Values> needs keys");
+        if (name === "Values" && values.keys) {
+          // The component draws the keys in the order written, so this attribute is the order a reader sees (SC 8a.8).
+          const keys = values.keys.split(/\s+/);
+          if (keys.includes("dns1") && keys.includes("dns2") && keys.indexOf("dns2") < keys.indexOf("dns1")) problem(node, "<Values> names dns2 before dns1: the main address comes first (SC 8a.8)");
+        }
         if (name === "Figure") {
           if (!values.name || !values.alt || !values.alt.trim()) problem(node, "<Figure> needs a name and an alternative text");
           else {

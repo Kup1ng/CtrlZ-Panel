@@ -52,5 +52,17 @@
   {"id": "free-dns", "set": "guide", "section": "concepts", "order": 7},
   {"id": "profile-lock", "set": "guide", "section": "concepts", "order": 8},
   {"id": "block-page", "set": "guide", "section": "concepts", "order": 9},
-  {"id": "overview", "set": "tech", "section": "servers-and-ports", "order": 0}
+  {"id": "overview", "set": "tech", "section": "servers-and-ports", "order": 0},
+  {"id": "install", "set": "tech", "section": "install", "order": 0},
+  {"id": "first-login", "set": "tech", "section": "install", "order": 1},
+  {"id": "root-ceremony", "set": "tech", "section": "root-ceremony", "order": 0},
+  {"id": "add-a-node", "set": "tech", "section": "nodes", "order": 0},
+  {"id": "change-the-domain", "set": "tech", "section": "domain-and-certificates", "order": 0},
+  {"id": "certificates", "set": "tech", "section": "domain-and-certificates", "order": 1},
+  {"id": "sms-gateways", "set": "tech", "section": "sms", "order": 0},
+  {"id": "backup", "set": "tech", "section": "backup-and-restore", "order": 0},
+  {"id": "restore", "set": "tech", "section": "backup-and-restore", "order": 1},
+  {"id": "key-rotation", "set": "tech", "section": "key-rotation", "order": 0},
+  {"id": "compromise", "set": "tech", "section": "compromise", "order": 0},
+  {"id": "growth", "set": "tech", "section": "growth", "order": 0}
 ]
