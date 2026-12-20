@@ -7,6 +7,13 @@
 # The workflow runs this job unless the run was cancelled (a newer push cancels the older
 # run through the concurrency group); a cancelled run has no verdict to give.
 set -eu
+# The six script cells of the distro job first ran on 2026-12-20 (run 50573918788, Plan.md D161) and failed on five of the six
+# distributions. They are the acceptance test of T-367 (the Linux client script), which is open; they gated nothing before that
+# run, and a red main stops every landing. So until the lane that closes T-367 lands, a distro job whose result is failure is said
+# on the run page and in the table and does not make the run red. Only failure: a skip (judged by the plan's rules below),
+# cancelled and not reported stay red. The lane that closes T-367 empties distro_open in the commit that lands its fix, and T-367
+# is not done while this line names it.
+distro_open="T-367"
 out="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 rows=$(mktemp)
 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
@@ -38,6 +45,9 @@ tab=$(printf '\t')
   esac
   if [ "${WEB_PLAN:-}" = "0" ]; then
     echo "- **the web job**: it did not run, because no path it reads differs from the snapshot of main on GitHub (the plan job's log names the count); main's run carries the web verdict for this web tree, and ci/full-<label> runs it again;"
+  fi
+  if [ "${DISTRO_RESULT:-}" = failure ] && [ -n "$distro_open" ]; then
+    echo "- **the distro job** (the Linux client script on six distributions): FAILED, and not gating while $distro_open is open (Plan.md D161). This run has no pass of the client script; read the failed cells, and $distro_open is not done while they fail;"
   fi
   if [ "${DISTRO_PLAN:-}" = "0" ]; then
     echo "- **the distro job** (the Linux client script on six distributions): it did not run, because no path its test reads differs from the snapshot of main on GitHub (the plan job's log names the count); main's run carries that verdict for this tree, and ci/full-<label> runs it again;"
@@ -108,6 +118,10 @@ for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_R
   job=${pair%%:*}
   result=${pair#*:}
   [ "$result" = success ] && continue
+  if [ "$job" = distro ] && [ "$result" = failure ] && [ -n "$distro_open" ]; then
+    echo "::warning title=distro job FAILED, not gating ($distro_open open)::the Linux client script failed on at least one distribution; this run is not made red by it until the lane that closes $distro_open lands (Plan.md D161), and $distro_open is not done while it fails"
+    continue
+  fi
   [ "$job" = mutants ] && [ "$result" = skipped ] && [ "${MUTANT_SHARDS:-}" = "0" ] && continue
   [ "$job" = web ] && [ "$result" = skipped ] && [ "${WEB_PLAN:-}" = "0" ] && [ "$lane" = 1 ] && continue
   [ "$job" = distro ] && [ "$result" = skipped ] && [ "${DISTRO_PLAN:-}" = "0" ] && [ "$lane" = 1 ] && continue

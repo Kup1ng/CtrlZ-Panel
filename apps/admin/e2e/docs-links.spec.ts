@@ -50,7 +50,9 @@ for (const {lang, dir} of LANGS) {
       // the pointer), so the click goes to the row, found by its label, the way the panel specs click a sidebar entry. The entry is the last of the list.
       // Sidebar.Content is a scroll area of its own above Sidebar.Footer (the account menu), so a row scrolled to the end of the list must lie clear of the
       // footer. The first red run (50567282512) showed the footer button taking the click on Playwright's first scroll, so that is asserted here, with the
-      // geometry in the failure message, and not taken on trust.
+      // geometry in the failure message, and not taken on trust. The second red run (50580903548) showed the last entry up to half a pixel below the
+      // footer (fractional rows, whole-pixel scroll offsets), so shell.css gives Sidebar.Content a 4px padding and scroll-padding at both block ends; the
+      // comparison below stays exact (no tolerance), so that room is what it guards.
       const entry = nav.locator(".sidebar__menu-item").filter({has: page.getByText(admin.nav.docs!, {exact: true})});
       await expect(entry).toBeVisible();
       await entry.scrollIntoViewIfNeeded();
