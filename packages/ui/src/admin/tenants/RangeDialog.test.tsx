@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type * as TenantHooks from "@ctrlz/api-client/admin/hooks/tenants.ts";
 import {ApiError} from "@ctrlz/api-client/errors.ts";
 import {claimFixture, tenantFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {cleanup, fireEvent, render, screen} from "@testing-library/react";
@@ -20,7 +21,7 @@ import p7Fa from "../../../../i18n/messages/fa/p7.json";
 
 const mutate = vi.fn();
 vi.mock("@ctrlz/api-client/admin/hooks/tenants.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@ctrlz/api-client/admin/hooks/tenants.ts")>()),
+  ...(await importOriginal<typeof TenantHooks>()),
   useAddIpRange: () => ({mutateAsync: mutate}),
 }));
 vi.mock("@ctrlz/i18n/navigation.ts", () => ({Link: ({href, children, ...rest}: {href: string; children: ReactNode}) => <a href={href} {...rest}>{children}</a>}));

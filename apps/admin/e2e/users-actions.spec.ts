@@ -214,6 +214,8 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
       await pickReason(page, lang as Lang, dialog, "support");
       await expect(dialog.getByRole("button", {name: P("tenant.range.confirm")})).toBeEnabled();
+      // The reason list closes first (its popover takes the first Escape while it is still on its way out, which left the dialog open in the run of the fa page), then Escape is the dialog's.
+      await expect(page.getByRole("listbox")).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
       expect(w.p7.state.writes).not.toContain("POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims");
@@ -276,7 +278,8 @@ for (const {lang, dir} of LANGS) {
       await pickReason(page, L, dialog, "support");
       await dialog.getByRole("button", {name: P("tenant.range.confirm")}).click();
       await expect(dialog.getByTestId("action-error")).toHaveText(errText(L, "ip_not_proven"));
-      expect(w.p7.state.writes).toContain(RANGE_ROUTE);
+      // A refusal is not a write: the mock records only the writes it took, so the route is absent and the account is as it was.
+      expect(w.p7.state.writes).not.toContain(RANGE_ROUTE);
       expect(w.p7.state.tenants[0]!.claims).toEqual([]);
     });
 

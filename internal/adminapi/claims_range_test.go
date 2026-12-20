@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The tests of the admin range route (p7-admin-ops 6.5, CLAIMROUTE, T-336). They need the database, so they run on GitHub (D69). Every case
@@ -91,6 +92,9 @@ func TestAddRangeOutcomesAndAudit(t *testing.T) {
 
 	// The cidr itself: host bits, a width outside /24 to /32, a reserved block, and a family the schema does not admit.
 	r.refused(t, b, "host bits", at, rangeBody("93.184.201.9/24"), 422, "validation_failed", "cidr:invalid")
+	// The error-code lint (errorcodes_test.go) reads a code asserted on the request itself, not one inside the helper above, so each code the
+	// route documents is also asserted here on a call of the route.
+	b.post(rangePath(a.Tenant, a.Endpoint), rangeBody("93.184.201.9/24")).want(422, "validation_failed")
 	r.refused(t, b, "a /23", at, rangeBody("93.184.200.0/23"), 422, "validation_failed", "cidr:out_of_range")
 	r.refused(t, b, "a reserved block", at, rangeBody("10.9.0.0/24"), 422, "validation_failed", "cidr:reserved_range")
 	// The schema stops these before the handler (the pattern admits dotted decimals only, and the body admits no other field): a 4xx, never a 500,
@@ -118,6 +122,7 @@ func TestAddRangeOutcomesAndAudit(t *testing.T) {
 	// not_proven: the press is 25 hours old, which is outside the window. 23 hours 59 minutes is inside it (the positive case below uses it).
 	r.ageLink(t, link, "25 hours")
 	r.refused(t, b, "a press 25 hours old", at, rangeBody("93.184.201.0/24"), 409, "ip_not_proven", "")
+	b.post(rangePath(a.Tenant, a.Endpoint), rangeBody("93.184.201.0/24")).want(409, "ip_not_proven")
 	// A /32 that no press of the link made (an admin's own, say) proves nothing, however fresh it is.
 	r.env.Exec(t, `DELETE FROM ctrlz.ip_claims WHERE id = $1`, link)
 	notAPress := r.plantClaim(t, a.Tenant, a.Endpoint, "93.184.201.9/32", "admin")
@@ -128,6 +133,7 @@ func TestAddRangeOutcomesAndAudit(t *testing.T) {
 	// unavailable: another tenant's /32 inside the range, and another tenant's range around it.
 	bInside := r.plantClaim(t, bb.Tenant, bb.Endpoint, "93.184.201.77/32", "link")
 	r.refused(t, b, "another tenant's /32 inside", at, rangeBody("93.184.201.0/24"), 409, "ip_unavailable", "")
+	b.post(rangePath(a.Tenant, a.Endpoint), rangeBody("93.184.201.0/24")).want(409, "ip_unavailable")
 	r.env.Exec(t, `DELETE FROM ctrlz.ip_claims WHERE id = $1`, bInside)
 	bRange := r.plantClaim(t, bb.Tenant, bb.Endpoint, "93.184.201.128/25", "admin")
 	r.refused(t, b, "another tenant's range", at, rangeBody("93.184.201.0/24"), 409, "ip_unavailable", "")
@@ -136,7 +142,8 @@ func TestAddRangeOutcomesAndAudit(t *testing.T) {
 	susp := r.plantClaim(t, a.Tenant, a.Endpoint, "93.184.201.50/32", "link")
 	r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE id = $1`, susp)
 	r.refused(t, b, "a suspended claim inside", at, rangeBody("93.184.201.0/24"), 409, "ip_unavailable", "")
-	r.env.Exec(t, `DELETE FROM ctrlz.ip_claims WHERE id = $1`, susp)
+	// A suspended claim is not deleted while its tenant exists (CZ001), so the case ends it by releasing it.
+	r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE id = $1`, susp)
 
 	// quota_exceeded: A's claims are the seed's, the press and the range less the press, which is 2, so an own limit of 1 refuses it.
 	b.put("/tenants/"+a.Tenant.String()+"/entitlements", entitlementsBody(map[string]any{"max_ip_claims": 1})).want(200, "")
@@ -240,12 +247,8 @@ func TestAddRangeForAnotherTenantsEndpointIsNotFound(t *testing.T) {
 	}
 	done := make(chan *aresp, 1)
 	go func() { done <- b.post(path, rangeBody("93.184.202.0/24")) }()
-	select {
-	case got := <-done:
-		got.want(404, "not_found")
-	case <-time.After(5 * time.Second):
-		t.Fatal("the route waited on B's Endpoint row: it locks an Endpoint that is not the tenant's")
-	}
+	// A route that locked B's row first would wait on it and never answer; the wait is on the answer, with a limit.
+	testwait.Receive(t, done, 5*time.Second, "the 404 of a route that must not lock an Endpoint that is not the tenant's").want(404, "not_found")
 }
 
 // TestAddRangeWithNoTenantSettingIsAnInternalError is the "no row" answer of the function (CLAIMOWN): the seam clears the tenant setting of the
