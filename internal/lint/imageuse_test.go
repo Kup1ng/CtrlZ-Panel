@@ -259,6 +259,41 @@ var dockerValueFlags = map[string]bool{
 	"mac-address": true, "oom-score-adj": true, "cgroupns": true, "isolation": true,
 }
 
+// dockerGlobalValueFlags are the flags of the docker command itself, before its subcommand, that take their value as the next
+// word (`docker --context x pull ...`, `docker -H unix:///run/docker.sock run ...`). Without them the value would be read as the
+// subcommand, none of the run, create and pull checks would fire, and the line would pass whatever it fetched (CJ4-r3-s-SEC-R6-1).
+// The boolean globals (--tls, --tlsverify, -D, --debug) are not here. A global flag nobody listed is skipped as a lone word, so
+// this list has to be kept complete against `docker --help`; --flag=value needs no entry.
+var dockerGlobalValueFlags = map[string]bool{
+	"H": true, "host": true, "c": true, "context": true, "config": true, "l": true, "log-level": true,
+	"tlscacert": true, "tlscert": true, "tlskey": true,
+}
+
+// dockerSubcommand finds the subcommand of a docker command in words[from:end]: the first word that is no flag and no global flag's
+// value, with container and image as prefixes of the real one (`docker image pull`, `docker container run`). It returns the
+// subcommand and the index of its word; the index is end when the words run out, and the subcommand may then be "container",
+// "image" or "". One reader for dockerLineProblems and holdsDockerPull, so the stale check and the pull check cannot disagree.
+func dockerSubcommand(words []envWord, from, end int) (string, int) {
+	sub := ""
+	j := from
+	for ; j < end; j++ {
+		w := unquote(words[j].text)
+		if strings.HasPrefix(w, "-") {
+			if sub == "" && !strings.Contains(w, "=") && dockerGlobalValueFlags[strings.TrimLeft(w, "-")] {
+				j++
+			}
+			continue
+		}
+		if (w == "container" || w == "image") && sub == "" {
+			sub = w
+			continue
+		}
+		sub = w
+		break
+	}
+	return sub, j
+}
+
 // pullAllowed is every `docker pull` a script may run, by file, with the image word it may pull. Both are the
 // one placeholder image that the Compose file pins by digest (web-panel), pulled when a machine does not have
 // it yet. A pull is the only command that fetches a reference by name on purpose, so it is an allow list and not
@@ -272,7 +307,149 @@ var pullAllowed = map[string]string{
 	"scripts/compose-net-test.sh": "$bb",
 	"scripts/compose-smoke.sh":    "$bb",
 	"scripts/release-images.sh":   "$ref",
-	"scripts/release-debs.sh":     "$image",
+	// The CI overlay of the published tree (CJ2-r4-2). pull_pinned of distro.sh pulls the image of an install cell. The file
+	// exists only in the published tree (the work tree has no .github at all, which is why pullAllowedStale lets its absence pass
+	// there and nowhere else: once the walk reads any file under .github/, a missing distro.sh is stale). What makes the pull
+	// sound is not a claim of this entry and not images.sh: images.sh runs after tree code (go-pin-check.sh, host-setup.sh as
+	// root, go test of the package) has run in the same job and reads from the same checkout, so it is a check against a mistake
+	// of the library and no proof against the tree. The guard that binds is cell_check, which proves that $image is
+	// name:tag@sha256:<digest> before every pull (a bare name, or a tag alone, is refused there, so nothing is fetched by name;
+	// distro.test.mjs holds its refusal cases). It checks the SHAPE of the reference and not which registry or name it names:
+	// the workflow hands the image over from the written-out matrix of ci.yml (CTRLZ_DISTRO_IMAGE), and a file of the tree that
+	// calls distro.sh with an image of its own is NOT covered by that (distro.sh is in the published tree, and any script or Go
+	// test can run it; CJ4-r3-s-SEC-R6-2). Such a call would pull a digest-pinned name that the tree chose, from a runner that
+	// holds no secret of the stack, so what it could reach is the CI job and not the machine that admin-r17-16 guards against
+	// (a registry that answered with other bytes would hand over nothing); a reviewer of a change that names distro.sh outside
+	// ci.yml has to read it for that, and this lint does not. The entry is the one word "$image" in the one file: a pull of any
+	// other word, or in any other file of the overlay, still fails. The guard binds the ARGUMENT of the pull, and the command
+	// only as far as the order of distro.sh takes it: cell_check, docker version and pull_pinned run before the first script of
+	// the tree (go-pin-check.sh, host-setup.sh, the test), because setup-go leaves runner-writable directories at the front of
+	// PATH and a tree script could put a docker there (CJ4-r2-s-CJ5-s-3; distro.test.mjs holds the order of the calls). Tree
+	// code can still call docker after that, which adds no power on a runner without secrets. Nothing here checks that
+	// cell_check runs before each pull_pinned call, or that the pull stays ahead of the tree's scripts: a later edit of
+	// distro.sh has to be read for that.
+	".github/ci/distro.sh":    "$image",
+	"scripts/release-debs.sh": "$image",
+}
+
+// publishedOnlyPrefixes are the directories whose files exist in the published tree only, so that a pullAllowed entry under
+// one cannot be read in the work tree. It is the whole of .github/ and not .github/ci/: the overlay is one unit that the
+// snapshot adds, and the published tree always holds .github/workflows/ci.yml, which the walk reads, so "the walk saw nothing
+// under .github/" tells the work tree from a published tree whatever the overlay's scripts are called or where they move to
+// (CJ3-r2-s-3). It is a list of its own and not unreadPrefixes (gotree_test.go): that list answers "the Go-module lints do not
+// parse this", and a prefix added there for that reason must not also excuse the absence of a pullAllowed entry. unreadRel does
+// not serve this check and this check must not use it.
+var publishedOnlyPrefixes = []string{".github/"}
+
+// pullAllowedStale says whether a pullAllowed entry is stale: its file holds no docker pull command. A file the walk did not
+// see is stale too, with one exception: an entry under a published-only directory when the walk saw no file of that directory
+// at all, which means this is the work tree (the overlay is added when the snapshot is published) and the entry cannot be
+// read. In the published tree the walk does read the overlay (the workflow, images.sh), so a distro.sh that was renamed,
+// dropped or moved out of .github/ci/ is stale there and its entry has to go, or the next file of that name would pull with
+// nobody having looked at it. A file that is present and holds no pull command is stale in both trees.
+//
+// "A pull command" is what dockerLineProblems judges as one (holdsDockerPull), not the substring "docker pull": distro.sh keeps
+// that text in a comment, a quoted fail message and a quoted retry echo, and a text search would call the entry live after the
+// real pull was removed (CJ3-r2-c-CJ3-r2-1).
+func pullAllowedStale(path string, others map[string]string) bool {
+	return pullAllowedStaleReason(path, others) != ""
+}
+
+// The two ways an entry goes stale, worded for whoever reads the red test. They differ in the repair: a file that is not in the
+// published tree is a rename or a drop (or, when the snapshot was published with an overlay older than the entry, the overlay
+// that is wrong and not the lint), and a file that is there without a pull is a pull that was removed. LO-3 of round 3: one
+// message for both sent the reader to look for a pull in a file that was not there.
+const (
+	staleAbsentReason = "is not in the published tree"
+	staleNoPullReason = "has no docker pull command any more"
+)
+
+// pullAllowedStaleRepair tells the reader of a red TestEveryImageIsPinnedByDigest what to do about a stale reason. An absent file has
+// two causes with opposite repairs: the entry is stale (the file was renamed or dropped), or the snapshot was published with an overlay
+// older than the entry and has no distro.sh at all, and removing the entry there only moves the failure to the next publish with the
+// new overlay, which then fails the pull rule on distro.sh (CJ4-r3-c-CJ6-c-4). A file without a pull has one cause.
+func pullAllowedStaleRepair(reason string) string {
+	if reason == staleAbsentReason {
+		return "remove the entry, or publish with an overlay that carries the file (a snapshot from a workspace older than ci-jobs2 has none)"
+	}
+	return "remove the entry"
+}
+
+// pullAllowedStaleReason is pullAllowedStale with its reason: "" when the entry is live, else one of the two messages above.
+func pullAllowedStaleReason(path string, others map[string]string) string {
+	text, seen := others[path]
+	if !seen {
+		for _, p := range publishedOnlyPrefixes {
+			if strings.HasPrefix(path, p) && !anyUnder(others, p) {
+				return ""
+			}
+		}
+		return staleAbsentReason
+	}
+	if !holdsDockerPull(text) {
+		return staleNoPullReason
+	}
+	return ""
+}
+
+// holdsDockerPull says whether a shell text runs `docker pull` (or `docker image pull`) as a command: it reads the logical
+// lines the way dockerImageProblems does, skips comments, splits each into words with shellWords and finds a word that names
+// docker, so a comment and a message in quotes (the fail and retry lines of distro.sh) that mention the words do not count. It
+// looks at every word and not at the first of a command, as dockerLineProblems does, so a pull behind `until`, `if`, `!` or
+// inside $(...) counts too. The same rule means an UNQUOTED echo (`echo docker pull failed`) is read as a pull here, exactly as
+// the pull check itself would read it in any other file (CJ4-r2-c-F3): the claim is about quoted messages only, and a script
+// whose words must not count has to quote them. The price is a stale entry that stays live while such an echo is all that is
+// left of the pull; it hides no pull, because dockerLineProblems judges the same words and holds every unlisted file to the
+// allow list.
+func holdsDockerPull(text string) bool {
+	_, _, joined := logicalLines(text)
+	for _, ln := range joined {
+		trim := strings.TrimSpace(ln)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		if lineHoldsDockerPull(trim) {
+			return true
+		}
+	}
+	return false
+}
+
+func lineHoldsDockerPull(line string) bool {
+	words := shellWords(line)
+	for i := range words {
+		if words[i].sep {
+			continue
+		}
+		for _, inner := range innerCommands(words[i].text) {
+			if lineHoldsDockerPull(inner) {
+				return true
+			}
+		}
+		if baseName(unquote(words[i].text)) != "docker" {
+			continue
+		}
+		// The subcommand as dockerLineProblems reads it: the first word that is no flag, with container and image as
+		// prefixes of the real one.
+		end := i + 1
+		for end < len(words) && !words[end].sep {
+			end++
+		}
+		if sub, _ := dockerSubcommand(words, i+1, end); sub == "pull" {
+			return true
+		}
+	}
+	return false
+}
+
+// anyUnder says whether the walk saw a file under the directory prefix (which ends with a slash).
+func anyUnder(others map[string]string, prefix string) bool {
+	for p := range others {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // composeSubcommands are the `docker compose` subcommands a script may run. `pull` and `build` are not on it:
@@ -444,20 +621,7 @@ func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 		if p := pullFlagProblem(words[i+1 : end]); p != "" {
 			out = append(out, head+": "+p)
 		}
-		j := i + 1
-		sub := ""
-		for ; j < end; j++ {
-			w := unquote(words[j].text)
-			if strings.HasPrefix(w, "-") {
-				continue
-			}
-			if (w == "container" || w == "image") && sub == "" {
-				sub = w
-				continue
-			}
-			sub = w
-			break
-		}
+		sub, j := dockerSubcommand(words, i+1, end)
 		// docker compose, docker-compose and a wrapper function of one: the subcommand is the first word after
 		// the global flags, and it must be on the allow list.
 		if sub == "compose" || head == "docker-compose" || isWrapper {

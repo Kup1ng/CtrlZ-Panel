@@ -29,6 +29,11 @@ case "${GITHUB_REF_NAME:-}" in
 esac
 # Whether this run carries the web job (D94): web=1 or web=0, with its reason; .github/ci/web.sh says the rule.
 sh "$(dirname "$0")/web.sh" plan
+# Whether this run carries the distro job (P7 A4, T-367): distro=1 or distro=0, and the install cells of distro-install: distro_install=1, 0 or
+# absent (neither the tree nor main has such a test) or lost (a lane without the test that main holds), each with its reason; .github/ci/distro.sh says the rule.
+sh "$(dirname "$0")/distro.sh" plan
+# Whether this run carries the helpers job (the Go tests of plan and shardrun): helpers=1 or helpers=0, with its reason; .github/ci/helpers.sh says the rule.
+sh "$(dirname "$0")/helpers.sh" plan
 # The plan is printed so that a run can be read afterwards without a download.
 echo "::group::plan.json"
 cat "$out"

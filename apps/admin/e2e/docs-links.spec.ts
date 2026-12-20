@@ -46,9 +46,30 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: handlers()});
       await page.goto(`/${lang}/users`);
       const nav = page.locator("aside.sidebar");
-      // The sidebar is a React Aria Tree: its entries are rows (role "row"), not links, so the entry is found by its label like the other admin specs do.
-      const entry = nav.getByText(admin.nav.docs!, {exact: true});
+      // The sidebar is a React Aria Tree: its entries are rows (role "row"), not links. The label is `pointer-events: none` (the row's content div takes
+      // the pointer), so the click goes to the row, found by its label, the way the panel specs click a sidebar entry. The entry is the last of the list.
+      // Sidebar.Content is a scroll area of its own above Sidebar.Footer (the account menu), so a row scrolled to the end of the list must lie clear of the
+      // footer. The first red run (50567282512) showed the footer button taking the click on Playwright's first scroll, so that is asserted here, with the
+      // geometry in the failure message, and not taken on trust.
+      const entry = nav.locator(".sidebar__menu-item").filter({has: page.getByText(admin.nav.docs!, {exact: true})});
       await expect(entry).toBeVisible();
+      await entry.scrollIntoViewIfNeeded();
+      const geometry = () =>
+        entry.evaluate((row) => {
+          const box = row.getBoundingClientRect();
+          const footer = row.closest("aside.sidebar")?.querySelector(".sidebar__footer")?.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return {
+            rowBottom: Math.round(box.bottom),
+            footerTop: footer ? Math.round(footer.top) : null,
+            clearOfFooter: footer ? box.bottom <= footer.top : false,
+            takesPointer: !!hit && row.contains(hit),
+          };
+        });
+      await expect.poll(geometry, {message: "the last sidebar entry lies above the footer and takes the pointer at its centre"}).toMatchObject({
+        clearOfFooter: true,
+        takesPointer: true,
+      });
       await entry.click();
       await expect(page).toHaveURL(new RegExp(`/${lang}/docs$`));
       await expect(page.getByRole("heading", {level: 1, name: docs.techTitle})).toBeVisible();

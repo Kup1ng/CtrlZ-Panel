@@ -39,7 +39,9 @@ for (const {lang, dir} of LANGS) {
       await page.goto(docsPath(lang));
       const entry = page.locator(FREE_DNS_LINK).filter({hasText: apiText(lang, "docsPage.entries.freeDns.title")}).first();
       await expect(entry).toBeVisible();
-      await expect(entry).toContainText(apiText(lang, "docsPage.entries.freeDns.text"));
+      // The link carries only the title: the description is the muted line beside it in the same row (ListRow), so the row is what holds both.
+      const row = entry.locator("xpath=ancestor::*[@role='listitem'][1]");
+      await expect(row).toContainText(apiText(lang, "docsPage.entries.freeDns.text"));
       await entry.click();
       await expect(page).toHaveURL(new RegExp(`/${lang}/free-dns$`));
       await expect(page.getByRole("heading", {level: 1})).toHaveText(docs.freeDns.title);

@@ -327,6 +327,51 @@ func ignoredTestFileReasons() map[string]string {
 	}
 }
 
+// helperTestFiles are the test files of the overlay's own two programs. They are the one kind of test file that is both
+// unbuilt by `go list ./...` (it never lists a dot directory, and .github is one) and run, by the job helpers
+// (.github/ci/helpers.sh run, which copies each program with its test into a scratch module). They are kept apart from
+// ignoredTestFileReasons on purpose: that list is asked questions that only fit a root-module test file (timingProblems
+// compiles each directory with the tag timing, labProblems asks go for the lab build, ignoredTestPackages feeds both), and
+// asking them about a program that needs its own scratch module would compile or fail for no reason. The exception is
+// checked, not trusted: prove accepts these two paths only while helpersJobProblems finds the script and the workflow that
+// run them, and no other file under .github is ever accepted this way (CJ2-r3-1: the first publish of the overlay's tests
+// turned the plan job red on every run, since the planner's own walk has no unreadRel).
+// A function, not a var: internal/lint forbids package-level mutable state in every .go file.
+func helperTestFiles() map[string]string {
+	return map[string]string{
+		".github/ci/plan/main_test.go":     "run by the job helpers (.github/ci/helpers.sh run), in a scratch module",
+		".github/ci/shardrun/main_test.go": "run by the job helpers (.github/ci/helpers.sh run), in a scratch module",
+	}
+}
+
+// helpersJobProblems is the check that backs helperTestFiles: the script that runs the two programs' tests must still name
+// both programs in its default list, and the workflow must still run it as a step. Without them a helper test file is a test
+// that runs nowhere, which is what check 0 exists to refuse. The lines are matched as the shell and the workflow read them
+// (a line that starts the loop, a line that starts the step), so a mention in a comment names nothing. found is the helper
+// test files that the walk found: with none there is nothing to prove, and a tree without the overlay's tests (a branch cut
+// before them, a synthetic tree) is not refused for a script it does not need.
+func helpersJobProblems(root string, found []string) []string {
+	if len(found) == 0 {
+		return nil
+	}
+	var out []string
+	script, err := os.ReadFile(filepath.Join(root, ".github", "ci", "helpers.sh"))
+	switch {
+	case err != nil:
+		out = append(out, fmt.Sprintf("%s are run by .github/ci/helpers.sh, which cannot be read: %v", strings.Join(found, ", "), err))
+	case !regexp.MustCompile(`(?m)^[ \t]*for d in \$\{CTRLZ_HELPERS:-plan shardrun\}; do\b`).Match(script):
+		out = append(out, fmt.Sprintf("%s are accepted as tests of the job helpers, but .github/ci/helpers.sh no longer loops over `plan shardrun` by default, so nothing runs them", strings.Join(found, ", ")))
+	}
+	yml, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	switch {
+	case err != nil:
+		out = append(out, fmt.Sprintf("%s are run by the job helpers of .github/workflows/ci.yml, which cannot be read: %v", strings.Join(found, ", "), err))
+	case !regexp.MustCompile(`(?m)^[ \t]*run:[ \t]+sh \.github/ci/helpers\.sh run[ \t]*$`).Match(yml):
+		out = append(out, fmt.Sprintf("%s are accepted as tests of the job helpers, but .github/workflows/ci.yml has no step `run: sh .github/ci/helpers.sh run`, so no job runs them", strings.Join(found, ", ")))
+	}
+	return out
+}
+
 // labReason starts the reason of every file that ignoredTestFileReasons accepts because only the lab build (the tag
 // ctrlz_lab) compiles it. Such a file is not run by the release shards; .github/ci/lab.sh tests every root package whose
 // file lists differ under that tag, so it runs the file, if go builds it with the tag.
@@ -600,7 +645,7 @@ func timingProblems(root string, known map[string]string) []string {
 	var out []string
 	script, scriptErr := os.ReadFile(filepath.Join(root, ".github", "ci", "timing.sh"))
 	named := timingRules(script)
-	for _, pkg := range ignoredTestPackages(known) {
+	for _, pkg := range ignoredTestPackages(presentFiles(root, known)) {
 		only := timingOnlyTests(root, pkg)
 		if len(only) > 0 && scriptErr != nil {
 			out = append(out, fmt.Sprintf("%s are built only with the tag timing and .github/ci/timing.sh, the job that runs them, cannot be read: %v", strings.Join(only, ", "), scriptErr))
@@ -612,6 +657,21 @@ func timingProblems(root string, known map[string]string) []string {
 			case !named[n]:
 				out = append(out, fmt.Sprintf("%s is built only with the tag timing, and no shard runs it: name it in rules= of .github/ci/timing.sh as %s:<samples that make it a measurement>, or it is accepted by ignoredTestFileReasons and run nowhere", n, n))
 			}
+		}
+	}
+	return out
+}
+
+// presentFiles keeps the entries of known whose file is in the tree. ci/ is one for every branch, so a listed file that a
+// branch does not hold (cut before the lane that added it, or after it deleted it) is no test, and asking go about its
+// directory would fail the plan job on a tree that has nothing to prove (the same rule as labProblems, which wave 20 had
+// to add after the first version of check 0c turned every other Panel branch red; CJ2-r3-1 found timingProblems without it,
+// because the plan tests build synthetic trees that hold none of the listed files).
+func presentFiles(root string, known map[string]string) map[string]string {
+	out := map[string]string{}
+	for f, why := range known {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f))); err == nil {
+			out[f] = why
 		}
 	}
 	return out
@@ -1124,10 +1184,20 @@ func prove(root string, p *Plan) []string {
 	// 0. A test file that go leaves out on this runner is a test no shard runs. Only the ones
 	// named in ignoredTestFileReasons, with a reason, are accepted.
 	known := ignoredTestFileReasons()
+	helpers := helperTestFiles()
+	var helperFound []string
 	for _, f := range unbuiltTestFiles(root, module) {
+		if _, ok := helpers[f]; ok {
+			helperFound = append(helperFound, f)
+			continue
+		}
 		if _, ok := known[f]; !ok {
 			add("%s is a test file that go does not build on this runner (a GOOS suffix such as _windows_test.go, a build tag, a name or a directory that starts with _ or ., or a directory go does not list), so no shard runs it: rename it, or name it with a reason in ignoredTestFileReasons", f)
 		}
+	}
+
+	for _, m := range helpersJobProblems(root, helperFound) {
+		add("%s", m)
 	}
 
 	// 0b. A test that only the tag timing builds runs in the nightly job and nowhere else: that job must name every one
