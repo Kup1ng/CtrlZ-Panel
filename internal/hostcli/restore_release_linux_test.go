@@ -116,9 +116,9 @@ func TestARehearsalOfAnotherReleaseIsStagedAndRunsFromIt(t *testing.T) {
 	if code, errs, live, staged, removed = run("", "2.0.0", nil); code == ExitNotBuilt || live == nil || len(staged) != 1 || !removed {
 		t.Errorf("bare machine: exit %d %q, staged %d, removed %v", code, errs, len(staged), removed)
 	}
-	// J4: the run says that its record is partial by design and does not clear rehearsal_late; a rehearsal with a panel installed does not say it.
-	if !strings.Contains(lastOut, bareMachineNote) {
-		t.Errorf("a bare machine's rehearsal does not say that its record is not good: %q", lastOut)
+	// J4: the run says what its checks 5 and 7 were made of; the stage is told that the machine is bare, so it asks for the rig's own ClickHouse.
+	if !strings.Contains(lastOut, bareMachineNote) || !staged[0].Bare {
+		t.Errorf("a bare machine's rehearsal does not say how its checks 5 and 7 ran (%v): %q", staged[0].Bare, lastOut)
 	}
 
 	// The installed release: nothing is staged and the scripts are the host's own.

@@ -54,49 +54,97 @@ func (r *RealRig) migrateAndReach(ctx context.Context) (map[string]int, error) {
 	return facts, nil
 }
 
-// replayFacts is the second half of check 5: the facts of the live database (the reader of 9.7, one read-only transaction) are replayed into the rehearsal
-// with replay.sql and no flag, and the rehearsal's audit_log must then hold every row of the facts above the restored head with the same hash. A row
-// that the replay did not append (the chain did not follow) is a row missing here.
-func (r *RealRig) replayFacts(ctx context.Context, into map[string]int) error {
-	if r.Live == nil {
-		return ErrPartial
+// auditRow is an audit_log id with its entry hash, in lower-case hex.
+type auditRow struct {
+	id   int64
+	hash string
+}
+
+// factsSource gives check 5's second half the facts it replays, from exactly one source (J4): the live database on a host that has a panel, or the recovery to
+// the end of the copy's WAL on a machine that has none. A rig with neither answers ErrPartial, as before, and a rig with both is a mistake of the code that wired it.
+func (r *RealRig) factsSource(ctx context.Context, into map[string]int) (*facts.Facts, error) {
+	tail := r.Tail != nil || r.TailErr != nil
+	switch {
+	case r.Live != nil && tail:
+		return nil, errors.New("the rig has two facts sources")
+	case r.Live != nil:
+		return facts.Take(ctx, r.Live)
+	case tail:
+		if r.TailErr != nil {
+			return nil, fmt.Errorf("the recovery to the end of the WAL cannot be planned: %w", r.TailErr)
+		}
+		if r.tailErr != nil {
+			return nil, fmt.Errorf("the recovery to the end of the copy's WAL did not give its facts: %w", r.tailErr)
+		}
+		if r.tailFacts == nil {
+			return nil, errors.New("the recovery to the end of the copy's WAL gave no facts: check 2 did not run it")
+		}
+		into["facts_from_tail"] = 1
+		into["tail_seconds"] = r.tailSeconds
+		return r.tailFacts, nil
 	}
-	head, err := r.auditHead(ctx)
-	if err != nil {
-		return err
-	}
-	f, err := facts.Take(ctx, r.Live)
-	if err != nil {
-		return err
-	}
-	r.facts = f
-	if _, err := facts.Replay(ctx, r.Host.ScratchScripter(), f, facts.Options{}); err != nil {
-		return fmt.Errorf("the replay of the facts failed on the rehearsal: %w", err)
-	}
-	want := map[int64]string{}
+	return nil, ErrPartial
+}
+
+// factsAuditRows is the audit_log rows of the facts by id, and the lowest and highest id.
+func factsAuditRows(f *facts.Facts) (rows map[int64]string, lo, hi int64) {
+	rows = map[int64]string{}
 	for _, row := range f.Rows["audit_log"] {
 		var a struct {
 			ID   int64  `json:"id"`
 			Hash string `json:"entry_hash"`
 		}
-		if json.Unmarshal(row, &a) != nil || a.ID <= head {
+		if json.Unmarshal(row, &a) != nil || a.ID <= 0 {
 			continue
 		}
-		want[a.ID] = strings.TrimPrefix(a.Hash, `\x`)
+		rows[a.ID] = strings.ToLower(strings.TrimPrefix(a.Hash, `\x`))
+		if lo == 0 || a.ID < lo {
+			lo = a.ID
+		}
+		hi = max(hi, a.ID)
 	}
-	into["replay_rows"] = len(want)
-	if len(want) == 0 {
-		return nil
-	}
-	out, err := r.Host.ScratchRun(ctx, sqlAuditAbove(head))
+	return rows, lo, hi
+}
+
+// replayFacts is the second half of check 5: the facts (of the live database, or of a recovery to the end of the copy's WAL; factsSource) are replayed into the
+// rehearsal with replay.sql and no flag, and the rehearsal's audit_log must then hold every row of the facts above the restored head with the same hash, and the
+// facts' own head (J4). A row that the replay did not append (the chain did not follow) is a row missing here. judgeBefore says first whether these facts can
+// judge this target at all.
+func (r *RealRig) replayFacts(ctx context.Context, into map[string]int) error {
+	f, err := r.factsSource(ctx, into)
 	if err != nil {
 		return err
 	}
+	head, err := r.auditHead(ctx)
+	if err != nil {
+		return err
+	}
+	r.facts = f // check 9 restarts the log from them, also after a partial 5
+	rows, lo, hi := factsAuditRows(f)
+	if err := r.judgeBefore(head, rows, lo, hi); err != nil {
+		return err
+	}
+	if _, err := facts.Replay(ctx, r.Host.ScratchScripter(), f, facts.Options{}); err != nil {
+		return fmt.Errorf("the replay of the facts failed on the rehearsal: %w", err)
+	}
+	want := map[int64]string{}
+	for id, h := range rows {
+		if id > head.id {
+			want[id] = h
+		}
+	}
+	into["replay_rows"] = len(want)
 	have := map[int64]string{}
-	for _, ln := range strings.Split(out, "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(ln), "|"); ok {
-			if id, perr := strconv.ParseInt(k, 10, 64); perr == nil {
-				have[id] = v
+	if len(want) > 0 {
+		out, err := r.Host.ScratchRun(ctx, sqlAuditAbove(head.id))
+		if err != nil {
+			return err
+		}
+		for _, ln := range strings.Split(out, "\n") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(ln), "|"); ok {
+				if id, perr := strconv.ParseInt(k, 10, 64); perr == nil {
+					have[id] = strings.ToLower(v)
+				}
 			}
 		}
 	}
@@ -110,21 +158,51 @@ func (r *RealRig) replayFacts(ctx context.Context, into map[string]int) error {
 	if wrong > 0 {
 		return fmt.Errorf("%d audit rows of the facts are not in the rehearsal's chain after the replay", wrong)
 	}
+	// "It holds their head": the highest row of the facts is in the rehearsal with the facts' hash. Above the restored head it was just compared; at the restored
+	// head (a target that is the end) judgeBefore compared it.
+	into["head_held"] = 1
 	return nil
 }
 
-// auditHead is the highest audit id the recovery has, the point above which the replay must bring the facts' rows.
-func (r *RealRig) auditHead(ctx context.Context) (int64, error) {
+// judgeBefore is the first part of the judgement of check 5's replay, before anything is replayed (J4, 9.13 item 20). head is the rehearsal's highest audit row.
+// Facts that cannot judge this target are `partial`, which is not a fault of the copy: they hold no audit row, or begin above the restored head (the target is older
+// than the 36 days the facts hold), or the restored head lies in a part of the chain that a restore cut away (the target is on a branch the end of the WAL does not
+// have; a --to on the newest timeline can be judged). A head that the facts hold with another hash, or an end of the WAL that is behind the target, is `failed`.
+func (r *RealRig) judgeBefore(head auditRow, rows map[int64]string, lo, hi int64) error {
+	switch {
+	case len(rows) == 0:
+		return fmt.Errorf("%w: the facts hold no audit row to judge by", ErrPartial)
+	case lo > head.id:
+		return fmt.Errorf("%w: the target is older than the facts (they begin above its audit head)", ErrPartial)
+	case r.cutAt(head.id):
+		return fmt.Errorf("%w: the target lies on a branch that a later restore cut away", ErrPartial)
+	}
+	if h, ok := rows[head.id]; ok && head.id > 0 && h != head.hash {
+		return errors.New("the facts hold the restored audit head with another hash: the end of the WAL is not a continuation of the target")
+	}
+	if hi < head.id {
+		return errors.New("the end of the copy's WAL is behind the target: the facts end below the restored audit head")
+	}
+	return nil
+}
+
+// auditHead is the highest audit row the recovery has, the point above which the replay must bring the facts' rows.
+func (r *RealRig) auditHead(ctx context.Context) (auditRow, error) {
 	out, err := r.Host.ScratchRun(ctx, sqlAuditHead)
 	if err != nil {
-		return 0, err
+		return auditRow{}, err
 	}
 	for _, ln := range strings.Split(out, "\n") {
 		if s, ok := strings.CutPrefix(strings.TrimSpace(ln), "head|"); ok {
-			return strconv.ParseInt(s, 10, 64)
+			idText, hash, _ := strings.Cut(s, "|")
+			id, perr := strconv.ParseInt(idText, 10, 64)
+			if perr != nil {
+				return auditRow{}, errors.New("the rehearsal did not answer its audit head")
+			}
+			return auditRow{id: id, hash: strings.ToLower(hash)}, nil
 		}
 	}
-	return 0, errors.New("the rehearsal did not answer its audit head")
+	return auditRow{}, errors.New("the rehearsal did not answer its audit head")
 }
 
 // sealedProbe says how to open the newest value of one sealed column: the columns that name its row (the context of the seal) and the domain whose key file
@@ -338,9 +416,9 @@ func digestAAD(digest []byte, phone, purpose string) keyring.Context {
 
 // restartLog is the first half of check 9: the log restart of 9.8 on the rehearsal, with the floor of the facts and the catalog.
 func (r *RealRig) restartLog(ctx context.Context) (map[string]int, error) {
-	// With a live reader the facts are what check 5 read, and a missing one means 5 did not get there. A bare machine has no live reader by design: the
-	// restart then uses no pinned facts (nil), which facts.RestartLog supports for a restore on a new server.
-	if r.facts == nil && r.Live != nil {
+	// A rig with a facts source (the live database, or the recovery to the end of the copy's WAL) restarts from what check 5 read, and a missing one means 5 did
+	// not get there. A rig with none (a test, a caller that wired neither) uses no pinned facts (nil), which facts.RestartLog supports for a restore on a new server.
+	if r.facts == nil && (r.Live != nil || r.Tail != nil || r.TailErr != nil) {
 		return nil, errors.New("check 9 has no facts: check 5 did not read them")
 	}
 	restoredTo := ""

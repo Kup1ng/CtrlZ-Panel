@@ -11,7 +11,8 @@ import (
 
 const (
 	sqlMigration = "SELECT 'mig|' || coalesce(max(version_id), 0) FROM ctrlz.schema_migrations;\n"
-	sqlAuditHead = "SELECT 'head|' || coalesce(max(id), 0) FROM ctrlz.audit_log;\n"
+	// The highest audit id and its hash, the head that check 5's replay starts from (the hash is empty when the table is).
+	sqlAuditHead = "SELECT 'head|' || coalesce(max(id), 0) || '|' || coalesce((SELECT encode(entry_hash, 'hex') FROM ctrlz.audit_log ORDER BY id DESC LIMIT 1), '') FROM ctrlz.audit_log;\n"
 	sqlReadLog   = "SELECT 'e|' || seq || '|' || coalesce(encode(prev_hash, 'hex'), '') || '|' || encode(entry_hash, 'hex') || '|' || encode(payload, 'hex') FROM ctrlz.config_log ORDER BY seq;\n" +
 		"SELECT 's|' || seq || '|' || encode(entry_hash, 'hex') || '|' || store_ref FROM ctrlz.config_snapshot ORDER BY seq DESC LIMIT 1;\n" +
 		"SELECT 'r|' || log_restart_wanted FROM ctrlz.restore_state WHERE singleton;\n"

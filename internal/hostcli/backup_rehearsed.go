@@ -20,10 +20,9 @@ func rehearsedNS() uuid.UUID { return uuid.MustParse("6d1e3b9a-0f5c-4a57-9a43-52
 
 // runBackupRehearsed is `ctrlz-host backup rehearsed FILE` (p7-admin-ops 9.10): the real rehearsal runs from the off-site copy on another machine, which writes a
 // record file; the server takes it here, checks it as strictly as its own, keeps a copy beside its own records, and writes one ok `rehearsal` row with the file's
-// SHA-256. Without it a good rehearsal there could never move the due date and `rehearsal_late` would stay raised. Only a good record is taken (ParseRecord), and a
-// machine with no panel cannot give one: checks 5 (second half) and 7 are partial there (JOIN-R2-1, open for the owner), so this path serves a spare machine that has
-// a panel installed. It reads one regular file, no link, and never
-// prints a line of it.
+// SHA-256. Without it a good rehearsal there could never move the due date and `rehearsal_late` would stay raised. Only a good record is taken (ParseRecord).
+// A machine with no panel gives one too (J4, 9.13 item 20): its check 5 replays the facts of a recovery to the end of its own copy and its check 7 restores into a
+// ClickHouse of the rig's own, so the owner's identity never has to reach the live server. It reads one regular file, no link, and never prints a line of it.
 func runBackupRehearsed(ctx context.Context, e Env, args []string) int {
 	if len(args) != 1 {
 		return backupUsage(e)

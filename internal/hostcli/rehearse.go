@@ -22,14 +22,16 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/rehearse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
+	releasepkg "github.com/Kup1ng/CtrlZ-Panel/internal/release"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
 // `ctrlz-host restore rehearse` (p7-admin-ops 9.10). It restores the repository into a scratch database of its own and judges ten checks.
 // The release file is verified against the root and judged by the hash the owner typed. When it is the installed release, all ten checks run on it
 // (9.13 item 17). Any other release, or a machine with no panel (the bare machine of 9.10), is staged by package C3's install tree into a tree of its own
-// (rehearse_stage.go) and the checks run from that release's scripts; the live checks that need the live server's database or ClickHouse (the second half
-// of 5 and 7) then answer partial, so such a record is not good. The record is good only when all ten held.
+// (rehearse_stage.go) and the checks run from that release's scripts. A machine with no panel has no live database or ClickHouse to read the facts of check 5 from or to
+// stage check 7 in, so it uses its own forms (J4, 9.13 item 20): check 2 first recovers to the end of the copy's WAL and reads the facts there, and check 7 restores into
+// a ClickHouse of the rig's own. The record is good only when all ten held.
 
 // RehearseDeps are the seams of the rehearsal; nil is the real one.
 type RehearseDeps struct {
@@ -201,7 +203,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 			if stage == nil {
 				stage = stageRehearsalRelease
 			}
-			sr, serr := stage(ctx, e, bd, RehearsalStage{File: *release, RootFile: *rootFile, RootHash: *rootHash, Tag: tag, BaseRelease: plan.Base.Release})
+			sr, serr := stage(ctx, e, bd, RehearsalStage{File: *release, RootFile: *rootFile, RootHash: *rootHash, Tag: tag, BaseRelease: plan.Base.Release, Bare: inst == ""})
 			if serr != nil {
 				fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: the release file cannot be staged: %v\n", serr)
 				return ExitFailed
@@ -213,6 +215,10 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 			live.ConfDir = filepath.Join(sr.Dir, "deploy", "compose", "postgres")
 			live.RehearsalScript = filepath.Join(sr.Dir, "scripts", "host-rehearsal.sh")
 			live.Secrets.ReleaseDir = func() string { return sr.Dir }
+			// A machine with no panel has no compose.env for `docker compose config`, so the images come from the staged tree's own release.yml (J4-D1).
+			live.ImageOf = func(_ context.Context, service string) (string, error) {
+				return releasepkg.ServiceImage(sr.Dir, service, tag)
+			}
 			fmt.Fprintf(e.Stdout, "release %s is staged for this rehearsal; the host's own release and link are not touched\n", tag)
 		}
 		// What a killed rehearsal left (the container, the tmpfs with its passwords, the artifacts) goes before this one starts (9.10).
@@ -226,12 +232,23 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 		} else {
 			h := live.ForRehearsal()
 			cfg.Host = h
-			rr := &rehearse.RealRig{Cfg: cfg, Host: h, Plan: plan, Lines: lines, Target: target, Live: restore.Psql{Run: bd.Run}, Checks: map[int]func(context.Context) (map[string]int, error){
+			rr := &rehearse.RealRig{Cfg: cfg, Host: h, Plan: plan, Lines: lines, Target: target, Now: e.Now, Live: restore.Psql{Run: bd.Run}, Checks: map[int]func(context.Context) (map[string]int, error){
 				// Check 7 stages the newest ClickHouse set beside the live tables and compares counts; it truncates and attaches nothing (9.10).
 				7: func(ctx context.Context) (map[string]int, error) { return be.CHRehearsalCheck(ctx, ids, lines) },
 			}}
 			if inst == "" {
-				bareMachine(rr)
+				// The recovery to the end of the WAL (no target) whose facts check 5 replays, and the rig's own ClickHouse for check 7 with its own client verb (J4).
+				var tail *restore.Plan
+				tp, terr := restore.Choose(restore.Inputs{Lines: lines, Exists: exists})
+				if terr == nil {
+					tail = &tp
+				}
+				beRig := *be
+				beRig.CH = backup.ScriptCH{Run: bd.Run, Script: live.RehearsalScript, Client: []string{"ch-client"}}
+				beRig.Paths.CHBackups = restore.DefaultRehearsalCH + "/backups"
+				bareMachine(rr, tail, terr, ownClickHouseCheck(h.RehearsalCHStart, h.RehearsalCHStop, func(ctx context.Context) (map[string]int, error) {
+					return beRig.CHRehearsalCheck(ctx, ids, lines)
+				}))
 			}
 			rig = rr
 		}
@@ -258,18 +275,36 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 	})
 }
 
-// bareMachineNote is said at the end of every rehearsal on a machine with no panel. Decided (J4): such a run is `partial` by design and never a good
-// record, so it does not clear the alert rehearsal_late; only a rehearsal on the live server with --here does. The run is still worth making: it is the
-// proof that the off-site copy opens and recovers on a machine that holds nothing else.
-const bareMachineNote = "bare machine: checks 5 and 7 need the live server, so they are partial here by design and this record is not good; it does not clear rehearsal_late. Only a rehearsal on the live server with --here does. Check 9 still runs here, from the catalog and the recovered log, with no live facts"
+// bareMachineNote is said at the end of every rehearsal on a machine with no panel (J4, 9.13 item 20). Such a run can be good: the two checks that need the
+// live server have forms of their own here. The record still reaches the server only through `ctrlz-host backup rehearsed`, which is what moves the due date.
+const bareMachineNote = "bare machine: check 5 replayed the facts of a recovery to the end of this copy's WAL, and check 7 restored into a ClickHouse of its own. A good record from here is taken by `ctrlz-host backup rehearsed FILE` on the server. The copy ends at its last pull"
 
-// bareMachine takes from a rig what a machine with no panel does not have: a live database to read the facts from (the second half of check 5) and a
-// ClickHouse to stage the set in (check 7). Both are partial, which is what they are, so the record of such a run is not good (9.10; the rig answers
-// ErrPartial for 5 when it has no live reader).
-func bareMachine(rr *rehearse.RealRig) {
+// bareMachine gives a rig the forms of checks 5 and 7 that need no live server (J4): the facts of check 5 come from a recovery to the end of the copy's WAL (tail,
+// or tailErr when that plan could not be made, which check 5 then answers as failed), so the live reader is gone, and check 7 restores into a ClickHouse of the
+// rig's own (ch7). Every other check is the rig's own.
+func bareMachine(rr *rehearse.RealRig, tail *restore.Plan, tailErr error, ch7 func(context.Context) (map[string]int, error)) {
 	rr.Live = nil
-	rr.Checks = map[int]func(context.Context) (map[string]int, error){
-		7: func(context.Context) (map[string]int, error) { return nil, rehearse.ErrPartial },
+	rr.Tail, rr.TailErr = tail, tailErr
+	rr.Checks = map[int]func(context.Context) (map[string]int, error){7: ch7}
+}
+
+// ownClickHouseCheck is check 7 of a machine with no panel: the rig starts its own ClickHouse, the unchanged check judges the newest set in it, and the server is
+// removed on every way out, a failed check or a cancelled context included. The counts are those of the zip, as on the live server (9.13 item 20).
+func ownClickHouseCheck(start, stop func(context.Context) error, check func(context.Context) (map[string]int, error)) func(context.Context) (map[string]int, error) {
+	return func(ctx context.Context) (f map[string]int, err error) {
+		if err = start(ctx); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if serr := stop(context.WithoutCancel(ctx)); serr != nil && err == nil {
+				err = serr
+			}
+		}()
+		f, err = check(ctx)
+		if f != nil {
+			f["own_clickhouse"] = 1
+		}
+		return f, err
 	}
 }
 

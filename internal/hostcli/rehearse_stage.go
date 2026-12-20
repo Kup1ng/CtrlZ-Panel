@@ -33,6 +33,8 @@ type RehearsalStage struct {
 	File, RootFile, RootHash string
 	// Tag is the release name the file's manifest carries; BaseRelease is the release of the base the rehearsal restores.
 	Tag, BaseRelease string
+	// Bare says the machine has no panel: its rig runs check 7 in a ClickHouse of its own, so the release has to carry that (requireCHRig).
+	Bare bool
 }
 
 // StagedRelease is a release made ready for a rehearsal: Dir holds scripts/ and deploy/ of that release. Remove takes the tree away again.
@@ -140,6 +142,12 @@ func stageRehearsalRelease(ctx context.Context, e Env, bd BackupDeps, in Rehears
 		remove()
 		return StagedRelease{}, err
 	}
+	if in.Bare {
+		if err := requireCHRig(ctx, bd.Run, k.Dir, in.Tag); err != nil {
+			remove()
+			return StagedRelease{}, err
+		}
+	}
 	// What the load will leave in Docker is written down first, so a stage that is killed in the middle of it, or an exit that cannot reach Docker, still
 	// leaves the list for the next stage and `restore cleanup` (JR2-SEC-2).
 	live := hostops.ReleaseTree{Opt: opsEnv(e).Paths.Opt}
@@ -172,6 +180,21 @@ func requireRehearsalScripts(dir, tag string) error {
 		}
 	}
 	return nil
+}
+
+// requireCHRig asks the staged release's own host-rehearsal.sh whether its rig can run check 7 in a ClickHouse of its own (the verb `caps` names `clickhouse`).
+// A machine with no panel has no live ClickHouse to stage in, and a release built before the rig has neither the verb nor the answer, so it is refused here, before
+// its images are loaded (J4, 9.13 item 20). The same release can still be rehearsed on a server that has a panel.
+func requireCHRig(ctx context.Context, run hostops.Runner, dir, tag string) error {
+	out, err := run.Run(ctx, "sh", filepath.Join(dir, "scripts", "host-rehearsal.sh"), "caps")
+	if err == nil {
+		for _, w := range strings.Fields(string(out)) {
+			if w == "clickhouse" {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("release %s is older than the bare-machine rig, which restores the ClickHouse set into a ClickHouse of its own: rehearse it on the live server with --here, or rehearse a release that carries the rig", tag)
 }
 
 // stagedImagesFile is the list, one tag a line, of the image tags that the stage loaded and no kept release names. It is inside the staged tree, so it lives and

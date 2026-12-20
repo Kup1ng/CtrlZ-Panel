@@ -97,6 +97,13 @@ type RealHost struct {
 	// rpw are the passwords of this rehearsal's database roles, random for the run and wiped by SweepRehearsal.
 	rpw map[string][]byte
 
+	// chpw are the six ClickHouse passwords of the rehearsal's own ClickHouse (check 7 on a machine with no panel, rehearsalch.go), random for the run and wiped by
+	// RehearsalCHStop and SweepRehearsal.
+	chpw map[string][]byte
+
+	// ImageOf, when set, answers the image of a Compose service from the staged release's own release.yml in place of the verbs that ask Compose (images.go, J4-D1).
+	ImageOf ImageOfFunc
+
 	// Releases are the calls into the install tree of package C3: the version switch of step 4, the closing of an open upgrade run, and the end test
 	// of step 10 (release.go). hostcli wires them; a zero value has no switch and refuses `--release`.
 	Releases ReleaseSeams
@@ -399,12 +406,9 @@ func (h *RealHost) Recover(ctx context.Context, rec Recovery, pump func(context.
 	if err := h.putFetchScript(); err != nil {
 		return Promotion{}, err
 	}
-	image, err := h.verb(ctx, "pg-image")
+	image, err := h.postgresImage(ctx)
 	if err != nil {
 		return Promotion{}, err
-	}
-	if !imageRe.MatchString(image) {
-		return Promotion{}, errors.New("the postgres image name is not a plain name")
 	}
 	// A container of an earlier try is removed first: the name is fixed, so a second start would fail.
 	if _, err := h.verb(ctx, "recover-stop"); err != nil {

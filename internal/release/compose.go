@@ -292,3 +292,52 @@ func tagsOf(path string, have map[string]bool) error {
 		}
 	}
 }
+
+// maxReleaseYML bounds the file ServiceImage reads: the release's own file is a few KiB, so a larger one is not what the builder wrote.
+const maxReleaseYML = 1 << 20
+
+// serviceNameRe is a Compose service name as the Compose file spells them.
+var serviceNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// ServiceImage is the image of one service of a release tree, read from the tree's own deploy/compose/release.yml and not from Docker Compose. A machine with no
+// panel has no compose.env, which every `docker compose config` of the host scripts needs, so the rehearsal of such a machine cannot ask Compose for an image (J4-D1).
+// release.yml is the file the installer loaded the images by, so it names the tag that exists on the host. The answer is a local tag of this tree
+// (ctrlz/<name>:<tag>, the shape of ownRef) whose tag is the release name the caller got from the verified manifest; a digest, a variable, another tag or another
+// repository is refused, so the file of a tree cannot name an image the release did not load.
+func ServiceImage(releaseDir, service, tag string) (string, error) {
+	if !serviceNameRe.MatchString(service) {
+		return "", errors.New("release: not a service name")
+	}
+	if !versionRe.MatchString(tag) {
+		return "", errors.New("release: the release name is not usable as an image tag")
+	}
+	f, err := os.Open(filepath.Join(releaseDir, "deploy", "compose", "release.yml"))
+	if err != nil {
+		return "", errors.New("release: release.yml cannot be read")
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxReleaseYML+1))
+	if err != nil || len(b) > maxReleaseYML {
+		return "", errors.New("release: release.yml cannot be read or is over its size limit")
+	}
+	var doc struct {
+		Services map[string]struct {
+			Image string `yaml:"image"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return "", errors.New("release: release.yml does not read")
+	}
+	s, ok := doc.Services[service]
+	if !ok {
+		return "", fmt.Errorf("release: release.yml has no service %s", service)
+	}
+	img := strings.TrimSpace(s.Image)
+	if strings.ContainsAny(img, "@$") || !ownRef.MatchString(img) {
+		return "", fmt.Errorf("release: the image of %s is not a local tag of this tree", service)
+	}
+	if _, got, _ := strings.Cut(img, ":"); got != tag {
+		return "", fmt.Errorf("release: the image of %s has the tag %s, the release is %s", service, got, tag)
+	}
+	return img, nil
+}

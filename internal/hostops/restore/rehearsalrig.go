@@ -103,12 +103,9 @@ func (h *RealHost) RehearsalStart(ctx context.Context) error {
 			return err
 		}
 	}
-	image, err := h.verb(ctx, "pg-image")
+	image, err := h.postgresImage(ctx)
 	if err != nil {
 		return err
-	}
-	if !imageRe.MatchString(image) {
-		return errors.New("the postgres image name is not a plain name")
 	}
 	for _, step := range [][]string{{"start", image, h.PGData}, {"setpw"}, {"repair"}} {
 		if _, err := h.rverb(ctx, step[0], step[1:]...); err != nil {
@@ -185,12 +182,9 @@ func (h *RealHost) RehearsalRun(ctx context.Context, kind string, keys map[strin
 	if err := os.WriteFile(filepath.Join(base, kind+".env"), []byte(oneOffEnv(kind)), 0o644); err != nil {
 		return errors.New("the one-off's environment file was not written")
 	}
-	image, err := h.rverb(ctx, "image", kind)
+	image, err := h.oneOffImage(ctx, kind)
 	if err != nil {
 		return err
-	}
-	if !imageRe.MatchString(image) {
-		return errors.New("the image name of the one-off is not a plain name")
 	}
 	_, err = h.rverb(ctx, "run", kind, image)
 	return err
@@ -205,6 +199,10 @@ func (h *RealHost) SweepRehearsal(ctx context.Context) error {
 		clear(b)
 	}
 	h.rpw = nil
+	for _, b := range h.chpw {
+		clear(b)
+	}
+	h.chpw = nil
 	var errs []error
 	if _, err := h.rverb(ctx, "teardown"); err != nil {
 		errs = append(errs, err)

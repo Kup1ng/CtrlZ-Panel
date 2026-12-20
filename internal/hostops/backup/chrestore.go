@@ -186,11 +186,26 @@ func CHCountSQL(suffix string) (string, error) {
 	if !chSuffixOK(suffix) {
 		return "", errSuffix
 	}
+	settings := "apply_deleted_mask = 0"
+	if suffix == CHSuffixRehearsal {
+		// With the trivial-count optimisation on, count() may be answered from the parts' metadata, which is count.txt itself, and the comparison with the zip would
+		// prove only that the parts attached. Reading the rows is what check 7 is for (J4-D2). The restore's own count keeps the setting it had.
+		settings += ", optimize_trivial_count_query = 0"
+	}
 	var sb strings.Builder
 	for _, t := range CHBackupTables() {
-		sb.WriteString("SELECT 'n', '" + t + "', toString(count()) FROM ctrlz." + t + suffix + " SETTINGS apply_deleted_mask = 0;\n")
+		sb.WriteString("SELECT 'n', '" + t + "', toString(count()) FROM ctrlz." + t + suffix + " SETTINGS " + settings + ";\n")
 	}
 	return sb.String(), nil
+}
+
+// CHCheckTableSQL is CHECK TABLE of one staged table of the rehearsal, which reads the staged data and its checksums once (J4-D2). check_query_single_value_result = 1
+// makes the answer one number, 1 when every part passes. The suffix is the rehearsal's alone: the live restore swaps the parts in and is judged by the probe of its attach.
+func CHCheckTableSQL(table, suffix string) (string, error) {
+	if suffix != CHSuffixRehearsal || !chTableKnown(table) {
+		return "", errors.New("backup: not a staged table of a rehearsal")
+	}
+	return "CHECK TABLE ctrlz." + table + suffix + " SETTINGS check_query_single_value_result = 1;\n", nil
 }
 
 // CHPartCountSQL answers how many distinct parts of each staged table hold a row (the mask not applied, as in CHCountSQL). It is read in the same
@@ -288,7 +303,11 @@ func chRows(out, kind string) [][]string {
 }
 
 func (s ScriptCH) exec(ctx context.Context, sql string) (string, error) {
-	out, err := s.Run.RunStdin(ctx, strings.NewReader(sql), "sh", s.script(), "chclient", "migrator")
+	client := s.Client
+	if len(client) == 0 {
+		client = []string{"chclient", "migrator"}
+	}
+	out, err := s.Run.RunStdin(ctx, strings.NewReader(sql), "sh", append([]string{s.script()}, client...)...)
 	if err != nil {
 		// What the client printed can hold a row: only the exit code is kept.
 		return "", fmt.Errorf("backup: the ClickHouse statement failed (%d)", hostops.ExitCode(err))
@@ -355,6 +374,22 @@ func (s ScriptCH) Stage(ctx context.Context, name, suffix string) (StageResult, 
 		}
 		if _, ok := res.Parts[t]; !ok {
 			return StageResult{}, fmt.Errorf("backup: ClickHouse gave no part count for %s", t)
+		}
+	}
+	if suffix == CHSuffixRehearsal {
+		// One statement a call, so the table that fails is the one named and no answer is mixed with another's.
+		for _, t := range CHBackupTables() {
+			csql, cerr := CHCheckTableSQL(t, suffix)
+			if cerr != nil {
+				return StageResult{}, cerr
+			}
+			ans, cerr := s.exec(ctx, csql)
+			if cerr != nil {
+				return StageResult{}, fmt.Errorf("backup: CHECK TABLE of the staged %s did not run: %w", t, cerr)
+			}
+			if strings.TrimSpace(ans) != "1" {
+				return StageResult{}, fmt.Errorf("backup: CHECK TABLE of the staged %s did not answer 1: a part of the set is damaged", t)
+			}
 		}
 	}
 	return res, nil

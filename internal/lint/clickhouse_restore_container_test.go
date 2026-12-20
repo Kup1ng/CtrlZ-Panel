@@ -93,9 +93,11 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 	insert(tenA, 3)
 	// Two more inserts of tenant A with one and the same key: parts of a SummingMergeTree that a merge would collapse, in counts_5m and in every roll-up
 	// that mv_counts and its siblings feed. The set has several parts per partition that share keys, as a hub's batches make them.
+	// The two blocks must differ in a value (queries 1 and 2): the tables set non_replicated_deduplication_window, so a second block with the same values is
+	// dropped as a retry and the fixture then holds one row of tenant A fewer than the asserts below count (run 50593191041: counts_5m 5, raw 6, not 6 and 7).
 	dupEndpoint, dupTS := uuid.New(), time.Now().UTC().Truncate(5*time.Minute)
 	for i := 0; i < 2; i++ {
-		if err := mig.Exec(ctx, "INSERT INTO ctrlz.counts_5m (tenant_id, ts, endpoint_id, protocol, action, ttl_months, queries) VALUES (?, ?, ?, 'doh', 'block', 12, 1)", tenA, dupTS, dupEndpoint); err != nil {
+		if err := mig.Exec(ctx, "INSERT INTO ctrlz.counts_5m (tenant_id, ts, endpoint_id, protocol, action, ttl_months, queries) VALUES (?, ?, ?, 'doh', 'block', 12, ?)", tenA, dupTS, dupEndpoint, i+1); err != nil {
 			t.Fatalf("insert a duplicate key: %v", err)
 		}
 	}

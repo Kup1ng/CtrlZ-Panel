@@ -96,12 +96,9 @@ func (h *RealHost) ScratchStart(ctx context.Context) error {
 	if !h.isScratch() {
 		return errors.New("restore: not a scratch host")
 	}
-	image, err := h.verb(ctx, "pg-image")
+	image, err := h.postgresImage(ctx)
 	if err != nil {
 		return err
-	}
-	if !imageRe.MatchString(image) {
-		return errors.New("the postgres image name is not a plain name")
 	}
 	_, err = h.verb(ctx, "scratch-start", h.withName(image, h.PGData)...)
 	return err

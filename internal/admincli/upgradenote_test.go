@@ -11,7 +11,7 @@ func TestAuditNoteOfTheUpgradeNotes(t *testing.T) {
 	if code := r.run("audit-note", "release.upgraded", "--from", "26.11.0", "--to", "26.12.0"); code != 0 {
 		t.Fatalf("release.upgraded: exit %d %q", code, r.errb.String())
 	}
-	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'release.upgraded' AND params = '{"from":"26.11.0","to":"26.12.0"}'::jsonb AND target = ''`); n != 1 {
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'release.upgraded' AND params = '{"from":"26.11.0","to":"26.12.0"}'::jsonb AND target IS NULL`); n != 1 {
 		t.Fatalf("%d release.upgraded rows", n)
 	}
 	if code := r.run("audit-note", "release.rolled_back", "--from", "26.12.0", "--to", "+989121234567", "--automatic", "true"); code != 0 {

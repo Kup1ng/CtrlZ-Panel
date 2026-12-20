@@ -148,6 +148,9 @@ func removeOldCHCopies(dir, keep string) error {
 type ScriptCH struct {
 	Run    hostops.Runner
 	Script string
+	// Client is the verb and its arguments that run the client of the migrator in a ClickHouse: nil is `chclient migrator` of host-backup.sh, the ClickHouse of the live
+	// stack. A rehearsal on a machine with no panel gives `ch-client` of host-rehearsal.sh, whose Script is that file, for the ClickHouse of the rig (J4).
+	Client []string
 }
 
 func (s ScriptCH) script() string {

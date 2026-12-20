@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -136,3 +138,59 @@ func TestCHRehearsalCheckStagesAgainWhenMerged(t *testing.T) {
 		})
 	}
 }
+
+// J4: check 7 on a machine with no panel runs the unchanged CHRehearsalCheck through the client verb of the rig's ClickHouse, and the plain zip lands in the rig's
+// own backups directory, not in the live volume. Mutation: a check that fell back to `chclient` would stage on a ClickHouse that is not there.
+func TestCHRehearsalCheckOnTheRigsClickHouse(t *testing.T) {
+	r, f := chRig(t)
+	f.body = zipBody(t, 7)
+	if _, err := r.env.CHRun(testCtx()); err != nil {
+		t.Fatal(err)
+	}
+	rigDir := filepath.Join(t.TempDir(), "ch", "backups")
+	if err := os.MkdirAll(rigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	be := *r.env
+	be.Paths.CHBackups = rigDir
+	run := &chScript{}
+	be.CH = &watchedCH{ScriptCH: ScriptCH{Run: run, Script: "/s/host-rehearsal.sh", Client: []string{"ch-client"}}, dir: rigDir, seen: map[string]bool{}}
+	// The fake server answers the zip's own numbers: two parts of seven rows in each table.
+	run.counts, run.nParts = "", "2"
+	for _, tb := range CHBackupTables() {
+		run.counts += "n\t" + tb + "\t7\n"
+	}
+	if facts, err := be.CHRehearsalCheck(testCtx(), r.ids, r.lines()); err != nil || facts["counts_5m"] != 7 {
+		t.Fatalf("%v %v", facts, err)
+	}
+	for _, cl := range run.clients {
+		if len(cl) != 1 || cl[0] != "ch-client" {
+			t.Fatalf("a call ran %v", cl)
+		}
+	}
+	if len(run.clients) == 0 {
+		t.Fatal("the rig's client was never called")
+	}
+	if got := leftOnDisk(t, r.env.Paths.CHBackups); len(got) != 0 {
+		t.Errorf("the live volume was written: %v", got)
+	}
+	if got := leftOnDisk(t, rigDir); len(got) != 0 {
+		t.Errorf("a plain copy is left in the rig's directory: %v", got)
+	}
+}
+
+// watchedCH delegates to a ScriptCH and notes that the zip was in the rig's directory when the stage ran.
+type watchedCH struct {
+	ScriptCH
+	dir  string
+	seen map[string]bool
+}
+
+func (w *watchedCH) Stage(ctx context.Context, name, suffix string) (StageResult, error) {
+	if _, err := os.Stat(filepath.Join(w.dir, name)); err != nil {
+		return StageResult{}, errors.New("the zip is not in the rig's directory")
+	}
+	return w.ScriptCH.Stage(ctx, name, suffix)
+}
+
+func (w *watchedCH) Backup(context.Context, string) error { return errors.New("not a backup") }

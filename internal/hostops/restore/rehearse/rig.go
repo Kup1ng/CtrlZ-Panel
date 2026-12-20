@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
@@ -19,7 +20,7 @@ import (
 // restore started by hand cannot meet it. All ten checks are built for the installed release (p7-admin-ops 9.13 item 17): 3 and 9 run the release's own
 // one-off containers against the rehearsal database over a socket (host-rehearsal.sh), 5's second half replays the live facts into it, 6 opens the newest
 // sealed values with the newest secrets object, 7 is the ClickHouse staging (the host tool's Checks seam) and 8 is a tenant restore into the rehearsal.
-// A rig with no live reader answers ErrPartial for 5, and a check that is not in the switch answers ErrNotBuilt, so a number that has no code can never
+// A rig with no source of facts (no live reader and no Tail) answers ErrPartial for 5, and a check that is not in the switch answers ErrNotBuilt, so a number that has no code can never
 // make a record good.
 type RealRig struct {
 	Cfg   restore.Config // Host is Host
@@ -33,10 +34,21 @@ type RealRig struct {
 	Checks map[int]func(ctx context.Context) (map[string]int, error)
 	// Live reads the live database for the facts of check 5's second half (the reader of 9.7); nil leaves that half unbuilt on this rig.
 	Live facts.Scripter
+	// Tail is the plan of a recovery to the end of the WAL (restore.Choose with no target), which a machine with no panel recovers first, in check 2, to read the facts
+	// of check 5 from (J4, p7-admin-ops 9.13 item 20). It has no live database to read them from. TailErr is why that plan could not be made: check 5 then fails and
+	// check 2 does not, because a copy that cannot reach its own end says nothing against the target. Live and Tail are two sources of the same facts, and a rig has one.
+	Tail    *restore.Plan
+	TailErr error
+	// Now is the clock of the tail's timing; nil is the real one.
+	Now func() time.Time
 	// ArtifactsDir is where the one-off compiler of check 9 wrote ("" is the rig's own directory).
 	ArtifactsDir string
 	facts        *facts.Facts // what check 5 read from the live database, which check 9 restarts the log from
 	floor        uint64       // the head floor that check 9 wrote, which the first entry of the new log must be above
+	tailFacts    *facts.Facts // what the recovery to the end of the WAL read, kept in this process only and never pinned to a file
+	tailErr      error        // why it could not be read
+	tailSeconds  int
+	recoverFn    func(ctx context.Context, p restore.Plan) error // a test's stand-in for Cfg.RecoverScratch
 }
 
 // maxHeads bounds check 5: the newest head lines are the ones that matter, and a scratch query lists their ids in one statement.
@@ -68,12 +80,18 @@ func (r *RealRig) Check(ctx context.Context, n int) (map[string]int, error) {
 }
 
 // recover is check 2: the base of the plan is opened and extracted, the WAL is fed through the same feeder as a real restore, and the server
-// reaches the target and is promoted. A leftover of an earlier run is removed first.
+// reaches the target and is promoted. A leftover of an earlier run is removed first. A rig with a Tail first recovers to the end of the WAL in the same
+// directory and container, reads the facts and removes it all (tailFirst), so the peak on disk stays two times the base.
 func (r *RealRig) recover(ctx context.Context) error {
+	if r.Tail != nil {
+		if err := r.tailFirst(ctx); err != nil {
+			return err
+		}
+	}
 	if err := r.Host.ScratchStop(ctx); err != nil {
 		return err
 	}
-	if err := r.Cfg.RecoverScratch(ctx, r.Plan, r.Lines); err != nil {
+	if err := r.recoverScratch(ctx, r.Plan); err != nil {
 		return err
 	}
 	return r.Host.ScratchStart(ctx)
@@ -143,8 +161,9 @@ func (r *RealRig) amcheckAndCounts(ctx context.Context) (map[string]int, error) 
 
 // auditHeads is the first half of check 5: every head line of the catalog that is not later than the second has its entry in the recovered
 // audit log with the same hash, outside a named cut (a restore line whose cut head is before it). The second half, the replay of the facts of
-// a recovery to the end of the WAL, is replayFacts (9.13 item 17): the facts of the live database replayed into the rehearsal. A rig with no live
-// reader (Live nil) answers ErrPartial there, so a record is never good on the first half alone; check 9 still runs after such a partial 5 (needs/satisfied).
+// a recovery to the end of the WAL, is replayFacts (9.13 items 17 and 20): the facts of the live database, or of the recovery that check 2 made to the end of the copy's WAL, replayed into the
+// rehearsal. A rig with no source of facts, and facts that cannot judge the target, answer ErrPartial there, so a record is never good on the first half alone; check 9
+// still runs after such a partial 5 (needs/satisfied).
 func (r *RealRig) auditHeads(ctx context.Context) (map[string]int, error) {
 	var heads []catalog.Line
 	for _, l := range r.Lines {
@@ -210,4 +229,50 @@ func (r *RealRig) cut(h catalog.Line) bool {
 		}
 	}
 	return false
+}
+
+// tailFirst recovers the end-of-WAL plan into the rehearsal's own directory and container, reads the facts of 9.7 from it with facts.Take (one read-only
+// transaction, the reader of the live form) and removes it again, before the target's recovery starts. The facts stay in this process. A fault here is kept for
+// check 5, which is where it is a finding: only a cancelled context ends check 2.
+func (r *RealRig) tailFirst(ctx context.Context) error {
+	t0 := appclock.Or(r.Now)()
+	var f *facts.Facts
+	err := r.Host.ScratchStop(ctx)
+	if err == nil {
+		err = r.recoverScratch(ctx, *r.Tail)
+	}
+	if err == nil {
+		err = r.Host.ScratchStart(ctx)
+	}
+	if err == nil {
+		f, err = facts.Take(ctx, r.Host.ScratchScripter())
+	}
+	// Whatever happened, the tail's server, recovery container, feed and data directory go before the target's recovery needs the names.
+	if serr := r.Host.ScratchStop(context.WithoutCancel(ctx)); serr != nil {
+		err = errors.Join(err, serr)
+	}
+	r.tailFacts, r.tailErr = f, err
+	if err != nil {
+		r.tailFacts = nil
+	}
+	r.tailSeconds = int(appclock.Or(r.Now)().Sub(t0) / time.Second)
+	return ctx.Err()
+}
+
+// cutAt reports whether an audit id lies in a part of the chain that a restore line cut away: above the head the restore kept and at or below the newest head it
+// cut (the rule of internal/auth/auditcheck). A target there lies on a branch the newest timeline does not have.
+func (r *RealRig) cutAt(id int64) bool {
+	for _, l := range r.Lines {
+		if l.Kind == catalog.KindRestore && l.Restore != nil && l.Restore.CutHeadID > 0 && id > l.Restore.HeadID && id <= l.Restore.CutHeadID {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *RealRig) recoverScratch(ctx context.Context, p restore.Plan) error {
+	if r.recoverFn != nil {
+		return r.recoverFn(ctx, p)
+	}
+	return r.Cfg.RecoverScratch(ctx, p, r.Lines)
 }

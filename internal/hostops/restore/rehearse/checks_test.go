@@ -395,7 +395,7 @@ func TestCheck5ReplaysTheLiveFactsIntoTheRehearsal(t *testing.T) {
 	have := "6|" + hash + "\n7|" + hash + "\n"
 	rig, _ := fnRig(t, func(verb, stdin string) (string, error) {
 		switch {
-		case strings.Contains(stdin, "max(id), 0) FROM ctrlz.audit_log"):
+		case strings.Contains(stdin, "coalesce(max(id), 0)"):
 			return "head|5\n", nil
 		case strings.Contains(stdin, "WHERE id > 5"):
 			return have, nil

@@ -21,15 +21,23 @@
 #   image SERVICE             the image of the compose service migrate or worker, which the one-offs run
 #   run migrate|worker IMAGE  the release's one-off: migrate, or `worker --restart-once` (the compiler alone). No network, read-only, no capability, at most
 #                             600 seconds; the exit code is the command's
-#   teardown                  remove the containers, the tmpfs, /run/ctrlz-rehearsal and the artifact directory
+#   caps                      print the capabilities of this rig, one word a line: `clickhouse` when it can run check 7 in a ClickHouse of its own
+#   ch-start IMAGE MEMORY     the rig's own ClickHouse (J4, check 7 on a machine with no panel): ctrlz-rehearsal-ch from the staged release's image, with no network, no
+#                             published port, no volume of the live stack and run-only passwords; waits until it answers. Needs ch-entry.sh, ch.env and six password
+#                             files that the host tool wrote below /run/ctrlz-rehearsal first
+#   ch-client                 clickhouse-client as ctrlz_migrator inside that container, the SQL on standard input (the password is a file there, never an argument)
+#   ch-stop                   remove that container and its data and backup directories
+#   teardown                  remove the containers (the rig's ClickHouse too), the tmpfs, /run/ctrlz-rehearsal, the artifact directory and the ClickHouse directories
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir="$here/deploy/compose"
 envfile=${CTRLZ_COMPOSE_ENV:-/etc/ctrlz/compose.env}
 base=/run/ctrlz-rehearsal
 art=/var/lib/ctrlz-ops/rehearsal/artifacts
+chdir=/var/lib/ctrlz-ops/rehearsal/ch
 db=ctrlz-rehearsal
 oneoff=ctrlz-rehearsal-oneoff
+chname=ctrlz-rehearsal-ch
 cd "$dir"
 compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }
 image_ok() { case "$1" in *[!0-9A-Za-z._:@/-]*|'') echo "host-rehearsal: not an image name" >&2; exit 2 ;; esac; }
@@ -130,9 +138,50 @@ case "$verb" in
       *) echo "host-rehearsal: run takes migrate or worker" >&2; exit 2 ;;
     esac
     ;;
+  caps)
+    [ $# -eq 0 ] || { echo "host-rehearsal: caps takes no argument" >&2; exit 2; }
+    echo clickhouse
+    ;;
+  ch-start)
+    [ $# -eq 2 ] || { echo "host-rehearsal: ch-start takes the image and the memory limit" >&2; exit 2; }
+    image_ok "$1"
+    case "$2" in [0-9]*) ;; *) echo "host-rehearsal: not a memory limit" >&2; exit 2 ;; esac
+    case "$2" in *[!0-9kmg]*) echo "host-rehearsal: not a memory limit" >&2; exit 2 ;; esac
+    [ -f "$base/ch-entry.sh" ] && [ -f "$base/ch.env" ] || { echo "host-rehearsal: write ch-entry.sh and ch.env first" >&2; exit 2; }
+    for u in migrator ingest api preview janitor backup; do
+      [ -f "$base/secrets/clickhouse/clickhouse_${u}_password" ] || { echo "host-rehearsal: a password file of the rig's ClickHouse is missing" >&2; exit 2; }
+    done
+    umask 077
+    mkdir -p "$chdir/data" "$chdir/backups"
+    docker rm -f "$chname" >/dev/null 2>&1 || true
+    # The service of the Compose file, minus everything that reaches the live stack: no network at all (the client runs by docker exec on the container's
+    # own loopback, which users.xml admits for ctrlz_migrator), no published port, its own data and backup directories and the six passwords of this run.
+    docker run -d --pull never --name "$chname" --network none --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add FOWNER --cap-add DAC_OVERRIDE \
+      --security-opt no-new-privileges --security-opt "seccomp=$dir/seccomp.json" --ulimit nofile=262144:262144 --memory "$2" --env-file "$base/ch.env" \
+      -v "$chdir/data:/var/lib/clickhouse" -v "$chdir/backups:/backups" \
+      -v "$dir/clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro" -v "$dir/clickhouse/users.xml:/etc/clickhouse-server/users.d/ctrlz-users.xml:ro" \
+      -v "$dir/clickhouse/client.sh:/ctrlz-clickhouse/client.sh:ro" -v "$base/secrets/clickhouse:/run/secrets:ro" -v "$base/ch-entry.sh:/ctrlz-entry.sh:ro" \
+      --entrypoint /bin/sh "$1" /ctrlz-entry.sh >/dev/null
+    i=0
+    until docker exec "$chname" wget --spider -q http://127.0.0.1:8123/ping >/dev/null 2>&1; do
+      i=$((i + 1))
+      [ "$i" -lt 180 ] || { echo "host-rehearsal: the rig's ClickHouse did not start" >&2; exit 1; }
+      sleep 1
+    done
+    ;;
+  ch-client)
+    [ $# -eq 0 ] || { echo "host-rehearsal: ch-client takes no argument" >&2; exit 2; }
+    exec docker exec -i "$chname" sh /ctrlz-clickhouse/client.sh migrator
+    ;;
+  ch-stop)
+    [ $# -eq 0 ] || { echo "host-rehearsal: ch-stop takes no argument" >&2; exit 2; }
+    docker rm -f "$chname" >/dev/null 2>&1 || true
+    rm -rf "$chdir"
+    ;;
   teardown)
     [ $# -eq 0 ] || { echo "host-rehearsal: teardown takes no argument" >&2; exit 2; }
-    docker rm -f "$db" "$oneoff" >/dev/null 2>&1 || true
+    docker rm -f "$db" "$oneoff" "$chname" >/dev/null 2>&1 || true
+    rm -rf "$chdir"
     rc=0
     if grep -q " $base/secrets tmpfs " /proc/mounts; then umount "$base/secrets" || rc=1; fi
     rm -rf "$base" "$art"

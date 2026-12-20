@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/rehearse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/upgradescript"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
@@ -154,19 +155,120 @@ func TestTheStageRefusesBeforeItWritesAndLeavesNoTree(t *testing.T) {
 	}
 }
 
-// A machine with no panel has no live database and no ClickHouse: the rig loses its live reader and check 7 answers partial, so the record of the run is
-// not good. Mutation: leaving the live reader in a rig of a bare machine would read facts from a database that is not there.
-func TestABareMachineRigAnswersPartialForTheLiveChecks(t *testing.T) {
-	rr := &rehearse.RealRig{Live: nil, Checks: map[int]func(context.Context) (map[string]int, error){
-		7: func(context.Context) (map[string]int, error) { return map[string]int{"counts_5m": 1}, nil },
+// J4: a machine with no panel has no live database and no ClickHouse, so its rig loses the live reader, takes the plan of a recovery to the end of the WAL as
+// its source of facts, and runs check 7 through the rig's own ClickHouse. Mutation: leaving the live reader in a rig of a bare machine would read facts from a
+// database that is not there, and keeping the old partial answer would never let such a machine give a good record.
+func TestABareMachineRigWiresAllTenChecks(t *testing.T) {
+	rr := &rehearse.RealRig{Live: bareLive{}, Checks: map[int]func(context.Context) (map[string]int, error){
+		7: func(context.Context) (map[string]int, error) { return nil, errors.New("the live check ran") },
 	}}
-	bareMachine(rr)
-	if rr.Live != nil {
-		t.Error("the live reader is still there")
+	tail := &restore.Plan{Timeline: 3}
+	var calls []string
+	ch7 := ownClickHouseCheck(
+		func(context.Context) error { calls = append(calls, "start"); return nil },
+		func(context.Context) error { calls = append(calls, "stop"); return nil },
+		func(context.Context) (map[string]int, error) {
+			calls = append(calls, "check")
+			return map[string]int{"counts_5m": 7}, nil
+		})
+	bareMachine(rr, tail, nil, ch7)
+	if rr.Live != nil || rr.Tail != tail || rr.TailErr != nil {
+		t.Errorf("the sources of facts: live %v, tail %v, %v", rr.Live, rr.Tail, rr.TailErr)
 	}
-	if _, err := rr.Check(context.Background(), 7); !errors.Is(err, rehearse.ErrPartial) {
-		t.Errorf("check 7: %v", err)
+	f, err := rr.Check(context.Background(), 7)
+	if err != nil || f["counts_5m"] != 7 || f["own_clickhouse"] != 1 || strings.Join(calls, " ") != "start check stop" {
+		t.Errorf("check 7: %v %v %v", f, err, calls)
 	}
+	if strings.Contains(bareMachineNote, "not good") || strings.Contains(bareMachineNote, "partial") {
+		t.Errorf("the note still says the record is not good: %q", bareMachineNote)
+	}
+	// A plan that could not be made is kept for check 5 to answer.
+	rr2 := &rehearse.RealRig{}
+	bareMachine(rr2, nil, errors.New("no timeline"), ch7)
+	if rr2.Tail != nil || rr2.TailErr == nil {
+		t.Error("the failed plan was dropped")
+	}
+}
+
+type bareLive struct{}
+
+func (bareLive) RunScript(context.Context, string) (string, error) { return "", nil }
+
+// The rig's ClickHouse is removed whichever way check 7 ends: a failed check, a failed start (nothing to remove, the start cleans itself) and a cancelled
+// context, which the stop does not inherit. A stop that fails fails a check that passed. Mutation: a stop skipped after a failed check leaves a container.
+func TestOwnClickHouseCheckStopsOnEveryWayOut(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls []string
+	var stopCtxErr error
+	mk := func(startErr, checkErr, stopErr error) func(context.Context) (map[string]int, error) {
+		return ownClickHouseCheck(
+			func(context.Context) error { calls = append(calls, "start"); return startErr },
+			func(c context.Context) error { calls = append(calls, "stop"); stopCtxErr = c.Err(); return stopErr },
+			func(context.Context) (map[string]int, error) {
+				calls = append(calls, "check")
+				return map[string]int{"a": 1}, checkErr
+			})
+	}
+	if f, err := mk(nil, errors.New("counts differ"), nil)(ctx); err == nil || f["own_clickhouse"] != 1 || strings.Join(calls, " ") != "start check stop" {
+		t.Errorf("a failed check: %v %v %v", f, err, calls)
+	}
+	calls = nil
+	if _, err := mk(errors.New("no start"), nil, nil)(ctx); err == nil || strings.Join(calls, " ") != "start" {
+		t.Errorf("a failed start: %v %v", err, calls)
+	}
+	calls = nil
+	cancel()
+	if _, err := mk(nil, context.Canceled, nil)(ctx); err == nil || stopCtxErr != nil {
+		t.Errorf("a cancelled run: %v, the stop's context error %v", err, stopCtxErr)
+	}
+	calls = nil
+	if _, err := mk(nil, nil, errors.New("not removed"))(context.Background()); err == nil {
+		t.Error("a stop that failed passed")
+	}
+}
+
+// J4: a machine with no panel needs a release whose rig can restore into a ClickHouse of its own, and the stage asks the staged script before it loads the
+// images. Mutation: no refusal lets a release built before the rig reach check 7, which then fails on a machine that has no ClickHouse.
+func TestABareStageRefusesAReleaseWithoutTheClickHouseRig(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		out  string
+		err  error
+		ok   bool
+	}{
+		{"a release with the rig", "clickhouse\n", nil, true},
+		{"the word among others", "other\nclickhouse\n", nil, true},
+		{"an older script has no verb", "", errors.New("unknown verb"), false},
+		{"another capability", "valkey\n", nil, false},
+		{"a word that only contains it", "clickhouse-server\n", nil, false},
+	} {
+		run := &capsRunner{out: c.out, err: c.err}
+		err := requireCHRig(context.Background(), run, "/stage/rel", "2.0.0")
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if err != nil && (!strings.Contains(err.Error(), "2.0.0") || !strings.Contains(err.Error(), "--here")) {
+			t.Errorf("%s: the refusal does not name the release or the way out: %v", c.name, err)
+		}
+		if len(run.calls) != 1 || strings.Join(run.calls[0], " ") != "sh "+filepath.Join("/stage/rel", "scripts", "host-rehearsal.sh")+" caps" {
+			t.Errorf("%s: calls %v", c.name, run.calls)
+		}
+	}
+}
+
+type capsRunner struct {
+	out   string
+	err   error
+	calls [][]string
+}
+
+func (r *capsRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, append([]string{name}, args...))
+	return []byte(r.out), r.err
+}
+
+func (r *capsRunner) RunStdin(ctx context.Context, _ io.Reader, name string, args ...string) ([]byte, error) {
+	return r.Run(ctx, name, args...)
 }
 
 // J6: a release built before the rehearsal rig has no scripts/host-rehearsal.sh, and the stage must say so before it loads the release's images into Docker.

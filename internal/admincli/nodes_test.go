@@ -275,7 +275,9 @@ func TestNodesPrintsTheGlobalRoleOfThePairAndNullElsewhere(t *testing.T) {
 	var global uuid.UUID
 	r.env.Scan(r.t, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1, $2) RETURNING id`, []any{pri, fb}, &global)
 	r.env.Exec(r.t, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1, $2)`, oth1, oth2)
-	r.env.Exec(r.t, `UPDATE ctrlz.public_settings SET global_pair_id = $1`, global)
+	// TRUNCATE .. CASCADE above also emptied public_settings, which references node_pairs, so an UPDATE would match no row and the pair would
+	// never be the global one; the singleton is written back with its pair.
+	r.env.Exec(r.t, `INSERT INTO ctrlz.public_settings (singleton, global_pair_id) VALUES (true, $1) ON CONFLICT (singleton) DO UPDATE SET global_pair_id = EXCLUDED.global_pair_id`, global)
 	if code := r.run("nodes"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.errb.String())
 	}

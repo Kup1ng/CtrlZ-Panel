@@ -22,13 +22,19 @@ type chScript struct {
 	parts    string // the answer of the partitions query (default: one partition `all` for every table)
 	failAt   string // a substring of the statement that fails with exit 1
 	counts   string
+	check    string     // the answer of CHECK TABLE (default 1)
+	clients  [][]string // the verb and arguments of every call after the script
+	nParts   string     // the part count of every staged table ("" is 1)
 }
 
 func (c *chScript) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return c.RunStdin(ctx, nil, name, args...)
 }
 
-func (c *chScript) RunStdin(_ context.Context, in io.Reader, _ string, _ ...string) ([]byte, error) {
+func (c *chScript) RunStdin(_ context.Context, in io.Reader, _ string, args ...string) ([]byte, error) {
+	if len(args) > 1 {
+		c.clients = append(c.clients, args[1:])
+	}
 	b, _ := io.ReadAll(in)
 	sql := string(b)
 	c.stmts = append(c.stmts, sql)
@@ -36,6 +42,11 @@ func (c *chScript) RunStdin(_ context.Context, in io.Reader, _ string, _ ...stri
 		return []byte("a row: secret-row-value\n"), &exitErr{}
 	}
 	switch {
+	case strings.HasPrefix(sql, "CHECK TABLE"):
+		if c.check != "" {
+			return []byte(c.check + "\n"), nil
+		}
+		return []byte("1\n"), nil
 	case strings.HasPrefix(sql, "DROP TABLE IF EXISTS") && strings.Contains(sql, "RESTORE TABLE"):
 		return []byte("id\tRESTORED\n"), nil
 	case strings.Contains(sql, "FROM system.columns"):
@@ -63,7 +74,7 @@ func (c *chScript) RunStdin(_ context.Context, in io.Reader, _ string, _ ...stri
 		}
 		if strings.Contains(sql, "uniqExact(_part)") {
 			for _, t := range CHBackupTables() {
-				sb.WriteString("p\t" + t + "\t1\n")
+				sb.WriteString("p\t" + t + "\t" + c.partN() + "\n")
 			}
 		}
 		return []byte(sb.String()), nil
@@ -411,4 +422,89 @@ func TestZipParts(t *testing.T) {
 	if err != nil || got["counts_5m"] != 2 || got["agg_domain"] != 1 || got["agg_geo"] != 0 {
 		t.Fatalf("%v %v", got, err)
 	}
+}
+
+// J4: the rig's own ClickHouse is reached by another verb. With Client set the migrator's client is that verb and `chclient` is never run; without it the
+// ClickHouse of the live stack is used as before. Mutation: ignoring Client would stage the rehearsal on the live ClickHouse of a machine that has none.
+func TestScriptCHUsesTheClientVerbItIsGiven(t *testing.T) {
+	c := &chScript{}
+	if _, err := (ScriptCH{Run: c, Script: "/s/host-rehearsal.sh", Client: []string{"ch-client"}}).Stage(context.Background(), "restore-20261201T100000Z.zip", CHSuffixRehearsal); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.clients) == 0 {
+		t.Fatal("no call")
+	}
+	for _, cl := range c.clients {
+		if len(cl) != 1 || cl[0] != "ch-client" {
+			t.Fatalf("a call ran %v", cl)
+		}
+	}
+	c = &chScript{}
+	if _, err := (ScriptCH{Run: c}).Stage(context.Background(), "restore-20261201T100000Z.zip", CHSuffixRehearsal); err != nil {
+		t.Fatal(err)
+	}
+	for _, cl := range c.clients {
+		if strings.Join(cl, " ") != "chclient migrator" {
+			t.Fatalf("the default client is %v", cl)
+		}
+	}
+}
+
+// J4-D2: the rehearsal's count reads the rows (no trivial count from the parts' metadata, which is count.txt itself), the restore's does not change.
+func TestTheRehearsalCountReadsTheRows(t *testing.T) {
+	reh, err := CHCountSQL(CHSuffixRehearsal)
+	if err != nil || !strings.Contains(reh, "SETTINGS apply_deleted_mask = 0, optimize_trivial_count_query = 0;") {
+		t.Fatalf("%q %v", reh, err)
+	}
+	res, err := CHCountSQL(CHSuffixRestore)
+	if err != nil || strings.Contains(res, "optimize_trivial_count_query") || !strings.Contains(res, "SETTINGS apply_deleted_mask = 0;") {
+		t.Fatalf("%q %v", res, err)
+	}
+}
+
+// J4-D2: every staged table of a rehearsal is CHECKed, one statement a call, and an answer other than 1 fails with the table's name. The restore suffix is
+// never checked, and CHECK TABLE refuses a table or a suffix that is not the tool's own.
+func TestCheckTableMustAnswerOne(t *testing.T) {
+	c := &chScript{}
+	if _, err := (ScriptCH{Run: c}).Stage(context.Background(), "restore-20261201T100000Z.zip", CHSuffixRehearsal); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range c.stmts {
+		if strings.HasPrefix(s, "CHECK TABLE ") {
+			n++
+			if strings.Count(s, "CHECK TABLE") != 1 || !strings.HasSuffix(strings.TrimSpace(s), "__rehearsal SETTINGS check_query_single_value_result = 1;") {
+				t.Errorf("%q", s)
+			}
+		}
+	}
+	if n != len(CHBackupTables()) {
+		t.Errorf("%d tables were checked", n)
+	}
+	for _, ans := range []string{"0", "2", "1 1"} {
+		c = &chScript{check: ans}
+		_, err := (ScriptCH{Run: c}).Stage(context.Background(), "restore-20261201T100000Z.zip", CHSuffixRehearsal)
+		if err == nil || !strings.Contains(err.Error(), "counts_5m") {
+			t.Errorf("answer %q: %v", ans, err)
+		}
+	}
+	c = &chScript{failAt: "CHECK TABLE ctrlz.agg_geo"}
+	if _, err := (ScriptCH{Run: c}).Stage(context.Background(), "restore-20261201T100000Z.zip", CHSuffixRehearsal); err == nil || !strings.Contains(err.Error(), "agg_geo") || strings.Contains(err.Error(), "secret-row-value") {
+		t.Errorf("a failing CHECK: %v", err)
+	}
+	if err := chRestoreAll(&chScript{check: "0"}); err != nil {
+		t.Errorf("the restore is judged by CHECK TABLE: %v", err)
+	}
+	for _, bad := range [][2]string{{"counts_5m", CHSuffixRestore}, {"dns_raw", CHSuffixRehearsal}, {"counts_5m", "_x"}} {
+		if _, err := CHCheckTableSQL(bad[0], bad[1]); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+}
+
+func (c *chScript) partN() string {
+	if c.nParts != "" {
+		return c.nParts
+	}
+	return "1"
 }
