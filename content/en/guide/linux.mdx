@@ -1,0 +1,19 @@
+# Linux \{#linux\}
+
+This page is for a Linux computer that uses systemd-resolved, such as current Ubuntu, Debian and Fedora. It sends DNS over TLS, so the whole machine is covered.
+
+## Before you start \{#before-you-start\}
+
+- You have an Endpoint, and you can use sudo.
+- The setting names the host name of the Endpoint, so the certificate is checked. Nothing here turns the check off.
+- If your system does not use systemd-resolved, set the two addresses in the tool that it does use, and prefer a tool that can encrypt.
+
+## Steps \{#steps\}
+
+<SetupSteps platform="linux" />
+
+## After you finish \{#after-you-finish\}
+
+After the restart, `resolvectl status` shows the servers that are in use. The two addresses of the Endpoint should be listed with the host name, and DNS over TLS should say yes.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).
