@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -78,8 +80,15 @@ func (s *stubImporter) Rollback(context.Context) (updates.Result, error) {
 // is never asked (a scripted fetch function ignores it), and nothing of the geoip wiring.
 func updateWorker(t *testing.T, h geoHost, st *store.Store, fetchers map[updates.Class]updates.FetchFunc, imps ...updates.Importer) *updates.Engine {
 	t.Helper()
+	return updateWorkerAt(t, h, st, nil, fetchers, imps...)
+}
+
+// updateWorkerAt is updateWorker with the engine's own clock (updates.Config.Now; nil reads the machine's), for a test that moves the time of the
+// class rows and the 24-hour arm of update_failed.
+func updateWorkerAt(t *testing.T, h geoHost, st *store.Store, now appclock.Func, fetchers map[updates.Class]updates.FetchFunc, imps ...updates.Importer) *updates.Engine {
+	t.Helper()
 	e, err := updates.New(updates.Config{
-		DB: updates.PG{S: st}, Log: slog.New(slog.DiscardHandler), Holder: "w1",
+		DB: updates.PG{S: st}, Log: slog.New(slog.DiscardHandler), Holder: "w1", Now: now,
 		BundlesDir: h.bundles, InboxDir: h.inbox, TrustDir: h.trust, CatalogKeyFile: h.key,
 		Catalog: &geoGetter{bodies: map[string][]byte{}}, Fetchers: fetchers, Importers: imps,
 	})
@@ -227,6 +236,27 @@ func TestGeoIPFailuresRaiseOneUpdateFailedAlertAndAGoodMonthResolvesIt(t *testin
 	if open, resolved, _ := updateFailedAlerts(t, ctx, d, "geoip"); open != 0 || resolved != 0 {
 		t.Fatalf("alerts before any failure: %d open, %d resolved", open, resolved)
 	}
+	// T-361 (D3): what a refused month must leave alone, read before the first failure and compared after each one. Mutations: a failed round that
+	// deactivates or replaces the active bundle (version or directory differ), flips an active geoip row (rows differ), or moves the class row's
+	// active_version (it differs).
+	activeV, activeDir, _, _ := e.ActiveBundle(ctx, signv1.Kind_KIND_GEOIP)
+	activeRows := activeGeoRows(t, ctx, st)
+	activeClass := classRow(t, ctx, st, "geoip").ActiveVersion
+	if len(activeRows) != 3 || activeClass == nil {
+		t.Fatalf("setup: %d active geoip rows and class active_version %v, want 3 and a version", len(activeRows), activeClass)
+	}
+	keepsActive := func(step string) {
+		t.Helper()
+		if v, dir, ok, err := e.ActiveBundle(ctx, signv1.Kind_KIND_GEOIP); err != nil || !ok || v != activeV || dir != activeDir {
+			t.Fatalf("%s: the active bundle is %d in %q (ok %v, error %v), want %d in %q", step, v, dir, ok, err, activeV, activeDir)
+		}
+		if got := activeGeoRows(t, ctx, st); !reflect.DeepEqual(got, activeRows) {
+			t.Fatalf("%s: the active geoip rows are %v, were %v", step, got, activeRows)
+		}
+		if got := classRow(t, ctx, st, "geoip").ActiveVersion; got == nil || *got != *activeClass {
+			t.Fatalf("%s: the class row's active version is %v, was %d", step, got, *activeClass)
+		}
+	}
 
 	// A refused month needs a body of its own each time, because a refused body is not judged again (6.3): another build epoch is another body.
 	fail := func(round int) {
@@ -250,6 +280,7 @@ func TestGeoIPFailuresRaiseOneUpdateFailedAlertAndAGoodMonthResolvesIt(t *testin
 		if row := classRow(t, ctx, st, "geoip"); row.Failures != round || row.LastError != "bad_file" {
 			t.Fatalf("failure %d: class row %+v, want %d failures with bad_file", round, row, round)
 		}
+		keepsActive("failure " + strconv.Itoa(round))
 	}
 	for round := 1; round <= 5; round++ {
 		fail(round)

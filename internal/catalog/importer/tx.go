@@ -34,6 +34,7 @@ type Tx interface {
 	CatalogRevisionBody(id uuid.UUID) ([]byte, bool, error)
 	CatalogRevisionSetState(id uuid.UUID, state string, reasons []string, by uuid.UUID) (bool, error)
 	CatalogRevisionCountsSet(id uuid.UUID, counts []byte) error
+	CatalogRevisionSampleSet(id uuid.UUID, sample []byte) error
 	CatalogSourceEtagSet(id, etag string) error
 	CatalogRevisionDelete(id uuid.UUID) (bool, error)
 

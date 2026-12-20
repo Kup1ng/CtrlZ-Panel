@@ -960,6 +960,106 @@ VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now(), $3)`, logi
 	}
 }
 
+// TestLimitsOwnValueAboveThePlanDecidesForEveryColumn is T-336 for the read the enforcing statements make (Tx.Limits, qLimits, the same
+// ctrlz_fn.tenant_plan() the insert statements of profiles, Endpoints, clients, addresses, tokens and rules join): a tenant's own value is
+// the limit even when it is ABOVE the plan's, for each of the eleven columns, and the plan's value is the limit for a tenant with none.
+// The plan's values are distinct per column (2..12), so a crossed column also fails.
+//
+// Mutation: a per-column LEAST(own, plan) in tenant_plan() for any one column returns the plan's value for A in that column's step and fails it,
+// while every test with an own value below the plan or 0 still passes. A's own value leaking to B (B's row read for A, or a join that drops
+// the tenant) fails the B check at every step.
+func TestLimitsOwnValueAboveThePlanDecidesForEveryColumn(t *testing.T) {
+	f := newFixture(t)
+	s := f.db.Store(f.ctx, t, store.RoleTenant)
+	super := f.superConn(t)
+
+	var plan uuid.UUID
+	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint,
+  max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile,
+  max_realtime_sessions, max_publishes_per_hour, max_ip_claims) VALUES ('Own above', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) RETURNING id`).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []uuid.UUID{f.A.Tenant, f.B.Tenant} {
+		if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET plan_id = $1 WHERE id = $2`, plan, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asSlice := func(l store.Limits) []int {
+		return []int{l.MaxProfiles, l.MaxEndpoints, l.MaxClientsPerEndpoint, l.MaxAuthorizedIPs, l.MaxAPITokens, l.MaxRulesPerRequest,
+			l.MaxRulesPerProfile, l.MaxWildcardsPerProfile, l.MaxRealtimeSessions, l.MaxPublishesPerHour, l.MaxIPClaims}
+	}
+	limitsOf := func(tenant uuid.UUID) []int {
+		t.Helper()
+		var l store.Limits
+		f.inTenant(t, s, tenant, func(tx store.Tx) {
+			var err error
+			if l, err = tx.Limits(); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return asSlice(l)
+	}
+	planValues := []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	keys := store.LimitKeys()
+	if len(keys) != len(planValues) {
+		t.Fatalf("%d limit keys, the plan has %d values", len(keys), len(planValues))
+	}
+	clearOwn := func(tenant uuid.UUID) {
+		t.Helper()
+		sets := make([]string, len(keys))
+		for i, k := range keys {
+			sets[i] = k + " = NULL"
+		}
+		// The columns are LimitKeys, never input.
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.tenant_entitlements (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO UPDATE SET `+strings.Join(sets, ", "), tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	equal := func(a, b []int) bool {
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return len(a) == len(b)
+	}
+	clearOwn(f.A.Tenant)
+	clearOwn(f.B.Tenant)
+	if got := limitsOf(f.A.Tenant); !equal(got, planValues) {
+		t.Fatalf("A with no own value: %v, want the plan's %v", got, planValues)
+	}
+
+	// One column at a time: only that column moves, to the plan's value plus one.
+	for i, key := range keys {
+		clearOwn(f.A.Tenant)
+		if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenant_entitlements SET `+key+` = $1 WHERE tenant_id = $2`, planValues[i]+1, f.A.Tenant); err != nil {
+			t.Fatal(err)
+		}
+		want := append([]int(nil), planValues...)
+		want[i]++
+		if got := limitsOf(f.A.Tenant); !equal(got, want) {
+			t.Errorf("A with own %s = %d above the plan's %d: %v, want %v", key, planValues[i]+1, planValues[i], got, want)
+		}
+		if got := limitsOf(f.B.Tenant); !equal(got, planValues) {
+			t.Errorf("B after A's own %s: %v, want the plan's %v", key, got, planValues)
+		}
+	}
+	// All eleven at once, so a column that only shows when the others are set is read too.
+	allAbove := make([]int, len(planValues))
+	for i, v := range planValues {
+		allAbove[i] = v + 1
+		if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenant_entitlements SET `+keys[i]+` = $1 WHERE tenant_id = $2`, v+1, f.A.Tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := limitsOf(f.A.Tenant); !equal(got, allAbove) {
+		t.Errorf("A with all eleven above the plan: %v, want %v", got, allAbove)
+	}
+	if got := limitsOf(f.B.Tenant); !equal(got, planValues) {
+		t.Errorf("B after A's eleven: %v, want the plan's %v", got, planValues)
+	}
+}
+
 // RefreshSession (A3) is the one lookup of the refresh rotation that needs a
 // tenant: B asking for A's refresh token id finds nothing.
 func TestRefreshSessionIsTenantScoped(t *testing.T) {

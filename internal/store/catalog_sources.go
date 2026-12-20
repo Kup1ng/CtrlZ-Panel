@@ -276,6 +276,15 @@ func (g GlobalTx) CatalogRevisionCountsSet(id uuid.UUID, counts []byte) error {
 	return sanitize(err)
 }
 
+const qCatalogRevisionSampleSet = `UPDATE ctrlz.catalog_revisions SET sample = $2 WHERE id = $1`
+
+// CatalogRevisionSampleSet replaces the sample of a revision (worker); nil clears it. A `previous` row that is judged again takes this judgement's sample
+// with its counts, so a row once held and accepted by a person does not show the names of its earlier hold beside counts that do not match them (6.8 item 4).
+func (g GlobalTx) CatalogRevisionSampleSet(id uuid.UUID, sample []byte) error {
+	_, err := g.tx.Exec(g.ctx, qCatalogRevisionSampleSet, id, sample)
+	return sanitize(err)
+}
+
 // Requests -----------------------------------------------------------------------------------------
 
 // jsonObject turns a missing document into the empty object: an explicit NULL does not take the column default of a NOT NULL jsonb column, so a

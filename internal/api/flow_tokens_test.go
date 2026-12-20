@@ -317,3 +317,36 @@ func TestAPITokenRequestMakesNoSession(t *testing.T) {
 		t.Errorf("sessions %d before and %d after the requests of a token", before, after)
 	}
 }
+
+// TestAPITokenQuotaOwnLimitAboveThePlan is T-336 for max_api_tokens through POST /api-tokens: A holds as many tokens as its plan allows and has an
+// own limit one above, so the next create is 201 and the one after is the 422 `exceeded`; B holds as many as its plan allows with no own value and is
+// refused at once. Mutation: LEAST(own, plan) for max_api_tokens in ctrlz_fn.tenant_plan() refuses A's first create; A's value leaking to B admits B's.
+func TestAPITokenQuotaOwnLimitAboveThePlan(t *testing.T) {
+	r := newTokenRig(t)
+	f := r.f
+	A, B := f.env.A, f.env.B
+	rows := func(tenant uuid.UUID) int {
+		return f.count(`SELECT count(*) FROM ctrlz.api_tokens WHERE tenant_id = $1`, tenant)
+	}
+	haveA, haveB := rows(A.Tenant), rows(B.Tenant)
+	f.planFor(A.Tenant, "Tokens A", map[string]int{"max_api_tokens": haveA})
+	f.planFor(B.Tenant, "Tokens B", map[string]int{"max_api_tokens": haveB})
+	setOwnLimit(f, "max_api_tokens", A.Tenant, haveA+1)
+	refused := func(c *client, name string) {
+		t.Helper()
+		var full fieldList
+		c.post("/api-tokens", map[string]any{"name": name, "kind": "read"}).want(422, "validation_failed").json(&full)
+		if len(full.Fields) != 1 || !full.has("max_api_tokens", "exceeded") {
+			t.Errorf("%s: the refusal names %+v", name, full.Fields)
+		}
+	}
+	refused(r.b, "b at its plan")
+	if n := rows(B.Tenant); n != haveB {
+		t.Errorf("B's refused create left %d tokens, had %d", n, haveB)
+	}
+	r.make(r.a, map[string]any{"name": "a above its plan", "kind": "read"})
+	refused(r.a, "a over its own")
+	if n := rows(A.Tenant); n != haveA+1 {
+		t.Errorf("A holds %d tokens, want %d", n, haveA+1)
+	}
+}

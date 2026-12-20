@@ -124,7 +124,7 @@ func TestCatalogRevisionReads(t *testing.T) {
 
 	var d gen.CatalogRevisionDetail
 	r.get("/catalog/revisions/"+held.ID.String()).want(200, "").into(&d)
-	if d.AddedCount != 700 || d.RemovedCount != 200 || d.NeverProxiedLeaving == nil || *d.NeverProxiedLeaving != 3 {
+	if d.AddedCount == nil || *d.AddedCount != 700 || d.RemovedCount == nil || *d.RemovedCount != 200 || d.NeverProxiedLacking != nil || d.NeverProxiedLeaving == nil || *d.NeverProxiedLeaving != 3 {
 		t.Fatalf("counts: %+v", d)
 	}
 	if len(d.Sample.Added) != 1 || len(d.Sample.Removed) != 2 || d.LicenceText == nil || d.AcceptedLicenceText == nil || d.AcceptedCounts == nil || d.AcceptedCounts.Entries != 1000 {
@@ -1422,13 +1422,153 @@ func TestCatalogOverridesAreReadByTheBuild(t *testing.T) {
 // TestCatalogCountsOfTheWorkerAreReadByTheAdmin writes counts through the worker's own type and reads them through the admin's decoder: the number a
 // person sees before a restore is the one the worker stored (INT19-r1-3).
 func TestCatalogCountsOfTheWorkerAreReadByTheAdmin(t *testing.T) {
-	leaves, added := int64(37), int64(5)
-	raw, err := json.Marshal(importer.Counts{Entries: 900, Leaves: &leaves, Added: &added})
+	leaves, added, removed, lacks := int64(37), int64(5), int64(40000), int64(11)
+	raw, err := json.Marshal(importer.Counts{Entries: 900, Leaves: &leaves, Added: &added, Removed: &removed, Lacks: &lacks})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := decodeCounts(raw)
 	if c.Entries != 900 || c.NeverProxiedLeaving == nil || *c.NeverProxiedLeaving != leaves || c.Added == nil || *c.Added != added {
 		t.Fatalf("decoded %+v from %s", c, raw)
+	}
+	// Distinct values for every number, so a key that is read into the wrong field is seen. Mutation: a changed json tag on importer.Counts.Removed or
+	// .Lacks (for example `removed_names`): the route would answer removed_count null for every churn hold and never_proxied_lacking null for every
+	// uncompared one, and only this join sees it (the route tests write the keys by hand, the worker tests read them with the same struct).
+	if c.Removed == nil || *c.Removed != removed {
+		t.Errorf("removed decoded as %v from %s, want %d", c.Removed, raw, removed)
+	}
+	if c.NeverProxiedLacking == nil || *c.NeverProxiedLacking != lacks {
+		t.Errorf("lacks decoded as %v from %s, want %d", c.NeverProxiedLacking, raw, lacks)
+	}
+	var keys map[string]any
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"removed", "lacks", "added", "leaves"} {
+		if _, ok := keys[k]; !ok {
+			t.Errorf("the worker writes no `%s` key: %s", k, raw)
+		}
+	}
+}
+
+// TestCatalogRevisionUnknownCountsAreNull is p6-catalog 6.8 item 6: a count that was never made answers null and not 0, so the page can say "not known". Each
+// case fails on the mutation named beside it.
+func TestCatalogRevisionUnknownCountsAreNull(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	r.c.sources = append(r.c.sources, store.CatalogSource{ID: "bootmortis", Class: "filters", Enabled: true, State: "held"})
+	detail := func(rev store.CatalogRevision) map[string]any {
+		var m map[string]any
+		r.get("/catalog/revisions/"+rev.ID.String()).want(200, "").into(&m)
+		return m
+	}
+	// want checks that the key is in the answer (never omitted) and holds the number, or null when n is -1.
+	want := func(m map[string]any, key string, n int64) {
+		t.Helper()
+		v, ok := m[key]
+		if !ok {
+			t.Fatalf("%s is missing from the answer: %v", key, m)
+		}
+		switch {
+		case n < 0 && v != nil:
+			t.Fatalf("%s = %v, want null", key, v)
+		case n >= 0 && (v == nil || int64(v.(float64)) != n):
+			t.Fatalf("%s = %v, want %d", key, v, n)
+		}
+	}
+
+	// An `uncompared` hold: no sample, so added and removed are unknown. Fails on a fallback of the count to len(sample), which would show "0 added".
+	unc := r.revision("bootmortis", "held", `{"entries": 900, "lacks": 7}`, "", "uncompared")
+	m := detail(unc)
+	want(m, "added_count", -1)
+	want(m, "removed_count", -1)
+	want(m, "never_proxied_lacking", 7) // fails if the route drops counts.lacks
+
+	// The same hold with the other source's files gone: lacks was not written, and the answer says unknown, not 0.
+	unk := r.revision("bootmortis", "held", `{"entries": 900}`, "", "uncompared")
+	m = detail(unk)
+	want(m, "never_proxied_lacking", -1)
+	want(m, "added_count", -1)
+
+	// A compared hold with no name changed has the counts the worker wrote: that is a real 0, and fails on a rule that reads written zeros as unknown.
+	cmp := r.revision("hagezi/light", "held", `{"entries": 900, "added": 0, "removed": 0}`, `{}`, "licence")
+	m = detail(cmp)
+	want(m, "added_count", 0)
+	want(m, "removed_count", 0)
+	want(m, "never_proxied_lacking", -1)
+
+	// The sample `{}` with no counts is also what a failed name pass leaves, so it is not a 0 (R1-A1): fails on a fallback that reads `{}` as none.
+	legacy := r.revision("hagezi/light", "held", `{"entries": 900}`, `{}`, "licence")
+	m = detail(legacy)
+	want(m, "added_count", -1)
+	want(m, "removed_count", -1)
+
+	// A churn hold of 40000 removed names: the worker's count is the answer, and the cut sample (100 names) must not become "removed 100". Fails on a
+	// fallback that prefers the sample's length to the written count.
+	names := make([]string, sampleListMax)
+	for i := range names {
+		names[i] = fmt.Sprintf("n%d.example.test", i)
+	}
+	nb, _ := json.Marshal(map[string]any{"added": names[:3], "removed": names})
+	churn := r.revision("hagezi/light", "held", `{"entries": 900, "added": 3, "removed": 40000}`, string(nb), "churn")
+	m = detail(churn)
+	want(m, "added_count", 3)
+	want(m, "removed_count", 40000)
+
+	// The same sample with no written counts (a row from before): a list cut at the sample size is not a count, a shorter one is. Fails on a fallback that
+	// answers the length of a list at the cut.
+	old := r.revision("hagezi/light", "held", `{"entries": 900}`, string(nb), "churn")
+	m = detail(old)
+	want(m, "added_count", 3)
+	want(m, "removed_count", -1)
+
+	// A sample that kept its counts and dropped its rows says nothing about how many names changed: fails on counting its empty lists.
+	trunc := r.revision("hagezi/light", "held", `{"entries": 900}`, `{"truncated": true}`, "churn")
+	m = detail(trunc)
+	want(m, "added_count", -1)
+	want(m, "removed_count", -1)
+
+	// An accepted row with no counts and no sample (a first revision) is unknown too.
+	first := r.revision("hagezi/light", "accepted", `{"entries": 900}`, "")
+	m = detail(first)
+	want(m, "added_count", -1)
+	want(m, "removed_count", -1)
+
+	// A written added count wins over the sample, and a removed one that was not written falls to the sample's length.
+	both := r.revision("hagezi/light", "held", `{"entries": 900, "added": 5}`, `{"added": ["a.example.test"], "removed": ["b.example.test", "c.example.test"]}`, "churn")
+	m = detail(both)
+	want(m, "added_count", 5)
+	want(m, "removed_count", 2)
+}
+
+// TestCatalogRevisionBaseHoldAnswersBothCounts is p6-catalog 6.8 item 6 for a held base (R2-3). The sample of a base names no `added` or `removed` list
+// (it has added_services, removed_services, files and the never-proxied counts), so the route can only read the counts the worker wrote: a base hold writes
+// both, and `removed_count` is the number of never-proxied rows the new base lacks, not null.
+//
+// Mutation: a base hold that writes counts.added only: removed_count answers null beside a sample that says removed_no_redirect 4. Mutation: the route
+// reads the sample's lists for a base: both counts answer null.
+func TestCatalogRevisionBaseHoldAnswersBothCounts(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	smp := `{"failed_lines": ["limits"], "added_services": ["svc-a"], "removed_services": ["svc-b"], "added_no_redirect": 6, "removed_no_redirect": 4}`
+	held := r.revision("base", "held", `{"entries": 90, "lines": 400, "added": 6, "removed": 4}`, smp, "base")
+	var m map[string]any
+	r.get("/catalog/revisions/"+held.ID.String()).want(200, "").into(&m)
+	if v, ok := m["added_count"].(float64); !ok || v != 6 {
+		t.Errorf("added_count = %v, want 6", m["added_count"])
+	}
+	if v, ok := m["removed_count"].(float64); !ok || v != 4 {
+		t.Errorf("removed_count = %v, want 4", m["removed_count"])
+	}
+	if v, ok := m["never_proxied_lacking"]; !ok || v != nil {
+		t.Errorf("never_proxied_lacking = %v, want null (a base hold has no lacks)", v)
+	}
+}
+
+// The route reads a sample list of the worker's cut length as "at least this many" (knownCount), so its copy of the cut must be the worker's number.
+// Mutation: either constant changed alone (a pre-P6G4 row whose list is exactly the worker's cut would be read as a count, or a shorter list dropped).
+func TestSampleListMaxIsTheWorkersCut(t *testing.T) {
+	if sampleListMax != importer.SampleMax {
+		t.Fatalf("sampleListMax %d, importer.SampleMax %d: the route and the worker cut the sample at different lengths", sampleListMax, importer.SampleMax)
 	}
 }

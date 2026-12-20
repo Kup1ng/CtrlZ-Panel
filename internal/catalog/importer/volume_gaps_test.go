@@ -223,6 +223,15 @@ func TestAHeldRevisionCarriesACappedSampleOfTheChangedNames(t *testing.T) {
 	if len(slices.Compact(slices.Sorted(slices.Values(s.Added)))) != len(s.Added) {
 		t.Errorf("the added sample repeats a name")
 	}
+	// The counts carry the real numbers, beyond the cut of the sample (R1-A1). Fails on counts written only for the three sources a person puts back (the
+	// route would then show 100), or on a count taken from the sample's length.
+	cn := parseCounts(h.Counts)
+	if cn.Added == nil || *cn.Added != 300 || cn.Removed == nil || *cn.Removed != 300 {
+		t.Errorf("counts of a 300 for 300 churn: added %v removed %v, want 300 each", cn.Added, cn.Removed)
+	}
+	if cn.Leaves != nil || cn.Lacks != nil {
+		t.Errorf("a hagezi-class source got a never-proxied number: leaves %v lacks %v", cn.Leaves, cn.Lacks)
+	}
 }
 
 // A sample too big for its column (64 KiB; the importer keeps 60) is replaced by the counts alone with the mark, and the revision is still held: the

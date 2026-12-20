@@ -230,6 +230,48 @@ func pct(part, whole int64, percent int) bool { return part*100 > whole*int64(pe
 // errorf wraps with context and never with file content.
 func errorf(format string, a ...any) error { return fmt.Errorf("importer: "+format, a...) }
 
+// eachName calls fn with each entry of the files of a source, in file order: the walk that namesOf and the count of 6.8 share, so a cut of the export
+// is read the way scan reads it. It returns an error when a file cannot be opened or parsed or the context ends, and for the export itself, whose
+// rules are not names. For a cut a parse error that comes after some entries is returned too; namesOf, which wants what it could read, ignores it.
+func eachName(ctx context.Context, reg *source.Registry, src source.Source, files []io.Reader, fn func(*parse.Entry)) error {
+	emit := func(e *parse.Entry) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fn(e)
+		return nil
+	}
+	switch {
+	case src.Cut != nil && src.Cut.List != "":
+		parent, ok := reg.Get(src.Cut.From)
+		if !ok || len(files) != 1 {
+			return badFile("cut_parent")
+		}
+		zr, err := parse.Gunzip(files[0])
+		if err != nil {
+			return codeOf(err)
+		}
+		_, err = parse.Cut(ctx, zr, parse.SpecFor(parent), parse.SpecFor(src), src.Cut.List, emit)
+		return codeOf(err)
+	case src.Format == source.FormatGeositePlan:
+		return badFile("files")
+	}
+	specs := parse.SpecForFiles(src)
+	if len(files) != len(specs) {
+		return badFile("files")
+	}
+	for i, f := range files {
+		zr, err := parse.Gunzip(f)
+		if err != nil {
+			return codeOf(err)
+		}
+		if _, err := parse.Parse(ctx, zr, specs[i], emit); err != nil {
+			return codeOf(err)
+		}
+	}
+	return nil
+}
+
 // namesOf is the second pass of 6.3: it reads the files again under the same key and returns the names behind the wanted keys, sorted, at most
 // sampleMax. The export itself has none (its rules are not names a person reads as a list); a failed read gives no sample, and a sample never fails a run.
 func namesOf(ctx context.Context, reg *source.Registry, src source.Source, files []io.Reader, key []byte, want map[uint64]struct{}) []string {
@@ -239,39 +281,14 @@ func namesOf(ctx context.Context, reg *source.Registry, src source.Source, files
 	}
 	copy(k[:], key)
 	var got []string
-	emit := func(e *parse.Entry) error {
+	err := eachName(ctx, reg, src, files, func(e *parse.Entry) {
 		if _, ok := want[e.Key(&k)]; ok && len(got) < sampleMax {
 			got = append(got, e.Name.String())
 		}
+	})
+	// A cut keeps what it read before an error, as it always did; any other source gives no sample on one.
+	if err != nil && !(src.Cut != nil && src.Cut.List != "") {
 		return nil
-	}
-	switch {
-	case src.Cut != nil && src.Cut.List != "":
-		parent, ok := reg.Get(src.Cut.From)
-		if !ok || len(files) != 1 {
-			return nil
-		}
-		zr, err := parse.Gunzip(files[0])
-		if err != nil {
-			return nil
-		}
-		_, _ = parse.Cut(ctx, zr, parse.SpecFor(parent), parse.SpecFor(src), src.Cut.List, emit)
-	case src.Format == source.FormatGeositePlan:
-		return nil
-	default:
-		specs := parse.SpecForFiles(src)
-		if len(files) != len(specs) {
-			return nil
-		}
-		for i, f := range files {
-			zr, err := parse.Gunzip(f)
-			if err != nil {
-				return nil
-			}
-			if _, err := parse.Parse(ctx, zr, specs[i], emit); err != nil {
-				return nil
-			}
-		}
 	}
 	slices.Sort(got)
 	return got

@@ -47,12 +47,27 @@ for (const {lang, dir} of LANGS) {
       await goto(page, "/catalog?tab=changes");
       await expect(page.getByTestId("held-bootmortis")).toBeVisible();
       await expect(page.getByTestId("held-leaving-bootmortis")).toBeVisible();
+      // The fixture's hold is `uncompared`: the rows it lacks are shown, and the counts nobody made read "Not known" (p6-catalog 6.8), not 0.
+      // Fails if HeldCard goes back to format.number(rev.added_count): Intl formats null as 0 and these two would read "0".
+      await expect(page.getByTestId("held-lacking-bootmortis")).toHaveText(/1[,٬.]?800|۱[,٬]?۸۰۰/);
+      await expect(page.getByTestId("held-added-bootmortis")).toHaveText(C("changes.facts.unknown"));
+      await expect(page.getByTestId("held-removed-bootmortis")).toHaveText(C("changes.facts.unknown"));
       await page.getByTestId("held-accept-bootmortis").click();
       await page.getByRole("alertdialog").getByRole("textbox").fill("checked by hand");
       await page.getByTestId("changes-confirm").click();
       await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/revisions/{id}:accept");
       expect(JSON.stringify(w.catalog.state.bodies.at(-1))).toContain("checked by hand");
       expect(w.catalog.state.sources.find((s) => s.id === "bootmortis")?.held_revision_id ?? null).not.toBe(HELD_REVISION_ID);
+    });
+
+    test("Changes: an uncompared hold whose other source's files are gone shows Not known, never 0", async ({page, context, baseURL}) => {
+      const w = world();
+      // The worker left counts.lacks out (a pass failed or the other source's files are gone): the route answers null (6.8 item 4).
+      // Fails if the page shows 0 or hides the fact for an uncompared bootmortis hold with a null number.
+      w.catalog.state.revisionDetails[HELD_REVISION_ID]!.never_proxied_lacking = null;
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=changes");
+      await expect(page.getByTestId("held-lacking-bootmortis")).toHaveText(C("changes.facts.unknown"));
     });
 
     test("Changes: a source whose held_revision_id is null gets no card, only the held one does (the route writes null, not a missing field)", async ({page, context, baseURL}) => {

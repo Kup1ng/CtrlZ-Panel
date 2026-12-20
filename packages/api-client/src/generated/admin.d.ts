@@ -4349,10 +4349,14 @@ export interface components {
                 added: components["schemas"]["CatalogPattern"][];
                 removed: components["schemas"]["CatalogPattern"][];
             };
-            added_count: components["schemas"]["CatalogCount"];
-            removed_count: components["schemas"]["CatalogCount"];
+            /** Format: int64 */
+            added_count?: number;
+            /** Format: int64 */
+            removed_count?: number;
             /** Format: int64 */
             never_proxied_leaving?: number;
+            /** Format: int64 */
+            never_proxied_lacking?: number;
             licence_text?: string;
             accepted_licence_text?: string;
             accepted_counts?: {

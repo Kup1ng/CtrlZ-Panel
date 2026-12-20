@@ -37,6 +37,8 @@ type geoActive struct {
 	h     geoHost
 	e     *updates.Engine
 	admin uuid.UUID
+	// g is the getter the worker fetches from, so a test can serve another month.
+	g *geoGetter
 }
 
 // snapshot is everything a refused try must not move: the class rows (every class, whole), the bundle rows of the geoip kind, the three active
@@ -110,11 +112,17 @@ func (s snapshot) same(t *testing.T, step string, was snapshot) {
 // newGeoActive makes the worker and takes its first month in, through the real fetch function and importer (as TestGeoIPFailures... does).
 func newGeoActive(t *testing.T, ctx context.Context, d *testpg.DB, st *store.Store) *geoActive {
 	t.Helper()
+	return newGeoActiveAt(t, ctx, d, st, nil)
+}
+
+// newGeoActiveAt is newGeoActive with the engine's own clock (nil reads the machine's).
+func newGeoActiveAt(t *testing.T, ctx context.Context, d *testpg.DB, st *store.Store, now appclock.Func) *geoActive {
+	t.Helper()
 	h := newGeoHost(t)
 	reg := geoRegistry(t)
 	g := &geoGetter{bodies: map[string][]byte{geoLicenceURL: geoLicence}}
 	g.serve(geoSet(t, appclock.Now().Add(-72*time.Hour), false))
-	a := &geoActive{ctx: ctx, d: d, st: st, h: h, e: geoWorker(t, h, st, reg, g), admin: uuid.New()}
+	a := &geoActive{ctx: ctx, d: d, st: st, h: h, e: geoWorkerAt(t, h, st, reg, g, true, now), admin: uuid.New(), g: g}
 	if err := a.e.Tick(ctx); err != nil {
 		t.Fatalf("tick: %v", err)
 	}

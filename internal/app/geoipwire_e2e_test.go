@@ -267,6 +267,12 @@ func geoWorker(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g
 // the class has its importer and no fetch function and only a file in the inbox moves it.
 func geoWorkerOn(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g fetch.Getter, online bool) *updates.Engine {
 	t.Helper()
+	return geoWorkerAt(t, h, st, reg, g, online, nil)
+}
+
+// geoWorkerAt is geoWorkerOn with the engine's own clock (nil reads the machine's).
+func geoWorkerAt(t *testing.T, h geoHost, st *store.Store, reg *source.Registry, g fetch.Getter, online bool, now appclock.Func) *updates.Engine {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	disk, err := importer.OpenDisk(filepath.Join(t.TempDir(), "catalog"))
 	if err != nil {
@@ -281,7 +287,7 @@ func geoWorkerOn(t *testing.T, h geoHost, st *store.Store, reg *source.Registry,
 		t.Fatal(err)
 	}
 	ucfg := updates.Config{
-		DB: updates.PG{S: st}, Log: log, Holder: "w1", // one name for both starts: a restarted worker takes back its own lease at once
+		DB: updates.PG{S: st}, Log: log, Holder: "w1", Now: now, // one name for both starts: a restarted worker takes back its own lease at once
 		BundlesDir: h.bundles, InboxDir: h.inbox, TrustDir: h.trust, CatalogKeyFile: h.key, Catalog: g,
 	}
 	ucfg.Steppers = append(ucfg.Steppers, cat.Stepper())

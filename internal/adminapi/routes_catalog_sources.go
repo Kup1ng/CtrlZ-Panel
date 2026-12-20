@@ -34,14 +34,17 @@ func registry() (*source.Registry, error) { return source.Load() }
 
 // revCounts is the `counts` column of a revision as S1 writes it (6.3) and as the page reads it. The three optional numbers are the ones the
 // admin page needs beyond the entry count; a row that lacks them shows "unknown", never zero. The worker writes the number of never-proxied names that
-// leave if the revision comes back under the key `leaves` (importer.counts, spec S2-r1), so that is the key read here; `removed` is not stored by
-// the worker, and the page then counts the sample.
+// leave if the revision comes back under the key `leaves` (importer.counts, spec S2-r1), so that is the key read here. It writes `added` and `removed`
+// for every revision it compared; a row from before that has them only in its sample (knownCount).
 type revCounts struct {
 	Entries             int64            `json:"entries"`
 	Modes               map[string]int64 `json:"modes"`
 	Added               *int64           `json:"added"`
 	Removed             *int64           `json:"removed"`
 	NeverProxiedLeaving *int64           `json:"leaves"`
+	// NeverProxiedLacking is `lacks`: for an `uncompared` hold of bootmortis or geosite/category-ir, the import rows of the never-proxied list that neither
+	// it nor the other import source gives (p6-catalog 6.8). Nil is unknown.
+	NeverProxiedLacking *int64 `json:"lacks"`
 }
 
 func decodeCounts(b []byte) revCounts {
@@ -465,6 +468,27 @@ func (s *Server) ListCatalogRevisions(ctx context.Context, req gen.ListCatalogRe
 type revSample struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
+	// Truncated is a sample that kept its counts and dropped its rows (6.3): its lists then say nothing about how many names changed.
+	Truncated bool `json:"truncated"`
+}
+
+// sampleListMax is the length at which the worker cuts a list of the sample (importer sampleMax, p6-catalog 6.3). A list that long says "at least this many",
+// not how many, so it is never a count.
+const sampleListMax = 100
+
+// knownCount is a number of names changed that the worker wrote in the counts (every compared revision has them, 6.8 item 6), else, for a row from before
+// that, the length of a sample's list when that length can be the whole number: more than none (an empty list is also what a failed name pass leaves, and
+// the sample `{}` of such a row cannot tell none from not known) and below the cut. Anything else is nil: an unknown count is null, never 0.
+func knownCount(written *int64, hasSample bool, smp revSample, listed []string) *int64 {
+	if written != nil {
+		n := *written
+		return &n
+	}
+	if !hasSample || smp.Truncated || len(listed) == 0 || len(listed) >= sampleListMax {
+		return nil
+	}
+	n := int64(len(listed))
+	return &n
 }
 
 // GetCatalogRevision is GET /catalog/revisions/{id}: the counts, the sample, and the licence text beside the accepted one of the same source.
@@ -485,6 +509,7 @@ func (s *Server) GetCatalogRevision(ctx context.Context, req gen.GetCatalogRevis
 			Id: row.Id, SourceId: row.SourceId, State: gen.CatalogRevisionDetailState(row.State), UpstreamVersion: row.UpstreamVersion,
 			UpstreamTime: row.UpstreamTime, Bytes: row.Bytes, Counts: row.Counts, Origin: gen.CatalogRevisionDetailOrigin(row.Origin),
 			FetchedAt: row.FetchedAt, DecidedAt: row.DecidedAt, DecidedByPerson: row.DecidedByPerson, NeverProxiedLeaving: c.NeverProxiedLeaving,
+			NeverProxiedLacking: c.NeverProxiedLacking,
 		}
 		out.Reasons = make([]gen.CatalogRevisionDetailReasons, 0, len(row.Reasons))
 		for _, x := range row.Reasons {
@@ -497,14 +522,11 @@ func (s *Server) GetCatalogRevision(ctx context.Context, req gen.GetCatalogRevis
 		for _, a := range smp.Removed {
 			out.Sample.Removed = append(out.Sample.Removed, gen.CatalogPattern(a))
 		}
-		// The counts of a revision say how many names it adds and removes when they were counted; otherwise the sample is the only evidence.
-		out.AddedCount, out.RemovedCount = gen.CatalogCount(len(smp.Added)), gen.CatalogCount(len(smp.Removed))
-		if c.Added != nil {
-			out.AddedCount = gen.CatalogCount(*c.Added)
-		}
-		if c.Removed != nil {
-			out.RemovedCount = gen.CatalogCount(*c.Removed)
-		}
+		// The counts of a revision say how many names it adds and removes when they were counted; otherwise a whole sample is the only evidence, and with
+		// neither the answer is null, which the page shows as not known (an `uncompared` hold has no sample, and "0" there would be wrong).
+		hasSample := len(r.Sample) > 0
+		out.AddedCount = knownCount(c.Added, hasSample, smp, smp.Added)
+		out.RemovedCount = knownCount(c.Removed, hasSample, smp, smp.Removed)
 		if r.LicenceText != nil && *r.LicenceText != "" {
 			out.LicenceText = r.LicenceText
 		}

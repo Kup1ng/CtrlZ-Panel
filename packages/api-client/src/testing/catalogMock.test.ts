@@ -257,7 +257,16 @@ describe("the shape of the answers", () => {
   it("sends null for the count of a revision that takes no never-proxied name with it, and for a revision not yet decided", async () => {
     const detail = await get("GET /catalog/revisions/{id}", `/catalog/revisions/${HELD_LICENCE_REVISION_ID}`);
     hasNull(detail, "never_proxied_leaving");
+    hasNull(detail, "never_proxied_lacking");
     hasNull(detail, "decided_at");
+  });
+  // p6-catalog 6.8 item 6: an `uncompared` hold has no sample and no count of names added or removed, and the answer says null, never 0. This fails if the
+  // fixture (and so the contract the page is built against) goes back to a number there, or loses the number of never-proxied rows it lacks.
+  it("sends null for the names added and removed of an uncompared hold, and the never-proxied rows it lacks", async () => {
+    const detail = await get("GET /catalog/revisions/{id}", `/catalog/revisions/${HELD_REVISION_ID}`);
+    hasNull(detail, "added_count");
+    hasNull(detail, "removed_count");
+    expect(detail.never_proxied_lacking).toBe(1_800);
   });
   it("sends null for a service without a logo or regions, and for a domain not yet checked as dead", async () => {
     const detail = await get("GET /catalog/services/{slug}", "/catalog/services/example-chat");

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
@@ -176,6 +177,10 @@ func TestLaterBaseWaitsAndAPersonsRestoreKeepsBothBodies(t *testing.T) {
 	}
 	if !strings.Contains(string(held.Sample), "added_services") || !strings.Contains(string(held.Sample), "extra") {
 		t.Errorf("the sample of a held base: %s", held.Sample)
+	}
+	// Both numbers of a held base are written (6.8 item 6, R2-3). Mutation: counts.removed left out of a base hold, so the route answers removed_count null.
+	if hc := parseCounts(held.Counts); hc.Added == nil || hc.Removed == nil {
+		t.Errorf("a held base lacks counts.added or counts.removed: %s", held.Counts)
 	}
 	by := uuid.New()
 	if code, err := r.cat.decideRevision(ctx, ReqAccept, held.ID, by); err != nil || code != "" {
@@ -441,5 +446,46 @@ func TestReleaseKeepsTheGeoIPPublicSourceRow(t *testing.T) {
 	r.importFilters(fetchOf(t, source.ClassFilters, "nocoin", testLicence, t0.Add(time.Hour), hosts("a", 60)))
 	if _, ok := r.db.public["dbip"]; !ok {
 		t.Errorf("a release deleted the DB-IP row")
+	}
+}
+
+// 6.8 item 6: a held base writes counts.added as the never-proxied rows the new base has and the accepted one lacks, and counts.removed as the rows the
+// accepted one has and the new one lacks, and the two agree with the sample's added_no_redirect and removed_no_redirect. The fixture makes the two
+// numbers differ (2 and 1) so a swap or a copy of one into the other is seen.
+//
+// Mutations: the arguments of addedNoRedirect swapped (Added 1, Removed 2); Removed written as the same number as Added (2 and 2); the counts left out
+// of the held row (the sample would still name them).
+func TestAHeldBasesCountsAreItsNeverProxiedRowsEachWay(t *testing.T) {
+	r := newRig(t, baseMap())
+	r.step()
+	if r.acceptedOf("base") == nil {
+		t.Fatal("the first base was not accepted")
+	}
+	next := baseMap()
+	// The accepted base has example-bank.com and api.example-pay.com. This one keeps the first, drops the second and gives two new rows.
+	next[base.FileNoRedirect] = &fstest.MapFile{Data: []byte("domain example-bank.com filtered-in-iran\ndomain other-bank.com filtered-in-iran\ndomain third-bank.com filtered-in-iran\n")}
+	if _, err := r.cat.acceptBaseFS(context.Background(), next, originBundle, nil); err != nil {
+		t.Fatal(err)
+	}
+	held := r.heldOf("base")
+	if held == nil || len(held.Reasons) != 1 || held.Reasons[0] != reasonBase {
+		t.Fatalf("held %+v", held)
+	}
+	var smp struct {
+		Added   int `json:"added_no_redirect"`
+		Removed int `json:"removed_no_redirect"`
+	}
+	if err := json.Unmarshal(held.Sample, &smp); err != nil {
+		t.Fatalf("sample %s: %v", held.Sample, err)
+	}
+	hc := parseCounts(held.Counts)
+	if hc.Added == nil || hc.Removed == nil {
+		t.Fatalf("counts %s", held.Counts)
+	}
+	if *hc.Added != 2 || *hc.Removed != 1 {
+		t.Errorf("counts added %d removed %d, want 2 and 1 (other-bank.com and third-bank.com come; api.example-pay.com goes)", *hc.Added, *hc.Removed)
+	}
+	if int(*hc.Added) != smp.Added || int(*hc.Removed) != smp.Removed {
+		t.Errorf("the counts (%d, %d) and the sample (%d, %d) disagree", *hc.Added, *hc.Removed, smp.Added, smp.Removed)
 	}
 }

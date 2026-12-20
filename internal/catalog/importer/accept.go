@@ -33,6 +33,10 @@ const (
 	sampleBytes = 60 << 10
 )
 
+// SampleMax is sampleMax for the admin route, which reads a list of exactly this length as "at least this many" (adminapi sampleListMax). A test there pins the
+// two numbers together, so that a change of one alone is not silent.
+const SampleMax = sampleMax
+
 // The states of catalog_revisions.
 const (
 	revAccepted = "accepted"
@@ -69,12 +73,20 @@ type counts struct {
 	Bad     int64            `json:"bad"`
 	Modes   map[string]int64 `json:"modes,omitempty"`
 	Lists   int64            `json:"lists,omitempty"`
-	// Added is, for the three sources only a person puts back (6.5), how many names the revision has that the accepted one it replaced lacked: the
-	// never-proxied names that leave if that one comes back. It is written when the revision is judged, and Leaves, on the revision that becomes
+	// Added is how many names the revision has that the accepted one it replaced lacked. For the three sources only a person puts back (6.5) it is also
+	// the never-proxied names that leave if that one comes back: it is written when the revision is judged, and Leaves, on the revision that becomes
 	// `previous`, when the newer one is accepted (6.3: "with the number of never-proxied names that leave if it comes back"). Nil is unknown (the older
 	// revision had no files to compare with), which a page shows as unknown and not as none.
 	Added  *int64 `json:"added,omitempty"`
 	Leaves *int64 `json:"leaves,omitempty"`
+	// Removed is how many names the accepted revision has that this one lacks. Added and Removed are written for every revision that was compared with an
+	// accepted one, so that the admin page shows the real number of a churn hold and never the length of a sample that is cut at sampleMax (6.8 item 6).
+	// Nil is unknown (no compare), which a page shows as unknown and not as none.
+	Removed *int64 `json:"removed,omitempty"`
+	// Lacks is, for a bootmortis or geosite/category-ir revision held as `uncompared` (6.8), how many import rows of the never-proxied list neither it nor the
+	// other import source's accepted revision gives: the rows an accept by a person takes away at the next build (9.1 item 4). Nil is unknown (a pass
+	// failed or the other source's files are gone), and is never written for any other source or reason.
+	Lacks *int64 `json:"lacks,omitempty"`
 }
 
 func countsOf(sc *scanned) counts {
@@ -243,6 +255,7 @@ func (c *Catalog) acceptEntry(ctx context.Context, fsys fs.FS, src source.Source
 		names: func(ctx context.Context, want map[uint64]struct{}) []string {
 			return c.newNames(ctx, fsys, src, e, key[:], want)
 		},
+		eachNew: func(ctx context.Context, fn func(*parse.Entry)) error { return c.eachNewName(ctx, fsys, src, e, fn) },
 	})
 	if err != nil {
 		return out, err
@@ -384,6 +397,9 @@ type decideIn struct {
 	// key is the compare key the revision was scanned under, and names reads the new body again for the names behind some of its keys.
 	key   []byte
 	names func(ctx context.Context, want map[uint64]struct{}) []string
+	// eachNew walks the entries of the new body again, as names does; nil for a source that has no body to read again. It is how lacksOf reads the
+	// names of the body of an `uncompared` hold (6.8).
+	eachNew func(ctx context.Context, fn func(*parse.Entry)) error
 	// listOthers is what the never-proxied list holds that this source does not give (9.1 item 2), counted high; listKnown is false for a source that
 	// gives it no rows. See overNeverProxiedLimit.
 	listOthers int64
@@ -527,10 +543,16 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 		FetchedAt: in.contentAt,
 	}
 	cn := countsOf(in.sc)
-	if cmp != nil && personOnly(src.ID) {
-		added, _ := diffCounts(cmp.keys, next.keys)
-		n := int64(added)
-		cn.Added = &n
+	if cmp != nil {
+		// Both numbers for every compared revision (6.8 item 6). Added is also the `leaves` of the previous row for the three sources only a person puts
+		// back; demote gates that on personOnly, so writing it for a hagezi hold gives no never-proxied number to a source that has none.
+		added, removed := diffCounts(cmp.keys, next.keys)
+		a, r := int64(added), int64(removed)
+		cn.Added, cn.Removed = &a, &r
+	}
+	if slices.Contains(reasons, reasonUncompared) && slices.Contains(importSources(), src.ID) {
+		// The same condition that added the reason: the sample is empty, so what the person must know is how many never-proxied rows an accept takes away.
+		cn.Lacks = c.lacksOf(ctx, in)
 	}
 	cj, _ := json.Marshal(cn)
 	nr.Counts = cj
@@ -592,6 +614,15 @@ func (c *Catalog) install(ctx context.Context, src source.Source, nr store.Catal
 		}
 		if same != nil && same.State == revPrevious {
 			if _, err := tx.CatalogRevisionSetState(same.ID, nr.State, nr.Reasons, uuid.Nil); err != nil {
+				return err
+			}
+			// The row takes this judgement's counts too (6.8 item 4): a held one then shows this `added` and `lacks`, not the `leaves` of its time as previous.
+			if err := tx.CatalogRevisionCountsSet(same.ID, nr.Counts); err != nil {
+				return err
+			}
+			// And its sample (nil for an accepted result and for an uncompared hold): a row that was held before, accepted by a person and then
+			// demoted still holds the sample of that earlier hold, which would sit beside counts it does not match.
+			if err := tx.CatalogRevisionSampleSet(same.ID, nr.Sample); err != nil {
 				return err
 			}
 		} else if _, err := tx.CatalogRevisionInsert(nr); err != nil {
@@ -851,6 +882,20 @@ func (c *Catalog) oldNames(ctx context.Context, src source.Source, cmp *scanned,
 		rs[i] = f
 	}
 	return namesOf(ctx, c.cfg.Reg, src, rs, key, want)
+}
+
+// eachNewName walks the entries of the new body from the fetched directory, as newNames opens it.
+func (c *Catalog) eachNewName(ctx context.Context, fsys fs.FS, src source.Source, e fetcher.Entry, fn func(*parse.Entry)) error {
+	var rs []io.Reader
+	for _, b := range e.Files {
+		f, err := openIn(fsys, c.entryDir(e)+"/"+b.Name)
+		if err != nil {
+			return badFile("files")
+		}
+		defer f.Close()
+		rs = append(rs, f)
+	}
+	return eachName(ctx, c.cfg.Reg, src, rs, fn)
 }
 
 // newNames reads the files of the new body again, from the fetched directory.

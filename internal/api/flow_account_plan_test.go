@@ -256,3 +256,76 @@ func TestAccountPlanUsedIsEachLimitsOwnCount(t *testing.T) {
 		}
 	}
 }
+
+// TestAccountPlanOwnLimitAboveThePlanForEveryLimit is T-336 for the one property the below-the-plan and zero cases cannot tell apart: an own value
+// ABOVE the plan's decides, for each of the eleven limits. A and B sit on two copies of the default plan, so B's number is A's plan's number; A gets
+// an own value of the plan's plus one, one limit at a time (so a crossed column shows too), and GET /account/plan answers for A that limit with the
+// own value and the custom mark, every other limit on the plan's number and not custom, and for B everything on the plan's number, not custom.
+//
+// Mutations: a per-column LEAST(own, plan) in ctrlz_fn.tenant_plan() fails that column's step (A reads the plan's number, not custom-looking
+// own+1); for max_ip_claims, which tenant_plan() also reads for this answer, the same. A's own value leaking to B (a join that drops the tenant,
+// or a plan row shared) fails the B check of every step with plan+1.
+func TestAccountPlanOwnLimitAboveThePlanForEveryLimit(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A, B := f.env.A, f.env.B
+	f.planFor(A.Tenant, "Alpha plan", nil)
+	f.planFor(B.Tenant, "Beta plan", nil)
+
+	order := []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+	// The column's CHECK maximum (0003 and 0139; max_rules_per_profile since 0070 and 0074): an own value above the plan has to fit under it too.
+	maxima := map[string]int{"max_profiles": 1000, "max_endpoints": 10000, "max_clients_per_endpoint": 10000, "max_authorized_ips": 800,
+		"max_api_tokens": 100, "max_rules_per_request": 10000, "max_rules_per_profile": 10000, "max_wildcards_per_profile": 10000,
+		"max_realtime_sessions": 20, "max_publishes_per_hour": 3600, "max_ip_claims": 256}
+	planOf := map[string]int{}
+	for _, key := range order {
+		// The columns are the eleven above, never input.
+		v := f.count(`SELECT ` + key + ` FROM ctrlz.plans WHERE name = 'Alpha plan'`)
+		if v+1 > maxima[key] {
+			// The plan already sits at the maximum: lower it on both copies, so plan+1 is the largest own value the column takes.
+			v = maxima[key] - 1
+			f.env.Exec(t, `UPDATE ctrlz.plans SET `+key+` = $1 WHERE name IN ('Alpha plan', 'Beta plan')`, v)
+		}
+		planOf[key] = v
+	}
+	nulls := make([]string, len(order))
+	for i, key := range order {
+		nulls[i] = key + " = NULL"
+	}
+	clearOwn := func(tenant any) {
+		f.env.Exec(t, `INSERT INTO ctrlz.tenant_entitlements (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO UPDATE SET `+strings.Join(nulls, ", "), tenant)
+	}
+	a, b := f.client(), f.client()
+	a.mustLogin(A.Phone, pwA)
+	b.mustLogin(B.Phone, pwB)
+	read := func(c *client) map[string]planLimitDoc {
+		t.Helper()
+		var doc accountPlanDoc
+		c.get("/account/plan").want(200, "").json(&doc)
+		m := map[string]planLimitDoc{}
+		for _, l := range doc.Limits {
+			m[l.Key] = l
+		}
+		return m
+	}
+	clearOwn(A.Tenant)
+	clearOwn(B.Tenant)
+	for _, key := range order {
+		clearOwn(A.Tenant)
+		own := planOf[key] + 1
+		f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET `+key+` = $1 WHERE tenant_id = $2`, own, A.Tenant)
+		ka, kb := read(a), read(b)
+		for _, k := range order {
+			wantA, customA := planOf[k], false
+			if k == key {
+				wantA, customA = own, true
+			}
+			if l := ka[k]; l.Limit != wantA || l.Custom != customA {
+				t.Errorf("own %s = %d (plan %d): A's %s is %+v, want Limit %d Custom %v", key, own, planOf[key], k, l, wantA, customA)
+			}
+			if l := kb[k]; l.Limit != planOf[k] || l.Custom {
+				t.Errorf("own %s = %d on A: B's %s is %+v, want Limit %d and not custom", key, own, k, l, planOf[k])
+			}
+		}
+	}
+}

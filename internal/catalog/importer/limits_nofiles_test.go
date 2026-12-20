@@ -3,6 +3,7 @@ package importer
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
@@ -128,4 +129,47 @@ func TestTheTighterLimitsAndTheNoFilesPathOfTheJudge(t *testing.T) {
 			t.Errorf("exactly at the range: reasons %v, want none", got)
 		}
 	})
+}
+
+// T-157, p6-catalog 6.3 uncompared bullet, second half, over Import with the accepted revision's raw files really gone (Disk.RemoveRaw): an ordinary
+// source is judged by `size` on the stored counts, and never by `churn`, which has nothing to compare. TestTheTighterLimitsAndTheNoFilesPathOfTheJudge
+// proves the judge with a hand-built loaded{files:false}; this one proves the wiring in decide, where the stored counts and the files flag are made.
+//
+// Mutations: the stored counts parsed only inside the `if files` branch: old.Entries is 0 and "grows to 131" is not held for size; the no-files path
+// made to diff against nothing: the swap of 90 of 100 names is held for churn; `size` made to need files: "grows to 131" is accepted.
+func TestAnOrdinarySourceWithNoFilesIsJudgedBySizeAloneOverImport(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string // nil: accepted
+	}{
+		{"grows past 30%", hosts("a", 131), []string{reasonSize}},
+		{"grows to the edge", hosts("a", 130), nil},
+		{"swaps 90 of 100 names", hosts("a", 10) + hosts("b", 90), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, baseMap())
+			r.importFilters(fetchOf(t, source.ClassFilters, "nocoin", testLicence, t0, hosts("a", 100)))
+			first := r.acceptedOf("nocoin")
+			if first == nil {
+				t.Fatal("setup: the 100 names were not accepted")
+			}
+			r.removeAcceptedFiles("nocoin")
+			r.db.now = t0.Add(time.Hour)
+			r.importFilters(fetchOf(t, source.ClassFilters, "nocoin", testLicence, t0.Add(time.Hour), tc.body))
+			h := r.heldOf("nocoin")
+			if tc.want == nil {
+				if h != nil {
+					t.Fatalf("held %v, want accepted", h.Reasons)
+				}
+				if a := r.acceptedOf("nocoin"); a == nil || a.ID == first.ID {
+					t.Fatalf("the body was not accepted over the first")
+				}
+				return
+			}
+			if h == nil || !slices.Equal(h.Reasons, tc.want) {
+				t.Fatalf("held %+v, want exactly %v (no uncompared and no churn)", h, tc.want)
+			}
+		})
+	}
 }

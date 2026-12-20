@@ -206,6 +206,8 @@
       "removed": "Removed",
       "fetched": "Fetched",
       "neverLeaving": "Never-proxied rows that leave",
+      "neverLacking": "Never-proxied rows it lacks",
+      "unknown": "Not known",
       "none": "None"
     },
     "sample": {

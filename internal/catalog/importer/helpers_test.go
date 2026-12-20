@@ -139,6 +139,10 @@ func testRegistryFor(t *testing.T, ids ...string) *source.Registry {
 	for _, id := range ids {
 		old := "  - id: " + id + "\n    class: filters\n"
 		if !bytes.Contains(patched, []byte(old)) {
+			// bootmortis is a source of the services class: announced the same way.
+			old = "  - id: " + id + "\n    class: services\n"
+		}
+		if !bytes.Contains(patched, []byte(old)) {
 			t.Fatalf("the registry has no %s entry in the expected shape", id)
 		}
 		patched = bytes.Replace(patched, []byte(old), []byte(old+"    announced: \"2026-11-01\"\n    licence_sha256: "+hex.EncodeToString(sum[:])+"\n"), 1)

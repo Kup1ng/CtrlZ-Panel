@@ -267,6 +267,13 @@ func (t *fakeTx) CatalogRevisionCountsSet(id uuid.UUID, counts []byte) error {
 	return nil
 }
 
+func (t *fakeTx) CatalogRevisionSampleSet(id uuid.UUID, sample []byte) error {
+	if r := t.find(id); r != nil {
+		r.Sample = sample
+	}
+	return nil
+}
+
 func (t *fakeTx) CatalogRevisionDelete(id uuid.UUID) (bool, error) {
 	for i, r := range t.d.revs {
 		if r.ID == id {

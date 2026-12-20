@@ -64,7 +64,7 @@ export type LocalName = {fa: string; en: string};
 
 export type SourceRow = Wire<S["CatalogSourceRow"], "last_checked_at" | "last_success_at" | "last_error" | "accepted_entries" | "held_revision_id">;
 export type RevisionRow = Wire<S["CatalogRevisionRow"], "upstream_version" | "upstream_time" | "decided_at">;
-export type RevisionDetail = Wire<S["CatalogRevisionDetail"], "upstream_version" | "upstream_time" | "decided_at" | "never_proxied_leaving" | "accepted_counts">;
+export type RevisionDetail = Wire<S["CatalogRevisionDetail"], "upstream_version" | "upstream_time" | "decided_at" | "never_proxied_leaving" | "never_proxied_lacking" | "added_count" | "removed_count" | "accepted_counts">;
 
 /** A line of the gate (8.7). `required` is the mark R: it stops a release. */
 export type GateLine = S["CatalogGateLine"];

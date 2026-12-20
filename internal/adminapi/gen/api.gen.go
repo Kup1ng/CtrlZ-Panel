@@ -3873,7 +3873,7 @@ type CatalogRevisionDetail struct {
 		Entries CatalogCount `json:"entries"`
 	} `json:"accepted_counts"`
 	AcceptedLicenceText *string                        `json:"accepted_licence_text,omitempty"`
-	AddedCount          CatalogCount                   `json:"added_count"`
+	AddedCount          *int64                         `json:"added_count"`
 	Bytes               CatalogCount                   `json:"bytes"`
 	Counts              CatalogRevisionCounts          `json:"counts"`
 	DecidedAt           *time.Time                     `json:"decided_at"`
@@ -3881,10 +3881,11 @@ type CatalogRevisionDetail struct {
 	FetchedAt           CatalogTime                    `json:"fetched_at"`
 	Id                  openapi_types.UUID             `json:"id"`
 	LicenceText         *string                        `json:"licence_text,omitempty"`
+	NeverProxiedLacking *int64                         `json:"never_proxied_lacking"`
 	NeverProxiedLeaving *int64                         `json:"never_proxied_leaving"`
 	Origin              CatalogRevisionDetailOrigin    `json:"origin"`
 	Reasons             []CatalogRevisionDetailReasons `json:"reasons"`
-	RemovedCount        CatalogCount                   `json:"removed_count"`
+	RemovedCount        *int64                         `json:"removed_count"`
 	Sample              struct {
 		Added   []CatalogPattern `json:"added"`
 		Removed []CatalogPattern `json:"removed"`

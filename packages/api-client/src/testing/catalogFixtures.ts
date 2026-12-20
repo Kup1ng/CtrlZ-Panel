@@ -101,6 +101,7 @@ export function revisionDetailFixture(row: RevisionRow, over: Partial<RevisionDe
     added_count: 9_400,
     removed_count: 1_100,
     never_proxied_leaving: null,
+    never_proxied_lacking: null,
     licence_text: "MIT License. Permission is hereby granted, free of charge, to any person obtaining a copy of this software.",
     accepted_counts: {entries: row.counts.entries},
     ...over,
@@ -120,8 +121,11 @@ export function revisionsFixture(now = Date.now()): RevisionRow[] {
 export function revisionDetailsFixture(rows: RevisionRow[]): Record<string, RevisionDetail> {
   const out: Record<string, RevisionDetail> = {};
   for (const row of rows) {
-    if (row.id === HELD_REVISION_ID) out[row.id] = revisionDetailFixture(row, {never_proxied_leaving: 23_000, added_count: 400, removed_count: 23_400, accepted_counts: {entries: 61_000}});
-    else if (row.id === HELD_LICENCE_REVISION_ID) {
+    // An `uncompared` hold of bootmortis (p6-catalog 6.8): the accepted revision's files are gone, so no sample and no count of names added or removed
+    // (null, never 0), and the number the person needs is how many never-proxied rows an accept takes away.
+    if (row.id === HELD_REVISION_ID) {
+      out[row.id] = revisionDetailFixture(row, {sample: {added: [], removed: []}, never_proxied_leaving: 23_000, never_proxied_lacking: 1_800, added_count: null, removed_count: null, accepted_counts: {entries: 61_000}});
+    } else if (row.id === HELD_LICENCE_REVISION_ID) {
       out[row.id] = revisionDetailFixture(row, {licence_text: "Licence text, new wording: use is allowed for non-commercial purposes only.", accepted_licence_text: "MIT License. Permission is hereby granted, free of charge.", accepted_counts: {entries: 1_240_000}});
     } else out[row.id] = revisionDetailFixture(row);
   }

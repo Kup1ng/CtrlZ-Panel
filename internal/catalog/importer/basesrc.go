@@ -153,6 +153,10 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 		// The never-proxied rows this base has that the accepted one lacks: what leaves if the accepted one comes back (6.3).
 		n := int64(len(addedNoRedirect(old, b)))
 		cn.Added = &n
+		// The other side of the same number (6.8 item 6): a base has no key set to diff, so Added and Removed are both never-proxied rows, and a
+		// base hold answers a number for each. Without Removed the route would answer null beside a sample that names removed_no_redirect.
+		m := int64(len(addedNoRedirect(b, old)))
+		cn.Removed = &m
 	}
 	cj, _ := json.Marshal(cn)
 	nr.Counts = cj

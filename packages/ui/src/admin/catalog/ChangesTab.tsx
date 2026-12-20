@@ -171,6 +171,10 @@ export function ChangesTab() {
   );
 }
 
+// The two sources whose rows the never-proxied list takes from an import (9.1 item 2): only for these does an `uncompared` hold carry the number of rows an
+// accept would take away (6.8). dbip is `uncompared` too and gives the list nothing.
+const LACKS_SOURCES = ["bootmortis", "geosite/category-ir"];
+
 function HeldCard({source, onDecide}: {source: SourceRow; onDecide: (verb: "accept" | "reject", revision: RevisionRow) => void}) {
   const t = useTranslations("catalog");
   const format = useAppFormat();
@@ -214,14 +218,36 @@ function HeldCard({source, onDecide}: {source: SourceRow; onDecide: (verb: "acce
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
         <Fact label={t("changes.facts.now")}>{rev.accepted_counts ? format.number(rev.accepted_counts.entries) : <span className="text-muted">{t("changes.facts.none")}</span>}</Fact>
         <Fact label={t("changes.facts.new")}>{format.number(rev.counts.entries)}</Fact>
-        <Fact label={t("changes.facts.added")}>{format.number(rev.added_count)}</Fact>
-        <Fact label={t("changes.facts.removed")}>{format.number(rev.removed_count)}</Fact>
+        {/* A count that was never made is null, and "0" there would say nothing changed when nobody looked (p6-catalog 6.8 item 6). */}
+        <Fact label={t("changes.facts.added")}>
+          <span data-testid={`held-added-${source.id}`} className={rev.added_count == null ? "text-muted" : undefined}>
+            {rev.added_count != null ? format.number(rev.added_count) : t("changes.facts.unknown")}
+          </span>
+        </Fact>
+        <Fact label={t("changes.facts.removed")}>
+          <span data-testid={`held-removed-${source.id}`} className={rev.removed_count == null ? "text-muted" : undefined}>
+            {rev.removed_count != null ? format.number(rev.removed_count) : t("changes.facts.unknown")}
+          </span>
+        </Fact>
         <Fact label={t("changes.facts.fetched")}>{format.relative(rev.fetched_at)}</Fact>
         {rev.never_proxied_leaving != null ? (
           <Fact label={t("changes.facts.neverLeaving")}>
             <span className="font-medium text-(--danger-text)" data-testid={`held-leaving-${source.id}`}>
               {format.number(rev.never_proxied_leaving)}
             </span>
+          </Fact>
+        ) : null}
+        {rev.never_proxied_lacking != null || (rev.reasons.includes("uncompared") && LACKS_SOURCES.includes(source.id)) ? (
+          <Fact label={t("changes.facts.neverLacking")}>
+            {rev.never_proxied_lacking != null ? (
+              <span className={rev.never_proxied_lacking > 0 ? "font-medium text-(--danger-text)" : "font-medium"} data-testid={`held-lacking-${source.id}`}>
+                {format.number(rev.never_proxied_lacking)}
+              </span>
+            ) : (
+              <span className="text-muted" data-testid={`held-lacking-${source.id}`}>
+                {t("changes.facts.unknown")}
+              </span>
+            )}
           </Fact>
         ) : null}
       </dl>
