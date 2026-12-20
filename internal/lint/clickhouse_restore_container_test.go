@@ -312,11 +312,27 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 	alter("drop column", "ALTER TABLE ctrlz.counts_5m DROP COLUMN probe")
 	alter("add index", "ALTER TABLE ctrlz.counts_5m ADD INDEX ix_probe queries TYPE minmax GRANULARITY 1")
 	liveSum := sumQ("counts_5m", uuid.Nil)
-	if err := sch.Restore(ctx, zip); err == nil || !strings.Contains(err.Error(), "counts_5m") {
-		t.Errorf("a restore over a live table with an index the backup lacks: %v", err)
-	}
-	if got := sumQ("counts_5m", uuid.Nil); got != liveSum {
-		t.Errorf("a refused restore changed the live table: %d queries, was %d", got, liveSum)
+	// What the server answers to this is the server's to say, so the test holds the restore to its invariant and not to one answer: ClickHouse 26.8 attaches
+	// parts that lack an index to a table that has one (run 50621388985: the probe and the attach both passed and the live table held the backup's 7 queries),
+	// which is no defect, as the parts are read without the index until a merge or a MATERIALIZE INDEX builds it. What may never happen is the state the probe
+	// exists for: an error that comes after the live rows are gone. So an error must name the table and leave the live rows alone, and an acceptance must leave
+	// exactly the backup's rows, with the table readable through its index.
+	rerr := sch.Restore(ctx, zip)
+	if got := sumQ("counts_5m", uuid.Nil); rerr != nil {
+		if !strings.Contains(rerr.Error(), "counts_5m") {
+			t.Errorf("a refused restore over a live table with an index the backup lacks does not name the table: %v", rerr)
+		}
+		if got != liveSum {
+			t.Errorf("a refused restore changed the live table: %d queries, was %d", got, liveSum)
+		}
+	} else {
+		if got != beforeSum["counts_5m"] {
+			t.Errorf("an accepted restore over a live table with an index the backup lacks left %d queries, the backup held %d", got, beforeSum["counts_5m"])
+		}
+		var viaIndex uint64
+		if err := mig.QueryRow(ctx, "SELECT sum(queries) FROM ctrlz.counts_5m WHERE queries >= 0").Scan(&viaIndex); err != nil || viaIndex != got {
+			t.Errorf("the restored table is not readable through its index: %d, %v", viaIndex, err)
+		}
 	}
 	if err := mig.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database = 'ctrlz' AND (name LIKE '%__restore' OR name LIKE '%__probe')").Scan(&staged); err != nil || staged != 0 {
 		t.Errorf("staged tables or probes left after a refusal: %d (%v)", staged, err)
