@@ -1,0 +1,15 @@
+{
+  "name": "@ctrlz/web-lint",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "check": "node check-css.mjs && node check-rounded-field.mjs && node check-docs.mjs"
+  },
+  "devDependencies": {
+    "@mdx-js/mdx": "3.1.1",
+    "remark-gfm": "4.0.1",
+    "vitest": "5.1.0"
+  }
+}
