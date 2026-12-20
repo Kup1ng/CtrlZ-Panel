@@ -630,11 +630,11 @@ func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t
 	for i, addr := range []string{clPrimary, "[" + v6 + "]"} {
 		s := stamps[i]
 		if s.malformed || s.trailing || s.kind != 2 || !bytes.Equal(s.props, make([]byte, 8)) || s.addr != addr || s.host != clHost ||
-			s.path != "/"+clToken || s.hashes != 0 || strings.Join(s.bootstrap, ",") != clPrimary+",["+v6+"]" {
+			s.path != "/"+clToken || s.hashes != 0 || len(s.bootstrap) != 0 {
 			t.Errorf("stamp %d: %+v", i+1, s)
 		}
 	}
-	for _, want := range []string{"listen_addresses = ['127.0.53.53:53']", "ignore_system_dns = true", "doh_servers = true", "dnscrypt_servers = false",
+	for _, want := range []string{"listen_addresses = ['127.0.53.53:53']", "ignore_system_dns = true", "doh_servers = true", "dnscrypt_servers = false", "lb_strategy = 'first'",
 		"bootstrap_resolvers = ['" + clPrimary + ":53', '[" + v6 + "]:53']", "netprobe_address = '" + clPrimary + ":53'"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("configuration lacks %q", want)

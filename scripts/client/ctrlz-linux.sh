@@ -459,7 +459,6 @@ ca_refresh() {
 # ---- DNS stamps (the format of internal/setup/stamp.go) -----------------------------------------------------------
 hexs() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 lp_hex() { printf '%02x%s' "${#1}" "$(hexs "$1")"; }
-vlp2_hex() { printf '%02x%s%02x%s' $((${#1} + 128)) "$(hexs "$1")" "${#2}" "$(hexs "$2")"; }
 
 hex_to_b64url() {
   hb_h=$1
@@ -477,10 +476,14 @@ stamp_addr() {
   case $1 in *:*) printf '[%s]' "$1" ;; *) printf '%s' "$1" ;; esac
 }
 
-# One DoH address stamp: no properties, no hashes, the node's address, the hostname, the path, then both nodes as
-# bootstrap (SC 8a.8). The hostname stamp is not written: dnscrypt-proxy takes the two address stamps.
+# One DoH address stamp for dnscrypt-proxy: no properties, no hashes, the node's address, the hostname and the path. The
+# stamps of the panel (internal/setup/stamp.go) end with a list of both nodes as bootstrap_ipi (SC 8a.8), but dnscrypt-proxy
+# does not read that optional tail: 2.1.8 (Debian 13) and 2.1.14 (Fedora 44 and 45) both stop with "Invalid stamp (garbage
+# after end)" and the client never starts (first red run of T-367, run 50591749960). The address is in the stamp, so nothing
+# has to be looked up and the tail has no use here. The hostname stamp is not written: dnscrypt-proxy takes the two address
+# stamps.
 doh_stamp() {
-  ds_hex="02""0000000000000000"$(lp_hex "$(stamp_addr "$1")")"00"$(lp_hex "$V_HOST")$(lp_hex "$V_DOH")$(vlp2_hex "$(stamp_addr "$V_PRIMARY")" "$(stamp_addr "$V_FALLBACK")")
+  ds_hex="02""0000000000000000"$(lp_hex "$(stamp_addr "$1")")"00"$(lp_hex "$V_HOST")$(lp_hex "$V_DOH")
   printf 'sdns://%s' "$(hex_to_b64url "$ds_hex")"
 }
 
@@ -560,6 +563,9 @@ render_doh_conf() {
   line "server_names = ['ctrlz-1', 'ctrlz-2']"
   line "doh_servers = true"
   line "dnscrypt_servers = false"
+  line "# 'first' always asks the fastest server, which is the main address in the usual case (SC 8a.8); the default, 'p2',"
+  line "# spreads queries over the two fastest, so the fallback node would answer while the main one is healthy."
+  line "lb_strategy = 'first'"
   line "require_dnssec = false"
   line "require_nolog = false"
   line "require_nofilter = false"

@@ -36,6 +36,11 @@ case $family in
     # Split off systemd on newer releases; where it is still part of systemd the install says so and the harness finds
     # the unit anyway.
     dnf -y -q --setopt=install_weak_deps=False install systemd-resolved || echo "boot: no separate systemd-resolved package"
+    # A real Fedora machine has its system bus running: resolvectl of systemd 259 (Fedora 44) talks to systemd-resolved over it
+    # ("sd_bus_open_system: No such file or directory" in the first red run, run 50591749960: the container had no bus socket at
+    # all). The units are enabled here, offline, before systemd is process 1; prepare() in machine_test.go
+    # then insists on a working resolvectl and starts the bus when it is still down.
+    systemctl enable dbus.socket dbus-daemon.service || echo "boot: could not enable the system bus units"
     ;;
   *)
     echo "boot: unknown family $family" >&2

@@ -494,7 +494,9 @@ func (e *env) wrongCertificates(doh bool) {
 		}
 		c := e.lab.counts()
 		e.problems(tc.name+": queries sent to a node with a certificate to refuse", append(judgeNoEncryptedQuery(c), judgeNoPlain(c)...))
-		if !doh && c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
+		// DoH too: the first run (50591749960) passed all three DoH cells on three distributions while dnscrypt-proxy rejected
+		// its stamp and never started, because a refusal that happens before any connection was not told from a refused certificate.
+		if c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
 			t.Errorf("%s: the resolver never reached a node, so the refusal says nothing about the certificate\n%s", tc.name, clip(r.out))
 			t.Logf("%s: the machine after the install was run again with --keep:\n%s", tc.name, e.diagnose(doh, tc.flags...))
 		}
@@ -536,6 +538,7 @@ func (e *env) diagnose(doh bool, flags ...string) string {
 		{"systemd-resolved", "systemctl status systemd-resolved --no-pager 2>&1 | head -n 12; journalctl -u systemd-resolved --no-pager -n 30 -o cat 2>&1"},
 		{"the DoH client unit", "systemctl status ctrlz-doh.service --no-pager 2>&1 | head -n 12; journalctl -u ctrlz-doh.service --no-pager -n 40 -o cat 2>&1"},
 		{"dnscrypt-proxy -check", "if [ -f /etc/ctrlz/ctrlz-doh.toml ]; then dnscrypt-proxy -check -config /etc/ctrlz/ctrlz-doh.toml 2>&1 | head -n 10; fi"},
+		{"the system bus", "ls -l /run/dbus 2>&1 | head -n 5; systemctl is-active dbus.socket dbus.service dbus-broker.service dbus-daemon.service 2>&1"},
 		{"listeners", "ss -H -lntu 2>&1"},
 		{"openssl, DoT port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":853 -servername " + host + " -verify_hostname " + host + " 2>&1 | grep -E 'Verif|verify|error|Protocol' | head -n 8"},
 		{"openssl, DoH port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":443 -servername " + host + " -verify_hostname " + host + " -alpn h2 2>&1 | grep -E 'Verif|verify|error|Protocol|ALPN' | head -n 8"},
