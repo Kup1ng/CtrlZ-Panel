@@ -46,7 +46,8 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: handlers()});
       await page.goto(`/${lang}/users`);
       const nav = page.locator("aside.sidebar");
-      const entry = nav.getByRole("link", {name: admin.nav.docs!});
+      // The sidebar is a React Aria Tree: its entries are rows (role "row"), not links, so the entry is found by its label like the other admin specs do.
+      const entry = nav.getByText(admin.nav.docs!, {exact: true});
       await expect(entry).toBeVisible();
       await entry.click();
       await expect(page).toHaveURL(new RegExp(`/${lang}/docs$`));
