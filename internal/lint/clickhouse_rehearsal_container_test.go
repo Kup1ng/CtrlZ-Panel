@@ -56,7 +56,7 @@ func TestCHRehearsalCheckOnAClickHouseOfItsOwn(t *testing.T) {
 		parts = append(parts, "TABLE ctrlz."+tb)
 	}
 	parts = append(parts, "DATABASE ctrlz_meta")
-	if out, ok := lab.chExec(nameA, "ctrlz_backup", pwA["backup"], "BACKUP "+strings.Join(parts, ", ")+" TO Disk('backups', '"+zip+"')"); !ok || !strings.Contains(out, "BACKUP_CREATED") {
+	if out, ok := lab.chExec(nameA, "ctrlz_backup", pwA["backup"], "BACKUP "+strings.Join(parts, ", ")+" TO Disk('backups', '"+zip+"')"+backup.CHBackupSettings); !ok || !strings.Contains(out, "BACKUP_CREATED") {
 		t.Fatalf("backup: %q (%v)", out, ok)
 	}
 	dir := t.TempDir()

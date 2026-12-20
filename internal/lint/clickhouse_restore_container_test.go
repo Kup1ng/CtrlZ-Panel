@@ -115,10 +115,29 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 		}
 		return n
 	}
+	// A SummingMergeTree merge collapses rows of one key and keeps their sum, and the staged table of a restore is not one whose merges are stopped, so a
+	// count() after the restore may be lower by the rows a merge joined (run 50607296097: 5 of 6, with the pair of one key). What a restore must keep, and what
+	// a materialized view that fired on ATTACH would double, is the sum of queries, which no merge changes.
+	sumQ := func(table string, ten uuid.UUID) uint64 {
+		q, args := "SELECT sum(queries) FROM ctrlz."+table, []any{}
+		if ten != uuid.Nil {
+			q, args = q+" WHERE tenant_id = ?", []any{ten}
+		}
+		var n uint64
+		if err := mig.QueryRow(ctx, q, args...).Scan(&n); err != nil {
+			t.Fatalf("sum %s: %v", table, err)
+		}
+		return n
+	}
+	beforeSum := map[string]uint64{}
 	before, raw := map[string]uint64{}, map[string]uint64{}
 	for _, tb := range backup.CHBackupTables() {
 		before[tb], raw[tb] = count(tb), rawCount(tb)
 	}
+	for _, tb := range backup.CHBackupTables() {
+		beforeSum[tb] = sumQ(tb, uuid.Nil)
+	}
+	sumA, sumB := sumQ("counts_5m", tenA), sumQ("counts_5m", tenB)
 	if before["counts_5m"] != 6 || raw["counts_5m"] != 7 || before["agg_counts"] == 0 {
 		t.Fatalf("the fixture is %v (raw %v): one masked row of tenant B is expected", before, raw)
 	}
@@ -130,7 +149,7 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 		parts = append(parts, "TABLE ctrlz."+tb)
 	}
 	parts = append(parts, "DATABASE ctrlz_meta")
-	if out, ok := lab.chExec(name, "ctrlz_backup", pw["backup"], "BACKUP "+strings.Join(parts, ", ")+" TO Disk('backups', '"+zip+"')"); !ok || !strings.Contains(out, "BACKUP_CREATED") {
+	if out, ok := lab.chExec(name, "ctrlz_backup", pw["backup"], "BACKUP "+strings.Join(parts, ", ")+" TO Disk('backups', '"+zip+"')"+backup.CHBackupSettings); !ok || !strings.Contains(out, "BACKUP_CREATED") {
 		t.Fatalf("backup: %q (%v)", out, ok)
 	}
 	// What the set says it holds: the sum of the parts' count.txt is count() of each table.
@@ -206,8 +225,11 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 		t.Fatalf("restore: %v", err)
 	}
 	for _, tb := range backup.CHBackupTables() {
-		if got := count(tb); got != before[tb] {
-			t.Errorf("%s holds %d rows after the restore, the backup held %d (agg_counts doubled by a materialized view would show here)", tb, got, before[tb])
+		if got := sumQ(tb, uuid.Nil); got != beforeSum[tb] {
+			t.Errorf("%s sums %d queries after the restore, the backup held %d (agg_counts doubled by a materialized view would show here)", tb, got, beforeSum[tb])
+		}
+		if got := count(tb); got > before[tb] || got == 0 && before[tb] > 0 {
+			t.Errorf("%s holds %d rows after the restore, the backup held %d (a merge may join rows of one key, nothing may add one)", tb, got, before[tb])
 		}
 	}
 	if meta() != metaBefore {
@@ -221,8 +243,8 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 	if err := mig.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database = 'ctrlz' AND name LIKE '%__restore'").Scan(&staged); err != nil || staged != 0 {
 		t.Errorf("staged tables left: %d (%v)", staged, err)
 	}
-	if got := perTenant(t, mig, "counts_5m"); got[tenA] != 5 || got[tenB] != 1 {
-		t.Errorf("per tenant after the restore: %v", got)
+	if a, b := sumQ("counts_5m", tenA), sumQ("counts_5m", tenB); a != sumA || b != sumB {
+		t.Errorf("queries per tenant after the restore: A %d (was %d), B %d (was %d)", a, sumA, b, sumB)
 	}
 	// Two-tenant rule 13.1: after the restore a reader with the tenant of A sees no row of B, in the restored table as in the roll-ups.
 	{
@@ -232,8 +254,8 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 			t.Errorf("tenant A reads %d rows of tenant B after the restore (%v)", n, err)
 		}
 		var all uint64
-		if err := api.QueryRow(c, "SELECT count() FROM ctrlz.counts_5m").Scan(&all); err != nil || all != 5 {
-			t.Errorf("tenant A sees %d rows of counts_5m after the restore, want its own 5 (%v)", all, err)
+		if err := api.QueryRow(c, "SELECT sum(queries) FROM ctrlz.counts_5m").Scan(&all); err != nil || all != sumA {
+			t.Errorf("tenant A sees %d queries of counts_5m after the restore, want its own %d (%v)", all, sumA, err)
 		}
 		cancel()
 	}
@@ -273,25 +295,33 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 	// A live table with a key, columns and engine that equal the backup's but with a data-skipping index that the backup lacks passes every comparison of
 	// definitions. The attach would fail after the TRUNCATE, on every resume (C1R-SEC-r2-1), so the restore must prove the attach first: it is refused, the
 	// live rows are as they were and no staged table or probe is left.
-	if err := mig.Exec(ctx, "ALTER TABLE ctrlz.counts_5m DROP COLUMN probe"); err != nil {
-		t.Fatalf("drop column: %v", err)
+	// DROP COLUMN and DROP INDEX are mutations: ClickHouse rewrites the parts in the pool of the background merges, and a table whose merges are stopped never
+	// runs one, so the ALTER (which always waits for its mutation) sat until the deadline of the whole test (run 50607296097: "drop column: context deadline
+	// exceeded" after 482 s). Merges of this one table start again here, after the fixture is no longer counted in rows: what the next checks compare is the
+	// sum of queries, which a merge of equal keys does not change. Each ALTER has a bound of its own, so a hang names itself.
+	if err := mig.Exec(ctx, "SYSTEM START MERGES ctrlz.counts_5m"); err != nil {
+		t.Fatalf("start merges: %v", err)
 	}
-	if err := mig.Exec(ctx, "ALTER TABLE ctrlz.counts_5m ADD INDEX ix_probe queries TYPE minmax GRANULARITY 1"); err != nil {
-		t.Fatalf("add index: %v", err)
+	alter := func(what, stmt string) {
+		c, done := context.WithTimeout(ctx, 2*time.Minute)
+		defer done()
+		if err := mig.Exec(c, stmt); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
 	}
-	liveBefore = count("counts_5m")
+	alter("drop column", "ALTER TABLE ctrlz.counts_5m DROP COLUMN probe")
+	alter("add index", "ALTER TABLE ctrlz.counts_5m ADD INDEX ix_probe queries TYPE minmax GRANULARITY 1")
+	liveSum := sumQ("counts_5m", uuid.Nil)
 	if err := sch.Restore(ctx, zip); err == nil || !strings.Contains(err.Error(), "counts_5m") {
 		t.Errorf("a restore over a live table with an index the backup lacks: %v", err)
 	}
-	if got := count("counts_5m"); got != liveBefore {
-		t.Errorf("a refused restore changed the live table: %d rows, was %d", got, liveBefore)
+	if got := sumQ("counts_5m", uuid.Nil); got != liveSum {
+		t.Errorf("a refused restore changed the live table: %d queries, was %d", got, liveSum)
 	}
 	if err := mig.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database = 'ctrlz' AND (name LIKE '%__restore' OR name LIKE '%__probe')").Scan(&staged); err != nil || staged != 0 {
 		t.Errorf("staged tables or probes left after a refusal: %d (%v)", staged, err)
 	}
-	if err := mig.Exec(ctx, "ALTER TABLE ctrlz.counts_5m DROP INDEX ix_probe"); err != nil {
-		t.Fatalf("drop index: %v", err)
-	}
+	alter("drop index", "ALTER TABLE ctrlz.counts_5m DROP INDEX ix_probe")
 
 	// A staged leftover is dropped by the sweep, whichever suffix.
 	if err := mig.Exec(ctx, "CREATE TABLE ctrlz.counts_5m__rehearsal AS ctrlz.counts_5m"); err != nil {
@@ -342,7 +372,7 @@ func TestClickHouseRestoreIntoAFreshServer(t *testing.T) {
 	for _, tb := range backup.CHBackupTables() {
 		parts = append(parts, "TABLE ctrlz."+tb)
 	}
-	if out, ok := lab.chExec(name, "ctrlz_backup", pw["backup"], "BACKUP "+strings.Join(parts, ", ")+" TO Disk('backups', '"+zip+"')"); !ok || !strings.Contains(out, "BACKUP_CREATED") {
+	if out, ok := lab.chExec(name, "ctrlz_backup", pw["backup"], "BACKUP "+strings.Join(parts, ", ")+" TO Disk('backups', '"+zip+"')"+backup.CHBackupSettings); !ok || !strings.Contains(out, "BACKUP_CREATED") {
 		t.Fatalf("backup: %q (%v)", out, ok)
 	}
 	// The new server: the same tables, empty.

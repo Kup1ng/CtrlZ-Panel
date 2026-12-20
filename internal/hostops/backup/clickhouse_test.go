@@ -200,7 +200,7 @@ func TestScriptCH(t *testing.T) {
 	if strings.Join(r.calls[0], " ") != "sh /s/host-backup.sh chclient backup" {
 		t.Fatalf("calls %v", r.calls)
 	}
-	for _, want := range []string{"BACKUP TABLE ctrlz.counts_5m", "TABLE ctrlz.agg_domain", "DATABASE ctrlz_meta", "TO Disk('backups', 'ch-20261201T043000Z.zip')"} {
+	for _, want := range []string{"BACKUP TABLE ctrlz.counts_5m", "TABLE ctrlz.agg_domain", "DATABASE ctrlz_meta", "TO Disk('backups', 'ch-20261201T043000Z.zip')", " SETTINGS deduplicate_files = 0;"} {
 		if !strings.Contains(r.stdin, want) {
 			t.Errorf("the statement lacks %q: %s", want, r.stdin)
 		}

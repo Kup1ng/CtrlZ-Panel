@@ -160,6 +160,12 @@ func (s ScriptCH) script() string {
 	return DefaultBackupScript
 }
 
+// CHBackupSettings is the SETTINGS clause of every BACKUP of the set. ClickHouse deduplicates files of equal size and checksum inside one backup and writes the
+// bytes once, so the small count.txt of a part ("1" in many parts and tables) is stored for the first part only and the others are references in .backup. The
+// sum of the count.txt files in the zip (ZipCounts, ZipParts, check 7 of the rehearsal) would then fall below the rows of the table in every table after the
+// first (lab run 50607296097: counts_5m 0 of 7 rows, agg_counts 1 of 7). The files of the set are small, so writing each one costs nothing.
+const CHBackupSettings = " SETTINGS deduplicate_files = 0"
+
 // CHBackupSQL is the statement of a ClickHouse run. The name is checked, because it becomes part of a SQL string.
 func CHBackupSQL(name string) (string, error) {
 	if !CHFileOK(name) {
@@ -170,7 +176,7 @@ func CHBackupSQL(name string) (string, error) {
 		parts = append(parts, "TABLE ctrlz."+t)
 	}
 	parts = append(parts, "DATABASE ctrlz_meta")
-	return "BACKUP " + strings.Join(parts, ", ") + " TO Disk('backups', '" + name + "');\n", nil
+	return "BACKUP " + strings.Join(parts, ", ") + " TO Disk('backups', '" + name + "')" + CHBackupSettings + ";\n", nil
 }
 
 // Backup implements CH. ClickHouse answers `<id>\tBACKUP_CREATED`; anything else is a failure, whatever the exit code said.

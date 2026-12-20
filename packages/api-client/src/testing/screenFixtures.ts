@@ -317,7 +317,10 @@ export function clientFixture(i: number, over: Partial<Client> = {}): Client {
     ...(i % 7 === 0 ? {mac: "aa:bb:cc:dd:ee:ff"} : {}),
     ...(i % 2 === 1 ? {ip: `192.168.1.${(i % 250) + 1}`} : {}),
     first_seen_at: T0,
-    last_seen_at: i % 9 === 0 ? "2026-01-05T08:00:00Z" : T1,
+    // Relative to the clock, not T1: a fixed date ages past every "quiet for N days" cut-off as the calendar moves (on
+    // 2026-12-20 all 1,000 clients became quiet for 30 days and the paging test went red on every branch). One client in
+    // nine stays quiet for good.
+    last_seen_at: i % 9 === 0 ? "2026-01-05T08:00:00Z" : new Date(Date.now() - 86_400_000).toISOString(),
     ...over,
   };
 }
