@@ -19,7 +19,7 @@
 #
 # Everything written is recorded in /var/lib/ctrlz-linux/manifest before it is written, so `uninstall`, and a failed
 # verification, remove exactly that and a killed run can still be undone. The DoH config holds the path token inside
-# its stamps: it is root 0600, reaches the unit through LoadCredential, and no command here prints it.
+# its stamps: it is root 0600, is read by the unit in place (root, no capability but binding port 53), and no command here prints it.
 #
 # CTRLZ_LINUX_ROOT is a path prefix for every file this script touches and turns the root check off. It exists so the
 # tests run the real script against a scratch tree with stand-ins for systemctl, resolvectl and openssl; on a machine
@@ -528,10 +528,18 @@ render_dropin_doh() {
   line "DNSSEC=no"
 }
 
-# render_unit <configuration file> <description>: the unit of one of the two clients; the credential has the file's name.
+# render_unit <configuration file> <description>: the unit of one of the two clients.
+#
+# The configuration holds the DoH path token, so it is root 0600 and the service reads it where it is. The service runs as
+# root with no capability but CAP_NET_BIND_SERVICE (it needs port 53): root reads a root-owned 0600 file as its owner, which
+# takes no capability, and with ProtectSystem=strict it can write nowhere. An earlier shape was a DynamicUser service that
+# got the file through LoadCredential. On Debian 13 (systemd 257.13, in a container) the credentials directory of the unit was
+# not there at all, so the client stopped with "Unable to load the configuration file" on every restart (third run of
+# T-367: a probe with the same sandbox options found an empty /run/credentials). The cause inside systemd was not found;
+# the unit no longer depends on the feature, which also drops the systemd 247 floor it had. The path of the file is no
+# secret: no command line or environment of the service holds the token.
 render_unit() {
   ru_conf=$1
-  ru_cred=${ru_conf##*/}
   line "$MARK"
   line "[Unit]"
   line "Description=$2"
@@ -540,15 +548,9 @@ render_unit() {
   line ""
   line "[Service]"
   line "Type=simple"
-  line "# The configuration holds the DoH path token, so it is root 0600 and reaches the service as a credential."
-  line "# The %d specifier of the credentials directory is newer than the systemd this script accepts, so a shell reads the"
-  line '# CREDENTIALS_DIRECTORY variable that systemd 247 and newer sets; "$$" is how a unit file spells one dollar sign.'
-  line "# No command line or environment of the service holds the token."
-  line "LoadCredential=$ru_cred:$ru_conf"
-  line "ExecStart=/bin/sh -c 'exec $DOH_BIN -config \"\$\$CREDENTIALS_DIRECTORY/$ru_cred\"'"
+  line "ExecStart=$DOH_BIN -config $ru_conf"
   line "Restart=on-failure"
   line "RestartSec=2"
-  line "DynamicUser=yes"
   line "AmbientCapabilities=CAP_NET_BIND_SERVICE"
   line "CapabilityBoundingSet=CAP_NET_BIND_SERVICE"
   line "NoNewPrivileges=yes"

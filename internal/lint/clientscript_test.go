@@ -651,18 +651,28 @@ func TestClientScriptDoHWritesOneAddressStampPerNodeInTwoRootOnlyConfigurationsA
 			}
 		}
 		unit := b.read("etc/systemd/system/" + n.unit)
-		// The credentials directory comes from the environment of a shell, not from the %d specifier of newer systemd
-		// (O12-r1-2); "$$" is how a unit file spells one dollar sign, so the shell sees $CREDENTIALS_DIRECTORY.
+		// The unit reads the root-only configuration where it is, as root with no capability but the one that binds port 53:
+		// the LoadCredential shape lost its credentials directory on Debian 13 (third run of T-367). The token is in no line of
+		// the unit, and nothing in it names a file of the service's own beyond the configuration.
 		execLine := ""
 		for _, l := range strings.Split(unit, "\n") {
 			if strings.HasPrefix(l, "ExecStart=") {
 				execLine = l
 			}
 		}
-		if !strings.Contains(unit, "\nLoadCredential="+n.name+".toml:"+filepath.ToSlash(b.path("etc/ctrlz/"+n.name+".toml"))+"\n") ||
-			!strings.HasPrefix(execLine, "ExecStart=/bin/sh -c 'exec ") || !strings.HasSuffix(execLine, ` -config "$$CREDENTIALS_DIRECTORY/`+n.name+`.toml"'`) ||
-			strings.Contains(execLine, "%") || strings.Contains(unit, clToken) {
+		if want := " -config " + filepath.ToSlash(b.path("etc/ctrlz/"+n.name+".toml")); !strings.HasSuffix(execLine, want) || strings.Contains(execLine, "%") ||
+			strings.Contains(execLine, "/bin/sh") || strings.Contains(unit, clToken) {
 			t.Errorf("unit %s:\n%s", n.unit, unit)
+		}
+		for _, bad := range []string{"LoadCredential", "DynamicUser", "CREDENTIALS_DIRECTORY"} {
+			if strings.Contains(unit[strings.Index(unit, "[Service]"):], bad) {
+				t.Errorf("unit %s still depends on %s:\n%s", n.unit, bad, unit)
+			}
+		}
+		for _, want := range []string{"\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n", "\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n", "\nNoNewPrivileges=yes\n", "\nProtectSystem=strict\n", "\nProtectHome=yes\n", "\nPrivateTmp=yes\n"} {
+			if !strings.Contains(unit, want) {
+				t.Errorf("unit %s lacks %q:\n%s", n.unit, strings.TrimSpace(want), unit)
+			}
 		}
 		if runtime.GOOS != "windows" {
 			if st, err := os.Stat(b.path("etc/ctrlz/" + n.name + ".toml")); err != nil || st.Mode().Perm() != 0o600 {

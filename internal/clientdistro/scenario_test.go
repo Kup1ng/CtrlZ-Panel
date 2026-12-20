@@ -252,7 +252,7 @@ func (e *env) tidy() {
 func (e *env) leaks(named map[string]string) map[string]string {
 	for k, script := range map[string]string{
 		"the process list":             "ps -eo args",
-		"the unit as systemd shows it": "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p ExecStart -p Environment -p LoadCredential 2>&1",
+		"the unit as systemd shows it": "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p ExecStart -p Environment 2>&1",
 		"the journal":                  "journalctl --no-pager -o cat 2>&1",
 	} {
 		named[k] = e.m.run(3*time.Minute, script).out
@@ -549,6 +549,10 @@ func (e *env) diagnose(doh bool, flags ...string) string {
 		// seconds with every level on, on another loopback address, in a copy that is removed again; the 32 hex digits of the
 		// token are cut out of the output below.
 		{"dnscrypt-proxy, every log level, 12 seconds", "if [ -f /etc/ctrlz/ctrlz-doh.toml ]; then t=$(mktemp); sed -e \"s/^log_level = .*/log_level = 0/\" -e \"s/^listen_addresses = .*/listen_addresses = ['127.0.53.99:53']/\" /etc/ctrlz/ctrlz-doh.toml >$t; timeout 12 dnscrypt-proxy -config $t 2>&1 | head -n 40; rm -f $t; fi"},
+		// The unit reads the configuration in place as root with the one capability of port 53 (the LoadCredential shape lost its
+		// directory on Debian 13). This asks the same sandbox whether root can read the 0600 file; the mode and the owner are
+		// shown, the content never.
+		{"the configuration as the unit's sandbox sees it", "systemd-run --wait --collect --pipe -p CapabilityBoundingSet=CAP_NET_BIND_SERVICE -p AmbientCapabilities=CAP_NET_BIND_SERVICE -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes /bin/sh -c 'id; ls -ld /etc/ctrlz /etc/ctrlz/ctrlz-doh.toml; test -r /etc/ctrlz/ctrlz-doh.toml && echo readable || echo not-readable' 2>&1 | head -n 12"},
 		// What a DynamicUser service of the unit's own sandbox finds in its credentials directory: the first red run on Debian 13
 		// (dnscrypt-proxy 2.1.8, systemd 257) had the client stop with "Unable to load the configuration file", which that
 		// program prints only when the file is not there (os.IsNotExist), while Fedora started the same unit. Names and modes only.
