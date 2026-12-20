@@ -19,7 +19,8 @@
 #     Panel's lint requires every image of the stack and of its tests to be named (a reference is
 #     `tag@sha256:<index digest>`, and Docker reports that digest for an image pulled by it), and the digest
 #     constants of the non-test Go files under deploy/ (ReaperDigest, which deploy.PinReaper pulls and tags on every
-#     runner that starts a container test, whether or not the reaper itself is switched off: ci-r14-1); or
+#     runner that starts a container test, whether or not the reaper itself is switched off: ci-r14-1), or the digests of the
+#     matrix of the distro job in .github/workflows/ci.yml (the distribution images its test starts); or
 #   - it has the same image ID as a new image that passes by its digest: a name given to reviewed bytes (PinReaper
 #     tags the digest pull as testcontainers/ryuk:0.14.0, and a Docker with the containerd image store may list
 #     that row with no digest) is the bytes that were reviewed, so the judge is the bytes and not the row; or
@@ -64,6 +65,13 @@ after)
     sort -u "$work/pins" -o "$work/pins"
   fi
   [ -s "$work/pins" ] || { echo "images: the Compose file and the Dockerfiles pin no image by digest, so every new image would be unreviewed" >&2; exit 1; }
+  # The distribution images of the distro job (P7 A4) are pinned by tag and index digest in the matrix of the workflow, which is
+  # part of the reviewed overlay and, in the snapshot, of the tree. They are read after the check above on purpose: the stack's
+  # own pins stay the ones whose absence is an error. Absent file (a tree without the workflow): nothing to add.
+  if [ -f .github/workflows/ci.yml ]; then
+    grep -oE '@sha256:[0-9a-f]{64}' .github/workflows/ci.yml | sed 's/^@//' >> "$work/pins" || true
+    sort -u "$work/pins" -o "$work/pins"
+  fi
   comm -13 "$state" "$work/after" > "$work/new"
   # The image IDs that pass by their digest; another name for the same bytes passes with them.
   : > "$work/okids"

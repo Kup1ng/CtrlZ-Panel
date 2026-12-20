@@ -414,6 +414,177 @@ func TestImageWalkReadsNoGoOfTheCIOverlay(t *testing.T) {
 	}
 }
 
+// TestPullAllowedStaleDecision holds the cases of the stale-entry check of pullAllowed (CJ2-r4-2, CJ3-r1-s-SEC-2, CJ3-r2-1,
+// CJ3-r2-s-3): the overlay file is not stale only when the walk saw no file under .github/ at all (the work tree has none); once
+// any of the overlay is read (a workflow too: a script that moved out of .github/ci/ leaves the workflow behind), a distro.sh
+// that is gone is stale, as is one that is present without a pull COMMAND (a comment, or a fail message or an echo in quotes
+// that names docker pull, is no pull; an unquoted echo is read as a pull, as the pull check reads it, CJ4-r2-c-F3), and a missing file outside the overlay always is, so the exception reaches nothing but the one
+// thing it is for.
+func TestPullAllowedStaleDecision(t *testing.T) {
+	const overlay = ".github/ci/distro.sh"
+	for name, c := range map[string]struct {
+		path   string
+		others map[string]string
+		stale  bool
+	}{
+		"an overlay file the walk did not see (the work tree)":    {overlay, map[string]string{}, false},
+		"an overlay file dropped while the overlay is read":       {overlay, map[string]string{".github/ci/images.sh": "#!/bin/sh\n"}, true},
+		"an overlay file dropped, only a workflow is read":        {overlay, map[string]string{".github/workflows/ci.yml": "on: push\n"}, true},
+		"an overlay file that is present and pulls":               {overlay, map[string]string{overlay: "docker pull \"$image\"\n"}, false},
+		"an overlay file that is present and holds no pull":       {overlay, map[string]string{overlay: "#!/bin/sh\ntrue\n"}, true},
+		"an overlay file that is present and empty":               {overlay, map[string]string{overlay: ""}, true},
+		"a file outside the overlay that the walk did not see":    {"scripts/gone.sh", map[string]string{}, true},
+		"a file outside the overlay that is present, no pull":     {"scripts/compose-smoke.sh", map[string]string{"scripts/compose-smoke.sh": "true\n"}, true},
+		"a file outside the overlay that is present and pulls":    {"scripts/compose-smoke.sh", map[string]string{"scripts/compose-smoke.sh": "docker pull -q \"$bb\"\n"}, false},
+		"a path that only resembles the overlay prefix is absent": {".githubx/ci/distro.sh", map[string]string{}, true},
+		"an overlay file whose pull is gone, its messages stay":   {overlay, map[string]string{overlay: "# a header names docker pull\nfail() { echo \"$1\" >&2; exit 1; }\nfail \"distro: docker pull of $image failed 3 times\"\necho \"distro: docker pull of $image failed (try 1 of 3)\" >&2\n"}, true},
+		"an overlay file whose pull is in an until condition":     {overlay, map[string]string{overlay: "until docker pull \"$image\"; do\n  sleep 30\ndone\n"}, false},
+		"an overlay file whose pull is in a substitution":         {overlay, map[string]string{overlay: "out=$(docker pull \"$image\" 2>&1)\n"}, false},
+		"an overlay file that pulls with docker image pull":       {overlay, map[string]string{overlay: "docker image pull \"$image\"\n"}, false},
+		"an overlay file whose only docker command is compose":    {overlay, map[string]string{overlay: "docker compose pull\n"}, true},
+		"an overlay file whose pull is commented out":             {overlay, map[string]string{overlay: "# docker pull \"$image\"\ntrue\n"}, true},
+		"an overlay file whose only mention is an unquoted echo":  {overlay, map[string]string{overlay: "echo docker pull failed\n"}, false},
+		"an overlay file whose echo quotes the words":             {overlay, map[string]string{overlay: "echo \"docker pull failed\"\n"}, true},
+		// The value of a docker global flag is no subcommand (CJ4-r3-s-SEC-R6-1): the pull behind it is still a pull.
+		"an overlay file whose pull follows --context x":         {overlay, map[string]string{overlay: "docker --context x pull \"$image\"\n"}, false},
+		"an overlay file whose pull follows -H and -l values":    {overlay, map[string]string{overlay: "docker -H unix:///run/docker.sock -l debug image pull \"$image\"\n"}, false},
+		"an overlay file whose only command is docker --context": {overlay, map[string]string{overlay: "docker --context pull\n"}, true},
+	} {
+		if got := pullAllowedStale(c.path, c.others); got != c.stale {
+			t.Errorf("%s: stale = %v, want %v", name, got, c.stale)
+		}
+		// The reason follows the repair (LO-3): a file the walk did not read is absent, one it read without a pull holds no pull.
+		want := ""
+		if c.stale {
+			want = staleNoPullReason
+			if _, read := c.others[c.path]; !read {
+				want = staleAbsentReason
+			}
+		}
+		if got := pullAllowedStaleReason(c.path, c.others); got != want {
+			t.Errorf("%s: reason = %q, want %q", name, got, want)
+		}
+	}
+	// The two messages are spelled out here, so that a rewording of the constants is a decision and not a silent change.
+	if staleAbsentReason != "is not in the published tree" || staleNoPullReason != "has no docker pull command any more" {
+		t.Errorf("the stale reasons were reworded: %q, %q", staleAbsentReason, staleNoPullReason)
+	}
+	// The repair for an absent file names the older overlay as a cause, the repair for a file without a pull does not (CJ4-r3-c-CJ6-c-4).
+	if got := pullAllowedStaleRepair(staleAbsentReason); !strings.Contains(got, "publish with an overlay that carries the file") {
+		t.Errorf("the repair for an absent file does not name the old overlay: %q", got)
+	}
+	if got := pullAllowedStaleRepair(staleNoPullReason); got != "remove the entry" {
+		t.Errorf("the repair for a file without a pull = %q", got)
+	}
+}
+
+// TestPullAllowedStaleSeesARemovedOverlayFile plants the published tree without .github/ci/distro.sh (the overlay renamed the
+// file and its entry was forgotten) and reads it through the real walk: the entry must be reported stale there, where the
+// overlay is read, while a tree with no overlay at all (the work tree) still passes it (CJ3-r1-s-SEC-2).
+func TestPullAllowedStaleSeesARemovedOverlayFile(t *testing.T) {
+	const entry = ".github/ci/distro.sh"
+	for name, c := range map[string]struct {
+		files map[string]string
+		why   string // the reason the entry must give, "" when it is live
+	}{
+		"the overlay holds images.sh and install.sh, distro.sh is gone": {map[string]string{".github/ci/images.sh": "#!/bin/sh\n", ".github/ci/install.sh": "docker pull \"$image\"\n"}, "is not in the published tree"},
+		"the overlay holds distro.sh with its pull":                     {map[string]string{".github/ci/images.sh": "#!/bin/sh\n", entry: "docker pull \"$image\"\n"}, ""},
+		"the overlay holds distro.sh without a pull":                    {map[string]string{".github/ci/images.sh": "#!/bin/sh\n", entry: "true\n"}, "has no docker pull command any more"},
+		"distro.sh keeps only the messages that name the pull":          {map[string]string{".github/ci/images.sh": "#!/bin/sh\n", entry: "# docker pull\necho \"distro: docker pull of $image failed\" >&2\n"}, "has no docker pull command any more"},
+		"the overlay moved its scripts, only the workflow is left":      {map[string]string{".github/workflows/ci.yml": "name: ci\n"}, "is not in the published tree"},
+		"the old overlay: workflow and images.sh, no distro.sh":         {map[string]string{".github/workflows/ci.yml": "name: ci\n", ".github/ci/images.sh": "#!/bin/sh\n"}, "is not in the published tree"},
+		"no overlay at all (the work tree)":                             {map[string]string{"scripts/x.sh": "true\n"}, ""},
+	} {
+		root := t.TempDir()
+		files := map[string]string{
+			"deploy/compose/docker-compose.yml": "services:\n  a:\n    image: caddy" + ":2.10@sha256:" + strings.Repeat("a", 64) + "\n",
+			"deploy/docker/Dockerfile":          "FROM scratch\n",
+		}
+		for rel, body := range c.files {
+			files[rel] = body
+		}
+		for rel, body := range files {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := imageSourcesAt(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The whole message is asserted and not "some failure", so the absent file and the file without a pull cannot be swapped
+		// (LO-3).
+		if got := pullAllowedStaleReason(entry, s.others); got != c.why {
+			t.Errorf("%s: reason = %q, want %q", name, got, c.why)
+		}
+		if got := pullAllowedStale(entry, s.others); got != (c.why != "") {
+			t.Errorf("%s: stale = %v, want %v", name, got, c.why != "")
+		}
+	}
+}
+
+// TestPullAllowedCoversTheOverlayPullOnly plants the published tree's overlay in a temporary directory and reads it through
+// the real walk, so the rule is judged on what the walk reads: the one pull the entry allows passes, the same file pulling
+// another word fails, and the same word in another file of the overlay fails. The overlay is not exempted from the pull
+// rule in general (CJ2-r4-2).
+func TestPullAllowedCoversTheOverlayPullOnly(t *testing.T) {
+	for name, c := range map[string]struct {
+		rel, body string
+		refused   bool
+	}{
+		"distro.sh pulls \"$image\"":     {".github/ci/distro.sh", "#!/bin/sh\ndocker pull \"$image\"\n", false},
+		"distro.sh pulls \"$other\"":     {".github/ci/distro.sh", "#!/bin/sh\ndocker pull \"$other\"\n", true},
+		"distro.sh pulls a tagged name":  {".github/ci/distro.sh", "#!/bin/sh\ndocker pull busybox" + ":1.37\n", true},
+		"another overlay file pulls it":  {".github/ci/x.sh", "#!/bin/sh\ndocker pull \"$image\"\n", true},
+		"a product script pulls it":      {"scripts/x.sh", "#!/bin/sh\ndocker pull \"$image\"\n", true},
+		"a lookalike directory pulls it": {".github/cix/distro.sh", "#!/bin/sh\ndocker pull \"$image\"\n", true},
+		// A docker global flag takes the next word as its value; that word is no subcommand and hides nothing (CJ4-r3-s-SEC-R6-1).
+		"distro.sh pulls \"$image\" after --context": {".github/ci/distro.sh", "#!/bin/sh\ndocker --context x pull \"$image\"\n", false},
+		"distro.sh pulls \"$other\" after --context": {".github/ci/distro.sh", "#!/bin/sh\ndocker --context x pull \"$other\"\n", true},
+		"another overlay file pulls after -H":        {".github/ci/x.sh", "#!/bin/sh\ndocker -H unix:///run/docker.sock pull \"$image\"\n", true},
+		"a product script pulls after -l":            {"scripts/x.sh", "#!/bin/sh\ndocker -l debug pull busybox\n", true},
+	} {
+		root := t.TempDir()
+		files := map[string]string{
+			"deploy/compose/docker-compose.yml": "services:\n  a:\n    image: caddy" + ":2.10@sha256:" + strings.Repeat("a", 64) + "\n",
+			"deploy/docker/Dockerfile":          "FROM scratch\n",
+			c.rel:                               c.body,
+		}
+		for rel, body := range files {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := imageSourcesAt(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.others[c.rel]; !ok {
+			t.Fatalf("%s: the walk did not read %s", name, c.rel)
+		}
+		var pull []string
+		for _, p := range imagePinProblems(s) {
+			if strings.Contains(p, "docker pull") {
+				pull = append(pull, p)
+			}
+		}
+		if c.refused && len(pull) == 0 {
+			t.Errorf("%s: the pull was let through", name)
+		}
+		if !c.refused && len(pull) != 0 {
+			t.Errorf("%s: the pull was refused: %v", name, pull)
+		}
+	}
+}
+
 func TestEveryImageIsPinnedByDigest(t *testing.T) {
 	s := realImageSources(t)
 	if len(s.dockerfiles) == 0 {
@@ -442,8 +613,8 @@ func TestEveryImageIsPinnedByDigest(t *testing.T) {
 	}
 	// A pullAllowed entry whose file no longer pulls is a pull that somebody may bring back unseen.
 	for path := range pullAllowed {
-		if !strings.Contains(s.others[path], "docker pull") {
-			t.Errorf("pullAllowed lists %s, which has no docker pull any more: remove the entry", path)
+		if why := pullAllowedStaleReason(path, s.others); why != "" {
+			t.Errorf("pullAllowed lists %s, which %s: %s", path, why, pullAllowedStaleRepair(why))
 		}
 	}
 	if p := imagePinProblems(s); len(p) != 0 {
@@ -575,6 +746,18 @@ func TestImagePinLintCanFail(t *testing.T) {
 		},
 		"an allowed file pulls another variable": func(s *imageSources) {
 			s.others["scripts/compose-smoke.sh"] += "docker pull -q \"$image\"\n"
+		},
+		"a script pulls after a docker global flag with a value": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker --context x pull \"$other\"\n"
+		},
+		"a script runs a tagged image after -H": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker -H unix:///var/run/docker.sock run --rm alpine" + ":latest sh\n"
+		},
+		"a script runs a variable image after --config": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker --config /tmp/c run --rm \"$image\" true\n"
+		},
+		"a script pulls through compose after --context": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker --context x compose -p x pull\n"
 		},
 		"a script pulls through compose": func(s *imageSources) {
 			s.others["scripts/s.sh"] += "docker compose -p x pull\n"
