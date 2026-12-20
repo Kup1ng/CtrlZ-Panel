@@ -45,8 +45,8 @@ describe("shell.css", () => {
   // and no other rule for either sets a height of its own.
   it("gives the account menu's placeholder and trigger one fixed height", () => {
     const rules = [...cssWithoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
-      selectors: m[1].split(",").map((s) => s.trim()),
-      body: m[2],
+      selectors: (m[1] ?? "").split(",").map((s) => s.trim()),
+      body: m[2] ?? "",
     }));
     const height = /(^|[;\s])(block-size|height|min-block-size|max-block-size|min-height|max-height)\s*:/;
     const shared = rules.filter((r) => r.selectors.includes(".admin-user-trigger") && r.selectors.includes(".admin-user-placeholder"));

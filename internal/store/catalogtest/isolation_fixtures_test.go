@@ -221,14 +221,16 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			},
 			call: `SELECT released FROM ctrlz_fn.ip_claim_sweep(extract(epoch FROM now() + interval '1 hour')::bigint, 1000, gen_random_uuid())`,
 			args: byTenant, own: "(1)", noCross: true, effect: fxChanges},
-		// D82: an admin range over the caller's own claim, pressed within the day. The Endpoint names the tenant.
+		// D82: an admin range over the caller's own claim, pressed within the day. A tenant function (CLAIMOWN, 0176): the range is written for the
+		// tenant of the setting. With A's Endpoint under B's setting the Endpoint is not found, and with row-level security off the body's
+		// predicate (e.tenant_id = v_tenant) refuses alone.
 		"ip_claim_admin_add": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				f.exec(`INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
 					VALUES ($1, $2, ('198.51.' || $3::text || '.7/32')::cidr, 'active', 'link', now(), 'link')`, s.Tenant, s.Endpoint, fmt.Sprint(s.Index))
 			},
 			call: `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1, ('198.51.' || $2::text || '.0/24')::cidr, gen_random_uuid())`,
-			args: func(caller, s catalogtest.SeedIDs) []any { return []any{s.Endpoint, fmt.Sprint(caller.Index)} }, own: "(active)", noCross: true, effect: fxChanges},
+			args: func(caller, s catalogtest.SeedIDs) []any { return []any{s.Endpoint, fmt.Sprint(caller.Index)} }, own: "(active)", cross: "(not_found)", effect: fxChanges},
 		// P3 claim guard (0130): does a claim that is not released hold this address. Each tenant holds a /32 of its own, so B's call finds
 		// B's claim, and the answer comes from the definer's read: the function takes no tenant and names none.
 		"node_address_lock": {

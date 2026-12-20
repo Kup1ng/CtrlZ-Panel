@@ -107,7 +107,10 @@ func (g GlobalTx) CatalogSourceSetEnabled(id string, enabled bool) (bool, error)
 // The result of one check of a source (6.2): its state, the count of failures in a row, the code of the last error, the entity tag the upstream gave
 // (nil keeps the old one), and, when it worked, the time of the success: the time of the newest content that passed 6.2, which is now for a fetch and
 // the bundle's created_at for a bundle (3.2 item 1). A time in the future is cut to now.
-const qCatalogSourceChecked = `UPDATE ctrlz.catalog_sources SET state = $2, failures = $3, last_error = $4, etag = COALESCE($5, etag),
+// A check that ends `ok` leaves a `stale` row `stale`: a 304 or an unchanged body brings no fresh content, so the row stays as the age alert says until the
+// sync of the alerts (which reads the age) moves it to `ok` after a fresh revision. Without this the row would flap stale, ok, stale on every check of a
+// source whose file stopped changing, and the admin's badge would read `ok` for the rest of the step. `failing` and `held` are written as given.
+const qCatalogSourceChecked = `UPDATE ctrlz.catalog_sources SET state = CASE WHEN $2::text = 'ok' AND state = 'stale' THEN 'stale' ELSE $2::text END, failures = $3, last_error = $4, etag = COALESCE($5, etag),
   last_checked_at = now(), last_success_at = CASE WHEN $6 THEN LEAST(COALESCE($7::timestamptz, now()), now()) ELSE last_success_at END WHERE id = $1`
 
 // CatalogSourceChecked records the result of a check (worker). lastError is a code of the vocabulary of 6.6, never a message. contentAt is the time of
@@ -115,6 +118,21 @@ const qCatalogSourceChecked = `UPDATE ctrlz.catalog_sources SET state = $2, fail
 func (g GlobalTx) CatalogSourceChecked(id, state string, failures int32, lastError, etag *string, success bool, contentAt *time.Time) error {
 	_, err := g.tx.Exec(g.ctx, qCatalogSourceChecked, id, state, failures, lastError, etag, success, contentAt)
 	return sanitize(err)
+}
+
+// qCatalogSourceStateMove changes the state of a source only from the state the caller read, and writes nothing else: not last_checked_at, which belongs
+// to a check, and not failures or last_error. The compare-and-set lets the alert sync mark a source `stale`, or bring it back to `ok`, without undoing the
+// result of a check that committed in between (a source that failed or was held meanwhile keeps that state).
+const qCatalogSourceStateMove = `UPDATE ctrlz.catalog_sources SET state = $3 WHERE id = $1 AND state = $2`
+
+// CatalogSourceStateMove moves a source from one state to another when it is still in the first (worker), and says whether it moved. Only the sync of the
+// alerts of 6.6 calls it, for `ok` and `stale`; the result of a check is CatalogSourceChecked's.
+func (g GlobalTx) CatalogSourceStateMove(id, from, to string) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qCatalogSourceStateMove, id, from, to)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // The body the worker starts to parse is written first, and the count of starts on the same body goes up, so a body that killed the worker twice is

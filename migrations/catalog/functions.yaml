@@ -467,12 +467,13 @@ security_definer:
     auth_owner_reason: "sweeps the claims of every tenant (ip_claims policy auth_claims), the worker holds no right on the table"
     execute: [worker]
     ranks: [ip_claims, "policy_outbox:ins"]
+  # CLAIMOWN (0176): tenant from the setting, so auth_limits shows the account's own max_ip_claims.
   - name: ip_claim_admin_add
-    isolation: key
+    isolation: tenant
     args: "p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid"
     returns: "TABLE(claim_id uuid, outcome text)"
     owner: auth
-    auth_owner_reason: "writes a range for the tenant of the Endpoint the admin names, and reads the claims that overlap it in every tenant (ip_claims policy auth_claims)"
+    auth_owner_reason: "acts for the tenant of the transaction (the admin route calls it in WithTenant of the account) and writes a range for that tenant's Endpoint, but reads the claims that overlap it in every tenant (ip_claims policy auth_claims) and every node's addresses"
     execute: [admin]
     ranks: [ip_claims, "endpoints:ks", "policy_outbox:ins"]
   - name: keytool_totp_declare_lost

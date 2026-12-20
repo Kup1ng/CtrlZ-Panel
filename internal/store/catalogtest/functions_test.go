@@ -210,7 +210,7 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 		covered[name] = true
 	}
 	// D82 (migration 0107): the lookup by the hash of a claim link, the sweep and the admin range have their calls in the fixtures of
-	// TestFunctionIsolation (own tenant, the tenant it finds or touches, and what each leaves of the other), and ip_claim_link is in the table above.
+	// TestFunctionIsolation (own tenant, the tenant it finds or touches, and what each leaves of the other; the admin range is a tenant fixture with its cross call, CLAIMOWN), and ip_claim_link is in the table above.
 	for _, name := range []string{"auth_claim_link_by_hash", "ip_claim_sweep", "ip_claim_admin_add"} {
 		covered[name] = true
 	}

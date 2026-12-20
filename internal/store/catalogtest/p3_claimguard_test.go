@@ -113,10 +113,12 @@ VALUES ($1, $2, '198.51.100.77/32', 'active', 'link', now(), 'link'), ($3, $4, '
 		{"192.0.2.0/24", "node_address"}, {"192.0.2.1/32", "node_address"}, {"198.51.103.0/25", "node_address"},
 		{"198.51.104.0/24", "not_proven"},
 	} {
-		for _, ep := range []string{h.A.Endpoint.String(), h.B.Endpoint.String()} {
-			got, code := h.texts("admin", nil, `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1::uuid, $2::cidr, gen_random_uuid())`, ep, c.cidr)
+		// A tenant function since 0176 (CLAIMOWN): each Endpoint is called in the setting of its own account, as the P7 route will.
+		for _, ep := range []struct{ id, tenant string }{{h.A.Endpoint.String(), h.A.Tenant.String()}, {h.B.Endpoint.String(), h.B.Tenant.String()}} {
+			tenant := ep.tenant
+			got, code := h.texts("admin", &tenant, `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1::uuid, $2::cidr, gen_random_uuid())`, ep.id, c.cidr)
 			if code != "" || len(got) != 1 || got[0] != c.outcome {
-				t.Errorf("range %s for %s: %v %q, want %s", c.cidr, ep, got, code, c.outcome)
+				t.Errorf("range %s for %s: %v %q, want %s", c.cidr, ep.id, got, code, c.outcome)
 			}
 		}
 	}
@@ -254,7 +256,7 @@ func TestP3ClaimGuardRangeWaitsForAnEdit(t *testing.T) {
 	if _, err := edit.Exec(h.ctx, `INSERT INTO ctrlz.nodes (slot, name, dns_advertised_ip) VALUES (3, 'edit', '198.51.110.7')`); err != nil {
 		t.Fatal(err)
 	}
-	rng := h.guardSession("admin", nil)
+	rng := h.guardSession("admin", str(h.A.Tenant.String()))
 	wait := h.startBlocked(observer, rng, "the admin range", func() (string, error) {
 		return h.outcomeOf(rng, `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1::uuid, '198.51.110.0/24'::cidr, gen_random_uuid())`, h.A.Endpoint)
 	})

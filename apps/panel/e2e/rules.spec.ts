@@ -104,7 +104,7 @@ for (const {lang, dir} of LANGS) {
       await search(page, lang).fill("example121");
       // An expiry is a date, and an Iranian-looking name never needs it.
       await expect(row(page, lang, "example121.com")).toBeVisible();
-      await expect(row(page, lang, "example121.com").locator("[data-marker=expires], [data-marker=expired]")).toBeVisible();
+      await expect(row(page, lang, "example121.com").locator("[data-marker=expires]")).toBeVisible();
     });
 
     test("T-179: the switch writes the rule at once and keeps it after a reload", async ({page, context, baseURL}) => {
@@ -527,7 +527,12 @@ for (const {lang, dir} of LANGS) {
       if (lang === "fa") expect(heading).toMatch(/[۰-۹]{4}/);
       else expect(heading).toMatch(/20\d\d/);
       await expect(dialog.getByRole("grid")).toBeVisible();
-      await dialog.getByRole("gridcell").filter({hasNot: page.locator("[data-disabled]")}).last().click();
+      // The first day of the month that follows is ahead of now whatever day and hour the run is on: the last enabled cell of this month is
+      // past on its last day, after the picker's 12:00 Tehran. Days of the neighbouring months shown in the grid are not counted.
+      await dialog.getByRole("button", {name: COMMON[lang].calendar.next}).click();
+      const days = dialog.locator('[role="gridcell"]:not([aria-disabled="true"]) [role="button"]:not([data-outside-month="true"])');
+      await expect(days.first()).toBeVisible();
+      await days.first().click();
       await dialog.getByRole("button", {name: COMMON[lang].calendar.apply}).click();
       await expect(dialog.getByText(lang === "fa" ? /^تا / : /^Until /)).toBeVisible();
       await dialog.getByRole("button", {name: addButton(lang)}).last().click();

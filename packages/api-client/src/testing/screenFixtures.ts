@@ -219,7 +219,8 @@ export function ruleFixture(i: number, over: Partial<Rule> = {}): Rule {
     action: redirects ? "redirect" : (ACTIONS[i % 2] ?? "block"),
     ...(redirects ? {target: i % 29 === 0 ? {kind: "location", location_id: uid("lo", 99), location: {country: "JP"}} : {kind: "auto"}} : {}),
     enabled: i % 7 !== 0,
-    ...(i % 11 === 0 ? {expires_at: "2026-12-20T08:00:00Z"} : {}),
+    // Relative to the clock, like a client's last-seen: a fixed date would age into the past and flip these rules to "expired" on a later day.
+    ...(i % 11 === 0 ? {expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString()} : {}),
     ...(i % 13 === 0 ? {comment: `note ${i}`} : {}),
     location_unavailable: redirects && i % 29 === 0,
     iranian_bypass: iranian,
