@@ -128,19 +128,19 @@ func sortedStringKeys(m map[string]string) []string {
 }
 
 // listenerAllowed are the local addresses a machine with the script installed may listen on for port 53: the stubs of
-// systemd-resolved (127.0.0.53, and from v255 also 127.0.0.54, the stub that skips DNSSEC and the cache) and the DoH
-// client of the script. Anything wider than a loopback address stays refused.
+// systemd-resolved (127.0.0.53, and from v255 also 127.0.0.54, the stub that skips DNSSEC and the cache) and the two DoH
+// clients of the script (127.0.53.53 for the main address, 127.0.53.54 for the fallback). Anything wider than a loopback address stays refused.
 var listenerAllowed = map[string]bool{
 	"127.0.0.53": true, "127.0.0.53%lo": true,
 	"127.0.0.54": true, "127.0.0.54%lo": true,
-	"127.0.53.53": true,
+	"127.0.53.53": true, "127.0.53.54": true,
 }
 
 // judgeListeners reads `ss -H -lntu` and fails for a listener on port 53 that is not allowed, so the DoH client is on its
 // loopback address and nowhere wider.
 func judgeListeners(ss string) []string {
 	var p []string
-	found := false
+	found := map[string]bool{}
 	for _, line := range strings.Split(ss, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 5 {
@@ -152,15 +152,15 @@ func judgeListeners(ss string) []string {
 			continue
 		}
 		addr := strings.Trim(local[:i], "[]")
-		if addr == "127.0.53.53" {
-			found = true
-		}
+		found[addr] = true
 		if !listenerAllowed[addr] {
 			p = append(p, "a listener on port 53 that the script must not open: "+local)
 		}
 	}
-	if !found {
-		p = append(p, "nothing listens on 127.0.53.53:53")
+	for _, want := range []string{"127.0.53.53", "127.0.53.54"} {
+		if !found[want] {
+			p = append(p, "nothing listens on "+want+":53")
+		}
 	}
 	return p
 }

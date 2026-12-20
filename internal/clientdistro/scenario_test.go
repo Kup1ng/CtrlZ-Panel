@@ -252,7 +252,7 @@ func (e *env) tidy() {
 func (e *env) leaks(named map[string]string) map[string]string {
 	for k, script := range map[string]string{
 		"the process list":             "ps -eo args",
-		"the unit as systemd shows it": "systemctl show ctrlz-doh.service -p ExecStart -p Environment -p LoadCredential 2>&1",
+		"the unit as systemd shows it": "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p ExecStart -p Environment -p LoadCredential 2>&1",
 		"the journal":                  "journalctl --no-pager -o cat 2>&1",
 	} {
 		named[k] = e.m.run(3*time.Minute, script).out
@@ -275,8 +275,10 @@ func (e *env) afterUninstall(r result, doh bool) {
 		e.t.Errorf("resolved still names the primary address after uninstall:\n%s", clip(st))
 	}
 	if doh {
-		if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active ctrlz-doh.service").out); a == "active" {
-			e.t.Error("the DoH client is still running after uninstall")
+		for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+			if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active "+u).out); a == "active" {
+				e.t.Errorf("the DoH client %s is still running after uninstall", u)
+			}
 		}
 	}
 	if s := e.script("status"); s.rc != 3 || !strings.Contains(s.out, "not installed") {
@@ -378,16 +380,20 @@ func (e *env) checkWritten(doh bool) {
 		return
 	}
 	for path, want := range map[string]string{
-		"/etc/ctrlz":                            "700:root",
-		"/etc/ctrlz/ctrlz-doh.toml":             "600:root",
-		"/etc/systemd/system/ctrlz-doh.service": "644:root",
+		"/etc/ctrlz":                                     "700:root",
+		"/etc/ctrlz/ctrlz-doh.toml":                      "600:root",
+		"/etc/ctrlz/ctrlz-doh-fallback.toml":             "600:root",
+		"/etc/systemd/system/ctrlz-doh.service":          "644:root",
+		"/etc/systemd/system/ctrlz-doh-fallback.service": "644:root",
 	} {
 		if got := e.fileMode(path); got != want {
 			t.Errorf("%s is %s, want %s", path, got, want)
 		}
 	}
-	if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active ctrlz-doh.service").out); a != "active" {
-		t.Errorf("the DoH client is %q, want active", a)
+	for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+		if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active "+u).out); a != "active" {
+			t.Errorf("the DoH client %s is %q, want active", u, a)
+		}
 	}
 	e.problems("the listeners of the DoH client", judgeListeners(e.m.run(time.Minute, "ss -H -lntu").out))
 }
@@ -536,15 +542,24 @@ func (e *env) diagnose(doh bool, flags ...string) string {
 		{"resolvectl status", "resolvectl status 2>&1 | head -n 40"},
 		{"resolvectl query", "timeout 30 resolvectl query --legend=no diag." + e.lab.cfg.Zone + " 2>&1 | head -n 5"},
 		{"systemd-resolved", "systemctl status systemd-resolved --no-pager 2>&1 | head -n 12; journalctl -u systemd-resolved --no-pager -n 30 -o cat 2>&1"},
-		{"the DoH client unit", "systemctl status ctrlz-doh.service --no-pager 2>&1 | head -n 12; journalctl -u ctrlz-doh.service --no-pager -n 40 -o cat 2>&1"},
-		{"dnscrypt-proxy -check", "if [ -f /etc/ctrlz/ctrlz-doh.toml ]; then dnscrypt-proxy -check -config /etc/ctrlz/ctrlz-doh.toml 2>&1 | head -n 10; fi"},
+		{"the DoH client units", "for u in ctrlz-doh.service ctrlz-doh-fallback.service; do systemctl status $u --no-pager 2>&1 | head -n 12; journalctl -u $u --no-pager -n 20 -o cat 2>&1; done"},
+		{"dnscrypt-proxy -check", "for f in /etc/ctrlz/ctrlz-doh.toml /etc/ctrlz/ctrlz-doh-fallback.toml; do if [ -f $f ]; then dnscrypt-proxy -check -config $f 2>&1 | head -n 10; fi; done"},
+		// The unit's log is fatal lines only (log_level 6, because the lower levels carry the request URL and the token), so
+		// a client that starts and then cannot reach a node says nothing there. This runs the same configuration for a few
+		// seconds with every level on, on another loopback address, in a copy that is removed again; the 32 hex digits of the
+		// token are cut out of the output below.
+		{"dnscrypt-proxy, every log level, 12 seconds", "if [ -f /etc/ctrlz/ctrlz-doh.toml ]; then t=$(mktemp); sed -e \"s/^log_level = .*/log_level = 0/\" -e \"s/^listen_addresses = .*/listen_addresses = ['127.0.53.99:53']/\" /etc/ctrlz/ctrlz-doh.toml >$t; timeout 12 dnscrypt-proxy -config $t 2>&1 | head -n 40; rm -f $t; fi"},
+		// What a DynamicUser service of the unit's own sandbox finds in its credentials directory: the first red run on Debian 13
+		// (dnscrypt-proxy 2.1.8, systemd 257) had the client stop with "Unable to load the configuration file", which that
+		// program prints only when the file is not there (os.IsNotExist), while Fedora started the same unit. Names and modes only.
+		{"the credentials directory as the unit's sandbox sees it", "systemd-run --wait --collect --pipe -p DynamicUser=yes -p LoadCredential=probe.toml:/etc/ctrlz/ctrlz-doh.toml -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes /bin/sh -c 'id; echo \"dir=$CREDENTIALS_DIRECTORY\"; ls -la \"$CREDENTIALS_DIRECTORY\" /run/credentials 2>&1; test -r \"$CREDENTIALS_DIRECTORY/probe.toml\" && echo readable || echo not-readable' 2>&1 | head -n 20"},
 		{"the system bus", "ls -l /run/dbus 2>&1 | head -n 5; systemctl is-active dbus.socket dbus.service dbus-broker.service dbus-daemon.service 2>&1"},
 		{"listeners", "ss -H -lntu 2>&1"},
 		{"openssl, DoT port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":853 -servername " + host + " -verify_hostname " + host + " 2>&1 | grep -E 'Verif|verify|error|Protocol' | head -n 8"},
 		{"openssl, DoH port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":443 -servername " + host + " -verify_hostname " + host + " -alpn h2 2>&1 | grep -E 'Verif|verify|error|Protocol|ALPN' | head -n 8"},
 		{"the trust files", "ls -l " + e.d.Bundle + " /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs /etc/pki/tls/cert.pem 2>&1 | head -n 12"},
 	} {
-		out := e.m.run(2*time.Minute, "( "+cmd.sh+" ) 2>&1 | sed -E 's#/[0-9a-f]{32}#/<token>#g'").out
+		out := e.m.run(2*time.Minute, "( "+cmd.sh+" ) 2>&1 | sed -E 's#[0-9a-f]{32}#<token>#g'").out
 		fmt.Fprintf(&b, "--- %s\n%s\n", cmd.title, clip(out))
 	}
 	_ = e.script("uninstall")

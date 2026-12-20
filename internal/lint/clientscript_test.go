@@ -96,7 +96,7 @@ func newClBox(t *testing.T) *clBox {
   is-active)
     case " $* " in
       *" systemd-resolved "*) exit "$(cat '`+slash+`/resolved_rc')" ;;
-      *" ctrlz-doh.service "*) exit "$(cat '`+slash+`/unit_rc')" ;;
+      *" ctrlz-doh.service "* | *" ctrlz-doh-fallback.service "*) exit "$(cat '`+slash+`/unit_rc')" ;;
     esac ;;
 esac
 exit 0
@@ -130,7 +130,7 @@ func (b *clBox) okDoT() {
 }
 
 func (b *clBox) okDoH() {
-	b.set("status.txt", "Global\n       Protocols: -LLMNR -mDNS DNSSEC=no/unsupported\n     DNS Servers: 127.0.53.53\n")
+	b.set("status.txt", "Global\n       Protocols: -LLMNR -mDNS DNSSEC=no/unsupported\n     DNS Servers: 127.0.53.53 127.0.53.54\n")
 	b.set("query.txt", "x.verify."+clZone+": "+clPrimary+"                  -- link: eth0\n")
 }
 
@@ -597,7 +597,7 @@ func clDecodeStamp(s string) clStamp {
 	return st
 }
 
-func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t *testing.T) {
+func TestClientScriptDoHWritesOneAddressStampPerNodeInTwoRootOnlyConfigurationsAndTwoUnits(t *testing.T) {
 	b := newClBox(t)
 	b.dohProxy()
 	b.okDoH()
@@ -614,64 +614,72 @@ func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t
 			t.Errorf("the DoH path or the code reached output or a command line:\n%s", o)
 		}
 	}
-	conf := b.read("etc/ctrlz/ctrlz-doh.toml")
-	if strings.Contains(conf, clToken) {
-		t.Error("the token is in the configuration as plain text, not only inside the stamps")
-	}
-	var stamps []clStamp
-	for _, l := range strings.Split(conf, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "stamp = ") {
-			stamps = append(stamps, clDecodeStamp(strings.Trim(strings.TrimPrefix(strings.TrimSpace(l), "stamp = "), "'")))
+	// One client per node: dnscrypt-proxy has no way to say "this server first", so resolved orders the two clients.
+	for _, n := range []struct{ name, listen, addr, serverName, unit string }{
+		{"ctrlz-doh", "127.0.53.53", clPrimary, "ctrlz-1", "ctrlz-doh.service"},
+		{"ctrlz-doh-fallback", "127.0.53.54", "[" + v6 + "]", "ctrlz-2", "ctrlz-doh-fallback.service"},
+	} {
+		conf := b.read("etc/ctrlz/" + n.name + ".toml")
+		if strings.Contains(conf, clToken) {
+			t.Error("the token is in the configuration as plain text, not only inside the stamp")
 		}
-	}
-	if len(stamps) != 2 {
-		t.Fatalf("%d stamps in\n%s", len(stamps), conf)
-	}
-	for i, addr := range []string{clPrimary, "[" + v6 + "]"} {
-		s := stamps[i]
-		if s.malformed || s.trailing || s.kind != 2 || !bytes.Equal(s.props, make([]byte, 8)) || s.addr != addr || s.host != clHost ||
+		var stamps []clStamp
+		for _, l := range strings.Split(conf, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "stamp = ") {
+				stamps = append(stamps, clDecodeStamp(strings.Trim(strings.TrimPrefix(strings.TrimSpace(l), "stamp = "), "'")))
+			}
+		}
+		if len(stamps) != 1 {
+			t.Fatalf("%d stamps in\n%s", len(stamps), conf)
+		}
+		if s := stamps[0]; s.malformed || s.trailing || s.kind != 2 || !bytes.Equal(s.props, make([]byte, 8)) || s.addr != n.addr || s.host != clHost ||
 			s.path != "/"+clToken || s.hashes != 0 || len(s.bootstrap) != 0 {
-			t.Errorf("stamp %d: %+v", i+1, s)
+			t.Errorf("stamp of %s: %+v", n.name, s)
 		}
-	}
-	for _, want := range []string{"listen_addresses = ['127.0.53.53:53']", "ignore_system_dns = true", "doh_servers = true", "dnscrypt_servers = false", "lb_strategy = 'first'",
-		"bootstrap_resolvers = ['" + clPrimary + ":53', '[" + v6 + "]:53']", "netprobe_address = '" + clPrimary + ":53'"} {
-		if !strings.Contains(conf, want) {
-			t.Errorf("configuration lacks %q", want)
+		for _, want := range []string{"listen_addresses = ['" + n.listen + ":53']", "server_names = ['" + n.serverName + "']", "ignore_system_dns = true", "doh_servers = true", "dnscrypt_servers = false",
+			"log_level = 6", "bootstrap_resolvers = ['" + clPrimary + ":53', '[" + v6 + "]:53']", "netprobe_address = '" + strings.Trim(n.addr, "[]") + ":53'"} {
+			if want == "netprobe_address = '"+strings.Trim(n.addr, "[]")+":53'" && strings.HasPrefix(n.addr, "[") {
+				want = "netprobe_address = '" + n.addr + ":53'"
+			}
+			if !strings.Contains(conf, want) {
+				t.Errorf("configuration of %s lacks %q", n.name, want)
+			}
 		}
-	}
-	for _, bad := range []string{"sources", "urls", "http://", "https://", "sdns://AQ", "sdns://AA", "sdns://Aw"} {
-		if strings.Contains(conf, bad) {
-			t.Errorf("configuration holds %q: a list to download or a plain server", bad)
+		for _, bad := range []string{"sources", "urls", "http://", "https://", "sdns://AQ", "sdns://AA", "sdns://Aw", "lb_strategy"} {
+			if strings.Contains(conf, bad) {
+				t.Errorf("configuration of %s holds %q: a list to download, a plain server, or a setting of two servers", n.name, bad)
+			}
 		}
-	}
-	unit := b.read("etc/systemd/system/ctrlz-doh.service")
-	// The credentials directory comes from the environment of a shell, not from the %d specifier of newer systemd
-	// (O12-r1-2); "$$" is how a unit file spells one dollar sign, so the shell sees $CREDENTIALS_DIRECTORY.
-	execLine := ""
-	for _, l := range strings.Split(unit, "\n") {
-		if strings.HasPrefix(l, "ExecStart=") {
-			execLine = l
+		unit := b.read("etc/systemd/system/" + n.unit)
+		// The credentials directory comes from the environment of a shell, not from the %d specifier of newer systemd
+		// (O12-r1-2); "$$" is how a unit file spells one dollar sign, so the shell sees $CREDENTIALS_DIRECTORY.
+		execLine := ""
+		for _, l := range strings.Split(unit, "\n") {
+			if strings.HasPrefix(l, "ExecStart=") {
+				execLine = l
+			}
 		}
-	}
-	if !strings.Contains(unit, "\nLoadCredential=ctrlz-doh.toml:"+filepath.ToSlash(b.path("etc/ctrlz/ctrlz-doh.toml"))+"\n") ||
-		!strings.HasPrefix(execLine, "ExecStart=/bin/sh -c 'exec ") || !strings.HasSuffix(execLine, ` -config "$$CREDENTIALS_DIRECTORY/ctrlz-doh.toml"'`) ||
-		strings.Contains(execLine, "%") || strings.Contains(unit, clToken) {
-		t.Errorf("unit:\n%s", unit)
+		if !strings.Contains(unit, "\nLoadCredential="+n.name+".toml:"+filepath.ToSlash(b.path("etc/ctrlz/"+n.name+".toml"))+"\n") ||
+			!strings.HasPrefix(execLine, "ExecStart=/bin/sh -c 'exec ") || !strings.HasSuffix(execLine, ` -config "$$CREDENTIALS_DIRECTORY/`+n.name+`.toml"'`) ||
+			strings.Contains(execLine, "%") || strings.Contains(unit, clToken) {
+			t.Errorf("unit %s:\n%s", n.unit, unit)
+		}
+		if runtime.GOOS != "windows" {
+			if st, err := os.Stat(b.path("etc/ctrlz/" + n.name + ".toml")); err != nil || st.Mode().Perm() != 0o600 {
+				t.Errorf("configuration mode %v, %v", st, err)
+			}
+		}
 	}
 	dropin := b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf")
-	if !strings.Contains(dropin, "\nDNS=127.0.53.53\n") || !strings.Contains(dropin, "\nDomains=~.\n") || strings.Contains(dropin, clToken) {
+	if !strings.Contains(dropin, "\nDNS=127.0.53.53 127.0.53.54\n") || !strings.Contains(dropin, "\nDomains=~.\n") || strings.Contains(dropin, clToken) {
 		t.Errorf("drop-in:\n%s", dropin)
 	}
 	if runtime.GOOS != "windows" {
-		if st, err := os.Stat(b.path("etc/ctrlz/ctrlz-doh.toml")); err != nil || st.Mode().Perm() != 0o600 {
-			t.Errorf("configuration mode %v, %v", st, err)
-		}
 		if st, err := os.Stat(b.path("etc/ctrlz")); err != nil || st.Mode().Perm() != 0o700 {
 			t.Errorf("configuration directory mode %v, %v", st, err)
 		}
 	}
-	for _, c := range []string{"systemctl daemon-reload", "systemctl enable --now ctrlz-doh.service"} {
+	for _, c := range []string{"systemctl daemon-reload", "systemctl enable --now ctrlz-doh.service", "systemctl enable --now ctrlz-doh-fallback.service"} {
 		if !strings.Contains(b.calls(), c) {
 			t.Errorf("no %q in\n%s", c, b.calls())
 		}
@@ -689,8 +697,10 @@ func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t
 	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Errorf("left %v", after)
 	}
-	if !strings.Contains(b.calls(), "systemctl disable --now ctrlz-doh.service") {
-		t.Errorf("the unit was not disabled:\n%s", b.calls())
+	for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+		if !strings.Contains(b.calls(), "systemctl disable --now "+u) {
+			t.Errorf("the unit %s was not disabled:\n%s", u, b.calls())
+		}
 	}
 }
 
@@ -1028,7 +1038,7 @@ func TestClientScriptNeverWeakensStrictTLS(t *testing.T) {
 			}
 			n++
 			for _, s := range strings.Fields(v) {
-				if doh && s != "127.0.53.53" || !doh && !strings.Contains(s, "#"+clHost) {
+				if doh && s != "127.0.53.53" && s != "127.0.53.54" || !doh && !strings.Contains(s, "#"+clHost) {
 					t.Errorf("doh=%v: a server %q without a name or off the loopback", doh, s)
 				}
 			}

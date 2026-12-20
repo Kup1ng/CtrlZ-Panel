@@ -12,7 +12,9 @@
 # stranger can at worst be refused. The code is read from standard input; on a terminal the echo is off.
 #
 # DoT (the default) writes one systemd-resolved drop-in with DNSOverTLS=yes. DoH (--doh) runs the distribution's
-# dnscrypt-proxy under our own unit on 127.0.53.53 and points resolved at it. Nothing here downloads anything, and no
+# dnscrypt-proxy twice, under our own two units: one for the main address on 127.0.53.53 and one for the fallback on
+# 127.0.53.54, and points resolved at both in that order, so resolved's own order and failover decide which node is
+# asked (dnscrypt-proxy has no setting for "this server first": see render_doh_conf). Nothing here downloads anything, and no
 # mode or flag gives a TLS mode that may fall back to plain text, a plain remote server or a skipped certificate check (S10).
 #
 # Everything written is recorded in /var/lib/ctrlz-linux/manifest before it is written, so `uninstall`, and a failed
@@ -42,8 +44,13 @@ CONF_DIR="$ROOT/etc/ctrlz"
 DOH_CONF="$CONF_DIR/ctrlz-doh.toml"
 UNIT_NAME=ctrlz-doh.service
 UNIT="$ROOT/etc/systemd/system/$UNIT_NAME"
+# The second node has its own client (see render_doh_conf): one dnscrypt-proxy cannot be told "this server first".
+DOH_CONF2="$CONF_DIR/ctrlz-doh-fallback.toml"
+UNIT_NAME2=ctrlz-doh-fallback.service
+UNIT2="$ROOT/etc/systemd/system/$UNIT_NAME2"
 STUB_TARGET=/run/systemd/resolve/stub-resolv.conf
 LOCAL_DOH=127.0.53.53
+LOCAL_DOH2=127.0.53.54
 MARK="# ctrlz-linux.sh"
 
 say() { printf '%s\n' "$*"; }
@@ -507,23 +514,27 @@ render_dropin_dot() {
   line "DNSSEC=no"
 }
 
-# DNSOverTLS=no is only for the loopback hop to our own dnscrypt-proxy, which speaks plain DNS on 127.0.53.53 only;
+# DNSOverTLS=no is only for the loopback hop to our own two dnscrypt-proxy, which speak plain DNS on 127.0.53.53 and
+# 127.0.53.54 only;
 # what leaves this machine is DoH with the certificate checked.
 render_dropin_doh() {
   line "$MARK: the local DoH client of Ctrl Z is the only resolver. Remove it with 'ctrlz-linux.sh uninstall'."
   line "[Resolve]"
   line "DNS="
-  line "DNS=$LOCAL_DOH"
+  line "DNS=$LOCAL_DOH $LOCAL_DOH2"
   line "FallbackDNS="
   line "Domains=~."
   line "DNSOverTLS=no"
   line "DNSSEC=no"
 }
 
+# render_unit <configuration file> <description>: the unit of one of the two clients; the credential has the file's name.
 render_unit() {
+  ru_conf=$1
+  ru_cred=${ru_conf##*/}
   line "$MARK"
   line "[Unit]"
-  line "Description=Ctrl Z DNS over HTTPS client"
+  line "Description=$2"
   line "After=network-online.target"
   line "Wants=network-online.target"
   line ""
@@ -533,8 +544,8 @@ render_unit() {
   line "# The %d specifier of the credentials directory is newer than the systemd this script accepts, so a shell reads the"
   line '# CREDENTIALS_DIRECTORY variable that systemd 247 and newer sets; "$$" is how a unit file spells one dollar sign.'
   line "# No command line or environment of the service holds the token."
-  line "LoadCredential=ctrlz-doh.toml:$DOH_CONF"
-  line "ExecStart=/bin/sh -c 'exec $DOH_BIN -config \"\$\$CREDENTIALS_DIRECTORY/ctrlz-doh.toml\"'"
+  line "LoadCredential=$ru_cred:$ru_conf"
+  line "ExecStart=/bin/sh -c 'exec $DOH_BIN -config \"\$\$CREDENTIALS_DIRECTORY/$ru_cred\"'"
   line "Restart=on-failure"
   line "RestartSec=2"
   line "DynamicUser=yes"
@@ -549,37 +560,40 @@ render_unit() {
   line "WantedBy=multi-user.target"
 }
 
+# render_doh_conf <local address> <node address> <server name>: the configuration of one of the two clients, with one
+# server. dnscrypt-proxy cannot be told "this server first, the other when it fails": 'first' takes whichever of the stamps
+# had the lowest round-trip time at start-up (a tie of whole milliseconds goes to whichever probe ended first), the default
+# 'p2' spreads queries over both, and with the estimator off a dead first server is never left (second run of T-367: the
+# fallback node answered six of six queries on a healthy pair, and with the main node stopped no query reached the other
+# node in nine minutes). So each node has its own client, and systemd-resolved, which keeps to the first of its servers
+# until it fails and then goes on to the next, does the ordering as it does for DoT.
 render_doh_conf() {
   # A failed stamp is caught here, not by set -e (it is off wherever the caller tests the status), and a stamp with no
   # body is never written: the caller refuses to write a partial configuration.
-  rd_s1=$(doh_stamp "$V_PRIMARY") || return 1
-  rd_s2=$(doh_stamp "$V_FALLBACK") || return 1
-  case $rd_s1 in sdns://?*) ;; *) return 1 ;; esac
-  case $rd_s2 in sdns://?*) ;; *) return 1 ;; esac
+  rd_s=$(doh_stamp "$2") || return 1
+  case $rd_s in sdns://?*) ;; *) return 1 ;; esac
   line "$MARK"
-  line "# Only the two nodes of this resolver, primary first, as address stamps: no server list is downloaded, no plain DNS"
-  line "# server is listed, and the certificate is always checked against the hostname inside each stamp."
-  line "listen_addresses = ['$LOCAL_DOH:53']"
-  line "server_names = ['ctrlz-1', 'ctrlz-2']"
+  line "# One node of this resolver as an address stamp: no server list is downloaded, no plain DNS server is listed, and the"
+  line "# certificate is always checked against the hostname inside the stamp."
+  line "listen_addresses = ['$1:53']"
+  line "server_names = ['$3']"
   line "doh_servers = true"
   line "dnscrypt_servers = false"
-  line "# 'first' always asks the fastest server, which is the main address in the usual case (SC 8a.8); the default, 'p2',"
-  line "# spreads queries over the two fastest, so the fallback node would answer while the main one is healthy."
-  line "lb_strategy = 'first'"
+  line "# The client's own log lines for a failed connection carry the request URL, and the URL is the DoH path token (the"
+  line "# 13.8 risk of the spec): only the fatal ones are written, which hold no URL."
+  line "log_level = 6"
   line "require_dnssec = false"
   line "require_nolog = false"
   line "require_nofilter = false"
   line "ignore_system_dns = true"
   line "bootstrap_resolvers = ['$(addr_port "$V_PRIMARY")', '$(addr_port "$V_FALLBACK")']"
-  line "netprobe_address = '$(addr_port "$V_PRIMARY")'"
+  line "netprobe_address = '$(addr_port "$2")'"
   line "cache = false"
   line "use_syslog = false"
   line ""
   line "[static]"
-  line "  [static.'ctrlz-1']"
-  line "  stamp = '$rd_s1'"
-  line "  [static.'ctrlz-2']"
-  line "  stamp = '$rd_s2'"
+  line "  [static.'$3']"
+  line "  stamp = '$rd_s'"
 }
 
 # ---- the manifest and the undo -----------------------------------------------------------------------------------
@@ -652,7 +666,7 @@ undo() {
         rm -f "$un_arg" "$un_arg.ctrlz-new" || un_fail=1
         case $un_arg in
           */90-ctrlz.conf) un_resolved=1 ;;
-          */ctrlz-doh.service) un_reload=1 ;;
+          */ctrlz-doh.service | */ctrlz-doh-fallback.service) un_reload=1 ;;
         esac
         ;;
       D) rmdir "$un_arg" 2>/dev/null || true ;;
@@ -776,7 +790,10 @@ verify_once() {
     printf '%s\n' "$vo_tok" | grep -qxF "$V_FALLBACK#$V_HOST" || { VERIFY_WHY="resolvectl does not list the fallback server with its name"; return 1; }
   else
     systemctl is-active --quiet "$UNIT_NAME" || { VERIFY_WHY="$UNIT_NAME is not active"; return 1; }
-    printf '%s\n' "$vo_st" | tr -s ' \t' '\n\n' | grep -qxF "$LOCAL_DOH" || { VERIFY_WHY="resolvectl does not list $LOCAL_DOH"; return 1; }
+    systemctl is-active --quiet "$UNIT_NAME2" || { VERIFY_WHY="$UNIT_NAME2 is not active"; return 1; }
+    vo_tok=$(printf '%s\n' "$vo_st" | tr -s ' \t' '\n\n')
+    printf '%s\n' "$vo_tok" | grep -qxF "$LOCAL_DOH" || { VERIFY_WHY="resolvectl does not list $LOCAL_DOH"; return 1; }
+    printf '%s\n' "$vo_tok" | grep -qxF "$LOCAL_DOH2" || { VERIFY_WHY="resolvectl does not list $LOCAL_DOH2"; return 1; }
   fi
   vo_label=$(rand_label)
   [ "${#vo_label}" -eq 26 ] || { VERIFY_WHY="no random name could be made"; return 1; }
@@ -841,6 +858,8 @@ do_install() {
   if [ "$MODE" = doh ]; then
     refuse_foreign "$UNIT"
     refuse_foreign "$DOH_CONF"
+    refuse_foreign "$UNIT2"
+    refuse_foreign "$DOH_CONF2"
   fi
   if [ -n "$CA_DEST" ]; then refuse_foreign "$CA_DEST"; fi
 
@@ -851,8 +870,9 @@ do_install() {
     if [ "$LINK_STUB" = 1 ] && { ! stub_ok || earlier_linked; }; then say "would link $RESOLV to $STUB_TARGET (the old one is kept)"; fi
     if [ -n "$CA_DEST" ]; then say "would add the CA certificate to the system store as $CA_DEST"; fi
     if [ "$MODE" = doh ]; then
-      say "would write $DOH_CONF (root 0600; it holds the DoH path, not shown) and $UNIT:"
-      render_unit
+      say "would write $DOH_CONF and $DOH_CONF2 (root 0600; they hold the DoH path, not shown) and the units $UNIT and $UNIT2:"
+      render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address"
+      render_unit "$DOH_CONF2" "Ctrl Z DNS over HTTPS client, fallback address"
     fi
     say "would write $DROPIN:"
     if [ "$MODE" = doh ]; then render_dropin_doh; else render_dropin_dot; fi
@@ -861,8 +881,11 @@ do_install() {
 
   # Rendered before the first write: `render | put` cannot tell in POSIX sh that its first command failed, so a renderer that failed midway would
   # still have its partial output renamed into place.
-  DOH_TEXT=""
-  if [ "$MODE" = doh ]; then DOH_TEXT=$(render_doh_conf) || die "cannot render the DoH configuration"; fi
+  DOH_TEXT="" DOH_TEXT2=""
+  if [ "$MODE" = doh ]; then
+    DOH_TEXT=$(render_doh_conf "$LOCAL_DOH" "$V_PRIMARY" ctrlz-1) || die "cannot render the DoH configuration"
+    DOH_TEXT2=$(render_doh_conf "$LOCAL_DOH2" "$V_FALLBACK" ctrlz-2) || die "cannot render the DoH configuration"
+  fi
 
   if [ -f "$MANIFEST" ]; then
     say "ctrlz-linux: an earlier install is removed first."
@@ -902,10 +925,14 @@ do_install() {
     ensure_dir "$CONF_DIR" 700
     printf '%s\n' "$DOH_TEXT" | put "$DOH_CONF" 600
     ensure_dir "$(dirname "$UNIT")" 755
-    render_unit | put "$UNIT" 644
+    render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address" | put "$UNIT" 644
+    printf '%s\n' "$DOH_TEXT2" | put "$DOH_CONF2" 600
+    render_unit "$DOH_CONF2" "Ctrl Z DNS over HTTPS client, fallback address" | put "$UNIT2" 644
     systemctl daemon-reload || die "systemctl daemon-reload failed"
     record "U $UNIT_NAME"
     systemctl enable --now "$UNIT_NAME" >/dev/null 2>&1 || die "the $UNIT_NAME service did not start; see: systemctl status $UNIT_NAME"
+    record "U $UNIT_NAME2"
+    systemctl enable --now "$UNIT_NAME2" >/dev/null 2>&1 || die "the $UNIT_NAME2 service did not start; see: systemctl status $UNIT_NAME2"
   fi
 
   ensure_dir "$DROPIN_DIR" 755
@@ -948,6 +975,10 @@ do_status() {
   if [ -f "$UNIT" ] && command -v systemctl >/dev/null 2>&1; then
     printf 'unit %s: ' "$UNIT_NAME"
     systemctl is-active "$UNIT_NAME" 2>/dev/null || true
+  fi
+  if [ -f "$UNIT2" ] && command -v systemctl >/dev/null 2>&1; then
+    printf 'unit %s: ' "$UNIT_NAME2"
+    systemctl is-active "$UNIT_NAME2" 2>/dev/null || true
   fi
   return 0
 }

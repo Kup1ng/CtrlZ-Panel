@@ -125,7 +125,7 @@ func TestSecretJudgeNamesEachPlaceThatHoldsTheToken(t *testing.T) {
 }
 
 func TestListenerJudgeAllowsTheStubAndTheLoopbackClientOnly(t *testing.T) {
-	ok := "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.53:53 0.0.0.0:*\n"
+	ok := "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.53:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.54:53 0.0.0.0:*\n"
 	if p := judgeListeners(ok); len(p) != 0 {
 		t.Errorf("a good set of listeners was refused: %v", p)
 	}
@@ -138,8 +138,11 @@ func TestListenerJudgeAllowsTheStubAndTheLoopbackClientOnly(t *testing.T) {
 	if p := judgeListeners(ok + "udp UNCONN 0 0 127.0.0.55:53 0.0.0.0:*\n"); len(p) != 1 {
 		t.Errorf("a listener on another loopback address was not found: %v", p)
 	}
-	if p := judgeListeners("udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n"); len(p) != 1 {
-		t.Errorf("a missing DoH client was not found: %v", p)
+	if p := judgeListeners("udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n"); len(p) != 2 {
+		t.Errorf("two missing DoH clients were not found: %v", p)
+	}
+	if p := judgeListeners("udp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\n"); len(p) != 1 || !strings.Contains(p[0], "127.0.53.54") {
+		t.Errorf("a missing fallback client was not found: %v", p)
 	}
 }
 
@@ -256,7 +259,7 @@ func TestTheHarnessReadsWordsTheScriptPrints(t *testing.T) {
 	src := string(b)
 	for _, w := range []string{
 		"dnscrypt-proxy is not installed", "the last step that failed: ", "is too old", "the check failed", "run again with --trust-ca", "done. This machine", "not installed", "dry run, nothing is written",
-		"ctrlz-linux: removed", "mode=$MODE", "90-ctrlz.conf", "ctrlz-doh.toml", "ctrlz-doh.service", "127.0.53.53", "--link-stub", "DNSOverTLS=yes",
+		"ctrlz-linux: removed", "mode=$MODE", "90-ctrlz.conf", "ctrlz-doh.toml", "ctrlz-doh.service", "ctrlz-doh-fallback", "127.0.53.53", "127.0.53.54", "--link-stub", "DNSOverTLS=yes",
 		"return 3", "Domains=~.",
 	} {
 		if !strings.Contains(src, w) {
