@@ -14,6 +14,9 @@ import {PLATFORMS, PLATFORM_IDS, automaticOf, versionOf} from "./platforms.ts";
 const dir = path.join(import.meta.dirname, "content");
 const read = (lang: string, id: string): Guide => JSON.parse(readFileSync(path.join(dir, lang, `${id}.json`), "utf8")) as Guide;
 
+// SC 8a.8: wherever a step shows both addresses, the main one (dns1) is drawn first. check-docs holds the same for <Values> in the MDX pages.
+const mainFirst = (show: readonly string[]) => !show.includes("dns1") || !show.includes("dns2") || show.indexOf("dns1") < show.indexOf("dns2");
+
 const PLAN_PLATFORMS = ["windows", "mac", "linux", "ios", "android", "chrome", "firefox", "edge", "brave", "apple-tv", "android-tv", "fire-tv", "samsung-tv", "router"];
 
 describe("the platform list (T-243)", () => {
@@ -71,12 +74,13 @@ describe.each(PLATFORMS)("$id", (platform) => {
       for (const version of lang.versions) {
         for (const step of version.steps) {
           for (const key of step.show ?? []) expect(VALUE_KEYS).toContain(key);
+          expect(mainFirst(step.show ?? []), `${platform.id} ${version.id}: ${step.title} shows dns2 before dns1`).toBe(true);
           const text = `${step.title} ${step.text}`;
           expect(text, text).not.toMatch(/https?:\/\//i);
           expect(text, text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/);
           expect(text, text).not.toMatch(/\bsdns:/i);
           // No setting that checks no certificate or falls back to plain DNS.
-          expect(text, text).not.toMatch(/opportunistic|AllowFallbackToUdp\s*\$?True|trr\.mode\s*[12]\b|insecure/i);
+          expect(text, text).not.toMatch(/opportunistic|AllowFallbackToUdp\s*\$?True|trr\.mode\s*[12]\b|DnsOverHttpsMode\W{0,4}automatic|Fallback\W{0,3}true|insecure/i);
         }
       }
     }
@@ -100,6 +104,15 @@ describe.each(PLATFORMS)("$id", (platform) => {
     for (const id of Object.keys(platform.automatic)) expect(platform.versions).toContain(id);
     expect(versionOf(platform, "nonsense")).toBe(platform.versions[0]);
     expect(automaticOf(platform, platform.versions[0]!)).toBe(platform.automatic[platform.versions[0]!]);
+  });
+});
+
+describe("mainFirst (SC 8a.8)", () => {
+  it("refuses a step that shows the fallback before the main address, and lets through the main first and a single address", () => {
+    expect(mainFirst(["dns2", "dns1"])).toBe(false);
+    expect(mainFirst(["dns1", "dns2"])).toBe(true);
+    expect(mainFirst(["dns1"])).toBe(true);
+    expect(mainFirst(["dns2"])).toBe(true);
   });
 });
 

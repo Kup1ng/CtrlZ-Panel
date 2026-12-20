@@ -294,3 +294,70 @@ func TestZipTotalsToldADeduplicatedZip(t *testing.T) {
 		t.Fatalf("%+v %v", w, err)
 	}
 }
+
+// mixedZipBody is a set where only counts_5m lost its second count.txt to deduplication; every other table has a count.txt in each part (sum 7, two parts).
+func mixedZipBody(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, tb := range CHBackupTables() {
+		w, _ := zw.Create("data/ctrlz/" + tb + "/all_1_1_0/count.txt")
+		_, _ = w.Write([]byte("5"))
+		w, _ = zw.Create("data/ctrlz/" + tb + "/all_2_2_0/checksums.txt")
+		_, _ = w.Write([]byte("b"))
+		if tb != "counts_5m" {
+			w, _ = zw.Create("data/ctrlz/" + tb + "/all_2_2_0/count.txt")
+			_, _ = w.Write([]byte("2"))
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// mixedStageCH stages the sums of mixedZipBody, plus extra rows on the tables named in extra.
+type mixedStageCH struct {
+	*stagingCH
+	extra map[string]int64
+}
+
+func (m *mixedStageCH) Stage(_ context.Context, _, _ string) (StageResult, error) {
+	m.stages++
+	res := StageResult{Rows: map[string]int64{}, Parts: map[string]int64{}}
+	for _, tb := range CHBackupTables() {
+		res.Rows[tb], res.Parts[tb] = 7+m.extra[tb], 2
+	}
+	res.Rows["counts_5m"] = 5 + m.extra["counts_5m"]
+	return res, nil
+}
+
+// JN4-3: the lower bound is a property of a table, not of the zip. In a zip where only counts_5m is deduplicated, rows above its sum are partial, and rows above the sum of a
+// table that has a count.txt in every part are still a failure. Mutation: one flag for the zip answers the second case with the sentinel.
+func TestCHRehearsalCheckJudgesTheLowerBoundPerTable(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		extra map[string]int64
+		want  func(error) bool
+	}{
+		{"extra rows of the deduplicated table", map[string]int64{"counts_5m": 3}, func(e error) bool { return errors.Is(e, ErrCHCountsLowerBound) }},
+		{"extra rows of a fully counted table", map[string]int64{"agg_geo": 1}, func(e error) bool {
+			return e != nil && !errors.Is(e, ErrCHCountsLowerBound) && strings.Contains(e.Error(), "agg_geo")
+		}},
+		{"both", map[string]int64{"counts_5m": 3, "agg_geo": 1}, func(e error) bool {
+			return e != nil && !errors.Is(e, ErrCHCountsLowerBound) && strings.Contains(e.Error(), "agg_geo")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, f := chRig(t)
+			f.body = mixedZipBody(t)
+			r.env.CH = &mixedStageCH{stagingCH: &stagingCH{fakeCH: f, counts: map[string]int64{}}, extra: c.extra}
+			if _, err := r.env.CHRun(testCtx()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.env.CHRehearsalCheck(testCtx(), r.ids, r.lines()); !c.want(err) {
+				t.Fatalf("%v", err)
+			}
+		})
+	}
+}

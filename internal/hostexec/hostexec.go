@@ -107,10 +107,17 @@ func (Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, nam
 	return out.b.Bytes(), nil
 }
 
-// rowVerbs are the verbs of host-backup.sh and host-rehearsal.sh that run a database client on a statement of the caller. The script is args[0], the verb args[1].
-var rowVerbs = map[string]bool{"psql": true, "scratch-psql": true, "chclient": true, "ch-client": true}
-
-func rowVerb(args []string) bool { return len(args) >= 2 && rowVerbs[args[1]] }
+// rowVerb reports whether args name a verb of host-backup.sh or host-rehearsal.sh that runs a database client on a statement of the caller. The script is args[0], the verb args[1]. It is a switch and not a map so that no package-level state exists to be changed.
+func rowVerb(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	switch args[1] {
+	case "psql", "scratch-psql", "chclient", "ch-client":
+		return true
+	}
+	return false
+}
 
 // limited keeps at most max bytes (maxOut unless the caller asked for more) and notes an overflow, which Run turns into an error.
 type limited struct {

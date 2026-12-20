@@ -140,3 +140,16 @@ func TestCheck7MakesADeduplicatedSetPartialAndNothingElse(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// JN4-2: on the live server check 7 stages into the live ClickHouse, so its failure line must not speak of a ClickHouse of its own; the bare machine keeps that wording.
+// Mutation: one wording for both forms fails one of the two checks.
+func TestCheck7WordsNamesTheClickHouseOfTheForm(t *testing.T) {
+	live := check7Words(rehearse.StatusFailed, "", false)
+	bare := check7Words(rehearse.StatusFailed, "", true)
+	if strings.Contains(live, "of its own") || !strings.Contains(live, "live ClickHouse") {
+		t.Errorf("live: %q", live)
+	}
+	if !strings.Contains(bare, "of its own") {
+		t.Errorf("bare: %q", bare)
+	}
+}

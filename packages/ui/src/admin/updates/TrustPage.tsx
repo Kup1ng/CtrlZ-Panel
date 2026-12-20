@@ -11,6 +11,7 @@ import {Tech} from "../../data/Tech.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
+import {TechDocLink} from "../shared/TechDocLink.tsx";
 import {NodeCard} from "../nodes/NodeCard.tsx";
 import {CopyButton} from "../shared/CopyButton.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
@@ -33,6 +34,7 @@ export function TrustPage() {
   return (
     <>
       <PageHeader icon="shield" title={t("pages.trust.title")} subtitle={t("pages.trust.subtitle")} />
+      <TechDocLink id="key-rotation" />
       <OpsNav />
       <OpsAlerts kinds={UPDATE_ALERT_KINDS} testId="trust-alerts" />
       {query.isPending ? <ListSkeleton label={t("trust.loading")} rows={3} /> : null}

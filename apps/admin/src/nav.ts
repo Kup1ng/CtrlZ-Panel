@@ -6,7 +6,7 @@ import type {NavItem} from "@ctrlz/ui/shell/nav.ts";
 // audit, and for P4 overview, nodes, pair and domain. P6 adds two (p6-ops 10.2): Certificates after Domain, and Updates after Xray, which
 // stands for its three pages (updates, bundles and trust) and is current on all of them. P6 CAT A0 adds Catalogue after Locations (`/catalog`, one page of seven tabs).
 
-export type AdminNavLabels = {overview: string; nodes: string; pair: string; domain: string; certificates: string; catalog: string; updates: string; locations: string; xray: string; users: string; invites: string; claims: string; plans: string; announcements: string; feedback: string; sms: string; backup: string; upgrade: string; settings: string; audit: string};
+export type AdminNavLabels = {overview: string; nodes: string; pair: string; domain: string; certificates: string; catalog: string; updates: string; locations: string; xray: string; users: string; invites: string; claims: string; plans: string; announcements: string; feedback: string; sms: string; backup: string; upgrade: string; settings: string; audit: string; docs: string};
 
 export function adminNav(l: AdminNavLabels): NavItem[] {
   return [
@@ -30,6 +30,8 @@ export function adminNav(l: AdminNavLabels): NavItem[] {
     {kind: "link", id: "upgrade", href: "/upgrade", label: l.upgrade, icon: "upload"},
     {kind: "link", id: "settings", href: "/settings", label: l.settings, icon: "settings"},
     {kind: "link", id: "audit", href: "/audit", label: l.audit, icon: "audit"},
+    // The technical documents of P7 (p7-admin-ops 11.2) end the list: they are read, not worked in, and they have no page of their own beside the tree under /docs.
+    {kind: "link", id: "docs", href: "/docs", label: l.docs, icon: "runbook"},
   ];
 }
 

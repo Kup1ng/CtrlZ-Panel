@@ -8,6 +8,21 @@ A Ctrl Z installation has one panel server and one or more DNS nodes. This page 
 
 The node listens for DNS on port 53 and for encrypted DNS on its own ports. Nothing else of the node is open to a device.
 
+### The panel server \{#panel-ports\}
+
+The host firewall of the panel server opens these ports and no others.
+
+| Port | Who may connect | What it is |
+|---|---|---|
+| TCP 22 | Anyone who can reach the server | Administration of the server over SSH. |
+| TCP 80 | Anyone | The redirect to the secure address, and the certificate checks of the public authority. |
+| TCP 443 | Anyone | The panel and the admin app. |
+| TCP 9443 | The source addresses of the nodes, and anyone while an enrolment with no "Only from this address" is open | The connection a node keeps to the hub, and the fetch of the install script. |
+| TCP 4460 | The nodes | The key exchange for time (NTS). |
+| UDP 123 | The nodes | Time. |
+
+The three ports for nodes are closed until the panel knows the node addresses. The one exception is TCP 9443 while an enrolment that has no "Only from this address" is open: it then accepts any source, until the install command is used or its 15 minutes pass. Add the addresses of a node before you expect it to connect. See [Add a node](/docs/tech/add-a-node).
+
 ## Check a node \{#check-a-node\}
 
 <Steps>

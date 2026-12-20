@@ -4,7 +4,8 @@
     "invites": "Invites",
     "sms": "SMS",
     "settings": "Settings",
-    "audit": "Audit"
+    "audit": "Audit",
+    "docs": "Technical documents"
   },
   "userMenu": {
     "label": "Account menu for {name}",
@@ -12,6 +13,15 @@
     "account": "Account",
     "logout": "Log out",
     "freshUntil": "Code verified until {time}"
+  },
+  "techLinks": {
+    "add-a-node": "Technical document: add a node",
+    "change-the-domain": "Technical document: change the domain",
+    "certificates": "Technical document: certificates",
+    "sms-gateways": "Technical document: SMS gateways",
+    "backup": "Technical document: backups",
+    "restore": "Technical document: restore",
+    "key-rotation": "Technical document: rotating keys"
   },
   "pages": {
     "users": {

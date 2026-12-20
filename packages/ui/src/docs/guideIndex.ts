@@ -6,7 +6,7 @@ import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
 //
 // `id` is the key of the texts in `api.docsPage.entries.<id>` (a title and a line), and of the Playwright cases.
 
-export type GuideEntryId = "profiles" | "endpoints" | "certificate" | "apiDocs" | "apiTokens" | "status";
+export type GuideEntryId = "profiles" | "endpoints" | "freeDns" | "certificate" | "apiDocs" | "apiTokens" | "status";
 export type GuideEntry = {id: GuideEntryId; href: string; icon: GeneralIconName};
 export type GuideSection = {id: "start" | "reference"; entries: GuideEntry[]};
 
@@ -16,6 +16,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     entries: [
       {id: "profiles", href: "/profiles", icon: "profiles"},
       {id: "endpoints", href: "/endpoints", icon: "endpoints"},
+      {id: "freeDns", href: "/free-dns", icon: "globe"},
       {id: "certificate", href: "/docs/certificate", icon: "shield"},
     ],
   },

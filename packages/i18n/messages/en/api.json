@@ -27,6 +27,10 @@
         "title": "Endpoints",
         "text": "Make an Endpoint and connect your devices."
       },
+      "freeDns": {
+        "title": "Free DNS",
+        "text": "Use Ctrl Z without an account, with a plain address and no setup."
+      },
       "apiDocs": {
         "title": "API documentation",
         "text": "The operations a token can reach, with example requests."

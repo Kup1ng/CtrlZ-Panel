@@ -536,3 +536,106 @@ func TestTagsThatCannotBeRemovedAreNamedAndKeptForTheNextTry(t *testing.T) {
 		t.Error("the pending list stayed after the tags went")
 	}
 }
+
+// treeWatchRunner answers every verb and notes, at the time of each teardown, whether the script it was asked to run still exists: the tree must be there when the
+// verb runs, and the stage that refuses later must find the old tree already dealt with.
+type treeWatchRunner struct {
+	verbRunner
+	scriptThere []bool
+}
+
+func (w *treeWatchRunner) RunStdin(ctx context.Context, in io.Reader, name string, args ...string) ([]byte, error) {
+	if len(args) >= 2 && args[1] == "teardown" {
+		_, err := os.Lstat(args[0])
+		w.scriptThere = append(w.scriptThere, err == nil)
+	}
+	return w.verbRunner.RunStdin(ctx, in, name, args...)
+}
+
+func (w *treeWatchRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return w.RunStdin(ctx, nil, name, args...)
+}
+
+// JNS5-1: a rehearsal killed on a machine with no panel leaves a rig with the decrypted database and analytics, and the staged tree is the only script that can take it
+// down. A new stage used to remove that tree before it could refuse, so a refusal (expiry, signature, an older release, an image load) left the rig with no script and no
+// ctrlz-host command able to remove it. The stage now takes the rig down with the old tree's scripts first, and a rig that is still there refuses the stage with the tree
+// kept. Every case here ends in a refused stage (the release file does not exist), so what the tree does is the sweep's doing. Mutations: removing the tree first runs no
+// teardown by the old scripts (case 1) or runs it after they are gone (the scriptThere check); ignoring the sweep's answer drops the tree in cases 2 to 4.
+func TestAStageTakesTheRigOfAKilledRehearsalDownBeforeItRemovesTheTree(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		fail      map[string]bool
+		releases  []string
+		openRest  bool
+		wantDown  bool // a teardown by the old tree's script
+		wantTree  bool
+		wantStage bool // the stage got as far as unpacking the file
+	}{
+		{"no tree", nil, nil, false, false, false, true},
+		{"the teardown holds", nil, []string{"1.2.0"}, false, true, false, true},
+		{"the teardown fails", map[string]bool{"teardown": true}, []string{"1.2.0"}, false, true, true, false},
+		{"two release folders", nil, []string{"1.2.0", "1.3.0"}, false, false, true, false},
+		{"a restore is open", nil, []string{"1.2.0"}, true, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, ops := restoreEnv(t)
+			e.TrustDir = t.TempDir()
+			b, h := rootBytes(t, 1)
+			if err := os.WriteFile(filepath.Join(e.TrustDir, trust.RootFile), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tree := filepath.Join(ops, rehearsalReleaseDir)
+			for _, rel := range c.releases {
+				dir := filepath.Join(tree, "releases", rel, "scripts")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range []string{"host-backup.sh", "host-rehearsal.sh"} {
+					if err := os.WriteFile(filepath.Join(dir, f), []byte("#"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if c.openRest {
+				if err := os.WriteFile(restore.Path(ops), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := &treeWatchRunner{verbRunner: verbRunner{fail: c.fail}}
+			bd := e.Backup
+			bd.Run = w
+			// The live data directory is a temporary one: the scratch sweep of a non-root Linux runner may not reach /var/lib/docker (JN8-1).
+			_, err := stageRehearsalRelease(context.Background(), e, bd, RehearsalStage{File: filepath.Join(ops, "none.tar"), RootHash: h, Tag: "1.2.0", BaseRelease: "1.0.0", PGData: filepath.Join(ops, "pgdata")})
+			if err == nil {
+				t.Fatal("a missing file was staged")
+			}
+			old := filepath.ToSlash(filepath.Join(tree, "releases", "1.2.0")) + "/scripts/host-rehearsal.sh teardown"
+			down := false
+			for _, call := range w.calls {
+				if call == old {
+					down = true
+				}
+			}
+			if down != c.wantDown {
+				t.Fatalf("teardown by the old tree's script %v, want %v: %q", down, c.wantDown, w.calls)
+			}
+			for _, there := range w.scriptThere {
+				if !there {
+					t.Fatal("a teardown ran after the script it needs was gone")
+				}
+			}
+			if _, serr := os.Stat(tree); (serr == nil) != c.wantTree {
+				t.Fatalf("tree present %v, want %v", serr == nil, c.wantTree)
+			}
+			// The refusal names the way out when the tree is kept, and is the unpack's own when the stage went on.
+			// A tree of several releases is the one case ctrlz-host cannot take down: its words send the operator to the folder, not to a command that cannot help (JN6-2).
+			hand := len(c.releases) > 1
+			if kept := strings.Contains(err.Error(), "restore cleanup"); kept == (c.wantStage || hand) {
+				t.Fatalf("stage went on %v, error %q", c.wantStage, err)
+			}
+			if hand != strings.Contains(err.Error(), "remove the folder by hand") {
+				t.Fatalf("hand-removal hint %v, error %q", !hand, err)
+			}
+		})
+	}
+}

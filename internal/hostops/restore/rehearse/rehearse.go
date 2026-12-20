@@ -150,6 +150,13 @@ type Config struct {
 	Sizes map[string]int
 }
 
+// CleanupError says the rig's final clean-up failed, so the rig may still be there. A caller that holds the only copy of the script that can take the rig
+// down (the staged release of a rehearsal) tells this from a failed check with errors.As, and keeps that copy (JN6-1).
+type CleanupError struct{ Err error }
+
+func (c *CleanupError) Error() string { return c.Err.Error() }
+func (c *CleanupError) Unwrap() error { return c.Err }
+
 // Run runs the ten checks in order and writes the record. It returns the report and a non-nil error unless every check is ok, so a caller
 // that records the run as an ops_runs row marks it failed. The rig is cleaned up on every way out, a cancelled context included.
 func Run(ctx context.Context, c Config) (Report, error) {
@@ -204,8 +211,12 @@ func Run(ctx context.Context, c Config) (Report, error) {
 			rep.Good = false
 		}
 	}
+	var cleanup error
+	if cleanupErr != nil {
+		cleanup = &CleanupError{Err: cleanupErr}
+	}
 	if err := write(c, &rep); err != nil {
-		return rep, errors.Join(err, cleanupErr)
+		return rep, errors.Join(err, cleanup)
 	}
 	var bad []int
 	for _, r := range rep.Results {
@@ -214,8 +225,8 @@ func Run(ctx context.Context, c Config) (Report, error) {
 		}
 	}
 	switch {
-	case cleanupErr != nil:
-		return rep, fmt.Errorf("rehearsal: the clean-up failed: %w", cleanupErr)
+	case cleanup != nil:
+		return rep, fmt.Errorf("rehearsal: the clean-up failed: %w", cleanup)
 	case len(bad) > 0:
 		return rep, fmt.Errorf("rehearsal: checks %v did not hold or are not built", bad)
 	}

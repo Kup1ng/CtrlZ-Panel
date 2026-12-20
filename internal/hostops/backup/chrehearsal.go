@@ -26,7 +26,7 @@ const chStageTries = 3
 // being judged on a number that says nothing. Equal parts with merges stopped afterwards mean the counts are the zip's or the table is wrong.
 //
 // A set written before CHBackupSettings (default file deduplication) stores most count.txt files as references, so its zip names fewer rows than the table holds. Such a zip is
-// told by its part directories outnumbering its count files (zipSums.deduped); staged rows above the zip's sum then answer ErrCHCountsLowerBound, and rows below it are still a failure.
+// told, table by table, by its part directories outnumbering its count files (zipSums.dedupedTable, JN4-3); staged rows above the zip's sum of such a table then answer ErrCHCountsLowerBound, and rows below it are still a failure.
 //
 // Deviation, written in the spec: this puts temporary tables into the live ClickHouse, which no reader can see, in place of a ClickHouse of its own.
 func (e *Env) CHRehearsalCheck(ctx context.Context, ids []age.Identity, lines []catalog.Line) (facts map[string]int, err error) {
@@ -76,7 +76,7 @@ func (e *Env) CHRehearsalCheck(ctx context.Context, ids []age.Identity, lines []
 		facts[t] = int(got.Rows[t])
 		switch {
 		case got.Rows[t] == sums.rows[t]:
-		case sums.deduped && got.Rows[t] > sums.rows[t]:
+		case sums.dedupedTable[t] && got.Rows[t] > sums.rows[t]:
 			// The zip names fewer rows than the table can hold, because its count.txt files were written once (JN3-1): the staged table is no proof of a fault.
 			over = append(over, t)
 		default:
@@ -103,7 +103,7 @@ var ErrCHCountsLowerBound = errors.New("the newest ClickHouse set was written wi
 func mergedTables(got StageResult, sums zipSums) []string {
 	var out []string
 	for _, t := range CHBackupTables() {
-		if sums.deduped {
+		if sums.dedupedTable[t] {
 			if got.Parts[t] < sums.dirs[t] {
 				out = append(out, t)
 			}

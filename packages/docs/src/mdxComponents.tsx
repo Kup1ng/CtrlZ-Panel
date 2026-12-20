@@ -28,7 +28,9 @@ export const DOC_COMPONENTS = {
   pre: PreCode,
   h1: () => null,
   table: ({children}: {children?: ReactNode}) => (
-    <div className="my-4 overflow-x-auto">
+    // A table that scrolls sideways takes the keyboard, or its far columns are out of reach (axe scrollable-region-focusable).
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+    <div tabIndex={0} role="group" className="my-4 overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus">
       <table className="w-full text-start text-sm [&_td]:p-2 [&_td]:align-top [&_th]:p-2 [&_th]:text-start [&_tr]:border-b [&_tr]:border-separator">{children}</table>
     </div>
   ),

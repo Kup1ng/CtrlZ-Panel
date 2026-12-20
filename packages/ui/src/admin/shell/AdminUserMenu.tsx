@@ -48,7 +48,11 @@ export function AdminUserMenu({items, onAccount}: {items: AdminUserMenuItem[]; o
   const {setMobileOpen} = useSidebar();
   const fresh = useFreshWindow(me?.fresh_until);
 
-  // Nothing to show before `/me` answers, and nothing in the setup state, which has no shell.
+  // While `/me` is on its way the footer keeps the height of the menu: an empty footer that grew by a whole button when `/me` answered shrank the
+  // scroll area of the entries above it, and the last entry, scrolled to the end before that, slid under the footer (the probable cause of three red
+  // runs of docs-links.spec.ts in the docs lane). The trigger has a fixed height for the same reason. Any other state without a ready session (an
+  // error, a lapsed session on its way to the login page, setup, which has no shell) draws nothing, so no blank block stays in the footer.
+  if (status === "loading") return <div className="admin-user-placeholder" aria-hidden="true" />;
   if (status !== "ready" || !me) return null;
 
   const initial = [...me.username][0]?.toUpperCase() ?? "?";

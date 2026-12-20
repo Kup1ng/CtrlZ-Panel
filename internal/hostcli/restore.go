@@ -44,6 +44,9 @@ type RestoreDeps struct {
 	Rehearse RehearseDeps
 	// Preflight measures the machine for the preflight of `restore full` (restore_preflight.go); nil fields are the real ones.
 	Preflight PreflightDeps
+	// PGData is the live data directory the cleanup sweeps look under; empty is restore.DefaultPGData. A test points it at a temporary directory so that the sweep of scratch
+	// data never reaches the real path of the machine that runs it (which the sweep may not read as an ordinary user).
+	PGData string
 	// Release replaces the calls of `restore full --release` into the install tree (restore_release.go); nil fields are the real ones.
 	Release ReleaseDeps
 }
@@ -614,31 +617,42 @@ func restoreAbort(ctx context.Context, e Env, d RestoreDeps) int {
 // the nightly run, which removes what is past its seven days. The host lock is held by the caller, so no restore starts while it runs.
 func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	be, bd := e.backupEnv("restore cleanup")
-	rh := &restore.RealHost{PGData: restore.DefaultPGData, Run: bd.Run, Ops: bd.Paths.Ops}
+	pgdata := restore.DefaultPGData
+	if d.PGData != "" {
+		pgdata = d.PGData
+	}
+	rh := &restore.RealHost{PGData: pgdata, Run: bd.Run, Ops: bd.Paths.Ops}
 	var host restore.Host = rh
 	if d.Host != nil {
 		host, rh = d.Host(nil, nil, e.Stdout), nil
 	}
 	// A rig that a killed rehearsal left is taken down by the scripts of the tree that made it, not by the installed release's, which a machine with no panel does
-	// not have (JNS3-2). The sweep below then runs with them too.
-	staged := rh != nil && useStagedScripts(bd.Paths.Ops, rh)
+	// not have (JNS3-2). It goes first, so the scratch sweep below runs with those scripts too. The tree holds the only script that can take the rig down on such a
+	// machine, and the rig holds the decrypted copy of the database and of the analytics, so the tree stays, with a word to the operator, until the rig is gone.
+	// SweepScratch's own teardown cannot decide this: its drop of the live extract schema fails on a machine with no database. A stage runs the same helper (JNS5-1).
+	rigLeft := false
+	if rh != nil {
+		if rerr := sweepStagedRig(ctx, rh, bd); rerr != nil {
+			rigLeft = true
+			switch {
+			case errors.Is(rerr, errStagedSeveralReleases):
+				// Rerunning cannot help here: nothing of this tree is ever removed by ctrlz-host (JN6-2).
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v; %s\n", rerr, severalReleasesHint(bd.Paths.Ops))
+			case errors.Is(rerr, errStagedRestoreOpen):
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v; run this command again after the restore has finished\n", rerr)
+			default:
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v; run this command again\n", rerr)
+			}
+		}
+	}
 	cfg := restore.Config{Ops: bd.Paths.Ops, Host: host, Now: e.Now}
 	// What a killed `restore tenant` or rehearsal left (a plain recovered cluster and the live tenant_extract schema, which every base backup would
 	// copy for the whole retention) goes on both paths. An open restore owns the recovery container, so it is left alone; the volume step below says so.
 	if serr := restore.SweepScratch(ctx, bd.Paths.Ops, host); serr != nil && !errors.Is(serr, restore.ErrRestoreOpen) {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: scratch: %v\n", serr)
 	}
-	// The tree that a killed rehearsal of another release staged (rehearse_stage.go) is a whole release with its scripts: it goes with the rest. The host lock
-	// this command holds keeps a rehearsal from running meanwhile. It holds the only script that can take the rig down on a machine with no panel, and the rig holds
-	// the decrypted copy of the database and of the analytics, so the tree stays, with a word to the operator, until the rig is gone (JNS3-2). SweepScratch above ran
-	// the same teardown, but its drop of the live extract schema fails on a machine with no database, so its answer cannot decide this.
-	rigLeft := false
-	if staged {
-		if serr := rh.SweepRehearsal(ctx); serr != nil {
-			rigLeft = true
-			fmt.Fprintln(e.Stderr, "ctrlz-host restore cleanup: the rehearsal's own database or ClickHouse could not be removed, so the staged release that can remove it is kept; run this command again")
-		}
-	}
+	// The tree that a killed rehearsal of another release staged (rehearse_stage.go) is a whole release with its scripts: it goes with the rest, once its rig is
+	// gone. The host lock this command holds keeps a rehearsal from running meanwhile.
 	if !rigLeft { // otherwise the tree and the image tags it lists wait for the next run
 		if rerr := removeStagedRelease(ctx, e, bd); rerr != nil {
 			fmt.Fprintln(e.Stderr, "ctrlz-host restore cleanup: the staged release of a rehearsal was not all removed")
@@ -652,7 +666,7 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	}
 	if !now {
 		// What a killed run left in plain text goes with the nightly run (13.4 item 4). A failure here is told and does not stop the rest.
-		if _, serr := restore.SweepBaseTars(restore.DefaultPGData); serr != nil {
+		if _, serr := restore.SweepBaseTars(pgdata); serr != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", serr)
 		}
 		if _, serr := restore.SweepStageFiles(bd.Paths.Ops, bd.Paths.CHBackups, e.Now(), restore.StageMaxAge); serr != nil {

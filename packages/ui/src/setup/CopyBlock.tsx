@@ -42,7 +42,18 @@ export function CopyBlock({label, text, secret = false}: {label: string; text: s
           {c("copy")}
         </Button>
       </div>
-      <pre dir="ltr" translate="no" className="bg-default max-h-56 overflow-auto px-2 py-1.5 font-mono text-xs whitespace-pre-wrap select-all [overflow-wrap:anywhere]" {...secretProps}>
+      {/* The block scrolls when its text is longer than max-h-56, and a keyboard visitor can only scroll what takes focus (axe scrollable-region-focusable),
+          so it is a tab stop with a name: the label, because a bare `pre` has no role to carry one. Every user of this component gets the same stop. */}
+      <pre
+        dir="ltr"
+        translate="no"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        role="group"
+        aria-label={label}
+        className="bg-default focus-visible:outline-focus max-h-56 overflow-auto px-2 py-1.5 font-mono text-xs whitespace-pre-wrap select-all focus-visible:outline-2 focus-visible:outline-offset-1 [overflow-wrap:anywhere]"
+        {...secretProps}
+      >
         {text}
       </pre>
     </div>

@@ -33,6 +33,7 @@ export async function AdminShell({children}: {children: ReactNode}) {
     upgrade: p("nav.upgrade"),
     settings: t("nav.settings"),
     audit: t("nav.audit"),
+    docs: t("nav.docs"),
   });
   const userMenu = adminUserMenu({account: t("userMenu.account"), logout: t("userMenu.logout")});
 

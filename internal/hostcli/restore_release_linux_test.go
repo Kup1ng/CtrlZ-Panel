@@ -64,6 +64,54 @@ func TestARefusedReleaseStopsRestoreFullAtStepOne(t *testing.T) {
 	}
 }
 
+type failCleanupRig struct{ failRig }
+
+func (failCleanupRig) Cleanup(context.Context) error { return errors.New("teardown exited 1") }
+
+// JN6-1: a rehearsal whose final clean-up failed may leave its rig, and the staged tree is the only script that can take the rig of a machine with no panel down, so the
+// exit keeps it and says what to run; a clean-up that held removes the tree as before. Mutation: the unconditional defer removes the tree in the first case.
+func TestAStagedTreeStaysWhenTheRehearsalsCleanUpFailed(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		rig         rehearse.Rig
+		wantRemoved bool
+	}{
+		{"the clean-up fails", failCleanupRig{}, false},
+		{"the clean-up holds", failRig{}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _ := restoreEnv(t)
+			e.Now = func() time.Time { return r7Now }
+			ch := newR7Chain(t, e.Backup.Paths.Repo)
+			to := ch.walAt.Add(-30 * time.Second).Format(catalog.TimeLayout)
+			removed := false
+			d := RestoreDeps{
+				Identities: func(string, io.Reader) ([]age.Identity, error) { return nil, nil },
+				Rehearse: RehearseDeps{
+					VerifyRelease: func(Env, string, string) (string, error) { return "2.0.0", nil },
+					Installed:     func(Env) string { return "" },
+					Stage: func(context.Context, Env, BackupDeps, RehearsalStage) (StagedRelease, error) {
+						return StagedRelease{Dir: "/stage/release", Remove: func() { removed = true }}, nil
+					},
+					Rig: func(*restore.RealHost, restore.Config, restore.Plan, []catalog.Line, time.Time) rehearse.Rig {
+						return c.rig
+					},
+				},
+			}
+			code, _, errs := runRestoreCLI(t, e, d, "rehearse", "--release", "f", "--root-hash", "h", "--root-file", "r.json", "--here", "--to", to, "--last", ch.anchor, "--verify-key", ch.vk)
+			if code != ExitFailed {
+				t.Fatalf("exit %d, err %q", code, errs)
+			}
+			if removed != c.wantRemoved {
+				t.Fatalf("tree removed %v, want %v: %q", removed, c.wantRemoved, errs)
+			}
+			if said := strings.Contains(errs, "restore cleanup"); said == c.wantRemoved {
+				t.Fatalf("the hint was said %v: %q", said, errs)
+			}
+		})
+	}
+}
+
 // The rehearsal of a release that is not the installed one is staged by the install tree (C3) and the rig runs from the staged release's scripts; the host's
 // own link and releases are not named anywhere. The staged tree goes on every way out. The installed release is rehearsed as before, with nothing staged.
 // Mutation: the old command answered ExitNotBuilt, and a rig that kept the default scripts would run the installed release's code on a machine that has none.

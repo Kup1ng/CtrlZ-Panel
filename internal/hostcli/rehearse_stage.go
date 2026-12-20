@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostexec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
@@ -29,6 +30,18 @@ import (
 // rehearsalReleaseDir is the tree below the ops directory that a rehearsal stages into; every start of a rehearsal and `restore cleanup` remove it.
 const rehearsalReleaseDir = "rehearsal-release"
 
+// errStagedSeveralReleases says the staged tree holds more than one release folder. A stage never makes such a tree, no script of it can be picked, and ctrlz-host
+// removes none of it, so the operator has to look at it (JN6-2); `restore cleanup` would only say the same again.
+var errStagedSeveralReleases = errors.New("the staged tree holds more than one release")
+
+// errStagedRestoreOpen says an open restore owns the recovery container and the WAL feed, so the rig sweep leaves them, and the staged tree with them (JNS4-2).
+var errStagedRestoreOpen = errors.New("a restore is open, so the rehearsal's own database or ClickHouse and the staged release that can remove them is kept")
+
+// severalReleasesHint is said for errStagedSeveralReleases in place of "run restore cleanup", which cannot help there.
+func severalReleasesHint(ops string) string {
+	return "inspect " + filepath.Join(ops, rehearsalReleaseDir) + ", take the rig down with the scripts/host-rehearsal.sh teardown of the release that made it, and remove the folder by hand; ctrlz-host will not"
+}
+
 // RehearsalStage is what the stage needs of the command line.
 type RehearsalStage struct {
 	File, RootFile, RootHash string
@@ -36,6 +49,9 @@ type RehearsalStage struct {
 	Tag, BaseRelease string
 	// Bare says the machine has no panel: its rig runs check 7 in a ClickHouse of its own, so the release has to carry that (requireCHRig).
 	Bare bool
+	// PGData is the live data directory the sweep of a left rig looks under; empty is restore.DefaultPGData. Only a test sets it, so that the scratch sweep of a
+	// non-root runner does not reach /var/lib/docker (JN8-1, the same seam as RestoreDeps.PGData).
+	PGData string
 }
 
 // StagedRelease is a release made ready for a rehearsal: Dir holds scripts/ and deploy/ of that release. Remove takes the tree away again.
@@ -110,6 +126,20 @@ func stageRehearsalRelease(ctx context.Context, e Env, bd BackupDeps, in Rehears
 		return StagedRelease{}, hostops.ErrReleaseOlderThanBase
 	}
 	dir := filepath.Join(bd.Paths.Ops, rehearsalReleaseDir)
+	// What a killed rehearsal left goes first, rig before tree: the tree holds the only script that can take the rig of a machine with no panel down, and the rig
+	// holds the decrypted database and analytics. Every refusal below this point would otherwise leave the rig with no script to remove it, and no ctrlz-host command
+	// could (JNS5-1). A rig that is still there refuses the stage and keeps the tree for `restore cleanup`.
+	pgdata := restore.DefaultPGData
+	if in.PGData != "" {
+		pgdata = in.PGData
+	}
+	rh := &restore.RealHost{PGData: pgdata, Run: bd.Run, Ops: bd.Paths.Ops}
+	if rerr := sweepStagedRig(ctx, rh, bd); rerr != nil {
+		if errors.Is(rerr, errStagedSeveralReleases) {
+			return StagedRelease{}, fmt.Errorf("%w; the new stage is refused: %s", rerr, severalReleasesHint(bd.Paths.Ops))
+		}
+		return StagedRelease{}, fmt.Errorf("%w; the new stage is refused until `ctrlz-host restore cleanup` has taken it down", rerr)
+	}
 	if err := removeStagedRelease(ctx, e, bd); err != nil { // what a killed rehearsal left, its image tags too
 		return StagedRelease{}, err
 	}
@@ -276,16 +306,60 @@ func removeStagedImages(ctx context.Context, e Env, bd BackupDeps, tags []string
 // machine with no panel, was made by that tree's host-rehearsal.sh and is taken down by it: the installed release may not have the verb (it is older) or may not exist
 // (a bare machine has no /opt/ctrlz/current), and the tree is the only copy of the script that made the containers. The files were verified when the tree was staged and
 // lie in the ops directory, which only root writes. It reports whether h was changed; a tree that a kill cut in the middle of its staging has no such scripts and changes nothing.
-func useStagedScripts(ops string, h *restore.RealHost) bool {
-	dir := filepath.Join(ops, rehearsalReleaseDir)
+//
+// The scripts are where ReleaseTree.Stage put the release, <ops>/rehearsal-release/releases/<tag>, the same folder the rehearsal ran them from (JNS4-1). The stage empties
+// the tree first, so there is one release folder; with several the tree is not the one a stage made, no script can be told from another, and the error keeps the tree.
+func useStagedScripts(ops string, h *restore.RealHost) (bool, error) {
+	releases := filepath.Join(ops, rehearsalReleaseDir, "releases")
+	entries, err := os.ReadDir(releases)
+	if err != nil {
+		return false, nil // no tree, or one a kill cut before the release was put in place
+	}
+	var dir string
+	for _, en := range entries {
+		// A name that is not a release name (the unpack's temporary folder) and a link are not a staged release.
+		if _, perr := release.ParseVersion(en.Name()); perr != nil || !en.IsDir() {
+			continue
+		}
+		if dir != "" {
+			return false, errStagedSeveralReleases
+		}
+		dir = filepath.Join(releases, en.Name())
+	}
+	if dir == "" {
+		return false, nil
+	}
 	backupSh := filepath.Join(dir, "scripts", "host-backup.sh")
 	rehearsalSh := filepath.Join(dir, "scripts", "host-rehearsal.sh")
 	for _, p := range []string{backupSh, rehearsalSh} {
-		if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() {
-			return false
+		if st, lerr := os.Lstat(p); lerr != nil || !st.Mode().IsRegular() {
+			return false, nil
 		}
 	}
 	h.Script, h.RehearsalScript = backupSh, rehearsalSh
 	h.ConfDir = filepath.Join(dir, "deploy", "compose", "postgres")
-	return true
+	return true, nil
+}
+
+// sweepStagedRig takes down the rig that a killed rehearsal left, with the scripts of the tree that made it, and says nil when no rig is left or the teardown held
+// (JNS3-2, JNS5-1). A non-nil error means the rig may still be there: the tree is the only copy of the script that can take it down on a machine with no panel, and
+// the rig holds the decrypted database and analytics, so the caller must keep the tree. Both `restore cleanup` and the start of the next stage call it, and h is pointed
+// at the tree's scripts when it returns, which the scratch sweep after it relies on. The errors name the cause and end without a hint, which each caller adds.
+func sweepStagedRig(ctx context.Context, h *restore.RealHost, bd BackupDeps) error {
+	staged, terr := useStagedScripts(bd.Paths.Ops, h)
+	if terr != nil {
+		// More than one release folder: not a tree a stage made, and no script can be picked. It stays for the operator.
+		return fmt.Errorf("%w, so it is kept and no rehearsal rig was taken down", terr)
+	}
+	if !staged {
+		return nil // no tree, or one a kill cut before its scripts were in place: no rig of this tree
+	}
+	// The sweep stops the recovery container and the WAL feed too, which an open restore owns: SweepScratch leaves them alone then, and so does this (JNS4-2).
+	if open, _ := hostlock.RestoreOpen(restore.Path(bd.Paths.Ops)); open {
+		return errStagedRestoreOpen
+	}
+	if serr := h.SweepRehearsal(ctx); serr != nil {
+		return errors.New("the rehearsal's own database or ClickHouse could not be removed, so the staged release that can remove it is kept")
+	}
+	return nil
 }

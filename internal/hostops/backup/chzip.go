@@ -47,7 +47,8 @@ func ZipParts(dir, name string) (map[string]int64, error) {
 // `deduplicate_files = 1` of every set written before CHBackupSettings, JN3-1), so rows and parts are lower bounds and no proof of the table.
 type zipSums struct {
 	rows, parts, dirs map[string]int64
-	deduped           bool
+	deduped           bool            // some table is deduplicated
+	dedupedTable      map[string]bool // which tables are: a table with a count.txt in every part is exact even in such a zip (JN4-3)
 }
 
 func zipTotals(dir, name string) (zipSums, error) {
@@ -127,10 +128,12 @@ func zipTotals(dir, name string) (zipSums, error) {
 		}
 	}
 	deduped := false
+	dedupedTable := map[string]bool{}
 	for t, d := range dirs {
 		if d > files[t] {
 			deduped = true
+			dedupedTable[t] = true
 		}
 	}
-	return zipSums{rows: counts, parts: parts, dirs: dirs, deduped: deduped}, nil
+	return zipSums{rows: counts, parts: parts, dirs: dirs, deduped: deduped, dedupedTable: dedupedTable}, nil
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The ClickHouse restore of p7-admin-ops 9.6 step 9 (as built in 9.13 item 17), on the real image and the real migrations: stage as ctrlz.<t>__restore,
@@ -332,22 +333,35 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 		}
 		// A predicate that is always true (queries is UInt64) prunes nothing, so it cannot show the index at work (JN3-2). A selective one on a value that the
 		// backup holds is answered with the skip indexes and without them, and the two answers must be the same, and not zero: parts that lack the index file
-		// must neither fail the query nor change its rows.
-		var v uint64
-		if err := mig.QueryRow(ctx, "SELECT max(queries) FROM ctrlz.counts_5m").Scan(&v); err != nil || v == 0 {
-			t.Fatalf("a value of the backup to look for: %d, %v", v, err)
-		}
-		sel := "SELECT count() FROM ctrlz.counts_5m WHERE queries = " + strconv.FormatUint(v, 10)
-		var withIndex, withoutIndex uint64
-		if err := mig.QueryRow(ctx, sel).Scan(&withIndex); err != nil {
-			t.Errorf("the restored table is not readable through its index: %v", err)
-		}
-		if err := mig.QueryRow(ctx, sel+" SETTINGS use_skip_indexes = 0").Scan(&withoutIndex); err != nil {
-			t.Errorf("the restored table is not readable without its index: %v", err)
-		}
-		if withIndex == 0 || withIndex != withoutIndex {
-			t.Errorf("a selective read through the index gave %d rows, without it %d", withIndex, withoutIndex)
-		}
+		// must neither fail the query nor change its rows. Merges of this table run again since the ALTERs above, and a merge of the parts that share a key sums
+		// them (the fixture holds two rows of one key, queries 1 and 2, in two parts), so a value read first may be gone by the next read (run 50643057992: "gave 1
+		// rows, without it 0"). Stopping merges and waiting for the running one did not end in two minutes on GitHub (run 50649470434), so the three reads are
+		// taken again until one round agrees: a round with no merge between its reads is the comparison, and a merge only moves the value looked for.
+		var v, withIndex, withoutIndex uint64
+		var readErr error
+		testwait.UntilEvery(t, 2*time.Minute, time.Second, "a selective read of counts_5m through its index and without it to agree on a value of the backup", func() bool {
+			// A read that fails says why in the log, so a table that cannot be read through its index (or without it) names itself when the wait ends.
+			defer func() {
+				if readErr != nil {
+					t.Logf("a read of counts_5m failed: %v", readErr)
+				}
+			}()
+			if readErr = mig.QueryRow(ctx, "SELECT max(queries) FROM ctrlz.counts_5m").Scan(&v); readErr != nil || v == 0 {
+				return false
+			}
+			sel := "SELECT count() FROM ctrlz.counts_5m WHERE queries = " + strconv.FormatUint(v, 10)
+			if readErr = mig.QueryRow(ctx, sel).Scan(&withIndex); readErr != nil {
+				return false
+			}
+			if readErr = mig.QueryRow(ctx, sel+" SETTINGS use_skip_indexes = 0").Scan(&withoutIndex); readErr != nil {
+				return false
+			}
+			if withIndex == 0 || withIndex != withoutIndex {
+				t.Logf("a selective read for queries = %d gave %d rows through the index, %d without it; read again", v, withIndex, withoutIndex)
+				return false
+			}
+			return true
+		})
 	}
 	if err := mig.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database = 'ctrlz' AND (name LIKE '%__restore' OR name LIKE '%__probe')").Scan(&staged); err != nil || staged != 0 {
 		t.Errorf("staged tables or probes left after a refusal: %d (%v)", staged, err)

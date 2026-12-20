@@ -502,6 +502,7 @@ func Bounds() []Bound {
 		{"maxComposeFile", "size of the release's docker-compose.yml the restore reads for its list of secret names (internal/hostops/restore composesecrets.go), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
 		{"maxReleaseYML", "size of the staged release's release.yml that ServiceImage reads for the image of a service (internal/release compose.go, J4-D1), checked on the file in hand; a size of one read, nothing shared that racing actors could spend"},
 		{"maxZipEntries", "entries of a ClickHouse backup zip that ZipCounts reads (internal/hostops/backup chzip.go), counted on the one file in hand under the host lock; nothing shared that racing actors could spend"},
+		{"maxZipParts", "distinct part directories of a ClickHouse backup zip that ZipCounts remembers (internal/hostops/backup chzip.go), counted on the one file in hand under the host lock; nothing shared that racing actors could spend"},
 		{"maxSecretDepth", "directory depth the secrets walk descends (internal/hostops/backup), a bound on the one walk in hand"},
 		{"maxAuditExport", "bytes of standard input `ctrlz-admin audit-verify` reads (internal/admincli opsrecord.go), checked on the stream in hand; a bound of one pipe, nothing shared that racing actors could spend"},
 		{"maxStatusJSON", "bytes of one status record kept below the CHECK of ops_status.detail (internal/admincli opsrecord.go), checked on the value in hand; the row is one the host tool writes, nothing shared that racing actors could spend"},

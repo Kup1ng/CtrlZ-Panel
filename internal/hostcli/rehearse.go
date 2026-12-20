@@ -225,6 +225,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 		// A release that is not the installed one is staged and the rig runs from it (rehearse_stage.go). Nothing is staged, loaded or removed on the
 		// installed path, which is what the rehearsal of the live server has always done.
 		staged := inst == "" || inst != tag
+		keepStaged := false
 		if staged {
 			stage := rd.Stage
 			if stage == nil {
@@ -235,8 +236,15 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 				fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: the release file cannot be staged: %v\n", serr)
 				return ExitFailed
 			}
+			// The tree is the only copy of the script that can take the rig of a machine with no panel down. When the run's own final clean-up failed the rig may still
+			// be there, so the tree stays for `restore cleanup` and the next stage, which take the rig down first (JN6-1).
 			if sr.Remove != nil {
-				defer sr.Remove()
+				defer func() {
+					if keepStaged {
+						return
+					}
+					sr.Remove()
+				}()
 			}
 			live.Script = filepath.Join(sr.Dir, "scripts", "host-backup.sh")
 			live.ConfDir = filepath.Join(sr.Dir, "deploy", "compose", "postgres")
@@ -281,6 +289,11 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 		}
 		out, runErr := rehearse.Run(ctx, rehearse.Config{Rig: rig, Ops: bd.Paths.Ops, Now: e.Now, Release: tag, Target: target,
 			Sizes: map[string]int{"base_bytes": int(min(plan.Base.Size, 1<<31-1))}})
+		var cleanupFailed *rehearse.CleanupError
+		if staged && errors.As(runErr, &cleanupFailed) {
+			keepStaged = true
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: the rehearsal's rig may still be there, so the staged release that can remove it is kept; run `ctrlz-host restore cleanup`")
+		}
 		for _, r := range out.Results {
 			fmt.Fprintf(e.Stdout, "check %2d %-24s %s\n", r.N, r.Name, r.Status)
 		}
@@ -295,7 +308,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 		}
 		if st := statusOf(out, 7); inst != "" && st != rehearse.StatusOK && st != "" {
 			// A deduplicated ClickHouse set is a partial 7 on the live form too, and the operator has no other way to tell it from a damaged one (JN3-1).
-			fmt.Fprintln(e.Stdout, check7Words(st, out.Why[7]))
+			fmt.Fprintln(e.Stdout, check7Words(st, out.Why[7], false))
 		}
 		// The record is for the page and the alerts (9.11): only a good rehearsal is an ok row, so the due date moves for no other.
 		if rerr := be.RecordRun(ctx, opsrec.KindRehearsal, started, runErr, backup.RunDetail(out.Detail())); rerr != nil {
@@ -326,7 +339,7 @@ func bareMachineClosing(w io.Writer, rep rehearse.Report) {
 		fmt.Fprintln(w, "bare machine: "+check5Words(s, rep.Why[5], "the facts of this copy's WAL"))
 	}
 	if s := status[7]; s != rehearse.StatusOK {
-		fmt.Fprintln(w, "bare machine: "+check7Words(s, rep.Why[7]))
+		fmt.Fprintln(w, "bare machine: "+check7Words(s, rep.Why[7], true))
 	}
 	fmt.Fprintln(w, "bare machine: this record is not good, so there is nothing to take to the server with `ctrlz-host backup rehearsed`")
 }
@@ -340,14 +353,16 @@ func check7(facts map[string]int, err error) (map[string]int, error) {
 	return facts, err
 }
 
-// check7Words says why check 7 is not ok, for a partial one with the cause named (JN3-1) and for the others in general words.
-func check7Words(s rehearse.Status, why string) string {
+// check7Words says why check 7 is not ok, for a partial one with the cause named (JN3-1) and for the others in general words. bare says which machine it is: only a bare machine restores into a ClickHouse of its own (JN4-2).
+func check7Words(s rehearse.Status, why string, bare bool) string {
 	switch {
 	case s == rehearse.StatusSkipped:
 		return "check 7 did not run, a check it needs did not hold"
 	case s == rehearse.StatusPartial && why == rehearse.WhyCHDedup:
 		return "check 7 is partial, the newest ClickHouse set was written by a release before this one with file deduplication, so its count files cannot prove the rows. " +
 			"The staged tables restored and passed CHECK TABLE. Run `ctrlz-host backup run clickhouse` on the server, and rehearse again once that set is in the repository"
+	case !bare:
+		return "check 7 did not hold, the staged tables of the live ClickHouse do not hold the rows of the zip, or were not built"
 	default:
 		return "check 7 did not hold, the restore into the ClickHouse of its own was not judged good"
 	}
