@@ -124,6 +124,8 @@ web_inputs() {
     # auditView.test.ts (the audit registry) and kindPresets.test.ts (the preset seed, which tsc also compiles).
     /^internal\/(adminapi|auth\/pwstrength|auth\/audit|httpx)\// { print; next }
     /^migrations\/seed\// { print; next }
+    # e2e-seed.test.ts (tools/web-lint) holds the SMS template keys of scripts/e2e-seed.mjs against this one file.
+    /^internal\/sms\/templates\.go$/ { print; next }
     /^(cmd|internal|shared|migrations)\// { next }
     /^(go\.mod|go\.sum|mutants\.yaml|codegraph\.json)$/ { next }
     # docs/runbooks and docs/licences are read by unit tests; the rest of docs/ is not.
