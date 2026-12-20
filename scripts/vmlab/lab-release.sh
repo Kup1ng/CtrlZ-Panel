@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# The lab release of p6-ops 11.6: "the release is a lab build with the test root, the fixture catalogue and the web
+# placeholder images". It is made in two parts because the root that signs a release has to grant the panel host's own keys
+# (9.3), and those keys are made on the panel machine of the lab, which exists only while vmlab.sh runs:
+#
+#   lab-release.sh tools --out REL              the lab builds (-tags ctrlz_lab) of ctrlz-host, ctrlz and ctrlz-release, the two
+#                                               scripts, and REL/ctrlz-host.sha256. Needs Go only. The vmlab job runs it first.
+#   lab-release.sh build --out REL --host-pubs DIR
+#                                               after `ctrlz-host keys` ran on the panel machine and DIR holds policy_key_pub and
+#                                               catalog_key_pub: a fresh root over those keys, every bundle, the panel tree and
+#                                               panel.ctrlz. vmlab.sh calls it inside the install-panel step.
+#
+# The root is a fresh one made by `ctrlz root init`, not the Node repository's committed test root: the grants must name this
+# host's keys, which no committed file can, and a fresh root holds no key of the public lab seeds, so no binary needs the lab
+# denylist lifted for it. Its keys stay in a work directory of the run and are never uploaded.
+#
+# What the build takes from REL/inputs (VMLAB_INPUTS). lab-inputs.sh makes all of it, on the runner, behind the announcements of
+# fixed rule 4; a missing piece stops this build with exit 70 and its name:
+#   inputs/release-info.json         the maintainer's part of release.json (internal/release ReleaseInfo), from release-info.lab.json
+#   inputs/THIRD_PARTY_NOTICES       a lab line (the generation of notices is not built)
+#   inputs/images/*.tar              release-images.sh output: every image of release.yml, the LAB build of ctrlz/panel
+#                                    (deploy/docker/lab.Dockerfile) and the two web placeholder images
+#   inputs/debs/*.deb                the four pinned Docker packages and chrony and nftables with their closure (release-debs.sh)
+#   inputs/kinds/{filters,services,geoip}/   directories written by `ctrlz-release catalog fixture`
+#   inputs/kinds/{unbound,os_debs}/  the .deb sets with apply-debs.sh and packages.txt
+#   inputs/kinds/{unbound-new,unbound-bad}/   a higher revision of the Unbound package, and a higher one still whose resolver exits 1 (the
+#                                    rollback of 11.6)
+#   inputs/dnsroot/{root.zone,dns-root-data.deb}
+#   inputs/prebuilt/{node,node-next,xray,xray-next}   the Node repository's `ctrlz-bundle build` and `build-xray` output: the directory,
+#                                    beside it <dir>.manifest.unsigned.json and <dir>.version (the version number of the manifest). The
+#                                    -next ones are one version higher, for the import step.
+# The two reserved kinds (certs and images) are made here, once the root exists, by internal/vmlab/mkreserved.
+set -Eeuo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+# shellcheck source=lab-name.sh
+. "$HERE/lab-name.sh"
+die() { echo "lab-release: $*" >&2; exit 1; }
+seam() { echo "lab-release: missing lab input: $*" >&2; exit 70; }
+
+cmd=${1:-}; shift || true
+out=""; pubs=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out) out=$2; shift 2 ;;
+    --host-pubs) pubs=$2; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+[ -n "$out" ] || die "usage: lab-release.sh tools|build --out REL [--host-pubs DIR]"
+mkdir -p "$out"
+REL=$(cd "$out" && pwd)
+INPUTS=${VMLAB_INPUTS:-$REL/inputs}
+
+cmd_tools() {
+  mkdir -p "$REL/tools"
+  local v; v=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+  # The host orders releases by dotted decimal name (p7-admin-ops 10.2), so a lab release is 0.<days>.<hundreds of seconds> (lab-name.sh, within the three digits the builder takes); the commit is kept beside it.
+  echo "$v" >"$REL/COMMIT"
+  lab_release_name "$(date -u +%s)" >"$REL/VERSION"
+  ( cd "$REPO"
+    export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+    go build -trimpath -tags ctrlz_lab -o "$REL/ctrlz-host" ./cmd/ctrlz-host
+    go build -trimpath -tags ctrlz_lab -o "$REL/tools/ctrlz" ./cmd/ctrlz
+    go build -trimpath -tags ctrlz_lab -o "$REL/tools/ctrlz-release" ./cmd/ctrlz-release
+    # The lab-only maker of the two reserved kinds: it is not in ctrlz-release on purpose (internal/vmlab/mkreserved).
+    go build -trimpath -o "$REL/tools/mkreserved" ./internal/vmlab/mkreserved )
+  ( cd "$REL" && sha256sum ctrlz-host >ctrlz-host.sha256 )
+  cp "$REPO/scripts/install/server.sh" "$REL/server.sh"
+  cp "$REPO/scripts/client/ctrlz-linux.sh" "$REL/ctrlz-linux.sh"
+  echo "lab-release: tools in $REL"
+}
+
+# sign_pack DIR KEYS...: sign DIR's unsigned manifest with the keys, write DIR/manifest.json, pack to FILE.
+sign_pack() { # DIR FILE KEY...
+  local dir=$1 file=$2; shift 2
+  local k args=()
+  for k in "$@"; do args+=(--key "$k"); done
+  "$REL/tools/ctrlz" root sign-manifest --root "$REL/root.json" "${args[@]}" --out "$dir/manifest.json" --i-understand-online "$dir.manifest.unsigned.json" >/dev/null &&
+  "$REL/tools/ctrlz-release" pack --dir "$dir" --root "$REL/root.json" --out "$file" >/dev/null
+}
+
+# make_bundle KIND SRC DEST_DIR HIGHEST KEY...: build dir, sign, pack to DEST_DIR/KIND-VERSION.ctrlz (the name `build panel` demands of
+# a bundle: the kind and the version of its own manifest). Prints the version it made. HIGHEST is the highest version of the kind
+# that is known; it must be a real clock number, because pack refuses a version dated more than a day ahead (CheckManifestFresh).
+make_bundle() {
+  local kind=$1 src=$2 destdir=$3 highest=$4; shift 4
+  local v
+  local d="$W/build-$kind-$highest-$$"
+  rm -rf "$d" "$d.manifest.unsigned.json"
+  v=$("$REL/tools/ctrlz-release" build dir --kind "$kind" --from "$src" --out "$d" --highest "$highest" | sed -n 's/.*version \([0-9]*\),.*/\1/p')
+  [ -n "$v" ] || die "build dir $kind printed no version"
+  mkdir -p "$destdir"
+  # `|| die`: bash switches errexit off inside the $(...) that every caller wraps this function in, so a failed sign or pack
+  # would otherwise fall through to the echo and the script would go on to build four VMs on a missing file.
+  sign_pack "$d" "$destdir/$kind-$v.ctrlz" "$@" || die "sign or pack of $kind $v failed"
+  echo "$v"
+}
+
+# make_named KIND SRC DEST_FILE HIGHEST KEY...: the same, to a file of the given name (unbound-new.ctrlz); prints the version.
+make_named() {
+  local kind=$1 src=$2 dest=$3 highest=$4; shift 4
+  local v tmp="$W/named-$$"
+  rm -rf "$tmp"; mkdir -p "$tmp"
+  v=$(make_bundle "$kind" "$src" "$tmp" "$highest" "$@")
+  mv "$tmp/$kind-$v.ctrlz" "$dest" || die "no $kind-$v.ctrlz to move to $dest"
+  echo "$v"
+}
+
+# make_prebuilt NAME KIND DEST_DIR KEY...: sign and pack the Node repository's directory INPUTS/prebuilt/NAME (and its unsigned
+# manifest beside it) to DEST_DIR/KIND-VERSION.ctrlz; the version is the one lab-inputs.sh wrote in NAME.version. Prints it.
+make_prebuilt() {
+  local name=$1 kind=$2 destdir=$3; shift 3
+  local v; v=$(tr -d '[:space:]' <"$INPUTS/prebuilt/$name.version")
+  [[ $v =~ ^[0-9]+$ ]] || die "prebuilt/$name.version is not a number"
+  rm -rf "$W/pre-$name" "$W/pre-$name.manifest.unsigned.json"
+  cp -r "$INPUTS/prebuilt/$name" "$W/pre-$name"; cp "$INPUTS/prebuilt/$name.manifest.unsigned.json" "$W/pre-$name.manifest.unsigned.json"
+  mkdir -p "$destdir"
+  sign_pack "$W/pre-$name" "$destdir/$kind-$v.ctrlz" "$@" || die "sign or pack of $name failed"
+  echo "$v"
+}
+
+cmd_build() {
+  [ -n "$pubs" ] && [ -f "$pubs/policy_key_pub" ] && [ -f "$pubs/catalog_key_pub" ] || die "--host-pubs DIR must hold policy_key_pub and catalog_key_pub from ctrlz-host keys"
+  [ -x "$REL/tools/ctrlz" ] && [ -x "$REL/tools/ctrlz-release" ] || die 'run lab-release.sh tools first'
+  local need
+  for need in release-info.json THIRD_PARTY_NOTICES images debs kinds/filters kinds/services kinds/geoip kinds/unbound kinds/os_debs kinds/unbound-new kinds/unbound-bad \
+              dnsroot/root.zone dnsroot/dns-root-data.deb prebuilt/node prebuilt/node-next prebuilt/xray prebuilt/xray-next \
+              prebuilt/node.version prebuilt/node-next.version prebuilt/xray.version prebuilt/xray-next.version \
+              prebuilt/node.manifest.unsigned.json prebuilt/node-next.manifest.unsigned.json prebuilt/xray.manifest.unsigned.json prebuilt/xray-next.manifest.unsigned.json; do
+    [ -e "$INPUTS/$need" ] || seam "$need (see the head of lab-release.sh)"
+  done
+  W=$(mktemp -d "${TMPDIR:-/tmp}/vmlab-release.XXXXXX")
+  trap 'rm -rf "$W"' EXIT
+  mkdir -p "$W/keys" "$REL/bundles"
+
+  # The root: three root keys, the host's policy and catalog keys, and a catalog_offline key for the data kinds.
+  "$REL/tools/ctrlz" root keygen --out "$W/keys/catalog_offline.key" >/dev/null
+  "$REL/tools/ctrlz" root init --out-dir "$W/root" --policy-pub "$pubs/policy_key_pub" \
+    --catalog-pub "$pubs/catalog_key_pub" --catalog-pub "$W/keys/catalog_offline.key.pub" --i-understand-online >/dev/null
+  cp "$W/root/root.json" "$REL/root.json"
+  sha256sum "$REL/root.json" | cut -d' ' -f1 >"$REL/ROOTHASH"
+  local r1="$W/root/root-1.key" r2="$W/root/root-2.key" cat="$W/keys/catalog_offline.key"
+  # Root version 2 for the rotation step. The root for its refusal is a version-2 rotation too, signed by the same root keys but
+  # naming a foreign policy key only: `root install` reads a rotation envelope, so a bare root.json would be refused for being
+  # the wrong kind of file, which is not the refusal the step is about (P6O15-r1-3).
+  "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --key "$r1" --key "$r2" --out "$REL/root-2.json" --i-understand-online >/dev/null
+  "$REL/tools/ctrlz" root keygen --out "$W/keys/foreign.key" >/dev/null
+  "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --key "$r1" --key "$r2" --policy-pub "$W/keys/foreign.key.pub" \
+    --out "$REL/root-nohostkey.json" --i-understand-online >/dev/null
+
+
+  # Bundles. The roles are the ones shared/manifest.RoleFor gives: filters, services, geoip, dnsroot and certs are catalog kinds
+  # (the offline catalog key signs them; the root's catalog grant holds it), every other kind is a bundle kind (two root keys).
+  # Each kind is built twice where the lab imports it: the first goes into the panel tree, which step 6 of the install imports, and a
+  # higher one goes to REL/bundles for the import step, because an import must raise the version (the lab waits for it to).
+  local k v v2
+  local tree="$W/bundles-in" more="$REL/bundles"
+  rm -rf "$tree"; mkdir -p "$tree" "$more"
+  for k in filters services geoip; do
+    v=$(make_bundle "$k" "$INPUTS/kinds/$k" "$tree" 0 "$cat")
+    make_bundle "$k" "$INPUTS/kinds/$k" "$more" "$v" "$cat" >/dev/null
+  done
+  local out1 out2
+  out1=$("$REL/tools/ctrlz-release" build dnsroot --zone "$INPUTS/dnsroot/root.zone" --anchors-deb "$INPUTS/dnsroot/dns-root-data.deb" --out "$W/dnsroot")
+  v=$(sed -n 's/.*version \([0-9]*\),.*/\1/p' <<<"$out1"); [ -n "$v" ] || die "build dnsroot printed no version"
+  sign_pack "$W/dnsroot" "$tree/dnsroot-$v.ctrlz" "$cat"
+  out2=$("$REL/tools/ctrlz-release" build dnsroot --zone "$INPUTS/dnsroot/root.zone" --anchors-deb "$INPUTS/dnsroot/dns-root-data.deb" --out "$W/dnsroot2" --highest "$v")
+  v2=$(sed -n 's/.*version \([0-9]*\),.*/\1/p' <<<"$out2"); [ -n "$v2" ] || die "the second build dnsroot printed no version"
+  sign_pack "$W/dnsroot2" "$more/dnsroot-$v2.ctrlz" "$cat"
+  make_prebuilt node node "$tree" "$r1" "$r2" >/dev/null
+  make_prebuilt node-next node "$more" "$r1" "$r2" >/dev/null
+  make_prebuilt xray xray "$tree" "$r1" "$r2" >/dev/null
+  make_prebuilt xray-next xray "$more" "$r1" "$r2" >/dev/null
+  make_bundle os_debs "$INPUTS/kinds/os_debs" "$more" 0 "$r1" "$r2" >/dev/null
+  local vu vn
+  vu=$(make_bundle unbound "$INPUTS/kinds/unbound" "$more" 0 "$r1" "$r2")
+  # unbound-new and unbound-bad are each one version above the one before, and a clock number: the node installs a higher
+  # version only, and the upgrade step wants unbound-bad to come after unbound-new.
+  vn=$(make_named unbound "$INPUTS/kinds/unbound-new" "$more/unbound-new.ctrlz" "$vu" "$r1" "$r2")
+  make_named unbound "$INPUTS/kinds/unbound-bad" "$more/unbound-bad.ctrlz" "$vn" "$r1" "$r2" >/dev/null
+  # certs and images are reserved kinds (p6-ops 1.2): the product builder refuses to make them, so the lab's own maker signs a file of
+  # each with the lab root, and the panel's answer on import is its own kind rule.
+  rm -f "$more/reserved-certs.ctrlz" "$more/reserved-images.ctrlz"
+  "$REL/tools/mkreserved" --kind certs --root "$REL/root.json" --key "$cat" --out "$more/reserved-certs.ctrlz"
+  "$REL/tools/mkreserved" --kind images --root "$REL/root.json" --key "$r1" --key "$r2" --out "$more/reserved-images.ctrlz"
+
+  # The panel tree carries the first of each of the six kinds, which step 6 of the install imports.
+  "$REL/tools/ctrlz-release" build panel --info "$INPUTS/release-info.json" --sources "$REPO/tools/release/sources.yaml" --repo "$REPO" \
+    --units "$REPO/deploy/host/units" --host-tool "$REL/ctrlz-host" --images "$INPUTS/images" --debs "$INPUTS/debs" \
+    --bundles "$tree" --notices "${VMLAB_NOTICES:-$INPUTS/THIRD_PARTY_NOTICES}" --root "$REL/root.json" --out "$W/panel" >/dev/null
+  sign_pack "$W/panel" "$REL/panel.ctrlz" "$r1" "$r2"
+  echo "lab-release: panel.ctrlz in $REL"
+}
+
+case $cmd in
+  tools) cmd_tools ;;
+  build) cmd_build ;;
+  *) die "usage: lab-release.sh tools|build --out REL [--host-pubs DIR]" ;;
+esac

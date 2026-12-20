@@ -1,0 +1,85 @@
+#!/bin/sh
+# The docker calls of `ctrlz upgrade` and `ctrlz rollback` (p7-admin-ops 10.9 items 4 to 6). The host tool is Go, and the repository lets
+# no Go file name a container runtime (internal/lint TestGoRunsNoContainerCommandOutsideDeploy), so each call is a verb of this script.
+#
+# Unlike host-compose.sh and host-backup.sh this script is not shipped in a release. The host tool embeds it and writes it to
+# /var/lib/ctrlz-host/host-upgrade.sh before each use, and passes the release directory it is to drive as the first argument: the tool of
+# release N must be able to drive the files of release N-1 after a rollback, and a release older than this script has none of these verbs.
+# Root only, started by `sh`, never by name from a PATH. It takes no secret as an argument and prints nothing but what the verb says.
+#
+#   stop-apps RELEASE_DIR          stop hub, worker, admin and api, so that nothing writes while the data services are recreated
+#   data RELEASE_DIR               recreate postgres, clickhouse and the two Valkeys with --force-recreate and wait until they are healthy: a file
+#                                  that is mounted can differ while the image does not, and Compose does not see that
+#   bootstrap-repair RELEASE_DIR   migrations/postgres/bootstrap/repair.sh in the new postgres
+#   migrate RELEASE_DIR            `migrate` and then `migrate-analytics` as one-off containers
+#   apps RELEASE_DIR               up -d --wait --remove-orphans for everything else
+#   ready RELEASE_DIR              /readyz of api and of admin, asked from inside their containers by the binary's own healthcheck
+#   hub-pin RELEASE_DIR            prints hub_tls.spki, the pin the hub wrote on the hub_public volume (admin mounts it), read from the host side of
+#                                  the mount so that no image needs a program for it
+#   image-rm RELEASE_DIR TAG..     docker image rm of tags that no kept release names; a tag in use is left, and a failure is not an error
+set -eu
+envfile=${CTRLZ_COMPOSE_ENV:-/etc/ctrlz/compose.env}
+releases=${CTRLZ_RELEASES:-/opt/ctrlz/releases}
+verb=${1:-}
+rel=${2:-}
+[ $# -ge 2 ] || { echo "host-upgrade: a verb and a release directory" >&2; exit 2; }
+shift 2
+# The directory is one of the releases the tool keeps, and nothing else: a name of digits and dots below the releases directory.
+case "$rel" in
+  "$releases"/*[!0-9.]*|"$releases"/|"$releases") echo "host-upgrade: not a release directory" >&2; exit 2 ;;
+  "$releases"/[0-9]*) ;;
+  *) echo "host-upgrade: not a release directory" >&2; exit 2 ;;
+esac
+[ -f "$envfile" ] || { echo "host-upgrade: $envfile is missing" >&2; exit 1; }
+dir="$rel/deploy/compose"
+[ -d "$dir" ] || { echo "host-upgrade: $rel is not a release" >&2; exit 1; }
+cd "$dir"
+compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }
+case "$verb" in
+  stop-apps)
+    compose stop hub worker admin api
+    ;;
+  data)
+    compose up -d --no-deps --force-recreate --wait --wait-timeout 300 postgres clickhouse valkey-api valkey-admin
+    ;;
+  bootstrap-repair)
+    compose exec -T postgres gosu postgres sh /ctrlz-bootstrap/repair.sh
+    ;;
+  migrate)
+    compose run --rm migrate
+    compose run --rm migrate-analytics
+    ;;
+  apps)
+    compose up -d --wait --wait-timeout 300 --remove-orphans
+    ;;
+  ready)
+    compose exec -T api /usr/local/bin/ctrlz healthcheck http://127.0.0.1:8080/readyz
+    compose exec -T admin /usr/local/bin/ctrlz healthcheck http://127.0.0.1:8081/readyz
+    ;;
+  hub-pin)
+    c=$(compose ps -q admin)
+    [ -n "$c" ] || { echo "host-upgrade: admin is not running" >&2; exit 1; }
+    src=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/ctrlz/hub_public"}}{{.Source}}{{end}}{{end}}' "$c")
+    # The hub writes this file as the container's user, and root reads it from the host side of the volume. A link there would be followed
+    # out of the volume and a FIFO would be waited on for ever, so only a plain file is read, without following a link, and for a few seconds.
+    f="$src/hub_tls.spki"
+    [ -n "$src" ] && [ ! -L "$src" ] && [ -f "$f" ] && [ ! -L "$f" ] || { echo "host-upgrade: the hub has written no pin" >&2; exit 1; }
+    timeout 10 dd if="$f" bs=256 count=1 iflag=nofollow status=none
+    ;;
+  image-rm)
+    for t in "$@"; do
+      case "$t" in
+        ctrlz/*:[A-Za-z0-9]*) ;;
+        *) echo "host-upgrade: image-rm takes the tags of ctrlz images" >&2; exit 2 ;;
+      esac
+      case "$t" in *[!A-Za-z0-9._/:-]*) echo "host-upgrade: image-rm takes plain tags" >&2; exit 2 ;; esac
+    done
+    for t in "$@"; do
+      docker image rm "$t" >/dev/null 2>&1 || true
+    done
+    ;;
+  *)
+    echo "usage: host-upgrade.sh stop-apps|data|bootstrap-repair|migrate|apps|ready|hub-pin|image-rm RELEASE_DIR [TAG..]" >&2
+    exit 2
+    ;;
+esac
