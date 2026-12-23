@@ -1,3 +1,4 @@
+import {controlIndexChunk, declareDocsSearchStates} from "@ctrlz/ui/testing/docsSearchSpec.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import enDocs from "../../../packages/i18n/messages/en/docs.json";
@@ -17,14 +18,13 @@ for (const {lang, dir} of LANGS) {
 
     test("finds a section of the install page in the result list, opens it at its heading, and asks nobody outside the origin", async ({page, context, baseURL}) => {
       const origin = new URL(baseURL!).origin;
-      const seen: string[] = [];
       const outside: string[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
         if (["data:", "blob:", "about:"].includes(url.protocol)) return;
         if (url.origin !== origin) outside.push(request.url());
-        else seen.push(request.url());
       });
+      const chunk = await controlIndexChunk(page);
       await openAdmin(context, baseURL, {});
       await page.goto(`/${lang}/docs/tech/overview`);
       const box = page.getByRole("searchbox", {name: docs.search.label});
@@ -32,13 +32,15 @@ for (const {lang, dir} of LANGS) {
       await page.waitForLoadState("networkidle");
       // The nav of the page links every title of the set, so the result is looked for in the result list and nowhere else.
       await expect(page.locator("[data-docs-results]")).toHaveCount(0);
-      const before = seen.length;
+      // The index chunk is asked for at the focus and not before, and once. The empty check runs before the focus (the focus itself starts the fetch), and
+      // the count is read again after the typing and the first result. Mutation caught: an index fetched when the page loads, or a second fetch (on a keystroke, on a re-render).
+      expect(chunk.asked, "the index chunk before the first focus").toEqual([]);
       await box.focus();
-      // The index is one more request of our own origin, made at the focus and not before.
-      await expect.poll(() => seen.length).toBeGreaterThan(before);
+      await expect.poll(() => chunk.asked.length).toBe(1);
       await box.fill(STEPS_WORD[lang]);
       const result = page.locator('[data-docs-results] a[href$="/docs/tech/install#steps"]');
       await expect(result.first()).toBeVisible();
+      expect(chunk.asked.length, "the index chunk after the typing and the first result").toBe(1);
       expect(await result.first().getAttribute("href")).toContain("#");
       await result.first().click();
       await expect(page).toHaveURL(/\/docs\/tech\/install#steps$/);
@@ -56,3 +58,14 @@ for (const {lang, dir} of LANGS) {
     });
   });
 }
+
+declareDocsSearchStates({
+  suite: "technical docs search states",
+  langs: LANGS,
+  messages: {fa: faDocs, en: enDocs},
+  open: (context, baseURL) => openAdmin(context, baseURL, {}),
+  path: "/docs/tech/overview",
+  word: STEPS_WORD,
+  // Seven pages of the technical set speak of the certificate, so the list has many results.
+  many: {fa: "گواهی", en: "certificate"},
+});

@@ -14,7 +14,8 @@
 // - Every heading has an explicit id, ids are unique in a page, and there is one level-one heading, first.
 // - SC 8a.8 over every sample and step: the main address before the fallback, no check turned off, no plain-text fallback, and none of the settings
 //   of the Never column (Windows AllowFallbackToUdp, Chrome DnsOverHttpsMode automatic, Firefox trr.mode 1 or 2 or a policy with Fallback true).
-// - The two languages have the same pages, the same heading ids, the same number of steps and samples, the same figures and platforms.
+// - The two languages have the same pages, the same heading ids, the same number of steps and samples, the same figures and platforms, the same
+//   notes, warnings and technical blocks, the same keys in each <Values>, and tables and lists of the same size (T-454).
 // - Every platform of the wizard has a guide page in both languages, and every platform page shows a wizard file (`platform-sync`).
 import {existsSync, readdirSync, readFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
@@ -207,7 +208,7 @@ function textOf(node) {
  */
 export function checkSource(source, {file, images, licences}) {
   const problems = [];
-  const info = {headings: [], steps: [], samples: 0, setup: [], figures: [], links: [], words: 0};
+  const info = {headings: [], steps: [], samples: 0, setup: [], figures: [], links: [], words: 0, numbered: [], notes: 0, warnings: 0, techs: 0, values: [], tables: [], bullets: []};
   const problem = (node, text) => problems.push(`${file}${node?.position ? `:${node.position.start.line}` : ""}: ${text}`);
 
   const {tree, error} = parse(source);
@@ -254,6 +255,16 @@ export function checkSource(source, {file, images, licences}) {
         // A step, a paragraph or a cell is read whole, so a sentence that is cut by inline code or a link is still one sentence.
         problems.push(...clientRuleProblems(textOf(node), `${file}:${node.position?.start.line ?? 0}`, {prose: true}));
         break;
+      case "table":
+        // The rows count the header too: a row dropped from one language is a fact dropped from it.
+        info.tables.push(node.children.length);
+        break;
+      case "list":
+        // An ordered list inside <Steps> is counted as steps; a bullet list is counted here by its items. An ordered list elsewhere is a list a
+        // reader follows too, so it is kept apart from the bullets and judged as numbered.
+        if (!node.ordered) info.bullets.push(node.children.length);
+        else if (!ancestors.some((a) => a.name === "Steps")) info.numbered.push(node.children.length);
+        break;
       case "link":
       case "definition": {
         const url = node.url ?? "";
@@ -284,6 +295,9 @@ export function checkSource(source, {file, images, licences}) {
           problems.push(...textProblems(attr.value, `${file}:${node.position?.start.line ?? 0} <${name} ${attr.name}>`));
           problems.push(...clientRuleProblems(attr.value, `${file}:${node.position?.start.line ?? 0}`));
         }
+        if (name === "Note") info.notes += 1;
+        if (name === "Warning") info.warnings += 1;
+        if (name === "Tech") info.techs += 1;
         if (name === "Steps") {
           const lists = node.children.filter((c) => c.type === "list");
           if (lists.length !== 1 || !lists[0].ordered || node.children.length !== 1) problem(node, "<Steps> holds one numbered list and nothing else");
@@ -300,7 +314,8 @@ export function checkSource(source, {file, images, licences}) {
         if (name === "Values" && !values.keys) problem(node, "<Values> needs keys");
         if (name === "Values" && values.keys) {
           // The component draws the keys in the order written, so this attribute is the order a reader sees (SC 8a.8).
-          const keys = values.keys.split(/\s+/);
+          const keys = values.keys.split(/\s+/).filter(Boolean);
+          info.values.push(keys);
           if (keys.includes("dns1") && keys.includes("dns2") && keys.indexOf("dns2") < keys.indexOf("dns1")) problem(node, "<Values> names dns2 before dns1: the main address comes first (SC 8a.8)");
         }
         if (name === "Figure") {
@@ -391,7 +406,15 @@ export function parityProblems(id, fa, en) {
   same("the number of samples", fa.samples, en.samples);
   same("the wizard files shown", fa.setup, en.setup);
   same("the figures", fa.figures, en.figures);
+  // Link order is not compared: the two languages may order a sentence differently, and only the set of places a page leads to is the fact.
   same("the links", [...fa.links].sort(), [...en.links].sort());
+  same("the number of notes", fa.notes, en.notes);
+  same("the number of warnings", fa.warnings, en.warnings);
+  same("the number of technical blocks", fa.techs, en.techs);
+  same("the keys of each <Values> (in order)", fa.values, en.values);
+  same("the tables (rows of each)", fa.tables, en.tables);
+  same("the bullet lists (items of each)", fa.bullets, en.bullets);
+  same("the numbered lists outside steps (items of each)", fa.numbered, en.numbered);
   return problems;
 }
 
@@ -503,8 +526,68 @@ export function checkDocs({root = ROOT} = {}) {
   return {problems, pages: pages.length, platformSyncArmed: sync.armed};
 }
 
+/**
+ * The first admin and the first sign-in must be on the technical pages (T-458, p7 11.1 and 11.9). Parity only compares the two languages with each other, so a
+ * deletion made in both would pass it; this reads the two pages the operator needs on the day of the install and refuses when the command or the steps are gone:
+ * the install page names `ctrlz-admin bootstrap` and points to the first-login page, and the first-login page has the command in a fenced block with
+ * `--username` and `--out-file` (the two flags the install cannot give, so the operator types them), and a first sign-in section of numbered steps that goes
+ * to /login. That the flags belong to that command in the code is held by internal/lint/techdocs_flags_test.go. Read as text, not as MDX: the rule is about words
+ * the operator copies, and a fence is a line.
+ */
+export function bootstrapProblems({root = ROOT} = {}) {
+  const problems = [];
+  for (const locale of LOCALES) {
+    const read = (id) => {
+      const file = `content/${locale}/tech/${id}.mdx`;
+      const path = join(root, file);
+      if (!existsSync(path)) {
+        problems.push(`${file}: the page is missing (T-458)`);
+        return null;
+      }
+      return {file, lines: readFileSync(path, "utf8").split(/\r?\n/)};
+    };
+
+    const install = read("install");
+    if (install) {
+      if (!install.lines.some((line) => line.includes("ctrlz-admin bootstrap"))) problems.push(`${install.file}: the install page does not name the command ctrlz-admin bootstrap`);
+      if (!install.lines.some((line) => line.includes("](/docs/tech/first-login"))) problems.push(`${install.file}: the install page does not point to the first-login page`);
+    }
+
+    const login = read("first-login");
+    if (!login) continue;
+    let fenced = false;
+    let command = null;
+    for (const line of login.lines) {
+      if (line.startsWith("```")) {
+        fenced = !fenced;
+        continue;
+      }
+      if (fenced && command === null && /\bctrlz-admin bootstrap\b/.test(line)) command = line;
+    }
+    if (command === null) problems.push(`${login.file}: no command block runs ctrlz-admin bootstrap`);
+    else {
+      if (!/\s--username[\s=]\S/.test(command)) problems.push(`${login.file}: the ctrlz-admin bootstrap command shows no --username`);
+      if (!/\s--out-file[\s=]\S/.test(command)) problems.push(`${login.file}: the ctrlz-admin bootstrap command shows no --out-file`);
+    }
+
+    const start = login.lines.findIndex((line) => /^#{2,4} .*\\\{#first-sign-in\\\}\s*$/.test(line));
+    if (start < 0) {
+      problems.push(`${login.file}: no heading with the id first-sign-in`);
+      continue;
+    }
+    let end = login.lines.findIndex((line, index) => index > start && /^#{1,2} /.test(line));
+    if (end < 0) end = login.lines.length;
+    const section = login.lines.slice(start + 1, end);
+    if (!section.some((line) => line.trim() === "<Steps>")) problems.push(`${login.file}: the first sign-in has no <Steps> list`);
+    else if (section.filter((line) => /^\d+\. /.test(line)).length < 3) problems.push(`${login.file}: the first sign-in has fewer than 3 numbered steps`);
+    if (!section.some((line) => line.includes("](/login)"))) problems.push(`${login.file}: the first sign-in does not link to the sign-in page /login`);
+  }
+  return problems;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const {problems, pages, platformSyncArmed} = checkDocs();
+  const {problems: found, pages, platformSyncArmed} = checkDocs();
+  const problems = [...found, ...bootstrapProblems()];
   if (problems.length > 0) {
     console.error(`check-docs: ${problems.length} finding(s)\n${problems.join("\n")}`);
     process.exit(1);

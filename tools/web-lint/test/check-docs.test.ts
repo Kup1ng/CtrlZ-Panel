@@ -245,7 +245,7 @@ describe("clientRuleProblems in prose, round 2 of p7 A1", () => {
 
 describe("linkProblems", () => {
   const pages = new Map([["guide/welcome", new Set(["welcome", "start"])]]);
-  const info = (links: string[]) => ({headings: [], steps: [], samples: 0, setup: [], figures: [], links, words: 1});
+  const info = (links: string[]) => ({headings: [], steps: [], samples: 0, setup: [], figures: [], links, words: 1, notes: 0, warnings: 0, techs: 0, values: [], tables: [], bullets: [], numbered: []});
   const run = (links: string[], set = "guide") => linkProblems("p.mdx", info(links), new Set(["here"]), pages, ROUTES, set);
   it("lets through a heading of the page, a page of the set with a heading of it, and a route of the app", () => {
     expect(run(["#here", "/docs/guide/welcome", "/docs/guide/welcome#start", "/profiles", "/endpoints/abc", "/docs/api"])).toEqual([]);

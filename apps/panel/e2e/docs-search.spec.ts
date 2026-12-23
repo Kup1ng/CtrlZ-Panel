@@ -1,3 +1,4 @@
+import {controlIndexChunk, declareDocsSearchStates} from "@ctrlz/ui/testing/docsSearchSpec.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import enDocs from "../../../packages/i18n/messages/en/docs.json";
@@ -5,7 +6,8 @@ import faDocs from "../../../packages/i18n/messages/fa/docs.json";
 import {LANGS, openProfiles} from "./profiles-support.ts";
 
 // p7 11.4 and 13.1: the search runs in the browser over an index that is part of the build. The index is fetched from our own origin the first
-// time the box is focused and never before, and no request goes anywhere else.
+// time the box is focused and never before, and no request goes anywhere else. The states of the box (idle, loading, failed with Retry) and its
+// keyboard and axe cases are the shared body of packages/ui/src/testing/docsSearchSpec.ts, declared at the end of this file.
 
 for (const {lang, dir} of LANGS) {
   const docs = lang === "fa" ? faDocs : enDocs;
@@ -14,14 +16,13 @@ for (const {lang, dir} of LANGS) {
 
     test("loads at the first focus, finds a page in the result list, and asks nobody outside the origin", async ({page, context, baseURL}) => {
       const origin = new URL(baseURL!).origin;
-      const seen: string[] = [];
       const outside: string[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
         if (["data:", "blob:", "about:"].includes(url.protocol)) return;
         if (url.origin !== origin) outside.push(request.url());
-        else seen.push(request.url());
       });
+      const chunk = await controlIndexChunk(page);
       await openProfiles(context, baseURL);
       await page.goto(`/${lang}/docs/guide/welcome`);
       const box = page.getByRole("searchbox", {name: docs.search.label});
@@ -30,14 +31,16 @@ for (const {lang, dir} of LANGS) {
       // The list of pages in the page's own nav links every title, so a result is looked for in the result list and nowhere else.
       const results = page.locator("[data-docs-results]");
       await expect(results).toHaveCount(0);
-      const before = seen.length;
       const title = (await page.getByRole("heading", {level: 1}).first().textContent())!.trim();
       const word = title.split(/\s+/)[0]!;
+      // The index chunk is asked for at the focus and not before, and once. The empty check runs before the focus (the focus itself starts the fetch), and
+      // the count is read again after the typing and the first result. Mutation caught: an index fetched when the page loads, or a second fetch (on a keystroke, on a re-render).
+      expect(chunk.asked, "the index chunk before the first focus").toEqual([]);
       await box.focus();
-      // The index is one more request of our own origin, made at the focus and not before.
-      await expect.poll(() => seen.length).toBeGreaterThan(before);
+      await expect.poll(() => chunk.asked.length).toBe(1);
       await box.fill(word);
-      await expect(results.getByRole("link", {name: new RegExp(word)}).first()).toBeVisible();
+      await expect(results.getByRole("option", {name: new RegExp(word)}).first()).toBeVisible();
+      expect(chunk.asked.length, "the index chunk after the typing and the first result").toBe(1);
       expect(outside, "requests that left the origin").toEqual([]);
     });
 
@@ -87,3 +90,14 @@ for (const {lang, dir} of LANGS) {
     });
   });
 }
+
+declareDocsSearchStates({
+  suite: "docs search states",
+  langs: LANGS,
+  messages: {fa: faDocs, en: enDocs},
+  open: (context, baseURL) => openProfiles(context, baseURL),
+  path: "/docs/guide/welcome",
+  word: {fa: "فرقی", en: "differs"},
+  // Fourteen pages of the guide speak of the browser, so the list has many results.
+  many: {fa: "مرورگر", en: "browser"},
+});

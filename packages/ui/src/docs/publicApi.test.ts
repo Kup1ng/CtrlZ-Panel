@@ -13,27 +13,22 @@ const JOIN = " \\\n";
 const REPO = path.resolve(import.meta.dirname, "../../../..");
 
 describe("the generated public API document (spec p3 6.5, T-320)", () => {
-  // The file is written by the Go generator and arrives with the foundation merge, so a branch of the web alone has none. Where the check is the gate (the Panel CI
-  // sets CTRLZ_REQUIRE_PUBLIC_API=1) a missing file is a failure and not a pass, and elsewhere the case says it was skipped instead of passing without looking (S8-r1-5).
-  it("is what the generator writes from api/public-openapi.yaml", (ctx) => {
-    const yaml = path.join(REPO, "api", "public-openapi.yaml");
-    if (!existsSync(yaml)) {
-      if (process.env.CTRLZ_REQUIRE_PUBLIC_API) throw new Error("api/public-openapi.yaml is not in the tree, so the generated API reference cannot be checked for freshness");
-      ctx.skip();
-      return;
-    }
-    expect(buildDocs(loadYaml().load(readFileSync(yaml, "utf8")))).toEqual(JSON.parse(JSON.stringify(api)));
+  // The YAML is always in the tree (the Panel repository holds api/public-openapi.yaml and the generated JSON side by side), so a missing file is a failure
+  // and never a skip: a case that skips when its input is gone would stay green in the one situation it exists for. (T-457 evidence; it was a skip unless
+  // CTRLZ_REQUIRE_PUBLIC_API was set, and nothing set it.) Mutation caught: the YAML is renamed or dropped from the checkout, or a skip is put back.
+  const yamlText = (what: string): string => {
+    const file = path.join(REPO, "api", "public-openapi.yaml");
+    if (!existsSync(file)) throw new Error(`api/public-openapi.yaml is not in the tree, so ${what} cannot be checked for freshness`);
+    return readFileSync(file, "utf8");
+  };
+
+  it("is what the generator writes from api/public-openapi.yaml", () => {
+    expect(buildDocs(loadYaml().load(yamlText("the generated API reference")))).toEqual(JSON.parse(JSON.stringify(api)));
   });
 
   // S8-r2-2: the Download button gives the OpenAPI file itself, so it must be the YAML the generator read and not a text that drifted from it.
-  it("carries the YAML of api/public-openapi.yaml for the download, byte for byte with Unix line endings", (ctx) => {
-    const yaml = path.join(REPO, "api", "public-openapi.yaml");
-    if (!existsSync(yaml)) {
-      if (process.env.CTRLZ_REQUIRE_PUBLIC_API) throw new Error("api/public-openapi.yaml is not in the tree, so the downloadable file cannot be checked for freshness");
-      ctx.skip();
-      return;
-    }
-    expect(specData).toEqual(specOf(readFileSync(yaml, "utf8")));
+  it("carries the YAML of api/public-openapi.yaml for the download, byte for byte with Unix line endings", () => {
+    expect(specData).toEqual(specOf(yamlText("the downloadable file")));
   });
 
   it("is a real OpenAPI document that parses to the model's own operations", () => {

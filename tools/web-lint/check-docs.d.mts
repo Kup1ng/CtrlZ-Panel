@@ -6,6 +6,13 @@ export type PageInfo = {
   figures: string[];
   links: string[];
   words: number;
+  notes: number;
+  warnings: number;
+  techs: number;
+  values: string[][];
+  tables: number[];
+  bullets: number[];
+  numbered: number[];
 };
 
 export function textProblems(text: string, where: string): string[];
@@ -22,4 +29,5 @@ export function platformSyncProblems(options: {
   setupIds: string[];
   setupShown: (locale: string, page: {id: string; set: string; platform?: string}) => string[];
 }): {armed: boolean; problems: string[]};
+export function bootstrapProblems(options?: {root?: string}): string[];
 export function checkDocs(options?: {root?: string}): {problems: string[]; pages: number; platformSyncArmed: boolean};
