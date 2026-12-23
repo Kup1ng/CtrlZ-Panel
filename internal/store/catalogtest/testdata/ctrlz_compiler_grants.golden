@@ -110,6 +110,7 @@ table restore_state UPDATE (log_restart_wanted)
 table rule_folders SELECT
 table rules SELECT
 table schedule_windows SELECT
+table schema_compat SELECT
 table tenant_assets SELECT
 table tenant_entitlements SELECT
 table tenants SELECT (admin_hold, id, plan_id, status)

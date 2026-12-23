@@ -223,3 +223,25 @@ func TestTheRestartRefusesAFloorThatNoLogCanStartAbove(t *testing.T) {
 		t.Fatalf("a refused restart left %d entries, flag %v, alert %v", e.m.seqs(), e.m.restore.LogRestartWanted, e.m.hasAlert(ReasonLogRestart))
 	}
 }
+
+// TestRestartOnceEndsOnlyWhenTheFlagIsClear (9.13 item 17, check 9 of the rehearsal): one-off passes until restore_state is clear, nil only then; a flag
+// that is not set is refused, since an exit 0 there says nothing about the restart; a restart that keeps failing ends in the timeout. Mutation: returning nil at the
+// first pass fails the failing case; dropping the first check fails the refusal.
+func TestRestartOnceEndsOnlyWhenTheFlagIsClear(t *testing.T) {
+	quick := func(c *Config) { c.Interval = 2 * time.Millisecond }
+	e, _ := restartEnv(t, nil, quick)
+	if err := e.c.RestartOnce(e.ctx, time.Second); err != nil {
+		t.Fatalf("restart once: %v", err)
+	}
+	if e.m.restore.LogRestartWanted || e.m.seqs() != 1 {
+		t.Fatalf("flag %v, %d entries", e.m.restore.LogRestartWanted, e.m.seqs())
+	}
+	if err := e.c.RestartOnce(e.ctx, time.Second); !errors.Is(err, ErrNoRestartWanted) {
+		t.Fatalf("a clear flag: %v", err)
+	}
+	f, _ := restartEnv(t, nil, quick)
+	f.m.restartErr = errors.New("boom")
+	if err := f.c.RestartOnce(f.ctx, 60*time.Millisecond); !errors.Is(err, ErrRestartTimeout) || !f.m.restore.LogRestartWanted {
+		t.Fatalf("a failing restart: %v flag %v", err, f.m.restore.LogRestartWanted)
+	}
+}

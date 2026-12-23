@@ -283,3 +283,41 @@ func TestAKillInTheRotationLeavesOnlyTheRest(t *testing.T) {
 		t.Fatalf("the resume rotated %v", rh.rotate)
 	}
 }
+
+// TestNoteRestoreCarriesSecretsAndKeyLines (9.13 item 17): the flag word `secrets` and the number of key lines reach the audit note. Mutation: dropping
+// either case fails the matching Contains.
+func TestNoteRestoreCarriesSecretsAndKeyLines(t *testing.T) {
+	r := &argRunner{}
+	h := &RealHost{Run: r, Script: "/x/host-backup.sh"}
+	st := State{Flags: []string{"secrets"}, KeyLines: 2, Timeline: 2, NewTimeline: 3, ForkLSN: "0/3000060", StoppedAt: "2026-12-01T12:00:00Z", PromotedAt: "2026-12-01T12:05:00Z", HeadID: 70}
+	if err := h.NoteRestore(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(r.calls[0], " ")
+	if !strings.Contains(got, "--secrets yes") || !strings.Contains(got, "--key-lines 2") {
+		t.Fatalf("note: %q", got)
+	}
+	r.calls = nil
+	st.Flags, st.KeyLines = nil, 0
+	if err := h.NoteRestore(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.calls[0], " "); strings.Contains(got, "--secrets") || strings.Contains(got, "--key-lines") {
+		t.Fatalf("a placing that did not happen is in %q", got)
+	}
+}
+
+// TestNoteRestoreCarriesTheSkip (R3-7): a restore that skipped its ClickHouse step says so in the row, with the closed word `yes`, and the reason of the skip
+// is not on the command line. Mutation: dropping the case leaves a skipped restore indistinguishable from one that never asked for ClickHouse.
+func TestNoteRestoreCarriesTheSkip(t *testing.T) {
+	r := &argRunner{}
+	h := &RealHost{Run: r, Script: "/x/host-backup.sh"}
+	st := State{Flags: []string{"skip-clickhouse:user_request"}, Timeline: 2, NewTimeline: 3, ForkLSN: "0/3000060", StoppedAt: "2026-12-01T12:00:00Z", PromotedAt: "2026-12-01T12:05:00Z", HeadID: 70}
+	if err := h.NoteRestore(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(r.calls[0], " ")
+	if !strings.Contains(got, "--skip-clickhouse yes") || strings.Contains(got, "user_request") {
+		t.Fatalf("note: %q", got)
+	}
+}

@@ -492,8 +492,8 @@ func TestOfflineCommandsAreNotThisTool(t *testing.T) {
 			t.Errorf("root %s: exit %d, %q", c, got, b.stderr.String())
 		}
 	}
-	// bundle is in the table now (it answers its own usage); only os is still a seam.
-	if got := b.run(false, "os"); got != ExitNotBuilt {
+	// bundle and os are in the table now (each answers its own usage).
+	if got := b.run(false, "os"); got != ExitUsage {
 		t.Errorf("os: exit %d", got)
 	}
 	if got := b.run(false); got != ExitUsage {

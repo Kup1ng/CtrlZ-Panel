@@ -53,6 +53,33 @@ type State struct {
 	// leaves the list when its rotation went through, so a killed run repeats only what is left. AuditNoted says the `system.restore` row is written.
 	Rotate     []string `json:"rotate,omitempty"`
 	AuditNoted bool     `json:"audit_noted,omitempty"`
+	// RunID names this restore for the ops_runs row of kind restore (9.13 item 17): made by Start, so a repeated finish upserts the same row.
+	RunID string `json:"run_id,omitempty"`
+	// Secrets says files of a `secrets` object were put in place (step 4) and SecretsLine is the catalog line of that object. KeyLines is the
+	// number of kek_<domain> lines that step 8 put back. CHLine is the catalog line of the ClickHouse set that step 9 restores, pinned before
+	// anything is truncated, so a resume restores the same set even when a newer one was written meanwhile.
+	Secrets     bool  `json:"secrets,omitempty"`
+	SecretsLine int64 `json:"secrets_line,omitempty"`
+	KeyLines    int   `json:"key_lines,omitempty"`
+	CHLine      int64 `json:"ch_line,omitempty"`
+	// CHSwapBegun is written before the first TRUNCATE of step 9 (WithSwapMark): from then on the live analytics tables may be part restored, and a
+	// skip of the step keeps the set of CHLine in the purge cutoff instead of dropping it (R3-7).
+	CHSwapBegun bool `json:"ch_swap_begun,omitempty"`
+	// Last is the `--last LINE:HASH` anchor the run was started with, or "". It lives here and not only on the command line because a resume must
+	// read the same chain: a resume typed without the flag would verify the whole chain again, and a `secrets` line that a thief signed with the
+	// stolen sign.key after the anchor would become the newest set (13.4 item 2). The hash is public, so holding it puts no secret in the file.
+	Last string `json:"last,omitempty"`
+	// Release is the kept release `--release N` moves to (set by Start from Config.Release; step 4 switches to it before anything is placed).
+	Release string `json:"release,omitempty"`
+	// EndTestFailed names the checks of the end test of step 10 that did not pass at the last try (closed words of hostops.HealthFailure). It is what
+	// `--skip-end-test` is judged by, and is cleared when the test passes (JOIN-R2-2).
+	EndTestFailed []string `json:"end_test_failed,omitempty"`
+	// SwitchRow says the version switch of step 4 writes (or wrote) its own ops_runs row, so step 10 writes none. A restore that moved no release, or
+	// whose link was on N already, has no such row, and the class row of T-360 would name an older release than the one in use (J2).
+	SwitchRow bool `json:"switch_row,omitempty"`
+	// Until is the time the database is restored to: the target, or the end of the WAL window when there is none. Step 9 judges the age of the ClickHouse set
+	// against it (CHSetFreshEnough); an older restore.json has none and the base start stands in.
+	Until string `json:"until,omitempty"`
 	// FinishedAt is an RFC 3339 UTC time once the restore is complete: hostlock.RestoreOpen accepts nothing else as closed.
 	FinishedAt string `json:"finished_at,omitempty"`
 }

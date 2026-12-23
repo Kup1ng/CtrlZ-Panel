@@ -86,15 +86,3 @@ func (g GlobalTx) OpsLastGood() ([]OpsGood, error) {
 	}
 	return out, sanitize(rows.Err())
 }
-
-const qOpsUpgradeFailed = `SELECT state = 'failed' FROM ctrlz.ops_runs WHERE kind IN ('upgrade', 'rollback') ORDER BY started_at DESC LIMIT 1`
-
-// OpsUpgradeFailed says whether the newest upgrade or rollback run failed; false when there is none.
-func (g GlobalTx) OpsUpgradeFailed() (bool, error) {
-	var failed bool
-	err := g.tx.QueryRow(g.ctx, qOpsUpgradeFailed).Scan(&failed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return failed, sanitize(err)
-}

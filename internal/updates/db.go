@@ -30,6 +30,8 @@ type Tx interface {
 	NodeBundleWantsOfKind(kind string, limit int) ([]store.NodeBundleWant, error)
 	UpdateStatusAll() ([]store.UpdateClass, error)
 	UpdateStatusSet(store.UpdateClass) (bool, error)
+	// HostClassRuns is the newest good host run of the classes panel and os: the manifest version it put in use and when it ended (hostclass.go).
+	HostClassRuns() (map[string]store.HostRun, error)
 	AlertOnce(severity, kind string, key closed.Key, params closed.Params) (bool, error)
 	WorkerAlertClose(kind string, key closed.Key) (int, error)
 	LeaseTake(name, holder string, secs int) (bool, error)

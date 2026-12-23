@@ -41,7 +41,14 @@ func archiveFinished(ops string, st State) error {
 		}
 		to = filepath.Join(ops, fmt.Sprintf("restore.%s-%d.done.json", t.UTC().Format("20060102T150405Z"), i))
 	}
-	return os.Rename(Path(ops), to)
+	if err := os.Rename(Path(ops), to); err != nil {
+		return err
+	}
+	// The key ledger of that run has done its work once the run is archived (best effort: a ledger left behind names domains and numbers only).
+	if st.RunID != "" && !strings.ContainsAny(st.RunID, `/.`) {
+		_ = os.Remove(filepath.Join(ops, KeyLedgerPrefix+st.RunID))
+	}
+	return nil
 }
 
 // ErrRestoreOpen is what the old-volume functions answer while a restore is open: its old volume is the one thing that must not be removed.

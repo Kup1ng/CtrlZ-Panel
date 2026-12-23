@@ -5,6 +5,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -103,6 +104,10 @@ type Config struct {
 	DBSSLMode  string
 	DBPassword secret.String
 	DBMaxConns int32
+
+	// codeCheck is the start check of schema_compat (schemacompat.go). Run sets it with its logger so a lazy pool logs a refusal once; a
+	// Config that never went through Run (a console tool) gets a check that logs nothing, so every pool of every role carries one.
+	codeCheck func(ctx context.Context, minCode int64, present bool) error
 
 	// CompilerPassword is the worker's second pool, as ctrlz_compiler (spec
 	// section 13, item 1). Empty means the compiler job is not enabled.
@@ -420,6 +425,10 @@ func orDefault(v, d string) string {
 
 // storeConfig builds the store configuration for a service role.
 func (c Config) storeConfig(dbRole store.Role, pw secret.String) store.Config {
+	check := c.codeCheck
+	if check == nil {
+		check = codeCheck(nil)
+	}
 	return store.Config{
 		Host:            c.DBHost,
 		Port:            c.DBPort,
@@ -431,6 +440,7 @@ func (c Config) storeConfig(dbRole store.Role, pw secret.String) store.Config {
 		ConnectTimeout:  10 * time.Second,
 		MaxConnLifetime: time.Hour,
 		ApplicationName: "ctrlz-" + string(c.Role),
+		CodeCheck:       check,
 	}
 }
 

@@ -87,12 +87,18 @@ type Env struct {
 	// only a test leaves it nil, the host tool always sets it.
 	Disk func(path string) (free, total uint64, err error)
 
+	// BaseAfterRestore replaces the base that follows a restore (RecordRestore); nil is BaseRecorded. A test seam.
+	BaseAfterRestore func(ctx context.Context) error
+
 	// syncFile is a test seam for the fsync of a catalog line (catalog.Writer.SyncFile); nil is the real one.
 	syncFile func(f *os.File) error
 }
 
 // MaxQueue is the number of waiting segments past which archive.sh writes `.gap` and drops (9.2, D31).
 const MaxQueue = 1024
+
+// ErrCatalogMissingInRestore is the wal run that finds no catalog file while a restore is open (C1R-SEC-r3-1).
+var ErrCatalogMissingInRestore = errors.New("backup: a restore is open and the repository holds no catalog: the run waits for the restore to seed it")
 
 // ErrNotInitialised is returned where the repository or the key does not exist: before `backup init` a run only records ops_status.
 var ErrNotInitialised = errors.New("backup: the repository is not initialised (ctrlz backup init)")

@@ -133,6 +133,10 @@ func sanitize(err error) error {
 	if errors.As(err, &refusal) {
 		return refusal
 	}
+	var codeRefusal *CodeRefusal
+	if errors.As(err, &codeRefusal) {
+		return codeRefusal
+	}
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) {
 		return driverClass(err)

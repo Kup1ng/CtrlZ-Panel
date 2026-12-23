@@ -103,6 +103,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.TenantRestore{Tenant: id, Only: []audit.RestoreScope{audit.RestoreScopeProfile}, OnlyIDs: []uuid.UUID{id}, Inserted: 5, Refused: 1, Reason: audit.RestoreReasonNone},
 		audit.SystemRestore{To: 1, StaleFacts: audit.RestoreReasonMistake, ClosingOnly: audit.RestoreReasonNone, Undelete: audit.RestoreReasonNone, Timeline: 2, Parent: 1, ForkLSNHi: 0, ForkLSNLo: 3, StoppedAt: 1, PromotedAt: 2, HeadID: 3, CutHead: audit.HashPrintNone},
 		audit.UserPhoneSettled{Tenant: id, Choice: audit.PhoneKept},
+		audit.ReleaseUpgraded{From: "26.11.0", To: "26.12.0"}, audit.ReleaseRolledBack{From: "26.12.0", To: "26.11.0", Automatic: true}, audit.OSUpgraded{RebootRequired: true},
 		audit.NodeTarget{Node: id, Version: 22}, audit.NodeTarget{Node: id, Cleared: true},
 	}
 }

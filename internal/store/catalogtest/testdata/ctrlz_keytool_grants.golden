@@ -49,5 +49,6 @@ policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_te
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
+table schema_compat SELECT
 table tenants SELECT (id)
 table users SELECT (id, tenant_id, totp_secret_ct)

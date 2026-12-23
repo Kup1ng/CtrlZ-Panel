@@ -729,6 +729,11 @@ tables:
       singleton: rebuilt
       at: rebuilt
       detail: rebuilt
+  schema_compat:
+    why: "only migrations write it; step 7 of 9.6 migrates the restored schema, which brings the floor of the restored release back"
+    columns:
+      singleton: rebuilt
+      min_code: rebuilt
   restore_state:
     why: "written by the restore itself (9.8)"
     columns:

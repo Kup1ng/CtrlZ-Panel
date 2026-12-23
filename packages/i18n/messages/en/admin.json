@@ -771,6 +771,13 @@
       "backup": {
         "recipients": "Backup recipients changed"
       },
+      "release": {
+        "upgraded": "Panel release upgraded from the console",
+        "rolled_back": "Panel release put back from the console"
+      },
+      "os": {
+        "upgraded": "Operating system packages upgraded from the console"
+      },
       "invite": {
         "create": "Invite created",
         "revoke": "Invite revoked",
@@ -900,6 +907,7 @@
     },
     "params": {
       "accepted_unknown": "Unknown parts accepted",
+      "automatic": "Done by itself",
       "bound": "Bound to a source address",
       "changed": "Changed",
       "cleared": "Cleared",
@@ -982,6 +990,7 @@
       "eab_changed": "Account key values given",
       "fetch": "Fetch requested",
       "purpose": "Purpose",
+      "reboot_required": "Reboot required",
       "reason": "Reason",
       "rows": "Rows",
       "size_bytes": "Size in bytes",

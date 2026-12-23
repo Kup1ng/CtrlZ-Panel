@@ -49,3 +49,4 @@ table certificate_revocations SELECT (certificate_id)
 table certificates SELECT (chain_pem, id, kind, names, not_after, not_before, source, state, wrapped_key_ct)
 table domain_settings SELECT
 table domain_settings UPDATE (applied_admin_cert_id, applied_admin_host, applied_at, applied_panel_cert_id, applied_panel_host)
+table schema_compat SELECT

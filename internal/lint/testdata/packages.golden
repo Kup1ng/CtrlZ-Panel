@@ -89,6 +89,7 @@ internal/hostops/restore/phone
 internal/hostops/restore/rehearse
 internal/hostops/restore/tenant
 internal/hostops/seal
+internal/hostops/upgradescript
 internal/httpx
 internal/hub
 internal/hub/hubacme

@@ -12,25 +12,21 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
 
-// plantNewerSchema makes the database look like one that a newer release migrated: a version row above this binary's code and a
-// schema_compat table with the given floor (none when floor < 0). The test is the only writer of either; a real
-// schema_compat is made by the migration of P7 spec 3 item 14.
+// plantNewerSchema makes the database look like one that a newer release migrated: a version row above this binary's code and the
+// floor of schema_compat set to the given number (the table is dropped when floor < 0, a schema with no floor at all). The table is
+// the one migration 0178 made; the test only moves the number, as a contract migration of a newer release would.
 func plantNewerSchema(t *testing.T, ctx context.Context, d *testpg.DB, floor int64) int64 {
 	t.Helper()
 	newer := migrate.Code() + 5
 	if err := d.Exec(ctx, fmt.Sprintf("INSERT INTO ctrlz.schema_migrations (version_id, is_applied) VALUES (%d, true)", newer)); err != nil {
 		t.Fatal(err)
 	}
+	stmt := "DROP TABLE ctrlz.schema_compat"
 	if floor >= 0 {
-		for _, sql := range []string{
-			"CREATE TABLE ctrlz.schema_compat (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), min_code integer NOT NULL)",
-			"ALTER TABLE ctrlz.schema_compat OWNER TO ctrlz_migrator",
-			fmt.Sprintf("INSERT INTO ctrlz.schema_compat (min_code) VALUES (%d)", floor),
-		} {
-			if err := d.Exec(ctx, sql); err != nil {
-				t.Fatal(err)
-			}
-		}
+		stmt = fmt.Sprintf("UPDATE ctrlz.schema_compat SET min_code = %d", floor)
+	}
+	if err := d.Exec(ctx, stmt); err != nil {
+		t.Fatal(err)
 	}
 	return newer
 }
@@ -169,8 +165,9 @@ func TestReadMinCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, present, err := migrate.ReadMinCode(ctx, db); err != nil || present {
-		t.Fatalf("no table is no floor: present=%v err=%v", present, err)
+	// Migration 0178 made the table and its first value, its own number.
+	if min, present, err := migrate.ReadMinCode(ctx, db); err != nil || !present || min != 178 {
+		t.Fatalf("a migrated database starts at the floor of migration 0178: min=%d present=%v err=%v", min, present, err)
 	}
 	plantNewerSchema(t, ctx, d, 77)
 	if min, present, err := migrate.ReadMinCode(ctx, db); err != nil || !present || min != 77 {
@@ -181,5 +178,11 @@ func TestReadMinCode(t *testing.T) {
 	}
 	if _, present, err := migrate.ReadMinCode(ctx, db); err != nil || present {
 		t.Errorf("a table with no row is no floor either: present=%v err=%v", present, err)
+	}
+	if err := d.Exec(ctx, "DROP TABLE ctrlz.schema_compat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, present, err := migrate.ReadMinCode(ctx, db); err != nil || present {
+		t.Errorf("no table is no floor: present=%v err=%v", present, err)
 	}
 }

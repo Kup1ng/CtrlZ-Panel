@@ -80,5 +80,10 @@ func AuditHostSide() map[string]string {
 		"system.restore":     "ctrlz-host restore full, step 10 (p7-admin-ops 9.6, 9.7 Audit)",
 		"tenant.restore":     "ctrlz-host restore tenant (p7-admin-ops 9.9)",
 		"user.phone_settled": "ctrlz-host restore phone (p7-admin-ops 9.7)",
+		// The upgrade notes are written by `ctrlz upgrade`, `ctrlz rollback` and `ctrlz os upgrade` (hostops/upgrade.go), which stop the running
+		// panel for a while, so no route could write them either.
+		"release.upgraded":    "ctrlz upgrade, once step 6 passed or after an automatic rollback (p7-admin-ops 10.9 item 9)",
+		"release.rolled_back": "ctrlz rollback, or step 7 of ctrlz upgrade (p7-admin-ops 10.9 item 9)",
+		"os.upgraded":         "ctrlz os upgrade (p7-admin-ops 10.9 item 10)",
 	}
 }

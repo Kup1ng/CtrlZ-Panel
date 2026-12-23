@@ -158,6 +158,7 @@ table profile_presets SELECT
 table proxy_settings SELECT
 table public_settings SELECT
 table restore_state SELECT
+table schema_compat SELECT
 table tenants SELECT (aggregate_retention_months, id, raw_retention_days, status)
 table unblock_requests INSERT
 table unblock_requests SELECT (created_at, endpoint_id, qname, status)

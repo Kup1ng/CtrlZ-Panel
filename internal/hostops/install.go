@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
@@ -127,6 +129,8 @@ type InstallEnv struct {
 	SecretsPublic func(secretsDir string) (policy, catalog ed25519.PublicKey, err error)
 	AllowLab      bool
 	Paths         InstallPaths
+	// Rec records the run of the install at its end (p7-admin-ops 10.9 item 7), so the release in use is known from the first day. Nil records nothing.
+	Rec UpgradeRecorder
 	// Umask sets the process umask and returns the old one; nil is the system call. A test gives its own.
 	Umask func(mask int) int
 	// Chown is os.Chown; a test that is not root gives its own.
@@ -305,6 +309,11 @@ func classify(err error) string {
 		return "the file is not a panel release"
 	case errors.Is(err, manifest.ErrTooLarge):
 		return "the manifest is too large"
+	case errors.Is(err, manifest.ErrHashMismatch):
+		return "a file of the release does not match its manifest"
+	case errors.Is(err, manifest.ErrArchiveOrder), errors.Is(err, manifest.ErrArchiveMissing), errors.Is(err, manifest.ErrArchiveTrailing),
+		errors.Is(err, manifest.ErrNotRegular), errors.Is(err, manifest.ErrNotListed), errors.Is(err, manifest.ErrSizeMismatch), errors.Is(err, manifest.ErrBadPath):
+		return "the release archive is damaged or holds a file its manifest does not list"
 	}
 	return "the signature, the dates or the version do not pass"
 }
@@ -363,6 +372,7 @@ func (s *installRun) run(ctx context.Context) int {
 		env.say("install: %v", err)
 		return InstallFailed
 	}
+	s.recordInstall(ctx)
 	return InstallOK
 }
 
@@ -393,7 +403,8 @@ func (s *installRun) step2(ctx context.Context) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := s.unpack(tmp); err != nil {
+	m, err := s.unpack(tmp)
+	if err != nil {
 		return err
 	}
 	info, err := readReleaseInfo(filepath.Join(tmp, "release.json"))
@@ -405,6 +416,9 @@ func (s *installRun) step2(ctx context.Context) error {
 	cur := filepath.Join(p.Opt, "current")
 	if installed, err := currentVersion(p.Opt); err == nil && installed != "" && installed != info.Release {
 		return fmt.Errorf("this host runs release %s; installing release %s over it is `ctrlz upgrade`, which is P7's", installed, info.Release)
+	}
+	if err := s.checkRepairGuards(m, info.Release); err != nil {
+		return err
 	}
 	if _, err := os.Lstat(s.relDir); err == nil {
 		// The same version again: the files are replaced by the ones just verified, so a half-written directory is repaired.
@@ -421,13 +435,42 @@ func (s *installRun) step2(ctx context.Context) error {
 	if err := os.MkdirAll(p.Trust, 0o755); err != nil {
 		return err
 	}
-	if err := trust.FirstInstall(p.Trust, s.rootBytes, s.catalogPub, trust.Versions{Panel: info.Release, Node: info.NodeVersion}, s.cfg.Restore, s.env.AllowLab); err != nil {
+	if err := trust.FirstInstall(p.Trust, s.rootBytes, s.catalogPub, trust.Versions{Panel: info.Release, Node: info.NodeVersion, MinVersion: minVersionOf(m)}, s.cfg.Restore, s.env.AllowLab); err != nil {
 		return err
 	}
 	if err := setLink(p.RootSymlnk, filepath.Join(p.Trust, trust.RootFile)); err != nil {
 		return err
 	}
 	return nil
+}
+
+// checkRepairGuards holds an install over a release directory to the two rules an upgrade holds a file to (C3-SEC-W22R2-5). The unpack of
+// an install passes no highest version, since it has no release in use, so an older signed file of the name in use would otherwise replace
+// the kept build and bring back the defect a later build fixed: a file below the build kept under that name is refused with the word of
+// the upgrade (older_build), and a file below the highest min_version versions.json holds is refused, because the host would then run a build
+// under the signed floor and every later rollback and restore would be judged against a floor the running release does not meet. A kept build
+// that does not read (the damaged directory a repair is for) and a host with no versions.json (a first install) judge nothing.
+func (s *installRun) checkRepairGuards(m *signv1.Manifest, name string) error {
+	if m == nil {
+		return nil
+	}
+	p := s.env.Paths
+	if kept, err := (ReleaseTree{Opt: p.Opt, Trust: p.Trust}).Read(name); err == nil && m.Version < kept.Manifest.Version {
+		return fmt.Errorf("%w (older_build): this file is an older build of release %s, which is kept in a newer build", ErrReleaseOlderBuild, name)
+	}
+	if v, err := trust.ReadVersions(p.Trust); err == nil && m.Version < v.MinVersion {
+		return fmt.Errorf("%w: this file's manifest version is under the min_version this host has put in use (below_min_version)", manifest.ErrBelowMinVersion)
+	}
+	return nil
+}
+
+// minVersionOf is the min_version the release being installed signed, or 0 when there is no manifest to read. It seeds the high-water mark of
+// versions.json, which FirstInstall keeps above whatever an earlier install or upgrade already wrote (C3-SEC-W22-4).
+func minVersionOf(m *signv1.Manifest) uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.MinVersion
 }
 
 func readReleaseInfo(p string) (release.ReleaseInfo, error) {
@@ -469,21 +512,34 @@ func setLink(link, target string) error {
 	return os.Rename(tmp, link)
 }
 
-// unpack reads the whole archive into dir with ReadArchive, as the same root verifies it. Files go through an os.Root of dir, so a
-// name that tried to leave it fails, and each is written 0644 (the tool and the scripts are run as `sh script` or copied with a
-// mode of their own).
-func (s *installRun) unpack(dir string) error {
-	f, err := os.Open(s.cfg.Archive)
+// unpack reads the whole archive into dir with ReadArchive, as the same root verifies it.
+func (s *installRun) unpack(dir string) (*signv1.Manifest, error) {
+	return unpackArchive(s.cfg.Archive, s.root, s.env.Now().Unix(), func(signv1.Kind) uint64 { return 0 }, dir)
+}
+
+// unpackArchive is the one reader of a release file (install and `ctrlz upgrade` both come here). Files go through an os.Root of dir,
+// so a name that tried to leave it fails, and each is written 0644 (the tool and the scripts are run as `sh script` or copied with a
+// mode of their own). highest is the manifest version in use for an upgrade and 0 for an install, which has none.
+func unpackArchive(archive string, root *signv1.Root, now int64, highest func(signv1.Kind) uint64, dir string) (*signv1.Manifest, error) {
+	f, err := os.Open(archive)
 	if err != nil {
-		return errors.New("the release file is not readable")
+		return nil, errors.New("the release file is not readable")
 	}
 	defer f.Close()
+	return unpackReader(f, root, now, highest, dir)
+}
+
+// unpackReader is unpackArchive over a reader the caller opened. Every directory is set to 0755 and every file to 0644 after it is
+// made, so the tree does not depend on the umask of the root that runs the command: postgres, valkey and caddy read these files as other
+// users, and a hardened host with umask 027 would leave them unreadable (C3-SEC-2).
+func unpackReader(src io.Reader, root *signv1.Root, now int64, highest func(signv1.Kind) uint64, dir string) (*signv1.Manifest, error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer r.Close()
-	_, err = manifest.ReadArchive(f, s.root, signv1.Kind_KIND_PANEL, s.env.Now().Unix(), func(signv1.Kind) uint64 { return 0 },
+	opened := map[string]bool{}
+	m, err := manifest.ReadArchive(src, root, signv1.Kind_KIND_PANEL, now, highest,
 		func(name string, size uint64) (io.WriteCloser, error) {
 			if !fs.ValidPath(name) || name == "." || strings.HasPrefix(name, "/") {
 				return nil, errors.New("an entry name is not a relative path")
@@ -492,13 +548,27 @@ func (s *installRun) unpack(dir string) error {
 				if err := r.MkdirAll(d, 0o755); err != nil {
 					return nil, err
 				}
+				for p := d; p != "." && !opened[p]; p = path.Dir(p) {
+					if err := r.Chmod(p, 0o755); err != nil {
+						return nil, err
+					}
+					opened[p] = true
+				}
 			}
-			return r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			f, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return nil, err
+			}
+			if err := f.Chmod(0o644); err != nil {
+				f.Close()
+				return nil, err
+			}
+			return f, nil
 		})
 	if err != nil {
-		return fmt.Errorf("the release file did not unpack: %s", classify(err))
+		return nil, fmt.Errorf("the release file did not unpack: %s", classify(err))
 	}
-	return nil
+	return m, nil
 }
 
 // ----- step 3
@@ -649,7 +719,13 @@ func (s *installRun) hostFile(ctx context.Context) (HostFile, error) {
 
 // loadImages loads each archive of images/ and refuses a tag that is already on the host with another image id.
 func (s *installRun) loadImages(ctx context.Context) error {
-	dir := filepath.Join(s.env.Paths.Opt, "current", "images")
+	return loadImageDir(ctx, s.env.Compose, filepath.Join(s.env.Paths.Opt, "current", "images"), false)
+}
+
+// loadImageDir loads each archive of a release's images/ with `docker load`. A tag already on the host with an id the archive does
+// not have is refused, so a loaded archive never replaces another image under a tag (p6-ops 9.2). skipHeld leaves out an archive whose
+// every tag is already held with an id of it: a restore or a rollback repeats this and loads only what is missing.
+func loadImageDir(ctx context.Context, c Composer, dir string, skipHeld bool) error {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return errors.New("the release has no images/")
@@ -663,8 +739,9 @@ func (s *installRun) loadImages(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("the image archive %s is not readable", e.Name())
 		}
+		held := 0
 		for _, tag := range tags {
-			out, err := s.env.Compose.Do(ctx, "image-id", tag)
+			out, err := c.Do(ctx, "image-id", tag)
 			if err != nil {
 				return errors.New("a local image could not be inspected")
 			}
@@ -672,12 +749,25 @@ func (s *installRun) loadImages(ctx context.Context) error {
 			if have != "" && !ids[have] {
 				return fmt.Errorf("the tag %s is on this host with another image: refusing to replace it", tag)
 			}
+			if have != "" {
+				held++
+			}
 		}
-		if _, err := s.env.Compose.Do(ctx, "load", tar); err != nil {
+		if skipHeld && held == len(tags) {
+			continue
+		}
+		if _, err := c.Do(ctx, "load", tar); err != nil {
 			return fmt.Errorf("docker load of %s failed", e.Name())
 		}
 	}
 	return nil
+}
+
+// LoadReleaseImages loads the images/ of a kept release with `docker load`, as the restore's switch and a rollback do: an archive whose tags are
+// all held with its own ids is skipped, and a tag held with another id is refused. The rehearsal of a release that is not the installed one uses it
+// too (p7-admin-ops 9.10, join of C1R and C3).
+func LoadReleaseImages(ctx context.Context, c Composer, k KeptRelease) error {
+	return loadImageDir(ctx, c, filepath.Join(k.Dir, "images"), true)
 }
 
 // dirsAndEnv makes the directories of 3.3, compose.env and chrony's configuration.
@@ -907,8 +997,20 @@ func SkipBundle(f bundleFile, rows []BundleRow) bool {
 	return false
 }
 
-func (s *installRun) rows(ctx context.Context) ([]BundleRow, error) {
-	out, err := s.env.Compose.Do(ctx, "admin", "bundles", "--json")
+// BundleStep is the import of the release's bundles/ that install step 6 and `ctrlz upgrade` share (p6-ops 9.3 step 6, p7-admin-ops 10.9
+// item 4 step 3): each file goes through the import of 6.2, and the worker is waited for at most ten minutes per file.
+type BundleStep struct {
+	Compose   Composer
+	Import    func(ctx context.Context, file string) error
+	Now       func() time.Time
+	Sleep     func(time.Duration)
+	PollEvery time.Duration
+	Wait      time.Duration
+	Say       func(format string, a ...any)
+}
+
+func (b BundleStep) rows(ctx context.Context) ([]BundleRow, error) {
+	out, err := b.Compose.Do(ctx, "admin", "bundles", "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -919,40 +1021,76 @@ func (s *installRun) rows(ctx context.Context) ([]BundleRow, error) {
 	return rows, nil
 }
 
-// step6 imports each bundle of the release (p6-ops 9.3 step 6), in the order of 9.1, and waits at most ten minutes for the worker to take
-// each. A bundle that is refused or held is printed and the run goes on. Without a staged or active node row it ends with the code.
-func (s *installRun) step6(ctx context.Context) int {
-	env := s.env
-	files, err := listBundleFiles(filepath.Join(env.Paths.Opt, "current", "bundles"))
+// nodeBundleHeld says the panel holds a node bundle at exactly version, staged or active. Run ends on any staged or active node row,
+// which is what an install needs (some node bundle, so that a node can enrol); an upgrade raises the nodes to one version and needs that one.
+func (b BundleStep) nodeBundleHeld(ctx context.Context, version int64) bool {
+	rows, err := b.rows(ctx)
 	if err != nil {
-		env.say("install: the release has no bundles/")
+		return false
+	}
+	for _, r := range rows {
+		if r.Kind == "node" && r.Version == version && (r.State == "staged" || r.State == "active") {
+			return true
+		}
+	}
+	return false
+}
+
+// withDefaults fills the waits that the real wiring must never leave at zero: a zero Wait reads the rows once and calls a bundle that the
+// worker has not taken yet "not taken", and the check that follows then judges the rows of the old bundle (C3-R1-2).
+func (b BundleStep) withDefaults() BundleStep {
+	if b.Wait == 0 {
+		b.Wait = 10 * time.Minute
+	}
+	if b.PollEvery == 0 {
+		b.PollEvery = 5 * time.Second
+	}
+	if b.Now == nil {
+		b.Now = time.Now
+	}
+	if b.Sleep == nil {
+		b.Sleep = time.Sleep
+	}
+	return b
+}
+
+// Run imports the files of dir in the order of 9.1; only, when it is not empty, names the kinds to take (the rest are left alone). A
+// bundle that is refused or held is printed and the run goes on. Without a staged or active node row it ends with InstallNoNode.
+func (b BundleStep) Run(ctx context.Context, dir string, only ...string) int {
+	b = b.withDefaults()
+	files, err := listBundleFiles(dir)
+	if err != nil {
+		b.Say("install: the release has no bundles/")
 		return InstallFailed
 	}
 	for _, f := range files {
-		rows, err := s.rows(ctx)
+		if len(only) > 0 && !slices.Contains(only, f.Kind) {
+			continue
+		}
+		rows, err := b.rows(ctx)
 		if err != nil {
-			env.say("install: the bundle rows were not read: %v", err)
+			b.Say("install: the bundle rows were not read: %v", err)
 			return InstallFailed
 		}
 		if SkipBundle(f, rows) {
-			env.say("  %s %d: held already", f.Kind, f.Version)
+			b.Say("  %s %d: held already", f.Kind, f.Version)
 			continue
 		}
-		if env.ImportBundle == nil {
-			env.say("  %s %d: the import of 6.2 is not built in this tool yet", f.Kind, f.Version)
+		if b.Import == nil {
+			b.Say("  %s %d: the import of 6.2 is not built in this tool yet", f.Kind, f.Version)
 			return InstallNotBuilt
 		}
-		if err := env.ImportBundle(ctx, f.Path); err != nil {
-			env.say("  %s %d: refused: %v", f.Kind, f.Version, err)
+		if err := b.Import(ctx, f.Path); err != nil {
+			b.Say("  %s %d: refused: %v", f.Kind, f.Version, err)
 			continue
 		}
-		if st := s.waitRow(ctx, f, rows); st != "" {
-			env.say("  %s %d: %s", f.Kind, f.Version, st)
+		if st := b.waitRow(ctx, f, rows); st != "" {
+			b.Say("  %s %d: %s", f.Kind, f.Version, st)
 		}
 	}
-	rows, err := s.rows(ctx)
+	rows, err := b.rows(ctx)
 	if err != nil {
-		env.say("install: the bundle rows were not read: %v", err)
+		b.Say("install: the bundle rows were not read: %v", err)
 		return InstallFailed
 	}
 	for _, r := range rows {
@@ -960,23 +1098,30 @@ func (s *installRun) step6(ctx context.Context) int {
 			return InstallOK
 		}
 	}
-	env.say("install: no_node_bundle: the panel has no staged or active node bundle, so no node can be enrolled")
+	b.Say("install: no_node_bundle: the panel has no staged or active node bundle, so no node can be enrolled")
 	return InstallNoNode
+}
+
+// step6 imports each bundle of the release (p6-ops 9.3 step 6).
+func (s *installRun) step6(ctx context.Context) int {
+	env := s.env
+	return BundleStep{Compose: env.Compose, Import: env.ImportBundle, Now: env.Now, Sleep: env.Sleep, PollEvery: env.PollEvery, Wait: env.WaitBundle, Say: env.say}.
+		Run(ctx, filepath.Join(env.Paths.Opt, "current", "bundles"))
 }
 
 // waitRow waits until the worker has taken the file (a row of its kind and version), and returns the state it reached.
 // A row of its kind and version that was there before the import (a failed one, which SkipBundle lets through) and has not changed
 // is not the answer: it would end the wait at once with the old failure while the worker had not looked at the new file (O10-r1-16).
-func (s *installRun) waitRow(ctx context.Context, f bundleFile, before []BundleRow) string {
+func (b BundleStep) waitRow(ctx context.Context, f bundleFile, before []BundleRow) string {
 	old := map[rowKey]bool{}
 	for _, r := range before {
 		if r.Kind == f.Kind && r.Version == f.Version {
 			old[keyOf(r)] = true
 		}
 	}
-	deadline := s.env.Now().Add(s.env.WaitBundle)
+	deadline := b.Now().Add(b.Wait)
 	for {
-		rows, err := s.rows(ctx)
+		rows, err := b.rows(ctx)
 		if err == nil {
 			for _, r := range rows {
 				if r.Kind == f.Kind && r.Version == f.Version && !old[keyOf(r)] {
@@ -987,10 +1132,10 @@ func (s *installRun) waitRow(ctx context.Context, f bundleFile, before []BundleR
 				}
 			}
 		}
-		if ctx.Err() != nil || !s.env.Now().Before(deadline) {
+		if ctx.Err() != nil || !b.Now().Before(deadline) {
 			return "not taken by the worker within the wait"
 		}
-		s.env.Sleep(s.env.PollEvery)
+		b.Sleep(b.PollEvery)
 	}
 }
 
@@ -1077,4 +1222,37 @@ func orDefault(h string) string {
 		return "(the default of compose.env)"
 	}
 	return h
+}
+
+// recordInstall writes the one run an install records: class panel, install true, the release and its manifest version. A record that
+// cannot be sent is kept by the recorder and sent with the next one, so a failure here is told and never ends the install.
+func (s *installRun) recordInstall(ctx context.Context) {
+	if s.env.Rec == nil {
+		return
+	}
+	d := opsrec.UpgradeDetail{Class: "panel", To: s.info.Release, Code: s.info.Code, Install: true, Rollback: "no_previous",
+		Steps: map[string]string{opsrec.StepFinish: opsrec.StepOK}, Releases: []string{s.info.Release}}
+	tree := ReleaseTree{Opt: s.env.Paths.Opt}
+	if k, err := tree.Read(s.info.Release); err == nil {
+		d.ManifestVersion = int64(k.Manifest.Version)
+	}
+	// An install over a release in use is the documented repair, and the earlier releases stay kept: it says nothing about the way back, so
+	// the page keeps the judgement of the run that put the release in use. "no_previous" is written only when no other release is kept
+	// (C3-W22R3-1).
+	if kept, err := tree.Kept(); err == nil && len(kept) > 0 {
+		d.Releases = d.Releases[:0]
+		for _, k := range kept {
+			d.Releases = append(d.Releases, k.Name)
+			if k.Name != s.info.Release {
+				d.Rollback = ""
+			}
+		}
+		if len(d.Releases) == 0 {
+			d.Releases = []string{s.info.Release}
+		}
+	}
+	now := s.env.Now()
+	if err := recordUpgradeRun(ctx, s.env.Rec, newRunID(), opsrec.KindUpgrade, opsrec.StateOK, now, now, d); err != nil {
+		s.env.say("install: the record of this install was not sent: %v", err)
+	}
 }

@@ -3,7 +3,9 @@ package hostexec
 import (
 	"context"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,5 +75,59 @@ func TestWorkerCreated(t *testing.T) {
 	f.out = "yesterday"
 	if _, _, err := c.WorkerCreated(context.Background()); err == nil {
 		t.Fatal("a bad time is accepted")
+	}
+}
+
+// The limit of one call can be raised (the facts of restore 9.7 pass 8 MiB), and an answer over the raised limit is still an error.
+func TestOutputLimitOfOneCallCanBeRaised(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh on this machine")
+	}
+	out, err := (Runner{}).RunStdinLimit(context.Background(), 16<<20, nil, "sh", "-c", "head -c 9000000 /dev/zero")
+	if err != nil || len(out) != 9000000 {
+		t.Fatalf("%d %v", len(out), err)
+	}
+	if _, err := (Runner{}).RunStdinLimit(context.Background(), 1<<20, nil, "sh", "-c", "head -c 9000000 /dev/zero"); err == nil || !strings.Contains(err.Error(), "more than 1 MiB") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// JNS3-1: the verbs that run a SQL client do not pass the client's stderr on: psql prints the failing row of a violated constraint there, with emails and hashes in it,
+// and a detached restore keeps its stderr in nohup.out. A verb that prints fixed lines still reaches the operator. Mutation: inheriting os.Stderr for every `sh` call
+// puts the row into the file in the first four cases.
+func TestSQLClientVerbsDoNotPassOnTheirStderr(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh on this machine")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "verb.sh")
+	if err := os.WriteFile(script, []byte("echo \"DETAIL:  Failing row contains (ROWTEXT)\" >&2\nexit 3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		verb    string
+		visible bool
+	}{{"psql", false}, {"scratch-psql", false}, {"chclient", false}, {"ch-client", false}, {"teardown", true}} {
+		t.Run(c.verb, func(t *testing.T) {
+			f, err := os.Create(filepath.Join(dir, "stderr-"+c.verb))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			old := os.Stderr
+			os.Stderr = f
+			_, err = (Runner{}).RunStdin(context.Background(), strings.NewReader("SELECT 1;\n"), "sh", script, c.verb)
+			os.Stderr = old
+			if err == nil || err.Error() != "sh ended with code 3" {
+				t.Fatalf("%v", err)
+			}
+			b, rerr := os.ReadFile(f.Name())
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			if got := strings.Contains(string(b), "ROWTEXT"); got != c.visible {
+				t.Fatalf("stderr shown: %v, want %v (%q)", got, c.visible, b)
+			}
+		})
 	}
 }

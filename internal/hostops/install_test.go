@@ -349,8 +349,18 @@ func TestStep2UnpacksLinksAndIsRepeatable(t *testing.T) {
 			t.Errorf("trust/%s missing: %v", f, err)
 		}
 	}
+	// C3-SEC-W22-4: the install seeds the min_version mark from the manifest, and a repair install of the same release keeps a higher one.
+	if v, err := trust.ReadVersions(env.Paths.Trust); err != nil || v.MinVersion == 0 {
+		t.Errorf("versions.json carries min_version %d (%v), want the manifest's", v.MinVersion, err)
+	}
+	if err := trust.UpdateVersions(env.Paths.Trust, func(v *trust.Versions) { v.MinVersion = manifest.VersionNumber(installNow.Unix()) }); err != nil {
+		t.Fatal(err)
+	}
 	// A second run of the same release repairs it and leaves no unpack directory behind.
 	run()
+	if v, _ := trust.ReadVersions(env.Paths.Trust); v.MinVersion != manifest.VersionNumber(installNow.Unix()) {
+		t.Errorf("a repair install lowered min_version to %d", v.MinVersion)
+	}
 	if ents, _ := os.ReadDir(filepath.Join(env.Paths.Opt, "releases")); len(ents) != 1 {
 		t.Errorf("releases/ holds %d entries after a second run, want 1", len(ents))
 	}

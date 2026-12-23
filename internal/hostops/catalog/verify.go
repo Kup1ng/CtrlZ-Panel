@@ -24,6 +24,10 @@ type Chain struct {
 	// newline, which is ignored (9.1).
 	Ignored  int
 	TornTail bool
+	// IgnoredObjects are the object paths that the lines after the anchor name, read from text that nothing signed: a path is a name in a set and is never
+	// opened. A repository that holds an object only such a line names is the ordinary state after a compromise (the pull went on, or a thief wrote), so
+	// the object is left out and counted, not a problem; an object that no line names at all is still one (C1R-SEC-r1-1).
+	IgnoredObjects map[string]bool
 	// Key is the public half that signed the last line trusted.
 	Key ed25519.PublicKey
 }
@@ -125,6 +129,7 @@ func Verify(files [][]byte, keys []ed25519.PublicKey, last *Anchor) (*Chain, err
 				// Nothing after the anchor is trusted: count what is left and stop.
 				c.Key = cur
 				c.Ignored = countLines(rest) + countRemaining(files[fi+1:])
+				c.IgnoredObjects = objectsAfter(rest, files[fi+1:])
 				return &c, nil
 			}
 		}
@@ -152,6 +157,25 @@ func lineVerifies(l Line, k ed25519.PublicKey) bool {
 		return false
 	}
 	return ed25519.Verify(k, msg, sig)
+}
+
+// objectsAfter collects the object paths of the lines past the anchor. A line that does not parse names nothing, so its object stays one that no line names.
+func objectsAfter(rest []byte, later [][]byte) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range append([][]byte{rest}, later...) {
+		for len(f) > 0 {
+			i := bytes.IndexByte(f, '\n')
+			if i < 0 {
+				break // a torn tail is not a line
+			}
+			text := f[:i]
+			f = f[i+1:]
+			if ln, err := ParseLine(text); err == nil && ln.Kind.HasObject() {
+				out[ObjectPath(ln)] = true
+			}
+		}
+	}
+	return out
 }
 
 func countLines(b []byte) int { return bytes.Count(b, []byte{'\n'}) }

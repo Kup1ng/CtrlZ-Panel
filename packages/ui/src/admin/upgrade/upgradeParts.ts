@@ -33,9 +33,15 @@ export function nodeTone(state: UpgradeNode["state"]): Tone {
   }
 }
 
-/** A node that runs another version than the release in use: the table marks it. */
-export function behind(node: Pick<UpgradeNode, "version">, release: string): boolean {
-  return node.version !== release;
+/**
+ * A node whose bundle is below the target the panel asked of it. The version of a node is a bundle number and the release in use is a panel name, two different counts,
+ * so the page compares the node with its own target. A node with no target, or a number that does not read, is not behind.
+ */
+export function behind(node: Pick<UpgradeNode, "version" | "target">): boolean {
+  if (!node.target) return false;
+  const have = node.version === "" ? 0 : Number(node.version);
+  const want = Number(node.target);
+  return Number.isFinite(have) && Number.isFinite(want) && have < want;
 }
 
 /** The share of a run's steps that finished, for the line above the steps; a failed step is not finished. */

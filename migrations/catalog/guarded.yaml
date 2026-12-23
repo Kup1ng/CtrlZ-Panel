@@ -568,6 +568,8 @@ read_open:
     credential_gen: "a counter that moves when a credential changes; it proves that something changed and reveals nothing of the credential"
   plans:
     max_api_tokens: "a limit, the number of API tokens a tenant may hold"
+  schema_compat:
+    min_code: "the number of the oldest code that can still run on this schema (p7-admin-ops 10.5), a migration number that every login role reads at connect to refuse a release below it; it names a version and opens nothing"
   tenant_entitlements:
     max_api_tokens: "a limit, the number of API tokens a tenant may hold"
   audit_log:

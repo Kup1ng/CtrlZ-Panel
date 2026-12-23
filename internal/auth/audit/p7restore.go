@@ -139,6 +139,13 @@ type (
 		HeadID      int64         `json:"head_id"`
 		CutHeadID   int64         `json:"cut_head_id"`
 		CutHead     HashPrint     `json:"cut_head"`
+		// Secrets is true when files of a `secrets` object were put in place (`--secrets`, or a new server) and KeyLines is the number of kek_<domain>
+		// lines that step 8 put back (9.13 item 17).
+		Secrets  bool `json:"secrets"`
+		KeyLines int  `json:"key_lines"`
+		// SkipClickHouse is true when `--skip-clickhouse` ended step 9 without the set (or with part of it, when the swap had begun): the row says analytics was
+		// not restored whole, which `clickhouse: false` alone does not (R3-7).
+		SkipClickHouse bool `json:"skip_clickhouse"`
 	}
 	// UserPhoneSettled records `sudo ctrlz restore phone TENANT` (9.7): the account's number was kept, or another that the restore had kept
 	// aside was set. The number itself is in no row.

@@ -318,6 +318,7 @@ table rules INSERT
 table rules SELECT
 table rules UPDATE
 table schedule_windows SELECT (endpoint_id, profile2_id, profile_id, tenant_id)
+table schema_compat SELECT
 table sessions DELETE
 table sessions SELECT (absolute_expires_at, id, revoked_at, tenant_id)
 table setup_share_tokens DELETE

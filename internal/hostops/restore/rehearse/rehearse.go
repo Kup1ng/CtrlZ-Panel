@@ -33,6 +33,36 @@ var (
 	ErrPartial  = errors.New("rehearse: only a part of this check is built")
 )
 
+// Reason codes of a partial check (JN1-3): a closed set of words, kept in the run's report for the operator's closing lines and never in the record file, which
+// holds statuses and numbers only.
+const (
+	WhyNoSource = "no_source" // the rig has no source of facts
+	WhyNoRows   = "no_rows"   // the facts hold no audit row to judge by
+	WhyOlder    = "older"     // the target is older than the facts
+	WhyCut      = "cut"       // the target is on a branch that a later restore cut away
+	WhyCHDedup  = "ch_dedup"  // check 7: the newest ClickHouse set was written with file deduplication, so its count files do not prove the rows (JN3-1)
+)
+
+// partialErr is an ErrPartial that carries its reason code.
+type partialErr struct{ code, text string }
+
+func partial(code, text string) error { return &partialErr{code: code, text: text} }
+
+// Partial is partial for a caller outside the package, whose check is wired through RealRig.Checks (check 7 of hostcli).
+func Partial(code, text string) error { return partial(code, text) }
+
+func (e *partialErr) Error() string        { return ErrPartial.Error() + ": " + e.text }
+func (e *partialErr) Is(target error) bool { return target == ErrPartial }
+
+// Reason is the code of a partial answer, "" when the error carries none.
+func Reason(err error) string {
+	var pe *partialErr
+	if errors.As(err, &pe) {
+		return pe.code
+	}
+	return ""
+}
+
 // Name is the name of check n of the ten of 9.10, "" for a number that is no check.
 func Name(n int) string {
 	names := [11]string{"", "chain_and_objects", "recovery_and_promotion", "migrate_and_reach", "amcheck_and_counts", "audit_heads", "secrets_open",
@@ -50,16 +80,35 @@ type Rig interface {
 	Cleanup(ctx context.Context) error
 }
 
-// needs says which check a later one cannot run without: the recovery (2) is what 3 to 9 look at, and the chain (1) is what everything
-// trusts. Check 10 is the summary and always runs.
-func needs(n int) int {
+// needs says which checks a later one cannot run without (9.13 item 17): the recovery (2) is what 3 to 9 look at, and the chain (1) is what everything
+// trusts. Checks 8 and 9 also need 3 (the migrated schema they run against) and 9 also needs the first half of 5 (the recovered chain holds). Check 10 is the
+// summary and always runs.
+func needs(n int) []int {
 	switch {
 	case n == 2:
-		return 1
-	case n >= 3 && n <= 9:
-		return 2
+		return []int{1}
+	case n == 8:
+		return []int{2, 3}
+	case n == 9:
+		return []int{2, 3, 5}
+	case n >= 3 && n <= 7:
+		return []int{2}
 	}
-	return 0
+	return nil
+}
+
+// satisfied reports whether every dependency of check n held. Check 9 accepts a partial 5: partial is only answered after the first half (the heads of the
+// recovered chain) held and the second half (the replay of the live facts) had no live server to read from. The log restart and its decode need nothing
+// from the live facts (the floor then comes from the catalog and the restored log, facts.FloorOf), so a bare machine still exercises them (J4, JOIN-R2-1).
+// The record stays not good, because 5 itself is not ok.
+func satisfied(n int, status map[int]Status) bool {
+	for _, d := range needs(n) {
+		if status[d] == StatusOK || (n == 9 && d == 5 && status[d] == StatusPartial) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // Result is one line of the record.
@@ -79,6 +128,8 @@ type Report struct {
 	Release  string   `json:"release"`
 	Target   string   `json:"target,omitempty"`
 	Results  []Result `json:"checks"`
+	// Why holds the reason code (Why* constants) of a partial check by its number. It is for the closing lines of the command and is not in the record.
+	Why map[int]string `json:"-"`
 	// Good is true only when all ten checks are ok.
 	Good bool `json:"good"`
 	// SHA256 and File are set by Run once the record is written; they are not part of the file they describe.
@@ -99,6 +150,13 @@ type Config struct {
 	Sizes map[string]int
 }
 
+// CleanupError says the rig's final clean-up failed, so the rig may still be there. A caller that holds the only copy of the script that can take the rig
+// down (the staged release of a rehearsal) tells this from a failed check with errors.As, and keeps that copy (JN6-1).
+type CleanupError struct{ Err error }
+
+func (c *CleanupError) Error() string { return c.Err.Error() }
+func (c *CleanupError) Unwrap() error { return c.Err }
+
 // Run runs the ten checks in order and writes the record. It returns the report and a non-nil error unless every check is ok, so a caller
 // that records the run as an ops_runs row marks it failed. The rig is cleaned up on every way out, a cancelled context included.
 func Run(ctx context.Context, c Config) (Report, error) {
@@ -117,12 +175,18 @@ func Run(ctx context.Context, c Config) (Report, error) {
 			switch {
 			case n == 10:
 				r.Status, r.Facts = StatusOK, c.summary(started)
-			case needs(n) != 0 && status[needs(n)] != StatusOK:
+			case !satisfied(n, status):
 				r.Status = StatusSkipped
 			case ctx.Err() != nil:
 				r.Status = StatusSkipped
 			default:
 				facts, err := c.Rig.Check(ctx, n)
+				if w := Reason(err); w != "" {
+					if rep.Why == nil {
+						rep.Why = map[int]string{}
+					}
+					rep.Why[n] = w
+				}
 				r.Facts = facts
 				switch {
 				case err == nil:
@@ -147,8 +211,12 @@ func Run(ctx context.Context, c Config) (Report, error) {
 			rep.Good = false
 		}
 	}
+	var cleanup error
+	if cleanupErr != nil {
+		cleanup = &CleanupError{Err: cleanupErr}
+	}
 	if err := write(c, &rep); err != nil {
-		return rep, errors.Join(err, cleanupErr)
+		return rep, errors.Join(err, cleanup)
 	}
 	var bad []int
 	for _, r := range rep.Results {
@@ -157,8 +225,8 @@ func Run(ctx context.Context, c Config) (Report, error) {
 		}
 	}
 	switch {
-	case cleanupErr != nil:
-		return rep, fmt.Errorf("rehearsal: the clean-up failed: %w", cleanupErr)
+	case cleanup != nil:
+		return rep, fmt.Errorf("rehearsal: the clean-up failed: %w", cleanup)
 	case len(bad) > 0:
 		return rep, fmt.Errorf("rehearsal: checks %v did not hold or are not built", bad)
 	}

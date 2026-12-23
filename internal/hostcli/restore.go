@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
@@ -25,7 +27,8 @@ import (
 )
 
 // `ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse` (p7-admin-ops 9.6 to 9.10). The row of commands() is runRestore
-// (hooked by int-27); what C1 did not build (--release, --secrets, the rehearsal of a bare machine) answers ExitNotBuilt from here.
+// (hooked by int-27). `--release N` is the version switch of package C3 (restore_release.go) and the rehearsal of a release that is not the installed one
+// stages it (rehearse_stage.go).
 
 // RestoreDeps are the seams of the restore commands. A nil field is the real host.
 type RestoreDeps struct {
@@ -39,6 +42,13 @@ type RestoreDeps struct {
 	PhoneHost  func(live *restore.RealHost, rec backup.AdminRecorder) phone.Host
 	// Rehearse are the seams of `restore rehearse` (rehearse.go).
 	Rehearse RehearseDeps
+	// Preflight measures the machine for the preflight of `restore full` (restore_preflight.go); nil fields are the real ones.
+	Preflight PreflightDeps
+	// PGData is the live data directory the cleanup sweeps look under; empty is restore.DefaultPGData. A test points it at a temporary directory so that the sweep of scratch
+	// data never reaches the real path of the machine that runs it (which the sweep may not read as an ordinary user).
+	PGData string
+	// Release replaces the calls of `restore full --release` into the install tree (restore_release.go); nil fields are the real ones.
+	Release ReleaseDeps
 }
 
 // reasonOK says whether v is one of the REASON values of 9.7: `mistake`, `compromise` or a value of 3 item 4. No free text: the audit chain is kept for good.
@@ -73,12 +83,14 @@ func runRestore(ctx context.Context, e Env, args []string) int {
 func restoreUsage(e Env) int {
 	fmt.Fprintln(e.Stderr, "usage: ctrlz-host restore full [--to TIME] [--clickhouse] [--stale-facts REASON] [--closing-only REASON] [--undelete REASON]")
 	fmt.Fprintln(e.Stderr, "                               [--identity FILE|-] [--verify-key FILE] [--confirm TEXT] [--resume]")
+	fmt.Fprintln(e.Stderr, "                               [--release N] [--secrets] [--repo DIR] [--last LINE:HASH] [--last-worked TIME] [--skip-clickhouse REASON, with --resume]")
+	fmt.Fprintln(e.Stderr, "                               [--skip-end-test REASON, with --resume, when only https, compiler or hub of the end test fail]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore abort")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON]")
 	fmt.Fprintln(e.Stderr, "                                 [--identity FILE|-] [--verify-key FILE]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore phone TENANT | rotate-endpoint")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore cleanup")
-	fmt.Fprintln(e.Stderr, "       ctrlz-host restore rehearse --release FILE --root-hash HASH [--to TIME] [--here] [--identity FILE|-] [--verify-key FILE]")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host restore rehearse --release FILE --root-hash HASH [--root-file FILE] [--to TIME] [--here] [--identity FILE|-] [--verify-key FILE] [--repo DIR] [--last LINE:HASH]")
 	return ExitUsage
 }
 
@@ -169,10 +181,22 @@ func readIdentities(path string, stdin io.Reader) ([]age.Identity, error) {
 
 // restoreFlags is what the command line of `restore full` says.
 type restoreFlags struct {
-	target                       time.Time
-	flags                        []string
-	clickhouse, resume           bool
+	target                      time.Time
+	flags                       []string
+	clickhouse, resume, secrets bool
+	// skipCH is the reason of `--resume --skip-clickhouse REASON`, the way out of a step 9 that cannot finish (restore.SkipClickHouse).
+	skipCH string
+	// skipEndTest is the reason of `--resume --skip-end-test REASON`, the way out of an end test of step 10 that fails for a reason outside the restore.
+	skipEndTest                  string
 	identity, verifyKey, confirm string
+	// repo reads the catalog and the objects from DIR and never writes there (p7-admin-ops 9.6 step 4, 9.13 item 17).
+	repo string
+	// release is `--release N`: the kept release the restore runs under (9.6 step 4). A resume follows the one restore.json holds.
+	release string
+	// lastWorked is `--last-worked TIME`: when the operator says the server last worked, which 9.7 judges the newest recoverable state by.
+	lastWorked time.Time
+	// last is `--last LINE:HASH`: the chain is taken up to that line and no further (9.4).
+	last *catalog.Anchor
 }
 
 // parseRestoreFull returns nil and the exit code when the command line is refused.
@@ -180,9 +204,12 @@ func parseRestoreFull(e Env, args []string) (*restoreFlags, int) {
 	fs := flag.NewFlagSet("restore full", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	to := fs.String("to", "", "the point in time, RFC 3339 UTC")
-	release := fs.String("release", "", "a kept release (not built yet)")
+	release := fs.String("release", "", "a kept release to run the restore under (the version switch of step 4)")
 	ch := fs.Bool("clickhouse", false, "restore ClickHouse into empty tables")
-	secrets := fs.Bool("secrets", false, "put the secrets set in place of the live files (not built yet)")
+	secrets := fs.Bool("secrets", false, "put the secrets set in place of the live files")
+	lastWorked := fs.String("last-worked", "", "UTC time: when the server last worked (9.6 step 1)")
+	last := fs.String("last", "", "LINE:HASH, the newest catalog line the owner trusts; nothing after it is read")
+	repoDir := fs.String("repo", "", "read the catalog and the objects from DIR; nothing is written there")
 	idfile := fs.String("identity", "", "the owner's age identity file, - for standard input")
 	vkey := fs.String("verify-key", "", "the owner's verify.pub")
 	confirm := fs.String("confirm", "", "the time the plan printed, typed back")
@@ -191,15 +218,19 @@ func parseRestoreFull(e Env, args []string) (*restoreFlags, int) {
 	fs.Var(stale, "stale-facts", "REASON")
 	fs.Var(closing, "closing-only", "REASON")
 	fs.Var(undelete, "undelete", "REASON")
+	skip := &reasonFlag{name: "skip-clickhouse"}
+	fs.Var(skip, "skip-clickhouse", "REASON")
+	skipEnd := &reasonFlag{name: "skip-end-test"}
+	fs.Var(skipEnd, "skip-end-test", "REASON")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		}
 		return nil, restoreUsage(e)
 	}
-	if *release != "" || *secrets {
-		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: --release and --secrets: %v (the link move and the secrets set wait for a later group of package C1)\n", ErrNotBuilt)
-		return nil, ExitNotBuilt
+	if *release != "" && !releaseFlagOK(*release) {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --release is the name of a kept release, such as 1.4.2")
+		return nil, ExitUsage
 	}
 	var target time.Time
 	if *to != "" {
@@ -210,6 +241,14 @@ func parseRestoreFull(e Env, args []string) (*restoreFlags, int) {
 		}
 		target = t
 	}
+	if skip.set && !*resume {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --skip-clickhouse is given with --resume: it ends the ClickHouse step of a restore that is open")
+		return nil, ExitUsage
+	}
+	if skipEnd.set && !*resume {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --skip-end-test is given with --resume: it ends the end test of a restore that is open")
+		return nil, ExitUsage
+	}
 	var flags []string
 	for _, f := range []*reasonFlag{stale, closing, undelete} {
 		if f.set {
@@ -219,22 +258,79 @@ func parseRestoreFull(e Env, args []string) (*restoreFlags, int) {
 	if *ch {
 		flags = append(flags, "clickhouse")
 	}
-	return &restoreFlags{target: target, flags: flags, clickhouse: *ch, resume: *resume, identity: *idfile, verifyKey: *vkey, confirm: *confirm}, 0
+	if *secrets {
+		flags = append(flags, "secrets")
+	}
+	var worked time.Time
+	if *lastWorked != "" {
+		t, werr := time.Parse(catalog.TimeLayout, *lastWorked)
+		if werr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --last-worked is a UTC time such as 2026-12-01T10:00:00Z")
+			return nil, ExitUsage
+		}
+		worked = t
+	}
+	anchor, lerr := parseLast(*last)
+	if lerr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", lerr)
+		return nil, ExitUsage
+	}
+	if *repoDir != "" && (!filepath.IsAbs(*repoDir) || filepath.Clean(*repoDir) != *repoDir) {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --repo is an absolute directory path")
+		return nil, ExitUsage
+	}
+	return &restoreFlags{target: target, flags: flags, clickhouse: *ch, resume: *resume, skipCH: skip.reason, skipEndTest: skipEnd.reason, secrets: *secrets, release: *release, repo: *repoDir, last: anchor, lastWorked: worked, identity: *idfile, verifyKey: *vkey, confirm: *confirm}, 0
 }
 
 func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) int {
 	target, flags := rf.target, rf.flags
 
 	be, bd := e.backupEnv("restore full")
+	// --repo reads the catalog and the objects from DIR; the catalog writer of step 10 still writes the repository of this server (9.6 step 4).
+	serverRepo := bd.Paths.Repo
+	if rf.repo != "" {
+		if fi, err := os.Stat(rf.repo); err != nil || !fi.IsDir() {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --repo is not a directory")
+			return ExitUsage
+		}
+		be.Paths.Repo, bd.Paths.Repo = rf.repo, rf.repo
+	}
 	// The identity on standard input is read to its end, and a closing-only restore asks its two answers on the same stream: refused here, before
 	// anything is read or stops, since the run would reach step 8 with the old data moved and the base extracted and then find no answer
 	// (C1-r1-2). The flags of a resume are the ones restore.json holds.
 	fl := rf.flags
+	if rf.resume && rf.skipCH != "" {
+		partial, serr := restore.SkipClickHouse(restore.Path(bd.Paths.Ops), rf.skipCH)
+		if serr != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", serr)
+			return ExitFailed
+		}
+		if partial {
+			// The swap had begun: some tables hold the set and the others are empty or as the failed swap left them (R3-7). The set stays in the purge cutoff.
+			fmt.Fprintln(e.Stdout, "the ClickHouse step is skipped AFTER its swap began: the analytics tables are PART restored (some from the set, some empty), and the purge cutoff still reaches back to the time of the set. `restore full --resume` without --skip-clickhouse stages the set again")
+		} else {
+			fmt.Fprintln(e.Stdout, "the ClickHouse step is skipped: the set is not restored and the analytics purges are judged by the base alone")
+		}
+	}
+	if rf.resume && rf.skipEndTest != "" {
+		if serr := restore.SkipEndTest(restore.Path(bd.Paths.Ops), rf.skipEndTest); serr != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", serr)
+			return ExitFailed
+		}
+		fmt.Fprintln(e.Stdout, "the end test may fail at https, compiler or hub: the restore closes if only those fail, and the record says the test was skipped")
+	}
+	// last is the anchor the chain is read with: the one typed, or on a resume the one restore.json holds (F1 of the C1R review).
+	last := rf.last
 	if rf.resume {
 		if st, lerr := restore.Load(restore.Path(bd.Paths.Ops)); lerr == nil {
 			fl = st.Flags
-			if len(rf.flags) > 0 {
+			if len(rf.flags) > 0 || rf.release != "" {
 				fmt.Fprintln(e.Stdout, "--resume follows the flags that restore.json holds; the flags given now are ignored")
+			}
+			var aerr error
+			if last, aerr = resumeAnchor(st.Last, rf.last); aerr != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", aerr)
+				return ExitUsage
 			}
 		}
 	}
@@ -261,7 +357,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	}
 	// Every object that the plan reads is hashed again by Config.Start; here the chain and the objects that have a line are checked as
 	// `backup verify --all` does, so a tree with an object that has no line stops the restore before it starts.
-	rep, err := be.Verify(ctx, keys, nil, false)
+	rep, err := be.Verify(ctx, keys, last, false)
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		return ExitFailed
@@ -272,6 +368,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		}
 		return ExitFailed
 	}
+	sayAnchor(e.Stdout, last, rep)
 	lines := rep.Chain.Lines
 	getID := d.Identities
 	if getID == nil {
@@ -282,31 +379,22 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		return ExitFailed
 	}
-	w, err := be.CatalogWriter()
-	if err != nil {
-		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
-		return ExitFailed
-	}
-	host := d.host(be, bd, lines, e.Stdout)
+	// Everything that writes (the WAL drain of step 3, the catalog writer of step 10, the base and the record after it) goes to the server's own
+	// repository through serverBe; be reads from --repo and never writes there. The writer is opened when step 10 first needs it and never here:
+	// on a new server sign.key arrives in step 4, so opening it at the start would fail before step 1 (C1R-3, C1R-4).
+	serverBe := serverEnv(be, serverRepo)
+	host := d.host(serverBe, bd, lines, e.Stdout)
 	if rh, ok := host.(*restore.RealHost); ok {
 		rh.AuditVerify = func(ctx context.Context) (bool, error) { return be.AuditVerify(ctx, rep.Chain) }
-		// Wired whatever this command line says: RestoreOthers runs it only when restore.json holds the flag, and a resume has to follow the
-		// first run's flags, not its own (C1-r1-4).
-		rh.ClickHouse = func(ctx context.Context) error {
-			// The target is the one restore.json holds, so a resumed run restores the set of the same point.
-			var to time.Time
-			if st, err := restore.Load(restore.Path(bd.Paths.Ops)); err == nil && st.To != "" {
-				t, perr := time.Parse(catalog.TimeLayout, st.To)
-				if perr != nil {
-					return errors.New("restore.json holds a bad time")
-				}
-				to = t
-			}
-			return be.CHRestore(ctx, ids, lines, to)
-		}
+		// The ClickHouse set, the secrets objects and the release name are wired whatever this command line says (restore_secrets.go): a resume follows
+		// the flags that restore.json holds (C1-r1-4).
+		wireRestoreSeams(rh, be, bd, ids, lines)
+		wireReleaseSeams(rh, e, d.Release, bd)
 		rh.Ask = func(diffs []string) (string, string, error) { return askAnswers(e, diffs) }
 	}
-	cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Host: host, Identities: ids, Writer: w, Now: e.Now}
+	cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Host: host, Identities: ids, Now: e.Now,
+		OpenWriter: serverBe.CatalogWriter, ServerRepo: serverRepo, NewRunID: uuid.NewString, Last: formatLast(last), Out: e.Stdout, Release: rf.release}
+	started := e.Now()
 	in := restore.Inputs{Lines: lines, To: target, Exists: func(l catalog.Line) bool {
 		_, err := os.Lstat(filepath.Join(bd.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
 		return err == nil
@@ -317,6 +405,11 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 			return ExitFailed
+		}
+		// A restore that finished but was killed before its record leaves restore.json closed. Run would refuse it, and the failure record that followed
+		// would put a failed row beside a good restore: the resume only writes the record (R3-5).
+		if st.FinishedAt != "" {
+			return resumeFinished(ctx, e, cfg, serverBe)
 		}
 		if st.To != "" {
 			if in.To, err = time.Parse(catalog.TimeLayout, st.To); err != nil {
@@ -329,7 +422,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 			return ExitFailed
 		}
-		return finishRestore(ctx, e, cfg, p, lines)
+		return finishRestore(ctx, e, cfg, p, lines, serverBe, started, rf.repo)
 	}
 
 	p, err := restore.Choose(in)
@@ -337,7 +430,81 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		return ExitFailed
 	}
+	// A ClickHouse set so old that the purges since it can no longer be reopened is refused here, before anything stops (C1R-SEC-7).
+	if rf.clickhouse {
+		chl, cerr := restore.ChooseCHSet(lines, p.Target)
+		if cerr == nil {
+			// The age of the set is judged against the state the database is restored to, not against the older base it starts from (R2-7).
+			until := p.To
+			if !p.Target.IsZero() {
+				until = p.Target
+			}
+			if _, perr := time.Parse(catalog.TimeLayout, p.Base.StartTime); perr != nil {
+				cerr = errors.New("the base line has no start time, so the purges cannot be judged")
+			} else {
+				cerr = restore.CHSetFreshEnough(until, chl)
+			}
+		}
+		if cerr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", cerr)
+			return ExitFailed
+		}
+	}
+	// Step 1 for the version switch: every refusal of the switch is known now, before restore.json is written and before anything stops, so a release
+	// that is not kept, not signed, older than the base or below the floor costs nothing (9.6 step 1, the switch of step 4 asks the same again).
+	if rf.release != "" {
+		if err := cfg.CheckRelease(ctx, rf.release, p); err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: --release %s: %v\n", rf.release, err)
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: nothing was changed")
+			return ExitFailed
+		}
+	}
+	// Step 1 for the secrets set: before restore.json is written and before anything stops (9.6). The Compose file that names the secrets is the one of the
+	// release the restore runs under, which is N's when --release is given, and not the one in use that the link still names.
+	if rh, ok := host.(*restore.RealHost); ok {
+		if rf.release != "" {
+			opt := opsEnv(e).Paths.Opt
+			rh.Secrets.ReleaseDir = func() string { return filepath.Join(opt, "releases", rf.release) }
+		}
+		err := secretsPreflight(ctx, rh, rf, lines, ids, bd.Paths.Repo)
+		rh.Secrets.ReleaseDir = nil // from step 4 on the link has moved, and the placing follows it
+		if err != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", err)
+			return ExitFailed
+		}
+	}
 	printPlan(e, p, flags)
+	sayRelease(e, rf.release, p.Base.Release)
+	// An anchored run must not sign its restore line on top of lines the anchor left out: refused before restore.json is written (C1R-SEC-r1-3).
+	if last != nil {
+		if aerr := anchorRepoProblem(bd.Paths.Repo, serverRepo, rep.Chain.Ignored); aerr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", aerr)
+			return ExitFailed
+		}
+	}
+	// A restore to a time brings the facts back at step 8; without a database of this system to take them from it would run steps 3 to 7 and fail there with
+	// `restore abort` refused (C1R-R3-1). Refused here, with nothing changed.
+	if prob := factsSourceProblem(ctx, host, p); prob != "" {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", prob)
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: nothing was changed")
+		return ExitFailed
+	}
+	// The preflight of 9.6: disk, the clock and the time the operator types (stale facts). Nothing has stopped and restore.json is not written. The live
+	// database is the newest state only when it is this system's own (R6-1); memory is a warning here and a refusal at step 5 (C1R-SEC-r1-5).
+	pf := d.Preflight
+	if pf.LiveDatabase == nil {
+		pf.LiveDatabase = ownDatabaseOf(ctx, host)
+	}
+	if note := memoryNote(pf); note != "" {
+		fmt.Fprintln(e.Stdout, note)
+	}
+	if problems := preflightProblems(p, pf, e.Now(), rf.lastWorked, hasFlagPrefix(flags, "stale-facts")); len(problems) > 0 {
+		for _, pr := range problems {
+			fmt.Fprintln(e.Stderr, "preflight: "+pr)
+		}
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: nothing was changed")
+		return ExitFailed
+	}
 	want := planConfirm(p)
 	if rf.confirm != want {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: nothing was changed. To go on, run it again with --confirm %s\n", want)
@@ -347,7 +514,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		return ExitFailed
 	}
-	return finishRestore(ctx, e, cfg, p, lines)
+	return finishRestore(ctx, e, cfg, p, lines, serverBe, started, rf.repo)
 }
 
 // planConfirm is the text the operator types back: the point the restore goes to, so a command pasted from another day does not run.
@@ -371,13 +538,40 @@ func printPlan(e Env, p restore.Plan, flags []string) {
 	}
 }
 
-func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Plan, lines []catalog.Line) int {
+// sayRelease prints the release the restore runs under, with the plan (9.6 step 1: "print the window, the base, the data loss and the release").
+func sayRelease(e Env, rel, base string) {
+	if rel == "" {
+		fmt.Fprintf(e.Stdout, "runs under the release in use (the base was made under %s)\n", base)
+		return
+	}
+	fmt.Fprintf(e.Stdout, "runs under the kept release %s, which the link is moved to at step 4 (the base was made under %s)\n", rel, base)
+}
+
+// serverEnv is the Env of the server's own repository: a copy of be with Paths.Repo put back. be reads from --repo; every write of a restore (the
+// WAL drain, the catalog writer, the base and its line after the restore) goes through this one, so a read-only offline copy is never written (C1R-3).
+func serverEnv(be *backup.Env, serverRepo string) *backup.Env {
+	c := *be
+	c.Paths.Repo = serverRepo
+	return &c
+}
+
+// finishRestore runs the steps and then the record. be is the Env of the server's own repository, so the base after the restore and its line are
+// written there; repo is the --repo DIR the command read from, which restore.json does not hold, so a resume must be given it again.
+func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Plan, lines []catalog.Line, be *backup.Env, started time.Time, repo string) int {
 	if err := cfg.Run(ctx, p, lines); err != nil {
+		recordRestoreFailure(ctx, e, cfg, be, started, err)
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		fmt.Fprintln(e.Stderr, "the restore is recorded: fix the cause and run `restore full --resume`, or `restore abort` before the data moved")
+		if repo != "" {
+			fmt.Fprintln(e.Stderr, "give the same --repo DIR to --resume: restore.json does not keep it (the --last anchor it does)")
+		}
 		return ExitFailed
 	}
+	recordRestoreDone(ctx, e, cfg, be)
 	fmt.Fprintln(e.Stdout, "the restore is finished")
+	if st, err := restore.Load(restore.Path(cfg.Ops)); err == nil {
+		printRestoreSummary(e, st)
+	}
 	return ExitOK
 }
 
@@ -422,10 +616,34 @@ func restoreAbort(ctx context.Context, e Env, d RestoreDeps) int {
 // restoreCleanup removes the old data volume of a finished restore (9.6 step 3): now is the command, which removes it at once, and not now is
 // the nightly run, which removes what is past its seven days. The host lock is held by the caller, so no restore starts while it runs.
 func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
-	_, bd := e.backupEnv("restore cleanup")
-	var host restore.Host = &restore.RealHost{PGData: restore.DefaultPGData, Run: bd.Run, Ops: bd.Paths.Ops}
+	be, bd := e.backupEnv("restore cleanup")
+	pgdata := restore.DefaultPGData
+	if d.PGData != "" {
+		pgdata = d.PGData
+	}
+	rh := &restore.RealHost{PGData: pgdata, Run: bd.Run, Ops: bd.Paths.Ops}
+	var host restore.Host = rh
 	if d.Host != nil {
-		host = d.Host(nil, nil, e.Stdout)
+		host, rh = d.Host(nil, nil, e.Stdout), nil
+	}
+	// A rig that a killed rehearsal left is taken down by the scripts of the tree that made it, not by the installed release's, which a machine with no panel does
+	// not have (JNS3-2). It goes first, so the scratch sweep below runs with those scripts too. The tree holds the only script that can take the rig down on such a
+	// machine, and the rig holds the decrypted copy of the database and of the analytics, so the tree stays, with a word to the operator, until the rig is gone.
+	// SweepScratch's own teardown cannot decide this: its drop of the live extract schema fails on a machine with no database. A stage runs the same helper (JNS5-1).
+	rigLeft := false
+	if rh != nil {
+		if rerr := sweepStagedRig(ctx, rh, bd); rerr != nil {
+			rigLeft = true
+			switch {
+			case errors.Is(rerr, errStagedSeveralReleases):
+				// Rerunning cannot help here: nothing of this tree is ever removed by ctrlz-host (JN6-2).
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v; %s\n", rerr, severalReleasesHint(bd.Paths.Ops))
+			case errors.Is(rerr, errStagedRestoreOpen):
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v; run this command again after the restore has finished\n", rerr)
+			default:
+				fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v; run this command again\n", rerr)
+			}
+		}
 	}
 	cfg := restore.Config{Ops: bd.Paths.Ops, Host: host, Now: e.Now}
 	// What a killed `restore tenant` or rehearsal left (a plain recovered cluster and the live tenant_extract schema, which every base backup would
@@ -433,9 +651,22 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	if serr := restore.SweepScratch(ctx, bd.Paths.Ops, host); serr != nil && !errors.Is(serr, restore.ErrRestoreOpen) {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: scratch: %v\n", serr)
 	}
+	// The tree that a killed rehearsal of another release staged (rehearse_stage.go) is a whole release with its scripts: it goes with the rest, once its rig is
+	// gone. The host lock this command holds keeps a rehearsal from running meanwhile.
+	if !rigLeft { // otherwise the tree and the image tags it lists wait for the next run
+		if rerr := removeStagedRelease(ctx, e, bd); rerr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore cleanup: the staged release of a rehearsal was not all removed")
+		}
+	}
+	// The staged ClickHouse tables of a killed restore or rehearsal go too, unless a restore is open: its step 9 may be using the `__restore` set.
+	if open, _ := hostlock.RestoreOpen(restore.Path(bd.Paths.Ops)); !open {
+		if serr := be.SweepStagedCH(ctx); serr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore cleanup: the staged ClickHouse tables were not all dropped")
+		}
+	}
 	if !now {
 		// What a killed run left in plain text goes with the nightly run (13.4 item 4). A failure here is told and does not stop the rest.
-		if _, serr := restore.SweepBaseTars(restore.DefaultPGData); serr != nil {
+		if _, serr := restore.SweepBaseTars(pgdata); serr != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", serr)
 		}
 		if _, serr := restore.SweepStageFiles(bd.Paths.Ops, bd.Paths.CHBackups, e.Now(), restore.StageMaxAge); serr != nil {
@@ -454,6 +685,9 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	}
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", err)
+		return ExitFailed
+	}
+	if rigLeft {
 		return ExitFailed
 	}
 	if now && len(rep.Removed) == 0 {

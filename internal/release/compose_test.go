@@ -202,3 +202,57 @@ func TestArchiveTagsReadsTheOCILayout(t *testing.T) {
 		t.Errorf("%v %v", have, err)
 	}
 }
+
+// J4-D1: a machine with no panel has no compose.env, so the image of a service comes from the staged tree's own release.yml. Only a local tag of the release comes
+// back. Mutation: reading the image without the tag test lets a tree name the tag of another release, and without the shape test a digest or a variable through.
+// The images are assembled from pieces, so this file names no reference of its own (the image-pin lint reads the literals).
+func TestServiceImageTakesOnlyALocalTagOfTheRelease(t *testing.T) {
+	p, err := ImagePlan(realCompose(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rel = "2.0.0"
+	yml, err := RenderReleaseYML(p, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := func(body string) string {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "deploy", "compose"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "deploy", "compose", "release.yml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	dir := tree(string(yml))
+	for _, svc := range []string{"postgres", "clickhouse", "migrate", "worker"} {
+		want := p.ImageOf[svc] + ":" + rel
+		if got, err := ServiceImage(dir, svc, rel); err != nil || got != want {
+			t.Errorf("%s: %q %v, want %q", svc, got, err, want)
+		}
+	}
+	svc := "postgres"
+	one := func(image string) string { return "services:\n  " + svc + ":\n    image: " + image + "\n" }
+	own := p.ImageOf[svc]
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for name, c := range map[string]struct{ body, svc, tag string }{
+		"another tag":    {string(yml), svc, "2.0.1"},
+		"a missing one":  {string(yml), "nosuch", rel},
+		"a digest":       {one(own + ":" + rel + digest), svc, rel},
+		"a variable":     {one("${PG:-" + own + ":" + rel + "}"), svc, rel},
+		"another repo":   {one("docker.io/library/" + svc + ":" + rel), svc, rel},
+		"not ctrlz/":     {one("evil/" + svc + ":" + rel), svc, rel},
+		"an odd service": {string(yml), "../" + svc, rel},
+		"an odd tag":     {string(yml), svc, rel + " --privileged"},
+		"not yaml":       {"services: [", svc, rel},
+	} {
+		if got, err := ServiceImage(tree(c.body), c.svc, c.tag); err == nil {
+			t.Errorf("%s: %q was taken", name, got)
+		}
+	}
+	if _, err := ServiceImage(t.TempDir(), svc, rel); err == nil {
+		t.Error("a tree with no release.yml was read")
+	}
+}

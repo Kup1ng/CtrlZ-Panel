@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -74,9 +75,9 @@ func newPanelFixture(t *testing.T) *panelFixture {
 		return p
 	}
 	return &panelFixture{k: k, o: PanelInputs{
-		Repo: repo, Units: units, HostTool: write("ctrlz-host", "elf"), Images: imagesFor(t, plan, "2026.12.1", ""),
+		Repo: repo, Units: units, HostTool: write("ctrlz-host", "elf"), Images: imagesFor(t, plan, "26.12.1", ""),
 		Debs: debs, Sources: reg, Bundles: bundles, Notices: write("THIRD_PARTY_NOTICES", "notices"),
-		Info:     ReleaseInfo{Release: "2026.12.1", MinFrom: "2026.11.0", Secrets: []string{"acme_key"}, KeyDomains: []string{}, MinFreeGiB: 10},
+		Info:     ReleaseInfo{Release: "26.12.1", MinFrom: "26.11.0", Secrets: []string{"acme_key"}, KeyDomains: []string{}, MinFreeGiB: 10},
 		RootPath: k.rootPath, Out: filepath.Join(t.TempDir(), "panel"), Now: testNow.Unix(),
 	}}
 }
@@ -87,7 +88,7 @@ func TestBuildPanelTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Kind != signv1.Kind_KIND_PANEL || m.Tag != "2026.12.1" || m.ExpiresAt-m.CreatedAt != 365*86400 {
+	if m.Kind != signv1.Kind_KIND_PANEL || m.Tag != "26.12.1" || m.ExpiresAt-m.CreatedAt != 365*86400 {
 		t.Fatalf("manifest header %+v", m)
 	}
 	have := map[string]bool{}
@@ -98,7 +99,7 @@ func TestBuildPanelTree(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"release.json", "release.yml", "host/ctrlz", "THIRD_PARTY_NOTICES", "deploy/compose/docker-compose.yml",
-		"host/units/ctrlz-firewall.path", "host/units/docker.service.d/ctrlz-firewall.conf", "scripts/gen-secrets.sh",
+		"host/units/ctrlz-firewall.path", "host/units/docker.service.d/ctrlz-firewall.conf", "scripts/gen-secrets.sh", "scripts/host-backup.sh", "scripts/host-rehearsal.sh",
 		"internal/ratelimit/lua/take.lua", "migrations/postgres/bootstrap/repair.sh", "debs/docker-ce_1_amd64.deb"} {
 		if !have[p] {
 			t.Errorf("%s is not in the tree", p)
@@ -124,7 +125,7 @@ func TestBuildPanelTree(t *testing.T) {
 	if err := json.Unmarshal(raw, &ri); err != nil {
 		t.Fatal(err)
 	}
-	if ri.Release != "2026.12.1" || ri.NodeVersion != 202612041200 || ri.MinFrom != "2026.11.0" || ri.MinFreeGiB != 10 {
+	if ri.Release != "26.12.1" || ri.NodeVersion != 202612041200 || ri.MinFrom != "26.11.0" || ri.MinFreeGiB != 10 {
 		t.Errorf("release.json %+v", ri)
 	}
 	// Signed by the root keys and packed, it reads back as a panel bundle.
@@ -223,7 +224,7 @@ func TestBuildPanelRefusals(t *testing.T) {
 		"no registry": func(t *testing.T, f *panelFixture) { f.o.Sources = nil },
 		"an archive of an older release left in images/": func(t *testing.T, f *panelFixture) {
 			plan, _ := ImagePlan(realCompose(t))
-			old := imagesFor(t, plan, "2026.11.1", "")
+			old := imagesFor(t, plan, "26.11.1", "")
 			b, err := os.ReadFile(filepath.Join(old, "ctrlz_postgres.tar"))
 			if err != nil {
 				t.Fatal(err)
@@ -529,10 +530,10 @@ func TestReleaseJSONCodeIsTheHighestMigrationOfTheTree(t *testing.T) {
 func TestReleaseInfoCodeIsANumberInTheFile(t *testing.T) {
 	dir := t.TempDir()
 	for body, ok := range map[string]bool{
-		`{"release":"2026.12.1","min_free_gib":10,"code":140}`:   true,
-		`{"release":"2026.12.1","min_free_gib":10}`:              true,
-		`{"release":"2026.12.1","min_free_gib":10,"code":"abc"}`: false,
-		`{"release":"2026.12.1","min_free_gib":10,"code":"9"}`:   false,
+		`{"release":"26.12.1","min_free_gib":10,"code":140}`:   true,
+		`{"release":"26.12.1","min_free_gib":10}`:              true,
+		`{"release":"26.12.1","min_free_gib":10,"code":"abc"}`: false,
+		`{"release":"26.12.1","min_free_gib":10,"code":"9"}`:   false,
 	} {
 		p := filepath.Join(dir, "r.json")
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
@@ -540,6 +541,50 @@ func TestReleaseInfoCodeIsANumberInTheFile(t *testing.T) {
 		}
 		if _, err := LoadReleaseInfo(p); (err == nil) != ok {
 			t.Errorf("%s: err %v, want ok=%v", body, err, ok)
+		}
+	}
+}
+
+// TestEveryHostScriptTheCodeNamesIsShipped is R3-1: restore/rehearsalrig.go ran `sh /opt/ctrlz/current/scripts/host-rehearsal.sh` while the release
+// did not carry that file, so every rehearsal verb and the nightly cleanup failed on a real server. Every non-test Go file that names a
+// scripts/host-*.sh must name one that hostScripts ships, and every host-*.sh of scripts/ must be shipped too.
+func TestEveryHostScriptTheCodeNamesIsShipped(t *testing.T) {
+	shipped := map[string]bool{}
+	for _, s := range hostScripts() {
+		shipped[s] = true
+	}
+	named := regexp.MustCompile(`scripts/(host-[a-z-]+\.sh)`)
+	root := filepath.Join("..", "..")
+	found := 0
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(p string, e os.DirEntry, werr error) error {
+		if werr != nil || e.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return werr
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, m := range named.FindAllSubmatch(b, -1) {
+			found++
+			if !shipped[string(m[1])] {
+				t.Errorf("%s names scripts/%s, which hostScripts does not ship", p, m[1])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == 0 {
+		t.Fatal("the walk found no script name: the test looks at the wrong directory")
+	}
+	on, err := filepath.Glob(filepath.Join(root, "scripts", "host-*.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range on {
+		if !shipped[filepath.Base(f)] {
+			t.Errorf("%s is a host script that the release does not ship", f)
 		}
 	}
 }

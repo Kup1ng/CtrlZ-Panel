@@ -3,6 +3,7 @@ package admincli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -553,26 +554,47 @@ func runRekeyUser(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
+// auditNoteArgs are the values of every flag of audit-note. They are registered in one place (registerAuditNote), and a test parses the line of each
+// action through it with no database: a name registered twice makes the flag set panic, which stopped every audit-note until the one --to was shared.
+type auditNoteArgs struct {
+	domain, oldPrint, newPrint, tenant *string
+	keyNo                              *int
+	rf                                 *restoreNote
+	un                                 *upgradeNote
+}
+
+func registerAuditNote(fs *flag.FlagSet) *auditNoteArgs {
+	a := &auditNoteArgs{
+		domain:   fs.String("domain", "", "the key domain"),
+		keyNo:    fs.Int("key-number", 0, "the key number that was added or lost"),
+		oldPrint: fs.String("old", "", "backup.recipients: the fingerprint of the earlier set"),
+		newPrint: fs.String("new", "", "backup.recipients: the fingerprint of the set now"),
+		tenant:   fs.String("tenant", "", "user.unlock, tenant.restore, user.phone_settled: the account's id"),
+	}
+	a.rf = restoreNoteFlags(fs)
+	a.un = upgradeNoteFlags(fs, a.rf.to)
+	return a
+}
+
 // runAuditNote is `ctrlz-admin audit-note <action>`: the audit row for a
 // rotation or a loss, which happens partly on the host (8.4 step 5), and the
 // two notes of package B6 (a change of the backup recipients, an unlock).
 func runAuditNote(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "audit-note")
-	domain := fs.String("domain", "", "the key domain")
-	keyNo := fs.Int("key-number", 0, "the key number that was added or lost")
-	oldPrint := fs.String("old", "", "backup.recipients: the fingerprint of the earlier set")
-	newPrint := fs.String("new", "", "backup.recipients: the fingerprint of the set now")
-	tenant := fs.String("tenant", "", "user.unlock, tenant.restore, user.phone_settled: the account's id")
-	rf := restoreNoteFlags(fs)
+	a := registerAuditNote(fs)
+	domain, keyNo, oldPrint, newPrint, tenant, rf, un := a.domain, a.keyNo, a.oldPrint, a.newPrint, a.tenant, a.rf, a.un
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients, user.unlock, system.restore, tenant.restore or user.phone_settled")
+		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients, user.unlock, system.restore, tenant.restore, user.phone_settled, release.upgraded, release.rolled_back or os.upgraded")
 	}
 	if pos[0] == "system.restore" || pos[0] == "tenant.restore" || pos[0] == "user.phone_settled" {
 		return runRestoreNote(ctx, env, pos[0], *tenant, rf)
+	}
+	if isUpgradeNote(pos[0]) {
+		return runUpgradeNote(ctx, env, pos[0], un)
 	}
 	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" || pos[0] == "key.policy_rotated" || pos[0] == "key.backup_rotated" {
 		return runHostNote(ctx, env, pos[0], *oldPrint, *newPrint, *tenant)

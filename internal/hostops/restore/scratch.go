@@ -96,12 +96,9 @@ func (h *RealHost) ScratchStart(ctx context.Context) error {
 	if !h.isScratch() {
 		return errors.New("restore: not a scratch host")
 	}
-	image, err := h.verb(ctx, "pg-image")
+	image, err := h.postgresImage(ctx)
 	if err != nil {
 		return err
-	}
-	if !imageRe.MatchString(image) {
-		return errors.New("the postgres image name is not a plain name")
 	}
 	_, err = h.verb(ctx, "scratch-start", h.withName(image, h.PGData)...)
 	return err
@@ -109,7 +106,7 @@ func (h *RealHost) ScratchStart(ctx context.Context) error {
 
 // ScratchRun runs a script in the scratch database as its superuser.
 func (h *RealHost) ScratchRun(ctx context.Context, script string) (string, error) {
-	out, err := h.Run.RunStdin(ctx, strings.NewReader(script), "sh", append([]string{h.script(), "scratch-psql"}, h.withName()...)...)
+	out, err := hostops.RunStdinFacts(ctx, h.Run, strings.NewReader(script), "sh", append([]string{h.script(), "scratch-psql"}, h.withName()...)...)
 	if err != nil {
 		return "", fmt.Errorf("the scratch script failed (%d)", hostops.ExitCode(err))
 	}
@@ -201,10 +198,11 @@ const ExtractSchema = "tenant_extract"
 // container and the feed belong to an open one. Every part is tried, and the first failures are returned together.
 func (h *RealHost) SweepScratch(ctx context.Context) error {
 	var errs []error
-	for _, s := range []*RealHost{h.ForScratch(), h.ForRehearsal()} {
-		if err := s.ScratchStop(ctx); err != nil {
-			errs = append(errs, err)
-		}
+	if err := h.ForScratch().ScratchStop(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if err := h.SweepRehearsal(ctx); err != nil {
+		errs = append(errs, err)
 	}
 	if _, err := h.psql().RunScript(ctx, "DROP SCHEMA IF EXISTS "+ExtractSchema+" CASCADE;\n"); err != nil {
 		errs = append(errs, err)

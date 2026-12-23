@@ -208,6 +208,7 @@ table schedule_windows DELETE
 table schedule_windows INSERT
 table schedule_windows SELECT
 table schedule_windows UPDATE
+table schema_compat SELECT
 table sessions DELETE
 table sessions INSERT
 table sessions SELECT

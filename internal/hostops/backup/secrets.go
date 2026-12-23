@@ -61,11 +61,17 @@ type secretFile struct {
 // secretsList names the files of the set in the order they are written. A link, a device, a pipe and a directory are skipped and
 // counted: following a link from a directory the services may write would read whatever it points at as root.
 func (p Paths) secretsList() (files []secretFile, skipped int, err error) {
+	var total int64
 	add := func(entry, path string, st fs.FileInfo) error {
 		if st.Size() > MaxSecretFile {
 			return fmt.Errorf("%w: %s is over %d bytes", ErrSecretsTooBig, filepath.Base(path), MaxSecretFile)
 		}
 		if len(files) >= MaxSecretFiles {
+			return ErrSecretsTooBig
+		}
+		// The restore opens a set into at most MaxSecretsPlain bytes (secretsopen.go), tar headers included: a set the backup made must open.
+		total += st.Size() + 1024
+		if total > MaxSecretsPlain/2 {
 			return ErrSecretsTooBig
 		}
 		files = append(files, secretFile{entry: entry, path: path, size: st.Size()})

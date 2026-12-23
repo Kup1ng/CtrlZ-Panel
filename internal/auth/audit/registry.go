@@ -47,6 +47,7 @@ func AdminEvents() []AdminEvent {
 		ClaimSuspend{}, ClaimLift{},
 		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
 		TenantRestore{}, SystemRestore{}, UserPhoneSettled{},
+		ReleaseUpgraded{}, ReleaseRolledBack{}, OSUpgraded{},
 		PlanCreate{}, PlanUpdate{}, PlanDefault{}, PlanDelete{}, TenantPlanChange{}, TenantCapsChange{},
 		AnnouncementCreate{}, AnnouncementUpdate{}, AnnouncementCancel{}, MaintenanceChange{}, FeedbackStatus{}, FeedbackReply{},
 	}...)

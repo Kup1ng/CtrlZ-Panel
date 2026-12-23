@@ -37,6 +37,7 @@ func registeredGrammarHelpers() map[string]string {
 		"ValidDomain":           "keyring: the domain list of the key ring (8.1)",
 		"hostGrammar":           "audit: the grammar of a relying-party id, which cannot spell a phone number or a code",
 		"recipientPrintGrammar": "audit: eight lower-case hex characters, a prefix of a recipient hash (at most eight digits, so it cannot spell a phone number)",
+		"releaseGrammar":        "audit: two or three numbers of one to three digits joined by dots (26.12.0), at most nine digits and two dots, so it cannot spell a phone number; and the name none, an equality against a constant",
 		"nodeNameGrammar":       "audit: the grammar of a node name (ASCII letters, digits and a few marks, few digits), which cannot spell a phone number",
 		"nodeAddrGrammar":       "audit: an IP address with no zone, which a phone number or a token does not parse as",
 		"xrayTagGrammar":        "audit: the tag of an Xray config (lower case letters, digits and hyphens, few digits), which cannot spell a phone number",

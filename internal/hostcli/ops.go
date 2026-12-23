@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostexec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -24,8 +25,14 @@ import (
 // opsEnv fills the real seams. It reads nothing until a seam is called.
 func opsEnv(e Env) hostops.InstallEnv {
 	o := e.Ops
+	realHost := o.Run == nil
 	if o.Run == nil {
 		o.Run = hostexec.Runner{}
+	}
+	// The install records its run through the admin container. Only the real host does: a test that gives its own Run counts the programs
+	// it is asked to start and gives its own recorder when it wants one.
+	if o.Rec == nil && realHost {
+		o.Rec = backup.AdminRecorder{Run: o.Run, Pending: backup.DefaultPaths().Ops + "/pending"}
 	}
 	if o.Compose == nil {
 		o.Compose = hostexec.Compose{Run: o.Run}

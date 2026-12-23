@@ -81,3 +81,26 @@ func TestRestoreReasonHoldsEveryAdminReason(t *testing.T) {
 		t.Error("HashPrint.Valid is not eight lower-case hex characters or none")
 	}
 }
+
+// The row of `restore full` holds whether secrets were put in place and how many key lines came back, as a flag and a number (9.12). Fails when a
+// field is dropped from the row.
+func TestSystemRestoreCarriesSecretsAndKeyLines(t *testing.T) {
+	b, err := marshalParams(SystemRestore{StaleFacts: "none", ClosingOnly: "none", Undelete: "none", CutHead: HashPrintNone, Secrets: true, KeyLines: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"secrets":true`) || !strings.Contains(string(b), `"key_lines":2`) {
+		t.Fatalf("%s", b)
+	}
+}
+
+// A skipped ClickHouse step is a boolean of the row (R3-7).
+func TestSystemRestoreCarriesTheSkip(t *testing.T) {
+	b, err := marshalParams(SystemRestore{StaleFacts: "none", ClosingOnly: "none", Undelete: "none", CutHead: HashPrintNone, SkipClickHouse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"skip_clickhouse":true`) {
+		t.Fatalf("%s", b)
+	}
+}

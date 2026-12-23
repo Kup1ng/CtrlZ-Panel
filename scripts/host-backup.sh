@@ -37,6 +37,8 @@
 #   bootstrap-repair          migrations/postgres/bootstrap/repair.sh in the container (9.6 step 7)
 #   migrate                   compose run --rm migrate (9.6 step 7)
 #   ch-up                     start clickhouse and wait until it is healthy (9.6 step 9)
+#   migrate-analytics         compose run --rm --no-deps migrate-analytics: the ClickHouse migrations, so that a new server's empty ClickHouse has the
+#                             ctrlz tables that the staged restore compares with (9.6 step 9); a ClickHouse that has them is left as it is
 #
 # The postgres container is the compose service `postgres`; the staging directory is mounted in it at /backup-staging (package B0).
 set -eu
@@ -170,6 +172,9 @@ case "$verb" in
     ;;
   ch-up)
     compose up -d --no-deps --wait --wait-timeout 300 clickhouse
+    ;;
+  migrate-analytics)
+    compose run --rm --no-deps migrate-analytics
     ;;
   *)
     echo "host-backup: unknown verb" >&2

@@ -295,6 +295,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 	step(stageRequests, e.requests)
 	step(stageCatalog, e.steppers)
 	step(stageInbox, e.inbox)
+	// The host's runs come first: the mirror hint of a try is compared with the version the panel runs now, and a try that follows an upgrade
+	// must not see the release before it.
+	step(stageClasses, e.hostClasses)
 	step(stageClasses, e.classes)
 	step(stageHouse, e.housekeeping)
 	step(stageAlerts, e.alerts)

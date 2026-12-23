@@ -45,13 +45,20 @@ type NodeUpgradeRow struct {
 	OpenQuarantine int
 	DNSWithdrawn   bool
 	DNSHold        bool
+	// GlobalRole is "primary" or "fallback" for a node of the global pair and "" for any other: `ctrlz upgrade` raises the fallback first and
+	// the primary last (p7-admin-ops 10.9 item 4), so the half that serves the global names is restarted while its partner answers.
+	GlobalRole string
 }
 
 const qNodeUpgradeRows = `SELECT n.id, n.slot, n.name, n.status, n.target_version, n.target_set_at, n.last_heartbeat_at, n.version_info, n.applied_seq,
   (SELECT COALESCE(max(l.seq), 0) FROM ctrlz.config_log l),
   (SELECT count(*) FROM ctrlz.node_quarantine q WHERE q.node_id = n.id AND q.cleared_at IS NULL),
-  n.dns_withdrawn, n.dns_hold
-FROM ctrlz.nodes n ORDER BY n.slot, n.id`
+  n.dns_withdrawn, n.dns_hold,
+  CASE WHEN p.primary_node_id = n.id THEN 'primary' WHEN p.fallback_node_id = n.id THEN 'fallback' ELSE '' END
+FROM ctrlz.nodes n
+LEFT JOIN ctrlz.public_settings ps ON true
+LEFT JOIN ctrlz.node_pairs p ON p.id = ps.global_pair_id
+ORDER BY n.slot, n.id`
 
 // NodeUpgradeRows lists every node, in slot order. At most four exist (D25), so the read is not paged.
 func (g GlobalTx) NodeUpgradeRows() ([]NodeUpgradeRow, error) {
@@ -66,7 +73,7 @@ func (g GlobalTx) NodeUpgradeRows() ([]NodeUpgradeRow, error) {
 		var slot int16
 		var quarantine int64
 		if err := rows.Scan(&r.ID, &slot, &r.Name, &r.Status, &r.TargetVersion, &r.TargetSetAt, &r.LastHeartbeatAt, &r.VersionInfo, &r.AppliedSeq,
-			&r.Head, &quarantine, &r.DNSWithdrawn, &r.DNSHold); err != nil {
+			&r.Head, &quarantine, &r.DNSWithdrawn, &r.DNSHold, &r.GlobalRole); err != nil {
 			return nil, sanitize(err)
 		}
 		r.Slot, r.OpenQuarantine = int(slot), int(quarantine)

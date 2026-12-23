@@ -47,6 +47,7 @@ func Run(ctx context.Context, role Role, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+	cfg.codeCheck = codeCheck(log)
 	if role == RoleMigrate {
 		return runMigrate(ctx, cfg, log)
 	}

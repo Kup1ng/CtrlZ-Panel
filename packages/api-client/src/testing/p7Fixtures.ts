@@ -269,19 +269,74 @@ export function backupFixture(over: Partial<BackupView> = {}): BackupView {
   };
 }
 
+/** What GET /ops/upgrade answers from the rows of the host tool (internal/adminapi/routes_ops_upgrade.go): the release is a dotted name, a node's version and target are bundle numbers, a node that reported no upgrade is idle, the commands are the lines of 10.7. */
+export const UPGRADE_NODE_A = "00000000-0000-4000-8000-0000000d0001";
+export const UPGRADE_NODE_B = "00000000-0000-4000-8000-0000000d0002";
+
 export function upgradeFixture(over: Partial<UpgradeView> = {}): UpgradeView {
   return {
     state: "up_to_date",
-    release: "2026.12.1",
+    release: "26.12.0",
     staged: [],
-    schema_number: 138,
-    min_code: 138,
+    schema_number: 178,
+    min_code: 178,
     nodes: [
-      {node_id: "00000000-0000-4000-8000-0000000d0001", name: "tehran-1", version: "2026.12.1", state: "ok", heartbeat_age_s: 6},
-      {node_id: "00000000-0000-4000-8000-0000000d0002", name: "tehran-2", version: "2026.12.1", state: "ok", heartbeat_age_s: 9},
+      {node_id: UPGRADE_NODE_A, name: "tehran-1", version: "42", target: "42", state: "ok", heartbeat_age_s: 6},
+      {node_id: UPGRADE_NODE_B, name: "tehran-2", version: "42", state: "idle", heartbeat_age_s: 9},
     ],
     rollback_open: true,
-    commands: ["sudo ctrlz upgrade <bundle>", "sudo ctrlz rollback"],
+    commands: ["sudo ctrlz upgrade FILE", "sudo ctrlz upgrade --nodes-only FILE", "sudo ctrlz rollback", "sudo ctrlz os upgrade FILE"],
     ...over,
   };
+}
+
+/** A run stopped at the second node: the first one is on the target, the second answered with an error word and stays where it was. */
+export function upgradeStoppedFixture(): UpgradeView {
+  return upgradeFixture({
+    state: "stopped_at_node",
+    staged: ["26.12.1"],
+    nodes: [
+      {node_id: UPGRADE_NODE_A, name: "tehran-1", version: "43", target: "43", state: "ok", heartbeat_age_s: 5},
+      {node_id: UPGRADE_NODE_B, name: "tehran-2", version: "42", target: "43", state: "rolled_back", error: "bundle_rolled_back", heartbeat_age_s: 8},
+    ],
+    last_run: {
+      id: "b0000000-0000-4000-8000-0000000000f1",
+      kind: "upgrade",
+      state: "failed",
+      started_at: "2026-12-12T04:00:00Z",
+      finished_at: "2026-12-12T04:20:00Z",
+      version: "26.12.1",
+      steps: [
+        {name: "preflight", state: "ok"},
+        {name: "backup", state: "ok"},
+        {name: "nodes", state: "failed"},
+      ],
+    },
+  });
+}
+
+/** The way back closed because the schema moved past what the earlier release reads: the page shows the restore line instead of the rollback. */
+export function upgradeClosedFixture(): UpgradeView {
+  return upgradeFixture({
+    state: "rollback_closed",
+    rollback_open: false,
+    rollback_closed_reason: "min_code",
+    min_code: 179,
+    schema_number: 179,
+    commands: [
+      "sudo ctrlz upgrade FILE",
+      "sudo ctrlz upgrade --nodes-only FILE",
+      "sudo ctrlz restore full --release 26.11.0 --to 2026-12-12T03:59:59Z",
+      "sudo ctrlz os upgrade FILE",
+    ],
+    last_run: {
+      id: "b0000000-0000-4000-8000-0000000000f2",
+      kind: "upgrade",
+      state: "ok",
+      started_at: "2026-12-12T04:00:00Z",
+      finished_at: "2026-12-12T04:30:00Z",
+      version: "26.12.0",
+      steps: ["preflight", "backup", "nodes", "host", "stack", "health", "finish"].map((name) => ({name, state: "ok" as const})),
+    },
+  });
 }

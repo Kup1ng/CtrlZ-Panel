@@ -42,7 +42,14 @@ func (h *RealHost) NoteRestore(ctx context.Context, st State) error {
 			args = append(args, "--"+name, reason)
 		case "clickhouse":
 			args = append(args, "--clickhouse", "yes")
+		case "skip-clickhouse":
+			args = append(args, "--skip-clickhouse", "yes")
+		case "secrets":
+			args = append(args, "--secrets", "yes")
 		}
+	}
+	if st.KeyLines > 0 {
+		args = append(args, "--key-lines", strconv.Itoa(st.KeyLines))
 	}
 	stopped, err := time.Parse(catalog.TimeLayout, st.StoppedAt)
 	if err != nil {
@@ -148,4 +155,27 @@ func countLeft(left []string, tenant string, chunk []string) int {
 		}
 	}
 	return n
+}
+
+// panelUnit is the unit that `install --restore` writes and leaves disabled (P6 9.3).
+const panelUnit = "ctrlz-panel.service"
+
+// EnablePanelUnit is the last part of step 10 (9.6): a unit that is `disabled` is enabled, so the next reboot brings the panel up. `enabled` and a unit the
+// release does not have (`not-found`), a masked one or a static one are left as they are and said so; the owner masked or removed it, and a restore does not
+// undo that. Nothing about the unit is a secret.
+func (h *RealHost) EnablePanelUnit(ctx context.Context) error {
+	out, _ := h.Run.Run(ctx, "systemctl", "is-enabled", panelUnit) // exits 1 for `disabled`; the word is what counts
+	switch state := strings.TrimSpace(string(out)); state {
+	case "enabled", "enabled-runtime":
+		return nil
+	case "disabled":
+		if _, err := h.Run.Run(ctx, "systemctl", "enable", panelUnit); err != nil {
+			return fmt.Errorf("systemctl enable failed (%d)", hostops.ExitCode(err))
+		}
+		h.say("%s was disabled by install --restore and is enabled now", panelUnit)
+		return nil
+	default:
+		h.say("%s is %q, so it was not enabled: enable it by hand when the panel should start on boot", panelUnit, state)
+		return nil
+	}
 }

@@ -82,6 +82,9 @@ type Env struct {
 
 	// Backup are the seams of the backup commands of package A5 (p7-admin-ops 9); the zero value is the real host.
 	Backup BackupDeps
+
+	// Upgrade are the seams of `upgrade` and `rollback` (p7-admin-ops 10.9); the zero value is the real host.
+	Upgrade UpgradeDeps
 }
 
 func (e Env) withDefaults() Env {
@@ -134,15 +137,17 @@ func commands() map[string]handler {
 		"restore-closed": runRestoreClosed,
 		"doctor":         runDoctor,
 		"status":         runStatus,
-		// A5 and C1: the backup (p7-admin-ops 9.2 to 9.5) and the restore (9.6 to 9.10). The parts of `restore` that C1 left for a later
-		// group (--release, --secrets, the rehearsal of a bare machine) answer ExitNotBuilt from inside runRestore, not from this table.
+		// A5 and C1: the backup (p7-admin-ops 9.2 to 9.5) and the restore (9.6 to 9.10), `restore full --release` and the rehearsal of another release included (join of C1R and C3).
 		"backup":  runBackup,
 		"restore": runRestore,
 		// B6: the host's wrapper of the console act of 5.8.
 		"unlock-user": runUnlockUser,
-		// bundle verify and bundle import are the import of 6.2 (bundle.go); os upgrade is the os part of 7.3 on the panel host and is not built.
+		// bundle verify and bundle import are the import of 6.2 (bundle.go); os upgrade is the os part of 7.3 on the panel host (osupgrade.go).
 		"bundle": runBundle,
-		"os":     notBuilt("os", "P7"),
+		"os":     runOS,
+		// C3: the release upgrade and its way back (p7-admin-ops 10.9 items 4 and 5; upgrade.go).
+		"upgrade":  runUpgrade,
+		"rollback": runRollback,
 	}
 }
 
@@ -175,7 +180,8 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|nightly | status | verify | init | recipients | keygen | pull")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse (restore alone lists the flags)")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host os   (not built yet)")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | rollback [--yes]")
 	return ExitUsage
 }
 

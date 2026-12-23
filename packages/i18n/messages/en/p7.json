@@ -789,7 +789,15 @@
       "title": "Rollback",
       "text": "Whether the earlier release can still be put back.",
       "open": "A rollback is possible.",
-      "closed": "A rollback is closed."
+      "closed": "A rollback is closed.",
+      "reasons": {
+        "no_previous": "No earlier release is kept on this server.",
+        "not_kept": "The earlier release is no longer on disk.",
+        "min_code": "The schema has moved on: the earlier release cannot read it. Only a restore from the backups goes back, and the restore line below shows it.",
+        "below_min_version": "The earlier release is older than the oldest version this server may run.",
+        "below_nodes": "The nodes already run a newer node bundle than this release carries. Going back further would put the panel more than one release below them, so only a newer release helps.",
+        "restore_open": "A restore is open, so nothing else may change the release."
+      }
     },
     "nodes": {
       "title": "Nodes",
@@ -801,7 +809,7 @@
         "target": "Target",
         "state": "State"
       },
-      "behind": "not the release in use",
+      "behind": "below its target",
       "state": {
         "idle": "Idle",
         "requested": "Requested",
@@ -829,6 +837,15 @@
         "failed": "Failed"
       },
       "stepsOf": "{done} of {total} steps done",
+      "steps": {
+        "preflight": "Checks before the start",
+        "backup": "Fresh backups",
+        "nodes": "The nodes, one at a time",
+        "host": "The new release on the host",
+        "stack": "The services restarted",
+        "health": "The health checks",
+        "finish": "The last bookkeeping"
+      },
       "stepState": {
         "pending": "waiting",
         "running": "running",

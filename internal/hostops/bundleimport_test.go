@@ -593,3 +593,46 @@ func TestBundleImportRefusesWithoutRoomBeforeCopying(t *testing.T) {
 		})
 	}
 }
+
+// A bundle that the worker takes after a few polls is waited for, with the defaults that a caller who left Wait and PollEvery at zero gets
+// (ten minutes, five seconds): without them the one read finds no row and the run judges the bundle that was there before (C3-R1-2).
+// Mutation: removing withDefaults from Run makes the first assertion see "not taken".
+func TestBundleStepWaitsForARowThatAppearsAfterSomePolls(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "node-7.ctrlz"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	reads := 0
+	c := composeFunc(func(verb string, args ...string) ([]byte, error) {
+		reads++
+		if reads <= 5 {
+			return []byte(`[{"kind":"node","version":5,"state":"active"}]`), nil
+		}
+		return []byte(`[{"kind":"node","version":5,"state":"active"},{"kind":"node","version":7,"state":"staged"}]`), nil
+	})
+	var said []string
+	b := BundleStep{Compose: c, Import: func(context.Context, string) error { return nil },
+		Now: func() time.Time { return now }, Sleep: func(d time.Duration) { now = now.Add(d) },
+		Say: func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) }}
+	if code := b.Run(context.Background(), dir, "node"); code != InstallOK {
+		t.Fatalf("exit %d", code)
+	}
+	if !b.nodeBundleHeld(context.Background(), 7) || b.nodeBundleHeld(context.Background(), 8) {
+		t.Error("nodeBundleHeld does not tell version 7 from 8")
+	}
+	for _, l := range said {
+		if strings.Contains(l, "not taken") {
+			t.Errorf("the wait gave up: %v", said)
+		}
+	}
+	if now.Sub(time.Unix(1000, 0)) < 5*time.Second {
+		t.Errorf("no poll was waited for: %v", now.Sub(time.Unix(1000, 0)))
+	}
+}
+
+type composeFunc func(verb string, args ...string) ([]byte, error)
+
+func (f composeFunc) Do(_ context.Context, verb string, args ...string) ([]byte, error) {
+	return f(verb, args...)
+}

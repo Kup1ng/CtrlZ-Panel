@@ -23,6 +23,9 @@ type Versions struct {
 	Panel string `json:"panel"`
 	// Node is the version of the node bundle of the release; it is never lowered, so a node installed with it is never offered an older one.
 	Node uint64 `json:"node"`
+	// MinVersion is the highest min_version of any panel release that was put in use on this host. It only rises: a rollback or a restore
+	// that goes below it is refused, so two steps back cannot slip under the floor a newer release signed (p7-admin-ops 10.9, C3-SEC-R3-3).
+	MinVersion uint64 `json:"min_version,omitempty"`
 	// OSDebs is the version of the last os_debs set installed on this host.
 	OSDebs uint64 `json:"os_debs"`
 	// RebootRequired says an installed package asked for a reboot.
@@ -95,6 +98,11 @@ func FirstInstall(dir string, rootJSON []byte, catalogPub ed25519.PublicKey, v V
 	}
 	if old, err := ReadVersions(dir); err == nil && old.Node > v.Node {
 		v.Node = old.Node
+	}
+	// The highest min_version signed so far stays too: a repair install of the release in use must not reset the floor that a rollback or a
+	// restore is judged against (C3-SEC-W22-4).
+	if old, err := ReadVersions(dir); err == nil && old.MinVersion > v.MinVersion {
+		v.MinVersion = old.MinVersion
 	}
 	if old, err := ReadVersions(dir); err == nil && old.OSDebs > v.OSDebs {
 		v.OSDebs = old.OSDebs

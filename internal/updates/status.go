@@ -67,7 +67,7 @@ func applyOutcome(spec Spec, st store.UpdateClass, o outcome, now time.Time) sto
 		st.AvailableVersion = o.available
 	}
 	if o.unchanged {
-		if n := availableNumber(st.AvailableVersion); n > 0 && n <= o.staged {
+		if n := availableNumber(st.AvailableVersion); n > 0 && n <= o.staged && spec.Class != ClassOS {
 			st.AvailableVersion = ""
 		}
 		st.State = stateOf(spec, st, now)
@@ -99,7 +99,9 @@ func applyOutcome(spec Spec, st store.UpdateClass, o outcome, now time.Time) sto
 		}
 	}
 	if o.code == "" {
-		if n := availableNumber(st.AvailableVersion); n > 0 && n <= o.staged {
+		// A staged os set is offered to the nodes and says nothing of the panel host, which clears the release when it has installed it
+		// (hostclass.go); the other classes are installed by the import.
+		if n := availableNumber(st.AvailableVersion); n > 0 && n <= o.staged && spec.Class != ClassOS {
 			st.AvailableVersion = ""
 		}
 		if o.tag != "" && st.AvailableVersion == o.tag {

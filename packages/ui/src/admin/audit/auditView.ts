@@ -102,6 +102,9 @@ export const AUDIT_ACTIONS = [
   "tenant.restore",
   "system.restore",
   "user.phone_settled",
+  "release.upgraded",
+  "release.rolled_back",
+  "os.upgraded",
 ] as const;
 
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(AUDIT_ACTIONS);
@@ -115,10 +118,10 @@ export function actionMessageKey(action: string): string | null {
 
 /** The param names that have words in the messages (internal/auth/audit json tags); any other name is shown as it came. */
 export const AUDIT_PARAM_KEYS: ReadonlySet<string> = new Set([
-  "accepted_unknown", "audience", "auto_admin", "auto_panel", "banner", "bound", "ca", "changed", "class", "cleared", "count", "credentials", "database_cleared", "dns_changed", "eab_changed", "enabled", "failed", "fetch", "fields", "for", "fragment_changed",
+  "accepted_unknown", "audience", "automatic", "auto_admin", "auto_panel", "banner", "bound", "ca", "changed", "class", "cleared", "count", "credentials", "database_cleared", "dns_changed", "eab_changed", "enabled", "failed", "fetch", "fields", "for", "fragment_changed",
   "from", "from_analytics", "from_config_id", "from_enabled", "from_grant_width", "from_rp", "from_zone", "grace_days", "graced", "groups", "hosts_changed", "kept", "key",
   "key_number", "kind", "left", "locale", "make_global", "max_api_tokens", "max_authorized_ips", "max_clients_per_endpoint", "max_endpoints", "max_ip_claims", "max_profiles", "max_publishes_per_hour", "max_realtime_sessions", "max_rules_per_profile", "max_rules_per_request", "max_wildcards_per_profile", "method", "mode", "name", "new", "node_id", "old", "old_dns_ip", "old_free_bind_ip", "old_free_ip", "old_proxy_ip",
-  "previous", "priority", "probe_urls", "proxy_blocked", "proxy_changed", "purpose", "qps", "reason", "renamed", "revoked_sessions", "rewritten", "rows", "rules", "severity", "size_bytes", "slot", "started", "suspended_at_once", "tag", "tenant_id", "to",
+  "previous", "priority", "probe_urls", "proxy_blocked", "proxy_changed", "purpose", "qps", "reason", "reboot_required", "renamed", "revoked_sessions", "rewritten", "rows", "rules", "severity", "size_bytes", "slot", "started", "suspended_at_once", "tag", "tenant_id", "to",
   "to_analytics", "to_enabled", "to_grant_width", "to_rp", "to_zone", "transition_days", "ttl_hours", "upstreams", "user_id", "users", "valkey_cleared", "version", "via",
   "was_expired",
 ]);

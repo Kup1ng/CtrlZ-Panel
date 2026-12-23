@@ -149,3 +149,41 @@ func TestTwoRecordsOfOneSecondDoNotOverwrite(t *testing.T) {
 		t.Fatalf("%v", m)
 	}
 }
+
+// TestChecks8And9NeedTheirOwnDependencies (9.13 item 17): 8 needs 3, and 9 needs 3 and 5, besides the recovery. A failed 3 skips 8 and 9 but not 4 to 7; a
+// failed 5 skips only 9. Mutation: the old single dependency (2) runs 8 and 9 after a failed 3 and fails the first half.
+func TestChecks8And9NeedTheirOwnDependencies(t *testing.T) {
+	rig := &fakeRig{answers: map[int]error{3: errors.New("migrate")}}
+	rep, _ := Run(context.Background(), cfgFor(t, rig))
+	want := map[int]Status{3: StatusFailed, 4: StatusOK, 5: StatusOK, 6: StatusOK, 7: StatusOK, 8: StatusSkipped, 9: StatusSkipped}
+	for n, st := range want {
+		if rep.Results[n-1].Status != st {
+			t.Errorf("check %d is %s, want %s", n, rep.Results[n-1].Status, st)
+		}
+	}
+	rig = &fakeRig{answers: map[int]error{5: errors.New("heads")}}
+	rep, _ = Run(context.Background(), cfgFor(t, rig))
+	if rep.Results[7].Status != StatusOK || rep.Results[8].Status != StatusSkipped {
+		t.Errorf("a failed 5: 8 is %s and 9 is %s", rep.Results[7].Status, rep.Results[8].Status)
+	}
+}
+
+// TestACheck9RunsAfterAPartialFirstHalfOf5 (JOIN-R2-1, J4): on a bare machine 5 is partial (the heads held, no live server to replay from) and 9 still runs,
+// because its log restart and decode need no live facts. The record is not good. A failed or skipped 5 still skips 9. Mutation: the old rule (every
+// dependency must be ok) skips 9 on every bare machine.
+func TestACheck9RunsAfterAPartialFirstHalfOf5(t *testing.T) {
+	rig := &fakeRig{answers: map[int]error{5: ErrPartial, 7: ErrPartial}}
+	rep, err := Run(context.Background(), cfgFor(t, rig))
+	if err == nil || rep.Good {
+		t.Fatalf("a record with a partial check was good: %v", err)
+	}
+	if rep.Results[4].Status != StatusPartial || rep.Results[8].Status != StatusOK {
+		t.Fatalf("5 is %s and 9 is %s", rep.Results[4].Status, rep.Results[8].Status)
+	}
+	// 8 needs 5 for nothing, and 9 still needs 3: a failed 3 skips it whatever 5 says.
+	rig = &fakeRig{answers: map[int]error{5: ErrPartial, 3: errors.New("migrate")}}
+	rep, _ = Run(context.Background(), cfgFor(t, rig))
+	if rep.Results[8].Status != StatusSkipped {
+		t.Errorf("9 is %s after a failed 3", rep.Results[8].Status)
+	}
+}

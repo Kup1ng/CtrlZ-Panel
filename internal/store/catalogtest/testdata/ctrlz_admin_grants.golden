@@ -265,6 +265,7 @@ table refresh_tokens SELECT (id, revoked_at, tenant_id, user_id)
 table restore_state SELECT
 table rule_folders SELECT (profile_id, target_kind, target_location_id, tenant_id)
 table rules SELECT (profile_id, target_kind, target_location_id, tenant_id)
+table schema_compat SELECT
 table sessions SELECT (created_at, id, last_seen_at, revoked_at, tenant_id, user_id)
 table sms_deliveries SELECT
 table sms_gateways INSERT

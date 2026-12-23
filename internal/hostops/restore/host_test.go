@@ -36,6 +36,9 @@ func (r *scriptRunner) Run(_ context.Context, name string, args ...string) ([]by
 	if r.fail[verb] {
 		return nil, errors.New("failed")
 	}
+	if verb == "image" {
+		return []byte("ctrlz-release:stub\n"), nil
+	}
 	if verb == "pg-image" {
 		return []byte("pgimage-stub\n"), nil
 	}
@@ -69,7 +72,7 @@ func newHost(t *testing.T) (*RealHost, *scriptRunner) {
 	r := &scriptRunner{}
 	h := &RealHost{
 		Run: r, Script: "/x/host-backup.sh", PGData: filepath.Join(root, "data"), ConfDir: filepath.Join(root, "conf"),
-		Feed: filepath.Join(root, "feed"), Ops: filepath.Join(root, "ops"), PGUID: -1, SysID: "42",
+		Feed: filepath.Join(root, "feed"), Ops: filepath.Join(root, "ops"), PGUID: -1, SysID: "42", MemAvailable: func() (uint64, error) { return 8 << 30, nil },
 		Now: func() time.Time { return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC) },
 	}
 	for _, d := range []string{h.PGData, h.ConfDir, h.Feed, h.Ops} {
@@ -453,5 +456,50 @@ func TestARepeatedStopServicesOverAFreshClusterKeepsThePinnedFacts(t *testing.T)
 	}
 	if _, err := os.Lstat(path); err != nil {
 		t.Fatalf("the refused repeat deleted the file: %v", err)
+	}
+}
+
+// TestInstallConfigRefusesTooLittleMemoryForTheFeedAfterTheStackStopped (C1R-SEC-r1-5): the hard memory check is made where the tmpfs is mounted, at step 5, and
+// a refusal leaves the feed unmade. Mutation: dropping the check makes the feed-create verb run on 1 GiB.
+func TestInstallConfigRefusesTooLittleMemoryForTheFeedAfterTheStackStopped(t *testing.T) {
+	h, r := newHost(t)
+	os.WriteFile(filepath.Join(h.ConfDir, "postgresql.conf"), []byte("c"), 0o600)
+	os.WriteFile(filepath.Join(h.ConfDir, "pg_hba.conf"), []byte("h"), 0o600)
+	h.MemAvailable = func() (uint64, error) { return 1 << 30, nil }
+	err := h.InstallConfig(context.Background(), h.PGData)
+	if err == nil || !strings.Contains(err.Error(), "memory") || r.did("feed-create") {
+		t.Fatalf("1 GiB: %v, feed made %v", err, r.did("feed-create"))
+	}
+	h.MemAvailable = func() (uint64, error) { return 0, errors.New("x") }
+	if err := h.InstallConfig(context.Background(), h.PGData); err == nil {
+		t.Fatal("an unmeasurable memory passed")
+	}
+	h.MemAvailable = func() (uint64, error) { return FeedMemory, nil }
+	if err := h.InstallConfig(context.Background(), h.PGData); err != nil || !r.did("feed-create") {
+		t.Fatalf("exactly 2 GiB: %v", err)
+	}
+}
+
+// TestOwnDatabaseIsTrueOnlyForTheCatalogsSystem (R6-1): the preflight judges the facts by the live database only when its system identifier is the catalog's. A
+// fresh cluster of a new server, and a database that does not answer, are not.
+func TestOwnDatabaseIsTrueOnlyForTheCatalogsSystem(t *testing.T) {
+	h, r := newHost(t)
+	ctx := context.Background()
+	r.psql = fakePG("42")
+	if !h.OwnDatabase(ctx) {
+		t.Error("the system's own database was not recognised")
+	}
+	r.psql = fakePG("999")
+	if h.OwnDatabase(ctx) {
+		t.Error("a fresh cluster with another identifier was taken for the system's own")
+	}
+	r.psql = func(string) (string, error) { return "", errors.New("down") }
+	if h.OwnDatabase(ctx) {
+		t.Error("a database that does not answer was taken for the system's own")
+	}
+	h.SysID = ""
+	r.psql = fakePG("42")
+	if h.OwnDatabase(ctx) {
+		t.Error("a host that knows no system identifier recognised a database")
 	}
 }

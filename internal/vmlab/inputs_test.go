@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
 )
 
 // These tests hold the lab's input scripts (lab-inputs.sh, release-debs.sh, lab-release.sh) to the rules they exist for: nothing is
@@ -541,5 +543,46 @@ func TestLabInputsPinsStopsWhenTheSourcesCannotBeRead(t *testing.T) {
 	r = runBashFile(t, []string{"VMLAB_RELEASE_BIN=" + fake, "FAKE_SOURCES="}, script, "pins", "--out", rel)
 	if r.code != 70 {
 		t.Errorf("an empty table: exit %d, stderr %q, want 70", r.code, r.stderr)
+	}
+}
+
+// The name of a lab release is the one the builder, the host's order of releases and the audit log accept at once (p7-admin-ops 10.9,
+// 12(g) and 14(g)): dotted decimal of two or three numbers of at most three digits, higher for a later build, and below any real release.
+// The first name this script made, 0.<yyyymmdd>.<hhmmss>, passed the host's order and failed ValidName, so the lab build was refused.
+// Mutation: going back to the date and the time in lab-name.sh fails ValidName on the first row.
+func TestLabReleaseNameIsAValidReleaseName(t *testing.T) {
+	sh := bashPath(t)
+	name := func(epoch string) string {
+		out, err := exec.Command(sh, "-c", `. "$1"; lab_release_name "$2"`, "x", repoPath(t, "scripts", "vmlab", "lab-name.sh"), epoch).Output()
+		if err != nil {
+			t.Fatalf("lab_release_name %s: %v", epoch, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// 2026-12-20T10:15:30Z, 200 s later (the name moves every 100 s), a day later, 2027-12-31T23:59:59Z.
+	var prev string
+	for _, epoch := range []string{"1797761730", "1797761930", "1797848130", "1830297599"} {
+		n := name(epoch)
+		if !release.ValidName(n) {
+			t.Errorf("epoch %s gives %q, which release.ValidName refuses", epoch, n)
+		}
+		if c, err := release.CompareVersions(n, "26.0.0"); err != nil || c >= 0 {
+			t.Errorf("%q is not below a real release: %d %v", n, c, err)
+		}
+		if prev != "" {
+			if c, err := release.CompareVersions(prev, n); err != nil || c >= 0 {
+				t.Errorf("%q is not above %q: %d %v", n, prev, c, err)
+			}
+		}
+		prev = n
+	}
+	// Day 1000 after 2026-01-01 (2028-09-27) is the first with a four-digit number, which ValidName refuses: the script must stop there with a
+	// line, not hand the builder a name it will refuse later (F5 of W22 C3). The last good day still works.
+	if n := name("1853625599"); !release.ValidName(n) { // 2028-09-26T23:59:59Z, day 999
+		t.Errorf("the last day gives %q, which release.ValidName refuses", n)
+	}
+	out, err := exec.Command(sh, "-c", `. "$1"; lab_release_name "$2"`, "x", repoPath(t, "scripts", "vmlab", "lab-name.sh"), "1853625600").CombinedOutput()
+	if err == nil || strings.HasPrefix(strings.TrimSpace(string(out)), "0.") || !strings.Contains(string(out), "outside 0..999") {
+		t.Errorf("day 1000 must fail with a line that says why: %v, %q", err, out)
 	}
 }

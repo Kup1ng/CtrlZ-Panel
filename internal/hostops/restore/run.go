@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
@@ -95,6 +97,12 @@ type EndpointRotator interface {
 	RotateEndpoints(ctx context.Context, items []string, save func(left []string) error) (left []string, err error)
 }
 
+// PanelUnitEnabler is implemented by a Host that enables ctrlz-panel.service where `install --restore` left it written and disabled (9.6 step 10). It is called after
+// the services are up and again on every run of step 10, so a repeat finds the unit enabled and does nothing.
+type PanelUnitEnabler interface {
+	EnablePanelUnit(ctx context.Context) error
+}
+
 // Heads are the audit values of the restore line (9.7): the head the replay left, and the catalog head above it when there is one.
 type Heads struct {
 	HeadID      int64
@@ -102,6 +110,8 @@ type Heads struct {
 	CutHeadHash string
 	// Rotate names the Endpoints ("TENANT ID") that the replay gave a random identity: the owner rotates them in step 10 (9.9).
 	Rotate []string
+	// KeyLines is the number of kek_<domain> lines that step 8 put back (9.13 item 17).
+	KeyLines int
 }
 
 // Config is one `restore full`.
@@ -111,7 +121,22 @@ type Config struct {
 	Host       Host
 	Identities []age.Identity
 	Writer     *catalog.Writer
-	Now        func() time.Time
+	// OpenWriter opens the catalog writer when step 10 first needs it (p7-admin-ops 9.6 step 4: on a new server sign.key arrives in step 4, so the
+	// writer cannot be opened when the command starts). Writer, when set, wins; a test sets it.
+	OpenWriter func() (*catalog.Writer, error)
+	// ServerRepo is the repository of this server when --repo reads the catalog from elsewhere; step 4 copies the verified catalog files into it when
+	// it has no line (9.4). Empty means Repo is the server's own.
+	ServerRepo string
+	// Release is `--release N`: the kept release the restore runs under. Start writes it into restore.json (State.Release) and a resume reads it
+	// from there, so the switch of step 4 names the same release after a kill whatever the command line of the resume says.
+	Release string
+	// Last is the anchor `LINE:HASH` of --last. Start writes it into restore.json so that a resume reads the same chain (State.Last).
+	Last string
+	// Out is where step 4 tells what it left out of the catalog copy; nil is silent.
+	Out io.Writer
+	// NewRunID makes the id of the ops_runs row of this restore (9.13 item 17); nil leaves it empty and no row is written.
+	NewRunID func() string
+	Now      func() time.Time
 	// Poll is the pause of the feeder between looks at req/ (0 means its default).
 	Poll time.Duration
 	// PGUID is the user id the postgres process of the recovery container runs as. The data directory and the feed are given to it,
@@ -158,9 +183,16 @@ func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, err
 			return p, err
 		}
 	}
-	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags}
+	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags, Last: c.Last, Release: c.Release}
+	if c.NewRunID != nil {
+		st.RunID = c.NewRunID()
+	}
 	if !p.Target.IsZero() {
 		st.To = stamp(p.Target)
+	}
+	st.Until = stamp(p.To)
+	if !p.Target.IsZero() {
+		st.Until = st.To
 	}
 	if len(p.Path) > 1 {
 		st.Parent = p.Path[len(p.Path)-2].Timeline
@@ -201,6 +233,10 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			return nil
 		}},
 		{3, "drain the WAL and move the data aside", func(ctx context.Context, s *State) error {
+			// Before postgres stops and before the drain writes its first line: the repository of this server must hold the verified catalog by then.
+			if err := c.seedServerCatalog(lines); err != nil {
+				return err
+			}
 			// Saved before postgres is told to stop: a repeated step 2 then knows that it cannot ask the database for facts.
 			if !s.DBStopped {
 				s.DBStopped = true
@@ -247,7 +283,17 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			}
 			return err
 		}},
-		{4, "extract the base", func(ctx context.Context, s *State) error { return c.extract(p) }},
+		{4, "place the secrets and extract the base", func(ctx context.Context, s *State) error {
+			// The version switch comes first: the placing reads the Compose file of the release the restore runs under. It is judged before it
+			// changes anything, the open upgrade run is closed, and then the link moves (prepareRelease).
+			if err := c.prepareRelease(ctx, s, p); err != nil {
+				return err
+			}
+			if err := c.placeSecrets(ctx, s, lines); err != nil {
+				return err
+			}
+			return c.extract(p)
+		}},
 		{5, "recovery settings", func(ctx context.Context, s *State) error {
 			if err := c.Host.InstallConfig(ctx, c.Host.DataDir()); err != nil {
 				return err
@@ -266,10 +312,29 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			if err == nil {
 				s.HeadID, s.CutHeadID, s.CutHeadHash = h.HeadID, h.CutHeadID, h.CutHeadHash
 				s.Rotate = h.Rotate
+				s.KeyLines = max(s.KeyLines, h.KeyLines)
 			}
 			return err
 		}},
-		{9, "ClickHouse and secrets", func(ctx context.Context, s *State) error { return c.Host.RestoreOthers(ctx, *s) }},
+		{9, "ClickHouse and the purges", func(ctx context.Context, s *State) error {
+			// The set is chosen and saved before anything is truncated, so a resume restores the same one and the purge cutoff names the same time.
+			if ch, ok := c.Host.(CHChooser); ok && hasFlag(s.Flags, "clickhouse") && s.CHLine == 0 {
+				n, err := ch.ChooseCH(*s)
+				if err != nil {
+					return err
+				}
+				s.CHLine = n
+				if err := Save(Path(c.Ops), *s); err != nil {
+					return err
+				}
+			}
+			// The swap writes its own mark before the first TRUNCATE; the state saved here is the one a skip reads (R3-7).
+			mark := WithSwapMark(ctx, func() error {
+				s.CHSwapBegun = true
+				return Save(Path(c.Ops), *s)
+			})
+			return c.Host.RestoreOthers(mark, *s)
+		}},
 		{10, "the restore line and the services", func(ctx context.Context, s *State) error { return c.finish(ctx, s) }},
 	}
 	for _, s := range steps {
@@ -309,6 +374,12 @@ func (c Config) extract(p Plan) error {
 	if _, err := SweepBaseTars(dir); err != nil {
 		return err
 	}
+	// On a new server Compose never ran (install --restore skips the stack), so the directory the data goes into, and the volume above it, do not exist
+	// yet; ExtractBase makes the data directory itself, but only after this file (C1R-R2-2). Root-owned 0755 is what the image makes for the level
+	// above its PGDATA, and the postgres user has to pass through it.
+	if err := makeParent(filepath.Dir(dir)); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dir), ".base-*.tar")
 	if err != nil {
 		return err
@@ -335,6 +406,40 @@ func (c Config) extract(p Plan) error {
 		return err
 	}
 	return c.chownTree(dir)
+}
+
+// makeParent makes the directory that holds the data directory when it is missing, with mode 0755 whatever the umask is. A directory that exists is left
+// exactly as it is.
+func makeParent(dir string) error {
+	// MkdirAll applies the umask to every directory it makes, and on a new server it makes several (`ctrlz_pgdata`, `_data` and the version directory). `_data` is the
+	// root of the volume the postgres container (uid 999) mounts, so a 0700 one under root's umask 077 locks the database out after the data was extracted
+	// (C1R-R3-2). The missing ones are listed first and each is set to 0755; one that already exists is left as it is.
+	var made []string
+	for p := filepath.Clean(dir); ; {
+		if _, err := os.Lstat(p); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		made = append(made, p)
+		up := filepath.Dir(p)
+		if up == p {
+			break
+		}
+		p = up
+	}
+	if len(made) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, p := range made {
+		if err := os.Chmod(p, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // chownTree gives the extracted data directory to the postgres user of the container. The host runs as root and extracts as root, and
@@ -414,7 +519,11 @@ func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *St
 // services. A run that is repeated (the services failed to start, or the process was killed before step 10 was saved) finds its own
 // line by the timeline and the two times and appends no second one: one promotion is one restore (9.7).
 func (c Config) finish(ctx context.Context, s *State) error {
-	err := c.Writer.Update(ctx, func(tx *catalog.Tx) error {
+	w, err := c.writer()
+	if err != nil {
+		return err
+	}
+	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		last, _, ok := tx.Last()
 		if !ok {
 			return errors.New("the catalog is empty")
@@ -432,7 +541,7 @@ func (c Config) finish(ctx context.Context, s *State) error {
 		_, err = tx.Append(catalog.Line{
 			Kind: catalog.KindRestore, SysID: last.SysID,
 			Restore: &catalog.RestoreInfo{
-				To: s.To, Flags: s.Flags, Timeline: s.NewTimeline, Parent: s.Timeline, ForkLSN: s.ForkLSN,
+				To: s.To, Flags: catalogFlags(s.Flags), Timeline: s.NewTimeline, Parent: s.Timeline, ForkLSN: s.ForkLSN,
 				StoppedAt: s.StoppedAt, PromotedAt: s.PromotedAt,
 				HeadID: s.HeadID, CutHeadID: s.CutHeadID, CutHeadHash: s.CutHeadHash,
 			},
@@ -471,6 +580,46 @@ func (c Config) finish(ctx context.Context, s *State) error {
 		}
 		if err != nil {
 			return fmt.Errorf("the Endpoints that came back were not all rotated (%d left): %w", len(left), err)
+		}
+	}
+	// install --restore left ctrlz-panel.service disabled, because a server that reboots into a half-restored stack must not start the panel on its own. It is
+	// enabled only here, after the services are up and the Endpoints are rotated, and never by an abort.
+	if u, ok := c.Host.(PanelUnitEnabler); ok {
+		if err := u.EnablePanelUnit(ctx); err != nil {
+			return fmt.Errorf("ctrlz-panel.service was not enabled: %w", err)
+		}
+	}
+	// The end test of 10.4 step 6 (9.6 step 10), the one test the upgrade and the rollback use. A stack that does not pass leaves the restore open at
+	// this step: the resume starts what is not running, rotates what is left and asks again, and no base is taken and no record written over a
+	// stack that is down.
+	if sc, ok := c.Host.(ServiceChecker); ok {
+		if err := sc.CheckServices(ctx); err != nil {
+			// The checks that failed are kept in restore.json: `--resume --skip-end-test REASON` is judged by them (JOIN-R2-2), and the ops_runs row says the test was skipped.
+			var hf *hostops.HealthFailure
+			s.EndTestFailed = nil
+			if errors.As(err, &hf) {
+				s.EndTestFailed = hf.Checks
+			}
+			if serr := Save(Path(c.Ops), *s); serr != nil {
+				return errors.Join(err, serr)
+			}
+			// A Ctrl-C during the test makes CheckServices return a HealthFailure too; a run that is being stopped is not an end test that failed on https, so
+			// the skip needs a live context (JR3-SEC-2).
+			if !hasFlag(s.Flags, "skip-end-test") || !skippableEndTest(s.EndTestFailed) || ctx.Err() != nil {
+				return fmt.Errorf("the services did not pass the end test: %w", err)
+			}
+			if c.Out != nil {
+				fmt.Fprintf(c.Out, "restore: the end test is skipped, as --skip-end-test asked; these checks did not pass: %s\n", strings.Join(s.EndTestFailed, ", "))
+			}
+		} else if len(s.EndTestFailed) > 0 {
+			s.EndTestFailed = nil // it passes now: the row must not say it was skipped
+		}
+	}
+	// The class row of the release in use, for a restore whose switch wrote none (J2). A row that is not sent is told and never stops the restore: it
+	// waits in pending/ like the restore's other records, and the end test above has passed.
+	if r, ok := c.Host.(InUseRecorder); ok && !s.SwitchRow {
+		if err := r.RecordInUse(ctx, s.RunID); err != nil && c.Out != nil {
+			fmt.Fprintf(c.Out, "restore: the record of the release in use was not written (%v)\n", err)
 		}
 	}
 	return nil

@@ -41,6 +41,12 @@ type fakeOps struct {
 	opsStatusAt, opsNow time.Time
 	opsStatus           []byte
 	opsGood             []store.OpsGood
+	// The upgrade page (P7 C3): the newest panel run, the node rows and the live floor of schema_compat.
+	panelRun    *store.OpsUpgradeRun
+	judgedRun   *store.OpsUpgradeRun // the newest run with a judgement of the way back, answered when its "to" is the one asked
+	nodeRows    []store.NodeUpgradeRow
+	minCode     int64
+	minCodeNone bool
 	// commitErr is what the commit of a transaction answers after its function succeeded: a context that was cancelled or a restart of Postgres. The
 	// fake keeps what the function wrote, so a test that sets it asserts on the files, which a rollback could not undo.
 	commitErr error
@@ -84,6 +90,26 @@ func (f *fakeOps) OpsStatusGet() (time.Time, time.Time, []byte, bool, error) {
 }
 
 func (f *fakeOps) OpsLastGood() ([]store.OpsGood, error) { return slices.Clone(f.opsGood), nil }
+
+func (f *fakeOps) OpsNewestPanelRun() (store.OpsUpgradeRun, bool, error) {
+	if f.panelRun == nil {
+		return store.OpsUpgradeRun{}, false, nil
+	}
+	return *f.panelRun, true, nil
+}
+
+func (f *fakeOps) OpsNewestJudgedPanelRun(to string) (store.OpsUpgradeRun, bool, error) {
+	if f.judgedRun == nil || parseUpgradeDetail(f.judgedRun.Detail).str("to") != to {
+		return store.OpsUpgradeRun{}, false, nil
+	}
+	return *f.judgedRun, true, nil
+}
+
+func (f *fakeOps) NodeUpgradeRows() ([]store.NodeUpgradeRow, error) {
+	return slices.Clone(f.nodeRows), nil
+}
+
+func (f *fakeOps) SchemaMinCode() (int64, bool, error) { return f.minCode, !f.minCodeNone, nil }
 
 func (f *fakeOps) UpdateStatusAll() ([]store.UpdateClass, error) { return slices.Clone(f.classes), nil }
 

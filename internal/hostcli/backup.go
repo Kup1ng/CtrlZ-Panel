@@ -97,6 +97,8 @@ func runBackup(ctx context.Context, e Env, args []string) int {
 		return runBackupPull(ctx, e, args[1:])
 	case "allow-pull":
 		return runBackupAllowPull(ctx, e, args[1:])
+	case "rehearsed":
+		return runBackupRehearsed(ctx, e, args[1:])
 	}
 	return backupUsage(e)
 }
@@ -105,6 +107,7 @@ func backupUsage(e Env) int {
 	fmt.Fprintln(e.Stderr, "usage: ctrlz-host backup run wal|base|nightly | status | verify [--verify-key FILE] [--last N:HASH] [--all]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --recipients FILE | recipients FILE | keygen --out-dir DIR | allow-pull --from ADDRESS --key FILE")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup pull --from HOST --dir DIR --verify-key FILE [--key FILE] [--known-hosts FILE] [--accept recipients|chain]")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host backup rehearsed FILE")
 	return ExitUsage
 }
 

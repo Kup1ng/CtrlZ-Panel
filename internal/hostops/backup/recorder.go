@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -52,14 +53,26 @@ func (a AdminRecorder) script() string {
 	return defaultComposeScript
 }
 
+// maxPendingRuns is how many upgrade and rollback records may wait at once; the oldest is dropped past it.
+const maxPendingRuns = 16
+
 // pendingName is the file a record waits in: one for the status row and one for each kind of run, so the newest of each kind is what
-// is left (the older one of its kind says nothing the newer does not).
+// is left (the older one of its kind says nothing the newer does not). The exception is a run of the upgrade and rollback kinds: the panel
+// upgrade, the os upgrade and the restore switch share the kind "upgrade", and the end row of one of them is not what a newer row of the
+// other says. Their files are keyed by the run's id, so a later run of the same kind that gets through cannot delete an end row that only
+// this directory holds (C3-SEC-W22R3-1).
 func pendingName(rec opsrec.Record) string {
 	if rec.Status != nil {
 		return "status.json"
 	}
+	if (rec.Run.Kind == opsrec.KindUpgrade || rec.Run.Kind == opsrec.KindRollback) && idRe.MatchString(rec.Run.ID) {
+		return "run-" + string(rec.Run.Kind) + "-" + rec.Run.ID + ".json"
+	}
 	return "run-" + string(rec.Run.Kind) + ".json"
 }
+
+// idRe is what a run id looks like in a file name: the uuid the host tool makes, nothing that could reach out of the directory.
+var idRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (a AdminRecorder) send(ctx context.Context, b []byte) error {
 	if _, err := a.Run.RunStdin(ctx, bytes.NewReader(b), "sh", a.script(), a.adminVerb(), "ops-record"); err != nil {
@@ -96,7 +109,41 @@ func (a AdminRecorder) keep(name string, b []byte) error {
 	if err := os.MkdirAll(a.Pending, 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(a.Pending, name), append(b, '\n'), 0o600)
+	if err := writeFileAtomic(filepath.Join(a.Pending, name), append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	a.trimRuns()
+	return nil
+}
+
+// trimRuns drops the oldest of the per-run files once more than maxPendingRuns wait. A host whose admin container stays down for many runs
+// has a record of each; the newest are the ones that say where it stands.
+func (a AdminRecorder) trimRuns() {
+	ents, err := os.ReadDir(a.Pending)
+	if err != nil {
+		return
+	}
+	type waiting struct {
+		name string
+		mod  time.Time
+	}
+	var runs []waiting
+	for _, e := range ents {
+		n := e.Name()
+		if !e.Type().IsRegular() || !strings.HasSuffix(n, ".json") || !(strings.HasPrefix(n, "run-upgrade-") || strings.HasPrefix(n, "run-rollback-")) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			runs = append(runs, waiting{n, fi.ModTime()})
+		}
+	}
+	if len(runs) <= maxPendingRuns {
+		return
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i].mod.Before(runs[j].mod) })
+	for _, r := range runs[:len(runs)-maxPendingRuns] {
+		_ = os.Remove(filepath.Join(a.Pending, r.name))
+	}
 }
 
 // flush sends what waited, in name order, and stops at the first that fails (the admin is down again). A file that does not decode as a
@@ -136,6 +183,12 @@ type RunDetail map[string]any
 // RecordRun writes an ops_runs row for a finished run. A failure carries a `code` word chosen here from the error: the error's own text
 // can quote a path or a program's answer, and an alert and a page read this row (9.1).
 func (e *Env) RecordRun(ctx context.Context, kind opsrec.Kind, started time.Time, runErr error, detail RunDetail) error {
+	return e.RecordRunID(ctx, uuid.NewString(), kind, started, e.Now().UTC(), runErr, detail)
+}
+
+// RecordRunID is RecordRun with the id and the end time given by the caller: `restore full` makes its id in step 1 and records after restore.json has
+// finished_at, so a repeat of the record upserts the same ops_runs row (ops_runs_upsert changes only a running row) and the end is the restore's own.
+func (e *Env) RecordRunID(ctx context.Context, id string, kind opsrec.Kind, started, end time.Time, runErr error, detail RunDetail) error {
 	if e.Rec == nil {
 		return nil
 	}
@@ -154,7 +207,7 @@ func (e *Env) RecordRun(ctx context.Context, kind opsrec.Kind, started time.Time
 			release = r
 		}
 	}
-	end := e.Now().UTC()
+	end = end.UTC()
 	if end.Before(started) {
 		end = started
 	}
@@ -170,7 +223,7 @@ func (e *Env) RecordRun(ctx context.Context, kind opsrec.Kind, started time.Time
 		return err
 	}
 	return e.Rec.Record(ctx, opsrec.Record{V: 1, Run: &opsrec.Run{
-		ID: uuid.NewString(), Kind: kind, State: state, StartedAt: started.UTC().Format(opsrec.TimeLayout), FinishedAt: end.Format(opsrec.TimeLayout),
+		ID: id, Kind: kind, State: state, StartedAt: started.UTC().Format(opsrec.TimeLayout), FinishedAt: end.Format(opsrec.TimeLayout),
 		Version: release, Detail: clean,
 	}})
 }

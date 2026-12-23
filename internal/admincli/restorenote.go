@@ -20,18 +20,21 @@ import (
 // restoreNote holds the flags of the three notes. A flag that a note does not read is left at its zero value.
 type restoreNote struct {
 	to, staleFacts, closingOnly, undelete, forkLSN, cutHead, only, onlyIDs, reason, choice *string
-	clickhouse                                                                             *string
-	timeline, parent, inserted, refused                                                    *int
+	clickhouse, secrets, skipCH                                                            *string
+	timeline, parent, inserted, refused, keyLines                                          *int
 	stoppedAt, promotedAt, headID, cutHeadID                                               *int64
 }
 
 func restoreNoteFlags(fs *flag.FlagSet) *restoreNote {
 	return &restoreNote{
-		to:          fs.String("to", "", "system.restore: the point in time, RFC 3339 UTC, empty for the end of the WAL"),
+		to:          fs.String("to", "", "system.restore: the point in time, RFC 3339 UTC, empty for the end of the WAL; release.upgraded, release.rolled_back: the release now in use"),
 		staleFacts:  fs.String("stale-facts", "", "system.restore: the reason of the flag"),
 		closingOnly: fs.String("closing-only", "", "system.restore: the reason of the flag"),
 		undelete:    fs.String("undelete", "", "system.restore: the reason of the flag"),
 		clickhouse:  fs.String("clickhouse", "", "system.restore: yes when ClickHouse was restored"),
+		secrets:     fs.String("secrets", "", "system.restore: yes when files of a secrets object were put in place"),
+		skipCH:      fs.String("skip-clickhouse", "", "system.restore: yes when --skip-clickhouse ended the ClickHouse step"),
+		keyLines:    fs.Int("key-lines", 0, "system.restore: the number of key lines that step 8 put back"),
 		timeline:    fs.Int("timeline", 0, "system.restore: the new timeline"),
 		parent:      fs.Int("parent", 0, "system.restore: the timeline it left"),
 		forkLSN:     fs.String("fork-lsn", "", "system.restore: where the new timeline left its parent, HI/LO"),
@@ -114,6 +117,12 @@ func (f *restoreNote) systemRestore() (audit.SystemRestore, error) {
 		return ev, err
 	}
 	ev.ClickHouse = *f.clickhouse == "yes"
+	ev.Secrets = *f.secrets == "yes"
+	ev.SkipClickHouse = *f.skipCH == "yes"
+	if *f.keyLines < 0 || *f.keyLines > 1000 {
+		return ev, usageErr("--key-lines is a small count")
+	}
+	ev.KeyLines = *f.keyLines
 	if *f.timeline < 1 || *f.parent < 1 || *f.timeline <= *f.parent {
 		return ev, usageErr("--timeline must be above --parent, and both at least 1")
 	}

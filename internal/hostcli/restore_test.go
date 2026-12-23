@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
@@ -72,12 +73,19 @@ func TestRestoreReasonsAreAClosedList(t *testing.T) {
 	}
 }
 
-// --release and --secrets are not built in this group: they say so and change nothing, instead of running a restore without them.
-func TestRestoreRefusesWhatItDoesNotBuild(t *testing.T) {
+// --release takes the name of a kept release (the version switch of C3, joined to the restore): anything else is a usage error and changes nothing.
+// Mutation: the old refusal answered ExitNotBuilt to every value, a valid name included.
+func TestRestoreReleaseIsAReleaseName(t *testing.T) {
 	e, ops := restoreEnv(t)
-	for _, args := range [][]string{{"full", "--release", "3"}, {"full", "--secrets"}} {
-		if code, _, errs := runRestoreCLI(t, e, RestoreDeps{}, args...); code != ExitNotBuilt || errs == "" {
-			t.Errorf("%v: exit %d %q", args, code, errs)
+	for _, bad := range []string{"3", "1.2.3.4", "1.2.x", "../1.2.0", "1.2.0 ", "latest", "1.1000"} {
+		if code, _, errs := runRestoreCLI(t, e, RestoreDeps{}, "full", "--release", bad); code != ExitUsage || !strings.Contains(errs, "--release") {
+			t.Errorf("--release %q: exit %d %q", bad, code, errs)
+		}
+	}
+	for _, good := range []string{"1.2", "26.12.0"} {
+		rf, code := parseRestoreFull(e, []string{"--release", good})
+		if rf == nil || code != 0 || rf.release != good {
+			t.Errorf("--release %q: %+v %d", good, rf, code)
 		}
 	}
 	if _, err := os.Stat(restore.Path(ops)); err == nil {
@@ -220,4 +228,123 @@ func runCleanup(e Env, d RestoreDeps, now bool) (int, string, string) {
 	var out, errb bytes.Buffer
 	e.Stdout, e.Stderr = &out, &errb
 	return restoreCleanup(context.Background(), e, d, now), out.String(), errb.String()
+}
+
+// TestRestoreFullTakesSecretsAndRepo (9.13 item 17): --secrets joins the flag words that restore.json and the restore line carry, and --repo is an absolute
+// clean path. Mutation: leaving --secrets out of flags fails the first check; accepting a relative --repo fails the second.
+func TestRestoreFullTakesSecretsAndRepo(t *testing.T) {
+	var out, errb strings.Builder
+	e := Env{Stdout: &out, Stderr: &errb}
+	repo := filepath.Join(t.TempDir(), "repo")
+	rf, code := parseRestoreFull(e, []string{"--secrets", "--repo", repo, "--clickhouse"})
+	if rf == nil || code != 0 || !rf.secrets || rf.repo != repo {
+		t.Fatalf("parse: %+v %d %q", rf, code, errb.String())
+	}
+	if got := strings.Join(rf.flags, ","); got != "clickhouse,secrets" {
+		t.Fatalf("flags %q", got)
+	}
+	for _, bad := range []string{"relative/repo", repo + "/../b"} {
+		if rf, code := parseRestoreFull(e, []string{"--repo", bad}); rf != nil || code != ExitUsage {
+			t.Errorf("--repo %s: %v %d", bad, rf, code)
+		}
+	}
+}
+
+// verbRunner records every `sh SCRIPT VERB` and fails the verbs it is told to.
+type verbRunner struct {
+	calls []string
+	fail  map[string]bool
+}
+
+func (v *verbRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return v.RunStdin(ctx, nil, name, args...)
+}
+func (v *verbRunner) RunStdin(_ context.Context, _ io.Reader, _ string, args ...string) ([]byte, error) {
+	if len(args) >= 2 {
+		v.calls = append(v.calls, filepath.ToSlash(args[0])+" "+args[1])
+		if v.fail[args[1]] {
+			return nil, &hostops.ExitError{Name: "sh", Code: 1}
+		}
+	}
+	return nil, nil
+}
+
+// JNS3-2 and JNS4-1: a rehearsal killed on a machine with no panel leaves its rig (the recovered database, the rig's ClickHouse with the decrypted analytics). `restore cleanup`
+// takes it down with the scripts of the tree that made it, since /opt/ctrlz/current does not exist there, and removes the tree only when the teardown held; a failed
+// teardown keeps the tree, says so and fails the command. The tree has the layout ReleaseTree.Stage makes, <tree>/releases/<tag>/scripts. Mutations: a host with the default
+// scripts calls /opt/ctrlz/current in the first case; removing the tree first loses the only script that can retry in the second; looking for the scripts at
+// <tree>/scripts (the layout a stage never makes) fails the first two; the third shows that path is not read; the fourth keeps a tree with two releases and the fifth
+// leaves the rig of an open restore alone (JNS4-2).
+func TestRestoreCleanupUsesTheStagedTreeToTakeTheRigDown(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		fail      map[string]bool
+		scriptsAt []string // folders below the tree that get the two scripts
+		openRest  bool
+		wantStage bool // a teardown by the staged script
+		wantTree  bool
+		wantExit  int
+	}{
+		{"the teardown holds", nil, []string{"releases/1.2.0"}, false, true, false, ExitOK},
+		{"the teardown fails", map[string]bool{"teardown": true}, []string{"releases/1.2.0"}, false, true, true, ExitFailed},
+		{"scripts only at the layout a stage never makes", nil, []string{"."}, false, false, false, ExitOK},
+		{"two release folders", nil, []string{"releases/1.2.0", "releases/1.3.0"}, false, false, true, ExitFailed},
+		{"a restore is open", nil, []string{"releases/1.2.0"}, true, false, true, ExitFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, ops := restoreEnv(t)
+			tree := filepath.Join(ops, rehearsalReleaseDir)
+			for _, at := range c.scriptsAt {
+				dir := filepath.Join(tree, filepath.FromSlash(at), "scripts")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range []string{"host-backup.sh", "host-rehearsal.sh"} {
+					if err := os.WriteFile(filepath.Join(dir, f), []byte("#"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if c.openRest { // no finished_at: the restore is open
+				if err := os.WriteFile(restore.Path(ops), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			vr := &verbRunner{fail: c.fail}
+			e.Backup.Run = vr
+			// The live data directory is a temporary one: the sweep of scratch data must not reach the real path of the runner (permission denied there, a missing path on a bare machine).
+			code, _, errs := runCleanup(e, RestoreDeps{PGData: filepath.Join(ops, "pgdata")}, true)
+			if code != c.wantExit {
+				t.Fatalf("exit %d, err %q", code, errs)
+			}
+			staged := filepath.ToSlash(filepath.Join(tree, "releases", "1.2.0")) + "/scripts/host-rehearsal.sh teardown"
+			seen := false
+			for _, call := range vr.calls {
+				if call == staged {
+					seen = true
+				}
+				if strings.Contains(call, "/opt/ctrlz/current") && strings.HasSuffix(call, "teardown") && c.wantStage {
+					t.Errorf("the installed script took the rig down: %q", call)
+				}
+				if !c.wantStage && strings.HasPrefix(call, filepath.ToSlash(tree)) && strings.HasSuffix(call, "teardown") {
+					t.Errorf("a script of the tree took the rig down: %q", call)
+				}
+			}
+			if seen != c.wantStage {
+				t.Fatalf("teardown by the staged script %v, want %v: %q", seen, c.wantStage, vr.calls)
+			}
+			if _, err := os.Stat(tree); (err == nil) != c.wantTree {
+				t.Fatalf("tree present %v, want %v", err == nil, c.wantTree)
+			}
+			if c.wantTree != strings.Contains(errs, "is kept") {
+				t.Fatalf("err %q", errs)
+			}
+			if two := len(c.scriptsAt) > 1; two != strings.Contains(errs, "remove the folder by hand") || (two && strings.Contains(errs, "run this command again")) {
+				t.Fatalf("hint for %v: err %q", c.name, errs)
+			}
+			if c.openRest && !strings.Contains(errs, "after the restore has finished") {
+				t.Fatalf("open restore: err %q", errs)
+			}
+		})
+	}
 }

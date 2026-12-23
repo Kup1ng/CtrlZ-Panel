@@ -605,6 +605,15 @@ tables:
     admin: "S"
   restore_phones:
     scoped: "S"
+  # P7 C3 (migration 0178): the floor of the code (p7-admin-ops 10.5). Every login role reads it at connect; none writes it, only a migration does.
+  schema_compat:
+    tenant: "S"
+    hub: "S"
+    compiler: "S"
+    worker: "S"
+    admin: "S"
+    keytool: "S"
+    domain_apply: "S"
 
 # Views, by the role that may select from them.
 views:

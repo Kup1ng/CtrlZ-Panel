@@ -62,6 +62,12 @@ type opsTx interface {
 
 	OpsStatusGet() (at, now time.Time, detail []byte, found bool, err error)
 	OpsLastGood() ([]store.OpsGood, error)
+
+	// The upgrade page (p7-admin-ops 10.9 item 11).
+	OpsNewestPanelRun() (store.OpsUpgradeRun, bool, error)
+	OpsNewestJudgedPanelRun(to string) (store.OpsUpgradeRun, bool, error)
+	NodeUpgradeRows() ([]store.NodeUpgradeRow, error)
+	SchemaMinCode() (min int64, found bool, err error)
 }
 
 // opsStore runs fn in one global transaction of the admin role.

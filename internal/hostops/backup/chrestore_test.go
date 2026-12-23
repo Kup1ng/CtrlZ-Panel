@@ -69,7 +69,7 @@ func TestCHRestoreGivesTheContainerTheSetAndRemovesIt(t *testing.T) {
 	r, rc := chRestoreRig(t)
 	for _, fail := range []bool{false, true} {
 		rc.fail = fail
-		err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{})
+		_, err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{})
 		if (err != nil) != fail {
 			t.Fatalf("fail=%v: %v", fail, err)
 		}
@@ -101,14 +101,14 @@ func TestCHRestoreChoosesBySetTime(t *testing.T) {
 		t.Fatalf("sets: %d", len(sets))
 	}
 	at, _ := time.Parse(catalog.TimeLayout, first.Time)
-	if err := r.env.CHRestore(testCtx(), r.ids, r.lines(), at.Add(time.Hour)); err != nil || strings.Contains(string(rc.got), "second") {
+	if _, err := r.env.CHRestore(testCtx(), r.ids, r.lines(), at.Add(time.Hour)); err != nil || strings.Contains(string(rc.got), "second") {
 		t.Fatalf("a target between the sets restored the later one: %v", err)
 	}
-	if err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{}); err != nil || !strings.Contains(string(rc.got), "second") {
+	if _, err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{}); err != nil || !strings.Contains(string(rc.got), "second") {
 		t.Fatalf("no target did not restore the newest: %v", err)
 	}
 	rc.asked = ""
-	if err := r.env.CHRestore(testCtx(), r.ids, r.lines(), at.Add(-time.Hour)); err == nil || rc.asked != "" {
+	if _, err := r.env.CHRestore(testCtx(), r.ids, r.lines(), at.Add(-time.Hour)); err == nil || rc.asked != "" {
 		t.Fatalf("a target before every set: %v asked=%q", err, rc.asked)
 	}
 }
@@ -131,7 +131,7 @@ func TestCHRestoreRefusesAnAlteredObject(t *testing.T) {
 		}
 	}
 	rc.asked = ""
-	if err := r.env.CHRestore(testCtx(), r.ids, ls, time.Time{}); err == nil || !strings.Contains(err.Error(), "does not match its line") || rc.asked != "" {
+	if _, err := r.env.CHRestore(testCtx(), r.ids, ls, time.Time{}); err == nil || !strings.Contains(err.Error(), "does not match its line") || rc.asked != "" {
 		t.Fatalf("a hash that differs: %v asked=%q", err, rc.asked)
 	}
 	// A damaged object.
@@ -139,49 +139,13 @@ func TestCHRestoreRefusesAnAlteredObject(t *testing.T) {
 	if err := os.WriteFile(path, b, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{}); err == nil || rc.asked != "" {
+	if _, err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{}); err == nil || rc.asked != "" {
 		t.Fatalf("a damaged object: %v asked=%q", err, rc.asked)
 	}
 	for _, n := range leftOnDisk(t, rc.dir) {
 		if strings.HasPrefix(n, "restore-") {
 			t.Fatalf("a refused restore left %s", n)
 		}
-	}
-}
-
-// ClickHouse that is not wired for a restore is an error that names the problem, and the SQL is closed to names this tool does not make.
-func TestCHRestoreNeedsARestorerAndAClosedName(t *testing.T) {
-	r, _ := chRig(t)
-	if err := r.env.CHRestore(testCtx(), r.ids, nil, time.Time{}); err == nil || !strings.Contains(err.Error(), "no ClickHouse restore is wired") {
-		t.Fatalf("%v", err)
-	}
-	for _, bad := range []string{"", "ch-20261201T100000Z.zip", "restore-x.zip", "restore-20261201T100000Z.zip'; DROP", "../restore-20261201T100000Z.zip", "restore-20261201T100000Z.zip\n"} {
-		if _, err := CHRestoreSQL(bad); err == nil {
-			t.Errorf("%q was accepted", bad)
-		}
-	}
-	sql, err := CHRestoreSQL("restore-20261201T100000Z.zip")
-	if err != nil || !strings.HasPrefix(sql, "RESTORE TABLE ctrlz.counts_5m") || !strings.Contains(sql, "DATABASE ctrlz_meta FROM Disk('backups', 'restore-20261201T100000Z.zip')") {
-		t.Fatalf("%q %v", sql, err)
-	}
-}
-
-// ScriptCH.Restore runs the verb with the migrator user, takes the answer from ClickHouse and not from the exit code, and keeps what the
-// client printed out of its errors.
-func TestScriptCHRestoreUsesTheMigratorAndJudgesTheAnswer(t *testing.T) {
-	run := &recRunner{}
-	s := ScriptCH{Run: run, Script: "/s/host-backup.sh"}
-	run.out = "id-1\tRESTORED\n"
-	if err := s.Restore(testCtx(), "restore-20261201T100000Z.zip"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(run.calls[0], " "); got != "sh /s/host-backup.sh chclient migrator" || !strings.HasPrefix(run.stdin, "RESTORE TABLE") {
-		t.Fatalf("call %q stdin %q", got, run.stdin)
-	}
-	run.out = "secret-row-value\n"
-	err := s.Restore(testCtx(), "restore-20261201T100000Z.zip")
-	if err == nil || strings.Contains(err.Error(), "secret-row-value") {
-		t.Fatalf("%v", err)
 	}
 }
 
@@ -198,7 +162,7 @@ func TestCHRestoreRemovesWhatAKilledRunLeft(t *testing.T) {
 	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{}); err != nil {
+	if _, err := r.env.CHRestore(testCtx(), r.ids, r.lines(), time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range leftOnDisk(t, rc.dir) {

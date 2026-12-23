@@ -227,6 +227,9 @@ func configBand() []string {
 		// P7 (migration 0139, p7-admin-ops 3 lock order): the tables of the admin console join the band. A user action takes user_resets
 		// after the alert it raises, which ranks below the band. account_erasures is not in the band: see RankErasure.
 		"tenant_admin_events", "user_resets", "ops_runs", "ops_status", "maintenance_settings", "restore_state", "restore_phones",
+		// P7 C3 (migration 0178): the floor of the code. Read by AfterConnect of every pool on its own connection, outside any transaction, so it is in
+		// no lock order; it is ranked only because every table of tables.yaml must be.
+		"schema_compat",
 	}
 }
 

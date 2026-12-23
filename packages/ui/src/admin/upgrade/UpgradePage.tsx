@@ -44,6 +44,8 @@ function UpgradeBody({view}: {view: UpgradeView}) {
   const format = useAppFormat();
   const run = view.last_run;
   const steps = run ? stepsDone(run.steps) : null;
+  // A closed word of the host tool in words. A word this build does not know is shown as it came, so a newer host tool never leaves a blank.
+  const word = (group: string, w: string) => (t.has(`${group}.${w}` as never) ? t(`${group}.${w}` as never) : <Tech>{w}</Tech>);
   return (
     <div className="grid items-start gap-6 lg:grid-cols-2" data-testid="upgrade-page" data-state={view.state}>
       <NodeCard title={t("upgrade.state.title")} testId="upgrade-state">
@@ -79,7 +81,11 @@ function UpgradeBody({view}: {view: UpgradeView}) {
             <Alert.Indicator />
             <Alert.Content>
               <Alert.Title>{t("upgrade.rollback.closed")}</Alert.Title>
-              {view.rollback_closed_reason ? <Alert.Description>{view.rollback_closed_reason}</Alert.Description> : null}
+              {view.rollback_closed_reason ? (
+                <Alert.Description data-testid="rollback-closed-reason">
+                  {word("upgrade.rollback.reasons", view.rollback_closed_reason)}
+                </Alert.Description>
+              ) : null}
             </Alert.Content>
           </Alert>
         )}
@@ -102,13 +108,13 @@ function UpgradeBody({view}: {view: UpgradeView}) {
               </thead>
               <tbody>
                 {view.nodes.map((n) => (
-                  <tr key={n.node_id} data-testid={`upgrade-node-${n.node_id}`} data-behind={behind(n, view.release)}>
+                  <tr key={n.node_id} data-testid={`upgrade-node-${n.node_id}`} data-behind={behind(n)}>
                     <th scope="row" className="py-1.5 pe-3 text-start font-medium">
                       <bdi dir="auto">{n.name}</bdi>
                     </th>
                     <td className="py-1.5 pe-3">
                       <Tech>{n.version}</Tech>
-                      {behind(n, view.release) ? <span className="text-muted ms-2 text-xs">{t("upgrade.nodes.behind")}</span> : null}
+                      {behind(n) ? <span className="text-muted ms-2 text-xs">{t("upgrade.nodes.behind")}</span> : null}
                     </td>
                     <td className="py-1.5 pe-3">{n.target ? <Tech>{n.target}</Tech> : <span className="text-muted">-</span>}</td>
                     <td className="py-1.5">
@@ -144,7 +150,7 @@ function UpgradeBody({view}: {view: UpgradeView}) {
               {run.steps.map((s) => (
                 <li key={s.name} className="flex items-center gap-2" data-state={s.state}>
                   <Icon name={s.state === "ok" ? "check" : s.state === "failed" ? "error" : "info"} className="size-4 shrink-0" />
-                  <Tech className="text-xs">{s.name}</Tech>
+                  <span className="text-xs" data-testid={`upgrade-step-${s.name}`}>{word("upgrade.run.steps", s.name)}</span>
                   <span className="text-muted text-xs">{t(`upgrade.run.stepState.${s.state}`)}</span>
                 </li>
               ))}

@@ -29,7 +29,10 @@ const maxOut = 8 << 20
 // Runner is the real hostops.Runner.
 type Runner struct{}
 
-var _ hostops.Runner = Runner{}
+var (
+	_ hostops.Runner      = Runner{}
+	_ hostops.LimitRunner = Runner{}
+)
 
 // command makes the command of a program on the closed list; any other name is refused. The names are literals, so the exec lint
 // reads each one.
@@ -59,7 +62,13 @@ func (r Runner) Run(ctx context.Context, name string, args ...string) ([]byte, e
 }
 
 // RunStdin is Run with a standard input.
-func (Runner) RunStdin(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+func (r Runner) RunStdin(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+	return r.RunStdinLimit(ctx, maxOut, stdin, name, args...)
+}
+
+// RunStdinLimit is RunStdin with limit bytes as the most the program may write (hostops.LimitRunner): the one caller that needs more than maxOut is the script of the
+// facts of restore 9.7 (hostops.RunStdinFacts).
+func (Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, name string, args ...string) ([]byte, error) {
 	cmd, err := command(ctx, name, args)
 	if err != nil {
 		return nil, err
@@ -67,16 +76,23 @@ func (Runner) RunStdin(ctx context.Context, stdin io.Reader, name string, args .
 	// A fixed environment: a variable of the caller (PATH, LD_PRELOAD, a proxy) never reaches a program run as root.
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "HOME=/root"}
 	cmd.Stdin = stdin
-	var out limited
+	out := limited{max: limit}
 	cmd.Stdout = &out
 	// Our own scripts print fixed lines worth showing; nft, ip and systemctl may quote what they were given.
+	// The verbs that run a SQL client carry rows: psql prints `DETAIL: Failing row contains (...)` for a violated constraint, and that line holds emails, phone numbers
+	// and hashes. The exit code and the closed error text of the callers are what the operator gets, so a client's stderr goes nowhere, not to a terminal or to the
+	// nohup.out that a detached restore leaves on disk (rule 8, JNS3-1). Any other script verb prints fixed lines worth showing.
 	if name == "sh" {
-		cmd.Stderr = os.Stderr
+		if rowVerb(args) {
+			cmd.Stderr = io.Discard
+		} else {
+			cmd.Stderr = os.Stderr
+		}
 	}
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
 	if out.over {
-		return out.b.Bytes(), errors.New("hostexec: " + name + " wrote more than 8 MiB")
+		return out.b.Bytes(), fmt.Errorf("hostexec: %s wrote more than %d MiB", name, limit>>20)
 	}
 	if err != nil {
 		var ee *exec.ExitError
@@ -91,14 +107,27 @@ func (Runner) RunStdin(ctx context.Context, stdin io.Reader, name string, args .
 	return out.b.Bytes(), nil
 }
 
-// limited keeps at most maxOut bytes and notes an overflow, which Run turns into an error.
+// rowVerb reports whether args name a verb of host-backup.sh or host-rehearsal.sh that runs a database client on a statement of the caller. The script is args[0], the verb args[1]. It is a switch and not a map so that no package-level state exists to be changed.
+func rowVerb(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	switch args[1] {
+	case "psql", "scratch-psql", "chclient", "ch-client":
+		return true
+	}
+	return false
+}
+
+// limited keeps at most max bytes (maxOut unless the caller asked for more) and notes an overflow, which Run turns into an error.
 type limited struct {
 	b    bytes.Buffer
+	max  int
 	over bool
 }
 
 func (l *limited) Write(p []byte) (int, error) {
-	if l.b.Len()+len(p) > maxOut {
+	if l.b.Len()+len(p) > l.max {
 		l.over = true
 		return len(p), nil
 	}

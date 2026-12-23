@@ -52,8 +52,12 @@ type fakeState struct {
 	uploads  []store.BundleUpload
 	wants    []store.NodeBundleWant
 	status   map[string]store.UpdateClass
-	alerts   []fakeAlert
-	lease    struct {
+	// hostRuns is what the newest good host run of each class left: the manifest version of `panel` and `os` (HostClassRuns).
+	hostRuns map[string]int64
+	// hostEnd is when each of those runs ended; zero (absent) is a run with no end time, which gives the class no age.
+	hostEnd map[string]time.Time
+	alerts  []fakeAlert
+	lease   struct {
 		holder  string
 		expires time.Time
 	}
@@ -291,6 +295,14 @@ func (t *fakeTx) UpdateStatusAll() ([]store.UpdateClass, error) {
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Class < out[j].Class })
+	return out, nil
+}
+
+func (t *fakeTx) HostClassRuns() (map[string]store.HostRun, error) {
+	out := map[string]store.HostRun{}
+	for k, v := range t.hostRuns {
+		out[k] = store.HostRun{Version: v, FinishedAt: t.hostEnd[k]}
+	}
 	return out, nil
 }
 

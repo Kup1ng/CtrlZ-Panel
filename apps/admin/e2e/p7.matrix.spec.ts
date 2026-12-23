@@ -1,4 +1,4 @@
-import {adminAnnouncementFixture, claimFixture, erasureFixture, feedbackFixture, TENANT_A, tenantFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
+import {adminAnnouncementFixture, claimFixture, erasureFixture, feedbackFixture, TENANT_A, tenantFixture, upgradeClosedFixture, upgradeStoppedFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import type {Page} from "@playwright/test";
 import {expectAccessible} from "@ctrlz/ui/testing/axe.ts";
 import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
@@ -89,6 +89,8 @@ const SCREENS: Screen[] = [
   {name: "backup", path: "/backup", after: (page) => expect(page.getByTestId("backup-page")).toBeVisible()},
   {name: "backup-failed", path: "/backup", handlers: {"GET /ops/backup": err(503, "service_unavailable")}},
   {name: "upgrade", path: "/upgrade", after: (page) => expect(page.getByTestId("upgrade-page")).toBeVisible()},
+  {name: "upgrade-stopped", path: "/upgrade", world: {upgrade: upgradeStoppedFixture()}, after: (page) => expect(page.getByTestId("upgrade-steps")).toBeVisible()},
+  {name: "upgrade-closed", path: "/upgrade", world: {upgrade: upgradeClosedFixture()}, after: (page) => expect(page.getByTestId("rollback-closed-reason")).toBeVisible()},
   {name: "upgrade-failed", path: "/upgrade", handlers: {"GET /ops/upgrade": err(503, "service_unavailable")}},
   {name: "invites", path: "/invites"},
 ];

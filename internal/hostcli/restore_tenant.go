@@ -60,6 +60,7 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 	to := fs.String("to", "", "the point in time, RFC 3339 UTC")
 	dry := fs.Bool("dry-run", false, "report what would be copied and change nothing")
 	idfile := fs.String("identity", "", "the owner's age identity file, - for standard input")
+	last := fs.String("last", "", "LINE:HASH, the newest catalog line the owner trusts; nothing after it is read")
 	vkey := fs.String("verify-key", "", "the owner's verify.pub")
 	var only onlyFlag
 	fs.Var(&only, "only", "profile:ID, rules:PROFILE or endpoint:ID, repeatable")
@@ -74,6 +75,11 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 	id, err := uuid.Parse(*tn)
 	if err != nil || id == uuid.Nil || id.String() != *tn {
 		fmt.Fprintln(e.Stderr, "ctrlz-host restore tenant: --tenant is the account's id")
+		return ExitUsage
+	}
+	anchor, lerr := parseLast(*last)
+	if lerr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore tenant: %v\n", lerr)
 		return ExitUsage
 	}
 	target, err := time.Parse(catalog.TimeLayout, *to)
@@ -98,7 +104,7 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore tenant: %v\n", err)
 			return ExitFailed
 		}
-		rep, err := be.Verify(ctx, keys, nil, false)
+		rep, err := be.Verify(ctx, keys, anchor, false)
 		if err != nil || !rep.OK() {
 			if err != nil {
 				fmt.Fprintf(e.Stderr, "ctrlz-host restore tenant: %v\n", err)
@@ -108,6 +114,7 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 			}
 			return ExitFailed
 		}
+		sayAnchor(e.Stdout, anchor, rep)
 		lines := rep.Chain.Lines
 		in := restore.Inputs{Lines: lines, To: target, Exists: func(l catalog.Line) bool {
 			_, err := os.Lstat(filepath.Join(bd.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))

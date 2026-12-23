@@ -62,6 +62,8 @@ global:
   - ops_runs
   - ops_status
   - restore_state
+  # P7 C3 (migration 0178, p7-admin-ops 3 item 14).
+  - schema_compat
   - activity_coverage
   - admin_jobs
   - admin_sessions

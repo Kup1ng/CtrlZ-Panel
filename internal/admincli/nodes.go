@@ -51,6 +51,8 @@ type nodeState struct {
 	OpenQuarantine int    `json:"open_quarantine"`
 	DNSWithdrawn   bool   `json:"dns_withdrawn"`
 	DNSHold        bool   `json:"dns_hold"`
+	// GlobalRole is primary or fallback for a node of the global pair, null for any other (p7-admin-ops 10.9 item 4: the order of a rolling upgrade).
+	GlobalRole *string `json:"global_role"`
 }
 
 type nodeUpgradeState struct {
@@ -83,6 +85,10 @@ func nodeStateOf(r store.NodeUpgradeRow, now time.Time) nodeState {
 		TargetVersion: r.TargetVersion, TargetSetAt: r.TargetSetAt, NodeUpgrade: info.NodeUpgrade,
 		Isolated: info.Isolated, AppliedSeq: r.AppliedSeq, Head: r.Head, OpenQuarantine: r.OpenQuarantine,
 		DNSWithdrawn: r.DNSWithdrawn, DNSHold: r.DNSHold,
+	}
+	if r.GlobalRole != "" {
+		role := r.GlobalRole
+		s.GlobalRole = &role
 	}
 	for _, b := range info.Bundles {
 		if b.Kind == "node" && b.InstalledVersion > 0 {

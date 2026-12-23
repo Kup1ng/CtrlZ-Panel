@@ -262,3 +262,43 @@ func TestHeartbeatFreshLimitClearsTheHubsWritePace(t *testing.T) {
 		t.Errorf("HeartbeatFreshS is %v, below twice the write pace %v", got, least)
 	}
 }
+
+// `global_role` orders a rolling upgrade (p7-admin-ops 10.9 item 4: the fallback of the global pair first, its primary last), so it must be
+// the pair that public_settings names, and null for every node outside it, including a node of another pair.
+// Mutation: reading any pair, not the global one, or printing the empty word instead of null, fails here.
+func TestNodesPrintsTheGlobalRoleOfThePairAndNullElsewhere(t *testing.T) {
+	r := newRig(t)
+	r.env.Exec(r.t, `UPDATE ctrlz.public_settings SET global_pair_id = NULL`)
+	r.env.Exec(r.t, `TRUNCATE ctrlz.node_pairs, ctrlz.nodes CASCADE`)
+	pri, fb := r.addNode(1, "active", `{}`), r.addNode(2, "active", `{}`)
+	oth1, oth2 := r.addNode(3, "active", `{}`), r.addNode(4, "active", `{}`)
+	var global uuid.UUID
+	r.env.Scan(r.t, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1, $2) RETURNING id`, []any{pri, fb}, &global)
+	r.env.Exec(r.t, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1, $2)`, oth1, oth2)
+	// TRUNCATE .. CASCADE above also emptied public_settings, which references node_pairs, so an UPDATE would match no row and the pair would
+	// never be the global one; the singleton is written back with its pair.
+	r.env.Exec(r.t, `INSERT INTO ctrlz.public_settings (singleton, global_pair_id) VALUES (true, $1) ON CONFLICT (singleton) DO UPDATE SET global_pair_id = EXCLUDED.global_pair_id`, global)
+	if code := r.run("nodes"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.errb.String())
+	}
+	var rows []struct {
+		ID         string  `json:"id"`
+		GlobalRole *string `json:"global_role"`
+	}
+	if err := json.Unmarshal(r.out.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{pri.String(): "primary", fb.String(): "fallback", oth1.String(): "", oth2.String(): ""}
+	if len(rows) != 4 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	for _, n := range rows {
+		got := ""
+		if n.GlobalRole != nil {
+			got = *n.GlobalRole
+		}
+		if got != want[n.ID] || (want[n.ID] == "" && n.GlobalRole != nil) {
+			t.Errorf("node %s: global_role %v, want %q", n.ID, n.GlobalRole, want[n.ID])
+		}
+	}
+}

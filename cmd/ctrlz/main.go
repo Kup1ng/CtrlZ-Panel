@@ -5,6 +5,7 @@
 //	ctrlz admin      admin API                        (ctrlz_admin)
 //	ctrlz worker     background jobs and sweeps       (ctrlz_worker, ctrlz_compiler)
 //	ctrlz hub        node-facing hub                  (ctrlz_hub)
+//	ctrlz worker --restart-once   the compiler alone: write the new log of a restore and end (rehearsal check 9, p7-admin-ops 9.10)
 //	ctrlz migrate    apply database migrations, exit  (ctrlz_migrator)
 //	ctrlz migrate-analytics   apply the ClickHouse migrations, exit (ClickHouse ctrlz_migrator)
 //
@@ -66,6 +67,10 @@ func run(args []string) int {
 			return 1
 		}
 		return 0
+	}
+	// The one-off compiler of the rehearsal (p7-admin-ops 9.13 item 17): `ctrlz worker --restart-once` writes the new log of a restore and ends.
+	if len(args) == 2 && args[0] == "worker" && args[1] == "--restart-once" {
+		return app.RunCompilerRestartOnceMain(ctx)
 	}
 	switch args[0] {
 	case "ctrlz-admin":

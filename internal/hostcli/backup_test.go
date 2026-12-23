@@ -47,8 +47,8 @@ func TestBackupKeygen(t *testing.T) {
 	}
 }
 
-// The restore row of commands() is runRestore (C1): `restore` alone is a usage error, no longer "not built", and the parts that C1 left for a
-// later group still answer ExitNotBuilt through the same table, before any lock or host is touched.
+// The restore row of commands() is runRestore (C1): `restore` alone is a usage error, no longer "not built". `--release` is the version switch of C3
+// (the join of C1R and C3): a value that is no release name is a usage error from the same table, before any lock or host is touched.
 func TestBackupUsageAndRestoreRouted(t *testing.T) {
 	for _, args := range [][]string{{"backup"}, {"backup", "run"}, {"backup", "run", "weekly"}, {"backup", "pull"}, {"backup", "init"}} {
 		if code, _, _ := runCLI(t, Env{}, args...); code != ExitUsage {
@@ -60,9 +60,9 @@ func TestBackupUsageAndRestoreRouted(t *testing.T) {
 			t.Errorf("%v: exit %d %q", args, code, errText)
 		}
 	}
-	for _, args := range [][]string{{"restore", "full", "--release", "3"}, {"restore", "full", "--secrets"}} {
-		if code, _, _ := runCLI(t, Env{}, args...); code != ExitNotBuilt {
-			t.Errorf("%v: exit %d", args, code)
+	for _, args := range [][]string{{"restore", "full", "--release", "3"}, {"restore", "full", "--release", "../1.2.0"}} {
+		if code, _, errText := runCLI(t, Env{}, args...); code != ExitUsage || !strings.Contains(errText, "--release") {
+			t.Errorf("%v: exit %d %q", args, code, errText)
 		}
 	}
 }

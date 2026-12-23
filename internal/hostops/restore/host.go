@@ -49,7 +49,7 @@ func (p Psql) script() string {
 
 // RunScript implements facts.Scripter. An error carries the exit code only: psql's own text may hold a row of the facts.
 func (p Psql) RunScript(ctx context.Context, script string) (string, error) {
-	out, err := p.Run.RunStdin(ctx, strings.NewReader(script), "sh", p.script(), "psql")
+	out, err := hostops.RunStdinFacts(ctx, p.Run, strings.NewReader(script), "sh", p.script(), "psql")
 	if err != nil {
 		return "", fmt.Errorf("the database script failed (%d)", hostops.ExitCode(err))
 	}
@@ -79,15 +79,37 @@ type RealHost struct {
 	Ask func(diffs []string) (machines, domain string, err error)
 	// AuditVerify runs `ctrlz-admin audit-verify` against the verified heads and restore lines; nil skips it.
 	AuditVerify func(ctx context.Context) (ok bool, err error)
-	// ClickHouse restores the newest ClickHouse set (step 9, `--clickhouse`); nil refuses the flag.
-	ClickHouse func(ctx context.Context) error
+	// ClickHouse restores the set of the line step 9 chose (`--clickhouse`); nil refuses the flag.
+	ClickHouse func(ctx context.Context, line catalog.Line) error
 	// Out receives what the restore prints (counts, the Endpoints to rotate, masked phones); never a secret or a whole number.
 	Out io.Writer
 	// Poll is the pause between looks at the recovery container; a test sets it short.
 	Poll time.Duration
+	// MemAvailable measures the memory the feed tmpfs may take at step 5; nil reads /proc/meminfo.
+	MemAvailable func() (uint64, error)
 
 	// Container names the container of the scratch verbs ("" is the default scratch of a tenant restore): a rehearsal has one of its own.
 	Container string
+
+	// RehearsalScript is scripts/host-rehearsal.sh and RehearsalDir the root-only directory it works in ("" is the real one): a test points both elsewhere.
+	RehearsalScript, RehearsalDir string
+
+	// rpw are the passwords of this rehearsal's database roles, random for the run and wiped by SweepRehearsal.
+	rpw map[string][]byte
+
+	// chpw are the six ClickHouse passwords of the rehearsal's own ClickHouse (check 7 on a machine with no panel, rehearsalch.go), random for the run and wiped by
+	// RehearsalCHStop and SweepRehearsal.
+	chpw map[string][]byte
+
+	// ImageOf, when set, answers the image of a Compose service from the staged release's own release.yml in place of the verbs that ask Compose (images.go, J4-D1).
+	ImageOf ImageOfFunc
+
+	// Releases are the calls into the install tree of package C3: the version switch of step 4, the closing of an open upgrade run, and the end test
+	// of step 10 (release.go). hostcli wires them; a zero value has no switch and refuses `--release`.
+	Releases ReleaseSeams
+
+	// Secrets is where a `secrets` object is placed from and to (step 4, p7-admin-ops 9.13 item 17); a zero value is the real host.
+	Secrets SecretsConfig
 
 	keepPath, keepSHA   string
 	keepNone, dbStopped bool
@@ -183,8 +205,7 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 	if _, err := h.verb(ctx, "svc-stop"); err != nil {
 		return err
 	}
-	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
-	ours := err == nil && h.SysID != "" && strings.Contains(out, "sysid|"+h.SysID)
+	ours, err := h.ownDatabase(ctx)
 	if h.dbStopped && !ours {
 		// Step 3 has recorded that the data was moved, so whatever answers now (nothing, or a fresh cluster that a service restart initialised
 		// with a new system identifier) is not the state the facts were taken from. The first run's decision stands (C1-r2-2).
@@ -199,6 +220,16 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 			return nil
 		}
 		return errors.New("the live database is stopped or is not this system's and the pinned facts of the first run are missing or changed, so they cannot be taken again: the old data is under the pre-restore name in restore.json")
+	}
+	if err != nil && h.noDataDirectory() {
+		// `install --restore` leaves no cluster: it skips the stack, so Compose never made the pgdata volume or the data directory in it, and
+		// no postgres container exists to answer. There is nothing to take facts from and nothing to lose, which is the new server this command
+		// exists for (C1R-R2-1). A database that does not answer while a data directory exists is another case, below.
+		if err := h.removeFacts(""); err != nil {
+			return err
+		}
+		h.say("there is no database on this server yet (a new server): the facts need a scratch recovery or the old volume, and there is no live state to replay")
+		return nil
 	}
 	if err != nil {
 		// A database that does not answer is a system that is stopped already: the old volume holds the newest state (9.7), and recovering
@@ -231,11 +262,36 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 	return nil
 }
 
+// ownDatabase asks the live database for its system identifier and says whether it is the one the catalog names. err is the database not answering
+// (stopped, or not there yet), which is not the same as a database of another system.
+func (h *RealHost) ownDatabase(ctx context.Context) (bool, error) {
+	out, err := h.psql().RunScript(ctx, "SELECT 'sysid|' || system_identifier FROM pg_control_system();\n")
+	return err == nil && h.SysID != "" && strings.Contains(out, "sysid|"+h.SysID), err
+}
+
+// noDataDirectory says that the data directory is not there at all: a server whose stack has never run. Any other answer of the file system (a
+// directory, a file, an error that is not "not found") means a cluster may exist, and the caller must not take it for a new server.
+func (h *RealHost) noDataDirectory() bool {
+	_, err := os.Lstat(h.PGData)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// OwnDatabase implements DatabaseOwner: true only when the live database answers and has the system identifier of the catalog. A fresh cluster that
+// `install --restore` made on a new server answers with another identifier, so it is not the newest state of this system (R6-1 of the C1R review).
+func (h *RealHost) OwnDatabase(ctx context.Context) bool {
+	ours, _ := h.ownDatabase(ctx)
+	return ours
+}
+
 // DrainWAL is step 3's first half: postgres stops, then the `wal` run repeats until its queue is empty, so the repository holds every segment
 // and history file of the old timeline.
 func (h *RealHost) DrainWAL(ctx context.Context) error {
 	if _, err := h.verb(ctx, "pg-stop"); err != nil {
 		return err
+	}
+	// A new server has no data directory and so no queue of the old timeline; the drain also needs sign.key, which arrives in step 4 (C1R-4).
+	if _, err := os.Lstat(h.PGData); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	if h.Drain == nil {
 		return errors.New("no WAL drain is wired")
@@ -325,6 +381,14 @@ func (h *RealHost) InstallConfig(ctx context.Context, dataDir string) error {
 			return err
 		}
 	}
+	// Only a full restore makes the check: it has stopped the stack, so MemAvailable is what the tmpfs can have. A scratch recovery of `restore tenant` and
+	// a rehearsal run beside the whole running stack, where MemAvailable is low on a healthy server and the feed holds at most the segments it prefetches, so
+	// refusing there would refuse every tenant's request and every rehearsal (C1R-SEC-r2-2).
+	if !h.isScratch() {
+		if err := h.checkFeedMemory(ctx); err != nil {
+			return err
+		}
+	}
 	_, err := h.verb(ctx, "feed-create")
 	return err
 }
@@ -342,12 +406,9 @@ func (h *RealHost) Recover(ctx context.Context, rec Recovery, pump func(context.
 	if err := h.putFetchScript(); err != nil {
 		return Promotion{}, err
 	}
-	image, err := h.verb(ctx, "pg-image")
+	image, err := h.postgresImage(ctx)
 	if err != nil {
 		return Promotion{}, err
-	}
-	if !imageRe.MatchString(image) {
-		return Promotion{}, errors.New("the postgres image name is not a plain name")
 	}
 	// A container of an earlier try is removed first: the name is fixed, so a second start would fail.
 	if _, err := h.verb(ctx, "recover-stop"); err != nil {
@@ -562,7 +623,7 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 			return heads, err
 		}
 	} else if st.To != "" {
-		return heads, errors.New("a restore to a time on this server needs facts from a newer database, and none was taken (a scratch recovery for them is not built)")
+		return heads, errors.New("a restore to a time on this server needs facts from a newer database, and none was taken")
 	}
 	opts := optionsOf(st.Flags)
 	var rep facts.Report
@@ -638,6 +699,11 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 		h.say("log restart: %d nodes report an applied sequence above every head the restore knows; the floor ignores it", n)
 	}
 	h.say("log restart: the new log starts above %d", floor)
+	n, err := h.restoreKeyLines(ctx, st.RunID)
+	if err != nil {
+		return heads, err
+	}
+	heads.KeyLines = n
 	return heads, nil
 }
 
@@ -701,25 +767,85 @@ func catalogAuditIDs(lines []catalog.Line) (maxID, headID int64, headHash string
 	return
 }
 
-// RestoreOthers is step 9: ClickHouse is kept as it is, or with `--clickhouse` restored; then the purges that the restored database may have
-// lost are opened again (9.6 step 9). The secrets set of a new server is not restored here.
-func (h *RealHost) RestoreOthers(ctx context.Context, st State) error {
-	if hasFlag(st.Flags, "clickhouse") {
-		if h.ClickHouse == nil {
-			return errors.New("--clickhouse was asked for and no ClickHouse restore is wired")
+// CHChooser is implemented by a Host that restores ClickHouse. Step 9 asks for the line before anything is truncated and saves its number in
+// restore.json, so a resume restores the same set even when a newer one was written meanwhile, and the purge cutoff names the same time.
+type CHChooser interface {
+	ChooseCH(st State) (int64, error)
+}
+
+// ChooseCH implements CHChooser: the newest ClickHouse set at or before the target (the newest of all without one).
+func (h *RealHost) ChooseCH(st State) (int64, error) {
+	var to time.Time
+	if st.To != "" {
+		t, err := time.Parse(catalog.TimeLayout, st.To)
+		if err != nil {
+			return 0, errors.New("restore.json holds a target that does not read")
 		}
-		if _, err := h.verb(ctx, "ch-up"); err != nil {
-			return err
-		}
-		if err := h.ClickHouse(ctx); err != nil {
-			return err
-		}
+		to = t
 	}
+	l, err := ChooseCHSet(h.Lines, to)
+	return l.N, err
+}
+
+// RestoreOthers is step 9: ClickHouse is kept as it is, or with `--clickhouse` restored; then the purges that the restored database may have
+// lost are opened again (9.6 step 9). The cutoff is one hour before the earlier of the base start and the time of the restored ClickHouse set:
+// a purge that was masked between an older set and the base is not in the restored counts. The secrets set is placed in step 4, not here.
+func (h *RealHost) RestoreOthers(ctx context.Context, st State) error {
 	start, err := time.Parse(catalog.TimeLayout, baseStart(h.Lines, st.BaseLine))
 	if err != nil {
 		return errors.New("the base line has no start time, so the purges cannot be judged")
 	}
-	_, err = h.psql().RunScript(ctx, reopenPurgesSQL(start.Add(-time.Hour)))
+	var chLine *catalog.Line
+	if hasFlag(st.Flags, "clickhouse") {
+		if h.ClickHouse == nil {
+			return errors.New("--clickhouse was asked for and no ClickHouse restore is wired")
+		}
+		n := st.CHLine
+		if n == 0 {
+			var err error
+			if n, err = h.ChooseCH(st); err != nil {
+				return err
+			}
+		}
+		l, ok := lineByN(h.Lines, n)
+		if !ok || l.Kind != catalog.KindClickHouse {
+			return errors.New("the ClickHouse line that restore.json names is not in the catalog")
+		}
+		until := start
+		if st.Until != "" {
+			if u, uerr := time.Parse(catalog.TimeLayout, st.Until); uerr == nil {
+				until = u
+			}
+		}
+		if err := CHSetFreshEnough(until, l); err != nil {
+			return err
+		}
+		chLine = &l
+		if _, err := h.verb(ctx, "ch-up"); err != nil {
+			return err
+		}
+		// On a new server the ClickHouse volume is empty: no ctrlz table exists to compare the staged ones with, and the set restores no ctrlz_meta,
+		// so the release's own analytics migrations make the tables first. Where the tables exist they change nothing (goose finds the ledger complete).
+		if err := h.migrateAnalytics(ctx, st); err != nil {
+			return err
+		}
+		if err := h.ClickHouse(ctx, l); err != nil {
+			return err
+		}
+	} else if st.CHSwapBegun && st.CHLine != 0 {
+		// The ClickHouse step was skipped after its swap had begun: some tables came from the set. The set's time still bounds the purge cutoff, so a
+		// purge masked between the set and the base is reopened for the tables that attached (C1R-SEC-r3-2).
+		l, ok := lineByN(h.Lines, st.CHLine)
+		if !ok || l.Kind != catalog.KindClickHouse {
+			return errors.New("the ClickHouse line that restore.json names is not in the catalog, so the purges cannot be judged")
+		}
+		chLine = &l
+	}
+	cut, err := PurgeCutoff(start, chLine)
+	if err != nil {
+		return err
+	}
+	_, err = h.psql().RunScript(ctx, reopenPurgesSQL(cut))
 	return err
 }
 
@@ -764,4 +890,28 @@ func (h *RealHost) StartServices(ctx context.Context) error {
 
 func (h *RealHost) hostCompose() string {
 	return filepath.Join(filepath.Dir(h.script()), "host-compose.sh")
+}
+
+// ReopenPurgesSQL is reopenPurgesSQL for the database test that runs the statement against the real schema of analytics_purges (13.4 item 3), whose partial
+// unique index and grants are what the statement meets. The host tool itself calls only the unexported form.
+func ReopenPurgesSQL(cut time.Time) string { return reopenPurgesSQL(cut) }
+
+// DatabaseOwner is implemented by a Host that can say whether the live database is this system's own. The preflight of `restore full` judges the facts by
+// the live database only then; on a new server, or when the database does not answer, the newest recoverable state is the end of the archived WAL.
+type DatabaseOwner interface {
+	OwnDatabase(ctx context.Context) bool
+}
+
+// migrateAnalytics runs the ClickHouse migrations of step 9. Under `--release N` the link names N, and a release built before the verb `migrate-analytics`
+// existed has a host-backup.sh without it, so the call goes through the script the host tool embeds (the way the upgrade's verbs do), which takes only the
+// release directory and runs the service that every release's Compose file has (J3). Without --release it is the verb of the release in use.
+func (h *RealHost) migrateAnalytics(ctx context.Context, st State) error {
+	if st.Release != "" && h.Releases.MigrateAnalytics != nil {
+		if err := h.Releases.MigrateAnalytics(ctx); err != nil {
+			return fmt.Errorf("migrate-analytics failed: %w", err)
+		}
+		return nil
+	}
+	_, err := h.verb(ctx, "migrate-analytics")
+	return err
 }

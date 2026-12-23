@@ -80,6 +80,17 @@ func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 		return outcome{}, err
 	}
 	o := outcome{setAvailable: true}
+	// The os class has two haves. What the panel holds as bundles decides whether to fetch (the set is offered to the nodes); what the panel
+	// host runs, from its own newest os run, decides whether the hint is an update of this host. A hint that the bundles hold already and the
+	// host has not installed is still available (10.9 item 8), and the host's version is never written to the column that names the bundle.
+	var hostHave uint64
+	var hostKnown bool
+	if spec.Class == ClassOS {
+		if hostHave, hostKnown, err = e.hostVersionOf(ctx, ClassOS); err != nil {
+			return outcome{}, err
+		}
+	}
+	hostNewer := false
 	var h hint
 	var mirrorHas bool
 	if e.cfg.MirrorBase != "" {
@@ -100,6 +111,10 @@ func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 		}
 		if known && uint64(n) > have {
 			newer = true
+			o.available = strconv.FormatInt(n, 10)
+		}
+		if hostKnown && uint64(n) > hostHave {
+			hostNewer = true
 			o.available = strconv.FormatInt(n, 10)
 		}
 	}
@@ -133,14 +148,15 @@ func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 		if err != nil {
 			return outcome{}, err
 		}
-		if n, _ := h.Version.Int64(); uint64(n) <= now {
+		if n, _ := h.Version.Int64(); uint64(n) <= now && !hostNewer {
 			o.available = ""
 		}
 	}
 	return o, nil
 }
 
-// haveOf is the version a hint is compared with: the newest the panel holds of the kind, and for the panel class the version that runs (the
+// haveOf is the version a hint is compared with: the newest the panel holds of the kind (for os that is the fetch decision; the host's own set
+// is judged in runRelease), and for the panel class the version that runs (the
 // row's active_version, which the host tool writes at install and upgrade). Panel bundles are refused on import, so no bundle row of that
 // kind ever exists and the newest row says nothing about it. known is false for a panel whose running version nobody has written: the hint
 // can then not be called newer, and no alert is raised on a guess.

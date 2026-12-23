@@ -54,11 +54,28 @@ func (ri ReleaseInfo) check() error {
 	if !versionRe.MatchString(ri.Release) {
 		return errors.New("release: the release version is not usable as an image tag")
 	}
+	// The release is ordered against min_from and against the release in use by `ctrlz upgrade`, `ctrlz rollback` and the kept-release
+	// reader, all of which refuse a name that is not dotted decimal. A name like 26.12.0-rc1 would build, unpack, and then be unreadable on
+	// the host, so the builder refuses it, with or without a min_from (C3-R1-5).
+	if _, err := ParseVersion(ri.Release); err != nil {
+		return errors.New("release: the release is a dotted decimal name (26.12.0) so that releases can be ordered")
+	}
+	if !ValidName(ri.Release) {
+		return errors.New("release: the release is two or three numbers of up to three digits (26.12.0), the form the audit log keeps")
+	}
 	if ri.MinFreeGiB < 1 || ri.MinFreeGiB > 4096 {
 		return errors.New("release: min_free_gib is 1 to 4096")
 	}
-	if ri.MinFrom != "" && !versionRe.MatchString(ri.MinFrom) {
-		return errors.New("release: min_from is not a version")
+	if ri.MinFrom != "" {
+		// min_from is compared with the release in use by ctrlz upgrade (p7-admin-ops 10.9 item 3), so it must be a number a comparison can read, and
+		// a release that demands a start newer than itself could be installed by nobody.
+		cmp, err := CompareVersions(ri.MinFrom, ri.Release)
+		if err != nil {
+			return errors.New("release: min_from and the release are dotted decimal names (26.12.0) so that releases can be ordered")
+		}
+		if cmp > 0 {
+			return errors.New("release: min_from is above the release")
+		}
 	}
 	return nil
 }
@@ -95,9 +112,11 @@ func PinnedDebs() []string { return RequiredDebs()[:4] }
 // FeedsPanelDebs is the Feeds value that marks a registry input as one file of the panel's debs/.
 const FeedsPanelDebs = "panel debs/"
 
-// hostScripts are the scripts of scripts/ that run on the host.
+// hostScripts are the scripts of scripts/ that run on the host. A host tool that names a scripts/host-*.sh must find it here: a script missing
+// from the release is a verb that exits non-zero on every real server while every unit test passes against a fake runner
+// (TestEveryHostScriptTheCodeNamesIsShipped keeps the two in step).
 func hostScripts() []string {
-	return []string{"gen-secrets.sh", "domain-apply.sh", "rotate-spool-key.sh", "host-compose.sh", "host-debs.sh", "host-backup.sh"}
+	return []string{"gen-secrets.sh", "domain-apply.sh", "rotate-spool-key.sh", "host-compose.sh", "host-debs.sh", "host-backup.sh", "host-rehearsal.sh"}
 }
 
 // PanelInputs are the inputs of BuildPanel.

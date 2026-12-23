@@ -89,6 +89,10 @@ type Config struct {
 	// hub sets it on its enrolment pool (2 s, p4-nodes 5.7), whose one connection an unauthenticated
 	// caller can reach; the roles keep their own 60 s default otherwise.
 	StatementTimeout time.Duration
+	// CodeCheck, when set, judges the floor of schema_compat on every new connection, right after the role assertion and on the same
+	// connection (p7-admin-ops 10.9 item 2). internal/app sets it for every role; a nil check passes, which is for tests and for tools that
+	// are not part of a release. A refusal is a *CodeRefusal and stops Open; a lazy pool fails each connection until the database agrees.
+	CodeCheck func(ctx context.Context, minCode int64, present bool) error
 }
 
 // Store owns the connection pool. Create it with Open and share it.
@@ -225,7 +229,10 @@ func poolConfig(dsn string, cfg Config, want Role) (*pgxpool.Config, error) {
 		pc.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(cfg.StatementTimeout.Milliseconds(), 10)
 	}
 	pc.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		return assertRole(ctx, c, want)
+		if err := assertRole(ctx, c, want); err != nil {
+			return err
+		}
+		return checkCode(ctx, c, cfg.CodeCheck)
 	}
 	pc.AfterRelease = resetSession
 	return pc, nil

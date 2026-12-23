@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -37,17 +38,35 @@ func Code() int64 {
 // MinCodeReader reads the floor as the caller's own database role. present is false when there is no schema_compat table.
 type MinCodeReader func(ctx context.Context) (minCode int64, present bool, err error)
 
-// CheckCode is what every service runs at start, before it serves anything (spec 10.5: "refuses to run below it"). It is a
-// seam: the table, its grant to the service roles and the store method that reads it arrive with the migration of spec 3 item
-// 14, and until then the check passes because no build has a floor to be below.
+// embedded holds the two numbers the embedded migrations give. The set is an embedded file system and never changes during a run (a memo of a constant, not state), while
+// the check below runs on every new database connection (the hub opens eight pools and one for unauthenticated enrolment, and a reconnect
+// storm would read about 178 files again each time): they are read once (C3-R3-6).
+var embeddedNumbers = sync.OnceValues(func() (numbers embeddedPair, err error) {
+	if numbers.code, err = schemacompat.CodeOf(pgmigrations.Migrations); err != nil {
+		return numbers, err
+	}
+	numbers.since, err = schemacompat.Since(pgmigrations.Migrations)
+	return numbers, err
+})
+
+// embeddedPair is a struct and not [2]int64 because the lint of by-value arrays takes a result array for a risk (a crash that is a
+// throw prints the words of every argument); these are two public numbers, and the struct names them as well.
+type embeddedPair struct{ code, since int64 }
+
+// CheckCode is what every service runs at start, before it serves anything (spec 10.5: "refuses to run below it"). internal/app puts it
+// in store.Config.CodeCheck of every role, so the first and every later connection of a pool asks the floor (10.9 as-built 1).
 func CheckCode(ctx context.Context, read MinCodeReader) error {
 	min, present, err := read(ctx)
 	if err != nil {
 		return fmt.Errorf("migrate: reading schema_compat: %w", err)
 	}
-	// Check reads the embedded migrations itself and fails on a file it cannot read: a service must not start because the scan
-	// that says where schema_compat begins came back as "no such migration".
-	return schemacompat.Check(pgmigrations.Migrations, min, present)
+	// The scan fails on a file it cannot read: a service must not start because the scan that says where schema_compat begins came back
+	// as "no such migration". The error is cached with the numbers and is never turned into a zero.
+	n, err := embeddedNumbers()
+	if err != nil {
+		return fmt.Errorf("schemacompat: reading the embedded migrations: %w", err)
+	}
+	return schemacompat.Service(n.code, n.since, min, present)
 }
 
 // SchemaVersion is the highest migration the database has applied, 0 for a database that has none (no version table yet).

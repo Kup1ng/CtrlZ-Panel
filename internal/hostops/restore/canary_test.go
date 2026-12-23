@@ -38,23 +38,30 @@ func TestCanariesStayOutOfTheErrorsAndOutputOfTheRealHost(t *testing.T) {
 	live := &RealHost{Run: run, Script: "/x/host-backup.sh", PGData: filepath.Join(t.TempDir(), "data"), Ops: ops, PGUID: -1, Out: &out,
 		Drain: func(context.Context) error { return nil }, Lines: []catalog.Line{{N: 1, Kind: catalog.KindBase, StartTime: "2026-12-01T10:00:00Z"}}}
 	sc := live.ForScratch()
+	chrig := live.ForRehearsal()
+	chrig.Secrets.ReleaseDir = repoRelease
+	chrig.ImageOf = func(context.Context, string) (string, error) { return "ctrlz/" + "clickhouse" + ":2.0.0", nil }
+	chrig.RehearsalDir = t.TempDir()
 	if err := os.MkdirAll(sc.PGData, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	calls := map[string]func() (string, error){
-		"StopServices":   func() (string, error) { return "", live.StopServices(ctx) },
-		"DrainWAL":       func() (string, error) { return "", live.DrainWAL(ctx) },
-		"StartServices":  func() (string, error) { return "", live.StartServices(ctx) },
-		"Live":           func() (string, error) { return live.Live(ctx, "SELECT 1") },
-		"ScratchRun":     func() (string, error) { return sc.ScratchRun(ctx, "SELECT 1") },
-		"ScratchStart":   func() (string, error) { return "", sc.ScratchStart(ctx) },
-		"ScratchStop":    func() (string, error) { return "", sc.ScratchStop(ctx) },
-		"ScratchDump":    func() (string, error) { return sc.ScratchDump(ctx) },
-		"ScratchAmcheck": func() (string, error) { return "", sc.ScratchAmcheck(ctx) },
-		"RehearsalStart": func() (string, error) { return "", live.ForRehearsal().ScratchAmcheck(ctx) },
-		"LoadFile":       func() (string, error) { return "", live.LoadFile(ctx, filepath.Join(ops, "tenant-stage-aa.sql")) },
-		"ReplayFacts":    func() (string, error) { _, err := live.ReplayFacts(ctx, State{BaseLine: 1}); return "", err },
+		"StopServices":     func() (string, error) { return "", live.StopServices(ctx) },
+		"DrainWAL":         func() (string, error) { return "", live.DrainWAL(ctx) },
+		"StartServices":    func() (string, error) { return "", live.StartServices(ctx) },
+		"Live":             func() (string, error) { return live.Live(ctx, "SELECT 1") },
+		"ScratchRun":       func() (string, error) { return sc.ScratchRun(ctx, "SELECT 1") },
+		"ScratchStart":     func() (string, error) { return "", sc.ScratchStart(ctx) },
+		"ScratchStop":      func() (string, error) { return "", sc.ScratchStop(ctx) },
+		"ScratchDump":      func() (string, error) { return sc.ScratchDump(ctx) },
+		"ScratchAmcheck":   func() (string, error) { return "", sc.ScratchAmcheck(ctx) },
+		"RehearsalStart":   func() (string, error) { return "", live.ForRehearsal().ScratchAmcheck(ctx) },
+		"RehearsalCHStart": func() (string, error) { return "", chrig.RehearsalCHStart(ctx) },
+		"RehearsalCHRun":   func() (string, error) { return chrig.RehearsalCHRun(ctx, "SELECT 1") },
+		"RehearsalCHStop":  func() (string, error) { return "", chrig.RehearsalCHStop(ctx) },
+		"LoadFile":         func() (string, error) { return "", live.LoadFile(ctx, filepath.Join(ops, "tenant-stage-aa.sql")) },
+		"ReplayFacts":      func() (string, error) { _, err := live.ReplayFacts(ctx, State{BaseLine: 1}); return "", err },
 		"RestoreOthers": func() (string, error) {
 			return "", live.RestoreOthers(ctx, State{BaseLine: 1, Flags: []string{"clickhouse"}})
 		},

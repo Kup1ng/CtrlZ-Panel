@@ -34,6 +34,8 @@ set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
+# shellcheck source=lab-name.sh
+. "$HERE/lab-name.sh"
 die() { echo "lab-release: $*" >&2; exit 1; }
 seam() { echo "lab-release: missing lab input: $*" >&2; exit 70; }
 
@@ -54,7 +56,9 @@ INPUTS=${VMLAB_INPUTS:-$REL/inputs}
 cmd_tools() {
   mkdir -p "$REL/tools"
   local v; v=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
-  echo "lab-$v" >"$REL/VERSION"
+  # The host orders releases by dotted decimal name (p7-admin-ops 10.2), so a lab release is 0.<days>.<hundreds of seconds> (lab-name.sh, within the three digits the builder takes); the commit is kept beside it.
+  echo "$v" >"$REL/COMMIT"
+  lab_release_name "$(date -u +%s)" >"$REL/VERSION"
   ( cd "$REPO"
     export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
     go build -trimpath -tags ctrlz_lab -o "$REL/ctrlz-host" ./cmd/ctrlz-host

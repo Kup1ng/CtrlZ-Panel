@@ -15,8 +15,23 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostexec"
 )
 
+// hangup is named once here so that the test of stopSignals can send it without importing syscall, which the lint keeps out of every test file.
+const hangup = syscall.SIGHUP
+
+// stopSignals are the signals that end a run through its deferred clean-up. SIGHUP is among them so that a dropped SSH session does not leave a staged tree behind
+// (JR3-SEC-1), but only when the process did not start with SIGHUP ignored: os/signal installs a handler for a signal given to Notify even when it was ignored at
+// start, which would turn `nohup ctrlz-host restore full ...` (the way to keep a long restore, rehearsal or upgrade alive across a dropped connection) into a run
+// that the drop cancels half way, with the services down and restore.json open.
+func stopSignals() []os.Signal {
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(hangup) {
+		sigs = append(sigs, hangup)
+	}
+	return sigs
+}
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals()...)
 	code := hostcli.Run(ctx, os.Args[1:], hostcli.Env{
 		// `root install` restarts the services that read the trust directory through the release's compose script, the one place a
 		// container runtime is named (internal/hostexec).

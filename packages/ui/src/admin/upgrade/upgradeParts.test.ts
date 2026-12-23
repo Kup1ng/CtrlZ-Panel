@@ -19,9 +19,14 @@ describe("the upgrade state", () => {
     expect(["rolled_back", "failed", "refused"].map((s) => nodeTone(s as never))).toEqual(["danger", "danger", "danger"]);
   });
 
-  it("marks a node on another version and counts the steps that finished", () => {
-    expect(behind({version: "2026.11.9"}, "2026.12.1")).toBe(true);
-    expect(behind({version: "2026.12.1"}, "2026.12.1")).toBe(false);
+  it("marks a node below its own target and counts the steps that finished", () => {
+    expect(behind({version: "41", target: "42"})).toBe(true);
+    expect(behind({version: "42", target: "42"})).toBe(false);
+    expect(behind({version: "43", target: "42"})).toBe(false);
+    // No target asked: the node is not behind, whatever its number is next to the name of a panel release.
+    expect(behind({version: "41"})).toBe(false);
+    expect(behind({version: "", target: "42"})).toBe(true);
+    expect(behind({version: "x", target: "42"})).toBe(false);
     expect(stepsDone([{state: "ok"}, {state: "running"}, {state: "pending"}, {state: "failed"}])).toEqual({done: 1, total: 4});
   });
 });

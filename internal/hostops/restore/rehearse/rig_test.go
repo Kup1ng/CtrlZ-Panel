@@ -85,55 +85,77 @@ func TestCheck4NeedsRowsWhereTheLineHasThem(t *testing.T) {
 	}
 }
 
-// Check 5 holds every head not later than the second, outside a named cut, and is partial even then: the replay half has no code.
+// Check 5 holds every head not later than the second, outside a named cut, and is partial even then: the replay half has no code. A cut is the range above
+// the head a restore kept and at or below the newest head it cut, and it counts only for a target on that restore's timeline (JN2-1).
 func TestCheck5HeadsAreHeldOutsideACut(t *testing.T) {
 	h := func(n int64, at string, id int64, hash string) catalog.Line {
 		return catalog.Line{N: n, Kind: catalog.KindHead, Time: at, Head: &catalog.HeadInfo{AuditID: id, AuditHash: hash}}
 	}
+	a, f := strings.Repeat("a", 64), strings.Repeat("f", 64)
 	lines := []catalog.Line{
-		h(2, "2026-12-01T10:00:00Z", 10, strings.Repeat("a", 64)),
-		h(3, "2026-12-01T10:15:00Z", 20, strings.Repeat("b", 64)),
-		h(4, "2026-12-01T11:00:00Z", 30, strings.Repeat("c", 64)), // after the target
-		{N: 5, Kind: catalog.KindRestore, Restore: &catalog.RestoreInfo{CutHeadID: 15}},
+		h(2, "2026-12-01T08:00:00Z", 6, a),  // below the kept head: held
+		h(3, "2026-12-01T09:00:00Z", 10, a), // inside the cut (8, 15]
+		h(4, "2026-12-01T09:30:00Z", 12, a), // inside the cut
+		{N: 5, Kind: catalog.KindRestore, Time: "2026-12-01T10:00:00Z", Restore: &catalog.RestoreInfo{HeadID: 8, CutHeadID: 15, PromotedAt: "2026-12-01T10:00:00Z"}},
+		h(6, "2026-12-01T10:30:00Z", 20, a), // written after the restore, on the new timeline
 	}
-	// Head 20 is beyond the cut head 15 of a restore line that came after it: it names an entry the restored chain does not have.
-	r := &scratchRunner{heads: "10|" + strings.Repeat("a", 64) + "\n"}
-	rig := rigOf(t, r, lines, catalog.Line{})
-	rig.Target = mustTime(t, "2026-12-01T10:30:00Z")
-	facts, err := rig.Check(context.Background(), 5)
-	if !errors.Is(err, ErrPartial) || facts["heads"] != 1 || facts["mismatched"] != 0 {
+	run := func(target, heads string) (map[string]int, error) {
+		r := &scratchRunner{heads: heads}
+		rig := rigOf(t, r, lines, catalog.Line{})
+		if target != "" {
+			rig.Target = mustTime(t, target)
+		}
+		return rig.Check(context.Background(), 5)
+	}
+	// A target after the promotion, and no target: heads 10 and 12 are cut away, so the recovered chain lacks them and they are not asked for.
+	for _, target := range []string{"2026-12-01T11:00:00Z", ""} {
+		facts, err := run(target, "6|"+a+"\n20|"+a+"\n")
+		if !errors.Is(err, ErrPartial) || facts["heads"] != 2 || facts["mismatched"] != 0 {
+			t.Fatalf("target %q: %v %v", target, facts, err)
+		}
+	}
+	// A target before the promotion recovers the old timeline: it holds heads 10 and 12, and a different hash or a missing row fails.
+	facts, err := run("2026-12-01T09:45:00Z", "6|"+a+"\n10|"+a+"\n12|"+a+"\n")
+	if !errors.Is(err, ErrPartial) || facts["heads"] != 3 || facts["mismatched"] != 0 {
 		t.Fatalf("%v %v", facts, err)
 	}
-	r.heads = "10|" + strings.Repeat("f", 64) + "\n"
-	if _, err := rig.Check(context.Background(), 5); err == nil || errors.Is(err, ErrPartial) {
+	if _, err := run("2026-12-01T09:45:00Z", "6|"+a+"\n10|"+f+"\n12|"+a+"\n"); err == nil || errors.Is(err, ErrPartial) {
 		t.Fatalf("a different hash was accepted: %v", err)
 	}
-	r.heads = ""
-	if _, err := rig.Check(context.Background(), 5); err == nil || errors.Is(err, ErrPartial) {
+	if _, err := run("2026-12-01T09:45:00Z", "6|"+a+"\n12|"+a+"\n"); err == nil || errors.Is(err, ErrPartial) {
 		t.Fatalf("a missing entry was accepted: %v", err)
+	}
+	// Outside a cut a missing head fails, also after the restore.
+	if _, err := run("2026-12-01T11:00:00Z", "6|"+a+"\n"); err == nil || errors.Is(err, ErrPartial) {
+		t.Fatalf("a missing head outside the cut was accepted: %v", err)
 	}
 }
 
-// The checks that need the whole release, the secrets, ClickHouse or a tenant restore are not built, and say so.
+// A check that has no code answers "not built", whatever its number: here 7 on a rig without the ClickHouse seam, and a number that is no check.
 func TestUnbuiltChecksSayTheyAreNotBuilt(t *testing.T) {
 	rig := rigOf(t, &scratchRunner{}, nil, catalog.Line{})
-	for _, n := range []int{3, 6, 7, 8, 9} {
+	for _, n := range []int{7, 11} {
 		if _, err := rig.Check(context.Background(), n); !errors.Is(err, ErrNotBuilt) {
 			t.Errorf("check %d: %v", n, err)
 		}
 	}
 }
 
-// Cleanup stops the container of the rehearsal, which also removes its data directory and the feed, and never the tenant scratch.
+// Cleanup tears the rehearsal down (the verb of host-rehearsal.sh) and stops the container of the rehearsal, which also removes its data directory and the
+// feed, and never the tenant scratch.
 func TestCleanupStopsTheRehearsalContainer(t *testing.T) {
 	r := &scratchRunner{}
 	rig := rigOf(t, r, nil, catalog.Line{})
 	if err := rig.Cleanup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	first := r.calls[0]
-	if first[2] != "scratch-stop" || first[len(first)-1] != restore.RehearsalContainer {
-		t.Fatalf("%v", first)
+	var teardown, stopped bool
+	for _, c := range r.calls {
+		teardown = teardown || (len(c) > 2 && c[2] == "teardown")
+		stopped = stopped || (len(c) > 2 && c[2] == "scratch-stop" && c[len(c)-1] == restore.RehearsalContainer)
+	}
+	if !teardown || !stopped {
+		t.Fatalf("teardown %v, scratch-stop of the rehearsal %v: %v", teardown, stopped, r.calls)
 	}
 }
 
