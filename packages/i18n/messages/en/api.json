@@ -1,0 +1,283 @@
+{
+  "title": "API tokens",
+  "subtitle": "Programmatic access to your account",
+  "docs": "API documentation",
+  "kind": {
+    "read": "Read only",
+    "write": "Read and write"
+  },
+  "state": {
+    "live": "Live",
+    "expired": "Expired",
+    "ended": "Ended by a password or phone change"
+  },
+  "docsPage": {
+    "title": "Docs",
+    "subtitle": "How to use Ctrl Z and set up your devices",
+    "sections": {
+      "start": "Start",
+      "reference": "Reference"
+    },
+    "entries": {
+      "profiles": {
+        "title": "Profiles",
+        "text": "The filters and rules that each Endpoint uses."
+      },
+      "endpoints": {
+        "title": "Endpoints",
+        "text": "Make an Endpoint and connect your devices."
+      },
+      "freeDns": {
+        "title": "Free DNS",
+        "text": "Use Ctrl Z without an account, with a plain address and no setup."
+      },
+      "apiDocs": {
+        "title": "API documentation",
+        "text": "The operations a token can reach, with example requests."
+      },
+      "apiTokens": {
+        "title": "API tokens",
+        "text": "Make and manage tokens for scripts."
+      },
+      "status": {
+        "title": "Status",
+        "text": "Is the panel answering?"
+      },
+      "certificate": {
+        "title": "Block page certificate",
+        "text": "Install the certificate so blocked HTTPS sites show your block page."
+      }
+    }
+  },
+  "apiDocsPage": {
+    "searchPlaceholder": "Method, path or name",
+    "english": "The names, the fields and the tables are the reference itself, and are in English. A Persian explanation of each operation is shown in the Persian interface.",
+    "title": "API documentation",
+    "subtitle": "The operations a token can reach",
+    "download": "Download the OpenAPI file (YAML)",
+    "loading": "Loading the documentation",
+    "about": "About the API",
+    "baseUrl": "Base address",
+    "header": "Authentication header",
+    "tokens": "Make a token in <tokens>Preferences, API</tokens>.",
+    "found": "{count} of {total} operations",
+    "total": "{count} operations in {groups} groups",
+    "noMatch": "No operation found",
+    "noMatchText": "Search for part of a path or an operation name.",
+    "groups": "API groups",
+    "operations": "{count} operations",
+    "groupOperations": "Operations of {name}"
+  },
+  "statusPage": {
+    "title": "Status",
+    "subtitle": "Whether the panel is answering, and how statistics are being stored",
+    "summary": {
+      "ok": "The panel is answering",
+      "degraded": "The panel answers, but with errors",
+      "down": "The panel is not answering",
+      "unknown": "Checking"
+    },
+    "checked": "Last checked: {when}",
+    "checking": "Checking…",
+    "checkNow": "Check again",
+    "list": "Status of the parts",
+    "level": {
+      "ok": "Healthy",
+      "degraded": "Troubled",
+      "down": "Unreachable",
+      "unknown": "Not reported"
+    },
+    "rows": {
+      "panel": {
+        "name": "Panel and API",
+        "text": "This page has just talked to the panel.",
+        "ms": "{ms} ms"
+      },
+      "analytics": {
+        "name": "Statistics",
+        "text": {
+          "ok": "New activity reaches the statistics as it happens.",
+          "degraded": "Storing is behind, so the newest figures are older than they should be.",
+          "down": "Statistics are not being stored right now. Pages that show them may say they are under maintenance.",
+          "unknown": "The state of the statistics could not be read."
+        },
+        "level": {
+          "ok": "Working",
+          "degraded": "Delayed",
+          "down": "Unavailable",
+          "unknown": "Not reported"
+        },
+        "newest": "Newest data: {when}"
+      }
+    },
+    "scope": "This page shows whether the panel answers and how statistics are being stored. The state of the DNS service is not reported here.",
+    "note": "While this page is open and someone is at it, the panel check repeats every 30 seconds and the statistics check every 60 seconds. The panel check does not keep your session alive. The statistics check is an ordinary request, so for a while after your last input it can."
+  },
+  "tokens": {
+    "empty": "You have not made a token yet.",
+    "emptyTitle": "No tokens yet",
+    "count": "{count, plural, one {# token} other {# tokens}}",
+    "countCap": "{count} of {max} tokens",
+    "list": "Tokens of the account"
+  },
+  "loading": "Loading tokens",
+  "intro": "Send the token in the <bearer>Authorization: Bearer ctz_…</bearer> header. A token lives one year, and its value is shown once, when it is made. The operations it can call are in the <docs>API documentation</docs>.",
+  "row": {
+    "copy": "Copy the ID of token {name}",
+    "edit": "Edit token {name}",
+    "delete": "Delete token {name}",
+    "type": "Type",
+    "allowed": "Allowed IPs",
+    "anyAddress": "Any address",
+    "more": "and {count} more",
+    "created": "Created",
+    "expires": "Expires",
+    "lastUse": "Last used",
+    "never": "Not used yet"
+  },
+  "create": {
+    "open": "Create token",
+    "title": "New token",
+    "text": "Anyone who holds this token has access to your account. Give it only what it needs.",
+    "readHint": "Reads only. It changes nothing.",
+    "writeHint": "Reads, and can create, edit and delete.",
+    "kindFixed": "The type cannot be changed after the token is made.",
+    "lifetime": "A token lives 365 days. To renew it, make a new one.",
+    "submit": "Create token"
+  },
+  "dialog": {
+    "name": "Name",
+    "nameHint": "To tell tokens apart in the list. Up to {max} characters.",
+    "kind": "Type"
+  },
+  "allowed": {
+    "label": "Allowed IPs",
+    "add": "Add",
+    "addAria": "Add an allowed address",
+    "anyAddress": "Leave it empty and the token works from any address.",
+    "count": "{count} of {max} addresses",
+    "listLabel": "Allowed addresses added",
+    "problems": {
+      "invalid": "This is not an IP address or a subnet.",
+      "hostBits": "This subnet has host bits. Write 203.0.113.0/24, for example.",
+      "duplicate": "This address is already added.",
+      "max": "At most {max} addresses.",
+      "serverInvalid": "“{entry}” was not accepted."
+    }
+  },
+  "value": {
+    "title": "Token “{name}” is made",
+    "once": "This value is shown only now. Copy it and keep it somewhere safe.",
+    "label": "Value of token {name}",
+    "use": "Send it in the Authorization header with Bearer.",
+    "done": "Close"
+  },
+  "edit": {
+    "title": "Edit token “{name}”",
+    "saved": "Token saved",
+    "kindFixed": "The type cannot be changed after the token is made."
+  },
+  "delete": {
+    "title": "Delete token “{name}”?",
+    "text": "Anything that works with “{name}” loses access at once. This cannot be undone.",
+    "confirm": "Delete token",
+    "done": "Token “{name}” deleted"
+  },
+  "reference": {
+    "required": "required",
+    "optional": "optional",
+    "showSchema": "Show {name}",
+    "hideSchema": "Hide {name}",
+    "oneOf": "One of",
+    "in": {
+      "path": "path",
+      "query": "query",
+      "header": "header"
+    },
+    "parameters": "Parameters",
+    "request": "Request body",
+    "responses": "Responses",
+    "errorStatus": "Error",
+    "example": "Example request {name}",
+    "token": {
+      "read": "Any token",
+      "write": "Write token only"
+    },
+    "exampleBody": "Example of the request body {name}",
+    "exampleResponse": "Example of the answer {status}",
+    "exampleNote": "The values are made up to show the shape. Take the real limits and formats from the fields above."
+  },
+  "refNav": {
+    "label": "On this page",
+    "tokens": "Tokens and scopes",
+    "errors": "Errors",
+    "operations": "Operations"
+  },
+  "tokenScopes": {
+    "title": "Tokens and scopes",
+    "intro": "Every operation in this reference can be called with an API token, which you make in Preferences, API. A token is one of two kinds, and the kind never changes.",
+    "read": "Read only: calls the operations marked Any token, which only read. An operation that changes anything is refused with 403 and the code <tech>{code}</tech>.",
+    "write": "Read and write: calls every operation in this reference.",
+    "ips": "A token may be limited to some addresses. A request from any other address is refused with 403 and the code <tech>{code}</tech>.",
+    "life": "A token lives 365 days. Changing the password or the phone number ends every token of the account at once. A token that has expired or ended is 401 with the code <tech>{code}</tech>.",
+    "only": "Send the token only in the Authorization header. A request that carries a session cookie as well is refused (400 with the code <tech>{cookieCode}</tech>), and so is a token on an operation that is not in this reference (403 with the code <tech>{code}</tech>).",
+    "suspended": "While the account is suspended its tokens are refused with 403 and the code <tech>{code}</tech>.",
+    "table": "The operations a token can call, by group",
+    "group": "Group",
+    "readCol": "Read only",
+    "writeCol": "Read and write",
+    "total": "All operations"
+  },
+  "errorTable": {
+    "title": "Errors",
+    "intro": "A call that fails answers with a status and a body of the kind <tech>{body}</tech>: <tech>{keys}</tech>, and for 429 and 503 also <tech>{retry}</tech> with the <tech>{header}</tech> header. A <tech>{validation}</tech> answer also carries <tech>{fields}</tech>, a list of name and code. Decide by the status and the code, never by a message.",
+    "table": "The error codes of this API",
+    "status": "Status",
+    "code": "Code",
+    "meaning": "Meaning",
+    "fieldsTitle": "Field codes",
+    "fieldsIntro": "The codes that <tech>{validation}</tech> puts in <tech>{fields}</tech>. The reference text of each operation names the ones it can answer.",
+    "fieldsTable": "The field codes of this API",
+    "codes": {
+      "bad_request": "The request could not be read: a malformed body, parameter or cursor, or a token sent together with a session cookie.",
+      "token_invalid": "The token is missing, unknown, expired or ended.",
+      "invalid_credentials": "A lock password sent with the request is not the right one.",
+      "token_read_only": "A read only token called an operation that changes something.",
+      "token_ip_not_allowed": "The token is limited to some addresses, and the request came from another.",
+      "token_not_allowed": "A token cannot call this operation, because it is not in this reference.",
+      "account_suspended": "The account is suspended.",
+      "not_found": "The thing does not exist, or it is not in your account.",
+      "conflict": "The state changed while the request ran, or does not allow it. Read it again and retry.",
+      "idempotency_key_reused": "The <tech>{header}</tech> was used before for a request with different content.",
+      "destinations_lost": "The change would leave some destinations of the profile unreachable on an Endpoint, where they act as Bypass. Send the same request again to confirm.",
+      "endpoint_held": "Support holds the Endpoint, or one of its addresses is suspended, so it cannot be deleted. Only support can lift it.",
+      "profile_in_use": "An Endpoint or a schedule still uses the profile.",
+      "job_running": "A large job of the account is still running.",
+      "unblock_state": "The unblock request was already answered or dismissed.",
+      "asset_limit": "The account holds the most uploaded images that it may.",
+      "not_ready": "The thing is not made yet, such as the block page root certificate a few seconds after saving a page.",
+      "setup_unavailable": "Setup for the Endpoint is not ready: the administrator has to set the domain and the addresses.",
+      "too_large": "The request is larger than the operation accepts.",
+      "validation_failed": "A value is not valid. The <tech>{fields}</tech> list says which, with a code each.",
+      "asset_invalid": "The upload is not an image that can be used.",
+      "range_outside_retention": "The range starts before the period for which the activity log is kept.",
+      "profile_locked": "The profile is locked. Send its lock password, or unlock it first.",
+      "rate_limited": "Too many requests. Wait for <tech>{field}</tech> seconds.",
+      "too_many_attempts": "Too many failed attempts. Wait for <tech>{field}</tech> seconds.",
+      "internal": "Something went wrong on the server.",
+      "service_unavailable": "The service is not available right now. Try again shortly.",
+      "server_busy": "The server is busy. Wait for <tech>{field}</tech> seconds.",
+      "analytics_unavailable": "Statistics and the activity log are not available now. DNS is not affected.",
+      "analytics_too_heavy": "The range is too large to answer. Ask for a shorter range or add a filter."
+    },
+    "fields": {
+      "required": "A value that is needed is missing.",
+      "invalid": "The value is not valid for this field.",
+      "too_long": "The value is longer than the field allows.",
+      "exceeded": "The value is above a limit of the plan, or of the operation.",
+      "duplicate": "The same value is given twice in the request.",
+      "exists": "The value is already used.",
+      "out_of_range": "The number is outside the range that the field allows."
+    }
+  }
+}
