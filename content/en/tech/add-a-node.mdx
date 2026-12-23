@@ -1,0 +1,68 @@
+# Add a node \{#add-a-node\}
+
+A node is a server that answers DNS for your users. You add one from the admin app, and the panel gives you one command to run on the new host. The addresses below are examples.
+
+## What you need \{#needs\}
+
+- A new host with Ubuntu 24.04 (amd64) and a user who can use `sudo`.
+- Four addresses: the DNS address and the proxy address, each as a bind address (what the host listens on) and an advertised address (what clients are given). They are the same unless the host sits behind 1:1 NAT.
+- Optionally, a free DNS pair of addresses, apart from the DNS address.
+
+## Make the install command \{#command\}
+
+<Steps>
+
+1. In the admin app open [Nodes](/nodes), then [Enrol](/nodes/enrol).
+2. Give the DNS bind and advertised addresses and the proxy bind and advertised addresses. Leave "The advertised addresses are the bind addresses" on, and turn it off only for 1:1 NAT.
+3. Optionally give the free DNS pair, both addresses or neither (a node with none serves no free DNS), and "Only from this address", the host's own public address, so that any other source is refused. If you leave "Only from this address" empty, the firewall of the panel accepts TCP 9443 from any source for as long as the command is open (up to 15 minutes), because the new host must be able to fetch the install script. Fill it in unless you cannot know the address.
+4. Press "Create the install command". It works once, for 15 minutes. It starts with a space on purpose, so the shell keeps it out of its history. Copy it whole.
+5. Run it on the new host. It fetches the install script from the hub, checks it against a pinned key and a hash, and runs it. The token goes in through standard input, never on the command line.
+
+</Steps>
+
+The `server.sh` of the release can run the same install. It takes the options of the command, plus the hash of the install script.
+
+```
+sudo sh server.sh node --script-sha256 HEX [--fleet-dns-ips A,B,...] OPTIONS-OF-NODE.SH...
+```
+
+Before it downloads anything it refuses a host whose own resolver names one of the node's addresses or the DNS address of another node. A node that asks itself for names would loop. After a good install it turns off the host's own downloads, because a node downloads from the panel only.
+
+## Confirm and approve \{#confirm\}
+
+When the install ends, the host prints a fingerprint of 64 digits.
+
+<Steps>
+
+1. The host appears in the list of enrolments as "Waiting for your confirmation". Press "Compare and confirm".
+2. Type the fingerprint from the host's console. Type it, do not paste it: the page tells you whether it matches the record. Colons and spaces do not matter. If it does not match, do not confirm. It may be another host.
+3. Tick that you compared the four addresses with what the host shows, name the node (up to 64 characters) and confirm.
+4. The node now waits for approval on its own page. Approve it there, then put it in a pair.
+
+</Steps>
+
+If the token is spent or the 15 minutes pass, reject the enrolment and make a new command.
+
+## The four slots \{#slots\}
+
+The panel holds up to four nodes. A node that waits for approval, or is revoked, still holds its slot, and a node in a pair cannot be removed. When all four are taken, replace a node in this order:
+
+<Steps>
+
+1. Put a node that already exists in the old node's place in its pair. If none is free, first remove a pair that no Endpoint uses, which is every pair but the global one.
+2. Remove the old node once it can be removed.
+3. Only then approve the new host and pair it.
+
+</Steps>
+
+A new host whose DNS address the old node holds cannot be approved while the old node exists.
+
+## The global pair \{#pair\}
+
+On the [Pairs page](/pair) two active nodes make a pair. The first pair you make becomes the global pair. Free DNS and every Endpoint use it. The primary node answers and the fallback stands behind it. Only an active node that is in no other pair is offered, and the two nodes must both use IPv4 or both IPv6.
+
+An address you change on a node in a pair changes DNS1 or DNS2 for every device that uses the pair. Free DNS users have no account and get no notice: they keep the old address for as long as it answers.
+
+## Retire, move, compromise \{#runbook\}
+
+The steps that happen outside the panel (the registrar, the provider, the certificate authority) are in the [node runbook](/runbook) of the admin app. This page does not copy them, so the two cannot differ. Read them before you retire or move a node, and at once if a node may be stolen. See also [If a key or a server is lost](/docs/tech/compromise).

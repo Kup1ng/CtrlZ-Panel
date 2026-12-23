@@ -1,0 +1,91 @@
+package hostcli
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
+)
+
+// The ops_runs row of `restore full` (p7-admin-ops 9.13 item 17, decided by 9.8 and 9.12). It cannot be written before the restored database is up, so
+// the host tool records it after restore.json has finished_at. A record that cannot be sent waits in pending/ and is told on standard error; it never
+// changes the exit code of a restore that finished.
+
+func recordRestoreDone(ctx context.Context, e Env, cfg restore.Config, be *backup.Env) {
+	st, err := restore.Load(restore.Path(cfg.Ops))
+	if err != nil || st.FinishedAt == "" {
+		return
+	}
+	// A restore.json written before RunID existed gets its id here and keeps it, so the repeat of this record is still the same row (C1R-8).
+	if st.RunID == "" {
+		st.RunID = uuid.NewString()
+		if err := restore.Save(restore.Path(cfg.Ops), st); err != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: the ops record was not made: restore.json could not be saved")
+			return
+		}
+	}
+	started, err1 := time.Parse(catalog.TimeLayout, st.StartedAt)
+	finished, err2 := time.Parse(catalog.TimeLayout, st.FinishedAt)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	baseOK, err := be.RecordRestore(ctx, st, started, finished)
+	if !baseOK {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: the base after the restore was not taken; `backup run base` takes it, and the alert backup_base_late asks for it until it exists")
+	}
+	if err != nil {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: the ops record waits in pending/ until the admin container is up")
+	}
+}
+
+func recordRestoreFailure(ctx context.Context, e Env, cfg restore.Config, be *backup.Env, started time.Time, runErr error) {
+	step := 0
+	if st, err := restore.Load(restore.Path(cfg.Ops)); err == nil {
+		step = st.Step + 1
+	}
+	if err := be.RecordRestoreFailure(ctx, step, started, runErr); err != nil {
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: the ops record of the failure waits in pending/ until the admin container is up")
+	}
+}
+
+// resumeFinished is `restore full --resume` on a restore.json that already has finished_at: the run was killed or lost its session between that and the ops
+// record, so only the record is missing. Run would answer "finished already", and treating that as a failure would write a failed row beside a good restore with
+// the advice to fix a cause there is none of (R3-5). The record is written under the id of restore.json, so a second call is an upsert of the same row.
+func resumeFinished(ctx context.Context, e Env, cfg restore.Config, be *backup.Env) int {
+	recordRestoreDone(ctx, e, cfg, be)
+	fmt.Fprintln(e.Stdout, "the restore was finished already; its record is written now")
+	return ExitOK
+}
+
+// printRestoreSummary is the last output of 9.6 step 10: what the restore revoked or held back, and what a person must still do. It reads restore.json and
+// prints words and numbers only. The lines the replay printed above it (`replay:`, `difference:`, `restore_phones:`, `keys:`) say which rows.
+func printRestoreSummary(e Env, st restore.State) {
+	fmt.Fprintln(e.Stdout, "what the restore revoked or left out is printed above, in the lines that begin with replay:, difference: and restore_phones:")
+	var todo []string
+	if n := len(st.Rotate); n > 0 {
+		todo = append(todo, fmt.Sprintf("%d Endpoints came back with a random identity and were not all rotated: run `ctrlz restore rotate-endpoint`", n))
+	}
+	if st.KeyLines > 0 {
+		todo = append(todo, fmt.Sprintf("%d key lines were put back below the newest: finish each domain by AUTH 8.4 (rekey, then take the old line out by hand)", st.KeyLines))
+	}
+	if st.Last != "" {
+		// The anchor says the owner doubted the chain after it. The restore line and the new base are signed with the sign.key that was on the server, and a new
+		// server got the same key from the secrets set (C1R-SEC-r1-3).
+		// The replacement of the key and its chain (spec 9.4, `backup init --new --verify-key --last --repo`) is not built, and `rotate backup-sign` cannot do it: it
+		// introduces the new key by a line the old key signs, so a thief who holds the old key stays inside the chain (C1R-R2-5). Say so and name only what is true.
+		todo = append(todo, "the restore ran with --last, so the catalog key may be in a thief's hands, and it still signs this chain. The command that replaces the key and the chain it signs (`backup init --new`, p7-admin-ops 9.4) is not built, and `rotate backup-sign` does not shut the old key out. Until it exists: do not trust a line this server signs without comparing it with the off-site copy, and keep the owner's own copy of the chain up to the --last line as the anchor of any later restore")
+	}
+	todo = append(todo,
+		"settle each phone the restore listed under restore_phones with `ctrlz restore phone TENANT`",
+		"the old data volume stays seven days: `ctrlz restore cleanup` removes it earlier",
+		"the nodes compile their state again; they serve their last image meanwhile")
+	fmt.Fprintln(e.Stdout, "what a person must do:")
+	for _, t := range todo {
+		fmt.Fprintln(e.Stdout, "  - "+t)
+	}
+}
