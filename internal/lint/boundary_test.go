@@ -98,6 +98,8 @@ var p7ProseSchemas = map[string]bool{
 	"LockedProfileRow": true, "AdminReasonRequest": true, "SuspendTenantRequest": true, "ResetUserRequest": true, "LogoutUserRequest": true,
 	"DeleteTenantRequest": true, "EndpointHoldRequest": true, "SetTenantPlanRequest": true, "SetTenantEntitlementsRequest": true,
 	"SuspendIpClaimsRequest": true, "AnalyticsStatus": true,
+	// CLAIMROUTE (T-336): the admin range request carries the same free note of a support action as the claim suspension beside it.
+	"AddIpRangeRequest": true,
 }
 
 // p7ProseField says the path is one of those fields. The last name decides, inside a schema of the set.

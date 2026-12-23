@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {belowUsage, erasureHasUser, erasureOpen, erasureSteps, limitLevel, meterFraction, phoneMatches, tenantActions} from "./tenantParts.ts";
+import {belowUsage, erasureHasUser, erasureOpen, erasureSteps, limitLevel, meterFraction, parseRange, phoneMatches, recentPresses, tenantActions} from "./tenantParts.ts";
 
 const security = {password_set: true, totp_enabled: false, live_passkeys: 0, enforce_passkey: false, live_sessions: 0, live_api_tokens: 0};
 const NOW = Date.parse("2026-12-12T10:00:00Z");
@@ -105,5 +105,40 @@ describe("the number typed to confirm a deletion", () => {
     expect(phoneMatches("٠٩١٢٠٠٠١٠٠١", "+989120001001")).toBe(true);
     expect(phoneMatches("00989120001001", "+989120001001")).toBe(true);
     expect(phoneMatches("0098 912 000 1002", "+989120001001")).toBe(false);
+  });
+});
+
+describe("the range an admin adds (p7-admin-ops 6.5)", () => {
+  it("takes a canonical IPv4 prefix from /24 to /32 and nothing else", () => {
+    expect(parseRange("203.0.113.0/24")).toEqual({ok: true, address: 0xcb007100, bits: 24});
+    expect(parseRange(" 203.0.113.7/32 ")).toMatchObject({ok: true, bits: 32});
+    // A first octet of 128 or more must stay positive: a signed word would make the host-bit test pass for the wrong reason.
+    expect(parseRange("200.0.0.128/25")).toMatchObject({ok: true, bits: 25});
+    for (const text of ["", "203.0.113.5/24", "203.0.112.0/23", "203.0.113.0/33", "203.0.113.0", "203.0.113/24", "2001:db8::/32", "203.0.113.0/024", "203.00.113.0/24", "256.0.0.0/24", "203.0.113.0/24 x"]) {
+      expect(parseRange(text)).toEqual({ok: false});
+    }
+  });
+
+  const EP = "00000000-0000-4000-8000-0000000a2001";
+  const NOW = Date.parse("2026-12-12T10:00:00Z");
+  const press = (over: Record<string, unknown>) => ({id: "c", endpoint_id: EP, cidr: "203.0.113.9/32", state: "active", source: "link", proven_at: "2026-12-12T09:00:00Z", ...over});
+  const view = (...claims: Record<string, unknown>[]) => ({claims}) as unknown as Parameters<typeof recentPresses>[0];
+
+  it("counts a link press inside the range from the last 24 hours, with the edge on the 24 hours", () => {
+    expect(recentPresses(view(press({id: "in", proven_at: "2026-12-11T10:00:01Z"})), EP, "203.0.113.0/24", NOW).map((c) => c.id)).toEqual(["in"]);
+    expect(recentPresses(view(press({proven_at: "2026-12-11T09:59:59Z"})), EP, "203.0.113.0/24", NOW)).toEqual([]);
+  });
+
+  it("leaves out what the function would not count: another Endpoint, a press outside the range, a range claim, a claim that is not active or not from a press", () => {
+    const claims = [
+      press({id: "other-endpoint", endpoint_id: "00000000-0000-4000-8000-0000000a2002"}),
+      press({id: "outside", cidr: "203.0.114.9/32"}),
+      press({id: "range", cidr: "203.0.113.0/25"}),
+      press({id: "suspended", state: "suspended"}),
+      press({id: "manual", source: "manual"}),
+      press({id: "unproven", proven_at: undefined}),
+    ];
+    expect(recentPresses(view(...claims), EP, "203.0.113.0/24", NOW)).toEqual([]);
+    expect(recentPresses(view(press({})), EP, "not a range", NOW)).toEqual([]);
   });
 });

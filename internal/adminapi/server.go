@@ -109,6 +109,9 @@ type Deps struct {
 	// opsStore replaces the admin's store for the P6 operations routes. Only the handler tests set it, with a fake.
 	opsStore opsStore
 
+	// rangeAdd replaces the store call of the admin range route (p7-admin-ops 6.5). Only the handler tests set it, to stand between the route and
+	// the function; nil is the real call.
+	rangeAdd rangeAddFunc
 	// clock replaces the session manager's clock for the P6 operations routes, and diskSpace the free-space reading of the inbox
 	// filesystem. Only tests set them.
 	clock     func() time.Time
@@ -173,6 +176,8 @@ type Server struct {
 	inbox *os.Root
 	// chunkBusy holds the (admin, upload) keys a chunk is being written or finished for: one at a time per upload (10.1).
 	chunkBusy sync.Map
+	// rangeAdd is the store call of the admin range route; New sets it from Deps.
+	rangeAdd rangeAddFunc
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -217,7 +222,7 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 	s := &Server{
 		d: d, hasher: d.Hasher, strength: pwstrength.New(),
 		throttle: throttle.NewAdmin(d.Store.Admin(), d.Keys).WithCeilingHook(throttle.CeilingLog(d.Log)).WithRefusalHook(throttle.RefusalLog(d.Log, budget.NewRefusals())),
-		markers:  markers, slots: d.lookupSlots, stepOps: ops,
+		markers:  markers, slots: d.lookupSlots, stepOps: ops, rangeAdd: d.rangeAdd,
 	}
 	if s.slots == nil {
 		s.slots = newLookupSlots(deferredLookupSlots)

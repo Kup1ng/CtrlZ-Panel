@@ -94,6 +94,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.CatalogSourceSwitch{Class: audit.CatalogClassFilters, Enabled: false}, audit.CatalogRequestQueue{Request: id, Kind: audit.CatalogAccept, Revision: id},
 		audit.CatalogOverrideAdd{Override: id, Kind: audit.CatalogTargetService, Op: audit.CatalogOpAdd}, audit.CatalogOverrideDelete{Override: id, Kind: audit.CatalogTargetNoRedirect, Op: audit.CatalogOpRemove},
 		audit.ClaimSuspend{Claim: id, Tenant: id, Reason: audit.ReasonSupport}, audit.ClaimLift{Claim: id, Tenant: id, Reason: audit.ReasonSupport},
+		audit.ClaimAdminAdd{Claim: id, Tenant: id, Endpoint: id, PrefixLen: 24, Reason: audit.ReasonSupport},
 		audit.PlanCreate{Plan: id, MaxProfiles: 5}, audit.PlanUpdate{Plan: id, Fields: []audit.PlanField{audit.PlanFieldName, audit.PlanFieldEndpoints}, MaxEndpoints: 10}, audit.PlanDefault{Plan: id, Previous: id},
 		audit.PlanDelete{Plan: id}, audit.TenantPlanChange{Tenant: id, From: id, To: id, Reason: audit.ReasonSupport}, audit.TenantCapsChange{Tenant: id, Fields: []audit.PlanField{audit.PlanFieldProfiles}, Reason: audit.ReasonPayment},
 		audit.AnnouncementCreate{Announcement: id, Audience: audit.AudiencePlan, Severity: audit.SeverityWarning, Banner: true}, audit.AnnouncementUpdate{Announcement: id, Started: true},

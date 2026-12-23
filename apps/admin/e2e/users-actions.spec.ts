@@ -1,8 +1,8 @@
 import {inviteFixture} from "@ctrlz/api-client/testing/adminFixtures.ts";
-import {PLAN_PLUS, TENANT_A, TENANT_B, tenantFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
+import {claimFixture, PLAN_PLUS, TENANT_A, TENANT_B, tenantFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {adm, allowAdminErrors, commonText, createTrigger, gotoShell, LANGS, openAdmin, p7Text, typeCode, type Lang} from "./admin-support.ts";
+import {adm, allowAdminErrors, commonText, createTrigger, err, errText, gotoShell, LANGS, openAdmin, p7Text, typeCode, type Lang} from "./admin-support.ts";
 import {CODE, dialogOf, headerAction, p7World, pickReason} from "./p7-support.ts";
 
 // p7-admin-ops 13.7 `users-actions.spec`: the user page and its actions (suspend, activate, reset, logout, delete and its undo, the one-time password),
@@ -159,6 +159,147 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: P("tenant.logout.confirm")}).click();
       await expect.poll(() => w.p7.state.writes).toContain("POST /tenants/{tenant_id}/users/{user_id}:logout");
       expect(JSON.stringify(w.p7.state.tenants.find((t) => t.tenant_id === TENANT_B))).toBe(before);
+    });
+
+    // p7-admin-ops 6.5 (T-336): the admin range. Confirm stays off until the cidr reads and the reason is picked; with no recent press the page says so and still
+    // lets the server decide; a press inside the range lists it; a refusal reads in words under the form; a range that holds a node's address links to the Nodes page.
+    test("Add a range: blocked until the cidr and the reason are set, then sends the cidr and the reason and refreshes the claims", async ({page, context, baseURL}) => {
+      const endpoint = "00000000-0000-4000-8000-0000000a2001";
+      const press = claimFixture({id: "10000000-0000-4000-8000-0000000000c1", cidr: "203.0.113.9/32", source: "link", proven_at: new Date(Date.now() - 3_600_000).toISOString()});
+      const w = p7World({tenants: [tenantFixture({claims: [press]}), tenantFixture({tenant_id: TENANT_B, user_id: "00000000-0000-4000-8000-0000000b1001", endpoints: [], claims: []})]});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await open(page);
+      await page.getByRole("tab", {name: P("tenant.tabs.endpoints")}).click();
+      await page.getByTestId(`range-${endpoint}`).click();
+      const dialog = dialogOf(page, P("tenant.range.title"));
+      await expect(dialog).toBeVisible();
+      const confirm = dialog.getByRole("button", {name: P("tenant.range.confirm")});
+      await expect(confirm).toBeDisabled();
+      await dialog.getByTestId("range-cidr").fill("203.0.113.5/24");
+      await pickReason(page, lang as Lang, dialog, "support");
+      // A host bit after the width is not a range: the reason alone does not open Confirm.
+      await expect(confirm).toBeDisabled();
+      await dialog.getByTestId("range-cidr").fill("198.51.100.0/24");
+      await expect(dialog.getByTestId("range-no-press")).toBeVisible();
+      await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+      await expect(dialog.getByTestId("range-presses")).toContainText("203.0.113.9/32");
+      await expect(confirm).toBeEnabled();
+      await confirm.click();
+      await expect.poll(() => w.p7.state.writes).toContain("POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims");
+      const sent = w.p7.state.bodies["POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims"]![0] as Record<string, unknown>;
+      expect(sent.cidr).toBe("203.0.113.0/24");
+      expect(sent.reason).toBe("support");
+      expect(JSON.stringify(w.p7.state.tenants.find((t) => t.tenant_id === TENANT_B))).not.toContain("203.0.113");
+      // The dialog closes and the page reads the account again: the range is a claim of the Endpoint and the press it absorbed is released, in the words of the language.
+      await expect(dialog).toBeHidden();
+      await expect(page.getByTestId("tenant-claims")).toContainText("203.0.113.0/24");
+      await expect(page.getByTestId(`claim-${press.id}`)).toContainText(P("claims.state.released"));
+    });
+
+    test("Add a range: the form follows the direction of the language, keeps the address left to right, and Escape sends nothing", async ({page, context, baseURL}) => {
+      const endpoint = "00000000-0000-4000-8000-0000000a2001";
+      const w = p7World();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await open(page);
+      await expect(page.locator("html")).toHaveAttribute("dir", dir);
+      await page.getByRole("tab", {name: P("tenant.tabs.endpoints")}).click();
+      await expect(page.getByTestId(`range-${endpoint}`)).toHaveText(P("tenant.range.button"));
+      await page.getByTestId(`range-${endpoint}`).click();
+      const dialog = dialogOf(page, P("tenant.range.title"));
+      await expect(dialog).toBeVisible();
+      // An address is Latin and left to right in both languages, while the labels around it follow the page.
+      await expect(dialog.getByTestId("range-cidr")).toHaveAttribute("dir", "ltr");
+      await expect(dialog.getByText(P("tenant.range.cidr"), {exact: true})).toBeVisible();
+      await expect(dialog.getByTestId("range-no-press")).toHaveText(P("tenant.range.pressedNone"));
+      await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+      await pickReason(page, lang as Lang, dialog, "support");
+      await expect(dialog.getByRole("button", {name: P("tenant.range.confirm")})).toBeEnabled();
+      // The reason list closes first (its popover takes the first Escape while it is still on its way out, which left the dialog open in the run of the fa page), then Escape is the dialog's.
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      expect(w.p7.state.writes).not.toContain("POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims");
+      expect(w.p7.state.tenants[0]!.claims).toEqual([]);
+    });
+
+    // The answers of the route that the page shows under the form, each in the words of its code and in the language of the page. The dialog stays open, so the admin can
+    // change the cidr and try again, and nothing of the account moves.
+    const RANGE_ROUTE = "POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims" as const;
+    const L = lang as Lang;
+    const field = (code: string, name = "cidr") => err(422, "validation_failed", {fields: [{name, code}]});
+    const REFUSALS: {name: string; reply: ReturnType<typeof err>; shows: [testId: string, text: string][]}[] = [
+      {name: "409 ip_not_proven", reply: err(409, "ip_not_proven"), shows: [["action-error", errText(L, "ip_not_proven")]]},
+      {name: "409 ip_unavailable", reply: err(409, "ip_unavailable"), shows: [["action-error", errText(L, "ip_unavailable")], ["range-unavailable", P("tenant.range.unavailable")]]},
+      {name: "422 cidr out_of_range", reply: field("out_of_range"), shows: [["range-fields", adm(L, "fieldErrors.out_of_range")]]},
+      {name: "422 cidr reserved_range", reply: field("reserved_range"), shows: [["range-fields", errText(L, "fields.reserved_range")]]},
+      {name: "422 cidr unsupported_family", reply: field("unsupported_family"), shows: [["range-fields", errText(L, "fields.unsupported_family")]]},
+      {name: "422 max_ip_claims exceeded", reply: field("exceeded", "max_ip_claims"), shows: [["range-fields", errText(L, "fields.exceeded")]]},
+    ];
+    for (const refusal of REFUSALS) {
+      test(`Add a range: ${refusal.name} is shown in words under the form and moves nothing`, async ({page, context, baseURL}) => {
+        const endpoint = "00000000-0000-4000-8000-0000000a2001";
+        const w = p7World();
+        let asked = 0;
+        await openAdmin(context, baseURL, {
+          handlers: {
+            ...w.handlers,
+            [RANGE_ROUTE]: () => {
+              asked += 1;
+              return refusal.reply;
+            },
+          },
+        });
+        await open(page);
+        await page.getByRole("tab", {name: P("tenant.tabs.endpoints")}).click();
+        await page.getByTestId(`range-${endpoint}`).click();
+        const dialog = dialogOf(page, P("tenant.range.title"));
+        await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+        await pickReason(page, L, dialog, "support");
+        await dialog.getByRole("button", {name: P("tenant.range.confirm")}).click();
+        for (const [testId, text] of refusal.shows) await expect(dialog.getByTestId(testId)).toContainText(text);
+        await expect(dialog).toBeVisible();
+        expect(asked).toBe(1);
+        expect(w.p7.state.tenants[0]!.claims).toEqual([]);
+        // An answer that is not the node's names no node and offers no link to the Nodes page.
+        await expect(dialog.getByTestId("range-node-link")).toHaveCount(0);
+      });
+    }
+
+    // Through the model, not a canned answer: no press of this Endpoint's link in the last day is the route's own 409 `ip_not_proven`, shown in words.
+    test("Add a range: with no press inside the range the model refuses it and the page says what to ask the user", async ({page, context, baseURL}) => {
+      const endpoint = "00000000-0000-4000-8000-0000000a2001";
+      const w = p7World();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await open(page);
+      await page.getByRole("tab", {name: P("tenant.tabs.endpoints")}).click();
+      await page.getByTestId(`range-${endpoint}`).click();
+      const dialog = dialogOf(page, P("tenant.range.title"));
+      await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+      await pickReason(page, L, dialog, "support");
+      await dialog.getByRole("button", {name: P("tenant.range.confirm")}).click();
+      await expect(dialog.getByTestId("action-error")).toHaveText(errText(L, "ip_not_proven"));
+      // A refusal is not a write: the mock records only the writes it took, so the route is absent and the account is as it was.
+      expect(w.p7.state.writes).not.toContain(RANGE_ROUTE);
+      expect(w.p7.state.tenants[0]!.claims).toEqual([]);
+    });
+
+    test("Add a range: a press that is not there is refused in words, and a node's address links to the Nodes page", async ({page, context, baseURL}) => {
+      const endpoint = "00000000-0000-4000-8000-0000000a2001";
+      const w = p7World();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await open(page);
+      await page.getByRole("tab", {name: P("tenant.tabs.endpoints")}).click();
+      await page.getByTestId(`range-${endpoint}`).click();
+      const dialog = dialogOf(page, P("tenant.range.title"));
+      await dialog.getByTestId("range-cidr").fill("93.184.216.0/24");
+      await pickReason(page, lang as Lang, dialog, "support");
+      await dialog.getByRole("button", {name: P("tenant.range.confirm")}).click();
+      await expect(dialog.getByTestId("range-node")).toContainText(adm(lang as Lang, "fieldErrors.node_address"));
+      await expect(dialog.getByTestId("range-node-link")).toHaveText(P("tenant.range.nodesLink"));
+      await expect(dialog.getByTestId("range-node-link")).toHaveAttribute("href", /\/nodes$/);
+      // The body names no node, and the plain "not available" line is not shown beside the node's.
+      await expect(dialog.getByTestId("range-unavailable")).toHaveCount(0);
+      expect(w.p7.state.tenants[0]!.claims).toEqual([]);
     });
 
     // p7-admin-ops 5.6 (T-335): the state filter, the link to the user of a used invite, and "Make a new link" with its dialog and result.

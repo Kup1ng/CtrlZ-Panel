@@ -90,6 +90,36 @@ func (t Tx) IPClaimLink(endpoint uuid.UUID, addr netip.Addr) (IPLinkResult, erro
 	return r, nil
 }
 
+// IPAdminAddResult is what ctrlz_fn.ip_claim_admin_add decided for one range an admin adds.
+type IPAdminAddResult struct {
+	ClaimID uuid.UUID // the range written; the nil uuid for any outcome but "active"
+	Outcome string
+}
+
+const qIPClaimAdminAdd = `SELECT claim_id, outcome FROM ctrlz_fn.ip_claim_admin_add($1, $2, $3)`
+
+// IPClaimAdminAdd makes a range of the transaction's tenant on one of its Endpoints (P3 4.6 "Admin range", p7-admin-ops 6.5). The function
+// acts for the tenant that WithTenant set and for no other, so found is false (and nothing was written) when no tenant is set: the caller
+// answers that as an internal error and never as a success (CLAIMOWN). Outcomes: active (the range was written), invalid_batch,
+// unsupported, invalid_address, not_found, node_address, not_proven, unavailable, quota_exceeded. The caller holds the Endpoint's row
+// (3.7 step 5) and rolls the transaction back for any outcome but active. The function writes the endpoint_set mark itself, under this
+// transaction's own batch: a batch is never shared between two ranges, or the compiler could read and delete the one row that stands for
+// both (6.4 "No shared batch").
+func (t Tx) IPClaimAdminAdd(endpoint uuid.UUID, p netip.Prefix) (IPAdminAddResult, bool, error) {
+	var id *uuid.UUID
+	var r IPAdminAddResult
+	if err := t.tx.QueryRow(t.ctx, qIPClaimAdminAdd, endpoint, p, t.batch).Scan(&id, &r.Outcome); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return IPAdminAddResult{}, false, nil
+		}
+		return IPAdminAddResult{}, false, sanitize(err)
+	}
+	if id != nil {
+		r.ClaimID = *id
+	}
+	return r, true, nil
+}
+
 // Announcement is a notice for the tenant.
 type Announcement struct {
 	ID       uuid.UUID

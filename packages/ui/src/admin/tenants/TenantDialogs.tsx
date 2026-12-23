@@ -2,6 +2,7 @@
 
 import {
   useActivateTenant,
+  useAddIpRange,
   useDeleteTenant,
   useHoldEndpoint,
   useLogoutUser,
@@ -12,15 +13,20 @@ import {
   useUnlockProfile,
   type TenantView,
 } from "@ctrlz/api-client/admin/hooks/tenants.ts";
+import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Checkbox, Description, Input, Label, Radio, RadioGroup, TextField} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
+import {Tech} from "../../data/Tech.tsx";
+import {useFieldErrorText} from "../../feedback/errorText.ts";
 import {stripInvisible} from "../../forms/invisible.ts";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
+import {ADMIN_FIELD_ERRORS} from "../shared/useAdminForm.ts";
 import {ReasonAction} from "../shared/ReasonAction.tsx";
-import {phoneMatches} from "./tenantParts.ts";
+import {parseRange, phoneMatches, recentPresses} from "./tenantParts.ts";
 
 // p7-admin-ops 5.2 to 5.7. Every action on one user, each a dialog with a reason and a note (`ReasonAction`) that says what the act does and what it leaves, then the
 // fresh code (and the step-up token for the two routes that ask it every time, D88). The page holds ONE `Ask`, so only one of these is mounted at a time, and a dialog
@@ -35,7 +41,8 @@ export type Ask =
   | {kind: "delete"}
   | {kind: "undelete"}
   | {kind: "unlock"; profileId: string; name: string}
-  | {kind: "hold"; endpointId: string; held: boolean};
+  | {kind: "hold"; endpointId: string; held: boolean}
+  | {kind: "range"; endpointId: string};
 
 /** A one-time password that an answer carries: the page moves it into the state-only panel and nowhere else. */
 export type Secret = {title: "reset" | "reissue"; password: string; expiresAt: string | undefined};
@@ -61,6 +68,8 @@ export function TenantDialogs({view, ask, onClose, onSecret}: {view: TenantView;
       return <UnlockDialog view={view} profileId={ask.profileId} name={ask.name} onClose={onClose} />;
     case "hold":
       return <HoldDialog view={view} endpointId={ask.endpointId} held={ask.held} onClose={onClose} />;
+    case "range":
+      return <RangeDialog view={view} endpointId={ask.endpointId} onClose={onClose} />;
   }
 }
 
@@ -297,6 +306,99 @@ function HoldDialog({view, endpointId, held, onClose}: P & {endpointId: string; 
       run={(value) => hold.mutateAsync({...value, endpointId, held})}
     >
       <p className="text-sm">{t(held ? "tenant.hold.textOn" : "tenant.hold.textOff")}</p>
+    </ReasonAction>
+  );
+}
+
+/**
+ * Add an address range to one Endpoint (p7-admin-ops 6.5, owner answer 67). The cidr field keeps Confirm off until the text is a canonical IPv4 prefix from /24 to /32,
+ * and the page says what it can see: which presses of this Endpoint's link inside the range are less than a day old (this account's claims only, so it is a hint and
+ * never a block), and in a sentence what the server will check across other accounts. A refusal reads in the words of its code under the form, and two of its
+ * answers get a line of their own: a range that holds a node's address (with the way to the Nodes page) and one that overlaps something.
+ */
+export function RangeDialog({view, endpointId, onClose}: P & {endpointId: string}) {
+  const t = useTranslations("p7");
+  const fieldText = useFieldErrorText(ADMIN_FIELD_ERRORS);
+  const add = useAddIpRange(view.tenant_id);
+  const [cidr, setCidr] = useState("");
+  const [failure, setFailure] = useState<unknown>(null);
+  // The clock is read once, when the dialog opens: the list of presses must not change under the admin's hands between two renders.
+  const [now] = useState(() => Date.now());
+  const parsed = parseRange(cidr);
+  const presses = parsed.ok ? recentPresses(view, endpointId, cidr.trim(), now) : [];
+  const node = hasCode(failure, "ip_unavailable") && (failure.fields ?? []).some((f) => f.code === "node_address");
+  // A refusal belongs to the cidr that was sent: once it is edited, the lines under the form no longer describe it.
+  const editCidr = (value: string) => {
+    setFailure(null);
+    setCidr(stripInvisible(value));
+  };
+  return (
+    <ReasonAction
+      onClose={onClose}
+      status="accent"
+      icon={<Icon name="plus" className="size-5" />}
+      title={t("tenant.range.title")}
+      confirmLabel={t("tenant.range.confirm")}
+      testId="range-confirm"
+      blocked={!parsed.ok}
+      run={async (value) => {
+        setFailure(null);
+        try {
+          await add.mutateAsync({...value, cidr: cidr.trim(), endpointId});
+        } catch (error) {
+          // The dialog still shows the refusal in the words of its code; this keeps the answer so two of them can say more.
+          setFailure(error);
+          throw error;
+        }
+      }}
+    >
+      <p className="text-sm">{t("tenant.range.text")}</p>
+      <TextField variant="secondary" fullWidth name="cidr" value={cidr} onChange={editCidr}>
+        <Label>{t("tenant.range.cidr")}</Label>
+        <Input dir="ltr" autoComplete="off" placeholder="203.0.113.0/24" className="text-start" data-testid="range-cidr" />
+        <Description>{t("tenant.range.cidrHint")}</Description>
+      </TextField>
+      <section className="flex flex-col gap-2" aria-label={t("tenant.range.checks")} data-testid="range-checks">
+        <h3 className="text-sm font-medium">{t("tenant.range.checks")}</h3>
+        {presses.length > 0 ? (
+          <>
+            <p className="text-sm">{t("tenant.range.pressed")}</p>
+            <ul className="text-muted flex flex-col gap-1 text-xs" data-testid="range-presses">
+              {presses.map((c) => (
+                <li key={c.id}>
+                  <Tech>{c.cidr}</Tech>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p role="status" className="text-sm text-(--warning-text)" data-testid="range-no-press">
+            {t("tenant.range.pressedNone")}
+          </p>
+        )}
+        <p className="text-muted text-xs">{t("tenant.range.overlap")}</p>
+        <p className="text-muted text-xs">{t("tenant.range.absorbs")}</p>
+      </section>
+      {hasCode(failure, "ip_unavailable") && !node ? (
+        <p role="alert" className="text-sm text-(--danger-text)" data-testid="range-unavailable">
+          {t("tenant.range.unavailable")}
+        </p>
+      ) : null}
+      {node ? (
+        <p role="alert" className="text-sm text-(--danger-text)" data-testid="range-node">
+          {fieldText("node_address", "cidr")}{" "}
+          <Link href="/nodes" className="underline underline-offset-2" data-testid="range-node-link">
+            {t("tenant.range.nodesLink")}
+          </Link>
+        </p>
+      ) : null}
+      {hasCode(failure, "validation_failed") ? (
+        <ul role="alert" className="list-disc ps-5 text-sm text-(--danger-text)" data-testid="range-fields">
+          {(failure.fields ?? []).map((f) => (
+            <li key={`${f.name}:${f.code}`}>{fieldText(f.code, f.name)}</li>
+          ))}
+        </ul>
+      ) : null}
     </ReasonAction>
   );
 }

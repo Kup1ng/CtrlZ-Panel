@@ -176,6 +176,8 @@ export const ERROR_CODES = [
   "plan_limit",
   "announcement_limit",
   "announcement_started",
+  // CLAIMROUTE (p7-admin-ops 6.5): an admin range that no press of the Endpoint link in the last 24 hours proves.
+  "ip_not_proven",
   // Client-only codes, never sent by the API (see CLIENT_ONLY_CODES).
   "unknown",
   "logout_all_incomplete",

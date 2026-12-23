@@ -3148,6 +3148,15 @@ type AcmeSettingsView struct {
 	Hosts     []AcmeHostView    `json:"hosts"`
 }
 
+// AddIpRangeRequest defines model for AddIpRangeRequest.
+type AddIpRangeRequest struct {
+	Cidr string  `json:"cidr"`
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
+
 // AddressGivenUp defines model for AddressGivenUp.
 type AddressGivenUp struct {
 	Address   string              `json:"address"`
@@ -6261,6 +6270,9 @@ type PutSmsTemplateJSONRequestBody = SmsTemplateRequest
 // SetEndpointHoldJSONRequestBody defines body for SetEndpointHold for application/json ContentType.
 type SetEndpointHoldJSONRequestBody = EndpointHoldRequest
 
+// AddIpClaimRangeJSONRequestBody defines body for AddIpClaimRange for application/json ContentType.
+type AddIpClaimRangeJSONRequestBody = AddIpRangeRequest
+
 // SetTenantEntitlementsJSONRequestBody defines body for SetTenantEntitlements for application/json ContentType.
 type SetTenantEntitlementsJSONRequestBody = SetTenantEntitlementsRequest
 
@@ -6719,6 +6731,9 @@ type ServerInterface interface {
 	// SetEndpointHold Hold or release one Endpoint (p7-admin-ops 5.2)
 	// (PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold)
 	SetEndpointHold(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId)
+	// AddIpClaimRange Add an address range to an Endpoint, for the tenant that asked support for it (p7-admin-ops 6.5)
+	// (POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims)
+	AddIpClaimRange(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId)
 	// SetTenantEntitlements Set a user's own limits (p7-admin-ops 7.2)
 	// (PUT /tenants/{tenant_id}/entitlements)
 	SetTenantEntitlements(w http.ResponseWriter, r *http.Request, tenantId TenantId)
@@ -7601,6 +7616,12 @@ func (_ Unimplemented) GetTenant(w http.ResponseWriter, r *http.Request, tenantI
 // SetEndpointHold Hold or release one Endpoint (p7-admin-ops 5.2)
 // (PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold)
 func (_ Unimplemented) SetEndpointHold(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AddIpClaimRange Add an address range to an Endpoint, for the tenant that asked support for it (p7-admin-ops 6.5)
+// (POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims)
+func (_ Unimplemented) AddIpClaimRange(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -11447,6 +11468,41 @@ func (siw *ServerInterfaceWrapper) SetEndpointHold(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// AddIpClaimRange operation middleware
+func (siw *ServerInterfaceWrapper) AddIpClaimRange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "endpoint_id" -------------
+	var endpointId EndpointId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "endpoint_id", chi.URLParam(r, "endpoint_id"), &endpointId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "endpoint_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddIpClaimRange(w, r, tenantId, endpointId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetTenantEntitlements operation middleware
 func (siw *ServerInterfaceWrapper) SetTenantEntitlements(w http.ResponseWriter, r *http.Request) {
 
@@ -12805,6 +12861,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:lift", wrapper.LiftIpClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims", wrapper.AddIpClaimRange)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/ip-claims:suspend", wrapper.SuspendIpClaims)
@@ -18652,6 +18711,51 @@ func (response SetEndpointHolddefaultJSONResponse) VisitSetEndpointHoldResponse(
 	return err
 }
 
+type AddIpClaimRangeRequestObject struct {
+	TenantId   TenantId   `json:"tenant_id"`
+	EndpointId EndpointId `json:"endpoint_id"`
+	Body       *AddIpClaimRangeJSONRequestBody
+}
+
+type AddIpClaimRangeResponseObject interface {
+	VisitAddIpClaimRangeResponse(w http.ResponseWriter) error
+}
+
+type AddIpClaimRange201JSONResponse AdminIpClaim
+
+func (response AddIpClaimRange201JSONResponse) VisitAddIpClaimRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddIpClaimRangedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response AddIpClaimRangedefaultJSONResponse) VisitAddIpClaimRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetTenantEntitlementsRequestObject struct {
 	TenantId TenantId `json:"tenant_id"`
 	Body     *SetTenantEntitlementsJSONRequestBody
@@ -20157,6 +20261,9 @@ type StrictServerInterface interface {
 	// SetEndpointHold Hold or release one Endpoint (p7-admin-ops 5.2)
 	// (PUT /tenants/{tenant_id}/endpoints/{endpoint_id}/hold)
 	SetEndpointHold(ctx context.Context, request SetEndpointHoldRequestObject) (SetEndpointHoldResponseObject, error)
+	// AddIpClaimRange Add an address range to an Endpoint, for the tenant that asked support for it (p7-admin-ops 6.5)
+	// (POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims)
+	AddIpClaimRange(ctx context.Context, request AddIpClaimRangeRequestObject) (AddIpClaimRangeResponseObject, error)
 	// SetTenantEntitlements Set a user's own limits (p7-admin-ops 7.2)
 	// (PUT /tenants/{tenant_id}/entitlements)
 	SetTenantEntitlements(ctx context.Context, request SetTenantEntitlementsRequestObject) (SetTenantEntitlementsResponseObject, error)
@@ -24076,6 +24183,40 @@ func (sh *strictHandler) SetEndpointHold(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetEndpointHoldResponseObject); ok {
 		if err := validResponse.VisitSetEndpointHoldResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddIpClaimRange operation middleware
+func (sh *strictHandler) AddIpClaimRange(w http.ResponseWriter, r *http.Request, tenantId TenantId, endpointId EndpointId) {
+	var request AddIpClaimRangeRequestObject
+
+	request.TenantId = tenantId
+	request.EndpointId = endpointId
+
+	var body AddIpClaimRangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddIpClaimRange(ctx, request.(AddIpClaimRangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddIpClaimRange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddIpClaimRangeResponseObject); ok {
+		if err := validResponse.VisitAddIpClaimRangeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

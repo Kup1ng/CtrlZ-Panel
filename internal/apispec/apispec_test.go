@@ -599,10 +599,11 @@ func TestEveryAdminMutationDeclaresItsAuditEvent(t *testing.T) {
 			t.Errorf("apispec.AuditShared lists %s, which fewer than two operations declare", ev)
 		}
 	}
-	// A route taken out of the document fails here before a page is left calling it. The count is 95 mutations: 24 audited by P7, 53 by this
-	// rule, 18 exempt (seven that are not admin-fresh, four that write no row, seven that write one row for each item).
-	if mutations != declared+len(exemptSeen) || mutations < 95 {
-		t.Errorf("%d mutations, %d declared and %d exempt (95 at the last count)", mutations, declared, len(exemptSeen))
+	// A route taken out of the document fails here before a page is left calling it. The count is 96 mutations: 25 audited by P7, 53 by this
+	// rule, 18 exempt (seven that are not admin-fresh, four that write no row, seven that write one row for each item). The floor went from 95 to 96
+	// with addIpClaimRange (CLAIMROUTE, p7-admin-ops 6.5, audit claim.admin_add): a tightening, so a route taken out later is still caught.
+	if mutations != declared+len(exemptSeen) || mutations < 96 {
+		t.Errorf("%d mutations, %d declared and %d exempt (96 at the last count)", mutations, declared, len(exemptSeen))
 	}
 	// The events the P7 spec itself names.
 	p7 := map[string]string{"user.reset": "resetUser", "user.logout": "logoutUser", "profile.unlock_admin": "unlockProfile",

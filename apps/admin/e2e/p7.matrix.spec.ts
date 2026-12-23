@@ -5,8 +5,8 @@ import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
-import {allowAdminErrors, err, type Handlers, type Lang, openAdmin, p7Text} from "./admin-support.ts";
-import {dialogOf, headerAction, p7World} from "./p7-support.ts";
+import {allowAdminErrors, err, errText, type Handlers, type Lang, openAdmin, p7Text} from "./admin-support.ts";
+import {dialogOf, headerAction, p7World, pickReason} from "./p7-support.ts";
 
 // The smoke case of every P7 admin screen and dialog (p7-admin-ops 13.7, spec 17.1, 19.2) on all 12 projects (three widths, two languages, two
 // themes): the page renders in the project's language, direction and theme, has no sideways scroll, carries dark text on the accent, and has no
@@ -30,6 +30,8 @@ const announcements = [
   adminAnnouncementFixture({state: "ended", ends_at: "2026-12-11T00:00:00Z"}),
 ];
 const messages = [feedbackFixture(), feedbackFixture({kind: "false_positive", status: "replied"}), feedbackFixture({kind: "feature", status: "closed"})];
+const RANGE_ENDPOINT = "00000000-0000-4000-8000-0000000a2001";
+const rangePress = claimFixture({id: "10000000-0000-4000-8000-0000000000c1", endpoint_id: RANGE_ENDPOINT, cidr: "203.0.113.9/32", source: "link", proven_at: new Date(Date.now() - 3_600_000).toISOString()});
 const erasures = [erasureFixture({overdue: true}), erasureFixture({keep_analytics: true})];
 
 const SCREENS: Screen[] = [
@@ -49,6 +51,52 @@ const SCREENS: Screen[] = [
     after: async (page, lang) => {
       await headerAction(page, lang, p7Text(lang, "tenant.actions.suspend"));
       await expect(dialogOf(page, p7Text(lang, "tenant.suspend.title"))).toBeVisible();
+    },
+  },
+  {
+    // p7-admin-ops 6.5 (T-336): the admin range, empty (Confirm off, the no-press warning) and with a press inside it; then a refusal in words, and the node's address with its link.
+    name: "tenant-range-dialog",
+    path: `/users/${TENANT_A}?tab=endpoints`,
+    after: async (page, lang) => {
+      await page.getByTestId(`range-${RANGE_ENDPOINT}`).click();
+      await expect(dialogOf(page, p7Text(lang, "tenant.range.title"))).toBeVisible();
+      await expect(page.getByTestId("range-no-press")).toBeVisible();
+    },
+  },
+  {
+    name: "tenant-range-press",
+    path: `/users/${TENANT_A}?tab=endpoints`,
+    world: {tenants: [tenantFixture({claims: [rangePress]})]},
+    after: async (page, lang) => {
+      await page.getByTestId(`range-${RANGE_ENDPOINT}`).click();
+      const dialog = dialogOf(page, p7Text(lang, "tenant.range.title"));
+      await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+      await expect(dialog.getByTestId("range-presses")).toContainText("203.0.113.9/32");
+    },
+  },
+  {
+    name: "tenant-range-refused",
+    path: `/users/${TENANT_A}?tab=endpoints`,
+    handlers: {"POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims": err(409, "ip_not_proven")},
+    after: async (page, lang) => {
+      await page.getByTestId(`range-${RANGE_ENDPOINT}`).click();
+      const dialog = dialogOf(page, p7Text(lang, "tenant.range.title"));
+      await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+      await pickReason(page, lang, dialog, "support");
+      await dialog.getByRole("button", {name: p7Text(lang, "tenant.range.confirm")}).click();
+      await expect(dialog.getByTestId("action-error")).toHaveText(errText(lang, "ip_not_proven"));
+    },
+  },
+  {
+    name: "tenant-range-node-address",
+    path: `/users/${TENANT_A}?tab=endpoints`,
+    after: async (page, lang) => {
+      await page.getByTestId(`range-${RANGE_ENDPOINT}`).click();
+      const dialog = dialogOf(page, p7Text(lang, "tenant.range.title"));
+      await dialog.getByTestId("range-cidr").fill("93.184.216.0/24");
+      await pickReason(page, lang, dialog, "support");
+      await dialog.getByRole("button", {name: p7Text(lang, "tenant.range.confirm")}).click();
+      await expect(dialog.getByTestId("range-node-link")).toBeVisible();
     },
   },
   {name: "erasures", path: "/erasures", world: {erasures}},

@@ -113,6 +113,21 @@ function paged<T>(rows: T[], call: MockCall): MockReply {
   return ok({items: rows.slice(from, from + limit), ...(from + limit < rows.length ? {next_cursor: String(from + limit)} : {})});
 }
 
+/** An IPv4 prefix as an address word and a width, or nothing when it is not one with no host bits. Enough for the range rules of the model. */
+function cidrOf(text: string): {address: number; bits: number} | undefined {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(text);
+  if (!m) return undefined;
+  const octets = m.slice(1, 5).map(Number);
+  const bits = Number(m[5]);
+  if (octets.some((o) => o > 255) || bits > 32) return undefined;
+  const address = octets.reduce((acc, o) => ((acc << 8) | o) >>> 0, 0);
+  const host = bits === 32 ? 0 : 2 ** (32 - bits) - 1;
+  return (address & host) === 0 ? {address, bits} : undefined;
+}
+/** Whether `inner` lies inside `outer`. */
+const within = (inner: {address: number; bits: number}, outer: {address: number; bits: number}): boolean =>
+  inner.bits >= outer.bits && (outer.bits === 0 || ((inner.address ^ outer.address) >>> (32 - outer.bits)) === 0);
+
 const digits = (text: string) => text.replace(/[^0-9]/g, "");
 /** Any spelling of an Iranian number (`0912…`, `98912…`, `+98 912…`) is the same number to the server (5.4); the mock reads the national part. */
 const national = (text: string) => digits(text).replace(/^(?:98|0)/, "");
@@ -431,6 +446,44 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
       if (claim.state !== "suspended") return fail(409, "claim_state");
       claim.state = "released";
       return ok(claim);
+    }),
+    // The admin range (6.5). The model keeps what a page meets: a cidr of IPv4 from /24 to /32 with no host bits (else 422 on `cidr`), a range that holds the
+    // lab's node address (93.184.216.0/24, as the server's test nodes) is 409 `ip_unavailable` with the field `node_address`, a press of this Endpoint's link
+    // inside the range in the last 24 hours is needed (else 409 `ip_not_proven`), another account's claim in the range is 409 `ip_unavailable`, and the
+    // Endpoint's own /32 claims inside the range are released into it. An Endpoint of another tenant is 404 and nothing moves.
+    "POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims": write("POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims", (call) => {
+      const t = tenant(tenantOf(call));
+      const endpoint = t?.endpoints.find((e) => e.id === seg(call, 4));
+      if (!t || !endpoint) return fail(404, "not_found");
+      const body = call.body as {cidr: string};
+      const range = cidrOf(body.cidr);
+      if (!range) return fail(422, "validation_failed", {fields: [{name: "cidr", code: "invalid"}]});
+      if (range.bits < 24) return fail(422, "validation_failed", {fields: [{name: "cidr", code: "out_of_range"}]});
+      if (within(cidrOf("93.184.216.0/24")!, range) || within(range, cidrOf("93.184.216.0/24")!)) {
+        return fail(409, "ip_unavailable", {fields: [{name: "cidr", code: "node_address"}]});
+      }
+      const own = t.claims.filter((c) => c.endpoint_id === endpoint.id && c.state === "active" && c.source === "link" && within(cidrOf(c.cidr)!, range));
+      if (!own.some((c) => c.proven_at !== undefined && Date.now() - Date.parse(c.proven_at) < DAY_MS)) return fail(409, "ip_not_proven");
+      const others = [...state.tenants.filter((x) => x.tenant_id !== t.tenant_id).flatMap((x) => x.claims), ...state.claims.filter((c) => c.tenant_id !== t.tenant_id)];
+      if (others.some((c) => (c.state === "active" || c.state === "suspended") && (within(cidrOf(c.cidr)!, range) || within(range, cidrOf(c.cidr)!)))) return fail(409, "ip_unavailable");
+      for (const c of own) c.state = "released";
+      const made: AdminIpClaim = {
+        id: p7Id(),
+        tenant_id: t.tenant_id,
+        tenant_phone_e164: t.phone_e164,
+        endpoint_id: endpoint.id,
+        cidr: body.cidr,
+        state: "active",
+        source: "admin",
+        proven_at: new Date().toISOString(),
+        approved_by_admin: false,
+        overlaps: false,
+        created_at: new Date().toISOString(),
+      };
+      t.claims.push(made);
+      state.claims.push(made);
+      t.events.unshift({id: p7Id(), action: "claim.admin_add", reason: (call.body as {reason: never}).reason, at: new Date().toISOString()});
+      return ok(made, 201);
     }),
     "POST /ip-claims:suspend": write("POST /ip-claims:suspend", (call) => {
       const items = (call.body as {items: {tenant_id: string; claim_id: string}[]}).items;

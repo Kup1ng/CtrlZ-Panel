@@ -17,6 +17,8 @@ export type AdminReason = S["AdminReason"];
 export type AdminReasonRequest = S["AdminReasonRequest"];
 export type SuspendTenantRequest = S["SuspendTenantRequest"];
 export type EndpointHoldRequest = S["EndpointHoldRequest"];
+export type AddIpRangeRequest = S["AddIpRangeRequest"];
+export type AdminIpClaim = S["AdminIpClaim"];
 export type ResetUserRequest = S["ResetUserRequest"];
 export type UserResetResult = S["UserResetResult"];
 export type LogoutUserRequest = S["LogoutUserRequest"];
@@ -106,6 +108,23 @@ export function useHoldEndpoint(tenantId: string) {
     mutationFn: async ({endpointId, ...body}: EndpointHoldRequest & {endpointId: string}) =>
       required(await adminApi.PUT("/tenants/{tenant_id}/endpoints/{endpoint_id}/hold", {params: {path: {tenant_id: tenantId, endpoint_id: endpointId}}, body})),
     onSuccess: after.refresh,
+  });
+}
+
+/**
+ * `POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims` (p7-admin-ops 6.5): support adds a range for an Endpoint of this user. The answer is the
+ * new claim, and it also refreshes the claims list of the Claims page, which carries the same row. The key is the one of `claimKeys` in claims.ts, written out
+ * here because claims.ts imports this file.
+ */
+export function useAddIpRange(tenantId: string) {
+  const after = useAfterWrite(tenantId);
+  return useMutation({
+    mutationFn: async ({endpointId, ...body}: AddIpRangeRequest & {endpointId: string}) =>
+      required(await adminApi.POST("/tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims", {params: {path: {tenant_id: tenantId, endpoint_id: endpointId}}, body})),
+    onSuccess: () => {
+      after.refresh();
+      void after.queryClient.invalidateQueries({queryKey: ["admin", "claims"]});
+    },
   });
 }
 

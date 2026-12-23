@@ -415,6 +415,12 @@ var netCutAllowed = map[string]string{
 	"internal/nodeadmin/addr.go#AddrText":                             "renders a node address for the admin API and the install command; infrastructure of the operator",
 	"internal/nodeadmin/addr.go#PrefixText":                           "renders the prefix of a claim in a node's report for the admin; the tenant's own claim, shown to the admin as the other admin routes show tenant data",
 
+	// CLAIMROUTE (p7-admin-ops 6.5): the range an admin types for one tenant's Endpoint is read, checked for host bits and handed to the claim
+	// function as a statement parameter. The tenant's own data on its way to the database; no bucket is keyed on it and nothing is kept.
+	"internal/store/fn.go#(Tx).IPClaimAdminAdd":                   "a registered claim function: it hands the prefix of an admin range to the driver as a statement parameter",
+	"internal/adminapi/routes_claims.go#parseRangePrefix":         "reads the cidr of an admin range and checks its family and host bits before the statement",
+	"internal/adminapi/routes_claims.go#(Server).AddIpClaimRange": "reads the cidr of an admin range through parseRangePrefix and hands the prefix to the claim function",
+
 	"internal/auth/throttle/throttle.go#(Who).part":                  "the one choke point of the throttle scopes: it builds the network and /48 key parts the registry names",
 	"internal/auth/throttle/throttle.go#(Service).AdminLoginHits":    "the admin login throttle reads the network part through the registry's scope (Who.part)",
 	"internal/auth/throttle/throttle.go#(Service).AdminLoginSuccess": "the admin login throttle clears the network part through the registry's scope",

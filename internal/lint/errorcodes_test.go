@@ -127,6 +127,8 @@ var requestHelpers = map[string]string{
 	"xrayCreateReq": "/nodes/x/xray-configs",
 	"xrayPutReq":    "/xray-configs/x",
 	"xrayCopyReq":   "/nodes/x/xray-configs:copy",
+	// The admin range route tests of internal/adminapi (claims_range_test.go): rangePath builds the one path of the route.
+	"rangePath": "/tenants/x/endpoints/x/ip-claims",
 }
 
 // pathsIn returns the string literals of an expression that look like a path.

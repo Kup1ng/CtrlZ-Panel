@@ -161,3 +161,4 @@ com # the top-level domain of that provider's address "DB-IP.com", and of the ex
 Lite # the name of the provider's free data set "DB-IP Lite"
 CC # the licence family name "CC BY 4.0", which the licence asks to show as written
 BY # the attribution term of that licence, "CC BY 4.0"
+CIDR # the name of the notation of an address range (203.0.113.0/24), the label of the field of the Add a range dialog; support reads it so in every tool they use

@@ -205,6 +205,8 @@ const (
 	CodePlanLimit           = "plan_limit"
 	CodeAnnouncementLimit   = "announcement_limit"
 	CodeAnnouncementStarted = "announcement_started"
+	// CLAIMROUTE (p7-admin-ops 6.5): the range an admin adds needs a press of the Endpoint link from inside it in the last 24 hours.
+	CodeIPNotProven = "ip_not_proven"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never

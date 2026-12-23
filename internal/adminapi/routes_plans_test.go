@@ -372,3 +372,46 @@ func TestTwoCapMovingEditsAtOnceTellTheSecondToRepeat(t *testing.T) {
 		t.Fatalf("%d active plan_change jobs name the plan after the repeat, want 1", n)
 	}
 }
+
+// TestTenantCapsEventAndBadReason is the gap of T-336 in 7.5: PUT /tenants/{id}/entitlements writes one tenant_admin_events row of
+// `tenant.caps_change` with the reason and the note for A and none for B, keeps the note out of the audit chain (an audit row outlives the
+// account, the note does not), and a reason outside the list is 400 with nothing written. It fails when the route drops AdminEventAdd (no row),
+// writes the event under another tenant (B's count, A's count), puts the note into audit params, or reads the reason after the write.
+func TestTenantCapsEventAndBadReason(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	A, B := r.env.A.Tenant.String(), r.env.B.Tenant.String()
+	events := func(tenant string) int {
+		return r.count(t, `SELECT count(*) FROM ctrlz.tenant_admin_events WHERE tenant_id = $1 AND action = 'tenant.caps_change'`, tenant)
+	}
+	audits := func() int {
+		return r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.caps_change'`)
+	}
+
+	body := entitlementsBody(map[string]any{"max_profiles": 7})
+	body["reason"], body["note"] = "payment", "paid-by-phone-9f3"
+	b.put("/tenants/"+A+"/entitlements", body).want(200, "")
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_admin_events WHERE tenant_id = $1 AND action = 'tenant.caps_change' AND reason = 'payment' AND note = 'paid-by-phone-9f3'`, A); n != 1 {
+		t.Fatalf("%d caps events of A with the reason and the note, want 1", n)
+	}
+	if n := events(B); n != 0 {
+		t.Fatalf("B has %d caps events of A's act", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE params::text LIKE '%paid-by-phone%'`); n != 0 {
+		t.Fatal("the note is in an audit row")
+	}
+	if audits() != 1 {
+		t.Fatalf("%d caps audit rows, want 1", audits())
+	}
+
+	// A reason that is not in the list is a bad request, and the own limit, the event and the audit row stay as they were.
+	bad := entitlementsBody(map[string]any{"max_profiles": 9})
+	bad["reason"] = "because"
+	b.put("/tenants/"+A+"/entitlements", bad).want(400, "bad_request")
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_entitlements WHERE tenant_id = $1 AND max_profiles = 7`, A); n != 1 {
+		t.Fatal("the refused call moved A's own limit")
+	}
+	if events(A) != 1 || audits() != 1 || events(B) != 0 {
+		t.Fatalf("the refused call wrote rows: %d events of A, %d of B, %d audit rows", events(A), events(B), audits())
+	}
+}

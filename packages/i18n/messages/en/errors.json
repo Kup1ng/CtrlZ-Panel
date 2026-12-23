@@ -133,6 +133,7 @@
   "plan_limit": "The limit of 50 plans is reached.",
   "announcement_limit": "The limit of 20 live and scheduled announcements is reached.",
   "announcement_started": "This announcement has started. Only its texts and its end can change now.",
+  "ip_not_proven": "The user has not opened this endpoint's link from inside this range in the last 24 hours. Ask them to open it from that network, then try again.",
   "unknown": "Something went wrong. Try again.",
   "logout_all_incomplete": "Other sessions were not ended. Sign in again and repeat Log out all.",
   "fields": {

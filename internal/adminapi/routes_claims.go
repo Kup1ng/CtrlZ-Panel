@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -281,4 +282,142 @@ func (s *Server) LiftIpClaim(ctx context.Context, req gen.LiftIpClaimRequestObje
 		return nil, adminError(refusalError(err))
 	}
 	return gen.LiftIpClaim200JSONResponse(claimOut(out)), nil
+}
+
+// rangeAddFunc is the store call the range route makes. It is a field of Server so that a test can stand between the route and the
+// function (to clear the tenant setting, 6.5 "no row"); the default is the one real call, store.Tx.IPClaimAdminAdd.
+type rangeAddFunc func(tx store.Tx, endpoint uuid.UUID, p netip.Prefix) (store.IPAdminAddResult, bool, error)
+
+// parseRangePrefix reads the cidr of an admin range. It must be IPv4 and equal to its own masked form: a cidr with host bits would fail the
+// `::cidr` cast inside Postgres as a 500, so it never gets there. The width and the reserved blocks are the function's to judge.
+func parseRangePrefix(text string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(text)
+	if err != nil || !p.Addr().Is4() || p != p.Masked() {
+		return netip.Prefix{}, errValidation("cidr", "invalid")
+	}
+	return p, nil
+}
+
+// rangeOutcomeError is the answer of every outcome of ctrlz_fn.ip_claim_admin_add but `active`, which is nil (6.5 "Outcomes"). The body names
+// no node and no other account: the page already shows the admin the nodes, and the envelope stays a code and fields.
+func rangeOutcomeError(outcome string, p netip.Prefix) error {
+	switch outcome {
+	case "active":
+		return nil
+	case "not_found":
+		return httpx.NotFound()
+	case "unsupported":
+		return errValidation("cidr", "unsupported_family")
+	case "invalid_address":
+		if p.Bits() < 24 || p.Bits() > 32 {
+			return errValidation("cidr", "out_of_range")
+		}
+		return errValidation("cidr", "reserved_range")
+	case "node_address":
+		return httpx.New(http.StatusConflict, httpx.CodeIPUnavailable).WithFields(httpx.FieldError{Name: "cidr", Code: "node_address"})
+	case "not_proven":
+		return httpx.New(http.StatusConflict, httpx.CodeIPNotProven)
+	case "unavailable":
+		return httpx.New(http.StatusConflict, httpx.CodeIPUnavailable)
+	case "quota_exceeded":
+		return errValidation("max_ip_claims", "exceeded")
+	}
+	// invalid_batch cannot happen (WithTenant always gives a batch) and any other text is a function this code does not know: both are defects.
+	return httpx.Internal()
+}
+
+// AddIpClaimRange is POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims (6.5): the range support makes when a user asks for one
+// (owner answer 67, D82). One transaction of the tenant in the path, in the lock order: the Endpoint's row, then the function (which takes the
+// tenant's advisory lock and the node-address guard itself), the event row, the answer's read, and the audit row last. Any outcome but
+// `active` ends the transaction with an error, so a refusal leaves no claim, mark, event or audit row.
+func (s *Server) AddIpClaimRange(ctx context.Context, req gen.AddIpClaimRangeRequestObject) (gen.AddIpClaimRangeResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reason, err := reasonOf(req.Body.Reason)
+	if err != nil {
+		return nil, err
+	}
+	note := deref(req.Body.Note)
+	tenant, eid := uuid.UUID(req.TenantId), uuid.UUID(req.EndpointId)
+	if tenant == uuid.Nil { // see suspendClaim
+		return nil, httpx.NotFound()
+	}
+	prefix, err := parseRangePrefix(req.Body.Cidr)
+	if err != nil {
+		return nil, err
+	}
+	add := s.rangeAdd
+	if add == nil {
+		add = store.Tx.IPClaimAdminAdd
+	}
+	var out store.AdminClaimRow
+	run := func() error {
+		return s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+			// An account in erasure is read only (p7-admin-ops 5.1). A range would reserve address space against other tenants that the erased
+			// account can neither see nor delete, and admin_begin_delete releases only suspended claims, so it would last until the purge. The
+			// read takes no lock: a delete that begins after it is not stopped by this check.
+			if status, ok, err := tx.AdminTenantStatus(); err != nil {
+				return err
+			} else if !ok {
+				return httpx.NotFound()
+			} else if status == "deleting" {
+				return httpx.New(http.StatusConflict, httpx.CodeTenantState)
+			}
+			// The Endpoint's row first (P3 3.7 step 5). The predicate holds the tenant, so another tenant's Endpoint is not found and its row is
+			// never locked or waited for; holding ours also keeps a concurrent Endpoint delete from racing the insert's foreign key.
+			if found, err := tx.EndpointsLock([]uuid.UUID{eid}); err != nil {
+				return err
+			} else if len(found) != 1 {
+				return httpx.NotFound()
+			}
+			res, ok, err := add(tx, eid, prefix)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				// No row means no tenant was set, which WithTenant always does: a defect, never a success (CLAIMOWN). The result is not read
+				// first, so an outcome that came with a missing row cannot pass for an answer.
+				return httpx.Internal()
+			}
+			if err := rangeOutcomeError(res.Outcome, prefix); err != nil {
+				return err
+			}
+			if err := tx.AdminEventAdd("claim.admin_add", string(reason), note, p.AdminID); err != nil {
+				return err
+			}
+			// The answer is read before the audit row, which ranks last: nothing is read after it.
+			row, found, err := tx.AdminClaimGet(res.ClaimID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return httpx.Internal()
+			}
+			out = row
+			// The cidr and the note stay out of the row: it outlives the account's erasure and keeps ids and times only (p7-admin-ops 5.5).
+			_, err = audit.Admin(audit.OnTenant(tx), s.now(), p.AdminID, httpx.ClientIPFrom(tx.Context()),
+				audit.ClaimAdminAdd{Claim: res.ClaimID, Tenant: tenant, Endpoint: eid, PrefixLen: prefix.Bits(), Reason: reason})
+			return err
+		})
+	}
+	// A lost race is tried once more: the transaction is whole, so the failed try left nothing behind. An exclusion violation (ErrConflict)
+	// that repeats means another account holds the address, and is answered as the address not being available, as the tenant's own press
+	// does (pressRetried). A deadlock, a timeout or a full database (ErrRetry, ErrConnection) says nothing about the address, so it is not
+	// turned into that answer: it goes on as it is and becomes the usual 503 with a retry hint.
+	err = run()
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrRetry) {
+		err = run()
+	}
+	if errors.Is(err, store.ErrConflict) {
+		err = httpx.New(http.StatusConflict, httpx.CodeIPUnavailable)
+	}
+	if err != nil {
+		return nil, adminError(err)
+	}
+	return gen.AddIpClaimRange201JSONResponse(claimOut(out)), nil
 }

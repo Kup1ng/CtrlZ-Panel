@@ -197,9 +197,14 @@ export function EndpointsTab({view, onAsk}: {view: TenantView; onAsk: (ask: Ask)
                     {e.last_query_at ? ` · ${t("tenant.endpoints.last", {at: format.dateTime(e.last_query_at)})}` : ""}
                   </span>
                 </span>
-                <Button size="sm" variant="secondary" isDisabled={!can.reset} onPress={() => onAsk({kind: "hold", endpointId: e.id, held: !e.admin_hold})}>
-                  {t(e.admin_hold ? "tenant.endpoints.release" : "tenant.endpoints.hold")}
-                </Button>
+                <span className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" isDisabled={!can.reset} onPress={() => onAsk({kind: "range", endpointId: e.id})} data-testid={`range-${e.id}`}>
+                    {t("tenant.range.button")}
+                  </Button>
+                  <Button size="sm" variant="secondary" isDisabled={!can.reset} onPress={() => onAsk({kind: "hold", endpointId: e.id, held: !e.admin_hold})}>
+                    {t(e.admin_hold ? "tenant.endpoints.release" : "tenant.endpoints.hold")}
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>

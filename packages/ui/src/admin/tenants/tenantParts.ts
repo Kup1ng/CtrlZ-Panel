@@ -1,4 +1,4 @@
-import type {LimitUsage, TenantView} from "@ctrlz/api-client/admin/hooks/tenants.ts";
+import type {AdminIpClaim, LimitUsage, TenantView} from "@ctrlz/api-client/admin/hooks/tenants.ts";
 import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 
 // p7-admin-ops 5.1 to 5.5 and 7.3, as functions: which actions a user's page offers for the state it reads, how a limit sits against its use, and the
@@ -27,6 +27,49 @@ export function tenantActions(view: ActionView, now: number = Date.now()): Recor
     caps: live,
     reissue: live && view.security.one_time_password_expires_at !== undefined && !view.security.totp_enabled,
   };
+}
+
+/** A canonical IPv4 prefix from /24 to /32: dotted decimals with no leading zero, and no host bits (p7-admin-ops 6.5). The server stays the judge. */
+export type RangeParse = {ok: true; address: number; bits: number} | {ok: false};
+
+/**
+ * Reads the cidr the admin typed for an added range. Only what the server also accepts passes: four decimal octets without leading zeros, a width of 24 to
+ * 32 and no bit set after the width. A text the server would answer `invalid` or `out_of_range` keeps Confirm off, so the admin does not meet that as a failure.
+ */
+export function parseRange(text: string): RangeParse {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(text.trim());
+  if (!m) return {ok: false};
+  const octets = m.slice(1, 5);
+  if (octets.some((o) => (o.length > 1 && o.startsWith("0")) || Number(o) > 255)) return {ok: false};
+  const bitsText = m[5]!;
+  const bits = Number(bitsText);
+  if ((bitsText.length > 1 && bitsText.startsWith("0")) || bits < 24 || bits > 32) return {ok: false};
+  // >>> 0 keeps the word unsigned: a first octet of 128 or more must not turn the whole address negative.
+  const address = octets.reduce((acc, o) => ((acc << 8) | Number(o)) >>> 0, 0);
+  const host = bits === 32 ? 0 : (2 ** (32 - bits)) - 1;
+  if ((address & host) !== 0) return {ok: false};
+  return {ok: true, address, bits};
+}
+
+const PRESS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The claims that would prove a range: this Endpoint's `active` claims from a press of its link (`source = link`, a /32) that lie inside the range and were proven
+ * less than 24 hours ago (6.5). The page sees only this account's claims, so it is a hint: the function decides, and an answer `ip_not_proven` is what the admin meets
+ * when the hint was wrong. A range claim, another Endpoint's claim and an old press are not counted.
+ */
+export function recentPresses(view: Pick<TenantView, "claims">, endpointId: string, cidr: string, now: number = Date.now()): AdminIpClaim[] {
+  const range = parseRange(cidr);
+  if (!range.ok) return [];
+  const mask = (0xffffffff << (32 - range.bits)) >>> 0; // range.bits is 24 to 32 here
+  return view.claims.filter((c) => {
+    if (c.endpoint_id !== endpointId || c.state !== "active" || c.source !== "link" || !c.proven_at) return false;
+    const inside = parseRange(c.cidr);
+    if (!inside.ok || inside.bits !== 32) return false;
+    if (((inside.address & mask) >>> 0) !== (range.address >>> 0)) return false;
+    const age = now - Date.parse(c.proven_at);
+    return age >= 0 && age < PRESS_WINDOW_MS;
+  });
 }
 
 export {limitLevel, meterFraction, type LimitLevel} from "../../data/limitMeter.ts";
@@ -77,6 +120,7 @@ export const KNOWN_EVENTS = [
   "profile.unlock_admin",
   "endpoint.hold",
   "claim.lift",
+  "claim.admin_add",
   "claim.suspend",
 ] as const;
 

@@ -55,6 +55,7 @@
     "user_password_reissue": "One-time password issued again",
     "profile_unlock_admin": "Profile unlocked",
     "endpoint_hold": "Endpoint hold changed",
+    "claim_admin_add": "Address range added",
     "claim_lift": "Suspension lifted",
     "claim_suspend": "Address claim suspended"
   },
@@ -343,6 +344,21 @@
       "confirmOff": "Release",
       "textOn": "The user cannot change or delete this endpoint while it is held.",
       "textOff": "The user can change or delete this endpoint again."
+    },
+    "range": {
+      "button": "Add a range",
+      "title": "Add an address range to this endpoint",
+      "text": "Support adds a range only when the user asks for it. The range serves this endpoint from every address inside it, from /24 to /32, IPv4 only.",
+      "cidr": "Range (CIDR)",
+      "cidrHint": "Write the network address, for example 203.0.113.0/24.",
+      "checks": "Before you confirm",
+      "pressed": "The user opened this endpoint's link from inside the range in the last 24 hours:",
+      "pressedNone": "Not yet. Ask the user to open the endpoint's link from that network first.",
+      "overlap": "The range must not overlap an address of another endpoint or account, another range, a suspended claim or a node's address. The server checks this when you confirm.",
+      "absorbs": "This endpoint's own addresses inside the range become part of it. The range counts as one claim of the user's limit.",
+      "unavailable": "Part of this range is held by another endpoint or account, another range or a suspended claim.",
+      "nodesLink": "Nodes page",
+      "confirm": "Add range"
     },
     "secret": {
       "reset": {

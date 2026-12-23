@@ -44,7 +44,7 @@ func AdminEvents() []AdminEvent {
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
-		ClaimSuspend{}, ClaimLift{},
+		ClaimSuspend{}, ClaimLift{}, ClaimAdminAdd{},
 		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
 		TenantRestore{}, SystemRestore{}, UserPhoneSettled{},
 		ReleaseUpgraded{}, ReleaseRolledBack{}, OSUpgraded{},

@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {claimFixture, erasureFixture, feedbackFixture, TENANT_A, TENANT_B, tenantFixture} from "./p7Fixtures.ts";
+import {claimFixture, erasureFixture, feedbackFixture, TENANT_A, TENANT_B, tenantBFixture, tenantFixture} from "./p7Fixtures.ts";
 import {createP7Mock, createSupportMock, STEP_UP_TOKEN} from "./p7Mock.ts";
 import type {MockCall} from "./mock.ts";
 
@@ -109,6 +109,48 @@ describe("the P7 mock", () => {
     const list = run(mock, "GET /feedback", call("GET", "/feedback", {query: new URLSearchParams({tenant_id: TENANT_B})})) as {body: {items: {tenant_id: string}[]}};
     expect(list.body.items.map((i) => i.tenant_id)).toEqual([TENANT_B]);
     expect((run(mock, "GET /erasures", call("GET", "/erasures")) as {body: {items: unknown[]}}).body.items).toHaveLength(1);
+  });
+});
+
+describe("the admin range of the P7 mock (6.5)", () => {
+  const EP_A = "00000000-0000-4000-8000-0000000a2001";
+  const KEY = "POST /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims";
+  const add = (mock: ReturnType<typeof createP7Mock>, cidr: string, tenant = TENANT_A, endpoint = EP_A) =>
+    run(mock, KEY, call("POST", `/tenants/${tenant}/endpoints/${endpoint}/ip-claims`, {body: {cidr, reason: "support"}}));
+  const press = (over = {}) => claimFixture({tenant_id: TENANT_A, endpoint_id: EP_A, cidr: "203.0.113.9/32", source: "link", proven_at: new Date().toISOString(), ...over});
+
+  it("refuses a range with no press of the Endpoint's link in the last day, and moves nothing", () => {
+    const mock = createP7Mock({tenants: [tenantFixture({claims: [press({proven_at: new Date(Date.now() - 2 * 86_400_000).toISOString()})]})]});
+    expect(code(add(mock, "203.0.113.0/24"))).toBe("ip_not_proven");
+    expect(mock.state.writes).toEqual([]);
+  });
+
+  it("adds the range on a press, releases the /32 into it and records the event", () => {
+    const mock = createP7Mock({tenants: [tenantFixture({claims: [press()]})]});
+    const reply = add(mock, "203.0.113.0/24") as {status: number; body: {cidr: string; source: string}};
+    expect(reply.status).toBe(201);
+    expect([reply.body.cidr, reply.body.source]).toEqual(["203.0.113.0/24", "admin"]);
+    const t = mock.state.tenants[0]!;
+    expect(t.claims.map((c) => c.state)).toEqual(["released", "active"]);
+    expect(t.events[0]!.action).toBe("claim.admin_add");
+  });
+
+  it("names a host bit, a range wider than /24 and a node's address, each on the cidr field", () => {
+    const mock = createP7Mock();
+    const field = (reply: unknown) => (reply as {body: {fields: {name: string; code: string}[]}}).body.fields[0];
+    expect(field(add(mock, "203.0.113.5/24"))).toEqual({name: "cidr", code: "invalid"});
+    expect(field(add(mock, "203.0.0.0/16"))).toEqual({name: "cidr", code: "out_of_range"});
+    expect(code(add(mock, "93.184.216.0/24"))).toBe("ip_unavailable");
+    expect(field(add(mock, "93.184.216.0/24"))).toEqual({name: "cidr", code: "node_address"});
+  });
+
+  it("two tenants: an Endpoint of B on A's path is 404, another account's claim in the range is ip_unavailable, and neither tenant moves", () => {
+    const b = tenantBFixture({claims: [claimFixture({tenant_id: TENANT_B, endpoint_id: "00000000-0000-4000-8000-0000000b2001", cidr: "203.0.113.200/32", source: "link"})]});
+    const mock = createP7Mock({tenants: [tenantFixture({claims: [press()]}), b]});
+    const before = JSON.stringify(mock.state.tenants);
+    expect(status(add(mock, "203.0.113.0/24", TENANT_A, "00000000-0000-4000-8000-0000000b2001"))).toBe(404);
+    expect(code(add(mock, "203.0.113.0/24"))).toBe("ip_unavailable");
+    expect(JSON.stringify(mock.state.tenants)).toBe(before);
   });
 });
 

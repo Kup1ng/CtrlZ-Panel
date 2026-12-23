@@ -2558,6 +2558,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an address range to an Endpoint, for the tenant that asked support for it (p7-admin-ops 6.5)
+         * @description Calls `ctrlz_fn.ip_claim_admin_add` inside the transaction of `tenant_id`, after taking the Endpoint's row. An Endpoint of another tenant is `not_found` and its
+         *     row is never locked. The `cidr` is IPv4, from /24 to /32 and without host bits (a bad one is `validation_failed` on `cidr`: `invalid`, `unsupported_family`,
+         *     `out_of_range` or `reserved_range`). The user must have pressed the Endpoint's link from inside the range in the last 24 hours (`ip_not_proven`), and the
+         *     range must not overlap another account's or Endpoint's address, another range, a suspended claim or a node's address (`ip_unavailable`; the field `cidr`
+         *     `node_address` for a node). A range that would pass the account's `max_ip_claims` is `validation_failed` on `max_ip_claims` (`exceeded`). The Endpoint's own
+         *     /32 claims inside the range become part of it. The tenant is not notified. An account in erasure (`deleting`) is read only: `tenant_state`. Errors: `ip_not_proven`, `ip_unavailable`, `not_found`, `tenant_state`, `validation_failed`.
+         */
+        post: operations["addIpClaimRange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ip-claims:suspend": {
         parameters: {
             query?: never;
@@ -4675,6 +4700,12 @@ export interface components {
         AdminIpClaimPage: {
             items: components["schemas"]["AdminIpClaim"][];
             next_cursor?: string;
+        };
+        AddIpRangeRequest: {
+            /** @example 203.0.113.0/24 */
+            cidr: string;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
         };
         SuspendIpClaimsRequest: {
             reason: components["schemas"]["AdminReason"];
@@ -8700,6 +8731,34 @@ export interface operations {
         responses: {
             /** @description The claim after the change. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpClaim"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    addIpClaimRange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                endpoint_id: components["parameters"]["EndpointId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddIpRangeRequest"];
+            };
+        };
+        responses: {
+            /** @description The new range, as `GET /ip-claims` shows it (`source` is `admin`). */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -271,6 +271,18 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			},
 		},
 
+		// CLAIMROUTE (p7-admin-ops 6.5). The seeded claims sit in 10.x, a reserved block no range may cover, so each side first gets a fresh public
+		// link /32 of its own Endpoint (proven now, so the 24-hour proof holds), and the call makes B's /24 around it. The two sides end in the same shape.
+		"addIpClaimRange": e.changes(201, func(w isolation.Who) {
+			if w == isolation.B {
+				e.login()
+			}
+			id := e.of(w)
+			r.plantClaim(t, id.Tenant, id.Endpoint, fmt.Sprintf("93.184.20%d.9/32", id.Index), "link")
+		}, func() *aresp {
+			return e.b.post("/tenants/"+tenantB()+"/endpoints/"+r.env.B.Endpoint.String()+"/ip-claims", map[string]any{"cidr": "93.184.202.0/24", "reason": "support", "note": "iso"})
+		}),
+
 		// Plans and caps (P7 B4). A plan belongs to no tenant, so its routes are Elsewhere with the audit row as the proof. Each case makes the plan
 		// it acts on, so no case depends on what another left, and none moves a plan a seeded tenant is on.
 		"listPlans": e.reads(login, "/plans", nil),

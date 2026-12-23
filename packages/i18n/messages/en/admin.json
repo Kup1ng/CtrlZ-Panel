@@ -444,6 +444,7 @@
     "not_allowed": "It is not allowed here.",
     "not_configured": "It has no credentials yet.",
     "unknown": "It is not a known value.",
+    "node_address": "This range holds the address of a node, and a range never holds a node's address. See the Nodes page.",
     "same_as_current": "It must differ from the current one.",
     "not_panel_host": "It must be this panel's own domain, or a parent domain of it.",
     "public_suffix": "It is a public suffix such as .ir, not a domain of yours.",
@@ -869,6 +870,7 @@
       },
       "claim": {
         "suspend": "Address claim suspended",
+        "admin_add": "Address range added",
         "lift": "Address claim suspension lifted"
       },
       "update": {
@@ -957,6 +959,8 @@
       "target": "Target",
       "tag": "Tag",
       "tenant_id": "Tenant",
+      "endpoint_id": "Endpoint",
+      "prefix_len": "Prefix length",
       "to": "To",
       "to_enabled": "Is enabled",
       "to_grant_width": "New grant width",

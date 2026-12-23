@@ -3251,6 +3251,37 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AdminIpClaim"}
         default: {$ref: "#/components/responses/Problem"}
+  /tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims:
+    post:
+      tags: [claims]
+      operationId: addIpClaimRange
+      summary: Add an address range to an Endpoint, for the tenant that asked support for it (p7-admin-ops 6.5)
+      description: |
+        Calls `ctrlz_fn.ip_claim_admin_add` inside the transaction of `tenant_id`, after taking the Endpoint's row. An Endpoint of another tenant is `not_found` and its
+        row is never locked. The `cidr` is IPv4, from /24 to /32 and without host bits (a bad one is `validation_failed` on `cidr`: `invalid`, `unsupported_family`,
+        `out_of_range` or `reserved_range`). The user must have pressed the Endpoint's link from inside the range in the last 24 hours (`ip_not_proven`), and the
+        range must not overlap another account's or Endpoint's address, another range, a suspended claim or a node's address (`ip_unavailable`; the field `cidr`
+        `node_address` for a node). A range that would pass the account's `max_ip_claims` is `validation_failed` on `max_ip_claims` (`exceeded`). The Endpoint's own
+        /32 claims inside the range become part of it. The tenant is not notified. An account in erasure (`deleting`) is read only: `tenant_state`. Errors: `ip_not_proven`, `ip_unavailable`, `not_found`, `tenant_state`, `validation_failed`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      x-ctrlz-audit: claim.admin_add
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+        - {$ref: "#/components/parameters/EndpointId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AddIpRangeRequest"}
+      responses:
+        "201":
+          description: The new range, as `GET /ip-claims` shows it (`source` is `admin`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AdminIpClaim"}
+        default: {$ref: "#/components/responses/Problem"}
   /ip-claims:suspend:
     post:
       tags: [claims]
@@ -6152,6 +6183,14 @@ components:
           maxItems: 100
           items: {$ref: "#/components/schemas/AdminIpClaim"}
         next_cursor: {type: string, maxLength: 128, pattern: *b64url}
+    AddIpRangeRequest:
+      type: object
+      additionalProperties: false
+      required: [cidr, reason]
+      properties:
+        cidr: {type: string, maxLength: 18, pattern: '^[0-9.]+/[0-9]{1,2}$', example: '203.0.113.0/24'}
+        reason: {$ref: "#/components/schemas/AdminReason"}
+        note: {type: string, minLength: 1, maxLength: 300, pattern: *prosebody}
     SuspendIpClaimsRequest:
       type: object
       additionalProperties: false
