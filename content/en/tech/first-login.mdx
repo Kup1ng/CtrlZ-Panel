@@ -1,0 +1,63 @@
+# The first admin and the first sign-in \{#first-login\}
+
+A new panel has no admin. This page says how the first one is made, how it signs in, and what to do when it loses the password or the authenticator.
+
+## Make the first admin \{#bootstrap\}
+
+The install makes the first admin in its last step, with the name you give it. Give the name with `--admin-username NAME`, or type it when the install asks. See [Install the panel server](/docs/tech/install). The step runs the tool in a one-off admin container and writes the one-time password to `/etc/ctrlz/bootstrap-password` (root only, valid 24 hours). The password is never printed and never goes through a command line, an environment variable or a log.
+
+When it works, step 7 prints this line, with your admin host in it:
+
+```
+the first admin was created; its one-time password is in /etc/ctrlz/bootstrap-password (root only, valid 24 hours): sign in at https://admin.example.com, change the password and enrol TOTP, then delete the file
+```
+
+Read the password as root:
+
+```
+sudo cat /etc/ctrlz/bootstrap-password
+```
+
+- The name is 1 to 64 characters, with no spaces and no control characters. A name that is not valid is refused before the install changes anything.
+- If an admin exists already, step 7 says so and makes nothing. Running the install again is safe. Such a repair install still needs a name: give any valid one, it is not used.
+- If step 7 fails, steps 1 to 6 stay done, and the first admin may or may not exist. Run `sudo ctrlz admin reset-password --user NAME`: it gives the admin a new one-time password if the admin exists, and says that no admin has that name if it does not. Then run the install again with the same name.
+- Sign in, change the password, and delete the file when you are done.
+
+## The first sign-in \{#first-sign-in\}
+
+<Steps>
+
+1. Open the admin address, the host you gave with `--admin-host`. You land on the [sign-in page](/login).
+2. Type the username and the one-time password. Leave the authenticator field empty this first time.
+3. The page "Set up your account" opens. In the Password step, type the one-time password once more, then a new password of at least 14 characters. The one-time password works for 24 hours.
+4. In the Authenticator step, scan the QR code with an authenticator app, or type the key into it. Type the six-digit code the app shows, then press Turn on.
+5. The last page says you are all set. Go on to Users.
+
+</Steps>
+
+<Note>
+  An admin has no recovery codes. If the authenticator is lost, the person who runs the server resets it, as the next part says.
+</Note>
+
+## If a password or an authenticator is lost \{#lost\}
+
+These commands run on the panel server, as root. Each one runs the admin tool in a one-off admin container of the release, through the host tool. The password of a reset goes to a new file under `/run/ctrlz/admin-otp/` that only root can read, and the command prints the path of the file. Nothing prints the password.
+
+```
+sudo ctrlz admin reset-password --user X
+sudo ctrlz admin reset-totp --user X
+sudo ctrlz admin unlock --user X
+```
+
+- `reset-password --user X` gives that admin a new one-time password, valid 24 hours. The old password stops working, every session of that admin ends, and the login lock is cleared.
+- `reset-totp --user X` does the same and also forgets the authenticator, so the next sign-in goes through the setup again.
+- `unlock --user X` clears the login lock of that admin and changes nothing else.
+- A file of a reset that is still there after 25 hours is removed by the next `sudo ctrlz admin` command of any kind. `/run` is held in memory, so the file is gone after a reboot: run the reset again. A one-off container that a cut command left behind is removed by the next command too. `sudo ctrlz doctor` and `sudo ctrlz status` show how many password files and unfinished run folders are left, and the age of the files, never a password.
+- A server with swap can still write that memory to disk, and a snapshot that the provider takes can then hold it. The password works for 24 hours at most, and stops working once the admin has set a new one: give it to the admin, then delete the file.
+- The exit code is 0 when the command worked, 11 when no admin has that name, and 1 when it failed. A reset that failed may still have been made: run the same command again. 2 means a wrong command line, or a release that does not know the command (after a rollback). 20 to 23 mean the host is refused (not root, for one), 30 that a restore is open, and 31 that another command of the tool holds the lock.
+
+An account of a customer that is locked out is cleared on the host, not in the admin container. The command writes a note to the audit log first, and stops if it cannot.
+
+```
+sudo ctrlz unlock-user TENANT-ID
+```
