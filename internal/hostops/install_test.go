@@ -212,15 +212,15 @@ func (c *fakeComposer) Do(_ context.Context, verb string, args ...string) ([]byt
 	if verb == "admin" && c.rows != nil {
 		return c.rows(), nil
 	}
-	if verb == "admin-bootstrap" && len(args) == 1 {
+	if verb == "admin-otp" && len(args) == 3 && args[0] == "bootstrap" {
 		// What the verb does: a new file at the path it was given, which must not exist.
-		if _, err := os.Lstat(args[0]); err == nil {
+		if _, err := os.Lstat(args[1]); err == nil {
 			return nil, errors.New("fake: the output exists")
 		}
-		if err := os.MkdirAll(filepath.Dir(args[0]), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(args[1]), 0o755); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(args[0], []byte("new-otp\n"), 0o600); err != nil {
+		if err := os.WriteFile(args[1], []byte("new-otp\n"), 0o600); err != nil {
 			return nil, err
 		}
 	}
@@ -546,9 +546,9 @@ func TestStep7KeepsTheEarlierPasswordFileWhenTheAdminExists(t *testing.T) {
 			t.Fatal(err)
 		}
 		if exists {
-			comp.errs = map[string]error{"admin-bootstrap": &ExitError{Name: "sh", Code: AdminExistsCode}}
+			comp.errs = map[string]error{"admin-otp": &ExitError{Name: "sh", Code: AdminExistsCode}}
 		}
-		if err := (&installRun{env: env}).step7(context.Background()); err != nil {
+		if err := (&installRun{env: env, cfg: InstallConfig{AdminUsername: "labadmin"}}).step7(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		b, _ := os.ReadFile(out)
@@ -584,9 +584,9 @@ func TestStep7SeparatesAnAdminThatExistsFromAFailure(t *testing.T) {
 			k := newInstallKit(t)
 			env, out, comp := k.env(t, goodFacts())
 			if c.err != nil {
-				comp.errs = map[string]error{"admin-bootstrap": c.err}
+				comp.errs = map[string]error{"admin-otp": c.err}
 			}
-			err := (&installRun{env: env}).step7(context.Background())
+			err := (&installRun{env: env, cfg: InstallConfig{AdminUsername: "labadmin"}}).step7(context.Background())
 			if (err != nil) != c.wantErr {
 				t.Fatalf("err %v, want error %v; output %s", err, c.wantErr, out.String())
 			}
@@ -802,9 +802,9 @@ func TestStep7KeepsAPasswordAnInterruptedRunLeft(t *testing.T) {
 				}
 			}
 			if c.err != nil {
-				comp.errs = map[string]error{"admin-bootstrap": c.err}
+				comp.errs = map[string]error{"admin-otp": c.err}
 			}
-			err := (&installRun{env: env}).step7(context.Background())
+			err := (&installRun{env: env, cfg: InstallConfig{AdminUsername: "labadmin"}}).step7(context.Background())
 			if (err != nil) != c.wantErr {
 				t.Fatalf("err %v, want error %v; output %s", err, c.wantErr, out.String())
 			}
@@ -848,9 +848,9 @@ func TestStep7TakesUpAPasswordLeftAside(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.err != nil {
-				comp.errs = map[string]error{"admin-bootstrap": c.err}
+				comp.errs = map[string]error{"admin-otp": c.err}
 			}
-			err := (&installRun{env: env}).step7(context.Background())
+			err := (&installRun{env: env, cfg: InstallConfig{AdminUsername: "labadmin"}}).step7(context.Background())
 			if (err != nil) != c.wantErr {
 				t.Fatalf("err %v, want error %v; output %s", err, c.wantErr, out.String())
 			}

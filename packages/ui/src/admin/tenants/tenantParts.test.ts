@@ -129,6 +129,11 @@ describe("the range an admin adds (p7-admin-ops 6.5)", () => {
     expect(recentPresses(view(press({proven_at: "2026-12-11T09:59:59Z"})), EP, "203.0.113.0/24", NOW)).toEqual([]);
   });
 
+  // Catches: a lower bound on the age (`age >= 0`), which drops a press made after the page read the clock.
+  it("counts a press that is later than the time the page read", () => {
+    expect(recentPresses(view(press({id: "later", proven_at: "2026-12-12T10:05:00Z"})), EP, "203.0.113.0/24", NOW).map((c) => c.id)).toEqual(["later"]);
+  });
+
   it("leaves out what the function would not count: another Endpoint, a press outside the range, a range claim, a claim that is not active or not from a press", () => {
     const claims = [
       press({id: "other-endpoint", endpoint_id: "00000000-0000-4000-8000-0000000a2002"}),

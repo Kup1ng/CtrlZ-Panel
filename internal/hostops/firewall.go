@@ -41,7 +41,7 @@ func DefaultPaths() Paths {
 	return Paths{
 		EtcDir: "/etc/ctrlz", FirewallFile: "/etc/ctrlz/firewall.nft", HostFile: HostFilePath, ComposeEnv: "/etc/ctrlz/compose.env",
 		NftablesConf: "/etc/nftables.conf", FallbackFile: "/usr/local/lib/ctrlz/firewall-fallback.nft",
-		ChronyAllow: "/etc/chrony/ctrlz-nodes.d/ctrlz.conf", ChronyConf: "/etc/chrony/chrony.conf", HostFwDir: "/srv/ctrlz/hostfw", SecretsDir: "/srv/ctrlz/secrets",
+		ChronyAllow: "/etc/chrony/ctrlz-nodes.d/ctrlz.conf", ChronyConf: "/etc/chrony/chrony.conf", HostFwDir: hostfw.Dir, SecretsDir: "/srv/ctrlz/secrets",
 		StateDir: "/var/lib/ctrlz-host", LockPath: "/run/ctrlz-firewall.lock", HostLockPath: hostlock.DefaultPath,
 		RestorePath: hostlock.DefaultRestorePath, ResolvConf: "/run/systemd/resolve/resolv.conf",
 	}
@@ -244,7 +244,7 @@ func (a *applyRun) saveHashes() {
 // nodeSets reads nodes.json through os.Root with the flags of 6.2 item 8, judges it, and keeps the sets of the last good file when
 // this one is refused. A stale file keeps its sets and gives enrol_open false.
 func (a *applyRun) nodeSets() hostfw.Sets {
-	b, err := bundleroot.New(a.env.Paths.HostFwDir).ReadFile("nodes.json", hostfw.MaxBytes)
+	b, err := bundleroot.New(a.env.Paths.HostFwDir).ReadFile(hostfw.FileName, hostfw.MaxBytes)
 	var sets hostfw.Sets
 	switch {
 	case errors.Is(err, os.ErrNotExist):

@@ -316,7 +316,7 @@ for (const {lang, dir} of LANGS) {
       await page.goto(`/${lang}/setup`);
       await expect(page.getByRole("heading", {level: 1, name: A("setup.password.title")})).toBeVisible();
       // The one-time password lasts 24 hours and the neutral line names the console command (AUTH 10.1).
-      await expect(page.getByText("ctrlz-admin reset-password")).toBeVisible();
+      await expect(page.getByText("sudo ctrlz admin reset-password --user NAME", {exact: true})).toBeVisible();
       await page.locator('input[name="current_password"]').fill("one-time-OTP-secret");
       await page.locator('input[name="new_password"]').fill(STRONG_PASSWORD);
       await page.getByRole("button", {name: A("setup.password.submit")}).click();
@@ -335,7 +335,7 @@ for (const {lang, dir} of LANGS) {
       await expect(otherLanguage).not.toContainText(authText(lang, "corner.languageHeld"));
       await page.keyboard.press("Escape");
       // An admin has no recovery codes, and the screen says how the way back works.
-      await expect(page.getByText("ctrlz-admin reset-totp")).toBeVisible();
+      await expect(page.getByText("sudo ctrlz admin reset-totp --user NAME", {exact: true})).toBeVisible();
       await typeCode(page, "totp_code", CODE);
       await expect(page.getByRole("heading", {level: 1, name: A("setup.done.title")})).toBeVisible();
       expect(bodies(mock, "POST", "/me/totp/confirm")).toEqual([{code: CODE}]);

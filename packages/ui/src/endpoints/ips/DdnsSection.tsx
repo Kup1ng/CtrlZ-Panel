@@ -12,6 +12,7 @@ import {useRef, useState} from "react";
 
 import {ListRow} from "../../data/ListRow.tsx";
 import {RowList} from "../../data/ListRow.tsx";
+import {DomainName} from "../../data/DomainName.tsx";
 import {Tech} from "../../data/Tech.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {CapacityNotice} from "../../feedback/CapacityNotice.tsx";
@@ -90,7 +91,8 @@ export function DdnsSection({endpoint}: {endpoint: Endpoint}) {
             <ListRow
               key={h.id}
               icon={<Icon name="globe" className="size-5" />}
-              title={<Tech className="truncate text-sm">{h.hostname}</Tech>}
+              title={<DomainName name={h.hostname} />}
+              wrapTitle
               subtitle={
                 <>
                   {h.last_ips.length > 0 ? <Tech>{h.last_ips.join(", ")}</Tech> : <span>{t("ips.ddns.noAddress")}</span>}

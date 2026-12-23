@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/setup"
 )
 
 // scripts/client/ctrlz-linux.sh (spec p6-ops 9.9, T-367). The tests run the real script against a scratch tree
@@ -52,6 +55,8 @@ type clBox struct {
 	// shDir is the directory of the Git sh found by the fallback; the script no longer adds its own standard directories
 	// under CTRLZ_LINUX_ROOT, so a Windows run needs the tools next to that sh on the PATH.
 	shDir string
+	// noRoot leaves CTRLZ_LINUX_ROOT empty, the way a machine has it. Only for commands that read and never write.
+	noRoot bool
 }
 
 // newClBox builds the scratch tree: a resolv.conf that is the resolved stub, the stand-in commands and their knobs.
@@ -76,6 +81,11 @@ func newClBox(t *testing.T) *clBox {
 	if err := os.Symlink("../run/systemd/resolve/stub-resolv.conf", filepath.Join(b.root, "etc", "resolv.conf")); err != nil {
 		t.Skipf("no symbolic link here: %v", err)
 	}
+	// What resolved writes there while its stub listener runs.
+	if err := os.WriteFile(filepath.Join(b.root, "run", "systemd", "resolve", "stub-resolv.conf"),
+		[]byte("nameserver 127.0.0.53\noptions edns0 trust-ad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	slash := filepath.ToSlash(b.stub)
 	write := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(b.bin, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
@@ -85,24 +95,55 @@ func newClBox(t *testing.T) *clBox {
 	calls := `echo "` + `$(basename "$0") $*" >> '` + slash + `/calls.log'` + "\n"
 	write("systemctl", calls+`case "$1" in
   --version) echo "systemd $(cat '`+slash+`/version')" ;;
+  restart)
+    # restart_fail holds how many restarts of resolved are still refused, the way a unit past its start limit refuses them.
+    f='`+slash+`/restart_fail'
+    if [ "$2" = systemd-resolved ] && [ -s "$f" ] && [ "$(cat "$f")" -gt 0 ]; then
+      echo $(($(cat "$f") - 1)) > "$f"
+      echo "Job for systemd-resolved.service failed: start request repeated too quickly." >&2
+      exit 1
+    fi ;;
+  # A unit of ours stops being active once it is stopped. enable_fail and stop_fail make systemd refuse; with stop_fail the
+  # unit keeps running and neither it nor its disable goes through.
+  enable)
+    [ ! -e '`+slash+`/enable_fail' ] || exit 1
+    rm -f '`+slash+`/stopped-'"$3" ;;
+  stop)
+    [ ! -e '`+slash+`/stop_fail' ] || exit 1
+    : > '`+slash+`/stopped-'"$2" ;;
+  disable) [ ! -e '`+slash+`/stop_fail' ] || exit 1 ;;
+  is-enabled) cat '`+slash+`/resolved_enabled' ;;
   is-active)
     case " $* " in
+      *" NetworkManager "*) exit "$(cat '`+slash+`/nm_rc')" ;;
       *" systemd-resolved "*) exit "$(cat '`+slash+`/resolved_rc')" ;;
-      *" ctrlz-doh.service "*) exit "$(cat '`+slash+`/unit_rc')" ;;
+      *" ctrlz-doh.service "* | *" ctrlz-doh-fallback.service "*)
+        for unit; do :; done
+        [ ! -e '`+slash+`/stopped-'"$unit" ] || exit 3
+        exit "$(cat '`+slash+`/unit_rc')" ;;
     esac ;;
 esac
 exit 0
 `)
 	write("resolvectl", calls+`case "$1" in
   status) cat '`+slash+`/status.txt' ;;
+  dns) cat '`+slash+`/dns.txt' 2>/dev/null || true ;;
+  domain) cat '`+slash+`/domain.txt' 2>/dev/null || true ;;
   query) cat '`+slash+`/query.txt' 2>/dev/null || exit 1 ;;
 esac
+`)
+	write("nmcli", calls+`cat '`+slash+`/nmcli.txt' 2>/dev/null || true
+`)
+	// The lookup programs make. Unless a test says otherwise (getent.txt), it finds what resolvectl query finds.
+	write("getent", calls+`if [ -e '`+slash+`/getent.txt' ]; then cat '`+slash+`/getent.txt'; else awk '{ print $2 "  STREAM x" }' '`+slash+`/query.txt'; fi
 `)
 	write("sleep", "exit 0\n")
 	write("update-ca-certificates", calls+"exit 0\n")
 	b.set("version", "255\n")
+	b.set("resolved_enabled", "enabled\n")
 	b.set("resolved_rc", "0\n")
 	b.set("unit_rc", "0\n")
+	b.set("nm_rc", "3\n") // no NetworkManager, unless a test says so
 	b.okDoT()
 	return b
 }
@@ -114,15 +155,30 @@ func (b *clBox) set(name, body string) {
 	}
 }
 
+// The servers of the two modes as resolvectl prints them.
+const (
+	clDoTServers = clPrimary + "#" + clHost + " " + clFallback + "#" + clHost
+	clDoHServers = "127.0.53.53 127.0.53.54"
+	// clStrict is the Global section of a resolved that uses strict DNS over TLS.
+	clStrict = "Global\n       Protocols: -LLMNR -mDNS +DNSOverTLS DNSSEC=no/unsupported\n"
+)
+
+// global makes the stand-in resolvectl list the servers as the global ones, with our "~." as the global domain.
+func (b *clBox) global(servers string) {
+	b.set("dns.txt", "Global: "+servers+"\n")
+	b.set("domain.txt", "Global: ~.\n")
+}
+
 // okDoT makes the stand-in resolvectl answer as a resolved that took our drop-in.
 func (b *clBox) okDoT() {
-	b.set("status.txt", "Global\n       Protocols: -LLMNR -mDNS +DNSOverTLS DNSSEC=no/unsupported\n"+
-		"     DNS Servers: "+clPrimary+"#"+clHost+" "+clFallback+"#"+clHost+"\n")
+	b.set("status.txt", clStrict+"     DNS Servers: "+clDoTServers+"\n")
+	b.global(clDoTServers)
 	b.set("query.txt", "x.verify."+clZone+": "+clFallback+"                  -- link: eth0\n")
 }
 
 func (b *clBox) okDoH() {
-	b.set("status.txt", "Global\n       Protocols: -LLMNR -mDNS DNSSEC=no/unsupported\n     DNS Servers: 127.0.53.53\n")
+	b.set("status.txt", "Global\n       Protocols: -LLMNR -mDNS DNSSEC=no/unsupported\n     DNS Servers: "+clDoHServers+"\n")
+	b.global(clDoHServers)
 	b.set("query.txt", "x.verify."+clZone+": "+clPrimary+"                  -- link: eth0\n")
 }
 
@@ -143,8 +199,12 @@ func (b *clBox) run(code string, args ...string) (string, int) {
 	// The program is the host shell, found with LookPath: dockerexec_test.go lists this file in execFromVariable.
 	sh := b.sh
 	cmd := exec.Command(sh, append([]string{script}, args...)...)
+	root := filepath.ToSlash(b.root)
+	if b.noRoot {
+		root = ""
+	}
 	cmd.Env = append(os.Environ(),
-		"CTRLZ_LINUX_ROOT="+filepath.ToSlash(b.root),
+		"CTRLZ_LINUX_ROOT="+root,
 		"PATH="+filepath.ToSlash(b.bin)+string(os.PathListSeparator)+b.inheritedPath()+b.shDirSuffix())
 	cmd.Stdin = strings.NewReader(code + "\n")
 	var out bytes.Buffer
@@ -203,10 +263,10 @@ func TestClientScriptDoTInstallsOneDropInAndUninstallRemovesIt(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("exit code %d\n%s", rc, out)
 	}
-	got := b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf")
+	got := b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf")
 	want := []string{
 		"[Resolve]", "DNS=", "DNS=" + clPrimary + "#" + clHost + " " + clFallback + "#" + clHost,
-		"FallbackDNS=", "Domains=~.", "DNSOverTLS=yes", "DNSSEC=no",
+		"FallbackDNS=", "Domains=~.", "DNSOverTLS=yes", "DNSSEC=no", "DNSStubListener=yes",
 	}
 	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(got), "\n") {
@@ -342,31 +402,33 @@ func TestClientScriptKeepsToTheCodesOwnCharacterSets(t *testing.T) {
 	// Accepted: padding, an upper-case IPv6 address, doh_path without its slash, any key order, a prev_zone.
 	b := newClBox(t)
 	raw := `{"fallback":"2001:DB8::2","primary":"` + clPrimary + `","host":"` + clHost + `","v":1,"doh_path":"` + clToken + `/client-1","prev_zone":"` + clPrev + `"}`
-	b.set("status.txt", "+DNSOverTLS "+clPrimary+"#"+clHost+" 2001:db8::2#"+clHost+"\n")
+	b.global(clPrimary + "#" + clHost + " 2001:db8::2#" + clHost)
 	b.set("query.txt", "x: 2001:db8::2\n")
 	out, rc := b.run(base64.URLEncoding.EncodeToString([]byte(raw)), "install")
 	if rc != 0 {
 		t.Fatalf("exit %d\n%s", rc, out)
 	}
-	if !strings.Contains(b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf"), "2001:db8::2#"+clHost) {
+	if !strings.Contains(b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf"), "2001:db8::2#"+clHost) {
 		t.Error("the address was not written in lower case")
 	}
 }
 
 func TestClientScriptUndoesAFailedVerificationAndKeepsOnRequest(t *testing.T) {
-	cases := map[string]struct{ status, query string }{
-		"no DNS over TLS":     {"DNS Servers: " + clPrimary + "#" + clHost + " " + clFallback + "#" + clHost + "\n", "x: " + clPrimary + "\n"},
-		"a server missing":    {"+DNSOverTLS " + clPrimary + "#" + clHost + "\n", "x: " + clPrimary + "\n"},
-		"no name given":       {"+DNSOverTLS " + clPrimary + " " + clFallback + "\n", "x: " + clPrimary + "\n"},
-		"an answer of others": {"+DNSOverTLS " + clPrimary + "#" + clHost + " " + clFallback + "#" + clHost + "\n", "x: 198.51.100.7\n"},
-		"a prefix of the one": {"+DNSOverTLS " + clPrimary + "#" + clHost + " " + clFallback + "#" + clHost + "\n", "x: 192.0.2.22\n"},
-		"no answer":           {"+DNSOverTLS " + clPrimary + "#" + clHost + " " + clFallback + "#" + clHost + "\n", ""},
+	const noTLS = "Global\n       Protocols: -DNSOverTLS\n"
+	cases := map[string]struct{ status, servers, query string }{
+		"no DNS over TLS":     {noTLS, clDoTServers, "x: " + clPrimary + "\n"},
+		"a server missing":    {clStrict, clPrimary + "#" + clHost, "x: " + clPrimary + "\n"},
+		"no name given":       {clStrict, clPrimary + " " + clFallback, "x: " + clPrimary + "\n"},
+		"an answer of others": {clStrict, clDoTServers, "x: 198.51.100.7\n"},
+		"a prefix of the one": {clStrict, clDoTServers, "x: 192.0.2.22\n"},
+		"no answer":           {clStrict, clDoTServers, ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			b := newClBox(t)
 			before := b.files()
 			b.set("status.txt", c.status)
+			b.global(c.servers)
 			if c.query == "" {
 				_ = os.Remove(filepath.Join(b.stub, "query.txt"))
 			} else {
@@ -387,7 +449,7 @@ func TestClientScriptUndoesAFailedVerificationAndKeepsOnRequest(t *testing.T) {
 			if rc == 0 || !strings.Contains(out, "left in place") {
 				t.Errorf("--keep (%d): %s", rc, out)
 			}
-			if _, err := os.Stat(b.path("etc/systemd/resolved.conf.d/90-ctrlz.conf")); err != nil {
+			if _, err := os.Stat(b.path("etc/systemd/resolved.conf.d/zz-ctrlz.conf")); err != nil {
 				t.Errorf("--keep removed the drop-in: %v", err)
 			}
 			if out, rc := b.run("", "uninstall"); rc != 0 {
@@ -405,10 +467,12 @@ func TestClientScriptRefusesAMachineItCannotDoStrictTLSOn(t *testing.T) {
 		setup func(b *clBox)
 		want  string
 	}{
-		"systemd 247":          {func(b *clBox) { b.set("version", "247\n") }, "too old"},
-		"systemd 9":            {func(b *clBox) { b.set("version", "9\n") }, "too old"},
-		"unreadable version":   {func(b *clBox) { b.set("version", "x\n") }, "version"},
-		"resolved not running": {func(b *clBox) { b.set("resolved_rc", "3\n") }, "systemd-resolved is not running"},
+		"systemd 247":                     {func(b *clBox) { b.set("version", "247\n") }, "too old"},
+		"systemd 9":                       {func(b *clBox) { b.set("version", "9\n") }, "too old"},
+		"unreadable version":              {func(b *clBox) { b.set("version", "x\n") }, "version"},
+		"resolved not running":            {func(b *clBox) { b.set("resolved_rc", "3\n") }, "systemd-resolved is not running"},
+		"resolved not enabled":            {func(b *clBox) { b.set("resolved_enabled", "disabled\n") }, "systemctl enable systemd-resolved"},
+		"resolved enabled until a reboot": {func(b *clBox) { b.set("resolved_enabled", "enabled-runtime\n") }, "systemctl enable systemd-resolved"},
 		"resolv.conf is a file": {func(b *clBox) {
 			p := b.path("etc/resolv.conf")
 			_ = os.Remove(p)
@@ -481,7 +545,7 @@ func TestClientScriptNeverOverwritesAFileItDidNotWrite(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mine := filepath.Join(dir, "90-ctrlz.conf")
+	mine := filepath.Join(dir, "zz-ctrlz.conf")
 	if err := os.WriteFile(mine, []byte("[Resolve]\nDNS=9.9.9.9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +577,7 @@ func TestClientScriptInstallsOverItselfAndAKilledRun(t *testing.T) {
 	if out, rc := b.run(clCode(clJSON("")), "install", "--keep"); rc != 0 {
 		t.Fatalf("install %d\n%s", rc, out)
 	}
-	half := b.path("etc/systemd/resolved.conf.d/90-ctrlz.conf.ctrlz-new")
+	half := b.path("etc/systemd/resolved.conf.d/zz-ctrlz.conf.ctrlz-new")
 	if err := os.WriteFile(half, []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +653,7 @@ func clDecodeStamp(s string) clStamp {
 	return st
 }
 
-func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t *testing.T) {
+func TestClientScriptDoHWritesOneAddressStampPerNodeInTwoRootOnlyConfigurationsAndTwoUnits(t *testing.T) {
 	b := newClBox(t)
 	b.dohProxy()
 	b.okDoH()
@@ -606,64 +670,103 @@ func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t
 			t.Errorf("the DoH path or the code reached output or a command line:\n%s", o)
 		}
 	}
-	conf := b.read("etc/ctrlz/ctrlz-doh.toml")
-	if strings.Contains(conf, clToken) {
-		t.Error("the token is in the configuration as plain text, not only inside the stamps")
-	}
-	var stamps []clStamp
-	for _, l := range strings.Split(conf, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "stamp = ") {
-			stamps = append(stamps, clDecodeStamp(strings.Trim(strings.TrimPrefix(strings.TrimSpace(l), "stamp = "), "'")))
+	// One client per node: dnscrypt-proxy has no way to say "this server first", so resolved orders the two clients.
+	for _, n := range []struct{ name, listen, addr, serverName, unit string }{
+		{"ctrlz-doh", "127.0.53.53", clPrimary, "ctrlz-1", "ctrlz-doh.service"},
+		{"ctrlz-doh-fallback", "127.0.53.54", "[" + v6 + "]", "ctrlz-2", "ctrlz-doh-fallback.service"},
+	} {
+		conf := b.read("etc/ctrlz/" + n.name + ".toml")
+		if strings.Contains(conf, clToken) {
+			t.Error("the token is in the configuration as plain text, not only inside the stamp")
+		}
+		var stamps []clStamp
+		for _, l := range strings.Split(conf, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "stamp = ") {
+				stamps = append(stamps, clDecodeStamp(strings.Trim(strings.TrimPrefix(strings.TrimSpace(l), "stamp = "), "'")))
+			}
+		}
+		if len(stamps) != 1 {
+			t.Fatalf("%d stamps in\n%s", len(stamps), conf)
+		}
+		if s := stamps[0]; s.malformed || s.trailing || s.kind != 2 || !bytes.Equal(s.props, make([]byte, 8)) || s.addr != n.addr || s.host != clHost ||
+			s.path != "/"+clToken || s.hashes != 0 || len(s.bootstrap) != 0 {
+			t.Errorf("stamp of %s: %+v", n.name, s)
+		}
+		for _, want := range []string{"listen_addresses = ['" + n.listen + ":53']", "server_names = ['" + n.serverName + "']", "ignore_system_dns = true", "doh_servers = true", "dnscrypt_servers = false",
+			"log_level = 6", "bootstrap_resolvers = ['" + clPrimary + ":53', '[" + v6 + "]:53']", "netprobe_address = '" + strings.Trim(n.addr, "[]") + ":53'"} {
+			if want == "netprobe_address = '"+strings.Trim(n.addr, "[]")+":53'" && strings.HasPrefix(n.addr, "[") {
+				want = "netprobe_address = '" + n.addr + ":53'"
+			}
+			if !strings.Contains(conf, want) {
+				t.Errorf("configuration of %s lacks %q", n.name, want)
+			}
+		}
+		for _, bad := range []string{"sources", "urls", "http://", "https://", "sdns://AQ", "sdns://AA", "sdns://Aw", "lb_strategy"} {
+			if strings.Contains(conf, bad) {
+				t.Errorf("configuration of %s holds %q: a list to download, a plain server, or a setting of two servers", n.name, bad)
+			}
+		}
+		unit := b.read("etc/systemd/system/" + n.unit)
+		// The unit is not root (T367-S1-1): a DynamicUser service whose configuration is a 0400 copy made by a root-run
+		// ExecStartPre in its own runtime directory. Neither LoadCredential (no credentials directory on Debian 13) nor a root
+		// process (uid 0 reads every root-owned 0600 file with no capability) is the shape. The token is in no line of the unit.
+		svc := unit[strings.Index(unit, "[Service]"):]
+		run := "/run/" + n.name
+		directives := map[string]string{}
+		for _, l := range strings.Split(svc, "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(l, "[") {
+				directives[k] = v
+			}
+		}
+		if ex := directives["ExecStart"]; !strings.HasSuffix(ex, " -config "+run+"/config.toml") {
+			t.Errorf("unit %s ExecStart %q, want ... -config %s/config.toml", n.unit, ex, run)
+		}
+		if ex := directives["ExecStart"]; strings.Contains(ex, "%") || strings.Contains(ex, "/bin/sh") || strings.Contains(ex, "/etc/ctrlz") || strings.Contains(unit, clToken) {
+			t.Errorf("unit %s:\n%s", n.unit, unit)
+		}
+		pre := directives["ExecStartPre"]
+		if !strings.HasPrefix(pre, "+/bin/sh -c '") || !strings.Contains(pre, "install -m 0400 -o $$(stat -c %%u "+run+") ") ||
+			!strings.HasSuffix(pre, " "+filepath.ToSlash(b.path("etc/ctrlz/"+n.name+".toml"))+" "+run+"/config.toml'") {
+			t.Errorf("unit %s ExecStartPre %q: the root-run copy of the configuration into the runtime directory, owned by the dynamic user", n.unit, pre)
+		}
+		for _, bad := range []string{"LoadCredential", "CREDENTIALS_DIRECTORY"} {
+			if strings.Contains(svc, bad) {
+				t.Errorf("unit %s depends on %s, which Debian 13 did not give a unit:\n%s", n.unit, bad, unit)
+			}
+		}
+		if strings.Contains(svc, "\nUser=root") || strings.Contains(svc, "\nUser=0") {
+			t.Errorf("unit %s names root as its user:\n%s", n.unit, unit)
+		}
+		for k, want := range map[string]string{
+			"DynamicUser": "yes", "RuntimeDirectory": n.name, "RuntimeDirectoryMode": "0700",
+			"CapabilityBoundingSet": "CAP_NET_BIND_SERVICE", "AmbientCapabilities": "CAP_NET_BIND_SERVICE", "NoNewPrivileges": "yes",
+			"ProtectSystem": "strict", "ProtectHome": "yes", "PrivateTmp": "yes", "PrivateDevices": "yes", "ProtectProc": "invisible",
+			"ProtectKernelTunables": "yes", "ProtectKernelModules": "yes", "ProtectKernelLogs": "yes", "ProtectControlGroups": "yes",
+			"RestrictAddressFamilies": "AF_INET AF_INET6", "RestrictNamespaces": "yes", "LockPersonality": "yes",
+			"SystemCallFilter": "@system-service", "InaccessiblePaths": "-/run/systemd/private -/run/dbus",
+			// Without the native ABI alone the address families are not filtered for 32-bit calls on x86-64 (T367-S2-3).
+			"SystemCallArchitectures": "native", "RestrictSUIDSGID": "yes", "RestrictRealtime": "yes",
+		} {
+			if directives[k] != want {
+				t.Errorf("unit %s: %s=%q, want %q:\n%s", n.unit, k, directives[k], want, unit)
+			}
+		}
+		if runtime.GOOS != "windows" {
+			if st, err := os.Stat(b.path("etc/ctrlz/" + n.name + ".toml")); err != nil || st.Mode().Perm() != 0o600 {
+				t.Errorf("configuration mode %v, %v", st, err)
+			}
 		}
 	}
-	if len(stamps) != 2 {
-		t.Fatalf("%d stamps in\n%s", len(stamps), conf)
-	}
-	for i, addr := range []string{clPrimary, "[" + v6 + "]"} {
-		s := stamps[i]
-		if s.malformed || s.trailing || s.kind != 2 || !bytes.Equal(s.props, make([]byte, 8)) || s.addr != addr || s.host != clHost ||
-			s.path != "/"+clToken || s.hashes != 0 || strings.Join(s.bootstrap, ",") != clPrimary+",["+v6+"]" {
-			t.Errorf("stamp %d: %+v", i+1, s)
-		}
-	}
-	for _, want := range []string{"listen_addresses = ['127.0.53.53:53']", "ignore_system_dns = true", "doh_servers = true", "dnscrypt_servers = false",
-		"bootstrap_resolvers = ['" + clPrimary + ":53', '[" + v6 + "]:53']", "netprobe_address = '" + clPrimary + ":53'"} {
-		if !strings.Contains(conf, want) {
-			t.Errorf("configuration lacks %q", want)
-		}
-	}
-	for _, bad := range []string{"sources", "urls", "http://", "https://", "sdns://AQ", "sdns://AA", "sdns://Aw"} {
-		if strings.Contains(conf, bad) {
-			t.Errorf("configuration holds %q: a list to download or a plain server", bad)
-		}
-	}
-	unit := b.read("etc/systemd/system/ctrlz-doh.service")
-	// The credentials directory comes from the environment of a shell, not from the %d specifier of newer systemd
-	// (O12-r1-2); "$$" is how a unit file spells one dollar sign, so the shell sees $CREDENTIALS_DIRECTORY.
-	execLine := ""
-	for _, l := range strings.Split(unit, "\n") {
-		if strings.HasPrefix(l, "ExecStart=") {
-			execLine = l
-		}
-	}
-	if !strings.Contains(unit, "\nLoadCredential=ctrlz-doh.toml:"+filepath.ToSlash(b.path("etc/ctrlz/ctrlz-doh.toml"))+"\n") ||
-		!strings.HasPrefix(execLine, "ExecStart=/bin/sh -c 'exec ") || !strings.HasSuffix(execLine, ` -config "$$CREDENTIALS_DIRECTORY/ctrlz-doh.toml"'`) ||
-		strings.Contains(execLine, "%") || strings.Contains(unit, clToken) {
-		t.Errorf("unit:\n%s", unit)
-	}
-	dropin := b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf")
-	if !strings.Contains(dropin, "\nDNS=127.0.53.53\n") || !strings.Contains(dropin, "\nDomains=~.\n") || strings.Contains(dropin, clToken) {
+	dropin := b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf")
+	if !strings.Contains(dropin, "\nDNS=127.0.53.53 127.0.53.54\n") || !strings.Contains(dropin, "\nDomains=~.\n") || strings.Contains(dropin, clToken) {
 		t.Errorf("drop-in:\n%s", dropin)
 	}
 	if runtime.GOOS != "windows" {
-		if st, err := os.Stat(b.path("etc/ctrlz/ctrlz-doh.toml")); err != nil || st.Mode().Perm() != 0o600 {
-			t.Errorf("configuration mode %v, %v", st, err)
-		}
 		if st, err := os.Stat(b.path("etc/ctrlz")); err != nil || st.Mode().Perm() != 0o700 {
 			t.Errorf("configuration directory mode %v, %v", st, err)
 		}
 	}
-	for _, c := range []string{"systemctl daemon-reload", "systemctl enable --now ctrlz-doh.service"} {
+	for _, c := range []string{"systemctl daemon-reload", "systemctl enable --now ctrlz-doh.service", "systemctl enable --now ctrlz-doh-fallback.service"} {
 		if !strings.Contains(b.calls(), c) {
 			t.Errorf("no %q in\n%s", c, b.calls())
 		}
@@ -681,8 +784,10 @@ func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t
 	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Errorf("left %v", after)
 	}
-	if !strings.Contains(b.calls(), "systemctl disable --now ctrlz-doh.service") {
-		t.Errorf("the unit was not disabled:\n%s", b.calls())
+	for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+		if c := b.calls(); !strings.Contains(c, "systemctl stop "+u) || !strings.Contains(c, "systemctl disable "+u) || strings.Index(c, "systemctl reset-failed "+u) < strings.LastIndex(c, "systemctl daemon-reload") {
+			t.Errorf("the unit %s was not stopped, disabled and then, after the reload, reset:\n%s", u, b.calls())
+		}
 	}
 }
 
@@ -698,14 +803,53 @@ func TestClientScriptDoHNeedsItsPathAndTheDistributionsProxy(t *testing.T) {
 	before := b.files()
 	// A dnscrypt-proxy installed on this machine must not decide the test.
 	b.hide("dnscrypt-proxy")
-	out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
-	if rc == 0 || !strings.Contains(out, "apt install dnscrypt-proxy") {
-		t.Fatalf("exit %d\n%s", rc, out)
-	}
-	for _, word := range []string{"curl", "wget", "http"} {
-		if strings.Contains(out, word) {
-			t.Errorf("output mentions %q", word)
+	// T367-R1-1: the command is printed only where apt would install a dnscrypt-proxy that the script then accepts. The
+	// stand-in apt-cache answers what apt-cache policy says on each release: a candidate of 2.1 or newer, a 2.0 one (Ubuntu
+	// 22.04 and 24.04), none, and a name apt does not know at all (Debian 12).
+	aptCache := func(candidate string) {
+		body := "#!/bin/sh\necho 'dnscrypt-proxy:'\necho '  Installed: (none)'\necho '  Candidate: " + candidate + "'\n"
+		if candidate == "" {
+			body = "#!/bin/sh\necho 'N: Unable to locate package dnscrypt-proxy' >&2\n"
 		}
+		if err := os.WriteFile(filepath.Join(b.bin, "apt-cache"), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, candidate string
+		install         bool   // the apt install line is printed
+		words           string // what the lines say besides
+	}{
+		{"candidate 2.1", "2.1.8-1", true, "2.1 or newer"},
+		{"candidate with an epoch", "1:2.1.5-2", true, "2.1 or newer"},
+		{"candidate 2.0 (Ubuntu 22.04, 24.04)", "2.0.45+ds1-1build1", false, "older than the 2.1"},
+		{"no candidate", "(none)", false, "no dnscrypt-proxy package"},
+		{"no such package (Debian 12)", "", false, "no dnscrypt-proxy package"},
+	} {
+		aptCache(c.candidate)
+		out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
+		if rc == 0 || !strings.Contains(out, "dnscrypt-proxy is not installed") || !strings.Contains(out, c.words) {
+			t.Errorf("%s: exit %d\n%s", c.name, rc, out)
+		}
+		if got := strings.Contains(out, "apt install dnscrypt-proxy"); got != c.install {
+			t.Errorf("%s: the apt install line is printed: %v, want %v\n%s", c.name, got, c.install, out)
+		}
+		if !c.install && !strings.Contains(out, "without --doh") {
+			t.Errorf("%s: the dead end does not name DoT as the way on\n%s", c.name, out)
+		}
+		for _, word := range []string{"curl", "wget", "http"} {
+			if strings.Contains(out, word) {
+				t.Errorf("%s: output mentions %q", c.name, word)
+			}
+		}
+	}
+	// No apt-cache on the machine: the plain command, with the version it needs said.
+	if err := os.Remove(filepath.Join(b.bin, "apt-cache")); err != nil {
+		t.Fatal(err)
+	}
+	b.hide("dnscrypt-proxy", "apt-cache")
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh"); rc == 0 || !strings.Contains(out, "apt install dnscrypt-proxy") || !strings.Contains(out, "2.1 or newer") {
+		t.Fatalf("no apt-cache: exit %d\n%s", rc, out)
 	}
 	b.dohProxy()
 	// A code with no doh_path cannot make a DoH configuration.
@@ -848,14 +992,20 @@ func TestClientScriptTrustsAZoneCAOnlyWithTheOptionAndAfterChecksingIt(t *testin
 		t.Errorf("left %v", after)
 	}
 
-	// Without the option nothing goes into the store, and a failing check names it, then undoes everything.
-	b.set("status.txt", "nothing\n")
+	// Without the option nothing goes into the store, and a failing query names it, then everything is undone. The code
+	// carries ca_pem for every zone, so the line does not claim the zone is private (T367-R2-2).
+	_ = os.Remove(filepath.Join(b.stub, "query.txt"))
 	out, rc = b.run(code, "install")
-	if rc == 0 || !strings.Contains(out, "--trust-ca") {
+	if rc == 0 || !strings.Contains(out, "if the panel says this zone uses a private certificate, run again with --trust-ca") {
 		t.Fatalf("exit %d, want a failure naming --trust-ca:\n%s", rc, out)
 	}
 	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Errorf("left %v", after)
+	}
+	// A step before the query says nothing about a certificate, so the option is not named.
+	b.set("status.txt", "nothing\n")
+	if out, rc := b.run(code, "install"); rc == 0 || strings.Contains(out, "--trust-ca") {
+		t.Errorf("exit %d, a failed server list must not name --trust-ca:\n%s", rc, out)
 	}
 	// And the option with no certificate in the code is a refusal.
 	out, rc = b.run(clCode(clJSON("")), "install", "--trust-ca")
@@ -1008,7 +1158,7 @@ func TestClientScriptNeverWeakensStrictTLS(t *testing.T) {
 		if out, rc := b.run(clCode(code), args...); rc != 0 {
 			t.Fatalf("doh=%v: %d\n%s", doh, rc, out)
 		}
-		conf := b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf")
+		conf := b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf")
 		if strings.Contains(strings.ToLower(conf), "opportunistic") {
 			t.Errorf("doh=%v writes an opportunistic mode:\n%s", doh, conf)
 		}
@@ -1020,7 +1170,7 @@ func TestClientScriptNeverWeakensStrictTLS(t *testing.T) {
 			}
 			n++
 			for _, s := range strings.Fields(v) {
-				if doh && s != "127.0.53.53" || !doh && !strings.Contains(s, "#"+clHost) {
+				if doh && s != "127.0.53.53" && s != "127.0.53.54" || !doh && !strings.Contains(s, "#"+clHost) {
 					t.Errorf("doh=%v: a server %q without a name or off the loopback", doh, s)
 				}
 			}
@@ -1495,5 +1645,806 @@ func TestClientScriptNeedsNoOpenSSLWithoutTrustCA(t *testing.T) {
 	}
 	if out, rc := b.run(code, "install", "--trust-ca"); rc == 0 {
 		t.Errorf("--trust-ca passed with an openssl that fails:\n%s", out)
+	}
+}
+
+// A failed check names the step it stopped at, so a distribution on which the resolver does not take the drop-in says so in the
+// job log and not only "does not get answers" (T-367, first run of the six distribution cells).
+func TestClientScriptNamesTheStepOfAFailedCheck(t *testing.T) {
+	for name, c := range map[string]struct{ status, servers, query, want string }{
+		"no DNS over TLS":  {"Global\n", clDoTServers, "x: " + clPrimary + "\n", "does not show +DNSOverTLS"},
+		"a server missing": {clStrict, clPrimary + "#" + clHost, "x: " + clPrimary + "\n", "does not list the fallback server"},
+		"a stranger":       {clStrict, clDoTServers, "x: 198.51.100.7\n", "not the address of one of the two nodes"},
+		"no answer":        {clStrict, clDoTServers, "", "a query for a fresh name failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newClBox(t)
+			b.set("status.txt", c.status)
+			b.global(c.servers)
+			if c.query == "" {
+				_ = os.Remove(filepath.Join(b.stub, "query.txt"))
+			} else {
+				b.set("query.txt", c.query)
+			}
+			out, rc := b.run(clCode(clJSON("")), "install")
+			if rc == 0 || !strings.Contains(out, "the last step that failed: ") || !strings.Contains(out, c.want) {
+				t.Errorf("exit %d, want the last step to say %q:\n%s", rc, c.want, out)
+			}
+		})
+	}
+}
+
+// A resolver that refuses its restart (a unit past its start limit) gets its failed state reset before every try and one more
+// try, and a refusal that lasts is said with systemd's own words and leaves the manifest for a second uninstall, which then
+// removes what the first could not.
+func TestClientScriptResetsAFailedResolverBeforeRestartingItAndSaysWhyItGivesUp(t *testing.T) {
+	t.Run("one refusal is retried", func(t *testing.T) {
+		b := newClBox(t)
+		b.set("restart_fail", "1\n")
+		if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+			t.Fatalf("install after one refused restart: %d\n%s", rc, out)
+		}
+		calls := b.calls()
+		if n := strings.Count(calls, "systemctl reset-failed systemd-resolved"); n != 2 {
+			t.Errorf("reset-failed ran %d times, want 2 (before each of two tries):\n%s", n, calls)
+		}
+		if strings.Index(calls, "reset-failed") > strings.Index(calls, "systemctl restart systemd-resolved") {
+			t.Errorf("the limit was not reset before the first restart:\n%s", calls)
+		}
+	})
+	t.Run("a lasting refusal is said and the next uninstall finishes", func(t *testing.T) {
+		b := newClBox(t)
+		before := b.files()
+		b.set("restart_fail", "4\n") // two tries of the install and two of its undo
+		out, rc := b.run(clCode(clJSON("")), "install")
+		if rc == 0 || !strings.Contains(out, "systemctl restart systemd-resolved: Job for systemd-resolved.service failed") ||
+			!strings.Contains(out, "run uninstall again") {
+			t.Fatalf("exit %d:\n%s", rc, out)
+		}
+		if out, rc := b.run("", "uninstall"); rc != 0 {
+			t.Fatalf("the second uninstall: %d\n%s", rc, out)
+		}
+		if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+			t.Errorf("the second uninstall left %v", after)
+		}
+	})
+}
+
+// T367-S1-2: put() wrote to a fixed "<path>.ctrlz-new" with cat and chmod, both of which follow a link, so a member of the
+// group that owns a group-writable directory (root:staff 2775 for /usr/local/share/ca-certificates) could plant that name as
+// a link to any root file and have the next install overwrite it and open its mode up.
+func TestClientScriptPutNeverWritesThroughALinkAtItsTemporaryName(t *testing.T) {
+	b := newClBox(t)
+	dir := b.path("etc/systemd/resolved.conf.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "shadow")
+	const secret = "root:!:19000:::::\n"
+	if err := os.WriteFile(victim, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"zz-ctrlz.conf.ctrlz-new"} {
+		if err := os.Symlink(victim, filepath.Join(dir, name)); err != nil {
+			t.Skipf("no symbolic link here: %v", err)
+		}
+	}
+	if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != secret {
+		t.Errorf("the file behind the planted link was written through: %q, %v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(victim); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("the mode of the file behind the planted link changed: %v, %v", st, err)
+		}
+	}
+	if got := b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf"); !strings.Contains(got, "DNSOverTLS=yes") {
+		t.Errorf("the drop-in is not the one the install wrote:\n%s", got)
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	for _, f := range b.files() {
+		if strings.Contains(f, ".ctrlz-new") {
+			t.Errorf("a temporary file was left: %s", f)
+		}
+	}
+}
+
+// T367-R1-2: the address stamps the panel shows for a DoH app (internal/setup, SC 8a.8) and the ones this script writes for
+// dnscrypt-proxy are the same bytes. They parted once: the stamps of the panel carried a bootstrap_ipi tail, which
+// dnscrypt-proxy 2.1.8 and 2.1.14 refuse ("garbage after end"), so a customer who pasted them got the failure the script had
+// worked around. The test builds both from the same resolver and compares them whole, and looks for the tail in the panel's.
+func TestClientScriptStampIsTheAddressStampOfThePanel(t *testing.T) {
+	b := newClBox(t)
+	b.dohProxy()
+	b.okDoH()
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh", "--keep"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	view, err := setup.View(setup.Input{
+		ResolverID: strings.TrimSuffix(clHost, "."+clZone), DoHToken: clToken, Zone: clZone,
+		Primary: netip.MustParseAddr(clPrimary), Fallback: netip.MustParseAddr(clFallback),
+	})
+	if err != nil || view.Stamps == nil {
+		t.Fatalf("the view of the panel: %v", err)
+	}
+	if len(view.Stamps.DoH.AddressStamps) != 2 {
+		t.Fatalf("%d address stamps", len(view.Stamps.DoH.AddressStamps))
+	}
+	for i, n := range []string{"ctrlz-doh", "ctrlz-doh-fallback"} {
+		var script string
+		for _, l := range strings.Split(b.read("etc/ctrlz/"+n+".toml"), "\n") {
+			if tl := strings.TrimSpace(l); strings.HasPrefix(tl, "stamp = ") {
+				script = strings.Trim(strings.TrimPrefix(tl, "stamp = "), "'")
+			}
+		}
+		gen := view.Stamps.DoH.AddressStamps[i].Stamp
+		if s := clDecodeStamp(gen); s.malformed || s.trailing || len(s.bootstrap) != 0 {
+			t.Errorf("address stamp %d of the panel carries a tail that dnscrypt-proxy refuses: %+v", i, s)
+		}
+		if script != gen {
+			t.Errorf("the address stamp of %s differs from the one of the panel for the same node:\n  script %s\n  panel  %s", n, script, gen)
+		}
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+}
+
+// ---- review round 2 of T-367 ----
+
+// T367-S2-2: resolved asks a link beside our global servers when the link has its own DNS server and the domain "~.", and
+// alone for the names below a search domain; in DoH mode it would ask in plain text. Such a link fails the check before a
+// query is sent, and `status` reports one that turns up later. A link with a server and no domain, or a domain and no
+// server, takes no query from the global servers and passes.
+func TestClientScriptRefusesALinkThatCompetesWithItsServers(t *testing.T) {
+	for name, c := range map[string]struct {
+		dns, domain string
+		links       string // the entries the refusal names; "" means the install passes
+	}{
+		"the default route of NetworkManager": {"Link 2 (eth0): 192.168.1.1\n", "Link 2 (eth0): ~.\n", "link eth0"},
+		"a search domain of DHCP":             {"Link 2 (eth0): 192.168.1.1\nLink 3 (wlan0): 10.0.0.1\n", "Link 2 (eth0):\nLink 3 (wlan0): bank.example\n", "link wlan0"},
+		"lists on continuation lines":         {"Link 2 (eth0):\n        192.168.1.1\n", "Link 2 (eth0): \n        home.lan\n", "link eth0"},
+		"two links":                           {"Link 2 (eth0): 192.168.1.1\nLink 3 (tun0): 10.0.0.1\n", "Link 2 (eth0): ~.\nLink 3 (tun0): ~corp.example\n", "link eth0, link tun0"},
+		// T367-S3-2: a DNS delegate of systemd 258 and newer is a scope of its own.
+		"a delegate of systemd":         {"Delegate corp: 10.0.0.1\n", "Delegate corp: ~.\n", "delegate corp"},
+		"a delegate with a domain only": {"Delegate corp:\n", "Delegate corp: corp.example\n", ""},
+		"a server and no domain":        {"Link 2 (eth0): 192.168.1.1\n        192.168.1.2\n", "Link 2 (eth0):\n", ""},
+		"a domain and no server":        {"Link 2 (eth0):\nLink 3 (docker0):\n", "Link 2 (eth0): home.lan\n", ""},
+		"the server on one link only":   {"Link 2 (eth0): 192.168.1.1\nLink 3 (wlan0):\n", "Link 2 (eth0):\nLink 3 (wlan0): home.lan\n", ""},
+	} {
+		for _, doh := range []bool{false, true} {
+			// A sh run costs seconds on Windows: every case in DoT, and the reported leak once in DoH.
+			if doh && name != "the default route of NetworkManager" {
+				continue
+			}
+			t.Run(name+map[bool]string{true: " (doh)", false: ""}[doh], func(t *testing.T) {
+				b := newClBox(t)
+				args, code := []string{"install"}, clJSON("")
+				if doh {
+					b.dohProxy()
+					b.okDoH()
+					args, code = append(args, "--doh"), clDoHJSON()
+				}
+				before := b.files()
+				global := clDoTServers
+				if doh {
+					global = clDoHServers
+				}
+				b.set("dns.txt", "Global: "+global+"\n"+c.dns)
+				b.set("domain.txt", "Global: ~.\n"+c.domain)
+				out, rc := b.run(clCode(code), args...)
+				if c.links == "" {
+					if rc != 0 {
+						t.Fatalf("exit %d\n%s", rc, out)
+					}
+					return
+				}
+				if rc == 0 || !strings.Contains(out, c.links+" has its own DNS server") {
+					t.Fatalf("exit %d, want a refusal naming %q:\n%s", rc, c.links, out)
+				}
+				if strings.Contains(b.calls(), "resolvectl query") {
+					t.Errorf("a query was sent although a link competes:\n%s", b.calls())
+				}
+				if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+					t.Errorf("a refused install left %v", after)
+				}
+			})
+		}
+	}
+	t.Run("status sees a link that turns up later", func(t *testing.T) {
+		b := newClBox(t)
+		if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+			t.Fatalf("install %d\n%s", rc, out)
+		}
+		if out, rc := b.run("", "status"); rc != 0 {
+			t.Fatalf("status with no competing link: %d\n%s", rc, out)
+		}
+		b.set("dns.txt", "Global: "+clDoTServers+"\nLink 2 (eth0): 192.168.1.1\n")
+		b.set("domain.txt", "Global: ~.\nLink 2 (eth0): ~.\n")
+		if out, rc := b.run("", "status"); rc != 4 || !strings.Contains(out, "link eth0 has its own DNS server") {
+			t.Errorf("status (%d), want 4 and the link:\n%s", rc, out)
+		}
+	})
+}
+
+// T367-R3-1, T367-S3-1: resolved goes on to the next global server when one stops answering and stays on it, so a third
+// server beside ours is a silent bypass as soon as our two are down. The check takes the Global entry of `resolvectl dns`
+// (continuation lines and colour included) and wants exactly the two servers of the mode, the global domain "~.", and in
+// DoT the strict mode in the Global section itself. It fails before a query is sent, and `status` ends 4 for the same.
+func TestClientScriptRefusesAGlobalSettingThatIsNotItsOwn(t *testing.T) {
+	// A link with a strict setting of its own must not stand in for the global one.
+	const linkStrict = "Global\n       Protocols: -DNSOverTLS\nCurrent DNS Server: 192.0.2.1\n\nLink 2 (eth0)\n    Protocols: +DNSOverTLS\n"
+	for name, c := range map[string]struct {
+		doh                 bool
+		dns, domain, status string // "" leaves what a resolved that took our drop-in shows
+		want                string
+	}{
+		"a third server": {dns: "Global: " + clDoTServers + " 8.8.8.8\n", want: "also hold 8.8.8.8, so"},
+		"a third server on a coloured continuation line": {
+			doh: true, dns: "\x1b[0;1;39mGlobal\x1b[0m: 127.0.53.53 127.0.53.54\n        8.8.8.8\n", want: "also hold 8.8.8.8, so",
+		},
+		"our address without its name": {dns: "Global: " + clDoTServers + " " + clPrimary + "\n", want: "also hold " + clPrimary + ", so"},
+		"no routing domain":            {domain: "Global: corp.example\n", want: "lack ~."},
+		"strict on a link only":        {status: linkStrict, want: "does not show +DNSOverTLS"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newClBox(t)
+			args, code := []string{"install"}, clJSON("")
+			if c.doh {
+				b.dohProxy()
+				b.okDoH()
+				args, code = append(args, "--doh"), clDoHJSON()
+			}
+			for file, body := range map[string]string{"dns.txt": c.dns, "domain.txt": c.domain, "status.txt": c.status} {
+				if body != "" {
+					b.set(file, body)
+				}
+			}
+			before := b.files()
+			out, rc := b.run(clCode(code), args...)
+			if rc == 0 || !strings.Contains(out, c.want) {
+				t.Fatalf("exit %d, want a refusal saying %q:\n%s", rc, c.want, out)
+			}
+			if strings.Contains(b.calls(), "resolvectl query") {
+				t.Errorf("a query was sent:\n%s", b.calls())
+			}
+			if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Errorf("a refused install left %v", after)
+			}
+		})
+	}
+	t.Run("status sees a server that turns up later", func(t *testing.T) {
+		b := newClBox(t)
+		if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+			t.Fatalf("install %d\n%s", rc, out)
+		}
+		b.set("dns.txt", "Global: "+clDoTServers+" 8.8.8.8\n")
+		if out, rc := b.run("", "status"); rc != 4 || !strings.Contains(out, "also hold 8.8.8.8") {
+			t.Errorf("status (%d), want 4 and the server:\n%s", rc, out)
+		}
+	})
+}
+
+// T367-R3-1: a drop-in of resolved that is read after the script's own (a later file name, in any of its directories) and
+// sets DNS= adds a server to ours, and one that sets DNSOverTLS= replaces the strict mode, which `resolvectl status` does
+// not tell apart from the weaker one. Such a file is refused by name. A file read before ours is cleared by the empty
+// DNS= and replaced by our setting, and a name that a higher directory holds too is not read at all.
+func TestClientScriptRefusesADropInReadAfterItsOwn(t *testing.T) {
+	const server = "[Resolve]\nDNS=8.8.8.8\n"
+	plant := func(b *clBox, files map[string]string) {
+		b.t.Helper()
+		for rel, body := range files {
+			if err := os.MkdirAll(filepath.Dir(b.path(rel)), 0o755); err != nil {
+				b.t.Fatal(err)
+			}
+			if err := os.WriteFile(b.path(rel), []byte(body), 0o644); err != nil {
+				b.t.Fatal(err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		files map[string]string
+		named string // the file the refusal names; "" means the install passes
+	}{
+		"a later name in etc": {map[string]string{"etc/systemd/resolved.conf.d/zzz-other.conf": server}, "zzz-other.conf"},
+		"a later name in run, the key spaced out": {
+			map[string]string{"run/systemd/resolved.conf.d/zzz.conf": "[Resolve]\n  DNSOverTLS = no\n"}, "zzz.conf",
+		},
+		"a later name of a package":            {map[string]string{"usr/lib/systemd/resolved.conf.d/~vpn.conf": server}, "~vpn.conf"},
+		"a later name that turns the stub off": {map[string]string{"etc/systemd/resolved.conf.d/zzz.conf": "[Resolve]\nDNSStubListener=no\n"}, "zzz.conf"},
+		"a later name with half a stub":        {map[string]string{"etc/systemd/resolved.conf.d/zzz.conf": "[Resolve]\nDNSStubListener=udp\n"}, "zzz.conf"},
+		"names read before ours": {map[string]string{
+			"etc/systemd/resolved.conf.d/dns_servers.conf":  server,
+			"etc/systemd/resolved.conf.d/99-local.conf":     server,
+			"run/systemd/resolved.conf.d/dns-over-tls.conf": "[Resolve]\nDNSOverTLS=no\nDNSStubListener=no\n",
+		}, ""},
+		"a later name with other keys": {map[string]string{
+			"etc/systemd/resolved.conf.d/zzz.conf": "[Resolve]\n# DNS=8.8.8.8\n# DNSStubListener=no\nDNSSEC=no\nDNSStubListener=yes\n  DNSStubListener = True \nDNSStubListener=\n",
+		}, ""},
+		"a later name masked higher up": {map[string]string{
+			"etc/systemd/resolved.conf.d/zzz.conf":     "",
+			"usr/lib/systemd/resolved.conf.d/zzz.conf": server,
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newClBox(t)
+			plant(b, c.files)
+			before := b.files()
+			out, rc := b.run(clCode(clJSON("")), "install")
+			if c.named == "" {
+				if rc != 0 {
+					t.Fatalf("exit %d\n%s", rc, out)
+				}
+				return
+			}
+			if rc == 0 || !strings.Contains(out, c.named+" is read after the drop-in of Ctrl Z") {
+				t.Fatalf("exit %d, want a refusal naming %q:\n%s", rc, c.named, out)
+			}
+			if strings.Contains(b.calls(), "resolvectl query") {
+				t.Errorf("a query was sent:\n%s", b.calls())
+			}
+			if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Errorf("a refused install left %v", after)
+			}
+		})
+	}
+	t.Run("status sees a file that turns up later", func(t *testing.T) {
+		b := newClBox(t)
+		if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+			t.Fatalf("install %d\n%s", rc, out)
+		}
+		plant(b, map[string]string{"etc/systemd/resolved.conf.d/zzz-other.conf": server})
+		if out, rc := b.run("", "status"); rc != 4 || !strings.Contains(out, "zzz-other.conf is read after") {
+			t.Errorf("status (%d), want 4 and the file:\n%s", rc, out)
+		}
+	})
+}
+
+// The drop-in was 90-ctrlz.conf before it was renamed to sort last; an install of that shape is still removed whole, and
+// resolved restarted without it.
+func TestClientScriptUndoesTheDropInOfTheEarlierName(t *testing.T) {
+	b := newClBox(t)
+	before := b.files()
+	old := filepath.ToSlash(b.root) + "/etc/systemd/resolved.conf.d/90-ctrlz.conf"
+	for path, body := range map[string]string{
+		old: "# ctrlz-linux.sh\n",
+		filepath.ToSlash(b.root) + "/var/lib/ctrlz-linux/manifest": "W " + old + "\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Errorf("left %v", after)
+	}
+	if !strings.Contains(b.calls(), "systemctl restart systemd-resolved") {
+		t.Errorf("resolved was not restarted:\n%s", b.calls())
+	}
+}
+
+// T367-S2-2: where NetworkManager runs it is told to give resolved nothing, before resolved restarts; what it gave before
+// is reverted on the devices it connected itself, and uninstall removes the drop-in and reloads it again.
+func TestClientScriptStopsNetworkManagerFromGivingResolvedItsServers(t *testing.T) {
+	const dropin = "etc/NetworkManager/conf.d/zz-ctrlz.conf"
+	b := newClBox(t)
+	b.set("nm_rc", "0\n")
+	b.set("nmcli.txt", "wlan0:connected\neth0:connected (local only)\ntailscale0:connected (externally)\nlo:unmanaged\neth1:disconnected\n")
+	before := b.files()
+	out, rc := b.run(clCode(clJSON("")), "install", "--dry-run")
+	if rc != 0 || !strings.Contains(out, "zz-ctrlz.conf") || !strings.Contains(out, "systemd-resolved=false") {
+		t.Fatalf("dry run (%d):\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") || strings.Contains(b.calls(), "reload") {
+		t.Fatalf("a dry run changed the machine: %v\n%s", after, b.calls())
+	}
+	if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	for _, want := range []string{"\n[main]\n", "\ndns=none\n", "\nsystemd-resolved=false\n"} {
+		if !strings.Contains(b.read(dropin), want) {
+			t.Errorf("the NetworkManager drop-in lacks %q:\n%s", want, b.read(dropin))
+		}
+	}
+	calls := b.calls()
+	reload := strings.Index(calls, "systemctl reload NetworkManager")
+	restart := strings.Index(calls, "systemctl restart systemd-resolved")
+	revert := strings.Index(calls, "resolvectl revert wlan0")
+	if reload < 0 || restart < reload || revert < restart {
+		t.Errorf("want the reload, then the restart of resolved, then the revert:\n%s", calls)
+	}
+	if !strings.Contains(calls, "resolvectl revert eth0") {
+		t.Errorf("a connected device was not reverted:\n%s", calls)
+	}
+	for _, dev := range []string{"tailscale0", "lo", "eth1"} {
+		if strings.Contains(calls, "resolvectl revert "+dev+"\n") {
+			t.Errorf("a device NetworkManager did not connect was reverted: %s\n%s", dev, calls)
+		}
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Errorf("left %v", after)
+	}
+	if n := strings.Count(b.calls(), "systemctl reload NetworkManager"); n != 2 {
+		t.Errorf("NetworkManager reloaded %d times, want 2 (install, uninstall):\n%s", n, b.calls())
+	}
+}
+
+// T367-S2-1: put() writes through one exclusive open of a random name. The stand-in head below makes the name known, so a
+// link can wait at exactly that place; the install must refuse it and leave the file behind it as it was. The stand-in cat
+// swaps the name for a link while the file is written: the content goes to the open file, and no chmod follows the link.
+func TestClientScriptPutOpensItsTemporaryFileExclusively(t *testing.T) {
+	const secret = "root:!:19000:::::\n"
+	setup := func(t *testing.T) (*clBox, string, string) {
+		b := newClBox(t)
+		dir := b.path("etc/systemd/resolved.conf.d")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		victim := filepath.Join(t.TempDir(), "shadow")
+		if err := os.WriteFile(victim, []byte(secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return b, dir, victim
+	}
+	standIn := func(b *clBox, name, body string) {
+		if err := os.WriteFile(filepath.Join(b.bin, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	realTool := func(t *testing.T, name string) string {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			// The Windows fallback: the tools lie next to the Git sh.
+			p = filepath.Join(`C:\Program Files\Git\usr\bin`, name+".exe")
+			if _, err := os.Stat(p); err != nil {
+				t.Skip("no " + name + " here")
+			}
+		}
+		return filepath.ToSlash(p)
+	}
+	untouched := func(t *testing.T, victim string) {
+		t.Helper()
+		if got, err := os.ReadFile(victim); err != nil || string(got) != secret {
+			t.Errorf("the file behind the link was written through: %q, %v", got, err)
+		}
+		if runtime.GOOS != "windows" {
+			if st, err := os.Stat(victim); err != nil || st.Mode().Perm() != 0o600 {
+				t.Errorf("the mode of the file behind the link changed: %v, %v", st, err)
+			}
+		}
+	}
+	t.Run("a link waiting at the name", func(t *testing.T) {
+		b, dir, victim := setup(t)
+		standIn(b, "head", "if [ \"$*\" = '-c 26' ]; then printf abcdefghijklmnopqrstuvwxyz; exit 0; fi\nexec '"+realTool(t, "head")+"' \"$@\"\n")
+		if err := os.Symlink(victim, filepath.Join(dir, "zz-ctrlz.conf.ctrlz-new.uvwxyz")); err != nil {
+			t.Skipf("no symbolic link here: %v", err)
+		}
+		out, rc := b.run(clCode(clJSON("")), "install")
+		if rc == 0 || !strings.Contains(out, "cannot write") {
+			t.Errorf("exit %d, want a refusal to write through the link:\n%s", rc, out)
+		}
+		untouched(t, victim)
+		if b.exists("etc/systemd/resolved.conf.d/zz-ctrlz.conf") {
+			t.Error("a drop-in was installed")
+		}
+	})
+	t.Run("the name swapped during the write", func(t *testing.T) {
+		b, dir, victim := setup(t)
+		standIn(b, "cat", "for f in '"+filepath.ToSlash(dir)+"'/zz-ctrlz.conf.ctrlz-new.??????; do\n"+
+			"  if [ -f \"$f\" ]; then rm -f \"$f\"; ln -s '"+filepath.ToSlash(victim)+"' \"$f\"; fi\ndone\nexec '"+realTool(t, "cat")+"' \"$@\"\n")
+		_, _ = b.run(clCode(clJSON("")), "install", "--keep")
+		untouched(t, victim)
+	})
+	t.Run("the modes are those of the open", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("no file modes on Windows")
+		}
+		b := newClBox(t)
+		b.dohProxy()
+		b.okDoH()
+		standIn(b, "chmod", "case \"$*\" in *ctrlz-new* | */etc/ctrlz*) echo \"chmod by name: $*\" >&2; exit 1 ;; esac\nexec '"+realTool(t, "chmod")+"' \"$@\"\n")
+		if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh"); rc != 0 {
+			t.Fatalf("install %d\n%s", rc, out)
+		}
+		for rel, want := range map[string]fs.FileMode{
+			"etc/ctrlz": 0o700, "etc/ctrlz/ctrlz-doh.toml": 0o600, "etc/systemd/system/ctrlz-doh.service": 0o644,
+			"etc/systemd/resolved.conf.d/zz-ctrlz.conf": 0o644,
+		} {
+			if st, err := os.Stat(b.path(rel)); err != nil || st.Mode().Perm() != want {
+				t.Errorf("%s: %v, %v; want mode %o", rel, st, err, want)
+			}
+		}
+	})
+}
+
+// T367-R2-5: the record of an install is root 0700, so without root `status` said "not installed" and a dry uninstall
+// "nothing to remove" on a machine that has it. Both are refused instead. The script runs with no root prefix here, which
+// is safe because neither command writes anything.
+func TestClientScriptStatusAndDryUninstallNeedRoot(t *testing.T) {
+	b := newClBox(t)
+	b.noRoot = true
+	if err := os.WriteFile(filepath.Join(b.bin, "id"), []byte("#!/bin/sh\necho 1000\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"status"}, {"uninstall", "--dry-run"}, {"uninstall"}} {
+		out, rc := b.run("", args...)
+		if rc != 1 || !strings.Contains(out, "run it as root: sudo sh ctrlz-linux.sh "+args[0]) {
+			t.Errorf("%v: exit %d, want the refusal:\n%s", args, rc, out)
+		}
+		if strings.Contains(out, "not installed") || strings.Contains(out, "nothing to remove") {
+			t.Errorf("%v: answered as if nothing were installed:\n%s", args, out)
+		}
+	}
+}
+
+// ---- review round 4 of T-367 ----
+
+// realTool is the program a stand-in of the same name ends in.
+func (b *clBox) realTool(name string) string {
+	b.t.Helper()
+	p, err := exec.LookPath(name)
+	if err != nil {
+		// The Windows fallback: the tools lie next to the Git sh.
+		p = filepath.Join(b.shDir, name+".exe")
+		if _, err := os.Stat(p); err != nil {
+			b.t.Skip("no " + name + " here")
+		}
+	}
+	return filepath.ToSlash(p)
+}
+
+func (b *clBox) unset(name string) {
+	b.t.Helper()
+	if err := os.Remove(filepath.Join(b.stub, name)); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// stubFile is what programs read through /etc/resolv.conf.
+func (b *clBox) stubFile(body string) {
+	b.t.Helper()
+	if err := os.WriteFile(b.path("run/systemd/resolve/stub-resolv.conf"), []byte(body), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// T367-R4-1, T367-R4-2: resolvectl asks resolved over IPC, so it answers well while programs that read /etc/resolv.conf
+// ask somebody else in plain text. Both drop-ins keep the stub listener on, the install wants every resolver of the file
+// programs read to be the stub and a lookup made the way they make it, and `status` ends 4 when the file stops being so.
+func TestClientScriptHoldsProgramsToTheStub(t *testing.T) {
+	const uplink = "# as resolved writes it without its stub listener\nnameserver 192.0.2.1\nnameserver 192.0.2.2\nsearch .\n"
+	for name, c := range map[string]struct {
+		setup func(b *clBox)
+		want  string
+		asked bool // whether resolvectl query was reached
+	}{
+		"the list of the upstream servers": {func(b *clBox) { b.stubFile(uplink) }, "names another server than the stub", false},
+		"one more beside the stub":         {func(b *clBox) { b.stubFile("nameserver 127.0.0.53\nnameserver 8.8.8.8\n") }, "names another server than the stub", false},
+		"no resolver at all":               {func(b *clBox) { b.stubFile("options edns0\n") }, "names another server than the stub", false},
+		"another listener on the stub":     {func(b *clBox) { b.set("getent.txt", "198.51.100.7    STREAM x\n") }, "did not return the address of one of the two nodes", true},
+		"the lookup of programs fails": {func(b *clBox) {
+			if err := os.WriteFile(filepath.Join(b.bin, "getent"), []byte("#!/bin/sh\nexit 2\n"), 0o755); err != nil {
+				b.t.Fatal(err)
+			}
+		}, "(getent ahosts) of a fresh name failed", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newClBox(t)
+			c.setup(b)
+			before := b.files()
+			out, rc := b.run(clCode(clJSON("")), "install")
+			if rc == 0 || !strings.Contains(out, c.want) {
+				t.Fatalf("exit %d, want a refusal saying %q:\n%s", rc, c.want, out)
+			}
+			if asked := strings.Contains(b.calls(), "resolvectl query"); asked != c.asked {
+				t.Errorf("a query was sent: %v, want %v:\n%s", asked, c.asked, b.calls())
+			}
+			if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Errorf("a refused install left %v", after)
+			}
+		})
+	}
+	t.Run("both modes keep the listener on and status sees what changes later", func(t *testing.T) {
+		b := newClBox(t)
+		b.dohProxy()
+		b.okDoH()
+		if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh"); rc != 0 {
+			t.Fatalf("install %d\n%s", rc, out)
+		}
+		if !strings.Contains(b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf"), "\nDNSStubListener=yes\n") {
+			t.Error("the DoH drop-in does not keep the stub listener on")
+		}
+		b.okDoT()
+		if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+			t.Fatalf("install %d\n%s", rc, out)
+		}
+		if !strings.Contains(b.read("etc/systemd/resolved.conf.d/zz-ctrlz.conf"), "\nDNSStubListener=yes\n") {
+			t.Error("the DoT drop-in does not keep the stub listener on")
+		}
+		if !regexp.MustCompile(`(?m)^getent ahosts [a-z2-7]{26}\.verify\.` + regexp.QuoteMeta(clZone) + `$`).MatchString(b.calls()) {
+			t.Errorf("no lookup of a fresh name the way programs make it:\n%s", b.calls())
+		}
+		b.stubFile(uplink)
+		if out, rc := b.run("", "status"); rc != 4 || !strings.Contains(out, "names another server than the stub") {
+			t.Errorf("status (%d), want 4 for the list of the upstream servers:\n%s", rc, out)
+		}
+		b.stubFile("nameserver 127.0.0.53\n")
+		if out, rc := b.run("", "status"); rc != 0 {
+			t.Fatalf("status with the stub back: %d\n%s", rc, out)
+		}
+		p := b.path("etc/resolv.conf")
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("nameserver 9.9.9.9\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, rc := b.run("", "status"); rc != 4 || !strings.Contains(out, "/etc/resolv.conf is not the link") {
+			t.Errorf("status (%d), want 4 for a replaced resolv.conf:\n%s", rc, out)
+		}
+	})
+}
+
+// T367-R4-3: an immutable /etc/resolv.conf (chattr +i) refuses the rename. The stand-in mv refuses it the same way. The
+// install says why and is undone whole, because the undo leaves a file that was never changed alone; an uninstall that
+// cannot put the old one back says why too, and keeps the record.
+func TestClientScriptSaysWhyResolvConfCannotBeReplaced(t *testing.T) {
+	const old = "nameserver 9.9.9.9\n"
+	for _, kind := range []string{"file", "link"} {
+		t.Run(kind, func(t *testing.T) {
+			b := newClBox(t)
+			p := b.path("etc/resolv.conf")
+			_ = os.Remove(p)
+			var err error
+			if kind == "file" {
+				err = os.WriteFile(p, []byte(old), 0o644)
+			} else {
+				err = os.Symlink("../run/NetworkManager/resolv.conf", p)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			mv := "#!/bin/sh\nfor last; do :; done\ncase $last in */etc/resolv.conf) [ ! -e '" + filepath.ToSlash(b.stub) +
+				"/immutable' ] || { echo 'mv: Operation not permitted' >&2; exit 1; } ;; esac\nexec '" + b.realTool("mv") + "' \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(b.bin, "mv"), []byte(mv), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			unchanged := func(when string) {
+				t.Helper()
+				if kind == "file" {
+					if got, err := os.ReadFile(p); err != nil || string(got) != old {
+						t.Errorf("%s: resolv.conf is %q, %v; want the old file", when, got, err)
+					}
+				} else if target, err := os.Readlink(p); err != nil || filepath.ToSlash(target) != "../run/NetworkManager/resolv.conf" {
+					t.Errorf("%s: resolv.conf is %q, %v; want the old link", when, target, err)
+				}
+			}
+			before := b.files()
+			b.set("immutable", "")
+			out, rc := b.run(clCode(clJSON("")), "install", "--link-stub")
+			if rc == 0 || !strings.Contains(out, "lsattr /etc/resolv.conf") || strings.Contains(out, "run uninstall again") {
+				t.Fatalf("exit %d, want a refusal naming lsattr and a whole undo:\n%s", rc, out)
+			}
+			if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Errorf("the failed install left %v", after)
+			}
+			unchanged("after the refused install")
+
+			b.unset("immutable")
+			if out, rc := b.run(clCode(clJSON("")), "install", "--link-stub"); rc != 0 {
+				t.Fatalf("install %d\n%s", rc, out)
+			}
+			b.set("immutable", "")
+			if out, rc := b.run("", "uninstall"); rc == 0 || !strings.Contains(out, "lsattr /etc/resolv.conf") {
+				t.Errorf("uninstall (%d) of an immutable link:\n%s", rc, out)
+			}
+			b.unset("immutable")
+			if out, rc := b.run("", "uninstall"); rc != 0 {
+				t.Fatalf("uninstall %d\n%s", rc, out)
+			}
+			if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Errorf("left %v", after)
+			}
+			unchanged("after uninstall")
+		})
+	}
+}
+
+// T367-S4-1: a second install removes the first before it can be checked. One that fails ends unfiltered and says so, and
+// a refusal that is known in advance comes before the first install is touched.
+func TestClientScriptSaysThatAFailedSecondInstallRemovedTheFirst(t *testing.T) {
+	const gone = "the earlier install was removed too"
+	b := newClBox(t)
+	before := b.files()
+	b.set("query.txt", "x: 198.51.100.7\n")
+	if out, rc := b.run(clCode(clJSON("")), "install"); rc == 0 || strings.Contains(out, gone) {
+		t.Fatalf("a first install that fails removed none (%d):\n%s", rc, out)
+	}
+	b.okDoT()
+	if out, rc := b.run(clCode(clJSON("")), "install"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	installed := b.files()
+
+	later := b.path("etc/systemd/resolved.conf.d/zzz-other.conf")
+	if err := os.WriteFile(later, []byte("[Resolve]\nDNS=8.8.8.8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, rc := b.run(clCode(clJSON("")), "install")
+	if rc == 0 || !strings.Contains(out, "nothing was changed") || strings.Contains(out, "removed") {
+		t.Fatalf("exit %d, want a refusal before the earlier install is touched:\n%s", rc, out)
+	}
+	if err := os.Remove(later); err != nil {
+		t.Fatal(err)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(installed, ",") {
+		t.Errorf("the refusal changed %v to %v", installed, after)
+	}
+
+	b.set("query.txt", "x: 198.51.100.7\n")
+	if out, rc := b.run(clCode(clJSON("")), "install"); rc == 0 || !strings.Contains(out, gone+": this machine now uses the DNS of its network") {
+		t.Errorf("exit %d, want the warning that the first install is gone:\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Errorf("left %v", after)
+	}
+}
+
+// T367-S4-2: a client that does not stop keeps its copy of the token, so the record of it is kept and the unit named.
+func TestClientScriptKeepsTheRecordOfAClientThatDoesNotStop(t *testing.T) {
+	b := newClBox(t)
+	b.dohProxy()
+	b.okDoH()
+	before := b.files()
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	b.set("stop_fail", "")
+	out, rc := b.run("", "uninstall")
+	if rc == 0 || !strings.Contains(out, "ctrlz-doh.service is still running") || !strings.Contains(out, "ctrlz-doh-fallback.service is still running") {
+		t.Fatalf("exit %d, want both units named:\n%s", rc, out)
+	}
+	if !b.exists("var/lib/ctrlz-linux/manifest") {
+		t.Fatal("the record was deleted although the clients still run")
+	}
+	b.unset("stop_fail")
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("the second uninstall: %d\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Errorf("left %v", after)
+	}
+}
+
+// T367-S4-3: an install that stopped before its info file holds the token already, so `status` does not call it absent.
+func TestClientScriptStatusNamesAnInstallThatDidNotFinish(t *testing.T) {
+	b := newClBox(t)
+	b.dohProxy()
+	b.okDoH()
+	b.set("enable_fail", "")
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh", "--keep"); rc == 0 || !strings.Contains(out, "did not start") {
+		t.Fatalf("exit %d:\n%s", rc, out)
+	}
+	out, rc := b.run("", "status")
+	if rc != 4 || !strings.Contains(out, "did not finish; run uninstall") || strings.Contains(out, "not installed") || strings.Contains(out, clToken) {
+		t.Errorf("status (%d):\n%s", rc, out)
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if out, rc := b.run("", "status"); rc != 3 || !strings.Contains(out, "not installed") {
+		t.Errorf("status of nothing (%d):\n%s", rc, out)
 	}
 }

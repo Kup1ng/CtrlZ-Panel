@@ -52,7 +52,8 @@ func (s *Server) SetCleanup(ctx context.Context, req gen.SetCleanupRequestObject
 	want := store.CleanupSettings{ClientDays: req.Body.ClientDays, IPDays: req.Body.IpDays}
 	ip := httpx.ClientIPFrom(ctx)
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
-		if err := tx.SetCleanupSettings(want); err != nil {
+		// A repeat of the stored values is no change and leaves no row in the audit log.
+		if changed, err := tx.SetCleanupSettings(want); err != nil || !changed {
 			return err
 		}
 		return audit.Tenant(tx, p.UserID, ip, audit.CleanupSettings{ClientDays: daysOrOff(want.ClientDays), IPDays: daysOrOff(want.IPDays)})

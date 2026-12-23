@@ -112,15 +112,22 @@ func (t Tx) ShareLinkList(endpoint uuid.UUID, now time.Time) ([]ShareLinkRow, er
 	return out, sanitize(rows.Err())
 }
 
-const qShareLinkRevoke = `UPDATE ctrlz.setup_share_tokens SET revoked_at = COALESCE(revoked_at, now())
-WHERE tenant_id = $1 AND endpoint_id = $2 AND id = $3 RETURNING id`
+const qShareLinkRevoke = `UPDATE ctrlz.setup_share_tokens SET revoked_at = now()
+WHERE tenant_id = $1 AND endpoint_id = $2 AND id = $3 AND revoked_at IS NULL RETURNING id`
 
-// ShareLinkRevoke ends a share link of the Endpoint; found is false for an id that is not one of the Endpoint's. A link that is
-// already revoked stays revoked at its first time. The caller holds the Endpoint's row.
-func (t Tx) ShareLinkRevoke(endpoint, id uuid.UUID) (bool, error) {
+const qShareLinkExists = `SELECT id FROM ctrlz.setup_share_tokens WHERE tenant_id = $1 AND endpoint_id = $2 AND id = $3`
+
+// ShareLinkRevoke ends a share link of the Endpoint; found is false for an id that is not one of the Endpoint's. ended is true only
+// for the call that ended it: a link that is already revoked stays revoked at its first time, and the caller writes no second audit
+// row for it. The caller holds the Endpoint's row.
+func (t Tx) ShareLinkRevoke(endpoint, id uuid.UUID) (found, ended bool, err error) {
 	var got uuid.UUID
-	err := t.tx.QueryRow(t.ctx, qShareLinkRevoke, t.tenant, endpoint, id).Scan(&got)
-	return notFound(err)
+	ended, err = notFound(t.tx.QueryRow(t.ctx, qShareLinkRevoke, t.tenant, endpoint, id).Scan(&got))
+	if err != nil || ended {
+		return ended, ended, err
+	}
+	found, err = notFound(t.tx.QueryRow(t.ctx, qShareLinkExists, t.tenant, endpoint, id).Scan(&got))
+	return found, false, err
 }
 
 const qShareLinkDownloadsDelete = `DELETE FROM ctrlz.profile_download_tokens WHERE tenant_id = $1

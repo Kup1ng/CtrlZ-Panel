@@ -269,7 +269,7 @@ table location_availability SELECT
 table locations SELECT
 table node_bundle_wants SELECT
 table node_enrollments DELETE
-table node_enrollments SELECT (cert_der, enrolled_at, expires_at, id, node_id, state)
+table node_enrollments SELECT (bound_ip, cert_der, enrolled_at, enrolled_from, expires_at, id, node_id, state)
 table node_enrollments UPDATE (state)
 table node_location_configs SELECT (enabled, id, location_id, node_id)
 table node_pairs SELECT

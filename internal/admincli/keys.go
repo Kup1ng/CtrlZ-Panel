@@ -216,7 +216,7 @@ func runDeclareLost(ctx context.Context, env Env, args []string) error {
 	case keyring.DomainCertWrap:
 		return errors.New("this domain is defined in a later phase")
 	case keyring.DomainAdminTOTP:
-		return errors.New("an admin's authenticator is reset with: ctrlz-admin reset-totp --user X")
+		return errors.New("an admin's authenticator is reset with: sudo ctrlz admin reset-totp --user NAME")
 	}
 	if !*yes {
 		return usageErr("this is permanent; add --yes to confirm")
@@ -305,9 +305,9 @@ func runDeclareLost(ctx context.Context, env Env, args []string) error {
 		case keyring.DomainUserTOTP:
 			fmt.Fprintf(env.Stdout, "declared lost: recorded. Now clear the seeds from the tools container, which holds the user_totp keys:\n  docker compose --profile tools run --rm rekey declare-lost user_totp --key-number %d --yes\n", *keyNo)
 		case keyring.DomainSMSCred:
-			fmt.Fprintln(env.Stdout, "declared lost: make a new key, then enter the gateway credentials again on the SMS page (the PUT returns a fingerprint; keep it), then run `ctrlz-admin sms pending` and `ctrlz-admin sms confirm <provider> --hint H --fingerprint F` on the server: credentials entered on the page carry no code until they are confirmed. A PUT is refused while a pending pair waits: if `sms pending` lists a pair you did not just stage, run `ctrlz-admin sms discard <provider>` first")
+			fmt.Fprintln(env.Stdout, "declared lost: make a new key, then enter the gateway credentials again on the SMS page (the PUT returns a fingerprint; keep it), then run `sudo ctrlz admin sms pending` and `sudo ctrlz admin sms confirm <provider> --hint H --fingerprint F` on the server: credentials entered on the page carry no code until they are confirmed. A PUT is refused while a pending pair waits: if `sms pending` lists a pair you did not just stage, run `sudo ctrlz admin sms discard <provider>` first")
 			for _, p := range stranded {
-				fmt.Fprintf(env.Stdout, "%s: the credentials that were waiting for a confirmation were sealed under key %d and cannot be opened; they were discarded (`ctrlz-admin sms discard` is the same step)\n", p.provider, *keyNo)
+				fmt.Fprintf(env.Stdout, "%s: the credentials that were waiting for a confirmation were sealed under key %d and cannot be opened; they were discarded (`sudo ctrlz admin sms discard` is the same step)\n", p.provider, *keyNo)
 			}
 			if opened > 0 {
 				fmt.Fprintf(env.Stdout, "%d of the %d gateway credentials under key %d still open and need nothing; `rekey sms_cred` moves them to the newest key\n", opened, named, *keyNo)

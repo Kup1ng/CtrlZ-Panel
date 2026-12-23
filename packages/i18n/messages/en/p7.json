@@ -354,6 +354,7 @@
       "checks": "Before you confirm",
       "pressed": "The user opened this endpoint's link from inside the range in the last 24 hours:",
       "pressedNone": "Not yet. Ask the user to open the endpoint's link from that network first.",
+      "checkAgain": "Check again",
       "overlap": "The range must not overlap an address of another endpoint or account, another range, a suspended claim or a node's address. The server checks this when you confirm.",
       "absorbs": "This endpoint's own addresses inside the range become part of it. The range counts as one claim of the user's limit.",
       "unavailable": "Part of this range is held by another endpoint or account, another range or a suspended claim.",

@@ -50,6 +50,18 @@ const (
 	ExitRefusedMissing = 4
 	// ExitAuditBroken is audit-verify finding the audit chain, a head or a system.restore row wrong (opsrecord.go).
 	ExitAuditBroken = 5
+	// ExitAdminExists is `bootstrap` finding an admin already (p7-admin-ops 10.10.3). The host script reads the code and never the
+	// words, so a rewording of the message cannot turn install step 7 into a failure.
+	ExitAdminExists = 10
+	// ExitNoSuchAdmin is reset-password, reset-totp or unlock finding no admin of that name. Only a lookup that came back empty gives
+	// it: a store error is ExitFail, so a database fault never reads as "no admin has that name".
+	ExitNoSuchAdmin = 11
+)
+
+// errAdminExists and errNoSuchAdmin are returned alone, never joined with a store error, so finish can map them with errors.Is.
+var (
+	errAdminExists = errors.New("an admin already exists")
+	errNoSuchAdmin = errors.New("no such admin")
 )
 
 // Env is everything a command touches outside its own arguments, so a test can
@@ -230,6 +242,12 @@ func finish(env Env, err error) int {
 	case errors.As(err, new(usageError)):
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
 		return ExitUsage
+	case errors.Is(err, errAdminExists):
+		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
+		return ExitAdminExists
+	case errors.Is(err, errNoSuchAdmin):
+		fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
+		return ExitNoSuchAdmin
 	}
 	fmt.Fprintf(env.Stderr, "ctrlz-admin: %v\n", err)
 	return ExitFail

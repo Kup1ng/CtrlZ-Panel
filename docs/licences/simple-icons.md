@@ -1,10 +1,44 @@
 # Simple Icons (T-471)
 
-**Outcome: allowed, for icons whose own entry names CC0-1.0, MIT, Apache-2.0 or BSD (P6 L1, 2026-12-03). Every other icon is refused, and its service shows the first letter.** This is the default of p6-catalog 21 question 4 ("only icons with an explicit free licence"). The alternative, a logo for every brand that has one, is the owner's judgement on trademarks and stays unknown; nothing here uses it.
+**Outcome: used for every brand of the catalogue that the set has (owner, Plan.md D167 item 10, question 39 option b, 2026-12-23).** A logo stands beside a service's name so that a person sees which service the name means. The trademark judgement is the owner's. The copyright licence of a drawing is a separate question and is still applied: an entry whose licence is non-commercial, no-derivatives, share-alike or copyleft is refused. A service with no icon shows its first letter.
 
-`simple-icons` 16.38.1 is a pinned devDependency of `packages/icons` (CC0-1.0 for the collection). `node packages/icons/scripts/logos.mjs` applies the procedure below to `data/simple-icons.json` and writes `packages/icons/logos/*.svg`, `logos/manifest.json` and `src/logoTable.generated.ts`; `--check` runs in `pnpm --filter @ctrlz/icons build:check`. At 16.38.1, 95 of the 3,472 icons pass (12 CC0-1.0, 29 MIT, 49 Apache-2.0, 5 BSD-3-Clause); the 3,247 icons with no entry are not taken. A file keeps the `<svg>` and the one `<path>` and drops the `<title>`. What a person still has to read once is the trademark guidelines of each brand (the manifest keeps the guidelines address, or the source page of the drawing, as text), and the MIT and Apache-2.0 notices: the package gives the licence type and the source of each drawing, not the holder's name, so the manifest line is the notice (p6-catalog 17.8, exit).
+`simple-icons` 16.38.1 is a pinned devDependency of `packages/icons` (CC0-1.0 for the collection). `packages/icons/logos/services.json` is the reviewed table from service id to icon. `node packages/icons/scripts/logos.mjs` bundles only the icons the table uses (`logos/*.svg`, `logos/manifest.json`, `src/logoTable.generated.ts`, `src/logoCredits.generated.ts` and the two Go copies under `internal/catalog/logos`); `--check` runs in `pnpm --filter @ctrlz/icons build:check`. Nothing is fetched at build or run time beyond the npm package.
 
-*Earlier outcome, kept for the record:* **unknown.** P1 shipped an empty manifest, because no logo had been checked.
+As of 2026-12-23 the table gives 355 icons to 364 of the 1,016 services of the base. Of the 355, 352 have no licence entry (drawings of the CC0 collection), one is Apache-2.0 (Apache OpenOffice) and two are `custom` (Broadcom and Webex, whose entry points to the brand's own terms: the trademark judgement above). The data sources page (`/preferences/account/data-sources`) states the trademarks, the CC0 collection and these three lines. It names the Apache licence and says each drawing lost its `<title>`; it does not carry the full Apache-2.0 text.
+
+## Adding a logo
+
+1. Read the icon's `source` (and `guidelines`) in `data/simple-icons.json` of the pinned version and make sure it is the company of the service, against the service's domains. A name is not enough: `axios` is an HTTP library, `vox` a German television channel, `lumen` a PHP framework.
+2. Add `["service-id", "icon"]` to `map`. When the icon already stands for another service of the same brand, list it in `shared`.
+3. A near match that is another product goes to `refused` with the reason, so nobody adds it later.
+4. Run the generator and commit what it writes. It refuses a licence that forbids the use.
+
+## Big brands with no icon
+
+The set does not have these (several brands asked to be removed from it). Each could come later from the company itself: its brand or press page, read for its terms, with the file added under a line of its own in `PROVENANCE.md`. Nothing has been downloaded from any of them, and a download needs the owner's yes (fixed rule 4).
+
+| Services | Official source |
+|---|---|
+| Microsoft, Xbox, Azure, Outlook, OneDrive, Skype, Bing, Minecraft | Microsoft's trademark and brand guidelines (microsoft.com) |
+| LinkedIn | LinkedIn's brand site (brand.linkedin.com) |
+| Amazon, AWS, Prime Video, Amazon Music, Amazon devices, Kindle | Amazon's press centre and the AWS trademark guidelines (aboutamazon.com, aws.amazon.com) |
+| Adobe, Oracle | their brand and logo permission pages (adobe.com, oracle.com) |
+| OpenAI, ChatGPT | OpenAI's brand page (openai.com) |
+| Disney+, Hulu | The Walt Disney Company's press site (thewaltdisneycompany.com) |
+| Nintendo | Nintendo's corporate press site (nintendo.com) |
+| Slack, Salesforce, Heroku | Slack's media kit and Salesforce's brand site (slack.com, salesforce.com) |
+| Yahoo, BBC, BBC iPlayer, Reuters, Bloomberg | each company's press or brand page |
+| Walmart, Temu, SHEIN, Canva, Canon, Philips, Kraken, Crypto.com, Citi, Peacock, Grok | each company's press or brand page |
+| Digikala, Divar, Snapp, Snappfood, Tapsi, Torob, Basalam, Sheypoor | each company's own site (digikala.com, divar.ir, snapp.ir, snappfood.ir, tapsi.ir, torob.com, basalam.com, sheypoor.com) |
+| Filimo, Namava, Filmnet, Telewebion | filimo.com, namava.ir, filmnet.ir, telewebion.com |
+| Eitaa, Bale, Rubika, Soroush Plus, iGap, Virgool | eitaa.com, bale.ai, rubika.ir, soroushplus.com, igap.net, virgool.io |
+| Cafe Bazaar, Myket, Neshan, Balad | cafebazaar.ir, myket.ir, neshan.org, balad.ir |
+| Irancell, MCI, Rightel, Mokhaberat | irancell.ir, mci.ir, rightel.ir, tci.ir |
+| Bank Melli, Mellat, Saderat, Sepah, Tejarat, Pasargad, Blu | each bank's own site |
+| Nobitex, Wallex, Bitpin | nobitex.ir, wallex.ir, bitpin.ir |
+| IRNA, ISNA, Tasnim, Varzesh3, Zoomit, Time.ir | each outlet's own site |
+
+*Earlier outcomes, kept for the record:* **unknown** (P1 shipped an empty manifest, because no logo had been checked), then **allowed for explicit free-licence entries only** (P6 L1, 2026-12-03: 95 icons, few of them for any service). The owner's decision above replaced that default.
 
 Written by WP2 (Icons) on 2026-11-07. Read from `npm pack simple-icons` (version 16.36.0) unpacked in a scratch folder. It is now a devDependency (see the outcome above); the counts below are of 16.36.0.
 
@@ -20,15 +54,6 @@ Written by WP2 (Icons) on 2026-11-07. Read from `npm pack simple-icons` (version
 - **What are the terms?** CC0 for the collection. For each logo, whatever its entry says, or nothing; and every logo is the owner's trademark.
 - **Trademark terms for the logos we would copy.** The package states none of its own. It points to each brand's guidelines, via the `guidelines` link and the `source` URL of each entry. Those are the terms that apply.
 
-## Why `unknown`, not `not allowed`
+## Why it was `unknown` before D167
 
-Nothing here forbids the use. What is missing is a decision that depends on facts we do not have yet: which logos the catalogue will use, each one's licence entry and brand guidelines, and whether the owner accepts showing a brand's mark next to its name in a DNS filtering product. Showing the logo only to identify the service the user is filtering is the usual reading, and it is a legal judgement that belongs to the owner, not to this note.
-
-## Procedure when a logo is added (P2 or P6)
-
-1. Open the entry for the slug in `data/simple-icons.json` of the version in use. Copy its `license` (or note "none given"), `source` and `guidelines`.
-2. Refuse a logo whose licence is share-alike, non-commercial, no-derivatives or copyleft, and any logo whose guidelines forbid use of the mark in a product like ours. It gets the monogram instead.
-3. Copy the SVG to `packages/icons/logos/<slug>.svg` and add a line to `manifest.json`: `{slug, source, licence, licenceUrlAsText}`. `source` names the package version and slug. `licence` is the entry's licence, or "CC0-1.0 for the drawing; trademark of <brand>" when the entry gives none. `licenceUrlAsText` is the guidelines URL kept as plain text. It is never fetched or linked at run time. `scripts/build.mjs` fails if a file has no line or a line has no file.
-4. Record the decision for the whole set in `Plan.md`.
-
-T-471 closes for this set when the owner decides, or when the catalogue uses no Simple Icons logo at all.
+Nothing forbade the use. What was missing was the owner's judgement on showing a brand's mark next to its name in a DNS filtering product, which D167 gave.

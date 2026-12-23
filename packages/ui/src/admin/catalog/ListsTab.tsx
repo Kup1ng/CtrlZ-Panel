@@ -166,7 +166,7 @@ export function ListsTab({q}: {q: string}) {
         ) : null}
         {shown?.kind === "remove" ? (
           <p className="text-sm" data-testid="lists-remove-effect">
-            <Tech>{shown.row.pattern}</Tech> {t(`lists.names.${key}.removeText`)}
+            <Tech className="[overflow-wrap:anywhere]">{shown.row.pattern}</Tech> {t(`lists.names.${key}.removeText`)}
           </p>
         ) : null}
         {shown ? (

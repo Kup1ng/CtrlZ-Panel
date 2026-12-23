@@ -352,6 +352,15 @@ func All() []Bucket {
 		// POST /feedback (P3 9.1, T-125): 20 a day per tenant from any of its sessions, so a tenant cannot fill feedback_items however many
 		// sessions it holds. Charged by the pipeline after user-write (x-ctrlz-rate-also), on the tenant of the live session.
 		{Layer: RateClass, Service: Tenant, Name: "feedback", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: d24}}},
+		// The writes that leave an audit row and that a tenant can repeat for ever: the cleanup settings, the retention, the name of a
+		// passkey and the edit of an API token (p1-auth 14.1, DOS-5). Their own classes count for each session, and one account holds
+		// fifty, so without this bound one tenant makes millions of such writes a day. Their rows are bounded again where they are written
+		// (caps.MaxAuditRows), for every route and without a refusal; this class stops the writes themselves. 200 a day is several times what a
+		// large tenant does (all 20 of its passkeys renamed, every token edited more than once, the settings changed). No security
+		// action is charged here (passkey delete and enforcement, TOTP, password, every revoke and sign-out, reauth): whoever holds a
+		// stolen session could spend the bucket and then keep the owner from shutting him out. Charged by the pipeline after the
+		// route's own class (x-ctrlz-rate-also). Open when Valkey is down: each instance still counts in its own bucket.
+		{Layer: RateClass, Service: Tenant, Name: "audit-write", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 200, Per: d24}}},
 		// The analytics routes (p5-analytics 8.1, D31). analytics-read is the route's own class for Statistics and the Activity Log
 		// (120 a minute for each session or token: a page sends up to about 20 widgets), realtime-open the class of the stream route
 		// (20 a minute for each session, so a client that reconnects in a loop is slowed before it meets the place limit). All three are

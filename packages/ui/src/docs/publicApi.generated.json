@@ -1,12 +1,12 @@
 {
  "title": "Ctrl Z public API",
- "version": "0.2.0-p1",
- "description": "The public API of Ctrl Z: the operations an API token may call.\n\nMake a token in Preferences, API. A token is `read` or `write` for good, may be limited to some addresses, and lives 365 days. Send it as `Authorization: Bearer ctz_...`. A `read` token cannot call an operation that changes anything. A request that carries a session cookie as well is refused, and so is a token on an operation that is not in this document.\n\nErrors are `Error` bodies. A token that is not live is `401 token_invalid`; `403 token_read_only`, `403 token_ip_not_allowed`, `403 token_not_allowed` and `403 account_suspended` say why a live one was refused; `429 rate_limited` carries `Retry-After`.",
+ "version": "0.2.0",
+ "description": "The public API of Ctrl Z: the operations an API token may call.\n\nMake a token in the panel, in Preferences, API. A token is `read` or `write` for good, may be limited to some addresses, and lives 365 days. Send it as `Authorization: Bearer ctz_...`. A `read` token cannot call an operation that changes anything. A request that carries a session cookie as well is refused, and so is a token on an operation that is not in this document.\n\nA token works within profile locks: a change to a locked profile is `423 profile_locked`, and a change that would stop a locked profile from applying to a device is `403 token_not_allowed`. Make such a change in the panel.\n\nErrors are `Error` bodies. A token that is not live is `401 token_invalid`; `403 token_read_only`, `403 token_ip_not_allowed`, `403 token_not_allowed` and `403 account_suspended` say why a live one was refused; `429 rate_limited` carries `Retry-After`.",
  "server": "/api/v1",
  "tags": [
   {
    "name": "account",
-   "description": "The signed-in user's own account."
+   "description": "The plan and the limits of the account."
   },
   {
    "name": "endpoints",
@@ -14,11 +14,11 @@
   },
   {
    "name": "profiles",
-   "description": "Profiles, their documents, the lock, and the batch jobs."
+   "description": "Profiles, their documents and their batch jobs. A locked profile can be read and copied, and a change to it is refused."
   },
   {
    "name": "block-page",
-   "description": "The branded block page, its logo and root certificate, and the unblock requests of the account (P4b 13.2)."
+   "description": "The branded block page, its logo and root certificate, and the unblock requests of the account."
   },
   {
    "name": "options",
@@ -54,11 +54,11 @@
   },
   {
    "name": "analytics",
-   "description": "Statistics, the Activity Log with its Real-Time stream and CSV export, the status of the pipeline behind them, Domain Test and the filter mode preview (P5)."
+   "description": "Statistics, the Activity Log with its CSV export, and the state of the statistics behind them."
   }
  ],
  "shared": {
-  "Problem": "An error of spec 14.3. The status and `code` are the pair of that table;\nthe codes an operation can raise are in its description. `Retry-After`\naccompanies 429 and 503 answers that have a wait."
+  "Problem": "The error of a call. Decide by the status and the `code`; the codes an\noperation can raise are in its description. `Retry-After` accompanies\n429 and 503 answers that have a wait."
  },
  "operations": [
   {
@@ -89,7 +89,7 @@
    "tag": "account",
    "method": "GET",
    "path": "/account/plan",
-   "summary": "The plan and what is used of each limit (p7-admin-ops 7.4)",
+   "summary": "The plan and what is used of each limit",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -106,7 +106,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own\n(`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a\nprofile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves\neverything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts."
+   "description": "The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own\n(`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name\nin `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.\n`GET /account/limits` stays the cheap read with no counts."
   },
   {
    "id": "listAnalyticsLogs",
@@ -367,7 +367,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The rows of `/analytics/logs` without paging, newest first, as UTF-8 with a byte order mark, quoted as RFC 4180, with times in RFC 3339 in\nthe zone `tz`. At most 50,000 rows or 15 MiB; a cut export has the header `X-Ctrlz-Truncated: 1`. A text cell that begins with\n`=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe. A heavy operation (P2 6.5): one place for each tenant, and\n10 an hour for the tenant (`rate_limited`). Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`,\n`not_found`, `rate_limited`, `server_busy`."
+   "description": "The rows of `/analytics/logs` without paging, newest first, as UTF-8 with a byte order mark, quoted as RFC 4180, with times in RFC 3339 in\nthe zone `tz`. At most 50,000 rows or 15 MiB; a cut export has the header `X-Ctrlz-Truncated: 1`. A text cell that begins with\n`=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe. An account runs one export at a time, and 10 an hour (`rate_limited`).\nErrors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`."
   },
   {
    "id": "getAnalyticsSeries",
@@ -406,7 +406,7 @@
      "in": "query",
      "required": false,
      "type": "uuid",
-     "description": "A profile of the tenant, in either slot.",
+     "description": "A profile of the account, in either of the two profile places of an Endpoint.",
      "limits": "0 to 36 characters"
     },
     {
@@ -443,7 +443,7 @@
      "in": "query",
      "required": false,
      "type": "integer",
-     "description": "A traffic category of the catalog (SC 9.5).",
+     "description": "A traffic category of the catalog.",
      "limits": "0 to 65535"
     },
     {
@@ -528,7 +528,7 @@
    "tag": "analytics",
    "method": "GET",
    "path": "/analytics/status",
-   "summary": "The state of the statistics pipeline and what the tenant may read",
+   "summary": "Whether statistics are up to date, and what the account can read",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -545,7 +545,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`state` is `ok`, `delayed` (the hub's ingest is behind) or `unavailable` (ingest is stopped). It is read from Postgres only, so it answers\nwhile ClickHouse is down. `newest_ts` is the newest time the hub has stored, absent before the first row. `retention` is the tenant's\nraw log days and aggregate months. `floors` is what Clear Analytics hides: the tenant's own and each Endpoint's, as a time (a clear and\na retention decrease both set one). `levels` counts the tenant's Endpoints by analytics level. `realtime` is the Real-Time places in use and\nthe plan's maximum."
+   "description": "`state` is `ok`, `delayed` (new data is arriving late) or `unavailable` (no new data is being stored). This operation answers even while the\nstatistics themselves cannot be read. `newest_ts` is the time of the newest stored data, absent before the first row. `retention` is for how many\ndays the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each\nEndpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the\nmost the plan allows."
   },
   {
    "id": "getAnalyticsSummary",
@@ -584,7 +584,7 @@
      "in": "query",
      "required": false,
      "type": "uuid",
-     "description": "A profile of the tenant, in either slot.",
+     "description": "A profile of the account, in either of the two profile places of an Endpoint.",
      "limits": "0 to 36 characters"
     },
     {
@@ -621,7 +621,7 @@
      "in": "query",
      "required": false,
      "type": "integer",
-     "description": "A traffic category of the catalog (SC 9.5).",
+     "description": "A traffic category of the catalog.",
      "limits": "0 to 65535"
     },
     {
@@ -699,7 +699,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The four KPI figures and the refused count of the range and of the equal range before it, the encrypted DNS share, Benign Blocks and\nHome Country Traffic (P5 6.4, 6.6, 8.2). `from` and `to` are Unix seconds, widened to the edges of the step the answer reports. Every\nfilter is given at most once and `client_id` only with one `endpoint_id`. A `client_id` or an id that is not the tenant's is\n`not_found`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`."
+   "description": "The four KPI figures and the refused count of the range and of the equal range before it, the encrypted DNS share, Benign Blocks and the\ntraffic to the Home Countries that are set in the panel. `from` and `to` are Unix seconds, widened to the edges of the step the answer reports.\nEvery filter is given at most once and `client_id` only with one `endpoint_id`. A `client_id` or an id that is not in your account is\n`not_found`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`."
   },
   {
    "id": "getAnalyticsTop",
@@ -759,7 +759,7 @@
      "in": "query",
      "required": false,
      "type": "uuid",
-     "description": "A profile of the tenant, in either slot.",
+     "description": "A profile of the account, in either of the two profile places of an Endpoint.",
      "limits": "0 to 36 characters"
     },
     {
@@ -796,7 +796,7 @@
      "in": "query",
      "required": false,
      "type": "integer",
-     "description": "A traffic category of the catalog (SC 9.5).",
+     "description": "A traffic category of the catalog.",
      "limits": "0 to 65535"
     },
     {
@@ -874,7 +874,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`by` is the dimension (`endpoint`, `client`, `category`, `filter`, `service`, `rule`, `domain`, `source_country`,\n`destination_country`, `source_network`, `destination_network`), `sort` is `desc`, `asc` or, for `endpoint` and `client`,\n`trending` (the largest growth against the previous equal period, with at least 20 queries in one of the two). `rest` is the\ncount the list leaves out and `total` the count of the whole scope. An item that has no `key` is \"Other domains\" or \"Other\nclients\" and cannot be refined. Names come from Postgres under row level security or from the catalog; an id with no name is\n`deleted`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`."
+   "description": "`by` is the dimension (`endpoint`, `client`, `category`, `filter`, `service`, `rule`, `domain`, `source_country`,\n`destination_country`, `source_network`, `destination_network`), `sort` is `desc`, `asc` or, for `endpoint` and `client`,\n`trending` (the largest growth against the previous equal period, with at least 20 queries in one of the two). `rest` is the\ncount the list leaves out and `total` the count of the whole scope. An item that has no `key` is \"Other domains\" or \"Other\nclients\" and cannot be refined. An id that no longer has a name is named `deleted`. Errors: `analytics_unavailable`,\n`analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`."
   },
   {
    "id": "uploadAsset",
@@ -898,7 +898,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and\nwritten again as a PNG, so no metadata and no second format survive. A tenant holds at most 20. Never a URL.\nErrors: `asset_invalid`, `asset_limit`.",
+   "description": "`data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and\nwritten again as a PNG, so no metadata and no second format survive. An account holds at most 20. Never a URL.\nErrors: `asset_invalid`, `asset_limit`.",
    "request": {
     "mediaType": "application/json",
     "ref": "AssetUpload",
@@ -910,7 +910,7 @@
    "tag": "block-page",
    "method": "GET",
    "path": "/assets/{id}",
-   "summary": "One uploaded image, as `image/png`",
+   "summary": "One uploaded image, as a PNG file",
    "token": "read",
    "parameters": [
     {
@@ -931,7 +931,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The bytes that `assets.Store` wrote, with `nosniff` and a private cache. Another tenant's id is `not_found`."
+   "description": "The image as it was stored. An id of an image that is not in your account is `not_found`."
   },
   {
    "id": "getBlockCertificate",
@@ -955,7 +955,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the\nbranded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the hub has not issued the certificate)."
+   "description": "The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the\nbranded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet)."
   },
   {
    "id": "downloadBlockCertificate",
@@ -990,7 +990,7 @@
    "tag": "service-categories",
    "method": "GET",
    "path": "/catalog/data-sources",
-   "summary": "Where the catalogue data comes from (p6-catalog 15.2, 16.3)",
+   "summary": "Where the catalogue data comes from",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -1007,7 +1007,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The\naddress is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list."
+   "description": "The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The\naddress is text, never a link. The answer is the same for every account and names no account, no profile and no domain of a list."
   },
   {
    "id": "listCatalogFilters",
@@ -1031,7 +1031,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Names in both languages, the state of each filter and, for a filter with several modes, its modes in wire order\nwith the default marked. A filter with one mode lists none. New Domains does not cover names under `.ir` or\n`.ایران`, because their registration date is not published anywhere (D45): the panel says so when the filter is\nswitched on or its mode is changed, and the same sentence is in the filter's explanation."
+   "description": "Names in both languages, the state of each filter and, for a filter with several modes, its modes in their fixed order\nwith the default marked. A filter with one mode lists none. New Domains does not cover names under `.ir` or\n`.ایران`, because their registration date is not published anywhere."
   },
   {
    "id": "listCatalogServices",
@@ -1078,14 +1078,14 @@
      "shared": "Problem"
     }
    ],
-   "description": "The region zones of the Go time zone database the panel embeds, which the compiler resolves too."
+   "description": "The region time zones of the IANA time zone database."
   },
   {
    "id": "listEndpointGroups",
    "tag": "endpoints",
    "method": "GET",
    "path": "/endpoint-groups",
-   "summary": "The tenant's Endpoint groups",
+   "summary": "The account's Endpoint groups",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -1200,7 +1200,7 @@
    "tag": "endpoints",
    "method": "GET",
    "path": "/endpoint-types",
-   "summary": "The 30 Endpoint types, in the order of the seed",
+   "summary": "The 30 Endpoint types, in their fixed order",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -1223,7 +1223,7 @@
    "tag": "endpoints",
    "method": "GET",
    "path": "/endpoints",
-   "summary": "The tenant's Endpoints, one page",
+   "summary": "The account's Endpoints, one page",
    "token": "read",
    "parameters": [
     {
@@ -1268,7 +1268,7 @@
      "in": "query",
      "required": false,
      "type": "string",
-     "description": "Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. Longer than Cursor because the position of an alphabetical page carries the name.",
+     "description": "Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`.",
      "limits": "1 to 600 characters"
     },
     {
@@ -1393,7 +1393,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed`\n(`needs_authorized_ip`, `same_profile`), `server_busy`.",
+   "description": "A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.\nErrors: `token_not_allowed`, `destinations_lost`, `validation_failed` (`needs_authorized_ip`, `same_profile`), `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "EndpointPatch",
@@ -1453,7 +1453,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`is_current` marks the row that holds the address of this request: its delete is refused (spec 5 rule 1)."
+   "description": "`is_current` marks the row that holds the address of this request: its delete is refused."
   },
   {
    "id": "addAuthorizedIps",
@@ -1529,7 +1529,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Turning it on while the Endpoint requires authorized IPs needs the lock passwords. Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.",
+   "description": "Turning it on while the Endpoint requires authorized IPs and a locked profile applies on it is refused with `token_not_allowed`: do it in the panel.\nErrors: `token_not_allowed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "AuthorizedPatch",
@@ -1562,7 +1562,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "All or none. The row that holds the address of the request, and the last row of an Endpoint that requires authorized IPs,\nare not deleted: `validation_failed` with `current_address` or `last_authorized` on the indexes of `ids`. While Require is\non the lock passwords are needed: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.",
+   "description": "All or none. The row that holds the address of the request, and the last row of an Endpoint that requires authorized IPs,\nare not deleted: `validation_failed` with `current_address` or `last_authorized` on the indexes of `ids`. While the Endpoint\nrequires authorized IPs and a locked profile applies on it, the request is refused with `token_not_allowed`: do it in the panel.\nErrors: `token_not_allowed`, `validation_failed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "AuthorizedDelete",
@@ -1667,7 +1667,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The label is given or derived from the alias; `default` is the hub's own. Errors: `profile_locked`,\n`invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed` (`exists`, `reserved`,\n`max_clients_per_endpoint` exceeded), `server_busy`.",
+   "description": "The label is given or derived from the alias; `default` is reserved by the system.\nA change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.\nErrors: `token_not_allowed`, `destinations_lost`, `validation_failed` (`exists`, `reserved`, `max_clients_per_endpoint` exceeded), `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "ClientCreate",
@@ -1711,7 +1711,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed`,\n`server_busy`.",
+   "description": "A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.\nErrors: `token_not_allowed`, `destinations_lost`, `validation_failed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "ClientPatch",
@@ -1816,7 +1816,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "At most five an Endpoint. A host never proves an address (spec 4.5). Errors: `validation_failed` (`invalid`, `exceeded`,\n`exists` on `/hostname`, `max_ddns_hosts` exceeded).",
+   "description": "At most five an Endpoint. Errors: `validation_failed` (`invalid`, `exceeded`, `exists` on `/hostname`, `max_ddns_hosts` exceeded).",
    "request": {
     "mediaType": "application/json",
     "ref": "DdnsHostCreate",
@@ -1856,10 +1856,10 @@
      "shared": "Problem"
     }
    ],
-   "description": "The rows the host learned go through the same rules as an authorized delete (spec 5). Errors: `validation_failed`\n(`current_address`, `last_authorized`), `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.",
+   "description": "The addresses the host learned are removed under the same rules as deleting an authorized address.\nA change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.\nErrors: `validation_failed` (`current_address`, `last_authorized`), `token_not_allowed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
-    "ref": "LockPasswordsBody",
+    "ref": "EmptyBody",
     "required": true
    }
   },
@@ -1891,7 +1891,7 @@
      "in": "query",
      "required": false,
      "type": "string",
-     "description": "A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own.",
+     "description": "A client label of the Endpoint. Without it the view is the Endpoint's own.",
      "limits": "1 to 36 characters"
     }
    ],
@@ -1905,7 +1905,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The output of one generator of the registry (P3 8.2) as `text/plain`: Windows commands, a Firefox or a Chromium policy, the\nAndroid Private DNS host, the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a\ngenerator that is not in the registry, `setup_unavailable` while no domain or no pair is set."
+   "description": "The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,\nthe addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,\n`setup_unavailable` while the service has no domain or no addresses yet."
   },
   {
    "id": "getEndpointResolvers",
@@ -1927,7 +1927,7 @@
      "in": "query",
      "required": false,
      "type": "string",
-     "description": "A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own.",
+     "description": "A client label of the Endpoint. Without it the view is the Endpoint's own.",
      "limits": "1 to 36 characters"
     }
    ],
@@ -1945,7 +1945,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The Resolver view of one Endpoint and, with `client`, of one of its clients (P3 8.1): the host, the DoH URL, the Legacy\nDNS addresses, the bootstrap addresses and the DNS Stamps. It carries the DoH token. While no domain or no pair is set\n`ready` is false and `reason` says which."
+   "description": "The values to set a device up with, for one Endpoint and, with `client`, for one of its clients: the host, the DoH URL, the Legacy\nDNS addresses, the bootstrap addresses and the DNS Stamps. It carries the DoH token. While the service has no domain or no addresses\nyet, `ready` is false and `reason` says which."
   },
   {
    "id": "getEndpointSchedule",
@@ -2008,7 +2008,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The windows are in minutes of the week, Sunday 00:00 being 0, in multiples of 30. Errors: `profile_locked`,\n`invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed` (`grid`, `overlap`, `exceeded`),\n`server_busy`.",
+   "description": "The windows are in minutes of the week, Sunday 00:00 being 0, in multiples of 30.\nA change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.\nErrors: `token_not_allowed`, `destinations_lost`, `validation_failed` (`grid`, `overlap`, `exceeded`), `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "SchedulePut",
@@ -2041,10 +2041,10 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `endpoint_held`, `server_busy`.",
+   "description": "An Endpoint on which a locked profile applies is not deleted with a token (`token_not_allowed`): delete it in the panel.\nErrors: `token_not_allowed`, `endpoint_held`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
-    "ref": "LockPasswordsBody",
+    "ref": "EmptyBody",
     "required": true
    }
   },
@@ -2078,10 +2078,10 @@
      "shared": "Problem"
     }
    ],
-   "description": "Every device must be set up again and every share and download link of the Endpoint ends. Errors:\n`profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.",
+   "description": "Every device must be set up again, and every share link and profile download link made in the panel stops working.\nAn Endpoint on which a locked profile applies is not rotated with a token (`token_not_allowed`): do it in the panel.\nErrors: `token_not_allowed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
-    "ref": "LockPasswordsBody",
+    "ref": "EmptyBody",
     "required": true
    }
   },
@@ -2127,7 +2127,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Up to 500 ids. A delete or a change that takes a locked profile away needs its lock password in `lock_passwords`.\nErrors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `endpoint_held`, `destinations_lost`,\n`validation_failed`, `server_busy`.",
+   "description": "Up to 500 ids. A delete or a change that would stop a locked profile from applying to a device is refused as a whole with\n`token_not_allowed`: make it in the panel.\nErrors: `token_not_allowed`, `endpoint_held`, `destinations_lost`, `validation_failed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "EndpointBatch",
@@ -2164,14 +2164,14 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `server_busy` when the answer of a finished job is large and the tenant already holds its share of answers that clients have not read yet; retry."
+   "description": "Errors: `server_busy` when the answer of a finished job is large and the account already holds its share of answers that clients have not read yet; retry."
   },
   {
    "id": "getActiveJob",
    "tag": "profiles",
    "method": "GET",
    "path": "/jobs/active",
-   "summary": "The tenant's queued or running job, if any",
+   "summary": "The account's queued or running job, if any",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -2194,7 +2194,7 @@
    "tag": "profiles",
    "method": "GET",
    "path": "/profiles",
-   "summary": "The tenant's profiles with their counters",
+   "summary": "The account's profiles with their counters",
    "token": "read",
    "parameters": [],
    "responses": [
@@ -2399,7 +2399,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this tenant made by\n`POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a\npage also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.",
+   "description": "Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this account made by\n`POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a\npage also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.",
    "request": {
     "mediaType": "application/json",
     "ref": "BlockPageWrite",
@@ -2505,7 +2505,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `server_busy` when the process has no room to build the document now; the tenant may retry."
+   "description": "Errors: `server_busy` when the server has no room to build the document now; retry."
   },
   {
    "id": "listProfileFilters",
@@ -2537,7 +2537,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "New Domains does not cover names under `.ir` or `.ایران`, because their registration date is not published anywhere\n(D45). The panel shows this sentence when the filter is switched on or its mode is changed."
+   "description": "New Domains does not cover names under `.ir` or `.ایران`, because their registration date is not published anywhere."
   },
   {
    "id": "setProfileFilter",
@@ -2613,7 +2613,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `server_busy` when the answer is large and the tenant already holds its share of answers that clients have not read yet; retry."
+   "description": "Errors: `server_busy` when the answer is large and the account already holds its share of answers that clients have not read yet; retry."
   },
   {
    "id": "createFolder",
@@ -2768,7 +2768,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Errors: `server_busy` when the process has no room to build the document now; the tenant may retry."
+   "description": "Errors: `server_busy` when the server has no room to build the document now; retry."
   },
   {
    "id": "uploadFolderRules",
@@ -2993,7 +2993,7 @@
      "in": "query",
      "required": false,
      "type": "string",
-     "description": "Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. Longer than Cursor because a pattern-sort position carries the rule key (up to 347 bytes), so the longest form is 7+1+347+1+36+1+36 = 429 bytes, 572 characters.",
+     "description": "Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`.",
      "limits": "1 to 600 characters"
     },
     {
@@ -3018,7 +3018,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`folder` is a folder id or `root`; `q` is lowered, split on dots and matched as a substring of the rule key, a\nlabel with a non-ASCII letter by its A-label; `sort` is `pattern`, `created` or `updated`.\nErrors: `server_busy` when the page is large and the tenant already holds its share of answers that clients have not read yet; retry."
+   "description": "`folder` is a folder id or `root`; `q` is lowered, split on dots and matched as a substring of the rule key, a\nlabel with a non-ASCII letter by its A-label; `sort` is `pattern`, `created` or `updated`.\nErrors: `server_busy` when the page is large and the account already holds its share of answers that clients have not read yet; retry."
   },
   {
    "id": "createRules",
@@ -3373,7 +3373,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`op: set` upserts each slug with the given state (Choose Service Add, the group actions), `op: delete` removes\nthem. At most 2,000 slugs, so it always runs inline. Errors: `profile_locked`, `validation_failed`, `server_busy`.",
+   "description": "`op: set` writes each slug with the given state, whether or not the profile has it, and `op: delete` removes\nthem. At most 2,000 slugs, so it always runs inline. Errors: `profile_locked`, `validation_failed`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "ServicesBatch",
@@ -3472,7 +3472,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The body carries the file as base64, at most 4 MiB before encoding, so the handler can explain every\nproblem (`validation_failed` with JSON pointers). Above 1,000 rules the request is a job and answers 202.\nErrors: `validation_failed`, `idempotency_key_reused`, `job_running`, `server_busy`.",
+   "description": "The body carries the file as base64, at most 4 MiB before encoding, so that every problem can be explained\n(`validation_failed` with JSON pointers). Above 1,000 rules the request is a job and answers 202.\nErrors: `validation_failed`, `idempotency_key_reused`, `job_running`, `server_busy`.",
    "request": {
     "mediaType": "application/json",
     "ref": "DocumentUpload",
@@ -3593,7 +3593,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Writes a Bypass rule for the name in the request's profile through the profile guard (a rule of that key becomes Bypass and\nenabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is\n`handled` or `dismissed`), `profile_locked`, `validation_failed`.",
+   "description": "Writes a Bypass rule for the name into the request's profile (a rule of that key becomes Bypass and\nenabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is\n`handled` or `dismissed`), `profile_locked`, `validation_failed`.",
    "request": {
     "mediaType": "application/json",
     "ref": "UnblockAllow",
@@ -3683,7 +3683,7 @@
   "AnalyticsCoverage": {
    "name": "AnalyticsCoverage",
    "type": "object",
-   "description": "Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.",
+   "description": "Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.",
    "fields": [
     {
      "name": "from",
@@ -3739,7 +3739,7 @@
   "AnalyticsLogRow": {
    "name": "AnalyticsLogRow",
    "type": "object",
-   "description": "Every column of the raw log except the tenant, the node, the ingest sequence and the two TTL columns, and the names. `client_id` is the hash of the client's label, which `client_label` resolves.",
+   "description": "One query of the Activity Log. `client_id` is a hash of the client's label, and `client_label` is the label itself.",
    "fields": [
     {
      "name": "action",
@@ -4028,7 +4028,7 @@
      "name": "maintenance",
      "type": "object",
      "required": false,
-     "description": "The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed."
+     "description": "A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed."
     },
     {
      "name": "newest_ts",
@@ -4200,13 +4200,6 @@
      "type": "[uuid]",
      "required": true,
      "limits": "at most 500 items"
-    },
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
     }
    ]
   },
@@ -4295,13 +4288,6 @@
      "name": "cleanup_opt_in",
      "type": "boolean",
      "required": true
-    },
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
     }
    ]
   },
@@ -4847,13 +4833,6 @@
      "limits": "at most 500 items"
     },
     {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
-    },
-    {
      "name": "op",
      "type": "\"edit\" | \"delete\"",
      "required": true,
@@ -4960,13 +4939,6 @@
      "limits": "1 to 36 characters"
     },
     {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
-    },
-    {
      "name": "profile_id",
      "type": "uuid",
      "required": false,
@@ -5037,13 +5009,6 @@
      "type": "string",
      "required": false,
      "limits": "1 to 64 characters"
-    },
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
     },
     {
      "name": "profile_id",
@@ -5182,7 +5147,7 @@
   "DocBlockPage": {
    "name": "DocBlockPage",
    "type": "object",
-   "description": "The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.",
+   "description": "The block page of a profile document, version 2. `logo` is the image as base64, written again as a PNG on import.",
    "fields": [
     {
      "name": "logo",
@@ -5485,7 +5450,7 @@
   "DocumentUpload": {
    "name": "DocumentUpload",
    "type": "object",
-   "description": "The file as base64, at most 4 MiB before encoding. The handler checks it, so every problem is explained.",
+   "description": "The file as base64, at most 4 MiB before encoding. It is checked on upload, so every problem is explained.",
    "fields": [
     {
      "name": "document",
@@ -5518,6 +5483,12 @@
      "limits": "1 to 50 characters"
     }
    ]
+  },
+  "EmptyBody": {
+   "name": "EmptyBody",
+   "type": "object",
+   "description": "No members. Send an empty object, `{}`.",
+   "fields": []
   },
   "Endpoint": {
    "name": "Endpoint",
@@ -5698,13 +5669,6 @@
      "type": "[uuid]",
      "required": true,
      "limits": "at most 500 items"
-    },
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
     },
     {
      "name": "op",
@@ -5952,13 +5916,6 @@
      "name": "legacy_dns",
      "type": "boolean",
      "required": false
-    },
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
     },
     {
      "name": "name",
@@ -6496,44 +6453,6 @@
     }
    ]
   },
-  "LockPassword": {
-   "name": "LockPassword",
-   "type": "object",
-   "fields": [
-    {
-     "name": "password",
-     "type": "string",
-     "required": true,
-     "limits": "0 to 2048 characters"
-    },
-    {
-     "name": "profile_id",
-     "type": "uuid",
-     "required": true,
-     "limits": "0 to 36 characters"
-    }
-   ]
-  },
-  "LockPasswords": {
-   "name": "LockPasswords",
-   "type": "[LockPassword]",
-   "description": "The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.",
-   "items": "LockPassword",
-   "ref": "LockPassword"
-  },
-  "LockPasswordsBody": {
-   "name": "LockPasswordsBody",
-   "type": "object",
-   "fields": [
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
-    }
-   ]
-  },
   "ModeRef": {
    "name": "ModeRef",
    "type": "object",
@@ -6952,7 +6871,7 @@
   "ProfileDocument": {
    "name": "ProfileDocument",
    "type": "object",
-   "description": "Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is\nnamed by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document\nwithout `name`.",
+   "description": "Profile document, version 2 (a version 1 file is read and has no `block_page`). The content of a profile and nothing of its identity. A location is\nnamed by its key, a folder by a `ref` local to the document. The type of a profile is such a document\nwithout `name`.",
    "fields": [
     {
      "name": "block_page",
@@ -7063,7 +6982,7 @@
      "name": "catalog_published",
      "type": "boolean",
      "required": true,
-     "description": "False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant."
+     "description": "False while the service has no published catalogue yet. The filter settings are saved, and act on DNS once it is published. The value is the same for every account."
     },
     {
      "name": "filters",
@@ -7163,7 +7082,7 @@
      "name": "catalog_published",
      "type": "boolean",
      "required": true,
-     "description": "False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant."
+     "description": "False while the service has no published catalogue yet. The service settings are saved, and act on DNS once it is published. The value is the same for every account."
     },
     {
      "name": "services",
@@ -7666,7 +7585,7 @@
   "RulesDocument": {
    "name": "RulesDocument",
    "type": "object",
-   "description": "Rules document, version 1 (spec 6.3), the file of Export Rules and Upload Folder.",
+   "description": "Rules document, version 1, the file of Export Rules and Upload Folder.",
    "fields": [
     {
      "name": "format",
@@ -7692,7 +7611,7 @@
   "RulesDocumentRule": {
    "name": "RulesDocumentRule",
    "type": "object",
-   "description": "A rule of a rules document (spec 6.3), the rule item of a profile document without `folder`, since every rule goes into the folder of the path.",
+   "description": "A rule of a rules document, the rule item of a profile document without `folder`, since every rule goes into the folder of the path.",
    "fields": [
     {
      "name": "action",
@@ -7777,13 +7696,6 @@
      "name": "confirm_destinations",
      "type": "boolean",
      "required": false
-    },
-    {
-     "name": "lock_passwords",
-     "type": "LockPasswords",
-     "required": false,
-     "limits": "at most 8 items",
-     "ref": "LockPasswords"
     },
     {
      "name": "timezone",

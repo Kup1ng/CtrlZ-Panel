@@ -9,14 +9,17 @@ import {
   useReissueOneTimePassword,
   useResetUser,
   useSuspendTenant,
+  useTenant,
   useUndeleteTenant,
   useUnlockProfile,
   type TenantView,
 } from "@ctrlz/api-client/admin/hooks/tenants.ts";
+import {useAdminClockOffset} from "@ctrlz/api-client/admin/clockSkew.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Checkbox, Description, Input, Label, Radio, RadioGroup, TextField} from "@heroui/react";
+import {Button, Checkbox, Description, Input, Label, Radio, RadioGroup, TextField} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
@@ -26,6 +29,7 @@ import {stripInvisible} from "../../forms/invisible.ts";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {ADMIN_FIELD_ERRORS} from "../shared/useAdminForm.ts";
 import {ReasonAction} from "../shared/ReasonAction.tsx";
+import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {parseRange, phoneMatches, recentPresses} from "./tenantParts.ts";
 
 // p7-admin-ops 5.2 to 5.7. Every action on one user, each a dialog with a reason and a note (`ReasonAction`) that says what the act does and what it leaves, then the
@@ -322,8 +326,18 @@ export function RangeDialog({view, endpointId, onClose}: P & {endpointId: string
   const add = useAddIpRange(view.tenant_id);
   const [cidr, setCidr] = useState("");
   const [failure, setFailure] = useState<unknown>(null);
-  // The clock is read once, when the dialog opens: the list of presses must not change under the admin's hands between two renders.
-  const [now] = useState(() => Date.now());
+  const format = useAppFormat();
+  // The page asks again only when the admin does (never on a timer: each request would slide the session's idle limit), so a press the user makes while the
+  // dialog is open shows after "Check again". `view` is the page's copy of the same query, so the answer arrives through the props.
+  const account = useTenant(view.tenant_id);
+  // The clock is read when the dialog opens and at each check, not at each render: the list must not change under the admin's hands. The offset turns it into
+  // the server's time, which `proven_at` is written in; without it a browser that runs ahead would drop presses that still count.
+  const [readAt, setReadAt] = useState(() => Date.now());
+  const now = readAt + (useAdminClockOffset() ?? 0);
+  const checkAgain = () => {
+    setReadAt(Date.now());
+    return account.refetch();
+  };
   const parsed = parseRange(cidr);
   const presses = parsed.ok ? recentPresses(view, endpointId, cidr.trim(), now) : [];
   const node = hasCode(failure, "ip_unavailable") && (failure.fields ?? []).some((f) => f.code === "node_address");
@@ -365,8 +379,10 @@ export function RangeDialog({view, endpointId, onClose}: P & {endpointId: string
             <p className="text-sm">{t("tenant.range.pressed")}</p>
             <ul className="text-muted flex flex-col gap-1 text-xs" data-testid="range-presses">
               {presses.map((c) => (
-                <li key={c.id}>
+                <li key={c.id} className="flex flex-wrap items-center gap-x-3">
                   <Tech>{c.cidr}</Tech>
+                  {/* recentPresses keeps only claims that have a time. */}
+                  <time dateTime={c.proven_at}>{format.dateTime(c.proven_at!)}</time>
                 </li>
               ))}
             </ul>
@@ -376,6 +392,10 @@ export function RangeDialog({view, endpointId, onClose}: P & {endpointId: string
             {t("tenant.range.pressedNone")}
           </p>
         )}
+        <Button size="sm" variant="secondary" className="self-start" isPending={account.isFetching} onPress={() => void checkAgain()} data-testid="range-check-again">
+          {t("tenant.range.checkAgain")}
+        </Button>
+        <RefreshFailed error={account.error} onRetry={checkAgain} />
         <p className="text-muted text-xs">{t("tenant.range.overlap")}</p>
         <p className="text-muted text-xs">{t("tenant.range.absorbs")}</p>
       </section>

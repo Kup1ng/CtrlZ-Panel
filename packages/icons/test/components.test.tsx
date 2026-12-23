@@ -5,9 +5,11 @@ import {registry} from "../src/generated/registry.ts";
 import {Icon} from "../src/Icon.tsx";
 import {general} from "../src/hugeicons.ts";
 import {SubIcon, hasSubIcon} from "../src/SubIcon.tsx";
-import {hasLogo, logoPath, monogramLetter} from "../src/monogram.ts";
-import {LOGO_PATHS} from "../src/logoTable.generated.ts";
-import {ServiceLogo} from "../src/ServiceLogo.tsx";
+import {findLogo, type LogoTables} from "../src/logoLookup.ts";
+import {loadLogos, logoTables, subscribeLogos} from "../src/logoStore.ts";
+import {monogramLetter} from "../src/monogram.ts";
+import {LOGO_PATHS, SERVICE_LOGOS} from "../src/logoTable.generated.ts";
+import {LogoTile} from "../src/ServiceLogo.tsx";
 
 // forwardRef components are plain objects with a render function, so they can be
 // called without a DOM. That is enough to check the props they hand to <svg>.
@@ -93,7 +95,7 @@ describe("Icon (Hugeicons allowlist)", () => {
   });
 });
 
-describe("monogram and logo lookup", () => {
+describe("monogram", () => {
   it("takes the first grapheme", () => {
     expect(monogramLetter("apple")).toBe("A");
     expect(monogramLetter("  spotify")).toBe("S");
@@ -103,41 +105,72 @@ describe("monogram and logo lookup", () => {
     expect(monogramLetter("")).toBe("?");
     expect(monogramLetter("   ")).toBe("?");
   });
+});
 
-  it("finds a logo only by a slug of the table, never by a name that is a URL, a path or an Object property", () => {
-    expect(hasLogo("dotnet")).toBe(true);
-    expect(logoPath("dotnet")).toBe(LOGO_PATHS.get("dotnet"));
-    for (const bad of ["apple-not-in-set", "https://evil.test/x", "../x", "", "constructor", "__proto__", "toString", null, undefined]) {
-      expect(hasLogo(bad)).toBe(false);
-      expect(logoPath(bad)).toBeUndefined();
+const TABLES: LogoTables = {LOGO_PATHS, SERVICE_LOGOS};
+
+describe("logo lookup", () => {
+  // Catches: the table no longer consulted (every logo a letter), and a service id and its icon slug taken for the same thing.
+  it("gives a service the icon the reviewed table names for its id", () => {
+    expect(findLogo(TABLES, "telegram", undefined)).toBe(LOGO_PATHS.get("telegram"));
+    expect(findLogo(TABLES, "x-twitter", null)).toBe(LOGO_PATHS.get("x"));
+    expect(findLogo(TABLES, "apple-music", "")).toBe(LOGO_PATHS.get("applemusic"));
+  });
+
+  // Catches: the catalogue's own choice (an admin's) overridden by the table, and an unknown choice blanking a mapped service.
+  it("takes the service's own logo first, and the table's when that one is not in the set", () => {
+    expect(findLogo(TABLES, "telegram", "spotify")).toBe(LOGO_PATHS.get("spotify"));
+    expect(findLogo(TABLES, "telegram", "not-in-the-set")).toBe(LOGO_PATHS.get("telegram"));
+    expect(findLogo(TABLES, "our-own-service", "spotify")).toBe(LOGO_PATHS.get("spotify"));
+  });
+
+  // Catches: a fallback by name or by slug-as-icon (axios is the HTTP library's mark), and a plain object in place of the Map.
+  it("gives an unknown id no logo, also one that is an icon's own slug, a URL, a path or an Object property", () => {
+    for (const bad of ["not-a-service", "axios", "vox", "applemusic", "https://evil.test/x", "../x", "", "constructor", "__proto__", "toString"]) {
+      expect(findLogo(TABLES, bad, undefined), bad).toBeUndefined();
     }
+    for (const bad of ["constructor", "__proto__", "https://evil.test/x"]) expect(findLogo(TABLES, "not-a-service", bad), bad).toBeUndefined();
   });
 });
 
-describe("ServiceLogo", () => {
-  // ServiceLogo is a plain function component with no hooks, so it can be called without a DOM.
-  type Node = ReactElement<{className?: string; children?: unknown; d?: string; fill?: string; viewBox?: string; "aria-hidden"?: string}>;
-  const draw = (logo: string | undefined, name = "Dotnet") => ServiceLogo({logo, name}) as Node;
-  const svgOf = (el: Node) => el.props.children as Node;
+describe("logo table loading", () => {
+  // Catches: a failed load kept forever (every logo a letter until a reload), and listeners not told when the table arrives.
+  it("keeps the letters when the table cannot be loaded, tries again, and tells the mounted logos when it arrives", async () => {
+    await loadLogos(() => Promise.reject(new Error("offline")));
+    expect(logoTables()).toBeNull();
+    let told = 0;
+    // The first load is asked for here, before subscribeLogos would start the real one.
+    const loading = loadLogos(() => Promise.resolve(TABLES));
+    const stop = subscribeLogos(() => told++);
+    await loading;
+    expect(told).toBe(1);
+    expect(logoTables()).toBe(TABLES);
+    stop();
+  });
+});
 
-  it("draws the path inline in the text colour, so it follows the theme, and loads nothing", () => {
-    const el = draw("dotnet");
+describe("LogoTile", () => {
+  type Node = ReactElement<{className?: string; children?: unknown; d?: string; fill?: string; viewBox?: string; "aria-hidden"?: string}>;
+  const draw = (path: string | undefined, name = "Telegram") => LogoTile({path, name}) as Node;
+
+  it("draws the path inline in the text colour, hidden from a screen reader, and loads nothing", () => {
+    const el = draw(LOGO_PATHS.get("telegram"));
     expect(el.props["aria-hidden"]).toBe("true");
-    const svg = svgOf(el);
+    const svg = el.props.children as Node;
     expect(svg.type).toBe("svg");
     expect(svg.props).toMatchObject({viewBox: "0 0 24 24", fill: "currentColor"});
     const path = svg.props.children as Node;
     expect(path.type).toBe("path");
-    expect(path.props.d).toBe(LOGO_PATHS.get("dotnet"));
+    expect(path.props.d).toBe(LOGO_PATHS.get("telegram"));
     // No <img>, no href and no url(): nothing a browser could fetch.
     expect(JSON.stringify(el)).not.toMatch(/img|href|url\(|http/i);
   });
 
-  it("falls back to the first letter when the service has no logo", () => {
-    for (const logo of [undefined, "", "not-in-the-set"]) {
-      const el = draw(logo, "spotify");
-      expect(el.props.children).toBe("S");
-      expect(el.props.className).toContain("text-sm");
-    }
+  // Catches: a letter tile of another size than a logo tile, which would move the row when the table arrives.
+  it("falls back to the first letter in a tile of the same box", () => {
+    const letter = draw(undefined, "spotify");
+    expect(letter.props.children).toBe("S");
+    expect(letter.props["aria-hidden"]).toBe("true");
+    expect(letter.props.className).toBe(`${draw("M0 0h1v1z").props.className} text-sm font-medium`);
   });
 });

@@ -51,6 +51,10 @@ type InstallConfig struct {
 	NTP       []string
 	CheckOnly bool
 	Restore   bool
+	// AdminUsername is the first admin's username (`--admin-username`, p7-admin-ops 10.10.1). Every install that reaches step 7 needs it, and the
+	// host tool has judged it with adminname.Valid before the lock; step 7 passes it as one argument word to admin-otp. It is not a secret,
+	// and the texts of step 7 write the word NAME and never the name, because install output is often pasted into a ticket.
+	AdminUsername string
 }
 
 // InstallPaths are the places an install writes. A test gives a scratch tree.
@@ -67,6 +71,11 @@ type InstallPaths struct {
 	HostTool   HostPaths
 	Firewall   Paths
 	RootSymlnk string // /etc/ctrlz/root.json
+	// Run is /run and AdminOTP is /run/ctrlz/admin-otp: the places of the script's run directories and of the password files of
+	// `ctrlz admin reset-*`. They are paths here, and not constants of adminotp.go, so a test never lists or removes anything in the
+	// real /run. Empty means no sweep and no row (AV3-6).
+	Run      string
+	AdminOTP string
 }
 
 // DefaultInstallPaths are the real places.
@@ -74,7 +83,7 @@ func DefaultInstallPaths() InstallPaths {
 	return InstallPaths{
 		Opt: "/opt/ctrlz", Etc: "/etc/ctrlz", Srv: "/srv/ctrlz", Chrony: "/etc/chrony", DockerEtc: "/etc/docker", Netplan: NetplanPath,
 		EtcGroup: "/etc/group", Secrets: "/srv/ctrlz/secrets", Trust: "/etc/ctrlz/trust", HostTool: DefaultHostPaths(), Firewall: DefaultPaths(),
-		RootSymlnk: "/etc/ctrlz/root.json",
+		RootSymlnk: "/etc/ctrlz/root.json", Run: "/run", AdminOTP: "/run/ctrlz/admin-otp",
 	}
 }
 
@@ -135,6 +144,8 @@ type InstallEnv struct {
 	Umask func(mask int) int
 	// Chown is os.Chown; a test that is not root gives its own.
 	Chown func(path string, uid, gid int) error
+	// AdminOwner gives the owner of the drop directory for its check (p7-admin-ops 10.10.2); nil is the kernel's. A test is not root and gives its own.
+	AdminOwner func(fi os.FileInfo) (uid, gid int, ok bool)
 }
 
 func (e InstallEnv) say(format string, a ...any) { fmt.Fprintf(e.Out, format+"\n", a...) }
@@ -1141,12 +1152,22 @@ func (b BundleStep) waitRow(ctx context.Context, f bundleFile, before []BundleRo
 
 // ----- step 7
 
-// AdminExistsCode is the exit code of `host-compose.sh admin-bootstrap` when the admin container answered "an admin already exists".
+// AdminExistsCode is the exit code of `host-compose.sh admin-otp bootstrap` when the admin container answered "an admin already exists".
 const AdminExistsCode = 10
+
+// Exit codes of the script that mean the release's own script refused what the tool sent: 12 is an argument (the count, an OUT that
+// exists, the name) and 2 is a verb it does not know. The tool and the script come from one release and the tool refuses every name the
+// script would, so either one is a bug of ours (p7-admin-ops 10.10.1 item 3).
+const (
+	scriptRefusedArg  = 12
+	scriptUnknownVerb = 2
+)
 
 func (s *installRun) step7(ctx context.Context) error {
 	env, p := s.env, s.env.Paths
 	out := filepath.Join(p.Etc, "bootstrap-password")
+	// Under the lock install already holds: a one-off admin container or a run directory that a killed run left must not meet this one.
+	env.AdminOTP().CleanRun(ctx, func(w string) { env.say("install: %s", w) })
 	// The verb writes a new file and refuses a path that exists. It gets a path of its own, and the file replaces an earlier
 	// bootstrap-password only after the verb ended with 0: the path of that file was printed by the earlier run, and the operator may
 	// not have read it yet. When the admin exists already (exit 10) no new password is made, and the old file is the only copy
@@ -1177,18 +1198,24 @@ func (s *installRun) step7(ctx context.Context) error {
 			_ = os.Remove(tmp)
 		}
 	}
-	if _, err := env.Compose.Do(ctx, "admin-bootstrap", tmp); err != nil {
+	if _, err := env.Compose.Do(ctx, "admin-otp", "bootstrap", tmp, s.cfg.AdminUsername); err != nil {
 		_ = os.Remove(tmp)
+		code := ExitCode(err)
 		// Only "an admin exists already" is no failure: a host that is installed again has its first admin. Any other end (the
-		// container could not write the file, the database refused) means nobody can sign in, and the install says so.
-		if ExitCode(err) != AdminExistsCode {
+		// container could not write the file, the database refused) means nobody may be able to sign in, and the install says so.
+		if code != AdminExistsCode {
 			if haveAside {
 				// A failed restore loses nothing: the next run takes aside up again. The operator is told where the file is.
 				if err := os.Rename(aside, tmp); err != nil {
-					return errors.New("the first admin was not created, and the password an interrupted install left is in " + aside + ": keep it; fix the cause and run install again")
+					return errors.New("the first admin may exist, and the password an interrupted install left is in " + aside + ": keep it; fix the cause and run install again")
 				}
 			}
-			return errors.New("the first admin was not created: `ctrlz-admin bootstrap` failed (its message is above); fix the cause and run install again")
+			if code == scriptRefusedArg || code == scriptUnknownVerb {
+				return errors.New("the release's host-compose.sh refused admin-otp: this is a bug; the first admin was not created")
+			}
+			// Any other code, a run a signal stopped among them: the row of the admin is committed before the password file is written
+			// (AUTH 10.1), so a container that died after the commit leaves an admin that exists.
+			return errors.New("step 7 failed: the first admin may have been created (its row is written before the password file); run install again, and when it says the first admin exists already, run sudo ctrlz admin reset-password --user NAME")
 		}
 		if haveAside {
 			if err := os.Rename(aside, out); err != nil {
@@ -1196,7 +1223,7 @@ func (s *installRun) step7(ctx context.Context) error {
 			}
 			env.say("the first admin exists already: the one-time password an interrupted install left is now in %s (root only): read it, and delete it", out)
 		} else {
-			env.say("the first admin exists already: `ctrlz-admin bootstrap` refuses a second one, so no password was made (`ctrlz-admin reset-password` makes a new one)")
+			env.say("the first admin exists already: the username given was not used and no password was made (sudo ctrlz admin reset-password --user NAME makes a new one)")
 		}
 	} else {
 		if haveAside {
@@ -1204,9 +1231,9 @@ func (s *installRun) step7(ctx context.Context) error {
 		}
 		if err := os.Rename(tmp, out); err != nil {
 			_ = os.Remove(tmp)
-			return errors.New("the first admin was created but its password file could not be put in place: run `ctrlz-admin reset-password`")
+			return errors.New("the first admin was created but its password file could not be put in place: run sudo ctrlz admin reset-password --user NAME")
 		}
-		env.say("the first admin's one-time password is in %s (root only): read it, and delete it", out)
+		env.say("the first admin was created; its one-time password is in %s (root only, valid 24 hours): sign in at https://%s, change the password and enrol TOTP, then delete the file", out, orDefault(s.cfg.AdminHost))
 	}
 	host := s.cfg.PanelHost
 	if host == "" {

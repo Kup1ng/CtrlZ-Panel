@@ -6,6 +6,7 @@
 // the list holds the six-character prefix only, which is what Copy writes (it names the token in a log or a support message, and is not a secret).
 
 import {capOf, useLimits} from "@ctrlz/api-client/hooks/limits.ts";
+import {serverNow} from "@ctrlz/api-client/serverClock.ts";
 import {tokenState, useApiTokens, type ApiToken, type TokenState} from "@ctrlz/api-client/hooks/apiTokens.ts";
 import {copyPlainText} from "@ctrlz/api-client/clipboard.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
@@ -120,7 +121,7 @@ function TokenRow({token, onEdit, onDelete}: {token: ApiToken; onEdit: () => voi
   const f = useAppFormat();
   // The row is drawn when the list is read: a token that crosses its day while the page is open shows as live until the next read, which is
   // the same moment the server's own answer would change.
-  const [now] = useState(() => Date.now());
+  const [now] = useState(() => serverNow());
   const state = tokenState(token, now);
   const chip = STATE_CHIP[state];
   const shown = token.allowed_ips.slice(0, ALLOWED_SHOWN);

@@ -114,7 +114,7 @@ if [ "${DISTRO_INSTALL_PLAN:-}" = lost ] && [ "${DISTRO_INSTALL_RESULT:-}" = ski
   echo "summary: install check, plan word lost: $lost_say"
 fi
 bad=""
-for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" distro:"${DISTRO_RESULT:-}" distro-install:"${DISTRO_INSTALL_RESULT:-}" helpers:"${HELPERS_RESULT:-}" web:"${WEB_RESULT:-}"; do
+for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" compose-upgrade:"${COMPOSE_UPGRADE_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" catalog-scale:"${CATALOG_SCALE_RESULT:-}" distro:"${DISTRO_RESULT:-}" distro-install:"${DISTRO_INSTALL_RESULT:-}" helpers:"${HELPERS_RESULT:-}" web:"${WEB_RESULT:-}"; do
   job=${pair%%:*}
   result=${pair#*:}
   [ "$result" = success ] && continue

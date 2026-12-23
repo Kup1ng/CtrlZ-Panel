@@ -396,3 +396,57 @@ for (const {lang, dir} of LANGS) {
     });
   });
 }
+
+// WEB-1 on the way from the log to a rule: the row of the list loses the start of a long name and never its end, and every later step that
+// offers or takes the name has the whole of it. The inbox is blockpage.spec.ts.
+const LONG_LOOKALIKE = "www.khanacademy.org.math.lessons.grade7.chapter3.fractions.unit2.exercises.worksheet.answers.blockedsite.example";
+
+/** True when no box above the element that clips or scrolls cuts it at either side, and it is inside the window. */
+const uncut = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 || r.left < -0.5 || r.right > window.innerWidth + 0.5) return false;
+  for (let p: Element | null = el.parentElement; p; p = p.parentElement) {
+    if (getComputedStyle(p).overflowX === "visible") continue;
+    const box = p.getBoundingClientRect();
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) return false;
+  }
+  return true;
+};
+
+for (const {lang, dir} of LANGS) {
+  test(`${lang} (${dir}): a long name keeps its end at 360px, from the log's row to the tag of the new rule`, async ({page, context, baseURL}) => {
+    await page.setViewportSize({width: 360, height: 800});
+    const row = logRow(0, {qname: LONG_LOOKALIKE, decision_stage: "service", ref_kind: "service", decision_ref: "service:9", reason_name: "Example Shop"});
+    await openActivity(context, baseURL, {scenario: {pages: [[row]]}});
+    await page.goto(activityPath(lang));
+    const cell = page.getByTestId("log-row").first().getByTestId("row-domain");
+    await expect(cell).toContainText(LONG_LOOKALIKE);
+
+    // Catches: the ellipsis back on the end of the name. The last character is in the cell, the first is out of it on the left.
+    const seen = await cell.locator("bdi").evaluate((bdi) => {
+      const box = bdi.parentElement!.getBoundingClientRect();
+      const node = bdi.firstChild!;
+      const at = (from: number) => {
+        const range = document.createRange();
+        range.setStart(node, from);
+        range.setEnd(node, from + 1);
+        return range.getBoundingClientRect();
+      };
+      const first = at(0);
+      const last = at(node.textContent!.length - 1);
+      return {end: last.left >= box.left - 0.5 && last.right <= box.right + 0.5, start: first.right <= box.left + 0.5};
+    });
+    expect(seen).toEqual({end: true, start: true});
+
+    // Catches: an offer that runs out of the dialog, and a tag cut with an ellipsis just before Add allows it.
+    await page.getByTestId("log-row").first().getByTestId("row-menu").click();
+    await page.getByRole("menuitem", {name: text(lang, "menu.edit")}).click();
+    const offers = page.getByTestId("entry-offers");
+    await expect(offers.getByRole("radio")).toHaveCount(3);
+    for (const offer of await offers.locator("bdi").all()) expect(await offer.evaluate(uncut)).toBe(true);
+    await page.getByRole("button", {name: text(lang, "entry.continue")}).click();
+    const tag = page.getByRole("dialog").locator("li [data-name-end]");
+    await expect(tag).toHaveText("blockedsite.example");
+    expect(await tag.evaluate(uncut)).toBe(true);
+  });
+}

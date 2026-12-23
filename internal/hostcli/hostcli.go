@@ -73,6 +73,10 @@ type Env struct {
 	// replaces one. ImportBundle, the import of 6.2 in this process, is the real one (bundleImpSeam) unless a test gives its own.
 	Ops hostops.InstallEnv
 
+	// Installer is what `install` runs after it has read its command line; nil is hostops.Install. It is a seam so a test can see the
+	// config the command line made, the first admin's name among it, without a signed release and a host to install it on.
+	Installer func(ctx context.Context, cfg hostops.InstallConfig, env hostops.InstallEnv) int
+
 	// BundleImport adjusts the config of `bundle verify` and `bundle import` before it runs. It is for a test (the chown of a user that is
 	// not root, a full disk); nil is the real host.
 	BundleImport func(*hostops.BundleImportConfig)
@@ -142,6 +146,9 @@ func commands() map[string]handler {
 		"restore": runRestore,
 		// B6: the host's wrapper of the console act of 5.8.
 		"unlock-user": runUnlockUser,
+		// ADMINVERBS: the console's commands that write a one-time password or change gateway credentials, run in a one-off admin container
+		// (p7-admin-ops 10.10.2).
+		"admin": runAdmin,
 		// bundle verify and bundle import are the import of 6.2 (bundle.go); os upgrade is the os part of 7.3 on the panel host (osupgrade.go).
 		"bundle": runBundle,
 		"os":     runOS,
@@ -175,8 +182,9 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "usage: ctrlz-host keys --out DIR | keys --new catalog [--out DIR]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host root install [--yes] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy [--out DIR] | --status | --cutover [--yes]")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--profile small|standard] [--ntp a,b] FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile small|standard] [--ntp a,b] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host admin reset-password|reset-totp|unlock --user NAME | admin sms pending|confirm PROVIDER --hint H --fingerprint F|discard PROVIDER")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|nightly | status | verify | init | recipients | keygen | pull")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse (restore alone lists the flags)")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")

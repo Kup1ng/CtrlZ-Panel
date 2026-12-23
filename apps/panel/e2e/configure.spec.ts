@@ -201,8 +201,21 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog(page).getByTestId("automatic")).toBeVisible();
       await expect(dialog(page).getByTestId("copy-block")).toContainText("windows-doh");
       await expect(dialog(page).getByRole("button", {name: copyName(lang, s("generators.windows-doh"))})).toBeVisible();
+      // The pair of the fixture is IPv4, so the network's IPv6 DNS is what stays in use.
+      await expect(dialog(page).getByTestId("windows-other-dns")).toContainText(s("configure.windowsOtherDns.ipv6.title"));
       await dialog(page).getByRole("button", {name: s("configure.startGuide")}).click();
       await expect(page).toHaveURL(/step=1/);
+    });
+
+    // Catches: the warning drawn only for the version that has commands, or for every platform.
+    test("T-241: the addresses of Windows 10 carry the IPv6 warning too, and another platform has none", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(configurePath(lang, ENDPOINT.home, "windows-10"));
+      await expect(dialog(page).getByTestId("copy-block")).toContainText("address-list");
+      await expect(dialog(page).getByTestId("windows-other-dns")).toContainText(s("configure.windowsOtherDns.ipv6.text"));
+      await page.goto(configurePath(lang, ENDPOINT.home, "firefox"));
+      await expect(dialog(page).getByTestId("copy-block")).toContainText("firefox-policy");
+      await expect(dialog(page).getByTestId("windows-other-dns")).toHaveCount(0);
     });
 
     test("T-241: a platform with no automatic setup goes straight to its steps and says why", async ({page, context, baseURL}) => {

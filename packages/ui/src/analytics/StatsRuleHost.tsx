@@ -6,7 +6,7 @@ import {Button, Skeleton} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
-import {Tech} from "../data/Tech.tsx";
+import {DomainName} from "../data/DomainName.tsx";
 import {parseRuleDialog} from "../dialog/dialogValues.ts";
 import {DialogFrame} from "../dialog/DialogFrame.tsx";
 import {useUrlDialog} from "../dialog/useUrlDialog.ts";
@@ -36,7 +36,7 @@ export function Picker({domain, profiles, preferred, onPick, onClose}: {domain: 
       <div className="flex flex-col gap-3" data-testid="rule-profile-picker">
         {domain ? (
           <p className="text-sm">
-            <Tech>{domain}</Tech>
+            <DomainName name={domain} />
           </p>
         ) : null}
         <p className="text-muted text-sm">{t("stats.rule.text")}</p>

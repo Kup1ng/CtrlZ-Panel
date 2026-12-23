@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/credstate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/caps"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/credgen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
@@ -1349,16 +1350,58 @@ type TenantAudit struct {
 	IP     netip.Addr
 }
 
-const qTenantAuditAdd = `INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action, target, params, ip)
-VALUES ($1, $2, $3, $4, $5, $6)`
+// AuditRowsLeftOut is the action of the row that says rows of another action are being left out of the trail
+// (caps.MaxAuditRows). The statement below writes it, not Go; its params are {"of": the action} (internal/auth/audit
+// AuditRowsLeftOut keeps the shape with the other events).
+const AuditRowsLeftOut = "audit.rows_left_out"
 
-// AuditAdd writes an audit row in the transaction of the change it records.
+// The one statement that adds a row to a tenant's trail (p1-auth 13.2; a lint holds that there is no other).
+//
+// day is what the trail holds of this action for the tenant in the last 24 hours, read no further than the larger bound.
+// The id is a uuidv7, so the primary key finds those rows without reading the year behind them; its bound is an hour wider
+// than at's, which decides. The sub-select makes the volatile function one value the index can be searched with.
+//
+// kept is the row, unless the day is full. Past the first bound a row from a network that has none of this action in
+// the day is still written, up to the second: who floods the trail from one place cannot make a later sign-in from another
+// place leave no trace, and the automatic cleanup, which keeps the addresses the trail names, still learns them.
+// A place is the network the throttles count (netkey.Net, /24 or /64), never one address: one IPv6 line holds a whole
+// /64, so counting addresses would let it spend the second bound alone. Who holds enough networks still fills it.
+//
+// noted runs when the row was left out: one row an hour for each action says so, with the address of that request.
+//
+// A full day is no refusal and no error: what the row records has happened and stays committed.
+const qTenantAuditAdd = `WITH day AS (
+  SELECT count(*) AS n, count(*) FILTER (WHERE network(set_masklen(ip, CASE family(ip) WHEN 6 THEN 64 ELSE 24 END))
+    IS NOT DISTINCT FROM network(set_masklen($6::inet, CASE family($6::inet) WHEN 6 THEN 64 ELSE 24 END))) AS here FROM (
+    SELECT ip FROM ctrlz.tenant_audit_log
+    WHERE tenant_id = $1 AND id > (SELECT uuidv7(interval '-25 hours')) AND at > now() - interval '24 hours' AND action = $3
+    LIMIT $8::int) recent
+), kept AS (
+  INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action, target, params, ip)
+  SELECT $1, $2::uuid, $3, $4::text, $5::jsonb, $6::inet FROM day
+  WHERE NOT ctrlz.cap_reached(day.n, $7::int) OR (day.here = 0 AND NOT ctrlz.cap_reached(day.n, $8::int))
+  RETURNING 1
+), noted AS (
+  INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action, params, ip)
+  SELECT $1, $2::uuid, $9::text, jsonb_build_object('of', $3::text), $6::inet
+  WHERE NOT EXISTS (SELECT 1 FROM kept) AND NOT EXISTS (
+    SELECT 1 FROM ctrlz.tenant_audit_log
+    WHERE tenant_id = $1 AND id > (SELECT uuidv7(interval '-2 hours')) AND at > now() - interval '1 hour'
+      AND action = $9::text AND params->>'of' = $3::text)
+)
+SELECT count(*) FROM kept`
+
+// AuditAdd writes an audit row in the transaction of the change it records. The rows of one action of one tenant are
+// bounded for each day, and the change is not: past the bound the row is left out and the transaction goes on. It is the
+// only writer, so a route added later cannot fill the trail without end (DOS-5).
 func (t Tx) AuditAdd(e TenantAudit) error {
 	params := e.Params
 	if params == nil {
 		params = []byte("{}")
 	}
-	_, err := t.tx.Exec(t.ctx, qTenantAuditAdd, t.tenant, nilUUID(e.UserID), e.Action, emptyNull(e.Target), params, addrArg(e.IP))
+	var kept int
+	err := t.tx.QueryRow(t.ctx, qTenantAuditAdd, t.tenant, nilUUID(e.UserID), e.Action, emptyNull(e.Target), params, addrArg(e.IP),
+		caps.MaxAuditRows, caps.MaxAuditRowsNewAddress, AuditRowsLeftOut).Scan(&kept)
 	return sanitize(err)
 }
 

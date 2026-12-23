@@ -126,6 +126,8 @@ func runInstall(ctx context.Context, e Env, args []string) int {
 	fs.StringVar(&hubs, "hub-host", "", "")
 	fs.StringVar(&cfg.PanelHost, "panel-host", "", "")
 	fs.StringVar(&cfg.AdminHost, "admin-host", "", "")
+	var adminName string
+	fs.StringVar(&adminName, "admin-username", "", "")
 	fs.StringVar(&cfg.Profile, "profile", "", "")
 	fs.StringVar(&ntp, "ntp", "", "")
 	fs.BoolVar(&cfg.CheckOnly, "check", false, "")
@@ -147,9 +149,26 @@ func runInstall(ctx context.Context, e Env, args []string) int {
 		fmt.Fprintln(e.Stderr, "ctrlz-host install: --hub-host is required: the addresses or names the nodes reach the hub by")
 		return ExitUsage
 	}
-	run := func() int { return hostops.Install(ctx, cfg, opsEnv(e)) }
+	install := e.Installer
+	if install == nil {
+		install = hostops.Install
+	}
+	run := func() int { return install(ctx, cfg, opsEnv(e)) }
 	if cfg.CheckOnly {
 		return run()
+	}
+	if !cfg.Restore {
+		// The first admin's username (p7-admin-ops 10.10.1): read here, before step 1 and the lock, so a missing or refused name changes
+		// nothing. A user who is not root gets the code of Basic and is never asked: guarded() runs Basic again, which is harmless.
+		if r := hostcheck.Basic(e.Facts()); r != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host install: %s\n", r.Reason)
+			return r.Code
+		}
+		name, code := adminUsername(ctx, e, adminName)
+		if code != ExitOK {
+			return code
+		}
+		cfg.AdminUsername = name
 	}
 	return guarded(ctx, e, "install", !cfg.Restore, run)
 }
@@ -234,6 +253,8 @@ func runStatus(_ context.Context, e Env, args []string) int {
 	} else {
 		fmt.Fprintln(e.Stdout, "kek_root: not on this host")
 	}
+	// The same detail as the doctor row: counts and ages, no file name of a run. Nothing is removed here.
+	fmt.Fprintf(e.Stdout, "one-time passwords: %s\n", o.AdminOTP().Detail())
 	return ExitOK
 }
 

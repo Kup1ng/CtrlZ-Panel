@@ -38,7 +38,7 @@ ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-f
 ctrlz-admin keys declare-lost DOMAIN --key-number N --yes
 ```
 
-- برای `sms_cred`، اعتبارنامهٔ درگاه را دوباره ذخیره و پشت کنسول تایید کنید. [درگاه‌های پیامک](/docs/tech/sms-gateways) را ببینید.
+- برای `sms_cred`، اعتبارنامهٔ درگاه را دوباره ذخیره کنید و با `sudo ctrlz admin sms confirm` تایید کنید. [درگاه‌های پیامک](/docs/tech/sms-gateways) را ببینید.
 - برای `admin_totp`، برنامهٔ احراز هویت هر ادمین را بازنشانی کنید. [اولین ورود](/docs/tech/first-login) را ببینید.
 - برای `user_totp`، گم شدن را با `ctrlz-admin keys declare-lost user_totp --key-number N --yes` ثبت کنید، بعد در همان پوشهٔ compose بالا `sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey declare-lost user_totp --key-number N --yes` را اجرا کنید. کاربران برنامهٔ احراز هویتشان را دوباره ثبت می‌کنند.
 - برای `otp_delivery` و `auth_mac`، کلید تازه بسازید. کدهای زنده شکست می‌خورند و کاربران کد تازه می‌خواهند.
@@ -61,7 +61,7 @@ sudo docker run --pull never --rm --network none --read-only --cap-drop ALL --us
 
 ## گذرواژه یا برنامهٔ احراز هویت گم‌شدهٔ ادمین \{#admin\}
 
-بازنشانی پشت کنسول سرور اجرا می‌شود و یک گذرواژهٔ یک‌بارمصرف می‌دهد. [اولین ورود](/docs/tech/first-login) را ببینید. اگر غریبه‌ای در این فاصله سقف ورود یک ادمین را خرج کرده، `ctrlz-admin unlock --user X` آن را پاک می‌کند. فرمان‌ها در آن صفحه کامل آمده‌اند.
+بازنشانی پشت کنسول سرور اجرا می‌شود و یک گذرواژهٔ یک‌بارمصرف می‌دهد. [اولین ورود](/docs/tech/first-login) را ببینید. اگر غریبه‌ای در این فاصله سقف ورود یک ادمین را خرج کرده، `sudo ctrlz admin unlock --user X` آن را پاک می‌کند. فرمان‌ها در آن صفحه کامل آمده‌اند.
 
 ## سرور پنل گم یا دزدیده شد \{#server\}
 

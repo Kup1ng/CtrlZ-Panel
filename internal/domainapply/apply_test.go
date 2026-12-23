@@ -139,7 +139,7 @@ func (w *world) cert(names []string, life time.Duration, keyFrom *ecdsa.PrivateK
 	return store.DomainApplyCert{ID: uuid.Must(uuid.NewV7()), ChainPEM: chain, SealedKey: sealed}, key
 }
 
-// wildcard is an uploaded wildcard row for a zone, as DomainApplyLoad returns it: no sealed key.
+// wildcard is a wildcard row for a zone, as DomainApplyLoad returns it: no sealed key, and nothing that says where it came from.
 func (w *world) wildcard(zone string) store.DomainApplyCert {
 	w.t.Helper()
 	c, _ := w.cert(certcheck.ZoneNames(zone), 60*24*time.Hour, nil)
@@ -261,10 +261,11 @@ func TestApplyInstallsThePairAndTheEnv(t *testing.T) {
 	}
 }
 
-// T-237: a zone that no uploaded wildcard covers is in private-CA mode, and its verify origin is not written, so the panel shows the
+// T-237: a zone that no wildcard covers is in private-CA mode, and its verify origin is not written, so the panel shows the
 // manual check. One zone covered and one not gives one origin; none covered gives an empty value; a wildcard that does not cover the
-// zone (another zone, an ended chain, a panel certificate) changes nothing. Which rows reach the apply step at all (a retired, issued or
-// key-less wildcard does not) is the SQL filter of qDomainApplyCerts, which the fake source bypasses: store.TestDomainApplyLoadReadsOnlyTheActiveUploadedWildcardsAndNeverTheirKey runs it.
+// zone (another zone, an ended chain, a panel certificate) changes nothing. Which rows reach the apply step at all (a retired or
+// key-less wildcard does not) is the SQL of qDomainApplyCerts and the policy of the role, which the fake source bypasses:
+// store.TestDomainApplyLoadReadsTheActiveSealedRowsOfAnySourceAndNoKeyItCannotOpen runs them.
 func TestTheVerifyOriginIsWrittenOnlyForACoveredZone(t *testing.T) {
 	w := newWorld(t)
 	other := certcheck.ZoneNames("dns.elsewhere.ir")
@@ -291,6 +292,42 @@ func TestTheVerifyOriginIsWrittenOnlyForACoveredZone(t *testing.T) {
 			}
 			if !strings.Contains(env, tc.want) || strings.Count(env, "CTRLZ_VERIFY_ORIGIN") != 1 {
 				t.Errorf("the .env should hold %q once:\n%s", tc.want, env)
+			}
+		})
+	}
+}
+
+// The previous zone is listed only while its transition lasts, and Commit records exactly the value the .env holds, which is
+// what the admin compares with (10.3). Mutations: listing both zones of the settings keeps an ended one; a commit that leaves
+// VerifyOrigin out keeps apply_pending up for good.
+func TestCommitRecordsTheOriginTheEnvHolds(t *testing.T) {
+	ended := now.Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		until *time.Time
+		want  string
+	}{
+		"in the transition":    {settings().TransitionUntil, "https://*.verify.dns.example.ir,https://*.verify.dns.old.ir"},
+		"after the transition": {&ended, "https://*.verify.dns.example.ir"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			s := settings()
+			s.TransitionUntil = tc.until
+			src := &fakeSource{settings: s, certs: []store.DomainApplyCert{w.wildcard("dns.example.ir"), w.wildcard("dns.old.ir")}}
+			w.writeEnv("CTRLZ_ENV_FORMAT_3=1\n")
+			env, _, err := w.apply(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(env, "CTRLZ_VERIFY_ORIGIN="+tc.want+"\n") {
+				t.Fatalf("the .env should list %q:\n%s", tc.want, env)
+			}
+			w.writeEnv(env)
+			if _, err := w.commit(src); err != nil {
+				t.Fatal(err)
+			}
+			if got := src.commits[0].VerifyOrigin; got != tc.want {
+				t.Errorf("the commit records %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -701,14 +738,6 @@ func TestHostGrammar(t *testing.T) {
 	if validZone("dns.") || validZone("example.ir") || !validZone("dns.example.ir") {
 		t.Error("validZone is wrong")
 	}
-	until := now.Add(-time.Hour)
-	all := func(string) bool { return true }
-	if got := verifyOrigins("dns.a.ir", "dns.b.ir", &until, now, all); got != "https://*.verify.dns.a.ir" {
-		t.Errorf("an ended transition still lists the old zone: %q", got)
-	}
-	if got := verifyOrigins("", "", nil, now, all); got != "" {
-		t.Errorf("no zone gives %q", got)
-	}
 }
 
 func keysOf(m map[string]string) []string {
@@ -897,8 +926,8 @@ func TestTheClaimHostIsWrittenAndServedOnACertificateThatNamesIt(t *testing.T) {
 
 func TestTheClaimHostFollowsThePanelHost(t *testing.T) {
 	for panel, want := range map[string]string{"panel.example.ir": "verify.example.ir", "example.ir": "verify.example.ir", "panel.localhost": "verify.localhost", "cp.example.ir": "verify.cp.example.ir"} {
-		if got := claimHostFor(panel); got != want {
-			t.Errorf("claimHostFor(%q) = %q, want %q", panel, got, want)
+		if got := certcheck.ClaimHost(panel); got != want {
+			t.Errorf("certcheck.ClaimHost(%q) = %q, want %q", panel, got, want)
 		}
 	}
 }

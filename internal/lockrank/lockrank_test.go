@@ -444,6 +444,41 @@ ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_
 	}
 }
 
+// TestThePurgeOfATenantDeletesItsAnnouncements pins the order of the rest of TenantPurge (p7-admin-ops 5.5): the announcements written to
+// the account are read and deleted after the stamp of its erasure, and the delete cascades into announcement_reads, which the purge holds.
+// The other transactions that lock an announcement keep their order with its rank where it is: a change by an admin, then the audit log,
+// and a read mark. It fails when announcements go back to the config band (the purge is refused below account_erasures).
+func TestThePurgeOfATenantDeletesItsAnnouncements(t *testing.T) {
+	const purge = `SELECT ctrlz_fn.worker_purge_tenant($1)`
+	const stamp = `UPDATE ctrlz.account_erasures SET purged_at = $2::timestamptz WHERE id = $1`
+	const ids = `SELECT id FROM ctrlz.announcements WHERE audience = 'tenant' AND tenant_id = $1 ORDER BY id`
+	const remove = `DELETE FROM ctrlz.announcements WHERE id = $1 AND audience = 'tenant' AND tenant_id = $2`
+	const banner = `SELECT singleton FROM ctrlz.maintenance_settings WHERE singleton FOR NO KEY UPDATE`
+	const lock = `SELECT id FROM ctrlz.announcements WHERE id = $1 FOR NO KEY UPDATE`
+	const change = `UPDATE ctrlz.announcements SET cancelled_at = now() WHERE id = $1`
+	const create = `INSERT INTO ctrlz.announcements (audience, body) VALUES ($1, $2)`
+	const audit = `INSERT INTO ctrlz.audit_log (at, action) VALUES ($1, $2)`
+	const mark = `INSERT INTO ctrlz.announcement_reads (tenant_id, announcement_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`
+	for name, seq := range map[string][]string{
+		"the purge":                {purge, stamp, ids, remove, remove},
+		"an admin changes one":     {lock, change, audit},
+		"an admin creates one":     {banner, create, audit},
+		"a user marks two as read": {mark, mark},
+	} {
+		var st lockrank.State
+		for _, q := range seq {
+			ts, err := lockrank.Analyze(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Acquire(ts); err != nil {
+				t.Errorf("%s: %v", name, err)
+				break
+			}
+		}
+	}
+}
+
 // TestThePurgeOfATenantIsFollowedByItsErasureStamp pins the order of TenantPurge (P7 B2F): worker_purge_tenant cascades into job_outbox,
 // and the erasure of the account is stamped in the same transaction, since the tenant row is gone after it and no later run could stamp it.
 // With account_erasures in the config band (700) that stamp asked for a lock below job_outbox (720) and the guard refused every purge (red run

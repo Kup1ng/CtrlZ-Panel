@@ -1030,6 +1030,7 @@ tables:
       acme_ca: fact:certificates
       ari_start: fact:certificates
       issue_slot: fact:certificates
+      web_key_ct: fact:certificates
   config_log:
     why: "the log is written again by the compiler from the state, above every sequence a node holds (9.8)"
     columns:
@@ -1062,6 +1063,8 @@ tables:
       applied_panel_cert_id: fact:domain_settings
       applied_admin_cert_id: fact:domain_settings
       applied_at: fact:domain_settings
+      applied_verify_origin: fact:domain_settings
+      applied_claim_cert_id: fact:domain_settings
   endpoint_types:
     why: "a fixed list of Endpoint types"
     columns:
@@ -1316,6 +1319,7 @@ tables:
       role_held: fact:nodes
       target_version: fact:nodes
       target_set_at: fact:nodes
+      panel_source_ip: fact:nodes
   pair_event_state:
     why: "the hub writes the version of its last pair table again"
     columns:

@@ -41,7 +41,7 @@ func TestAFailedWriteOfTheOneTimePasswordLeavesNoFileBehind(t *testing.T) {
 				r.noAdmin()
 				args = append(args, "--username", "root")
 			} else {
-				if code := r.run("bootstrap", "--username", "root"); code != 1 { // the seeded admin exists: refused
+				if code := r.run("bootstrap", "--username", "root"); code != admincli.ExitAdminExists { // the seeded admin exists: refused
 					t.Fatalf("setup: exit %d", code)
 				}
 				var name string

@@ -91,7 +91,7 @@ for (const {lang, dir} of LANGS) {
       }
       await expect(tokens.locator('[data-group="total"]')).toContainText(String(api.operations.length));
       const errors = page.getByTestId("api-error-table");
-      await expect(errors.locator("[data-code]")).toHaveCount(30);
+      await expect(errors.locator("[data-code]")).toHaveCount(28);
       await expect(errors.locator('[data-code="profile_locked"]')).toContainText("423");
       await expect(errors.locator('[data-code="rate_limited"]')).toContainText("429");
       await expect(errors.locator("[data-field-code]")).toHaveCount(7);

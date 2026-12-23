@@ -3,6 +3,7 @@ import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
 import {LOCATIONS, serviceFixture, uid} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
+import {LOGO_PATHS} from "../../../packages/icons/src/logoTable.generated.ts";
 import enErrors from "../../../packages/i18n/messages/en/errors.json";
 import faErrors from "../../../packages/i18n/messages/fa/errors.json";
 import enCommon from "../../../packages/i18n/messages/en/common.json";
@@ -65,6 +66,39 @@ for (const {lang, dir} of LANGS) {
       await telegram.locator(".switch__control").click();
       await expect(telegram).toContainText(S(lang, "card.statusOff"));
       expect(mock.screens.services.get(PROFILE.home)?.find((s) => s.slug === "telegram")).toMatchObject({action: "bypass", enabled: false});
+    });
+
+    // D167. Catches: the table in the first load (the page's HTML names its chunk), a tile that changes size when the drawing arrives, a mark
+    // that is read aloud, and a service of no icon given one.
+    test("D167: a card shows its brand's mark beside the name, the first letter while the table loads and where it has no icon", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      const telegramPath = LOGO_PATHS.get("telegram")!;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let chunk = "";
+      await page.route(/\/_next\/static\/.*\.js(\?.*)?$/, async (route) => {
+        const response = await route.fetch();
+        if ((await response.text()).includes(telegramPath.slice(0, 60))) {
+          chunk = new URL(route.request().url()).pathname.split("/").pop()!;
+          await held;
+        }
+        await route.fulfill({response});
+      });
+      const first = await page.goto(profilePath(lang, PROFILE.home, "services"));
+      const tile = card(page, "Telegram").locator(".service-logo");
+      await expect.poll(() => chunk).not.toBe("");
+      await expect(tile).toHaveText("T");
+      await expect(tile.locator("svg")).toHaveCount(0);
+      const before = await tile.boundingBox();
+      release();
+      await expect(tile.locator("path")).toHaveAttribute("d", telegramPath);
+      expect(await tile.boundingBox()).toEqual(before);
+      await expect(tile).toHaveAttribute("aria-hidden", "true");
+      // "Video 4" is in no table.
+      const other = card(page, "Video 4").locator(".service-logo");
+      await expect(other).toHaveText("V");
+      await expect(other.locator("svg")).toHaveCount(0);
+      expect(await first!.text()).not.toContain(chunk);
     });
 
     test("T-162: the switch of a Redirect card writes the Redirect with its destination, also for a row set before the rule", async ({page, context, baseURL}) => {

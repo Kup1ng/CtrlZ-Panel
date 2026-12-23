@@ -110,7 +110,7 @@ func (s *Server) ListSmsGateways(ctx context.Context, _ gen.ListSmsGatewaysReque
 // PutSmsGateway is PUT /sms/gateways/{provider} (spec 15.2). Credentials are
 // checked for shape, sealed under sms_cred at once, and never returned; the id
 // of the row is in the AAD, so it is made before the insert. They are saved as
-// PENDING and carry nothing until the owner runs `ctrlz-admin sms confirm` on
+// PENDING and carry nothing until the owner runs `sudo ctrlz admin sms confirm` on
 // the server (admin-r18-1, D64 sms-gateway-takeover, spec 10.8): a session that
 // was taken, with one fresh code, can no longer point every tenant's codes at a
 // provider account of its own.

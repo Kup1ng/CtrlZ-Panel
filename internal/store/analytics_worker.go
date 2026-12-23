@@ -312,16 +312,22 @@ const qWorkerPurgeTenant = `SELECT ctrlz_fn.worker_purge_tenant($1)`
 const qWorkerPurgeTenantTraces = `SELECT ctrlz_fn.worker_purge_tenant_traces($1)`
 
 // TenantTracesPurge deletes the rows of the four global tables that name an ending account's tenant or phone with no foreign key (its
-// invite and the security notice SMS to its phone, its tickets and login codes), which the cascade of TenantPurge cannot reach. The caller
+// invites and the security notice SMS to its phone, its tickets and login codes), which the cascade of TenantPurge cannot reach. The caller
 // runs it in a transaction of its own just before TenantPurge: the phones are read from the users it still has, and the tables rank
-// below the outbox the cascade locks, so one transaction could not take both in lock order. It does nothing, and returns 0, for a
-// tenant that is not deleting, a day old, past its sequence and held by nobody. Running it twice is harmless.
-func (g GlobalTx) TenantTracesPurge(id uuid.UUID) (int, error) {
+// below the outbox the cascade locks, so one transaction could not take both in lock order. Running it twice is harmless.
+//
+// ran is false, and nothing is deleted, for a tenant that is present and not ready: not deleting, not a day old, not past its sequence, or
+// held by an admin (the function answers -1). The caller must then not commit a purge of that tenant, because the numbers go with its users
+// and no later run could delete by them. For a tenant that is gone it runs, by the id alone.
+func (g GlobalTx) TenantTracesPurge(id uuid.UUID) (rows int, ran bool, err error) {
 	var n int32
 	if err := g.tx.QueryRow(g.ctx, qWorkerPurgeTenantTraces, id).Scan(&n); err != nil {
-		return 0, sanitize(err)
+		return 0, false, sanitize(err)
 	}
-	return int(n), nil
+	if n < 0 {
+		return 0, false, nil
+	}
+	return int(n), true, nil
 }
 
 // TenantPurge is step (d). It returns true when the tenant row was deleted, held true for a hold or a suspension that landed after
@@ -343,6 +349,38 @@ func (g GlobalTx) TenantPurge(id uuid.UUID) (deleted, held bool, err error) {
 		return false, false, e
 	}
 	return deleted, false, nil
+}
+
+// The announcements written to one account. announcements is a global table and its tenant_id a plain value, so the cascade of the purge
+// does not reach the rows, and their title and body are an admin's free text that can name the person. One keyed DELETE per row in id order
+// (the worker holds no UPDATE, so it cannot lock them first), each repeating the audience and the tenant: an announcement an admin has
+// meanwhile changed to everyone or to a plan is not this account's any more and stays.
+const (
+	qTenantAnnouncementIDs    = `SELECT id FROM ctrlz.announcements WHERE audience = 'tenant' AND tenant_id = $1 ORDER BY id`
+	qTenantAnnouncementDelete = `DELETE FROM ctrlz.announcements WHERE id = $1 AND audience = 'tenant' AND tenant_id = $2`
+)
+
+// TenantAnnouncementsPurge deletes the announcements addressed to the one tenant and returns how many went (p7-admin-ops 5.5). The caller
+// runs it after TenantPurge in the same transaction, and only when that deleted the tenant: a purge that a hold refuses keeps the rows, and
+// one that commits takes them with it. In the lock order announcements rank above what the purge holds (lockrank.RankAnnouncement).
+func (g GlobalTx) TenantAnnouncementsPurge(tenant uuid.UUID) (int, error) {
+	rows, err := g.tx.Query(g.ctx, qTenantAnnouncementIDs, tenant)
+	if err != nil {
+		return 0, sanitize(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return 0, sanitize(err)
+	}
+	n := 0
+	for _, id := range ids {
+		tag, err := g.tx.Exec(g.ctx, qTenantAnnouncementDelete, id, tenant)
+		if err != nil {
+			return n, sanitize(err)
+		}
+		n += int(tag.RowsAffected())
+	}
+	return n, nil
 }
 
 // ---------------------------------------------------------------------------

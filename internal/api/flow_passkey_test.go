@@ -462,7 +462,8 @@ func TestPasskey(t *testing.T) {
 		c.post("/auth/reauth/passkey/begin", nil).want(401, "passkey_invalid")
 		c.post("/account/passkeys/review", nil).want(204, "")
 		f.client().passkeyLogin(aKey).want(200, "")
-		if f.count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE action = 'passkey.review'`) != 2 { // the earlier reauth test cleared the flag once too
+		// One row: the confirmation of the earlier reauth test had no review to confirm and wrote none.
+		if f.count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE action = 'passkey.review'`) != 1 {
 			t.Fatal("no passkey.review row")
 		}
 	})

@@ -46,8 +46,8 @@ import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 // after each step. Done is local state: by then `/me` says the account is ready, and the page must not leave for
 // /overview before the admin has seen the last step.
 //
-// The one-time password lasts 24 hours (AUTH 10.1), and an admin has no recovery codes: `ctrlz-admin reset-password`
-// and `ctrlz-admin reset-totp` are the ways back, and both are named on the screens where the loss would be felt.
+// The one-time password lasts 24 hours (AUTH 10.1), and an admin has no recovery codes: `sudo ctrlz admin reset-password`
+// and `sudo ctrlz admin reset-totp` are the ways back, and both are named on the screens where the loss would be felt.
 
 /** `/me` is asked again inside a catch block, where a rejection would reach no one: the next render of the guard decides anyway. */
 async function refreshQuietly(queryClient: ReturnType<typeof useQueryClient>) {
@@ -209,7 +209,7 @@ function PasswordStep({onDone}: {onDone: () => void}) {
         <PasswordMeter password={next} rule={ADMIN_RULE} shortText={t("password.short")} />
       </div>
       <p className="text-muted text-xs">
-        {t.rich("setup.password.expiry", {command: "ctrlz-admin reset-password", cmd: (chunks) => <Tech>{chunks}</Tech>})}
+        {t.rich("setup.password.expiry", {command: "sudo ctrlz admin reset-password --user NAME", cmd: (chunks) => <Tech>{chunks}</Tech>})}
       </p>
       <FormError error={form.formError} onRetry={() => keepFocus(() => submit())} />
       <OfflineNotice />
@@ -369,7 +369,7 @@ function TotpStep({onDone, autoStart}: {onDone: () => void; autoStart: boolean})
         isDisabled={pending || (asked && !setup)}
         errorMessage={form.fieldMessage("totp_code")}
       />
-      <p className="text-muted text-xs">{t.rich("setup.totp.noRecovery", {command: "ctrlz-admin reset-totp", cmd: (chunks) => <Tech>{chunks}</Tech>})}</p>
+      <p className="text-muted text-xs">{t.rich("setup.totp.noRecovery", {command: "sudo ctrlz admin reset-totp --user NAME", cmd: (chunks) => <Tech>{chunks}</Tech>})}</p>
       <FormError error={form.formError} onRetry={() => keepFocus(() => submit())} />
       <OfflineNotice />
       <EditorActions submitLabel={t("setup.totp.submit")} isPending={pending} retryIn={form.retryIn} isDisabled={asked && !setup} />

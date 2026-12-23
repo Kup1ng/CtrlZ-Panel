@@ -5062,7 +5062,7 @@ type SmsGatewayRow struct {
 	LastErrorCode    *string    `json:"last_error_code,omitempty"`
 	LastOkAt         *time.Time `json:"last_ok_at,omitempty"`
 
-	// PendingConfirmation New credentials were saved and wait for the owner's confirmation at the console (`ctrlz-admin sms confirm`). They carry no code until then; `configured` and `hint` describe the active credentials.
+	// PendingConfirmation New credentials were saved and wait for the owner's confirmation at the console (`sudo ctrlz admin sms confirm`). They carry no code until then; `configured` and `hint` describe the active credentials.
 	PendingConfirmation *bool `json:"pending_confirmation,omitempty"`
 
 	// PendingFingerprint Names the pair that this PUT staged. Present only in the response to the PUT that staged credentials, never in a listing. The console's confirmation needs it, so only the session that staged a pair can have it confirmed; it reveals nothing of the credentials.

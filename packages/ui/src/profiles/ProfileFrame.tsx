@@ -26,6 +26,7 @@ import {ProfileFrameContext, type ProfileFrameValue} from "./ProfileFrameContext
 import {endpointHref} from "../endpoints/endpointRoutes.ts";
 import {PROFILE_TABS, profileHref, profileTabOf, switchProfileHref} from "./profileRoutes.ts";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
+import {useDisabledNow} from "./useDisabledNow.ts";
 
 // Spec p2 9.3, WF "Profiles" (the header of a profile). The layout of `/profiles/[id]/*`:
 //
@@ -95,7 +96,8 @@ function ProfileFrameBody({profile, children}: {profile: ProfileFrameValue["prof
     }
   }, [profile.id, profile.name, errorText]);
 
-  const subtitle = profile.disabled_until ? t("frame.disabledUntil", {when: format.dateTime(profile.disabled_until)}) : t("frame.subtitle", {when: format.relative(profile.updated_at)});
+  const disabled = useDisabledNow(profile.disabled_until);
+  const subtitle = disabled && profile.disabled_until ? t("frame.disabledUntil", {when: format.dateTime(profile.disabled_until)}) : t("frame.subtitle", {when: format.relative(profile.updated_at)});
   const switcherProfiles = (list.data ?? [{id: profile.id, name: profile.name}]).map((p) => ({id: p.id, name: p.name}));
 
   return (

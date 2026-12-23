@@ -12,7 +12,7 @@ import {memo, useEffect, useRef, type CSSProperties, type ReactNode, type Ref} f
 
 import type {Action} from "../../controls/threeState.ts";
 import {DenseRow} from "../../data/DenseRow.tsx";
-import {Tech} from "../../data/Tech.tsx";
+import {DomainEnd} from "../../data/DomainName.tsx";
 import {effectiveRuleAction, isGeoKind, parseAsn, parseGeo, recordsOf, ruleState} from "./rulesModel.ts";
 
 // One rule of the Rules list (spec p2 9.6, WF "Rules", T-179, T-190, T-191): the action's icon or the flag of its country, the domain, the action
@@ -55,7 +55,7 @@ export type RuleRowProps = {
   onConfirmDelete: (rule: Rule) => void;
 };
 
-/** What a rule is about, as words: its domain in `Tech`, or the Geo Rule said in a sentence. */
+/** What a rule is about, as words: its domain, or the Geo Rule said in a sentence. */
 function useRuleSubject(format: AppFormat) {
   const t = useTranslations("rules");
   return (rule: Rule): {node: ReactNode; text: string} => {
@@ -70,7 +70,7 @@ function useRuleSubject(format: AppFormat) {
       const text = t(`row.geo.${asn.negated ? "asnNot" : "asn"}`, {number: asn.number});
       return {text, node: text};
     }
-    return {text: rule.pattern, node: <Tech>{rule.pattern}</Tech>};
+    return {text: rule.pattern, node: <DomainEnd name={rule.pattern} />};
   };
 }
 

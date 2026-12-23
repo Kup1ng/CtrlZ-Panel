@@ -219,6 +219,27 @@ jobs:
       - name: Judge the images the stack ran
         run: sh .github/ci/images.sh after
 
+  # T-354: the steps of an upgrade and of a rollback on a real Compose stack, with a second image and an extra migration that the
+  # script makes. Beside the smoke and not in it: compose-upgrade.sh says why.
+  compose-upgrade:
+    name: compose upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Note the images of the runner
+        run: sh .github/ci/images.sh before
+      - name: Upgrade and rollback on a real stack
+        run: sh .github/ci/compose-upgrade.sh
+      - name: Judge the images the stack ran
+        run: sh .github/ci/images.sh after
+
   # The published history is only snapshots, so gitleaks reads the files of the checkout
   # with the repository's own .gitleaks.toml (publish.mjs only pushes a tree whose file is a reviewed
   # one) and with gitleaks:allow comments ignored. The history is scanned by the local run.
@@ -266,6 +287,23 @@ jobs:
           cache: false
       - name: The accepted corpus through the pinned Xray
         run: sh .github/ci/xray-corpus.sh
+
+  # T-158: the catalogue build at the size of D31, timed and measured. No container, and a runner of its own, because the test
+  # asserts a time and a peak of memory and anything beside it would be measured too.
+  catalog-scale:
+    name: catalog scale
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The catalogue build at the size of D31
+        run: sh .github/ci/catalog-scale.sh
 
   # P7 A4 (T-367, spec p7-admin-ops 13.8): the real scripts/client/ctrlz-linux.sh on six distributions, each in a systemd
   # container of its own (internal/clientdistro TestLinuxScriptOnADistribution, which the shards skip by design). One cell per
@@ -436,7 +474,7 @@ jobs:
   summary:
     name: summary
     if: ${{ !cancelled() }}
-    needs: [plan, static, tests, tests-lab, mutants, compose, scan, xray-corpus, distro, distro-install, helpers, web]
+    needs: [plan, static, tests, tests-lab, mutants, compose, compose-upgrade, scan, xray-corpus, catalog-scale, distro, distro-install, helpers, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -458,8 +496,10 @@ jobs:
           TESTS_LAB_RESULT: ${{ needs.tests-lab.result }}
           MUTANTS_RESULT: ${{ needs.mutants.result }}
           COMPOSE_RESULT: ${{ needs.compose.result }}
+          COMPOSE_UPGRADE_RESULT: ${{ needs.compose-upgrade.result }}
           SCAN_RESULT: ${{ needs.scan.result }}
           XRAY_CORPUS_RESULT: ${{ needs.xray-corpus.result }}
+          CATALOG_SCALE_RESULT: ${{ needs.catalog-scale.result }}
           DISTRO_RESULT: ${{ needs.distro.result }}
           DISTRO_INSTALL_RESULT: ${{ needs.distro-install.result }}
           HELPERS_RESULT: ${{ needs.helpers.result }}

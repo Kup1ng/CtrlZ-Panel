@@ -38,7 +38,7 @@ Then:
 ctrlz-admin keys declare-lost DOMAIN --key-number N --yes
 ```
 
-- For `sms_cred`, save the gateway credentials again and confirm them at the console. See [SMS gateways](/docs/tech/sms-gateways).
+- For `sms_cred`, save the gateway credentials again and confirm them with `sudo ctrlz admin sms confirm`. See [SMS gateways](/docs/tech/sms-gateways).
 - For `admin_totp`, reset the authenticator of each admin. See [First sign-in](/docs/tech/first-login).
 - For `user_totp`, record the loss with `ctrlz-admin keys declare-lost user_totp --key-number N --yes`, then, in the compose folder above, run `sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey declare-lost user_totp --key-number N --yes`. Users enrol their authenticator again.
 - For `otp_delivery` and `auth_mac`, make a new key. Live codes fail, and users ask for a new one.
@@ -61,7 +61,7 @@ The older key lines stay readable until you have re-encrypted the data and remov
 
 ## A lost admin password or authenticator \{#admin\}
 
-The reset runs at the server console and gives a one-time password. See [First sign-in](/docs/tech/first-login). If a stranger spent the login limit of an admin meanwhile, `ctrlz-admin unlock --user X` clears it. The commands are quoted in full on that page.
+The reset runs at the server console and gives a one-time password. See [First sign-in](/docs/tech/first-login). If a stranger spent the login limit of an admin meanwhile, `sudo ctrlz admin unlock --user X` clears it. The commands are quoted in full on that page.
 
 ## A lost or stolen panel server \{#server\}
 

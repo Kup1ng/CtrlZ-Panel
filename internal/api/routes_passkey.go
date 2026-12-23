@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -433,19 +434,32 @@ func (s *Server) RenamePasskey(ctx context.Context, req gen.RenamePasskeyRequest
 	}
 	var out gen.PasskeyRow
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
-		if ok, err := tx.PasskeyRename(p.UserID, req.Id, name); err != nil {
+		// The user's row first, so that the name read here is the name the write replaces.
+		if _, ok, err := tx.UserLock(p.UserID); err != nil {
 			return err
 		} else if !ok {
-			return httpx.NotFound()
+			return httpx.SessionExpired()
 		}
 		all, err := tx.PasskeysList(p.UserID)
 		if err != nil {
 			return err
 		}
-		for _, c := range all {
-			if c.ID == req.Id {
-				out = passkeyRow(c, inst.RPID)
-			}
+		i := slices.IndexFunc(all, func(c store.Credential) bool { return c.ID == req.Id })
+		if i < 0 {
+			return httpx.NotFound()
+		}
+		cred := all[i]
+		changed := cred.Name != name
+		cred.Name = name
+		out = passkeyRow(cred, inst.RPID)
+		// The name it already has is no change and leaves no row in the audit log.
+		if !changed {
+			return nil
+		}
+		if ok, err := tx.PasskeyRename(p.UserID, req.Id, name); err != nil {
+			return err
+		} else if !ok {
+			return httpx.NotFound()
 		}
 		return audit.Tenant(tx, p.UserID, httpx.ClientIPFrom(tx.Context()), audit.PasskeyRename{CredentialRowID: req.Id})
 	})
@@ -510,6 +524,25 @@ func (s *Server) ReviewPasskeys(ctx context.Context, _ gen.ReviewPasskeysRequest
 		return nil, apiError(err)
 	}
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
+		// The user's row first: a reset or a phone change that marks the passkeys for review waits, so the flag read is the flag
+		// cleared.
+		if _, ok, err := tx.UserLock(p.UserID); err != nil {
+			return err
+		} else if !ok {
+			return httpx.SessionExpired()
+		}
+		u, ok, err := tx.User(p.UserID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return httpx.SessionExpired()
+		}
+		// With no review asked there is nothing to confirm and no row to write. This is how a route that is part of a recovery,
+		// and so is charged to no day budget, cannot fill the audit log.
+		if u.PasskeyReviewAt == nil {
+			return nil
+		}
 		if err := tx.SetPasskeyReview(p.UserID, false); err != nil {
 			return err
 		}
@@ -560,12 +593,12 @@ func (s *Server) SetPasskeyEnforcement(ctx context.Context, req gen.SetPasskeyEn
 		} else if !ok {
 			return httpx.SessionExpired()
 		}
+		u, _, err := tx.User(p.UserID)
+		if err != nil {
+			return err
+		}
 		ev := session.EventEnforceDisable
 		if enable {
-			u, _, err := tx.User(p.UserID)
-			if err != nil {
-				return err
-			}
 			live, err := tx.PasskeyLiveCount(p.UserID, rpID)
 			if err != nil {
 				return err
@@ -589,6 +622,15 @@ func (s *Server) SetPasskeyEnforcement(ctx context.Context, req gen.SetPasskeyEn
 			return err
 		}
 		ended, cookies = out.Ended, issuedCookies(out)
+		// A repeat that moved neither the switch nor a pending lift and ended no session changed nothing, and leaves no row. It is
+		// the bound of a security action that no day budget may count (p1-auth 14.1).
+		moved := !u.EnforcePasskey
+		if !enable {
+			moved = u.EnforcePasskey
+		}
+		if !moved && u.EnforceLiftAt == nil && ended == 0 {
+			return nil
+		}
 		return audit.Tenant(tx, p.UserID, httpx.ClientIPFrom(tx.Context()), audit.PasskeyEnforce{Enabled: enable})
 	})
 	if err != nil {

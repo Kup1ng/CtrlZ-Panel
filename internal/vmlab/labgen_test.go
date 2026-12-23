@@ -144,6 +144,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	put(fileRotRefusals, "rotate-missing-option\t2\t0\t1\ninstall-without-host-key\t1\t0\t1\n")
 	// case, rc of `ctrlz-node upgrade unbound`, version before, after, answers, then imported, accepted, fetched, rolled.
 	put(fileUnbound, "upgrade\t0\t7\t8\t1\t1\t1\t1\t0\nrollback\t1\t8\t8\t1\t1\t1\t1\t1\n")
+	put(fileAdminTerm, "reset-term\t1\t1\t0\t0\t0\n")
 	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
 	put(fileAlerts, "update_failed\t2\nupdate_stale\t1\n")
 

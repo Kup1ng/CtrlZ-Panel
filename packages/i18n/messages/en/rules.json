@@ -689,6 +689,12 @@
     "allow": "Allow",
     "allowed": "{name} is allowed. A Bypass rule was added.",
     "noMessage": "No message",
+    "wholeName": "Show the whole name",
+    "shortenName": "Shorten the name",
+    "confirm": {
+      "title": "Allow this long name?",
+      "text": "A long name can start like a site you know and end somewhere else. Its end says whose it is."
+    },
     "unknownEndpoint": "An Endpoint that is gone",
     "unknownProfile": "A profile that is gone",
     "loading": "Loading requests",

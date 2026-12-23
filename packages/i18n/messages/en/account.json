@@ -280,9 +280,14 @@
       "updated": "Updated"
     },
     "dbip": "IP locations (country, city and network) come from <link>DB-IP.com</link> (DB-IP Lite), under the CC BY 4.0 licence.",
+    "logos": {
+      "title": "Service logos",
+      "text": "A logo beside a service name is the trademark of its owner. It only shows which service the name means, and implies no partnership or endorsement. The drawings come from Simple Icons (the collection is under CC0 1.0), each without its title element.",
+      "ownTerms": "owner's own terms"
+    },
     "link": {
       "title": "Data sources",
-      "text": "Where the lists and the location data come from, and their licences.",
+      "text": "Where the lists, the location data and the service logos come from, and their licences.",
       "open": "Open"
     }
   },

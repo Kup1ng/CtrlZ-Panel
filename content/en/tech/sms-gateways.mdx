@@ -16,25 +16,18 @@ The panel server's outgoing address must be on each gateway's list of allowed ad
 
 ## Credentials need the console \{#credentials\}
 
-Credentials that you save on the Gateways tab are sealed, never shown again, and stay pending. A pending pair carries no login code. Someone who takes over an admin session can stage credentials, but cannot make a single login code travel to them. The owner confirms them at the server console, with the admin tool in the admin container of the panel.
-
-The tool `ctrlz-admin` is not on the host. In a bash shell on the panel server, this makes a `ctrlz-admin` command that runs it in the admin container. Every `ctrlz-admin` line on this page is typed after it.
-
-```
-cd /opt/ctrlz/current/deploy/compose
-ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
-```
+Credentials that you save on the Gateways tab are sealed, never shown again, and stay pending. A pending pair carries no login code. Someone who takes over an admin session can stage credentials, but cannot make a single login code travel to them. The owner confirms them at the server console, with the host tool. Each command below runs the admin tool in a one-off admin container of the release, as root, on the panel server.
 
 When you save, the answer holds a fingerprint. It is shown once. Keep it: the confirm command needs it.
 
 ```
-ctrlz-admin sms pending
-ctrlz-admin sms confirm <provider> --hint H --fingerprint F
-ctrlz-admin sms discard <provider>
+sudo ctrlz admin sms pending
+sudo ctrlz admin sms confirm <provider> --hint H --fingerprint F
+sudo ctrlz admin sms discard <provider>
 ```
 
 - `<provider>` is `sms_ir` or `melipayamak`.
-- `pending` lists what waits, by provider and hint. It never shows the credentials.
+- `pending` lists what waits, by provider and hint. It never shows the credentials. Under each pair it prints a `confirm` line to paste, with the hint in single quotes, and only when the hint is plain printable text. If the hint holds a control or invisible character, the line is not printed, and `sudo ctrlz admin sms confirm` refuses such a hint: if you saved that pair yourself, discard it and enter the credentials again.
 - `confirm` makes them the active credentials. `--hint` is the hint that `pending` shows, and `--fingerprint` is the F that the save returned. If you did not save them yourself, discard them instead.
 - `discard` drops them. The panel refuses a new pair for a provider while one waits. If you lost the fingerprint, discard and save again.
 
@@ -54,12 +47,16 @@ If a key of the `sms_cred` domain is lost, the saved credentials sealed under it
 
 1. Record the loss and make a new key. See [Rotating keys](/docs/tech/key-rotation).
 2. Save the gateway credentials again on the Gateways tab, and keep the fingerprint.
-3. Run `sms pending` and `sms confirm` as above.
+3. Run `sudo ctrlz admin sms pending` and `sudo ctrlz admin sms confirm` as above.
 4. Move what is left to the newest key with `rekey`.
 
 </Steps>
 
+These two commands do not give out a password, so they run in the admin container that is already up. In a bash shell on the panel server, this makes a `ctrlz-admin` command that runs there:
+
 ```
+cd /opt/ctrlz/current/deploy/compose
+ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
 ctrlz-admin keys declare-lost sms_cred --key-number N --yes
 ctrlz-admin rekey sms_cred
 ```

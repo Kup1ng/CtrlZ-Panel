@@ -215,6 +215,7 @@ named_constraints:
   - {table: nodes, name: nodes_free_advertised_ip_form, contains: "'2002::/16'::inet"}
   - {table: nodes, name: nodes_free_bind_ip_form, contains: "'2002::/16'::inet"}
   - {table: nodes, name: nodes_free_pair, contains: "(free_bind_ip IS NULL) = (free_advertised_ip IS NULL)"}
+  - {table: nodes, name: nodes_panel_source_ip_form, contains: "'2002::/16'::inet"}
   - {table: node_upstreams, name: node_upstreams_udp_address, contains: "upstream_udp_ip(address) IS NOT NULL"}
   - {table: node_upstreams, name: node_upstreams_embedded_ip, contains: "'2002::/16'::inet"}
   - {table: free_dns_settings, name: free_dns_settings_qps_range, contains: "CHECK (((qps >= 1) AND (qps <= 50000)))"}

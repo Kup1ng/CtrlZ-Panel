@@ -57,6 +57,9 @@ const PRESS_WINDOW_MS = 24 * 60 * 60 * 1000;
  * The claims that would prove a range: this Endpoint's `active` claims from a press of its link (`source = link`, a /32) that lie inside the range and were proven
  * less than 24 hours ago (6.5). The page sees only this account's claims, so it is a hint: the function decides, and an answer `ip_not_proven` is what the admin meets
  * when the hint was wrong. A range claim, another Endpoint's claim and an old press are not counted.
+ *
+ * `now` is the server's time as near as the page knows it, because `proven_at` is the server's. There is no lower bound on the age: a press that reads as later
+ * than `now` is one made after the clock was read (or while the offset is off by a little), never one that did not happen.
  */
 export function recentPresses(view: Pick<TenantView, "claims">, endpointId: string, cidr: string, now: number = Date.now()): AdminIpClaim[] {
   const range = parseRange(cidr);
@@ -67,8 +70,7 @@ export function recentPresses(view: Pick<TenantView, "claims">, endpointId: stri
     const inside = parseRange(c.cidr);
     if (!inside.ok || inside.bits !== 32) return false;
     if (((inside.address & mask) >>> 0) !== (range.address >>> 0)) return false;
-    const age = now - Date.parse(c.proven_at);
-    return age >= 0 && age < PRESS_WINDOW_MS;
+    return now - Date.parse(c.proven_at) < PRESS_WINDOW_MS;
   });
 }
 

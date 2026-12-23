@@ -16426,7 +16426,7 @@ mutants:
           			}
           			for _, r := range sealed {
           				if r.Pending && r.Provider == provider && !opensWith(sms.OpenCredentials(t.Keys, r.ID, r.Provider, r.CT)) {
-          					return errors.New("the pending credentials do not open with the key ring of this container (a key was lost or replaced): run `ctrlz-admin sms discard` for this provider and enter the credentials again")
+          					return errors.New("the pending credentials do not open with the key ring of this container (a key was lost or replaced): run `sudo ctrlz admin sms discard PROVIDER` for this provider and enter the credentials again")
           				}
           			}
           			id, ok, err := g.SMSGatewayConfirmCredentials(provider, *hint, fp)

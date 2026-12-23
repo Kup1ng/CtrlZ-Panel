@@ -233,7 +233,7 @@ table node_upstreams INSERT
 table node_upstreams SELECT
 table node_upstreams UPDATE
 table nodes DELETE
-table nodes INSERT (applied_seq, cert_serial, created_at, dns_advertised_ip, dns_bind_ip, free_advertised_ip, free_bind_ip, id, last_heartbeat_at, name, prev_cert_serial, proxy_advertised_ip, proxy_bind_ip, proxy_blocked, resolve_mode, slot, spki_sha256, updated_at, version_info)
+table nodes INSERT (applied_seq, cert_serial, created_at, dns_advertised_ip, dns_bind_ip, free_advertised_ip, free_bind_ip, id, last_heartbeat_at, name, panel_source_ip, prev_cert_serial, proxy_advertised_ip, proxy_bind_ip, proxy_blocked, resolve_mode, slot, spki_sha256, updated_at, version_info)
 table nodes SELECT
 table nodes UPDATE (dns_advertised_ip, dns_bind_ip, free_advertised_ip, free_bind_ip, name, proxy_advertised_ip, proxy_bind_ip, proxy_blocked, resolve_mode, status, xray_rev)
 table notifications INSERT

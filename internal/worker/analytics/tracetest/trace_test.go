@@ -56,7 +56,6 @@ func allowedTraces() map[string]string {
 	return map[string]string{
 		"analytics_purges": "the record of a removal outlives the tenant on purpose (no foreign key, 0108): a random id and a time, kept until 30 days after the removal is done",
 		"account_erasures": "the record of an erasure outlives the tenant on purpose (no foreign key, 0139): a random id and times, and the way it was asked for; the purge needs it to exist, and 5.5 keeps it as the proof that the erasure happened",
-		"announcements":    "an announcement an admin wrote to this tenant alone: the admin's own text and a random tenant id, no phone and no token; 7.4 allows the rows the admin side wrote that hold random ids only",
 		"sms_counters":     "the anti-abuse counter of the SMS caps, keyed by the phone itself (and phone|trusted): no tenant column, no link to the account, read by the issue function only, and swept two Tehran days after its day (a trigger refuses an earlier delete, 0034 and 0053). Deleting it with the account would let a delete and a new registration reset the per-phone cap (T314C-r1-1, 3)",
 	}
 }
@@ -150,6 +149,10 @@ func (r *rig) node() *quarantine.State {
 // registered through and the security notices (kind 'notice') in the outbox are written here: one to the phone of the user, and one to a
 // phone the user no longer has, which only the id of the tenant's notification ties to it (T314-r2-4). Without them the value-column checks
 // below would pass for want of a row, which is how the invite and outbox traces stayed unseen (T314-r1-1, -2, -5; r2-1, -2, -6).
+// Beside the accepted invite each phone has the four rows that name no account: one revoked by "Make a new link", one that ran out, one
+// that was never used because the admin made the account directly, and one that still opens and was made after the account (made while
+// the number was free, before the account took it by a change of phone). The scan below finds the phone in any of them that stays
+// (ADMIN-API-2); the rows of the other tenant must all stay.
 func (r *rig) seedTraces() {
 	r.t.Helper()
 	conn := r.super()
@@ -159,6 +162,13 @@ func (r *rig) seedTraces() {
 		}
 		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.invites (token_hash, phone_e164, expires_at, accepted_tenant_id, used_at)
 			VALUES (sha256(convert_to('t314-invite-' || $3::text, 'UTF8')), $1, now() + interval '30 days', $2, now())`, ids.Phone, ids.Tenant, fmt.Sprint(ids.Index)); err != nil {
+			r.t.Fatal(err)
+		}
+		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.invites (token_hash, phone_e164, created_at, expires_at, revoked_at)
+			SELECT sha256(convert_to('perase-' || v.label || '-' || $3::text, 'UTF8')), $1, t.created_at + v.made, now() + v.ends, v.revoked
+			FROM ctrlz.tenants t, (VALUES ('renewed', interval '-1 hour', interval '30 days', now()), ('expired', interval '-1 hour', interval '-1 minute', NULL),
+				('unused', interval '-1 hour', interval '30 days', NULL), ('later', interval '1 second', interval '30 days', NULL)) AS v(label, made, ends, revoked)
+			WHERE t.id = $2`, ids.Phone, ids.Tenant, fmt.Sprint(ids.Index)); err != nil {
 			r.t.Fatal(err)
 		}
 		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale) VALUES ('notice', $1, 'notice_passkey', 'fa')`, ids.Phone); err != nil {
@@ -893,6 +903,12 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_counters WHERE scope = 'phone' AND (key = $1 OR key = $1 || '|trusted')`, []any{kept.Phone}, &keptCounters)
 	if goneCounters != 2 || keptCounters != 2 {
 		t.Errorf("per-phone SMS counters: the deleted tenant's phone has %d and the other's %d (want 2 and 2): the purge reached a table the allowance leaves alone", goneCounters, keptCounters)
+	}
+	var goneInvites, keptInvites int
+	env.Scan(t, `SELECT count(*) FROM ctrlz.invites WHERE phone_e164 = $1`, []any{gone.Phone}, &goneInvites)
+	env.Scan(t, `SELECT count(*) FROM ctrlz.invites WHERE phone_e164 = $1`, []any{kept.Phone}, &keptInvites)
+	if goneInvites != 0 || keptInvites != 5 {
+		t.Errorf("invites: the deleted tenant's phone is in %d (want 0) and the other tenant's in %d (want 5)", goneInvites, keptInvites)
 	}
 	if keptOutbox != 2 || goneOutbox != 0 || goneOldPhone != 0 {
 		t.Errorf("notices in the outbox: the other tenant has %d (want 2), the deleted tenant's phone has %d and its old phone %d (want 0 and 0)", keptOutbox, goneOutbox, goneOldPhone)

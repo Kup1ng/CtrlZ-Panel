@@ -1,572 +1,2487 @@
 [
   {
-    "slug": "abdownloadmanager",
-    "source": "simple-icons@16.38.1 abdownloadmanager",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://abdownloadmanager.com"
+    "slug": "1password",
+    "title": "1Password",
+    "source": "simple-icons@16.38.1 1password",
+    "licence": "CC0-1.0 for the drawing; trademark of 1Password",
+    "licenceUrlAsText": "https://1password.com/press"
   },
   {
-    "slug": "activitypub",
-    "source": "simple-icons@16.38.1 activitypub",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://activitypub.rocks"
+    "slug": "2k",
+    "title": "2K",
+    "source": "simple-icons@16.38.1 2k",
+    "licence": "CC0-1.0 for the drawing; trademark of 2K",
+    "licenceUrlAsText": "https://support.2k.com/hc/en-us/articles/203972113-Digital-Copies-of-2K-Manuals"
   },
   {
-    "slug": "ada",
-    "source": "simple-icons@16.38.1 ada",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://blog.adacore.com/our-contribution-to-the-ada-logo-discussion"
+    "slug": "4chan",
+    "title": "4chan",
+    "source": "simple-icons@16.38.1 4chan",
+    "licence": "CC0-1.0 for the drawing; trademark of 4chan",
+    "licenceUrlAsText": "https://www.4chan.org"
   },
   {
-    "slug": "aiohttp",
-    "source": "simple-icons@16.38.1 aiohttp",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://github.com/aio-libs/aiohttp/blob/fb5fe72b1bca3b899af579d376f5fe45745410e4/docs/aiohttp-plain.svg"
+    "slug": "9gag",
+    "title": "9GAG",
+    "source": "simple-icons@16.38.1 9gag",
+    "licence": "CC0-1.0 for the drawing; trademark of 9GAG",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:9gag_logo.svg"
   },
   {
-    "slug": "airbrake",
-    "source": "simple-icons@16.38.1 airbrake",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://github.com/airbrake/slate/blob/c116f2968bcf4dfda126511de0a2d0f0dc8b6a8e/source/images/logo.svg"
+    "slug": "accuweather",
+    "title": "AccuWeather",
+    "source": "simple-icons@16.38.1 accuweather",
+    "licence": "CC0-1.0 for the drawing; trademark of AccuWeather",
+    "licenceUrlAsText": "https://accuweather.com"
   },
   {
-    "slug": "ajv",
-    "source": "simple-icons@16.38.1 ajv",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/ajv-validator/ajv/blob/95b15b683dfb60f63c5129b0426629b968d53af8/docs/.vuepress/public/img/ajv.svg"
+    "slug": "activision",
+    "title": "Activision",
+    "source": "simple-icons@16.38.1 activision",
+    "licence": "CC0-1.0 for the drawing; trademark of Activision",
+    "licenceUrlAsText": "https://www.activision.com"
   },
   {
-    "slug": "alacritty",
-    "source": "simple-icons@16.38.1 alacritty",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://github.com/alacritty/alacritty/blob/6d8db6b9dfadd6164c4be7a053f25db8ef6b7998/extra/logo/alacritty-simple.svg"
+    "slug": "addydotio",
+    "title": "addy.io",
+    "source": "simple-icons@16.38.1 addydotio",
+    "licence": "CC0-1.0 for the drawing; trademark of addy.io",
+    "licenceUrlAsText": "https://addy.io/brand"
   },
   {
-    "slug": "apache",
-    "source": "simple-icons@16.38.1 apache",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "adguard",
+    "title": "AdGuard",
+    "source": "simple-icons@16.38.1 adguard",
+    "licence": "CC0-1.0 for the drawing; trademark of AdGuard",
+    "licenceUrlAsText": "https://adguard.com/en/media-materials.html"
   },
   {
-    "slug": "apacheairflow",
-    "source": "simple-icons@16.38.1 apacheairflow",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "adp",
+    "title": "ADP",
+    "source": "simple-icons@16.38.1 adp",
+    "licence": "CC0-1.0 for the drawing; trademark of ADP",
+    "licenceUrlAsText": "https://www.adp.com/legal.aspx"
   },
   {
-    "slug": "apacheant",
-    "source": "simple-icons@16.38.1 apacheant",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "afterpay",
+    "title": "Afterpay",
+    "source": "simple-icons@16.38.1 afterpay",
+    "licence": "CC0-1.0 for the drawing; trademark of Afterpay",
+    "licenceUrlAsText": "https://www.afterpay.com/en-AU/business/resources/marketing/brand-tools/brand-guidelines"
   },
   {
-    "slug": "apachearrow",
-    "source": "simple-icons@16.38.1 apachearrow",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "airbnb",
+    "title": "Airbnb",
+    "source": "simple-icons@16.38.1 airbnb",
+    "licence": "CC0-1.0 for the drawing; trademark of Airbnb",
+    "licenceUrlAsText": "https://www.airbnb.com"
   },
   {
-    "slug": "apacheavro",
-    "source": "simple-icons@16.38.1 apacheavro",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "akamai",
+    "title": "Akamai",
+    "source": "simple-icons@16.38.1 akamai",
+    "licence": "CC0-1.0 for the drawing; trademark of Akamai",
+    "licenceUrlAsText": "https://www.akamai.com"
   },
   {
-    "slug": "apachecassandra",
-    "source": "simple-icons@16.38.1 apachecassandra",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "algolia",
+    "title": "Algolia",
+    "source": "simple-icons@16.38.1 algolia",
+    "licence": "CC0-1.0 for the drawing; trademark of Algolia",
+    "licenceUrlAsText": "https://algolia.frontify.com/d/1AZwVNcFZiu7/style-guide"
   },
   {
-    "slug": "apachecloudstack",
-    "source": "simple-icons@16.38.1 apachecloudstack",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "alibabacloud",
+    "title": "Alibaba Cloud",
+    "source": "simple-icons@16.38.1 alibabacloud",
+    "licence": "CC0-1.0 for the drawing; trademark of Alibaba Cloud",
+    "licenceUrlAsText": "https://www.alibabagroup.com/en/ir/reports"
   },
   {
-    "slug": "apachecordova",
-    "source": "simple-icons@16.38.1 apachecordova",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "alibabadotcom",
+    "title": "Alibaba.com",
+    "source": "simple-icons@16.38.1 alibabadotcom",
+    "licence": "CC0-1.0 for the drawing; trademark of Alibaba.com",
+    "licenceUrlAsText": "https://www.alibabagroup.com/en/ir/reports"
   },
   {
-    "slug": "apachecouchdb",
-    "source": "simple-icons@16.38.1 apachecouchdb",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "aliexpress",
+    "title": "AliExpress",
+    "source": "simple-icons@16.38.1 aliexpress",
+    "licence": "CC0-1.0 for the drawing; trademark of AliExpress",
+    "licenceUrlAsText": "https://www.alibabagroup.com/en/ir/reports"
   },
   {
-    "slug": "apachedolphinscheduler",
-    "source": "simple-icons@16.38.1 apachedolphinscheduler",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "alipay",
+    "title": "Alipay",
+    "source": "simple-icons@16.38.1 alipay",
+    "licence": "CC0-1.0 for the drawing; trademark of Alipay",
+    "licenceUrlAsText": "https://global.alipay.com/docs/ac/website_hk/design"
   },
   {
-    "slug": "apachedoris",
-    "source": "simple-icons@16.38.1 apachedoris",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "americanexpress",
+    "title": "American Express",
+    "source": "simple-icons@16.38.1 americanexpress",
+    "licence": "CC0-1.0 for the drawing; trademark of American Express",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:American_Express_logo_(2018).svg"
   },
   {
-    "slug": "apachedruid",
-    "source": "simple-icons@16.38.1 apachedruid",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "amp",
+    "title": "AMP",
+    "source": "simple-icons@16.38.1 amp",
+    "licence": "CC0-1.0 for the drawing; trademark of AMP",
+    "licenceUrlAsText": "https://amp.dev"
   },
   {
-    "slug": "apacheecharts",
-    "source": "simple-icons@16.38.1 apacheecharts",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apacheflink",
-    "source": "simple-icons@16.38.1 apacheflink",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachefreemarker",
-    "source": "simple-icons@16.38.1 apachefreemarker",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachegroovy",
-    "source": "simple-icons@16.38.1 apachegroovy",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apacheguacamole",
-    "source": "simple-icons@16.38.1 apacheguacamole",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://apache.org/logos"
-  },
-  {
-    "slug": "apachehadoop",
-    "source": "simple-icons@16.38.1 apachehadoop",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachehbase",
-    "source": "simple-icons@16.38.1 apachehbase",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachehive",
-    "source": "simple-icons@16.38.1 apachehive",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachejmeter",
-    "source": "simple-icons@16.38.1 apachejmeter",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachekafka",
-    "source": "simple-icons@16.38.1 apachekafka",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachekylin",
-    "source": "simple-icons@16.38.1 apachekylin",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachelucene",
-    "source": "simple-icons@16.38.1 apachelucene",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachemaven",
-    "source": "simple-icons@16.38.1 apachemaven",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachenetbeanside",
-    "source": "simple-icons@16.38.1 apachenetbeanside",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
-  },
-  {
-    "slug": "apachenifi",
-    "source": "simple-icons@16.38.1 apachenifi",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "anydesk",
+    "title": "AnyDesk",
+    "source": "simple-icons@16.38.1 anydesk",
+    "licence": "CC0-1.0 for the drawing; trademark of AnyDesk",
+    "licenceUrlAsText": "https://anydesk.com"
   },
   {
     "slug": "apacheopenoffice",
+    "title": "Apache OpenOffice",
     "source": "simple-icons@16.38.1 apacheopenoffice",
     "licence": "Apache-2.0",
     "licenceUrlAsText": "https://www.apache.org/foundation/marks"
   },
   {
-    "slug": "apacheparquet",
-    "source": "simple-icons@16.38.1 apacheparquet",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "aparat",
+    "title": "Aparat",
+    "source": "simple-icons@16.38.1 aparat",
+    "licence": "CC0-1.0 for the drawing; trademark of Aparat",
+    "licenceUrlAsText": "https://www.aparat.com/logo"
   },
   {
-    "slug": "apachepdfbox",
-    "source": "simple-icons@16.38.1 apachepdfbox",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "apple",
+    "title": "Apple",
+    "source": "simple-icons@16.38.1 apple",
+    "licence": "CC0-1.0 for the drawing; trademark of Apple",
+    "licenceUrlAsText": "https://www.apple.com"
   },
   {
-    "slug": "apachepulsar",
-    "source": "simple-icons@16.38.1 apachepulsar",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "applemusic",
+    "title": "Apple Music",
+    "source": "simple-icons@16.38.1 applemusic",
+    "licence": "CC0-1.0 for the drawing; trademark of Apple Music",
+    "licenceUrlAsText": "https://www.apple.com/itunes/marketing-on-music/identity-guidelines.html#apple-music-icon"
   },
   {
-    "slug": "apacherocketmq",
-    "source": "simple-icons@16.38.1 apacherocketmq",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "appletv",
+    "title": "Apple TV",
+    "source": "simple-icons@16.38.1 appletv",
+    "licence": "CC0-1.0 for the drawing; trademark of Apple TV",
+    "licenceUrlAsText": "https://en.wikipedia.org/wiki/File:Apple_TV_(logo).svg"
   },
   {
-    "slug": "apachesolr",
-    "source": "simple-icons@16.38.1 apachesolr",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "arlo",
+    "title": "Arlo",
+    "source": "simple-icons@16.38.1 arlo",
+    "licence": "CC0-1.0 for the drawing; trademark of Arlo",
+    "licenceUrlAsText": "https://www.arlo.com"
   },
   {
-    "slug": "apachespark",
-    "source": "simple-icons@16.38.1 apachespark",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "arstechnica",
+    "title": "Ars Technica",
+    "source": "simple-icons@16.38.1 arstechnica",
+    "licence": "CC0-1.0 for the drawing; trademark of Ars Technica",
+    "licenceUrlAsText": "https://arstechnica.com"
   },
   {
-    "slug": "apachestorm",
-    "source": "simple-icons@16.38.1 apachestorm",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "asana",
+    "title": "Asana",
+    "source": "simple-icons@16.38.1 asana",
+    "licence": "CC0-1.0 for the drawing; trademark of Asana",
+    "licenceUrlAsText": "https://asana.com/brand"
   },
   {
-    "slug": "apachesuperset",
-    "source": "simple-icons@16.38.1 apachesuperset",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks/"
+    "slug": "asus",
+    "title": "ASUS",
+    "source": "simple-icons@16.38.1 asus",
+    "licence": "CC0-1.0 for the drawing; trademark of ASUS",
+    "licenceUrlAsText": "https://www.asus.com"
   },
   {
-    "slug": "apachetomcat",
-    "source": "simple-icons@16.38.1 apachetomcat",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+    "slug": "atandt",
+    "title": "AT&T",
+    "source": "simple-icons@16.38.1 atandt",
+    "licence": "CC0-1.0 for the drawing; trademark of AT&T",
+    "licenceUrlAsText": "https://www.att.com"
   },
   {
-    "slug": "aspire",
-    "source": "simple-icons@16.38.1 aspire",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://github.com/microsoft/aspire-brand/tree/main/logo/developer-tools#developer-icon-usage-permission"
+    "slug": "atlassian",
+    "title": "Atlassian",
+    "source": "simple-icons@16.38.1 atlassian",
+    "licence": "CC0-1.0 for the drawing; trademark of Atlassian",
+    "licenceUrlAsText": "https://atlassian.design/foundations/logos"
   },
   {
-    "slug": "authelia",
-    "source": "simple-icons@16.38.1 authelia",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.authelia.com/reference/guides/branding"
+    "slug": "audible",
+    "title": "Audible",
+    "source": "simple-icons@16.38.1 audible",
+    "licence": "CC0-1.0 for the drawing; trademark of Audible",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Audible_logo.svg"
   },
   {
-    "slug": "backbonedotjs",
-    "source": "simple-icons@16.38.1 backbonedotjs",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Backbone.js_logo.svg"
+    "slug": "autodesk",
+    "title": "Autodesk",
+    "source": "simple-icons@16.38.1 autodesk",
+    "licence": "CC0-1.0 for the drawing; trademark of Autodesk",
+    "licenceUrlAsText": "https://brand.autodesk.com/brand-system/logo"
   },
   {
-    "slug": "bootstrap",
-    "source": "simple-icons@16.38.1 bootstrap",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://getbootstrap.com/docs/5.3/about/brand"
+    "slug": "avast",
+    "title": "Avast",
+    "source": "simple-icons@16.38.1 avast",
+    "licence": "CC0-1.0 for the drawing; trademark of Avast",
+    "licenceUrlAsText": "https://press.avast.com/media-materials#logos-and-brand-guidelines"
   },
   {
-    "slug": "cheerio",
-    "source": "simple-icons@16.38.1 cheerio",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/cheeriojs/cheerio/blob/60b538772c34f2dd93e9c62e410b2751d0a69ff3/website/static/img/orange-c.svg"
+    "slug": "avira",
+    "title": "Avira",
+    "source": "simple-icons@16.38.1 avira",
+    "licence": "CC0-1.0 for the drawing; trademark of Avira",
+    "licenceUrlAsText": "https://www.avira.com/en/media-library"
   },
   {
-    "slug": "codeberg",
-    "source": "simple-icons@16.38.1 codeberg",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://codeberg.org/Codeberg/Design"
+    "slug": "backblaze",
+    "title": "Backblaze",
+    "source": "simple-icons@16.38.1 backblaze",
+    "licence": "CC0-1.0 for the drawing; trademark of Backblaze",
+    "licenceUrlAsText": "https://www.backblaze.com/company/news.html"
   },
   {
-    "slug": "conventionalcommits",
-    "source": "simple-icons@16.38.1 conventionalcommits",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://www.conventionalcommits.org"
+    "slug": "badoo",
+    "title": "Badoo",
+    "source": "simple-icons@16.38.1 badoo",
+    "licence": "CC0-1.0 for the drawing; trademark of Badoo",
+    "licenceUrlAsText": "https://badoo.com"
   },
   {
-    "slug": "deno",
-    "source": "simple-icons@16.38.1 deno",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://deno.com/brand"
+    "slug": "baidu",
+    "title": "Baidu",
+    "source": "simple-icons@16.38.1 baidu",
+    "licence": "CC0-1.0 for the drawing; trademark of Baidu",
+    "licenceUrlAsText": "https://www.baidu.com"
   },
   {
-    "slug": "dependencycheck",
-    "source": "simple-icons@16.38.1 dependencycheck",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://github.com/jeremylong/DependencyCheck/blob/8ee82149179c6faeca78727e57039e987c387e26/src/site/resources/images/logo.svg"
+    "slug": "bankofamerica",
+    "title": "Bank of America",
+    "source": "simple-icons@16.38.1 bankofamerica",
+    "licence": "CC0-1.0 for the drawing; trademark of Bank of America",
+    "licenceUrlAsText": "https://www.bankofamerica.com"
   },
   {
-    "slug": "dotnet",
-    "source": "simple-icons@16.38.1 dotnet",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://github.com/dotnet/brand/blob/c7d0f51b8ec59531332d05fb27a5b758a7a3d689/dotnet-styleGuide-2024.pdf"
+    "slug": "barclays",
+    "title": "Barclays",
+    "source": "simple-icons@16.38.1 barclays",
+    "licence": "CC0-1.0 for the drawing; trademark of Barclays",
+    "licenceUrlAsText": "https://home.barclays"
   },
   {
-    "slug": "fluentd",
-    "source": "simple-icons@16.38.1 fluentd",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://docs.fluentd.org/quickstart/logo"
+    "slug": "battledotnet",
+    "title": "Battle.net",
+    "source": "simple-icons@16.38.1 battledotnet",
+    "licence": "CC0-1.0 for the drawing; trademark of Battle.net",
+    "licenceUrlAsText": "https://battle.net"
   },
   {
-    "slug": "githubcopilot",
-    "source": "simple-icons@16.38.1 githubcopilot",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://primer.style/foundations/icons/copilot-24"
+    "slug": "behance",
+    "title": "Behance",
+    "source": "simple-icons@16.38.1 behance",
+    "licence": "CC0-1.0 for the drawing; trademark of Behance",
+    "licenceUrlAsText": "https://www.behance.net"
   },
   {
-    "slug": "gleam",
-    "source": "simple-icons@16.38.1 gleam",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://gleam.run/branding"
+    "slug": "bereal",
+    "title": "BeReal",
+    "source": "simple-icons@16.38.1 bereal",
+    "licence": "CC0-1.0 for the drawing; trademark of BeReal",
+    "licenceUrlAsText": "https://bereal.com"
   },
   {
-    "slug": "gnubash",
-    "source": "simple-icons@16.38.1 gnubash",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/odb/official-bash-logo"
+    "slug": "bigcommerce",
+    "title": "BigCommerce",
+    "source": "simple-icons@16.38.1 bigcommerce",
+    "licence": "CC0-1.0 for the drawing; trademark of BigCommerce",
+    "licenceUrlAsText": "https://www.elastic.co/legal/trademarks"
   },
   {
-    "slug": "gnusocial",
-    "source": "simple-icons@16.38.1 gnusocial",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://www.gnu.org/graphics/social.html"
+    "slug": "bilibili",
+    "title": "Bilibili",
+    "source": "simple-icons@16.38.1 bilibili",
+    "licence": "CC0-1.0 for the drawing; trademark of Bilibili",
+    "licenceUrlAsText": "https://www.bilibili.com"
   },
   {
-    "slug": "gradleplaypublisher",
-    "source": "simple-icons@16.38.1 gradleplaypublisher",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/Triple-T/gradle-play-publisher/blob/df4eadf1ca6b5bad50e21be0b21816722ed50342/assets/logo.svg"
+    "slug": "binance",
+    "title": "Binance",
+    "source": "simple-icons@16.38.1 binance",
+    "licence": "CC0-1.0 for the drawing; trademark of Binance",
+    "licenceUrlAsText": "https://binance.com"
   },
   {
-    "slug": "gulp",
-    "source": "simple-icons@16.38.1 gulp",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://github.com/gulpjs/artwork"
+    "slug": "bitcoin",
+    "title": "Bitcoin",
+    "source": "simple-icons@16.38.1 bitcoin",
+    "licence": "CC0-1.0 for the drawing; trademark of Bitcoin",
+    "licenceUrlAsText": "https://bitcoin.org"
   },
   {
-    "slug": "hashcat",
-    "source": "simple-icons@16.38.1 hashcat",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://hashcat.net/s/i/hashcat-icon.png"
+    "slug": "bitdefender",
+    "title": "Bitdefender",
+    "source": "simple-icons@16.38.1 bitdefender",
+    "licence": "CC0-1.0 for the drawing; trademark of Bitdefender",
+    "licenceUrlAsText": "https://brand.bitdefender.com"
   },
   {
-    "slug": "haveibeenpwned",
-    "source": "simple-icons@16.38.1 haveibeenpwned",
-    "licence": "BSD-3-Clause",
-    "licenceUrlAsText": "https://github.com/HaveIBeenPwned/Branding/blob/d5a5d3c252a461c6c7e2ae60942fc80e50d2755d/Logos/Icon/Icon.svg"
+    "slug": "bitwarden",
+    "title": "Bitwarden",
+    "source": "simple-icons@16.38.1 bitwarden",
+    "licence": "CC0-1.0 for the drawing; trademark of Bitwarden",
+    "licenceUrlAsText": "https://bitwarden.com/brand"
   },
   {
-    "slug": "iconify",
-    "source": "simple-icons@16.38.1 iconify",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://iconify.design"
+    "slug": "bluesky",
+    "title": "Bluesky",
+    "source": "simple-icons@16.38.1 bluesky",
+    "licence": "CC0-1.0 for the drawing; trademark of Bluesky",
+    "licenceUrlAsText": "https://bsky.social/about/blog/press-faq"
   },
   {
-    "slug": "javascript",
-    "source": "simple-icons@16.38.1 javascript",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/voodootikigod/logo.js/blob/1544bdeed6d618a6cfe4f0650d04ab8d9cfa76d9/js.svg"
+    "slug": "bookingdotcom",
+    "title": "Booking.com",
+    "source": "simple-icons@16.38.1 bookingdotcom",
+    "licence": "CC0-1.0 for the drawing; trademark of Booking.com",
+    "licenceUrlAsText": "https://www.bookingholdings.com/media-room"
   },
   {
-    "slug": "jhipster",
-    "source": "simple-icons@16.38.1 jhipster",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.jhipster.tech/artwork"
+    "slug": "boost",
+    "title": "Boost",
+    "source": "simple-icons@16.38.1 boost",
+    "licence": "CC0-1.0 for the drawing; trademark of Boost",
+    "licenceUrlAsText": "https://www.boostmobile.com"
   },
   {
-    "slug": "liberapay",
-    "source": "simple-icons@16.38.1 liberapay",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://en.liberapay.com/about/logos"
+    "slug": "bose",
+    "title": "Bose",
+    "source": "simple-icons@16.38.1 bose",
+    "licence": "CC0-1.0 for the drawing; trademark of Bose",
+    "licenceUrlAsText": "https://www.bose.com/legal/terms-of-use"
   },
   {
-    "slug": "lobsters",
-    "source": "simple-icons@16.38.1 lobsters",
-    "licence": "BSD-3-Clause",
-    "licenceUrlAsText": "https://github.com/lobsters/lobsters/blob/dcd56c1d3f7190e33a73b86b77e7feb2665ddc50/app/assets/images/logo-color.svg"
+    "slug": "box",
+    "title": "Box",
+    "source": "simple-icons@16.38.1 box",
+    "licence": "CC0-1.0 for the drawing; trademark of Box",
+    "licenceUrlAsText": "https://www.box.com/en-gb/about-us/press"
   },
   {
-    "slug": "mantine",
-    "source": "simple-icons@16.38.1 mantine",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/mantinedev/mantine/blob/f2da0287bfcda19dcf7866f4d03a05d1ee7b49f7/docs/src/images/logo.svg"
+    "slug": "braintree",
+    "title": "Braintree",
+    "source": "simple-icons@16.38.1 braintree",
+    "licence": "CC0-1.0 for the drawing; trademark of Braintree",
+    "licenceUrlAsText": "https://www.braintreepayments.com/press"
   },
   {
-    "slug": "markdown",
-    "source": "simple-icons@16.38.1 markdown",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://github.com/dcurtis/markdown-mark"
+    "slug": "brave",
+    "title": "Brave",
+    "source": "simple-icons@16.38.1 brave",
+    "licence": "CC0-1.0 for the drawing; trademark of Brave",
+    "licenceUrlAsText": "https://brave.com/brave-branding-assets"
   },
   {
-    "slug": "materialdesignicons",
-    "source": "simple-icons@16.38.1 materialdesignicons",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://materialdesignicons.com/icon/vector-square"
+    "slug": "broadcom",
+    "title": "Broadcom",
+    "source": "simple-icons@16.38.1 broadcom",
+    "licence": "custom",
+    "licenceUrlAsText": "https://www.broadcom.com/support"
   },
   {
-    "slug": "nanostores",
-    "source": "simple-icons@16.38.1 nanostores",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/nanostores/nanostores/blob/7fb5cd871fa00f484ebc866fdf330b56cab2aa20/img/logo-auto.svg"
+    "slug": "bunnydotnet",
+    "title": "bunny.net",
+    "source": "simple-icons@16.38.1 bunnydotnet",
+    "licence": "CC0-1.0 for the drawing; trademark of bunny.net",
+    "licenceUrlAsText": "https://bunny.net"
   },
   {
-    "slug": "omarchy",
-    "source": "simple-icons@16.38.1 omarchy",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://omarchy.org"
+    "slug": "buzzfeed",
+    "title": "BuzzFeed",
+    "source": "simple-icons@16.38.1 buzzfeed",
+    "licence": "CC0-1.0 for the drawing; trademark of BuzzFeed",
+    "licenceUrlAsText": "https://www.buzzfeed.com/press/assets"
   },
   {
-    "slug": "openjdk",
-    "source": "simple-icons@16.38.1 openjdk",
-    "licence": "BSD-3-Clause",
-    "licenceUrlAsText": "https://hg.openjdk.java.net/duke/duke/file/ca00f100dafc/vector/Agent.svg"
+    "slug": "byjus",
+    "title": "Byju's",
+    "source": "simple-icons@16.38.1 byjus",
+    "licence": "CC0-1.0 for the drawing; trademark of Byju's",
+    "licenceUrlAsText": "https://byjus.com/byjus-the-learning-app"
   },
   {
-    "slug": "packagist",
-    "source": "simple-icons@16.38.1 packagist",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/composer/packagist/issues/1147#issuecomment-747951608"
+    "slug": "canvas",
+    "title": "Canvas",
+    "source": "simple-icons@16.38.1 canvas",
+    "licence": "CC0-1.0 for the drawing; trademark of Canvas",
+    "licenceUrlAsText": "https://www.instructure.com/about/brand-guide/media-resources"
   },
   {
-    "slug": "phosphoricons",
-    "source": "simple-icons@16.38.1 phosphoricons",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://phosphoricons.com"
+    "slug": "cashapp",
+    "title": "Cash App",
+    "source": "simple-icons@16.38.1 cashapp",
+    "licence": "CC0-1.0 for the drawing; trademark of Cash App",
+    "licenceUrlAsText": "https://cash.app/press"
   },
   {
-    "slug": "rook",
-    "source": "simple-icons@16.38.1 rook",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://www.linuxfoundation.org/legal/trademark-usage"
+    "slug": "cbc",
+    "title": "CBC",
+    "source": "simple-icons@16.38.1 cbc",
+    "licence": "CC0-1.0 for the drawing; trademark of CBC",
+    "licenceUrlAsText": "https://www.cbc.ca"
   },
   {
-    "slug": "saltproject",
-    "source": "simple-icons@16.38.1 saltproject",
-    "licence": "Apache-2.0",
-    "licenceUrlAsText": "https://gitlab.com/saltstack/open/salt-branding-guide/-/blob/37bbc3a8577be2f44895310c092439472491a8f4/README.md"
+    "slug": "channel4",
+    "title": "Channel 4",
+    "source": "simple-icons@16.38.1 channel4",
+    "licence": "CC0-1.0 for the drawing; trademark of Channel 4",
+    "licenceUrlAsText": "https://mediaassets.channel4.com/guidelines/guide/34286b7b-ea25-404d-a43b-e912fc85b0e0"
   },
   {
-    "slug": "sanity",
-    "source": "simple-icons@16.38.1 sanity",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/sanity-io/logos/blob/e298a1ac2757c83910fe08b496a115bc9aef06bd/src/sanityMonogram.tsx"
+    "slug": "chase",
+    "title": "Chase",
+    "source": "simple-icons@16.38.1 chase",
+    "licence": "CC0-1.0 for the drawing; trademark of Chase",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Chase_logo_2007.svg"
   },
   {
-    "slug": "setuptools",
-    "source": "simple-icons@16.38.1 setuptools",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://setuptools.pypa.io/en/latest/artwork.html"
+    "slug": "cisco",
+    "title": "Cisco",
+    "source": "simple-icons@16.38.1 cisco",
+    "licence": "CC0-1.0 for the drawing; trademark of Cisco",
+    "licenceUrlAsText": "https://www.cisco.com"
   },
   {
-    "slug": "simpleicons",
-    "source": "simple-icons@16.38.1 simpleicons",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://simpleicons.org"
+    "slug": "claude",
+    "title": "Claude",
+    "source": "simple-icons@16.38.1 claude",
+    "licence": "CC0-1.0 for the drawing; trademark of Claude",
+    "licenceUrlAsText": "https://claude.ai"
   },
   {
-    "slug": "sourcehut",
-    "source": "simple-icons@16.38.1 sourcehut",
-    "licence": "CC0-1.0",
-    "licenceUrlAsText": "https://sourcehut.org/logo/"
+    "slug": "cloudflare",
+    "title": "Cloudflare",
+    "source": "simple-icons@16.38.1 cloudflare",
+    "licence": "CC0-1.0 for the drawing; trademark of Cloudflare",
+    "licenceUrlAsText": "https://www.cloudflare.com/trademark/"
   },
   {
-    "slug": "sphinx",
-    "source": "simple-icons@16.38.1 sphinx",
-    "licence": "BSD-3-Clause",
-    "licenceUrlAsText": "https://github.com/sphinx-doc/sphinx/blob/ed84d63e6f2c4fd43b97fc43ee8be4156a13af9e/doc/_static/favicon.svg"
+    "slug": "cloudinary",
+    "title": "Cloudinary",
+    "source": "simple-icons@16.38.1 cloudinary",
+    "licence": "CC0-1.0 for the drawing; trademark of Cloudinary",
+    "licenceUrlAsText": "https://cloudinary.com"
   },
   {
-    "slug": "sqlalchemy",
-    "source": "simple-icons@16.38.1 sqlalchemy",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:SQLAlchemy.svg"
+    "slug": "clubhouse",
+    "title": "Clubhouse",
+    "source": "simple-icons@16.38.1 clubhouse",
+    "licence": "CC0-1.0 for the drawing; trademark of Clubhouse",
+    "licenceUrlAsText": "https://www.clubhouse.com/press"
   },
   {
-    "slug": "stopstalk",
-    "source": "simple-icons@16.38.1 stopstalk",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/stopstalk/media-resources/blob/265b728c26ba597b957e72134a3b49a10dc0c91d/stopstalk-small-black.svg"
+    "slug": "cnn",
+    "title": "CNN",
+    "source": "simple-icons@16.38.1 cnn",
+    "licence": "CC0-1.0 for the drawing; trademark of CNN",
+    "licenceUrlAsText": "https://edition.cnn.com"
   },
   {
-    "slug": "storybook",
-    "source": "simple-icons@16.38.1 storybook",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/storybookjs/brand/tree/6f4d67f65f8275c53c310a73a8da6c6e96c8488c"
+    "slug": "codecademy",
+    "title": "Codecademy",
+    "source": "simple-icons@16.38.1 codecademy",
+    "licence": "CC0-1.0 for the drawing; trademark of Codecademy",
+    "licenceUrlAsText": "https://www.codecademy.com"
   },
   {
-    "slug": "textual",
-    "source": "simple-icons@16.38.1 textual",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/Textualize/textual/blob/e66c098588360515864ce88982de494c64d2c097/docs/images/icons/logo%20light%20transparent.svg"
+    "slug": "coinbase",
+    "title": "Coinbase",
+    "source": "simple-icons@16.38.1 coinbase",
+    "licence": "CC0-1.0 for the drawing; trademark of Coinbase",
+    "licenceUrlAsText": "https://www.coinbase.com/press"
   },
   {
-    "slug": "typeorm",
-    "source": "simple-icons@16.38.1 typeorm",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/typeorm/typeorm/blob/e7649d2746f907ff36b1efb600402dedd5f5a499/resources/logo_big.png"
+    "slug": "coursera",
+    "title": "Coursera",
+    "source": "simple-icons@16.38.1 coursera",
+    "licence": "CC0-1.0 for the drawing; trademark of Coursera",
+    "licenceUrlAsText": "https://about.coursera.org/press"
   },
   {
-    "slug": "umami",
-    "source": "simple-icons@16.38.1 umami",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/umami-software/umami/blob/3572df0a09503f357a06fe7f816295ba2c878325/assets/logo.svg"
+    "slug": "crunchyroll",
+    "title": "Crunchyroll",
+    "source": "simple-icons@16.38.1 crunchyroll",
+    "licence": "CC0-1.0 for the drawing; trademark of Crunchyroll",
+    "licenceUrlAsText": "https://www.crunchyroll.com"
   },
   {
-    "slug": "v",
-    "source": "simple-icons@16.38.1 v",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/vlang/v-logo/blob/eec050c901ed3afefce8cbe56092d55ed6770706/dist/v-logo.svg"
+    "slug": "dailymotion",
+    "title": "Dailymotion",
+    "source": "simple-icons@16.38.1 dailymotion",
+    "licence": "CC0-1.0 for the drawing; trademark of Dailymotion",
+    "licenceUrlAsText": "https://careers.dailymotion.com"
   },
   {
-    "slug": "vala",
-    "source": "simple-icons@16.38.1 vala",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Vala_Logo.svg"
+    "slug": "datacamp",
+    "title": "DataCamp",
+    "source": "simple-icons@16.38.1 datacamp",
+    "licence": "CC0-1.0 for the drawing; trademark of DataCamp",
+    "licenceUrlAsText": "https://www.datacamp.com"
   },
   {
-    "slug": "vega",
-    "source": "simple-icons@16.38.1 vega",
-    "licence": "BSD-3-Clause",
-    "licenceUrlAsText": "https://github.com/vega/logos"
+    "slug": "dazn",
+    "title": "DAZN",
+    "source": "simple-icons@16.38.1 dazn",
+    "licence": "CC0-1.0 for the drawing; trademark of DAZN",
+    "licenceUrlAsText": "https://media.dazn.com/en/assets/"
   },
   {
-    "slug": "vuetify",
-    "source": "simple-icons@16.38.1 vuetify",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://vuetifyjs.com/resources/brand-kit"
+    "slug": "deepseek",
+    "title": "DeepSeek",
+    "source": "simple-icons@16.38.1 deepseek",
+    "licence": "CC0-1.0 for the drawing; trademark of DeepSeek",
+    "licenceUrlAsText": "https://www.deepseek.com"
   },
   {
-    "slug": "wayland",
-    "source": "simple-icons@16.38.1 wayland",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://gitlab.freedesktop.org/wayland/weston/-/blob/77ede00a938b8137bd638ce67b6f58cb52b1d1b0/data/wayland.svg"
+    "slug": "deezer",
+    "title": "Deezer",
+    "source": "simple-icons@16.38.1 deezer",
+    "licence": "CC0-1.0 for the drawing; trademark of Deezer",
+    "licenceUrlAsText": "https://deezerbrand.com/document/37#/-/logo"
   },
   {
-    "slug": "zod",
-    "source": "simple-icons@16.38.1 zod",
-    "licence": "MIT",
-    "licenceUrlAsText": "https://github.com/colinhacks/zod/blob/ff89187172ac6aa4a6264592980d1628ee785242/logo/Logo%20White.ai"
+    "slug": "dell",
+    "title": "Dell",
+    "source": "simple-icons@16.38.1 dell",
+    "licence": "CC0-1.0 for the drawing; trademark of Dell",
+    "licenceUrlAsText": "https://brand.delltechnologies.com/logos/"
+  },
+  {
+    "slug": "derspiegel",
+    "title": "Der Spiegel",
+    "source": "simple-icons@16.38.1 derspiegel",
+    "licence": "CC0-1.0 for the drawing; trademark of Der Spiegel",
+    "licenceUrlAsText": "https://www.spiegel.de"
+  },
+  {
+    "slug": "deviantart",
+    "title": "DeviantArt",
+    "source": "simple-icons@16.38.1 deviantart",
+    "licence": "CC0-1.0 for the drawing; trademark of DeviantArt",
+    "licenceUrlAsText": "https://help.deviantart.com/21"
+  },
+  {
+    "slug": "digitalocean",
+    "title": "DigitalOcean",
+    "source": "simple-icons@16.38.1 digitalocean",
+    "licence": "CC0-1.0 for the drawing; trademark of DigitalOcean",
+    "licenceUrlAsText": "https://www.digitalocean.com/press/"
+  },
+  {
+    "slug": "discord",
+    "title": "Discord",
+    "source": "simple-icons@16.38.1 discord",
+    "licence": "CC0-1.0 for the drawing; trademark of Discord",
+    "licenceUrlAsText": "https://discord.com/branding"
+  },
+  {
+    "slug": "discover",
+    "title": "Discover",
+    "source": "simple-icons@16.38.1 discover",
+    "licence": "CC0-1.0 for the drawing; trademark of Discover",
+    "licenceUrlAsText": "https://www.discovernetwork.com/en-us/business-resources/free-signage-logos"
+  },
+  {
+    "slug": "docker",
+    "title": "Docker",
+    "source": "simple-icons@16.38.1 docker",
+    "licence": "CC0-1.0 for the drawing; trademark of Docker",
+    "licenceUrlAsText": "https://www.docker.com/company/newsroom/media-resources"
+  },
+  {
+    "slug": "dogecoin",
+    "title": "Dogecoin",
+    "source": "simple-icons@16.38.1 dogecoin",
+    "licence": "CC0-1.0 for the drawing; trademark of Dogecoin",
+    "licenceUrlAsText": "https://cryptologos.cc/dogecoin"
+  },
+  {
+    "slug": "doordash",
+    "title": "DoorDash",
+    "source": "simple-icons@16.38.1 doordash",
+    "licence": "CC0-1.0 for the drawing; trademark of DoorDash",
+    "licenceUrlAsText": "https://www.doordash.com/about/"
+  },
+  {
+    "slug": "dropbox",
+    "title": "Dropbox",
+    "source": "simple-icons@16.38.1 dropbox",
+    "licence": "CC0-1.0 for the drawing; trademark of Dropbox",
+    "licenceUrlAsText": "https://www.dropbox.com/branding"
+  },
+  {
+    "slug": "duckduckgo",
+    "title": "DuckDuckGo",
+    "source": "simple-icons@16.38.1 duckduckgo",
+    "licence": "CC0-1.0 for the drawing; trademark of DuckDuckGo",
+    "licenceUrlAsText": "https://duckduckgo.com/press#press-materials"
+  },
+  {
+    "slug": "duolingo",
+    "title": "Duolingo",
+    "source": "simple-icons@16.38.1 duolingo",
+    "licence": "CC0-1.0 for the drawing; trademark of Duolingo",
+    "licenceUrlAsText": "https://design.duolingo.com"
+  },
+  {
+    "slug": "ea",
+    "title": "EA",
+    "source": "simple-icons@16.38.1 ea",
+    "licence": "CC0-1.0 for the drawing; trademark of EA",
+    "licenceUrlAsText": "https://www.ea.com"
+  },
+  {
+    "slug": "ebay",
+    "title": "eBay",
+    "source": "simple-icons@16.38.1 ebay",
+    "licence": "CC0-1.0 for the drawing; trademark of eBay",
+    "licenceUrlAsText": "https://go.developer.ebay.com/logos"
+  },
+  {
+    "slug": "element",
+    "title": "Element",
+    "source": "simple-icons@16.38.1 element",
+    "licence": "CC0-1.0 for the drawing; trademark of Element",
+    "licenceUrlAsText": "https://element.io"
+  },
+  {
+    "slug": "epicgames",
+    "title": "Epic Games",
+    "source": "simple-icons@16.38.1 epicgames",
+    "licence": "CC0-1.0 for the drawing; trademark of Epic Games",
+    "licenceUrlAsText": "https://dev.epicgames.com/docs/services/en-US/EpicAccountServices/DesignGuidelines/index.html#epicgamesbrandguidelines"
+  },
+  {
+    "slug": "epson",
+    "title": "Epson",
+    "source": "simple-icons@16.38.1 epson",
+    "licence": "CC0-1.0 for the drawing; trademark of Epson",
+    "licenceUrlAsText": "https://global.epson.com/IR/library/"
+  },
+  {
+    "slug": "espressif",
+    "title": "Espressif",
+    "source": "simple-icons@16.38.1 espressif",
+    "licence": "CC0-1.0 for the drawing; trademark of Espressif",
+    "licenceUrlAsText": "https://www.espressif.com"
+  },
+  {
+    "slug": "ethereum",
+    "title": "Ethereum",
+    "source": "simple-icons@16.38.1 ethereum",
+    "licence": "CC0-1.0 for the drawing; trademark of Ethereum",
+    "licenceUrlAsText": "https://ethereum.org/en/assets/"
+  },
+  {
+    "slug": "etsy",
+    "title": "Etsy",
+    "source": "simple-icons@16.38.1 etsy",
+    "licence": "CC0-1.0 for the drawing; trademark of Etsy",
+    "licenceUrlAsText": "https://www.etsy.com/uk/press"
+  },
+  {
+    "slug": "evernote",
+    "title": "Evernote",
+    "source": "simple-icons@16.38.1 evernote",
+    "licence": "CC0-1.0 for the drawing; trademark of Evernote",
+    "licenceUrlAsText": "https://evernote.com/about-us"
+  },
+  {
+    "slug": "expedia",
+    "title": "Expedia",
+    "source": "simple-icons@16.38.1 expedia",
+    "licence": "CC0-1.0 for the drawing; trademark of Expedia",
+    "licenceUrlAsText": "https://brandfolder.com/portals/brand-expedia"
+  },
+  {
+    "slug": "expressvpn",
+    "title": "ExpressVPN",
+    "source": "simple-icons@16.38.1 expressvpn",
+    "licence": "CC0-1.0 for the drawing; trademark of ExpressVPN",
+    "licenceUrlAsText": "https://www.expressvpn.com/press"
+  },
+  {
+    "slug": "f1",
+    "title": "F1",
+    "source": "simple-icons@16.38.1 f1",
+    "licence": "CC0-1.0 for the drawing; trademark of F1",
+    "licenceUrlAsText": "https://www.formula1.com"
+  },
+  {
+    "slug": "facebook",
+    "title": "Facebook",
+    "source": "simple-icons@16.38.1 facebook",
+    "licence": "CC0-1.0 for the drawing; trademark of Facebook",
+    "licenceUrlAsText": "https://about.meta.com/brand/resources/facebook/logo"
+  },
+  {
+    "slug": "fandango",
+    "title": "Fandango",
+    "source": "simple-icons@16.38.1 fandango",
+    "licence": "CC0-1.0 for the drawing; trademark of Fandango",
+    "licenceUrlAsText": "https://www.fandango.com"
+  },
+  {
+    "slug": "fastly",
+    "title": "Fastly",
+    "source": "simple-icons@16.38.1 fastly",
+    "licence": "CC0-1.0 for the drawing; trademark of Fastly",
+    "licenceUrlAsText": "https://assets.fastly.com/style-guide/docs/"
+  },
+  {
+    "slug": "fedex",
+    "title": "FedEx",
+    "source": "simple-icons@16.38.1 fedex",
+    "licence": "CC0-1.0 for the drawing; trademark of FedEx",
+    "licenceUrlAsText": "https://newsroom.fedex.com"
+  },
+  {
+    "slug": "figma",
+    "title": "Figma",
+    "source": "simple-icons@16.38.1 figma",
+    "licence": "CC0-1.0 for the drawing; trademark of Figma",
+    "licenceUrlAsText": "https://www.figma.com/using-the-figma-brand/"
+  },
+  {
+    "slug": "firefox",
+    "title": "Firefox",
+    "source": "simple-icons@16.38.1 firefox",
+    "licence": "CC0-1.0 for the drawing; trademark of Firefox",
+    "licenceUrlAsText": "https://mozilla.design/firefox/logos-usage/"
+  },
+  {
+    "slug": "fitbit",
+    "title": "Fitbit",
+    "source": "simple-icons@16.38.1 fitbit",
+    "licence": "CC0-1.0 for the drawing; trademark of Fitbit",
+    "licenceUrlAsText": "https://www.fitbit.com/uk/home"
+  },
+  {
+    "slug": "fiverr",
+    "title": "Fiverr",
+    "source": "simple-icons@16.38.1 fiverr",
+    "licence": "CC0-1.0 for the drawing; trademark of Fiverr",
+    "licenceUrlAsText": "https://www.fiverr.com/press-kit"
+  },
+  {
+    "slug": "flickr",
+    "title": "Flickr",
+    "source": "simple-icons@16.38.1 flickr",
+    "licence": "CC0-1.0 for the drawing; trademark of Flickr",
+    "licenceUrlAsText": "https://www.flickr.com"
+  },
+  {
+    "slug": "flydotio",
+    "title": "Fly.io",
+    "source": "simple-icons@16.38.1 flydotio",
+    "licence": "CC0-1.0 for the drawing; trademark of Fly.io",
+    "licenceUrlAsText": "https://fly.io/docs/about/brand"
+  },
+  {
+    "slug": "fortinet",
+    "title": "Fortinet",
+    "source": "simple-icons@16.38.1 fortinet",
+    "licence": "CC0-1.0 for the drawing; trademark of Fortinet",
+    "licenceUrlAsText": "https://www.fortinet.com"
+  },
+  {
+    "slug": "fortnite",
+    "title": "Fortnite",
+    "source": "simple-icons@16.38.1 fortnite",
+    "licence": "CC0-1.0 for the drawing; trademark of Fortnite",
+    "licenceUrlAsText": "https://www.fortnite.com"
+  },
+  {
+    "slug": "fox",
+    "title": "FOX",
+    "source": "simple-icons@16.38.1 fox",
+    "licence": "CC0-1.0 for the drawing; trademark of FOX",
+    "licenceUrlAsText": "https://www.fox.com"
+  },
+  {
+    "slug": "foxtel",
+    "title": "Foxtel",
+    "source": "simple-icons@16.38.1 foxtel",
+    "licence": "CC0-1.0 for the drawing; trademark of Foxtel",
+    "licenceUrlAsText": "https://www.foxtel.com.au"
+  },
+  {
+    "slug": "freelancer",
+    "title": "Freelancer",
+    "source": "simple-icons@16.38.1 freelancer",
+    "licence": "CC0-1.0 for the drawing; trademark of Freelancer",
+    "licenceUrlAsText": "https://www.freelancer.com"
+  },
+  {
+    "slug": "fubo",
+    "title": "Fubo",
+    "source": "simple-icons@16.38.1 fubo",
+    "licence": "CC0-1.0 for the drawing; trademark of Fubo",
+    "licenceUrlAsText": "https://www.fubo.tv/press-inquiries"
+  },
+  {
+    "slug": "garmin",
+    "title": "Garmin",
+    "source": "simple-icons@16.38.1 garmin",
+    "licence": "CC0-1.0 for the drawing; trademark of Garmin",
+    "licenceUrlAsText": "https://creative.garmin.com/styleguide/brand/"
+  },
+  {
+    "slug": "gcore",
+    "title": "Gcore",
+    "source": "simple-icons@16.38.1 gcore",
+    "licence": "CC0-1.0 for the drawing; trademark of Gcore",
+    "licenceUrlAsText": "https://gcore.com"
+  },
+  {
+    "slug": "github",
+    "title": "GitHub",
+    "source": "simple-icons@16.38.1 github",
+    "licence": "CC0-1.0 for the drawing; trademark of GitHub",
+    "licenceUrlAsText": "https://github.com/logos"
+  },
+  {
+    "slug": "glassdoor",
+    "title": "Glassdoor",
+    "source": "simple-icons@16.38.1 glassdoor",
+    "licence": "CC0-1.0 for the drawing; trademark of Glassdoor",
+    "licenceUrlAsText": "https://www.glassdoor.com/about/newsroom"
+  },
+  {
+    "slug": "gmail",
+    "title": "Gmail",
+    "source": "simple-icons@16.38.1 gmail",
+    "licence": "CC0-1.0 for the drawing; trademark of Gmail",
+    "licenceUrlAsText": "https://fonts.gstatic.com/s/i/productlogos/gmail_2020q4/v8/192px.svg"
+  },
+  {
+    "slug": "gmx",
+    "title": "GMX",
+    "source": "simple-icons@16.38.1 gmx",
+    "licence": "CC0-1.0 for the drawing; trademark of GMX",
+    "licenceUrlAsText": "https://www.united-internet.de/en/newsroom/media-center/logos.html"
+  },
+  {
+    "slug": "godaddy",
+    "title": "GoDaddy",
+    "source": "simple-icons@16.38.1 godaddy",
+    "licence": "CC0-1.0 for the drawing; trademark of GoDaddy",
+    "licenceUrlAsText": "https://aboutus.godaddy.net/newsroom/media-resources/"
+  },
+  {
+    "slug": "google",
+    "title": "Google",
+    "source": "simple-icons@16.38.1 google",
+    "licence": "CC0-1.0 for the drawing; trademark of Google",
+    "licenceUrlAsText": "https://about.google/brand-resource-center/brand-elements/"
+  },
+  {
+    "slug": "googlecloud",
+    "title": "Google Cloud",
+    "source": "simple-icons@16.38.1 googlecloud",
+    "licence": "CC0-1.0 for the drawing; trademark of Google Cloud",
+    "licenceUrlAsText": "https://cloud.google.com"
+  },
+  {
+    "slug": "googlegemini",
+    "title": "Google Gemini",
+    "source": "simple-icons@16.38.1 googlegemini",
+    "licence": "CC0-1.0 for the drawing; trademark of Google Gemini",
+    "licenceUrlAsText": "https://gemini.google.com"
+  },
+  {
+    "slug": "grafana",
+    "title": "Grafana",
+    "source": "simple-icons@16.38.1 grafana",
+    "licence": "CC0-1.0 for the drawing; trademark of Grafana",
+    "licenceUrlAsText": "https://grafana.com"
+  },
+  {
+    "slug": "grammarly",
+    "title": "Grammarly",
+    "source": "simple-icons@16.38.1 grammarly",
+    "licence": "CC0-1.0 for the drawing; trademark of Grammarly",
+    "licenceUrlAsText": "https://www.grammarly.com/media-assets"
+  },
+  {
+    "slug": "gravatar",
+    "title": "Gravatar",
+    "source": "simple-icons@16.38.1 gravatar",
+    "licence": "CC0-1.0 for the drawing; trademark of Gravatar",
+    "licenceUrlAsText": "https://automattic.com/press/brand-materials/"
+  },
+  {
+    "slug": "gumtree",
+    "title": "Gumtree",
+    "source": "simple-icons@16.38.1 gumtree",
+    "licence": "CC0-1.0 for the drawing; trademark of Gumtree",
+    "licenceUrlAsText": "https://www.gumtree.com"
+  },
+  {
+    "slug": "hbo",
+    "title": "HBO",
+    "source": "simple-icons@16.38.1 hbo",
+    "licence": "CC0-1.0 for the drawing; trademark of HBO",
+    "licenceUrlAsText": "https://www.hbo.com"
+  },
+  {
+    "slug": "hbomax",
+    "title": "HBO Max",
+    "source": "simple-icons@16.38.1 hbomax",
+    "licence": "CC0-1.0 for the drawing; trademark of HBO Max",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Max_2025_logo.svg"
+  },
+  {
+    "slug": "hetzner",
+    "title": "Hetzner",
+    "source": "simple-icons@16.38.1 hetzner",
+    "licence": "CC0-1.0 for the drawing; trademark of Hetzner",
+    "licenceUrlAsText": "https://www.hetzner.com"
+  },
+  {
+    "slug": "hilton",
+    "title": "Hilton",
+    "source": "simple-icons@16.38.1 hilton",
+    "licence": "CC0-1.0 for the drawing; trademark of Hilton",
+    "licenceUrlAsText": "https://stories.hilton.com/media-kit-hilton-corporate"
+  },
+  {
+    "slug": "hp",
+    "title": "HP",
+    "source": "simple-icons@16.38.1 hp",
+    "licence": "CC0-1.0 for the drawing; trademark of HP",
+    "licenceUrlAsText": "https://brandcentral.hp.com/us/en/elements/hp-logo.html"
+  },
+  {
+    "slug": "hsbc",
+    "title": "HSBC",
+    "source": "simple-icons@16.38.1 hsbc",
+    "licence": "CC0-1.0 for the drawing; trademark of HSBC",
+    "licenceUrlAsText": "https://www.hsbc.com/terms-and-conditions"
+  },
+  {
+    "slug": "huawei",
+    "title": "Huawei",
+    "source": "simple-icons@16.38.1 huawei",
+    "licence": "CC0-1.0 for the drawing; trademark of Huawei",
+    "licenceUrlAsText": "https://e.huawei.com/ph/material/partner/0a72728b864949c48b22106454352483"
+  },
+  {
+    "slug": "ikea",
+    "title": "IKEA",
+    "source": "simple-icons@16.38.1 ikea",
+    "licence": "CC0-1.0 for the drawing; trademark of IKEA",
+    "licenceUrlAsText": "https://www.ikea.com"
+  },
+  {
+    "slug": "imgur",
+    "title": "Imgur",
+    "source": "simple-icons@16.38.1 imgur",
+    "licence": "CC0-1.0 for the drawing; trademark of Imgur",
+    "licenceUrlAsText": "https://help.imgur.com/hc/en-us/articles/202062878-Trademark-Use-Policy"
+  },
+  {
+    "slug": "indeed",
+    "title": "Indeed",
+    "source": "simple-icons@16.38.1 indeed",
+    "licence": "CC0-1.0 for the drawing; trademark of Indeed",
+    "licenceUrlAsText": "https://indeed.design/resources"
+  },
+  {
+    "slug": "instacart",
+    "title": "Instacart",
+    "source": "simple-icons@16.38.1 instacart",
+    "licence": "CC0-1.0 for the drawing; trademark of Instacart",
+    "licenceUrlAsText": "https://www.instacart.com/press"
+  },
+  {
+    "slug": "instagram",
+    "title": "Instagram",
+    "source": "simple-icons@16.38.1 instagram",
+    "licence": "CC0-1.0 for the drawing; trademark of Instagram",
+    "licenceUrlAsText": "https://about.meta.com/brand/resources/instagram"
+  },
+  {
+    "slug": "instructure",
+    "title": "Instructure",
+    "source": "simple-icons@16.38.1 instructure",
+    "licence": "CC0-1.0 for the drawing; trademark of Instructure",
+    "licenceUrlAsText": "https://www.instructure.com/canvas/resources/noram-guides/instructure-brand-guide-2022"
+  },
+  {
+    "slug": "intel",
+    "title": "Intel",
+    "source": "simple-icons@16.38.1 intel",
+    "licence": "CC0-1.0 for the drawing; trademark of Intel",
+    "licenceUrlAsText": "https://www.intel.com/content/www/us/en/newsroom/resources/press-kits-intel-overview.html"
+  },
+  {
+    "slug": "intuit",
+    "title": "Intuit",
+    "source": "simple-icons@16.38.1 intuit",
+    "licence": "CC0-1.0 for the drawing; trademark of Intuit",
+    "licenceUrlAsText": "https://www.intuit.com/company/press-room/logos"
+  },
+  {
+    "slug": "irobot",
+    "title": "iRobot",
+    "source": "simple-icons@16.38.1 irobot",
+    "licence": "CC0-1.0 for the drawing; trademark of iRobot",
+    "licenceUrlAsText": "https://www.irobot.com"
+  },
+  {
+    "slug": "jcb",
+    "title": "JCB",
+    "source": "simple-icons@16.38.1 jcb",
+    "licence": "CC0-1.0 for the drawing; trademark of JCB",
+    "licenceUrlAsText": "https://www.global.jcb/en/about-us/brand-concept/"
+  },
+  {
+    "slug": "jetbrains",
+    "title": "JetBrains",
+    "source": "simple-icons@16.38.1 jetbrains",
+    "licence": "CC0-1.0 for the drawing; trademark of JetBrains",
+    "licenceUrlAsText": "https://www.jetbrains.com/company/brand/"
+  },
+  {
+    "slug": "junipernetworks",
+    "title": "Juniper Networks",
+    "source": "simple-icons@16.38.1 junipernetworks",
+    "licence": "CC0-1.0 for the drawing; trademark of Juniper Networks",
+    "licenceUrlAsText": "https://www.juniper.net/us/en/company/press-center/images/image-library/logos/"
+  },
+  {
+    "slug": "kagi",
+    "title": "Kagi",
+    "source": "simple-icons@16.38.1 kagi",
+    "licence": "CC0-1.0 for the drawing; trademark of Kagi",
+    "licenceUrlAsText": "https://kagi.com"
+  },
+  {
+    "slug": "kaspersky",
+    "title": "Kaspersky",
+    "source": "simple-icons@16.38.1 kaspersky",
+    "licence": "CC0-1.0 for the drawing; trademark of Kaspersky",
+    "licenceUrlAsText": "https://www.kaspersky.com"
+  },
+  {
+    "slug": "keeper",
+    "title": "Keeper",
+    "source": "simple-icons@16.38.1 keeper",
+    "licence": "CC0-1.0 for the drawing; trademark of Keeper",
+    "licenceUrlAsText": "https://www.keepersecurity.com/assets/pdf/brand-guidelines.pdf"
+  },
+  {
+    "slug": "keycdn",
+    "title": "KeyCDN",
+    "source": "simple-icons@16.38.1 keycdn",
+    "licence": "CC0-1.0 for the drawing; trademark of KeyCDN",
+    "licenceUrlAsText": "https://www.keycdn.com/logos"
+  },
+  {
+    "slug": "khanacademy",
+    "title": "Khan Academy",
+    "source": "simple-icons@16.38.1 khanacademy",
+    "licence": "CC0-1.0 for the drawing; trademark of Khan Academy",
+    "licenceUrlAsText": "https://support.khanacademy.org/hc/en-us/articles/202263034-Trademark-and-Brand-Usage-Policy"
+  },
+  {
+    "slug": "kick",
+    "title": "Kick",
+    "source": "simple-icons@16.38.1 kick",
+    "licence": "CC0-1.0 for the drawing; trademark of Kick",
+    "licenceUrlAsText": "https://kick.com"
+  },
+  {
+    "slug": "kik",
+    "title": "Kik",
+    "source": "simple-icons@16.38.1 kik",
+    "licence": "CC0-1.0 for the drawing; trademark of Kik",
+    "licenceUrlAsText": "https://www.kik.com/news/"
+  },
+  {
+    "slug": "kinopoisk",
+    "title": "Kinopoisk",
+    "source": "simple-icons@16.38.1 kinopoisk",
+    "licence": "CC0-1.0 for the drawing; trademark of Kinopoisk",
+    "licenceUrlAsText": "https://www.kinopoisk.ru/special/branding"
+  },
+  {
+    "slug": "klarna",
+    "title": "Klarna",
+    "source": "simple-icons@16.38.1 klarna",
+    "licence": "CC0-1.0 for the drawing; trademark of Klarna",
+    "licenceUrlAsText": "https://klarna.design"
+  },
+  {
+    "slug": "kuaishou",
+    "title": "Kuaishou",
+    "source": "simple-icons@16.38.1 kuaishou",
+    "licence": "CC0-1.0 for the drawing; trademark of Kuaishou",
+    "licenceUrlAsText": "https://www.kuaishou.com/official/material-lib"
+  },
+  {
+    "slug": "lastdotfm",
+    "title": "Last.fm",
+    "source": "simple-icons@16.38.1 lastdotfm",
+    "licence": "CC0-1.0 for the drawing; trademark of Last.fm",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Lastfm_logo.svg"
+  },
+  {
+    "slug": "lastpass",
+    "title": "LastPass",
+    "source": "simple-icons@16.38.1 lastpass",
+    "licence": "CC0-1.0 for the drawing; trademark of LastPass",
+    "licenceUrlAsText": "https://lastpass.com/press-room/"
+  },
+  {
+    "slug": "leagueoflegends",
+    "title": "League of Legends",
+    "source": "simple-icons@16.38.1 leagueoflegends",
+    "licence": "CC0-1.0 for the drawing; trademark of League of Legends",
+    "licenceUrlAsText": "https://www.leagueoflegends.com"
+  },
+  {
+    "slug": "lenovo",
+    "title": "Lenovo",
+    "source": "simple-icons@16.38.1 lenovo",
+    "licence": "CC0-1.0 for the drawing; trademark of Lenovo",
+    "licenceUrlAsText": "https://news.lenovo.com/press-kits/"
+  },
+  {
+    "slug": "lg",
+    "title": "LG",
+    "source": "simple-icons@16.38.1 lg",
+    "licence": "CC0-1.0 for the drawing; trademark of LG",
+    "licenceUrlAsText": "https://www.lg.com/global/our-brand/brand-expression/elements/logo/index.jsp"
+  },
+  {
+    "slug": "lifx",
+    "title": "LIFX",
+    "source": "simple-icons@16.38.1 lifx",
+    "licence": "CC0-1.0 for the drawing; trademark of LIFX",
+    "licenceUrlAsText": "https://www.dropbox.com/sh/i9khucz3ucy0q5v/AACrbtcpEIS0PdP84RdkhoAFa/Guides"
+  },
+  {
+    "slug": "line",
+    "title": "LINE",
+    "source": "simple-icons@16.38.1 line",
+    "licence": "CC0-1.0 for the drawing; trademark of LINE",
+    "licenceUrlAsText": "https://line.me/en/logo"
+  },
+  {
+    "slug": "linksys",
+    "title": "Linksys",
+    "source": "simple-icons@16.38.1 linksys",
+    "licence": "CC0-1.0 for the drawing; trademark of Linksys",
+    "licenceUrlAsText": "https://www.linksys.com"
+  },
+  {
+    "slug": "logmein",
+    "title": "LogMeIn",
+    "source": "simple-icons@16.38.1 logmein",
+    "licence": "CC0-1.0 for the drawing; trademark of LogMeIn",
+    "licenceUrlAsText": "https://www.logmein.com/legal/trademark"
+  },
+  {
+    "slug": "lyft",
+    "title": "Lyft",
+    "source": "simple-icons@16.38.1 lyft",
+    "licence": "CC0-1.0 for the drawing; trademark of Lyft",
+    "licenceUrlAsText": "https://www.lyft.com/press"
+  },
+  {
+    "slug": "macys",
+    "title": "Macy's",
+    "source": "simple-icons@16.38.1 macys",
+    "licence": "CC0-1.0 for the drawing; trademark of Macy's",
+    "licenceUrlAsText": "https://www.macysinc.com/news-media/media-assets"
+  },
+  {
+    "slug": "mailchimp",
+    "title": "MailChimp",
+    "source": "simple-icons@16.38.1 mailchimp",
+    "licence": "CC0-1.0 for the drawing; trademark of MailChimp",
+    "licenceUrlAsText": "https://mailchimp.com/about/brand-assets"
+  },
+  {
+    "slug": "mailgun",
+    "title": "Mailgun",
+    "source": "simple-icons@16.38.1 mailgun",
+    "licence": "CC0-1.0 for the drawing; trademark of Mailgun",
+    "licenceUrlAsText": "https://mailgun.com"
+  },
+  {
+    "slug": "malwarebytes",
+    "title": "Malwarebytes",
+    "source": "simple-icons@16.38.1 malwarebytes",
+    "licence": "CC0-1.0 for the drawing; trademark of Malwarebytes",
+    "licenceUrlAsText": "https://www.malwarebytes.com"
+  },
+  {
+    "slug": "marriott",
+    "title": "Marriott",
+    "source": "simple-icons@16.38.1 marriott",
+    "licence": "CC0-1.0 for the drawing; trademark of Marriott",
+    "licenceUrlAsText": "https://marriott-hotels.marriott.com"
+  },
+  {
+    "slug": "mastercard",
+    "title": "MasterCard",
+    "source": "simple-icons@16.38.1 mastercard",
+    "licence": "CC0-1.0 for the drawing; trademark of MasterCard",
+    "licenceUrlAsText": "https://www.mastercard.com/brandcenter/us/en/brand-requirements/mastercard.html"
+  },
+  {
+    "slug": "mastodon",
+    "title": "Mastodon",
+    "source": "simple-icons@16.38.1 mastodon",
+    "licence": "CC0-1.0 for the drawing; trademark of Mastodon",
+    "licenceUrlAsText": "https://joinmastodon.org/branding"
+  },
+  {
+    "slug": "mcafee",
+    "title": "McAfee",
+    "source": "simple-icons@16.38.1 mcafee",
+    "licence": "CC0-1.0 for the drawing; trademark of McAfee",
+    "licenceUrlAsText": "https://www.mcafee.com/enterprise/en-us/about/newsroom/product-images.html"
+  },
+  {
+    "slug": "mcdonalds",
+    "title": "McDonald's",
+    "source": "simple-icons@16.38.1 mcdonalds",
+    "licence": "CC0-1.0 for the drawing; trademark of McDonald's",
+    "licenceUrlAsText": "https://www.mcdonalds.com/gb/en-gb/newsroom.html"
+  },
+  {
+    "slug": "mediafire",
+    "title": "MediaFire",
+    "source": "simple-icons@16.38.1 mediafire",
+    "licence": "CC0-1.0 for the drawing; trademark of MediaFire",
+    "licenceUrlAsText": "https://www.mediafire.com/developers/brand_assets/mediafire_brand_assets/"
+  },
+  {
+    "slug": "mega",
+    "title": "MEGA",
+    "source": "simple-icons@16.38.1 mega",
+    "licence": "CC0-1.0 for the drawing; trademark of MEGA",
+    "licenceUrlAsText": "https://mega.io/media"
+  },
+  {
+    "slug": "meizu",
+    "title": "Meizu",
+    "source": "simple-icons@16.38.1 meizu",
+    "licence": "CC0-1.0 for the drawing; trademark of Meizu",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Meizu.svg"
+  },
+  {
+    "slug": "messenger",
+    "title": "Messenger",
+    "source": "simple-icons@16.38.1 messenger",
+    "licence": "CC0-1.0 for the drawing; trademark of Messenger",
+    "licenceUrlAsText": "https://about.meta.com/brand/resources/facebook/messenger-icon"
+  },
+  {
+    "slug": "mikrotik",
+    "title": "MikroTik",
+    "source": "simple-icons@16.38.1 mikrotik",
+    "licence": "CC0-1.0 for the drawing; trademark of MikroTik",
+    "licenceUrlAsText": "https://mikrotik.com/aboutus"
+  },
+  {
+    "slug": "mitsubishi",
+    "title": "Mitsubishi",
+    "source": "simple-icons@16.38.1 mitsubishi",
+    "licence": "CC0-1.0 for the drawing; trademark of Mitsubishi",
+    "licenceUrlAsText": "https://www.mitsubishi.com"
+  },
+  {
+    "slug": "mlb",
+    "title": "MLB",
+    "source": "simple-icons@16.38.1 mlb",
+    "licence": "CC0-1.0 for the drawing; trademark of MLB",
+    "licenceUrlAsText": "https://www.mlb.com"
+  },
+  {
+    "slug": "monzo",
+    "title": "Monzo",
+    "source": "simple-icons@16.38.1 monzo",
+    "licence": "CC0-1.0 for the drawing; trademark of Monzo",
+    "licenceUrlAsText": "https://monzo.com/press/"
+  },
+  {
+    "slug": "motorola",
+    "title": "Motorola",
+    "source": "simple-icons@16.38.1 motorola",
+    "licence": "CC0-1.0 for the drawing; trademark of Motorola",
+    "licenceUrlAsText": "https://motorola-global-portal-de.custhelp.com"
+  },
+  {
+    "slug": "movistar",
+    "title": "Movistar",
+    "source": "simple-icons@16.38.1 movistar",
+    "licence": "CC0-1.0 for the drawing; trademark of Movistar",
+    "licenceUrlAsText": "https://brandfactory.telefonica.com/document/4201#/movistar/mision-y-valores"
+  },
+  {
+    "slug": "mubi",
+    "title": "MUBI",
+    "source": "simple-icons@16.38.1 mubi",
+    "licence": "CC0-1.0 for the drawing; trademark of MUBI",
+    "licenceUrlAsText": "https://mubi.com"
+  },
+  {
+    "slug": "mullvad",
+    "title": "Mullvad",
+    "source": "simple-icons@16.38.1 mullvad",
+    "licence": "CC0-1.0 for the drawing; trademark of Mullvad",
+    "licenceUrlAsText": "https://mullvad.net/press"
+  },
+  {
+    "slug": "myanimelist",
+    "title": "MyAnimeList",
+    "source": "simple-icons@16.38.1 myanimelist",
+    "licence": "CC0-1.0 for the drawing; trademark of MyAnimeList",
+    "licenceUrlAsText": "https://myanimelist.net/wrap-up/anime-logo-mobile.svg"
+  },
+  {
+    "slug": "napster",
+    "title": "Napster",
+    "source": "simple-icons@16.38.1 napster",
+    "licence": "CC0-1.0 for the drawing; trademark of Napster",
+    "licenceUrlAsText": "https://www.napster.com/us/wp-content/uploads/sites/5/2022/03/logo-napster.svg"
+  },
+  {
+    "slug": "nba",
+    "title": "NBA",
+    "source": "simple-icons@16.38.1 nba",
+    "licence": "CC0-1.0 for the drawing; trademark of NBA",
+    "licenceUrlAsText": "https://nba.com"
+  },
+  {
+    "slug": "nbc",
+    "title": "NBC",
+    "source": "simple-icons@16.38.1 nbc",
+    "licence": "CC0-1.0 for the drawing; trademark of NBC",
+    "licenceUrlAsText": "https://www.nbcnews.com"
+  },
+  {
+    "slug": "netflix",
+    "title": "Netflix",
+    "source": "simple-icons@16.38.1 netflix",
+    "licence": "CC0-1.0 for the drawing; trademark of Netflix",
+    "licenceUrlAsText": "https://brand.netflix.com/en/assets/logos"
+  },
+  {
+    "slug": "netgear",
+    "title": "NETGEAR",
+    "source": "simple-icons@16.38.1 netgear",
+    "licence": "CC0-1.0 for the drawing; trademark of NETGEAR",
+    "licenceUrlAsText": "https://www.netgear.com/about/trademarks"
+  },
+  {
+    "slug": "netlify",
+    "title": "Netlify",
+    "source": "simple-icons@16.38.1 netlify",
+    "licence": "CC0-1.0 for the drawing; trademark of Netlify",
+    "licenceUrlAsText": "https://www.netlify.com/about/#brand-assets"
+  },
+  {
+    "slug": "newyorktimes",
+    "title": "New York Times",
+    "source": "simple-icons@16.38.1 newyorktimes",
+    "licence": "CC0-1.0 for the drawing; trademark of New York Times",
+    "licenceUrlAsText": "https://www.nytimes.com"
+  },
+  {
+    "slug": "nextdoor",
+    "title": "Nextdoor",
+    "source": "simple-icons@16.38.1 nextdoor",
+    "licence": "CC0-1.0 for the drawing; trademark of Nextdoor",
+    "licenceUrlAsText": "https://about.nextdoor.com/us-media/"
+  },
+  {
+    "slug": "ngrok",
+    "title": "ngrok",
+    "source": "simple-icons@16.38.1 ngrok",
+    "licence": "CC0-1.0 for the drawing; trademark of ngrok",
+    "licenceUrlAsText": "https://ngrok.com"
+  },
+  {
+    "slug": "nhl",
+    "title": "NHL",
+    "source": "simple-icons@16.38.1 nhl",
+    "licence": "CC0-1.0 for the drawing; trademark of NHL",
+    "licenceUrlAsText": "https://www.nhl.com"
+  },
+  {
+    "slug": "nokia",
+    "title": "Nokia",
+    "source": "simple-icons@16.38.1 nokia",
+    "licence": "CC0-1.0 for the drawing; trademark of Nokia",
+    "licenceUrlAsText": "https://www.nokia.com"
+  },
+  {
+    "slug": "nordvpn",
+    "title": "NordVPN",
+    "source": "simple-icons@16.38.1 nordvpn",
+    "licence": "CC0-1.0 for the drawing; trademark of NordVPN",
+    "licenceUrlAsText": "https://nordvpn.com/press-area/"
+  },
+  {
+    "slug": "norton",
+    "title": "Norton",
+    "source": "simple-icons@16.38.1 norton",
+    "licence": "CC0-1.0 for the drawing; trademark of Norton",
+    "licenceUrlAsText": "https://us.norton.com"
+  },
+  {
+    "slug": "notion",
+    "title": "Notion",
+    "source": "simple-icons@16.38.1 notion",
+    "licence": "CC0-1.0 for the drawing; trademark of Notion",
+    "licenceUrlAsText": "https://www.notion.so"
+  },
+  {
+    "slug": "now",
+    "title": "NOW",
+    "source": "simple-icons@16.38.1 now",
+    "licence": "CC0-1.0 for the drawing; trademark of NOW",
+    "licenceUrlAsText": "https://www.nowtv.com"
+  },
+  {
+    "slug": "nvidia",
+    "title": "NVIDIA",
+    "source": "simple-icons@16.38.1 nvidia",
+    "licence": "CC0-1.0 for the drawing; trademark of NVIDIA",
+    "licenceUrlAsText": "https://www.nvidia.com/en-us"
+  },
+  {
+    "slug": "oculus",
+    "title": "Oculus",
+    "source": "simple-icons@16.38.1 oculus",
+    "licence": "CC0-1.0 for the drawing; trademark of Oculus",
+    "licenceUrlAsText": "https://en.facebookbrand.com/oculus/"
+  },
+  {
+    "slug": "odysee",
+    "title": "Odysee",
+    "source": "simple-icons@16.38.1 odysee",
+    "licence": "CC0-1.0 for the drawing; trademark of Odysee",
+    "licenceUrlAsText": "https://odysee.com/@OdyseeHelp:b/odyseepresskit:b"
+  },
+  {
+    "slug": "okcupid",
+    "title": "okcupid",
+    "source": "simple-icons@16.38.1 okcupid",
+    "licence": "CC0-1.0 for the drawing; trademark of okcupid",
+    "licenceUrlAsText": "https://okcupid.com/press"
+  },
+  {
+    "slug": "okta",
+    "title": "Okta",
+    "source": "simple-icons@16.38.1 okta",
+    "licence": "CC0-1.0 for the drawing; trademark of Okta",
+    "licenceUrlAsText": "https://www.okta.com/terms-of-use-for-okta-content/"
+  },
+  {
+    "slug": "oneplus",
+    "title": "OnePlus",
+    "source": "simple-icons@16.38.1 oneplus",
+    "licence": "CC0-1.0 for the drawing; trademark of OnePlus",
+    "licenceUrlAsText": "https://www.oneplus.com/ca_en/brand/asset"
+  },
+  {
+    "slug": "opera",
+    "title": "Opera",
+    "source": "simple-icons@16.38.1 opera",
+    "licence": "CC0-1.0 for the drawing; trademark of Opera",
+    "licenceUrlAsText": "https://brand.opera.com"
+  },
+  {
+    "slug": "oppo",
+    "title": "OPPO",
+    "source": "simple-icons@16.38.1 oppo",
+    "licence": "CC0-1.0 for the drawing; trademark of OPPO",
+    "licenceUrlAsText": "https://www.oppo.com/en/terms/"
+  },
+  {
+    "slug": "orange",
+    "title": "Orange",
+    "source": "simple-icons@16.38.1 orange",
+    "licence": "CC0-1.0 for the drawing; trademark of Orange",
+    "licenceUrlAsText": "https://system.design.orange.com/0c1af118d/p/494474-guidelines"
+  },
+  {
+    "slug": "ovh",
+    "title": "OVH",
+    "source": "simple-icons@16.38.1 ovh",
+    "licence": "CC0-1.0 for the drawing; trademark of OVH",
+    "licenceUrlAsText": "https://www.ovh.com/ca/en/newsroom/"
+  },
+  {
+    "slug": "pagerduty",
+    "title": "PagerDuty",
+    "source": "simple-icons@16.38.1 pagerduty",
+    "licence": "CC0-1.0 for the drawing; trademark of PagerDuty",
+    "licenceUrlAsText": "https://www.pagerduty.com/brand/"
+  },
+  {
+    "slug": "paloaltonetworks",
+    "title": "Palo Alto Networks",
+    "source": "simple-icons@16.38.1 paloaltonetworks",
+    "licence": "CC0-1.0 for the drawing; trademark of Palo Alto Networks",
+    "licenceUrlAsText": "https://www.paloaltonetworks.com/company/brand"
+  },
+  {
+    "slug": "pandora",
+    "title": "Pandora",
+    "source": "simple-icons@16.38.1 pandora",
+    "licence": "CC0-1.0 for the drawing; trademark of Pandora",
+    "licenceUrlAsText": "https://www.pandoraforbrands.com"
+  },
+  {
+    "slug": "paramountplus",
+    "title": "Paramount+",
+    "source": "simple-icons@16.38.1 paramountplus",
+    "licence": "CC0-1.0 for the drawing; trademark of Paramount+",
+    "licenceUrlAsText": "https://www.paramount.com/brand/paramount-plus"
+  },
+  {
+    "slug": "paypal",
+    "title": "PayPal",
+    "source": "simple-icons@16.38.1 paypal",
+    "licence": "CC0-1.0 for the drawing; trademark of PayPal",
+    "licenceUrlAsText": "https://newsroom.paypal-corp.com/media-resources"
+  },
+  {
+    "slug": "paytm",
+    "title": "Paytm",
+    "source": "simple-icons@16.38.1 paytm",
+    "licence": "CC0-1.0 for the drawing; trademark of Paytm",
+    "licenceUrlAsText": "https://paytm.com"
+  },
+  {
+    "slug": "perplexity",
+    "title": "Perplexity",
+    "source": "simple-icons@16.38.1 perplexity",
+    "licence": "CC0-1.0 for the drawing; trademark of Perplexity",
+    "licenceUrlAsText": "https://www.perplexity.ai"
+  },
+  {
+    "slug": "phonepe",
+    "title": "PhonePe",
+    "source": "simple-icons@16.38.1 phonepe",
+    "licence": "CC0-1.0 for the drawing; trademark of PhonePe",
+    "licenceUrlAsText": "https://www.phonepe.com/press/"
+  },
+  {
+    "slug": "pinterest",
+    "title": "Pinterest",
+    "source": "simple-icons@16.38.1 pinterest",
+    "licence": "CC0-1.0 for the drawing; trademark of Pinterest",
+    "licenceUrlAsText": "https://business.pinterest.com/en/brand-guidelines"
+  },
+  {
+    "slug": "playstation",
+    "title": "PlayStation",
+    "source": "simple-icons@16.38.1 playstation",
+    "licence": "CC0-1.0 for the drawing; trademark of PlayStation",
+    "licenceUrlAsText": "https://www.playstation.com/en-us/"
+  },
+  {
+    "slug": "plex",
+    "title": "Plex",
+    "source": "simple-icons@16.38.1 plex",
+    "licence": "CC0-1.0 for the drawing; trademark of Plex",
+    "licenceUrlAsText": "https://brand.plex.tv"
+  },
+  {
+    "slug": "pluralsight",
+    "title": "Pluralsight",
+    "source": "simple-icons@16.38.1 pluralsight",
+    "licence": "CC0-1.0 for the drawing; trademark of Pluralsight",
+    "licenceUrlAsText": "https://www.pluralsight.com/newsroom/brand-assets"
+  },
+  {
+    "slug": "protonmail",
+    "title": "Proton Mail",
+    "source": "simple-icons@16.38.1 protonmail",
+    "licence": "CC0-1.0 for the drawing; trademark of Proton Mail",
+    "licenceUrlAsText": "https://proton.me/media/kit"
+  },
+  {
+    "slug": "protonvpn",
+    "title": "Proton VPN",
+    "source": "simple-icons@16.38.1 protonvpn",
+    "licence": "CC0-1.0 for the drawing; trademark of Proton VPN",
+    "licenceUrlAsText": "https://proton.me/media/kit"
+  },
+  {
+    "slug": "pubg",
+    "title": "PUBG",
+    "source": "simple-icons@16.38.1 pubg",
+    "licence": "CC0-1.0 for the drawing; trademark of PUBG",
+    "licenceUrlAsText": "https://krafton.com/en/about/brandcenter"
+  },
+  {
+    "slug": "qnap",
+    "title": "QNAP",
+    "source": "simple-icons@16.38.1 qnap",
+    "licence": "CC0-1.0 for the drawing; trademark of QNAP",
+    "licenceUrlAsText": "https://marketing.qnap.com/resource/qnap-brand-logo-guideline"
+  },
+  {
+    "slug": "qualcomm",
+    "title": "Qualcomm",
+    "source": "simple-icons@16.38.1 qualcomm",
+    "licence": "CC0-1.0 for the drawing; trademark of Qualcomm",
+    "licenceUrlAsText": "https://www.qualcomm.com"
+  },
+  {
+    "slug": "quora",
+    "title": "Quora",
+    "source": "simple-icons@16.38.1 quora",
+    "licence": "CC0-1.0 for the drawing; trademark of Quora",
+    "licenceUrlAsText": "https://www.quora.com"
+  },
+  {
+    "slug": "qwant",
+    "title": "Qwant",
+    "source": "simple-icons@16.38.1 qwant",
+    "licence": "CC0-1.0 for the drawing; trademark of Qwant",
+    "licenceUrlAsText": "https://about.qwant.com"
+  },
+  {
+    "slug": "rakuten",
+    "title": "Rakuten",
+    "source": "simple-icons@16.38.1 rakuten",
+    "licence": "CC0-1.0 for the drawing; trademark of Rakuten",
+    "licenceUrlAsText": "https://global.rakuten.com/corp/news/media"
+  },
+  {
+    "slug": "raspberrypi",
+    "title": "Raspberry Pi",
+    "source": "simple-icons@16.38.1 raspberrypi",
+    "licence": "CC0-1.0 for the drawing; trademark of Raspberry Pi",
+    "licenceUrlAsText": "https://www.raspberrypi.org/trademark-rules"
+  },
+  {
+    "slug": "reddit",
+    "title": "Reddit",
+    "source": "simple-icons@16.38.1 reddit",
+    "licence": "CC0-1.0 for the drawing; trademark of Reddit",
+    "licenceUrlAsText": "https://www.redditinc.com/brand"
+  },
+  {
+    "slug": "revolut",
+    "title": "Revolut",
+    "source": "simple-icons@16.38.1 revolut",
+    "licence": "CC0-1.0 for the drawing; trademark of Revolut",
+    "licenceUrlAsText": "https://developer.revolut.com/docs/resources/marketing-assets-guidelines/marketing-guidelines"
+  },
+  {
+    "slug": "ring",
+    "title": "Ring",
+    "source": "simple-icons@16.38.1 ring",
+    "licence": "CC0-1.0 for the drawing; trademark of Ring",
+    "licenceUrlAsText": "https://store.ring.com/press"
+  },
+  {
+    "slug": "riotgames",
+    "title": "Riot Games",
+    "source": "simple-icons@16.38.1 riotgames",
+    "licence": "CC0-1.0 for the drawing; trademark of Riot Games",
+    "licenceUrlAsText": "https://www.riotgames.com/en/press"
+  },
+  {
+    "slug": "robinhood",
+    "title": "Robinhood",
+    "source": "simple-icons@16.38.1 robinhood",
+    "licence": "CC0-1.0 for the drawing; trademark of Robinhood",
+    "licenceUrlAsText": "https://press.robinhood.com"
+  },
+  {
+    "slug": "roblox",
+    "title": "Roblox",
+    "source": "simple-icons@16.38.1 roblox",
+    "licence": "CC0-1.0 for the drawing; trademark of Roblox",
+    "licenceUrlAsText": "https://en.help.roblox.com/hc/en-us/articles/115001708126-Roblox-Name-and-Logo-Community-Usage-Guidelines"
+  },
+  {
+    "slug": "rockstargames",
+    "title": "Rockstar Games",
+    "source": "simple-icons@16.38.1 rockstargames",
+    "licence": "CC0-1.0 for the drawing; trademark of Rockstar Games",
+    "licenceUrlAsText": "https://www.rockstargames.com"
+  },
+  {
+    "slug": "roku",
+    "title": "Roku",
+    "source": "simple-icons@16.38.1 roku",
+    "licence": "CC0-1.0 for the drawing; trademark of Roku",
+    "licenceUrlAsText": "https://docs.roku.com/published/trademarkguidelines/en/ca"
+  },
+  {
+    "slug": "rte",
+    "title": "RTÉ",
+    "source": "simple-icons@16.38.1 rte",
+    "licence": "CC0-1.0 for the drawing; trademark of RTÉ",
+    "licenceUrlAsText": "https://www.rte.ie/archives/"
+  },
+  {
+    "slug": "rtl",
+    "title": "RTL",
+    "source": "simple-icons@16.38.1 rtl",
+    "licence": "CC0-1.0 for the drawing; trademark of RTL",
+    "licenceUrlAsText": "https://www.rtl.de"
+  },
+  {
+    "slug": "rustdesk",
+    "title": "RustDesk",
+    "source": "simple-icons@16.38.1 rustdesk",
+    "licence": "CC0-1.0 for the drawing; trademark of RustDesk",
+    "licenceUrlAsText": "https://github.com/rustdesk/rustdesk/blob/80857c22c9ee1578b4329aec3250c3e6f285a7d2/res/logo.svg"
+  },
+  {
+    "slug": "samsung",
+    "title": "Samsung",
+    "source": "simple-icons@16.38.1 samsung",
+    "licence": "CC0-1.0 for the drawing; trademark of Samsung",
+    "licenceUrlAsText": "https://www.samsung.com/us/about-us/brand-identity/logo/"
+  },
+  {
+    "slug": "sap",
+    "title": "SAP",
+    "source": "simple-icons@16.38.1 sap",
+    "licence": "CC0-1.0 for the drawing; trademark of SAP",
+    "licenceUrlAsText": "https://www.sap.com"
+  },
+  {
+    "slug": "scaleway",
+    "title": "Scaleway",
+    "source": "simple-icons@16.38.1 scaleway",
+    "licence": "CC0-1.0 for the drawing; trademark of Scaleway",
+    "licenceUrlAsText": "https://ultraviolet.scaleway.com"
+  },
+  {
+    "slug": "shazam",
+    "title": "Shazam",
+    "source": "simple-icons@16.38.1 shazam",
+    "licence": "CC0-1.0 for the drawing; trademark of Shazam",
+    "licenceUrlAsText": "https://shazam.com"
+  },
+  {
+    "slug": "shopee",
+    "title": "Shopee",
+    "source": "simple-icons@16.38.1 shopee",
+    "licence": "CC0-1.0 for the drawing; trademark of Shopee",
+    "licenceUrlAsText": "https://shopee.com"
+  },
+  {
+    "slug": "shopify",
+    "title": "Shopify",
+    "source": "simple-icons@16.38.1 shopify",
+    "licence": "CC0-1.0 for the drawing; trademark of Shopify",
+    "licenceUrlAsText": "https://www.shopify.com/brand-assets"
+  },
+  {
+    "slug": "showtime",
+    "title": "Showtime",
+    "source": "simple-icons@16.38.1 showtime",
+    "licence": "CC0-1.0 for the drawing; trademark of Showtime",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Showtime.svg"
+  },
+  {
+    "slug": "signal",
+    "title": "Signal",
+    "source": "simple-icons@16.38.1 signal",
+    "licence": "CC0-1.0 for the drawing; trademark of Signal",
+    "licenceUrlAsText": "https://signal.org/brand"
+  },
+  {
+    "slug": "simplelogin",
+    "title": "SimpleLogin",
+    "source": "simple-icons@16.38.1 simplelogin",
+    "licence": "CC0-1.0 for the drawing; trademark of SimpleLogin",
+    "licenceUrlAsText": "https://simplelogin.io/press"
+  },
+  {
+    "slug": "skillshare",
+    "title": "Skillshare",
+    "source": "simple-icons@16.38.1 skillshare",
+    "licence": "CC0-1.0 for the drawing; trademark of Skillshare",
+    "licenceUrlAsText": "https://www.skillshare.com"
+  },
+  {
+    "slug": "sky",
+    "title": "Sky",
+    "source": "simple-icons@16.38.1 sky",
+    "licence": "CC0-1.0 for the drawing; trademark of Sky",
+    "licenceUrlAsText": "https://www.skysports.com"
+  },
+  {
+    "slug": "slashdot",
+    "title": "Slashdot",
+    "source": "simple-icons@16.38.1 slashdot",
+    "licence": "CC0-1.0 for the drawing; trademark of Slashdot",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Slashdot_wordmark_and_logo.svg"
+  },
+  {
+    "slug": "smartthings",
+    "title": "SmartThings",
+    "source": "simple-icons@16.38.1 smartthings",
+    "licence": "CC0-1.0 for the drawing; trademark of SmartThings",
+    "licenceUrlAsText": "https://www.smartthings.com/press-kit"
+  },
+  {
+    "slug": "snapchat",
+    "title": "Snapchat",
+    "source": "simple-icons@16.38.1 snapchat",
+    "licence": "CC0-1.0 for the drawing; trademark of Snapchat",
+    "licenceUrlAsText": "https://www.snapchat.com/brand-guidelines"
+  },
+  {
+    "slug": "snowflake",
+    "title": "Snowflake",
+    "source": "simple-icons@16.38.1 snowflake",
+    "licence": "CC0-1.0 for the drawing; trademark of Snowflake",
+    "licenceUrlAsText": "https://www.snowflake.com/brand-guidelines/"
+  },
+  {
+    "slug": "sonos",
+    "title": "Sonos",
+    "source": "simple-icons@16.38.1 sonos",
+    "licence": "CC0-1.0 for the drawing; trademark of Sonos",
+    "licenceUrlAsText": "https://www.sonos.com/en-gb/home"
+  },
+  {
+    "slug": "sony",
+    "title": "Sony",
+    "source": "simple-icons@16.38.1 sony",
+    "licence": "CC0-1.0 for the drawing; trademark of Sony",
+    "licenceUrlAsText": "https://www.sony.com"
+  },
+  {
+    "slug": "soundcloud",
+    "title": "SoundCloud",
+    "source": "simple-icons@16.38.1 soundcloud",
+    "licence": "CC0-1.0 for the drawing; trademark of SoundCloud",
+    "licenceUrlAsText": "https://press.soundcloud.com"
+  },
+  {
+    "slug": "speedtest",
+    "title": "Speedtest",
+    "source": "simple-icons@16.38.1 speedtest",
+    "licence": "CC0-1.0 for the drawing; trademark of Speedtest",
+    "licenceUrlAsText": "https://www.speedtest.net"
+  },
+  {
+    "slug": "splunk",
+    "title": "Splunk",
+    "source": "simple-icons@16.38.1 splunk",
+    "licence": "CC0-1.0 for the drawing; trademark of Splunk",
+    "licenceUrlAsText": "https://www.splunk.com"
+  },
+  {
+    "slug": "spotify",
+    "title": "Spotify",
+    "source": "simple-icons@16.38.1 spotify",
+    "licence": "CC0-1.0 for the drawing; trademark of Spotify",
+    "licenceUrlAsText": "https://developer.spotify.com/documentation/general/design-and-branding/#using-our-logo"
+  },
+  {
+    "slug": "square",
+    "title": "Square",
+    "source": "simple-icons@16.38.1 square",
+    "licence": "CC0-1.0 for the drawing; trademark of Square",
+    "licenceUrlAsText": "https://squareup.com"
+  },
+  {
+    "slug": "squarespace",
+    "title": "Squarespace",
+    "source": "simple-icons@16.38.1 squarespace",
+    "licence": "CC0-1.0 for the drawing; trademark of Squarespace",
+    "licenceUrlAsText": "https://www.squarespace.com/brand-guidelines"
+  },
+  {
+    "slug": "stackexchange",
+    "title": "Stack Exchange",
+    "source": "simple-icons@16.38.1 stackexchange",
+    "licence": "CC0-1.0 for the drawing; trademark of Stack Exchange",
+    "licenceUrlAsText": "https://stackoverflow.com/legal/trademark-guidance"
+  },
+  {
+    "slug": "stackoverflow",
+    "title": "Stack Overflow",
+    "source": "simple-icons@16.38.1 stackoverflow",
+    "licence": "CC0-1.0 for the drawing; trademark of Stack Overflow",
+    "licenceUrlAsText": "https://stackoverflow.com/legal/trademark-guidance"
+  },
+  {
+    "slug": "startpage",
+    "title": "Startpage",
+    "source": "simple-icons@16.38.1 startpage",
+    "licence": "CC0-1.0 for the drawing; trademark of Startpage",
+    "licenceUrlAsText": "https://startpage.com/en/about-us"
+  },
+  {
+    "slug": "starz",
+    "title": "STARZ",
+    "source": "simple-icons@16.38.1 starz",
+    "licence": "CC0-1.0 for the drawing; trademark of STARZ",
+    "licenceUrlAsText": "https://www.starz.com/takethelead"
+  },
+  {
+    "slug": "steam",
+    "title": "Steam",
+    "source": "simple-icons@16.38.1 steam",
+    "licence": "CC0-1.0 for the drawing; trademark of Steam",
+    "licenceUrlAsText": "https://partner.steamgames.com/doc/marketing/branding"
+  },
+  {
+    "slug": "stripe",
+    "title": "Stripe",
+    "source": "simple-icons@16.38.1 stripe",
+    "licence": "CC0-1.0 for the drawing; trademark of Stripe",
+    "licenceUrlAsText": "https://stripe.com/newsroom/information"
+  },
+  {
+    "slug": "symantec",
+    "title": "Symantec",
+    "source": "simple-icons@16.38.1 symantec",
+    "licence": "CC0-1.0 for the drawing; trademark of Symantec",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Symantec_logo10.svg"
+  },
+  {
+    "slug": "synology",
+    "title": "Synology",
+    "source": "simple-icons@16.38.1 synology",
+    "licence": "CC0-1.0 for the drawing; trademark of Synology",
+    "licenceUrlAsText": "https://www.synology.com/en-global/company/branding"
+  },
+  {
+    "slug": "tailscale",
+    "title": "Tailscale",
+    "source": "simple-icons@16.38.1 tailscale",
+    "licence": "CC0-1.0 for the drawing; trademark of Tailscale",
+    "licenceUrlAsText": "https://tailscale.com/press"
+  },
+  {
+    "slug": "taobao",
+    "title": "Taobao",
+    "source": "simple-icons@16.38.1 taobao",
+    "licence": "CC0-1.0 for the drawing; trademark of Taobao",
+    "licenceUrlAsText": "https://www.alibabagroup.com/en/ir/reports"
+  },
+  {
+    "slug": "target",
+    "title": "Target",
+    "source": "simple-icons@16.38.1 target",
+    "licence": "CC0-1.0 for the drawing; trademark of Target",
+    "licenceUrlAsText": "https://www.target.com"
+  },
+  {
+    "slug": "tata",
+    "title": "Tata",
+    "source": "simple-icons@16.38.1 tata",
+    "licence": "CC0-1.0 for the drawing; trademark of Tata",
+    "licenceUrlAsText": "https://www.tatasteel.com/media/media-kit/logos-usage-guidelines"
+  },
+  {
+    "slug": "teamspeak",
+    "title": "TeamSpeak",
+    "source": "simple-icons@16.38.1 teamspeak",
+    "licence": "CC0-1.0 for the drawing; trademark of TeamSpeak",
+    "licenceUrlAsText": "https://teamspeak.com"
+  },
+  {
+    "slug": "teamviewer",
+    "title": "TeamViewer",
+    "source": "simple-icons@16.38.1 teamviewer",
+    "licence": "CC0-1.0 for the drawing; trademark of TeamViewer",
+    "licenceUrlAsText": "https://www.teamviewer.com"
+  },
+  {
+    "slug": "telegram",
+    "title": "Telegram",
+    "source": "simple-icons@16.38.1 telegram",
+    "licence": "CC0-1.0 for the drawing; trademark of Telegram",
+    "licenceUrlAsText": "https://telegram.org/tour/screenshots"
+  },
+  {
+    "slug": "tesla",
+    "title": "Tesla",
+    "source": "simple-icons@16.38.1 tesla",
+    "licence": "CC0-1.0 for the drawing; trademark of Tesla",
+    "licenceUrlAsText": "https://www.tesla.com/tesla-gallery"
+  },
+  {
+    "slug": "theguardian",
+    "title": "The Guardian",
+    "source": "simple-icons@16.38.1 theguardian",
+    "licence": "CC0-1.0 for the drawing; trademark of The Guardian",
+    "licenceUrlAsText": "https://www.theguardian.com/international"
+  },
+  {
+    "slug": "theregister",
+    "title": "The Register",
+    "source": "simple-icons@16.38.1 theregister",
+    "licence": "CC0-1.0 for the drawing; trademark of The Register",
+    "licenceUrlAsText": "https://www.theregister.co.uk"
+  },
+  {
+    "slug": "thewashingtonpost",
+    "title": "The Washington Post",
+    "source": "simple-icons@16.38.1 thewashingtonpost",
+    "licence": "CC0-1.0 for the drawing; trademark of The Washington Post",
+    "licenceUrlAsText": "https://www.washingtonpost.com/brand-studio/archive/"
+  },
+  {
+    "slug": "theweatherchannel",
+    "title": "The Weather Channel",
+    "source": "simple-icons@16.38.1 theweatherchannel",
+    "licence": "CC0-1.0 for the drawing; trademark of The Weather Channel",
+    "licenceUrlAsText": "https://weather.com"
+  },
+  {
+    "slug": "threads",
+    "title": "Threads",
+    "source": "simple-icons@16.38.1 threads",
+    "licence": "CC0-1.0 for the drawing; trademark of Threads",
+    "licenceUrlAsText": "https://www.meta.com/brand/resources/instagram/threads"
+  },
+  {
+    "slug": "ticketmaster",
+    "title": "Ticketmaster",
+    "source": "simple-icons@16.38.1 ticketmaster",
+    "licence": "CC0-1.0 for the drawing; trademark of Ticketmaster",
+    "licenceUrlAsText": "https://design.ticketmaster.com/brand/overview/"
+  },
+  {
+    "slug": "tidal",
+    "title": "TIDAL",
+    "source": "simple-icons@16.38.1 tidal",
+    "licence": "CC0-1.0 for the drawing; trademark of TIDAL",
+    "licenceUrlAsText": "https://tidal.com/press"
+  },
+  {
+    "slug": "tiktok",
+    "title": "TikTok",
+    "source": "simple-icons@16.38.1 tiktok",
+    "licence": "CC0-1.0 for the drawing; trademark of TikTok",
+    "licenceUrlAsText": "https://tiktok.com"
+  },
+  {
+    "slug": "tinder",
+    "title": "Tinder",
+    "source": "simple-icons@16.38.1 tinder",
+    "licence": "CC0-1.0 for the drawing; trademark of Tinder",
+    "licenceUrlAsText": "https://www.gotinder.com/press"
+  },
+  {
+    "slug": "toptal",
+    "title": "Toptal",
+    "source": "simple-icons@16.38.1 toptal",
+    "licence": "CC0-1.0 for the drawing; trademark of Toptal",
+    "licenceUrlAsText": "https://www.toptal.com/branding"
+  },
+  {
+    "slug": "toyota",
+    "title": "Toyota",
+    "source": "simple-icons@16.38.1 toyota",
+    "licence": "CC0-1.0 for the drawing; trademark of Toyota",
+    "licenceUrlAsText": "https://www.toyota.com/brandguidelines/"
+  },
+  {
+    "slug": "tplink",
+    "title": "TP-Link",
+    "source": "simple-icons@16.38.1 tplink",
+    "licence": "CC0-1.0 for the drawing; trademark of TP-Link",
+    "licenceUrlAsText": "https://www.tp-link.com"
+  },
+  {
+    "slug": "trendmicro",
+    "title": "Trend Micro",
+    "source": "simple-icons@16.38.1 trendmicro",
+    "licence": "CC0-1.0 for the drawing; trademark of Trend Micro",
+    "licenceUrlAsText": "https://www.trendmicro.com"
+  },
+  {
+    "slug": "trillertv",
+    "title": "TrillerTV",
+    "source": "simple-icons@16.38.1 trillertv",
+    "licence": "CC0-1.0 for the drawing; trademark of TrillerTV",
+    "licenceUrlAsText": "https://fite.tv"
+  },
+  {
+    "slug": "tripadvisor",
+    "title": "Tripadvisor",
+    "source": "simple-icons@16.38.1 tripadvisor",
+    "licence": "CC0-1.0 for the drawing; trademark of Tripadvisor",
+    "licenceUrlAsText": "https://tripadvisor.mediaroom.com/logo-guidelines"
+  },
+  {
+    "slug": "tubi",
+    "title": "Tubi",
+    "source": "simple-icons@16.38.1 tubi",
+    "licence": "CC0-1.0 for the drawing; trademark of Tubi",
+    "licenceUrlAsText": "https://gdpr.tubi.tv"
+  },
+  {
+    "slug": "tumblr",
+    "title": "Tumblr",
+    "source": "simple-icons@16.38.1 tumblr",
+    "licence": "CC0-1.0 for the drawing; trademark of Tumblr",
+    "licenceUrlAsText": "https://www.tumblr.com/logo"
+  },
+  {
+    "slug": "tuta",
+    "title": "Tuta",
+    "source": "simple-icons@16.38.1 tuta",
+    "licence": "CC0-1.0 for the drawing; trademark of Tuta",
+    "licenceUrlAsText": "https://tuta.com/press"
+  },
+  {
+    "slug": "tv4play",
+    "title": "TV4 Play",
+    "source": "simple-icons@16.38.1 tv4play",
+    "licence": "CC0-1.0 for the drawing; trademark of TV4 Play",
+    "licenceUrlAsText": "https://tv4play.se"
+  },
+  {
+    "slug": "twitch",
+    "title": "Twitch",
+    "source": "simple-icons@16.38.1 twitch",
+    "licence": "CC0-1.0 for the drawing; trademark of Twitch",
+    "licenceUrlAsText": "https://brand.twitch.tv"
+  },
+  {
+    "slug": "uber",
+    "title": "Uber",
+    "source": "simple-icons@16.38.1 uber",
+    "licence": "CC0-1.0 for the drawing; trademark of Uber",
+    "licenceUrlAsText": "https://assets.uber.com/d/k4nuxdZ8MC7E/user-guide#/user-guide/terms-of-use"
+  },
+  {
+    "slug": "ubiquiti",
+    "title": "Ubiquiti",
+    "source": "simple-icons@16.38.1 ubiquiti",
+    "licence": "CC0-1.0 for the drawing; trademark of Ubiquiti",
+    "licenceUrlAsText": "https://www.ui.com"
+  },
+  {
+    "slug": "ubisoft",
+    "title": "Ubisoft",
+    "source": "simple-icons@16.38.1 ubisoft",
+    "licence": "CC0-1.0 for the drawing; trademark of Ubisoft",
+    "licenceUrlAsText": "https://www.ubisoft.com/en-US/company/overview.aspx"
+  },
+  {
+    "slug": "udacity",
+    "title": "Udacity",
+    "source": "simple-icons@16.38.1 udacity",
+    "licence": "CC0-1.0 for the drawing; trademark of Udacity",
+    "licenceUrlAsText": "https://www.udacity.com"
+  },
+  {
+    "slug": "ufc",
+    "title": "UFC",
+    "source": "simple-icons@16.38.1 ufc",
+    "licence": "CC0-1.0 for the drawing; trademark of UFC",
+    "licenceUrlAsText": "https://www.ufc.com"
+  },
+  {
+    "slug": "ups",
+    "title": "UPS",
+    "source": "simple-icons@16.38.1 ups",
+    "licence": "CC0-1.0 for the drawing; trademark of UPS",
+    "licenceUrlAsText": "https://www.ups.com"
+  },
+  {
+    "slug": "upwork",
+    "title": "Upwork",
+    "source": "simple-icons@16.38.1 upwork",
+    "licence": "CC0-1.0 for the drawing; trademark of Upwork",
+    "licenceUrlAsText": "https://www.upwork.com/press/"
+  },
+  {
+    "slug": "venmo",
+    "title": "Venmo",
+    "source": "simple-icons@16.38.1 venmo",
+    "licence": "CC0-1.0 for the drawing; trademark of Venmo",
+    "licenceUrlAsText": "https://venmo.com/about/brand"
+  },
+  {
+    "slug": "vercel",
+    "title": "Vercel",
+    "source": "simple-icons@16.38.1 vercel",
+    "licence": "CC0-1.0 for the drawing; trademark of Vercel",
+    "licenceUrlAsText": "https://vercel.com/geist/brands"
+  },
+  {
+    "slug": "viaplay",
+    "title": "Viaplay",
+    "source": "simple-icons@16.38.1 viaplay",
+    "licence": "CC0-1.0 for the drawing; trademark of Viaplay",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Viaplay_Group.svg"
+  },
+  {
+    "slug": "viber",
+    "title": "Viber",
+    "source": "simple-icons@16.38.1 viber",
+    "licence": "CC0-1.0 for the drawing; trademark of Viber",
+    "licenceUrlAsText": "https://www.viber.com/brand-center"
+  },
+  {
+    "slug": "vimeo",
+    "title": "Vimeo",
+    "source": "simple-icons@16.38.1 vimeo",
+    "licence": "CC0-1.0 for the drawing; trademark of Vimeo",
+    "licenceUrlAsText": "https://press.vimeo.com/brand-guidelines"
+  },
+  {
+    "slug": "virginmedia",
+    "title": "Virgin Media",
+    "source": "simple-icons@16.38.1 virginmedia",
+    "licence": "CC0-1.0 for the drawing; trademark of Virgin Media",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Virgin_Media.svg"
+  },
+  {
+    "slug": "visa",
+    "title": "Visa",
+    "source": "simple-icons@16.38.1 visa",
+    "licence": "CC0-1.0 for the drawing; trademark of Visa",
+    "licenceUrlAsText": "https://merchantsignageeu.visa.com/product.asp?dptID=696"
+  },
+  {
+    "slug": "vk",
+    "title": "VK",
+    "source": "simple-icons@16.38.1 vk",
+    "licence": "CC0-1.0 for the drawing; trademark of VK",
+    "licenceUrlAsText": "https://vk.com/brand"
+  },
+  {
+    "slug": "vultr",
+    "title": "Vultr",
+    "source": "simple-icons@16.38.1 vultr",
+    "licence": "CC0-1.0 for the drawing; trademark of Vultr",
+    "licenceUrlAsText": "https://www.vultr.com/company/brand-assets"
+  },
+  {
+    "slug": "webex",
+    "title": "Webex",
+    "source": "simple-icons@16.38.1 webex",
+    "licence": "custom",
+    "licenceUrlAsText": "https://resources.webex.com/webex/brand-exchange-collection"
+  },
+  {
+    "slug": "webflow",
+    "title": "Webflow",
+    "source": "simple-icons@16.38.1 webflow",
+    "licence": "CC0-1.0 for the drawing; trademark of Webflow",
+    "licenceUrlAsText": "https://brand-at.webflow.io"
+  },
+  {
+    "slug": "wechat",
+    "title": "WeChat",
+    "source": "simple-icons@16.38.1 wechat",
+    "licence": "CC0-1.0 for the drawing; trademark of WeChat",
+    "licenceUrlAsText": "https://wechat.design/brand/main-brand"
+  },
+  {
+    "slug": "wellsfargo",
+    "title": "Wells Fargo",
+    "source": "simple-icons@16.38.1 wellsfargo",
+    "licence": "CC0-1.0 for the drawing; trademark of Wells Fargo",
+    "licenceUrlAsText": "https://www.wellsfargo.com/about"
+  },
+  {
+    "slug": "westernunion",
+    "title": "Western Union",
+    "source": "simple-icons@16.38.1 westernunion",
+    "licence": "CC0-1.0 for the drawing; trademark of Western Union",
+    "licenceUrlAsText": "https://www.westernunion.com"
+  },
+  {
+    "slug": "wetransfer",
+    "title": "WeTransfer",
+    "source": "simple-icons@16.38.1 wetransfer",
+    "licence": "CC0-1.0 for the drawing; trademark of WeTransfer",
+    "licenceUrlAsText": "https://wetransfer.com"
+  },
+  {
+    "slug": "whatsapp",
+    "title": "WhatsApp",
+    "source": "simple-icons@16.38.1 whatsapp",
+    "licence": "CC0-1.0 for the drawing; trademark of WhatsApp",
+    "licenceUrlAsText": "https://about.meta.com/brand/resources/whatsapp/whatsapp-brand"
+  },
+  {
+    "slug": "wikipedia",
+    "title": "Wikipedia",
+    "source": "simple-icons@16.38.1 wikipedia",
+    "licence": "CC0-1.0 for the drawing; trademark of Wikipedia",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Wikipedia-logo-v2.svg"
+  },
+  {
+    "slug": "wire",
+    "title": "Wire",
+    "source": "simple-icons@16.38.1 wire",
+    "licence": "CC0-1.0 for the drawing; trademark of Wire",
+    "licenceUrlAsText": "https://brand.wire.com"
+  },
+  {
+    "slug": "wise",
+    "title": "Wise",
+    "source": "simple-icons@16.38.1 wise",
+    "licence": "CC0-1.0 for the drawing; trademark of Wise",
+    "licenceUrlAsText": "https://wise.design/foundations/logo"
+  },
+  {
+    "slug": "wish",
+    "title": "Wish",
+    "source": "simple-icons@16.38.1 wish",
+    "licence": "CC0-1.0 for the drawing; trademark of Wish",
+    "licenceUrlAsText": "https://wish.com"
+  },
+  {
+    "slug": "wix",
+    "title": "Wix",
+    "source": "simple-icons@16.38.1 wix",
+    "licence": "CC0-1.0 for the drawing; trademark of Wix",
+    "licenceUrlAsText": "https://www.wix.com/about/design-assets"
+  },
+  {
+    "slug": "wordpress",
+    "title": "WordPress",
+    "source": "simple-icons@16.38.1 wordpress",
+    "licence": "CC0-1.0 for the drawing; trademark of WordPress",
+    "licenceUrlAsText": "https://wordpressfoundation.org/trademark-policy"
+  },
+  {
+    "slug": "wpengine",
+    "title": "WP Engine",
+    "source": "simple-icons@16.38.1 wpengine",
+    "licence": "CC0-1.0 for the drawing; trademark of WP Engine",
+    "licenceUrlAsText": "https://wpengine.com/brand-assets"
+  },
+  {
+    "slug": "wyze",
+    "title": "Wyze",
+    "source": "simple-icons@16.38.1 wyze",
+    "licence": "CC0-1.0 for the drawing; trademark of Wyze",
+    "licenceUrlAsText": "https://www.wyze.com"
+  },
+  {
+    "slug": "x",
+    "title": "X",
+    "source": "simple-icons@16.38.1 x",
+    "licence": "CC0-1.0 for the drawing; trademark of X",
+    "licenceUrlAsText": "https://about.x.com/en/who-we-are/brand-toolkit"
+  },
+  {
+    "slug": "xero",
+    "title": "Xero",
+    "source": "simple-icons@16.38.1 xero",
+    "licence": "CC0-1.0 for the drawing; trademark of Xero",
+    "licenceUrlAsText": "https://www.xero.com/uk/about/media/downloads"
+  },
+  {
+    "slug": "xiaohongshu",
+    "title": "Xiaohongshu",
+    "source": "simple-icons@16.38.1 xiaohongshu",
+    "licence": "CC0-1.0 for the drawing; trademark of Xiaohongshu",
+    "licenceUrlAsText": "https://pro.xiaohongshu.com"
+  },
+  {
+    "slug": "xiaomi",
+    "title": "Xiaomi",
+    "source": "simple-icons@16.38.1 xiaomi",
+    "licence": "CC0-1.0 for the drawing; trademark of Xiaomi",
+    "licenceUrlAsText": "https://www.mi.com/global"
+  },
+  {
+    "slug": "yelp",
+    "title": "Yelp",
+    "source": "simple-icons@16.38.1 yelp",
+    "licence": "CC0-1.0 for the drawing; trademark of Yelp",
+    "licenceUrlAsText": "https://www.yelp.com/brand"
+  },
+  {
+    "slug": "youtube",
+    "title": "YouTube",
+    "source": "simple-icons@16.38.1 youtube",
+    "licence": "CC0-1.0 for the drawing; trademark of YouTube",
+    "licenceUrlAsText": "https://www.youtube.com/howyoutubeworks/resources/brand-resources/#logos-icons-and-colors"
+  },
+  {
+    "slug": "zalando",
+    "title": "Zalando",
+    "source": "simple-icons@16.38.1 zalando",
+    "licence": "CC0-1.0 for the drawing; trademark of Zalando",
+    "licenceUrlAsText": "https://www.zalando.co.uk"
+  },
+  {
+    "slug": "zdf",
+    "title": "ZDF",
+    "source": "simple-icons@16.38.1 zdf",
+    "licence": "CC0-1.0 for the drawing; trademark of ZDF",
+    "licenceUrlAsText": "https://www.zdf.de"
+  },
+  {
+    "slug": "zendesk",
+    "title": "Zendesk",
+    "source": "simple-icons@16.38.1 zendesk",
+    "licence": "CC0-1.0 for the drawing; trademark of Zendesk",
+    "licenceUrlAsText": "https://brandland.zendesk.com"
+  },
+  {
+    "slug": "ziggo",
+    "title": "Ziggo",
+    "source": "simple-icons@16.38.1 ziggo",
+    "licence": "CC0-1.0 for the drawing; trademark of Ziggo",
+    "licenceUrlAsText": "https://www.ziggosport.nl"
+  },
+  {
+    "slug": "zillow",
+    "title": "Zillow",
+    "source": "simple-icons@16.38.1 zillow",
+    "licence": "CC0-1.0 for the drawing; trademark of Zillow",
+    "licenceUrlAsText": "https://www.zillow.com"
+  },
+  {
+    "slug": "zoho",
+    "title": "Zoho",
+    "source": "simple-icons@16.38.1 zoho",
+    "licence": "CC0-1.0 for the drawing; trademark of Zoho",
+    "licenceUrlAsText": "https://www.zoho.com/branding"
+  },
+  {
+    "slug": "zoom",
+    "title": "Zoom",
+    "source": "simple-icons@16.38.1 zoom",
+    "licence": "CC0-1.0 for the drawing; trademark of Zoom",
+    "licenceUrlAsText": "https://brand.zoom.us/usage-legal/"
   }
 ]

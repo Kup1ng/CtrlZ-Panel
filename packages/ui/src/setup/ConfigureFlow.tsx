@@ -26,6 +26,7 @@ import type {SetupNav, SetupSource} from "./setupSource.ts";
 import {useSecretHold} from "./SecretHold.tsx";
 import {ShareLinkPanel} from "./ShareLinkPanel.tsx";
 import {Wizard} from "./Wizard.tsx";
+import {WindowsDnsWarning} from "./WindowsDnsWarning.tsx";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 
 // Help Me Configure (spec p3 8.3, WF "Endpoints", T-241 to T-243): the four entries, the platform list, a platform's Automatic Setup and its
@@ -324,6 +325,7 @@ function PlatformView({
             <section aria-label={t("configure.entries.automatic.title")} className="flex flex-col gap-3">
               <h3 className="text-sm font-medium">{t("configure.entries.automatic.title")}</h3>
               <p className="text-muted text-xs">{t(offered.kind === "apple" ? "configure.appleIntro" : "configure.generatorIntro")}</p>
+              {platform.id === "windows" ? <WindowsDnsWarning view={source.view} /> : null}
               {offered.kind === "apple" ? (
                 source.kind === "endpoint" ? (
                   <AppleBuilder mode="owner" endpointId={source.endpoint.id} profileId={source.endpoint.profile_id} client={client} stale={source.endpoint.apple_profile_stale} />

@@ -306,8 +306,11 @@ func (s *Server) deleteAccount(ctx context.Context, p session.Principal, b gen.D
 		return audit.Tenant(tx, p.UserID, httpx.ClientIPFrom(tx.Context()), audit.AccountDelete{KeepAnalytics: b.KeepAnalytics})
 	})
 	if err != nil {
-		if wrongSecondFactor(err) {
+		// A spent step is a failed second factor in the log like a wrong code (13.2); only the answer differs.
+		if isWrongProof(err) {
 			s.reauthFailed(ctx, p, audit.MethodTOTP)
+		}
+		if wrongSecondFactor(err) {
 			return errInvalidCredentials()
 		}
 		return err

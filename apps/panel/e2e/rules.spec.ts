@@ -874,7 +874,7 @@ for (const {lang, dir} of LANGS) {
       await expect(bar).toHaveCount(0);
     });
 
-    test("T-192: a batch of more than 1,000 rules is a job that the dialog follows, and a second one while it runs resumes the first", async ({page, context, baseURL, guard}) => {
+    test("T-192: a batch of more than 1,000 rules is a job that the dialog follows, and a second one while it runs is not sent and can show the first", async ({page, context, baseURL, guard}) => {
       guard.allowConsole(/status of 409/);
       const mock = await openProfiles(context, baseURL, {rules: 1500});
       await page.goto(home(lang));
@@ -888,14 +888,20 @@ for (const {lang, dir} of LANGS) {
       await expect(job.getByText(JOBS[lang].state.done).first()).toBeVisible({timeout: 15_000});
       await job.getByRole("button", {name: lang === "fa" ? "بستن" : "Close"}).first().click();
       await expect.poll(() => state(mock).filter((r) => !r.folder_id && r.enabled).length).toBe(0);
-      // A job that runs when a second batch is asked: the 409 opens the dialog on the running job.
+      // A job that runs when a second batch is asked: the 409 says the batch was not sent, keeps the selection, and offers the running job.
       mock.screens.job = {id: uid("jb", 777), kind: "rules_batch", state: "running", progress: 0, total: 1500, profile_id: PROFILE.home};
-      mock.screens.jobReads = 1;
+      mock.on("GET /jobs/{id}", () => ({body: mock.screens.job!}));
       await page.reload();
       await rulesList(page, lang).getByRole("listitem").first().getByRole("button").first().click();
       await bar.getByRole("button", {name: new RegExp(COMMON[lang].selection.selectAll)}).first().click();
       await bar.getByRole("button", {name: new RegExp(`^${R(lang, "batch.enable")}`)}).click();
-      await expect(page.getByRole("dialog").getByText(JOBS[lang].dialog.resumeTitle)).toBeVisible();
+      await expect(page.getByTestId("job-running")).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(bar).toContainText(COMMON[lang].selection.allMatching);
+      await page.getByTestId("job-running").getByRole("button").click();
+      const running = page.getByRole("dialog", {name: JOBS[lang].kind.rules_batch, exact: true});
+      await expect(running.getByText(JOBS[lang].dialog.resumeTitle)).toBeVisible();
+      await expect(page.getByRole("dialog", {name: R(lang, "batch.enableTitle")})).toHaveCount(0);
     });
 
     test("T-140: a locked profile shows the rules and disables every write, but Copy stays", async ({page, context, baseURL}) => {

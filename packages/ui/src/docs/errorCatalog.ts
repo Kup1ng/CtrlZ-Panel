@@ -9,7 +9,6 @@ export type ErrorRow = {code: string; status: number};
 export const ROUTE_ERRORS: readonly ErrorRow[] = [
   {status: 400, code: "bad_request"},
   {status: 401, code: "token_invalid"},
-  {status: 401, code: "invalid_credentials"},
   {status: 403, code: "token_read_only"},
   {status: 403, code: "token_ip_not_allowed"},
   {status: 403, code: "token_not_allowed"},
@@ -31,7 +30,6 @@ export const ROUTE_ERRORS: readonly ErrorRow[] = [
   {status: 422, code: "range_outside_retention"},
   {status: 423, code: "profile_locked"},
   {status: 429, code: "rate_limited"},
-  {status: 429, code: "too_many_attempts"},
   {status: 500, code: "internal"},
   {status: 503, code: "service_unavailable"},
   {status: 503, code: "server_busy"},
@@ -50,6 +48,8 @@ export const LITERALS = {
   header: "Retry-After",
   fields: "fields",
   validation: "validation_failed",
+  confirm: "confirm_destinations",
+  confirmValue: "true",
 } as const;
 
 /**

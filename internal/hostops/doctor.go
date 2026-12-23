@@ -61,6 +61,7 @@ func Doctor(ctx context.Context, env DoctorEnv) []DoctorCheck {
 	d.firewall(ctx)
 	d.health(ctx)
 	d.kek()
+	d.adminOTP()
 	return d.out
 }
 
@@ -343,6 +344,13 @@ func (d *doctor) health(ctx context.Context) {
 	default:
 		d.add("services", true, "%d services running or finished", n)
 	}
+}
+
+// adminOTP is the row of one-time password files (p7-admin-ops 10.10.2). It is always OK, like the kek_root row: a FAIL row would make
+// doctor exit 1 for good on a host where the operator keeps /etc/ctrlz/bootstrap-password, and these files are root-only and expire.
+// The detail gives counts and ages, never a file name that a run made. Nothing is removed here.
+func (d *doctor) adminOTP() {
+	d.add("admin-otp", true, "%s", AdminOTPOf(d.env.Paths, d.env.Compose, d.env.Now).Detail())
 }
 
 // kek reports kek_root while it is on this host: AUTH 8.3 wants it on offline media and gone from here. It is a warning of the

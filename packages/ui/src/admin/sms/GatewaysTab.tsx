@@ -133,7 +133,7 @@ function GatewayCard({gateway: g, onEdit, onTest}: {gateway: SmsGatewayRow; onEd
   const t = useTranslations("admin");
   const format = useAppFormat();
   const breakerOpen = useBreakerOpen(g.breaker_open_until);
-  // Credentials saved over the API wait for the owner's `ctrlz-admin sms confirm` at the server console and are not used until then (auth spec 10.8, D64).
+  // Credentials saved over the API wait for the owner's `sudo ctrlz admin sms confirm` at the server console and are not used until then (auth spec 10.8, D64).
   const awaiting = g.pending_confirmation === true;
 
   return (
@@ -179,7 +179,7 @@ function GatewayCard({gateway: g, onEdit, onTest}: {gateway: SmsGatewayRow; onEd
             <Alert.Indicator />
             <Alert.Content>
               <Alert.Description className="[overflow-wrap:anywhere]">
-                {t.rich("sms.gateways.pendingText", {command: "ctrlz-admin sms pending", cmd: (chunks) => <Tech>{chunks}</Tech>})}
+                {t.rich("sms.gateways.pendingText", {command: "sudo ctrlz admin sms pending", cmd: (chunks) => <Tech>{chunks}</Tech>})}
               </Alert.Description>
             </Alert.Content>
           </Alert>
@@ -224,12 +224,12 @@ function StagedResult({staged, onClose}: {staged: {provider: string; fingerprint
   return (
     <OneTimeResult
       title={t("sms.gateways.staged.title")}
-      intro={t("sms.gateways.staged.intro", {provider: providerLabel(staged.provider), placeholder: HINT_PLACEHOLDER, pending: "ctrlz-admin sms pending"})}
+      intro={t("sms.gateways.staged.intro", {provider: providerLabel(staged.provider), placeholder: HINT_PLACEHOLDER, pending: "sudo ctrlz admin sms pending"})}
       values={[
         {
           id: "sms-confirm",
           label: t("sms.gateways.staged.command"),
-          value: `ctrlz-admin sms confirm ${staged.provider} --hint ${HINT_PLACEHOLDER} --fingerprint ${staged.fingerprint}`,
+          value: `sudo ctrlz admin sms confirm ${staged.provider} --hint ${HINT_PLACEHOLDER} --fingerprint ${staged.fingerprint}`,
           copyLabel: t("sms.gateways.staged.copy"),
         },
       ]}
@@ -239,7 +239,7 @@ function StagedResult({staged, onClose}: {staged: {provider: string; fingerprint
   );
 }
 
-// What `ctrlz-admin sms confirm` takes, and what the OpenAPI schema says (the first 8 bytes of a SHA-256 in hex). The answer comes from another
+// What `sudo ctrlz admin sms confirm` takes, and what the OpenAPI schema says (the first 8 bytes of a SHA-256 in hex). The answer comes from another
 // process, and the value ends in a line that the owner copies into a shell at the server, so a string of any other shape is not used (merge-r3-14).
 const FINGERPRINT = /^[0-9a-f]{16}$/;
 
@@ -418,7 +418,7 @@ function EditForm({
         <Alert status="warning" data-testid="gateway-save-lost">
           <Alert.Indicator />
           <Alert.Content>
-            <Alert.Description>{t("sms.edit.lost", {pending: "ctrlz-admin sms pending", discard: "ctrlz-admin sms discard"})}</Alert.Description>
+            <Alert.Description>{t("sms.edit.lost", {pending: "sudo ctrlz admin sms pending", discard: "sudo ctrlz admin sms discard"})}</Alert.Description>
           </Alert.Content>
         </Alert>
       ) : null}

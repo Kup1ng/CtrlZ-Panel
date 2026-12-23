@@ -357,7 +357,10 @@ secrets:
   # read it, because the day the P6 key ring is mounted in its container a compromised process could open every
   # node's TLS key with no trace). A role that must read it back adds itself here with the reason.
   certificates:
-    wrapped_key_ct: [domain_apply, hub]
+    wrapped_key_ct: [hub]
+    # The same sealed key, kept by Postgres for the panel and admin rows alone (0186): ctrlz_domain_apply opens those with
+    # web_intake_key and writes them for Caddy. A wildcard's key is NULL here, so the role can read none.
+    web_key_ct: [domain_apply]
   # The sealed DoH token of an Endpoint, and the hash the resolver looks it up by.
   endpoints:
     doh_token_ct: [tenant]
@@ -535,6 +538,7 @@ personal_open:
     proxy_bind_ip: "the address a node of the operator listens on for the proxy; infrastructure, not a person"
     free_advertised_ip: "the address of a node the operator owns, published for free DNS; infrastructure, not a person"
     free_bind_ip: "the address a node of the operator listens on for free DNS; infrastructure, not a person"
+    panel_source_ip: "the private address a node of the operator dials the panel from; infrastructure, not a person"
   node_addresses_retired:
     address: "an address of a node the operator owned and gave up, kept to refuse it another role; infrastructure, not a person"
 
@@ -846,7 +850,7 @@ open:
   domain_settings:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [admin_host, applied_admin_host, applied_panel_host, dns_zone, panel_host, prev_dns_zone]
+    columns: [admin_host, applied_admin_host, applied_panel_host, applied_verify_origin, dns_zone, panel_host, prev_dns_zone]
   endpoint_ddns_hosts:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the last resolution error text; the host name and the addresses it resolved to are the personal columns hostname and last_ips"
@@ -1099,13 +1103,13 @@ open:
 # and no other. Each predicate must be the one the role's policy states, and the proof with
 # seeded rows is TestTheWorkerRoleSeesTheGlobalCounterRowsOnly.
 row_bound:
-  # The sealed key of a certificate is read by the hub (the rows of the CAs and uploaded wildcards it serves to
-  # nodes) and by ctrlz_domain_apply (the two web certificates it installs); the policies hub_read and
+  # The sealed key of a certificate is read by the hub (the rows of the CAs and wildcards it serves to
+  # nodes) and by ctrlz_domain_apply (the two web certificates it installs, through web_key_ct); the policies hub_read and
   # domain_apply_read say which rows (P4 3.2 item 5). The admin issues and the worker renews and neither reads
   # the key back (db-r18-11).
   certificates:
     hub: "kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text])"
-    domain_apply: "kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text])"
+    domain_apply: "(state = 'active'::text) AND ((kind = ANY (ARRAY['panel'::text, 'admin'::text])) OR ((kind = 'wildcard'::text) AND (wrapped_key_ct IS NOT NULL)))"
   sms_counters:
     worker: "scope = 'global'"
   # The sender's statements touch only the rows that carry a sealed code (claim, clear, expiry,

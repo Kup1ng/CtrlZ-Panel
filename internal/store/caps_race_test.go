@@ -262,28 +262,29 @@ func capDrivers() map[string]func(*testing.T, *raceEnv) {
 			// Known devices pass the soft breaker, so the hard stop is what decides.
 			return otpIssue(e, phoneN(40+i), "login", netip.MustParseAddr(fmt.Sprintf("203.0.%d.1", 113+i)), true)
 		}),
-		"otp.cooldown":         driveOTPCooldown,
-		"ip_claims.per_tenant": driveIPClaims,
-		"outbox.daily":         driveOutboxDaily,
-		"cost.daily":           driveCostDaily,
-		"cost.needs_price":     driveCostNeedsPrice,
-		"passkeys.per_user":    drivePasskeys,
-		"sessions.per_user":    driveSessions,
-		"notice.sms":           driveNoticeSMS,
-		"totp.step.user":       driveTOTPUser,
-		"totp.step.admin":      driveTOTPAdmin,
-		"recovery.code":        driveRecovery,
-		"ticket.take":          driveTicket,
-		"ticket.spend":         driveTicketSpend,
-		"otp.consume":          driveOTPConsume,
-		"otp.claim":            driveOTPClaim,
-		"outbox.claim":         driveOutboxClaim,
-		"otp.ending":           driveOTPEnding,
-		"outbox.ending":        driveOutboxEnding,
-		"breaker.step":         driveBreaker,
-		"gateway.hold":         driveGatewayHold,
-		"gateway.unusable":     driveGatewayUnusable,
-		"admin_job.run":        driveAdminJob,
+		"otp.cooldown":          driveOTPCooldown,
+		"ip_claims.per_tenant":  driveIPClaims,
+		"outbox.daily":          driveOutboxDaily,
+		"cost.daily":            driveCostDaily,
+		"cost.needs_price":      driveCostNeedsPrice,
+		"passkeys.per_user":     drivePasskeys,
+		"sessions.per_user":     driveSessions,
+		"audit.rows_per_action": driveAuditRows,
+		"notice.sms":            driveNoticeSMS,
+		"totp.step.user":        driveTOTPUser,
+		"totp.step.admin":       driveTOTPAdmin,
+		"recovery.code":         driveRecovery,
+		"ticket.take":           driveTicket,
+		"ticket.spend":          driveTicketSpend,
+		"otp.consume":           driveOTPConsume,
+		"otp.claim":             driveOTPClaim,
+		"outbox.claim":          driveOutboxClaim,
+		"otp.ending":            driveOTPEnding,
+		"outbox.ending":         driveOutboxEnding,
+		"breaker.step":          driveBreaker,
+		"gateway.hold":          driveGatewayHold,
+		"gateway.unusable":      driveGatewayUnusable,
+		"admin_job.run":         driveAdminJob,
 	}
 }
 
@@ -1160,6 +1161,62 @@ func driveGatewayUnusable(t *testing.T, e *raceEnv) {
 	}); got != 1 {
 		t.Errorf("%d workers each took the judgement back", got)
 	}
+}
+
+// driveAuditRows races the writer of the tenant audit log at the two bounds of a day, both tenants at once. Each spender takes the
+// user row lock first, as a sign-in and a reauth do, which is what makes the count exact: a statement's snapshot is taken after the
+// holder before it committed. Every spender commits, the ones whose row is left out too.
+// Mutations: write the row whatever the day holds; count the rows of every tenant or every action; drop the NOT EXISTS of the note.
+func driveAuditRows(t *testing.T, e *raceEnv) {
+	const action = "login.ok"
+	seeded := netip.MustParseAddr("198.51.100.20")
+	seed := func(n int) {
+		for _, who := range []catalogtest.SeedIDs{e.A, e.B} {
+			e.exec(t, `DELETE FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = $2`, who.Tenant, action)
+			e.exec(t, `INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action, ip)
+SELECT $1::uuid, $2::uuid, $3::text, $4::inet FROM generate_series(1, $5::int)`, who.Tenant, who.User, action, seeded.String(), n)
+		}
+	}
+	write := func(from netip.Addr) {
+		race(2*spenders, func(i int, hold func()) {
+			who := e.A
+			if i >= spenders {
+				who = e.B
+			}
+			err := e.tenant.WithTenant(e.ctx, who.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+				hold()
+				if _, ok, err := tx.UserLock(who.User); err != nil || !ok {
+					return fmt.Errorf("user lock: %v %v", ok, err)
+				}
+				return tx.AuditAdd(store.TenantAudit{UserID: who.User, Action: action, IP: from})
+			})
+			if err != nil {
+				t.Errorf("spender %d: %v", i, err)
+			}
+		})
+	}
+	expect := func(step string, rows, notes int) {
+		t.Helper()
+		for i, who := range []catalogtest.SeedIDs{e.A, e.B} {
+			if n := e.count(t, `SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = $2`, who.Tenant, action); n != rows {
+				t.Errorf("%s: tenant %d has %d rows, want %d", step, i+1, n, rows)
+			}
+			if n := e.count(t, `SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = $2 AND params->>'of' = $3`,
+				who.Tenant, store.AuditRowsLeftOut, action); n != notes {
+				t.Errorf("%s: tenant %d has %d notes of rows left out, want %d", step, i+1, n, notes)
+			}
+		}
+	}
+
+	seed(caps.MaxAuditRows - 3)
+	write(seeded)
+	expect("three places left", caps.MaxAuditRows, 1)
+	// The day is full for the addresses it knows: one row for a new address, however many ask at once.
+	write(netip.MustParseAddr("203.0.113.21"))
+	expect("a new address past the first bound", caps.MaxAuditRows+1, 1)
+	seed(caps.MaxAuditRowsNewAddress)
+	write(netip.MustParseAddr("203.0.113.22"))
+	expect("a new address at the second bound", caps.MaxAuditRowsNewAddress, 1)
 }
 
 // driveSessions races the cap on live sessions per account (tenant-r18-2): spenders that each insert a session

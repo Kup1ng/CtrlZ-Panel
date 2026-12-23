@@ -4,26 +4,24 @@ A new panel has no admin. This page says how the first one is made, how it signs
 
 ## Make the first admin \{#bootstrap\}
 
-The install is meant to make the first admin in its last step, with the command `ctrlz-admin bootstrap`. At this release it cannot: step 7 runs the command with no username and no input, so the command cannot ask for one, and the install ends with exit code 1 and the message "the first admin was not created". Steps 1 to 6 are done, and running the install again fails the same way. Make the first admin by hand, as below. See [Install the panel server](/docs/tech/install).
+The install makes the first admin in its last step, with the name you give it. Give the name with `--admin-username NAME`, or type it when the install asks. See [Install the panel server](/docs/tech/install). The step runs the tool in a one-off admin container and writes the one-time password to `/etc/ctrlz/bootstrap-password` (root only, valid 24 hours). The password is never printed and never goes through a command line, an environment variable or a log.
 
-The tool `ctrlz-admin` is not on the host. It is in the admin container. The command below makes a private folder that only root can read, runs the tool in a one-off admin container that sees only that folder, and reads the file. Run it on the panel server. `owner` is an example name.
+When it works, step 7 prints this line, with your admin host in it:
 
 ```
-cd /opt/ctrlz/current/deploy/compose
-sudo install -d -m 700 -o 65532 -g 65532 /run/ctrlz-otp
-sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env \
-  run --rm --no-deps -T -v /run/ctrlz-otp:/out admin \
-  ctrlz-admin bootstrap --username owner --out-file /out/otp
-sudo cat /run/ctrlz-otp/otp
-sudo rm -rf /run/ctrlz-otp
+the first admin was created; its one-time password is in /etc/ctrlz/bootstrap-password (root only, valid 24 hours): sign in at https://admin.example.com, change the password and enrol TOTP, then delete the file
 ```
 
-- `--username` is the admin's name: 1 to 64 characters, with no spaces and no control characters. Without it the command asks `username:` on standard input, and that is what the install cannot give.
-- `--out-file` is required. It must be a new file, and its path is a path inside the container, here the folder you made. The command makes the file with mode 0600 and refuses one that exists. The one-time password goes there and nowhere else: the tool never prints it and never logs it.
-- It refuses when an admin exists already, with the message "an admin already exists", and makes no new password.
-- `cat` shows the password on your own terminal. Use it once, and let the last line remove the folder.
+Read the password as root:
 
-A later release is meant to run this in step 7 and to leave the password in `/etc/ctrlz/bootstrap-password`. Until then that file does not exist.
+```
+sudo cat /etc/ctrlz/bootstrap-password
+```
+
+- The name is 1 to 64 characters, with no spaces and no control characters. A name that is not valid is refused before the install changes anything.
+- If an admin exists already, step 7 says so and makes nothing. Running the install again is safe. Such a repair install still needs a name: give any valid one, it is not used.
+- If step 7 fails, steps 1 to 6 stay done, and the first admin may or may not exist. Run `sudo ctrlz admin reset-password --user NAME`: it gives the admin a new one-time password if the admin exists, and says that no admin has that name if it does not. Then run the install again with the same name.
+- Sign in, change the password, and delete the file when you are done.
 
 ## The first sign-in \{#first-sign-in\}
 
@@ -43,24 +41,20 @@ A later release is meant to run this in step 7 and to leave the password in `/et
 
 ## If a password or an authenticator is lost \{#lost\}
 
-These commands run in the admin container of the panel, on the panel server, from the compose folder of the release. A command that gives out a one-time password needs a folder the container can write, so it runs in a one-off container with a private folder, as the first admin does. Make the folder first (the first two lines of the command above) and remove it after you read the file.
+These commands run on the panel server, as root. Each one runs the admin tool in a one-off admin container of the release, through the host tool. The password of a reset goes to a new file under `/run/ctrlz/admin-otp/` that only root can read, and the command prints the path of the file. Nothing prints the password.
 
 ```
-sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env \
-  run --rm --no-deps -T -v /run/ctrlz-otp:/out admin \
-  ctrlz-admin reset-password --user X --out-file /out/otp
+sudo ctrlz admin reset-password --user X
+sudo ctrlz admin reset-totp --user X
+sudo ctrlz admin unlock --user X
 ```
 
-`unlock` writes no file, so it runs in the admin container that is already up:
-
-```
-sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env \
-  exec -T admin ctrlz-admin unlock --user X
-```
-
-- `reset-password --user X --out-file PATH` gives that admin a new one-time password, valid 24 hours, in the new file at PATH (mode 0600). The old password stops working, every session of that admin ends, and the login lock is cleared.
-- `reset-totp --user X --out-file PATH` does the same and also forgets the authenticator, so the next sign-in goes through the setup again. Run it in the same form as `reset-password`.
+- `reset-password --user X` gives that admin a new one-time password, valid 24 hours. The old password stops working, every session of that admin ends, and the login lock is cleared.
+- `reset-totp --user X` does the same and also forgets the authenticator, so the next sign-in goes through the setup again.
 - `unlock --user X` clears the login lock of that admin and changes nothing else.
+- A file of a reset that is still there after 25 hours is removed by the next `sudo ctrlz admin` command of any kind. `/run` is held in memory, so the file is gone after a reboot: run the reset again. A one-off container that a cut command left behind is removed by the next command too. `sudo ctrlz doctor` and `sudo ctrlz status` show how many password files and unfinished run folders are left, and the age of the files, never a password.
+- A server with swap can still write that memory to disk, and a snapshot that the provider takes can then hold it. The password works for 24 hours at most, and stops working once the admin has set a new one: give it to the admin, then delete the file.
+- The exit code is 0 when the command worked, 11 when no admin has that name, and 1 when it failed. A reset that failed may still have been made: run the same command again. 2 means a wrong command line, or a release that does not know the command (after a rollback). 20 to 23 mean the host is refused (not root, for one), 30 that a restore is open, and 31 that another command of the tool holds the lock.
 
 An account of a customer that is locked out is cleared on the host, not in the admin container. The command writes a note to the audit log first, and stops if it cannot.
 

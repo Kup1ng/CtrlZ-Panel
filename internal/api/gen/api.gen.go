@@ -3688,7 +3688,7 @@ type AnalyticsCounts struct {
 	Refused    int64 `json:"refused"`
 }
 
-// AnalyticsCoverage Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+// AnalyticsCoverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 type AnalyticsCoverage struct {
 	From    int64                      `json:"from"`
 	Reasons []AnalyticsCoverageReasons `json:"reasons"`
@@ -3701,13 +3701,13 @@ type AnalyticsCoverageReasons string
 
 // AnalyticsLogPage defines model for AnalyticsLogPage.
 type AnalyticsLogPage struct {
-	// Coverage Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+	// Coverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 	Coverage   AnalyticsCoverage `json:"coverage"`
 	NextCursor *string           `json:"next_cursor,omitempty"`
 	Rows       []AnalyticsLogRow `json:"rows"`
 }
 
-// AnalyticsLogRow Every column of the raw log except the tenant, the node, the ingest sequence and the two TTL columns, and the names. `client_id` is the hash of the client's label, which `client_label` resolves.
+// AnalyticsLogRow One query of the Activity Log. `client_id` is a hash of the client's label, and `client_label` is the label itself.
 type AnalyticsLogRow struct {
 	Action          string              `json:"action"`
 	AnswerCountry   string              `json:"answer_country"`
@@ -3762,7 +3762,7 @@ type AnalyticsRangeStep string
 
 // AnalyticsSeries defines model for AnalyticsSeries.
 type AnalyticsSeries struct {
-	// Coverage Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+	// Coverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 	Coverage AnalyticsCoverage `json:"coverage"`
 	Points   []struct {
 		Block    int64 `json:"block"`
@@ -3792,7 +3792,7 @@ type AnalyticsStatus struct {
 		Some int `json:"some"`
 	} `json:"levels"`
 
-	// Maintenance The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+	// Maintenance A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed.
 	Maintenance *struct {
 		Text  string     `json:"text"`
 		Until *time.Time `json:"until,omitempty"`
@@ -3819,7 +3819,7 @@ type AnalyticsSummary struct {
 		Share float64 `json:"share"`
 	} `json:"benign_blocks"`
 
-	// Coverage Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+	// Coverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 	Coverage  AnalyticsCoverage `json:"coverage"`
 	Current   AnalyticsCounts   `json:"current"`
 	Encrypted struct {
@@ -3839,7 +3839,7 @@ type AnalyticsSummary struct {
 			Queries int64  `json:"queries"`
 		} `json:"countries"`
 
-		// Coverage Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+		// Coverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 		Coverage AnalyticsCoverage `json:"coverage"`
 		Share    float64           `json:"share"`
 	} `json:"home_country"`
@@ -3851,7 +3851,7 @@ type AnalyticsSummary struct {
 
 // AnalyticsTop defines model for AnalyticsTop.
 type AnalyticsTop struct {
-	// Coverage Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+	// Coverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 	Coverage AnalyticsCoverage `json:"coverage"`
 	Items    []struct {
 		Deleted *bool `json:"deleted,omitempty"`
@@ -3999,7 +3999,7 @@ type AuthorizedAdded struct {
 type AuthorizedDelete struct {
 	Ids []openapi_types.UUID `json:"ids"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords `json:"lock_passwords,omitempty"`
 }
 
@@ -4029,7 +4029,7 @@ type AuthorizedPage struct {
 type AuthorizedPatch struct {
 	CleanupOptIn bool `json:"cleanup_opt_in"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords `json:"lock_passwords,omitempty"`
 }
 
@@ -4245,7 +4245,7 @@ type ClientBatch struct {
 	ConfirmDestinations *bool                 `json:"confirm_destinations,omitempty"`
 	Ids                 *[]openapi_types.UUID `json:"ids,omitempty"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords  `json:"lock_passwords,omitempty"`
 	Op            ClientBatchOp   `json:"op"`
 	Selector      *ClientSelector `json:"selector,omitempty"`
@@ -4284,7 +4284,7 @@ type ClientCreate struct {
 	GroupName           *string                     `json:"group_name,omitempty"`
 	Label               *string                     `json:"label,omitempty"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords      `json:"lock_passwords,omitempty"`
 	Profile2Id    *openapi_types.UUID `json:"profile2_id,omitempty"`
 	ProfileId     *openapi_types.UUID `json:"profile_id,omitempty"`
@@ -4308,7 +4308,7 @@ type ClientPatch struct {
 	ConfirmDestinations *bool                      `json:"confirm_destinations,omitempty"`
 	GroupName           *string                    `json:"group_name,omitempty"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords      `json:"lock_passwords,omitempty"`
 	Profile2Id    *openapi_types.UUID `json:"profile2_id,omitempty"`
 	ProfileId     *openapi_types.UUID `json:"profile_id,omitempty"`
@@ -4382,7 +4382,7 @@ type DeleteAccountRequest struct {
 	TotpCode      *string `json:"totp_code,omitempty"`
 }
 
-// DocBlockPage The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.
+// DocBlockPage The block page of a profile document, version 2. `logo` is the image as base64, written again as a PNG on import.
 type DocBlockPage struct {
 	Logo        *string                 `json:"logo,omitempty"`
 	Message     *string                 `json:"message,omitempty"`
@@ -4479,7 +4479,7 @@ type DocTarget struct {
 // DocTargetKind defines model for DocTarget.Kind.
 type DocTargetKind string
 
-// DocumentUpload The file as base64, at most 4 MiB before encoding. The handler checks it, so every problem is explained.
+// DocumentUpload The file as base64, at most 4 MiB before encoding. It is checked on upload, so every problem is explained.
 type DocumentUpload struct {
 	Document string `json:"document"`
 }
@@ -4630,7 +4630,7 @@ type EndpointBatch struct {
 	GroupId             *openapi_types.UUID   `json:"group_id,omitempty"`
 	Ids                 []openapi_types.UUID  `json:"ids"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords    `json:"lock_passwords,omitempty"`
 	Op            EndpointBatchOp   `json:"op"`
 	Set           *EndpointBatchSet `json:"set,omitempty"`
@@ -4712,7 +4712,7 @@ type EndpointPatch struct {
 	GroupId             *openapi_types.UUID          `json:"group_id,omitempty"`
 	LegacyDns           *bool                        `json:"legacy_dns,omitempty"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords        *LockPasswords      `json:"lock_passwords,omitempty"`
 	Name                 *string             `json:"name,omitempty"`
 	PreventDeactivation  *bool               `json:"prevent_deactivation,omitempty"`
@@ -5015,12 +5015,12 @@ type LockPassword struct {
 	ProfileId openapi_types.UUID `json:"profile_id"`
 }
 
-// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 type LockPasswords = []LockPassword
 
 // LockPasswordsBody defines model for LockPasswordsBody.
 type LockPasswordsBody struct {
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords `json:"lock_passwords,omitempty"`
 }
 
@@ -5457,11 +5457,11 @@ type ProfileDisable struct {
 // ProfileDisableFor defines model for ProfileDisable.For.
 type ProfileDisableFor string
 
-// ProfileDocument Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is
-// named by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document
+// ProfileDocument Profile document, version 2 (a version 1 file is read and has no `block_page`). The content of a profile and nothing of its identity. A location is
+// named by its key, a folder by a `ref` local to the document. The type of a profile is such a document
 // without `name`.
 type ProfileDocument struct {
-	// BlockPage The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.
+	// BlockPage The block page of a profile document, version 2. `logo` is the image as base64, written again as a PNG on import.
 	BlockPage *DocBlockPage       `json:"block_page,omitempty"`
 	Filters   *[]DocFilter        `json:"filters,omitempty"`
 	Folders   *[]DocFolder        `json:"folders,omitempty"`
@@ -5491,7 +5491,7 @@ type ProfileFilter struct {
 
 // ProfileFilterList defines model for ProfileFilterList.
 type ProfileFilterList struct {
-	// CatalogPublished False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+	// CatalogPublished False while the service has no published catalogue yet. The filter settings are saved, and act on DNS once it is published. The value is the same for every account.
 	CatalogPublished bool            `json:"catalog_published"`
 	Filters          []ProfileFilter `json:"filters"`
 }
@@ -5536,7 +5536,7 @@ type ProfileServiceAction string
 
 // ProfileServiceList defines model for ProfileServiceList.
 type ProfileServiceList struct {
-	// CatalogPublished False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+	// CatalogPublished False while the service has no published catalogue yet. The service settings are saved, and act on DNS once it is published. The value is the same for every account.
 	CatalogPublished bool             `json:"catalog_published"`
 	Services         []ProfileService `json:"services"`
 }
@@ -5850,14 +5850,14 @@ type RulesCreateAction string
 // RulesCreateExpiresIn defines model for RulesCreate.ExpiresIn.
 type RulesCreateExpiresIn string
 
-// RulesDocument Rules document, version 1 (spec 6.3), the file of Export Rules and Upload Folder.
+// RulesDocument Rules document, version 1, the file of Export Rules and Upload Folder.
 type RulesDocument struct {
 	Format  string              `json:"format"`
 	Rules   []RulesDocumentRule `json:"rules"`
 	Version int                 `json:"version"`
 }
 
-// RulesDocumentRule A rule of a rules document (spec 6.3), the rule item of a profile document without `folder`, since every rule goes into the folder of the path.
+// RulesDocumentRule A rule of a rules document, the rule item of a profile document without `folder`, since every rule goes into the folder of the path.
 type RulesDocumentRule struct {
 	Action    RulesDocumentRuleAction `json:"action"`
 	Comment   *string                 `json:"comment,omitempty"`
@@ -5889,7 +5889,7 @@ type Schedule struct {
 type SchedulePut struct {
 	ConfirmDestinations *bool `json:"confirm_destinations,omitempty"`
 
-	// LockPasswords The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+	// LockPasswords The lock password of every locked profile the change takes away from an identity. At most 8.
 	LockPasswords *LockPasswords     `json:"lock_passwords,omitempty"`
 	Timezone      string             `json:"timezone"`
 	Windows       []ScheduleWindowIn `json:"windows"`
@@ -6478,7 +6478,7 @@ type GetAnalyticsSeriesParams struct {
 	// Tz A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file.
 	Tz *AnTz `form:"tz,omitempty" json:"tz,omitempty"`
 
-	// ProfileId A profile of the tenant, in either slot.
+	// ProfileId A profile of the account, in either of the two profile places of an Endpoint.
 	ProfileId  *AnProfileId  `form:"profile_id,omitempty" json:"profile_id,omitempty"`
 	EndpointId *AnEndpointId `form:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
 
@@ -6487,7 +6487,7 @@ type GetAnalyticsSeriesParams struct {
 	Protocol *GetAnalyticsSeriesParamsProtocol `form:"protocol,omitempty" json:"protocol,omitempty"`
 	Action   *GetAnalyticsSeriesParamsAction   `form:"action,omitempty" json:"action,omitempty"`
 
-	// Category A traffic category of the catalog (SC 9.5).
+	// Category A traffic category of the catalog.
 	Category *AnCategory `form:"category,omitempty" json:"category,omitempty"`
 
 	// Filter A filter of the catalog, by its wire id.
@@ -6524,7 +6524,7 @@ type GetAnalyticsSummaryParams struct {
 	// Tz A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file.
 	Tz *AnTz `form:"tz,omitempty" json:"tz,omitempty"`
 
-	// ProfileId A profile of the tenant, in either slot.
+	// ProfileId A profile of the account, in either of the two profile places of an Endpoint.
 	ProfileId  *AnProfileId  `form:"profile_id,omitempty" json:"profile_id,omitempty"`
 	EndpointId *AnEndpointId `form:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
 
@@ -6533,7 +6533,7 @@ type GetAnalyticsSummaryParams struct {
 	Protocol *GetAnalyticsSummaryParamsProtocol `form:"protocol,omitempty" json:"protocol,omitempty"`
 	Action   *GetAnalyticsSummaryParamsAction   `form:"action,omitempty" json:"action,omitempty"`
 
-	// Category A traffic category of the catalog (SC 9.5).
+	// Category A traffic category of the catalog.
 	Category *AnCategory `form:"category,omitempty" json:"category,omitempty"`
 
 	// Filter A filter of the catalog, by its wire id.
@@ -6574,7 +6574,7 @@ type GetAnalyticsTopParams struct {
 	// Tz A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file.
 	Tz *AnTz `form:"tz,omitempty" json:"tz,omitempty"`
 
-	// ProfileId A profile of the tenant, in either slot.
+	// ProfileId A profile of the account, in either of the two profile places of an Endpoint.
 	ProfileId  *AnProfileId  `form:"profile_id,omitempty" json:"profile_id,omitempty"`
 	EndpointId *AnEndpointId `form:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
 
@@ -6583,7 +6583,7 @@ type GetAnalyticsTopParams struct {
 	Protocol *GetAnalyticsTopParamsProtocol `form:"protocol,omitempty" json:"protocol,omitempty"`
 	Action   *GetAnalyticsTopParamsAction   `form:"action,omitempty" json:"action,omitempty"`
 
-	// Category A traffic category of the catalog (SC 9.5).
+	// Category A traffic category of the catalog.
 	Category *AnCategory `form:"category,omitempty" json:"category,omitempty"`
 
 	// Filter A filter of the catalog, by its wire id.
@@ -6662,7 +6662,7 @@ type ListEndpointsParams struct {
 	// Sort `created` is newest first (the default); `name` is alphabetical.
 	Sort *ListEndpointsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
 
-	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. Longer than Cursor because the position of an alphabetical page carries the name.
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`.
 	Cursor *ListCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit      `form:"limit,omitempty" json:"limit,omitempty"`
 }
@@ -6705,13 +6705,13 @@ type GetEndpointGeneratorParams struct {
 	// Generator The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`.
 	Generator string `form:"generator" json:"generator"`
 
-	// Client A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own.
+	// Client A client label of the Endpoint. Without it the view is the Endpoint's own.
 	Client *ClientLabel `form:"client,omitempty" json:"client,omitempty"`
 }
 
 // GetEndpointResolversParams defines parameters for GetEndpointResolvers.
 type GetEndpointResolversParams struct {
-	// Client A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own.
+	// Client A client label of the Endpoint. Without it the view is the Endpoint's own.
 	Client *ClientLabel `form:"client,omitempty" json:"client,omitempty"`
 }
 
@@ -6749,7 +6749,7 @@ type ListRulesParams struct {
 	Action *ListRulesParamsAction `form:"action,omitempty" json:"action,omitempty"`
 	Sort   *ListRulesParamsSort   `form:"sort,omitempty" json:"sort,omitempty"`
 
-	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. Longer than Cursor because a pattern-sort position carries the rule key (up to 347 bytes), so the longest form is 7+1+347+1+36+1+36 = 429 bytes, 572 characters.
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`.
 	Cursor *RuleCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit      `form:"limit,omitempty" json:"limit,omitempty"`
 }
@@ -7092,7 +7092,7 @@ type ServerInterface interface {
 	// ConfirmPhoneChange Finish a phone change with both codes
 	// (POST /account/phone/change/{id}/confirm)
 	ConfirmPhoneChange(w http.ResponseWriter, r *http.Request, id Id)
-	// GetAccountPlan The plan and what is used of each limit (p7-admin-ops 7.4)
+	// GetAccountPlan The plan and what is used of each limit
 	// (GET /account/plan)
 	GetAccountPlan(w http.ResponseWriter, r *http.Request)
 	// UpdatePreferences Language, theme and the onboarding checklist
@@ -7134,7 +7134,7 @@ type ServerInterface interface {
 	// GetAnalyticsSeries The chart of a range, blocked, bypassed and redirected for each step
 	// (GET /analytics/series)
 	GetAnalyticsSeries(w http.ResponseWriter, r *http.Request, params GetAnalyticsSeriesParams)
-	// GetAnalyticsStatus The state of the statistics pipeline and what the tenant may read
+	// GetAnalyticsStatus Whether statistics are up to date, and what the account can read
 	// (GET /analytics/status)
 	GetAnalyticsStatus(w http.ResponseWriter, r *http.Request)
 	// GetAnalyticsSummary The KPIs of a range, the previous equal range beside them
@@ -7164,7 +7164,7 @@ type ServerInterface interface {
 	// UploadAsset Upload the logo of a block page
 	// (POST /assets)
 	UploadAsset(w http.ResponseWriter, r *http.Request)
-	// GetAsset One uploaded image, as `image/png`
+	// GetAsset One uploaded image, as a PNG file
 	// (GET /assets/{id})
 	GetAsset(w http.ResponseWriter, r *http.Request, id Id)
 	// GetAuthConfig What the login page needs before anyone is signed in
@@ -7233,7 +7233,7 @@ type ServerInterface interface {
 	// DownloadBlockCertificate Download the root certificate
 	// (GET /block-page/certificate/{format})
 	DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat)
-	// ListCatalogDataSources Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+	// ListCatalogDataSources Where the catalogue data comes from
 	// (GET /catalog/data-sources)
 	ListCatalogDataSources(w http.ResponseWriter, r *http.Request)
 	// ListCatalogFilters The 20 Native and 12 3rd Party filters with their modes
@@ -7251,7 +7251,7 @@ type ServerInterface interface {
 	// GetDomainTest The state and the result of a Domain Test
 	// (GET /domain-tests/{id})
 	GetDomainTest(w http.ResponseWriter, r *http.Request, id Id)
-	// ListEndpointGroups The tenant's Endpoint groups
+	// ListEndpointGroups The account's Endpoint groups
 	// (GET /endpoint-groups)
 	ListEndpointGroups(w http.ResponseWriter, r *http.Request)
 	// CreateEndpointGroup Create a group, and move Endpoints into it
@@ -7263,10 +7263,10 @@ type ServerInterface interface {
 	// PatchEndpointGroup Rename a group
 	// (PATCH /endpoint-groups/{gid})
 	PatchEndpointGroup(w http.ResponseWriter, r *http.Request, gid GroupId)
-	// ListEndpointTypes The 30 Endpoint types, in the order of the seed
+	// ListEndpointTypes The 30 Endpoint types, in their fixed order
 	// (GET /endpoint-types)
 	ListEndpointTypes(w http.ResponseWriter, r *http.Request)
-	// ListEndpoints The tenant's Endpoints, one page
+	// ListEndpoints The account's Endpoints, one page
 	// (GET /endpoints)
 	ListEndpoints(w http.ResponseWriter, r *http.Request, params ListEndpointsParams)
 	// CreateEndpoints Create one Endpoint per name
@@ -7371,7 +7371,7 @@ type ServerInterface interface {
 	// CreateFeedback Send a feature request or a message to us
 	// (POST /feedback)
 	CreateFeedback(w http.ResponseWriter, r *http.Request)
-	// GetActiveJob The tenant's queued or running job, if any
+	// GetActiveJob The account's queued or running job, if any
 	// (GET /jobs/active)
 	GetActiveJob(w http.ResponseWriter, r *http.Request)
 	// GetJob One job
@@ -7386,7 +7386,7 @@ type ServerInterface interface {
 	// ReadNotification Mark a notification read
 	// (POST /notifications/{id}/read)
 	ReadNotification(w http.ResponseWriter, r *http.Request, id Id)
-	// ListProfiles The tenant's profiles with their counters
+	// ListProfiles The account's profiles with their counters
 	// (GET /profiles)
 	ListProfiles(w http.ResponseWriter, r *http.Request)
 	// CreateProfile Create a profile from one of the seven types
@@ -7611,7 +7611,7 @@ func (_ Unimplemented) ConfirmPhoneChange(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAccountPlan The plan and what is used of each limit (p7-admin-ops 7.4)
+// GetAccountPlan The plan and what is used of each limit
 // (GET /account/plan)
 func (_ Unimplemented) GetAccountPlan(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7695,7 +7695,7 @@ func (_ Unimplemented) GetAnalyticsSeries(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAnalyticsStatus The state of the statistics pipeline and what the tenant may read
+// GetAnalyticsStatus Whether statistics are up to date, and what the account can read
 // (GET /analytics/status)
 func (_ Unimplemented) GetAnalyticsStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7755,7 +7755,7 @@ func (_ Unimplemented) UploadAsset(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAsset One uploaded image, as `image/png`
+// GetAsset One uploaded image, as a PNG file
 // (GET /assets/{id})
 func (_ Unimplemented) GetAsset(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7893,7 +7893,7 @@ func (_ Unimplemented) DownloadBlockCertificate(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListCatalogDataSources Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+// ListCatalogDataSources Where the catalogue data comes from
 // (GET /catalog/data-sources)
 func (_ Unimplemented) ListCatalogDataSources(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7929,7 +7929,7 @@ func (_ Unimplemented) GetDomainTest(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListEndpointGroups The tenant's Endpoint groups
+// ListEndpointGroups The account's Endpoint groups
 // (GET /endpoint-groups)
 func (_ Unimplemented) ListEndpointGroups(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7953,13 +7953,13 @@ func (_ Unimplemented) PatchEndpointGroup(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListEndpointTypes The 30 Endpoint types, in the order of the seed
+// ListEndpointTypes The 30 Endpoint types, in their fixed order
 // (GET /endpoint-types)
 func (_ Unimplemented) ListEndpointTypes(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListEndpoints The tenant's Endpoints, one page
+// ListEndpoints The account's Endpoints, one page
 // (GET /endpoints)
 func (_ Unimplemented) ListEndpoints(w http.ResponseWriter, r *http.Request, params ListEndpointsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -8169,7 +8169,7 @@ func (_ Unimplemented) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetActiveJob The tenant's queued or running job, if any
+// GetActiveJob The account's queued or running job, if any
 // (GET /jobs/active)
 func (_ Unimplemented) GetActiveJob(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -8199,7 +8199,7 @@ func (_ Unimplemented) ReadNotification(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListProfiles The tenant's profiles with their counters
+// ListProfiles The account's profiles with their counters
 // (GET /profiles)
 func (_ Unimplemented) ListProfiles(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -21473,7 +21473,7 @@ type StrictServerInterface interface {
 	// ConfirmPhoneChange Finish a phone change with both codes
 	// (POST /account/phone/change/{id}/confirm)
 	ConfirmPhoneChange(ctx context.Context, request ConfirmPhoneChangeRequestObject) (ConfirmPhoneChangeResponseObject, error)
-	// GetAccountPlan The plan and what is used of each limit (p7-admin-ops 7.4)
+	// GetAccountPlan The plan and what is used of each limit
 	// (GET /account/plan)
 	GetAccountPlan(ctx context.Context, request GetAccountPlanRequestObject) (GetAccountPlanResponseObject, error)
 	// UpdatePreferences Language, theme and the onboarding checklist
@@ -21515,7 +21515,7 @@ type StrictServerInterface interface {
 	// GetAnalyticsSeries The chart of a range, blocked, bypassed and redirected for each step
 	// (GET /analytics/series)
 	GetAnalyticsSeries(ctx context.Context, request GetAnalyticsSeriesRequestObject) (GetAnalyticsSeriesResponseObject, error)
-	// GetAnalyticsStatus The state of the statistics pipeline and what the tenant may read
+	// GetAnalyticsStatus Whether statistics are up to date, and what the account can read
 	// (GET /analytics/status)
 	GetAnalyticsStatus(ctx context.Context, request GetAnalyticsStatusRequestObject) (GetAnalyticsStatusResponseObject, error)
 	// GetAnalyticsSummary The KPIs of a range, the previous equal range beside them
@@ -21545,7 +21545,7 @@ type StrictServerInterface interface {
 	// UploadAsset Upload the logo of a block page
 	// (POST /assets)
 	UploadAsset(ctx context.Context, request UploadAssetRequestObject) (UploadAssetResponseObject, error)
-	// GetAsset One uploaded image, as `image/png`
+	// GetAsset One uploaded image, as a PNG file
 	// (GET /assets/{id})
 	GetAsset(ctx context.Context, request GetAssetRequestObject) (GetAssetResponseObject, error)
 	// GetAuthConfig What the login page needs before anyone is signed in
@@ -21614,7 +21614,7 @@ type StrictServerInterface interface {
 	// DownloadBlockCertificate Download the root certificate
 	// (GET /block-page/certificate/{format})
 	DownloadBlockCertificate(ctx context.Context, request DownloadBlockCertificateRequestObject) (DownloadBlockCertificateResponseObject, error)
-	// ListCatalogDataSources Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+	// ListCatalogDataSources Where the catalogue data comes from
 	// (GET /catalog/data-sources)
 	ListCatalogDataSources(ctx context.Context, request ListCatalogDataSourcesRequestObject) (ListCatalogDataSourcesResponseObject, error)
 	// ListCatalogFilters The 20 Native and 12 3rd Party filters with their modes
@@ -21632,7 +21632,7 @@ type StrictServerInterface interface {
 	// GetDomainTest The state and the result of a Domain Test
 	// (GET /domain-tests/{id})
 	GetDomainTest(ctx context.Context, request GetDomainTestRequestObject) (GetDomainTestResponseObject, error)
-	// ListEndpointGroups The tenant's Endpoint groups
+	// ListEndpointGroups The account's Endpoint groups
 	// (GET /endpoint-groups)
 	ListEndpointGroups(ctx context.Context, request ListEndpointGroupsRequestObject) (ListEndpointGroupsResponseObject, error)
 	// CreateEndpointGroup Create a group, and move Endpoints into it
@@ -21644,10 +21644,10 @@ type StrictServerInterface interface {
 	// PatchEndpointGroup Rename a group
 	// (PATCH /endpoint-groups/{gid})
 	PatchEndpointGroup(ctx context.Context, request PatchEndpointGroupRequestObject) (PatchEndpointGroupResponseObject, error)
-	// ListEndpointTypes The 30 Endpoint types, in the order of the seed
+	// ListEndpointTypes The 30 Endpoint types, in their fixed order
 	// (GET /endpoint-types)
 	ListEndpointTypes(ctx context.Context, request ListEndpointTypesRequestObject) (ListEndpointTypesResponseObject, error)
-	// ListEndpoints The tenant's Endpoints, one page
+	// ListEndpoints The account's Endpoints, one page
 	// (GET /endpoints)
 	ListEndpoints(ctx context.Context, request ListEndpointsRequestObject) (ListEndpointsResponseObject, error)
 	// CreateEndpoints Create one Endpoint per name
@@ -21752,7 +21752,7 @@ type StrictServerInterface interface {
 	// CreateFeedback Send a feature request or a message to us
 	// (POST /feedback)
 	CreateFeedback(ctx context.Context, request CreateFeedbackRequestObject) (CreateFeedbackResponseObject, error)
-	// GetActiveJob The tenant's queued or running job, if any
+	// GetActiveJob The account's queued or running job, if any
 	// (GET /jobs/active)
 	GetActiveJob(ctx context.Context, request GetActiveJobRequestObject) (GetActiveJobResponseObject, error)
 	// GetJob One job
@@ -21767,7 +21767,7 @@ type StrictServerInterface interface {
 	// ReadNotification Mark a notification read
 	// (POST /notifications/{id}/read)
 	ReadNotification(ctx context.Context, request ReadNotificationRequestObject) (ReadNotificationResponseObject, error)
-	// ListProfiles The tenant's profiles with their counters
+	// ListProfiles The account's profiles with their counters
 	// (GET /profiles)
 	ListProfiles(ctx context.Context, request ListProfilesRequestObject) (ListProfilesResponseObject, error)
 	// CreateProfile Create a profile from one of the seven types

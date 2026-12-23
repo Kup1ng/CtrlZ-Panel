@@ -22,6 +22,12 @@ type distro struct {
 	Init   string `json:"init"`
 	Resolv string `json:"resolv"`
 	Bundle string `json:"bundle"`
+	// NoDnscrypt is the reason a release has no dnscrypt-proxy package at all; empty where it has one.
+	NoDnscrypt string `json:"no_dnscrypt"`
+	// DohFloorSkip is the reason a release's dnscrypt-proxy is older than the 2.1 that DoH needs (the script refuses --doh with
+	// "too old"); empty where the package is 2.1 or newer. Like NoDnscrypt it is checked against the machine in both
+	// directions, so a package that moved above or below the floor fails the run instead of turning the DoH cells into a refusal.
+	DohFloorSkip string `json:"doh_floor_skip"`
 }
 
 func loadDistros(t testing.TB) []distro {

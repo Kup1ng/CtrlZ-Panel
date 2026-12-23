@@ -53,7 +53,7 @@ export function TokenScopes({api}: {api: PublicApi}) {
       <p className="text-sm">{t("tokenScopes.intro")}</p>
       <ul className="flex list-disc flex-col gap-1.5 ps-5 text-sm">
         <li>{t.rich("tokenScopes.read", {tech, code: "token_read_only"})}</li>
-        <li>{t("tokenScopes.write")}</li>
+        <li>{t.rich("tokenScopes.write", {tech, code: "profile_locked", awayCode: "token_not_allowed"})}</li>
         <li>{t.rich("tokenScopes.ips", {tech, code: "token_ip_not_allowed"})}</li>
         <li>{t.rich("tokenScopes.life", {tech, code: "token_invalid"})}</li>
         <li>{t.rich("tokenScopes.only", {tech, code: "token_not_allowed", cookieCode: "bad_request"})}</li>
@@ -83,7 +83,7 @@ export function TokenScopes({api}: {api: PublicApi}) {
 
 export function ErrorTable() {
   const t = useTranslations("api");
-  const literals = {tech, body: LITERALS.body, keys: LITERALS.keys, retry: LITERALS.retry, header: LITERALS.header, fields: LITERALS.fields, validation: LITERALS.validation};
+  const literals = {tech, body: LITERALS.body, keys: LITERALS.keys, retry: LITERALS.retry, header: LITERALS.header, fields: LITERALS.fields, validation: LITERALS.validation, confirm: LITERALS.confirm, confirmValue: LITERALS.confirmValue};
   // The meanings that name a literal of their own (the wait, the key of a repeated request) get it as an argument too.
   // The key is built from the code, so next-intl's typed key (which would type the values as `undefined`) is widened once here.
   const rich = t.rich as unknown as (key: string, values: Record<string, unknown>) => ReactNode;

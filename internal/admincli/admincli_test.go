@@ -207,11 +207,11 @@ func TestBootstrap(t *testing.T) {
 
 	// A second bootstrap, with a terminal or a file, is refused and writes nothing.
 	before := r.count(`SELECT count(*) FROM ctrlz.audit_log`)
-	if code := r.run("bootstrap", "--username", "second"); code != 1 || !strings.Contains(r.errb.String(), "already exists") || r.out.Len() != 0 {
+	if code := r.run("bootstrap", "--username", "second"); code != admincli.ExitAdminExists || !strings.Contains(r.errb.String(), "already exists") || r.out.Len() != 0 {
 		t.Fatalf("exit %d, stderr %q", code, r.errb.String())
 	}
 	file2 := filepath.Join(t.TempDir(), "otp2")
-	if code := r.run("bootstrap", "--username", "second", "--out-file", file2); code != 1 {
+	if code := r.run("bootstrap", "--username", "second", "--out-file", file2); code != admincli.ExitAdminExists {
 		t.Fatalf("exit %d", code)
 	}
 	if _, err := os.Stat(file2); err == nil {
@@ -342,7 +342,7 @@ func TestResetPasswordAndTOTP(t *testing.T) {
 	if !r.verify(oldPW, seedAdmin) {
 		t.Fatal("a refused reset changed the password")
 	}
-	if code := r.run("reset-password", "--user", "nobody"); code != 1 || !strings.Contains(r.errb.String(), "no such admin") {
+	if code := r.run("reset-password", "--user", "nobody"); code != admincli.ExitNoSuchAdmin || !strings.Contains(r.errb.String(), "no such admin") {
 		t.Fatalf("unknown admin: exit %d %q", code, r.errb.String())
 	}
 
@@ -400,7 +400,7 @@ func TestUnlock(t *testing.T) {
 	r := newRig(t)
 	r.readyAdmin()
 	svc := r.lockLogin("root")
-	if code := r.run("unlock", "--user", "nobody"); code != 1 {
+	if code := r.run("unlock", "--user", "nobody"); code != admincli.ExitNoSuchAdmin {
 		t.Fatalf("exit %d", code)
 	}
 	if code := r.run("unlock", "--user", "root"); code != 0 {

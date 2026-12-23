@@ -22,7 +22,7 @@ type SMSGatewayRow struct {
 	Provider         string // sms_ir, melipayamak or noop
 	Role             string // primary, fallback or disabled
 	Configured       bool
-	Pending          bool // new credentials wait for `ctrlz-admin sms confirm` and carry nothing yet
+	Pending          bool // new credentials wait for `sudo ctrlz admin sms confirm` and carry nothing yet
 	Hint             string
 	CostPerMessage   *string // numeric as text, nil until the owner gives prices
 	LastOKAt         *time.Time
@@ -179,7 +179,7 @@ func (g GlobalTx) SMSGatewayConfirmCredentials(provider, hint, fingerprint strin
 	return id, true, nil
 }
 
-// SMSPendingGateway is a gateway that waits for the owner's confirmation, as `ctrlz-admin sms
+// SMSPendingGateway is a gateway that waits for the owner's confirmation, as `sudo ctrlz admin sms
 // pending` shows it: the provider and the hint, never the credentials. ID names the gateway in the
 // audit row that staged the pair.
 type SMSPendingGateway struct {

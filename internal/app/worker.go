@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/profiles"
@@ -137,6 +138,10 @@ func startWorker(ctx context.Context, cfg Config, resolvConf string, rt *Runtime
 		return nil, err
 	}
 	loops[loopBackupWatch] = backupWatch.Run
+	// The node file of the host firewall (p6-ops 9.5, nodesfile.go).
+	if nf := newNodesFile(cfg.Env, hostfw.Dir, st, log); nf != nil {
+		loops[loopNodesFile] = nf.Run
+	}
 	if compilerStore != nil || cfg.ArtifactsDir != "" {
 		if compilerStore == nil || cfg.ArtifactsDir == "" {
 			return nil, errors.New("the compiler needs both CTRLZ_DB_COMPILER_PASSWORD_FILE and CTRLZ_ARTIFACTS_DIR")
@@ -195,12 +200,14 @@ const (
 	loopBackupWatch workerLoop = "backup_watch"
 	// loopCatalogChecks is the daily domain checks of the catalogue (p6-catalog 8.5): up to an hour long, so not a step of the update engine.
 	loopCatalogChecks workerLoop = "catalog_checks"
-	loopStop          workerLoop = "stop" // the goroutine that waits for the loops at shutdown
+	// loopNodesFile writes the node file of the host firewall (p6-ops 9.5).
+	loopNodesFile workerLoop = "nodes_file"
+	loopStop      workerLoop = "stop" // the goroutine that waits for the loops at shutdown
 )
 
 // Valid reports membership.
 func (l workerLoop) Valid() bool {
-	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopBackupWatch || l == loopCatalogChecks || l == loopStop
+	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopBackupWatch || l == loopCatalogChecks || l == loopNodesFile || l == loopStop
 }
 
 // resolvConfPath is the file Docker writes the worker's forwarding targets into (see resolvguard). startWorker takes the path as an

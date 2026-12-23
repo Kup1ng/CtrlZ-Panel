@@ -265,6 +265,26 @@ for (const {lang, dir} of LANGS) {
       });
     }
 
+    test("Add a range: at 360 px each press shows its address and time, Check again reads the account, and nothing scrolls sideways", async ({page, context, baseURL}) => {
+      const endpoint = "00000000-0000-4000-8000-0000000a2001";
+      const press = claimFixture({endpoint_id: endpoint, cidr: "203.0.113.9/32", source: "link", proven_at: new Date(Date.now() - 3_600_000).toISOString()});
+      const w = p7World({tenants: [tenantFixture({claims: []})]});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await page.setViewportSize({width: 360, height: 780});
+      await open(page);
+      await page.getByRole("tab", {name: P("tenant.tabs.endpoints")}).click();
+      await page.getByTestId(`range-${endpoint}`).click();
+      const dialog = dialogOf(page, P("tenant.range.title"));
+      await dialog.getByTestId("range-cidr").fill("203.0.113.0/24");
+      await expect(dialog.getByTestId("range-no-press")).toBeVisible();
+      // The user opens the link while the dialog is open.
+      w.p7.state.tenants = [tenantFixture({claims: [press]})];
+      await dialog.getByRole("button", {name: P("tenant.range.checkAgain")}).click();
+      await expect(dialog.getByTestId("range-presses")).toContainText("203.0.113.9/32");
+      await expect(dialog.getByTestId("range-presses").locator("time")).toBeVisible();
+      expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+
     // Through the model, not a canned answer: no press of this Endpoint's link in the last day is the route's own 409 `ip_not_proven`, shown in words.
     test("Add a range: with no press inside the range the model refuses it and the page says what to ask the user", async ({page, context, baseURL}) => {
       const endpoint = "00000000-0000-4000-8000-0000000a2001";

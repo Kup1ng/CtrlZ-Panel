@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -472,9 +473,12 @@ var composeValueFlags = map[string]bool{
 
 // dockerCtx is what one script text says about its own shell functions.
 type dockerCtx struct {
-	wrappers  map[string]bool // functions whose body runs docker compose: a call of one is a docker compose
-	flagVars  map[string]bool // variables that hold only `-f <file>` pairs (composeFlagsVar)
-	inWrapper bool            // the line is inside the body of such a function, where "$@" is the caller's words
+	wrappers map[string]bool // functions whose body runs docker compose: a call of one is a docker compose
+	flagVars map[string]bool // variables that hold only `-f <file>` pairs (composeFlagsVar)
+	// fixed are the functions whose every docker compose command names its subcommand itself (fixedComposeSubcommand), by that
+	// subcommand: the caller's words come after it.
+	fixed     map[string]string
+	inWrapper bool // the line is inside the body of such a function, where "$@" is the caller's words
 }
 
 // shellFuncStart takes an indented definition too: ci-web.sh defines its wrappers inside an `if`, and a definition
@@ -508,11 +512,82 @@ func composeFlagVars(text string) map[string]bool {
 	return out
 }
 
+// composeSubcommandOf is the subcommand in words[from:end], the words after `docker compose`: the first one that is no
+// global flag, no global flag's value and no variable of -f pairs; "" when the words run out.
+func composeSubcommandOf(words []envWord, from, end int, flagVars map[string]bool) string {
+	for m := from; m < end; m++ {
+		w := unquote(words[m].text)
+		if flagVars[strings.Trim(w, "${}")] && strings.HasPrefix(w, "$") {
+			continue // $files: the -f pairs of the script's own assignment
+		}
+		if strings.HasPrefix(w, "-") {
+			if !strings.Contains(w, "=") && composeValueFlags[strings.TrimLeft(w, "-")] {
+				m++
+			}
+			continue
+		}
+		return w
+	}
+	return ""
+}
+
+// fixedComposeSubcommand is the subcommand of a function body whose every docker compose command names an allowed one
+// itself (run_oneoff of host-compose.sh: `docker compose ... run --rm ... "$@"`). The caller's words of such a function
+// stand after the subcommand, so they are a service and its command and not a subcommand. "" when any command of the body
+// leaves it to the caller or names one that is not allowed, or when none can be read: the function is then judged as
+// docker compose itself.
+func fixedComposeSubcommand(body string, flagVars map[string]bool) string {
+	fixed, open := "", false
+	var read func(line string)
+	read = func(line string) {
+		words := shellWords(line)
+		for i := range words {
+			if words[i].sep {
+				continue
+			}
+			for _, inner := range innerCommands(words[i].text) {
+				read(inner)
+			}
+			head := baseName(unquote(words[i].text))
+			if head != "docker" && head != "docker-compose" {
+				continue
+			}
+			end := i + 1
+			for end < len(words) && !words[end].sep {
+				end++
+			}
+			from := i + 1
+			if head == "docker" {
+				sub, j := dockerSubcommand(words, i+1, end)
+				if sub != "compose" {
+					continue
+				}
+				from = j + 1
+			}
+			if csub := composeSubcommandOf(words, from, end, flagVars); composeSubcommands[csub] {
+				fixed = csub
+			} else {
+				open = true
+			}
+		}
+	}
+	_, _, joined := logicalLines(body)
+	for _, ln := range joined {
+		if trim := strings.TrimSpace(ln); trim != "" && !strings.HasPrefix(trim, "#") {
+			read(trim)
+		}
+	}
+	if open {
+		return ""
+	}
+	return fixed
+}
+
 // dockerWrappers finds the shell functions of a text that run docker compose, and the physical lines of their
 // bodies. Derived from the text and not from the name `dc`, so a wrapper called anything is judged as the
-// command it stands for.
-func dockerWrappers(text string) (names map[string]bool, lines map[int]bool) {
-	names, lines = map[string]bool{}, map[int]bool{}
+// command it stands for. A function that names the subcommand itself is returned in fixed and not in names.
+func dockerWrappers(text string, flagVars map[string]bool) (names map[string]bool, fixed map[string]string, lines map[int]bool) {
+	names, fixed, lines = map[string]bool{}, map[string]string{}, map[int]bool{}
 	phys := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	for s := 0; s < len(phys); s++ {
 		m := shellFuncStart.FindStringSubmatch(phys[s])
@@ -529,13 +604,17 @@ func dockerWrappers(text string) (names map[string]bool, lines map[int]bool) {
 		// cleanup, which a trap calls with no words) takes none, so a call of it is not a compose command.
 		passes := strings.Contains(body, "$@") || strings.Contains(body, "$*")
 		if passes && (strings.Contains(body, "docker compose") || strings.Contains(body, "docker-compose")) {
+			if sub := fixedComposeSubcommand(strings.Join(phys[s+1:min(e+1, len(phys))], "\n"), flagVars); sub != "" {
+				fixed[m[1]] = sub
+				continue
+			}
 			names[m[1]] = true
 			for n := s; n <= e; n++ {
 				lines[n+1] = true
 			}
 		}
 	}
-	return names, lines
+	return names, fixed, lines
 }
 
 // dockerImageProblems judges every docker command of a shell text (rule point 2), also inside a command
@@ -545,15 +624,15 @@ func dockerWrappers(text string) (names map[string]bool, lines map[int]bool) {
 // to be pinned.
 func dockerImageProblems(path, text string) []string {
 	var out []string
-	wrappers, wrapperLines := dockerWrappers(text)
 	flagVars := composeFlagVars(text)
+	wrappers, fixed, wrapperLines := dockerWrappers(text, flagVars)
 	nums, _, joined := logicalLines(text)
 	for k, ln := range joined {
 		trim := strings.TrimSpace(ln)
 		if trim == "" || strings.HasPrefix(trim, "#") {
 			continue
 		}
-		ctx := dockerCtx{wrappers: wrappers, flagVars: flagVars, inWrapper: wrapperLines[nums[k]]}
+		ctx := dockerCtx{wrappers: wrappers, fixed: fixed, flagVars: flagVars, inWrapper: wrapperLines[nums[k]]}
 		for _, p := range dockerLineProblems(path, trim, ctx) {
 			out = append(out, path+":"+itoa(nums[k])+": "+p)
 		}
@@ -592,6 +671,17 @@ func pullFlagProblem(words []envWord) string {
 	return ""
 }
 
+// forwardsAllWords says whether a word expands to all the positional parameters ($@ or $*, also in braces).
+func forwardsAllWords(wd envWord) bool {
+	w := unquote(wd.text)
+	for _, form := range []string{"$@", "$*", "${@", "${*"} {
+		if strings.Contains(w, form) {
+			return true
+		}
+	}
+	return false
+}
+
 // dockerLineProblems judges one logical line of shell text.
 func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 	var out []string
@@ -604,6 +694,23 @@ func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 			out = append(out, dockerLineProblems(path, inner, ctx)...)
 		}
 		head := baseName(unquote(words[i].text))
+		if sub := ctx.fixed[head]; sub != "" {
+			// A call of a function that names the subcommand itself: its words cannot change the subcommand, but a
+			// --pull among them would still override pull_policy. A call that forwards all of its own caller's words is
+			// refused: a --pull can be among them, and the calls of the forwarding function are not judged (it names no
+			// docker compose).
+			end := i + 1
+			for end < len(words) && !words[end].sep {
+				end++
+			}
+			if p := pullFlagProblem(append([]envWord{{text: sub}}, words[i+1:end]...)); p != "" {
+				out = append(out, head+": "+p)
+			}
+			if slices.ContainsFunc(words[i+1:end], forwardsAllWords) {
+				out = append(out, head+": forwards all of the words it was given, so a --pull among them would reach docker compose unjudged")
+			}
+			continue
+		}
 		isWrapper := ctx.wrappers[head]
 		if head != "docker" && head != "docker-compose" && !isWrapper {
 			continue
@@ -629,21 +736,7 @@ func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 			if head == "docker-compose" || isWrapper {
 				from = i + 1
 			}
-			csub := ""
-			for m := from; m < end; m++ {
-				w := unquote(words[m].text)
-				if ctx.flagVars[strings.Trim(w, "${}")] && strings.HasPrefix(w, "$") {
-					continue // $files: the -f pairs of the script's own assignment
-				}
-				if strings.HasPrefix(w, "-") {
-					if !strings.Contains(w, "=") && composeValueFlags[strings.TrimLeft(w, "-")] {
-						m++
-					}
-					continue
-				}
-				csub = w
-				break
-			}
+			csub := composeSubcommandOf(words, from, end, ctx.flagVars)
 			switch {
 			case (csub == "$@" || csub == "$*") && ctx.inWrapper:
 				// The body of a wrapper passes its caller's words on; the calls of the wrapper are judged.

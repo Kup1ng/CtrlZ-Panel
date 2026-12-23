@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -148,13 +149,20 @@ func (s pgStore) AccountPurgeOpen(ctx context.Context, tenant uuid.UUID, before,
 	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.AccountPurgeOpen(tenant, before, raised) })
 }
 
+// errTracesNotRun rolls back a purge whose traces run did nothing. It names no account: the job logs the class of an error only.
+var errTracesNotRun = errors.New("analytics: purge rolled back, the traces run found the account not ready")
+
 // TenantPurge first removes the rows the cascade of the purge cannot reach (invites, outbox notice messages, tickets and login codes
 // that name the account), in a transaction of its own because they rank below what the cascade locks, and then purges the tenant. The
 // first is idempotent and holds nothing the second needs, and does nothing for a held account (an admin ends a hold, the user does not, 7.4), so a purge that is refused leaves only rows that were of no
-// use to an ending account.
+// use to an ending account. The other way round must not commit: when the first did nothing and the second would delete the tenant (a
+// hold ended between them), the second is rolled back and the next run does both, because the numbers the first needs go with the users.
+// The announcements written to the account are not among the first's rows: an admin's words to a held account are kept, so they go in
+// the purge's own transaction and only when it deleted the tenant.
 func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, held bool, err error) {
-	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		_, err := g.TenantTracesPurge(tenant)
+	var ran bool
+	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		_, ran, err = g.TenantTracesPurge(tenant)
 		return err
 	}); err != nil {
 		return false, false, err
@@ -164,18 +172,29 @@ func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, he
 		if err != nil || !deleted {
 			return err
 		}
+		if !ran {
+			return errTracesNotRun
+		}
 		// The erasure record says so in the transaction that deleted the tenant: once the row is gone nothing would ask again.
-		_, err = g.ErasurePurged(tenant, appclock.Now())
+		if _, err = g.ErasurePurged(tenant, appclock.Now()); err != nil {
+			return err
+		}
+		// Likewise the announcements addressed to it (p7-admin-ops 5.5): after the stamp, which is the lock order.
+		_, err = g.TenantAnnouncementsPurge(tenant)
 		return err
-	}); err != nil || !deleted {
-		return deleted, held, err
+	}); err != nil {
+		// Rolled back: nothing was deleted, whatever the function had answered inside the transaction.
+		return false, false, err
+	}
+	if !deleted {
+		return false, held, nil
 	}
 	// The two transactions above leave a gap: a login code or ticket that a request wrote for the account between the first one and the
 	// commit of the purge is stamped with the tenant id, and no foreign key removes it (T314C-r1-2). Once the tenant is gone the same
 	// function deletes what still names its id. A failure here is returned, so the job logs it and the account is not reported done by
 	// mistake; the tenant row is already gone, so the next run does not ask again, and the rows that are left expire with their own sweep.
 	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		_, err := g.TenantTracesPurge(tenant)
+		_, _, err := g.TenantTracesPurge(tenant)
 		return err
 	})
 	return deleted, held, err

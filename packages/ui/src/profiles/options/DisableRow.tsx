@@ -2,18 +2,20 @@
 
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useDisableProfile, useEnableProfile, type Profile} from "@ctrlz/api-client/hooks/profiles.ts";
+import {serverNow} from "@ctrlz/api-client/serverClock.ts";
 import {sessionGuard} from "@ctrlz/api-client/sessionEnd.ts";
 import {Button, Switch, ToggleButton, ToggleButtonGroup, toast} from "@heroui/react";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useEffect, useState} from "react";
+import {useState} from "react";
 
 import {DateTimePicker} from "../../calendar/DateTimePicker.tsx";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {isHandledError} from "../../feedback/handleApiError.ts";
 import {OptionRow} from "./OptionRow.tsx";
-import {DISABLE_CHOICES, disableBody, freshUntil, isDisabledNow, type DisableChoice, type OptionRow as RowName} from "./optionModel.ts";
+import {useDisabledNow} from "../useDisabledNow.ts";
+import {DISABLE_CHOICES, disableBody, freshUntil, type DisableChoice, type OptionRow as RowName} from "./optionModel.ts";
 
 // Disable (T-138): stop the profile for 5 minutes, 1 hour, 1 day or until a date, with a switch. The choice is made first and the switch
 // applies it: turning the switch on sends `PUT /disabled` with `for` or `until`, turning it off sends `DELETE`. While the profile is
@@ -37,9 +39,8 @@ export function DisableRow({profile, readOnly, onLearnMore}: {profile: Profile; 
   const [appliedHere, setAppliedHere] = useState(false);
   const [picking, setPicking] = useState(false);
   const [missing, setMissing] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
   const until = profile.disabled_until;
-  const on = isDisabledNow(until, now);
+  const on = useDisabledNow(until);
   const pending = disable.isPending || enable.isPending;
   const pickText = customUntil ? t("options.disable.picked", {when: format.dateTime(customUntil)}) : t("options.disable.pick");
   const [wasOn, setWasOn] = useState(on);
@@ -57,23 +58,13 @@ export function DisableRow({profile, readOnly, onLearnMore}: {profile: Profile; 
     }
   }
 
-  // The moment the pause ends, the row reads the clock again. A timer cannot wait more than about 24.8 days, so a longer pause is waited
-  // out in parts: each time the clock is read, `now` changes and this runs again for what is left (S2-r3-4).
-  useEffect(() => {
-    if (!until) return;
-    const wait = Date.parse(until) - Date.now();
-    if (!Number.isFinite(wait) || wait <= 0) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(wait + 250, 2_147_000_000));
-    return () => window.clearTimeout(timer);
-  }, [until, now]);
-
   async function toggle(next: boolean) {
     // An answer that comes after the session ended is not the present person's: it sets no state and shows no toast (S2-r2-7).
     const alive = sessionGuard();
     try {
       if (next) {
         // A custom date that has passed since it was picked is asked for again, with the same words as a date that was never picked.
-        const date = freshUntil(customUntil, Date.now());
+        const date = freshUntil(customUntil, serverNow());
         if (customUntil && !date) setCustomUntil(null);
         const body = disableBody(choice, date);
         if (body === null) {
@@ -84,11 +75,8 @@ export function DisableRow({profile, readOnly, onLearnMore}: {profile: Profile; 
         await disable.mutateAsync({id: profile.id, ...body});
         if (!alive()) return;
         setAppliedHere(true);
-        setNow(Date.now());
       } else {
         await enable.mutateAsync(profile.id);
-        if (!alive()) return;
-        setNow(Date.now());
       }
     } catch (error) {
       if (!alive()) return;
@@ -161,6 +149,7 @@ export function DisableRow({profile, readOnly, onLearnMore}: {profile: Profile; 
         <div className="max-w-sm" data-testid="disable-picker">
           <DateTimePicker
             value={customUntil}
+            now={() => new Date(serverNow())}
             label={t("options.disable.pickLabel", {name: title})}
             onApply={(date) => {
               setCustomUntil(date);

@@ -107,6 +107,14 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the install again failed", []mutation{{fileRepeat, "stopped-service\t0\t1", "stopped-service\t2\t1"}}, "install again over stopped-service ended 2"},
 		{"the install again over a stopped service was not run", []mutation{{fileRepeat, "stopped-service\t0\t1\n", ""}}, "install again over stopped-service was not run"},
 
+		// a stopped reset
+		{"the one-off of the stopped reset was never seen", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t0\t1\t0\t0\t0"}}, "was never seen"},
+		{"the stopped reset ended 0", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t1\t0\t0\t0\t0"}}, "the stopped reset ended 0"},
+		{"the stopped reset left its container", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t1\t1\t1\t0\t0"}}, "one-off admin containers left: 1"},
+		{"the stopped reset left a password file", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t1\t1\t0\t1\t0"}}, "new password files left: 1"},
+		{"the stopped reset left its run directory", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t1\t1\t0\t0\t1"}}, "run directories left: 1"},
+		{"the stopped reset was not run", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0\n", ""}}, "the stopped reset was not run"},
+
 		// IPv6
 		{"the 9443 fetch over IPv6 failed", []mutation{{fileIPv6, "fresh\t9443\t0\t200", "fresh\t9443\t7\t000"}}, "fresh 9443: rc 7"},
 		{"the second fetch is missing", []mutation{{fileIPv6, "after-expiry\tpanel\t0\t200\n", ""}}, "phase after-expiry"},

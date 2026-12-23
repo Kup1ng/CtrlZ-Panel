@@ -1,3 +1,4 @@
+import {FollowedJob} from "@ctrlz/ui/profiles/FollowedJob.tsx";
 import {AppShell} from "@ctrlz/ui/shell/AppShell.tsx";
 import {panelNav} from "@ctrlz/ui/shell/panelNav.ts";
 import {cookies} from "next/headers";
@@ -29,6 +30,8 @@ export async function PanelShell({children}: {children: ReactNode}) {
   return (
     <AppShell nav={nav} defaultSidebarOpen={defaultSidebarOpen} showAccountCode>
       {children}
+      {/* Above every screen: a job is followed, and its failure told, wherever the person is by then (T-401-screens-3). */}
+      <FollowedJob />
     </AppShell>
   );
 }

@@ -102,171 +102,60 @@ func TestTechDocsNameOnlyFlagsTheCodeHas(t *testing.T) {
 	}
 }
 
-// adminVerbFlags are the flags the admin tool defines for one verb: the names given to the flag set that `newFlags(env, "<verb>")` makes, up to the next
-// flag set of the file. The verbs that take their name from a variable (reset-password and reset-totp share one function) are not read by this, which is why
-// the tie below is made for `bootstrap`, whose name is a literal.
-func adminVerbFlags(t *testing.T, root, verb string) map[string]bool {
-	t.Helper()
-	flags := map[string]bool{}
-	opener := `newFlags(env, "` + verb + `")`
-	files, err := filepath.Glob(filepath.Join(root, "internal", "admincli", "*.go"))
-	if err != nil {
-		t.Fatal(err)
+// Step 7 makes the first admin (p7-admin-ops 10.10.1). Until ADMINVERBS the pages said it always failed; a page that still says so, or a
+// step 7 that no longer runs the verb the pages describe, sends the operator to a hand-made admin the install no longer expects.
+func TestTechDocsStep7MakesTheFirstAdmin(t *testing.T) {
+	root := repoRoot(t)
+	install := slurp(t, filepath.Join(root, "internal", "hostops", "install.go"))
+	if !strings.Contains(install, `"admin-otp", "bootstrap", tmp, s.cfg.AdminUsername)`) {
+		t.Error("install.go no longer runs `host-compose.sh admin-otp bootstrap` with the name of --admin-username")
 	}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
+	script := slurp(t, filepath.Join(root, "scripts", "host-compose.sh"))
+	if n := strings.Count(script, `ctrlz-admin "$cmd"`); n != 1 {
+		t.Errorf("host-compose.sh has %d lines that run ctrlz-admin \"$cmd\", want the one of admin-otp", n)
+	}
+	flagSrc := slurp(t, filepath.Join(root, "internal", "hostcli", "ops.go"))
+	if !strings.Contains(flagSrc, `"admin-username"`) {
+		t.Fatal("the install has no --admin-username flag")
+	}
+	stale := []string{"always fails", "همیشه شکست می‌خورد", "no input", "بدون ورودی", "no way to ask", "make the first admin by hand", "ادمین اول را دستی بسازید"}
+	for _, lang := range []string{"en", "fa"} {
+		for _, name := range []string{"install.mdx", "first-login.mdx"} {
+			page := slurp(t, filepath.Join(root, "content", lang, "tech", name))
+			for _, s := range stale {
+				if strings.Contains(page, s) {
+					t.Errorf("content/%s/tech/%s still says %q", lang, name, s)
+				}
+			}
 		}
-		b, rerr := os.ReadFile(file)
-		if rerr != nil {
-			t.Fatal(rerr)
-		}
-		text := string(b)
-		at := strings.Index(text, opener)
-		if at < 0 {
-			continue
-		}
-		body := text[at+len(opener):]
-		if next := strings.Index(body, "newFlags("); next >= 0 {
-			body = body[:next]
-		}
-		for _, m := range goFlagDefinition.FindAllStringSubmatch(body, -1) {
-			flags[m[1]] = true
+		for _, name := range []string{"install.mdx", "first-login.mdx"} {
+			if !strings.Contains(slurp(t, filepath.Join(root, "content", lang, "tech", name)), "--admin-username") {
+				t.Errorf("content/%s/tech/%s does not name --admin-username", lang, name)
+			}
 		}
 	}
-	return flags
 }
 
-// TestTechDocsTieBootstrapFlagsToTheCommand (T-458): the first admin is made by hand, with the command `ctrlz-admin bootstrap --username NAME --out-file PATH`
-// of the first-login page. The test above lets a flag stand if any tool defines it, so `--username` moved to another verb, or dropped from the page, would pass
-// it. Here the page must show both flags on the line of the command, and the flag set of the `bootstrap` verb must define each of them.
-func TestTechDocsTieBootstrapFlagsToTheCommand(t *testing.T) {
+// The pages name the host form of the four commands, and the flags they give are the ones admin.go parses.
+func TestTechDocsTieAdminCommandsToTheHostForm(t *testing.T) {
 	root := repoRoot(t)
-	defined := adminVerbFlags(t, root, "bootstrap")
-	for _, must := range []string{"username", "out-file"} {
-		if !defined[must] {
-			t.Fatalf("the bootstrap verb of internal/admincli no longer defines --%s (or the scan no longer finds it): the page must change with it", must)
+	admin := slurp(t, filepath.Join(root, "internal", "hostcli", "admin.go"))
+	for _, c := range []string{`"reset-password"`, `"reset-totp"`, `"unlock"`, `"sms"`, `fs.String("user"`} {
+		if !strings.Contains(admin, c) {
+			t.Fatalf("admin.go no longer has %s", c)
 		}
 	}
 	for _, lang := range []string{"en", "fa"} {
-		b, err := os.ReadFile(filepath.Join(root, "content", lang, "tech", "first-login.mdx"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var command string
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, "ctrlz-admin bootstrap") && strings.HasPrefix(strings.TrimSpace(line), "ctrlz-admin bootstrap") {
-				command = line
-				break
+		page := slurp(t, filepath.Join(root, "content", lang, "tech", "first-login.mdx"))
+		for _, want := range []string{"sudo ctrlz admin reset-password --user", "sudo ctrlz admin reset-totp --user", "sudo ctrlz admin unlock --user"} {
+			if !strings.Contains(page, want) {
+				t.Errorf("content/%s/tech/first-login.mdx lacks %q", lang, want)
 			}
 		}
-		if command == "" {
-			t.Fatalf("content/%s/tech/first-login.mdx shows no line that starts with the command ctrlz-admin bootstrap", lang)
-		}
-		shown := map[string]bool{}
-		for _, m := range pageFlag.FindAllStringSubmatch(command, -1) {
-			shown[m[1]] = true
-			if !defined[m[1]] {
-				t.Errorf("content/%s/tech/first-login.mdx: the bootstrap command shows --%s, which the bootstrap verb does not define", lang, m[1])
-			}
-		}
-		for _, must := range []string{"username", "out-file"} {
-			if !shown[must] {
-				t.Errorf("content/%s/tech/first-login.mdx: the bootstrap command does not show --%s", lang, must)
-			}
-		}
-	}
-}
-
-// TestTechDocsStep7ClaimFollowsTheBootstrapSeam (T-458): the install and first-login pages say that step 7 of the install fails, because
-// `host-compose.sh admin-bootstrap` runs `ctrlz-admin bootstrap` with no `--username` and nothing on the command's standard input, so the command cannot
-// ask for a name. That is a fact about two places, and a page that states it goes wrong the day either changes, with no test red. This test watches both:
-//
-//   - the one line of scripts/host-compose.sh that runs the command. It is compared whole, so a `--username`, a `<` or `<<<` redirect, a `printf ... |`
-//     prefix, or any other word added before or after it fails the test. `-T` only turns the pseudo-terminal off: the standard input is whatever the script
-//     inherited, so the line alone cannot say "no stdin".
-//   - the Go side that runs the script: `hostexec.Runner.Run` is `RunStdin` with a nil stdin, and `Compose.Do` (what `hostops` calls for `admin-bootstrap`)
-//     goes through `Run`. A change that passes a stdin through in Go closes the seam with the script unchanged byte for byte, so that file is read too.
-//
-// While both are as the pages describe, the pages must say what each is held to: install.mdx says the step always fails and why (no username); first-login.mdx
-// says why (no username, no input) and is not held to the verdict, because its by-hand procedure is the answer to the failure and not a statement of it.
-// When either place changes, the test fails and asks for the pages to be rewritten, which is the revert of the by-hand procedure of first-login. The fixed
-// lines are not a claim that the seam stays open: they are how this test recognises that it has closed.
-//
-// Mutations caught: `--username`, a redirect or a pipe added to the bootstrap line of scripts/host-compose.sh (or a pipe or a continuation on the line before
-// it) while the pages still say the step always fails; `Runner.Run` passing a reader, `Compose.Do` using `RunStdin`, or `os.Stdin` in hostexec.go or
-// install.go; and, the other way, a page that drops the sentence while the seam is still open.
-func TestTechDocsStep7ClaimFollowsTheBootstrapSeam(t *testing.T) {
-	root := repoRoot(t)
-	script, err := os.ReadFile(filepath.Join(root, "scripts", "host-compose.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	scriptLines := strings.Split(string(script), "\n")
-	var lines []string
-	at := -1
-	for i, line := range scriptLines {
-		if strings.Contains(line, "ctrlz-admin bootstrap") && strings.Contains(line, "docker compose") {
-			lines = append(lines, strings.TrimSpace(line))
-			at = i
-		}
-	}
-	if len(lines) != 1 {
-		t.Fatalf("scripts/host-compose.sh has %d lines that run the ctrlz-admin bootstrap command in a container, want 1: the pages of T-458 describe that one line", len(lines))
-	}
-	const known = `docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T -v "$tmp:/out" admin ctrlz-admin bootstrap --out-file /out/otp >&2 2>"$errf" || rc=$?`
-	const rewrite = "Rewrite content/{en,fa}/tech/install.mdx (the intro, the steps 5 and 7 and the summary) and first-login.mdx (the intro and the by-hand procedure) to say what the " +
-		"install does now, and then change the constants of this test."
-	if lines[0] != known {
-		t.Fatalf("the bootstrap line of scripts/host-compose.sh changed (T-458): %q\nIt is no longer %q, so step 7 may no longer fail for want of a username. %s", lines[0], known, rewrite)
-	}
-	// A pipe or a continuation on the line before would put an input in front of the command without changing the command's own line.
-	if at > 0 {
-		before := strings.TrimSpace(scriptLines[at-1])
-		if strings.HasSuffix(before, "|") || strings.HasSuffix(before, `\`) {
-			t.Fatalf("the line before the bootstrap command of scripts/host-compose.sh ends with a pipe or a continuation (T-458): %q may feed the command an input. %s", before, rewrite)
-		}
-	}
-	// The Go side: the script is run with no standard input.
-	hostexec, err := os.ReadFile(filepath.Join(root, "internal", "hostexec", "hostexec.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := regexp.MustCompile(`(?s)func \(r Runner\) Run\(ctx context\.Context, name string, args \.\.\.string\) \(\[\]byte, error\) \{\s*return r\.RunStdin\(ctx, nil, name, args\.\.\.\)\s*\}`)
-	if !run.Match(hostexec) {
-		t.Fatalf("internal/hostexec/hostexec.go: Runner.Run is no longer `return r.RunStdin(ctx, nil, name, args...)` (T-458): the install may now give the bootstrap command an input. %s", rewrite)
-	}
-	do := regexp.MustCompile(`(?s)func \(c Compose\) Do\(ctx context\.Context, verb string, args \.\.\.string\) \(\[\]byte, error\) \{\s*return c\.Run\.Run\(ctx, "sh", append\(\[\]string\{c\.script\(\), verb\}, args\.\.\.\)\.\.\.\)\s*\}`)
-	if !do.Match(hostexec) {
-		t.Fatalf("internal/hostexec/hostexec.go: Compose.Do no longer runs the script through Run with no stdin (T-458): the install may now give the bootstrap command an input. %s", rewrite)
-	}
-	install, err := os.ReadFile(filepath.Join(root, "internal", "hostops", "install.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(install), `env.Compose.Do(ctx, "admin-bootstrap", tmp)`) {
-		t.Fatalf("internal/hostops/install.go no longer runs the admin-bootstrap verb with env.Compose.Do (T-458). %s", rewrite)
-	}
-	for name, b := range map[string][]byte{"internal/hostexec/hostexec.go": hostexec, "internal/hostops/install.go": install} {
-		if strings.Contains(string(b), "os.Stdin") {
-			t.Fatalf("%s names os.Stdin (T-458): the install may now give the bootstrap command an input. %s", name, rewrite)
-		}
-	}
-	// install.mdx holds the verdict and the cause; first-login.mdx holds the cause only: it is the by-hand answer to the verdict.
-	claims := map[string][]string{
-		"content/en/tech/install.mdx":     {"always fails", "no username"},
-		"content/fa/tech/install.mdx":     {"همیشه شکست می‌خورد", "بدون نام کاربری"},
-		"content/en/tech/first-login.mdx": {"no username", "no input"},
-		"content/fa/tech/first-login.mdx": {"بدون نام کاربری", "بدون ورودی"},
-	}
-	for page, words := range claims {
-		b, rerr := os.ReadFile(filepath.Join(root, filepath.FromSlash(page)))
-		if rerr != nil {
-			t.Fatal(rerr)
-		}
-		for _, word := range words {
-			if !strings.Contains(string(b), word) {
-				t.Errorf("%s no longer says %q, and the bootstrap seam is still open (no --username, no stdin): the page must keep saying that step 7 fails", page, word)
+		sms := slurp(t, filepath.Join(root, "content", lang, "tech", "sms-gateways.mdx"))
+		for _, want := range []string{"sudo ctrlz admin sms pending", "sudo ctrlz admin sms confirm", "sudo ctrlz admin sms discard"} {
+			if !strings.Contains(sms, want) {
+				t.Errorf("content/%s/tech/sms-gateways.mdx lacks %q", lang, want)
 			}
 		}
 	}

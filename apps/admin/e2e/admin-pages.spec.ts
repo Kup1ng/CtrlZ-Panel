@@ -2025,14 +2025,14 @@ for (const {lang, dir} of LANGS) {
         await expect.poll(() => mock.calls.filter((c) => c.method === "POST" && c.path.endsWith("/ack")).length).toBe(2);
       });
 
-      // gate-r32-4. New credentials wait for ctrlz-admin sms confirm at the console (D64): the card says so, and the save toast does too.
+      // gate-r32-4. New credentials wait for sudo ctrlz admin sms confirm at the console (D64): the card says so, and the save toast does too.
       test("a gateway with new credentials waiting for the owner says so, and a credentials save says they are not active yet (gate-r32-4)", async ({page, context, baseURL}) => {
         const waiting = {...gatewayFixture({provider: "sms_ir", role: "primary"}), pending_confirmation: true};
         await openAdmin(context, baseURL, {handlers: {...base, "GET /sms/gateways": {body: {items: [waiting, mela, none]}}, "PUT /sms/gateways/{provider}": {body: waiting}}});
         await goto(page, "/sms", A("pages.sms.title"));
         const card = page.getByTestId("gateway-sms_ir");
         await expect(card.getByTestId("gateway-pending")).toContainText(A("sms.gateways.pending"));
-        await expect(card.getByTestId("gateway-pending-text").locator("bdi")).toHaveText("ctrlz-admin sms pending");
+        await expect(card.getByTestId("gateway-pending-text").locator("bdi")).toHaveText("sudo ctrlz admin sms pending");
         // The card never carries a fingerprint: only the response of the PUT that staged the pair has it (admin-r21-5).
         await expect(card.getByTestId("gateway-pending-text")).not.toContainText("--fingerprint");
         await expect(page.getByTestId("gateway-melipayamak").getByTestId("gateway-pending")).toHaveCount(0);
@@ -2043,7 +2043,7 @@ for (const {lang, dir} of LANGS) {
       });
 
       // P1 web merge, merge-r2-15 and merge-r2-20 (admin-r21-5 of the auth review). The PUT that stages a pair is the only response with
-      // pending_fingerprint, and `ctrlz-admin sms confirm` needs it, so a page that drops it leaves the owner with a pair no one can confirm.
+      // pending_fingerprint, and `sudo ctrlz admin sms confirm` needs it, so a page that drops it leaves the owner with a pair no one can confirm.
       // The case fails when the response is dropped: no dialog, no fingerprint.
       test("a credentials save shows the fingerprint of the staged pair once, in a panel that asks before it closes, and keeps it out of the page afterwards", async ({page, context, baseURL}) => {
         const FINGERPRINT = "0123456789abcdef";
@@ -2059,7 +2059,7 @@ for (const {lang, dir} of LANGS) {
 
         const result = page.getByRole("dialog", {name: A("sms.gateways.staged.title")});
         await expect(result).toBeVisible();
-        const line = `ctrlz-admin sms confirm sms_ir --hint H --fingerprint ${FINGERPRINT}`;
+        const line = `sudo ctrlz admin sms confirm sms_ir --hint H --fingerprint ${FINGERPRINT}`;
         await expect(result.getByTestId("one-time-sms-confirm")).toHaveText(line);
         await expect(result.getByRole("button", {name: A("sms.gateways.staged.copy")})).toBeVisible();
         // The fingerprint is on no toast, no address, and not in the gateways list that the page reads again.
@@ -2162,7 +2162,7 @@ for (const {lang, dir} of LANGS) {
         await edit.locator('input[name="gw_sms_ir_api_key"]').fill("fixture-key-value");
         const before = mock.calls.filter((c) => c.path === "/sms/gateways" && c.method === "GET").length;
         await edit.getByRole("button", {name: A("sms.edit.submit")}).click();
-        await expect(edit.getByTestId("gateway-save-lost")).toContainText(A("sms.edit.lost", {pending: "ctrlz-admin sms pending", discard: "ctrlz-admin sms discard"}));
+        await expect(edit.getByTestId("gateway-save-lost")).toContainText(A("sms.edit.lost", {pending: "sudo ctrlz admin sms pending", discard: "sudo ctrlz admin sms discard"}));
         await expect(edit.getByRole("button", {name: C("retry")})).toHaveCount(0);
         await expect.poll(() => mock.calls.filter((c) => c.path === "/sms/gateways" && c.method === "GET").length).toBeGreaterThan(before);
       });

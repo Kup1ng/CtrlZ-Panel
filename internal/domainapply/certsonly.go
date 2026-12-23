@@ -16,7 +16,7 @@ import (
 //
 //	--certs-only     the first run: pick with the one rule of 4.3, write each changed file by rename, keep the snippet it
 //	                 replaced as <host>.caddy.prev, and say on the standard output whether anything changed
-//	--certs-commit   after Caddy serves the files: set applied_panel_cert_id and applied_admin_cert_id, and drop the .prev files
+//	--certs-commit   after Caddy serves the files: set the three applied certificate ids, and drop the .prev files
 //	--certs-restore  after a failure: put the .prev files back
 //
 // A domain change is not here. The hosts must be what the .env already holds, and the .env is never touched: a host that
@@ -164,7 +164,7 @@ func prevFiles(dir string, hosts []string) ([]string, error) {
 }
 
 // CertsCommit is the second run, after Caddy serves the files: the same plan must still hold (the snippets are the planned ones),
-// then the two certificate columns are set, then the .prev files go. A failure of the UPDATE leaves the .prev files, so the next
+// then the three certificate columns are set, then the .prev files go. A failure of the UPDATE leaves the .prev files, so the next
 // run reports a change again and restarts Caddy before it records anything (CertsOnly).
 func CertsCommit(ctx context.Context, in Inputs) error {
 	p, err := makePlan(ctx, in)
@@ -186,6 +186,9 @@ func CertsCommit(ctx context.Context, in Inputs) error {
 	}
 	if p.targets[1].inst != nil {
 		c.AdminCert = &p.targets[1].inst.id
+	}
+	if p.targets[2].inst != nil {
+		c.ClaimCert = &p.targets[2].inst.id
 	}
 	if err := in.Source.DomainApplyCommitCerts(ctx, c); err != nil {
 		return fmt.Errorf("record the applied certificates: %w", err)

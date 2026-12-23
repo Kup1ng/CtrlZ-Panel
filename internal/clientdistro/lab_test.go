@@ -496,6 +496,11 @@ func (l *lab) reset() {
 
 // events is what the nodes were asked, in order of arrival per node, for a failure message.
 func (l *lab) events() string {
+	// The counters say what a list of queries cannot: a client that opened a TLS connection and left (a refused certificate),
+	// or one that asked for a path that is not the token's.
+	c := l.counts()
+	summary := fmt.Sprintf("TLS hellos primary %d fallback %d, DoH requests on another path primary %d fallback %d",
+		c.Hellos[primaryNode], c.Hellos[fallbackNode], c.BadPath[primaryNode], c.BadPath[fallbackNode])
 	var out []string
 	for _, n := range l.nodes {
 		n.evMu.Lock()
@@ -503,12 +508,12 @@ func (l *lab) events() string {
 		n.evMu.Unlock()
 	}
 	if len(out) == 0 {
-		return "(the lab saw no query)"
+		return "(the lab saw no query)\n" + summary
 	}
 	if len(out) > 40 {
 		out = append(out[:40], fmt.Sprintf("... and %d more", len(out)-40))
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, "\n") + "\n" + summary
 }
 
 func (l *lab) setMode(m certMode) {

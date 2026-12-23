@@ -67,7 +67,7 @@ var execPrograms = map[string]string{
 	"dpkg-query": "internal/hostexec runs it as root, with a fixed environment and from a closed list: asks which packages are installed (the refusal of a foreign container engine)",
 	"sh":         "internal/hostexec runs it as root, with a fixed environment and from a closed list: runs the release's own scripts, which are the only place a container runtime is named",
 	"touch":      "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
-	"mkfifo":     "the tests of internal/bundleroot, internal/hostops/backup, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
+	"mkfifo":     "the tests of internal/bundleroot, internal/hostfw, internal/hostops/backup, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
 }
 
 // execProgramFile narrows a program of execPrograms to the files that may start it (HA-r1-2): touch is the drop-in test's
@@ -82,12 +82,13 @@ var execProgramFile = map[string][]string{
 	"dpkg-query": {"internal/hostexec/hostexec.go"},
 	"sh":         {"internal/hostexec/hostexec.go", "internal/hostops/restore/rehearsalimage_linux_test.go"}, // the test runs the image verb of scripts/host-rehearsal.sh against a stub docker on the PATH
 	"touch":      {"internal/hub/hubtrust/nts_dropin_test.go"},
-	"mkfifo":     {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go", "internal/hostops/backup/review_r1_linux_test.go"},
+	"mkfifo":     {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go", "internal/hostops/backup/review_r1_linux_test.go", "internal/hostfw/write_linux_test.go"},
 }
 
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
 // the reason.
 var execFromVariable = map[string]string{
+	"internal/hostfw/write_linux_test.go":         "re-runs the test binary under the host shell's file size limit, which stands in for a full disk; syscall, whose Setrlimit would set it, is not allowed in a test file",
 	"internal/admincli/keyidentity_test.go":       "runs scripts/gen-secrets.sh with the host shell",
 	"internal/admincli/review_r5_admin_test.go":   "runs scripts/gen-secrets.sh with the host shell",
 	"internal/lint/clientscript_test.go":          "runs scripts/client/ctrlz-linux.sh with the host shell, against a scratch tree and stand-in commands",
@@ -106,7 +107,7 @@ var execFromVariable = map[string]string{
 	"internal/lint/rotatespool_test.go":           "runs scripts/rotate-spool-key.sh against a stub docker on the PATH, with the host shell",
 	"internal/lint/hostupgrade_script_test.go":    "runs the verbs of internal/hostops/upgradescript/host-upgrade.sh against a stub docker on the PATH, with the host shell",
 	"internal/lint/hostrehearsal_ch_test.go":      "runs the caps verb and the refusals of scripts/host-rehearsal.sh against a stub docker on the PATH, with the host shell",
-	"internal/lint/hostcompose_bootstrap_test.go": "runs the admin-bootstrap verb of scripts/host-compose.sh against a stub docker on the PATH, with the host shell",
+	"internal/lint/hostcompose_bootstrap_test.go": "runs the admin-otp verb of scripts/host-compose.sh against a stub docker on the PATH, with the host shell",
 	"internal/vmlab/script_test.go":               "runs scripts/vmlab/vmlab.sh on its refusing paths and sources its other scripts (run_step, the zone CA, the reset, the import rows) with stub commands, with the host shell found by LookPath; the lab script runs machines only through qemu, never a container",
 	"internal/vmlab/inputs_test.go":               "runs scripts/vmlab/lab-inputs.sh, scripts/release-debs.sh and scripts/vmlab/lab-release.sh on their refusing paths and, for the last, on stand-in tools, with the host shell found by LookPath; nothing is fetched and no container starts",
 }

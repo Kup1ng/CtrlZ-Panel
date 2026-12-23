@@ -889,6 +889,7 @@
       "old_free_ip": "IP پیشین DNS رایگان",
       "old_proxy_ip": "IP پیشین پروکسی",
       "op": "عملیات",
+      "panel_source": "راه‌دادن نشانی مبدأ به پنل",
       "priority": "اولویت",
       "probe_urls": "نشانی‌های آزمون",
       "proxy_blocked": "پروکسی بسته است",

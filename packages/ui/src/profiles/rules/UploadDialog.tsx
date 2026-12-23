@@ -4,7 +4,9 @@ import {Button, Description, FieldError, Input, Label, Radio, RadioGroup, TextFi
 import {hasCode, isApiError} from "@ctrlz/api-client/errors.ts";
 import {newIdempotencyKey} from "@ctrlz/api-client/hooks/support.ts";
 import {useCreateFolder, useDeleteFolder, useUploadFolderRules, type BatchResult} from "@ctrlz/api-client/hooks/rules.ts";
+import {sessionGuard} from "@ctrlz/api-client/sessionEnd.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
+import {usePathname} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
 import {useCallback, useEffect, useRef, useState} from "react";
@@ -15,16 +17,18 @@ import {CapacityNotice} from "../../feedback/CapacityNotice.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {useScreenFieldText} from "../../feedback/useScreenFieldText.ts";
 import {cleanProse, nameLength} from "../../forms/invisible.ts";
-import {JobDialog} from "../../jobs/JobDialog.tsx";
 import {resultLines} from "../../jobs/jobModel.ts";
+import {followJob} from "../followedJob.ts";
+import {JobRunningNotice} from "../JobRunningNotice.tsx";
 import {toBase64, UPLOAD_MAX_BYTES} from "./rulesModel.ts";
 import {folderToRemove, uploadFailed, uploadFilled, uploadSent, type UploadProgress} from "./uploadCleanup.ts";
 import {useFormErrorText} from "./useFormErrorText.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 
 // Spec p2 9.6, 6.3 (T-188, T-195): Upload Folder, `ruleDialog=upload` on the folder page. The file and the mode (`new_only` by default, which
-// adds what is new, or `upsert`, which also updates what is there; neither deletes), then the counts. A file of more than 1,000 rules is a job,
-// and the job dialog follows it. A refused file names the places in it that are wrong, by pointer, in `Tech`.
+// adds what is new, or `upsert`, which also updates what is there; neither deletes), then the counts. A file of more than 1,000 rules is a job:
+// this dialog closes and the follower of the shell (`followedJob.ts`) shows it (T-401-screens-3). While an earlier large job runs the file is
+// not sent: the dialog stays with it and says so (T-401-screens-2). A refused file names the places in it that are wrong, by pointer, in `Tech`.
 //
 // The file is read in the browser and sent as base64 in the request body. It is the person's own file and nothing about it is kept.
 
@@ -59,6 +63,7 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   const upload = useUploadFolderRules();
   const createFolder = useCreateFolder();
   const deleteFolder = useDeleteFolder();
+  const pathname = usePathname();
   // From the top of the Rules tab the folder does not exist yet: it is made when the file is sent, and kept in `made` so a retry after a refused
   // file uses it and does not make another. A folder that was made and then got nothing is taken away again when the dialog goes away, by Cancel,
   // Done, Escape or the browser's Back alike (the unmount below), and only when the server refused the file: after an answer that was lost the
@@ -77,7 +82,7 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState<"new_only" | "upsert">("new_only");
   const [result, setResult] = useState<BatchResult | null>(null);
-  const [job, setJob] = useState<{id?: string; resume: boolean} | null>(null);
+  const [refused, setRefused] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
 
@@ -113,6 +118,9 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   const send = async () => {
     if (!file) return;
     setError(null);
+    setRefused(false);
+    // An answer that comes after the session ended is not the present person's: no job is followed (S1-r3-5).
+    const alive = sessionGuard();
     const newName = cleanProse(name);
     if (fromFile && newName === "") return setNameError(fieldText("required", "name"));
     if (fromFile && nameLength(newName) > FOLDER_NAME_MAX) return setNameError(fieldText("too_long", "name"));
@@ -132,16 +140,23 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
       if (key.current?.for !== id) key.current = {for: id, value: newIdempotencyKey()};
       before = uploadSent(progress.current);
       const answer = await upload.mutateAsync({profileId, folderId: target, document: toBase64(bytes), mode, key: key.current.value});
-      uploadFilled(progress.current);
-      if (answer.kind === "job") setJob({id: answer.job.id, resume: false});
-      else setResult(answer.data);
+      if (answer.kind !== "job") {
+        uploadFilled(progress.current);
+        return setResult(answer.data);
+      }
+      // An accepted job has written nothing yet. The dialog leaves the folder (the doubt of `uploadSent` stands), and the follower takes it
+      // away if the job fails.
+      if (!alive()) return;
+      // Followed also when the dialog went away while the file was in flight (the job was accepted), but then without opening its own.
+      followJob({jobId: answer.job.id, kind: "upload", action: {do: "upload", ...(fromFile ? {made: {profileId, folderId: target}} : {folder: folderName})}}, pathname, {open: !gone.current});
+      if (!gone.current) close();
     } catch (e) {
       // Sticky: once an attempt ended with no answer, a later refusal (job_running for the job that attempt started) must not clear the doubt.
       if (before !== null) uploadFailed(progress.current, before, e);
       // The dialog went away while the request was in flight, so the unmount clean-up ran with the doubt still set and kept the folder. The refusal
       // that came after it clears the doubt, and nothing else will remove the empty folder (PF-r3-1).
       if (gone.current) removeEmpty();
-      if (hasCode(e, "job_running")) setJob({resume: true});
+      if (hasCode(e, "job_running")) setRefused(true);
       else setError(e);
     } finally {
       setSaving(false);
@@ -149,7 +164,6 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   };
 
   const title = fromFile ? t("upload.titleNew") : t("upload.title", {name: folderName});
-  if (job) return <JobDialog isOpen onClose={onClose} jobId={job.id} resume={job.resume} title={title} />;
 
   const lines = result ? resultLines(result) : [];
   const fields = isApiError(error) ? (error.fields ?? []).slice(0, 100) : [];
@@ -212,6 +226,7 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
                 const next = event.target.files?.[0] ?? null;
                 setFile(next);
                 setError(null);
+                setRefused(false);
                 // The folder is named after the file until the person writes a name of their own.
                 if (fromFile && next && !nameTouched) setName(folderNameOf(next.name));
               }}
@@ -280,6 +295,14 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
             </Radio>
           </RadioGroup>
 
+          {refused ? (
+            <JobRunningNotice
+              onShow={() => {
+                followJob({resume: true}, pathname);
+                close();
+              }}
+            />
+          ) : null}
           <CapacityNotice error={error} />
           {error ? <SectionError error={error} text={errorText(error)} /> : null}
           {fields.length > 0 ? (

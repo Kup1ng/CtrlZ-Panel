@@ -111,19 +111,23 @@ type DomainSettings struct {
 	AppliedAdminHost   string
 	AppliedPanelCertID *uuid.UUID
 	AppliedAdminCertID *uuid.UUID
+	// AppliedClaimCertID is the panel-kind row the claim host (certcheck.ClaimHost) was given.
+	AppliedClaimCertID *uuid.UUID
 	AppliedAt          *time.Time
+	// AppliedVerifyOrigin is the CTRLZ_VERIFY_ORIGIN the last full apply wrote, empty when it wrote none or recorded nothing.
+	AppliedVerifyOrigin string
 }
 
 const qDomainGet = `SELECT COALESCE(dns_zone, ''), COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(prev_dns_zone, ''),
   transition_until, changed_at, COALESCE(applied_panel_host, ''), COALESCE(applied_admin_host, ''),
-  applied_panel_cert_id, applied_admin_cert_id, applied_at
+  applied_panel_cert_id, applied_admin_cert_id, applied_at, COALESCE(applied_verify_origin, ''), applied_claim_cert_id
 FROM ctrlz.domain_settings`
 const qDomainLock = qDomainGet + lockNoKeyUpdate
 
 func scanDomain(row pgx.Row) (DomainSettings, error) {
 	var d DomainSettings
 	err := row.Scan(&d.DNSZone, &d.PanelHost, &d.AdminHost, &d.PrevDNSZone, &d.TransitionUntil, &d.ChangedAt,
-		&d.AppliedPanelHost, &d.AppliedAdminHost, &d.AppliedPanelCertID, &d.AppliedAdminCertID, &d.AppliedAt)
+		&d.AppliedPanelHost, &d.AppliedAdminHost, &d.AppliedPanelCertID, &d.AppliedAdminCertID, &d.AppliedAt, &d.AppliedVerifyOrigin, &d.AppliedClaimCertID)
 	return d, sanitize(err)
 }
 

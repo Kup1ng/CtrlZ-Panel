@@ -62,6 +62,7 @@ foreign_keys:
   - "clients(tenant_id,profile2_id) -> profiles(tenant_id,id) set_null(profile2_id)"
   - "clients(tenant_id,profile_id) -> profiles(tenant_id,id) set_null(profile_id)"
   - "domain_settings(applied_admin_cert_id) -> certificates(id) set_null"
+  - "domain_settings(applied_claim_cert_id) -> certificates(id) set_null"
   - "domain_settings(applied_panel_cert_id) -> certificates(id) set_null"
   - "endpoint_ddns_hosts(tenant_id) -> tenants(id) cascade"
   - "domain_tests(tenant_id) -> tenants(id) cascade"

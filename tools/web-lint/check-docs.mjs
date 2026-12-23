@@ -65,7 +65,8 @@ export function textProblems(text, where) {
   const problems = [];
   if (/\bhttp:\/\//i.test(text)) problems.push(`${where}: an http: address`);
   for (const match of text.matchAll(/\bhttps:\/\/([^\s/"'<>)\]]+)/gi)) {
-    const host = match[1].split("@").pop().replace(/:\d+$/, "").toLowerCase();
+    // The punctuation of the sentence around an address is not part of its host ("sign in at https://admin.example.com, ...").
+    const host = match[1].split("@").pop().replace(/[.,;:!?`\u060c\u061b\u061f]+$/, "").replace(/:\d+$/, "").toLowerCase();
     if (!RESERVED_HOST.test(host)) problems.push(`${where}: the address https://${host} is not a reserved example name`);
   }
   for (const match of text.matchAll(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.]*\d)/g)) {
@@ -527,12 +528,12 @@ export function checkDocs({root = ROOT} = {}) {
 }
 
 /**
- * The first admin and the first sign-in must be on the technical pages (T-458, p7 11.1 and 11.9). Parity only compares the two languages with each other, so a
- * deletion made in both would pass it; this reads the two pages the operator needs on the day of the install and refuses when the command or the steps are gone:
- * the install page names `ctrlz-admin bootstrap` and points to the first-login page, and the first-login page has the command in a fenced block with
- * `--username` and `--out-file` (the two flags the install cannot give, so the operator types them), and a first sign-in section of numbered steps that goes
- * to /login. That the flags belong to that command in the code is held by internal/lint/techdocs_flags_test.go. Read as text, not as MDX: the rule is about words
- * the operator copies, and a fence is a line.
+ * The first admin and the first sign-in must be on the technical pages (T-458, p7 11.1 and 11.9, and 10.10.4 item 7 after ADMINVERBS). Parity only compares the two
+ * languages with each other, so a deletion made in both would pass it; this reads the two pages the operator needs on the day of the install and refuses when
+ * the way in is gone: the install page names `--admin-username` and points to the first-login page, and the first-login page names the same flag, shows the
+ * command that reads the one-time password (`sudo cat /etc/ctrlz/bootstrap-password`) in a fenced block, and has a first sign-in section of numbered steps that
+ * goes to /login. That the flag belongs to the install in the code is held by internal/lint/techdocs_flags_test.go. Read as text, not as MDX: the rule is
+ * about words the operator copies, and a fence is a line.
  */
 export function bootstrapProblems({root = ROOT} = {}) {
   const problems = [];
@@ -549,12 +550,13 @@ export function bootstrapProblems({root = ROOT} = {}) {
 
     const install = read("install");
     if (install) {
-      if (!install.lines.some((line) => line.includes("ctrlz-admin bootstrap"))) problems.push(`${install.file}: the install page does not name the command ctrlz-admin bootstrap`);
+      if (!install.lines.some((line) => line.includes("--admin-username"))) problems.push(`${install.file}: the install page does not name the flag --admin-username`);
       if (!install.lines.some((line) => line.includes("](/docs/tech/first-login"))) problems.push(`${install.file}: the install page does not point to the first-login page`);
     }
 
     const login = read("first-login");
     if (!login) continue;
+    if (!login.lines.some((line) => line.includes("--admin-username"))) problems.push(`${login.file}: the first-login page does not name the flag --admin-username`);
     let fenced = false;
     let command = null;
     for (const line of login.lines) {
@@ -562,13 +564,9 @@ export function bootstrapProblems({root = ROOT} = {}) {
         fenced = !fenced;
         continue;
       }
-      if (fenced && command === null && /\bctrlz-admin bootstrap\b/.test(line)) command = line;
+      if (fenced && command === null && /\bsudo cat \/etc\/ctrlz\/bootstrap-password\b/.test(line)) command = line;
     }
-    if (command === null) problems.push(`${login.file}: no command block runs ctrlz-admin bootstrap`);
-    else {
-      if (!/\s--username[\s=]\S/.test(command)) problems.push(`${login.file}: the ctrlz-admin bootstrap command shows no --username`);
-      if (!/\s--out-file[\s=]\S/.test(command)) problems.push(`${login.file}: the ctrlz-admin bootstrap command shows no --out-file`);
-    }
+    if (command === null) problems.push(`${login.file}: no command block reads /etc/ctrlz/bootstrap-password`);
 
     const start = login.lines.findIndex((line) => /^#{2,4} .*\\\{#first-sign-in\\\}\s*$/.test(line));
     if (start < 0) {

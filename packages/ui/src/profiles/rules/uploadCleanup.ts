@@ -40,3 +40,11 @@ export function uploadFilled(progress: UploadProgress): void {
 export function uploadFailed(progress: UploadProgress, before: boolean, error: unknown): void {
   if (uploadWasRefused(error)) progress.ambiguous = before;
 }
+
+/**
+ * A job that failed wrote nothing, but it ran long after the dialog was gone, and the person may have put rules of their own into the folder
+ * meanwhile. Deleting a folder deletes its rules, so it goes only while the list says it holds none.
+ */
+export function madeFolderIsEmpty(folders: readonly {id: string; rule_count: number}[], folderId: string): boolean {
+  return folders.some((f) => f.id === folderId && f.rule_count === 0);
+}

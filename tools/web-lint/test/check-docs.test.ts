@@ -110,6 +110,12 @@ describe("textProblems", () => {
       expect(textProblems(text, "w"), text).toEqual([]);
     }
   });
+  it("does not read the punctuation after an address as part of its host", () => {
+    for (const text of ["sign in at https://admin.example.com, change the password", "https://admin.example.com.", "https://admin.example.com:443; then", "https://admin.example.com\u060c"]) {
+      expect(textProblems(text, "w"), text).toEqual([]);
+    }
+    expect(textProblems("sign in at https://real.host.com, change the password", "w")).toEqual(["w: the address https://real.host.com is not a reserved example name"]);
+  });
   it("refuses a public address, a real host, a key id and a fingerprint", () => {
     for (const text of ["1.1.1.1", "172.32.0.1", "https://dns.google/dns-query", "key 0123456789abcdef", "AA:BB:CC:DD:EE:FF:00:11:22", "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCD"]) {
       expect(textProblems(text, "w"), text).not.toEqual([]);

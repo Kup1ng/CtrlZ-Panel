@@ -1,6 +1,7 @@
 "use client";
 
 import {useDataSources} from "@ctrlz/api-client/hooks/dataSources.ts";
+import {LOGO_CREDITS} from "@ctrlz/icons/logoCredits.generated.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Skeleton} from "@heroui/react";
 import {useTranslations} from "next-intl";
@@ -15,6 +16,8 @@ import {PageHeader} from "../shell/PageHeader.tsx";
 // asks for. It is public in the sense of 15.2 (a tenant reads it; it holds no tenant data and no list of names) and it is the page that carries the
 // DB-IP attribution the licence requires: the credit is text with one link, and a source's address is text and never a link. Loading, an error with
 // Retry, and "nothing yet" before the first release are the three states.
+//
+// It is also where the service logos are credited (8.8, D167): they ship in the app and not with a release, so their lines stand in every state.
 
 export function DataSourcesScreen() {
   const t = useTranslations("account");
@@ -96,6 +99,24 @@ export function DataSourcesScreen() {
             link: (chunks) => <DbipLink>{chunks}</DbipLink>,
           })}
         </p>
+        <section aria-labelledby="data-sources-logos-title" className="flex flex-col gap-2" data-testid="data-sources-logos">
+          <h2 id="data-sources-logos-title" className="text-sm font-medium">
+            {t("dataSources.logos.title")}
+          </h2>
+          <p className="text-muted text-sm">{t("dataSources.logos.text")}</p>
+          <ul className="text-muted flex flex-col gap-1 text-xs">
+            {LOGO_CREDITS.map((c) => (
+              <li key={c.title} className="[overflow-wrap:anywhere]">
+                <Tech>{c.title}</Tech>
+                {" · "}
+                {c.licence ? <Tech>{c.licence}</Tech> : t("dataSources.logos.ownTerms")}
+                {" · "}
+                {/* An address as text, like a source's: nothing on this page links out but the DB-IP credit. */}
+                <Tech>{c.address}</Tech>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
     </div>
   );

@@ -159,6 +159,11 @@ tree # the name of the marker file the operator creates by hand, as in the tree_
 DB # the first part of the data provider's name "DB-IP", shown as the provider writes it in the data sources text
 com # the top-level domain of that provider's address "DB-IP.com", and of the example domain placeholder of the catalogue request form
 Lite # the name of the provider's free data set "DB-IP Lite"
+Simple # the first word of "Simple Icons", the name of the set the service logos come from
+Icons # the second word of "Simple Icons"
 CC # the licence family name "CC BY 4.0", which the licence asks to show as written
 BY # the attribution term of that licence, "CC BY 4.0"
 CIDR # the name of the notation of an address range (203.0.113.0/24), the label of the field of the Add a range dialog; support reads it so in every tool they use
+Internet # the name of the checkbox in the Windows connection properties, written as the device shows it
+Protocol # the name of the checkbox in the Windows connection properties, written as the device shows it
+Version # the name of the checkbox in the Windows connection properties, written as the device shows it

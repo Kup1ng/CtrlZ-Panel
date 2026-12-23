@@ -16,6 +16,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtoken"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
@@ -393,6 +394,15 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 		if rec.ProxyAdv != nil {
 			nn.ProxyAdv = *rec.ProxyAdv
 		}
+		// The address the host enrolled from is kept when it is a private path to the panel (p6-ops 9.5): the host firewall then
+		// opens the hub and chrony to it as well as to the DNS address. The new node's own proxy pair counts as "any node".
+		if rec.EnrolledFrom != nil {
+			proxies, err := g.NodeProxyAddresses()
+			if err != nil {
+				return err
+			}
+			nn.PanelSource = hostfw.PanelSource(*rec.EnrolledFrom, nn.DNSAdv, append(proxies, nn.ProxyBind, nn.ProxyAdv))
+		}
 		if nodeID, err = g.NodeInsert(nn); err != nil {
 			return claimRace(err)
 		}
@@ -409,7 +419,7 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 		if err := g.NodeEnrollmentApprove(req.Id, nodeID, p.AdminID); err != nil {
 			return err
 		}
-		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeEnrollmentConfirm{Enrollment: req.Id, Node: nodeID, Slot: slot})
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeEnrollmentConfirm{Enrollment: req.Id, Node: nodeID, Slot: slot, PanelSource: nn.PanelSource.IsValid()})
 		return err
 	})
 	if err != nil {

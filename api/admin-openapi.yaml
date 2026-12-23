@@ -642,7 +642,7 @@ paths:
         Melipayamak. Only their shape is checked here; a real check is the test
         send. They are sealed at once and never returned. They are saved as PENDING
         and carry no code until the owner confirms them at the server console with
-        `ctrlz-admin sms confirm`; the active credentials keep serving meanwhile,
+        `sudo ctrlz admin sms confirm`; the active credentials keep serving meanwhile,
         and the response row shows `pending_confirmation: true`. The response to the
         PUT that staged them, and only that response, carries `pending_fingerprint`,
         which the console needs. A gateway with a pair that waits refuses a second
@@ -4149,7 +4149,7 @@ components:
           type: boolean
           description: >-
             New credentials were saved and wait for the owner's confirmation at the console
-            (`ctrlz-admin sms confirm`). They carry no code until then; `configured` and
+            (`sudo ctrlz admin sms confirm`). They carry no code until then; `configured` and
             `hint` describe the active credentials.
         pending_fingerprint:
           type: string

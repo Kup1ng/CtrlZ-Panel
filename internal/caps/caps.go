@@ -73,6 +73,16 @@ const MaxSessions = 50
 // both take the last message. The notice is still written past it; only the SMS is not queued.
 const MaxNoticeSMS = 3
 
+// MaxAuditRows is how many rows of one action the audit log of one tenant takes in 24 hours (p1-auth 13.2, DOS-5). It bounds the row and
+// never the request: what the row records goes on, so a thief who fills a day cannot use it to keep the owner from signing in, proving
+// himself or shutting the thief out. Honest use of one action stays far below it. The number is provisional (D31).
+const MaxAuditRows = 500
+
+// MaxAuditRowsNewAddress is the same bound for a row from an address whose network (netkey.Net) has none of that action in the day: past
+// MaxAuditRows the first row of each new network is still written, up to this, so that a flood from one place does not hide a later
+// sign-in from another. A flood from as many networks as the two bounds are apart does fill it.
+const MaxAuditRowsNewAddress = 600
+
 // MaxPlans is how many plans exist at most (D31, p7-admin-ops 7.1). It is a cap and not an input bound: GlobalTx.PlanInsert compares it inside
 // the INSERT, after every plan row has been locked, so two creators at once cannot both take the last place.
 const MaxPlans = 50
@@ -154,6 +164,11 @@ func Entries() []Entry {
 			// The count is of the audit rows of the user the message is for (migration 0064), and the lock that makes it
 			// exact is that user's row lock, which both routes hold, so the cap is exact: no other account's change can
 			// spend it or race it.
+		},
+		{
+			Name: "audit.rows_per_action", Kind: Cap, Consts: []string{"MaxAuditRows", "MaxAuditRowsNewAddress"}, Rows: []string{"Tx.AuditAdd"},
+			// The count takes no lock of its own: a lock for it would make every audited request of a tenant queue behind one row.
+			Slack: "the rows are counted without a lock of the statement's own, so transactions in flight that all read the day below the bound each add one, at most the connections of ctrlz_tenant (60) over, and the row that says rows are left out can be doubled the same way; both are exact for the routes that hold the user's row lock (sign-in, reauth) where the tenant has one user",
 		},
 		{Name: "totp.step.user", Kind: SingleUse, Wins: []string{"Tx.TOTPStepAccept"}},
 		{Name: "totp.step.admin", Kind: SingleUse, Wins: []string{"GlobalTx.AdminTOTPStepAccept"}},
@@ -239,6 +254,9 @@ func Entries() []Entry {
 func Bounds() []Bound {
 	return []Bound{
 		{"maxLimit", "page size of a list route; reads only"},
+		{"AdminDropMaxAge", "age at which the host tool removes a one-time password file of the drop directory (p7-admin-ops 10.10.2): a lifetime judged on one file at a time under the host lock; nothing is counted or spent"},
+		{"maxNameBytes", "length of the first admin's username line at install (internal/hostcli installname.go), judged on the bytes in hand before step 1; one operator's terminal, nothing shared that racing actors could spend"},
+		{"maxDiscardBytes", "how much of an over-long username line the install reads and throws away (internal/hostcli installname.go): a bound on one read of standard input, nothing shared that racing actors could spend"},
 		{"maxCSVBytes", "size of one Activity Log CSV file, counted on the bytes in hand while the file is written (internal/api analytics_csv.go); a read of ClickHouse, nothing shared that racing actors could spend"},
 		{"streamRowsMax", "rows of one Real-Time event, counted in the poll in hand; the rest goes in the next poll"},
 		{"streamBytesMax", "bytes of one Real-Time event, counted on the rows in hand; the rest goes in the next poll"},

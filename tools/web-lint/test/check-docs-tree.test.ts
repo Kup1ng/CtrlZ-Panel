@@ -121,18 +121,17 @@ describe("checkDocs over a tree of files (spec 11.6)", () => {
   });
 });
 
-// T-458: the install and first-login pages carry the first-admin command and the first sign-in steps. Parity compares the languages with each other, so a
-// deletion made in both passes it; these cases delete in one language and expect the exact finding.
-const INSTALL = page(
-  h(1, "Install", "install"),
-  "Step 7 runs `ctrlz-admin bootstrap` and ends with a refusal. See [the first admin](/docs/tech/first-login).",
-);
-const COMMAND = "  ctrlz-admin bootstrap --username owner --out-file /out/otp";
-const loginPage = (parts: {command?: string[]; signIn?: string[]; heading?: boolean} = {}) =>
+// T-458: the install and first-login pages carry the way to the first admin and the first sign-in steps. Parity compares the languages with each
+// other, so a deletion made in both passes it; these cases delete in one language and expect the exact finding. Since p7-admin-ops 10.10 the
+// install makes the admin itself, so the pages carry the flag that names it and the command that reads its one-time password.
+const INSTALL = page(h(1, "Install", "install"), "Give the name with `--admin-username NAME`. See [the first admin](/docs/tech/first-login).");
+const COMMAND = "sudo cat /etc/ctrlz/bootstrap-password";
+const loginPage = (parts: {flag?: boolean; command?: string; signIn?: string[]; heading?: boolean} = {}) =>
   [
     h(1, "First admin", "first-login"),
     h(2, "Make the first admin", "bootstrap"),
-    [FENCE, "sudo docker compose run admin \\", ...(parts.command ?? [COMMAND]), FENCE].join("\n"),
+    parts.flag === false ? "The install asks for a name." : "Give the name with `--admin-username NAME`.",
+    [FENCE, parts.command ?? COMMAND, FENCE].join("\n"),
     ...(parts.heading === false ? [] : [h(2, "The first sign-in", "first-sign-in")]),
     (parts.signIn ?? ["<Steps>", "", "1. Open the [sign-in page](/login).", "2. Type the name and the one-time password.", "3. Set a new password.", "", "</Steps>"]).join("\n"),
     h(2, "Lost", "lost"),
@@ -151,32 +150,34 @@ const en = (id: string) => `content/en/tech/${id}.mdx`;
 
 describe("bootstrapProblems (T-458)", () => {
   // Mutation caught: a bootstrapProblems that refuses a correct pair of pages, so every case below would pass by refusing anything.
-  it("has no finding for the two pages in both languages that carry the command and the steps", () => {
+  it("has no finding for the two pages in both languages that carry the flag, the command and the steps", () => {
     expect(bootstrapProblems({root: techTree()})).toEqual([]);
   });
 
-  // Mutation caught: the install or first-login page of the repository losing the command, its flags, the first-sign-in steps or the link between them.
+  // Mutation caught: the install or first-login page of the repository losing the flag, the command, the first-sign-in steps or the link between them.
   it("has no finding for the pages of the repository", () => {
     expect(bootstrapProblems()).toEqual([]);
   });
 
-// Mutation caught, one for each row: the check of that row's name is deleted or loosened (the --username flag, the --out-file flag, the flags on the
-// command's own line, a command in a fenced block, the heading id, the Steps list, three steps, the /login link, the install page's two mentions, a page that is missing).
+  // Mutation caught, one for each row: the check of that row's name is deleted or loosened (the flag on each of the two pages, the link, the command
+  // in a fenced block and run with sudo, the heading id, the Steps list, three steps, the /login link, a page that is missing).
   // Each case drops one thing from the English page alone, so the finding is the exact line for that file.
+  const noCommand = [`${en("first-login")}: no command block reads /etc/ctrlz/bootstrap-password`];
   const cases: [string, Record<string, string | null>, string[]][] = [
-    ["a command with no --username", {[en("first-login")]: loginPage({command: ["  ctrlz-admin bootstrap --out-file /out/otp"]})}, [`${en("first-login")}: the ctrlz-admin bootstrap command shows no --username`]],
-    ["a command with no --out-file", {[en("first-login")]: loginPage({command: ["  ctrlz-admin bootstrap --username owner"]})}, [`${en("first-login")}: the ctrlz-admin bootstrap command shows no --out-file`]],
     [
-      "a command whose flags are on another line than the command",
-      {[en("first-login")]: loginPage({command: ["  ctrlz-admin bootstrap", "  --username owner --out-file /out/otp"]})},
-      [`${en("first-login")}: the ctrlz-admin bootstrap command shows no --username`, `${en("first-login")}: the ctrlz-admin bootstrap command shows no --out-file`],
+      "an install page that does not name the flag",
+      {[en("install")]: page(h(1, "Install", "install"), "See [the first admin](/docs/tech/first-login).")},
+      [`${en("install")}: the install page does not name the flag --admin-username`],
     ],
-    ["no command at all", {[en("first-login")]: loginPage({command: ["  echo hello"]})}, [`${en("first-login")}: no command block runs ctrlz-admin bootstrap`]],
     [
-      "the command in a sentence and not in a fenced block",
-      {[en("first-login")]: loginPage({command: ["  echo hello"]}) + "\nRun ctrlz-admin bootstrap --username owner --out-file /out/otp by hand.\n"},
-      [`${en("first-login")}: no command block runs ctrlz-admin bootstrap`],
+      "an install page that does not point to first-login",
+      {[en("install")]: page(h(1, "Install", "install"), "Give `--admin-username NAME`.")},
+      [`${en("install")}: the install page does not point to the first-login page`],
     ],
+    ["a first-login page that does not name the flag", {[en("first-login")]: loginPage({flag: false})}, [`${en("first-login")}: the first-login page does not name the flag --admin-username`]],
+    ["no command that reads the password", {[en("first-login")]: loginPage({command: "echo hello"})}, noCommand],
+    ["a command without sudo", {[en("first-login")]: loginPage({command: "cat /etc/ctrlz/bootstrap-password"})}, noCommand],
+    ["the command in a sentence and not in a fenced block", {[en("first-login")]: loginPage({command: "echo hello"}) + `\nRun ${COMMAND} then.\n`}, noCommand],
     ["no first sign-in heading", {[en("first-login")]: loginPage({heading: false})}, [`${en("first-login")}: no heading with the id first-sign-in`]],
     [
       "a first sign-in with no Steps",
@@ -193,8 +194,6 @@ describe("bootstrapProblems (T-458)", () => {
       {[en("first-login")]: loginPage({signIn: ["<Steps>", "", "1. Open the page.", "2. two", "3. three", "", "</Steps>"]})},
       [`${en("first-login")}: the first sign-in does not link to the sign-in page /login`],
     ],
-    ["an install page that does not name the command", {[en("install")]: page(h(1, "Install", "install"), "See [the first admin](/docs/tech/first-login).")}, [`${en("install")}: the install page does not name the command ctrlz-admin bootstrap`]],
-    ["an install page that does not point to first-login", {[en("install")]: page(h(1, "Install", "install"), "Step 7 runs `ctrlz-admin bootstrap`.")}, [`${en("install")}: the install page does not point to the first-login page`]],
     ["a first-login page that is not there", {[en("first-login")]: null}, [`${en("first-login")}: the page is missing (T-458)`]],
     ["an install page that is not there", {[en("install")]: null}, [`${en("install")}: the page is missing (T-458)`]],
   ];

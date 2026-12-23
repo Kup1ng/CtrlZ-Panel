@@ -1,14 +1,13 @@
 "use client";
 
 import type {Profile} from "@ctrlz/api-client/hooks/profiles.ts";
-import {useState} from "react";
+import {usePathname} from "@ctrlz/i18n/navigation.ts";
 
 import {useUrlDialog} from "../dialog/useUrlDialog.ts";
 import {AddProfileDialog} from "./AddProfileDialog.tsx";
 import {DeleteProfileDialog} from "./DeleteProfileDialog.tsx";
 import {DuplicateProfileDialog} from "./DuplicateProfileDialog.tsx";
-import {FollowedJob} from "./FollowedJob.tsx";
-import {followJob, newFollowOwner} from "./followedJob.ts";
+import {followJob} from "./followedJob.ts";
 import type {JobTarget} from "./jobTarget.ts";
 import {ImportProfileDialog} from "./ImportProfileDialog.tsx";
 import {RenameProfileDialog} from "./RenameProfileDialog.tsx";
@@ -22,15 +21,15 @@ import {RenameProfileDialog} from "./RenameProfileDialog.tsx";
 // `default-rule` (the Default Rule's destination step, spec p2 9.5 and 9.7) is the Options screen's, and `profileDialog=default-rule` is
 // not drawn here. Export is the frame's own button, and the lock dialogs are state-only (FE 9) and live in the frame.
 //
-// A job started from Import or Duplicate is followed by `FollowedJob`, which holds the job in a small store (`followedJob.ts`) and not in
-// state of this component: closing the job dialog does not stop it, and it carries over from a profile's page to the list. The profile the
-// job made is the one `Job.profile_id` names, and it is marked as new when the job ends (T-136).
+// A job started from Import or Duplicate goes into a small store (`followedJob.ts`) and is followed by `FollowedJob`, which the panel's
+// shell mounts: closing the job dialog or leaving the screen does not stop it. The profile the job made is the one `Job.profile_id` names,
+// and it is marked as new when the job ends (T-136).
 
 export function ProfileDialogs({profile}: {profile?: Profile}) {
   const dialog = useUrlDialog("profileDialog");
-  // The job dialog a job opens is this mount's: another mount that finds it open closes it (followedJob.ts, S1-r2-1).
-  const [owner] = useState(newFollowOwner);
-  const onJob = (target: JobTarget) => followJob(target, owner);
+  // The job dialog a job opens belongs to this page: it does not follow the person to another one (followedJob.ts, S1-r2-1).
+  const pathname = usePathname();
+  const onJob = (target: JobTarget) => followJob(target, pathname);
   return (
     <>
       {profile ? (
@@ -45,7 +44,6 @@ export function ProfileDialogs({profile}: {profile?: Profile}) {
           <ImportProfileDialog dialog={dialog} onJob={onJob} />
         </>
       )}
-      <FollowedJob owner={owner} />
     </>
   );
 }

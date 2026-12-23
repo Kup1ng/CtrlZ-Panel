@@ -23,8 +23,17 @@ func TenantEvents() []TenantEvent {
 		ShareLinkCreate{}, ShareLinkRevoke{}, ClaimLinkRotate{}, IPClaimRelease{},
 		APITokenCreate{}, APITokenUpdate{}, APITokenDelete{},
 		AnalyticsRetention{}, AnalyticsClear{}, AccountDelete{}, CleanupSettings{},
-		ThrottleCleared{},
+		ThrottleCleared{}, AuditRowsLeftOut{},
 	}
+}
+
+// tenantActions lists the actions of TenantEvents, the members of TenantAction.
+func tenantActions() []string {
+	var out []string
+	for _, e := range TenantEvents() {
+		out = append(out, e.Action())
+	}
+	return out
 }
 
 // AdminEvents lists a zero value of every admin event.

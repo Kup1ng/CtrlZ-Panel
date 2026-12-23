@@ -6,7 +6,7 @@ import {Tabs} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useEffect, useState, type ReactNode} from "react";
 
-import {Tech} from "../data/Tech.tsx";
+import {DomainName} from "../data/DomainName.tsx";
 import {PartialBadge, QueryBody, StatCard} from "./StatCard.tsx";
 import type {RankedRow} from "./RankedList.tsx";
 import {refineOf} from "./statsModel.ts";
@@ -31,7 +31,7 @@ export function useRowsOf() {
       switch (by) {
         case "domain":
           name = item.other ? t("stats.list.other.domain") : (item.key ?? "");
-          label = item.other ? name : <Tech>{name}</Tech>;
+          label = item.other ? name : <DomainName name={name} />;
           domain = item.other ? undefined : item.key;
           break;
         case "client":

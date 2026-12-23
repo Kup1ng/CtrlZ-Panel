@@ -333,17 +333,26 @@ func (s *Server) hostForChoice(kind certcheck.Kind, d store.DomainSettings) stri
 	return s.servedHost(kind, d)
 }
 
-// chosenCert is the id of the row p4-nodes 4.3's choice rule picks for a kind now, or nil when it picks none.
-func (s *Server) chosenCert(g store.GlobalTx, kind certcheck.Kind, d store.DomainSettings, now time.Time) (*uuid.UUID, error) {
+// chosenCert is the id of the row p4-nodes 4.3's choice rule picks now for a host served on a kind, or nil when it picks none.
+func (s *Server) chosenCert(g store.GlobalTx, kind certcheck.Kind, host string, now time.Time) (*uuid.UUID, error) {
 	rows, err := g.CertsActive(string(kind))
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	// The same flag the apply step reads (p6-ops 5.5). Without it the two choose different rows and apply_pending never falls.
+	revoked, err := g.RevocationsOf(ids)
 	if err != nil {
 		return nil, err
 	}
 	in := make([]certcheck.Row, len(rows))
 	for i, r := range rows {
-		in[i] = certcheck.Row{ID: r.ID, State: r.State, ChainPEM: r.ChainPEM}
+		in[i] = certcheck.Row{ID: r.ID, State: r.State, ChainPEM: r.ChainPEM, Revoked: revoked[r.ID]}
 	}
-	row, _, ok := certcheck.Choose(in, kind, certcheck.Scope{Host: s.hostForChoice(kind, d)}, now, certcheck.Options{Roots: s.d.certRoots})
+	row, _, ok := certcheck.Choose(in, kind, certcheck.Scope{Host: host}, now, certcheck.Options{Roots: s.d.certRoots})
 	if !ok {
 		return nil, nil
 	}
@@ -364,11 +373,19 @@ func (s *Server) domainView(g store.GlobalTx, d store.DomainSettings, now time.T
 	// An empty requested host asks for nothing new: the host served stays (hostForChoice), so it is no pending change.
 	// Comparing it would keep the flag up for good once domain-apply has set an applied host (R34-r1-1, r1-9).
 	pending := (d.PanelHost != "" && d.PanelHost != d.AppliedPanelHost) || (d.AdminHost != "" && d.AdminHost != d.AppliedAdminHost)
+	// The claim host is a third site on a row of the panel kind (certcheck.ClaimHost), which can be another row than the panel
+	// host's: without it a stolen key would go on being served there with nothing shown as waiting.
+	panelHost := s.hostForChoice(certcheck.Panel, d)
 	for _, c := range []struct {
 		kind    certcheck.Kind
+		host    string
 		applied *uuid.UUID
-	}{{certcheck.Panel, d.AppliedPanelCertID}, {certcheck.Admin, d.AppliedAdminCertID}} {
-		id, err := s.chosenCert(g, c.kind, d, now)
+	}{
+		{certcheck.Panel, panelHost, d.AppliedPanelCertID},
+		{certcheck.Admin, s.hostForChoice(certcheck.Admin, d), d.AppliedAdminCertID},
+		{certcheck.Panel, certcheck.ClaimHost(panelHost), d.AppliedClaimCertID},
+	} {
+		id, err := s.chosenCert(g, c.kind, c.host, now)
 		if err != nil {
 			return gen.DomainSettings{}, err
 		}
@@ -393,14 +410,13 @@ func (s *Server) domainView(g store.GlobalTx, d store.DomainSettings, now time.T
 	return v, nil
 }
 
-// verifyOriginMayBeStale is the part of apply_pending that CTRLZ_VERIFY_ORIGIN adds: the origin lists a zone only while an
-// active uploaded wildcard covers it (10.3), so it follows the zone and the wildcard rows, none of which touch the requested
-// hosts or the chosen panel and admin certificates. The apply step does not store the origin it wrote, so this asks what
-// happened since applied_at: a change of zone, the end of the previous zone's transition (the origin drops it then and no row
-// changes, VL-r1-3), or an uploaded wildcard that was added, retired, or began or ended. Without a live zone the origin is
-// empty whatever the wildcard rows say, so they count for nothing then.
+// verifyOriginMayBeStale is the part of apply_pending that CTRLZ_VERIFY_ORIGIN adds (10.3): none of its causes touches the
+// requested hosts or the chosen panel and admin certificates. The apply step records the value it wrote, so a change of the
+// wildcard rows, or of their chains' dates, counts exactly when the value computed now differs from it. A renewal, the worker's
+// upkeep of a row and the rows of a zone that is no longer live change nothing. A change of zone since applied_at and the end of
+// the previous zone's transition ask for a run as well (V1, VL-r1-3), whether or not the value moves.
 func (s *Server) verifyOriginMayBeStale(g store.GlobalTx, d store.DomainSettings, now time.Time) (bool, error) {
-	since := time.Unix(0, 0) // never applied: every row and every change counts
+	since := time.Unix(0, 0) // never applied: every change counts
 	if d.AppliedAt != nil {
 		since = *d.AppliedAt
 	}
@@ -408,13 +424,18 @@ func (s *Server) verifyOriginMayBeStale(g store.GlobalTx, d store.DomainSettings
 		return true, nil
 	}
 	live := nodeadmin.DomainState{DNSZone: d.DNSZone, PrevDNSZone: d.PrevDNSZone, TransitionUntil: d.TransitionUntil}.LiveZones(now)
-	if len(live) == 0 {
-		return false, nil
-	}
-	if d.ChangedAt != nil && d.ChangedAt.After(since) {
+	if len(live) > 0 && d.ChangedAt != nil && d.ChangedAt.After(since) {
 		return true, nil
 	}
-	return g.WildcardEventSince(since, now)
+	rows, err := g.CertsActive(string(certcheck.Wildcard))
+	if err != nil {
+		return false, err
+	}
+	in := make([]certcheck.Row, len(rows))
+	for i, r := range rows {
+		in[i] = certcheck.Row{ID: r.ID, State: r.State, ChainPEM: r.ChainPEM}
+	}
+	return certcheck.VerifyOrigin(in, live, now, certcheck.Options{Roots: s.d.certRoots}) != d.AppliedVerifyOrigin, nil
 }
 
 // GetDomainSettings is GET /settings/domain.

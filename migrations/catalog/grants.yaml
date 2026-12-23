@@ -13,7 +13,7 @@ tables:
     compiler: "S(id,status,admin_hold,plan_id)"
     worker: "S(id,status,deleted_at,raw_retention_days,aggregate_retention_months,delete_analytics,purge_seq,client_cleanup_days,ip_cleanup_days,home_countries,plan_id) U(purge_seq)"
     admin: "S U(status,admin_hold,plan_id)"
-    auth: "S(id,status,plan_id,admin_hold,account_code,deleted_at,purge_seq) I D"
+    auth: "S(id,status,plan_id,admin_hold,account_code,deleted_at,purge_seq,created_at) I D"
     keytool: "S(id)"
   users:
     scoped: "S(id,tenant_id,phone_e164,phone_verified_at,locale,must_reset,password_expires_at,password_hash,enforce_passkey,totp_enabled_at,totp_secret_ct,totp_pending_at,last_login_at,enforce_lift_at,password_changed_at) U(phone_e164,phone_verified_at,password_hash,password_expires_at,must_reset,password_changed_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at,enforce_lift_at)"
@@ -214,7 +214,7 @@ tables:
     worker: "S"
     admin: "S U(dns_zone,panel_host,admin_host,prev_dns_zone,transition_until,changed_at)"
     auth: "S(applied_panel_host)"
-    domain_apply: "S U(applied_panel_host,applied_admin_host,applied_panel_cert_id,applied_admin_cert_id,applied_at)"
+    domain_apply: "S U(applied_panel_host,applied_admin_host,applied_panel_cert_id,applied_admin_cert_id,applied_at,applied_verify_origin,applied_claim_cert_id)"
   webauthn_config:
     scoped: "S(rp_id)"
     tenant: "S"
@@ -234,7 +234,7 @@ tables:
   invites:
     worker: "S(id,expires_at,used_at,accepted_tenant_id) D"
     admin: "S(id,phone_e164,locale,expires_at,created_at,used_at,revoked_at,accepted_tenant_id) I(id,token_hash,phone_e164,locale,created_by,expires_at) U(revoked_at)"
-    auth: "S(id,token_hash,phone_e164,expires_at,used_at,revoked_at,accepted_tenant_id) U(used_at,accepted_tenant_id) D"
+    auth: "S(id,token_hash,phone_e164,expires_at,created_at,used_at,revoked_at,accepted_tenant_id) U(used_at,accepted_tenant_id) D"
   otp_challenges:
     worker: "S(id,phone_e164,purpose,code_hash,delivery_ct,expires_at,created_at,delivery_claimed_until,delivery_attempts,consumed_at) U(delivery_ct,delivery_claimed_until,delivery_attempts)"
     scoped: "S(id,tenant_id,phone_e164,purpose,consumed_at)"
@@ -299,7 +299,7 @@ tables:
     auth: "S(id,dns_advertised_ip,free_advertised_ip,status,version_info,target_version,target_set_at) U(target_version,target_set_at)"
   node_enrollments:
     hub: "S U(csr_der,spki_sha256,dns_bind_ip,dns_advertised_ip,proxy_bind_ip,proxy_advertised_ip,free_bind_ip,free_advertised_ip,hostname,os_release,node_version,key_fingerprint,state,enrolled_at,enrolled_from,cert_der)"
-    worker: "S(id,state,expires_at,enrolled_at,node_id,cert_der) U(state) D"
+    worker: "S(id,state,expires_at,enrolled_at,node_id,cert_der,bound_ip,enrolled_from) U(state) D"
     admin: "S I(token_hash,expires_at,bound_ip) U(state,node_id,approved_by,approved_at,rejected_at)"
   node_certs:
     hub: "S I U"
@@ -367,9 +367,11 @@ tables:
     tenant: "S(kind,state,not_before,chain_pem,names,created_at)"
     hub: "S(id,kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) I(kind,chain_pem,not_before,not_after,state,names,source) U(state)"
     # P6 (0117): the worker no longer updates the whole row; the slot is its own, the admin reads the two new columns and not the slot.
-    worker: "S(-wrapped_key_ct) I U(state,ari_start)"
-    admin: "S(-wrapped_key_ct-issue_slot) I(kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) U(state)"
-    domain_apply: "S(id,kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source)"
+    # P8 (0186): web_key_ct is the generated copy of the panel and admin keys, which only ctrlz_domain_apply reads; it has no
+    # grant on wrapped_key_ct.
+    worker: "S(-wrapped_key_ct-web_key_ct) I U(state,ari_start)"
+    admin: "S(-wrapped_key_ct-issue_slot-web_key_ct) I(kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) U(state)"
+    domain_apply: "S(id,kind,chain_pem,web_key_ct,not_before,not_after,state,names,source)"
   # P6 (0117, p6-ops 3.2 item 4): the worker moves the state, the admin switches a class on or off, the compiler has no use for it.
   update_status:
     hub: "S"

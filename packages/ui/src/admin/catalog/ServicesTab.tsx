@@ -147,7 +147,7 @@ function ServiceItem({row, categories, onOpen}: {row: ServiceRow; categories: {i
   const other = locale === "fa" ? row.name_en : row.name_fa;
   return (
     <li className="flex flex-wrap items-center gap-3 p-4" data-testid={`service-${row.slug}`} data-state={row.state}>
-      <ServiceLogo logo={row.logo} name={row.name_en} />
+      <ServiceLogo service={row.slug} logo={row.logo} name={row.name_en} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{name}</span>

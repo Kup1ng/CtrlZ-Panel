@@ -106,8 +106,8 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qBlockPageSet":           {"block_pages", "keyed by its whole primary key (tenant, profile), which names one row; the table has no id column", "73221115602c0ea564d04b63ddfe1af9c3cb6a4e7e3794947c2733ac8b050971"},
 	"qIdempotencyFinish":      {"idempotency_keys", "keyed by its whole primary key (tenant, key), which names one row", "3284fcd1c37012ca3c2bddf46f821f9e901d2cc6cf0023330e41042f75b4f6c6"},
 	"qIdempotencyPurge":       {"idempotency_keys", "the purge of expired keys deletes a bounded batch by the whole key, which the worker cannot lock first (it holds no UPDATE on the table) and no other statement writes many rows of", "d4a554c2261bfa3225d6c9a61bddf7074cb52457e8a34ee474a415a534897cb4"},
-	"qDomainApplyCommit":      {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "c56434dd8ff3eca3c16c444fd2150973417ddb4d492271503232f88a8cef7564"},
-	"qDomainApplyCertsCommit": {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "af66f346bfa3829c7980d049fc20307b396e5749ea303f35ba42559364a7832c"},
+	"qDomainApplyCommit":      {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "3f4d43bc28aa38d667b71831d5961b1bf082fdc4591ec26e6f5f31e02ce5ad92"},
+	"qDomainApplyCertsCommit": {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "6c4f769fc7a0158fecd406cf651f2e5c66bd8c10da6163701df8d96dc124591a"},
 	"qDomainSet":              {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "2cf1e4c0ecc9315dbd6032c1007e81a19af2bce1a5859ee5a37090f164d2552c"},
 	"qFreeDNSSet":             {"free_dns_settings", "one row by construction (a singleton table with a CHECK on its key)", "83547031a7e81d5bcfcfbeaddeb9f693abb1ddf54204932fda1f61a4467d4714"},
 	"qGlobalPairSet":          {"public_settings", "one row by construction (a singleton table with a CHECK on its id)", "b28421178d4a2bcd29fedfbf2c15237316313dfa5889e9c5c59558899386456b"},
@@ -138,7 +138,7 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qMaintenanceSet":            {"maintenance_settings", "the table holds one row, whose primary key is the constant singleton, so there is no second row to order against; MaintenanceLock holds the row first in the same transaction", "c7e30c5096de2fbb0814a9886ff6c50ef2e3c7e36e8b8d07446c24d8feac1f3a"},
 	"qAssetSweep":                {"tenant_assets", "the daily sweep deletes logos older than a day that no block page names, in id order; the sweep is one DELETE and no other statement deletes an asset", "0f46f44d24647322862e47635423aab9d91f93e299203e51a90b300150bcf332"},
 	"qLocFlagDefault":            {"profile_options", "keyed by its whole primary key (tenant, profile), which names one row", "9b48b4555b2dd5f1ab8699c6b8e6978d9a1ea2fee0a6135d4893eccc7d25bb6d"},
-	"qLocFlagService":            {"profile_services", "keyed by its whole primary key (tenant, profile, service_slug), which names one row", "9699546e37452ea823d6810bcfe2bcad653c83c91c90e55023f7d89a897b4470"},
+	"qLocFlagService":            {"profile_services", "keyed by its whole primary key (tenant, profile, service_slug), which names one row", "38bd278c9c0644c5de0f8c1e6b71fcf8a1953569389aeaec747141e12e25bad8"},
 	"qLocFlagOutboxDelete":       {"job_outbox", "the worker deletes the location_flags rows a pass has worked with one DELETE by id, sorted by LocFlagOutboxDelete; it holds S and D only, so the ordered locking subselect (SELECT ... FOR UPDATE needs UPDATE) is closed to it, and no other statement deletes these rows besides the cascade of a tenant purge", "13d87051f338b419fb1ebff8aa458583a1cb6cc125ab93f1ce4b8ccd987e501b"},
 	// P5 C3 (7.2, 7.4, 7.6). The tenant and the worker hold S and D (the worker S, I and D) on these tables, so the ordered locking subselect
 	// (SELECT ... FOR UPDATE needs UPDATE) is closed to them.
@@ -152,6 +152,7 @@ var rowOrderExempt = map[string]stmtExempt{
 // rule cannot tell a one-row SELECT from a many-row one (that is semantics, not shape), so each is read by a
 // person, and one that no longer matches a statement fails.
 var insertOrderExempt = map[string]stmtExempt{
+	"qTenantAuditAdd":      {"tenant_audit_log", "one row at most for each of its two INSERTs: the first reads day, a one-row aggregate (no GROUP BY), filtered by a WHERE on the bounds of the day; the second is a SELECT of values with a WHERE and no FROM; two transactions cannot meet on one row, since every id is new (uuidv7)", "43b133baefd8587cf52c25983b80adf188e60a7f76fb2cf5f2929f18ce771910"},
 	"qCatalogVersionStage": {"catalog_versions", "one row by construction: the INSERT reads an aggregate (greatest of max(version) + 1 and the clock), which is a single row, and the primary key refuses a second importer that stages at the same time", "418ca595a8cbab47adae2ccce9db08a906d2cdbfbb8a783ce36cd502a730a324"},
 	"qCertIssuedInsert":    {"certificates", "one row: the source is the one-row aggregate min() over generate_series(1, 32) (no GROUP BY), filtered by a WHERE on a free slot", "90fab2e104b4e0c6e8233d2e1271056cab589093065a96e7c868beaa1d8d87ad"},
 	"qHubUnblockInsert":    {"unblock_requests", "one row: the source is a SELECT of the parameters with a WHERE on the duplicate and the cap of 1000 new rows, no FROM", "445767122a930d12ab8698493dd2a82dc4783c137e0f296d73f29391732c76aa"},

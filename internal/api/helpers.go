@@ -274,9 +274,10 @@ func decodeCursor(c *string, tenant uuid.UUID) (store.Cursor, error) {
 	return store.Cursor{At: time.UnixMicro(n).UTC(), ID: u}, nil
 }
 
-// isWrongProof reports a second factor or password that was simply wrong, which
-// the audit log records as reauth.failed. A throttle refusal or a database fault
-// is not a wrong proof.
+// isWrongProof reports a second factor that was simply wrong, which the audit log
+// records as reauth.failed. A throttle refusal or a database fault is not a wrong
+// proof. It takes the error as the check returned it: what inTenant and apiError
+// hand back wraps none of these, and the answer for it is always false.
 func isWrongProof(err error) bool {
 	return errors.Is(err, totp.ErrInvalid) || errors.Is(err, totp.ErrStepReused)
 }

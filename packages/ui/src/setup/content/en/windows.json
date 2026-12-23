@@ -29,7 +29,7 @@
         },
         {
           "title": "Save",
-          "text": "Press Save. Encrypted only stops Windows from falling back to unencrypted DNS for the IPv4 servers you entered. If your network also hands out IPv6 DNS, untick Internet Protocol Version 6 in the properties of the connection, or those servers keep working unencrypted and outside this Endpoint."
+          "text": "Press Save. Encrypted only stops Windows from falling back to unencrypted DNS for the IPv4 servers you entered. If your network also hands out IPv6 DNS, untick Internet Protocol Version 6 in the properties of the connection, or those servers keep working unencrypted and outside this Endpoint. Unticking it turns all IPv6 off for the connection, so do it only if your network works without IPv6."
         },
         {
           "title": "Check the setup",
@@ -57,7 +57,7 @@
         },
         {
           "title": "Enter the addresses",
-          "text": "Choose Use the following DNS server addresses. Put the first in Preferred and the second in Alternate.",
+          "text": "Choose Use the following DNS server addresses. Put the first in Preferred and the second in Alternate. This changes the IPv4 DNS only: IPv6 DNS of your network stays in use, outside this Endpoint, unless you change it too. Unticking Internet Protocol Version 6 in the properties of the connection stops that, and turns all IPv6 off for the connection, so do it only if your network works without IPv6.",
           "show": [
             "dns1",
             "dns2"

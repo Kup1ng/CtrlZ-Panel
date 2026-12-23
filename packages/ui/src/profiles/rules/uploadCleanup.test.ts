@@ -1,7 +1,7 @@
 import {ApiError} from "@ctrlz/api-client/errors.ts";
 import {describe, expect, it} from "vitest";
 
-import {folderToRemove, uploadFailed, uploadFilled, uploadSent, uploadWasRefused, type UploadProgress} from "./uploadCleanup.ts";
+import {folderToRemove, madeFolderIsEmpty, uploadFailed, uploadFilled, uploadSent, uploadWasRefused, type UploadProgress} from "./uploadCleanup.ts";
 
 describe("uploadWasRefused (PF-r1-2)", () => {
   it("is true for a 4xx answer, job_running and validation_failed included", () => {
@@ -60,5 +60,14 @@ describe("an upload in flight (PF-r2-1)", () => {
     uploadSent(p);
     uploadFilled(p);
     expect(folderToRemove(p)).toBeNull();
+  });
+});
+
+describe("madeFolderIsEmpty", () => {
+  // Fails if the folder of a failed job goes without a look at it: rules the person added while the job ran would go with it.
+  it("lets go only a folder that is there and holds no rule", () => {
+    expect(madeFolderIsEmpty([{id: "f1", rule_count: 0}], "f1")).toBe(true);
+    expect(madeFolderIsEmpty([{id: "f1", rule_count: 2}], "f1")).toBe(false);
+    expect(madeFolderIsEmpty([{id: "f2", rule_count: 0}], "f1")).toBe(false);
   });
 });

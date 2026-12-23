@@ -541,7 +541,8 @@ export interface paths {
         /**
          * Set how long the raw log and the counters are kept (T-312)
          * @description `raw_days` is 1, 3, 7 or 30 and `aggregate_months` 1, 3, 6 or 12. A value that goes down needs `confirm: true`, and what it hides
-         *     stays hidden when a later change raises it again (P5 7.1); a value that goes up applies to new rows only. Errors:
+         *     stays hidden when a later change raises it again (P5 7.1); a value that goes up applies to new rows only. A tenant may make 200
+         *     writes a day of the `audit-write` class, from all its sessions together (`rate_limited` with `Retry-After`). Errors:
          *     `validation_failed`, `confirm_required`.
          */
         put: operations["setRetention"];
@@ -609,7 +610,9 @@ export interface paths {
          * Set the automatic cleanup of idle clients and addresses
          * @description Replaces both settings (spec P5 7.5): how many days a client and an authorized address may go unseen before the daily
          *     cleanup removes them, or null for off, the default. The days are 30, 60, 90, 180 or 365. A number outside 30 to 365 is 400 from the request check, another number in that range is 422 on its
-         *     field. The cleanup counts only the hours the hub vouches for, so a short outage removes nothing.
+         *     field. The cleanup counts only the hours the hub vouches for, so a short outage removes nothing. A PUT of the stored values
+         *     changes nothing and writes no audit row. A tenant may make 200 writes a day of the `audit-write` class, from all its sessions
+         *     together (`rate_limited` with `Retry-After`).
          */
         put: operations["setCleanup"];
         post?: never;
@@ -644,11 +647,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The plan and what is used of each limit (p7-admin-ops 7.4)
+         * The plan and what is used of each limit
          * @description The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
-         *     (`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a
-         *     profile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves
-         *     everything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
+         *     (`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name
+         *     in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.
+         *     `GET /account/limits` stays the cheap read with no counts.
          */
         get: operations["getAccountPlan"];
         put?: never;
@@ -949,7 +952,11 @@ export interface paths {
         delete: operations["deletePasskey"];
         options?: never;
         head?: never;
-        /** Rename a passkey */
+        /**
+         * Rename a passkey
+         * @description The name it already has changes nothing and writes no audit row. A tenant may make 200 writes a day of the `audit-write`
+         *     class, from all its sessions together (`rate_limited` with `Retry-After`).
+         */
         patch: operations["renamePasskey"];
         trace?: never;
     };
@@ -1053,10 +1060,9 @@ export interface paths {
         };
         /**
          * The 20 Native and 12 3rd Party filters with their modes
-         * @description Names in both languages, the state of each filter and, for a filter with several modes, its modes in wire order
+         * @description Names in both languages, the state of each filter and, for a filter with several modes, its modes in their fixed order
          *     with the default marked. A filter with one mode lists none. New Domains does not cover names under `.ir` or
-         *     `.ایران`, because their registration date is not published anywhere (D45): the panel says so when the filter is
-         *     switched on or its mode is changed, and the same sentence is in the filter's explanation.
+         *     `.ایران`, because their registration date is not published anywhere.
          */
         get: operations["listCatalogFilters"];
         put?: never;
@@ -1092,9 +1098,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+         * Where the catalogue data comes from
          * @description The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The
-         *     address is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list.
+         *     address is text, never a link. The answer is the same for every account and names no account, no profile and no domain of a list.
          */
         get: operations["listCatalogDataSources"];
         put?: never;
@@ -1112,7 +1118,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's profiles with their counters */
+        /** The account's profiles with their counters */
         get: operations["listProfiles"];
         put?: never;
         /**
@@ -1137,8 +1143,8 @@ export interface paths {
         put?: never;
         /**
          * Import a profile document
-         * @description The body carries the file as base64, at most 4 MiB before encoding, so the handler can explain every
-         *     problem (`validation_failed` with JSON pointers). Above 1,000 rules the request is a job and answers 202.
+         * @description The body carries the file as base64, at most 4 MiB before encoding, so that every problem can be explained
+         *     (`validation_failed` with JSON pointers). Above 1,000 rules the request is a job and answers 202.
          *     Errors: `validation_failed`, `idempotency_key_reused`, `job_running`, `server_busy`.
          */
         post: operations["importProfile"];
@@ -1204,7 +1210,7 @@ export interface paths {
         };
         /**
          * The profile as a document, in canonical form
-         * @description Errors: `server_busy` when the process has no room to build the document now; the tenant may retry.
+         * @description Errors: `server_busy` when the server has no room to build the document now; retry.
          */
         get: operations["exportProfile"];
         put?: never;
@@ -1311,8 +1317,7 @@ export interface paths {
         };
         /**
          * The filters the profile has switched on or off
-         * @description New Domains does not cover names under `.ir` or `.ایران`, because their registration date is not published anywhere
-         *     (D45). The panel shows this sentence when the filter is switched on or its mode is changed.
+         * @description New Domains does not cover names under `.ir` or `.ایران`, because their registration date is not published anywhere.
          */
         get: operations["listProfileFilters"];
         put?: never;
@@ -1440,7 +1445,7 @@ export interface paths {
         put?: never;
         /**
          * Set or remove several services at once
-         * @description `op: set` upserts each slug with the given state (Choose Service Add, the group actions), `op: delete` removes
+         * @description `op: set` writes each slug with the given state, whether or not the profile has it, and `op: delete` removes
          *     them. At most 2,000 slugs, so it always runs inline. Errors: `profile_locked`, `validation_failed`, `server_busy`.
          */
         post: operations["batchProfileServices"];
@@ -1459,7 +1464,7 @@ export interface paths {
         };
         /**
          * The rule folders of the profile
-         * @description Errors: `server_busy` when the answer is large and the tenant already holds its share of answers that clients have not read yet; retry.
+         * @description Errors: `server_busy` when the answer is large and the account already holds its share of answers that clients have not read yet; retry.
          */
         get: operations["listFolders"];
         put?: never;
@@ -1507,7 +1512,7 @@ export interface paths {
         };
         /**
          * Export Rules of a folder as a rules document
-         * @description Errors: `server_busy` when the process has no room to build the document now; the tenant may retry.
+         * @description Errors: `server_busy` when the server has no room to build the document now; retry.
          */
         get: operations["exportFolderRules"];
         put?: never;
@@ -1550,7 +1555,7 @@ export interface paths {
          * One page of the profile's rules
          * @description `folder` is a folder id or `root`; `q` is lowered, split on dots and matched as a substring of the rule key, a
          *     label with a non-ASCII letter by its A-label; `sort` is `pattern`, `created` or `updated`.
-         *     Errors: `server_busy` when the page is large and the tenant already holds its share of answers that clients have not read yet; retry.
+         *     Errors: `server_busy` when the page is large and the account already holds its share of answers that clients have not read yet; retry.
          */
         get: operations["listRules"];
         put?: never;
@@ -1658,7 +1663,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's queued or running job, if any */
+        /** The account's queued or running job, if any */
         get: operations["getActiveJob"];
         put?: never;
         post?: never;
@@ -1677,7 +1682,7 @@ export interface paths {
         };
         /**
          * One job
-         * @description Errors: `server_busy` when the answer of a finished job is large and the tenant already holds its share of answers that clients have not read yet; retry.
+         * @description Errors: `server_busy` when the answer of a finished job is large and the account already holds its share of answers that clients have not read yet; retry.
          */
         get: operations["getJob"];
         put?: never;
@@ -1695,7 +1700,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The 30 Endpoint types, in the order of the seed */
+        /** The 30 Endpoint types, in their fixed order */
         get: operations["listEndpointTypes"];
         put?: never;
         post?: never;
@@ -1714,7 +1719,7 @@ export interface paths {
         };
         /**
          * The time zones a schedule may use
-         * @description The region zones of the Go time zone database the panel embeds, which the compiler resolves too.
+         * @description The region time zones of the IANA time zone database.
          */
         get: operations["listTimezones"];
         put?: never;
@@ -1732,7 +1737,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's Endpoints, one page */
+        /** The account's Endpoints, one page */
         get: operations["listEndpoints"];
         put?: never;
         /**
@@ -1904,7 +1909,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's Endpoint groups */
+        /** The account's Endpoint groups */
         get: operations["listEndpointGroups"];
         put?: never;
         /**
@@ -1951,7 +1956,7 @@ export interface paths {
         put?: never;
         /**
          * Add a custom client
-         * @description The label is given or derived from the alias; `default` is the hub's own. Errors: `profile_locked`,
+         * @description The label is given or derived from the alias; `default` is reserved by the system. Errors: `profile_locked`,
          *     `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed` (`exists`, `reserved`,
          *     `max_clients_per_endpoint` exceeded), `server_busy`.
          */
@@ -2016,8 +2021,7 @@ export interface paths {
         put?: never;
         /**
          * Add a Dynamic DNS host
-         * @description At most five an Endpoint. A host never proves an address (spec 4.5). Errors: `validation_failed` (`invalid`, `exceeded`,
-         *     `exists` on `/hostname`, `max_ddns_hosts` exceeded).
+         * @description At most five an Endpoint. Errors: `validation_failed` (`invalid`, `exceeded`, `exists` on `/hostname`, `max_ddns_hosts` exceeded).
          */
         post: operations["createDdnsHost"];
         delete?: never;
@@ -2037,7 +2041,7 @@ export interface paths {
         put?: never;
         /**
          * Delete a Dynamic DNS host and the addresses it learned
-         * @description The rows the host learned go through the same rules as an authorized delete (spec 5). Errors: `validation_failed`
+         * @description The rows the host learned go through the same rules as an authorized delete. Errors: `validation_failed`
          *     (`current_address`, `last_authorized`), `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.
          */
         post: operations["deleteDdnsHost"];
@@ -2056,7 +2060,7 @@ export interface paths {
         };
         /**
          * The authorized addresses of an Endpoint, newest first
-         * @description `is_current` marks the row that holds the address of this request: its delete is refused (spec 5 rule 1).
+         * @description `is_current` marks the row that holds the address of this request: its delete is refused.
          */
         get: operations["listAuthorizedIps"];
         put?: never;
@@ -2227,9 +2231,9 @@ export interface paths {
         };
         /**
          * The values to set a device up with
-         * @description The Resolver view of one Endpoint and, with `client`, of one of its clients (P3 8.1): the host, the DoH URL, the Legacy
-         *     DNS addresses, the bootstrap addresses and the DNS Stamps. It carries the DoH token. While no domain or no pair is set
-         *     `ready` is false and `reason` says which.
+         * @description The values to set a device up with, for one Endpoint and, with `client`, for one of its clients: the host, the DoH URL, the Legacy
+         *     DNS addresses, the bootstrap addresses and the DNS Stamps. It carries the DoH token. While the service has no domain or no addresses
+         *     yet, `ready` is false and `reason` says which.
          */
         get: operations["getEndpointResolvers"];
         put?: never;
@@ -2249,9 +2253,9 @@ export interface paths {
         };
         /**
          * One generated setup text
-         * @description The output of one generator of the registry (P3 8.2) as `text/plain`: Windows commands, a Firefox or a Chromium policy, the
-         *     Android Private DNS host, the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a
-         *     generator that is not in the registry, `setup_unavailable` while no domain or no pair is set.
+         * @description The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,
+         *     the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,
+         *     `setup_unavailable` while the service has no domain or no addresses yet.
          */
         get: operations["getEndpointGenerator"];
         put?: never;
@@ -2467,8 +2471,9 @@ export interface paths {
         head?: never;
         /**
          * Rename a token or change where it may be used from
-         * @description Needs a reauth window. Only `name` and `allowed_ips` change; an empty `allowed_ips` is anywhere. Errors:
-         *     `reauth_required`, `validation_failed`.
+         * @description Needs a reauth window. Only `name` and `allowed_ips` change; an empty `allowed_ips` is anywhere. A tenant may make 200 writes a
+         *     day of the `audit-write` class, from all its sessions together (`rate_limited` with `Retry-After`); deleting a token is never
+         *     counted against it. Errors: `reauth_required`, `validation_failed`.
          */
         patch: operations["patchApiToken"];
         trace?: never;
@@ -2511,12 +2516,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The state of the statistics pipeline and what the tenant may read
-         * @description `state` is `ok`, `delayed` (the hub's ingest is behind) or `unavailable` (ingest is stopped). It is read from Postgres only, so it answers
-         *     while ClickHouse is down. `newest_ts` is the newest time the hub has stored, absent before the first row. `retention` is the tenant's
-         *     raw log days and aggregate months. `floors` is what Clear Analytics hides: the tenant's own and each Endpoint's, as a time (a clear and
-         *     a retention decrease both set one). `levels` counts the tenant's Endpoints by analytics level. `realtime` is the Real-Time places in use and
-         *     the plan's maximum.
+         * Whether statistics are up to date, and what the account can read
+         * @description `state` is `ok`, `delayed` (new data is arriving late) or `unavailable` (no new data is being stored). This operation answers even while the
+         *     statistics themselves cannot be read. `newest_ts` is the time of the newest stored data, absent before the first row. `retention` is for how many
+         *     days the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each
+         *     Endpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the
+         *     most the plan allows.
          */
         get: operations["getAnalyticsStatus"];
         put?: never;
@@ -2536,9 +2541,9 @@ export interface paths {
         };
         /**
          * The KPIs of a range, the previous equal range beside them
-         * @description The four KPI figures and the refused count of the range and of the equal range before it, the encrypted DNS share, Benign Blocks and
-         *     Home Country Traffic (P5 6.4, 6.6, 8.2). `from` and `to` are Unix seconds, widened to the edges of the step the answer reports. Every
-         *     filter is given at most once and `client_id` only with one `endpoint_id`. A `client_id` or an id that is not the tenant's is
+         * @description The four KPI figures and the refused count of the range and of the equal range before it, the encrypted DNS share, Benign Blocks and the
+         *     traffic to the Home Countries that are set in the panel. `from` and `to` are Unix seconds, widened to the edges of the step the answer reports.
+         *     Every filter is given at most once and `client_id` only with one `endpoint_id`. A `client_id` or an id that is not in your account is
          *     `not_found`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
          */
         get: operations["getAnalyticsSummary"];
@@ -2584,8 +2589,8 @@ export interface paths {
          *     `destination_country`, `source_network`, `destination_network`), `sort` is `desc`, `asc` or, for `endpoint` and `client`,
          *     `trending` (the largest growth against the previous equal period, with at least 20 queries in one of the two). `rest` is the
          *     count the list leaves out and `total` the count of the whole scope. An item that has no `key` is "Other domains" or "Other
-         *     clients" and cannot be refined. Names come from Postgres under row level security or from the catalog; an id with no name is
-         *     `deleted`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
+         *     clients" and cannot be refined. An id that no longer has a name is named `deleted`. Errors: `analytics_unavailable`,
+         *     `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
          */
         get: operations["getAnalyticsTop"];
         put?: never;
@@ -2630,9 +2635,8 @@ export interface paths {
          * The Activity Log as a CSV file
          * @description The rows of `/analytics/logs` without paging, newest first, as UTF-8 with a byte order mark, quoted as RFC 4180, with times in RFC 3339 in
          *     the zone `tz`. At most 50,000 rows or 15 MiB; a cut export has the header `X-Ctrlz-Truncated: 1`. A text cell that begins with
-         *     `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe. A heavy operation (P2 6.5): one place for each tenant, and
-         *     10 an hour for the tenant (`rate_limited`). Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`,
-         *     `not_found`, `rate_limited`, `server_busy`.
+         *     `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe. An account runs one export at a time, and 10 an hour (`rate_limited`).
+         *     Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`.
          */
         get: operations["exportAnalyticsLogs"];
         put?: never;
@@ -2755,7 +2759,7 @@ export interface paths {
         get: operations["getBlockPage"];
         /**
          * Write the branded block page of the profile
-         * @description Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this tenant made by
+         * @description Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this account made by
          *     `POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a
          *     page also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.
          */
@@ -2779,7 +2783,7 @@ export interface paths {
         /**
          * Upload the logo of a block page
          * @description `data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and
-         *     written again as a PNG, so no metadata and no second format survive. A tenant holds at most 20. Never a URL.
+         *     written again as a PNG, so no metadata and no second format survive. An account holds at most 20. Never a URL.
          *     Errors: `asset_invalid`, `asset_limit`.
          */
         post: operations["uploadAsset"];
@@ -2797,8 +2801,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One uploaded image, as `image/png`
-         * @description The bytes that `assets.Store` wrote, with `nosniff` and a private cache. Another tenant's id is `not_found`.
+         * One uploaded image, as a PNG file
+         * @description The image as it was stored. An id of an image that is not in your account is `not_found`.
          */
         get: operations["getAsset"];
         put?: never;
@@ -2819,7 +2823,7 @@ export interface paths {
         /**
          * The account's block page root certificate
          * @description The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
-         *     branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the hub has not issued the certificate).
+         *     branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet).
          */
         get: operations["getBlockCertificate"];
         put?: never;
@@ -2902,7 +2906,7 @@ export interface paths {
         put?: never;
         /**
          * Allow the name of an unblock request
-         * @description Writes a Bypass rule for the name in the request's profile through the profile guard (a rule of that key becomes Bypass and
+         * @description Writes a Bypass rule for the name into the request's profile (a rule of that key becomes Bypass and
          *     enabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is
          *     `handled` or `dismissed`), `profile_locked`, `validation_failed`.
          */
@@ -3510,7 +3514,7 @@ export interface components {
                 used: number;
                 max: number;
             };
-            /** @description The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed. */
+            /** @description A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed. */
             maintenance?: {
                 text: string;
                 /** Format: date-time */
@@ -3528,7 +3532,7 @@ export interface components {
             tz: string;
             tz_snapped: boolean;
         };
-        /** @description Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters. */
+        /** @description Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters. */
         AnalyticsCoverage: {
             /** Format: int64 */
             from: number;
@@ -3638,7 +3642,7 @@ export interface components {
             total: number;
             coverage: components["schemas"]["AnalyticsCoverage"];
         };
-        /** @description Every column of the raw log except the tenant, the node, the ingest sequence and the two TTL columns, and the names. `client_id` is the hash of the client's label, which `client_label` resolves. */
+        /** @description One query of the Activity Log. `client_id` is a hash of the client's label, and `client_label` is the label itself. */
         AnalyticsLogRow: {
             /** Format: int64 */
             ts: number;
@@ -3866,7 +3870,7 @@ export interface components {
             /** @enum {string} */
             mode?: "new_only" | "upsert";
         };
-        /** @description The file as base64, at most 4 MiB before encoding. The handler checks it, so every problem is explained. */
+        /** @description The file as base64, at most 4 MiB before encoding. It is checked on upload, so every problem is explained. */
         DocumentUpload: {
             document: string;
         };
@@ -3902,7 +3906,7 @@ export interface components {
             mode?: string;
         };
         ProfileFilterList: {
-            /** @description False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant. */
+            /** @description False while the service has no published catalogue yet. The filter settings are saved, and act on DNS once it is published. The value is the same for every account. */
             catalog_published: boolean;
             filters: components["schemas"]["ProfileFilter"][];
         };
@@ -3920,7 +3924,7 @@ export interface components {
             iranian_bypass: boolean;
         };
         ProfileServiceList: {
-            /** @description False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant. */
+            /** @description False while the service has no published catalogue yet. The service settings are saved, and act on DNS once it is published. The value is the same for every account. */
             catalog_published: boolean;
             services: components["schemas"]["ProfileService"][];
         };
@@ -4266,7 +4270,7 @@ export interface components {
             expires_at?: string;
             comment?: string;
         };
-        /** @description A rule of a rules document (spec 6.3), the rule item of a profile document without `folder`, since every rule goes into the folder of the path. */
+        /** @description A rule of a rules document, the rule item of a profile document without `folder`, since every rule goes into the folder of the path. */
         RulesDocumentRule: {
             pattern: string;
             /** @enum {string} */
@@ -4298,8 +4302,8 @@ export interface components {
             restricted_youtube?: boolean;
         };
         /**
-         * @description Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is
-         *     named by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document
+         * @description Profile document, version 2 (a version 1 file is read and has no `block_page`). The content of a profile and nothing of its identity. A location is
+         *     named by its key, a folder by a `ref` local to the document. The type of a profile is such a document
          *     without `name`.
          */
         ProfileDocument: {
@@ -4315,7 +4319,7 @@ export interface components {
             options?: components["schemas"]["DocOptions"];
             block_page?: components["schemas"]["DocBlockPage"];
         };
-        /** @description Rules document, version 1 (spec 6.3), the file of Export Rules and Upload Folder. */
+        /** @description Rules document, version 1, the file of Export Rules and Upload Folder. */
         RulesDocument: {
             format: string;
             version: number;
@@ -4397,7 +4401,7 @@ export interface components {
             profile_id: string;
             password: string;
         };
-        /** @description The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8. */
+        /** @description The lock password of every locked profile the change takes away from an identity. At most 8. */
         LockPasswords: components["schemas"]["LockPassword"][];
         LockPasswordsBody: {
             lock_passwords?: components["schemas"]["LockPasswords"];
@@ -4851,7 +4855,7 @@ export interface components {
             /** @enum {string} */
             expires_in?: "1h" | "1d" | "1w" | "1m";
         };
-        /** @description The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import. */
+        /** @description The block page of a profile document, version 2. `logo` is the image as base64, written again as a PNG on import. */
         DocBlockPage: {
             title?: string;
             message?: string;
@@ -4911,9 +4915,9 @@ export interface components {
             };
         };
         /**
-         * @description An error of spec 14.3. The status and `code` are the pair of that table;
-         *     the codes an operation can raise are in its description. `Retry-After`
-         *     accompanies 429 and 503 answers that have a wait.
+         * @description The error of a call. Decide by the status and the `code`; the codes an
+         *     operation can raise are in its description. `Retry-After` accompanies
+         *     429 and 503 answers that have a wait.
          */
         Problem: {
             headers: {
@@ -4985,7 +4989,7 @@ export interface components {
     };
     parameters: {
         ApiTokenId: string;
-        /** @description A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own. */
+        /** @description A client label of the Endpoint. Without it the view is the Endpoint's own. */
         ClientLabel: string;
         ShareId: string;
         Id: string;
@@ -4998,7 +5002,7 @@ export interface components {
         Ticket: string;
         /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
         Cursor: string;
-        /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. Longer than Cursor because a pattern-sort position carries the rule key (up to 347 bytes), so the longest form is 7+1+347+1+36+1+36 = 429 bytes, 572 characters. */
+        /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. */
         RuleCursor: string;
         Limit: number;
         /** @description The start of the range, Unix seconds. */
@@ -5007,14 +5011,14 @@ export interface components {
         AnTo: number;
         /** @description A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file. */
         AnTz: string;
-        /** @description A profile of the tenant, in either slot. */
+        /** @description A profile of the account, in either of the two profile places of an Endpoint. */
         AnProfileId: string;
         AnEndpointId: string;
         /** @description The id of a client row. Only with one `endpoint_id`. */
         AnClientId: string;
         AnProtocol: "udp" | "tcp" | "doh" | "dot" | "doq" | "doh3";
         AnAction: "block" | "bypass" | "redirect";
-        /** @description A traffic category of the catalog (SC 9.5). */
+        /** @description A traffic category of the catalog. */
         AnCategory: number;
         /** @description A filter of the catalog, by its wire id. */
         AnFilter: number;
@@ -5057,7 +5061,7 @@ export interface components {
         Slug: string;
         /** @description 1 to 64 characters of `A-Z a-z 0-9 _ -`. A replay with the same request gives the same answer and no second effect; the same key with another request is `idempotency_key_reused`. */
         IdempotencyKey: string;
-        /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. Longer than Cursor because the position of an alphabetical page carries the name. */
+        /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. */
         ListCursor: string;
         GroupId: string;
         ClientId: string;
@@ -6976,7 +6980,7 @@ export interface operations {
                 status?: "enabled" | "disabled" | "expired";
                 action?: "block" | "bypass" | "redirect" | "inherit";
                 sort?: "pattern" | "created" | "updated";
-                /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. Longer than Cursor because a pattern-sort position carries the rule key (up to 347 bytes), so the longest form is 7+1+347+1+36+1+36 = 429 bytes, 572 characters. */
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. */
                 cursor?: components["parameters"]["RuleCursor"];
                 limit?: components["parameters"]["Limit"];
             };
@@ -7290,7 +7294,7 @@ export interface operations {
                 q?: string;
                 /** @description `created` is newest first (the default); `name` is alphabetical. */
                 sort?: "created" | "name";
-                /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. Longer than Cursor because the position of an alphabetical page carries the name. */
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. */
                 cursor?: components["parameters"]["ListCursor"];
                 limit?: components["parameters"]["Limit"];
             };
@@ -8082,7 +8086,7 @@ export interface operations {
     getEndpointResolvers: {
         parameters: {
             query?: {
-                /** @description A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own. */
+                /** @description A client label of the Endpoint. Without it the view is the Endpoint's own. */
                 client?: components["parameters"]["ClientLabel"];
             };
             header?: never;
@@ -8110,7 +8114,7 @@ export interface operations {
             query: {
                 /** @description The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`. */
                 generator: string;
-                /** @description A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own. */
+                /** @description A client label of the Endpoint. Without it the view is the Endpoint's own. */
                 client?: components["parameters"]["ClientLabel"];
             };
             header?: never;
@@ -8504,14 +8508,14 @@ export interface operations {
                 to: components["parameters"]["AnTo"];
                 /** @description A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file. */
                 tz?: components["parameters"]["AnTz"];
-                /** @description A profile of the tenant, in either slot. */
+                /** @description A profile of the account, in either of the two profile places of an Endpoint. */
                 profile_id?: components["parameters"]["AnProfileId"];
                 endpoint_id?: components["parameters"]["AnEndpointId"];
                 /** @description The id of a client row. Only with one `endpoint_id`. */
                 client_id?: components["parameters"]["AnClientId"];
                 protocol?: components["parameters"]["AnProtocol"];
                 action?: components["parameters"]["AnAction"];
-                /** @description A traffic category of the catalog (SC 9.5). */
+                /** @description A traffic category of the catalog. */
                 category?: components["parameters"]["AnCategory"];
                 /** @description A filter of the catalog, by its wire id. */
                 filter?: components["parameters"]["AnFilter"];
@@ -8553,14 +8557,14 @@ export interface operations {
                 to: components["parameters"]["AnTo"];
                 /** @description A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file. */
                 tz?: components["parameters"]["AnTz"];
-                /** @description A profile of the tenant, in either slot. */
+                /** @description A profile of the account, in either of the two profile places of an Endpoint. */
                 profile_id?: components["parameters"]["AnProfileId"];
                 endpoint_id?: components["parameters"]["AnEndpointId"];
                 /** @description The id of a client row. Only with one `endpoint_id`. */
                 client_id?: components["parameters"]["AnClientId"];
                 protocol?: components["parameters"]["AnProtocol"];
                 action?: components["parameters"]["AnAction"];
-                /** @description A traffic category of the catalog (SC 9.5). */
+                /** @description A traffic category of the catalog. */
                 category?: components["parameters"]["AnCategory"];
                 /** @description A filter of the catalog, by its wire id. */
                 filter?: components["parameters"]["AnFilter"];
@@ -8605,14 +8609,14 @@ export interface operations {
                 to: components["parameters"]["AnTo"];
                 /** @description A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file. */
                 tz?: components["parameters"]["AnTz"];
-                /** @description A profile of the tenant, in either slot. */
+                /** @description A profile of the account, in either of the two profile places of an Endpoint. */
                 profile_id?: components["parameters"]["AnProfileId"];
                 endpoint_id?: components["parameters"]["AnEndpointId"];
                 /** @description The id of a client row. Only with one `endpoint_id`. */
                 client_id?: components["parameters"]["AnClientId"];
                 protocol?: components["parameters"]["AnProtocol"];
                 action?: components["parameters"]["AnAction"];
-                /** @description A traffic category of the catalog (SC 9.5). */
+                /** @description A traffic category of the catalog. */
                 category?: components["parameters"]["AnCategory"];
                 /** @description A filter of the catalog, by its wire id. */
                 filter?: components["parameters"]["AnFilter"];

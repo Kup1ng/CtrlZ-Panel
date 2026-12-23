@@ -17,8 +17,8 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 // commit). It is STATE-ONLY: the job's id is not in the address, and nothing here is a secret, but the dialog belongs to the action that
 // made the job, not to a link.
 //
-// A dialog that is opened after a `409 job_running` has no id: `resume` asks `GET /jobs/active` and follows that job. The tenant has one
-// job at a time, and the screens that start one disable their button while `useActiveJob` says there is one.
+// A dialog that the person opens on "the running job" after a `409 job_running` has no id: `resume` asks `GET /jobs/active` and follows
+// that job, under a title of its own kind. The tenant has one job at a time, and it may have ended before the question was answered.
 //
 // What a finished job came to is a list of counts: created, updated, skipped, conflict, and flagged (destinations that are not available
 // yet and act as Bypass, p2 4.2). A failed one names its error, and for an Import or an Upload the pointers of the file with the code of
@@ -70,7 +70,8 @@ export function JobDialog({isOpen, onClose, jobId, resume = false, title}: JobDi
       }
     >
       <div className="flex flex-col gap-3" aria-live="polite">
-        {resume && data && !gone ? (
+        {/* Said only while it is true: once the job has ended, another large job can start again (T-401-screens-2). */}
+        {resume && isActive(data) && !gone ? (
           <div>
             <p className="text-sm font-medium">{t("dialog.resumeTitle")}</p>
             <p className="text-muted text-xs">{t("dialog.resumeText")}</p>
@@ -81,7 +82,7 @@ export function JobDialog({isOpen, onClose, jobId, resume = false, title}: JobDi
           <SectionError error={job.error} onRetry={() => void job.refetch()} />
         ) : nothingActive ? (
           <p className="text-muted text-sm" role="status">
-            {t("result.none")}
+            {t("dialog.ended")}
           </p>
         ) : (
           <p className="flex items-center gap-2 text-sm font-medium" role="status" aria-label={t("progressLabel")}>

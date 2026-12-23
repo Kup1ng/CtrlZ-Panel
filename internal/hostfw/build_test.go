@@ -1,8 +1,10 @@
 package hostfw
 
 import (
+	"errors"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -119,5 +121,92 @@ func TestBuildIsStableSoAnUnchangedSetWritesTheSameBytes(t *testing.T) {
 	b2, _ := Marshal(f2)
 	if string(b1) != string(b2) {
 		t.Fatalf("order of rows changed the file:\n%s\n%s", b1, b2)
+	}
+}
+
+// A node that dials the panel from a private address stays in the nodes set after `Poll` has issued its certificate: from
+// then on the enrolment opens nothing, so panel_source_ip is all that lets it reach the hub and chrony (p6-ops 9.5). The
+// first case is a node behind 1:1 NAT on a private network it shares with the panel, which dials from its DNS bind address.
+//
+// Mutations it catches: PanelSource dropping a private bind address that differs from the advertised one; Build leaving
+// panel_source_ip out.
+func TestAnEnrolSourceStaysInTheNodesSetAfterTheCertificate(t *testing.T) {
+	for _, from := range []string{"10.0.0.5", "10.20.0.7"} {
+		bind, adv, proxy := ip("10.0.0.5"), ip("185.12.64.7"), ip("10.0.0.6")
+		n := Node{Live: true, DNSAdvertised: adv, DNSBind: bind, ProxyBind: proxy, PanelSource: PanelSource(ip(from), adv, []netip.Addr{proxy})}
+		f, err := Build([]Node{n}, []Enrolment{{State: "approved", EnrollSource: ip(from), NodeLive: true, HasCertificate: true}}, t0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(f.Nodes, from) || !slices.Contains(f.Sources9443, from) {
+			t.Errorf("a node that dials from %s: nodes %v, 9443 %v", from, f.Nodes, f.Sources9443)
+		}
+	}
+}
+
+// A proxy address set or changed after the confirmation takes the panel source out of every set, and keeps an enrolment
+// source out too (p6-ops 9.5, "No proxy address is in a set").
+//
+// Mutations it catches: Build not judging panel_source_ip, the Enroll source or bound_ip against the proxy addresses; only
+// the bind or only the advertised address counting; only live rows counting; no ErrProxySource.
+func TestBuildKeepsProxyAddressesOutOfEverySet(t *testing.T) {
+	node := Node{Live: true, DNSAdvertised: ip("185.12.64.1"), PanelSource: ip("10.20.0.7")}
+	enrols := []Enrolment{
+		{State: "pending_approval", EnrollSource: ip("10.20.0.8")},
+		{State: "issued", BoundIP: ip("10.20.0.9")},
+	}
+	f, err := Build([]Node{node}, enrols, t0, false)
+	if err != nil || !slices.Equal(f.Nodes, []string{"10.20.0.7", "185.12.64.1"}) ||
+		!slices.Equal(f.Sources9443, []string{"10.20.0.7", "10.20.0.8", "10.20.0.9", "185.12.64.1"}) {
+		t.Fatalf("before any proxy address: %v %v %v", f.Nodes, f.Sources9443, err)
+	}
+	// One proxy address at a time, on another row that is not live.
+	for _, c := range []struct {
+		what    string
+		other   Node
+		nodes   []string
+		sources []string
+	}{
+		{"the panel source as a proxy bind", Node{ProxyBind: ip("10.20.0.7")}, []string{"185.12.64.1"}, []string{"10.20.0.8", "10.20.0.9", "185.12.64.1"}},
+		{"the panel source as a proxy advertised", Node{ProxyAdvertised: ip("10.20.0.7")}, []string{"185.12.64.1"}, []string{"10.20.0.8", "10.20.0.9", "185.12.64.1"}},
+		{"the Enroll source", Node{ProxyBind: ip("10.20.0.8")}, []string{"10.20.0.7", "185.12.64.1"}, []string{"10.20.0.7", "10.20.0.9", "185.12.64.1"}},
+		{"a bound address", Node{ProxyBind: ip("10.20.0.9")}, []string{"10.20.0.7", "185.12.64.1"}, []string{"10.20.0.7", "10.20.0.8", "185.12.64.1"}},
+	} {
+		f, err := Build([]Node{node, c.other}, enrols, t0, false)
+		if !errors.Is(err, ErrProxySource) || errors.Is(err, ErrSourcesCut) {
+			t.Errorf("%s: %v", c.what, err)
+		}
+		if !slices.Equal(f.Nodes, c.nodes) || !slices.Equal(f.Sources9443, c.sources) {
+			t.Errorf("%s: nodes %v, 9443 %v", c.what, f.Nodes, f.Sources9443)
+		}
+		roundTrip(t, f, false)
+	}
+}
+
+// More 9443 sources than the reader takes leave the enrolment sources out and nothing else: the file is still written, so
+// a revoked node leaves every set while the tokens stand.
+//
+// Mutations it catches: ErrTooMany for the sources (the last file would keep a revoked node); dropping the node addresses
+// from the sources; enrol_open changed by the cut.
+func TestBuildCutsOnlyTheEnrolmentSourcesWhenTheyOverflow(t *testing.T) {
+	enrols := []Enrolment{{State: "issued"}}
+	for i := 0; i <= MaxAddrs; i++ {
+		enrols = append(enrols, Enrolment{State: "issued", BoundIP: ip("185.12.65." + strconv.Itoa(i+1))})
+	}
+	live := Node{Live: true, DNSAdvertised: ip("185.12.64.1"), PanelSource: ip("10.20.0.7")}
+	revoked := live
+	revoked.Live = false
+	for _, c := range []struct {
+		node Node
+		want []string
+	}{{live, []string{"10.20.0.7", "185.12.64.1"}}, {revoked, []string{}}} {
+		f, err := Build([]Node{c.node}, enrols, t0, false)
+		if !errors.Is(err, ErrSourcesCut) || errors.Is(err, ErrTooMany) {
+			t.Fatalf("got %v, want ErrSourcesCut", err)
+		}
+		if !slices.Equal(f.Nodes, c.want) || !slices.Equal(f.Sources9443, c.want) || !f.EnrolOpen {
+			t.Fatalf("live %t: nodes %v, 9443 %v, open %t", c.node.Live, f.Nodes, f.Sources9443, f.EnrolOpen)
+		}
+		roundTrip(t, f, false)
 	}
 }

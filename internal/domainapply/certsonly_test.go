@@ -74,8 +74,13 @@ func TestCertsOnlyWithNothingNewChangesNothing(t *testing.T) {
 func TestCertsOnlyMovesTheSnippetKeepsPrevAndCommitRecords(t *testing.T) {
 	w := newWorld(t)
 	pc, ac := w.web("panel.example.ir", "panel", 40*24*time.Hour), w.web("admin.example.ir", "admin", 40*24*time.Hour)
-	src := w.applied(pc, ac)
+	cc := w.web("verify.example.ir", "panel", 40*24*time.Hour)
+	src := w.applied(pc, ac, cc)
 	oldSnip := w.files()[snippetName("panel.example.ir")]
+	// The claim host's row is a third id, which both commits record for the admin to compare with.
+	if got := src.commits[0].ClaimCert; got == nil || *got != cc.ID {
+		t.Fatalf("the full apply recorded the claim certificate %v, want %v", got, cc.ID)
+	}
 
 	newPanel := w.web("panel.example.ir", "panel", 80*24*time.Hour)
 	src.certs = append(src.certs, newPanel)
@@ -104,6 +109,9 @@ func TestCertsOnlyMovesTheSnippetKeepsPrevAndCommitRecords(t *testing.T) {
 	last := src.certCommits[len(src.certCommits)-1]
 	if last.PanelCert == nil || *last.PanelCert != newPanel.ID || last.AdminCert == nil || *last.AdminCert != ac.ID {
 		t.Fatalf("recorded %+v", last)
+	}
+	if last.ClaimCert == nil || *last.ClaimCert != cc.ID { // without it every timer run clears the claim id
+		t.Fatalf("recorded the claim certificate %v, want %v", last.ClaimCert, cc.ID)
 	}
 	if len(src.commits) != 1 {
 		t.Fatalf("the hosts commit ran %d times; a certificate renewal must not touch the hosts", len(src.commits))

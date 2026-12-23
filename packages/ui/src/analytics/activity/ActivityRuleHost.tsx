@@ -2,7 +2,7 @@
 
 import {useProfiles, type Profile} from "@ctrlz/api-client/hooks/profiles.ts";
 import {searchTerm, useFolders, useRules, type Rule} from "@ctrlz/api-client/hooks/rules.ts";
-import {Button, Description, Label, Radio, RadioGroup} from "@heroui/react";
+import {Button, Description, Radio, RadioGroup} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useEffect, useMemo, useState} from "react";
 
@@ -54,15 +54,14 @@ function Offers({name, onPick, onClose}: {name: string; onPick: (pattern: string
         <RadioGroup aria-label={t("log.entry.choose")} value={choice} onChange={setChoice}>
           {offers.map((o) => (
             <Radio key={o.id} value={o.pattern}>
-              <Radio.Control>
-                <Radio.Indicator />
-              </Radio.Control>
-              <Radio.Content>
-                <Label>
-                  <Tech>{o.pattern}</Tech>
-                </Label>
-                <Description>{t(`log.entry.offer.${o.id}`)}</Description>
+              <Radio.Content className="min-w-0 items-start">
+                <Radio.Control className="mt-0.5">
+                  <Radio.Indicator />
+                </Radio.Control>
+                {/* Plain wrapping and not DomainName: this is the radio's accessible name, which a box inside it would split with a space. */}
+                <Tech className="min-w-0 [overflow-wrap:anywhere]">{o.pattern}</Tech>
               </Radio.Content>
+              <Description>{t(`log.entry.offer.${o.id}`)}</Description>
             </Radio>
           ))}
         </RadioGroup>

@@ -35,7 +35,8 @@ export function RankedList({rows, label, onRefine, onAddRule}: {rows: readonly R
       {rows.map((row) => (
         <li key={row.key} className="group hover:bg-default/50 focus-within:bg-default/50 flex flex-col gap-1 rounded-(--radius) px-2 py-1.5" data-row={row.key}>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 flex-1 basis-32 truncate text-sm" title={row.name}>
+            {/* A domain row can start a rule, so its name wraps: cutting it would take the end away. Other names are cut as before. */}
+            <span className={["min-w-0 flex-1 basis-32 text-sm", row.domain ? "" : "truncate"].filter(Boolean).join(" ")} title={row.name}>
               {row.label}
               {row.deleted ? <span className="text-muted ms-1.5 text-xs">{t("stats.list.deleted")}</span> : null}
             </span>

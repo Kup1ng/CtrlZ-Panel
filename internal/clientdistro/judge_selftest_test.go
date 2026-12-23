@@ -125,7 +125,7 @@ func TestSecretJudgeNamesEachPlaceThatHoldsTheToken(t *testing.T) {
 }
 
 func TestListenerJudgeAllowsTheStubAndTheLoopbackClientOnly(t *testing.T) {
-	ok := "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.53:53 0.0.0.0:*\n"
+	ok := "udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.0.54:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.53:53 0.0.0.0:*\nudp UNCONN 0 0 127.0.53.54:53 0.0.0.0:*\ntcp LISTEN 0 4096 127.0.53.54:53 0.0.0.0:*\n"
 	if p := judgeListeners(ok); len(p) != 0 {
 		t.Errorf("a good set of listeners was refused: %v", p)
 	}
@@ -138,8 +138,11 @@ func TestListenerJudgeAllowsTheStubAndTheLoopbackClientOnly(t *testing.T) {
 	if p := judgeListeners(ok + "udp UNCONN 0 0 127.0.0.55:53 0.0.0.0:*\n"); len(p) != 1 {
 		t.Errorf("a listener on another loopback address was not found: %v", p)
 	}
-	if p := judgeListeners("udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n"); len(p) != 1 {
-		t.Errorf("a missing DoH client was not found: %v", p)
+	if p := judgeListeners("udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n"); len(p) != 2 {
+		t.Errorf("two missing DoH clients were not found: %v", p)
+	}
+	if p := judgeListeners("udp UNCONN 0 0 127.0.53.53:53 0.0.0.0:*\n"); len(p) != 1 || !strings.Contains(p[0], "127.0.53.54") {
+		t.Errorf("a missing fallback client was not found: %v", p)
 	}
 }
 
@@ -219,6 +222,10 @@ func TestDistributionTableHoldsTheSpecsSixDistributions(t *testing.T) {
 		if d.Resolv != "stub" && d.Resolv != "file" {
 			t.Errorf("%s: resolv %q", d.ID, d.Resolv)
 		}
+		// boot.sh leaves the package out by itself only where apt says the release has none, so only a Debian row may claim that.
+		if d.NoDnscrypt != "" && d.Family != "debian" {
+			t.Errorf("%s: no_dnscrypt is supported for the debian family only", d.ID)
+		}
 		// A real distribution's bundle is the one its CA tool writes, so a row cannot name another family's.
 		if (d.Family == "fedora") != strings.HasPrefix(d.Bundle, "/etc/pki/") {
 			t.Errorf("%s: bundle %s is not of its family", d.ID, d.Bundle)
@@ -251,12 +258,24 @@ func TestTheHarnessReadsWordsTheScriptPrints(t *testing.T) {
 	}
 	src := string(b)
 	for _, w := range []string{
-		"is too old", "the check failed", "run again with --trust-ca", "done. This machine", "not installed", "dry run, nothing is written",
-		"ctrlz-linux: removed", "mode=$MODE", "90-ctrlz.conf", "ctrlz-doh.toml", "ctrlz-doh.service", "127.0.53.53", "--link-stub", "DNSOverTLS=yes",
-		"return 3", "Domains=~.",
+		"dnscrypt-proxy is not installed", "the last step that failed: ", "is too old", "the check failed", "run again with --trust-ca", "done. This machine", "not installed", "dry run, nothing is written",
+		"ctrlz-linux: removed", "mode=$MODE", "zz-ctrlz.conf", "ctrlz-doh.toml", "ctrlz-doh.service", "ctrlz-doh-fallback", "127.0.53.53", "127.0.53.54", "--link-stub", "DNSOverTLS=yes",
+		"return 3", "Domains=~.", "an earlier install is removed first", "has its own DNS server", "is read after the drop-in of Ctrl Z", "return 4", "DNSStubListener=yes",
 	} {
 		if !strings.Contains(src, w) {
 			t.Errorf("scripts/client/ctrlz-linux.sh no longer holds %q, which scenario_test.go reads", w)
+		}
+	}
+}
+
+func TestJudgeResolvedRestoredSeesEveryServerTheScriptWrites(t *testing.T) {
+	addr := [2]string{defaultPrimary, defaultFallback}
+	if p := judgeResolvedRestored("Global\n  DNS Servers: 172.31.99.1\nLink 2 (eth0)\n", addr); len(p) != 0 {
+		t.Errorf("the machine of before was refused: %v", p)
+	}
+	for _, left := range []string{defaultPrimary + "#" + labHost, defaultFallback, "127.0.53.53", "127.0.53.54"} {
+		if len(judgeResolvedRestored("Global\n  DNS Servers: "+left+"\n", addr)) == 0 {
+			t.Errorf("%s left in resolved was not seen", left)
 		}
 	}
 }
@@ -269,6 +288,51 @@ func TestHostSetupAndTheTestAgreeOnTheLabAddresses(t *testing.T) {
 	for _, a := range []string{defaultPrimary, defaultFallback} {
 		if !strings.Contains(string(b), ":-"+a+"}") {
 			t.Errorf("host-setup.sh does not default to %s, the address the test starts its nodes on", a)
+		}
+	}
+}
+
+func TestJudgeUnprivilegedRefusesARootClient(t *testing.T) {
+	status := func(uid, gid, eff, prm, amb, bnd string) string {
+		return "Uid:\t" + uid + "\nGid:\t" + gid + "\nCapPrm:\t" + prm + "\nCapEff:\t" + eff + "\nCapBnd:\t" + bnd + "\nCapAmb:\t" + amb + "\n"
+	}
+	const bind = "0000000000000400"
+	dyn := "61234\t61234\t61234\t61234"
+	if p := judgeUnprivileged(status(dyn, dyn, bind, bind, bind, bind)); len(p) != 0 {
+		t.Errorf("the dynamic user with the one capability was refused: %v", p)
+	}
+	for name, tc := range map[string]struct{ in, want string }{
+		"root, as the fourth run had it":  {status("0\t0\t0\t0", "0\t0\t0\t0", bind, bind, bind, bind), "runs as root"},
+		"a root saved id":                 {status("61234\t61234\t0\t61234", dyn, bind, bind, bind, bind), "uid"},
+		"a root group":                    {status(dyn, "0\t0\t0\t0", bind, bind, bind, bind), "gid"},
+		"every capability":                {status(dyn, dyn, "000001ffffffffff", bind, bind, bind), "CapEff"},
+		"a bounding set that is not ours": {status(dyn, dyn, bind, bind, bind, "000001ffffffffff"), "CapBnd"},
+		"no capability, port 53 fails":    {status(dyn, dyn, "0000000000000000", bind, bind, bind), "CapEff"},
+		"an empty status":                 {"", "no Uid line"},
+	} {
+		if p := strings.Join(judgeUnprivileged(tc.in), "|"); !strings.Contains(p, tc.want) {
+			t.Errorf("%s: %q, want a problem with %q", name, p, tc.want)
+		}
+	}
+}
+
+// The rows that skip DoH are the ones the table names with a reason, and DoH runs on the three distributions that can: if one of
+// those moved into a skip the DoH cells would turn into a green refusal there, which is the silent weakening this test stops.
+func TestDoHIsExercisedWhereTheTableSaysItCan(t *testing.T) {
+	skipped, exercised := skippedDoH(loadDistros(t))
+	for id, why := range skipped {
+		if len(why) < 20 {
+			t.Errorf("%s: the reason for skipping DoH is %q, which says nothing", id, why)
+		}
+		t.Logf("DoH is skipped on %s: %s", id, why)
+	}
+	want := []string{"debian-13", "fedora-44", "fedora-45"}
+	if strings.Join(exercised, ",") != strings.Join(want, ",") {
+		t.Errorf("DoH is exercised on %v, want %v: a row moved to or from a skip, which is a change of what the job proves (record it in the spec, 13.8)", exercised, want)
+	}
+	for _, id := range []string{"ubuntu-22.04", "ubuntu-24.04", "debian-12"} {
+		if skipped[id] == "" {
+			t.Errorf("%s has no reason to skip DoH in distros.json", id)
 		}
 	}
 }

@@ -90,4 +90,4 @@ Every icon under `svg/` was drawn from scratch for Ctrl Z, on a 24 grid with a 1
 
 ## Service logos
 
-`logos/*.svg` are copied by `scripts/logos.mjs` from the pinned `simple-icons` package and are not listed above: `logos/manifest.json` is their provenance (package version and slug, licence, guidelines address as text), and `docs/licences/simple-icons.md` is the rule. No Control D file was opened, traced or used for them (D13).
+`logos/*.svg` are copied by `scripts/logos.mjs` from the pinned `simple-icons` package and are not listed above: `logos/manifest.json` is their provenance (package version and slug, licence, guidelines address as text), `logos/services.json` is the reviewed table of which service each stands for (D167), and `docs/licences/simple-icons.md` is the rule. No Control D file was opened, traced or used for them (D13).

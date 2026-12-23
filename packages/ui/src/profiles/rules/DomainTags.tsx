@@ -6,6 +6,7 @@ import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
 import {useEffect, useRef, useState} from "react";
 
+import {DomainName} from "../../data/DomainName.tsx";
 import {Tech} from "../../data/Tech.tsx";
 import {stripInvisible} from "../../forms/invisible.ts";
 import {addTags, MAX_PATTERNS, splitTokens} from "./rulesModel.ts";
@@ -121,11 +122,12 @@ export function DomainTags({tags, onChange, errors, isDisabled = false, max = MA
               <li
                 key={tag}
                 data-invalid={bad || undefined}
-                className="bg-default data-[invalid]:border-danger flex min-w-0 max-w-full items-center gap-1 rounded-full border border-transparent ps-3 pe-1 text-sm"
+                className="bg-default data-[invalid]:border-danger flex min-w-0 max-w-full items-center gap-1 rounded-(--radius) border border-transparent ps-3 pe-1 text-sm"
               >
                 {bad ? <Icon name="warning" className="size-3.5 shrink-0 text-(--danger-text)" /> : null}
-                <span className="truncate">
-                  <Tech>{tag}</Tech>
+                {/* What Add will allow or block, so the whole name is here: a long one takes more lines. */}
+                <span className="min-w-0 py-1">
+                  <DomainName name={tag} />
                 </span>
                 <Button isIconOnly size="sm" variant="ghost" isDisabled={isDisabled} aria-label={t("dialog.removeTag", {pattern: tag})} onPress={() => onChange(tags.filter((_, i) => i !== index))}>
                   <Icon name="close" className="size-3.5" />

@@ -1,6 +1,7 @@
 import {execFileSync} from "node:child_process";
 import {existsSync, readFileSync, readdirSync} from "node:fs";
 import {dirname, join} from "node:path";
+import {gzipSync} from "node:zlib";
 import {fileURLToPath} from "node:url";
 import {describe, expect, it} from "vitest";
 import {METHOD, parseProvenance, validateIconSvg} from "../scripts/lib.mjs";
@@ -72,19 +73,64 @@ describe("the set", () => {
     expect(existsSync(join(root, "brand", "Logo.png"))).toBe(true);
   });
 
-  it("ships service logos that all have a free licence, one path each, and a table that matches the files (spec p6-catalog 8.8)", async () => {
+  // Catches: a pair added without its drawing, a drawing bundled for no service, a licence that forbids this use taken anyway, and a
+  // generated file changed by hand.
+  it("ships one drawing for each icon the reviewed table uses, with a line of provenance and an allowed licence (spec p6-catalog 8.8)", async () => {
     const manifest = JSON.parse(readFileSync(join(root, "logos", "manifest.json"), "utf8"));
-    expect(manifest.length).toBeGreaterThan(0);
+    const table = JSON.parse(readFileSync(join(root, "logos", "services.json"), "utf8"));
     const {LOGO_PATHS} = await import("../src/logoTable.generated.ts");
-    expect([...LOGO_PATHS.keys()].sort()).toEqual(manifest.map((e) => e.slug).sort());
+    const used = [...new Set(table.map.map(([, icon]) => icon))].sort();
+    expect(used.length).toBeGreaterThan(0);
+    expect(manifest.map((e) => e.slug)).toEqual(used);
+    expect([...LOGO_PATHS.keys()]).toEqual(used);
+    expect(readdirSync(join(root, "logos")).filter((f) => f.endsWith(".svg")).sort()).toEqual(used.map((s) => `${s}.svg`).sort());
     for (const e of manifest) {
-      expect(e.licence).toMatch(/^(CC0-1\.0|MIT|Apache-2\.0|BSD-[A-Za-z0-9.-]+)$/);
+      expect(e.licence, e.slug).not.toMatch(/GPL|MPL|-(NC|ND|SA)\b/);
       const text = readFileSync(join(root, "logos", `${e.slug}.svg`), "utf8");
       expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16 * 1024);
       expect(text).toMatch(/^<svg [^>]*><path d="[^"]*"\/><\/svg>\n$/);
       expect(text.match(/<path/g)).toHaveLength(1);
       expect(text).toContain(`d="${LOGO_PATHS.get(e.slug)}"`);
     }
+  });
+
+  // Catches: a service listed twice (the later line would win silently), a pasted line that gives two companies one mark, a refused near
+  // match mapped again, and a generated map that differs from the reviewed one.
+  it("maps each service once, shares a mark only where 'shared' says so, and never maps a refused pair", async () => {
+    const table = JSON.parse(readFileSync(join(root, "logos", "services.json"), "utf8"));
+    const {SERVICE_LOGOS} = await import("../src/logoTable.generated.ts");
+    const services = table.map.map(([service]) => service);
+    expect(new Set(services).size).toBe(services.length);
+    expect(Object.fromEntries(SERVICE_LOGOS)).toEqual(Object.fromEntries(table.map));
+    const uses = new Map();
+    for (const [, icon] of table.map) uses.set(icon, (uses.get(icon) ?? 0) + 1);
+    expect([...uses].filter(([, n]) => n > 1).map(([icon]) => icon).sort()).toEqual([...table.shared].sort());
+    for (const [service, icon, why] of table.refused) {
+      expect(why, service).toBeTruthy();
+      expect(SERVICE_LOGOS.get(service), service).not.toBe(icon);
+    }
+  });
+
+  it("keeps the logo files current", () => {
+    execFileSync(process.execPath, [join(root, "scripts", "logos.mjs"), "--check"], {stdio: "pipe"});
+  });
+
+  // The table is the largest module here. It may reach a page only through the import() of logoStore.ts, so that no first load carries it.
+  // Catches: a static import of it anywhere in the web code, and growth of the chunk past what was measured (160 KB gzip).
+  it("keeps the logo table out of every first load, and bounded", () => {
+    const web = join(root, "..", "..");
+    const scan = (dir) =>
+      readdirSync(dir, {withFileTypes: true}).flatMap((e) => {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) return ["node_modules", ".next", "test", "e2e"].includes(e.name) ? [] : scan(p);
+        return /\.(tsx?|mjs)$/.test(e.name) && !/\.test\./.test(e.name) ? [p] : [];
+      });
+    const sources = ["apps", "packages"].flatMap((d) => scan(join(web, d)));
+    const importers = sources.filter((f) => /(from\s+|import\s*\(?\s*)["'][^"']*logoTable\.generated/.test(readFileSync(f, "utf8")));
+    expect(importers.map((f) => f.slice(web.length + 1).replaceAll("\\", "/"))).toEqual(["packages/icons/src/logoStore.ts"]);
+    expect(readFileSync(join(root, "src", "logoStore.ts"), "utf8")).toMatch(/import\("\.\/logoTable\.generated\.ts"\)/);
+    expect(readFileSync(join(root, "src", "logoStore.ts"), "utf8")).not.toMatch(/from\s+"\.\/logoTable/);
+    expect(gzipSync(readFileSync(join(root, "src", "logoTable.generated.ts"))).length).toBeLessThan(200 * 1024);
   });
 
   it("holds no remote URL anywhere in the sources or generated files", () => {

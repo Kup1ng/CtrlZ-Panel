@@ -25,7 +25,7 @@ import {keepFocus} from "../shared/restoreFocus.ts";
 
 // Spec 11.1. One form, one request (AUTH 10.2): username, password and the TOTP code. The code field is always shown,
 // with a hint that it stays empty on the very first sign-in: hiding it would need a lookup the API deliberately does
-// not offer. No Remember me, no passkey, no recovery code (an admin has none: `ctrlz-admin reset-totp` is the way).
+// not offer. No Remember me, no passkey, no recovery code (an admin has none: `sudo ctrlz admin reset-totp` is the way).
 //
 // Every failure of the credentials is the one neutral message, whichever of the three was wrong, and the password and
 // the code are cleared: the message must not say which was right. A 429 or a locked account shows a countdown on the

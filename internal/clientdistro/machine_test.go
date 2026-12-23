@@ -124,6 +124,22 @@ systemctl enable --now systemd-resolved || { echo "no systemd-resolved unit on t
 i=0
 while [ ! -e /run/systemd/resolve/stub-resolv.conf ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i+1)); done
 [ -e /run/systemd/resolve/stub-resolv.conf ] || { echo "resolved wrote no stub file"; exit 1; }
+# A real machine has its system bus up, and resolvectl of systemd 259 (Fedora 44) needs it. Where it is not up (and
+# resolvectl fails), start it by the unit that exists, and say what the units look like when it still does not work.
+if ! resolvectl status >/dev/null 2>&1; then
+  systemctl start dbus.socket 2>/dev/null || true
+  systemctl start dbus-broker.service 2>/dev/null || systemctl start dbus-daemon.service 2>/dev/null || systemctl start dbus.service 2>/dev/null || true
+  i=0
+  while ! resolvectl status >/dev/null 2>&1 && [ "$i" -lt 15 ]; do sleep 1; i=$((i+1)); done
+  if ! resolvectl status >/dev/null 2>&1; then
+    echo "resolvectl does not work on this machine, so the script cannot work either:"
+    resolvectl status 2>&1 | head -n 3
+    ls -l /run/dbus 2>&1 | head -n 5
+    systemctl status dbus.socket dbus.service dbus-broker.service dbus-daemon.service --no-pager 2>&1 | head -n 40
+    exit 1
+  fi
+  echo "prepare: the system bus had to be started by hand"
+fi
 rm -f /etc/resolv.conf
 ` + resolv
 	if r := m.run(5*time.Minute, script); r.rc != 0 {

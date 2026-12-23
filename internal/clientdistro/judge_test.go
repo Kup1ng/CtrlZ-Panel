@@ -47,6 +47,18 @@ func judgeInstallCheck(mode string, c labCounts) []string {
 	return append(judgePrimaryFirst(mode, c), judgeNoPlain(c)...)
 }
 
+// judgeResolvedRestored reads `resolvectl status` once the script is gone (or has undone a failed install): none of the
+// servers it can have written, the two nodes of DoT and the two loopback clients of DoH, may still be there.
+func judgeResolvedRestored(status string, addr [2]string) []string {
+	var p []string
+	for _, a := range []string{addr[primaryNode], addr[fallbackNode], "127.0.53.53", "127.0.53.54"} {
+		if strings.Contains(status, a) {
+			p = append(p, "resolved still names "+a)
+		}
+	}
+	return p
+}
+
 // judgeNoPlain says whether the plain servers stayed silent: a client that fell back to plain DNS, even once, even for a
 // probe, shows here.
 func judgeNoPlain(c labCounts) []string {
@@ -128,19 +140,19 @@ func sortedStringKeys(m map[string]string) []string {
 }
 
 // listenerAllowed are the local addresses a machine with the script installed may listen on for port 53: the stubs of
-// systemd-resolved (127.0.0.53, and from v255 also 127.0.0.54, the stub that skips DNSSEC and the cache) and the DoH
-// client of the script. Anything wider than a loopback address stays refused.
+// systemd-resolved (127.0.0.53, and from v255 also 127.0.0.54, the stub that skips DNSSEC and the cache) and the two DoH
+// clients of the script (127.0.53.53 for the main address, 127.0.53.54 for the fallback). Anything wider than a loopback address stays refused.
 var listenerAllowed = map[string]bool{
 	"127.0.0.53": true, "127.0.0.53%lo": true,
 	"127.0.0.54": true, "127.0.0.54%lo": true,
-	"127.0.53.53": true,
+	"127.0.53.53": true, "127.0.53.54": true,
 }
 
 // judgeListeners reads `ss -H -lntu` and fails for a listener on port 53 that is not allowed, so the DoH client is on its
 // loopback address and nowhere wider.
 func judgeListeners(ss string) []string {
 	var p []string
-	found := false
+	found := map[string]bool{}
 	for _, line := range strings.Split(ss, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 5 {
@@ -152,15 +164,15 @@ func judgeListeners(ss string) []string {
 			continue
 		}
 		addr := strings.Trim(local[:i], "[]")
-		if addr == "127.0.53.53" {
-			found = true
-		}
+		found[addr] = true
 		if !listenerAllowed[addr] {
 			p = append(p, "a listener on port 53 that the script must not open: "+local)
 		}
 	}
-	if !found {
-		p = append(p, "nothing listens on 127.0.53.53:53")
+	for _, want := range []string{"127.0.53.53", "127.0.53.54"} {
+		if !found[want] {
+			p = append(p, "nothing listens on "+want+":53")
+		}
 	}
 	return p
 }
@@ -248,4 +260,62 @@ func redactToken(s, token string) string {
 		return s
 	}
 	return strings.ReplaceAll(s, token, "<token>")
+}
+
+// judgeUnprivileged reads the Uid, Gid and Cap lines of /proc/<pid>/status of a DoH client's main process and says whether it is
+// the unprivileged shape the security review of T-367 asks for: no id of 0 anywhere (real, effective, saved, file system), a
+// capability set of exactly CAP_NET_BIND_SERVICE (bit 10) in the effective, permitted and ambient sets and in the bounding set.
+// A client that runs as root reads every root-owned 0600 file as their owner, with no capability at all.
+func judgeUnprivileged(status string) []string {
+	const bindService = "0000000000000400"
+	var p []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(status, "\n") {
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		seen[key] = true
+		switch key {
+		case "Uid", "Gid":
+			if len(f) != 4 {
+				p = append(p, fmt.Sprintf("%s line is %q, want four ids", key, strings.TrimSpace(rest)))
+				continue
+			}
+			for _, id := range f {
+				if id == "0" {
+					p = append(p, fmt.Sprintf("the %s of the process is 0 (%s): the client runs as root", strings.ToLower(key), strings.TrimSpace(rest)))
+					break
+				}
+			}
+		case "CapEff", "CapPrm", "CapAmb", "CapBnd":
+			if len(f) != 1 || f[0] != bindService {
+				p = append(p, fmt.Sprintf("%s is %q, want %s (CAP_NET_BIND_SERVICE only)", key, strings.TrimSpace(rest), bindService))
+			}
+		}
+	}
+	for _, k := range []string{"Uid", "Gid", "CapEff", "CapPrm", "CapAmb", "CapBnd"} {
+		if !seen[k] {
+			p = append(p, "no "+k+" line in the status of the process")
+		}
+	}
+	return p
+}
+
+// skippedDoH lists the distributions whose DoH scenarios are a refusal and a skip, with the reason of the row, and the ones that
+// run them. A distribution that moves from one list to the other is a change of the table that the next test sees.
+func skippedDoH(ds []distro) (skipped map[string]string, exercised []string) {
+	skipped = map[string]string{}
+	for _, d := range ds {
+		switch {
+		case d.NoDnscrypt != "":
+			skipped[d.ID] = d.NoDnscrypt
+		case d.DohFloorSkip != "":
+			skipped[d.ID] = d.DohFloorSkip
+		default:
+			exercised = append(exercised, d.ID)
+		}
+	}
+	return skipped, exercised
 }

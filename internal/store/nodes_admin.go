@@ -168,17 +168,20 @@ type NewNode struct {
 	FreeBind  netip.Addr // invalid means none; both free addresses are set or neither
 	FreeAdv   netip.Addr
 	SPKI      []byte
+	// PanelSource is the private address the node dialled the panel from, invalid for none (hostfw.PanelSource).
+	PanelSource netip.Addr
 }
 
-const qNodeInsert = `INSERT INTO ctrlz.nodes (slot, name, dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip, spki_sha256, free_bind_ip, free_advertised_ip)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`
+const qNodeInsert = `INSERT INTO ctrlz.nodes (slot, name, dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip, spki_sha256, free_bind_ip, free_advertised_ip,
+  panel_source_ip)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`
 
 // NodeInsert inserts the pending row of a confirmed enrolment. A slot or a key taken by a racing
 // transaction is a unique violation, which is ErrConflict. An address that a claim took after the route asked is ErrAddressClaimed.
 func (g GlobalTx) NodeInsert(n NewNode) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := g.tx.QueryRow(g.ctx, qNodeInsert, int16(n.Slot), n.Name, addrArg(n.DNSBind), addrArg(n.DNSAdv), addrArg(n.ProxyBind),
-		addrArg(n.ProxyAdv), n.SPKI, addrArg(n.FreeBind), addrArg(n.FreeAdv)).Scan(&id)
+		addrArg(n.ProxyAdv), n.SPKI, addrArg(n.FreeBind), addrArg(n.FreeAdv), addrArg(n.PanelSource)).Scan(&id)
 	return id, sanitizeNodeWrite(err)
 }
 

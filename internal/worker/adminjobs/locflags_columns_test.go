@@ -199,6 +199,7 @@ func TestLocationFlagWritesAreBoundedByTenantAndProfile(t *testing.T) {
 	r.defaultTarget(a.Tenant, a.Profile2, "auto", false)
 	r.rule(b.Tenant, b.Profile, "b-de", redirect, "location", seedLoc1, false)
 	r.rule(b.Tenant, b.Profile, "b-auto", redirect, "auto", nil, false)
+	r.service(b.Tenant, b.Profile, "vimeo", "location", seedLoc1, false) // on an empty set this row is wrong until B's own run
 	w := r.env.Worker(t)
 	ctx := r.env.Ctx
 
@@ -209,7 +210,7 @@ func TestLocationFlagWritesAreBoundedByTenantAndProfile(t *testing.T) {
 		if c, err = tx.LocationFlagsApply(b.Profile, nil); err != nil {
 			return err
 		}
-		moved, err = tx.LocationServiceFlag(b.Profile, "youtube", true)
+		moved, err = tx.LocationServiceFlag(b.Profile, "vimeo", nil)
 		return err
 	})
 	if err != nil {
@@ -251,14 +252,17 @@ func TestLocationFlagWritesAreBoundedByTenantAndProfile(t *testing.T) {
 
 	// B's own transaction flags B's two rows and the Default Rule of its first profile (the seed's, to Frankfurt), and A's stay as they were.
 	err = w.WithTenant(ctx, b.Tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
-		c, err = tx.LocationFlagsApply(b.Profile, nil)
+		if c, err = tx.LocationFlagsApply(b.Profile, nil); err != nil {
+			return err
+		}
+		moved, err = tx.LocationServiceFlag(b.Profile, "vimeo", nil)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Rules != 2 || c.Default != 1 {
-		t.Fatalf("B's own transaction changed %+v, want two rules and the Default Rule", c)
+	if c.Rules != 2 || c.Default != 1 || !moved {
+		t.Fatalf("B's own transaction changed %+v and service %v, want two rules, the Default Rule and the service", c, moved)
 	}
 	if after := r.flagMap(a.Tenant); after["rule:a-de"] || after["default:one"] {
 		t.Errorf("tenant A's rows moved with tenant B's run: %v", after)

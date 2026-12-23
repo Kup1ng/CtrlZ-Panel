@@ -1,9 +1,9 @@
 // Package domainapply is `ctrlz domain-apply` (p4-nodes 10.4): the host step that turns the requested panel and admin
 // hostnames and the chosen web certificates into what Compose and Caddy read, and then records what it did.
 //
-// It runs in a one-shot container as the database login ctrlz_domain_apply, which reads domain_settings and the active
-// panel and admin certificates (their sealed keys included) and writes only the applied_* columns. The one secret it holds
-// that no other container does is web_intake_key, which opens the sealed keys.
+// It runs in a one-shot container as the database login ctrlz_domain_apply, which reads domain_settings, the active panel
+// and admin certificates (their sealed keys included) and the chains of the active wildcards, and writes only the applied_*
+// columns. The one secret it holds that no other container does is web_intake_key, which opens the sealed panel and admin keys.
 //
 // The host script runs it twice, `domain-apply` and then `domain-apply --commit`, and renames the new .env between the two.
 // The applied_* columns are what the api's Host gate reads, so they must not move before the .env that Caddy and the
@@ -137,6 +137,9 @@ type plan struct {
 	panelHost string
 	adminHost string
 	claimHost string
+	// origin is the planned CTRLZ_VERIFY_ORIGIN. Commit records it, so the admin compares with what was written and not with a
+	// guess from the rows' history (10.3).
+	origin string
 }
 
 // wipe clears the keys the plan holds.
@@ -179,7 +182,7 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 		// One name cannot serve both dashboards: they have separate cookies, containers and certificates.
 		return nil, errors.New("the panel host and the admin host are the same name")
 	}
-	claimHost := claimHostFor(panelHost)
+	claimHost := certcheck.ClaimHost(panelHost)
 	if claimHost == adminHost || len(claimHost) > nodeadmin.MaxServedHost {
 		// The claim page's site and the admin's would be one Caddy site, which serves only the claim routes.
 		return nil, errors.New("the claim host " + claimHost + " (verify. and the panel host without its first label) is the admin host or too long")
@@ -214,11 +217,20 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 			return nil, err
 		}
 	}
+	var wildcards []certcheck.Row
+	for _, c := range certs {
+		if c.Kind == string(certcheck.Wildcard) {
+			wildcards = append(wildcards, certcheck.Row{ID: c.ID, State: "active", ChainPEM: c.ChainPEM, Revoked: c.Revoked})
+		}
+	}
+	// Only the leaf is judged: whether a wildcard's key still opens is the hub's alert, because this process holds no key that
+	// opens a wildcard's seal.
+	p.origin = certcheck.VerifyOrigin(wildcards, live, in.Now, certcheck.Options{Roots: roots})
 	p.pairs = []envPair{
 		{envPanelHost, panelHost},
 		{envAdminHost, adminHost},
 		{envClaimHost, claimHost},
-		{envVerifyOrigin, verifyOrigins(settings.DNSZone, settings.PrevDNSZone, settings.TransitionUntil, in.Now, func(zone string) bool { return zoneCovered(certs, zone, in.Now, roots) })},
+		{envVerifyOrigin, p.origin},
 	}
 	if p.envOut, err = setEnv(envText, p.pairs); err != nil {
 		p.wipe()
@@ -267,7 +279,8 @@ func Commit(ctx context.Context, in Inputs) error {
 		}
 	}
 
-	commit := store.DomainApplyCommitIn{Seen: p.settings, PanelHost: p.panelHost, AdminHost: p.adminHost}
+	// The origin is the one the check above found in the .env, so it is what web-panel starts with.
+	commit := store.DomainApplyCommitIn{Seen: p.settings, PanelHost: p.panelHost, AdminHost: p.adminHost, VerifyOrigin: p.origin}
 	// A host nobody requested and no earlier run applied came from the .env or the default. Recording it would pin it in
 	// the database, where it wins over the .env from then on, so it stays NULL and the .env keeps deciding.
 	if p.settings.PanelHost == "" && p.settings.AppliedPanelHost == "" {
@@ -281,6 +294,9 @@ func Commit(ctx context.Context, in Inputs) error {
 	}
 	if p.targets[1].inst != nil {
 		commit.AdminCert = &p.targets[1].inst.id
+	}
+	if p.targets[2].inst != nil {
+		commit.ClaimCert = &p.targets[2].inst.id
 	}
 	if err := in.Source.DomainApplyCommit(ctx, commit); err != nil {
 		if errors.Is(err, store.ErrDomainChanged) {
@@ -372,20 +388,6 @@ func choose(certs []store.DomainApplyCert, t *target, in Inputs, roots *x509.Cer
 		return nil, fmt.Errorf("the key of certificate %s does not belong to it: %w", row.ID, err)
 	}
 	return &install{id: row.ID, chain: []byte(res.ChainPEM), key: pkcs8}, nil
-}
-
-// zoneCovered says whether an active uploaded wildcard covers a zone, by the rule the hub serves nodes with (4.3: certcheck.Choose over
-// the same rows, so a chain that ended or does not verify to a public root is not a cover). It judges the leaf only; whether the
-// key still opens is the hub's alert, because this process holds no key that opens a wildcard's seal.
-func zoneCovered(certs []store.DomainApplyCert, zone string, now time.Time, roots *x509.CertPool) bool {
-	var rows []certcheck.Row
-	for _, c := range certs {
-		if c.Kind == string(certcheck.Wildcard) {
-			rows = append(rows, certcheck.Row{ID: c.ID, State: "active", ChainPEM: c.ChainPEM})
-		}
-	}
-	_, _, ok := certcheck.Choose(rows, certcheck.Wildcard, certcheck.Scope{Zones: []string{zone}}, now, certcheck.Options{Roots: roots})
-	return ok
 }
 
 // snippetName is the file Caddy imports for a host. The Caddyfile imports it by a glob with one `?`, so a missing file is

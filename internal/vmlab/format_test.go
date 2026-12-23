@@ -39,6 +39,7 @@ const (
 	fileRotation    = "rotation.tsv"
 	fileRotRefusals = "rotation-refusals.tsv"
 	fileUnbound     = "unbound.tsv"
+	fileAdminTerm   = "admin-term.tsv"
 	fileReboot      = "reboot.tsv"
 	fileRebootAfter = "reboot-after.tsv"
 	fileDoctorRC    = "doctor.rc"
@@ -65,7 +66,7 @@ var allRoles = []string{rolePanel, roleNode1, roleNode2, roleClient}
 var stepOrder = []string{
 	"boot", "canary-start", "check-fake-os", "install-panel", "install-nodes", "install-repeat", "ipv6-fetch", "l13",
 	"protocols", "listeners", "host-filter", "linux-dot", "import-kinds", "root-rotation", "upgrade-unbound",
-	"power-off-panel", "power-off-primary", "reboot", "doctor", "soak", "canary-end",
+	"power-off-panel", "power-off-primary", "reboot", "doctor", "soak", "admin-term", "canary-end",
 }
 
 // protocols are the five of "all five protocols from the client" (shared contract 5.1: plain DNS and the four encrypted

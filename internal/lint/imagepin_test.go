@@ -654,6 +654,9 @@ func TestImagePinLintCanFail(t *testing.T) {
 				"scripts/compose-smoke.sh": "bb=\"$(sed -n p deploy/compose/docker-compose.yml)\"\ndocker pull -q \"$bb\"\n",
 				// An indented wrapper, a variable that holds the -f pairs, a function with a fixed compose command that a
 				// trap calls, and the one build that says --pull=false (ci-web.sh, web-deps-stamp.sh).
+				// A function that names the subcommand itself (run_oneoff of host-compose.sh): its callers' words are a
+				// service and its command.
+				"scripts/o.sh": "one() {\n  name=x\n  docker compose -p x --env-file \"$f\" run --rm --name \"$name\" \"$@\" </dev/null &\n}\none -v \"$d:/out\" admin tool --out-file /out/otp >/dev/null\ncase \"$v\" in\n  a) one admin tool sms pending ;;\nesac\n",
 				"scripts/w.sh": "if true; then\n  files=\"-f a.yml -f b.yml\"\n  w() {\n    docker compose -p x $files \"$@\"\n  }\n  w up -d\n  cleanup() {\n    docker compose -p x $files down\n  }\n  trap cleanup EXIT\nfi\ndocker build --pull=false -q -t x .\n",
 				// An override file that repeats a pinned reference of the Compose file (imageCopyExempt).
 				"deploy/compose/e2e-offline.yml": "services:\n  cut:\n    image: " + pin("caddy", "2.10") + "\n",
@@ -831,6 +834,31 @@ func TestImagePinLintCanFail(t *testing.T) {
 		},
 		"a run that says --pull=false": func(s *imageSources) {
 			s.others["scripts/w.sh"] += "docker run --pull=false --rm \"$image\" true\n"
+		},
+		"a call of a function with a fixed compose subcommand says --pull always": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one --pull always admin true\n"
+		},
+		// IL-1: the forwarding function has no docker compose of its own, so only its call of the fixed one can be judged.
+		"a function that forwards its words to one with a fixed compose subcommand": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "two() {\n  one \"$@\"\n}\ntwo --pull always admin true\n"
+		},
+		"a script that forwards its words to a function with a fixed compose subcommand": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one \"$@\"\n"
+		},
+		"a forward of the words in braces to a function with a fixed compose subcommand": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "two() { one ${*}; }\n"
+		},
+		"a function with a fixed compose subcommand that itself says --pull always": func(s *imageSources) {
+			s.others["scripts/o.sh"] = strings.Replace(s.others["scripts/o.sh"], "run --rm", "run --pull=always --rm", 1)
+		},
+		"a function with a fixed compose subcommand that fetches": func(s *imageSources) {
+			s.others["scripts/o.sh"] = strings.Replace(s.others["scripts/o.sh"], " run --rm", " pull", 1)
+		},
+		"a function that also leaves the subcommand to its caller": func(s *imageSources) {
+			s.others["scripts/o.sh"] = "two() {\n  docker compose run --rm a\n  docker compose \"$@\"\n}\ntwo pull\n"
+		},
+		"a function whose subcommand is the caller's first word": func(s *imageSources) {
+			s.others["scripts/o.sh"] = "two() {\n  docker compose -p x \"$@\" &\n}\ntwo -v a:b pull\n"
 		},
 		"no image in the compose file": func(s *imageSources) {
 			s.compose = "services: {}\n"

@@ -180,7 +180,7 @@ function Panel({slug, categories, onClose}: {slug: string; categories: ServiceCa
   return (
     <div className="flex flex-col gap-5" data-testid={`service-panel-${s.slug}`} data-state={s.state}>
       <div className="flex items-center gap-3">
-        <ServiceLogo logo={s.logo} name={s.name_en} />
+        <ServiceLogo service={s.slug} logo={s.logo} name={s.name_en} />
         <div className="flex min-w-0 flex-col">
           <span className="text-base font-medium">{name}</span>
           <Tech className="text-muted text-sm">{s.slug}</Tech>

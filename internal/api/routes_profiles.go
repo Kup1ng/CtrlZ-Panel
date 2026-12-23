@@ -214,8 +214,15 @@ func (s *Server) ListCatalogServices(ctx context.Context, _ gen.ListCatalogServi
 // list (T-127). The options row and the endpoint refs are the caller's to read, one for a single profile and one statement
 // for the list (p2-B3-r13-2).
 func (s *Server) profileOut(p store.Profile, counts store.ProfileCounts, o store.OptionsRow, keys locationKeys, refs []store.ProfileEndpointRef) (gen.Profile, error) {
+	// A pause that has run out is not reported: nothing clears the column (only a later Disable or Enable writes it) and the node ends
+	// the pause by its own clock, so a past end would call a filtering profile disabled for good (T-401-screens-1). It is judged on
+	// the application clock, which is the one that stamped it (profiles.Disable).
+	until := p.DisabledUntil
+	if until != nil && !until.After(s.now()) {
+		until = nil
+	}
 	out := gen.Profile{Id: openapi_types.UUID(p.ID), Name: p.Name, Kind: gen.ProfileKind(p.Kind), UpdatedAt: p.UpdatedAt, CreatedAt: p.CreatedAt,
-		Locked: p.Locked, DisabledUntil: p.DisabledUntil, LockMessage: p.LockMessage, LockedAt: p.LockedAt,
+		Locked: p.Locked, DisabledUntil: until, LockMessage: p.LockMessage, LockedAt: p.LockedAt,
 		Counts:    gen.ProfileCounts{Endpoints: counts.Endpoints, Filters: counts.Filters, Services: counts.Services, Rules: counts.Rules, Options: counts.Options},
 		Endpoints: endpointRefs(refs)}
 	if o.DefaultAction == "redirect" {

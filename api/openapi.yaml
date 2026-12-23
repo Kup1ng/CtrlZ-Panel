@@ -34,7 +34,9 @@ info:
     one tenant's share of it) after its session resolved and before its body is read.
 
     An operation may also name `x-ctrlz-rate-also`: a second class, keyed by the tenant of the live session, that the
-    pipeline charges after the first (the claim routes spend the tenant's hourly claim budget, P3 spec 4.5).
+    pipeline charges after the first (the claim routes spend the tenant's hourly claim budget, P3 spec 4.5). Writes that
+    leave an audit row, can be repeated for ever and are no security action name `audit-write`, 200 a day for the tenant
+    (p1-auth 14.1). The audit rows themselves are bounded on every route, and that bound refuses nothing (p1-auth 13.2).
 
     Every operation also declares three more (P2 spec 8.1): `x-ctrlz-token`
     (`none`, `read` or `write`: what an API token may do, enforced from P3),
@@ -46,7 +48,7 @@ info:
     operation's `default` response; the HTTP status is the one of that table.
 servers:
   - url: /api/v1
-    description: Behind the Panel hostname, through the front door.
+    description: On the host name of the panel.
 tags:
   - name: health
     description: Liveness and readiness. Not versioned, not authenticated, outside the request pipeline.
@@ -54,14 +56,17 @@ tags:
     description: Sessions, login, refresh, registration and Forgot Password.
   - name: account
     description: The signed-in user's own account.
+    x-ctrlz-public-description: The plan and the limits of the account.
   - name: notifications
     description: The bell and the announcement banners.
   - name: endpoints
     description: Endpoints, their groups, schedules and clients.
   - name: profiles
     description: Profiles, their documents, the lock, and the batch jobs.
+    x-ctrlz-public-description: Profiles, their documents and their batch jobs. A locked profile can be read and copied, and a change to it is refused.
+  # The unblock requests are P4b 13.2.
   - name: block-page
-    description: The branded block page, its logo and root certificate, and the unblock requests of the account (P4b 13.2).
+    description: The branded block page, its logo and root certificate, and the unblock requests of the account.
   - name: options
     description: The options of a profile, the Default Rule among them.
   - name: filters
@@ -78,8 +83,10 @@ tags:
     description: The locations a profile may use.
   - name: authorized-ips
     description: The addresses authorized to use an Endpoint.
+  # P5.
   - name: analytics
-    description: Statistics, the Activity Log with its Real-Time stream and CSV export, the status of the pipeline behind them, Domain Test and the filter mode preview (P5).
+    description: Statistics, the Activity Log with its Real-Time stream and CSV export, the status of the pipeline behind them, Domain Test and the filter mode preview.
+    x-ctrlz-public-description: Statistics, the Activity Log with its CSV export, and the state of the statistics behind them.
   - name: public
     description: Share links and Apple profile downloads, which carry a bearer value and no session.
 # The alphabets of the string schemas below, written once so the two documents and
@@ -660,10 +667,12 @@ paths:
       summary: Set how long the raw log and the counters are kept (T-312)
       description: |
         `raw_days` is 1, 3, 7 or 30 and `aggregate_months` 1, 3, 6 or 12. A value that goes down needs `confirm: true`, and what it hides
-        stays hidden when a later change raises it again (P5 7.1); a value that goes up applies to new rows only. Errors:
+        stays hidden when a later change raises it again (P5 7.1); a value that goes up applies to new rows only. A tenant may make 200
+        writes a day of the `audit-write` class, from all its sessions together (`rate_limited` with `Retry-After`). Errors:
         `validation_failed`, `confirm_required`.
       x-ctrlz-auth: reauth
       x-ctrlz-rate: sensitive
+      x-ctrlz-rate-also: audit-write
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
@@ -733,9 +742,12 @@ paths:
       description: |
         Replaces both settings (spec P5 7.5): how many days a client and an authorized address may go unseen before the daily
         cleanup removes them, or null for off, the default. The days are 30, 60, 90, 180 or 365. A number outside 30 to 365 is 400 from the request check, another number in that range is 422 on its
-        field. The cleanup counts only the hours the hub vouches for, so a short outage removes nothing.
+        field. The cleanup counts only the hours the hub vouches for, so a short outage removes nothing. A PUT of the stored values
+        changes nothing and writes no audit row. A tenant may make 200 writes a day of the `audit-write` class, from all its sessions
+        together (`rate_limited` with `Retry-After`).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
+      x-ctrlz-rate-also: audit-write
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
@@ -772,12 +784,13 @@ paths:
     get:
       tags: [account]
       operationId: getAccountPlan
-      summary: The plan and what is used of each limit (p7-admin-ops 7.4)
+      summary: The plan and what is used of each limit
+      # p7-admin-ops 7.4. `used` is counted under row level security.
       description: |
         The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
-        (`custom`) and what is used. `used` is a count under row level security: for a limit that holds per parent (clients of an Endpoint, rules of a
-        profile) it is the largest parent, with its name in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves
-        everything in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
+        (`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name
+        in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.
+        `GET /account/limits` stays the cheap read with no counts.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -1089,8 +1102,12 @@ paths:
       tags: [account]
       operationId: renamePasskey
       summary: Rename a passkey
+      description: |
+        The name it already has changes nothing and writes no audit row. A tenant may make 200 writes a day of the `audit-write`
+        class, from all its sessions together (`rate_limited` with `Retry-After`).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
+      x-ctrlz-rate-also: audit-write
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
@@ -1222,11 +1239,11 @@ paths:
       tags: [filters]
       operationId: listCatalogFilters
       summary: The 20 Native and 12 3rd Party filters with their modes
+      # D45: the panel says the same when the filter is switched on, and the filter's explanation holds the sentence.
       description: |
-        Names in both languages, the state of each filter and, for a filter with several modes, its modes in wire order
+        Names in both languages, the state of each filter and, for a filter with several modes, its modes in their fixed order
         with the default marked. A filter with one mode lists none. New Domains does not cover names under `.ir` or
-        `.ایران`, because their registration date is not published anywhere (D45): the panel says so when the filter is
-        switched on or its mode is changed, and the same sentence is in the filter's explanation.
+        `.ایران`, because their registration date is not published anywhere.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -1260,10 +1277,11 @@ paths:
     get:
       tags: [service-categories]
       operationId: listCatalogDataSources
-      summary: Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+      summary: Where the catalogue data comes from
+      # p6-catalog 15.2, 16.3.
       description: |
         The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The
-        address is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list.
+        address is text, never a link. The answer is the same for every account and names no account, no profile and no domain of a list.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -1280,7 +1298,7 @@ paths:
     get:
       tags: [profiles]
       operationId: listProfiles
-      summary: The tenant's profiles with their counters
+      summary: The account's profiles with their counters
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -1321,8 +1339,8 @@ paths:
       operationId: importProfile
       summary: Import a profile document
       description: |
-        The body carries the file as base64, at most 4 MiB before encoding, so the handler can explain every
-        problem (`validation_failed` with JSON pointers). Above 1,000 rules the request is a job and answers 202.
+        The body carries the file as base64, at most 4 MiB before encoding, so that every problem can be explained
+        (`validation_failed` with JSON pointers). Above 1,000 rules the request is a job and answers 202.
         Errors: `validation_failed`, `idempotency_key_reused`, `job_running`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: bulk-write
@@ -1446,7 +1464,7 @@ paths:
       tags: [profiles]
       operationId: exportProfile
       summary: The profile as a document, in canonical form
-      description: 'Errors: `server_busy` when the process has no room to build the document now; the tenant may retry.'
+      description: 'Errors: `server_busy` when the server has no room to build the document now; retry.'
       x-ctrlz-auth: session
       x-ctrlz-rate: bulk-write
       x-ctrlz-token: read
@@ -1582,9 +1600,9 @@ paths:
       tags: [filters]
       operationId: listProfileFilters
       summary: The filters the profile has switched on or off
+      # D45.
       description: |
-        New Domains does not cover names under `.ir` or `.ایران`, because their registration date is not published anywhere
-        (D45). The panel shows this sentence when the filter is switched on or its mode is changed.
+        New Domains does not cover names under `.ir` or `.ایران`, because their registration date is not published anywhere.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -1748,7 +1766,7 @@ paths:
       operationId: batchProfileServices
       summary: Set or remove several services at once
       description: |
-        `op: set` upserts each slug with the given state (Choose Service Add, the group actions), `op: delete` removes
+        `op: set` writes each slug with the given state, whether or not the profile has it, and `op: delete` removes
         them. At most 2,000 slugs, so it always runs inline. Errors: `profile_locked`, `validation_failed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: bulk-write
@@ -1775,7 +1793,7 @@ paths:
       tags: [rule-folders]
       operationId: listFolders
       summary: The rule folders of the profile
-      description: 'Errors: `server_busy` when the answer is large and the tenant already holds its share of answers that clients have not read yet; retry.'
+      description: 'Errors: `server_busy` when the answer is large and the account already holds its share of answers that clients have not read yet; retry.'
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -1861,7 +1879,7 @@ paths:
       tags: [rule-folders]
       operationId: exportFolderRules
       summary: Export Rules of a folder as a rules document
-      description: 'Errors: `server_busy` when the process has no room to build the document now; the tenant may retry.'
+      description: 'Errors: `server_busy` when the server has no room to build the document now; retry.'
       x-ctrlz-auth: session
       x-ctrlz-rate: bulk-write
       x-ctrlz-token: read
@@ -1920,7 +1938,7 @@ paths:
       description: |
         `folder` is a folder id or `root`; `q` is lowered, split on dots and matched as a substring of the rule key, a
         label with a non-ASCII letter by its A-label; `sort` is `pattern`, `created` or `updated`.
-        Errors: `server_busy` when the page is large and the tenant already holds its share of answers that clients have not read yet; retry.
+        Errors: `server_busy` when the page is large and the account already holds its share of answers that clients have not read yet; retry.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2132,7 +2150,7 @@ paths:
     get:
       tags: [profiles]
       operationId: getActiveJob
-      summary: The tenant's queued or running job, if any
+      summary: The account's queued or running job, if any
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2150,7 +2168,7 @@ paths:
       tags: [profiles]
       operationId: getJob
       summary: One job
-      description: 'Errors: `server_busy` when the answer of a finished job is large and the tenant already holds its share of answers that clients have not read yet; retry.'
+      description: 'Errors: `server_busy` when the answer of a finished job is large and the account already holds its share of answers that clients have not read yet; retry.'
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2169,7 +2187,7 @@ paths:
     get:
       tags: [endpoints]
       operationId: listEndpointTypes
-      summary: The 30 Endpoint types, in the order of the seed
+      summary: The 30 Endpoint types, in their fixed order
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2187,7 +2205,8 @@ paths:
       tags: [endpoints]
       operationId: listTimezones
       summary: The time zones a schedule may use
-      description: The region zones of the Go time zone database the panel embeds, which the compiler resolves too.
+      # The region zones of the Go time zone database the panel embeds, which the compiler resolves too.
+      description: The region time zones of the IANA time zone database.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2204,7 +2223,7 @@ paths:
     get:
       tags: [endpoints]
       operationId: listEndpoints
-      summary: The tenant's Endpoints, one page
+      summary: The account's Endpoints, one page
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2293,6 +2312,10 @@ paths:
         Up to 500 ids. A delete or a change that takes a locked profile away needs its lock password in `lock_passwords`.
         Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `endpoint_held`, `destinations_lost`,
         `validation_failed`, `server_busy`.
+      x-ctrlz-public-description: |
+        Up to 500 ids. A delete or a change that would stop a locked profile from applying to a device is refused as a whole with
+        `token_not_allowed`: make it in the panel.
+        Errors: `token_not_allowed`, `endpoint_held`, `destinations_lost`, `validation_failed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2337,6 +2360,9 @@ paths:
       description: |
         Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed`
         (`needs_authorized_ip`, `same_profile`), `server_busy`.
+      x-ctrlz-public-description: |
+        A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.
+        Errors: `token_not_allowed`, `destinations_lost`, `validation_failed` (`needs_authorized_ip`, `same_profile`), `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2362,6 +2388,9 @@ paths:
       operationId: deleteEndpoint
       summary: Delete an Endpoint
       description: 'Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `endpoint_held`, `server_busy`.'
+      x-ctrlz-public-description: |
+        An Endpoint on which a locked profile applies is not deleted with a token (`token_not_allowed`): delete it in the panel.
+        Errors: `token_not_allowed`, `endpoint_held`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2409,6 +2438,10 @@ paths:
       description: |
         Every device must be set up again and every share and download link of the Endpoint ends. Errors:
         `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.
+      x-ctrlz-public-description: |
+        Every device must be set up again, and every share link and profile download link made in the panel stops working.
+        An Endpoint on which a locked profile applies is not rotated with a token (`token_not_allowed`): do it in the panel.
+        Errors: `token_not_allowed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2455,6 +2488,10 @@ paths:
         The windows are in minutes of the week, Sunday 00:00 being 0, in multiples of 30. Errors: `profile_locked`,
         `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed` (`grid`, `overlap`, `exceeded`),
         `server_busy`.
+      x-ctrlz-public-description: |
+        The windows are in minutes of the week, Sunday 00:00 being 0, in multiples of 30.
+        A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.
+        Errors: `token_not_allowed`, `destinations_lost`, `validation_failed` (`grid`, `overlap`, `exceeded`), `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2478,7 +2515,7 @@ paths:
     get:
       tags: [endpoints]
       operationId: listEndpointGroups
-      summary: The tenant's Endpoint groups
+      summary: The account's Endpoint groups
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2591,9 +2628,13 @@ paths:
       operationId: createClient
       summary: Add a custom client
       description: |
-        The label is given or derived from the alias; `default` is the hub's own. Errors: `profile_locked`,
+        The label is given or derived from the alias; `default` is reserved by the system. Errors: `profile_locked`,
         `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed` (`exists`, `reserved`,
         `max_clients_per_endpoint` exceeded), `server_busy`.
+      x-ctrlz-public-description: |
+        The label is given or derived from the alias; `default` is reserved by the system.
+        A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.
+        Errors: `token_not_allowed`, `destinations_lost`, `validation_failed` (`exists`, `reserved`, `max_clients_per_endpoint` exceeded), `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2621,6 +2662,9 @@ paths:
       description: |
         Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `destinations_lost`, `validation_failed`,
         `server_busy`.
+      x-ctrlz-public-description: |
+        A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.
+        Errors: `token_not_allowed`, `destinations_lost`, `validation_failed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2692,9 +2736,9 @@ paths:
       tags: [endpoints]
       operationId: createDdnsHost
       summary: Add a Dynamic DNS host
+      # p3-endpoints 4.5: a host never proves an address.
       description: |
-        At most five an Endpoint. A host never proves an address (spec 4.5). Errors: `validation_failed` (`invalid`, `exceeded`,
-        `exists` on `/hostname`, `max_ddns_hosts` exceeded).
+        At most five an Endpoint. Errors: `validation_failed` (`invalid`, `exceeded`, `exists` on `/hostname`, `max_ddns_hosts` exceeded).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2719,9 +2763,14 @@ paths:
       tags: [endpoints]
       operationId: deleteDdnsHost
       summary: Delete a Dynamic DNS host and the addresses it learned
+      # p3-endpoints 5.
       description: |
-        The rows the host learned go through the same rules as an authorized delete (spec 5). Errors: `validation_failed`
+        The rows the host learned go through the same rules as an authorized delete. Errors: `validation_failed`
         (`current_address`, `last_authorized`), `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.
+      x-ctrlz-public-description: |
+        The addresses the host learned are removed under the same rules as deleting an authorized address.
+        A change that would stop a locked profile from applying to a device is refused with `token_not_allowed`: make it in the panel.
+        Errors: `validation_failed` (`current_address`, `last_authorized`), `token_not_allowed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2743,7 +2792,8 @@ paths:
       tags: [authorized-ips]
       operationId: listAuthorizedIps
       summary: The authorized addresses of an Endpoint, newest first
-      description: '`is_current` marks the row that holds the address of this request: its delete is refused (spec 5 rule 1).'
+      # p3-endpoints 5 rule 1.
+      description: '`is_current` marks the row that holds the address of this request: its delete is refused.'
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2797,6 +2847,9 @@ paths:
       operationId: patchAuthorizedIp
       summary: Opt a row in or out of the automatic cleanup
       description: 'Turning it on while the Endpoint requires authorized IPs needs the lock passwords. Errors: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.'
+      x-ctrlz-public-description: |
+        Turning it on while the Endpoint requires authorized IPs and a locked profile applies on it is refused with `token_not_allowed`: do it in the panel.
+        Errors: `token_not_allowed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2826,6 +2879,11 @@ paths:
         All or none. The row that holds the address of the request, and the last row of an Endpoint that requires authorized IPs,
         are not deleted: `validation_failed` with `current_address` or `last_authorized` on the indexes of `ids`. While Require is
         on the lock passwords are needed: `profile_locked`, `invalid_credentials`, `too_many_attempts`, `server_busy`.
+      x-ctrlz-public-description: |
+        All or none. The row that holds the address of the request, and the last row of an Endpoint that requires authorized IPs,
+        are not deleted: `validation_failed` with `current_address` or `last_authorized` on the indexes of `ids`. While the Endpoint
+        requires authorized IPs and a locked profile applies on it, the request is refused with `token_not_allowed`: do it in the panel.
+        Errors: `token_not_allowed`, `validation_failed`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-token: write
@@ -2967,10 +3025,11 @@ paths:
       tags: [endpoints]
       operationId: getEndpointResolvers
       summary: The values to set a device up with
+      # P3 8.1; client labels are SC 3.1. "addresses" is the node pair of the Endpoint.
       description: |
-        The Resolver view of one Endpoint and, with `client`, of one of its clients (P3 8.1): the host, the DoH URL, the Legacy
-        DNS addresses, the bootstrap addresses and the DNS Stamps. It carries the DoH token. While no domain or no pair is set
-        `ready` is false and `reason` says which.
+        The values to set a device up with, for one Endpoint and, with `client`, for one of its clients: the host, the DoH URL, the Legacy
+        DNS addresses, the bootstrap addresses and the DNS Stamps. It carries the DoH token. While the service has no domain or no addresses
+        yet, `ready` is false and `reason` says which.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -2991,10 +3050,11 @@ paths:
       tags: [endpoints]
       operationId: getEndpointGenerator
       summary: One generated setup text
+      # The generator registry is P3 8.2; client labels are SC 3.1.
       description: |
-        The output of one generator of the registry (P3 8.2) as `text/plain`: Windows commands, a Firefox or a Chromium policy, the
-        Android Private DNS host, the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a
-        generator that is not in the registry, `setup_unavailable` while no domain or no pair is set.
+        The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,
+        the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,
+        `setup_unavailable` while the service has no domain or no addresses yet.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -3271,10 +3331,12 @@ paths:
       operationId: patchApiToken
       summary: Rename a token or change where it may be used from
       description: |
-        Needs a reauth window. Only `name` and `allowed_ips` change; an empty `allowed_ips` is anywhere. Errors:
-        `reauth_required`, `validation_failed`.
+        Needs a reauth window. Only `name` and `allowed_ips` change; an empty `allowed_ips` is anywhere. A tenant may make 200 writes a
+        day of the `audit-write` class, from all its sessions together (`rate_limited` with `Retry-After`); deleting a token is never
+        counted against it. Errors: `reauth_required`, `validation_failed`.
       x-ctrlz-auth: reauth
       x-ctrlz-rate: sensitive
+      x-ctrlz-rate-also: audit-write
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
@@ -3358,13 +3420,15 @@ paths:
     get:
       tags: [analytics]
       operationId: getAnalyticsStatus
-      summary: The state of the statistics pipeline and what the tenant may read
+      summary: Whether statistics are up to date, and what the account can read
+      # `delayed` is the hub's ingest behind. The state is read from Postgres only, so it answers while ClickHouse is down.
+      # A floor is set by a clear and by a retention decrease.
       description: |
-        `state` is `ok`, `delayed` (the hub's ingest is behind) or `unavailable` (ingest is stopped). It is read from Postgres only, so it answers
-        while ClickHouse is down. `newest_ts` is the newest time the hub has stored, absent before the first row. `retention` is the tenant's
-        raw log days and aggregate months. `floors` is what Clear Analytics hides: the tenant's own and each Endpoint's, as a time (a clear and
-        a retention decrease both set one). `levels` counts the tenant's Endpoints by analytics level. `realtime` is the Real-Time places in use and
-        the plan's maximum.
+        `state` is `ok`, `delayed` (new data is arriving late) or `unavailable` (no new data is being stored). This operation answers even while the
+        statistics themselves cannot be read. `newest_ts` is the time of the newest stored data, absent before the first row. `retention` is for how many
+        days the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each
+        Endpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the
+        most the plan allows.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -3383,10 +3447,11 @@ paths:
       tags: [analytics]
       operationId: getAnalyticsSummary
       summary: The KPIs of a range, the previous equal range beside them
+      # P5 6.4, 6.6, 8.2.
       description: |
-        The four KPI figures and the refused count of the range and of the equal range before it, the encrypted DNS share, Benign Blocks and
-        Home Country Traffic (P5 6.4, 6.6, 8.2). `from` and `to` are Unix seconds, widened to the edges of the step the answer reports. Every
-        filter is given at most once and `client_id` only with one `endpoint_id`. A `client_id` or an id that is not the tenant's is
+        The four KPI figures and the refused count of the range and of the equal range before it, the encrypted DNS share, Benign Blocks and the
+        traffic to the Home Countries that are set in the panel. `from` and `to` are Unix seconds, widened to the edges of the step the answer reports.
+        Every filter is given at most once and `client_id` only with one `endpoint_id`. A `client_id` or an id that is not in your account is
         `not_found`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: analytics-read
@@ -3463,13 +3528,14 @@ paths:
       tags: [analytics]
       operationId: getAnalyticsTop
       summary: One list of the statistics page, by one dimension
+      # Names come from Postgres under row level security, or from the catalog.
       description: |
         `by` is the dimension (`endpoint`, `client`, `category`, `filter`, `service`, `rule`, `domain`, `source_country`,
         `destination_country`, `source_network`, `destination_network`), `sort` is `desc`, `asc` or, for `endpoint` and `client`,
         `trending` (the largest growth against the previous equal period, with at least 20 queries in one of the two). `rest` is the
         count the list leaves out and `total` the count of the whole scope. An item that has no `key` is "Other domains" or "Other
-        clients" and cannot be refined. Names come from Postgres under row level security or from the catalog; an id with no name is
-        `deleted`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
+        clients" and cannot be refined. An id that no longer has a name is named `deleted`. Errors: `analytics_unavailable`,
+        `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: analytics-read
       x-ctrlz-token: read
@@ -3548,12 +3614,12 @@ paths:
       tags: [analytics]
       operationId: exportAnalyticsLogs
       summary: The Activity Log as a CSV file
+      # A heavy operation (P2 6.5): one place for each tenant.
       description: |
         The rows of `/analytics/logs` without paging, newest first, as UTF-8 with a byte order mark, quoted as RFC 4180, with times in RFC 3339 in
         the zone `tz`. At most 50,000 rows or 15 MiB; a cut export has the header `X-Ctrlz-Truncated: 1`. A text cell that begins with
-        `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe. A heavy operation (P2 6.5): one place for each tenant, and
-        10 an hour for the tenant (`rate_limited`). Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`,
-        `not_found`, `rate_limited`, `server_busy`.
+        `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe. An account runs one export at a time, and 10 an hour (`rate_limited`).
+        Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`.
       x-ctrlz-auth: session
       x-ctrlz-rate: analytics-read
       x-ctrlz-rate-also: analytics-export
@@ -3730,7 +3796,7 @@ paths:
       operationId: putBlockPage
       summary: Write the branded block page of the profile
       description: |
-        Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this tenant made by
+        Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this account made by
         `POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a
         page also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.
       x-ctrlz-auth: session
@@ -3759,7 +3825,7 @@ paths:
       summary: Upload the logo of a block page
       description: |
         `data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and
-        written again as a PNG, so no metadata and no second format survive. A tenant holds at most 20. Never a URL.
+        written again as a PNG, so no metadata and no second format survive. An account holds at most 20. Never a URL.
         Errors: `asset_invalid`, `asset_limit`.
       x-ctrlz-auth: session
       x-ctrlz-rate: bulk-write
@@ -3783,8 +3849,9 @@ paths:
     get:
       tags: [block-page]
       operationId: getAsset
-      summary: One uploaded image, as `image/png`
-      description: The bytes that `assets.Store` wrote, with `nosniff` and a private cache. Another tenant's id is `not_found`.
+      summary: One uploaded image, as a PNG file
+      # The bytes are the ones assets.Store wrote, served with nosniff and a private cache.
+      description: The image as it was stored. An id of an image that is not in your account is `not_found`.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -3801,9 +3868,10 @@ paths:
       tags: [block-page]
       operationId: getBlockCertificate
       summary: The account's block page root certificate
+      # The hub issues the certificate.
       description: |
         The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
-        branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the hub has not issued the certificate).
+        branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -3896,7 +3964,7 @@ paths:
       operationId: allowUnblockRequest
       summary: Allow the name of an unblock request
       description: |
-        Writes a Bypass rule for the name in the request's profile through the profile guard (a rule of that key becomes Bypass and
+        Writes a Bypass rule for the name into the request's profile (a rule of that key becomes Bypass and
         enabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is
         `handled` or `dismissed`), `profile_locked`, `validation_failed`.
       x-ctrlz-auth: session
@@ -3938,7 +4006,8 @@ components:
       name: client
       in: query
       required: false
-      description: A client label of the Endpoint (SC 3.1). Without it the view is the Endpoint's own.
+      # SC 3.1.
+      description: A client label of the Endpoint. Without it the view is the Endpoint's own.
       schema: {type: string, minLength: 1, maxLength: 36, pattern: '^[a-z0-9]([a-z0-9-]{0,34}[a-z0-9])?$', x-ctrlz-rowref: false}
     ShareId:
       name: sid
@@ -3974,7 +4043,9 @@ components:
       name: cursor
       in: query
       required: false
-      description: Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`. Longer than Cursor because a pattern-sort position carries the rule key (up to 347 bytes), so the longest form is 7+1+347+1+36+1+36 = 429 bytes, 572 characters.
+      # Longer than Cursor because a pattern-sort position carries the rule key (up to 347 bytes), so the longest form is
+      # 7+1+347+1+36+1+36 = 429 bytes, 572 characters.
+      description: Opaque. Take it from `next_cursor`; a value that does not decode, or an empty one, is `bad_request`.
       schema: {type: string, minLength: 1, maxLength: 600, pattern: '^[A-Za-z0-9_-]+$', x-ctrlz-rowref: true}
     Limit:
       name: limit
@@ -4003,7 +4074,7 @@ components:
       name: profile_id
       in: query
       required: false
-      description: A profile of the tenant, in either slot.
+      description: A profile of the account, in either of the two profile places of an Endpoint.
       schema: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
     AnEndpointId:
       name: endpoint_id
@@ -4030,7 +4101,8 @@ components:
       name: category
       in: query
       required: false
-      description: A traffic category of the catalog (SC 9.5).
+      # SC 9.5.
+      description: A traffic category of the catalog.
       schema: {type: integer, minimum: 0, maximum: 65535}
     AnFilter:
       name: filter
@@ -4201,7 +4273,8 @@ components:
       name: cursor
       in: query
       required: false
-      description: Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`. Longer than Cursor because the position of an alphabetical page carries the name.
+      # Longer than Cursor because the position of an alphabetical page carries the name.
+      description: Opaque. Take it from `next_cursor`; a value that does not decode, or was made for another list order, is `bad_request`.
       schema: {type: string, minLength: 1, maxLength: 600, pattern: '^[A-Za-z0-9_-]+$', x-ctrlz-rowref: true}
     GroupId:
       name: gid
@@ -4272,10 +4345,11 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Problem:
+      # The statuses and codes are spec 14.3.
       description: |
-        An error of spec 14.3. The status and `code` are the pair of that table;
-        the codes an operation can raise are in its description. `Retry-After`
-        accompanies 429 and 503 answers that have a wait.
+        The error of a call. Decide by the status and the `code`; the codes an
+        operation can raise are in its description. `Retry-After` accompanies
+        429 and 503 answers that have a wait.
       headers:
         Retry-After:
           description: Seconds to wait.
@@ -5145,7 +5219,8 @@ components:
         maintenance:
           type: object
           required: [text]
-          description: The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+          # Switched on by the admin (p7-admin-ops 8.3).
+          description: A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed.
           properties:
             text: {type: string, minLength: 1, maxLength: 300, pattern: *prose}
             until: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
@@ -5162,7 +5237,8 @@ components:
     AnalyticsCoverage:
       type: object
       required: [from, to, share, reasons]
-      description: Partial Data (P5 6.5). `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
+      # P5 6.5.
+      description: Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
       properties:
         from: {type: integer, format: int64, minimum: 0, maximum: 4102444800}
         to: {type: integer, format: int64, minimum: 0, maximum: 4102444800}
@@ -5269,7 +5345,8 @@ components:
     AnalyticsLogRow:
       type: object
       required: [ts, row_id, endpoint_id, client_id, qname, qtype, rcode, action, decision_stage, ref_kind, decision_ref, location, protocol, source_ip, source_country, source_asn, answer_country, asn, cname_chain, config_seq, catalog_version, traffic_cat, latency_us]
-      description: Every column of the raw log except the tenant, the node, the ingest sequence and the two TTL columns, and the names. `client_id` is the hash of the client's label, which `client_label` resolves.
+      # Every column of the raw log except the tenant, the node, the ingest sequence and the two TTL columns, and the names.
+      description: One query of the Activity Log. `client_id` is a hash of the client's label, and `client_label` is the label itself.
       properties:
         ts: {type: integer, format: int64, minimum: 0, maximum: 4102444800}
         row_id: {type: string, maxLength: 20, pattern: '^[0-9]{1,20}$', description: A 64 bit number, a string so a browser does not round it.}
@@ -5548,7 +5625,7 @@ components:
     DocumentUpload:
       type: object
       additionalProperties: false
-      description: The file as base64, at most 4 MiB before encoding. The handler checks it, so every problem is explained.
+      description: The file as base64, at most 4 MiB before encoding. It is checked on upload, so every problem is explained.
       required: [document]
       properties:
         document: {type: string, minLength: 1, maxLength: 5592420, pattern: '^[A-Za-z0-9+/]*={0,2}$', x-ctrlz-rowref: false}
@@ -5602,7 +5679,8 @@ components:
       properties:
         catalog_published:
           type: boolean
-          description: False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+          # D99: no node holds a filter table until the operator publishes the catalogue.
+          description: False while the service has no published catalogue yet. The filter settings are saved, and act on DNS once it is published. The value is the same for every account.
         filters:
           type: array
           maxItems: 1000
@@ -5630,7 +5708,8 @@ components:
       properties:
         catalog_published:
           type: boolean
-          description: False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+          # D99: no node holds a service table until the operator publishes the catalogue.
+          description: False while the service has no published catalogue yet. The service settings are saved, and act on DNS once it is published. The value is the same for every account.
         services:
           type: array
           maxItems: 5000
@@ -6057,7 +6136,8 @@ components:
     RulesDocumentRule:
       type: object
       additionalProperties: false
-      description: A rule of a rules document (spec 6.3), the rule item of a profile document without `folder`, since every rule goes into the folder of the path.
+      # p2-profiles 6.3.
+      description: A rule of a rules document, the rule item of a profile document without `folder`, since every rule goes into the folder of the path.
       required: [pattern, action]
       properties:
         pattern: {type: string, minLength: 1, maxLength: 260, pattern: *nametext}
@@ -6090,12 +6170,13 @@ components:
         cname_flattening: {type: boolean}
         safe_search: {type: boolean}
         restricted_youtube: {type: boolean}
+    # p2-profiles 6.1 and 5; block_page is P4b 10.5.
     ProfileDocument:
       type: object
       additionalProperties: false
       description: |
-        Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is
-        named by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document
+        Profile document, version 2 (a version 1 file is read and has no `block_page`). The content of a profile and nothing of its identity. A location is
+        named by its key, a folder by a `ref` local to the document. The type of a profile is such a document
         without `name`.
       required: [format, version, kind]
       properties:
@@ -6124,7 +6205,8 @@ components:
     RulesDocument:
       type: object
       additionalProperties: false
-      description: Rules document, version 1 (spec 6.3), the file of Export Rules and Upload Folder.
+      # p2-profiles 6.3.
+      description: Rules document, version 1, the file of Export Rules and Upload Folder.
       required: [format, version, rules]
       properties:
         format: {type: string, maxLength: 32, pattern: '^[a-z][a-z-]*$'}
@@ -6235,10 +6317,15 @@ components:
         password: {type: string, maxLength: 2048, pattern: *prose, x-ctrlz-rowref: false}
     LockPasswords:
       type: array
-      description: The lock password of every locked profile the change takes away from an identity (spec 3.3). At most 8.
+      # p3-endpoints 3.3. A token never presents one, so the public document drops every member of this schema.
+      x-ctrlz-session-only: true
+      description: The lock password of every locked profile the change takes away from an identity. At most 8.
       maxItems: 8
       items: {$ref: "#/components/schemas/LockPassword"}
     LockPasswordsBody:
+      # For a token the body has no member left, and the public document names it for what it then is.
+      x-ctrlz-public-name: EmptyBody
+      x-ctrlz-public-description: No members. Send an empty object, `{}`.
       type: object
       additionalProperties: false
       properties:
@@ -6853,7 +6940,8 @@ components:
     DocBlockPage:
       type: object
       additionalProperties: false
-      description: The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.
+      # P4b 10.5.
+      description: The block page of a profile document, version 2. `logo` is the image as base64, written again as a PNG on import.
       required: [unblock_mode]
       properties:
         title: {type: string, minLength: 1, maxLength: 120, pattern: *nameprose}

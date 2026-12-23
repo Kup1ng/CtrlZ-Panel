@@ -439,7 +439,7 @@ export interface paths {
          *     Melipayamak. Only their shape is checked here; a real check is the test
          *     send. They are sealed at once and never returned. They are saved as PENDING
          *     and carry no code until the owner confirms them at the server console with
-         *     `ctrlz-admin sms confirm`; the active credentials keep serving meanwhile,
+         *     `sudo ctrlz admin sms confirm`; the active credentials keep serving meanwhile,
          *     and the response row shows `pending_confirmation: true`. The response to the
          *     PUT that staged them, and only that response, carries `pending_fingerprint`,
          *     which the console needs. A gateway with a pair that waits refuses a second
@@ -3129,7 +3129,7 @@ export interface components {
             /** @enum {string} */
             role: "primary" | "fallback" | "disabled";
             configured: boolean;
-            /** @description New credentials were saved and wait for the owner's confirmation at the console (`ctrlz-admin sms confirm`). They carry no code until then; `configured` and `hint` describe the active credentials. */
+            /** @description New credentials were saved and wait for the owner's confirmation at the console (`sudo ctrlz admin sms confirm`). They carry no code until then; `configured` and `hint` describe the active credentials. */
             pending_confirmation?: boolean;
             /** @description Names the pair that this PUT staged. Present only in the response to the PUT that staged credentials, never in a listing. The console's confirmation needs it, so only the session that staged a pair can have it confirmed; it reveals nothing of the credentials. */
             pending_fingerprint?: string;

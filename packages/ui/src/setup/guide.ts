@@ -40,9 +40,11 @@ export function valueOf(view: ResolverView, key: ValueKey): string | undefined {
     case "resolved_conf":
       // The primary first (SC 8a.8), each with the host name for the certificate check, and DNSOverTLS=yes: never "opportunistic". `Domains=~.` is
       // what makes these servers the ones for every name: without it systemd-resolved asks them in parallel with the servers a link (DHCP) gives,
-      // and a network resolver that speaks DoT would still answer.
+      // and a network resolver that speaks DoT would still answer. The empty `DNS=` and `FallbackDNS=` are the lines the client script writes too:
+      // `DNS=` adds to the list that resolved.conf and earlier drop-ins built, so without the empty one first their servers stay beside ours, and
+      // without the empty `FallbackDNS=` the fallback servers the distribution built in stay configured.
       if (!dns1 || !dns2 || !view.host) return undefined;
-      return `[Resolve]\nDNS=${dns1}#${view.host} ${dns2}#${view.host}\nDomains=~.\nDNSOverTLS=yes\n`;
+      return `[Resolve]\nDNS=\nDNS=${dns1}#${view.host} ${dns2}#${view.host}\nFallbackDNS=\nDomains=~.\nDNSOverTLS=yes\n`;
   }
 }
 

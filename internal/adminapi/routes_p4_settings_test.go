@@ -703,16 +703,13 @@ func TestPasskeyInProductionNeedsAnAppliedPublicPanelCert(t *testing.T) {
 	b.callOn(prod, adminHost, "PUT", "/settings/webauthn", map[string]any{"rp_id": "example.ir", "enabled": false}).want(200, "")
 }
 
-// TestApplyPendingFollowsTheWildcardRows (V1 r2-1, r2-3): CTRLZ_VERIFY_ORIGIN lists a zone only while an active uploaded wildcard
-// covers it, so an upload or a retirement after an apply leaves the origin stale until the next run. The page must say so. The
-// run is simulated by what the apply step ends with, applied_at = now().
+// TestApplyPendingFollowsTheWildcardRows (V1 r2-1, r2-3): CTRLZ_VERIFY_ORIGIN lists a zone only while an active wildcard covers
+// it, so an upload or a retirement after an apply leaves the origin stale until the next run. The page must say so.
 func TestApplyPendingFollowsTheWildcardRows(t *testing.T) {
 	r := newIntakeRig(t)
 	b, _ := r.admin(t)
 	b.put("/settings/domain", map[string]any{"dns_zone": "dns.example.ir", "panel_host": "panel.example.ir", "admin_host": "admin.example.ir"}).want(200, "")
-	applied := func() {
-		r.env.Exec(t, `UPDATE ctrlz.domain_settings SET applied_panel_host = panel_host, applied_admin_host = admin_host, applied_at = now()`)
-	}
+	applied := r.hostApply(t)
 	pending := func() bool {
 		var v struct {
 			ApplyPending bool `json:"apply_pending"`
@@ -745,24 +742,24 @@ func TestApplyPendingFollowsTheWildcardRows(t *testing.T) {
 	}
 	// No live zone, no origin: a wildcard row changes nothing.
 	r.env.Exec(t, `UPDATE ctrlz.domain_settings SET dns_zone = NULL, changed_at = NULL`)
-	r.env.Exec(t, `UPDATE ctrlz.certificates SET updated_at = now() WHERE kind = 'wildcard'`)
+	r.env.Exec(t, `UPDATE ctrlz.certificates SET state = 'active' WHERE kind = 'wildcard'`)
 	if pending() {
 		t.Fatal("with no zone the origin is empty whatever the wildcard rows do")
 	}
 }
 
-// TestApplyPendingFollowsTheOtherTriggers (VL-r1-1, VL-r1-3): the branches of the rule that the upload and the retirement of a
-// wildcard do not reach. Each case moves exactly one clock past the last apply while every other clock stays before it, so a
-// condition that is dropped, or turned into a constant, fails one of them. The touch trigger would move updated_at on every
-// UPDATE below and hide the window branches, so the certificate triggers are off while the clocks are set by hand.
+// TestApplyPendingFollowsTheOtherTriggers (VL-r1-1, VL-r1-3): the causes of the flag that an upload and a retirement do not
+// reach. Each case sets the value the last apply recorded and then moves one thing, so a condition that is dropped, or turned
+// into a constant, fails one of them. A chain's dates are those of its leaf, so a certificate that ran out is a chain that did.
 func TestApplyPendingFollowsTheOtherTriggers(t *testing.T) {
 	r := newIntakeRig(t)
 	b, _ := r.admin(t)
 	b.put("/settings/domain", map[string]any{"dns_zone": "dns.example.ir", "panel_host": "panel.example.ir", "admin_host": "admin.example.ir"}).want(200, "")
-	chain, key := r.ca.leaf(t, 60*24*time.Hour, "dns.example.ir", "*.dns.example.ir", "*.verify.dns.example.ir")
+	zone := []string{"dns.example.ir", "*.dns.example.ir", "*.verify.dns.example.ir"}
+	chain, key := r.ca.leaf(t, 60*24*time.Hour, zone...)
+	ended, _ := r.ca.leaf(t, -30*time.Minute, zone...)
 	b.post("/certificates", certBody("wildcard", chain, key)).want(201, "")
-	r.env.Exec(t, `ALTER TABLE ctrlz.certificates DISABLE TRIGGER USER`)
-	t.Cleanup(func() { r.env.Exec(t, `ALTER TABLE ctrlz.certificates ENABLE TRIGGER USER`) })
+	const covered, none = "https://*.verify.dns.example.ir", ""
 	pending := func() bool {
 		var v struct {
 			ApplyPending bool `json:"apply_pending"`
@@ -770,42 +767,52 @@ func TestApplyPendingFollowsTheOtherTriggers(t *testing.T) {
 		b.get("/settings/domain").want(200, "").json(&v)
 		return v.ApplyPending
 	}
-	// quiet is the state right after an apply: it ran 30 minutes ago, and everything it could have seen is older.
-	quiet := func() {
-		r.env.Exec(t, `UPDATE ctrlz.domain_settings SET applied_panel_host = panel_host, applied_admin_host = admin_host,
-			applied_at = now() - interval '30 minutes', changed_at = now() - interval '1 hour', prev_dns_zone = NULL, transition_until = NULL`)
-		r.env.Exec(t, `UPDATE ctrlz.certificates SET state = 'active', updated_at = now() - interval '1 hour',
-			not_before = now() - interval '2 days', not_after = now() + interval '60 days' WHERE kind = 'wildcard'`)
+	// quiet is the state right after an apply that ran 30 minutes ago and wrote origin, with the chain that gave it.
+	quiet := func(origin string) {
+		pem := chain
+		if origin == none {
+			pem = ended
+		}
+		r.env.Exec(t, `UPDATE ctrlz.certificates SET state = 'active', chain_pem = $1 WHERE kind = 'wildcard'`, pem)
+		r.env.Exec(t, `UPDATE ctrlz.domain_settings SET dns_zone = 'dns.example.ir', applied_panel_host = panel_host, applied_admin_host = admin_host,
+			applied_verify_origin = NULLIF($1, ''), applied_at = now() - interval '30 minutes', changed_at = now() - interval '1 hour',
+			prev_dns_zone = NULL, transition_until = NULL`, origin)
 	}
-	check := func(name, change string, want bool) {
+	check := func(name, origin, change string, want bool, args ...any) {
 		t.Helper()
-		quiet()
+		quiet(origin)
 		if pending() {
 			t.Fatalf("%s: the quiet state is already pending, so the case proves nothing", name)
 		}
-		r.env.Exec(t, change)
+		r.env.Exec(t, change, args...)
 		if got := pending(); got != want {
 			t.Errorf("%s: apply_pending is %v, want %v", name, got, want)
 		}
 	}
 	// changed_at: a zone change made after the apply, and one the apply has seen.
-	check("a zone change after the apply", `UPDATE ctrlz.domain_settings SET changed_at = applied_at + interval '1 second'`, true)
-	check("a zone change before the apply", `UPDATE ctrlz.domain_settings SET changed_at = applied_at - interval '1 second'`, false)
-	// A wildcard whose chain ended after the apply: the origin dropped the zone when it did, and no row was written.
-	check("a wildcard that ended after the apply", `UPDATE ctrlz.certificates SET not_after = now() - interval '10 minutes' WHERE kind = 'wildcard'`, true)
-	check("a wildcard that ended before the apply", `UPDATE ctrlz.certificates SET not_after = now() - interval '1 hour' WHERE kind = 'wildcard'`, false)
-	check("a wildcard that began after the apply", `UPDATE ctrlz.certificates SET not_before = now() - interval '10 minutes' WHERE kind = 'wildcard'`, true)
-	check("a wildcard that has not begun yet", `UPDATE ctrlz.certificates SET not_before = now() + interval '1 hour' WHERE kind = 'wildcard'`, false)
+	check("a zone change after the apply", covered, `UPDATE ctrlz.domain_settings SET changed_at = applied_at + interval '1 second'`, true)
+	check("a zone change before the apply", covered, `UPDATE ctrlz.domain_settings SET changed_at = applied_at - interval '1 second'`, false)
+	// The chain ran out after the apply: the origin drops the zone and no row says so.
+	check("a wildcard that ran out after the apply", covered, `UPDATE ctrlz.certificates SET chain_pem = $1 WHERE kind = 'wildcard'`, true, ended)
+	// The reverse: a chain that covers where the apply wrote nothing.
+	check("a wildcard the apply did not list", none, `UPDATE ctrlz.certificates SET chain_pem = $1 WHERE kind = 'wildcard'`, true, chain)
 	// The previous zone leaves the origin when its transition ends, whatever the rows did (VL-r1-3).
 	moved := `UPDATE ctrlz.domain_settings SET dns_zone = 'dns.new.ir', prev_dns_zone = 'dns.example.ir', transition_until = `
-	check("a transition that ended after the apply", moved+`now() - interval '10 minutes'`, true)
-	check("a transition that ended before the apply", moved+`now() - interval '1 hour'`, false)
-	check("a transition that still runs", moved+`now() + interval '1 hour'`, false)
-	// Never applied: every wildcard row counts, and with none there is nothing to say.
-	never := `UPDATE ctrlz.domain_settings SET applied_at = NULL, changed_at = NULL`
-	check("never applied, with a wildcard row", never, true)
-	quiet()
-	r.env.Exec(t, never)
+	check("a transition that ended after the apply", covered, moved+`now() - interval '10 minutes'`, true)
+	check("a transition that still runs", covered, moved+`now() + interval '1 hour'`, false)
+	// Ended before the apply, which therefore wrote no origin, while the old zone's chain is still valid: listing the previous
+	// zone after its transition would compute one.
+	quiet(covered)
+	r.env.Exec(t, moved+`now() - interval '1 hour', applied_verify_origin = NULL`)
+	if pending() {
+		t.Error("a transition that ended before the apply: the old zone is listed again")
+	}
+	// Never applied: nothing was written, so a covering wildcard is pending, and with none there is nothing to say.
+	quiet(covered)
+	r.env.Exec(t, `UPDATE ctrlz.domain_settings SET applied_at = NULL, changed_at = NULL, applied_verify_origin = NULL`)
+	if !pending() {
+		t.Error("never applied, with a covering wildcard: a run would write its origin, so it is pending")
+	}
 	r.env.Exec(t, `DELETE FROM ctrlz.certificates WHERE kind = 'wildcard'`)
 	if pending() {
 		t.Error("never applied, with no wildcard row: nothing changes the origin, so nothing is pending")

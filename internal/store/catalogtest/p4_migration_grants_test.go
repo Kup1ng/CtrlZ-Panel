@@ -170,6 +170,8 @@ func TestP4EnrolmentRecordIsFrozen(t *testing.T) {
 	}
 	want(t, "the worker reads the token hash", h.seq("worker", nil, `SELECT token_hash FROM ctrlz.node_enrollments`), "42501")
 	want(t, "the worker reads the certificate and the node", h.seq("worker", nil, `SELECT id, state, expires_at, enrolled_at, node_id, cert_der FROM ctrlz.node_enrollments`), "")
+	// The writer of the host firewall's node file (p6-ops 9.5, 0180) reads where a token is bound and where a host enrolled from.
+	want(t, "the worker reads the two sources", h.seq("worker", nil, `SELECT bound_ip, enrolled_from FROM ctrlz.node_enrollments`), "")
 	want(t, "the worker reads the record", h.seq("worker", nil, `SELECT hostname FROM ctrlz.node_enrollments`), "42501")
 	want(t, "the worker sweeps", h.seq("worker", nil, `DELETE FROM ctrlz.node_enrollments WHERE state = 'expired' AND expires_at < now() - interval '7 days'`), "")
 	want(t, "the worker writes the node", h.seq("worker", nil, `UPDATE ctrlz.node_enrollments SET node_id = NULL`), "42501")
@@ -214,14 +216,19 @@ func TestP4CertificatePolicies(t *testing.T) {
 			t.Errorf("%s sees %q, want %q", role, got, w)
 		}
 	}
-	// The sealed key: the hub reads it for the rows it serves, the apply step for the two web certificates and the wildcard (0104: it reads the rows for their names, and holds no key that opens a wildcard seal), nobody else.
-	for role, w := range map[string]int{"hub": 3, "domain_apply": 3} {
-		got, code := h.texts(role, nil, `SELECT count(wrapped_key_ct)::text FROM ctrlz.certificates`)
-		if code != "" || got[0] != fmt.Sprint(w) {
-			t.Errorf("%s reads %v (%q) sealed keys, want %d", role, got, code, w)
+	// The sealed key: the hub reads it for the rows it serves, the apply step the two web certificates' through web_key_ct (0186: it
+	// reads the wildcard rows for their names, and can read no wildcard key), nobody else.
+	for role, w := range map[string]struct {
+		col string
+		n   int
+	}{"hub": {"wrapped_key_ct", 3}, "domain_apply": {"web_key_ct", 2}} {
+		got, code := h.texts(role, nil, `SELECT count(`+w.col+`)::text FROM ctrlz.certificates`)
+		if code != "" || got[0] != fmt.Sprint(w.n) {
+			t.Errorf("%s reads %v (%q) sealed keys, want %d", role, got, code, w.n)
 		}
 	}
-	for _, role := range []string{"admin", "worker", "tenant"} {
+	want(t, "the hub reads the web copy of the key", h.seq("hub", nil, `SELECT web_key_ct FROM ctrlz.certificates`), "42501")
+	for _, role := range []string{"admin", "worker", "tenant", "domain_apply"} {
 		want(t, role+" reads the sealed key", h.seq(role, nil, `SELECT wrapped_key_ct FROM ctrlz.certificates`), "42501")
 	}
 	// 0117: the tenant reads the chain and the names of the rows its policy shows, the zone CA rows, whose chain is public (the Linux script, 9.9).
@@ -294,14 +301,18 @@ func TestP4DomainSettings(t *testing.T) {
 	want(t, "an applied certificate that does not exist", h.seq("", nil, set("applied_panel_cert_id", `gen_random_uuid()`)), "23503")
 	// The admin writes the request and its stamp; the apply step writes what is served.
 	want(t, "the admin changes the zone", h.seq("admin", nil, `UPDATE ctrlz.domain_settings SET dns_zone = 'dns.example.test', prev_dns_zone = 'dns.old.test', transition_until = now(), changed_at = now(), panel_host = 'p.example.test', admin_host = 'a.example.test'`), "")
-	for _, col := range []string{"applied_panel_host", "applied_admin_host", "applied_at"} {
+	for _, col := range []string{"applied_panel_host", "applied_admin_host", "applied_at", "applied_verify_origin"} {
 		val := `now()`
-		if strings.HasSuffix(col, "host") {
+		if strings.HasSuffix(col, "host") || strings.HasSuffix(col, "origin") {
 			val = `'x.example.test'`
 		}
 		want(t, "the admin writes "+col, h.seq("admin", nil, set(col, val)), "42501")
 	}
 	want(t, "the apply step writes the served hosts", h.seq("domain_apply", nil, `UPDATE ctrlz.domain_settings SET applied_panel_host = 'p.example.test', applied_admin_host = 'a.example.test', applied_at = now()`), "")
+	want(t, "the apply step writes the origin", h.seq("domain_apply", nil, set("applied_verify_origin", `'https://*.verify.dns.example.test'`)), "")
+	want(t, "the admin writes applied_claim_cert_id", h.seq("admin", nil, set("applied_claim_cert_id", `NULL`)), "42501")
+	want(t, "the apply step writes the claim certificate", h.seq("domain_apply", nil, set("applied_claim_cert_id", `NULL`)), "")
+	want(t, "an origin longer than two zones", h.seq("domain_apply", nil, set("applied_verify_origin", `repeat('a', 601)`)), "23514")
 	for _, col := range []string{"dns_zone", "panel_host", "admin_host", "prev_dns_zone", "changed_at"} {
 		val := `'dns.x.test'`
 		switch col {

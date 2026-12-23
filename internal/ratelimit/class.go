@@ -75,6 +75,11 @@ const ClaimLinkTenant = "claim-link-tenant"
 // stored rows the way a link id is: the table takes one row per request and the in-process bucket still bounds each instance.
 const Feedback = "feedback"
 
+// AuditWrite is the day budget of a tenant for the writes that leave an audit row and can be repeated for ever (p1-auth 14.1): 200 a
+// day from all its sessions together, charged by the pipeline after the operation's own class (x-ctrlz-rate-also). No security action
+// names it, so a stolen session cannot spend it and then keep the owner from shutting the thief out.
+const AuditWrite = "audit-write"
+
 // AnalyticsExport is the hourly budget of a tenant for the CSV export of the Activity Log (p5-analytics 8.1): 10 an hour, from any of
 // its sessions, charged by the pipeline after the operation's own class (x-ctrlz-rate-also). AnalyticsRead and RealtimeOpen are the
 // classes of the routes themselves.
@@ -100,7 +105,7 @@ const DomainTest = "domain-test"
 // lookup, and no operation names it as its rate class.
 func ChargedByThePipeline(name string) bool {
 	switch name {
-	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, ClaimLinkTenant, Feedback, AnalyticsExport, AnalyticsClear, FilterPreview, DomainTest, LinkCreate, PageCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
+	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, ClaimLinkTenant, Feedback, AuditWrite, AnalyticsExport, AnalyticsClear, FilterPreview, DomainTest, LinkCreate, PageCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
 		return true
 	}
 	return false

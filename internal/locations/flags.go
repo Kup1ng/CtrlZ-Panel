@@ -36,20 +36,9 @@ func Recompute(tx store.Tx, snap Snapshot, profile uuid.UUID) (FlagResult, error
 		return r, err
 	}
 	for _, s := range svcs {
-		set := ForService(allowed, s.Regions)
-		want := len(set) == 0
-		if s.Kind == "location" {
-			want = true
-			for _, id := range snap.IDs(set) {
-				if id == s.Location {
-					want = false
-				}
-			}
-		}
-		if s.Unavailable == want {
-			continue
-		}
-		ok, err := tx.LocationServiceFlag(profile, s.Slug, want)
+		// Only what the service may use is computed here; whether its destination is among it is judged by the write itself,
+		// on the row as it is then (store/locflags.go).
+		ok, err := tx.LocationServiceFlag(profile, s.Slug, snap.IDs(ForService(allowed, s.Regions)))
 		if err != nil {
 			return r, err
 		}

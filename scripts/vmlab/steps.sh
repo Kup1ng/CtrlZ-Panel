@@ -97,7 +97,8 @@ EOF
   state_set root_hash "$ph"
   vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
   vm_put panel "$REL/root.json" "$RD/root.json"
-  # 3. the install, with the first admin's name on standard input (ctrlz-admin bootstrap asks for it).
+  # 3. the install, with the first admin's name on standard input: the prompt path of --admin-username (10.10.1). The repeat runs below give it with
+  # the flag, so both ways of giving the name are run by the lab.
   rc=0
   vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' || rc=$?
 printf '%s\n' "$7" | sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install \
@@ -213,9 +214,9 @@ step_install_repeat() {
   local sha ph rc
   sha=$(host_sha); ph=$(state_get root_hash)
   # A run killed in the middle: the install of the same release is started and ended with SIGKILL after 20 s.
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" <<'EOF' || true
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' || true
 sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
-  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small "$1/panel.ctrlz" </dev/null >/dev/null 2>&1 &
+  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null >/dev/null 2>&1 &
 pid=$!
 sleep 20
 kill -9 "$pid" 2>/dev/null
@@ -223,9 +224,9 @@ pkill -9 -f 'ctrlz-host install' 2>/dev/null
 exit 0
 EOF
   rc=0
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" <<'EOF' >&2 || rc=$?
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' >&2 || rc=$?
 sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
-  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small "$1/panel.ctrlz" </dev/null
+  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
 EOF
   printf 'killed-run\t%s\t%s\n' "$rc" "$(panel_healthy)" | out_append install/repeat.tsv
   # A stopped service: the worker is stopped, and the install must bring it back.
@@ -233,9 +234,9 @@ EOF
 for c in $(docker ps --format '{{.Names}}' | grep -i worker); do docker stop "$c"; done
 EOF
   rc=0
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" <<'EOF' >&2 || rc=$?
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' >&2 || rc=$?
 sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
-  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small "$1/panel.ctrlz" </dev/null
+  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
 EOF
   # grep -c ends 1 when it counts none, which is an answer here and not a failure of the step.
   local up h=0
@@ -400,7 +401,7 @@ step_linux_dot() {
   ok=ok; vm client "resolvectl query --legend=no x$RANDOM.verify.$ZONE >/dev/null 2>&1 || test \$? -le 1" || ok=fail
   # FIRST-RUN: the verify name answers a TXT and an address; the script's own Verify (a part of install) is the stronger check.
   printf 'verify\t%s\n' "$ok" | out_append linux-dot.tsv
-  ok=ok; vm client "sudo sh $RD/ctrlz-linux.sh uninstall && ! test -e /etc/systemd/resolved.conf.d/90-ctrlz.conf" >&2 || ok=fail
+  ok=ok; vm client "sudo sh $RD/ctrlz-linux.sh uninstall && ! test -e /etc/systemd/resolved.conf.d/zz-ctrlz.conf" >&2 || ok=fail
   printf 'uninstall\t%s\n' "$ok" | out_append linux-dot.tsv
   vm client "shred -u $RD/code.txt" || true
 }
@@ -702,6 +703,35 @@ EOF
 record_alerts() {
   admin_relogin
   api_ok GET /alerts | jq -r '[.items[]? | select(.resolved_at == null)] | group_by(.kind)[] | "\(.[0].kind)\t\(length)"' | out_put alerts.tsv
+}
+
+# ---- a stopped reset ---------------------------------------------------------------------------------------------------------------
+# p7-admin-ops 10.10.8 (AVS3-1): a `kill -TERM` of a running `ctrlz admin reset-password` from another process leaves no one-off admin
+# container, no password file and no run directory. It runs after the soak because a reset that reached its commit ends the lab admin's
+# password, and nothing after it signs in. The row is: case, whether the one-off was seen up, the tool's exit code, one-off containers
+# left, password files newer than the start, run directories left.
+step_admin_term() {
+  vms panel "$ADMIN_USER" <<'EOF' | out_put admin-term.tsv
+ids() { docker ps "$@" --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True; }
+mark=$(mktemp)
+/usr/local/sbin/ctrlz admin reset-password --user "$1" >&2 &
+pid=$!
+seen=0
+i=0
+while [ "$i" -lt 600 ] && kill -0 "$pid" 2>/dev/null; do
+  if [ -n "$(ids -q)" ]; then seen=1; break; fi
+  sleep 0.1
+  i=$((i + 1))
+done
+kill -TERM "$pid" 2>/dev/null
+rc=0
+wait "$pid" || rc=$?
+left=$(ids -aq | wc -l)
+files=$(find /run/ctrlz/admin-otp -type f -newer "$mark" 2>/dev/null | wc -l)
+dirs=$(find /run -maxdepth 1 -name 'ctrlz-otp.*' 2>/dev/null | wc -l)
+rm -f "$mark"
+printf 'reset-term\t%s\t%s\t%s\t%s\t%s\n' "$seen" "$rc" "$left" "$files" "$dirs"
+EOF
 }
 
 # ---- the soak ----------------------------------------------------------------------------------------------------------------------

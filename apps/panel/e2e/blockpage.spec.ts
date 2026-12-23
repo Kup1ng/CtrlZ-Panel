@@ -125,3 +125,65 @@ for (const {lang, dir} of LANGS) {
     });
   });
 }
+
+// WEB-1. A name that starts like a site the owner trusts and ends under another. Without a hyphen it has no place where a browser would break it
+// by itself. The first is too long for a row, the second is not.
+const LONG_LOOKALIKE = "www.khanacademy.org.math.lessons.grade7.chapter3.fractions.unit2.exercises.worksheet.answers.blockedsite.example";
+const LOOKALIKE = "www.khanacademy.org.mathlessons.blockedsite.example";
+
+/** True when the element is on the screen and no box above it that clips or scrolls cuts it at either side. */
+const uncut = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 || r.left < -0.5 || r.right > window.innerWidth + 0.5) return false;
+  for (let p: Element | null = el; p; p = p.parentElement) {
+    if (getComputedStyle(p).overflowX === "visible") continue;
+    const box = p.getBoundingClientRect();
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) return false;
+  }
+  return true;
+};
+
+for (const {lang, dir} of LANGS) {
+  test.describe(`${lang} (${dir}): the end of a requested name`, () => {
+    for (const width of [360, 768, 1280]) {
+      // Catches: `truncate` back on the row's title or on the name, a name that overflows its row, and Allow of a long name on one press.
+      test(`is on the screen at ${width}px, and a long name is allowed only after it is shown whole`, async ({page, context, baseURL}) => {
+        await page.setViewportSize({width, height: 900});
+        const mock = await openProfiles(context, baseURL, {rules: 50});
+        const renamed: Record<string, string> = {"news.example": LONG_LOOKALIKE, "video.example": LOOKALIKE};
+        mock.screens.unblock = mock.screens.unblock.map((r) => ({...r, qname: renamed[r.qname] ?? r.qname}));
+        await page.goto(`/${lang}/unblock-requests`);
+        const list = page.getByRole("list", {name: rules(lang, "unblock.title")});
+
+        const ends = list.locator("[data-name-end]");
+        await expect(ends).toHaveCount(2);
+        for (const end of await ends.all()) {
+          await expect(end).toHaveText("blockedsite.example");
+          await expect(end).toHaveCSS("direction", "ltr");
+          expect(await end.evaluate(uncut)).toBe(true);
+        }
+
+        // The long one has lost its start and not its end; the whole of it is the name of the press, and the press shows it.
+        const more = list.getByRole("button", {name: `${rules(lang, "unblock.wholeName")}: ${LONG_LOOKALIKE}`});
+        await expect(more).toHaveAttribute("aria-expanded", "false");
+        await expect(more).not.toContainText("khanacademy");
+        await more.click();
+        const less = list.getByRole("button", {name: `${rules(lang, "unblock.shortenName")}: ${LONG_LOOKALIKE}`});
+        await expect(less).toHaveAttribute("aria-expanded", "true");
+        await expect(less).toContainText(LONG_LOOKALIKE);
+        expect(await less.locator("[data-name-end]").evaluate(uncut)).toBe(true);
+
+        // Allow asks first, with the whole name, and nothing is allowed until the answer.
+        const status = () => mock.screens.unblock.find((r) => r.qname === LONG_LOOKALIKE)?.status;
+        const before = status();
+        await page.getByRole("button", {name: `${rules(lang, "unblock.allow")}: ${LONG_LOOKALIKE}`}).click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(confirm).toContainText(LONG_LOOKALIKE);
+        expect(await confirm.locator("[data-name-end]").evaluate(uncut)).toBe(true);
+        expect(status()).toBe(before);
+        await confirm.getByRole("button", {name: rules(lang, "unblock.allow"), exact: true}).click();
+        await expect.poll(status).toBe("handled");
+      });
+    }
+  });
+}

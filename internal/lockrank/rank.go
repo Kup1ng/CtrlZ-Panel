@@ -95,6 +95,14 @@ const (
 	// goes on to lock an outbox row, so putting it after the outboxes costs the existing writers nothing.
 	RankErasure Rank = 730
 
+	// RankAnnouncement: announcements, above account_erasures. The purge of an account deletes the announcements written to it in the
+	// transaction that stamps the erasure (p7-admin-ops 5.5), after the cascade and the stamp: there is no foreign key to the tenant, so
+	// the cascade does not reach them, and once the tenant row is gone no later run would ask. The delete cascades into
+	// announcement_reads, which the purge already holds. Nobody else goes on to a lower lock after one of these rows: a change or a
+	// cancel by an admin locks the row and then writes the audit log, a create inserts it and writes the audit log, and a read mark
+	// takes a key share on it as the last lock of its transaction.
+	RankAnnouncement Rank = 740
+
 	// RankAudit is last:the audit log and its advisory lock are taken at the
 	// end of a transaction by every admin write, so they can be taken after
 	// anything else and never before.
@@ -154,6 +162,7 @@ func buildRanks() map[string]Rank {
 
 		"policy_outbox": RankOutbox, "batch_jobs": RankOutbox, "job_outbox": RankJobOutbox,
 		"account_erasures": RankErasure,
+		"announcements":    RankAnnouncement,
 
 		// A login code is locked, then the invite it spends (auth_register_user);
 		// the worker claims codes and outbox messages and only then counts them.
@@ -211,7 +220,7 @@ func configBand() []string {
 		// P5 (migration 0108): the six tables of spec 3.3 join the band. Every transaction of 7.1, 7.2 and 7.4 takes tenants first and
 		// then these in the order its section names, which is the code's business and not a rank.
 		"activity_coverage", "analytics_gaps", "analytics_ingest_state", "analytics_purges", "domain_tests", "filter_preview_results",
-		"analytics_read_floors", "announcements", "authorized_ips", "block_roots",
+		"analytics_read_floors", "authorized_ips", "block_roots",
 		"bundles", "catalog_common_domains", "catalog_filter", "catalog_filter_mode", "catalog_filter_table",
 		"catalog_infra_denylist", "catalog_no_redirect_domain", "catalog_protected_domains", "catalog_rewrites", "catalog_service",
 		"catalog_service_alias", "catalog_service_category", "catalog_service_domain", "catalog_versions",
@@ -225,7 +234,8 @@ func configBand() []string {
 		"schedule_windows", "schema_migrations", "setup_share_tokens",
 		"unblock_requests", "update_status",
 		// P7 (migration 0139, p7-admin-ops 3 lock order): the tables of the admin console join the band. A user action takes user_resets
-		// after the alert it raises, which ranks below the band. account_erasures is not in the band: see RankErasure.
+		// after the alert it raises, which ranks below the band. account_erasures is not in the band: see RankErasure, nor is
+		// announcements: see RankAnnouncement.
 		"tenant_admin_events", "user_resets", "ops_runs", "ops_status", "maintenance_settings", "restore_state", "restore_phones",
 		// P7 C3 (migration 0178): the floor of the code. Read by AfterConnect of every pool on its own connection, outside any transaction, so it is in
 		// no lock order; it is ranked only because every table of tables.yaml must be.

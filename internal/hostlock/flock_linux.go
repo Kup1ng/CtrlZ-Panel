@@ -12,6 +12,10 @@ var errBusy = errors.New("busy")
 
 var errLink = errors.New("hostlock: the lock file is a symbolic link")
 
+// lockMode is root alone. flock(LOCK_EX) works on a descriptor opened read-only, so whoever can open the file can hold the lock,
+// and then every host command that takes it, the admin's password recovery among them, ends with "the lock is held".
+const lockMode = 0o600
+
 // openLockFile opens or creates the lock file. A link at its name is refused: /run is root's, but a lock that followed a link
 // would lock (and truncate, by writeHolder) whatever the link names. The check and the open are two steps and not one
 // (the escape-hatch ban keeps O_NOFOLLOW out of os.OpenFile's flags); the directory is root's, so nobody can swap the name between them.
@@ -19,7 +23,17 @@ func openLockFile(path string) (*os.File, error) {
 	if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSymlink != 0 {
 		return nil, errLink
 	}
-	return os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, lockMode)
+	if err != nil {
+		return nil, err
+	}
+	// O_CREATE gives the mode to a new file only, and a file an earlier release made is 0644 (under /run until a reboot), so
+	// the mode is set on the open file before the first try. Someone who already holds the lock keeps it until that process ends.
+	if err := f.Chmod(lockMode); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // tryLock takes the exclusive flock without waiting. The lock belongs to the open file description, so it is released

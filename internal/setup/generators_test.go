@@ -149,6 +149,80 @@ func TestGeneratorsIPv6Pair(t *testing.T) {
 	}
 }
 
+// A device set up before already has a DoH entry for these two addresses, and Add- does not replace one, so each address is removed
+// first. Catches: the Remove line dropped, put after its Add line (which would leave no template at all), or made to print an error on a
+// first setup.
+func TestWindowsCommandsReplaceTheOldDoHEntry(t *testing.T) {
+	v := readyView(t)
+	win, err := WindowsCommands(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{v.Legacy.DNS1.String(), v.Legacy.DNS2.String()} {
+		remove := "Remove-DnsClientDohServerAddress -ServerAddress '" + a + "' -ErrorAction SilentlyContinue\n"
+		add := "Add-DnsClientDohServerAddress -ServerAddress '" + a + "' "
+		if strings.Count(win, remove) != 1 || strings.Count(win, add) != 1 || strings.Index(win, remove) > strings.Index(win, add) {
+			t.Errorf("%s is not removed once, before it is added:\n%s", a, win)
+		}
+	}
+}
+
+// The commands set one address family only, so the text warns about the other one before the first command, and never turns it off by
+// itself. Catches: no warning, the warning naming the set family or assuming IPv4, a warning for a mixed pair (both lists are replaced),
+// and the IPv6 disable line losing its "# ".
+func TestWindowsCommandsWarnAboutTheOtherFamily(t *testing.T) {
+	for _, c := range []struct {
+		name, primary, fallback string
+		set, left               string // "" when both families are set
+		optIn                   bool
+	}{
+		{"IPv4 pair", "203.0.113.10", "203.0.113.20", "IPv4", "IPv6", true},
+		{"IPv6 pair", "2001:db8::10", "2001:db8::20", "IPv6", "IPv4", false},
+		{"one of each", "203.0.113.10", "2001:db8::20", "", "", false},
+	} {
+		v, err := View(Input{
+			ResolverID: tRID, DoHToken: tToken, Zone: "dns.example.org",
+			Primary: netip.MustParseAddr(c.primary), Fallback: netip.MustParseAddr(c.fallback),
+		})
+		if err != nil || !v.Ready {
+			t.Fatal(c.name, err)
+		}
+		win, err := WindowsCommands(v)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		var run []string
+		for _, line := range strings.Split(strings.TrimSuffix(win, "\n"), "\n") {
+			if !strings.HasPrefix(line, "#") {
+				run = append(run, line)
+			}
+		}
+		// What PowerShell really runs: nothing but the adapter loop and the two templates, so nothing that disables a family.
+		if len(run) != 7 || strings.Contains(strings.Join(run, "\n"), "NetAdapterBinding") {
+			t.Errorf("%s: the commands that run are not the loop and two templates:\n%s", c.name, win)
+		}
+		warned := c.left != ""
+		if got := strings.HasPrefix(win, "# WARNING: these commands set only the "+c.set+" DNS servers. If your network also hands out "+c.left+" DNS,\n# Windows keeps using it"); got != warned {
+			t.Errorf("%s: warning at the head = %v, want %v:\n%s", c.name, got, warned, win)
+		}
+		if strings.Contains(win, "WARNING") != warned {
+			t.Errorf("%s: warning present = %v, want %v", c.name, !warned, warned)
+		}
+		disable := "# Get-NetAdapter -Physical | ForEach-Object { Disable-NetAdapterBinding -Name $_.Name -ComponentID ms_tcpip6 }\n"
+		enable := "# Get-NetAdapter -Physical | ForEach-Object { Enable-NetAdapterBinding -Name $_.Name -ComponentID ms_tcpip6 }\n"
+		if strings.Contains(win, disable) != c.optIn || strings.Contains(win, enable) != c.optIn {
+			t.Errorf("%s: the opt-in IPv6 line and its undo, want present %v:\n%s", c.name, c.optIn, win)
+		}
+		// The comments reach a PowerShell console and maybe a saved script, where other code pages would garble them.
+		for _, r := range win {
+			if r > 0x7e {
+				t.Errorf("%s: a character outside ASCII: %q", c.name, r)
+				break
+			}
+		}
+	}
+}
+
 // The registry is built fresh, so a caller cannot reorder what others walk.
 func TestGeneratorsFreshRegistry(t *testing.T) {
 	a := Generators()

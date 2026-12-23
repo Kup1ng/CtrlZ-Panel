@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/logos"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 )
 
@@ -423,13 +424,25 @@ func S9(in S9Input) (Result, float64) {
 	return r.finish(), share
 }
 
-// S10: every logo has its file and manifest line; unreviewed Persian names are counted, not failed. available is the set of
+// S10: every logo has its file and manifest line, both the one a service names (`logo`) and the one the reviewed table of the icon set gives its
+// id. A service with neither shows its first letter: those are counted, not failed, and so are unreviewed Persian names. available is the set of
 // logo slugs the manifest has.
 func S10(services []Service, available map[string]bool) Result {
 	r := Result{ID: "S10"}
+	table := logos.Services()
 	for _, s := range services {
-		if s.Logo != "" && !available[s.Logo] {
+		icon := table[s.Slug]
+		switch {
+		case s.Logo != "" && !available[s.Logo]:
 			r.add("%s: logo %q has no file and manifest line", s.Slug, s.Logo)
+		case icon != "" && !available[icon]:
+			r.add("%s: the logo table gives %q, which has no file and manifest line", s.Slug, icon)
+		}
+		// In the page's order (findLogo): the logo the service names, else the table's.
+		if available[s.Logo] || available[icon] {
+			r.info("logo_shown", 1)
+		} else {
+			r.info("logo_letter", 1)
 		}
 		if !s.NameFAReviewed {
 			r.info("name_fa_unreviewed", 1)

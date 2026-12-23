@@ -19,6 +19,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/caps"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -49,6 +50,7 @@ func tenantEvents() []audit.TenantEvent {
 		audit.AnalyticsRetention{RawDays: 30, AggregateMonths: 6, Decreased: true}, audit.AnalyticsClear{EndpointID: id}, audit.AccountDelete{KeepAnalytics: true},
 		audit.CleanupSettings{ClientDays: 90, IPDays: 0},
 		audit.ThrottleCleared{Scopes: 4},
+		audit.AuditRowsLeftOut{Of: "login.ok"},
 	}
 }
 
@@ -132,7 +134,7 @@ func TestEveryEventFieldIsClosed(t *testing.T) {
 	// a probe of plain letters and an underscore is inside the NodeName grammar and would be a member.
 	probe := "x_not_a_member_9!"
 	for _, ty := range []reflect.Type{reflect.TypeOf(audit.Method("")), reflect.TypeOf(audit.Via("")), reflect.TypeOf(audit.RegMode("")),
-		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")), reflect.TypeOf(audit.AnnouncementAudience("")), reflect.TypeOf(audit.AnnouncementSeverity("")), reflect.TypeOf(audit.RestoreReason("")), reflect.TypeOf(audit.RestoreScope("")), reflect.TypeOf(audit.HashPrint("")), reflect.TypeOf(audit.PhoneChoice("")),
+		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")), reflect.TypeOf(audit.AnnouncementAudience("")), reflect.TypeOf(audit.AnnouncementSeverity("")), reflect.TypeOf(audit.RestoreReason("")), reflect.TypeOf(audit.RestoreScope("")), reflect.TypeOf(audit.HashPrint("")), reflect.TypeOf(audit.PhoneChoice("")), reflect.TypeOf(audit.TenantAction("")),
 		reflect.TypeOf(sms.TemplateKey("")), reflect.TypeOf(sms.Locale(""))} {
 		v := reflect.New(ty).Elem()
 		v.SetString(probe)
@@ -405,6 +407,119 @@ func TestTenantAuditIsScopedToTheTenant(t *testing.T) {
 		if n != want {
 			t.Fatalf("tenant %s sees %d phone.change rows, want %d", tenant, n, want)
 		}
+	}
+}
+
+// TestTheRowsOfOneActionAreBoundedForTheDayAndTheTrailSaysSo is caps.MaxAuditRows (13.2, DOS-5): a full day leaves the row out of the
+// trail and lets the transaction commit, a note says once an hour that rows are being left out, an address the day does not know is
+// still recorded up to the second bound, and neither another action, another tenant nor yesterday is touched by it.
+func TestTheRowsOfOneActionAreBoundedForTheDayAndTheTrailSaysSo(t *testing.T) {
+	env := authtest.New(t, cluster)
+	st := env.Tenant(t)
+	A, B := env.A, env.B
+	home, away := netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("198.51.100.77")
+	write := func(tenant, user uuid.UUID, ip netip.Addr, ev audit.TenantEvent) {
+		t.Helper()
+		if err := st.WithTenant(env.Ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+			return audit.Tenant(tx, user, ip, ev)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed := func(tenant uuid.UUID, action string, n int, age string) {
+		t.Helper()
+		env.Exec(t, `INSERT INTO ctrlz.tenant_audit_log (tenant_id, action, ip, at)
+SELECT $1::uuid, $2::text, $3::inet, now() - $5::text::interval FROM generate_series(1, $4::int)`, tenant, action, home.String(), n, age)
+	}
+	count := func(sql string, args ...any) int {
+		t.Helper()
+		var n int
+		env.Scan(t, sql, args, &n)
+		return n
+	}
+	rows := func(tenant uuid.UUID, action string) int {
+		t.Helper()
+		return count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = $2`, tenant, action)
+	}
+	notes := func(tenant uuid.UUID, of string) int {
+		t.Helper()
+		return count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'audit.rows_left_out' AND params->>'of' = $2`, tenant, of)
+	}
+	login := audit.LoginOK{Method: "password", SessionID: uuid.New()}
+
+	// Rows older than a day are not the day's. Mutation: count the trail whatever its age.
+	seed(A.Tenant, "login.ok", caps.MaxAuditRowsNewAddress, "25 hours")
+	write(A.Tenant, A.User, home, login)
+	if n := rows(A.Tenant, "login.ok"); n != caps.MaxAuditRowsNewAddress+1 {
+		t.Fatalf("a day with old rows only: %d rows, want one more than the %d old", n, caps.MaxAuditRowsNewAddress)
+	}
+	env.Exec(t, `DELETE FROM ctrlz.tenant_audit_log WHERE tenant_id = $1`, A.Tenant)
+
+	// The last place of the day, then none. Mutation: compare with > for >=, or write the row whatever the count.
+	seed(A.Tenant, "login.ok", caps.MaxAuditRows-1, "1 minute")
+	write(A.Tenant, A.User, home, login)
+	if n, m := rows(A.Tenant, "login.ok"), notes(A.Tenant, "login.ok"); n != caps.MaxAuditRows || m != 0 {
+		t.Fatalf("the last place: %d rows and %d notes, want %d and 0", n, m, caps.MaxAuditRows)
+	}
+	for range 3 {
+		write(A.Tenant, A.User, home, login)
+	}
+	if n, m := rows(A.Tenant, "login.ok"), notes(A.Tenant, "login.ok"); n != caps.MaxAuditRows || m != 1 {
+		t.Fatalf("a full day: %d rows and %d notes, want %d and 1", n, m, caps.MaxAuditRows)
+	}
+	// The note names the request's user and address.
+	if n := count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'audit.rows_left_out' AND user_id = $2 AND ip = $3::inet`,
+		A.Tenant, A.User, home.String()); n != 1 {
+		t.Fatal("the note does not say from where")
+	}
+
+	// An address the day does not know is recorded once. Mutation: drop the second arm, or let it pass every row of the address.
+	write(A.Tenant, A.User, away, login)
+	write(A.Tenant, A.User, away, login)
+	if n := rows(A.Tenant, "login.ok"); n != caps.MaxAuditRows+1 {
+		t.Fatalf("a new address past the bound: %d rows, want %d", n, caps.MaxAuditRows+1)
+	}
+
+	// The place is a network and not an address: a neighbour in the /24 of the flood adds nothing, and of one IPv6 /64 only the first
+	// address does. Mutations: compare the whole address; leave IPv6 at /128; widen it to the /48, which would refuse the next /64.
+	for _, step := range []struct {
+		ip   string
+		want int
+	}{
+		{"203.0.113.200", caps.MaxAuditRows + 1},
+		{"2001:db8:1:2::1", caps.MaxAuditRows + 2},
+		{"2001:db8:1:2:ffff::2", caps.MaxAuditRows + 2},
+		{"2001:db8:1:3::1", caps.MaxAuditRows + 3},
+	} {
+		write(A.Tenant, A.User, netip.MustParseAddr(step.ip), login)
+		if n := rows(A.Tenant, "login.ok"); n != step.want {
+			t.Fatalf("past the bound from %s: %d rows, want %d", step.ip, n, step.want)
+		}
+	}
+
+	// Another action has its own day, and another tenant too. Mutation: count without the action, or without the tenant.
+	write(A.Tenant, A.User, home, audit.Logout{Count: 1})
+	write(B.Tenant, B.User, home, login)
+	if rows(A.Tenant, "logout") != 1 || rows(B.Tenant, "login.ok") != 1 || notes(B.Tenant, "login.ok") != 0 {
+		t.Fatalf("a full day of one action spilled over: A logout %d, B login.ok %d, B notes %d",
+			rows(A.Tenant, "logout"), rows(B.Tenant, "login.ok"), notes(B.Tenant, "login.ok"))
+	}
+
+	// An hour later the trail says it again, and each action says its own. Mutation: one note for ever, or one for all actions.
+	env.Exec(t, `UPDATE ctrlz.tenant_audit_log SET at = now() - interval '61 minutes' WHERE tenant_id = $1 AND action = 'audit.rows_left_out'`, A.Tenant)
+	write(A.Tenant, A.User, home, login)
+	seed(A.Tenant, "reauth.ok", caps.MaxAuditRows, "1 minute")
+	write(A.Tenant, A.User, home, audit.ReauthOK{Method: "password"})
+	if notes(A.Tenant, "login.ok") != 2 || notes(A.Tenant, "reauth.ok") != 1 {
+		t.Fatalf("notes: %d of login.ok, %d of reauth.ok, want 2 and 1", notes(A.Tenant, "login.ok"), notes(A.Tenant, "reauth.ok"))
+	}
+
+	// Past the second bound not even a new address adds a row. Mutation: no second bound.
+	seed(B.Tenant, "login.ok", caps.MaxAuditRowsNewAddress, "1 minute")
+	before := rows(B.Tenant, "login.ok")
+	write(B.Tenant, B.User, away, login)
+	if n := rows(B.Tenant, "login.ok"); n != before || notes(B.Tenant, "login.ok") != 1 {
+		t.Fatalf("past the second bound: %d rows, want %d, and %d notes, want 1", n, before, notes(B.Tenant, "login.ok"))
 	}
 }
 

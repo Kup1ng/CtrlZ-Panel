@@ -1,6 +1,8 @@
 import {dataSourcesFixture} from "@ctrlz/api-client/testing/dataSourcesFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
+import {LOGO_CREDITS} from "../../../packages/icons/src/logoCredits.generated.ts";
+
 import {acc, err, LANGS, open, row} from "./account-support.ts";
 
 // p6-catalog 16.3 (package A0): the data sources page, linked from the account page, with its three states. The page carries the DB-IP credit that
@@ -42,6 +44,18 @@ for (const {lang, dir} of LANGS) {
       await expect(link).toHaveAttribute("href", "https://db-ip.com");
       await expect(link).toHaveAttribute("rel", /noopener/);
       await expect(link).toHaveAttribute("rel", /noreferrer/);
+    });
+
+    // D167. Catches: the logo credits dropped from the page, one of their addresses made a link, and the section tied to a release.
+    test("the service logos are credited as text, with a release or without one", async ({page, context, baseURL}) => {
+      await open(context, baseURL, {handlers: {"GET /catalog/data-sources": {body: {sources: []}}}});
+      await page.goto(path);
+      const logos = page.getByTestId("data-sources-logos");
+      await expect(logos.getByRole("heading", {name: A("dataSources.logos.title")})).toBeVisible();
+      await expect(logos).toContainText(A("dataSources.logos.text"));
+      await expect(logos.getByRole("listitem")).toHaveCount(LOGO_CREDITS.length);
+      for (const c of LOGO_CREDITS) await expect(logos).toContainText(c.address);
+      await expect(logos.getByRole("link")).toHaveCount(0);
     });
 
     test("before the first release it says there is nothing yet", async ({page, context, baseURL}) => {

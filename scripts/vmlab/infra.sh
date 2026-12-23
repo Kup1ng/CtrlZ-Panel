@@ -261,6 +261,7 @@ lab_main() {
   run_step reboot soft step_reboot
   run_step doctor soft step_doctor
   run_step soak soft step_soak
+  run_step admin-term soft step_admin_term
   run_step canary-end soft step_canary_end
 
   collect_finish

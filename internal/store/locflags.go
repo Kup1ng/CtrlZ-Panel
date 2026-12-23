@@ -15,6 +15,10 @@ import (
 // system derives, not content a person wrote. Each is bounded by one tenant and one profile, and each row it changes is a row whose
 // flag differs from the value its target calls for, so a run that finds nothing wrong writes nothing.
 //
+// Each statement judges the target its row holds at the moment of the write, never one an earlier statement read. The worker takes no
+// profile lock, so a person's write may commit in between; under READ COMMITTED the WHERE of an UPDATE that met such a write is
+// judged again on the new row, and a judgement made in Go beforehand would instead land the flag of the old target on the new one.
+//
 // want of a row (the CASE in each statement): target_kind 'location' is unavailable when its location is not in the set ($3),
 // 'auto' and 'random' when the set is empty ($4), anything else never.
 
@@ -29,7 +33,10 @@ const qLocFlagFolders = `UPDATE ctrlz.rule_folders SET location_unavailable = NO
 const qLocFlagDefault = `UPDATE ctrlz.profile_options SET default_location_unavailable = NOT default_location_unavailable WHERE tenant_id = $1 AND profile_id = $2 AND default_location_unavailable IS DISTINCT FROM
     (CASE default_target_kind WHEN 'location' THEN NOT (default_target_location_id = ANY ($3::uuid[])) WHEN 'auto' THEN $4::boolean WHEN 'random' THEN $4::boolean ELSE false END)`
 
-const qLocFlagService = `UPDATE ctrlz.profile_services SET location_unavailable = $4::boolean WHERE tenant_id = $1 AND profile_id = $2 AND service_slug = $3 AND location_unavailable <> $4::boolean`
+// The locations a service may use ($4, and $5 when there are none) are its own: the profile's, limited by the regions of its catalog
+// row. They depend on nothing in the tenant's row, so they can be computed first and the row judged here, like a rule.
+const qLocFlagService = `UPDATE ctrlz.profile_services SET location_unavailable = NOT location_unavailable WHERE tenant_id = $1 AND profile_id = $2 AND service_slug = $3 AND location_unavailable IS DISTINCT FROM
+    (CASE target_kind WHEN 'location' THEN NOT (target_location_id = ANY ($4::uuid[])) WHEN 'auto' THEN $5::boolean WHEN 'random' THEN $5::boolean ELSE false END)`
 
 // LocFlagCounts is how many rows of each kind a recomputation changed.
 type LocFlagCounts struct{ Rules, Folders, Default, Services int }
@@ -62,9 +69,13 @@ func (t Tx) LocationFlagsApply(profile uuid.UUID, set []uuid.UUID) (c LocFlagCou
 	return c, nil
 }
 
-// LocationServiceFlag sets the flag of one service of a profile, and says whether the row changed.
-func (t Tx) LocationServiceFlag(profile uuid.UUID, slug string, unavailable bool) (bool, error) {
-	tag, err := t.tx.Exec(t.ctx, qLocFlagService, t.tenant, profile, slug, unavailable)
+// LocationServiceFlag sets the flag of one service of a profile against the ids of the locations that service may use, and says
+// whether the row changed.
+func (t Tx) LocationServiceFlag(profile uuid.UUID, slug string, usable []uuid.UUID) (bool, error) {
+	if usable == nil {
+		usable = []uuid.UUID{}
+	}
+	tag, err := t.tx.Exec(t.ctx, qLocFlagService, t.tenant, profile, slug, usable, len(usable) == 0)
 	if err != nil {
 		return false, sanitize(err)
 	}
@@ -72,22 +83,20 @@ func (t Tx) LocationServiceFlag(profile uuid.UUID, slug string, unavailable bool
 }
 
 // ServiceLocationTarget is a service of a profile that redirects to a location, Auto or Random, with the regions its catalog row
-// allows (nil: no limit) and the flag it carries now.
+// allows (nil: no limit). It carries neither the target nor the flag: the statement that writes judges those.
 type ServiceLocationTarget struct {
-	Slug        string
-	Kind        string // location, auto or random
-	Location    uuid.UUID
-	Regions     []string
-	Unavailable bool
+	Slug    string
+	Regions []string
 }
 
-const qLocServiceTargets = `SELECT s.service_slug, s.target_kind, s.target_location_id, c.allowed_regions, s.location_unavailable
+const qLocServiceTargets = `SELECT s.service_slug, c.allowed_regions
 FROM ctrlz.profile_services s JOIN ctrlz.catalog_service c ON c.slug = s.service_slug
-WHERE s.tenant_id = $1 AND s.profile_id = $2 AND s.enabled AND s.target_kind IN ('location', 'auto', 'random') ORDER BY s.service_slug`
+WHERE s.tenant_id = $1 AND s.profile_id = $2 AND s.target_kind IN ('location', 'auto', 'random') ORDER BY s.service_slug`
 
-// LocationServiceTargets lists the enabled services of a profile that redirect to a location, Auto or Random. A disabled service is
-// absent on the node, so it needs no flag; one that was flagged before it was disabled is judged again when it is enabled, by the
-// route that enables it or the next recomputation.
+// LocationServiceTargets lists the services of a profile that redirect to a location, Auto or Random, switched off ones included,
+// as rules and folders are judged whether or not they are enabled. A disabled service is absent on the node, but the flag stays on
+// its row, and switching it on again keeps the stored flag (the destination did not change) and asks for no recomputation: a row
+// skipped while it was off would carry a stale flag until availability happened to change again (T-401-isolation-1).
 func (t Tx) LocationServiceTargets(profile uuid.UUID) ([]ServiceLocationTarget, error) {
 	rows, err := t.tx.Query(t.ctx, qLocServiceTargets, t.tenant, profile)
 	if err != nil {
@@ -97,12 +106,8 @@ func (t Tx) LocationServiceTargets(profile uuid.UUID) ([]ServiceLocationTarget, 
 	var out []ServiceLocationTarget
 	for rows.Next() {
 		var s ServiceLocationTarget
-		var loc *uuid.UUID
-		if err := rows.Scan(&s.Slug, &s.Kind, &loc, &s.Regions, &s.Unavailable); err != nil {
+		if err := rows.Scan(&s.Slug, &s.Regions); err != nil {
 			return nil, sanitize(err)
-		}
-		if loc != nil {
-			s.Location = *loc
 		}
 		out = append(out, s)
 	}

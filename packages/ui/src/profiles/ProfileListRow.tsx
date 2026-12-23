@@ -12,6 +12,7 @@ import {ListRow} from "../data/ListRow.tsx";
 import {RowCounters, type RowCounter} from "../data/RowCounters.tsx";
 import {endpointHref} from "../endpoints/endpointRoutes.ts";
 import {profileHref, type ProfileTab} from "./profileRoutes.ts";
+import {useDisabledNow} from "./useDisabledNow.ts";
 
 // Spec p2 9.1, WF "Profiles" (T-127, T-135, T-136), P3 10 row "Profiles" (T-137). One row of the list:
 //
@@ -29,6 +30,7 @@ const COUNTER_TABS = ["filters", "services", "rules", "options"] as const satisf
 export function ProfileListRow({profile, isNew}: {profile: Profile; isNew: boolean}) {
   const t = useTranslations("profiles");
   const format = useAppFormat();
+  const disabled = useDisabledNow(profile.disabled_until);
 
   const counters: RowCounter[] = COUNTER_TABS.map((tab) => ({
     id: tab,
@@ -74,7 +76,7 @@ export function ProfileListRow({profile, isNew}: {profile: Profile; isNew: boole
               <Chip.Label>{t("list.locked")}</Chip.Label>
             </Chip>
           ) : null}
-          {profile.disabled_until ? (
+          {disabled ? (
             <Chip size="sm" variant="soft">
               <Chip.Label>{t("list.disabled")}</Chip.Label>
             </Chip>

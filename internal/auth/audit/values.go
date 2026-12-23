@@ -123,6 +123,19 @@ func (m Method) WithSecondFactor(second Method) Method {
 	return m
 }
 
+// TenantAction is the action of a tenant event, for the row that names one (AuditRowsLeftOut).
+type TenantAction string
+
+// Valid reports whether the registry has an event of this action.
+func (a TenantAction) Valid() bool {
+	for _, member := range tenantActions() {
+		if string(a) == member {
+			return true
+		}
+	}
+	return false
+}
+
 // Via says how an account or an admin action came about.
 type Via string
 

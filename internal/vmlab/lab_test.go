@@ -134,6 +134,7 @@ func judgeLab(dir string, secrets []string) []string {
 	add(judgeImports(d.rows(fileImport)))
 	add(judgeRotation(d.rows(fileRotation), d.rows(fileRotRefusals)))
 	add(judgeUnbound(d.rows(fileUnbound)))
+	add(judgeAdminTerm(d.rows(fileAdminTerm)))
 
 	failover, _ := m.int("FAILOVER_MAX_SECONDS")
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {

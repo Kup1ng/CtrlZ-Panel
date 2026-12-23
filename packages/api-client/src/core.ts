@@ -1,6 +1,7 @@
 import createClient, {defaultPathSerializer, type Middleware, type PathSerializer} from "openapi-fetch";
 
 import {ApiError, apiErrorFromResponse} from "./errors.ts";
+import {noteServerDate} from "./serverClock.ts";
 import {stepUpMiddleware, stepUpTargetOf} from "./stepUp.ts";
 
 // Spec 14.2 to 14.4. Both clients (tenant and admin) are made here, so they cannot
@@ -21,6 +22,14 @@ export const errorMiddleware: Middleware = {
       if (target) throw new ApiError(error.status, error.code, error.requestId, error.retryAfterS, error.fields, target);
     }
     throw error;
+  },
+};
+
+/** Keeps the server's time from every answer (serverClock.ts). */
+export const serverClockMiddleware: Middleware = {
+  onResponse({response}) {
+    noteServerDate(response.headers.get("Date"));
+    return undefined;
   },
 };
 
@@ -223,6 +232,8 @@ export function createApiClient<Paths extends object>({baseUrl = "/api/v1", fetc
   // middleware keeps, which already carries it.
   client.use(stepUpMiddleware);
   if (refresh !== undefined && refresh !== false) client.use(createRefreshMiddleware(refresh));
+  // Last, so it sees each answer first: before one of them is turned into an error.
+  client.use(serverClockMiddleware);
   return client;
 }
 

@@ -15,7 +15,7 @@ This page puts the panel on one server. It uses only the files of the release an
 </Note>
 
 <Warning>
-  Two things in this release are not finished. Step 7 of the install always fails, so the first admin is made by hand: see [The first admin and the first sign-in](/docs/tech/first-login). The `ctrlz` program of the offline machine, which step 2 below needs, is not in the release and has no way yet to reach that machine: see [The offline root](/docs/tech/root-ceremony).
+  One thing in this release is not finished. The `ctrlz` program of the offline machine, which step 2 below needs, is not in the release and has no way yet to reach that machine: see [The offline root](/docs/tech/root-ceremony).
 </Warning>
 
 ## The way in short \{#path\}
@@ -25,8 +25,8 @@ This page puts the panel on one server. It uses only the files of the release an
 1. On the server, make the two online keys and write their public halves to a folder.
 2. On the offline machine, make the root from those halves. The program for this is not distributed with the release yet. See [The offline root](/docs/tech/root-ceremony).
 3. Copy `panel-<version>.ctrlz` and `root.json` to the server.
-4. Run the install with `--check`, then without it.
-5. Step 7 stops with an error at this release. Make the first admin by hand, and sign in. See [The first admin and the first sign-in](/docs/tech/first-login).
+4. Run the install with `--check`, then without it. Give the first admin's name with `--admin-username`, or type it when the install asks.
+5. Read the one-time password in `/etc/ctrlz/bootstrap-password` and sign in. See [The first admin and the first sign-in](/docs/tech/first-login).
 
 </Steps>
 
@@ -59,6 +59,7 @@ sudo sh server.sh panel install \
   --admin-host admin.example.com \
   --profile standard \
   --ntp ntp1.example.com,ntp2.example.com \
+  --admin-username owner \
   panel-<version>.ctrlz
 ```
 
@@ -70,6 +71,7 @@ sudo sh server.sh panel install \
 | `--panel-host`, `--admin-host` | The host of the panel and the host of the admin app. Left out, the values of `/etc/ctrlz/compose.env` are used. |
 | `--profile` | `small` or `standard`. Left out, the memory of the server decides. |
 | `--ntp` | A comma list of time sources. Left out, the server has none of its own. |
+| `--admin-username` | The username of the first admin: 1 to 64 characters, with no spaces and no control characters. Left out (or empty), the install asks for it on standard input, repeats what it took, and refuses a name that is not valid before step 1. The name is not a secret. |
 
 ## The seven steps \{#steps\}
 
@@ -83,7 +85,7 @@ The install is safe to run again: each step checks its own result, so a run that
 4. The host: the tool at `/usr/local/sbin/ctrlz`, the systemd units and timers, the firewall, the network override, Docker, the secrets, the folders, `/etc/ctrlz/compose.env` and the time service.
 5. The stack starts, and the install waits up to 300 seconds for it to be healthy.
 6. The bundles inside the release are imported. A data bundle that is refused is printed and the run goes on. A panel with no node bundle ends with exit code 36.
-7. The first admin is meant to be made here. At this release the step always fails: the install runs `ctrlz-admin bootstrap` with no username and no way to ask for one, and it ends with exit code 1 and the message `the first admin was not created`. Steps 1 to 6 are done and stay done. Running the install again fails the same way, so make the first admin by hand. See [The first admin and the first sign-in](/docs/tech/first-login).
+7. The first admin is made here, in a one-off admin container, with the name you gave. Its one-time password is written to `/etc/ctrlz/bootstrap-password` (root only, valid 24 hours) and never printed. If an admin exists already, the step says so and does nothing. A repair install over such a panel still needs a name (the flag or the prompt): any valid one, and it is not used. If the step fails, steps 1 to 6 stay done: the first admin may or may not exist, and the message says which command to run next (`sudo ctrlz admin reset-password --user NAME`). See [The first admin and the first sign-in](/docs/tech/first-login).
 
 </Steps>
 
@@ -108,10 +110,10 @@ On a server that already has `/opt/ctrlz/current`, the disk, port and subnet che
 
 ## What it prints \{#output\}
 
-The install is meant to end with three things. At this release step 7 stops first, so none of them is printed. Take them from here:
+The install ends with three things:
 
 - The addresses of the panel and the admin app. They are the hosts you gave with `--panel-host` and `--admin-host`.
-- The path `/etc/ctrlz/bootstrap-password`, which will hold the one-time password of the first admin once step 7 works. Until then the file does not exist. Make the password as [The first admin and the first sign-in](/docs/tech/first-login) says.
+- The path `/etc/ctrlz/bootstrap-password`, which holds the one-time password of the first admin. Read it as root, sign in, and delete the file. See [The first admin and the first sign-in](/docs/tech/first-login).
 - The path of `kek_root`, `/srv/ctrlz/secrets/kek_root`.
 
 <Warning>

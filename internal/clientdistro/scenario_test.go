@@ -1,6 +1,7 @@
 package clientdistro
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,12 @@ import (
 //	                           before the script ran, /etc/resolv.conf and the trust store included
 //	wrong certificate          a certificate of an unknown authority, one for another name, and a good one whose CA the
 //	                           machine was not told to trust, are each refused before any query is sent
+//	a link with its own DNS    a link given a DNS server (the plain port of a node) and the domain "~." or a search domain
+//	                           would be asked beside the script's servers: the install is refused with no query sent, and
+//	                           `status` reports such a link when it turns up later
+//	a drop-in of its own DNS   a drop-in of systemd-resolved with a DNS server (the plain port of a node) that is read before
+//	                           the script's is cleared by it; one read after it would add its server to the list: the install
+//	                           is refused naming the file, and `status` reports one that turns up later
 //
 // The skip below is the by-design one of a shard that has no Docker: shardrun lists this test, with CTRLZ_DISTRO_TEST=1
 // turning the rule off in the job that must not skip it.
@@ -29,7 +36,7 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 	if os.Getenv("CTRLZ_DISTRO_TEST") != "1" {
 		t.Skip("CTRLZ_DISTRO_TEST is not 1: this test boots a systemd container of a distribution, so only the job distro runs it")
 	}
-	// The boot and the install each wait up to 15 minutes and six scenarios follow, so go test's default of 10 minutes
+	// The boot and the install each wait up to 15 minutes and ten scenarios follow, so go test's default of 10 minutes
 	// would end the run with a bare panic that names no scenario. Say what the job must set instead.
 	if dl, ok := t.Deadline(); ok && time.Until(dl) < minDistroBudget {
 		t.Fatalf("this test needs go test -timeout %s or more (the job distro sets it), and the deadline is in %s", minDistroBudget*3/2, time.Until(dl).Round(time.Second))
@@ -53,6 +60,21 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 	e.before = e.snapshot()
 	e.version = strings.TrimSpace(m.run(time.Minute, "dnscrypt-proxy -version 2>/dev/null | head -n 1").out)
 	t.Logf("%s: dnscrypt-proxy %q, systemd %s", d.ID, e.version, strings.TrimSpace(m.run(time.Minute, "systemctl --version | head -n 1").out))
+	// The row says whether the release has a dnscrypt-proxy package; the machine must agree, so a package that went missing
+	// (or appeared) is a finding and not a silent skip.
+	if have := m.run(time.Minute, "command -v dnscrypt-proxy").rc == 0; have == (d.NoDnscrypt != "") {
+		t.Fatalf("%s: dnscrypt-proxy installed is %v, but distros.json says no_dnscrypt = %q; fix the row or the boot", d.ID, have, d.NoDnscrypt)
+	}
+	// The same for the 2.1 floor, in both directions: a Fedora or Debian 13 package that reads as older (or an Ubuntu one that
+	// reads as newer) is a finding, not a DoH cell that turns into a green refusal.
+	if d.NoDnscrypt == "" && (d.DohFloorSkip != "") != !dohSupported(e.version) {
+		t.Fatalf("%s: dnscrypt-proxy reports %q, which is supported for DoH: %v, but distros.json says doh_floor_skip = %q; fix the row or the package", d.ID, e.version, dohSupported(e.version), d.DohFloorSkip)
+	}
+	if why, _ := e.dohRefusal(); why != "" {
+		t.Logf("%s: DoH is NOT exercised on this distribution: %s; doh-lifecycle holds the refusal and the other two DoH scenarios skip", d.ID, why)
+	} else {
+		t.Logf("%s: DoH is exercised (lifecycle, failover, wrong certificate)", d.ID)
+	}
 
 	for _, sc := range []struct {
 		name string
@@ -61,9 +83,13 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 		{"dot-lifecycle", func(e *env) { e.lifecycle(false) }},
 		{"dot-failover-and-stop", func(e *env) { e.failover(false) }},
 		{"dot-wrong-certificate", func(e *env) { e.wrongCertificates(false) }},
+		{"dot-link-dns", func(e *env) { e.linkDNS(false) }},
+		{"dot-dropin-dns", func(e *env) { e.dropinDNS(false) }},
 		{"doh-lifecycle", func(e *env) { e.lifecycle(true) }},
 		{"doh-failover-and-stop", func(e *env) { e.failover(true) }},
 		{"doh-wrong-certificate", func(e *env) { e.wrongCertificates(true) }},
+		{"doh-link-dns", func(e *env) { e.linkDNS(true) }},
+		{"doh-dropin-dns", func(e *env) { e.dropinDNS(true) }},
 	} {
 		t.Run(sc.name, func(t *testing.T) {
 			se := *e
@@ -104,6 +130,19 @@ type env struct {
 	version string // dnscrypt-proxy -version
 }
 
+// dohRefusal says why the script must refuse --doh on this machine, and the words its refusal carries; why is empty where it
+// must not refuse. A release with no dnscrypt-proxy package, and one whose package is older than 2.1, cannot run the mode: the
+// lifecycle then holds the refusal (nothing written, nothing sent) and the other DoH scenarios skip with the reason.
+func (e *env) dohRefusal() (why, words string) {
+	if e.d.NoDnscrypt != "" {
+		return "this release has no dnscrypt-proxy package (" + e.d.NoDnscrypt + ")", "is not installed"
+	}
+	if e.d.DohFloorSkip != "" {
+		return fmt.Sprintf("dnscrypt-proxy %q is older than 2.1 (%s)", e.version, e.d.DohFloorSkip), "too old"
+	}
+	return "", ""
+}
+
 func modeName(doh bool) string {
 	if doh {
 		return "doh"
@@ -116,7 +155,7 @@ func modeName(doh bool) string {
 // resolver link, and the CA anchor directories of the four distribution families.
 const snapshotScript = `
 {
-for d in /etc/systemd/resolved.conf.d /etc/ctrlz /var/lib/ctrlz-linux /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/ca-certificates/trust-source/anchors /etc/pki/trust/anchors; do
+for d in /etc/systemd/resolved.conf.d /etc/NetworkManager/conf.d /etc/ctrlz /var/lib/ctrlz-linux /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/ca-certificates/trust-source/anchors /etc/pki/trust/anchors; do
   if [ -e "$d" ]; then find "$d" -printf 'tree %p %y %m %u:%g %l\n'; find "$d" -type f -exec sha256sum {} + ; else echo "absent $d"; fi
 done
 find /etc/systemd -maxdepth 1 -type d -printf 'dir %p\n'
@@ -233,7 +272,7 @@ func (e *env) tidy() {
 func (e *env) leaks(named map[string]string) map[string]string {
 	for k, script := range map[string]string{
 		"the process list":             "ps -eo args",
-		"the unit as systemd shows it": "systemctl show ctrlz-doh.service -p ExecStart -p Environment -p LoadCredential 2>&1",
+		"the unit as systemd shows it": "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p ExecStart -p ExecStartPre -p Environment 2>&1",
 		"the journal":                  "journalctl --no-pager -o cat 2>&1",
 	} {
 		named[k] = e.m.run(3*time.Minute, script).out
@@ -252,12 +291,12 @@ func (e *env) afterUninstall(r result, doh bool) {
 	if e.caTrusted() {
 		e.t.Error("the lab CA is still in the system's trust store after uninstall")
 	}
-	if st := e.m.run(time.Minute, "resolvectl status").out; strings.Contains(st, e.lab.cfg.Addr[primaryNode]) {
-		e.t.Errorf("resolved still names the primary address after uninstall:\n%s", clip(st))
-	}
+	e.resolvedRestored("after uninstall")
 	if doh {
-		if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active ctrlz-doh.service").out); a == "active" {
-			e.t.Error("the DoH client is still running after uninstall")
+		for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+			if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active "+u).out); a == "active" {
+				e.t.Errorf("the DoH client %s is still running after uninstall", u)
+			}
 		}
 	}
 	if s := e.script("status"); s.rc != 3 || !strings.Contains(s.out, "not installed") {
@@ -266,17 +305,31 @@ func (e *env) afterUninstall(r result, doh bool) {
 	e.problems("plain DNS after uninstall", judgeNoPlain(e.lab.counts()))
 }
 
-// lifecycle: dry run, install, verify, queries, status, uninstall.
+// resolvedRestored fails when resolved still has a server the script wrote. The DoH drop-in names only the two loopback
+// clients, never a node, and a machine left with them after their units are gone has no DNS at all.
+func (e *env) resolvedRestored(when string) {
+	e.t.Helper()
+	r := e.m.run(time.Minute, "resolvectl status")
+	if r.rc != 0 {
+		e.t.Errorf("resolvectl status %s: exit %d\n%s", when, r.rc, clip(r.out))
+		return
+	}
+	for _, p := range judgeResolvedRestored(r.out, e.lab.cfg.Addr) {
+		e.t.Errorf("%s %s:\n%s", p, when, clip(r.out))
+	}
+}
+
+// lifecycle: dry run, install, a second install over it, verify, queries, status, uninstall.
 func (e *env) lifecycle(doh bool) {
 	t := e.t
 	mode := modeName(doh)
 	places := map[string]string{}
 
-	if doh && !dohSupported(e.version) {
-		// The distribution's package is older than the script accepts: the refusal must come before a file is written.
+	if why, words := e.dohRefusal(); doh && why != "" {
+		// The distribution cannot run the mode: the refusal must come before a file is written.
 		r := e.install(true, "--trust-ca")
-		if r.rc == 0 || !strings.Contains(r.out, "too old") {
-			t.Fatalf("dnscrypt-proxy %q is older than 2.1 and the script must refuse --doh with \"too old\"; exit %d\n%s", e.version, r.rc, clip(r.out))
+		if r.rc == 0 || !strings.Contains(r.out, words) {
+			t.Fatalf("%s, and the script must refuse --doh with %q; exit %d\n%s", why, words, r.rc, clip(r.out))
 		}
 		e.problems("files after a refused install", judgeSnapshots(e.before, e.snapshot()))
 		e.problems("queries after a refused install", append(judgeNoPlain(e.lab.counts()), judgeNoEncryptedQuery(e.lab.counts())...))
@@ -294,7 +347,7 @@ func (e *env) lifecycle(doh bool) {
 	e.problems("traffic of --dry-run", append(judgeNoPlain(c), judgeNoEncryptedQuery(c)...))
 
 	inst := e.install(doh, "--trust-ca")
-	e.want(inst, 0, "install --trust-ca")
+	e.wantInstall(inst, doh)
 	if !strings.Contains(inst.out, "done.") {
 		t.Errorf("install did not end with done:\n%s", clip(inst.out))
 	}
@@ -305,6 +358,14 @@ func (e *env) lifecycle(doh bool) {
 	if !e.caTrusted() {
 		t.Error("--trust-ca did not put the lab CA in the system's trust store")
 	}
+	// A second install over the first, on the real systemd: it removes the first (units, resolved, CA) and writes again,
+	// and the uninstall at the end must still give back the machine of before the first.
+	again := e.install(doh, "--trust-ca")
+	e.wantInstall(again, doh)
+	if !strings.Contains(again.out, "an earlier install is removed first") {
+		t.Errorf("the second install did not say that it removed the first:\n%s", clip(again.out))
+	}
+	places["the output of the second install"] = again.out
 	e.checkWritten(doh)
 
 	e.lab.reset()
@@ -342,16 +403,27 @@ func (e *env) lifecycle(doh bool) {
 // client's loopback address.
 func (e *env) checkWritten(doh bool) {
 	t := e.t
-	if got := e.fileMode("/etc/systemd/resolved.conf.d/90-ctrlz.conf"); got != "644:root" {
+	// Active now is not active after a reboot: the units the script enables itself must be enabled. systemd-resolved is not
+	// looked at here: prepare() enables it, so it would prove nothing about the script, which refuses one that is not enabled.
+	var units []string
+	if doh {
+		units = []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"}
+	}
+	for _, u := range units {
+		if s := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-enabled "+u).out); s != "enabled" {
+			t.Errorf("%s is %q, want enabled: it would not run after a reboot", u, s)
+		}
+	}
+	if got := e.fileMode("/etc/systemd/resolved.conf.d/zz-ctrlz.conf"); got != "644:root" {
 		t.Errorf("the resolved drop-in is %s, want 644:root", got)
 	}
-	body := e.m.run(time.Minute, "cat /etc/systemd/resolved.conf.d/90-ctrlz.conf").out
+	body := e.m.run(time.Minute, "cat /etc/systemd/resolved.conf.d/zz-ctrlz.conf").out
 	if strings.Contains(body, "opportunistic") {
 		t.Errorf("the drop-in names opportunistic TLS:\n%s", body)
 	}
 	if !doh {
 		want := "DNS=" + e.lab.cfg.Addr[primaryNode] + "#" + e.lab.cfg.Host + " " + e.lab.cfg.Addr[fallbackNode] + "#" + e.lab.cfg.Host
-		for _, line := range []string{"DNSOverTLS=yes", "Domains=~.", "FallbackDNS=", want} {
+		for _, line := range []string{"DNSOverTLS=yes", "Domains=~.", "FallbackDNS=", "DNSStubListener=yes", want} {
 			if !strings.Contains(body, line+"\n") {
 				t.Errorf("the DoT drop-in lacks the line %q:\n%s", line, body)
 			}
@@ -359,16 +431,33 @@ func (e *env) checkWritten(doh bool) {
 		return
 	}
 	for path, want := range map[string]string{
-		"/etc/ctrlz":                            "700:root",
-		"/etc/ctrlz/ctrlz-doh.toml":             "600:root",
-		"/etc/systemd/system/ctrlz-doh.service": "644:root",
+		"/etc/ctrlz":                                     "700:root",
+		"/etc/ctrlz/ctrlz-doh.toml":                      "600:root",
+		"/etc/ctrlz/ctrlz-doh-fallback.toml":             "600:root",
+		"/etc/systemd/system/ctrlz-doh.service":          "644:root",
+		"/etc/systemd/system/ctrlz-doh-fallback.service": "644:root",
 	} {
 		if got := e.fileMode(path); got != want {
 			t.Errorf("%s is %s, want %s", path, got, want)
 		}
 	}
-	if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active ctrlz-doh.service").out); a != "active" {
-		t.Errorf("the DoH client is %q, want active", a)
+	for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+		if a := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-active "+u).out); a != "active" {
+			t.Errorf("the DoH client %s is %q, want active", u, a)
+		}
+	}
+	// The client parses remote TLS, HTTP and DNS data, so it must not be root (T367-S1-1): uid 0 reads every root-owned 0600
+	// file with no capability at all. The main process of each unit has no id of 0 (real, effective, saved, file system) and
+	// no capability but the one that binds port 53 (CAP_NET_BIND_SERVICE is bit 10, 0x400).
+	for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+		r := e.m.run(time.Minute, "pid=$(systemctl show -p MainPID --value "+u+"); [ -n \"$pid\" ] && [ \"$pid\" != 0 ] || { echo no-main-process; exit 1; }; awk '/^(Uid|Gid|CapEff|CapPrm|CapBnd|CapAmb):/' /proc/$pid/status")
+		if r.rc != 0 {
+			t.Errorf("the main process of %s could not be read: %s", u, clip(r.out))
+			continue
+		}
+		for _, p := range judgeUnprivileged(r.out) {
+			t.Errorf("%s: %s\n%s", u, p, clip(r.out))
+		}
 	}
 	e.problems("the listeners of the DoH client", judgeListeners(e.m.run(time.Minute, "ss -H -lntu").out))
 }
@@ -377,14 +466,14 @@ func (e *env) checkWritten(doh bool) {
 func (e *env) failover(doh bool) {
 	t := e.t
 	mode := modeName(doh)
-	if doh && !dohSupported(e.version) {
-		t.Skipf("dnscrypt-proxy %q is older than 2.1, which the script refuses; doh-lifecycle holds that check", e.version)
+	if why, _ := e.dohRefusal(); doh && why != "" {
+		t.Skipf("%s, which the script refuses; doh-lifecycle holds that check", why)
 	}
 	// Every command's output is searched for the DoH path token at the end, as in the lifecycle: an error line of
 	// status or uninstall with a node down is where a script would print the URL.
 	places := map[string]string{}
 	inst := e.install(doh, "--trust-ca")
-	e.want(inst, 0, "install --trust-ca")
+	e.wantInstall(inst, doh)
 	places["the output of install"] = inst.out
 	e.lab.reset()
 
@@ -448,8 +537,8 @@ func copyPlaces(m map[string]string) map[string]string {
 // wrongCertificates: an install against nodes whose certificate the machine must refuse is undone and no query is sent.
 func (e *env) wrongCertificates(doh bool) {
 	t := e.t
-	if doh && !dohSupported(e.version) {
-		t.Skipf("dnscrypt-proxy %q is older than 2.1, which the script refuses; doh-lifecycle holds that check", e.version)
+	if why, _ := e.dohRefusal(); doh && why != "" {
+		t.Skipf("%s, which the script refuses; doh-lifecycle holds that check", why)
 	}
 	for _, tc := range []struct {
 		name  string
@@ -475,16 +564,191 @@ func (e *env) wrongCertificates(doh bool) {
 		}
 		c := e.lab.counts()
 		e.problems(tc.name+": queries sent to a node with a certificate to refuse", append(judgeNoEncryptedQuery(c), judgeNoPlain(c)...))
-		if !doh && c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
-			t.Errorf("%s: the resolver never reached a node, so the refusal says nothing about the certificate\n%s", tc.name, clip(r.out))
-		}
+		// What the failed install's own undo left is judged before anything else touches the machine: diagnose runs the install
+		// again and ends in an uninstall, so judged after it the footprint would be that of a manual uninstall, and a leftover
+		// of the failed install (the manifest of the first run on ubuntu-24.04) would be hidden exactly where something is
+		// already red.
 		e.problems(tc.name+": files after the failed install", judgeSnapshots(e.before, e.snapshot()))
+		e.resolvedRestored("after the failed install (" + tc.name + ")")
 		if e.caTrusted() {
 			t.Errorf("%s: the lab CA stayed in the trust store after the failed install", tc.name)
 		}
 		if doh {
 			e.problems(tc.name+": the DoH path token", judgeSecret(e.lab.cfg.Token, e.leaks(map[string]string{"the output of install": r.out})))
 		}
+		// DoH too: the first run (50591749960) passed all three DoH cells on three distributions while dnscrypt-proxy rejected
+		// its stamp and never started, because a refusal that happens before any connection was not told from a refused certificate.
+		if c.Hellos[primaryNode]+c.Hellos[fallbackNode] == 0 {
+			t.Errorf("%s: the resolver never reached a node, so the refusal says nothing about the certificate\n%s", tc.name, clip(r.out))
+			t.Logf("%s: the machine after the install was run again with --keep:\n%s", tc.name, e.diagnose(doh, tc.flags...))
+		}
 		e.lab.setMode(certGood)
 	}
+}
+
+// linkDNS: a network hands a link of the machine its own DNS server (here the plain port of the primary node, so a query
+// that leaked is counted) together with "~." the way NetworkManager does for the default route, or with a search domain the
+// way DHCP does. The containers have neither, so resolvectl gives the settings to the link of the default route.
+func (e *env) linkDNS(doh bool) {
+	t := e.t
+	if why, _ := e.dohRefusal(); doh && why != "" {
+		t.Skipf("%s, which the script refuses; doh-lifecycle holds that check", why)
+	}
+	r := e.m.run(time.Minute, "ip -o route show default | awk '{ print $5; exit }'")
+	link := strings.TrimSpace(r.out)
+	if r.rc != 0 || link == "" {
+		t.Fatalf("no link with a default route (%d):\n%s", r.rc, clip(r.out))
+	}
+	revert := func() { _ = e.m.run(time.Minute, "resolvectl revert "+link) }
+	t.Cleanup(revert)
+	plant := func(domain string) {
+		t.Helper()
+		e.want(e.m.run(time.Minute, "resolvectl dns "+link+" "+e.lab.cfg.Addr[primaryNode]+" && resolvectl domain "+link+" '"+domain+"'"), 0,
+			"giving "+link+" a DNS server and the domain "+domain)
+	}
+	refusal := "link " + link + " has its own DNS server"
+
+	for _, domain := range []string{"~.", "bank.example"} {
+		e.clean()
+		plant(domain)
+		in := e.install(doh, "--trust-ca")
+		if in.rc == 0 || !strings.Contains(in.out, refusal) {
+			t.Errorf("%s with %s: exit %d, want a refusal naming the link\n%s", link, domain, in.rc, clip(in.out))
+		}
+		e.problems("plain DNS with a competing link ("+domain+")", judgeNoPlain(e.lab.counts()))
+		e.problems("files after the refused install ("+domain+")", judgeSnapshots(e.before, e.snapshot()))
+		// The link's own server is the primary node, so it is taken away before resolved is judged.
+		revert()
+		e.resolvedRestored("after the refused install (" + domain + ")")
+	}
+
+	// A link that turns up after a good install, as on a laptop that joins another network.
+	e.clean()
+	e.wantInstall(e.install(doh, "--trust-ca"), doh)
+	plant("~.")
+	if st := e.script("status"); st.rc != 4 || !strings.Contains(st.out, refusal) {
+		t.Errorf("status with a competing link: exit %d, want 4 and the link\n%s", st.rc, clip(st.out))
+	}
+	revert()
+	e.afterUninstall(e.script("uninstall"), doh)
+}
+
+// dropinDNS: the owner of a machine already has a drop-in of systemd-resolved with a DNS server of its own (here the plain
+// port of the primary node, so a query that reached it is counted). One read before the script's is cleared by its empty
+// DNS=, and the machine asks the two nodes only. One read after it would add its server to the list, which resolved moves to
+// when the nodes stop answering, so the install is refused naming the file. The earlier file also turns the stub listener
+// off, a common way to free port 53: programs would then read the upstream servers from resolv.conf, so the script's own
+// drop-in turns it on again.
+func (e *env) dropinDNS(doh bool) {
+	t := e.t
+	if why, _ := e.dohRefusal(); doh && why != "" {
+		t.Skipf("%s, which the script refuses; doh-lifecycle holds that check", why)
+	}
+	const dir, earlier, later = "/etc/systemd/resolved.conf.d", "dns_servers.conf", "zzz-other.conf"
+	// The footprint holds this directory, so one made here is taken away again.
+	made := e.m.run(time.Minute, "test -d "+dir).rc != 0
+	plant := func(name string, more ...string) {
+		t.Helper()
+		body := strings.Join(append([]string{"[Resolve]", "DNS=" + e.lab.cfg.Addr[primaryNode]}, more...), `\n`)
+		e.want(e.m.run(time.Minute, "mkdir -p "+dir+" && printf '"+body+`\n' > `+dir+"/"+name), 0, "planting "+name)
+	}
+	const restart = "systemctl reset-failed systemd-resolved; systemctl restart systemd-resolved"
+	remove := func() { _ = e.m.run(time.Minute, "rm -f "+dir+"/"+earlier+" "+dir+"/"+later+"; "+restart) }
+	removeDir := func() {
+		if made {
+			_ = e.m.run(time.Minute, "rmdir "+dir+" 2>/dev/null")
+		}
+	}
+	// Runs before tidy: a scenario that stopped half way leaves no planted file and no directory of its own.
+	t.Cleanup(func() { remove(); _ = e.script("uninstall"); removeDir() })
+
+	e.clean()
+	plant(earlier, "DNSStubListener=no")
+	// In force before the install, as on a machine that has had it for a while.
+	e.want(e.m.run(time.Minute, restart), 0, "restarting resolved with "+earlier)
+	e.wantInstall(e.install(doh, "--trust-ca"), doh)
+	if q := e.query(); q.rc != 0 {
+		t.Errorf("with %s cleared by the script's drop-in a query failed (%d):\n%s", earlier, q.rc, clip(q.out))
+	}
+	// What programs read and how they look a name up, not only what resolved answers over IPC.
+	if r := e.m.run(time.Minute, "awk '$1 == \"nameserver\" { print $2 }' /etc/resolv.conf"); strings.TrimSpace(r.out) != "127.0.0.53" {
+		t.Errorf("with DNSStubListener=no in %s programs read other resolvers than the stub:\n%s", earlier, clip(r.out))
+	}
+	if r := e.m.run(3*time.Minute, "getent ahosts "+randomHex(t, 8)+".verify."+e.lab.cfg.Zone); r.rc != 0 || answerNode(r.out, e.lab.cfg.Addr) != primaryNode {
+		t.Errorf("the lookup programs make did not reach the primary node (%d):\n%s", r.rc, clip(r.out))
+	}
+	e.problems("plain DNS beside a drop-in read before the script's", judgeNoPlain(e.lab.counts()))
+
+	// A file that turns up after a good install, read after the script's.
+	plant(later)
+	if st := e.script("status"); st.rc != 4 || !strings.Contains(st.out, later+" is read after") {
+		t.Errorf("status with %s: exit %d, want 4 and the file\n%s", later, st.rc, clip(st.out))
+	}
+	// Both go before the uninstall, so that what resolved holds after it is what the machine had before.
+	remove()
+	un := e.script("uninstall")
+	removeDir()
+	e.afterUninstall(un, doh)
+
+	e.clean()
+	plant(later)
+	in := e.install(doh, "--trust-ca")
+	if in.rc == 0 || !strings.Contains(in.out, later+" is read after the drop-in of Ctrl Z") {
+		t.Errorf("%s: exit %d, want a refusal naming the file\n%s", later, in.rc, clip(in.out))
+	}
+	e.problems("plain DNS with a drop-in read after the script's", judgeNoPlain(e.lab.counts()))
+	remove()
+	removeDir()
+	e.problems("files after the refused install ("+later+")", judgeSnapshots(e.before, e.snapshot()))
+	e.resolvedRestored("after the refused install (" + later + ")")
+}
+
+// wantInstall ends the scenario when an install that must succeed did not, and says what the machine looked like: the script
+// undoes a failed install, so without this the job log holds only "the check failed" and the lab's empty list.
+func (e *env) wantInstall(r result, doh bool) {
+	e.t.Helper()
+	if r.rc == 0 {
+		return
+	}
+	d := e.diagnose(doh, "--trust-ca")
+	e.t.Fatalf("install --trust-ca: exit status %d, want 0\n%s\nthe lab saw:\n%s\nthe machine after the install was run again with --keep:\n%s", r.rc, clip(r.out), e.lab.events(), d)
+}
+
+// diagnose runs the install once more with --keep, so the files, the unit and the resolver are still there to look at, and
+// collects what a person debugging a red cell asks first: what resolved shows, whether the client unit runs and what it
+// logged, what listens, whether openssl on the machine trusts the node's certificate through the machine's own store, and
+// what the lab counted. It then uninstalls, so the next scenario starts clean. The DoH path token is cut out of every line.
+func (e *env) diagnose(doh bool, flags ...string) string {
+	e.t.Helper()
+	again := e.install(doh, append(append([]string{}, flags...), "--keep")...)
+	host, primary := e.lab.cfg.Host, e.lab.cfg.Addr[primaryNode]
+	var b strings.Builder
+	fmt.Fprintf(&b, "install --keep again: exit %d\n%s\n", again.rc, clip(again.out))
+	for _, cmd := range []struct{ title, sh string }{
+		{"resolvectl status", "resolvectl status 2>&1 | head -n 40"},
+		{"resolvectl query", "timeout 30 resolvectl query --legend=no diag." + e.lab.cfg.Zone + " 2>&1 | head -n 5"},
+		{"systemd-resolved", "systemctl status systemd-resolved --no-pager 2>&1 | head -n 12; journalctl -u systemd-resolved --no-pager -n 30 -o cat 2>&1"},
+		{"the DoH client units", "for u in ctrlz-doh.service ctrlz-doh-fallback.service; do systemctl status $u --no-pager 2>&1 | head -n 12; journalctl -u $u --no-pager -n 20 -o cat 2>&1; done"},
+		{"dnscrypt-proxy -check", "for f in /etc/ctrlz/ctrlz-doh.toml /etc/ctrlz/ctrlz-doh-fallback.toml; do if [ -f $f ]; then dnscrypt-proxy -check -config $f 2>&1 | head -n 10; fi; done"},
+		// The unit's log is fatal lines only (log_level 6, because the lower levels carry the request URL and the token), so
+		// a client that starts and then cannot reach a node says nothing there. This runs the same configuration for a few
+		// seconds with every level on, on another loopback address, in a copy that is removed again; the 32 hex digits of the
+		// token are cut out of the output below.
+		{"dnscrypt-proxy, every log level, 12 seconds", "if [ -f /etc/ctrlz/ctrlz-doh.toml ]; then t=$(mktemp); sed -e \"s/^log_level = .*/log_level = 0/\" -e \"s/^listen_addresses = .*/listen_addresses = ['127.0.53.99:53']/\" /etc/ctrlz/ctrlz-doh.toml >$t; timeout 12 dnscrypt-proxy -config $t 2>&1 | head -n 40; rm -f $t; fi"},
+		// The units are DynamicUser services that read a 0400 copy of the configuration, made by a root-run ExecStartPre in their
+		// runtime directory (names, owners and modes are shown, the content never). A client that stops with "Unable to load the
+		// configuration file" has a copy that is missing or not owned by the service's uid, and these lines say which.
+		{"the runtime copies of the configuration", "ls -ldn /run/ctrlz-doh /run/ctrlz-doh-fallback 2>&1; ls -ln /run/ctrlz-doh /run/ctrlz-doh-fallback 2>&1"},
+		{"the units' own account", "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p DynamicUser -p User -p MainPID -p Result -p ExecMainStatus -p ExecStartPre -p CapabilityBoundingSet 2>&1"},
+		{"the system bus", "ls -l /run/dbus 2>&1 | head -n 5; systemctl is-active dbus.socket dbus.service dbus-broker.service dbus-daemon.service 2>&1"},
+		{"listeners", "ss -H -lntu 2>&1"},
+		{"openssl, DoT port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":853 -servername " + host + " -verify_hostname " + host + " 2>&1 | grep -E 'Verif|verify|error|Protocol' | head -n 8"},
+		{"openssl, DoH port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":443 -servername " + host + " -verify_hostname " + host + " -alpn h2 2>&1 | grep -E 'Verif|verify|error|Protocol|ALPN' | head -n 8"},
+		{"the trust files", "ls -l " + e.d.Bundle + " /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs /etc/pki/tls/cert.pem 2>&1 | head -n 12"},
+	} {
+		out := e.m.run(2*time.Minute, "( "+cmd.sh+" ) 2>&1 | sed -E 's#[0-9a-f]{32}#<token>#g'").out
+		fmt.Fprintf(&b, "--- %s\n%s\n", cmd.title, clip(out))
+	}
+	_ = e.script("uninstall")
+	return b.String()
 }

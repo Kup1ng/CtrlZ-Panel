@@ -332,7 +332,7 @@
     "iranian": "Iranian",
     "risk": "High risk",
     "noRegions": "None",
-    "noLogo": "A letter",
+    "noLogo": "From the built-in list, else the first letter",
     "domainCount": "{count, plural, one {# domain} other {# domains}}",
     "state": {
       "available": "Available",
@@ -372,7 +372,7 @@
       "regions": "Allowed countries",
       "regionsHint": "Two-letter codes separated by spaces. Leave empty for every country.",
       "logo": "Logo",
-      "logoHint": "A name from the logo list. Leave empty to show the first letter.",
+      "logoHint": "A name from the logo list. Leave empty to use the built-in logo of this service, or its first letter.",
       "iranian": "An Iranian service",
       "iranianHint": "Its domains go onto the never-proxied list, and it is never redirected.",
       "risk": "High risk",

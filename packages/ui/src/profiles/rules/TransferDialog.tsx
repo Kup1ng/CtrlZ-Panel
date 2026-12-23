@@ -11,6 +11,7 @@ import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {cleanProse} from "../../forms/invisible.ts";
 import {CapacityNotice} from "../../feedback/CapacityNotice.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
+import {JobRunningNotice} from "../JobRunningNotice.tsx";
 import {MiniSelect} from "./MiniSelect.tsx";
 import {FOLDER_NAME_MAX, transferProblem, type TransferDraft, type TransferPlace} from "./rulesModel.ts";
 import {useFormErrorText} from "./useFormErrorText.ts";
@@ -28,8 +29,10 @@ export type TransferDialogProps = {
   /** What is moved, in words: the rule's name, or "12 rules". */
   subject: string;
   profileId: string;
-  /** Sends the request. A rejection is shown in the dialog. */
-  onSubmit: (draft: TransferDraft) => Promise<unknown>;
+  /** Sends the request: `false` when it was not sent because an earlier large job is running. A rejection is shown in the dialog. */
+  onSubmit: (draft: TransferDraft) => Promise<boolean>;
+  /** Opens that running job. */
+  onShowRunning: () => void;
 };
 
 export function TransferDialog({isOpen, ...rest}: TransferDialogProps) {
@@ -37,7 +40,7 @@ export function TransferDialog({isOpen, ...rest}: TransferDialogProps) {
   return isOpen ? <TransferForm {...rest} /> : null;
 }
 
-function TransferForm({onClose, op, subject, profileId, onSubmit}: Omit<TransferDialogProps, "isOpen">) {
+function TransferForm({onClose, op, subject, profileId, onSubmit, onShowRunning}: Omit<TransferDialogProps, "isOpen">) {
   const t = useTranslations("rules");
   const c = useTranslations("common");
   const format = useAppFormat();
@@ -48,6 +51,7 @@ function TransferForm({onClose, op, subject, profileId, onSubmit}: Omit<Transfer
   const [place, setPlace] = useState<TransferPlace>({kind: "root"});
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const [refused, setRefused] = useState(false);
 
   // A Copy needs another profile; until the person picks one the first other profile is the choice.
   const profileValue = destId !== "" ? destId : (others[0]?.id ?? profileId);
@@ -66,10 +70,12 @@ function TransferForm({onClose, op, subject, profileId, onSubmit}: Omit<Transfer
 
   const send = async () => {
     setError(null);
+    setRefused(false);
     setSaving(true);
     try {
-      await onSubmit(draft);
-      onClose();
+      // A change that was not sent keeps the form as it is (T-401-screens-2).
+      if (await onSubmit(draft)) onClose();
+      else setRefused(true);
     } catch (e) {
       setError(e);
     } finally {
@@ -175,6 +181,14 @@ function TransferForm({onClose, op, subject, profileId, onSubmit}: Omit<Transfer
             ) : null}
           </>
         )}
+        {refused ? (
+          <JobRunningNotice
+            onShow={() => {
+              onShowRunning();
+              onClose();
+            }}
+          />
+        ) : null}
         <CapacityNotice error={error} />
         {error ? <SectionError error={error} text={errorText(error)} /> : null}
       </div>

@@ -4,6 +4,7 @@ import {AlertDialog, Button, buttonVariants, Chip, Dropdown, Label, SearchField,
 import {fetchProfileDocument} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useInfiniteQuery} from "@tanstack/react-query";
 import {newIdempotencyKey} from "@ctrlz/api-client/hooks/support.ts";
+import {serverNow} from "@ctrlz/api-client/serverClock.ts";
 import {ruleListQuery, useDeleteRule, useFolders, usePatchRule, useRules, flattenRules, type Folder, type Rule} from "@ctrlz/api-client/hooks/rules.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -24,6 +25,7 @@ import {useErrorText} from "../../feedback/errorText.ts";
 import {useDebouncedValue} from "../../hooks/useDebouncedValue.ts";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
+import {JobRunningNotice} from "../JobRunningNotice.tsx";
 import {useProfileFrame} from "../ProfileFrameContext.tsx";
 import {folderHref} from "../profileRoutes.ts";
 import {BatchEditDialog} from "./BatchEditDialog.tsx";
@@ -113,11 +115,15 @@ export function RulesList({profileId, folder}: RulesListProps) {
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  // A change that was not sent because an earlier large job is running (`job_running`): from the bar, and from the delete question.
+  const [barRefused, setBarRefused] = useState(false);
+  const [deleteRefused, setDeleteRefused] = useState(false);
+  if (barRefused && !sel.selecting) setBarRefused(false);
+  const [now, setNow] = useState(() => serverNow());
   const actionKey = useRef<string | null>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const timer = setInterval(() => setNow(serverNow()), 60_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -246,7 +252,11 @@ export function RulesList({profileId, folder}: RulesListProps) {
   const selectionWords = unknownCount ? t("batch.everyMatching") : t("batch.rules", {count: selectedCount});
   const bulk = (op: "enable" | "disable") => {
     if (!target) return;
-    void runner.run({op, ...selectionMembers(target, query)}, t(`batch.${op}Title`)).then(() => sel.exit(), (e: unknown) => toast.danger(errorText(e)));
+    setBarRefused(false);
+    void runner.run({op, ...selectionMembers(target, query)}).then(
+      (sent) => (sent ? sel.exit() : setBarRefused(true)),
+      (e: unknown) => toast.danger(errorText(e)),
+    );
   };
   const barActions: BarAction[] = [
     {id: "copy", label: t("batch.copy"), icon: "copy", onPress: () => { actionKey.current = newIdempotencyKey(); setTransfer({op: "copy"}); }},
@@ -254,7 +264,7 @@ export function RulesList({profileId, folder}: RulesListProps) {
     {id: "edit", label: t("batch.edit"), icon: "edit", isDisabled: readOnly, onPress: () => { actionKey.current = newIdempotencyKey(); setEditing(true); }},
     {id: "enable", label: t("batch.enable"), icon: "check", isDisabled: readOnly, onPress: () => bulk("enable")},
     {id: "disable", label: t("batch.disable"), icon: "close", isDisabled: readOnly, onPress: () => bulk("disable")},
-    {id: "delete", label: t("batch.delete"), icon: "trash", variant: "danger", isDisabled: readOnly, onPress: () => { actionKey.current = newIdempotencyKey(); setDeleting(true); }},
+    {id: "delete", label: t("batch.delete"), icon: "trash", variant: "danger", isDisabled: readOnly, onPress: () => { actionKey.current = newIdempotencyKey(); setDeleteRefused(false); setDeleting(true); }},
   ];
 
   const transferSubject = transfer?.rule ? (parseGeo(transfer.rule.pattern) ? t("row.geo.removed") : transfer.rule.pattern) : selectionWords;
@@ -363,6 +373,7 @@ export function RulesList({profileId, folder}: RulesListProps) {
             actions={barActions}
           />
         ) : null}
+        {sel.selecting && barRefused ? <JobRunningNotice onShow={runner.showRunning} /> : null}
       </div>
 
       {filtered && !folder ? <p className="text-muted text-xs">{t("list.searchingAll")}</p> : null}
@@ -513,10 +524,13 @@ export function RulesList({profileId, folder}: RulesListProps) {
           const members = transferMembers(draft, profileId);
           if (transfer?.rule) await runner.runOne(transfer.rule.id, {op: draft.op, ...members});
           else if (target) {
-            await runner.run({op: draft.op, ...members, ...selectionMembers(target, query)}, t(`batch.${draft.op}Title`), actionKey.current ?? undefined);
-            sel.exit();
+            const sent = await runner.run({op: draft.op, ...members, ...selectionMembers(target, query)}, actionKey.current ?? undefined);
+            if (sent) sel.exit();
+            return sent;
           }
+          return true;
         }}
+        onShowRunning={runner.showRunning}
       />
 
       <BatchEditDialog
@@ -526,10 +540,12 @@ export function RulesList({profileId, folder}: RulesListProps) {
         subject={selectionWords}
         folders={folders.data ?? NO_FOLDERS}
         onSubmit={async (members) => {
-          if (!target) return;
-          await runner.run({op: "edit", ...members, ...selectionMembers(target, query)}, t("batch.editTitle"), actionKey.current ?? undefined);
-          sel.exit();
+          if (!target) return true;
+          const sent = await runner.run({op: "edit", ...members, ...selectionMembers(target, query)}, actionKey.current ?? undefined);
+          if (sent) sel.exit();
+          return sent;
         }}
+        onShowRunning={runner.showRunning}
       />
 
       <AlertDialog.Backdrop isOpen={deleting} onOpenChange={(open) => !open && !runner.isPending && setDeleting(false)}>
@@ -544,6 +560,16 @@ export function RulesList({profileId, folder}: RulesListProps) {
             </AlertDialog.Header>
             <AlertDialog.Body>
               <p>{t("batch.deleteText")}</p>
+              {deleteRefused ? (
+                <div className="mt-3">
+                  <JobRunningNotice
+                    onShow={() => {
+                      setDeleting(false);
+                      runner.showRunning();
+                    }}
+                  />
+                </div>
+              ) : null}
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button slot="close" variant="tertiary" isDisabled={runner.isPending}>
@@ -554,8 +580,10 @@ export function RulesList({profileId, folder}: RulesListProps) {
                 isPending={runner.isPending}
                 onPress={() => {
                   if (!target) return;
-                  void runner.run({op: "delete", ...selectionMembers(target, query)}, t("batch.deleteJob"), actionKey.current ?? undefined).then(
-                    () => {
+                  setDeleteRefused(false);
+                  void runner.run({op: "delete", ...selectionMembers(target, query)}, actionKey.current ?? undefined).then(
+                    (sent) => {
+                      if (!sent) return setDeleteRefused(true);
                       setDeleting(false);
                       sel.exit();
                     },
@@ -572,8 +600,6 @@ export function RulesList({profileId, folder}: RulesListProps) {
           </AlertDialog.Dialog>
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
-
-      {runner.dialog}
     </div>
   );
 }

@@ -341,6 +341,23 @@ func TestS5(t *testing.T) {
 	}
 }
 
+// S10 judges the reviewed table too and counts who shows a letter. It catches: the table no longer read (no violation for a mapped service whose
+// icon the manifest lacks), a service matched by its name (axios would count as shown), and the logo a service names no longer counted.
+func TestS10ReadsTheReviewedLogoTable(t *testing.T) {
+	mapped := svc("apple-music", 1, "audio", dom("a.com", OriginBase))
+	near := svc("axios", 2, "news", dom("b.com", OriginBase))
+	own := svc("not-in-the-table", 3, "news", dom("c.com", OriginBase))
+	own.Logo = "telegram"
+	all := map[string]bool{"applemusic": true, "axios": true, "telegram": true}
+	if r := S10([]Service{mapped, near, own}, all); r.Failed() || r.Info["logo_shown"] != 2 || r.Info["logo_letter"] != 1 {
+		t.Fatalf("%+v", r)
+	}
+	r := S10([]Service{mapped, near}, map[string]bool{})
+	if r.Total != 1 || r.Info["logo_letter"] != 2 || !strings.Contains(r.Samples[0], "apple-music: the logo table") {
+		t.Fatalf("a table icon with no manifest line fails: %+v", r)
+	}
+}
+
 func TestS6S7S10(t *testing.T) {
 	a := svc("apple-music", 1, "audio", dom("a.com", OriginBase))
 	a.Aliases = []string{"Apple Music Classical"}

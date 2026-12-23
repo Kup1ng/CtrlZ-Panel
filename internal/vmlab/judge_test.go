@@ -581,6 +581,35 @@ func judgeHostFilter(rows [][]string) []string {
 	return p
 }
 
+// judgeAdminTerm reads admin-term.tsv (case, seen, rc, containers, files, run directories): a reset stopped with TERM left nothing
+// behind (p7-admin-ops 10.10.8, AVS3-1). A run that never saw the one-off stopped nothing, so it proves nothing and is a finding.
+func judgeAdminTerm(rows [][]string) []string {
+	var p problems
+	ran := false
+	for _, r := range rows {
+		if len(r) != 6 || r[0] != "reset-term" {
+			p.add("admin-term", "a row is not the reset-term row of 6 fields: %q", r)
+			continue
+		}
+		ran = true
+		if r[1] != "1" {
+			p.add("admin-term", "the one-off container was never seen, so the TERM stopped nothing")
+		}
+		if r[2] != "1" {
+			p.add("admin-term", "the stopped reset ended %s, want 1", r[2])
+		}
+		for i, what := range []string{"one-off admin containers left", "new password files left", "run directories left"} {
+			if r[3+i] != "0" {
+				p.add("admin-term", "%s: %s", what, r[3+i])
+			}
+		}
+	}
+	if !ran {
+		p.add("admin-term", "the stopped reset was not run")
+	}
+	return p
+}
+
 // ---- small named checks ----------------------------------------------------------------------------------------------
 
 // judgeNamedOK reads rows (name, ok|fail) and requires each name of want to be ok.

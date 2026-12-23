@@ -362,10 +362,15 @@ func (t Tx) RuleIDsMatching(profile uuid.UUID, s RuleSelector) ([]uuid.UUID, err
 // qRuleUpdate replaces every editable column of one rule. A pattern that becomes a wildcard is a
 // new wildcard of the profile, so the per-profile cap is in the WHERE (a rule that was one already
 // adds none). The key is unique per profile: a key that exists is ErrConflict.
+//
+// location_unavailable is the system's judgement, not the person's: for an unchanged destination the row keeps its own, because the
+// worker, which takes no profile lock, may have changed it since the caller read the row. A new destination brings the caller's.
+// The same holds for a folder (qFolderUpdate), the Default Rule (qOptionsSet) and a service (qServiceUpsert).
 const qRuleUpdate = `WITH lim AS (SELECT * FROM ctrlz_fn.tenant_plan())
 UPDATE ctrlz.rules r SET folder_id = $4, rule_key = $5, match_kind = $6, negated = $7, action = $8, target_kind = $9,
   target_location_id = $10, target_ipv4 = $11::text::inet, target_ipv6 = $12::text::inet, target_host = $13, enabled = $14,
-  expires_at = $15, comment = $16, location_unavailable = $17
+  expires_at = $15, comment = $16, location_unavailable = CASE
+    WHEN r.target_kind IS NOT DISTINCT FROM $9 AND r.target_location_id IS NOT DISTINCT FROM $10 THEN r.location_unavailable ELSE $17::boolean END
 WHERE r.tenant_id = $1 AND r.profile_id = $2 AND r.id = $3
   AND (NOT ($6::text IN ('subdomains', 'glob') AND r.match_kind NOT IN ('subdomains', 'glob'))
        OR NOT ctrlz.cap_reached((SELECT count(*) FROM ctrlz.rules w WHERE w.tenant_id = $1 AND w.profile_id = $2 AND w.match_kind IN ('subdomains', 'glob')),
@@ -529,9 +534,11 @@ func (t Tx) FolderInsert(w ProfileWrite, f FolderRow) (uuid.UUID, Won, error) {
 	return id, wn, nil
 }
 
-const qFolderUpdate = `UPDATE ctrlz.rule_folders SET name = $4, action = $5, target_kind = $6, target_location_id = $7, target_ipv4 = $8::text::inet,
-  target_ipv6 = $9::text::inet, target_host = $10, location_unavailable = $11
-WHERE tenant_id = $1 AND profile_id = $2 AND id = $3`
+// The alias is for the lint of row locks: the FROM of IS NOT DISTINCT FROM makes it read a bare column as maybe another table's.
+const qFolderUpdate = `UPDATE ctrlz.rule_folders f SET name = $4, action = $5, target_kind = $6, target_location_id = $7, target_ipv4 = $8::text::inet,
+  target_ipv6 = $9::text::inet, target_host = $10, location_unavailable = CASE
+    WHEN f.target_kind IS NOT DISTINCT FROM $6 AND f.target_location_id IS NOT DISTINCT FROM $7 THEN f.location_unavailable ELSE $11::boolean END
+WHERE f.tenant_id = $1 AND f.profile_id = $2 AND f.id = $3`
 
 // FolderUpdate rewrites the editable columns of a folder of the profile and reports whether it was there.
 func (t Tx) FolderUpdate(w ProfileWrite, f FolderRow) (bool, error) {
@@ -630,10 +637,16 @@ const qServiceUpsert = `INSERT INTO ctrlz.profile_services (tenant_id, profile_i
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::inet, $9::text::inet, $10, $11)
 ON CONFLICT (tenant_id, profile_id, service_slug) DO UPDATE SET enabled = EXCLUDED.enabled, action = EXCLUDED.action,
   target_kind = EXCLUDED.target_kind, target_location_id = EXCLUDED.target_location_id, target_ipv4 = EXCLUDED.target_ipv4,
-  target_ipv6 = EXCLUDED.target_ipv6, target_host = EXCLUDED.target_host, location_unavailable = EXCLUDED.location_unavailable`
+  target_ipv6 = EXCLUDED.target_ipv6, target_host = EXCLUDED.target_host, location_unavailable = CASE
+    WHEN profile_services.target_kind IS NOT DISTINCT FROM EXCLUDED.target_kind AND profile_services.target_location_id IS NOT DISTINCT FROM EXCLUDED.target_location_id
+    THEN profile_services.location_unavailable ELSE EXCLUDED.location_unavailable END`
 
 // ServiceUpsert sets the state of one service of the profile. An unknown slug is ErrConstraint (the
 // foreign key to the catalog).
+//
+// The flag of s is written only with a destination that differs from the stored one (the CASE of the statement). For the same
+// destination the row's own flag stays: it is the system's judgement, and the worker, which takes no profile lock, may have
+// changed it since the caller read it, so writing the caller's copy back would undo a recomputation.
 func (t Tx) ServiceUpsert(w ProfileWrite, s ServiceRow) error {
 	if err := t.check(w); err != nil {
 		return err
@@ -801,7 +814,10 @@ VALUES ($1, $2, $3, $4, $5, $6::text::inet, $7::text::inet, $8, $9, $10, $11, $1
 ON CONFLICT (tenant_id, profile_id) DO UPDATE SET default_action = EXCLUDED.default_action, default_target_kind = EXCLUDED.default_target_kind,
   default_target_location_id = EXCLUDED.default_target_location_id, default_target_ipv4 = EXCLUDED.default_target_ipv4,
   default_target_ipv6 = EXCLUDED.default_target_ipv6, default_target_host = EXCLUDED.default_target_host,
-  default_location_unavailable = EXCLUDED.default_location_unavailable, block_exfiltration = EXCLUDED.block_exfiltration,
+  default_location_unavailable = CASE
+    WHEN profile_options.default_target_kind IS NOT DISTINCT FROM EXCLUDED.default_target_kind
+      AND profile_options.default_target_location_id IS NOT DISTINCT FROM EXCLUDED.default_target_location_id
+    THEN profile_options.default_location_unavailable ELSE EXCLUDED.default_location_unavailable END, block_exfiltration = EXCLUDED.block_exfiltration,
   rebind_protection = EXCLUDED.rebind_protection, disable_dnssec = EXCLUDED.disable_dnssec, block_ttl = EXCLUDED.block_ttl,
   redirect_ttl = EXCLUDED.redirect_ttl, bypass_ttl = EXCLUDED.bypass_ttl, block_response = EXCLUDED.block_response,
   block_custom_v4 = EXCLUDED.block_custom_v4, block_custom_v6 = EXCLUDED.block_custom_v6, ecs_mode = EXCLUDED.ecs_mode,

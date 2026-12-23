@@ -216,10 +216,27 @@ step9_body() {
   # Playwright starts `next start` itself (E2E_START_SERVER=1, packages/ui/src/testing/config.ts) on
   # 3410 and 3411 and stops it when the run ends, so no server is left behind. The browser is the
   # installed Chrome: `playwright install` is never run (it downloads from a CDN).
-  for app in panel admin; do
-    printf 'ci-web: %s\n' "playwright, apps/$app"
-    (cd "apps/$app" && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail
-  done
+  if [ "$github" = 1 ]; then
+    # On the runner nothing else runs, so the two apps go side by side: each has its own port and its own two browsers. One after
+    # the other they took 2 h 11 min of the job (run 51341246007: panel 1.4 h, admin 45 min). The admin's output goes to a file
+    # and is printed whole after the panel's, so the two lists do not mix. Both always end, and each keeps its own status.
+    admin_log=$(mktemp)
+    printf 'ci-web: %s\n' "playwright, apps/panel and apps/admin side by side (the admin's list follows the panel's)"
+    (cd apps/admin && E2E_START_SERVER=1 pnpm exec playwright test) >"$admin_log" 2>&1 &
+    admin_pid=$!
+    (cd apps/panel && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail
+    admin_status=0
+    wait "$admin_pid" || admin_status=$?
+    printf 'ci-web: %s\n' "playwright, apps/admin"
+    cat "$admin_log"
+    rm -f "$admin_log"
+    [ "$admin_status" = 0 ] || { printf 'ci-web: playwright, apps/admin failed (exit %s)\n' "$admin_status" >&2; rc=1; }
+  else
+    for app in panel admin; do
+      printf 'ci-web: %s\n' "playwright, apps/$app"
+      (cd "apps/$app" && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail
+    done
+  fi
   # Spec 15.3 and p4-nodes 10.3: with CTRLZ_VERIFY_ORIGIN set to one origin, and to two (the zone and the previous zone
   # of a transition, a comma list), the panel's connect-src has exactly those extra sources and the admin's has none. The server and the test process both read the variable (Playwright hands its
   # environment to `next start`), so this run is the only one that proves the server reads it at run time.

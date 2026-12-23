@@ -7,7 +7,7 @@ policy batch_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.curre
 policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy certificate_revocations domain_apply_read SELECT PERMISSIVE using=true check=-
-policy certificates domain_apply_read SELECT PERMISSIVE using=(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text])) check=-
+policy certificates domain_apply_read SELECT PERMISSIVE using=((state = 'active'::text) AND ((kind = ANY (ARRAY['panel'::text, 'admin'::text])) OR ((kind = 'wildcard'::text) AND (wrapped_key_ct IS NOT NULL)))) check=-
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_ddns_hosts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -46,7 +46,7 @@ policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_te
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 table certificate_revocations SELECT (certificate_id)
-table certificates SELECT (chain_pem, id, kind, names, not_after, not_before, source, state, wrapped_key_ct)
+table certificates SELECT (chain_pem, id, kind, names, not_after, not_before, source, state, web_key_ct)
 table domain_settings SELECT
-table domain_settings UPDATE (applied_admin_cert_id, applied_admin_host, applied_at, applied_panel_cert_id, applied_panel_host)
+table domain_settings UPDATE (applied_admin_cert_id, applied_admin_host, applied_at, applied_claim_cert_id, applied_panel_cert_id, applied_panel_host, applied_verify_origin)
 table schema_compat SELECT

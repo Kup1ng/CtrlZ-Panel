@@ -94,7 +94,7 @@ func runBootstrap(ctx context.Context, env Env, args []string) error {
 				return err
 			}
 			if !ok {
-				return errors.New("an admin already exists")
+				return errAdminExists
 			}
 			break
 		}
@@ -144,7 +144,7 @@ func runReset(ctx context.Context, env Env, args []string, totpToo bool) error {
 			return err
 		}
 		if !found {
-			return errors.New("no such admin")
+			return errNoSuchAdmin
 		}
 		pw, err := password.NewOneTime()
 		if err != nil {
@@ -167,12 +167,18 @@ func runReset(ctx context.Context, env Env, args []string, totpToo bool) error {
 				return err
 			}
 			if !ok {
-				return errors.New("no such admin")
+				return errNoSuchAdmin
 			}
 			// One definer function: a new one-time password, 24 hours, and with reset-totp the
 			// authenticator forgotten in the same statement (rule one-time-state).
-			if ok, err := g.AdminReset(admin.ID, hash, totpToo); err != nil || !ok {
-				return errors.Join(err, errors.New("no such admin"))
+			// A store error is returned as it is (exit 1); only ok == false with a nil error is "no such admin" (10.10.3). The old
+			// errors.Join made a database fault read as an unknown name.
+			ok, err = g.AdminReset(admin.ID, hash, totpToo)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errNoSuchAdmin
 			}
 			if _, err := g.AdminSessionsRevokeOthers(admin.ID, uuid.Nil); err != nil {
 				return err
@@ -271,7 +277,7 @@ func clearAndAudit(ctx context.Context, env Env, t *Tools, admin store.AdminUser
 // console password, so only the database scopes send the operator to `unlock`. No error text is printed.
 func (c clearResult) warnAfterReset(w io.Writer) {
 	if c.db != nil {
-		fmt.Fprintln(w, "warning: the login throttle in the database could not be cleared; run unlock")
+		fmt.Fprintln(w, "warning: the login throttle in the database could not be cleared; run sudo ctrlz admin unlock --user NAME")
 	}
 	if c.valkey != nil {
 		fmt.Fprintln(w, "warning: the request speed limits in Valkey could not be cleared; they refill within a minute")
@@ -303,7 +309,7 @@ func runUnlock(ctx context.Context, env Env, args []string) error {
 			return err
 		}
 		if !found {
-			return errors.New("no such admin")
+			return errNoSuchAdmin
 		}
 		res := clearAndAudit(ctx, env, t, admin)
 		if res.audit != nil {

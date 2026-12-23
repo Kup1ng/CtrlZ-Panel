@@ -37,6 +37,7 @@ func SealedColumns() []SealedColumn {
 func SealedExcluded() map[string]string {
 	return map[string]string{
 		"certificates.wrapped_key_ct": "HPKE to the intake key of the node (internal/intakeseal), not a key ring value",
+		"certificates.web_key_ct":     "a generated copy of wrapped_key_ct for the panel and admin rows (0186), not a key ring value",
 		"acme_accounts.key_ct":        "HPKE to acme_key (internal/acme/seal.go), not a key ring value",
 		"acme_accounts.eab_hmac_ct":   "HPKE to acme_key (internal/acme/seal.go), not a key ring value",
 	}

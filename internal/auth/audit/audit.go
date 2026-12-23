@@ -120,6 +120,11 @@ type (
 	Register struct {
 		Via Via `json:"via"` // open, invite or admin
 	}
+	// AuditRowsLeftOut says that the day's bound of one action is reached and rows of it are being left out (13.2,
+	// caps.MaxAuditRows), at most once an hour for each action. The statement of store.Tx.AuditAdd writes it, not Go.
+	AuditRowsLeftOut struct {
+		Of TenantAction `json:"of"`
+	}
 	// ProfileLock, ProfileUnlock and ProfileUnlockFailed are the lock of a profile (P2 spec 7): the profile only, never the
 	// password. ProfileUnlockFailed is written only for an existing profile of the caller's tenant, bounded by profile_unlock
 	// and profile_lock_tenant, as LoginFailed is by its throttle.
@@ -241,6 +246,7 @@ func (AnalyticsRetention) Action() string        { return "analytics.retention" 
 func (AnalyticsClear) Action() string            { return "analytics.clear" }
 func (AccountDelete) Action() string             { return "account.delete" }
 func (CleanupSettings) Action() string           { return "cleanup.settings" }
+func (AuditRowsLeftOut) Action() string          { return store.AuditRowsLeftOut }
 
 func (LoginOK) tenantEvent()                   {}
 func (LoginFailed) tenantEvent()               {}
@@ -281,10 +287,13 @@ func (AnalyticsRetention) tenantEvent()        {}
 func (AnalyticsClear) tenantEvent()            {}
 func (AccountDelete) tenantEvent()             {}
 func (CleanupSettings) tenantEvent()           {}
+func (AuditRowsLeftOut) tenantEvent()          {}
 
 // Tenant writes the event into the transaction of the change it records, so a
-// change without its audit row cannot commit (13.1). user is the actor, the nil
-// uuid for none (a registration has no user yet in the caller's hands).
+// change whose audit row fails cannot commit (13.1). The one change with no row
+// of its own is a tenant's action past its bound for the day, which
+// store.Tx.AuditAdd leaves out and says so. user is the actor, the nil uuid for
+// none (a registration has no user yet in the caller's hands).
 func Tenant(tx store.Tx, user uuid.UUID, ip netip.Addr, ev TenantEvent) error {
 	params, err := marshalParams(ev)
 	if err != nil {

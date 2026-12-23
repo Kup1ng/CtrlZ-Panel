@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
@@ -26,8 +27,11 @@ import (
 // maxOut is the most a program may write to standard output: `ip -j` on a host with a very long route table is the largest.
 const maxOut = 8 << 20
 
-// Runner is the real hostops.Runner.
-type Runner struct{}
+// Runner is the real hostops.Runner. Its zero value is the one the tool uses.
+type Runner struct {
+	// adminWaitDelay replaces defaultAdminWaitDelay when it is set; only a test of this package sets it.
+	adminWaitDelay time.Duration
+}
 
 var (
 	_ hostops.Runner      = Runner{}
@@ -68,7 +72,7 @@ func (r Runner) RunStdin(ctx context.Context, stdin io.Reader, name string, args
 
 // RunStdinLimit is RunStdin with limit bytes as the most the program may write (hostops.LimitRunner): the one caller that needs more than maxOut is the script of the
 // facts of restore 9.7 (hostops.RunStdinFacts).
-func (Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, name string, args ...string) ([]byte, error) {
+func (r Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, name string, args ...string) ([]byte, error) {
 	cmd, err := command(ctx, name, args)
 	if err != nil {
 		return nil, err
@@ -90,6 +94,15 @@ func (Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, nam
 		}
 	}
 	cmd.WaitDelay = 5 * time.Second
+	if adminVerb(name, args) {
+		// The three verbs that start a one-off admin container (p7-admin-ops 10.10.2 Signals). exec.CommandContext would send SIGKILL to
+		// sh on a cancel (INT, TERM or HUP of the tool), and no trap would run: the container, the run directory and a password in it
+		// would stay. TERM lets the script's traps stop the container by name and remove the directory. The script is not given a
+		// process group of its own: under sudo in a terminal that would put it in a background group, where a read or a mode change
+		// stops it, and Setpgid does not compile off Unix. The delay is long enough for docker to stop a container.
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = r.adminDelay()
+	}
 	err = cmd.Run()
 	if out.over {
 		return out.b.Bytes(), fmt.Errorf("hostexec: %s wrote more than %d MiB", name, limit>>20)
@@ -105,6 +118,30 @@ func (Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, nam
 		return out.b.Bytes(), fmt.Errorf("hostexec: %s did not start", name)
 	}
 	return out.b.Bytes(), nil
+}
+
+// defaultAdminWaitDelay is how long the script of an admin verb has, after the TERM of a cancel, to stop its container and clean up
+// before it is killed.
+const defaultAdminWaitDelay = 60 * time.Second
+
+func (r Runner) adminDelay() time.Duration {
+	if r.adminWaitDelay > 0 {
+		return r.adminWaitDelay
+	}
+	return defaultAdminWaitDelay
+}
+
+// adminVerb reports whether args are the script and one of the verbs that run a one-off admin container: admin-otp, admin-unlock and
+// admin-sms. admin-reap and every other verb keep the default kill. It is a switch so that no package-level table exists to be changed.
+func adminVerb(name string, args []string) bool {
+	if name != "sh" || len(args) < 2 {
+		return false
+	}
+	switch args[1] {
+	case "admin-otp", "admin-unlock", "admin-sms":
+		return true
+	}
+	return false
 }
 
 // rowVerb reports whether args name a verb of host-backup.sh or host-rehearsal.sh that runs a database client on a statement of the caller. The script is args[0], the verb args[1]. It is a switch and not a map so that no package-level state exists to be changed.

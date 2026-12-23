@@ -38,7 +38,7 @@ const persianDigits = (n: number) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴
 // One entry for each statement, in the order the section draws them. `pairs` are what the sentence says is refused and with which code.
 const STATEMENTS = [
   {name: "a read token may only read", pairs: ["403 token_read_only"]},
-  {name: "a write token may call every operation", pairs: []},
+  {name: "a write token may call every operation, within the profile locks", pairs: ["423 profile_locked", "403 token_not_allowed"]},
   {name: "a token may be limited to some addresses", pairs: ["403 token_ip_not_allowed"]},
   {name: "a token lives 365 days and an ended one is 401", pairs: ["401 token_invalid"]},
   {name: "the token goes in the header only, and one operation kind is not allowed for a token", pairs: ["400 bad_request", "403 token_not_allowed"]},
@@ -47,7 +47,7 @@ const STATEMENTS = [
 
 // The pairs that the preamble of the public document states in the same words. `bad_request` for a cookie beside a token is the router's own answer and is
 // held to the error table and the client's code list only.
-const IN_PREAMBLE = ["403 token_read_only", "403 token_ip_not_allowed", "403 token_not_allowed", "403 account_suspended", "401 token_invalid"];
+const IN_PREAMBLE = ["423 profile_locked", "403 token_read_only", "403 token_ip_not_allowed", "403 token_not_allowed", "403 account_suspended", "401 token_invalid"];
 
 describe("the token section of /docs/api (spec 11.5)", () => {
   // Mutation caught: a bullet is dropped (the suspended account, the one kind not allowed), a status or a code in a message or in the component changes.

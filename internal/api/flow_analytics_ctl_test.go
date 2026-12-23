@@ -237,9 +237,17 @@ func TestDeleteAccountOfATOTPAccountChecksTheCodeBeforeItTellsAboutAHold(t *test
 	spentAt := time.Now()
 	spentCode := codeAt(seed, spentAt)
 	f.env.Exec(t, `UPDATE ctrlz.users SET totp_last_step = $2 WHERE id = $1`, A.User, spentAt.Unix()/30+1)
+	failed := f.reauthFailures(A.Tenant, A.User, "totp")
 	del(spentCode).want(401, "totp_step_reused")
 	if active() != 1 {
 		t.Fatal("a spent code ended the account")
+	}
+	// Mutation: judge the transaction's error by wrongSecondFactor, which knows a wrong code and not a spent one.
+	if got := f.reauthFailures(A.Tenant, A.User, "totp"); got != failed+1 {
+		t.Fatalf("a spent code at account deletion: %d reauth.failed rows, want %d", got, failed+1)
+	}
+	if got := f.reauthFailures(B.Tenant, B.User, ""); got != 0 {
+		t.Fatalf("tenant B has %d reauth.failed rows of tenant A's attempts", got)
 	}
 	f.freeStep(A.Tenant)
 	f.clearThrottle()

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -53,13 +54,19 @@ func (r *rig) record(t *testing.T, label, dnsBind, dnsAdv, proxyBind, proxyAdv s
 // first Enroll write the whole record once and never again, so a test that needs another version or pair makes another record.
 func (r *rig) recordFree(t *testing.T, label, version, dnsBind, dnsAdv, proxyBind, proxyAdv, freeBind, freeAdv string) (id, fp string) {
 	t.Helper()
+	return r.recordFrom(t, "203.0.113.77", label, version, dnsBind, dnsAdv, proxyBind, proxyAdv, freeBind, freeAdv)
+}
+
+// recordFrom is recordFree with the source address `Enroll` saw.
+func (r *rig) recordFrom(t *testing.T, from, label, version, dnsBind, dnsAdv, proxyBind, proxyAdv, freeBind, freeAdv string) (id, fp string) {
+	t.Helper()
 	r.env.Scan(t, `INSERT INTO ctrlz.node_enrollments (token_hash, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), now() + interval '15 minutes') RETURNING id::text`,
 		[]any{"token-" + uuid.NewString()}, &id)
 	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET csr_der = '\x01', spki_sha256 = sha256(convert_to($2, 'UTF8')),
   key_fingerprint = encode(sha256(convert_to($2, 'UTF8')), 'hex'), hostname = 'node-host', os_release = 'Ubuntu 24.04', node_version = $7,
   dns_bind_ip = $3, dns_advertised_ip = $4, proxy_bind_ip = $5, proxy_advertised_ip = $6,
   free_bind_ip = NULLIF($8::text, '')::inet, free_advertised_ip = NULLIF($9::text, '')::inet,
-  enrolled_from = '203.0.113.77', enrolled_at = now(), state = 'pending_approval' WHERE id = $1`, id, label, dnsBind, dnsAdv, proxyBind, proxyAdv, version, freeBind, freeAdv)
+  enrolled_from = $10::text::inet, enrolled_at = now(), state = 'pending_approval' WHERE id = $1`, id, label, dnsBind, dnsAdv, proxyBind, proxyAdv, version, freeBind, freeAdv, from)
 	r.env.Scan(t, `SELECT key_fingerprint FROM ctrlz.node_enrollments WHERE id = $1`, []any{id}, &fp)
 	return id, fp
 }
@@ -67,6 +74,54 @@ func (r *rig) recordFree(t *testing.T, label, version, dnsBind, dnsAdv, proxyBin
 // goodRecord is a record whose addresses make a valid table next to the seeded nodes.
 func (r *rig) goodRecord(t *testing.T, label string, n int) (id, fp string) {
 	return r.record(t, label, "10.0.0.5", fmt.Sprintf("93.184.217.%d", n), "10.0.0.6", fmt.Sprintf("93.184.217.%d", n+100))
+}
+
+// TestConfirmKeepsAPrivateEnrolSourceAsPanelSource (p6-ops 9.5): the address the host enrolled from becomes nodes.panel_source_ip
+// only when it is a private path. The host firewall opens the hub and chrony to it, so a public source (a NAT many hosts share) or
+// a proxy address kept here would open them to other machines. A private DNS bind address the host did enrol from is kept: the
+// firewall adds no private bind address by itself, so without it the node is shut out once its certificate is issued.
+//
+// Mutations it catches: the route not setting the column; keeping the source whatever its class or whatever it equals; dropping
+// the DNS bind address; reading no proxy addresses of the other nodes; leaving the new node's own proxy pair out; the audit row
+// not saying whether the confirmation kept a source, or carrying the address.
+func TestConfirmKeepsAPrivateEnrolSourceAsPanelSource(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.seedRealNodes(t)
+	confirm := func(n int, what, from string) (nodeID, kept string) {
+		t.Helper()
+		id, fp := r.recordFrom(t, from, what, wire.MinFreeIPNodeVersion, fmt.Sprintf("10.0.1.%d", n), fmt.Sprintf("93.184.217.%d", n),
+			fmt.Sprintf("10.0.2.%d", n), fmt.Sprintf("93.184.217.%d", n+100), "", "")
+		var done struct {
+			NodeID string `json:"node_id"`
+		}
+		b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": fmt.Sprintf("node-%d", n)}).want(201, "").json(&done)
+		r.env.Scan(t, `SELECT COALESCE(host(panel_source_ip), '') FROM ctrlz.nodes WHERE id = $1`, []any{done.NodeID}, &kept)
+		var said, params string
+		r.env.Scan(t, `SELECT params ->> 'panel_source', params::text FROM ctrlz.audit_log WHERE action = 'node_enrollment.confirm' AND params ->> 'node_id' = $1`,
+			[]any{done.NodeID}, &said, &params)
+		if said != strconv.FormatBool(kept != "") || strings.Contains(params, from) {
+			t.Errorf("%s: kept %q, the audit params are %s", what, kept, params)
+		}
+		return done.NodeID, kept
+	}
+	// This node stays: its proxy bind address, 10.0.2.1, is the "proxy address of any node" of a later case.
+	if _, kept := confirm(1, "a private path", "10.77.0.7"); kept != "10.77.0.7" {
+		t.Fatalf("a private enrol source gave panel_source_ip %q", kept)
+	}
+	for i, c := range []struct{ what, from, want string }{
+		{"a public source", "93.184.217.250", ""},
+		{"its private DNS bind address", "10.0.1.3", "10.0.1.3"},
+		{"its own proxy address", "10.0.2.4", ""},
+		{"another node's proxy address", "10.0.2.1", ""},
+	} {
+		id, kept := confirm(i+2, c.what, c.from)
+		if kept != c.want {
+			t.Errorf("%s gave panel_source_ip %q, want %q", c.what, kept, c.want)
+		}
+		// Four slots and two seeded nodes: the next case needs this one's.
+		r.env.Exec(t, `DELETE FROM ctrlz.nodes WHERE id = $1`, id)
+	}
 }
 
 // testInstaller makes an installer over an in-memory pin file and one signed node bundle.

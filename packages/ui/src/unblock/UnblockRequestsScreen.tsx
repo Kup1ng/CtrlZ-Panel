@@ -15,16 +15,20 @@ import {useTranslations} from "next-intl";
 import {useMemo, useState} from "react";
 
 import {ListRow, ListRowSkeleton, RowList} from "../data/ListRow.tsx";
-import {Tech} from "../data/Tech.tsx";
+import {DomainName} from "../data/DomainName.tsx";
+import {shortName} from "../data/domainParts.ts";
+import {ConfirmFrame} from "../dialog/ConfirmFrame.tsx";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
 import {useErrorText} from "../feedback/errorText.ts";
 import {PageHeader} from "../shell/PageHeader.tsx";
+import {RequestedName} from "./RequestedName.tsx";
 
 // /unblock-requests (P4b 10.5, 14.2): what people wrote on the block page of the account's profiles. A row: the name, the message, the Endpoint,
 // the profile and the time; Allow writes a Bypass rule for the name through the profile's guard and the request is handled, Dismiss puts it out
-// of the inbox. The inbox shows the open ones (new and read); Handled and Dismissed are a tab each. A request that is new is marked read by the
+// of the inbox. The name is never cut at its end, and Allow asks once more for a name too long to have been shown whole (RequestedName.tsx).
+// The inbox shows the open ones (new and read); Handled and Dismissed are a tab each. A request that is new is marked read by the
 // person's own press ("Mark read"), never by the page being opened, so the counter of the sidebar says what nobody has looked at.
 
 type Filter = "open" | "handled" | "dismissed";
@@ -34,10 +38,12 @@ type Expiry = (typeof EXPIRIES)[number];
 
 export function UnblockRequestsScreen() {
   const t = useTranslations("rules");
+  const c = useTranslations("common");
   const format = useAppFormat();
   const errorText = useErrorText();
   const [filter, setFilter] = useState<Filter>("open");
   const [expiry, setExpiry] = useState<Expiry>("forever");
+  const [confirming, setConfirming] = useState<UnblockRequest | null>(null);
   const list = useUnblockRequests(filter);
   const profiles = useProfiles();
   const endpoints = useEndpoints();
@@ -56,7 +62,12 @@ export function UnblockRequestsScreen() {
   function dismiss(row: UnblockRequest) {
     patch.mutate({id: row.id, status: "dismissed"}, {onError: fail});
   }
+  function pressAllow(row: UnblockRequest) {
+    if (shortName(row.qname) === null) allowName(row);
+    else setConfirming(row);
+  }
   function allowName(row: UnblockRequest) {
+    setConfirming(null);
     allow.mutate(
       {id: row.id, profileId: row.profile_id, ...(expiry === "forever" ? {} : {expiresIn: expiry})},
       {onSuccess: () => void toast.success(t("unblock.allowed", {name: row.qname})), onError: fail},
@@ -121,9 +132,11 @@ export function UnblockRequestsScreen() {
                 key={row.id}
                 icon={<Icon name="inbox" className="size-5" />}
                 title={
-                  <span className="flex items-center gap-2">
-                    <Tech className="truncate">{row.qname}</Tech>
-                    {row.status === "new" ? <span className="bg-accent text-accent-foreground rounded-full px-2 text-xs">{t("unblock.status.new")}</span> : null}
+                  <span className="flex items-start gap-2">
+                    <span className="min-w-0">
+                      <RequestedName name={row.qname} />
+                    </span>
+                    {row.status === "new" ? <span className="bg-accent text-accent-foreground shrink-0 rounded-full px-2 text-xs">{t("unblock.status.new")}</span> : null}
                   </span>
                 }
                 subtitle={row.message ? row.message : t("unblock.noMessage")}
@@ -145,7 +158,7 @@ export function UnblockRequestsScreen() {
                       <Button size="sm" variant="tertiary" isDisabled={patch.isPending} aria-label={`${t("unblock.dismiss")}: ${row.qname}`} onPress={() => dismiss(row)}>
                         {t("unblock.dismiss")}
                       </Button>
-                      <PrimaryButton size="sm" isDisabled={allow.isPending} aria-label={`${t("unblock.allow")}: ${row.qname}`} onPress={() => allowName(row)}>
+                      <PrimaryButton size="sm" isDisabled={allow.isPending} aria-label={`${t("unblock.allow")}: ${row.qname}`} onPress={() => pressAllow(row)}>
                         {t("unblock.allow")}
                       </PrimaryButton>
                     </div>
@@ -153,7 +166,10 @@ export function UnblockRequestsScreen() {
                     <span className="text-muted text-xs">{t(`unblock.status.${row.status}`)}</span>
                   )
                 }
+                // The name takes the width it can: the counters and three buttons share its line only in the widest list.
+                roomy
                 stacked
+                wrapTitle
               />
             ))}
           </RowList>
@@ -164,6 +180,33 @@ export function UnblockRequestsScreen() {
           </Button>
         ) : null}
       </div>
+      <ConfirmFrame
+        isOpen={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+        title={t("unblock.confirm.title")}
+        status="warning"
+        footer={
+          <>
+            <Button slot="close" variant="tertiary">
+              {c("cancel")}
+            </Button>
+            <PrimaryButton isDisabled={allow.isPending} onPress={() => confirming && allowName(confirming)}>
+              {t("unblock.allow")}
+            </PrimaryButton>
+          </>
+        }
+      >
+        {confirming ? (
+          <div className="flex flex-col gap-3" data-testid="allow-confirm">
+            <p className="text-muted text-sm">{t("unblock.confirm.text")}</p>
+            <p className="text-base">
+              <DomainName name={confirming.qname} />
+            </p>
+          </div>
+        ) : null}
+      </ConfirmFrame>
     </div>
   );
 }

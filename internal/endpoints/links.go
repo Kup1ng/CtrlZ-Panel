@@ -207,7 +207,7 @@ func (e *Env) ShareRevoke(ctx context.Context, st *store.Store, tenant uuid.UUID
 		if len(found) != 1 {
 			return notFound()
 		}
-		ok, err := tx.ShareLinkRevoke(endpoint, id)
+		ok, ended, err := tx.ShareLinkRevoke(endpoint, id)
 		if err != nil {
 			return err
 		}
@@ -216,6 +216,10 @@ func (e *Env) ShareRevoke(ctx context.Context, st *store.Store, tenant uuid.UUID
 		}
 		if err := tx.ShareLinkDownloadsDelete(id); err != nil {
 			return err
+		}
+		// Revoke is a security action and no day budget counts it (p1-auth 14.1), so a repeat must not add a row.
+		if !ended {
+			return nil
 		}
 		return audit.Tenant(tx, actor.User, actor.IP, audit.ShareLinkRevoke{LinkID: id, EndpointID: endpoint})
 	})

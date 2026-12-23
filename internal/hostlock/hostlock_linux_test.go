@@ -152,6 +152,39 @@ func TestLockFileThatIsALinkIsNotFollowed(t *testing.T) {
 	}
 }
 
+// Any account that can open a lock file can flock it, so a new file and one an earlier release left at 0644 both end as 0600.
+func TestTheLockFileIsRootsAlone(t *testing.T) {
+	for name, before := range map[string]func(t *testing.T, p string){
+		"a new file": func(*testing.T, string) {},
+		"a file of an earlier release": func(t *testing.T, p string) {
+			if err := os.WriteFile(p, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// The umask of the test may have taken bits from the mode above.
+			if err := os.Chmod(p, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := lockPath(t)
+			before(t, p)
+			l, err := Acquire(context.Background(), p, "a", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Release()
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode().Perm(); got != 0o600 {
+				t.Errorf("mode %o, want 600", got)
+			}
+		})
+	}
+}
+
 // A holder that lets go after the last poll and before the deadline must not make the waiter fail: the wait ends with
 // one more try. The poll is an hour, so the only try after the first is the deadline's own, and the holder lets go from
 // the hook that runs right after the first try found the lock held: no clock decides the order, so a slow runner cannot

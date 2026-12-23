@@ -9,6 +9,7 @@ import {Button, Checkbox, Dropdown, Label} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState, type CSSProperties, type ReactNode} from "react";
 
+import {DomainEnd} from "../../data/DomainName.tsx";
 import {Tech} from "../../data/Tech.tsx";
 import {ROW_FOCUS, RowMain} from "../../data/RowMain.tsx";
 import {categoryNameKey} from "../categoryNames.ts";
@@ -151,8 +152,9 @@ export function LogRowView({
         <span className="text-muted order-6 min-w-0 truncate text-xs @2xl:order-none @2xl:w-44 @2xl:shrink-0 @2xl:text-sm" data-testid="row-reason">
           {reasonText(reason)}
         </span>
-        <span className="order-2 min-w-0 flex-1 truncate text-sm @2xl:order-none" data-testid="row-domain">
-          <Tech>{name}</Tech>
+        {/* A rule is made from this list, so a long name loses its start and never its end. */}
+        <span className="order-2 min-w-0 flex-1 text-sm @2xl:order-none" data-testid="row-domain">
+          <DomainEnd name={name} />
         </span>
         {/* The break: a full-width empty item that ends the first line below 42rem and takes no room from it. */}
         <span aria-hidden className="order-3 h-0 basis-full @2xl:hidden" />

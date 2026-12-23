@@ -48,9 +48,14 @@ export type ListRowProps = {
    * own line under the counters, so the buttons do not take the width the name needs.
    */
   stacked?: boolean;
+  /**
+   * The title takes as many lines as it needs instead of being cut: for a name the person is asked to allow, or has trusted, whose end says
+   * whose it is (DomainName.tsx).
+   */
+  wrapTitle?: boolean;
 };
 
-export function ListRow({leading, icon, title, subtitle, counters, trailing, href, onPress, isHighlighted = false, className, roomy = false, stacked = false}: ListRowProps) {
+export function ListRow({leading, icon, title, subtitle, counters, trailing, href, onPress, isHighlighted = false, className, roomy = false, stacked = false, wrapTitle = false}: ListRowProps) {
   const interactive = Boolean(href || onPress);
   return (
     <div
@@ -78,7 +83,7 @@ export function ListRow({leading, icon, title, subtitle, counters, trailing, hre
         </span>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col">
-        <RowMain href={href} onPress={onPress} className="truncate text-sm font-medium">
+        <RowMain href={href} onPress={onPress} className={wrapTitle ? "text-sm font-medium" : "truncate text-sm font-medium"}>
           {title}
         </RowMain>
         {subtitle ? <span className={["text-muted text-xs", stacked ? (roomy ? "@4xl:truncate" : "@2xl:truncate") : "truncate"].join(" ")}>{subtitle}</span> : null}

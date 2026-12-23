@@ -192,6 +192,32 @@ while [ $i -lt 60 ]; do
 done
 dc logs --no-color hub 2>&1 | grep -q 'ClickHouse accepted the hub' || fail "the hub's ClickHouse gate did not open in two minutes"
 
+# The node file of the host firewall (p6-ops 9.5): the worker, in production mode, through the mount of the real Compose file and
+# with its own database role. `firewall apply` opens 9443, 4460 and 123 from this file alone, so a panel whose worker does not
+# write it has no node. A token bound to an address of TEST-NET-1 has to reach sources_9443 within a few reads and leave it once
+# the row is gone. The file is read as its owner, 65532: its mode keeps everybody else out.
+nodes_file() { docker run --pull never --rm --user 65532:65532 --cap-drop ALL --network none -v /srv/ctrlz/hostfw:/h:ro "$bb" sh -c "$1" 2>/dev/null; }
+wait_nodes_file() { # 1 to wait for the address, 0 to wait for it to be gone
+  i=0
+  while [ $i -lt 45 ]; do
+    body=$(nodes_file 'cat /h/nodes.json' || true)
+    case "$body" in
+      *'"written_at"'*)
+        case "$body" in *'"192.0.2.77"'*) has=1 ;; *) has=0 ;; esac
+        [ "$has" = "$1" ] && return 0 ;;
+    esac
+    i=$((i + 1)); sleep 2
+  done
+  dc logs --no-color --tail 30 worker 2>&1 | sed 's/^/  /' >&2
+  return 1
+}
+fwsql() { dc exec -T -u postgres postgres psql -d ctrlz -v ON_ERROR_STOP=1 --no-psqlrc -X -At -c "$1"; }
+fwsql "INSERT INTO ctrlz.node_enrollments (token_hash, expires_at, bound_ip) VALUES (sha256(convert_to('compose-smoke', 'UTF8')), now() + interval '15 minutes', '192.0.2.77')" >/dev/null || fail "could not add the enrolment of the node file check"
+wait_nodes_file 1 || fail "an issued enrolment did not reach /srv/ctrlz/hostfw/nodes.json: the host firewall would keep 9443 closed"
+[ "$(nodes_file 'stat -c "%u %a" /h/nodes.json')" = "65532 640" ] || fail "nodes.json is not the worker's file of mode 0640"
+fwsql "DELETE FROM ctrlz.node_enrollments WHERE bound_ip = '192.0.2.77'" >/dev/null || fail "could not remove the enrolment of the node file check"
+wait_nodes_file 0 || fail "the address of a removed enrolment stayed in nodes.json"
+
 # Through the front door: the panel's public configuration, and the admin API
 # refusing an unauthenticated call. -k because Caddy uses its own private CA.
 cfg=$(curl -sk --resolve "panel.localhost:$https_port:127.0.0.1" "https://panel.localhost:$https_port/api/v1/auth/config" || true)

@@ -71,7 +71,8 @@ named:
   # every role that holds a grant on it has a policy, and a role sees and writes the rows of its own kinds.
   # The hub issues and retires the rows of the private CAs only; the admin uploads an active wildcard, panel
   # or admin certificate and retires an uploaded one; the tenant reads the zone CA (the Apple profile's root
-  # time); ctrlz_domain_apply reads the two web certificates it installs and the uploaded wildcards (chain and names, to know which zones run on a public certificate; 0104).
+  # time); ctrlz_domain_apply reads the active rows of the two web certificates it installs and the active wildcards that hold a sealed key, of any source (chain and
+  # names, to know which zones run on a public certificate; its grant leaves it no wildcard key; 0186).
   - {table: certificates, name: hub_read, cmd: SELECT, role: ctrlz_hub, qual: "(kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text]))", with_check: null}
   - {table: certificates, name: hub_issue, cmd: INSERT, role: ctrlz_hub, qual: null, with_check: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))"}
   - {table: certificates, name: hub_retire, cmd: UPDATE, role: ctrlz_hub, qual: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))", with_check: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))"}
@@ -84,7 +85,7 @@ named:
   - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'active'::text))", with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'retired'::text))"}
   - {table: certificates, name: tenant_zone_ca, cmd: SELECT, role: ctrlz_tenant, qual: "(kind = 'zone_ca'::text)", with_check: null}
   - {table: certificates, name: tenant_wildcard_public, cmd: SELECT, role: ctrlz_tenant, qual: "((kind = 'wildcard'::text) AND (state = 'active'::text))", with_check: null}
-  - {table: certificates, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text]))", with_check: null}
+  - {table: certificates, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "((state = 'active'::text) AND ((kind = ANY (ARRAY['panel'::text, 'admin'::text])) OR ((kind = 'wildcard'::text) AND (wrapped_key_ct IS NOT NULL))))", with_check: null}
   # P4b (migration 0105). The hub serves every account, so it reads every block_roots row and gives an empty one its
   # certificate (10.3); the tenant sees and inserts its own row through tenant_isolation.
   - {table: block_roots, name: hub_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}

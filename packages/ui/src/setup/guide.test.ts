@@ -125,6 +125,26 @@ describe("what the guides promise (S7-r1-10)", () => {
       expect(save.text, lang).toMatch(/IPv4/);
     }
   });
+  // Unticking IPv6 takes the connectivity of an IPv6-only network with it, so no step offers it without saying so. Catches: the caveat
+  // gone from the Windows 11 Save step or the Windows 10 address step, in either language.
+  it("says wherever it offers to turn IPv6 off that the network must work without it", () => {
+    const caveat = {en: "only if your network works without IPv6", fa: "بدون IPv6 هم کار می‌کند"};
+    for (const lang of ["fa", "en"] as const) {
+      const versions = read(lang, "windows").versions;
+      const save = versions.find((v) => v.id === "11")!.steps.at(-2)!;
+      const enter = versions.find((v) => v.id === "10")!.steps.find((s) => s.show?.includes("dns1"))!;
+      for (const step of [save, enter]) expect(step.text, lang).toContain(caveat[lang]);
+    }
+  });
+  // Windows 10 types IPv4 servers only, so the step that types them says it. Catches: the sentence gone in either language.
+  it("says in the Windows 10 steps too that IPv6 DNS stays in use unless it is changed", () => {
+    for (const lang of ["fa", "en"] as const) {
+      const windows10 = read(lang, "windows").versions.find((v) => v.id === "10")!;
+      const enter = windows10.steps.find((s) => s.show?.includes("dns1"))!;
+      expect(enter.text, lang).toMatch(/IPv4/);
+      expect(enter.text, lang).toMatch(/IPv6/);
+    }
+  });
   it("does not say that Linux DNS is always encrypted, in either language", () => {
     for (const lang of ["fa", "en"] as const) {
       const steps = read(lang, "linux").versions[0]!.steps;
@@ -148,6 +168,11 @@ describe("valueOf", () => {
     expect(text).toContain(`DNS=203.0.113.53#${view.host} 203.0.113.54#${view.host}`);
     expect(text).toContain("DNSOverTLS=yes");
     expect(text).not.toMatch(/opportunistic/);
+  });
+
+  // The client script writes these two too. Catches: either empty line dropped, or `DNS=` emptied after our servers, which would remove them.
+  it("empties the server and fallback lists a system already has, before and beside our servers", () => {
+    expect(valueOf(view, "resolved_conf")).toBe(`[Resolve]\nDNS=\nDNS=203.0.113.53#${view.host} 203.0.113.54#${view.host}\nFallbackDNS=\nDomains=~.\nDNSOverTLS=yes\n`);
   });
 
   it("makes the drop-in the route for every name, so the network's own resolver is not asked (S7-r1-10)", () => {

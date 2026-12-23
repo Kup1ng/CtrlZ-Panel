@@ -374,7 +374,7 @@ func holdToGo(pairs []docPair, produced producedPairs) []string {
 func TestErrorCatalogMatchesTheGoErrors(t *testing.T) {
 	// The rows ROUTE_ERRORS has. A floor and not an exact count: a new row is held to the code like the others, and a removed one has to be removed
 	// here on purpose.
-	const catalogRowFloor = 30
+	const catalogRowFloor = 28
 	root := repoRoot(t)
 	produced, unread := goErrorPairs(t, root)
 	if len(unread) > 0 {

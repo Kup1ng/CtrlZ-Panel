@@ -108,7 +108,8 @@ func TestStampKnownAnswer(t *testing.T) {
 // Every stamp of every golden view decodes back to its fields (P3 11.3): the
 // hostname stamp has an empty addr, the address stamps one node's address each,
 // primary first; the path is the DoH token only for DoH; properties and hashes
-// are empty; the bootstrap list is primary then fallback.
+// are empty; the hostname stamp's bootstrap list is primary then fallback, and the
+// address stamps have none.
 func TestStampsDecodeBack(t *testing.T) {
 	for _, c := range loadGolden(t) {
 		v, err := View(c.input())
@@ -126,7 +127,7 @@ func TestStampsDecodeBack(t *testing.T) {
 				wantPath = "/" + c.Token
 			}
 			boot := []string{stampAddr(netip.MustParseAddr(c.Primary)), stampAddr(netip.MustParseAddr(c.Fallback))}
-			check := func(label, text, wantAddr string) {
+			check := func(label, text, wantAddr string, wantBoot []string) {
 				d, err := decodeStamp(text)
 				if err != nil {
 					t.Errorf("%s %s %s: %v", c.Name, r.name, label, err)
@@ -138,11 +139,11 @@ func TestStampsDecodeBack(t *testing.T) {
 				if d.addr != wantAddr || d.host != v.Host || d.path != wantPath {
 					t.Errorf("%s %s %s: %+v", c.Name, r.name, label, d)
 				}
-				if strings.Join(d.bootstrap, ",") != strings.Join(boot, ",") {
-					t.Errorf("%s %s %s: bootstrap %v", c.Name, r.name, label, d.bootstrap)
+				if strings.Join(d.bootstrap, ",") != strings.Join(wantBoot, ",") {
+					t.Errorf("%s %s %s: bootstrap %v, want %v", c.Name, r.name, label, d.bootstrap, wantBoot)
 				}
 			}
-			check("hostname", r.ps.HostnameStamp, "")
+			check("hostname", r.ps.HostnameStamp, "", boot)
 			if len(r.ps.AddressStamps) != 2 {
 				t.Fatalf("%s %s: %d address stamps", c.Name, r.name, len(r.ps.AddressStamps))
 			}
@@ -151,7 +152,8 @@ func TestStampsDecodeBack(t *testing.T) {
 				if a.IP.String() != want {
 					t.Errorf("%s %s: address stamp %d is %s", c.Name, r.name, i, a.IP)
 				}
-				check("address", a.Stamp, stampAddr(a.IP))
+				// No tail: the address is in the stamp, and dnscrypt-proxy refuses a stamp that has one (T-367, T367-R1-2).
+				check("address", a.Stamp, stampAddr(a.IP), nil)
 			}
 		}
 	}

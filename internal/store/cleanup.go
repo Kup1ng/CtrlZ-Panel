@@ -34,13 +34,18 @@ func (t Tx) CleanupSettings() (CleanupSettings, error) {
 	return CleanupSettings{ClientDays: intOf(c), IPDays: intOf(ip)}, nil
 }
 
-const qCleanupSettingsSet = `UPDATE ctrlz.tenants SET client_cleanup_days = $2, ip_cleanup_days = $3 WHERE id = $1`
+const qCleanupSettingsSet = `UPDATE ctrlz.tenants SET client_cleanup_days = $2, ip_cleanup_days = $3
+WHERE id = $1 AND (client_cleanup_days IS DISTINCT FROM $2 OR ip_cleanup_days IS DISTINCT FROM $3)`
 
-// SetCleanupSettings replaces both settings. The database holds the allowed values (a CHECK); the route checks them first so a
-// wrong one is a 422 and not a constraint error.
-func (t Tx) SetCleanupSettings(s CleanupSettings) error {
-	_, err := t.tx.Exec(t.ctx, qCleanupSettingsSet, t.tenant, smallOf(s.ClientDays), smallOf(s.IPDays))
-	return sanitize(err)
+// SetCleanupSettings replaces both settings and says whether either moved, so the caller writes an audit row for a change and
+// none for a repeat. One statement decides it: a write that committed between a read and this one is seen. The database holds the
+// allowed values (a CHECK); the route checks them first so a wrong one is a 422 and not a constraint error.
+func (t Tx) SetCleanupSettings(s CleanupSettings) (bool, error) {
+	tag, err := t.tx.Exec(t.ctx, qCleanupSettingsSet, t.tenant, smallOf(s.ClientDays), smallOf(s.IPDays))
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func intOf(v *int16) *int {

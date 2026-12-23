@@ -229,7 +229,7 @@ function ChooseServiceContent({profileId, onClose}: {profileId: string; onClose:
         <ul className="flex flex-col gap-1 text-sm">
           {risky.map((s) => (
             <li key={s.slug} className="flex items-center gap-2">
-              <ServiceLogo logo={s.logo_ref} name={catalogName(s, locale)} className="size-8" />
+              <ServiceLogo service={s.slug} logo={s.logo_ref} name={catalogName(s, locale)} className="size-8" />
               <span className="min-w-0 truncate">{catalogName(s, locale)}</span>
             </li>
           ))}
@@ -403,7 +403,7 @@ function CategoryList({group, name, selected, onChange, locale}: {group: ChooseG
           const note = [s.risk_flag ? t("choose.riskFlag") : null, s.region_limited ? t("choose.regionLimited") : null].filter(Boolean).join(" · ");
           return (
             <ListBox.Item id={s.slug} textValue={label}>
-              <ServiceLogo logo={s.logo_ref} name={label} className="size-8" />
+              <ServiceLogo service={s.slug} logo={s.logo_ref} name={label} className="size-8" />
               <div className="flex min-w-0 flex-1 flex-col">
                 <Label className="truncate">{label}</Label>
                 {note ? <Description className="truncate">{note}</Description> : null}

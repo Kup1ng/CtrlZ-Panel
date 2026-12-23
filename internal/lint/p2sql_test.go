@@ -78,9 +78,9 @@ func p2SystemWriters() map[string]p2SystemWriter {
 		"qLocFlagDefault": {table: "profile_options", digest: "569230e48a8a15bfa4ef181c7b0f77c1bc23b0bfc7112d71d51c4ea11393874a",
 			reason: "the location flags: availability of a location is system state, which no person edits",
 			shape:  "UPDATE of default_location_unavailable alone, of the one options row of one profile of one tenant"},
-		"qLocFlagService": {table: "profile_services", digest: "1e9220349cdbf1875581da8dba2c53c3d79f432a2a9c7fabb5ed46b50f2bb565",
+		"qLocFlagService": {table: "profile_services", digest: "5f9fe5a53c90c7a1ac76a1931b31a4f50f522f149aa82d764c3a70f495043551",
 			reason: "the location flags: availability of a location is system state, which no person edits",
-			shape:  "UPDATE of location_unavailable alone, of one service of one profile of one tenant (the whole key)"},
+			shape:  "UPDATE of location_unavailable alone, of one service of one profile of one tenant (the whole key), when its flag differs from what the destination the row holds calls for"},
 	}
 }
 

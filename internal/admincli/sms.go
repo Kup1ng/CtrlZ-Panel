@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -84,17 +86,49 @@ func runSMSPending(ctx context.Context, env Env, args []string) error {
 			if r.HasActive {
 				replaces = "replace the active credentials"
 			}
-			// No ready-made confirm line (admin-r20-3): the hint is chosen by whoever staged the pair, so a
-			// line built from it would invite a blind confirmation of a thief's pair. The fingerprint is
-			// what the PUT that staged the pair returned, and it is not printed here.
-			fmt.Fprintf(env.Stdout, "%s: hint %q, %s\n  staged %s\n"+
-				"  your own PUT staged this: ctrlz-admin sms confirm %s --hint %q --fingerprint <the fingerprint that PUT returned>\n"+
-				"  you did not stage it, or your PUT was refused with pending_exists: ctrlz-admin sms discard %s   (a new PUT is refused while this waits)\n",
-				r.Provider, r.Hint, replaces, when, r.Provider, r.Hint, r.Provider)
+			// The listing line keeps %q for the hint: strconv.Quote escapes every rune that is not printable (the C1 controls and the
+			// format characters among them), so a hint chosen by whoever staged the pair cannot hide the "staged" line that follows
+			// it (admin-r20-3) or clear the screen. The fingerprint is what the PUT that staged the pair returned, and it is not
+			// printed here.
+			fmt.Fprintf(env.Stdout, "%s: hint %q, %s\n  staged %s\n", r.Provider, r.Hint, replaces, when)
+			fmt.Fprintln(env.Stdout, confirmTemplateLine(r.Provider, r.Hint))
+			fmt.Fprintf(env.Stdout, "  you did not stage it, or your PUT was refused with pending_exists: sudo ctrlz admin sms discard %s   (a new PUT is refused while this waits)\n", r.Provider)
 		}
 		return nil
 	})
 }
+
+// untypeableHintText replaces the template line of a hint that holds a rune the operator cannot be trusted to type or paste as it is
+// (10.10.2). The host tool refuses the same hint, so a printed template always passes it.
+const untypeableHintText = "  this hint holds a character that cannot be typed safely: if your own PUT staged it, discard it and enter the credentials again"
+
+// confirmTemplateLine is the line that shows how to confirm a pair: the host form, with the hint in single quotes and each ' written as
+// the closing quote, a backslash-quote and an opening quote, so that pasting the line runs no expansion of the hint (a hint may be $(w) or a backtick). Only a hint made of graphic runes with
+// no format character gets one (HintTypeable).
+func confirmTemplateLine(provider, hint string) string {
+	if !HintTypeable(hint) {
+		return untypeableHintText
+	}
+	return "  your own PUT staged this: sudo ctrlz admin sms confirm " + provider + " --hint " + shellQuote(hint) + " --fingerprint <the fingerprint that PUT returned>"
+}
+
+// HintTypeable reports whether h is valid UTF-8 and every rune is unicode.IsGraphic and none is a format character (\p{Cf}: the bidi
+// overrides, the zero-width marks). The host tool's H rule adds this to the byte rule of the script, and "sms pending" prints a template
+// only for such a hint, so every template it prints passes the tool.
+func HintTypeable(h string) bool {
+	if !utf8.ValidString(h) {
+		return false
+	}
+	for _, r := range h {
+		if !unicode.IsGraphic(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// shellQuote puts s in single quotes for a POSIX shell: each quote inside s is written as closing quote, backslash-quote, opening quote.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // stagedBy says when, by which admin and from which address the pair that waits was saved, from the
 // audit row of the PUT (admin-r20-3). A pair cannot be replaced while it waits, so the newest row of
@@ -212,7 +246,7 @@ func runSMSConfirm(ctx context.Context, env Env, args []string) error {
 			}
 			for _, r := range sealed {
 				if r.Pending && r.Provider == provider && !opensWith(sms.OpenCredentials(t.Keys, r.ID, r.Provider, r.CT)) {
-					return errors.New("the pending credentials do not open with the key ring of this container (a key was lost or replaced): run `ctrlz-admin sms discard` for this provider and enter the credentials again")
+					return errors.New("the pending credentials do not open with the key ring of this container (a key was lost or replaced): run `sudo ctrlz admin sms discard PROVIDER` for this provider and enter the credentials again")
 				}
 			}
 			id, ok, err := g.SMSGatewayConfirmCredentials(provider, *hint, fp)
@@ -220,7 +254,7 @@ func runSMSConfirm(ctx context.Context, env Env, args []string) error {
 				return err
 			}
 			if !ok {
-				return errors.New("nothing to confirm: the provider has no pending credentials, or the hint or the fingerprint is not theirs (run `sms pending`; a rekey of sms_cred changes the fingerprint of a pair that waits, so discard it and enter it again)")
+				return errors.New("nothing to confirm: the provider has no pending credentials, or the hint or the fingerprint is not theirs (run `sudo ctrlz admin sms pending`; a rekey of sms_cred changes the fingerprint of a pair that waits, so discard it and enter it again)")
 			}
 			// The row names the field, never a value (13.2), and is written in the transaction
 			// of the change: the activation cannot commit without it.

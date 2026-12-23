@@ -48,6 +48,7 @@ func registeredGrammarHelpers() map[string]string {
 		"numericCode":           "sms: the status values the two providers' pages document, a switch over literals",
 		"Lookup":                "ratelimit: the class table of the budget registry, which is code",
 		"Roles":                 "app: the process roles",
+		"tenantActions":         "audit: the actions of the tenant event registry, which is code",
 	}
 }
 

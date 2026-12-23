@@ -196,7 +196,10 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 		}
 	}
 	var out reauthResult
-	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
+	// Not inTenant: a wrong second factor is judged below on the error as the check returned it. apiError replaces that
+	// error with an API error that wraps nothing, so a check after it is never true and no reauth.failed row is written.
+	// Reauth maps what this function returns.
+	err = s.d.Store.WithTenant(ctx, p.TenantID, store.TxOpts{}, func(tx store.Tx) error {
 		// The proof asked for was decided from a read before the password check, and the
 		// password was verified against the row of that read. If any credential moved
 		// since (TOTP enabled, a first password set, a password changed), the proof sent
@@ -242,7 +245,12 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 			case deref(b.RecoveryCode) != "":
 				tried = audit.MethodRecovery
 			}
-			s.reauthFailed(ctx, p, method.WithSecondFactor(tried))
+			// No password and no code proved nothing and tried nothing, and was counted by no throttle: a row for it
+			// would let a copy of a cookie write the audit log at the pace of the rate class. With a password the
+			// request was counted in front of it, so a right password and no code is recorded as the password's.
+			if f.hasPassword || tried != audit.MethodUnknown {
+				s.reauthFailed(ctx, p, method.WithSecondFactor(tried))
+			}
 		}
 		return none, err
 	}

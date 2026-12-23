@@ -25,6 +25,9 @@ type (
 		Enrollment uuid.UUID `json:"-"`
 		Node       uuid.UUID `json:"node_id"`
 		Slot       int       `json:"slot"`
+		// PanelSource says the source address of `Enroll` was kept as panel_source_ip, so that the confirmation also opened the
+		// panel host to it (p6-ops 9.5). Never the address.
+		PanelSource bool `json:"panel_source"`
 	}
 	// NodeEnrollmentReject records that a token or a pending record was rejected.
 	NodeEnrollmentReject struct {

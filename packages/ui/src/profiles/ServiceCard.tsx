@@ -44,7 +44,7 @@ function ServiceCardView({item, readOnly, hasDestination, onToggle, onAction, on
   return (
     <ItemTile
       state={readOnly ? "disabled" : row.enabled ? "on" : "off"}
-      icon={<ServiceLogo logo={service?.logo_ref} name={name} className="size-full bg-transparent" />}
+      icon={<ServiceLogo service={row.slug} logo={service?.logo_ref} name={name} className="size-full bg-transparent" />}
       toggle={
         <Switch isSelected={row.enabled} isDisabled={readOnly} onChange={(enabled) => onToggle(item, enabled)} aria-label={t("card.switch", {name})} data-service={row.slug}>
           <Switch.Content>

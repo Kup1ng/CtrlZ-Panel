@@ -4,7 +4,8 @@
     "close": "Close",
     "background": "Keep going in the background",
     "resumeTitle": "Your earlier job is not finished",
-    "resumeText": "No other large job can start until it ends."
+    "resumeText": "No other large job can start until it ends.",
+    "ended": "That job has already ended."
   },
   "state": {
     "queued": "Queued",

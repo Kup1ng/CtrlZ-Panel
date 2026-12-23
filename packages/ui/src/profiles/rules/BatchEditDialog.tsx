@@ -13,6 +13,7 @@ import {DestinationsFields, useDestinationDraft, useTargetName, withLocation} fr
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {CapacityNotice} from "../../feedback/CapacityNotice.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
+import {JobRunningNotice} from "../JobRunningNotice.tsx";
 import {cleanProse} from "../../forms/invisible.ts";
 import {TargetMark} from "../TargetMark.tsx";
 import {ExpiryField} from "./ExpiryField.tsx";
@@ -31,7 +32,9 @@ export type BatchEditDialogProps = {
   /** What is edited, in words: "12 rules". */
   subject: string;
   folders: readonly Folder[];
-  onSubmit: (members: NonNullable<ReturnType<typeof editMembers>>) => Promise<unknown>;
+  onSubmit: (members: NonNullable<ReturnType<typeof editMembers>>) => Promise<boolean>;
+  /** Opens the job that stood in the way, when `onSubmit` answers `false`. */
+  onShowRunning: () => void;
 };
 
 export function BatchEditDialog({isOpen, ...rest}: BatchEditDialogProps) {
@@ -74,7 +77,7 @@ function Section({title, mode, onMode, canClear, isDisabled, children}: {title: 
   );
 }
 
-function BatchEditForm({onClose, profileId, subject, folders, onSubmit}: Omit<BatchEditDialogProps, "isOpen">) {
+function BatchEditForm({onClose, profileId, subject, folders, onSubmit, onShowRunning}: Omit<BatchEditDialogProps, "isOpen">) {
   const t = useTranslations("rules");
   const c = useTranslations("common");
   const format = useAppFormat();
@@ -86,6 +89,7 @@ function BatchEditForm({onClose, profileId, subject, folders, onSubmit}: Omit<Ba
   const [step, setStep] = useState<"form" | "destination">("form");
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const [refused, setRefused] = useState(false);
 
   const action = draft.action.mode === "set" ? draft.action.value : "block";
   const comment = draft.comment.mode === "set" ? draft.comment.value : "";
@@ -107,10 +111,12 @@ function BatchEditForm({onClose, profileId, subject, folders, onSubmit}: Omit<Ba
   const send = async () => {
     if (!members) return;
     setError(null);
+    setRefused(false);
     setSaving(true);
     try {
-      await onSubmit(members);
-      onClose();
+      // A change that was not sent keeps what was chosen (T-401-screens-2).
+      if (await onSubmit(members)) onClose();
+      else setRefused(true);
     } catch (e) {
       setError(e);
     } finally {
@@ -208,6 +214,14 @@ function BatchEditForm({onClose, profileId, subject, folders, onSubmit}: Omit<Ba
           </TextField>
         </Section>
 
+        {refused ? (
+          <JobRunningNotice
+            onShow={() => {
+              onShowRunning();
+              onClose();
+            }}
+          />
+        ) : null}
         <CapacityNotice error={error} />
         {error ? <SectionError error={error} text={errorText(error)} /> : null}
       </div>
