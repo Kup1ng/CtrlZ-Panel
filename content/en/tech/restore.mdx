@@ -1,0 +1,111 @@
+# Restore \{#restore\}
+
+A full restore replaces the database with a backup, to the newest moment or to a time you choose. It stops the panel while it works. DNS on the nodes goes on, because a node serves its last image. Read the whole page before you start one.
+
+## What you need \{#before\}
+
+- The backups, made as [Backups](/docs/tech/backup) says, on the server or copied to a new one.
+- One of the two identity files, and `verify.pub`, from your offline media.
+- A server that is the old one, or a new one prepared with `install --restore` as [Install the panel server](/docs/tech/install) says.
+- Free disk for the base, the old data volume and the extraction, 2 GiB of memory for a temporary disk in memory, and a clock that is not earlier than the newest catalog line.
+
+## Limits to know first \{#limits\}
+
+- On a new server prepared with `install --restore`, restore only to the end of the WAL, and leave out `--to`. A restore to a time needs facts from a newer database, and a new server has none. With `--to` the run goes as far as step 8 and stops there, after the old data volume has already moved aside.
+- On the old server PostgreSQL must be running. If it does not answer, the run stops in step 2, before anything is moved, with some services already stopped. Run `restore abort`, which starts them again, make PostgreSQL answer, and start over.
+- `--closing-only` asks two questions while it runs, one for the machines and one for the domain, and you type `facts` or `restored` to each. They are read from standard input, so `--identity -` cannot go with it: the tool refuses with exit code 2. Give `--identity FILE`, and remove the file afterwards.
+
+## Restore everything \{#full\}
+
+```
+sudo ctrlz restore full [--to TIME] [--stale-facts REASON] [--closing-only REASON] [--undelete REASON] [--identity FILE|-] [--verify-key FILE] [--confirm TEXT] [--resume]
+```
+
+| Flag | Meaning |
+|---|---|
+| `--to TIME` | The point in time, in UTC, as `2026-12-01T10:00:00Z`. Without it the restore goes to the end of the WAL. |
+| `--identity FILE` | Your identity file. `-` reads it from standard input. It stays in the memory of the process and in no file of the server. |
+| `--verify-key FILE` | Your `verify.pub`. Without it the key on the server is used. |
+| `--confirm TEXT` | See below. |
+| `--resume` | Goes on with the restore that `restore.json` records, with the flags it holds. |
+| `--stale-facts`, `--closing-only`, `--undelete` | See "What a restore does not bring back". Each takes a REASON. |
+
+A REASON is one word of this list, and there is no free text, because the audit log is kept for good: `mistake`, `compromise`, `user_request`, `support`, `abuse`, `payment`, `security`, `legal`, `test`, `other`.
+
+The first run changes nothing. It checks the chain and every hash, prints the plan (the timeline, the base, the window, the newest catalog line and how much is lost), and refuses with exit code 2 and the text you must type back. The text is printed, so copy it from there: it is the target time you gave with `--to`, and `end-of-wal-` followed by the end time of the window when you gave none. Run the same command again with `--confirm` and that text, so that a command pasted from another day does not run.
+
+Not yet available: `--release` and `--secrets` answer with exit code 3, and nothing is changed.
+
+### The ten steps \{#steps\}
+
+<Steps>
+
+1. Verify the chain and all hashes, choose the timeline and the base, print the plan, and ask for the confirmation.
+2. Stop every service except PostgreSQL, and take the facts (see below). From here a reboot starts nothing, because the panel service is skipped while a restore is open.
+3. Stop PostgreSQL, and archive what is left of its WAL. The old data volume is kept under another name.
+4. Put the key files and secrets in place. The key files are always the newest ones, so a key that was rotated away does not come back.
+5. Extract the base in a container with no network, and replay the WAL to the target. The files are decrypted by the tool as they are needed.
+6. Start the database, wait until it is promoted, and take the recovery settings away. The new timeline is archived from here.
+7. Set the password of each database role, run the migrations and check the access of each role.
+8. Replay the facts, write the signed `restore` line of the catalog and then the audit row, and verify the audit chain. Count what opens under the key files, and open the node certificates.
+9. Keep the analytics data as it is, and reopen the deletions that the restored backup may have lost.
+10. Start the services, give the Endpoints that came back a new identity, take a new base, and record the run. `finished_at` is written into `restore.json`. The run prints what was revoked and what a person must do.
+
+</Steps>
+
+## What a restore does not bring back \{#facts\}
+
+Some things must stay done even if the restored backup is older. The restore reads them as "facts" from the newest database it can find, and applies them over the restored one:
+
+- the erasure of an account, and every node, pair, address and domain setting, because the machines are real;
+- certificates and their revocations, and the SMS gateway settings;
+- holds, suspensions, invites that were used, tokens and links that were revoked;
+- a changed password, a passkey or a recovery code: the account is marked so that every old session ends.
+
+Nothing on a node is restored. A node compiles its state again and serves its last image meanwhile.
+
+Three flags change what is applied:
+
+- `--stale-facts REASON` is for the case where the newest state the run can recover is more than 30 minutes older than the time you typed. The tool does not measure that and does not insist on the flag: it is your judgement. If you leave it out when it applies, the claims are not released.
+- `--closing-only REASON` is for damage done through the panel itself, where the newer state is the damage. What ended or narrowed something after the point holds. What opened something does not come back.
+- `--undelete REASON` is for a mass deletion by mistake. Endpoints, authorized addresses and DDNS hosts that the facts lack stay as restored.
+
+Users and admins created after the point are lost, and nodes enrolled after it are enrolled again. The run prints the ids it knows. With `--stale-facts` or `--closing-only`, every active claim becomes released, because the address may belong to another network now.
+
+## After a restore \{#after\}
+
+- An Endpoint that the restore gave a new identity must be set up again on its devices, and its owner turns it on.
+- An account whose phone number differs stays suspended until you know which number is the owner's. See `restore phone` below. Then an admin activates the account.
+- If the root does not name a restored `policy` or `catalog` key, the run says so. Make a new root as [The offline root](/docs/tech/root-ceremony) says.
+- The old data volume is kept for seven days, then removed by the nightly backup run. `restore cleanup` removes it at once.
+
+## If it stops \{#stop\}
+
+The state of a restore is in `restore.json`. While it is open, every command that would start services ends with exit code 30, `restore_open`, and the panel service does not start at boot.
+
+```
+sudo ctrlz restore abort
+sudo ctrlz restore cleanup
+sudo ctrlz restore rotate-endpoint
+sudo ctrlz restore phone TENANT
+```
+
+- `restore full --resume` goes on from the step that stopped. Each step can be repeated.
+- `restore abort` is allowed until the data has moved. It removes `restore.json` and starts the services.
+- `restore cleanup` removes the old data volume of a finished restore now.
+- `restore rotate-endpoint` finishes giving a new identity to the Endpoints that `restore.json` still lists.
+- `restore phone TENANT` lists the account's number and the kept ones, masked and numbered, and asks. It refuses a number that another account has, sets the one you choose, ends the user's sessions and writes an audit note.
+
+## Restore one account \{#tenant\}
+
+This brings back rows of one account from a point in time, without touching anything else.
+
+```
+sudo ctrlz restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON] [--identity FILE|-] [--verify-key FILE]
+```
+
+- It restores the backup in a scratch database with no network, and copies into the live database only the rows that are missing there. It never changes or deletes a live row.
+- An account that still exists needs `--only`: `profile:ID` brings back a profile and its children, `rules:PROFILE` the missing folders and rules of a live profile, `endpoint:ID` an Endpoint and its children.
+- An Endpoint that comes back is disabled and gets a new identity, so no leaked identity returns. Its owner turns it on and sets the devices up again.
+- Never copied: sessions, tokens, passkeys, recovery codes and the like. A user who is missing comes back without a password, and signs in again with a code.
+- `--dry-run` reports what would be copied and changes nothing. `--undo-erasure REASON` is for a person who asked for an erased account back.
