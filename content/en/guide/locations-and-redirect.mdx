@@ -1,0 +1,34 @@
+# Locations and Redirect \{#locations-and-redirect\}
+
+Every name that reaches Ctrl Z gets one of three actions, from a filter, a service, a rule or the Default Rule.
+
+| Action | What the device gets |
+|---|---|
+| Block | No answer, or the block answer you chose in the Options |
+| Bypass | The ordinary answer, with no filter |
+| Redirect | An answer that sends the connection through a location you pick |
+
+## What a location is \{#what-a-location-is\}
+
+A location is a place, a country or a city, where Ctrl Z has an exit. With Redirect, the site you open sees that place as the origin of your connection instead of your own address. The connection can be a little slower.
+
+When you choose a destination for Redirect you can pick:
+
+- **Proxies**: a country, or a city inside it.
+- **Auto**: the nearest destination.
+- **Random**: one of the destinations, each time.
+- **IP or Hostname**: an address or a name of your own, as an A, AAAA or CNAME answer.
+
+<Note>
+  The list holds only the locations that are available on both nodes of the pair. If it is empty, no location has been added yet and Redirect through a location is not possible.
+</Note>
+
+## Where to set it \{#where-to-set-it\}
+
+Redirect is an action like the others. You can give it to a service, to a rule, to a folder of rules, or to the Default Rule in the Options of the Profile. The first time you choose Redirect, the panel explains it once. If the destination you chose is not available at the moment, the name is let through as Bypass until it is.
+
+## What it is not \{#what-it-is-not\}
+
+Redirect changes where a connection to one name comes from. It does not encrypt anything and it is not a VPN for the whole device. Names of Iranian sites are never redirected: see [Names that are never redirected](/docs/guide/never-redirected).
+
+See also [Custom rules](/docs/guide/custom-rules) and [Services](/docs/guide/services).
