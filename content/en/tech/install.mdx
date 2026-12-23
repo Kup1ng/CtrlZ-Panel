@@ -1,0 +1,149 @@
+# Install the panel server \{#install\}
+
+This page puts the panel on one server. It uses only the files of the release and needs no internet on the server. The addresses below are examples.
+
+## What you need \{#requirements\}
+
+- A server with Ubuntu 24.04 (amd64), systemd as process 1, 2 CPUs, 7.5 GiB of memory and 40 GiB of free disk.
+- These ports free: TCP 80, 443, 9443 and 4460, and UDP 123.
+- No Docker from another source. The release brings its own, so the install refuses `docker.io`, `podman-docker`, `containerd`, `runc` and an `/etc/docker/daemon.json` that is not ours.
+- A correct clock. The install refuses a clock that is earlier than the day the release was made.
+- Four files from the release: `panel-<version>.ctrlz`, the tool `ctrlz-host` with its `ctrlz-host.sha256`, and `server.sh`. You also need `root.json`, which you make on the offline machine.
+
+<Note>
+  The tool is the file `ctrlz-host` while you install. The install puts it at `/usr/local/sbin/ctrlz`, and from then on you run `sudo ctrlz ...`. Its own messages still say `ctrlz-host`. It is not the `ctrlz` program of the offline machine.
+</Note>
+
+<Warning>
+  Two things in this release are not finished. Step 7 of the install always fails, so the first admin is made by hand: see [The first admin and the first sign-in](/docs/tech/first-login). The `ctrlz` program of the offline machine, which step 2 below needs, is not in the release and has no way yet to reach that machine: see [The offline root](/docs/tech/root-ceremony).
+</Warning>
+
+## The way in short \{#path\}
+
+<Steps>
+
+1. On the server, make the two online keys and write their public halves to a folder.
+2. On the offline machine, make the root from those halves. The program for this is not distributed with the release yet. See [The offline root](/docs/tech/root-ceremony).
+3. Copy `panel-<version>.ctrlz` and `root.json` to the server.
+4. Run the install with `--check`, then without it.
+5. Step 7 stops with an error at this release. Make the first admin by hand, and sign in. See [The first admin and the first sign-in](/docs/tech/first-login).
+
+</Steps>
+
+## Make the keys of the server \{#keys\}
+
+`server.sh` checks the `ctrlz-host` file against its SHA-256 before it runs it as root. It looks for the file beside the script, unless you give `--host-bin`. The hash is `--host-sha256`, or the first field of `ctrlz-host.sha256` beside the file.
+
+```
+sudo sh server.sh panel [--host-bin FILE] [--host-sha256 HEX] keys --out DIR
+```
+
+This makes `policy_key` and `catalog_key` in `/srv/ctrlz/secrets`. A key that is there already is kept. It writes `policy_key_pub` and `catalog_key_pub` to DIR. Carry those two public files to the offline machine. They are public. The private keys never leave the server.
+
+## Check \{#check\}
+
+`--check` reads only. It runs every refusal of the install and changes nothing.
+
+```
+sudo sh server.sh panel install --check --root-hash <sha256 of root.json> --root root.json panel-<version>.ctrlz
+```
+
+## Install \{#install-run\}
+
+```
+sudo sh server.sh panel install \
+  --root-hash <sha256 of root.json> \
+  --root root.json \
+  --hub-host hub.example.com,192.0.2.10 \
+  --panel-host panel.example.com \
+  --admin-host admin.example.com \
+  --profile standard \
+  --ntp ntp1.example.com,ntp2.example.com \
+  panel-<version>.ctrlz
+```
+
+| Flag | Meaning |
+|---|---|
+| `--root-hash` | Required. The SHA-256 of `root.json`, which `ctrlz root init` printed on the offline machine. |
+| `--root` | The root file. The default is `./root.json`. |
+| `--hub-host` | Required, except with `--check` or `--restore`. A comma list of the addresses or names that the nodes reach the hub by. |
+| `--panel-host`, `--admin-host` | The host of the panel and the host of the admin app. Left out, the values of `/etc/ctrlz/compose.env` are used. |
+| `--profile` | `small` or `standard`. Left out, the memory of the server decides. |
+| `--ntp` | A comma list of time sources. Left out, the server has none of its own. |
+
+## The seven steps \{#steps\}
+
+The install is safe to run again: each step checks its own result, so a run that stopped can be started again.
+
+<Steps>
+
+1. Refusals. Every check runs first, and nothing on the host changes until all of them pass.
+2. The release is unpacked to `/opt/ctrlz/releases/<version>/`, `/opt/ctrlz/current` points at it, and `/etc/ctrlz/trust` gets the root.
+3. The packages of the release are installed from the files, with no internet.
+4. The host: the tool at `/usr/local/sbin/ctrlz`, the systemd units and timers, the firewall, the network override, Docker, the secrets, the folders, `/etc/ctrlz/compose.env` and the time service.
+5. The stack starts, and the install waits up to 300 seconds for it to be healthy.
+6. The bundles inside the release are imported. A data bundle that is refused is printed and the run goes on. A panel with no node bundle ends with exit code 36.
+7. The first admin is meant to be made here. At this release the step always fails: the install runs `ctrlz-admin bootstrap` with no username and no way to ask for one, and it ends with exit code 1 and the message `the first admin was not created`. Steps 1 to 6 are done and stay done. Running the install again fails the same way, so make the first admin by hand. See [The first admin and the first sign-in](/docs/tech/first-login).
+
+</Steps>
+
+## If it refuses \{#refusals\}
+
+A refusal prints its reason and ends with a code.
+
+| Code | Reason |
+|---|---|
+| 20, 21, 22, 23 | Not root, not Ubuntu 24.04, not amd64, systemd is not process 1. |
+| 24 | `root.json` does not have the hash you gave, or it is older than the installed root. |
+| 25 | The root does not name this server's `policy_key` or `catalog_key`. Make the root again from step 1. |
+| 26 | The release file does not verify against the root. |
+| 27 | Fewer than 2 CPUs, less than 7.5 GiB of memory or less than 40 GiB of free disk. |
+| 28 | A port from the list above is in use. |
+| 29 | The clock is earlier than the release. Set the time. |
+| 33, 34, 35 | A Docker from another source, an `/etc/docker/daemon.json` that is not ours, or a Compose subnet in use. |
+| 36 | Step 6 found no node bundle. |
+| 31 | Another command of the tool holds the lock. The message names it. |
+
+On a server that already has `/opt/ctrlz/current`, the disk, port and subnet checks are skipped, since they would meet our own services.
+
+## What it prints \{#output\}
+
+The install is meant to end with three things. At this release step 7 stops first, so none of them is printed. Take them from here:
+
+- The addresses of the panel and the admin app. They are the hosts you gave with `--panel-host` and `--admin-host`.
+- The path `/etc/ctrlz/bootstrap-password`, which will hold the one-time password of the first admin once step 7 works. Until then the file does not exist. Make the password as [The first admin and the first sign-in](/docs/tech/first-login) says.
+- The path of `kek_root`, `/srv/ctrlz/secrets/kek_root`.
+
+<Warning>
+  Copy `kek_root` to offline media, then delete it from the server. Without it a lost key cannot be made again. `doctor` and `status` tell you while the file is still on the server.
+</Warning>
+
+## After the install \{#after\}
+
+```
+sudo ctrlz doctor
+sudo ctrlz status
+```
+
+`doctor` prints one line for each check and ends with code 1 if one fails. `status` prints the release, the versions, the root version and whether `kek_root` is on this server. Both only read.
+
+```
+sudo ctrlz firewall apply
+```
+
+This loads the firewall table again. It runs by itself at each start of Docker, so you run it by hand only to repair a table.
+
+```
+sudo ctrlz bundle verify FILE
+sudo ctrlz bundle import FILE
+```
+
+`bundle verify` reads a signed bundle and changes nothing. `bundle import` takes it in, as the install does for the bundles of the release.
+
+## A new server for a restore \{#restore-server\}
+
+To prepare a new server that a restore will fill, run the same command with `--restore`. It prepares the host and the files, leaves the panel service off, and makes no key and no admin. The old keys come from the restore. See [Restore](/docs/tech/restore).
+
+```
+sudo sh server.sh panel install --restore --root-hash <sha256 of root.json> --root root.json panel-<version>.ctrlz
+```
