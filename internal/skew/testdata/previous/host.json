@@ -1,0 +1,425 @@
+{
+ "verbs": [
+  "host-backup.sh basebackup",
+  "host-backup.sh bootstrap-repair",
+  "host-backup.sh ch-up",
+  "host-backup.sh chclient",
+  "host-backup.sh feed-create",
+  "host-backup.sh feed-remove",
+  "host-backup.sh migrate",
+  "host-backup.sh migrate-analytics",
+  "host-backup.sh pg-image",
+  "host-backup.sh pg-stop",
+  "host-backup.sh pg-up",
+  "host-backup.sh psql",
+  "host-backup.sh pull-account",
+  "host-backup.sh pull-gid",
+  "host-backup.sh recover-promoted",
+  "host-backup.sh recover-start",
+  "host-backup.sh recover-state",
+  "host-backup.sh recover-stop",
+  "host-backup.sh scratch-amcheck",
+  "host-backup.sh scratch-dump",
+  "host-backup.sh scratch-psql",
+  "host-backup.sh scratch-start",
+  "host-backup.sh scratch-stop",
+  "host-backup.sh set-passwords",
+  "host-backup.sh svc-stop",
+  "host-backup.sh verifybackup",
+  "host-compose.sh admin",
+  "host-compose.sh admin acme",
+  "host-compose.sh admin audit-note",
+  "host-compose.sh admin audit-verify",
+  "host-compose.sh admin bundles",
+  "host-compose.sh admin node-target",
+  "host-compose.sh admin nodes",
+  "host-compose.sh admin ops-record",
+  "host-compose.sh admin trust",
+  "host-compose.sh admin-oneoff",
+  "host-compose.sh admin-oneoff audit-note",
+  "host-compose.sh admin-oneoff audit-verify",
+  "host-compose.sh admin-oneoff ops-record",
+  "host-compose.sh admin-otp",
+  "host-compose.sh admin-reap",
+  "host-compose.sh admin-sms",
+  "host-compose.sh admin-unlock",
+  "host-compose.sh debs",
+  "host-compose.sh gen-secrets",
+  "host-compose.sh health",
+  "host-compose.sh image-id",
+  "host-compose.sh load",
+  "host-compose.sh recreate",
+  "host-compose.sh rotate-endpoint",
+  "host-compose.sh stop",
+  "host-compose.sh unlock-user",
+  "host-compose.sh up",
+  "host-compose.sh worker-created"
+ ],
+ "compose": {
+  "admin": [
+   "/etc/ctrlz/trust",
+   "/srv/ctrlz/bundles",
+   "/srv/ctrlz/geoip",
+   "/srv/ctrlz/inbox",
+   "/var/lib/ctrlz/hub_public"
+  ],
+  "api": [
+   "/spool",
+   "/srv/ctrlz/geoip"
+  ],
+  "caddy": [
+   "/config",
+   "/data",
+   "/etc/caddy/Caddyfile",
+   "/etc/caddy/claim"
+  ],
+  "caddy-init": [
+   "/config",
+   "/data",
+   "/spool"
+  ],
+  "clickhouse": [
+   "/backups",
+   "/ctrlz-clickhouse/client.sh",
+   "/etc/clickhouse-server/config.d/ctrlz.xml",
+   "/etc/clickhouse-server/users.d/ctrlz-users.xml",
+   "/var/lib/clickhouse"
+  ],
+  "domain-apply": [
+   "/caddy-data",
+   "/compose/.env"
+  ],
+  "hub": [
+   "/etc/ctrlz/trust",
+   "/srv/ctrlz/bundles",
+   "/srv/ctrlz/catalog",
+   "/var/lib/ctrlz/artifacts",
+   "/var/lib/ctrlz/hub-spool",
+   "/var/lib/ctrlz/hub_public",
+   "/var/lib/ctrlz/nts",
+   "/var/lib/ctrlz/nts-mark"
+  ],
+  "migrate": [],
+  "migrate-analytics": [],
+  "postgres": [
+   "/backup-staging",
+   "/ctrlz-bootstrap",
+   "/ctrlz-postgres/archive.sh",
+   "/ctrlz-postgres/entrypoint.sh",
+   "/ctrlz-postgres/watchdog.sh",
+   "/docker-entrypoint-initdb.d",
+   "/etc/postgresql/pg_hba.conf",
+   "/etc/postgresql/postgresql.conf",
+   "/var/lib/postgresql",
+   "/walarchive"
+  ],
+  "rekey": [],
+  "valkey-admin": [
+   "/data",
+   "/etc/valkey/lua",
+   "/etc/valkey/maintain.sh",
+   "/etc/valkey/start.sh",
+   "/etc/valkey/sweep.lua",
+   "/etc/valkey/valkey.conf"
+  ],
+  "valkey-api": [
+   "/data",
+   "/etc/valkey/lua",
+   "/etc/valkey/maintain.sh",
+   "/etc/valkey/start.sh",
+   "/etc/valkey/sweep.lua",
+   "/etc/valkey/valkey.conf"
+  ],
+  "web-admin": [],
+  "web-panel": [],
+  "worker": [
+   "/etc/ctrlz/trust",
+   "/srv/ctrlz/bundles",
+   "/srv/ctrlz/catalog",
+   "/srv/ctrlz/geoip",
+   "/srv/ctrlz/hostfw",
+   "/srv/ctrlz/inbox",
+   "/var/lib/ctrlz-host",
+   "/var/lib/ctrlz/artifacts"
+  ]
+ },
+ "written": {
+  "admin bundles": {
+   "activated_at": {
+    "k": "string"
+   },
+   "built_at": {
+    "k": "string"
+   },
+   "created_at": {
+    "k": "string"
+   },
+   "error_code": {
+    "k": "string"
+   },
+   "expires_at": {
+    "k": "string"
+   },
+   "kind": {
+    "k": "string"
+   },
+   "origin": {
+    "k": "string"
+   },
+   "sha256": {
+    "k": "string"
+   },
+   "signer": {
+    "k": "string"
+   },
+   "size_bytes": {
+    "k": "number"
+   },
+   "state": {
+    "k": "string"
+   },
+   "tag": {
+    "k": "string"
+   },
+   "version": {
+    "k": "number"
+   }
+  },
+  "admin node-target": {
+   "node": {
+    "k": "string"
+   },
+   "outcome": {
+    "k": "string"
+   },
+   "target": {
+    "k": "number"
+   }
+  },
+  "admin nodes": {
+   "applied_seq": {
+    "k": "number"
+   },
+   "dns_hold": {
+    "k": "bool"
+   },
+   "dns_withdrawn": {
+    "k": "bool"
+   },
+   "global_role": {
+    "k": "string"
+   },
+   "head": {
+    "k": "number"
+   },
+   "heartbeat_age_s": {
+    "k": "number"
+   },
+   "id": {
+    "k": "string"
+   },
+   "isolated": {
+    "k": "bool"
+   },
+   "name": {
+    "k": "string"
+   },
+   "node_upgrade": {
+    "k": "object",
+    "f": {
+     "error": {
+      "k": "string"
+     },
+     "state": {
+      "k": "string"
+     },
+     "target": {
+      "k": "number"
+     }
+    }
+   },
+   "node_version": {
+    "k": "string"
+   },
+   "open_quarantine": {
+    "k": "number"
+   },
+   "running_version": {
+    "k": "number"
+   },
+   "slot": {
+    "k": "number"
+   },
+   "status": {
+    "k": "string"
+   },
+   "target_set_at": {
+    "k": "string"
+   },
+   "target_version": {
+    "k": "number"
+   }
+  },
+  "admin trust": {
+   "name": {
+    "k": "string"
+   },
+   "node_id": {
+    "k": "string"
+   },
+   "root_version": {
+    "k": "number"
+   },
+   "status": {
+    "k": "string"
+   }
+  },
+  "release.json": {
+   "bootstrap": {
+    "k": "bool"
+   },
+   "code": {
+    "k": "number"
+   },
+   "key_domains": {
+    "k": "array"
+   },
+   "min_free_gib": {
+    "k": "number"
+   },
+   "min_from": {
+    "k": "string"
+   },
+   "node_version": {
+    "k": "number"
+   },
+   "release": {
+    "k": "string"
+   },
+   "secrets": {
+    "k": "array"
+   }
+  },
+  "upgrade.json": {
+   "archive_sha256": {
+    "k": "string"
+   },
+   "code": {
+    "k": "number"
+   },
+   "end_sent": {
+    "k": "bool"
+   },
+   "ended": {
+    "k": "bool"
+   },
+   "error": {
+    "k": "string"
+   },
+   "from": {
+    "k": "string"
+   },
+   "from_since": {
+    "k": "string"
+   },
+   "hub_pin": {
+    "k": "string"
+   },
+   "kind": {
+    "k": "string"
+   },
+   "manifest": {
+    "k": "number"
+   },
+   "manifest_from": {
+    "k": "number"
+   },
+   "migrate_started": {
+    "k": "bool"
+   },
+   "migrated": {
+    "k": "bool"
+   },
+   "no_lead_migrate": {
+    "k": "bool"
+   },
+   "node_asked": {
+    "k": "bool"
+   },
+   "node_mark_from": {
+    "k": "number"
+   },
+   "node_marked": {
+    "k": "bool"
+   },
+   "nodes_only": {
+    "k": "bool"
+   },
+   "notes": {
+    "k": "array"
+   },
+   "restore_until": {
+    "k": "string"
+   },
+   "rollback": {
+    "k": "string"
+   },
+   "rollback_to": {
+    "k": "string"
+   },
+   "rolled_back": {
+    "k": "bool"
+   },
+   "rolling_back": {
+    "k": "string"
+   },
+   "run": {
+    "k": "string"
+   },
+   "schema": {
+    "k": "number"
+   },
+   "skip": {
+    "k": "array"
+   },
+   "started_at": {
+    "k": "string"
+   },
+   "state": {
+    "k": "string"
+   },
+   "steps": {
+    "k": "object"
+   },
+   "stopped_node": {
+    "k": "string"
+   },
+   "switched_at": {
+    "k": "string"
+   },
+   "to": {
+    "k": "string"
+   },
+   "to_since": {
+    "k": "string"
+   }
+  },
+  "versions.json": {
+   "min_version": {
+    "k": "number"
+   },
+   "node": {
+    "k": "number"
+   },
+   "os_debs": {
+    "k": "number"
+   },
+   "panel": {
+    "k": "string"
+   },
+   "reboot_required": {
+    "k": "bool"
+   }
+  }
+ }
+}
