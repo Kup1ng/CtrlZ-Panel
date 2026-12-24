@@ -301,11 +301,7 @@ func (g AdoptGuard) Arm(ctx context.Context, gate GateInput) error {
 	if err := g.installUnits(ctx, run, at); err != nil {
 		return err
 	}
-	if _, err := g.call(ctx, "enable the way back", "systemctl", "enable", AdoptBackUnit); err != nil {
-		return fmt.Errorf("systemctl enable %s failed: %w", AdoptBackUnit, err)
-	}
-	// The link that `enable` made is what brings the old panel after a power cut.
-	if err := g.flushWants(); err != nil {
+	if err := g.enableBack(ctx); err != nil {
 		return err
 	}
 	if err := g.makeDir("make docker.service.d", filepath.Dir(g.Paths.bootRuleFile()), 0o755); err != nil {
@@ -321,6 +317,27 @@ func (g AdoptGuard) Arm(ctx context.Context, gate GateInput) error {
 		return fmt.Errorf("systemctl start %s failed: %w", AdoptDeadlineUnit, err)
 	}
 	return g.Armed(ctx)
+}
+
+// EnableBack makes the way back start at the next boot, before a run is open. Arm comes after the write that opens the run, and a power
+// cut between the two would otherwise leave a run that nothing ends: OnFailure= of the job does not outlive a boot, and there is no
+// boot rule or timer yet. With no run open the unit reads `nothing`, disables itself and ends, so enabling it early costs nothing.
+func (g AdoptGuard) EnableBack(ctx context.Context) error {
+	if err := g.toolThere(); err != nil {
+		return fmt.Errorf("%w: %w", ErrAdoptNotArmed, err)
+	}
+	if err := g.InstallUnits(ctx); err != nil {
+		return err
+	}
+	return g.enableBack(ctx)
+}
+
+func (g AdoptGuard) enableBack(ctx context.Context) error {
+	if _, err := g.call(ctx, "enable the way back", "systemctl", "enable", AdoptBackUnit); err != nil {
+		return fmt.Errorf("systemctl enable %s failed: %w", AdoptBackUnit, err)
+	}
+	// The link that `enable` made is what brings the old panel after a power cut.
+	return g.flushWants()
 }
 
 func (g AdoptGuard) flushWants() error {

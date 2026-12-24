@@ -150,6 +150,21 @@ func TestComposeSmokeRunsTheSecretCanary(t *testing.T) {
 	}
 }
 
+// TestTheSmokeLooksForThePreviousSpoolKey is p5-analytics 11.2 A5: spool_key_prev is empty in a fresh install and the canary skips an
+// empty file, so the smoke must put a key there before the stack starts, or nothing would ever look for that key in a log.
+func TestTheSmokeLooksForThePreviousSpoolKey(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "compose-smoke.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := "\n" + strings.ReplaceAll(string(b), "\r\n", "\n")
+	rotate := strings.Index(s, "\nsh scripts/rotate-spool-key.sh --dir \"$secrets\" --no-restart")
+	up, canary := strings.Index(s, "\ndc up -d"), strings.Index(s, "\nsh scripts/secret-canary.sh \"$secrets\"")
+	if rotate < 0 || up < 0 || canary < 0 || rotate > up || up > canary {
+		t.Fatalf("compose-smoke.sh must rotate the spool key (at %d) before the stack starts (at %d) and search after (at %d)", rotate, up, canary)
+	}
+}
+
 // runCanaryEnv is runCanary with extra environment, for the consumer check.
 func runCanaryEnv(t *testing.T, env []string, secrets string, sinks ...string) (string, error) {
 	t.Helper()

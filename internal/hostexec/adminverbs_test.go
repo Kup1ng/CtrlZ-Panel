@@ -97,17 +97,17 @@ func pgrpOf(pid string) (string, error) {
 	return f[2], nil
 }
 
-// A cancel of one of the four verbs sends TERM to sh, so the script's traps run, and the call returns with the script's own code. The
+// A cancel of one of the verbs that trap sends TERM to sh, so the script's traps run, and the call returns with the script's own code. The
 // stub waits in the background (`sleep & wait`) because dash would otherwise run its trap only when a foreground sleep ended: the
 // script's run_oneoff is written the same way, and a stub that slept in the foreground would not tell a working trap from a missing one
 // (AV3-4).
 func TestCancelOfAVerbThatTrapsSendsTermToTheScript(t *testing.T) {
-	for _, verb := range []string{"admin-otp", "admin-unlock", "admin-sms", "up"} {
+	for _, verb := range []string{"admin-otp", "admin-unlock", "admin-sms", "admin-rekey", "admin-declare-lost", "keytool-rekey", "keytool-declare-lost", "admin-key-counts", "keytool-counts", "up"} {
 		t.Run(verb, func(t *testing.T) {
 			run := Runner{termWaitDelay: 20 * time.Second}
 			script, dir := stub(t, `d=$(dirname "$0")
 trap 'kill $p 2>/dev/null; echo term > "$d/marker"; exit 143' TERM
-sleep 30 &
+sleep 30 >/dev/null 2>&1 &
 p=$!
 : > "$d/ready"
 wait $p
@@ -231,7 +231,7 @@ wait $p
 
 // Any other verb, admin-reap among them, keeps the default: a cancel kills sh at once and no trap runs.
 func TestCancelOfAnyOtherVerbKeepsTheDefaultKill(t *testing.T) {
-	for _, verb := range []string{"admin-reap", "recreate", "admin"} {
+	for _, verb := range []string{"admin-reap", "keytool-reap", "key-recreate", "key-verbs", "recreate", "admin"} {
 		t.Run(verb, func(t *testing.T) {
 			// A long delay for the verbs that trap, so that a verb wrongly given it is seen: its trap runs.
 			run := Runner{termWaitDelay: 20 * time.Second}

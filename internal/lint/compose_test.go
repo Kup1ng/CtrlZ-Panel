@@ -390,20 +390,24 @@ func mib(t *testing.T, s string) int {
 	return n
 }
 
-// TestComposeProfiles: the two profiles define the same keys, the small one
-// fits the plan's 8 GB floor with room for the kernel and page cache, and the
-// standard one is larger in every memory limit.
+// TestComposeProfiles: the profiles define the same keys, the small one stays
+// inside its ceiling, mini is nowhere larger than small, and the standard one is
+// larger than small in every memory limit. What each profile adds up to against
+// its smallest host is TestEveryProfileFitsItsBudget.
 func TestComposeProfiles(t *testing.T) {
 	dir := filepath.Join(repoRoot(t), "deploy", "compose", "profiles")
 	small, std := readEnv(t, filepath.Join(dir, "small.env")), readEnv(t, filepath.Join(dir, "standard.env"))
-	for k := range std {
-		if _, ok := small[k]; !ok {
-			t.Errorf("small.env lacks %s", k)
+	mini := readEnv(t, filepath.Join(dir, "mini.env"))
+	for name, env := range map[string]map[string]string{"mini.env": mini, "standard.env": std} {
+		for k := range env {
+			if _, ok := small[k]; !ok {
+				t.Errorf("small.env lacks %s of %s", k, name)
+			}
 		}
-	}
-	for k := range small {
-		if _, ok := std[k]; !ok {
-			t.Errorf("standard.env lacks %s", k)
+		for k := range small {
+			if _, ok := env[k]; !ok {
+				t.Errorf("%s lacks %s", name, k)
+			}
 		}
 	}
 	// A profile variable is taken by every service that names it in its mem_limit, so the total counts it once
@@ -423,10 +427,15 @@ func TestComposeProfiles(t *testing.T) {
 		}
 	}
 	total := func(env map[string]string) int { return memTotal(t, env, takers) }
-	// 6400 MiB: the 6016 of before plus the 384 the worker gained for the catalogue importers (p6-catalog 2, D31: 640 MiB small, 1.5 GiB standard). The
-	// installer refuses a host under 7.5 GiB (p6-ops 9.3), so 6.25 GiB of ceilings leaves it 1.25 GiB for the kernel, the page cache and Docker.
+	// 6400 MiB: the 6016 of before plus the 384 the worker gained for the catalogue importers (p6-catalog 2, D31: 640 MiB small, 1.5 GiB standard). A
+	// host of the profile small has 7.5 GiB or more (p6-ops 9.11), so 6.25 GiB of ceilings leaves it 1.25 GiB for the kernel, the page cache and Docker.
 	if s := total(small); s > 6400 {
-		t.Errorf("the small profile limits add up to %d MiB; a host of the 7.5 GiB floor needs them at 6400 or under", s)
+		t.Errorf("the small profile limits add up to %d MiB; a host of 7.5 GiB needs them at 6400 or under", s)
+	}
+	for k, v := range mini {
+		if strings.HasPrefix(k, "MEM_") && mib(t, v) > mib(t, small[k]) {
+			t.Errorf("%s: mini (%s) is larger than small (%s)", k, v, small[k])
+		}
 	}
 	for k, v := range small {
 		if strings.HasPrefix(k, "MEM_") && mib(t, std[k]) <= mib(t, v) {
@@ -438,7 +447,7 @@ func TestComposeProfiles(t *testing.T) {
 	// rule one-connection-per-request) and the one-connection command-line tools that run
 	// beside the service (ctrlz-admin: 1; the worker's rekey: 1). A flood must not leave
 	// the recovery CLI without a connection (db-r2-6).
-	for _, env := range []map[string]string{small, std} {
+	for _, env := range []map[string]string{mini, small, std} {
 		for pool, c := range map[string]struct {
 			limit    string
 			headroom int

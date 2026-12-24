@@ -91,6 +91,8 @@ func run(args []string) int {
 		return admincli.RunRotateEndpoint(ctx, args[1:], admincli.Env{})
 	case "declare-lost":
 		return admincli.RunDeclareLost(ctx, args[1:], admincli.Env{})
+	case "key-counts":
+		return admincli.RunKeyCounts(ctx, args[1:], admincli.Env{})
 	case "domain-apply":
 		return domainapply.Run(ctx, args[1:], domainapply.Env{})
 	case "migrate-analytics":
@@ -136,6 +138,7 @@ func usage() int {
 	fmt.Fprintln(os.Stderr, "       ctrlz unlock-user TENANT")
 	fmt.Fprintln(os.Stderr, "       ctrlz rotate-endpoint TENANT ID...")
 	fmt.Fprintln(os.Stderr, "       ctrlz declare-lost user_totp --key-number N --yes")
+	fmt.Fprintln(os.Stderr, "       ctrlz key-counts user_totp")
 	fmt.Fprintln(os.Stderr, "       ctrlz root keygen|init|rotate|sign-manifest ...")
 	fmt.Fprintln(os.Stderr, "       ctrlz ctrlz-admin <command>")
 	return 2

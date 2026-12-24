@@ -15,13 +15,15 @@ import (
 //	||name^         suffix: the name and everything under it
 //	|name^          exact: the name alone
 //	@@||name^       an exception: removes the matching entries of this list
+//	@@||a*.name^    an exception with a `*`, or with no bar: see allow.go
 //	rule$badfilter  switches the rule it names off
 //
 // Modifiers other than important, badfilter, all, third-party and document drop a blocking rule. An exception is applied
 // even when its modifiers are not understood, because ignoring it would block more than the list does.
 
 type adRule struct {
-	wire      string // canonical wire form of the name
+	wire      string   // canonical wire form of the name, empty for a pattern
+	pat       *pattern // set for an exception that names no single name
 	exact     bool
 	exception bool
 	important bool
@@ -30,7 +32,8 @@ type adRule struct {
 }
 
 type adblock struct {
-	rules []adRule
+	rules    []adRule
+	patterns int
 }
 
 func (p *listParser) adblockLine(b []byte) {
@@ -38,25 +41,37 @@ func (p *listParser) adblockLine(b []byte) {
 	line := string(b)
 	exception := strings.HasPrefix(line, "@@")
 	body := strings.TrimPrefix(line, "@@")
+	if exception {
+		st.Exceptions++
+	}
 	// A blocking rule that cannot be said exactly is dropped, which blocks less. An exception that cannot be read must not be
-	// dropped, because the entries it would remove stay blocked and the list would block more than upstream says; it is
-	// counted instead and fails the source (resolve).
-	unreadable := func() {
+	// dropped silently, because the entries it would remove stay blocked and the list would block more than upstream says; it is
+	// counted instead, and too many of them fail the source (resolve).
+	unreadable := func(why Why) {
 		if exception {
 			st.UnreadExceptions++
 		} else {
 			st.drop(DropRule)
 		}
+		p.skip(why, exception)
+	}
+	// dropped is a rule that is left out whether it blocks or allows.
+	dropped := func(why Why) {
+		st.drop(DropRule)
+		p.skip(why, false)
 	}
 	var exact bool
+	where := anchorAny
 	switch {
 	case strings.HasPrefix(body, "||"):
-		body = body[2:]
+		body, where = body[2:], anchorLabel
 	case strings.HasPrefix(body, "|"):
-		exact = true
-		body = body[1:]
+		body, where, exact = body[1:], anchorStart, true
+	case exception && !strings.HasPrefix(body, "/"):
+		// An allow rule with no bar matches any part of a name. It is read where it is anchored at the end (below); a regular
+		// expression is not read at all.
 	default:
-		unreadable()
+		unreadable(WhyNoBar)
 		return
 	}
 	var modText string
@@ -64,26 +79,31 @@ func (p *listParser) adblockLine(b []byte) {
 		modText, body = body[i+1:], body[:i]
 	}
 	if exception {
-		// The spellings of an allow rule that a resolver can still say, each read as a suffix exception on the name, which
-		// removes at least what upstream removes: a trailing end anchor ("name^|", "name|") and a leading wildcard label
-		// ("*.name^"). A pattern with neither a separator nor an end anchor ("@@||name") is a prefix match upstream: it also
-		// covers name.tr and name-cdn.net, which a suffix exception does not remove, so the blocking rules that only the
-		// wider match removes would stay and the list would block more than upstream says (S1-r2-3). It is unreadable.
+		// The spellings of an allow rule that a resolver can still say: a trailing end anchor ("name^|", "name|") and a leading
+		// wildcard label ("*.name^"), each read as a suffix exception on the name, which removes at least what upstream removes;
+		// and, as a pattern, a `*` inside the name or no bar. A rule with neither a separator nor an end anchor ("@@||name") is
+		// a prefix match upstream: it also covers name.tr and name-cdn.net, which a suffix exception does not remove, so the
+		// blocking rules that only the wider match removes would stay and the list would block more than upstream says (S1-r2-3).
+		// It is unreadable.
 		anchored := strings.HasSuffix(body, "|")
 		body = strings.TrimSuffix(body, "|")
 		if !strings.HasSuffix(body, "^") {
 			if !anchored {
-				st.UnreadExceptions++
+				why := WhyNoCaret
+				if where == anchorAny {
+					why = WhyNoBar
+				}
+				unreadable(why)
 				return
 			}
 			body += "^"
 		}
-		if rest := strings.TrimPrefix(body, "*."); rest != body {
+		if rest := strings.TrimPrefix(body, "*."); rest != body && where != anchorAny && !strings.Contains(rest, "*") {
 			body, exact = rest, false
 		}
 	}
 	if !strings.HasSuffix(body, "^") {
-		p.st.drop(DropRule)
+		dropped(WhyNoCaret)
 		return
 	}
 	name := body[:len(body)-1]
@@ -91,16 +111,38 @@ func (p *listParser) adblockLine(b []byte) {
 		// An IP literal or a name with a numeric last label can never be an entry of this list (canonical refuses it on the
 		// blocking side too), so an allow rule for it removes nothing and failing the source for it would only hold the list
 		// (S1-r2-2).
-		st.drop(DropRule)
+		dropped(WhyNeverBlocked)
+		return
+	}
+	if exception && (where == anchorAny || strings.Contains(name, "*")) {
+		pat, ok := newPattern(where, name)
+		if !ok || p.ad.patterns >= maxPatterns {
+			why := WhyRuleByte
+			switch {
+			case strings.ContainsRune(name, '*'):
+				why = WhyWildcard
+			case where == anchorAny:
+				why = WhyNoBar
+			}
+			unreadable(why)
+			return
+		}
+		p.ad.patterns++
+		mods, _, important, badfilter := parseMods(modText)
+		p.ad.rules = append(p.ad.rules, adRule{pat: pat, exception: true, important: important, badfilter: badfilter, mods: mods})
 		return
 	}
 	if name == "" || strings.ContainsAny(name, "/*^|$:?=&%\\") {
-		unreadable()
+		why := WhyRuleByte
+		if strings.ContainsRune(name, '*') {
+			why = WhyWildcard
+		}
+		unreadable(why)
 		return
 	}
 	mods, supported, important, badfilter := parseMods(modText)
 	if !supported && !exception {
-		st.drop(DropRule)
+		dropped(WhyModifier)
 		return
 	}
 	// An exception only removes, so a single label is fine for it: "@@||org^" lets all of .org through, as upstream says.
@@ -111,10 +153,12 @@ func (p *listParser) adblockLine(b []byte) {
 		} else {
 			st.Bad++
 		}
+		p.skipName([]byte(name), exception)
 		return
 	}
 	if short {
 		st.drop(DropShort)
+		p.skip(WhyShort, false)
 		return
 	}
 	if !exception && !badfilter {
@@ -171,6 +215,10 @@ func ruleKey(r *adRule) string {
 		b.WriteByte('s')
 	}
 	b.WriteByte(':')
+	if r.pat != nil {
+		// A wire form holds no `*` and no bar, so a pattern's text cannot be taken for a name.
+		b.WriteString("*" + r.pat.String())
+	}
 	b.WriteString(r.wire)
 	b.WriteByte('$')
 	b.WriteString(r.mods)
@@ -268,10 +316,10 @@ func aboveIndex(live []*adRule, exceptions []*adRule) map[string]uint8 {
 
 // resolve applies the badfilter and @@ rules and emits what is left.
 func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
-	// An exception that could not be read would leave blocked what the list lets through, so the source fails and nothing is
-	// emitted from it (S1-r1-9).
-	if st.UnreadExceptions > 0 {
-		return fail(CodeException, 0, "%d @@ rules cannot be read exactly", st.UnreadExceptions)
+	// An exception that could not be read leaves blocked what the list lets through, so a list with more than a few of them
+	// fails and nothing is emitted from it (S1-r1-9).
+	if st.ExceptionsFail() {
+		return fail(CodeException, 0, "%d of %d @@ rules cannot be read exactly", st.UnreadExceptions, st.Exceptions)
 	}
 	bad := map[string]struct{}{}
 	for i := range a.rules {
@@ -281,7 +329,7 @@ func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
 	}
 	all, imp := newExcSet(), newExcSet()
 	live := make([]*adRule, 0, len(a.rules))
-	var exceptions []*adRule
+	var exceptions, patterns []*adRule
 	for i := range a.rules {
 		r := &a.rules[i]
 		if r.badfilter {
@@ -289,6 +337,10 @@ func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
 		}
 		if _, off := bad[ruleKey(r)]; off {
 			st.drop(DropBadfilter)
+			continue
+		}
+		if r.pat != nil {
+			patterns = append(patterns, r)
 			continue
 		}
 		if r.exception {
@@ -315,6 +367,11 @@ func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
 		n, err := names.FromCanonicalWire([]byte(r.wire))
 		if err != nil {
 			st.Bad++
+			continue
+		}
+		if len(patterns) > 0 && takenByPattern(patterns, r, n.String()) {
+			st.drop(DropException)
+			st.PatternRemoved++
 			continue
 		}
 		e := Entry{Name: n, Exact: r.exact}

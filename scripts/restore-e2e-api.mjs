@@ -7,6 +7,8 @@
 //   node scripts/restore-e2e-api.mjs after  --dir D --ca F           after the target: suspend, reissue, delete, create
 //   node scripts/restore-e2e-api.mjs verify --dir D --ca F           after `restore full --to`: who can still sign in
 //   node scripts/restore-e2e-api.mjs id     --dir D --name N         one id of the state file, for the shell's SQL
+//   node scripts/restore-e2e-api.mjs enrol  --dir D --ca F           before `ctrlz rekey`: user a sets up TOTP
+//   node scripts/restore-e2e-api.mjs signin --dir D --ca F [--totp no]  after it: user a (with TOTP unless no) and the admin sign in
 //
 //   node scripts/restore-e2e-api.mjs more   --dir D --ca F [--name N]  one more endpoint ("damaged" unless N is given)
 //
@@ -159,6 +161,42 @@ async function verify(ca) {
   save(state);
 }
 
+// A seed sealed under the user_totp key that `ctrlz rekey user_totp` will re-encrypt (p7-admin-ops 10.10.9).
+async function enrol(ca) {
+  const state = load();
+  const {a} = state.users;
+  const panel = await panelSession(a.phone, a.password, ca);
+  const setup = await expectStatus("user totp setup", await panel.call("POST", "/account/totp/setup", {}), 200);
+  a.totp = setup.json.secret;
+  await expectStatus("user totp confirm", await panel.call("POST", "/account/totp/confirm", {code: await userCode(a), saved: true}), 200);
+  save(state);
+}
+
+async function userCode(user) {
+  while (stepOf() <= (user.step ?? 0)) await sleep(500);
+  user.step = stepOf();
+  return totp(user.totp);
+}
+
+// The sign-ins that need the keys as they are now: the user's seed opens (or, after it was declared lost, TOTP is off), and the
+// admin's seed opens.
+async function signin(ca) {
+  const state = load();
+  const {a} = state.users;
+  const answer = await loginAnswer(a.phone, a.password, ca);
+  await expectStatus("user a password", answer, 200);
+  if (flag("--totp") === "no") {
+    if (answer.json?.status !== "authenticated") throw new Error(`user a without TOTP: ${answer.json?.status ?? ""}`);
+  } else {
+    if (answer.json?.status !== "mfa_required") throw new Error(`user a with TOTP: ${answer.json?.status ?? ""}`);
+    const panel = client(PANEL_URL, ca);
+    const again = await expectStatus("user a password again", await panel.call("POST", "/auth/login/password", {phone: a.phone, password: a.password}), 200);
+    await expectStatus("user a second factor", await panel.call("POST", "/auth/login/totp", {ticket: again.json.ticket, totp_code: await userCode(a)}), 200);
+  }
+  await adminSession(state, ca);
+  save(state);
+}
+
 async function main() {
   const [, , command] = process.argv;
   if (!dir) throw new Error("--dir is required");
@@ -173,7 +211,9 @@ async function main() {
   if (command === "after") return after(ca);
   if (command === "more") return more(ca);
   if (command === "verify") return verify(ca);
-  throw new Error("usage: restore-e2e-api.mjs seed|after|more|verify|id --dir D");
+  if (command === "enrol") return enrol(ca);
+  if (command === "signin") return signin(ca);
+  throw new Error("usage: restore-e2e-api.mjs seed|after|more|verify|id|enrol|signin --dir D");
 }
 
 try {

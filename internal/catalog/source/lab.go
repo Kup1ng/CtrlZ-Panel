@@ -94,6 +94,8 @@ func overlay(r *Registry) (*Registry, error) {
 			s.ChecksumURL = labURL(s, s.ChecksumURL)
 		}
 		s.LicenceURL = "https://" + LabHost + "/licence.txt"
+		// Every source of the lab has the one fixture host, so no two providers can be told apart there, and there is nobody to spare.
+		s.Provider = ""
 		s.LicenceSHA256 = hash
 		s.Announced = labAnnounced
 	}

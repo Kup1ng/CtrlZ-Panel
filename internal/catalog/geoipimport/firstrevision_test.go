@@ -61,18 +61,32 @@ func TestJudgeFirstReportsTheHolds(t *testing.T) {
 	}
 }
 
-// R1 is what confirms the compiled list of known addresses (10.1). Catches: a `known` refusal that does not say which address, so
-// that the list cannot be fixed from the log.
+// R1 is what confirms the compiled list of known addresses (10.1). Catches: a mismatch that is not told when the set passes, so
+// that the list goes stale unseen, or not all of them told when it is refused.
 func TestJudgeFirstNamesTheKnownAddressesThatDisagree(t *testing.T) {
-	bad := geoip.Known()[2].Addr
-	s := month1
-	s.wrongKnown = bad
-	got, work := judgeOffer(t, offerOf(t, s, "2026-12"))
-	if got.Refused != string(geoip.KindCountry)+"/known" {
-		t.Fatalf("refused = %q", got.Refused)
+	list := geoip.Known()
+	for _, c := range []struct {
+		wrong   []int
+		refused bool
+	}{{[]int{2}, false}, {[]int{2, 3}, true}} {
+		s := month1
+		s.wrongKnown = nil
+		for _, i := range c.wrong {
+			s.wrongKnown = append(s.wrongKnown, list[i].Addr)
+		}
+		got, work := judgeOffer(t, offerOf(t, s, "2026-12"))
+		if want := map[bool]string{true: string(geoip.KindCountry) + "/known", false: ""}[c.refused]; got.Refused != want {
+			t.Fatalf("%v wrong: refused = %q", c.wrong, got.Refused)
+		}
+		if len(got.KnownMismatch) != len(c.wrong) {
+			t.Fatalf("%v wrong: told %v", c.wrong, got.KnownMismatch)
+		}
+		for i, m := range got.KnownMismatch {
+			// Both countries are said, and the found one is another than the list's.
+			if k := list[c.wrong[i]]; m.Addr != k.Addr || m.Want != k.Country || m.Got != "ZZ" {
+				t.Errorf("mismatch = %v", m)
+			}
+		}
+		assertEmptyDir(t, work)
 	}
-	if len(got.KnownMismatch) != 1 || got.KnownMismatch[0] != bad {
-		t.Fatalf("mismatch = %v, want %v", got.KnownMismatch, bad)
-	}
-	assertEmptyDir(t, work)
 }

@@ -139,7 +139,8 @@ hand. The version that knows both layouts must be there **before `ctrlz adopt`**
 4. `install -m 700 -o root -g root /root/stage/ctrlz-acme-renew /usr/local/sbin/ctrlz-acme-renew`.
 5. Run it once: `systemctl start ctrlz-acme-renew.service`. Far from the renewal date the journal
    (`journalctl -t ctrlz-acme -n 5 -o cat`) says `not due`; `systemctl --failed` lists no `ctrlz-` unit and the timer is
-   active. `layout` trouble shows here, days before it matters.
+   active. `layout` trouble shows here, days before it matters. `ctrlz adopt check`, `prepare` and `start` compare the installed
+   script with the one in the release file byte for byte and refuse `renew_script_differs` until they are the same.
 6. The units on the server do not match the files of any commit (read 2026-12-23): compare them with `deploy/host/systemd/`
    and install the repository's ones as below if the difference is not wanted.
 

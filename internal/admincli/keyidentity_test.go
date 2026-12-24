@@ -49,6 +49,7 @@ func keyRows() map[string]string {
 		"ctrlz-admin rekey":             "rekey",
 		"ctrlz rekey":                   "rekey",
 		"ctrlz declare-lost":            "declare-lost user_totp",
+		"ctrlz key-counts":              "declare-lost user_totp",
 	}
 }
 
@@ -456,6 +457,11 @@ func rowGenSecrets(t *testing.T) {
 					t.Fatal(runErr)
 				}
 				after := snapshot(t, dir)
+				// Asking for a new root where one is kept makes none, and the run says it: the person may believe the old one,
+				// a stolen one perhaps, is gone. Mutation caught: the line dropped, or said where a root is made.
+				if said := strings.Contains(out, "no new root is made"); said != (flag && h.disk != "") {
+					t.Errorf("said that the root is kept: %v, with a root on disk %v and a new one asked for %v\n%s", said, h.disk != "", flag, out)
+				}
 				// A script that has no root yet makes one. The truth does not know its
 				// bytes, only that it is not the root of any generated history.
 				host := h
@@ -843,7 +849,8 @@ func rowRekey(t *testing.T) {
 }
 
 // rowDeclareLostUser covers `ctrlz declare-lost user_totp`: it clears exactly the seeds that
-// name key N and do not open, and leaves the ones that open (admin-r13-3).
+// name key N and do not open, and leaves the ones that open (admin-r13-3). `ctrlz key-counts user_totp` runs before it over the
+// same history: what it says of each number is what the history holds and what opens, and it changes nothing.
 func rowDeclareLostUser(t *testing.T) {
 	for _, h := range histories() {
 		ring, ok := h.ring(t, keyring.DomainUserTOTP)
@@ -863,6 +870,31 @@ func rowDeclareLostUser(t *testing.T) {
 				for _, s := range h.dataOf(keyring.DomainUserTOTP) {
 					before[s.slot] = r.column(p, keyring.DomainUserTOTP, s.slot)
 				}
+				type count struct{ all, open int }
+				counts := map[uint16]count{}
+				for _, s := range h.dataOf(keyring.DomainUserTOTP) {
+					c := counts[s.n]
+					c.all++
+					if h.opens(s) {
+						c.open++
+					}
+					counts[s.n] = c
+				}
+				var wantCounts strings.Builder
+				for _, k := range slices.Sorted(maps.Keys(counts)) {
+					fmt.Fprintf(&wantCounts, "oc|users.totp_secret_ct|%d|%d|%d\n", k, counts[k].all, counts[k].open)
+				}
+				wantCounts.WriteString("oc|end\n")
+				if code := admincli.RunKeyCounts(r.env.Ctx, []string{keyring.DomainUserTOTP}, env); code != 0 || r.out.String() != wantCounts.String() {
+					t.Errorf("key-counts: exit %d, %q %q, want %q", code, r.out.String(), r.errb.String(), wantCounts.String())
+				}
+				for _, s := range h.dataOf(keyring.DomainUserTOTP) {
+					if !bytes.Equal(before[s.slot], r.column(p, keyring.DomainUserTOTP, s.slot)) {
+						t.Errorf("key-counts changed slot %d", s.slot)
+					}
+				}
+				r.out.Reset()
+				r.errb.Reset()
 				// Since round 18 (admin-r18-7) the tool refuses, before it writes anything, when every seed that
 				// names the key opens (nothing is lost); it clears per seed otherwise, as before.
 				named, cleared := 0, 0

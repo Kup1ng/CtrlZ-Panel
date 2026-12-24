@@ -38,32 +38,38 @@ func TestTheMemoryTableIsTheOneOfSection116(t *testing.T) {
 // rest of P1 to P4.
 const restOfHubBytes = 210 << 20
 
-// The small profile is the one the table has to fit in: the Go limit of the hub leaves restOfHubBytes beside HubIngestBytes, and the
-// container's limit is above the Go limit, so the collector works harder before the kernel kills the hub.
+// Every profile has to fit the table, the mini one included: the ingest holds as much on a small host as on a large one. The Go
+// limit of the hub leaves restOfHubBytes beside HubIngestBytes, and the container's limit is above the Go limit, so the collector
+// works harder before the kernel kills the hub.
 //
 // Mutations: HubIngestBytes raised without MEM_HUB and GOMEMLIMIT_HUB; a smaller GOMEMLIMIT_HUB; MEM_HUB under it.
-func TestTheSmallProfileHoldsTheMemoryOfTheIngest(t *testing.T) {
-	raw, err := os.ReadFile("../../../deploy/compose/profiles/small.env")
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := func(name string, unit *regexp.Regexp) int {
-		m := unit.FindSubmatch(raw)
-		if m == nil {
-			t.Fatalf("small.env has no %s", name)
-		}
-		n, err := strconv.Atoi(string(m[1]))
+func TestEveryProfileHoldsTheMemoryOfTheIngest(t *testing.T) {
+	for _, profile := range []string{"mini", "small", "standard"} {
+		raw, err := os.ReadFile("../../../deploy/compose/profiles/" + profile + ".env")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return n << 20
-	}
-	mem := read("MEM_HUB", regexp.MustCompile(`(?m)^MEM_HUB=([0-9]+)m\r?$`))
-	soft := read("GOMEMLIMIT_HUB", regexp.MustCompile(`(?m)^GOMEMLIMIT_HUB=([0-9]+)MiB\r?$`))
-	if soft-HubIngestBytes < restOfHubBytes {
-		t.Errorf("GOMEMLIMIT_HUB %d MiB leaves %d MiB beside HubIngestBytes, want %d", soft>>20, (soft-HubIngestBytes)>>20, restOfHubBytes>>20)
-	}
-	if mem <= soft {
-		t.Errorf("MEM_HUB %d MiB is not above GOMEMLIMIT_HUB %d MiB", mem>>20, soft>>20)
+		read := func(name string, re *regexp.Regexp) int {
+			m := re.FindSubmatch(raw)
+			if m == nil {
+				t.Fatalf("%s.env has no %s", profile, name)
+			}
+			n, err := strconv.Atoi(string(m[1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(m) > 2 && string(m[2]) == "g" {
+				n *= 1024
+			}
+			return n << 20
+		}
+		mem := read("MEM_HUB", regexp.MustCompile(`(?m)^MEM_HUB=([0-9]+)([mg])\r?$`))
+		soft := read("GOMEMLIMIT_HUB", regexp.MustCompile(`(?m)^GOMEMLIMIT_HUB=([0-9]+)MiB\r?$`))
+		if soft-HubIngestBytes < restOfHubBytes {
+			t.Errorf("%s: GOMEMLIMIT_HUB %d MiB leaves %d MiB beside HubIngestBytes, want %d", profile, soft>>20, (soft-HubIngestBytes)>>20, restOfHubBytes>>20)
+		}
+		if mem <= soft {
+			t.Errorf("%s: MEM_HUB %d MiB is not above GOMEMLIMIT_HUB %d MiB", profile, mem>>20, soft>>20)
+		}
 	}
 }

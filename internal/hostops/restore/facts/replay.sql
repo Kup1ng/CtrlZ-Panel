@@ -87,9 +87,19 @@ END $$;
 SELECT setval(pg_get_serial_sequence('ctrlz.audit_log', 'id'), (SELECT max(id) FROM ctrlz.audit_log)) WHERE EXISTS (SELECT 1 FROM ctrlz.audit_log);
 
 -- 2. Erasures and tenants ------------------------------------------------------------------------------------------------------------
+-- An account has one open erasure (account_erasures_open_uq), and the restored database may hold one that the newest one has closed, or one that a
+-- timeline left by a later restore made and the newest one does not have. The latter gives way where the facts hold another open one of the
+-- same account: the facts' row is the newest word. The closed rows are written first, so that a row closed after the point is closed before a
+-- newer open one of its account is written.
+DELETE FROM ctrlz.account_erasures a WHERE a.undone_at IS NULL AND a.done_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'account_erasures' AND (x.r->>'id')::uuid = a.id)
+  AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'account_erasures' AND (x.r->>'tenant_id')::uuid = a.tenant_id
+                 AND (x.r->>'undone_at') IS NULL AND (x.r->>'done_at') IS NULL);
 -- A row of account_erasures is a whole row; one whose tenant the restored database does not have has no tenant to hold it.
+SELECT pg_temp.note('account_erasures_closed', pg_temp.put('account_erasures', 'account_erasures', ARRAY['id'], true,
+  $w$((x.r->>'undone_at') IS NOT NULL OR (x.r->>'done_at') IS NOT NULL) AND EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
 SELECT pg_temp.note('account_erasures', pg_temp.put('account_erasures', 'account_erasures', ARRAY['id'], true,
-  $w$EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
+  $w$(x.r->>'undone_at') IS NULL AND (x.r->>'done_at') IS NULL AND EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
 
 -- The rows that name an account whose erasure finished, or its people, and hang on no foreign key, so the DELETE below does not reach them: what
 -- worker_purge_tenant_traces and the announcement step of the purge deleted in the newest database, and what the restored one still holds. They
@@ -278,6 +288,18 @@ UPDATE ctrlz.endpoints e SET
   FROM pg_temp.fe f WHERE f.tenant_id = e.tenant_id AND f.id = e.id;
 
 -- 3d. Authorized addresses and DDNS hosts that the facts do not have are deleted (both modes; with --undelete they stay as restored).
+-- An address of a DDNS host follows the host that the newest database names: DDNSHandOver moves addresses from one host to another and then
+-- the first one is deleted, and the foreign key (NO ACTION, deferred) refuses the commit while an address still names a deleted host.
+UPDATE ctrlz.authorized_ips a SET ddns_host_id = (x.r->>'ddns_host_id')::uuid
+  FROM pg_temp.facts x WHERE x.t = 'authorized_ips' AND x.r ? 'ddns_host_id' AND (x.r->>'tenant_id')::uuid = a.tenant_id AND (x.r->>'id')::uuid = a.id
+   AND a.ddns_host_id IS DISTINCT FROM (x.r->>'ddns_host_id')::uuid
+   AND (x.r->>'ddns_host_id' IS NULL OR EXISTS (SELECT 1 FROM ctrlz.endpoint_ddns_hosts h WHERE h.tenant_id = a.tenant_id AND h.id = (x.r->>'ddns_host_id')::uuid));
+-- What still names a host that the last statement of this part deletes goes with it: the newest database holds that address under a host
+-- made after the point, which this database does not have, and a dynamic address without its host would stay open for ever.
+WITH d AS (DELETE FROM ctrlz.authorized_ips a WHERE a.tenant_id IN (SELECT id FROM pg_temp.ft) AND NOT pg_temp.flag('undelete') AND a.ddns_host_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'endpoint_ddns_hosts' AND (x.r->>'tenant_id')::uuid = a.tenant_id AND (x.r->>'id')::uuid = a.ddns_host_id)
+  RETURNING 1)
+SELECT pg_temp.note('addresses_without_host', count(*)) FROM d;
 DELETE FROM ctrlz.authorized_ips a WHERE a.tenant_id IN (SELECT id FROM pg_temp.ft) AND NOT pg_temp.flag('undelete')
   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'authorized_ips' AND (x.r->>'tenant_id')::uuid = a.tenant_id AND (x.r->>'id')::uuid = a.id);
 DELETE FROM ctrlz.endpoint_ddns_hosts d WHERE d.tenant_id IN (SELECT id FROM pg_temp.ft) AND NOT pg_temp.flag('undelete')
@@ -307,6 +329,12 @@ UPDATE ctrlz.ip_claims c SET state = 'released'
             -- end the suspension.
             AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id AND x.r->>'state' = 'suspended')));
 SELECT pg_temp.note('claims_released', (SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'released'));
+-- A suspension is written before anything is made active: after a restore to a timeline that a later restore left, one claim can be active here
+-- and suspended in the facts while another with its address is the reverse, and live claims may not overlap (ip_claims_no_overlap) at any row
+-- of the statement below.
+UPDATE ctrlz.ip_claims c SET state = 'suspended'
+  FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id
+   AND x.r->>'state' = 'suspended' AND c.state = 'active';
 -- Listed as active or suspended: the state columns as the facts say, with --closing-only only a suspension is set. The approval:
 -- the facts' / cleared unless both have it.
 UPDATE ctrlz.ip_claims c SET
@@ -337,12 +365,14 @@ UPDATE ctrlz.sms_counters c SET count = greatest(c.count, (x.r->>'count')::int),
   FROM pg_temp.facts x WHERE x.t = 'sms_counters' AND c.day = (x.r->>'day')::date AND c.scope = x.r->>'scope' AND c.key = x.r->>'key';
 
 -- 6. Users --------------------------------------------------------------------------------------------------------------------------
--- A user DIFFERS when credential_gen differs, or the facts hold a passkey or recovery code that the restored database lacks. A TOTP login
--- and a re-sealed seed move no generation, so they are no difference.
+-- A user DIFFERS when credential_gen or the phone differs, or the facts hold a passkey or recovery code that the restored database lacks. A TOTP
+-- login and a re-sealed seed move no generation, so they are no difference. The phone is asked on its own: two timelines can count the same
+-- generation, and a number that stayed behind would meet the one the newest database gave to another account.
 CREATE TEMP TABLE u_diff ON COMMIT DROP AS
   SELECT u.tenant_id, u.id, x.r, (x.r->>'credential_gen')::bigint AS fgen, u.credential_gen AS rgen, u.phone_e164 AS rphone
     FROM ctrlz.users u JOIN pg_temp.facts x ON x.t = 'users' AND (x.r->>'tenant_id')::uuid = u.tenant_id AND (x.r->>'id')::uuid = u.id
    WHERE u.credential_gen IS DISTINCT FROM (x.r->>'credential_gen')::bigint
+      OR u.phone_e164 IS DISTINCT FROM x.r->>'phone_e164'
       OR EXISTS (SELECT 1 FROM pg_temp.facts w WHERE w.t = 'webauthn_credentials' AND (w.r->>'tenant_id')::uuid = u.tenant_id AND (w.r->>'user_id')::uuid = u.id
                  AND NOT EXISTS (SELECT 1 FROM ctrlz.webauthn_credentials c WHERE c.tenant_id = u.tenant_id AND c.id = (w.r->>'id')::uuid))
       OR EXISTS (SELECT 1 FROM pg_temp.facts w WHERE w.t = 'recovery_codes' AND (w.r->>'tenant_id')::uuid = u.tenant_id AND (w.r->>'user_id')::uuid = u.id
@@ -378,6 +408,16 @@ UPDATE ctrlz.webauthn_credentials c SET sign_count = greatest(c.sign_count, (w.r
 INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164)
   SELECT d.tenant_id, d.id, d.r->>'phone_e164' FROM pg_temp.u_diff d WHERE pg_temp.flag('closing_only') AND d.r->>'phone_e164' IS DISTINCT FROM d.rphone
   ON CONFLICT DO NOTHING;
+-- A user of an account that the facts do not know (made on a timeline that a later restore left) may hold the number that the newest database
+-- gives to another account. The number is that account's now, so this user gives it up as well; the line names the account, which needs a
+-- number set by an admin before anyone signs in to it.
+WITH taken AS (
+  UPDATE ctrlz.users u SET phone_e164 = '+99' || lpad((abs(hashtextextended(u.id::text, 0)) % 1000000000000)::text, 12, '0')
+   WHERE NOT pg_temp.flag('closing_only')
+     AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'users' AND (x.r->>'tenant_id')::uuid = u.tenant_id AND (x.r->>'id')::uuid = u.id)
+     AND EXISTS (SELECT 1 FROM pg_temp.u_diff d WHERE d.r->>'phone_e164' = u.phone_e164 AND d.r->>'phone_e164' IS DISTINCT FROM d.rphone)
+  RETURNING u.tenant_id)
+SELECT pg_temp.note('phone_taken_over', 1, 'tenant ' || tenant_id || ': the newest database gives its number to another account; set a number for it') FROM taken;
 UPDATE ctrlz.users u SET phone_e164 = '+99' || lpad((abs(hashtextextended(u.id::text, 0)) % 1000000000000)::text, 12, '0')
   FROM pg_temp.u_diff d WHERE NOT pg_temp.flag('closing_only') AND d.tenant_id = u.tenant_id AND d.id = u.id AND d.r->>'phone_e164' IS DISTINCT FROM d.rphone;
 
@@ -486,6 +526,16 @@ SELECT pg_temp.note('admins_differ', count(*)) FROM pg_temp.a_diff;
 -- An admin that the facts show disabled but the restored row does not differ in generation stays disabled too.
 UPDATE ctrlz.admin_users a SET disabled_at = coalesce(a.disabled_at, (x.r->>'disabled_at')::timestamptz)
   FROM pg_temp.facts x WHERE x.t = 'admin_users' AND (x.r->>'id')::uuid = a.id AND (x.r->>'disabled_at') IS NOT NULL AND a.disabled_at IS NULL;
+-- No admin is made by the replay, so a facts row that names an admin made after the point is written without the name, as the schema itself
+-- does when an admin is deleted (ON DELETE SET NULL on each of these keys). It stands before sections 9, 10 and 12, which write the rows.
+WITH u AS (
+  UPDATE pg_temp.facts x SET r = jsonb_set(x.r, ARRAY[m.col], 'null')
+    FROM (VALUES ('node_bundle_wants', 'created_by'), ('certificate_revocations', 'requested_by'), ('acme_accounts', 'accepted_by'),
+                 ('catalog_revisions_rejected', 'decided_by'), ('catalog_overrides_lists', 'created_by'),
+                 ('catalog_overrides_service', 'created_by'), ('catalog_overrides_domains', 'created_by')) m(f, col)
+   WHERE x.t = m.f AND x.r->>m.col IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ctrlz.admin_users a WHERE a.id = (x.r->>m.col)::uuid)
+  RETURNING 1)
+SELECT pg_temp.note('admin_unknown', count(*), 'rows name an admin that this database does not have: they are kept without the name') FROM u HAVING count(*) > 0;
 
 -- 8. API tokens and links ---------------------------------------------------------------------------------------------------------
 -- A token, share link or download link that is not live in the facts is revoked or deleted (both modes).
@@ -542,6 +592,19 @@ DELETE FROM ctrlz.node_upstreams u WHERE pg_temp.machines_all() AND NOT EXISTS (
 DELETE FROM ctrlz.node_resolver_rules u WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_resolver_rules' AND (x.r->>'id')::uuid = u.id);
 -- A node that the facts lack is removed; its SPKI goes into node_spki_retired by the trigger node_spki_retire_on_delete.
 DELETE FROM ctrlz.nodes n WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = n.id);
+-- A restore to a timeline that a later restore left can meet a node that is further on than the newest database has it: the status moves only
+-- from pending to active to revoked (nodes_revoked_terminal) and xray_rev only forward (nodes_xray_rev_forward), so the facts' row is raised to
+-- what the restored one holds. A node that was approved or revoked only on the left timeline ends revoked: the newest database does not hold
+-- that approval, and no key of the node is trusted on the strength of it.
+WITH u AS (
+  UPDATE pg_temp.facts x SET r = jsonb_set(x.r, '{status}', '"revoked"')
+    FROM ctrlz.nodes n
+   WHERE pg_temp.machines_all() AND x.t = 'nodes' AND (x.r->>'id')::uuid = n.id AND x.r->>'status' <> 'revoked'
+     AND (n.status = 'revoked' OR (n.status = 'active' AND x.r->>'status' = 'pending'))
+  RETURNING n.id)
+SELECT pg_temp.note('node_kept_revoked', 1, 'node ' || id || ': approved or revoked only on a timeline that a later restore left, so it is revoked; enroll it again if it is yours') FROM u;
+UPDATE pg_temp.facts x SET r = jsonb_set(x.r, '{xray_rev}', to_jsonb(n.xray_rev))
+  FROM ctrlz.nodes n WHERE pg_temp.machines_all() AND x.t = 'nodes' AND (x.r->>'id')::uuid = n.id AND n.xray_rev > (x.r->>'xray_rev')::bigint;
 SELECT pg_temp.note('nodes', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('nodes', 'nodes', ARRAY['id'], true) ELSE 0 END);
 -- Closing-only without `facts`: a revoked node, a hold and proxy_blocked.
 UPDATE ctrlz.nodes n SET status = CASE WHEN x.r->>'status' = 'revoked' AND n.status <> 'revoked' THEN 'revoked' ELSE n.status END,
@@ -592,6 +655,16 @@ SELECT pg_temp.note('bundle_wants', pg_temp.put('node_bundle_wants', 'node_bundl
 -- every tenant anyway; these keep the jobs of the pair and location machinery in step.
 INSERT INTO ctrlz.admin_jobs (kind, params, state) SELECT 'pair_change', '{}', 'queued' WHERE EXISTS (SELECT 1 FROM pg_temp.m_diff) ON CONFLICT DO NOTHING;
 INSERT INTO ctrlz.admin_jobs (kind, params, state) SELECT 'locations_changed', '{}', 'queued' WHERE EXISTS (SELECT 1 FROM pg_temp.m_diff) ON CONFLICT DO NOTHING;
+-- An advertised address keeps the role it has had (nodes_address_role, checked at the commit), and the restored database may remember a role
+-- that the newest one never gave: a timeline that a later restore left, or the address of a node deleted above. The newest nodes are the
+-- machines as they are, so what contradicts them is forgotten.
+WITH d AS (
+  DELETE FROM ctrlz.node_addresses_retired r
+   WHERE pg_temp.machines_all() AND EXISTS (SELECT 1 FROM pg_temp.facts x,
+           LATERAL (VALUES ('dns', x.r->>'dns_advertised_ip'), ('proxy', x.r->>'proxy_advertised_ip'), ('free', x.r->>'free_advertised_ip')) v(role, addr)
+           WHERE x.t = 'nodes' AND v.addr::inet = r.address AND v.role <> r.role)
+  RETURNING 1)
+SELECT pg_temp.note('address_roles_forgotten', count(*)) FROM d;
 -- Step 8 of 9.6: the serials of the restored moment would lock out every node that renewed since (P4 4.4): NULL, so the hub renews, not refuses.
 UPDATE ctrlz.nodes SET cert_serial = NULL, prev_cert_serial = NULL WHERE status = 'active';
 
@@ -651,9 +724,16 @@ UPDATE ctrlz.system_settings s SET
 -- 11. SMS gateways and templates -------------------------------------------------------------------------------------------------------
 -- As the facts say, so an account that was taken over carries no code again. Closing-only: a gateway whose credentials or role differ
 -- becomes disabled and loses its pending pair until an admin sets the routing or enters credentials the console confirms.
+-- A provider has one gateway (sms_gateways_provider_uq), and one made again on the newest timeline has another id. Its credentials are sealed to
+-- that id, so the restored row cannot take them and goes, with its templates and queue, before the facts' row is written. Closing-only writes
+-- no gateway, and there the other id is a difference like any other: the restored gateway is disabled.
+DELETE FROM ctrlz.sms_gateways g WHERE NOT pg_temp.flag('closing_only')
+  AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'sms_gateways' AND x.r->>'provider' = g.provider AND (x.r->>'id')::uuid <> g.id);
 CREATE TEMP TABLE gw_diff ON COMMIT DROP AS
-  SELECT g.id FROM ctrlz.sms_gateways g JOIN pg_temp.facts x ON x.t = 'sms_gateways' AND (x.r->>'id')::uuid = g.id
-   WHERE g.credentials_ct IS DISTINCT FROM (CASE WHEN x.r->>'credentials_ct' IS NULL THEN NULL ELSE decode(substr(x.r->>'credentials_ct', 3), 'hex') END) OR g.role IS DISTINCT FROM x.r->>'role';
+  SELECT g.id FROM ctrlz.sms_gateways g JOIN pg_temp.facts x ON x.t = 'sms_gateways' AND x.r->>'provider' = g.provider
+   WHERE (x.r->>'id')::uuid <> g.id
+      OR g.credentials_ct IS DISTINCT FROM (CASE WHEN x.r->>'credentials_ct' IS NULL THEN NULL ELSE decode(substr(x.r->>'credentials_ct', 3), 'hex') END)
+      OR g.role IS DISTINCT FROM x.r->>'role';
 SELECT pg_temp.note('gateways_differ', count(*)) FROM pg_temp.gw_diff;
 -- One gateway holds a role (sms_gateways_role_uq) and the rows are written one at a time, so two that changed roles after the point would meet.
 UPDATE ctrlz.sms_gateways SET role = 'disabled' WHERE NOT pg_temp.flag('closing_only') AND role <> 'disabled'
@@ -751,9 +831,14 @@ CREATE TEMP TABLE purge_fold ON COMMIT DROP AS
                      AND (x.r->>'masked_at') IS NULL)
     RETURNING o.tenant_id, o.endpoint_id, o.scope, o.reason, o.before_ts, o.redo_until)
   SELECT * FROM d;
-SELECT pg_temp.note('read_floors', pg_temp.put('analytics_read_floors', 'analytics_read_floors', ARRAY['tenant_id', 'id'], true,
+-- A floor is one for its key (tenant, Endpoint, scope), and its id changes when the daily sweep deletes it and a later Clear raises it again. So
+-- the key is what it is met on; the row takes the facts' id, and the trigger of the table keeps the greater cleared_at.
+SELECT pg_temp.note('read_floors', pg_temp.put('analytics_read_floors', 'analytics_read_floors', ARRAY['tenant_id', 'endpoint_id', 'scope'], true,
   $w$EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
-SELECT pg_temp.note('purges', pg_temp.put('analytics_purges', 'analytics_purges', ARRAY['tenant_id', 'id'], true));
+-- A restored purge that is open may be masked in the facts, with a newer open one of its key (analytics_purges_open_uq): the masked rows are
+-- written first.
+SELECT pg_temp.note('purges_closed', pg_temp.put('analytics_purges', 'analytics_purges', ARRAY['tenant_id', 'id'], true, $w$(x.r->>'masked_at') IS NOT NULL$w$));
+SELECT pg_temp.note('purges', pg_temp.put('analytics_purges', 'analytics_purges', ARRAY['tenant_id', 'id'], true, $w$(x.r->>'masked_at') IS NULL$w$));
 -- The folded row's cuts only grow (as qPurgeRaise does within one open row): GREATEST ignores a NULL redo_until.
 UPDATE ctrlz.analytics_purges p SET before_ts = greatest(p.before_ts, f.before_ts), redo_until = greatest(p.redo_until, f.redo_until)
   FROM pg_temp.purge_fold f

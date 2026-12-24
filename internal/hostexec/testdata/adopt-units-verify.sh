@@ -25,7 +25,7 @@ rm "$dir/ctrlz-planted.service"
 
 status=0
 out=$(SYSTEMD_UNIT_PATH="$dir:" systemd-analyze verify "$dir/ctrlz-adopt-job.service" "$dir/ctrlz-adopt-back.service" \
-	"$dir/ctrlz-adopt-back.timer" "$dir/docker.service" 2>&1) || status=$?
+	"$dir/ctrlz-adopt-back.timer" "$dir/ctrlz-adopt-cleanup.service" "$dir/ctrlz-adopt-cleanup.timer" "$dir/docker.service" 2>&1) || status=$?
 if bad=$(printf '%s\n' "$out" | grep -F -e ctrlz-adopt -e docker.service -e "$dir"); then
 	printf 'adopt-units: systemd does not take the units:\n%s\n' "$bad" >&2
 	exit 1

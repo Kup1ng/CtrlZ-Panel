@@ -191,9 +191,9 @@ type Config struct {
 	CHAddr     string
 	CHUser     string
 	CHPassword secret.String
-	// SmallProfile is the Compose profile "small" (CTRLZ_PROFILE=small): the analytics admission point takes the smaller numbers of
-	// 6.2 (6 turns, 50 streams, 3 Postgres slots).
-	SmallProfile bool
+	// Profile is the Compose profile (CTRLZ_PROFILE): the analytics admission point takes the numbers of 6.2 for it
+	// (admission.AnalyticsForProfile), so the api asks of ClickHouse no more than the profile's limits hold.
+	Profile string
 
 	// NoopSMSFile is where the noop SMS gateway appends messages. dev and test
 	// only: it exists so a flow test can read an OTP, and a deployment that set
@@ -288,7 +288,7 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 		c.GeoIPDir = getenv("CTRLZ_GEOIP_DIR")
 		c.CHAddr = getenv("CTRLZ_CH_ADDR")
 		c.CHUser = orDefault(getenv("CTRLZ_CH_USER"), "ctrlz_api")
-		c.SmallProfile = getenv("CTRLZ_PROFILE") == "small"
+		c.Profile = getenv("CTRLZ_PROFILE")
 		if c.CHAddr != "" {
 			f := getenv("CTRLZ_CH_PASSWORD_FILE")
 			if f == "" {

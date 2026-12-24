@@ -222,6 +222,9 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 	if st.FinishedAt != "" {
 		return errors.New("restore: this restore is finished already")
 	}
+	if st.PutBack != "" {
+		return errors.New("restore: this restore is being undone; finish that with `restore abort --put-data-back`")
+	}
 	// Every start removes the plain tar that a killed run left beside the data directory, whichever step it died in (13.2 X6).
 	if _, err := SweepBaseTars(c.Host.WorkDir()); err != nil {
 		return err
@@ -661,8 +664,16 @@ func (c Config) Abort(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if st.PutBack != "" {
+		return errors.New("restore: this restore is being undone; finish that with `restore abort --put-data-back`")
+	}
 	if st.Step >= 3 || st.PreRestore != "" {
-		return errors.New("restore: the data was moved aside; finish the restore with `restore full --resume`")
+		msg := "restore: the data was moved aside; finish the restore with `restore full --resume`"
+		// The undo is named only where it would not refuse (PutBackRefusal), and where there is moved data for it to put back.
+		if st.PreRestore != "" && PutBackRefusal(st) == "" {
+			msg += ", or undo it with `restore abort --put-data-back`"
+		}
+		return errors.New(msg)
 	}
 	if err := os.Remove(Path(c.Ops)); err != nil {
 		return err

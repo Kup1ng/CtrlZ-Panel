@@ -566,9 +566,9 @@ func TestNRDChecks(t *testing.T) {
 		t.Fatalf("a name in two files: %v", err)
 	}
 	f = mk()
-	f[1] = nrdFile("nrd14", "2026-11-24 23:59", 2, 4)
-	if err := NRD(f, nil, now); err == nil || !strings.Contains(err.Error(), "another day") {
-		t.Fatalf("another day: %v", err)
+	f[1] = nrdFile("nrd14", "2026-11-24 07:35", 2, 4)
+	if err := NRD(f, nil, now); err == nil || !strings.Contains(err.Error(), "not of one build") {
+		t.Fatalf("a file of the build before: %v", err)
 	}
 	f = mk()
 	f[2].Stamps.Version = time.Time{}

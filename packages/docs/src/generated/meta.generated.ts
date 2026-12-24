@@ -4482,6 +4482,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "domain-keys"
       },
       {
+        "depth": 3,
+        "text": "وضعیت هر کلید را ببینید",
+        "id": "keys-status"
+      },
+      {
+        "depth": 3,
+        "text": "یک کلید را عوض کنید",
+        "id": "rekey"
+      },
+      {
         "depth": 2,
         "text": "کلید صف هاب",
         "id": "spool"
@@ -4525,6 +4535,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "The domain keys",
         "id": "domain-keys"
+      },
+      {
+        "depth": 3,
+        "text": "See where each key stands",
+        "id": "keys-status"
+      },
+      {
+        "depth": 3,
+        "text": "Replace a key",
+        "id": "rekey"
       },
       {
         "depth": 2,

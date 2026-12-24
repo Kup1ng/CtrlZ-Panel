@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Shared/names"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/build"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
@@ -26,7 +28,8 @@ type scanned struct {
 	stats   parse.Stats
 	// modes are the entries per mode of a source with `expect_modes` (New Domains).
 	modes map[string]int64
-	// stamps are the Version and Last modified of the first file's header; same says the files of a source of several files agree on Version.
+	// stamps are the Version and Last modified of the first file's header; same says the Versions of a source of several files are of one
+	// generation (check.OneGeneration).
 	stamps parse.Stamps
 	same   bool
 	// sha names the revision: the SHA-256 of the decompressed bytes of the files in registry order and then the licence text. Computed here from
@@ -131,7 +134,7 @@ func scan(ctx context.Context, reg *source.Registry, src source.Source, files []
 		if len(files) != len(specs) {
 			return nil, badFile("files")
 		}
-		var first parse.Stamps
+		var versions []time.Time
 		for i, f := range files {
 			zr, err := parse.Gunzip(f)
 			if err != nil {
@@ -147,16 +150,24 @@ func scan(ctx context.Context, reg *source.Registry, src source.Source, files []
 			out.stats.Names += st.Names
 			out.stats.Entries += st.Entries
 			out.stats.Bad += st.Bad
+			out.stats.Exceptions += st.Exceptions
+			out.stats.UnreadExceptions += st.UnreadExceptions
+			out.stats.PatternRemoved += st.PatternRemoved
+			for d, n := range st.Drops {
+				if out.stats.Drops == nil {
+					out.stats.Drops = map[parse.Drop]int64{}
+				}
+				out.stats.Drops[d] += n
+			}
 			if len(src.Header.Required) > 0 || src.Header.DateForm != "" {
 				sp, err := st.Header.Stamps(src.Header.DateForm, src.Header.Required)
 				if err != nil {
 					return nil, codeOf(err)
 				}
 				if i == 0 {
-					first, out.stamps = sp, sp
-				} else if !sp.Version.Equal(first.Version) {
-					out.same = false
+					out.stamps = sp
 				}
+				versions = append(versions, sp.Version)
 			}
 			if i == 0 {
 				out.stats.Header = st.Header
@@ -165,6 +176,7 @@ func scan(ctx context.Context, reg *source.Registry, src source.Source, files []
 			out.perFile = append(out.perFile, fk)
 			out.keys = append(out.keys, fk...)
 		}
+		out.same = check.OneGeneration(versions)
 		if len(files) > 1 {
 			out.modes = map[string]int64{}
 			for mode := range src.ExpectModes {

@@ -18,6 +18,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
@@ -88,10 +89,17 @@ type counts struct {
 	// other import source's accepted revision gives: the rows an accept by a person takes away at the next build (9.1 item 4). Nil is unknown (a pass
 	// failed or the other source's files are gone), and is never written for any other source or reason.
 	Lacks *int64 `json:"lacks,omitempty"`
+	// UnreadExceptions counts the allow rules of an adblock-dns list that could not be read and were left out, so the list blocks a little more than
+	// upstream's (6.2). It is kept so that a person can see the number with the revision.
+	UnreadExceptions int64 `json:"unread_exceptions,omitempty"`
+	// PatternRemoved counts the blocking rules that the wildcard allow rules of an adblock-dns list took out (6.2), so that a
+	// pattern that starts to take many is seen with the revision.
+	PatternRemoved int64 `json:"pattern_removed,omitempty"`
 }
 
 func countsOf(sc *scanned) counts {
-	return counts{Entries: int64(len(sc.keys)), Lines: sc.stats.Lines, Bad: sc.stats.Bad, Modes: sc.modes, Lists: sc.lists}
+	return counts{Entries: int64(len(sc.keys)), Lines: sc.stats.Lines, Bad: sc.stats.Bad, Modes: sc.modes, Lists: sc.lists,
+		UnreadExceptions: sc.stats.UnreadExceptions, PatternRemoved: sc.stats.PatternRemoved}
 }
 
 func parseCounts(b []byte) counts {
@@ -351,7 +359,7 @@ func (c *Catalog) scanEntry(ctx context.Context, fsys fs.FS, src source.Source, 
 	return scan(ctx, c.cfg.Reg, src, files, licence, key)
 }
 
-// checkScan applies the rules of 6.2 that need no history: a body with no entry is refused, and the four files of New Domains agree on their date
+// checkScan applies the rules of 6.2 that need no history: a body with no entry is refused, and the four files of New Domains are of one generation
 // and share no name (7 item 2).
 func (c *Catalog) checkScan(src source.Source, sc *scanned) error {
 	if len(sc.keys) == 0 {
@@ -544,6 +552,10 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 		FetchedAt: in.contentAt,
 	}
 	cn := countsOf(in.sc)
+	// The admin's page does not show this count yet; the log is where the person who runs the panel meets it.
+	if cn.UnreadExceptions > 0 && c.cfg.Log != nil {
+		c.cfg.Log.Warn("catalogue list read with allow rules left out", logattr.Int("rules", int(cn.UnreadExceptions)))
+	}
 	if cmp != nil {
 		// Both numbers for every compared revision (6.8 item 6). Added is also the `leaves` of the previous row for the three sources only a person puts
 		// back; demote gates that on personOnly, so writing it for a hagezi hold gives no never-proxied number to a source that has none.

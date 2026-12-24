@@ -171,7 +171,7 @@ var composeEnvTable = map[string]map[string]string{
 var composeHostVariables = map[string]string{
 	"CTRLZ_IMAGE": "the name of the Panel image under test", "CTRLZ_WEB_PANEL_IMAGE": "the name of the web-panel image built on this machine", "CTRLZ_WEB_ADMIN_IMAGE": "the name of the web-admin image built on this machine",
 	"CTRLZ_ENV":        "production, or test for the smoke",
-	"CTRLZ_PROFILE":    "small or standard, the name of the Compose profile; the api takes the smaller numbers of the analytics admission point on small (p5-analytics 6.2); no credential",
+	"CTRLZ_PROFILE":    "mini, small or standard, the name of the Compose profile; the api takes the smaller numbers of the analytics admission point on mini and small (p5-analytics 6.2); no credential",
 	"CTRLZ_PANEL_HOST": "a host name", "CTRLZ_ADMIN_HOST": "a host name", "CTRLZ_DDNS_RESOLVER": "empty, or a tls:// or https:// URL that the worker parses strictly (port 853 or 443)", "CTRLZ_VERIFY_ORIGIN": "origins https://*.verify.<zone>, written by domain-apply; no credential", "CTRLZ_HUB_HOST": "host names and addresses, the SANs of the hub leaf; no credential", "CTRLZ_HTTP_PORT": "a port", "CTRLZ_HTTPS_PORT": "a port",
 	"CTRLZ_WORKER_DNS1": "the address of a resolver, pinned as the worker's dns (p6-ops 9.5); required, no credential", "CTRLZ_WORKER_DNS2": "an address, defaults to the first", "CTRLZ_WORKER_DNS3": "an address, defaults to the first",
 	"CTRLZ_SECRETS_DIR":    "the directory of the secret files, a path and no content",
@@ -575,7 +575,8 @@ func webHeapProblems(text string, profiles map[string]map[string]string) []strin
 func TestComposeWebHeapBound(t *testing.T) {
 	dir := filepath.Join(repoRoot(t), "deploy", "compose", "profiles")
 	profiles := map[string]map[string]string{
-		"small.env": readEnv(t, filepath.Join(dir, "small.env")), "standard.env": readEnv(t, filepath.Join(dir, "standard.env")),
+		"mini.env": readEnv(t, filepath.Join(dir, "mini.env")), "small.env": readEnv(t, filepath.Join(dir, "small.env")),
+		"standard.env": readEnv(t, filepath.Join(dir, "standard.env")),
 	}
 	good := realComposeText(t)
 	if p := webHeapProblems(good, profiles); len(p) != 0 {

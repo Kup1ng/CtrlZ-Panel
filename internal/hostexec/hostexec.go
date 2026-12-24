@@ -133,7 +133,9 @@ func (r Runner) termDelay() time.Duration {
 	return defaultTermWaitDelay
 }
 
-// termVerb reports whether args are the script and one of the verbs that trap a TERM: admin-otp, admin-unlock, admin-sms, up and the
+// termVerb reports whether args are the script and one of the verbs that trap a TERM: admin-otp, admin-unlock, admin-sms, the key
+// commands of the containers (admin-rekey, admin-declare-lost, keytool-rekey, keytool-declare-lost, admin-key-counts,
+// keytool-counts), up and the
 // migrate-analytics of host-upgrade.sh, which a rollback bounds in time (a kill of sh would leave its container migrating beside the
 // hub). host-backup.sh's verb of that name execs its client and has no trap, so it is not one. admin-reap and every other verb keep the
 // default kill. It is a switch so that no package-level table exists to be changed.
@@ -142,7 +144,8 @@ func termVerb(name string, args []string) bool {
 		return false
 	}
 	switch args[1] {
-	case "admin-otp", "admin-unlock", "admin-sms", "up":
+	case "admin-otp", "admin-unlock", "admin-sms", "admin-rekey", "admin-declare-lost", "keytool-rekey", "keytool-declare-lost",
+		"admin-key-counts", "keytool-counts", "up":
 		return true
 	case "migrate-analytics":
 		return filepath.Base(args[0]) == upgradescript.Name

@@ -68,12 +68,14 @@ type fakeCatalog struct {
 	asked []uint32
 	err   error
 	extra []string // more suffixes strict lists
+
+	opened, released int // how often a set was handed out, and given back
 }
 
-func (c *fakeCatalog) Open(_ context.Context, _ store.CatalogVersionRow, wires []uint32) (*policy.CatalogSet, error) {
+func (c *fakeCatalog) Open(_ context.Context, _ store.CatalogVersionRow, wires []uint32) (*policy.CatalogSet, func(), error) {
 	c.asked = wires
 	if c.err != nil {
-		return nil, c.err
+		return nil, nil, c.err
 	}
 	cat, err := policy.NewCatalog(nil, map[uint32]*gtable.Table{
 		relaxedWire: table(c.t, "ads.example"),
@@ -82,7 +84,12 @@ func (c *fakeCatalog) Open(_ context.Context, _ store.CatalogVersionRow, wires [
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	return policy.NewCatalogSet(cat)
+	set, err := policy.NewCatalogSet(cat)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.opened++
+	return set, func() { c.released++ }, nil
 }
 
 type fakeProfiles struct {
@@ -377,7 +384,7 @@ func TestEveryEndOfTheJobIsAClosedCode(t *testing.T) {
 			t.Errorf("case %d: %+v, want %+v", i, got, c.want)
 		}
 	}
-	for _, code := range []string{ErrTimeout, ErrUnavailable, ErrTooLarge, ErrInternal} {
+	for _, code := range []string{ErrTimeout, ErrUnavailable, ErrTooLarge, ErrCatalogTooBig, ErrInternal} {
 		if !endCode(code).Valid() {
 			t.Errorf("%s is not a closed value", code)
 		}

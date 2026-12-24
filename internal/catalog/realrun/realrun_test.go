@@ -337,17 +337,44 @@ func TestRunCountsAReleaseRefusal(t *testing.T) {
 	}
 }
 
-// Catches: the preview measured with every mode of a filter (a preview opens the two it compares), a profile with every filter on
-// measured without the second compared mode, and a measure with no list tables that does not say so (T-154).
+// Catches: the two-mode case measured with every mode of a filter (a preview of one profile opens the two it compares), a profile
+// with every filter on measured without the second compared mode, the most a preview can open measured without a mode or with a
+// file two modes share counted twice, and a measure with no list tables that does not say so (T-154).
 func TestPreviewMeasuresWhatAPreviewOpens(t *testing.T) {
 	var out bytes.Buffer
 	r := &run{Config: Config{Out: &out}}
-	tables := []build.ModeTable{{Key: "a/relaxed", Size: 10}, {Key: "a/strict", Size: 30}, {Key: "a/balanced", Size: 20}, {Key: "b/on", Size: 45}}
+	// b/on is made of the same list as a/relaxed, so the two are one file.
+	tables := []build.ModeTable{{Key: "a/relaxed", Size: 10, Hash: []byte("r")}, {Key: "a/strict", Size: 30, Hash: []byte("s")},
+		{Key: "a/balanced", Size: 20, Hash: []byte("m")}, {Key: "b/on", Size: 45, Hash: []byte("b")}, {Key: "c/on", Size: 10, Hash: []byte("r")}, {Key: "a/loose", Size: 7, Hash: []byte("l")}}
 	r.preview(tables, 5, true)
 	r.preview(tables, 0, false)
 	for _, want := range []string{
-		"lists=counted largest_filter=a largest_filter_bytes=55 largest_filter_fits=yes filters=2 every_filter_bytes=100 every_filter_fits=yes",
-		"lists=not_counted largest_filter=a largest_filter_bytes=50 largest_filter_fits=yes filters=2 every_filter_bytes=95",
+		"lists=counted largest_filter=a largest_filter_bytes=55 largest_filter_fits=yes filters=3 every_filter_bytes=110 every_filter_fits=yes all_modes_bytes=117 all_modes_fit=yes",
+		"lists=not_counted largest_filter=a largest_filter_bytes=50 largest_filter_fits=yes filters=3 every_filter_bytes=105 every_filter_fits=yes all_modes_bytes=112 ",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
+		}
+	}
+}
+
+// Catches: a filter or New Domains left out of the lines, New Domains' room for the other filters taken from the wrong table,
+// and a table with no accepted list behind it counted as a measured one.
+func TestPreviewSaysWhatEachFilterAndNewDomainsTake(t *testing.T) {
+	var out bytes.Buffer
+	r := &run{Config: Config{Out: &out}}
+	// Sizes at which New Domains in both its modes is over the bound.
+	const mib = 4 << 20
+	r.preview([]build.ModeTable{
+		{Key: "new-domains/last_week", Size: 30 * mib, Entries: 1, Hash: []byte("w")}, {Key: "new-domains/last_month", Size: 120 * mib, Entries: 1, Hash: []byte("m")},
+		{Key: "a/on", Size: 6 * mib, Entries: 1, Hash: []byte("a")}, {Key: "b/on", Size: 4 * mib, Hash: []byte("b")},
+	}, 2*mib, true)
+	for _, want := range []string{
+		fmt.Sprintf("all_modes_bytes=%d all_modes_fit=no tables=4 empty_tables=1\n", 162*mib),
+		fmt.Sprintf("r1 preview-filter filter=new-domains broadest_bytes=%d second_bytes=%d two_modes_bytes=%d two_modes_fit=no empty_tables=0\n", 120*mib, 30*mib, 152*mib),
+		fmt.Sprintf("r1 preview-filter filter=b broadest_bytes=%d second_bytes=0 two_modes_bytes=%d two_modes_fit=yes empty_tables=1\n", 4*mib, 6*mib),
+		fmt.Sprintf("r1 preview-new-domains broadest_bytes=%d room_for_others_bytes=%d other_filters_bytes=%d with_other_filters_fits=no empty_tables=0\n",
+			120*mib, 6*mib, 10*mib),
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in:\n%s", want, out.String())
@@ -412,7 +439,7 @@ func TestRunReportsEverySourceAndKeepsNoFile(t *testing.T) {
 		"r1 mode key=h/standard entries=2",
 		"r1 mode key=f/standard entries=2",
 		"r1 mode key=g/standard entries=0",
-		"r1 preview bound_bytes=134217728 lists=not_counted largest_filter=f",
+		"r1 preview bound_bytes=536870912 lists=not_counted largest_filter=f",
 		"r1 import id=bootmortis names=3 rows=2 domain=1 host=1 drop_tld=1",
 		"r1 import id=geosite/category-ir names=2 rows=2 domain=2 host=0",
 		"r1 import-total rows=3 domain=2 host=1 in_both=1 base_lists=no",

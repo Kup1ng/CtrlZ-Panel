@@ -24,6 +24,8 @@
 #                             recovery does not require max_connections and its siblings to be at least what the backed-up server ran (the
 #                             release's postgresql.conf sets none, the default is 100, the standard profile runs 206: recovery stopped with
 #                             "insufficient parameter settings"). The release's pg_hba.conf is mounted where its postgresql.conf says it is (hba_file)
+#                             Each of these containers has a memory limit (p6-ops 9.11): 1 GiB here and for scratch-start, whose data directory
+#                             gives PostgreSQL 128 MiB of shared_buffers; its page cache is reclaimed at the limit and not a reason to be killed.
 #   recover-state             print `running`, or `exited CODE`, or `none`
 #   recover-promoted          print `t` once the recovered server accepts writes (pg_is_in_recovery() is false), else `f`
 #   recover-stop              stop and remove the recovery container
@@ -125,7 +127,7 @@ case "$verb" in
     case "$1" in *[!0-9A-Za-z._:@/-]*|'') echo "host-backup: not an image name" >&2; exit 2 ;; esac
     case "$2$3" in *[!0-9A-Za-z._/-]*) echo "host-backup: not a plain path" >&2; exit 2 ;; esac
     exec docker run -d --pull never --name ctrlz-restore --user 999:999 --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" -v "$3:/walfeed" \
+      --memory 1g --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" -v "$3:/walfeed" \
       -v "$dir/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" \
       --entrypoint postgres "$1" -D /var/lib/postgresql/data -c listen_addresses= -c archive_mode=off -c hot_standby=off
     ;;
@@ -149,7 +151,7 @@ case "$verb" in
     case "$2" in *[!0-9A-Za-z._/-]*|'') echo "host-backup: not a plain path" >&2; exit 2 ;; esac
     docker rm -f "$sc" >/dev/null 2>&1 || true
     docker run -d --pull never --name "$sc" --user 999:999 --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" \
+      --memory 1g --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" \
       -v "$dir/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" \
       --entrypoint postgres "$1" -D /var/lib/postgresql/data -c listen_addresses= -c archive_mode=off >/dev/null
     i=0

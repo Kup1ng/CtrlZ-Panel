@@ -130,14 +130,14 @@ func geoGz(b []byte) []byte {
 	return buf.Bytes()
 }
 
-// geoSet makes the three files of one month, gzipped as DB-IP publishes them. wrongKnown gives the first of the compiled-in known addresses
-// a country it does not have, which the importer refuses (10.1).
+// geoSet makes the three files of one month, gzipped as DB-IP publishes them. wrongKnown gives the first two of the compiled-in known
+// addresses, both Iranian, a country they do not have, which the importer refuses (10.1).
 func geoSet(t *testing.T, epoch time.Time, wrongKnown bool) (city, asn, country []byte) {
 	t.Helper()
 	var cn []geoNet
 	for i, k := range geoip.Known() {
 		c := k.Country
-		if wrongKnown && i == 0 {
+		if wrongKnown && i < 2 {
 			c = "ZZ"
 		}
 		cn = append(cn, geoNet{netip.PrefixFrom(k.Addr, k.Addr.BitLen()).String(), mmdbtype.Map{"country": mmdbtype.Map{"iso_code": mmdbtype.String(c)}}})

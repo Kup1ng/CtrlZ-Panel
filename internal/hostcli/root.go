@@ -117,8 +117,13 @@ func hostPublic(env Env, name string) (ed25519.PublicKey, error) {
 // confirm asks a yes or no question on the terminal and takes only an explicit yes: an empty line, end of input and any other
 // word are no, because the answer starts services.
 func confirm(env Env, question string) (bool, error) {
+	return confirmFrom(env, bufio.NewReader(io.LimitReader(env.Stdin, 256)), question)
+}
+
+// confirmFrom is confirm for a command that asks more than once: the answers come through one reader.
+func confirmFrom(env Env, in *bufio.Reader, question string) (bool, error) {
 	fmt.Fprintf(env.Stdout, "%s [y/N] ", question)
-	line, err := bufio.NewReader(io.LimitReader(env.Stdin, 256)).ReadString('\n')
+	line, err := in.ReadString('\n')
 	if err != nil && line == "" {
 		if err == io.EOF {
 			return false, nil

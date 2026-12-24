@@ -120,7 +120,7 @@ tables:
       endpoint_id: fact:authorized_ips
       cidr: ended:access_rows_unknown
       source: point
-      ddns_host_id: ended:access_rows_unknown
+      ddns_host_id: fact:authorized_ips
       cleanup_opt_in: point
       city: point
       isp: point

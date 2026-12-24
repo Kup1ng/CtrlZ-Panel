@@ -54,4 +54,14 @@ func TestALogThatGrowsBackWithAnotherEntryStaysStuck(t *testing.T) {
 	r.hashed(7, 1, 2)
 	r.head()
 	r.want(hubctl.LogStuck, 2) // Mutation: the hash is noted only when the head is lower.
+
+	// And the view refuses the next entry of another chain while the hub is still following: no tick has judged the head, so
+	// the poll alone has to tell the fork from a read that failed.
+	r = newFollowRig(t)
+	r.hashed(0, 1, 2)
+	r.start()
+	r.hashed(0, 1, 2, 3)
+	r.bErr[3], r.rErr = hubview.ErrForked, hubview.ErrForked
+	r.poll()
+	r.want(hubctl.LogStuck, 2) // Mutation: the poll takes ErrForked for a database error and goes on following.
 }

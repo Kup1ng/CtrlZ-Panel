@@ -54,8 +54,22 @@ func b01(b bool) string {
 func answerOK(s string) bool { return s == "" || s == "facts" || s == "restored" }
 
 // BuildReplay makes the whole script: the transaction, the facts as one dollar-quoted literal, the flags, replay.sql, the report and the
-// commit. The only text from outside that reaches it is the facts' JSON, inside a literal whose closing tag is proved absent from it.
+// commit.
 func BuildReplay(f *Facts, o Options) (string, error) {
+	setup, err := buildSetup(f, o)
+	if err != nil {
+		return "", err
+	}
+	end := "COMMIT;\n"
+	if o.DryRun {
+		end = "ROLLBACK;\n"
+	}
+	return setup + ReplaySQL() + "\n" + reportSQL + end, nil
+}
+
+// buildSetup opens the transaction and makes what replay.sql reads. The only text from outside that reaches a script is the facts' JSON,
+// here, inside a literal whose closing tag is proved absent from it.
+func buildSetup(f *Facts, o Options) (string, error) {
 	if !answerOK(o.MachinesAnswer) || !answerOK(o.DomainAnswer) {
 		return "", errors.New("facts: an answer is `facts` or `restored`")
 	}
@@ -63,8 +77,7 @@ func BuildReplay(f *Facts, o Options) (string, error) {
 		T string          `json:"t"`
 		R json.RawMessage `json:"r"`
 	}
-	replay := ReplaySQL()
-	if replay == "" {
+	if ReplaySQL() == "" {
 		return "", errors.New("facts: replay.sql is not in the binary")
 	}
 	var items []item
@@ -95,14 +108,6 @@ func BuildReplay(f *Facts, o Options) (string, error) {
 		"'), ('machines_answer', '" + o.MachinesAnswer + "'), ('domain_answer', '" + o.DomainAnswer + "');\n")
 	b.WriteString("CREATE TEMP TABLE rep (rule text NOT NULL, n bigint NOT NULL, why text NOT NULL) ON COMMIT DROP;\n")
 	b.WriteString("CREATE TEMP TABLE rotate (tenant_id uuid NOT NULL, id uuid NOT NULL) ON COMMIT DROP;\n")
-	b.WriteString(replay)
-	b.WriteString("\n")
-	b.WriteString(reportSQL)
-	if o.DryRun {
-		b.WriteString("ROLLBACK;\n")
-	} else {
-		b.WriteString("COMMIT;\n")
-	}
 	return b.String(), nil
 }
 
@@ -190,7 +195,8 @@ func ParseReport(out string) (Report, error) {
 }
 
 // Replay runs the replay and returns its report. A failure rolls the transaction back (psql stops at the first error and the session
-// ends with the transaction open), so the restored database is as it was.
+// ends with the transaction open), so the restored database is as it was. The error of a failed replay is a *Refused, by errors.As, when
+// the database stopped it at a rule.
 func Replay(ctx context.Context, sc Scripter, f *Facts, o Options) (Report, error) {
 	script, err := BuildReplay(f, o)
 	if err != nil {
@@ -198,6 +204,9 @@ func Replay(ctx context.Context, sc Scripter, f *Facts, o Options) (Report, erro
 	}
 	out, err := sc.RunScript(ctx, script)
 	if err != nil {
+		if why := diagnose(ctx, sc, f, o); why != nil {
+			return Report{}, fmt.Errorf("facts: the replay failed and was rolled back: %w: %w", why, err)
+		}
 		return Report{}, fmt.Errorf("facts: the replay failed and was rolled back: %w", err)
 	}
 	return ParseReport(out)

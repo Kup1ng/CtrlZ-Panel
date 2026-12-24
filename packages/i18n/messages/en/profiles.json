@@ -385,6 +385,7 @@
       "ends": {
         "timeout": "The check took more than five minutes and was stopped. Try a shorter period.",
         "too_large": "The result was too large to show. Try a shorter period.",
+        "catalog_too_large": "The filter lists this preview would have to open are larger together than the server accepts, so there is no preview of this change. The normal filter lists do not reach that size, and a shorter period will not help. You can still apply the mode without a preview, and check a domain with Domain Test.",
         "internal": "The preview ran into an error. Try again.",
         "interrupted": "The preview was left unfinished. Run it again.",
         "cancelled": "The profile or the log changed while it ran, so the result was dropped. Run it again.",

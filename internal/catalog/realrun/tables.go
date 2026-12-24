@@ -24,11 +24,13 @@ import (
 )
 
 const (
-	// previewBound is preview.MaxCatalogBytes: the most table bytes one preview holds (T-154). It is repeated here so that the
+	// previewBound is preview.MaxCatalogBytes: the most table bytes one preview maps (T-154). It is repeated here so that the
 	// release tool does not link the worker; a test holds the two equal.
-	previewBound = 128 << 20
+	previewBound = 512 << 20
 	// rebuildLimit is the 15 minutes of T-158.
 	rebuildLimit = 15 * time.Minute
+	// newDomains is the filter of 7.
+	newDomains = "new-domains"
 )
 
 // importSourceIDs are the two sources of the imported never-proxied rows (9.1 item 2).
@@ -135,13 +137,29 @@ func (r *run) refusals(reasons []string) {
 }
 
 // preview says whether the preview of 12 item 2 can hold the real tables (T-154). A preview opens the current and the target mode
-// of one filter, the current mode of every other filter the tenant has on, and the service and never-proxied tables. So the two
-// cases are the two largest modes of one filter, and every filter on in its broadest mode plus the largest second mode compared
-// beside it. lists are the service and never-proxied tables; without the base there are none and the line says so.
+// of one filter, the current mode of every filter any profile of the tenant has on, and the service and never-proxied tables,
+// each file once. The cases are the two largest modes of one filter; one profile with every filter on in its broadest mode plus
+// the largest second mode compared beside it; and the most a preview can open at all, every mode of every filter across the
+// profiles of a tenant (all_modes). lists are the service and never-proxied tables; without the base there are none and the line says so. A table with
+// no entry has no accepted list behind it in this run, so its size is not yet a real one: empty_tables says how many are so.
+// Each filter then has a line of its own, and New Domains, by far the largest, one that says what it leaves to the others.
 func (r *run) preview(tables []build.ModeTable, lists int64, counted bool) {
 	sizes := map[string][]int64{}
+	empty := map[string]int{}
+	emptyTables := 0
+	// Two modes made of the same list are one file, which a preview maps once.
+	files := map[string]bool{}
+	all := lists
 	for _, t := range tables {
+		if !files[string(t.Hash)] {
+			files[string(t.Hash)] = true
+			all += t.Size
+		}
 		sizes[t.Key.Filter()] = append(sizes[t.Key.Filter()], t.Size)
+		if t.Entries == 0 {
+			empty[t.Key.Filter()]++
+			emptyTables++
+		}
 	}
 	largest := "none"
 	var two, broadest, second int64
@@ -165,7 +183,23 @@ func (r *run) preview(tables []build.ModeTable, lists int64, counted bool) {
 		with = "counted"
 	}
 	r.line("preview", "bound_bytes", previewBound, "lists", with, "largest_filter", largest, "largest_filter_bytes", one,
-		"largest_filter_fits", yes(one <= previewBound), "filters", len(sizes), "every_filter_bytes", every, "every_filter_fits", yes(every <= previewBound))
+		"largest_filter_fits", yes(one <= previewBound), "filters", len(sizes), "every_filter_bytes", every, "every_filter_fits", yes(every <= previewBound),
+		"all_modes_bytes", all, "all_modes_fit", yes(all <= previewBound), "tables", len(tables), "empty_tables", emptyTables)
+	for _, f := range sortedKeys(sizes) {
+		s := sizes[f]
+		var next int64
+		if len(s) > 1 {
+			next = s[1]
+		}
+		two := s[0] + next + lists
+		r.line("preview-filter", "filter", f, "broadest_bytes", s[0], "second_bytes", next, "two_modes_bytes", two,
+			"two_modes_fit", yes(two <= previewBound), "empty_tables", empty[f])
+	}
+	if s := sizes[newDomains]; len(s) > 0 {
+		room, others := previewBound-s[0]-lists, broadest-s[0]
+		r.line("preview-new-domains", "broadest_bytes", s[0], "room_for_others_bytes", room, "other_filters_bytes", others,
+			"with_other_filters_fits", yes(others <= room), "empty_tables", empty[newDomains])
+	}
 }
 
 // imports counts the never-proxied rows the two import sources give (T-527): by scope, by the rule that left a name out, and

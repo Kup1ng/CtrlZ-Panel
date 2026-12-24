@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -177,5 +178,49 @@ func TestAnIntermediateNeverOutlivesItsRoot(t *testing.T) {
 	}
 	if _, err := a.IssueIntermediate(tn, r.DER, nil, r.NotAfter.Add(time.Hour)); !errors.Is(err, ErrRoot) {
 		t.Fatal("an intermediate under an expired root")
+	}
+}
+
+// A wildcard lies inside no subtree of the host it matches, so the parent of each excluded host is excluded too. The list
+// itself is read: Go's verifier refuses such a wildcard with or without the parent, so no verification here can show the
+// hole, which is in OpenSSL (tools/ostrust shows it on a runner). Mutations: the parent not added, or added without its
+// ".parent" form; a public suffix excluded (every block page under "co.ir" would fail); a single label excluded.
+func TestAnIntermediateExcludesTheParentAWildcardWouldStandUnder(t *testing.T) {
+	a := mustAuth(t, 1)
+	tn := uuid.New()
+	r, _ := a.IssueRoot(tn, now)
+	for _, tc := range []struct {
+		host    string
+		parents []string
+		never   []string
+	}{
+		{"panel.ctrl-z.org", []string{"ctrl-z.org"}, []string{"org"}},
+		{"a.b.example.ir", []string{"b.example.ir"}, []string{"example.ir", "ir"}},
+		{"panel.example.co.ir", []string{"example.co.ir"}, []string{"co.ir", "ir"}},
+		{"ctrlz.co.ir", nil, []string{"co.ir", "ir"}},
+		{"ctrl-z.org", nil, []string{"org"}},
+		{"panel.github.io", nil, []string{"github.io", "io"}},
+		{"panel.localhost", nil, []string{"localhost"}},
+	} {
+		im, err := a.IssueIntermediate(tn, r.DER, []string{tc.host}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := parse(t, im.DER).ExcludedDNSDomains
+		want := []string{tc.host, "." + tc.host}
+		for _, p := range tc.parents {
+			want = append(want, p, "."+p)
+		}
+		slices.Sort(want)
+		sorted := slices.Clone(got)
+		slices.Sort(sorted)
+		if !slices.Equal(sorted, want) {
+			t.Errorf("%s: excluded %v, want %v", tc.host, got, want)
+		}
+		for _, n := range tc.never {
+			if slices.Contains(got, n) || slices.Contains(got, "."+n) {
+				t.Errorf("%s: %s is excluded", tc.host, n)
+			}
+		}
 	}
 }

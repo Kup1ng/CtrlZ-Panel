@@ -47,6 +47,12 @@ root_made=0
 root_gone=0
 if [ -e "$root" ]; then
   [ "$(wc -c < "$root" | tr -d " ")" -eq 32 ] || { echo "secrets: $root is not 32 bytes; restore it, or move it and every key file away" >&2; exit 1; }
+  # Asking for a new root does not replace the one that is there, and whoever asked may believe it did: after a theft that
+  # is the stolen root, and every key derived from it later is the thief's too. It is said and the run goes on, because a
+  # second run of the same line, after one that made the root and then failed, is in order.
+  if [ "${CTRLZ_NEW_KEK_ROOT:-}" = 1 ]; then
+    echo "secrets: CTRLZ_NEW_KEK_ROOT=1: a kek_root is already there and is kept, no new root is made. If it is the one to be replaced (lost elsewhere, leaked or stolen), move it out of $dir and run this again" >&2
+  fi
 else
   if command -v openssl >/dev/null 2>&1; then
     openssl rand 32 > "$root" || true

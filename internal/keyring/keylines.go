@@ -106,3 +106,46 @@ func AddFileLine(domain string, text []byte, line []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// ErrKeyLineRemoval is the refusal of RemoveFileLines.
+var ErrKeyLineRemoval = errors.New("keyring: these key lines cannot be removed from this file")
+
+// RemoveFileLines returns the key file without the lines of the given numbers (8.4 step 5). Every number must be in the file and none may be the
+// newest: the newest alone encrypts, and a file whose newest line was taken out would seal new values under an old key without saying so. Comments
+// and the header stay as they are, so the file is the one it was minus those lines. No error carries a key.
+func RemoveFileLines(domain string, text []byte, numbers []uint16) ([]byte, error) {
+	have, err := FileNumbers(domain, text)
+	if err != nil {
+		return nil, err
+	}
+	drop := make(map[string]bool, len(numbers))
+	for _, n := range numbers {
+		i := sort.Search(len(have), func(i int) bool { return have[i] >= n })
+		if i >= len(have) || have[i] != n || n == have[len(have)-1] {
+			return nil, ErrKeyLineRemoval
+		}
+		drop[strconv.Itoa(int(n))] = true
+	}
+	if len(drop) == 0 {
+		return nil, ErrKeyLineRemoval
+	}
+	var out bytes.Buffer
+	for _, ln := range bytes.Split(bytes.TrimRight(text, "\n"), []byte("\n")) {
+		t := bytes.TrimSpace(ln)
+		if len(t) > 0 && t[0] != '#' {
+			if num, _, found := bytes.Cut(t, []byte(" ")); found && drop[string(num)] {
+				continue
+			}
+		}
+		out.Write(ln)
+		out.WriteByte('\n')
+	}
+	res := append([]byte(nil), out.Bytes()...)
+	clear(out.Bytes())
+	left, err := FileNumbers(domain, res)
+	if err != nil || len(left) != len(have)-len(drop) {
+		clear(res)
+		return nil, ErrKeyLineRemoval
+	}
+	return res, nil
+}

@@ -46,6 +46,18 @@ type Error struct {
 	// Status is the HTTP status when the server answered, else 0. It is a number, never text of
 	// the answer.
 	Status int
+	// Cause, Media, Size and Host are what a person needs to repair a source (cause.go). The panel's own decisions read Code and
+	// Status only.
+	Cause Cause
+	// Media is the family of the answer's Content-Type, when an answer came.
+	Media string
+	// Size is the length the server declared, for CauseDeclaredSize.
+	Size int64
+	// Host is the host of a refused redirect.
+	Host string
+	// RetryAfter is the wait a 429 or a 503 asked for in its Retry-After header, else 0. It is a length, never text of the
+	// answer; the caller decides how long a wait it honours.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return string(e.Code) }

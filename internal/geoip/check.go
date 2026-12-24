@@ -26,7 +26,7 @@ const (
 	ReasonFuture    Reason = "future"     // BuildEpoch is after now
 	ReasonRecord    Reason = "record"     // a record is out of bounds or holds a bad name or code
 	ReasonSize      Reason = "size"       // node count more than 30% from the active file's
-	ReasonKnown     Reason = "known"      // one of the twenty known addresses gives another country (10.1)
+	ReasonKnown     Reason = "known"      // too many of the known addresses give another country (10.1)
 	ReasonCoverage  Reason = "coverage"   // the Iranian space moved more than 10% from the active file's (10.1)
 	ReasonRange     Reason = "range"      // the first file's Iranian totals are outside the registry's expect (10.1)
 )

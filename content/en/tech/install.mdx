@@ -4,12 +4,22 @@ This page puts the panel on one server. It uses only the files of the release an
 
 ## What you need \{#requirements\}
 
-- A server with Ubuntu 24.04 (amd64), systemd as process 1, 2 CPUs, 7.5 GiB of memory and 40 GiB of free disk.
+- A server with Ubuntu 24.04 (amd64), systemd as process 1, 2 CPUs, 5.5 GiB of memory and 40 GiB of free disk. A server sold as 6 GB has enough; how much memory it has decides its size below.
 - These ports free: TCP 80, 443, 9443 and 4460, and UDP 123.
 - No Docker from another source. The release brings its own, so the install refuses `docker.io`, `podman-docker`, `containerd`, `runc` and an `/etc/docker/daemon.json` that is not ours.
 - A correct clock. The install refuses a clock that is earlier than the day the release was made.
 - Two names, one for the panel and one for the admin app (`--panel-host` and `--admin-host` below). Before you sign in, each needs a DNS record that points at this server: an A record, and an AAAA record if you use IPv6. The server answers these names, not its IP address.
 - Four files from the release: `panel-<version>.ctrlz`, the tool `ctrlz-host` with its `ctrlz-host.sha256`, and `server.sh`. You also need `root.json`, which you make on the offline machine.
+
+The memory of the server decides its profile, which sets the memory limit of every service:
+
+| Memory of the server | Profile |
+|---|---|
+| From 5.5 GiB to under 7.5 GiB (a server sold as 6 GB) | `mini` |
+| From 7.5 GiB to under 12 GiB | `small` |
+| 12 GiB or more | `standard` |
+
+A smaller profile gives up speed under load. The database and the analytics database keep smaller caches, so they read the disk more often. The panel runs fewer statistics queries at once (4 on `mini`, 6 on `small`, 12 on `standard`) and keeps fewer live views open (30, 50 and 100). `mini` is sized for 100 users and two nodes. A server keeps the profile it was installed with, and an upgrade does not change it. A new server that you restore onto takes the profile of its own memory.
 
 <Note>
   The tool is the file `ctrlz-host` while you install. The install puts it at `/usr/local/sbin/ctrlz`, and from then on you run `sudo ctrlz ...`. Its own messages still say `ctrlz-host`. It is not the `ctrlz` program of the offline machine.
@@ -58,7 +68,6 @@ sudo sh server.sh panel install \
   --hub-host hub.example.com,192.0.2.10 \
   --panel-host panel.example.com \
   --admin-host admin.example.com \
-  --profile standard \
   --ntp ntp1.example.com,ntp2.example.com \
   --admin-username owner \
   panel-<version>.ctrlz
@@ -70,7 +79,7 @@ sudo sh server.sh panel install \
 | `--root` | The root file. The default is `./root.json`. |
 | `--hub-host` | Required, except with `--check` or `--restore`. A comma list of the addresses or names that the nodes reach the hub by. |
 | `--panel-host`, `--admin-host` | The host of the panel and the host of the admin app. Left out, the values of `/etc/ctrlz/compose.env` are used. On a new server those are `panel.localhost` and `admin.localhost`, which open only on the server itself, so give both. |
-| `--profile` | `small` or `standard`. Left out, the memory of the server decides. |
+| `--profile` | `mini`, `small` or `standard`. Left out, the memory of the server decides. It may name a smaller profile than the memory allows, never a larger one. A server that has a `compose.env` keeps the profile written there. |
 | `--ntp` | A comma list of time sources. Left out, the server has none of its own. |
 | `--admin-username` | The username of the first admin: 1 to 64 characters, with no spaces and no control characters. Left out (or empty), the install asks for it on standard input, repeats what it took, and refuses a name that is not valid before step 1. The name is not a secret. |
 
@@ -105,7 +114,7 @@ The install ends with code 0 when it worked. When it stops, it prints why and en
 | 24 | `root.json` does not have the hash you gave, or it is older than the installed root. |
 | 25 | This server has no keys yet, or the root does not name its `policy_key` and `catalog_key`. Do the keys step, then make the root again. |
 | 26 | The release file does not verify against the root. |
-| 27 | Fewer than 2 CPUs, less than 7.5 GiB of memory or less than 40 GiB of free disk. |
+| 27 | Fewer than 2 CPUs, less than 5.5 GiB of memory, a `--profile` larger than the memory allows, or less than 40 GiB of free disk. |
 | 28 | A port from the list above is in use. |
 | 29 | The clock is earlier than the release. Set the time. |
 | 33, 34, 35 | A Docker from another source, an `/etc/docker/daemon.json` that is not ours, or a Compose subnet in use. |

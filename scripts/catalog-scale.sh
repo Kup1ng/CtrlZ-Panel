@@ -7,7 +7,8 @@
 # minutes of the build's own limit, because writing the lists comes first and go test's default of 10 minutes would kill the run before its
 # assertion. And the log is read, because go test exits 0 for a -run that matches nothing.
 #
-# It needs no container, a few GB of free disk and a machine that does nothing else, or the time it prints is not the build's.
+# The build needs no container, a few GB of free disk and a machine that does nothing else, or the time it prints is not the build's.
+# The delay run after it (scripts/delay-scale.sh) needs Docker.
 set -eu
 cd "$(dirname "$0")/.."
 name=TestCatalogBuildAtTheSizeOfD31
@@ -19,3 +20,6 @@ cat "$log"
 [ "$status" -eq 0 ] || exit "$status"
 grep -q -- "^--- PASS: $name " "$log" || { echo "catalog-scale: no test of the name $name passed" >&2; exit 1; }
 grep -q 'T-158 (CTRLZ_SCALE="1"): ' "$log" || { echo "catalog-scale: the test did not run at the size of D31" >&2; exit 1; }
+
+# T-081 runs in this job too, after the build and not beside it: the delay from a change to the entry a node receives, at full size.
+sh scripts/delay-scale.sh

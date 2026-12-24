@@ -35,7 +35,7 @@
 # it replaces as <host>.caddy.prev; the script validates the Caddyfile inside the running caddy, restarts caddy only when a
 # file changed, waits 30 s for it, and records applied_panel_cert_id and applied_admin_cert_id. After a failure the kept snippets are
 # put back and caddy is restarted on them. It never touches the .env or a host. Both modes take the host lock (/run/ctrlz-host.lock),
-# and a restore that is open ends the timer's run without a change and refuses a typed one.
+# and a restore or a run of `ctrlz adopt` that is open ends the timer's run without a change and refuses a typed one.
 #
 # Where "the .env" above is: in a checkout it is deploy/compose/.env. On a release install the tree has no .env, and the file is
 # /etc/ctrlz/compose.env (p6-ops 9.2), kept outside the release so that an upgrade keeps it; the script then reads and writes that
@@ -105,6 +105,29 @@ if restore_open; then
     exit 0
   fi
   die "restore_open: a restore is open (or crashed); finish it first"
+fi
+
+# A run of `ctrlz adopt` (P7 panel conversion 6.4) owns the host the same way: the old stack and the release may not run together,
+# and only that run decides which one does. Its adopt.json lies beside restore.json.
+adopt_json="$(dirname "$restore_json")/adopt.json"
+# The rule is the one of internal/hostlock CheckAdopt: open unless the file is a small plain file, a JSON object, whose result is one
+# of the two ends and whose finished_at is a time. A link, another result and every doubt are open.
+adopt_open() {
+  [ -e "$adopt_json" ] || [ -L "$adopt_json" ] || return 1
+  [ -f "$adopt_json" ] && [ ! -L "$adopt_json" ] || return 0
+  [ "$(wc -c <"$adopt_json" | tr -d '[:space:]')" -le 1048576 ] || return 0
+  tr -d '[:space:]' <"$adopt_json" | grep -Eq '^\{.*\}$' || return 0
+  tr -d '\n\r' <"$adopt_json" | grep -Eq '"result"[[:space:]]*:[[:space:]]*"(adopted|reverted)"' || return 0
+  tr -d '\n\r' <"$adopt_json" |
+    grep -Eq '"finished_at"[[:space:]]*:[[:space:]]*"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}' || return 0
+  return 1
+}
+if adopt_open; then
+  if [ "$mode" = certs ]; then
+    echo "domain-apply: an adopt run is open; no certificate was applied" >&2
+    exit 0
+  fi
+  die "adopt_open: an adopt run is open; see /var/lib/ctrlz-host/adopt/ctrlz adopt status"
 fi
 
 # One run at a time: two would write the same files and race on the rename. In a checkout the name matches the .env.* ignore rule.

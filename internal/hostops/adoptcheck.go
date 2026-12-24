@@ -33,6 +33,7 @@ import (
 	chmigrations "github.com/Kup1ng/CtrlZ-Panel/migrations/clickhouse"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/adoptscript"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
@@ -51,6 +52,7 @@ const (
 	AdoptMemory            = "memory"
 	AdoptProfile           = "profile"
 	AdoptDisk              = "disk"
+	AdoptRenewScript       = "renew_script_differs"
 	AdoptArchiveInvalid    = "archive_invalid"
 	AdoptToolMismatch      = "tool_mismatch"
 	AdoptRootInvalid       = "root_invalid"
@@ -80,10 +82,13 @@ const (
 	AdoptEnvUnknown        = "env_unknown"
 	AdoptDBForeign         = "db_foreign"
 	AdoptCHForeign         = "chdata_foreign"
+	// AdoptHostFile is a host file that the copy of the window (4.1) could not take.
+	AdoptHostFile = "host_file"
 )
 
-// adoptMinMemKiB is the floor of precondition 9. It is below the floor of `install`, because the same ceilings run on this host today.
-const adoptMinMemKiB = 5<<20 + 1<<19
+// adoptMinMemKiB is the floor of precondition 9, the floor of an install as well. The .env must run small, whose ceilings run on this
+// host today.
+const adoptMinMemKiB = hostcheck.MiniMinMemKiB
 
 // adoptRequiredUnits are the units of the hand-made host layer, and of the two services under it, that must be at work: the way back
 // starts them again, and a panel whose firewall or certificate timer is already off is not the one this conversion was designed for.
@@ -115,6 +120,8 @@ type AdoptHostPaths struct {
 	// ChronyConf is chrony.conf and ChronyDir the confdir that holds the allow files of the nodes.
 	ChronyConf, ChronyDir string
 	DaemonJSON            string
+	// RenewScript is the certificate renewal script of the web side, which is put on the host by hand.
+	RenewScript string
 	// Scratch is the directory in /run of a rehearsal of `prepare`.
 	Scratch string
 }
@@ -124,7 +131,7 @@ func DefaultAdoptHostPaths() AdoptHostPaths {
 	return AdoptHostPaths{
 		Opt: "/opt/ctrlz", Etc: "/etc/ctrlz", Trust: "/etc/ctrlz/trust", Secrets: "/srv/ctrlz/secrets", Srv: "/srv/ctrlz",
 		Ops: DefaultAdoptDir, Proc: "/proc", ChronyConf: "/etc/chrony/chrony.conf", ChronyDir: "/etc/chrony/ctrlz-nodes.d",
-		DaemonJSON: "/etc/docker/daemon.json", Scratch: "/run/ctrlz-adopt-scratch",
+		DaemonJSON: "/etc/docker/daemon.json", Scratch: "/run/ctrlz-adopt-scratch", RenewScript: "/usr/local/sbin/ctrlz-acme-renew",
 	}
 }
 
@@ -132,7 +139,10 @@ func DefaultAdoptHostPaths() AdoptHostPaths {
 type AdoptCheckEnv struct {
 	Run   Runner
 	Paths AdoptHostPaths
-	Now   func() time.Time
+	// Host are the places of the release layout, as `install` writes them. The window writes them, and `check` reads the ones that
+	// hold something already, which the window copies first.
+	Host InstallPaths
+	Now  func() time.Time
 	// MemKiB is the host's memory.
 	MemKiB int64
 	// Disk gives the free bytes of the file system of a path.
@@ -164,6 +174,10 @@ type AdoptReport struct {
 	Peers []string
 	// HostFile is the firewall.conf derived from the live state (5.1 step 4).
 	HostFile string
+	// NodeFile is the node file the new worker would write from the rows, and Gate what the window's gate lets through (6.2): the
+	// takeover puts the first in place and the gate is written from the second.
+	NodeFile *hostfw.File
+	Gate     GateInput
 }
 
 func (r *AdoptReport) refuse(word, detail string) {
@@ -217,6 +231,8 @@ func AdoptCheck(ctx context.Context, env AdoptCheckEnv, archive string) *AdoptRe
 	c.nodes()
 	c.firewall()
 	c.chrony()
+	c.renewScript()
+	c.hostFiles()
 	c.databaseForeign()
 	c.hold()
 	return c.r
@@ -297,7 +313,7 @@ func (c *adoptRun) memory() {
 	}
 	if c.env.MemKiB < hostcheck.MinMemKiB {
 		c.r.BelowFloor = true
-		c.r.note(fmt.Sprintf("below the floor of an install: %d MiB of memory, the floor is %d MiB", c.env.MemKiB>>10, int64(hostcheck.MinMemKiB)>>10))
+		c.r.note(fmt.Sprintf("below the floor of the profile small: %d MiB of memory, small begins at %d MiB", c.env.MemKiB>>10, int64(hostcheck.MinMemKiB)>>10))
 	}
 }
 
@@ -392,6 +408,12 @@ func (c *adoptRun) volumeFacts() {
 		}
 		dir := v.point
 		if name == "pgdata" {
+			// The window's script refuses a link here (`place`), and the look below would go through it: PostgreSQL runs through
+			// one as well, so only this finds it while the old panel still serves.
+			if st, err := os.Lstat(filepath.Join(v.point, "18")); err == nil && st.Mode()&os.ModeSymlink != 0 {
+				c.r.refuse(AdoptVolumeMissing, "the directory of the database is a link")
+				continue
+			}
 			dir = filepath.Join(v.point, "18", "docker")
 		}
 		if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
@@ -407,7 +429,23 @@ func (c *adoptRun) volumeFacts() {
 // comparison it is for by having nothing to compare, so each is required.
 func adoptReleaseFiles() []string {
 	return []string{"release.json", "deploy/compose/docker-compose.yml", "deploy/compose/release.yml", "deploy/compose/.env.example",
-		"deploy/compose/profiles/small.env", "deploy/compose/profiles/standard.env", "deploy/chrony/panel.conf"}
+		"deploy/compose/profiles/small.env", "deploy/compose/profiles/standard.env", "deploy/chrony/panel.conf", adoptRenewSource}
+}
+
+// adoptRenewSource is the certificate renewal script of the release, the one that serves both layouts.
+const adoptRenewSource = "deploy/host/ctrlz-acme-renew"
+
+// renewScript holds the installed renewal script to the release's. The finish enables its timer again, and a script of an earlier
+// version works on the old tree alone: it would renew through the old Compose file, and after `cleanup` not at all, which shows only
+// when the web certificate has expired. It is a copy made by hand, so it can be forgotten.
+func (c *adoptRun) renewScript() {
+	want, ok := c.files[adoptRenewSource]
+	if !ok {
+		return // the archive is refused already
+	}
+	if have, err := readCapped(c.p.RenewScript, 1<<20); err != nil || !bytes.Equal(have, want) {
+		c.r.refuse(AdoptRenewScript, c.p.RenewScript+" is not the script of this release (deploy/host/ctrlz-acme-renew): install it first")
+	}
 }
 
 // adoptHostTool is the path of the host tool in a panel release (release.BuildPanel).

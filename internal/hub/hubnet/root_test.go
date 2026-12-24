@@ -200,8 +200,18 @@ func TestRootOpenRPCsPerNode(t *testing.T) {
 		}()
 		<-started
 	}
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, nodeReq("/ctrlz.hub.v1.NodeHub/Control", a, nil))
+	// Past the cap the call is answered at once. It runs beside the test, so a cap that does not hold fails here and does not
+	// hang in the handler until the package's timeout.
+	w, past := httptest.NewRecorder(), make(chan struct{})
+	go func() {
+		defer close(past)
+		h.ServeHTTP(w, nodeReq("/ctrlz.hub.v1.NodeHub/Control", a, nil))
+	}()
+	select {
+	case <-past:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a call past the cap reached the handler")
+	}
 	if grpcStatus(w) != "8" {
 		t.Fatalf("a call past the cap: status %q", grpcStatus(w))
 	}

@@ -67,7 +67,7 @@ var execPrograms = map[string]string{
 	"dpkg-query":      "internal/hostexec runs it as root, with a fixed environment and from a closed list: asks which packages are installed (the refusal of a foreign container engine)",
 	"sh":              "internal/hostexec runs it as root, with a fixed environment and from a closed list: runs the release's own scripts, which are the only place a container runtime is named",
 	"touch":           "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
-	"mkfifo":          "the tests of internal/bundleroot, internal/hostfw, internal/hostops/backup, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
+	"mkfifo":          "the tests of internal/bundleroot, internal/hostfw, internal/hostops, internal/hostops/backup, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
 	"systemd-analyze": "internal/hostops/backuptimers_test.go has systemd parse the backup units of deploy/host/units and their calendar expressions, on copies in t.TempDir that name /bin/true; it starts no unit",
 }
 
@@ -83,7 +83,7 @@ var execProgramFile = map[string][]string{
 	"dpkg-query":      {"internal/hostexec/hostexec.go"},
 	"sh":              {"internal/hostexec/hostexec.go", "internal/hostops/restore/rehearsalimage_linux_test.go"}, // the test runs the image verb of scripts/host-rehearsal.sh against a stub docker on the PATH
 	"touch":           {"internal/hub/hubtrust/nts_dropin_test.go"},
-	"mkfifo":          {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go", "internal/hostops/backup/review_r1_linux_test.go", "internal/hostfw/write_linux_test.go"},
+	"mkfifo":          {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go", "internal/hostops/backup/review_r1_linux_test.go", "internal/hostfw/write_linux_test.go", "internal/hostops/adoptfiles_linux_test.go"},
 	"systemd-analyze": {"internal/hostops/backuptimers_test.go"},
 }
 
@@ -103,6 +103,7 @@ var execFromVariable = map[string]string{
 	"internal/lint/sharedverify_test.go":          "runs scripts/shared-verify.sh and shared-verify.ps1 with the host shell (sh, pwsh or Windows PowerShell) against a stand-in go on the PATH",
 	"internal/clientdistro/host_test.go":          "runs scripts/client/distro/up.sh with the host shell, which starts the systemd container of a distribution from CTRLZ_DISTRO_IMAGE (pinned by digest, never pulled by the script), and parses the three scripts of the harness with sh -n",
 	"internal/lint/blockrootnss_test.go":          "runs the certutil lines of the certificate guide with the host shell, on an NSS database in a scratch home",
+	"tools/ostrust/scripts_test.go":               "runs the three install scripts of tools/ostrust on their refusing path with the host shell (bash, pwsh), against stand-in commands on the PATH",
 	"internal/lint/hostdebs_script_test.go":       "runs scripts/host-debs.sh with the host shell against stand-ins for dpkg and apt-get",
 	"internal/lint/serverscript_test.go":          "runs scripts/install/server.sh with the host shell, against a scratch tree and stand-in commands",
 	"internal/lint/hostcompose_admin_test.go":     "runs scripts/host-compose.sh admin against a stub docker on the PATH, with the host shell",
@@ -132,6 +133,7 @@ var execFromVariable = map[string]string{
 	"internal/hostcli/pull_real_linux_test.go":       "re-runs its own test binary under sudo with the host shell, on a CTRLZ_CI runner only, and there drives the off-site pull on the real host: the pull account, sshd, ssh, rsync and systemd",
 
 	"internal/lint/hostadoptprepare_script_test.go": "runs the verbs that `adopt prepare` adds to internal/hostops/adoptscript/host-adopt.sh against a stub docker, timeout and chown on the PATH, with the host shell",
+	"internal/lint/hostadoptwindow_script_test.go":  "runs the verbs of the window of internal/hostops/adoptscript/host-adopt.sh against stand-ins for docker, timeout and systemd-analyze on the PATH, with the host shell",
 
 	"internal/hub/hubingest/diskfull_linux_test.go": "mounts and unmounts a tmpfs for the hub's write-ahead logs with sudo, on a CTRLZ_CI runner only, with the host shell",
 }

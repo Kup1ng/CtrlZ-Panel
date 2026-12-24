@@ -53,10 +53,28 @@ const (
 	// scaleRules is the rules of one service's geosite list, ownNames the names of each file of the base that is a source.
 	scaleRules = 20
 	ownNames   = 3
-	// The small profile of the worker (deploy/compose/profiles/small.env): the container's limit and the Go soft limit under it.
-	workerMemory   = 640 << 20
-	workerSoftHeap = 560 << 20
+	// The worker of the smallest profile (deploy/compose/profiles/mini.env): the container's limit and the Go soft limit under
+	// it. The build has to fit the tightest worker a server may run; TestTheScaleRunIsTheSmallestWorker holds the two numbers
+	// to the file.
+	workerMemory   = 576 << 20
+	workerSoftHeap = 512 << 20
 )
+
+// The scale run judges the worker of the smallest profile, so its two numbers are that file's.
+//
+// Mutations: MEM_WORKER or GOMEMLIMIT_WORKER of mini.env changed without the constants of the run.
+func TestTheScaleRunIsTheSmallestWorker(t *testing.T) {
+	raw, err := os.ReadFile("../../../deploy/compose/profiles/mini.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "\n" + strings.ReplaceAll(string(raw), "\r\n", "\n")
+	for line, want := range map[string]int{"MEM_WORKER=%dm": workerMemory >> 20, "GOMEMLIMIT_WORKER=%dMiB": workerSoftHeap >> 20} {
+		if !strings.Contains(text, "\n"+fmt.Sprintf(line, want)+"\n") {
+			t.Errorf("mini.env has no line "+line+": the scale run does not judge the smallest worker", want)
+		}
+	}
+}
 
 // scaleSizes is the entries of each list at full size. The four files of hagezi-nrd hold that many each. The sizes are chosen so that the modes
 // add up to the 22 million filter entries of D31 and the broadest modes of the native filters to its 15 million category names.

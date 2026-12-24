@@ -9,7 +9,12 @@
 #    new numbers, so its licence_url is the text of the licence that sentence names. No licence_sha256 is written here: the pins of the run are in
 #    scripts/catalog-r1-pins.yaml (17.7.1). A source with an empty "announced" is never fetched (5.1), and the
 #    loader requires licence_sha256 from the day a source is announced, so a hash that was never read cannot reach a run.
+#  - that run counted four lists far under the range estimated for them: hagezi/native.roku 54, shadowwhisperer/ai 166,
+#    ut1/drogue 436 and ut1/filehosting 940 entries. Each now has the range of the other lists of its size.
 #  - the date forms (hagezi, rfc3339) are those the spec names; the run checks them against a real header.
+#
+# A list its project splits (max_parts) has the manifest of the parts as its URL: the parts beside it are fetched and judged as
+# one list. Sources of one provider on several hosts (provider) are asked one at a time, with a wait between two requests.
 #
 # Cuts (cut:) take their licence and notice from their parent. Own files are cuts of base and arrive in the services bundle.
 version: 1
@@ -240,7 +245,7 @@ sources:
     licence: GPL-3.0
     licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
     notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
-    expect: {min: 100, max: 1000000}
+    expect: {min: 1, max: 100000}
     max_bytes: 33554432
     match: suffix
     header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
@@ -323,7 +328,7 @@ sources:
     licence: Unlicense
     licence_url: https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE
     notice: "ShadowWhisperer BlockLists, Unlicense, https://github.com/ShadowWhisperer/BlockLists"
-    expect: {min: 1000, max: 2000000}
+    expect: {min: 100, max: 1000000}
     max_bytes: 100663296
     match: suffix
   - id: shadowwhisperer/cryptocurrency
@@ -378,7 +383,7 @@ sources:
     licence: CC-BY-SA-4.0
     licence_url: https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
     notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
-    expect: {min: 1000, max: 2000000}
+    expect: {min: 100, max: 1000000}
     max_bytes: 100663296
     match: suffix
   - id: ut1/filehosting
@@ -389,7 +394,7 @@ sources:
     licence: CC-BY-SA-4.0
     licence_url: https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
     notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
-    expect: {min: 1000, max: 2000000}
+    expect: {min: 100, max: 1000000}
     max_bytes: 100663296
     match: suffix
   - id: ut1/games
@@ -407,6 +412,7 @@ sources:
     class: filters
     urls:
       - https://nsfw.oisd.nl/domainswild2
+    provider: oisd
     format: domains
     licence: GPL-3.0
     licence_url: https://raw.githubusercontent.com/sjhgvr/oisd/main/LICENSE
@@ -418,6 +424,7 @@ sources:
     class: filters
     urls:
       - https://small.oisd.nl/domainswild2
+    provider: oisd
     format: domains
     licence: GPL-3.0
     licence_url: https://raw.githubusercontent.com/sjhgvr/oisd/main/LICENSE
@@ -429,6 +436,7 @@ sources:
     class: filters
     urls:
       - https://big.oisd.nl/domainswild2
+    provider: oisd
     format: domains
     licence: GPL-3.0
     licence_url: https://raw.githubusercontent.com/sjhgvr/oisd/main/LICENSE
@@ -486,7 +494,8 @@ sources:
   - id: phishing-database
     class: filters
     urls:
-      - https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt
+      - https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt
+    max_parts: 8
     format: domains
     licence: MIT
     licence_url: https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/LICENSE
@@ -570,7 +579,7 @@ sources:
     licence: MIT
     licence_url: https://raw.githubusercontent.com/v2fly/domain-list-community/master/LICENSE
     notice: "v2fly domain-list-community, MIT, https://github.com/v2fly/domain-list-community"
-    expect: {min: 50000, max: 5000000}
+    expect: {min: 20000, max: 5000000}
     max_bytes: 100663296
   - id: geosite/category-porn
     class: filters
@@ -612,7 +621,7 @@ sources:
     class: filters
     format: geosite-plain
     cut: {from: "geosite", list: "category-netdisk-!cn"}
-    expect: {min: 100, max: 1000000}
+    expect: {min: 1, max: 100000}
     max_bytes: 33554432
     match: suffix
   - id: geosite/category-games
@@ -640,14 +649,14 @@ sources:
     class: filters
     format: geosite-plain
     cut: {from: "geosite", list: "category-urlshortner"}
-    expect: {min: 100, max: 1000000}
+    expect: {min: 1, max: 100000}
     max_bytes: 33554432
     match: suffix
   - id: geosite/category-vpnservices
     class: filters
     format: geosite-plain
     cut: {from: "geosite", list: "category-vpnservices"}
-    expect: {min: 100, max: 1000000}
+    expect: {min: 1, max: 100000}
     max_bytes: 33554432
     match: suffix
   - id: geosite/category-ir
@@ -655,7 +664,7 @@ sources:
     format: geosite-plain
     cut: {from: "geosite", list: "category-ir"}
     max_age: 120d
-    expect: {min: 1000, max: 2000000}
+    expect: {min: 100, max: 1000000}
     max_bytes: 100663296
     limits: {removed_pct: 5, added_pct: 10}
     match: suffix
@@ -716,7 +725,7 @@ sources:
     max_age: 120d
     expect_modes:
       ir_ipv4: {min: 5000000, max: 60000000}
-      ir_ipv6_64s: {min: 1000000, max: 1000000000000}
+      ir_ipv6_64s: {min: 1000000, max: 100000000000000}
     max_bytes: 268435456
 
 # The filter modes of the seed (migrations/seed/catalog_filter_mode.json) and the sources behind each (5.2, 5.3). A list two

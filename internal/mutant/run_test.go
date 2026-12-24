@@ -161,6 +161,33 @@ func TestRunFailsWhileAMutantSurvives(t *testing.T) {
 	}
 }
 
+// A package of a module nested in the tree is tested inside that module (shared/ in this
+// repository): from the root it is no package, and the mutant would be INVALID, never judged.
+func TestRunnerTestsAPackageOfANestedModule(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test in a scratch module")
+	}
+	dir := fixture(t)
+	for name, body := range map[string]string{
+		"sub/go.mod":      strings.Replace(fxGoMod, "module ", "module sub.", 1),
+		"sub/q/q.go":      strings.Replace(fxSrc, "package p", "package q", 1),
+		"sub/q/q_test.go": strings.Replace(fxTest, "package p", "package q", 1),
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := mut("nested", "a + b", "a - b", "TestAdd")
+	m.Edits[0].File, m.MustFail[0].Pkg = "sub/q/q.go", "./sub/q"
+	if res := run(t, dir, m); res["nested"].Status != mutant.Killed {
+		t.Fatalf("a mutant of a nested module: status %q (%s), want killed", res["nested"].Status, res["nested"].Detail)
+	}
+}
+
 func TestApplyNeedsExactlyOneHit(t *testing.T) {
 	src := []byte("a\nb\na\r\n")
 	if _, err := mutant.Apply(src, []mutant.Edit{{File: "f", Old: "a", New: "c"}}); err == nil {

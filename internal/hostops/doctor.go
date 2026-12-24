@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 )
 
 // DoctorCheck is one row of `ctrlz doctor` (p6-ops 9.4). Detail names the path or the rule, never a value of a secret.
@@ -62,7 +63,39 @@ func Doctor(ctx context.Context, env DoctorEnv) []DoctorCheck {
 	d.health(ctx)
 	d.kek()
 	d.adminOTP()
+	d.adopt()
 	return d.out
+}
+
+// adopt is the row of the panel conversion, on a host that has a record of one (p7-panel-convert 10). The old side of an adopted
+// panel holds a second copy of every tenant's data, so one that stays past its end is a finding.
+func (d *doctor) adopt() {
+	dir := d.env.Paths.HostTool.OpsDir
+	if dir == "" {
+		return
+	}
+	f := AdoptStore{Dir: dir}.Load()
+	if !f.Exists {
+		return
+	}
+	const row = "panel conversion"
+	st := f.State
+	switch {
+	case f.Problem != nil:
+		d.add(row, false, "%s: %v; run `ctrlz adopt status`", f.Path, f.Problem)
+	case !f.Finished:
+		d.add(row, false, "a conversion is open: run `ctrlz adopt status`")
+	case st.Result != hostlock.AdoptAdopted:
+		d.add(row, true, "the conversion went back to the old panel")
+	case st.RemovedAt != "":
+		d.add(row, true, "adopted, and the old panel's files are removed")
+	default:
+		if after, err := time.Parse(time.RFC3339, st.RemoveAfter); err == nil && d.env.Now().Before(after.Add(adoptCleanupGrace)) {
+			d.add(row, true, "adopted; the old panel's files are kept until %s", st.RemoveAfter)
+			return
+		}
+		d.add(row, false, "the old panel's files were to go after %s: run `ctrlz adopt cleanup`", st.RemoveAfter)
+	}
 }
 
 type doctor struct {

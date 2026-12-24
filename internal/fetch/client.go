@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,9 +135,12 @@ func newClient(cfg Config, h hooks) (*Client, error) {
 		// request is the context of Get, which also covers the body.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > MaxRedirects {
-				return errRefused
+				return &redirectError{}
 			}
-			return g.checkURL(req.URL)
+			if g.checkURL(req.URL) != nil {
+				return &redirectError{host: refusedHost(req.URL)}
+			}
+			return nil
 		},
 	}
 	return c, nil
@@ -188,18 +192,18 @@ func (t guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // retries are the scheduler's (6.6).
 func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response, error) {
 	if req.MaxBytes <= 0 || req.MaxBytes > MaxBytesCeiling || !validETag(req.ETag) || !validHeaderNames(req.WantHeaders) {
-		return Response{}, &Error{Code: CodeRefused}
+		return Response{}, &Error{Code: CodeRefused, Cause: CauseRequest}
 	}
 	u, err := url.Parse(req.URL)
 	if err != nil || c.g.checkURL(u) != nil {
-		return Response{}, &Error{Code: CodeRefused}
+		return Response{}, &Error{Code: CodeRefused, Cause: CauseRequest}
 	}
 
 	tctx, cancel := context.WithTimeout(ctx, c.total)
 	defer cancel()
 	hr, err := http.NewRequestWithContext(tctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return Response{}, &Error{Code: CodeRefused}
+		return Response{}, &Error{Code: CodeRefused, Cause: CauseRequest}
 	}
 	// No project data goes out: only the validator is added to what net/http sends. The agent is
 	// left to Go's default on purpose: a string of ours would let a list host tell a Ctrl Z panel
@@ -219,25 +223,44 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 		out.Date = d
 	}
 
+	// answered is the failure of an answer that came: its status and the family of its type.
+	media := MediaFamily(resp.Header.Get("Content-Type"))
+	answered := func(code Code, cause Cause) *Error {
+		return &Error{Code: code, Status: resp.StatusCode, Cause: cause, Media: media}
+	}
+	// failed is the failure while the body was read.
+	failed := func(err error) error {
+		err = c.fail(ctx, err)
+		var fe *Error
+		if errors.As(err, &fe) {
+			fe.Status, fe.Media = resp.StatusCode, media
+		}
+		return err
+	}
+
 	// The status is judged first: an error answer publishes nothing, so a missing or wrong Date
 	// on it must not be reported as the panel's own clock being wrong (p6-ops 6.5).
 	switch {
 	case resp.StatusCode == http.StatusNotModified:
 		// A 304 to a request that sent no validator is not an answer to it.
 		if req.ETag == "" {
-			return Response{}, &Error{Code: CodeRefused, Status: resp.StatusCode}
+			return Response{}, answered(CodeRefused, CauseStatus)
 		}
 		out.NotModified = true
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout:
-		return Response{}, &Error{Code: CodeUnreachable, Status: resp.StatusCode}
+		e := answered(CodeUnreachable, CauseStatus)
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			e.RetryAfter = retryAfter(resp.Header.Get("Retry-After"), out.Date)
+		}
+		return Response{}, e
 	default:
-		return Response{}, &Error{Code: CodeRefused, Status: resp.StatusCode}
+		return Response{}, answered(CodeRefused, CauseStatus)
 	}
 
 	// Only a 200 or a 304 can be published or repeated, so only they need a good clock.
 	if c.spec.dateRule && !c.dateOK(out.Date) {
-		return Response{}, &Error{Code: CodeClockWrong, Status: resp.StatusCode}
+		return Response{}, answered(CodeClockWrong, CauseDate)
 	}
 	if len(req.WantHeaders) > 0 {
 		out.Headers = make(map[string]string, len(req.WantHeaders))
@@ -252,7 +275,9 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 	}
 
 	if resp.ContentLength > req.MaxBytes {
-		return Response{}, &Error{Code: CodeTooLarge, Status: resp.StatusCode}
+		e := answered(CodeTooLarge, CauseDeclaredSize)
+		e.Size = resp.ContentLength
+		return Response{}, e
 	}
 	if err := copyCapped(dst, resp.Body, req.MaxBytes); err != nil {
 		var we writeError
@@ -260,9 +285,9 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 		case errors.As(err, &we):
 			return Response{}, we.err
 		case errors.Is(err, errTooLarge):
-			return Response{}, &Error{Code: CodeTooLarge, Status: resp.StatusCode}
+			return Response{}, answered(CodeTooLarge, CauseBodySize)
 		default:
-			return Response{}, c.fail(ctx, err)
+			return Response{}, failed(err)
 		}
 	}
 	// A body that ended after the request's context did is not a whole body. net/http closes the
@@ -271,7 +296,7 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 	// limit or the caller's deadline would be published as complete. Judged after the copy, the
 	// context decides, whichever way the read ended.
 	if cerr := tctx.Err(); cerr != nil {
-		return Response{}, c.fail(ctx, cerr)
+		return Response{}, failed(cerr)
 	}
 	return out, nil
 }
@@ -286,10 +311,14 @@ func (c *Client) fail(parent context.Context, err error) error {
 	if perr := parent.Err(); perr != nil {
 		return perr
 	}
-	if errors.Is(err, errRefused) {
-		return &Error{Code: CodeRefused}
+	var re *redirectError
+	if errors.As(err, &re) {
+		return &Error{Code: CodeRefused, Cause: CauseRedirect, Host: re.host}
 	}
-	return &Error{Code: CodeUnreachable}
+	if errors.Is(err, errRefused) {
+		return &Error{Code: CodeRefused, Cause: CauseAddress}
+	}
+	return &Error{Code: CodeUnreachable, Cause: causeOf(err)}
 }
 
 // dateOK is the Date rule of a data class: the header is there and within MaxClockSkew of the
@@ -303,6 +332,29 @@ func (c *Client) dateOK(d time.Time) bool {
 		skew = -skew
 	}
 	return skew <= MaxClockSkew
+}
+
+// retryAfter reads a Retry-After header: seconds, or a date, which is measured from the answer's own Date so that no clock of
+// ours is read and a server with a wrong clock still says the length it meant. It is 0 for a header that is absent, unreadable
+// or not in the future. A huge number of seconds stays huge (up to a year) rather than wrapping round to a short wait.
+func retryAfter(v string, date time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	const year = 365 * 24 * time.Hour
+	// A number too large even for ParseUint comes back as its largest value with ErrRange, and is a long wait all the same.
+	if n, err := strconv.ParseUint(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		if n > uint64(year/time.Second) {
+			return year
+		}
+		return time.Duration(n) * time.Second
+	}
+	at, err := http.ParseTime(v)
+	if err != nil || date.IsZero() || !at.After(date) {
+		return 0
+	}
+	return min(at.Sub(date), year)
 }
 
 // validETag allows what a validator can be: empty, or printable ASCII with no line break, which

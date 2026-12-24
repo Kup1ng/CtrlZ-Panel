@@ -14,6 +14,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/mmapfile"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -85,6 +86,9 @@ func (r *Runner) work(ctx context.Context, tenant uuid.UUID, job store.PreviewJo
 }
 
 func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.PreviewJob, cat store.CatalogVersionRow) (*Result, error) {
+	// The catalogue tables are mapped files and this goroutine is the only one that reads them. Should a writer shorten one against
+	// the rule of the tree, the fault is a panic that Run ends as `internal`, not a SIGBUS that ends the worker with every job in it.
+	defer mmapfile.PanicOnFault()()
 	rd := r.cfg.Reader
 	acc, err := rd.Access(ctx, tenant)
 	if err != nil {
@@ -120,10 +124,14 @@ func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.Previ
 	if err != nil {
 		return nil, err
 	}
-	set, err := r.cfg.Catalog.Open(ctx, cat, wires)
+	set, release, err := r.cfg.Catalog.Open(ctx, cat, wires)
 	if err != nil {
 		return nil, err
 	}
+	// The mappings end when this function returns, on every path, a panic included, and so after the last Decide. Nothing that
+	// outlives it points into a table: a table hands out numbers only (TestATableHandsOutNoReferenceIntoItsBytes), and a Result
+	// holds the log's names and closed words.
+	defer release()
 
 	pol := policy.Env{Cat: set.Cat, Locs: allHealthy{}, Self: selfAddrs(), NeverProxied: neverProxied(set)}
 	locs := allLocations()

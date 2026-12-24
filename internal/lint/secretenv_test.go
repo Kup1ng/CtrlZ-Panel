@@ -396,6 +396,9 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`: "the search path of a host script that runs from a systemd unit, a list of directories",
 		`export LC_ALL=C`: "the locale of the host script, so that grep, sort and date read bytes the same way on every host; no credential",
 	},
+	"tools/ostrust/macos.sh": {
+		`sudo /usr/bin/perl -e 'alarm shift; exec @ARGV' "$TRUST_SECONDS" /usr/bin/security "$@" </dev/null || rc=$?`: "-e is perl's program text and no environment: an alarm around the system's security tool, on a GitHub runner only, with no credential",
+	},
 	"internal/hub/hubingest/serverlab/lab.sh": {
 		`IFS=: read -r kind span max <<<"$want"`: "IFS is a colon for one read, to cut a word of the script's own list into a page, a range and a limit",
 		`( cd "$SRC" && GOPROXY=off GOFLAGS=-mod=mod GOTOOLCHAIN=go$GOV GOMAXPROCS=4 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -p 4 -c -trimpath -gcflags="github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest=-trimpath \"$SRCW=>$LABSRC\"" -o "$BIN" ./internal/hub/hubingest ) >"$BUILD/build.log" 2>&1`: "the offline cross build of the test binary of the server lab, on the developer machine: the module proxy off, the toolchain and the target; no credential",
@@ -433,9 +436,14 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`GOTOOLCHAIN=local go build -o "$work/ctrlz-release" ./cmd/ctrlz-release`:                       "a toolchain switch of one build, no credential",
 		`TMPDIR="$work" "$work/ctrlz-release" catalog r1 --pins "$here/scripts/catalog-r1-pins.yaml" &`: "the run's temporary directory, a path, for one command that the script waits for and stops; no credential",
 	},
-	// The run of the catalogue build at the size of D31 (T-158), one `go test` on a CI runner that needs no container.
+	// The run of the catalogue build at the size of D31 (T-158), one `go test` that needs no container; the delay run the script
+	// ends with (scripts/delay-scale.sh, below) does.
 	"scripts/catalog-scale.sh": {
 		`CTRLZ_SCALE=1 go test -count=1 -v -timeout 45m -run "^$name\$" ./internal/catalog/importer >"$log" 2>&1 || status=$?`: "the size switch of the scale test, a number; no credential",
+	},
+	// The delay of a change to the node at full size (T-081), one `go test` in the same CI job.
+	"scripts/delay-scale.sh": {
+		`TESTCONTAINERS_RYUK_DISABLED=true CTRLZ_SCALE=1 go test -count=1 -v -timeout 20m -run "^$name\$" ./internal/hub/hubfault >"$log" 2>&1 || status=$?`: "a switch of the test containers and the size switch of the test; no credential",
 	},
 	"scripts/ci.sh": {
 		`export PATH="$gobin:$PATH"`:                               "the tool directory of the Go install, a path",
@@ -489,6 +497,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@" &`:                                                                     "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the two calls of the verb up go through this line, which runs as root for the length of one command",
 		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" stop`:                                                                  "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
 		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate "$@"`:                                 "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate --wait --wait-timeout 300 "$1"`:       "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
 		`id=$(docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --status running -q worker 2>/dev/null | head -n 1)`:                "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
 		`docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T --name "$cname" "$@" </dev/null &`:                    "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
 		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}'`: "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
@@ -525,11 +534,21 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 			"limits and timeouts of the release's database service and the path of the superuser's password file; no password, no network, and the container is removed by the run or by its timer",
 		`if out=$(timeout 300 docker run --rm --pull never --name "$scratch_job" --network none --memory 128m --read-only --cap-drop ALL --log-driver none \`: "the socket directory, the database's name, the path of the password file and the tenant ids of D82_ACK_TENANTS; " +
 			"no value that is a secret, no network, and the one-off lives for one command",
+		`timeout "$secs" docker compose -p "$project" -f docker-compose.yml --env-file .env up -d --pull never --no-build "$@" >/dev/null`: "Compose's own --env-file: the old panel's own settings file, which its stack was always started with (names, hosts, numbers; its secrets are files)",
 	},
 	// A line of the timer drop-in that the fixture writes by a heredoc: a setting of a systemd unit, not a command with an environment.
 	"scripts/adoptlab/old-layout.sh": {`OnCalendar=2099-01-01 00:00:00`: "a setting in the drop-in of ctrlz-acme-renew.timer, written by a heredoc; a date, no credential and no process"},
 	// The substitution file of a release install, as in host-compose.sh: hosts, ports, profile and the resolver lines, which holds no secret and
 	// sets no container's environment. domain-apply.sh runs as root, typed or from the hourly certificate unit.
+	"scripts/adoptlab/run.sh": {
+		`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`:                                                                                                  "the cross-compile switches of the four Go programs of the adopt job, in a shell that ends with the builds; no credential",
+		`printf 'NODE1_PRV4=%s\nNODE2_PRV4=%s\n' "$node1" "$node2" > "$state/lab-values"`:                                                               "two addresses of documentation written to the values file of the fixture; no credential and no process",
+		`if [ "$(stat -c %s "$s")" -le 256 ] && [ "$(wc -l < "$s")" -le 1 ] && LC_ALL=C grep -qI . "$s"; then`:                                          "the locale of one grep that asks whether a secret file is text; the value is an argument of nothing",
+		`printf 'F_PROG=%s\nF_UNIT=%s\nF_STEP=%s\nF_RESULT=%s\nF_ARG=%s\nF_ACTION=%s\n' "$1" "$2" "$3" "$4" "$5" "$6" > "$rundir/arm.$((100 + armed))"`: "the settings file of the fault shim, written by printf; no credential and no process",
+		`local n=0 rc`: "two shell locals",
+		`break_env() { cp -p /opt/ctrlz/deploy/compose/.env "$lab/held-env" && echo 'CTRLZ_ADOPTLAB_UNKNOWN=1' >> /opt/ctrlz/deploy/compose/.env; }`: "a made-up setting with no value of use, appended to the old .env so that start refuses it",
+		`f.write("probe_old=%s\n" % answer)`: "a line of the Python probe, written to a fact file",
+	},
 	"scripts/domain-apply.sh": {
 		`dc() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env of a release install",
 	},
@@ -602,8 +621,8 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export MSYS_NO_PATHCONV=1`:                  "a Git Bash path-conversion switch",
 		`export CTRLZ_CANARY_RUNTIME_DIR="$runtime"`: "a directory path read by secret-canary.sh, which holds the values it looks for",
 		`export CTRLZ_CANARY_CONSUMERS="$consumers"`: "the path of the list of logs the canary reads",
-		`export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub catalog_key_pub web_intake_key"`: "the names of secrets no container may hold, not their values",
-		`export CTRLZ_COMPOSE_ENV="$(host_path "$envfile")"`:                                                    "the path of the environment file of the run",
+		`export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub catalog_key_pub web_intake_key spool_key_prev.at"`: "the names of secrets no container may hold, not their values",
+		`export CTRLZ_COMPOSE_ENV="$(host_path "$envfile")"`:                                                                      "the path of the environment file of the run",
 	},
 	"scripts/compose-host-dirs.sh": {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
 	"scripts/gen-secrets.sh":       {`MSYS_NO_PATHCONV=1 docker run --pull never --rm --network none --read-only --cap-drop ALL \`: "a Git Bash path-conversion switch for one docker run"},

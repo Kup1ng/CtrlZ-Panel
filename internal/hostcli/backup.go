@@ -19,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/pull"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
 
@@ -272,7 +273,9 @@ func backupClickHouse(ctx context.Context, e Env) int {
 // backupNightly is verify, retention, the weekly secrets set and what a killed run left (9.1). The old data volume of a restore (9.6) is removed
 // after its seven days by the last step.
 func backupNightly(ctx context.Context, e Env) int {
-	be, _ := e.backupEnv("backup run nightly")
+	be, d := e.backupEnv("backup run nightly")
+	// First, because every early return below would otherwise leave a plain copy of the database on a server whose repository is damaged.
+	sweepPlainCopies(e, &restore.RealHost{PGData: restore.DefaultPGData, Run: d.Run, Ops: d.Paths.Ops}, d.Paths.Ops)
 	keys, err := be.LocalKeys()
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: %v\n", err)

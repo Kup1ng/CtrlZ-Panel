@@ -809,6 +809,15 @@ func TestDeriveKeys(t *testing.T) {
 	if code := admincli.RunKeys(context.Background(), []string{"derive", "--dir", dir, "--rotate", "user_totp", "--new-root"}, env); code != 0 || !strings.Contains(out.String(), "key 3 added") {
 		t.Fatalf("rotate onto a new root: %d %q %q", code, out.String(), errb.String())
 	}
+	if strings.Contains(errb.String(), "moved nothing off it") {
+		t.Errorf("a move onto another root is said to be none: %q", errb.String())
+	}
+	// Over the root the newest key came from the flag replaces nothing, and it is said. Mutation caught: the line dropped.
+	errb.Reset()
+	if code := admincli.RunKeys(context.Background(), []string{"derive", "--dir", dir, "--rotate", "user_totp", "--new-root"}, env); code != 0 ||
+		!strings.Contains(errb.String(), "key 3 of user_totp already came from this kek_root") {
+		t.Fatalf("--new-root on the same root: %d %q", code, errb.String())
+	}
 	// --new-root alone is the same act for the plain derive (gen-secrets.sh passes it
 	// with CTRLZ_NEW_KEK_ROOT=1): files the root does not own are kept as they are.
 	if code := admincli.RunKeys(context.Background(), []string{"derive", "--dir", dir, "--new-root"}, env); code != 0 {

@@ -101,6 +101,10 @@ func pgxAllowed(f file) bool {
 		// The no-trace test (T-314) walks pg_catalog and counts rows as the superuser, which only the driver's own types can do; it is a
 		// declared harness (harnessPackages), so no production file imports it.
 		return true
+	case f.path == "internal/hub/hubfault/delay_test.go":
+		// The delay test (T-081) holds one connection beside the pools of the store, to tell a stall of the server from a delay of ours: no
+		// store method measures that. One test file of a declared harness.
+		return true
 	case strings.HasPrefix(f.path, "internal/skew/"):
 		// The skew test (T-354) hands PostgreSQL every statement release N-1 holds and reads what each service role may do from the
 		// catalogs, on two schemas, as the superuser: statements no store method has. The directory holds test files only, and a file

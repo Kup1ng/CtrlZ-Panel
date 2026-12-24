@@ -18,7 +18,28 @@ type NRDFile struct {
 	Keys   []uint64
 }
 
-// NRD item 2: the four files have a Version of the same date, none is older than the accepted file of its place, and no name
+// NRDVersionSpread is how far apart the Version of the four files may be. The project builds them one after another, minutes
+// apart (06:43 to 06:48 on 2026-12-24). Two hours is far above what one build takes and far under half the day between two
+// builds, so a file left over from another build never passes.
+const NRDVersionSpread = 2 * time.Hour
+
+// OneGeneration reports whether files with these versions can be of one build: the earliest and the latest are at most
+// NRDVersionSpread apart. It is measured over all of them and not each against the first, which would let two of them be twice
+// the bound apart.
+func OneGeneration(versions []time.Time) bool {
+	var first, last time.Time
+	for i, v := range versions {
+		if i == 0 || v.Before(first) {
+			first = v
+		}
+		if i == 0 || v.After(last) {
+			last = v
+		}
+	}
+	return last.Sub(first) <= NRDVersionSpread
+}
+
+// NRD item 2: the four files are of one generation (OneGeneration), none is older than the accepted file of its place, and no name
 // is in two of them. The keys must be sorted and unique, which the caller's build of them guarantees; a file that is not is
 // an error of the caller and is reported as such rather than trusted. accepted holds the stamps of the accepted revision per
 // file, in the same order, or the zero value. Any violation keeps the whole source on its accepted revision.
@@ -34,19 +55,12 @@ func NRD(files []NRDFile, accepted []parse.Stamps, now time.Time) error {
 			}
 		}
 	}
-	// Compared as a date and not as a fixed array: the by-value lint refuses an array result, even a function literal's.
-	sameDay := func(a, b time.Time) bool {
-		ay, am, ad := a.UTC().Date()
-		by, bm, bd := b.UTC().Date()
-		return ay == by && am == bm && ad == bd
-	}
+	var versions []time.Time
 	for i, f := range files {
 		if f.Stamps.Version.IsZero() {
 			return fmt.Errorf("check: %s has no Version", f.Name)
 		}
-		if !sameDay(f.Stamps.Version, files[0].Stamps.Version) {
-			return fmt.Errorf("check: %s has the Version of another day than %s", f.Name, files[0].Name)
-		}
+		versions = append(versions, f.Stamps.Version)
 		var acc parse.Stamps
 		if i < len(accepted) {
 			acc = accepted[i]
@@ -54,6 +68,9 @@ func NRD(files []NRDFile, accepted []parse.Stamps, now time.Time) error {
 		if err := parse.CheckStamps(now, f.Stamps, acc); err != nil {
 			return fmt.Errorf("check: %s: %w", f.Name, err)
 		}
+	}
+	if !OneGeneration(versions) {
+		return fmt.Errorf("check: the files are not of one build: their Versions are more than %s apart", NRDVersionSpread)
 	}
 	for i := 0; i < len(files); i++ {
 		for j := i + 1; j < len(files); j++ {

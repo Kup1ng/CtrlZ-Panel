@@ -42,6 +42,7 @@ var harnessPackages = map[string]string{
 	"internal/vmlab/faulttool":            "the authority and the clients of the lab's scenario faults (p6-ops 11.6.1): a DNS server that answers as the root; no production code may import or build this",
 	"internal/vmlab/mkreserved":           "the lab's maker of a validly signed certs or images file (p6-ops 11.6); the product builder refuses both kinds on purpose, so no production code may import or build this",
 	"internal/vmlab/mkpanelfile":          "the signed panel file of the end-to-end restore (T-353): it holds one text file and installs nothing, so no production code may import or build this",
+	"internal/adoptlab/mkstub":            "the stand-in bundles of the adopt job (p7-panel-convert 11): signed by the lab root they would import as empty bundles, so no production code may import or build this",
 	"internal/worker/analytics/tracetest": "one test and no code: the no-trace test of Delete Account (T-314) starts Postgres and ClickHouse containers and reads every table as the superuser; no production code has a reason to import it",
 }
 

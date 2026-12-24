@@ -45,6 +45,12 @@ type ApplyHostInput struct {
 	// Panel is false for `install --restore`: ctrlz-panel.service is written and left disabled, since P7 9.6 enables it after the
 	// grants are checked against the restored keys.
 	Panel bool
+	// HoldTimers writes every timer but the firewall's without enabling or starting it: the window of `adopt` (P7 panel conversion 6.3
+	// step 3). `enable` alone would start them at a boot in the middle of a run, on a panel that may go back. The finish of the run
+	// applies the host again without it.
+	HoldTimers bool
+
+	owner ownerFunc // nil is ownerOf
 }
 
 // ApplyHost is the one writer of the tool, the units and the fallback file (p6-ops 9.1; P7 extends it). It writes the tool to
@@ -60,10 +66,10 @@ func ApplyHost(ctx context.Context, in ApplyHostInput) error {
 	if err != nil {
 		return fmt.Errorf("the release's host tool: %w", err)
 	}
-	if err := mkdirWrite(in.Paths.Tool, tool, 0o755); err != nil {
+	if err := mkdirWriteBy(in.owner, in.Paths.Tool, tool, 0o755); err != nil {
 		return fmt.Errorf("writing the host tool: %w", err)
 	}
-	if err := mkdirWrite(in.Paths.FallbackFile, []byte(Fallback()), 0o644); err != nil {
+	if err := mkdirWriteBy(in.owner, in.Paths.FallbackFile, []byte(Fallback()), 0o644); err != nil {
 		return fmt.Errorf("writing the fallback file: %w", err)
 	}
 	names := make([]string, 0, len(units))
@@ -72,7 +78,7 @@ func ApplyHost(ctx context.Context, in ApplyHostInput) error {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		if err := mkdirWrite(filepath.Join(in.Paths.SystemdDir, filepath.FromSlash(n)), units[n], 0o644); err != nil {
+		if err := mkdirWriteBy(in.owner, filepath.Join(in.Paths.SystemdDir, filepath.FromSlash(n)), units[n], 0o644); err != nil {
 			return fmt.Errorf("writing unit %s: %w", n, err)
 		}
 	}
@@ -95,6 +101,9 @@ func ApplyHost(ctx context.Context, in ApplyHostInput) error {
 		return errors.New("systemctl daemon-reload failed")
 	}
 	for _, u := range enableUnits(units, in.Panel) {
+		if in.HoldTimers && heldTimer(u) {
+			continue
+		}
 		args := []string{"enable", u}
 		if startNow(u) {
 			args = []string{"enable", "--now", u}
@@ -104,6 +113,12 @@ func ApplyHost(ctx context.Context, in ApplyHostInput) error {
 		}
 	}
 	return nil
+}
+
+// heldTimer names the units that a held apply leaves off: the release's timers, but not the firewall's, which the run starts itself and
+// the commit needs.
+func heldTimer(unit string) bool {
+	return strings.HasSuffix(unit, ".timer") && unit != "ctrlz-firewall.timer"
 }
 
 // startNow names the units that must also run on this boot of an installed host: every timer but the firewall's. Nothing else starts
@@ -144,14 +159,35 @@ func enableUnits(units map[string][]byte, panel bool) []string {
 	return out
 }
 
+// ownerFunc is ownerOf; a test is not root and gives its own.
+type ownerFunc func(os.FileInfo) (uid, gid int, ok bool)
+
+// fileKept says p already is what a write would make it: a plain file of root's with these bytes and this mode. The bytes alone
+// are not enough for what root runs or loads. A read follows a link, so a tool linked to a staged copy stayed a link and stopped
+// working when the copy was deleted, and a file an ordinary account owns (unpacked with its owner kept) stayed that account's to
+// rewrite. A new write replaces a link and is root's.
+func fileKept(owner ownerFunc, p string, data []byte, mode os.FileMode) bool {
+	fi, err := os.Lstat(p)
+	if err != nil || fi.Mode().Perm() != mode || !holds(p, data) {
+		return false
+	}
+	if owner == nil {
+		owner = ownerOf
+	}
+	uid, _, ok := owner(fi)
+	return ok && uid == 0
+}
+
 func mkdirWrite(p string, data []byte, mode os.FileMode) error {
+	return mkdirWriteBy(ownerOf, p, data, mode)
+}
+
+func mkdirWriteBy(owner ownerFunc, p string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	if cur, err := os.ReadFile(p); err == nil && string(cur) == string(data) {
-		if st, err := os.Stat(p); err == nil && st.Mode().Perm() == mode {
-			return nil
-		}
+	if fileKept(owner, p, data, mode) {
+		return nil
 	}
 	return WriteAtomic(filepath.Dir(p), filepath.Base(p), data, mode, nil)
 }

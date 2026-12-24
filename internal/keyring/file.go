@@ -200,7 +200,7 @@ func (p Provenance) MismatchError() error {
 // returns the new number as well, which is what the command prints. The root must
 // be the one the file's newest key came from; Identify proves it.
 func Rotate(root secret.Bytes, domain string, current secret.Bytes) (secret.Bytes, uint16, error) {
-	return rotate(root, domain, current, true)
+	return rotate(root, domain, current, true, 0)
 }
 
 // RotateToNewRoot is Rotate for the one case where the root is not the one the
@@ -209,10 +209,22 @@ func Rotate(root secret.Bytes, domain string, current secret.Bytes) (secret.Byte
 // older lines to be the root's, which stay readable until their data is
 // re-encrypted and the lines are removed (8.4 step 5).
 func RotateToNewRoot(root secret.Bytes, domain string, current secret.Bytes) (secret.Bytes, uint16, error) {
-	return rotate(root, domain, current, false)
+	return rotate(root, domain, current, false, 0)
 }
 
-func rotate(root secret.Bytes, domain string, current secret.Bytes, sameRoot bool) (secret.Bytes, uint16, error) {
+// RotateToNewRootAt is RotateToNewRoot with the number of the new key given, which must be above the newest of the file. Stored
+// values may name numbers the file no longer holds (the file was put back from an older backup): a different key made under one of
+// those numbers would pass for the lost one, so the caller goes above all of them.
+func RotateToNewRootAt(root secret.Bytes, domain string, current secret.Bytes, n uint16) (secret.Bytes, error) {
+	if n == 0 {
+		return secret.Bytes{}, errors.New("keyring: key numbers start at 1")
+	}
+	out, _, err := rotate(root, domain, current, false, n)
+	return out, err
+}
+
+// rotate appends the key of number at, or of the number after the newest when at is 0.
+func rotate(root secret.Bytes, domain string, current secret.Bytes, sameRoot bool, at uint16) (secret.Bytes, uint16, error) {
 	prov, err := Identify(root, domain, current)
 	if err != nil {
 		return secret.Bytes{}, 0, err
@@ -230,6 +242,12 @@ func rotate(root secret.Bytes, domain string, current secret.Bytes, sameRoot boo
 		return secret.Bytes{}, 0, errors.New("keyring: key numbers are used up")
 	}
 	next := top + 1
+	if at != 0 {
+		if at <= top {
+			return secret.Bytes{}, 0, errors.New("keyring: the new key number is not above the newest of the file")
+		}
+		next = at
+	}
 	k, err := deriveKey(root, domain, next)
 	if err != nil {
 		return secret.Bytes{}, 0, err

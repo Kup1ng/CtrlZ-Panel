@@ -1,11 +1,13 @@
 package restore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -237,6 +239,115 @@ func (h *RealHost) putKeyLine(c SecretsConfig, domain string, line []byte) error
 	}
 	defer clear(next)
 	return writeRooted(root, name, next, 0o444)
+}
+
+// DropRestoredKeyLines takes out again the lines that step 8 of the run put back, as its ledger names them, and then removes the ledger. It
+// is for the way back to the data of before the restore: that data never needed them, and a line that stays is a retired key, perhaps one
+// that was rotated away because it was exposed, that opens values again. A line that is not there was never put (the ledger entry is
+// written first). The ledger stays while one line cannot be taken out, and the error names that line.
+func (h *RealHost) DropRestoredKeyLines(runID string) error {
+	ledger := newKeyLedger(h.Ops, runID)
+	if len(ledger.have) == 0 {
+		return nil
+	}
+	var errs []error
+	byDomain := map[string][]uint16{}
+	for e := range ledger.have {
+		d, num, ok := strings.Cut(e, " ")
+		n, err := strconv.ParseUint(num, 10, 16)
+		if !ok || err != nil || !keyring.ValidDomain(d) {
+			errs = append(errs, errors.New("the key ledger holds an entry that does not read"))
+			continue
+		}
+		byDomain[d] = append(byDomain[d], uint16(n))
+	}
+	doms := make([]string, 0, len(byDomain))
+	for d := range byDomain {
+		doms = append(doms, d)
+	}
+	sort.Strings(doms)
+	c := h.secretsCfg()
+	for _, d := range doms {
+		slices.Sort(byDomain[d])
+		dropped, err := dropKeyLines(c, d, byDomain[d])
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", d, err))
+		}
+		for _, n := range dropped {
+			h.say("keys: %s: key line %d, which this restore had put back, is taken out again", d, n)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return os.Remove(ledger.path)
+}
+
+// dropKeyLines removes the lines of the numbers from the key file of the domain, in one write by a temporary name and a rename, and answers
+// which were there. The newest line seals new values, and a restore never puts one, so it is never taken out.
+func dropKeyLines(c SecretsConfig, domain string, nums []uint16) (dropped []uint16, err error) {
+	root, err := os.OpenRoot(c.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := keyring.FileName(domain)
+	fi, err := root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > 1<<20 {
+		return nil, errors.New("the key file is over its size limit")
+	}
+	text, err := root.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(text)
+	have, err := keyring.FileNumbers(domain, text)
+	if err != nil {
+		return nil, errors.New("the key file does not read")
+	}
+	var refused error
+	var lines [][]byte
+	defer func() {
+		for _, l := range lines {
+			clear(l)
+		}
+	}()
+	for _, n := range nums {
+		line, ok := keyring.FileLine(text, n)
+		if !ok {
+			continue
+		}
+		lines = append(lines, line)
+		if n >= have[len(have)-1] {
+			refused = fmt.Errorf("key %d is the newest line of the key file, which seals new values", n)
+			lines = lines[:len(lines)-1]
+			clear(line)
+			continue
+		}
+		dropped = append(dropped, n)
+	}
+	if len(dropped) == 0 {
+		return nil, refused
+	}
+	// Split gives parts of text itself, so Join makes the only other copy of the key lines.
+	var keep [][]byte
+	for _, ln := range bytes.Split(text, []byte("\n")) {
+		if !slices.ContainsFunc(lines, func(l []byte) bool { return bytes.Equal(bytes.TrimSpace(ln), l) }) {
+			keep = append(keep, ln)
+		}
+	}
+	next := bytes.Join(keep, []byte("\n"))
+	defer clear(next)
+	if _, err := keyring.FileNumbers(domain, next); err != nil {
+		return nil, errors.New("the key file without the lines would not read")
+	}
+	if err := writeRooted(root, name, next, 0o444); err != nil {
+		return nil, err
+	}
+	return dropped, refused
 }
 
 // olderKeyLines looks a key line up in the `secrets` objects of the catalog, newest first. The objects are opened once, in memory, and wiped by the returned

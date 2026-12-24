@@ -25,6 +25,15 @@ const (
 // they are missing, and writes their public halves to DIR for the owner to carry to the offline machine, where the root is
 // made. An existing key stays. `keys --new catalog` replaces the catalog key (4.2 step 2). `keys --new acme` is O6's (5.2).
 func runKeys(ctx context.Context, env Env, args []string) int {
+	// The commands on the key encryption keys (p7-admin-ops 10.10.9; keyops.go). The rest of this command is about the two signing keys.
+	if len(args) > 0 {
+		switch args[0] {
+		case "status":
+			return runKeysStatus(ctx, env, args[1:])
+		case "declare-lost":
+			return runKeysLost(ctx, env, args[1:])
+		}
+	}
 	fs := flag.NewFlagSet("keys", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var out, fresh string

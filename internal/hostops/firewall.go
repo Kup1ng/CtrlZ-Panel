@@ -128,6 +128,7 @@ type applyRun struct {
 	now   time.Time
 	st    hostfw.State
 	fails []string
+	owner ownerFunc // nil is ownerOf
 
 	hashes, hashesOld map[string]string
 }
@@ -298,9 +299,9 @@ func strs(in []netip.Addr) []string {
 	return out
 }
 
-// keepFile puts a file back when it differs, written as a render is (p6-ops 9.5).
+// keepFile puts a file back when it differs, a link or another owner included (fileKept), written as a render is (p6-ops 9.5).
 func (a *applyRun) keepFile(path string, want []byte, mode os.FileMode, what string) {
-	if cur, err := os.ReadFile(path); err == nil && string(cur) == string(want) {
+	if fileKept(a.owner, path, want, mode) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

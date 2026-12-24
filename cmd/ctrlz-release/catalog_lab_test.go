@@ -150,8 +150,9 @@ func TestLabGeoIPFilesPassTheImportersChecks(t *testing.T) {
 		maps[k] = m
 	}
 	country, asn := maps[geoip.KindCountry].Reader, maps[geoip.KindASN].Reader
-	if err := geoip.CheckKnown(country); err != nil {
-		t.Fatalf("known addresses: %v", err)
+	// Every known address, not only enough of them: the lab files are written from the list itself.
+	if wrong, err := geoip.CheckKnown(country); err != nil || len(wrong) != 0 {
+		t.Fatalf("known addresses: %v %v", wrong, err)
 	}
 	sp, err := geoip.IRSpace(country)
 	if err != nil {

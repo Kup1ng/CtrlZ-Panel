@@ -92,7 +92,9 @@ case "$1" in
         # What compose run does when it is stopped: trap TERM, say so, exit 143. The stub sends TERM to the script alone, as hostexec does,
         # and waits in the background so the trap runs at once (a foreground sleep would defer it to the end of the sleep).
         trap 'echo term > "$d/marker"; echo client-ended >> "$d/calls"; kill $p 2>/dev/null; exit 143' TERM
-        sleep 30 &
+        # Its output is not the script's: a TERM that finds the child before its exec is lost, and a sleep left behind must not keep
+        # the pipe of the test open for its 30 seconds.
+        sleep 30 >/dev/null 2>&1 &
         p=$!
         kill -TERM $PPID
         wait $p

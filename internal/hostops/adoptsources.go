@@ -25,6 +25,7 @@ const adoptHeartbeat = 30
 // adoptSets are the sets of the node file that the new worker would write.
 type adoptSets struct {
 	ok                 bool
+	file               hostfw.File
 	nodes, sources9443 map[netip.Addr]bool
 	probes, roleProbes []netip.Addr
 	nodeList, sources  []netip.Addr
@@ -244,7 +245,7 @@ func (c *adoptRun) buildSets(nodes []hostfw.Node, enrols []hostfw.Enrolment) (ad
 	if err != nil {
 		return adoptSets{}, false
 	}
-	s := adoptSets{ok: true, nodes: map[netip.Addr]bool{}, sources9443: map[netip.Addr]bool{}, probes: sets.Probes, roleProbes: sets.RoleProbes,
+	s := adoptSets{ok: true, file: file, nodes: map[netip.Addr]bool{}, sources9443: map[netip.Addr]bool{}, probes: sets.Probes, roleProbes: sets.RoleProbes,
 		nodeList: sets.Nodes, sources: sets.Sources9443}
 	for _, a := range sets.Nodes {
 		s.nodes[a], s.sources9443[a] = true, true
@@ -282,6 +283,8 @@ func (c *adoptRun) nodes() {
 		return
 	}
 	c.sets = sets
+	c.r.NodeFile = &sets.file
+	c.r.Gate.Probes, c.r.Gate.RoleProbes = sets.probes, sets.roleProbes
 	pout, err := c.script("hub-peers")
 	if err != nil {
 		c.r.refuse(AdoptNodeDisconnected, "the connections of the node port were not read")
@@ -344,6 +347,7 @@ func (c *adoptRun) firewall() {
 		c.r.refuse(AdoptFirewallInvalid, "the interfaces were not listed")
 		return
 	}
+	c.r.Gate.DockerIfs = ifs
 	text := Render(RenderInput{Host: host, Nodes: c.sets.nodeList, Sources9443: c.sets.sources, Probes: c.sets.probes,
 		RoleProbes: c.sets.roleProbes, Proxy: proxy, DockerIfs: ifs})
 	if _, err := c.env.Run.RunStdin(c.ctx, strings.NewReader(text), "nft", "-c", "-f", "-"); err != nil {

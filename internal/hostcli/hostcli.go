@@ -148,6 +148,8 @@ func commands() map[string]handler {
 		"keys":   runKeys,
 		"root":   runRoot,
 		"rotate": runRotate,
+		// The rotation of a key encryption key (p7-admin-ops 10.10.9; keyops.go); `keys status` and `keys declare-lost` are under keys.
+		"rekey": runRekey,
 		// O10: install (with --check and --restore), firewall apply, restore-closed (the ExecCondition of ctrlz-panel.service), doctor, status.
 		"install":        runInstall,
 		"firewall":       runFirewall,
@@ -198,7 +200,9 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host root install [--yes] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy [--out DIR] | --status | --cutover [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate backup-sign | rotate hub-identity [--yes]")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile small|standard] [--ntp a,b] FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host keys status | keys declare-lost DOMAIN --key-number N")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host rekey DOMAIN [--yes] [--new-key] [--early] [--no-backup] [--new-root] [--end-claim-links]")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile mini|small|standard] [--ntp a,b] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host admin reset-password|reset-totp|unlock --user NAME | admin sms pending|confirm PROVIDER --hint H --fingerprint F|discard PROVIDER")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|clickhouse|nightly | status | verify | init | recipients | keygen | pull")
@@ -206,7 +210,8 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | rollback [--yes]")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt check FILE | adopt prepare FILE [--accept-drift SHA256]")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt check FILE | adopt prepare FILE [--accept-drift SHA256] | adopt start FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt status [--wait] | adopt back [--dry-run] | adopt cleanup")
 	return ExitUsage
 }
 

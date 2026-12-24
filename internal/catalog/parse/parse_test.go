@@ -101,11 +101,12 @@ func TestDomainsMalformedLinesAreCountedNotFatal(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, got, []string{"good.example", "under_score.example"})
-	if st.Bad != 7 || st.Lines != 9 {
+	// The bare address is no bad line: it is dropped and counted on its own. The bracketed one is no address line.
+	if st.Bad != 6 || st.Lines != 9 || st.Drops[DropAddress] != 1 {
 		t.Fatalf("stats %+v", st)
 	}
 	if !st.ParseFails() {
-		t.Fatal("7 of 9 lines is a parse failure under 6.3")
+		t.Fatal("6 of the 8 lines that are no address is a parse failure under 6.3")
 	}
 }
 
@@ -465,9 +466,13 @@ func TestAdblockExceptionSpellings(t *testing.T) {
 func TestAdblockUnreadableExceptionFailsTheSource(t *testing.T) {
 	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
 	for name, exc := range map[string]string{
-		"a wildcard inside the name":             "@@||ads*.example.com^",
+		"a wildcard over a top-level domain":     "@@||ads*.com^",
+		"a wildcard at the end of the name":      "@@||ads.example.*^",
+		"a wildcard and no end":                  "@@||ads*.example.com",
+		"a wildcard beside a byte no name holds": "@@||ads*.example.com/path^",
 		"a regular expression":                   "@@/ads[0-9]+/",
-		"no bar at all":                          "@@example.com^",
+		"no bar and no end":                      "@@example.com",
+		"no bar over a top-level domain":         "@@.com^",
 		"a name that is not valid":               "@@||bad name.example.com^",
 		"a port":                                 "@@||a.example.com:8080^",
 		"no separator (a prefix match upstream)": "@@||a.example.com",

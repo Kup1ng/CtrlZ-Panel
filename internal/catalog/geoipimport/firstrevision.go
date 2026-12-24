@@ -32,9 +32,17 @@ type FirstRevision struct {
 	// Refused is "kind/reason" (closed words) of a structural failure, or the code of a file that could not be staged; empty when
 	// the set passes.
 	Refused string
-	// KnownMismatch are the addresses of the compiled list of 10.1 that the Country file places elsewhere. They are this
-	// repository's own constants, so printing them says nothing about the file's content, and they are what a `known` refusal needs.
-	KnownMismatch []netip.Addr
+	// KnownMismatch are the addresses of the compiled list of 10.1 that the Country file places elsewhere, whether that refuses the
+	// set or is within the bounds. Address and expected country are this repository's own constants, and the found one is a closed
+	// word, so printing them says next to nothing of the file's content; they are what a `known` refusal needs.
+	KnownMismatch []KnownMismatch
+}
+
+// KnownMismatch is one address of the compiled list that the Country file answers otherwise.
+type KnownMismatch struct {
+	Addr netip.Addr
+	// Want is the list's country. Got is the file's: two capital letters, "none" where it gives none, "other" for anything else.
+	Want, Got string
 }
 
 // JudgeFirst judges the files of the entry e, read from files (the directory the fetch function wrote). work is an empty directory
@@ -81,11 +89,11 @@ func JudgeFirst(ctx context.Context, reg *source.Registry, files fs.FS, e fetche
 	if err != nil {
 		return out, err
 	}
+	for _, m := range v.wrong {
+		out.KnownMismatch = append(out.KnownMismatch, KnownMismatch{Addr: m.Addr, Want: m.Want, Got: foundCountry(m.Got)})
+	}
 	if v.refused != nil {
 		out.Refused = string(v.refused.Kind) + "/" + string(v.refused.Reason)
-		if v.refused.Reason == geoip.ReasonKnown {
-			out.KnownMismatch = knownMismatch(work, set[geoip.KindCountry].tmp, now)
-		}
 		return out, nil
 	}
 	c := v.counts
@@ -94,24 +102,13 @@ func JudgeFirst(ctx context.Context, reg *source.Registry, files fs.FS, e fetche
 	return out, nil
 }
 
-// knownMismatch lists every address of 10.1 the staged Country file answers otherwise. The check itself stops at the first; a
-// person who fixes the compiled list after the first real file needs them all at once. A file that cannot be opened gives none.
-func knownMismatch(dir, name string, now time.Time) []netip.Addr {
-	m, err := geoip.OpenChecked(dir, name, geoip.KindCountry, geoip.CheckParams{Now: now})
-	if err != nil {
-		return nil
+// foundCountry keeps what a file answered to a closed form.
+func foundCountry(code string) string {
+	switch {
+	case code == "":
+		return "none"
+	case len(code) == 2 && code[0] >= 'A' && code[0] <= 'Z' && code[1] >= 'A' && code[1] <= 'Z':
+		return code
 	}
-	defer func() { _ = m.Close() }()
-	var out []netip.Addr
-	for _, k := range geoip.Known() {
-		var code string
-		if res := m.Reader.Lookup(k.Addr); res.Found() {
-			// The same field the checked record of 10.1 reads.
-			_ = res.DecodePath(&code, "country", "iso_code")
-		}
-		if code != k.Country {
-			out = append(out, k.Addr)
-		}
-	}
-	return out
+	return "other"
 }

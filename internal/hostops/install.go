@@ -48,7 +48,7 @@ type InstallConfig struct {
 	HubHosts  []string
 	PanelHost string
 	AdminHost string
-	Profile   string // small, standard or "" (chosen from the memory)
+	Profile   string // mini, small, standard or "" (chosen from the memory: hostcheck.ChooseProfile)
 	NTP       []string
 	CheckOnly bool
 	Restore   bool
@@ -191,6 +191,8 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 		return InstallFailed
 	}
 	facts.Restore = cfg.Restore
+	facts.Profile = cfg.Profile
+	facts.KeptProfile = keptProfile(filepath.Join(p.Etc, "compose.env"))
 	sum := sha256.Sum256(rootBytes)
 	facts.RootHashMismatch = !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(cfg.RootHash))
 	root, rerr := trust.DecodeRoot(rootBytes)
@@ -801,7 +803,11 @@ func (s *installRun) dirsAndEnv(ctx context.Context, host HostFile) error {
 	}
 	envPath := filepath.Join(p.Etc, "compose.env")
 	if cur, err := os.ReadFile(envPath); err == nil {
-		// An existing file keeps what an operator wrote; only the lines the install owns are set.
+		// An existing file keeps what an operator wrote; only the lines the install owns are set. Its profile stays with it, so a
+		// --profile that asks for another one is said to have no effect and not silently dropped.
+		if kept := keptProfile(envPath); s.cfg.Profile != "" && kept != "" && kept != s.cfg.Profile {
+			env.say("install: compose.env exists and keeps its profile %s; --profile %s is not applied", kept, s.cfg.Profile)
+		}
 		text = string(cur)
 		lines := s.envLines(host)
 		text, _ = ReplaceEnvLines(text, lines)
@@ -850,15 +856,14 @@ func (s *installRun) composeEnv(host HostFile) (string, error) {
 	if err != nil {
 		return "", errors.New("the release has no deploy/compose/.env.example")
 	}
-	profile := s.cfg.Profile
+	// A compose.env that is there keeps its own profile (dirsAndEnv keeps the file, and the text built here is not used). A new one
+	// takes the profile the memory allows, or a smaller one that --profile names; step 1 has refused the rest already.
+	profile := keptProfile(filepath.Join(p.Etc, "compose.env"))
 	if profile == "" {
-		profile = "small"
-		if s.env.MemKiB >= 12582912 { // 12 GB in kB: the threshold of select-profile.sh
-			profile = "standard"
+		var refusal *hostcheck.Refusal
+		if profile, refusal = hostcheck.ChooseProfile(s.cfg.Profile, s.env.MemKiB); refusal != nil {
+			return "", refusal
 		}
-	}
-	if profile != "small" && profile != "standard" {
-		return "", errors.New("--profile is small or standard")
 	}
 	pf, err := os.ReadFile(filepath.Join(dir, "profiles", profile+".env"))
 	if err != nil {

@@ -164,6 +164,13 @@ for name in $LEFTOVER_SECRETS; do
   chmod 0444 "$tree/secrets/$name"
 done
 fill "$layer/compose.env" "$compose_dir/.env" 0600
+# Some hosted runners hold 127.0.0.2:443 with a process of their own (outbound-proxy), and then 0.0.0.0:443 cannot be published
+# (run 51633492234). On such a runner, and only there, the stack publishes 443 on 127.0.0.1 alone, which is where this script and
+# the lab ask for the pages; 80 and 9443 stay as on the server, so a probe from outside still has an open port to find closed.
+if ss -Hltn 'sport = :443' | awk '$4 !~ /^(0\.0\.0\.0|\*|\[::\]|127\.0\.0\.1):443$/ { found = 1 } END { exit !found }'; then
+  echo "old-layout: this runner holds 443 on an address of its own, so 443 is published on 127.0.0.1 only"
+  sed -i 's/^CTRLZ_HTTPS_PORT=443$/CTRLZ_HTTPS_PORT=127.0.0.1:443/' "$compose_dir/.env"
+fi
 [ -e "$compose_dir/.env.domain-apply.lock" ] || ( umask 077; : > "$compose_dir/.env.domain-apply.lock" )
 
 # The host directories of the old stack (p6-ops 3.3).
@@ -314,12 +321,20 @@ done
 failed=0
 ok() { echo "ok $1"; }
 bad() { echo "FAIL $1: $2"; failed=1; }
-# check NAME WHAT_IS_WRONG COMMAND...
+# note TEXT: a line of the log from inside a check, whose own output goes nowhere.
+exec 3>&1
+note() { echo "note $*" >&3; }
+# check NAME WHAT_IS_WRONG COMMAND... A failed check shows the last lines of what its commands said as errors, not what they printed.
 check() {
   check_name=$1
   check_wrong=$2
   shift 2
-  if "$@" >/dev/null 2>&1; then ok "$check_name"; else bad "$check_name" "$check_wrong"; fi
+  if "$@" >/dev/null 2>"$state/check.err"; then
+    ok "$check_name"
+  else
+    bad "$check_name" "$check_wrong"
+    tail -n 15 "$state/check.err" | cut -c1-300 | sed 's/^/  | /'
+  fi
 }
 sha_is() { [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$2" ]; }
 tree_is_the_servers() {
@@ -482,7 +497,14 @@ check adopt-hub-pin "the verb hub-pin does not give the pin of hub_tls_key" adop
 # rehearsal. Its database runs this repository's first-start hook and repair files, its one-off the old panel image, so the mounts,
 # the limits, the socket and the two pipes are proved; what the release's own migrate does is asked by the unit tests of the migrations.
 adopt_do() { sh "$repo/internal/hostops/adoptscript/host-adopt.sh" "$@"; }
-adopt_keep_images() { adopt_do keep-images | grep -q '^postgres|sha256:' && docker image inspect ctrlz/postgres:pre-adopt; }
+# Its output is taken whole first: a `grep -q` on the pipe leaves at its first match, the verb then dies on its next line, and the
+# images it had not reached stay without the tag (runs 51640442618 and 51645029395).
+adopt_keep_images() {
+  kept=$(adopt_do keep-images) || return 1
+  for service in $services; do
+    printf '%s\n' "$kept" | grep -q "^$service|sha256:" && docker image inspect "ctrlz/$service:pre-adopt" || return 1
+  done
+}
 adopt_scratch() {
   image=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q postgres)") &&
     adopt_do scratch-db "$1" "$image" "$repo"
@@ -504,7 +526,7 @@ adopt_gone() {
   adopt_do scratch-remove && [ ! -e /run/ctrlz-adopt-scratch ] && [ -z "$(docker ps -aq --filter name=ctrlz-adopt-scratch)" ] &&
     ! docker volume inspect ctrlz-adopt-scratch && running postgres
 }
-check adopt-keep-images "the running images are not tagged pre-adopt" adopt_keep_images
+check adopt-keep-images "an image of a running service is not tagged pre-adopt" adopt_keep_images
 check adopt-scratch-clean "an empty scratch database is not made and migrated" adopt_clean
 check adopt-scratch-copy "the live database is not copied to the scratch with its counts, repaired, migrated and dumped" adopt_copy
 check adopt-scratch-remove "the scratch leaves a container, a volume or its directory, or the panel's database stopped" adopt_gone
@@ -572,6 +594,135 @@ acme_check() {
 acme_check acme-timer "the renew units are not enabled, or the timer is off or could fire" acme_timer
 acme_check acme-old-layout "a run does not read this tree as the old layout with its three hosts" acme_reads_the_old_layout
 acme_check acme-recover "--recover did not start the stopped caddy and drop the marker" acme_recovers
+
+# The verbs of the window that take the old stack down (6.3 steps 4 and 5), run last: what a stub cannot say is that these
+# services stop within their grace, that PostgreSQL ends with 0 and pg_controldata says so, and that the old stack comes up again
+# on the directories set aside and put back, as the way back does.
+places='pgdata valkey_api_data valkey_admin_data caddy_data caddy_config hub_public api_spool artifacts'
+place() {
+  point=$(docker volume inspect --format '{{.Mountpoint}}' "ctrlz_$1") || return 1
+  [ "$1" != pgdata ] || point="$point/18/docker"
+  echo "$point"
+}
+stores_alone() {
+  for service in postgres clickhouse valkey-api valkey-admin; do running "$service" || return 1; done
+  for service in caddy api admin hub worker web-panel web-admin; do ! running "$service" || return 1; done
+}
+# The verb prints no line at all for an empty log, which this seed leaves: the head of a log with rows has its own form.
+audit_head() {
+  head=$(adopt_do audit-head) || return 1
+  [ -z "$head" ] || printf '%s\n' "$head" | grep -Eqx '[0-9]+\|[0-9a-f]+'
+}
+adopt_window_stop() {
+  adopt_do stop-writers && stores_alone && window_counts=$(adopt_do counts) &&
+    [ "$window_counts" = "$(printf '%s\n' "$count_rows" | pg)" ] && audit_head &&
+    adopt_do schema-dump | grep -q '^CREATE TABLE ctrlz.tenants ' && adopt_do schema-roles | grep -qx 'CREATE ROLE ctrlz_tenant;'
+}
+adopt_window_down() {
+  adopt_do down && [ -z "$(docker ps -aq --filter label=com.docker.compose.project=ctrlz)" ] &&
+    adopt_do pg-shutdown ctrlz/postgres:pre-adopt
+}
+# The plain files of a directory with their hashes; a socket or a FIFO left in a spool is not opened.
+files_of() { (cd "$1" && find . -type f -exec sha256sum {} + | sort -k 2); }
+adopt_window_aside() {
+  for name in $places; do
+    point=$(place "$name") && adopt_do set-aside "$name" && [ -d "$point" ] && [ -d "$point.pre-adopt" ] &&
+      [ "$(files_of "$point.pre-adopt")" = "$(files_of "$point")" ] || return 1
+  done
+}
+# The originals go back under their names whatever failed above, so that the stack of the next run is the old one.
+adopt_window_back() {
+  for name in $places; do
+    point=$(place "$name") || return 1
+    [ -d "$point.pre-adopt" ] || continue
+    rm -rf -- "$point" && mv -- "$point.pre-adopt" "$point" || return 1
+  done
+  docker compose up -d --no-build || return 1
+  waited=0
+  until stack_is_up; do
+    [ "$waited" -lt 600 ] || return 1
+    sleep 5
+    waited=$((waited + 5))
+  done
+  [ "$(printf '%s\n' "$count_rows" | pg)" = "$window_counts" ] && page "$(value PANEL_HOST)"
+}
+window_counts=
+check adopt-window-stop "stop-writers does not leave the four stores alone, or the reads of the window do not answer" adopt_window_stop
+check adopt-window-down "the old stack does not go down with PostgreSQL ended cleanly" adopt_window_down
+check adopt-window-aside "a volume is not set aside with a whole copy under its name" adopt_window_aside
+check adopt-window-back "the old stack does not come up on the originals put back" adopt_window_back
+
+# The verbs of the way back (10) against a real docker. The volumes are set aside again and two stores are started on the copies,
+# which stand for the new stack: a stub cannot say that new-down leaves nothing of the project, that the originals come back under
+# their volumes, or that `up` from the old tree's own Compose file and .env gives the old stack with no build and no pull.
+adopt_back_new_down() {
+  adopt_do stop-writers && adopt_do down && adopt_window_aside && docker compose up -d --no-build postgres valkey-api &&
+    adopt_do new-down && [ -z "$(docker ps -aq --filter label=com.docker.compose.project=ctrlz)" ] &&
+    [ -z "$(docker network ls -q --filter label=com.docker.compose.project=ctrlz)" ]
+}
+# Each copy is marked, so that the original is what answers afterwards; one place goes by pre-remove, as `cleanup` takes it.
+adopt_back_volumes() {
+  [ "$(adopt_do pre-list | wc -l)" -eq 8 ] && [ "$(adopt_do pre-list whole | wc -l)" -eq 8 ] || return 1
+  for name in $places; do
+    point=$(place "$name") && : > "$point/adoptlab-copy" || return 1
+    if [ "$name" = artifacts ]; then
+      adopt_do pre-remove "$name" && [ -e "$point/adoptlab-copy" ] && rm -f "$point/adoptlab-copy" || return 1
+    else
+      adopt_do put-back "$name" && [ ! -e "$point/adoptlab-copy" ] && adopt_do put-back "$name" || return 1
+    fi
+    [ ! -e "$point.pre-adopt" ] || return 1
+  done
+  adopt_do pre-list whole > /dev/null && [ -z "$(adopt_do pre-list)" ]
+}
+# The tag the old file names is taken away, as a prune or a build would. The steps are taken as the tool takes them (oldUp and
+# oldHealth of internal/hostops/adoptrevert.go): it goes on when the stores were not waited for, and asks for readiness again and
+# again, since a service that is healthy may not be ready yet.
+adopt_back_up() {
+  docker rmi ctrlz/panel:dev || return 1
+  adopt_do old-data "$compose_dir" || note "adopt-back-up: old-data did not end well, which the tool goes on from"
+  adopt_do old-up "$compose_dir" || return 1
+  waited=0
+  until stack_is_up; do
+    [ "$waited" -lt 600 ] || return 1
+    sleep 5
+    waited=$((waited + 5))
+  done
+  waited=0
+  until adopt_do old-ready; do
+    [ "$waited" -lt 120 ] || return 1
+    sleep 5
+    waited=$((waited + 5))
+  done
+  [ "$waited" = 0 ] || note "adopt-back-up: the old panel was ready $waited s after it was healthy"
+  adopt_do old-health | grep -qx 'postgres running healthy 0' &&
+    [ "$(printf '%s\n' "$count_rows" | pg)" = "$window_counts" ] && page "$(value PANEL_HOST)"
+}
+# 10 step 7: a view that a run cut in migrate-analytics left dropped is made again, against the old ClickHouse with its migrator's
+# file password. The views go back to the old ones at the end, since the script runs twice.
+adopt_back_views() {
+  m="$repo/migrations/clickhouse/0004_p8_split_rollups.sql"
+  echo 'DROP VIEW ctrlz.mv_domain' | ch || return 1
+  rc=0
+  [ "$(sed -n '/^-- +goose Up$/,/^-- +goose Down$/p' "$m" | adopt_do old-views)" = made ] || rc=1
+  [ "$(echo "SHOW TABLES FROM ctrlz LIKE 'mv%'" | ch | grep -c '^mv_')" = 5 ] || rc=1
+  sed -n '/^-- +goose Down$/,$p' "$m" | ch || return 1
+  return "$rc"
+}
+# 10 step 3: with the tables as the release's firewall leaves them, the old unit loads its own again, and what nft then prints is
+# read by the pattern of the tool.
+adopt_back_firewall() {
+  nft delete table inet ctrlz && nft delete table inet ctrlz_panel && nft add table inet ctrlz_panel &&
+    systemctl reenable ctrlz-firewall.service && systemctl restart ctrlz-firewall.service || return 1
+  for table in ctrlz ctrlz_panel; do
+    listing=$(nft list chain inet "$table" input) && echo "$listing" | grep -q 'policy drop;' &&
+      echo "$listing" | grep -Eq 'tcp dport[^;]*[^0-9]22([^0-9]|$)' || return 1
+  done
+}
+check adopt-back-new-down "new-down leaves a container or a network of the project" adopt_back_new_down
+check adopt-back-volumes "the originals do not come back under their volumes, or a copy stays" adopt_back_volumes
+check adopt-back-up "the old stack does not come up from its own Compose file on its own data" adopt_back_up
+check adopt-back-views "a view of ClickHouse that is missing is not made again" adopt_back_views
+check adopt-back-firewall "the old firewall unit does not load tables that let SSH in and drop the rest" adopt_back_firewall
 
 if [ "$failed" -ne 0 ]; then die "the old layout is not as the live server runs it"; fi
 say "the old layout of $commit is up"

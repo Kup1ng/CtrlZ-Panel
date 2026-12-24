@@ -268,7 +268,7 @@ func usageTo(w io.Writer) {
   reset-totp --user X --out-file PATH          reset-password, and forget the authenticator
                                                (the password goes to PATH, mode 0600, and PATH is printed)
   unlock --user X                              clear that admin's login throttle
-  keys status <domain>                         count stored ciphertext by key number, and how many open
+  keys status <domain> [--counts]              count stored ciphertext by key number, and how many open
   keys declare-lost <domain> --key-number N --yes   record the loss (user_totp seeds are then cleared by "ctrlz declare-lost" in the tools container)
   rekey <domain>                               re-encrypt admin_totp or sms_cred under the newest key
   audit-note <key.rotated|key.declared_lost> --domain D --key-number N

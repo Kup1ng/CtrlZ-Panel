@@ -17,6 +17,10 @@
 # Values are never printed: a failure names the sink, not the secret.
 #
 #   scripts/compose-smoke.sh
+#
+# CTRLZ_SMOKE_PROFILE is the Compose profile the stack runs with (mini, small or standard). Unset, it is mini under CTRLZ_CI and
+# small otherwise (the block "profile choice" below says why). The two web containers are the busybox placeholder here, so the
+# memory limit and the heap bound of the web services are not judged by this run.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here"
@@ -25,6 +29,15 @@ project="${CTRLZ_SMOKE_PROJECT:-ctrlzsmoke}"
 http_port="${CTRLZ_SMOKE_HTTP_PORT:-18080}"
 https_port="${CTRLZ_SMOKE_HTTPS_PORT:-18443}"
 image="${CTRLZ_IMAGE:-ctrlz/panel:dev}"
+# --- profile choice begin (internal/lint TestComposeSmokeRunsMiniUnderCI runs this block alone)
+# Under CTRLZ_CI a run that names no profile takes mini. It is then the one run that starts the whole stack with mini's limits and
+# settings on real services, so a value that a service refuses, or cannot start under, shows here and not when a lost panel of 6 GB
+# is rebuilt. small, the values of the Compose file, is started by compose-restore-e2e.sh and compose-upgrade-smoke.sh, which both
+# take profiles/small.env. A developer's own run takes small.
+default_profile=small
+[ -z "${CTRLZ_CI:-}" ] || default_profile=mini
+profile="${CTRLZ_SMOKE_PROFILE:-$default_profile}"
+# --- profile choice end
 fail() { echo "compose-smoke: $*" >&2; exit 1; }
 # A one-off ctrlz-admin run that failed names its reason on stderr, which is kept in a file and was shown nowhere: run
 # 49864511316 ended with "bootstrap failed" and no cause, and nothing could tell a code defect from a Docker hiccup. The tail is
@@ -41,6 +54,7 @@ show_pg() {
   dc logs --no-color --no-log-prefix --tail 400 postgres 2>/dev/null | tr -d '\r' | grep -E 'FATAL|terminating|shutdown|server process|recovery|ready to accept|watchdog' | tail -n 20 | sed -E 's/[A-Z2-7]{24}/<masked>/g' | cut -c1-300 | sed 's/^/  pg: /' >&2 || true
 }
 
+case "$profile" in mini|small|standard) ;; *) fail "CTRLZ_SMOKE_PROFILE is mini, small or standard" ;; esac
 docker image inspect "$image" >/dev/null 2>&1 || fail "image $image not found; build it first (docker build -f deploy/docker/Dockerfile -t $image .)"
 
 # The Go CI has no token and no CDN, so it cannot build the web images (deploy/docker/web.Dockerfile). The two web
@@ -65,7 +79,7 @@ chmod 0777 "$out"   # the container runs as 65532 and writes the --out-file here
 envfile="$work/env"
 {
   grep -v '^#' deploy/compose/.env.example | grep -v '^$' | grep -v '^CTRLZ_HTTP_PORT\|^CTRLZ_HTTPS_PORT\|^CTRLZ_IMAGE'
-  grep -v '^#' deploy/compose/profiles/small.env | grep -v '^$'
+  grep -v '^#' "deploy/compose/profiles/$profile.env" | grep -v '^$'
   echo "CTRLZ_IMAGE=$image"
   echo "CTRLZ_WEB_PANEL_IMAGE=$bb"
   echo "CTRLZ_WEB_ADMIN_IMAGE=$bb"
@@ -78,7 +92,9 @@ envfile="$work/env"
 
 dc() { docker compose -p "$project" -f deploy/compose/docker-compose.yml -f deploy/compose/ci-placeholder.yml --env-file "$(host_path "$envfile")" "$@"; }
 
+events_pid=""
 cleanup() {
+  [ -z "$events_pid" ] || kill "$events_pid" >/dev/null 2>&1 || true
   docker rm -f "${project}-bootstrap" "${project}-reset" "${project}-tty" "${project}-tty-init" "${project}-unlock" >/dev/null 2>&1 || true
   dc down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -90,10 +106,25 @@ for f in kek_root kek_user_totp kek_admin_totp kek_sms_cred kek_otp_delivery kek
   [ -s "$secrets/$f" ] || fail "gen-secrets did not make $f"
 done
 
+# A stack in the middle of a rotation of the spool key: the hub then holds two private keys, and the canary below looks for both
+# (p5-analytics 11.2 A5). spool_key_prev is empty in a fresh install, so without this nothing would ever search for it.
+sh scripts/rotate-spool-key.sh --dir "$secrets" --no-restart >/dev/null || fail "rotate-spool-key failed"
+[ -s "$secrets/spool_key_prev" ] || fail "the rotation left no previous spool key to look for"
+
 # The host directories the worker writes, made as an install makes them (scripts/compose-host-dirs.sh says why).
 sh scripts/compose-host-dirs.sh >/dev/null 2>&1 || fail "could not make the host directories under /srv/ctrlz"
 
-echo "compose-smoke: starting the stack"
+# The container events of the whole run are read as they happen, for the check for kills at a memory limit at the end. The state of
+# a container cannot say it: the services have restart: unless-stopped, and Docker clears State.OOMKilled when a container starts
+# again, so a service that was killed at its limit and came back reads false (this is how web-panel failed on a test server, 8
+# restarts at 128m). A replay with `docker events --until` at the end would not do either: the daemon keeps the last 256 events, and
+# the health checks of this stack fill that soon. The start events are asked for too, so that a listener that saw nothing is told
+# from a quiet one. --since closes the gap between this line and the moment the listener is subscribed.
+docker events --since "$(date +%s)" --filter type=container --filter event=oom --filter event=start \
+  --filter "label=com.docker.compose.project=$project" --format '{{.Action}} {{.Actor.Attributes.name}}' >"$work/events" 2>/dev/null &
+events_pid=$!
+
+echo "compose-smoke: starting the stack with the profile $profile"
 # stderr goes to a file and its tail is shown on failure: compose reports a failed pull, a refused port or a
 # dependency that exited there and nowhere else, and when nothing had started yet `dc logs` is empty (run
 # 47022308732 failed with no text at all). Compose prints names, states and daemon errors, not the values of
@@ -402,8 +433,9 @@ export CTRLZ_CANARY_CONSUMERS="$consumers"
 # yet; the day one does, the entry goes and the check requires that container's log. policy_key_pub and catalog_key_pub are public files
 # that the offline machine reads (`ctrlz root init` for the first, the root of the catalog role for the second), never a service. web_intake_key is
 # read by domain-apply alone, a service of the `tools` profile, which `dc config` leaves out and this smoke does
-# not start; if the smoke starts that profile, the entry goes with it.
-export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub catalog_key_pub web_intake_key"
+# not start; if the smoke starts that profile, the entry goes with it. spool_key_prev.at is no secret but the date of the rotation above,
+# which scripts/rotate-spool-key.sh reads on the host.
+export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub catalog_key_pub web_intake_key spool_key_prev.at"
 sh scripts/secret-canary.sh "$secrets" "$logs" "$work/rows" "$work/refused" "$work/exec.out" "$work/bootstrap.stdout" "$work/reset.stdout" "$work/bootstrap.stderr" "$work/reset.stderr" || fail "a secret of the stack is in a log, a row or an output (named above)"
 for pw in "$pw1" "$pw2"; do
   grep -qF -- "$pw" "$logs" && fail "a one-time password is in a docker log"
@@ -494,4 +526,19 @@ for host in panel.localhost admin.localhost verify.localhost; do
     sleep 1
   done
 done
+
+# --- oom check begin (internal/lint TestComposeSmokeFailsForAKillAtAMemoryLimit runs this block alone)
+# No container was killed at its memory limit, at any moment of the run: the ceilings of the profile under test start the whole
+# stack and hold what this run asked of it (an idle stack with one admin; it is not a load test). The events are what finds a
+# service that was killed and started again; the state of each container is asked too, for one that is still dead.
+kill -0 "$events_pid" 2>/dev/null || fail "the listener for container events stopped: a kill at a memory limit would have gone unseen"
+sleep 2 # the daemon sends an event a moment after what caused it
+kill "$events_pid" 2>/dev/null || true
+grep -q '^start ' "$work/events" || fail "the listener saw no container start: the check for kills at a memory limit would prove nothing"
+killed=$(sed -n 's/^oom //p' "$work/events" | sort -u | tr '\n' ' ')
+[ -z "$killed" ] || fail "a container was killed at its memory limit: $killed"
+for cid in $(dc ps -a -q); do
+  [ "$(docker inspect --format '{{.State.OOMKilled}}' "$cid")" = false ] || fail "a container was killed at its memory limit: $(docker inspect --format '{{.Name}}' "$cid")"
+done
+# --- oom check end
 echo "compose-smoke: ok"

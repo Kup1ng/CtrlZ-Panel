@@ -764,11 +764,15 @@ func chMiB(t *testing.T, env map[string]string, key string) int {
 }
 
 // TestClickHouseMemoryAddsUp is the sizes test of 6.3: the second numbers of the table (what each user may
-// hold at once), the caches, the server itself and the merge limit stay under the server's ceiling, in both
-// profiles, and the numbers the Compose file defaults to are the small profile's.
+// hold at once), the caches, the server itself and the merge limit stay under the server's ceiling, in every
+// profile, the ceiling stays under ClickHouse's own 0.9 of the container, and the numbers the Compose file
+// defaults to are the small profile's.
+//
+// Mutations: a limit of a profile raised past its column; a ceiling raised past 0.9 of MEM_CLICKHOUSE.
 func TestClickHouseMemoryAddsUp(t *testing.T) {
 	dir := filepath.Join(repoRoot(t), "deploy", "compose", "profiles")
 	small, std := readEnv(t, filepath.Join(dir, "small.env")), readEnv(t, filepath.Join(dir, "standard.env"))
+	mini := readEnv(t, filepath.Join(dir, "mini.env"))
 	// "The server itself" row of 6.3: what ClickHouse needs with no query running.
 	for _, c := range []struct {
 		name       string
@@ -777,6 +781,7 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 		wantSum    int
 		wantCaches int
 	}{
+		{"mini", mini, 150, 1058, 96},
 		{"small", small, 150, 1842, 192},
 		{"standard", std, 250, 5612, 512},
 	} {
@@ -796,7 +801,7 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 		env     map[string]string
 		sum     int
 		ceiling int
-	}{{"small", small, 1842, 1907}, {"standard", std, 5612, 5722}} {
+	}{{"mini", mini, 1058, 1075}, {"small", small, 1842, 1907}, {"standard", std, 5612, 5722}} {
 		b, err := strconv.ParseInt(c.env["CH_MAX_SERVER_MEMORY_USAGE"], 10, 64)
 		if err != nil {
 			t.Fatal(err)
@@ -807,8 +812,10 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 		if c.sum*(1<<20) > int(b) {
 			t.Errorf("%s: %d MiB of limits do not fit under the ceiling of %d MiB", c.name, c.sum, b>>20)
 		}
-		if mem := mib(t, c.env["MEM_CLICKHOUSE"]); mem*(1<<20) <= int(b) {
-			t.Errorf("%s: the container limit %d MiB is not above the server ceiling %d MiB", c.name, mem, b>>20)
+		// ClickHouse caps its own ceiling at max_server_memory_usage_to_ram_ratio (0.9) of the container, so a ceiling over that is
+		// not the one the server runs under.
+		if mem := mib(t, c.env["MEM_CLICKHOUSE"]); int64(mem)<<20*9/10 < b {
+			t.Errorf("%s: the server ceiling %d MiB is over 0.9 of the container limit %d MiB", c.name, b>>20, mem)
 		}
 		// One query is half of the spill point twice, and the spill point is half of one query.
 		if q, s := chMiB(t, c.env, "CH_QUERY_MAX_MEMORY"), chMiB(t, c.env, "CH_QUERY_SPILL_BYTES"); q != 2*s {
@@ -819,10 +826,10 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 			t.Errorf("%s: one query may write %d MiB of temporary files, more than its user's %d", c.name, q, u)
 		}
 	}
-	if small["CH_API_MAX_THREADS"] != "2" || std["CH_API_MAX_THREADS"] != "4" {
-		t.Errorf("max_threads is %s and %s, 6.3 says 2 (small) and 4", small["CH_API_MAX_THREADS"], std["CH_API_MAX_THREADS"])
+	if mini["CH_API_MAX_THREADS"] != "2" || small["CH_API_MAX_THREADS"] != "2" || std["CH_API_MAX_THREADS"] != "4" {
+		t.Errorf("max_threads is %s, %s and %s, 6.3 says 2 (mini and small) and 4", mini["CH_API_MAX_THREADS"], small["CH_API_MAX_THREADS"], std["CH_API_MAX_THREADS"])
 	}
-	// Every number the Compose file reads is in both profiles, and its default is the small profile's.
+	// Every number the Compose file reads is in every profile, and its default is the small profile's.
 	ch := loadCompose(t).Services["clickhouse"]
 	seen := 0
 	for k, v := range ch.Environment {
@@ -840,6 +847,9 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 		}
 		if _, ok := std[k]; !ok {
 			t.Errorf("standard.env lacks %s", k)
+		}
+		if _, ok := mini[k]; !ok {
+			t.Errorf("mini.env lacks %s", k)
 		}
 	}
 	if seen != 13 {

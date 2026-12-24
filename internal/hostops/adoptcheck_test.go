@@ -192,11 +192,14 @@ func newAdoptRig(t *testing.T) *adoptRig {
 		"deploy/compose/profiles/small.env":    repoText(t, "deploy/compose/profiles/small.env"),
 		"deploy/compose/profiles/standard.env": repoText(t, "deploy/compose/profiles/standard.env"),
 		"deploy/chrony/panel.conf":             repoText(t, "deploy/chrony/panel.conf"),
+		"deploy/host/ctrlz-acme-renew":         repoText(t, "deploy/host/ctrlz-acme-renew"),
 		"migrations/postgres/bootstrap/x.sql":  "SELECT 1;\n",
 	}
 	h.archive = h.kit.panelArchive(t, h.files)
 
 	writeAt(t, at("opt", "deploy", "compose", ".env"), fill.Replace(repoText(t, layer+"compose.env")))
+	// The old stack is started from this file by the way back; the checks read the release's own.
+	writeAt(t, at("opt", "deploy", "compose", "docker-compose.yml"), "name: ctrlz\n")
 	writeAt(t, at("etc", "firewall.nft"), fill.Replace(repoText(t, layer+"firewall.nft")))
 	writeAt(t, at("trust", "root.json"), string(h.kit.rootBytes))
 	writeAt(t, at("chrony", "chrony.conf"), fill.Replace(repoText(t, layer+"chrony.conf")))
@@ -208,6 +211,7 @@ func newAdoptRig(t *testing.T) *adoptRig {
 		writeAt(t, at("chrony", "nodes.d", e.Name()), fill.Replace(repoText(t, layer+"chrony-nodes.d/"+e.Name())))
 	}
 	writeAt(t, at("proc", "self", "exe"), adoptTool)
+	writeAt(t, at("sbin", "ctrlz-acme-renew"), h.files["deploy/host/ctrlz-acme-renew"])
 	writeAt(t, at("proc", "net", "tcp"), "  sl  local_address rem_address   st\n   0: 00000000:0016 00000000:0000 0A 00000000:00000000\n")
 
 	// The secrets: every name but the one the release adds, with real keys where the check reads one.
@@ -290,7 +294,15 @@ func newAdoptRig(t *testing.T) *adoptRig {
 		Run: h,
 		Paths: AdoptHostPaths{Opt: at("opt"), Etc: at("etc"), Trust: at("trust"), Secrets: at("srv", "secrets"), Srv: at("srv"),
 			Ops: at("ops"), Proc: at("proc"), ChronyConf: at("chrony", "chrony.conf"), ChronyDir: at("chrony", "nodes.d"),
-			DaemonJSON: at("docker", "daemon.json")},
+			DaemonJSON: at("docker", "daemon.json"), RenewScript: at("sbin", "ctrlz-acme-renew")},
+		Host: InstallPaths{
+			Opt: at("opt"), Etc: at("etc"), Srv: at("srv"), Chrony: at("chrony"), DockerEtc: at("docker"),
+			EtcGroup: at("etc-group"), Secrets: at("srv", "secrets"), Trust: at("trust"),
+			HostTool: HostPaths{Tool: at("sbin", "ctrlz"), SystemdDir: at("systemd"), FallbackFile: at("lib", "firewall-fallback.nft"),
+				StateDir: at("var-host"), OpsDir: at("ops")},
+			Firewall:   Paths{StateDir: at("var-host"), NftablesConf: at("etc-nftables.conf")},
+			RootSymlnk: at("etc", "root.json"),
+		},
 		Now:        func() time.Time { return installNow },
 		MemKiB:     5925 << 10,
 		Disk:       func(string) (uint64, uint64, error) { return h.free, 1 << 40, nil },
@@ -485,7 +497,26 @@ func TestAdoptCheckRefuses(t *testing.T) {
 		{AdoptVolumeMissing, "no spool volume", func(_ *testing.T, h *adoptRig) {
 			h.out["volumes"] = strings.Replace(h.out["volumes"], "hub_spool|", "other|", 1)
 		}},
+		{AdoptVolumeMissing, "the directory of the database is a link", func(t *testing.T, h *adoptRig) {
+			point := filepath.Join(h.root, "volumes", "ctrlz_pgdata", "_data")
+			if err := os.Rename(filepath.Join(point, "18"), filepath.Join(point, "real18")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("real18", filepath.Join(point, "18")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{AdoptRenewScript, "the renewal script of an earlier version", func(t *testing.T, h *adoptRig) {
+			writeAt(t, h.env.Paths.RenewScript, "#!/bin/sh\ncd /opt/ctrlz/deploy/compose\n")
+		}},
+		{AdoptRenewScript, "no renewal script", func(t *testing.T, h *adoptRig) { remove(t, h.env.Paths.RenewScript) }},
 		{AdoptSecretMissing, "a database password gone", func(t *testing.T, h *adoptRig) { remove(t, secret(h, "pg_admin_password")) }},
+		{AdoptHostFile, "a host file over its limit", func(t *testing.T, h *adoptRig) {
+			writeAt(t, filepath.Join(filepath.Dir(h.env.Host.HostTool.FallbackFile), "stray.tar"), strings.Repeat("x", adoptFileCap+1))
+		}},
+		{AdoptSecretFile, "a file of the secrets over its limit", func(t *testing.T, h *adoptRig) {
+			writeAt(t, secret(h, "old-backup.tar"), strings.Repeat("x", adoptSecretCap+1))
+		}},
 		{AdoptSecretEmpty, "an empty zone CA key", func(t *testing.T, h *adoptRig) { writeAt(t, secret(h, "zone_ca_key"), "") }},
 		{AdoptSecretFile, "a directory at a name", func(t *testing.T, h *adoptRig) {
 			remove(t, secret(h, "proof_key"))

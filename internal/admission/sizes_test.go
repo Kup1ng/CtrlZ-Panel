@@ -46,7 +46,7 @@ func mib(t *testing.T, s string) int64 {
 // pools before this model were 144 MiB and left out Argon2, which made 266 MiB in a container of 256.
 func TestTheHeavyBudgetFitsTheContainer(t *testing.T) {
 	hash := int64(password.DefaultParams().MemoryKiB) << 10
-	for _, profile := range []string{"small", "standard"} {
+	for _, profile := range []string{"mini", "small", "standard"} {
 		env := envFile(t, "../../deploy/compose/profiles/"+profile+".env")
 		slots, err := strconv.ParseInt(env["CTRLZ_API_ARGON2_CONCURRENCY"], 10, 64)
 		if err != nil {
@@ -66,11 +66,20 @@ func TestTheHeavyBudgetFitsTheContainer(t *testing.T) {
 		ordinary := int64(admission.OrdinaryTotal) * admission.OrdinaryBytes
 		// The analytics turns and streams of 6.2 hold memory as well: the process's turns at AnalyticsBytes and its streams at
 		// StreamBytes (P5 6.2, "220 + 12 + 10 of 256 MiB" in the small profile).
-		turns, streams := int64(admission.AnalyticsProcessTurns), int64(admission.StreamsProcess)
-		if profile == "small" {
-			turns, streams = admission.AnalyticsProcessTurnsSmall, admission.StreamsProcessSmall
+		// The numbers the api of this profile really runs with (app.newAnalyticsPort).
+		c := admission.AnalyticsForProfile(profile)
+		turns, streams := int64(c.ProcessTurns), int64(c.ProcessStreams)
+		if turns == 0 {
+			turns, streams = admission.AnalyticsProcessTurns, admission.StreamsProcess
 		}
 		ordinary += turns*admission.AnalyticsBytes + streams*admission.StreamBytes
+		// ClickHouse's user of the api holds what those turns and 3 exports may use at once (P5 6.3): a profile that admits more
+		// than its ClickHouse holds refuses queries under load.
+		query, err1 := strconv.ParseInt(env["CH_QUERY_MAX_MEMORY"], 10, 64)
+		user, err2 := strconv.ParseInt(env["CH_API_USER_MAX_MEMORY"], 10, 64)
+		if err1 != nil || err2 != nil || (turns+3)*query > user {
+			t.Errorf("%s: %d turns and 3 exports of %d MiB are more than CH_API_USER_MAX_MEMORY of %d MiB", profile, turns, query>>20, user>>20)
+		}
 		if all, mem := sum+ordinary, mib(t, strings.TrimSuffix(env["MEM_API"], "m")+"MiB"); all > mem {
 			t.Errorf("%s: with %d ordinary requests at %d MiB the api may hold %d MiB, the container has %d MiB", profile, admission.OrdinaryTotal, admission.OrdinaryBytes>>20, all>>20, mem>>20)
 		}

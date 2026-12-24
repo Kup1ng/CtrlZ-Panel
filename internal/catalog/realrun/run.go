@@ -20,6 +20,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
@@ -57,6 +58,10 @@ type run struct {
 	accepted map[string]bool
 	// entryCount is the distinct entries of each list that parsed.
 	entryCount map[string]int64
+	// requests are what the fetch functions asked and got, for a source that failed.
+	requests *recorder
+	// explained are the parse failures already reported, by source file, code and line.
+	explained map[string]string
 }
 
 // Run is the second mode: every pinned source is fetched and judged, the tables are built and the counts of 17.7 are printed. A
@@ -77,7 +82,7 @@ func Run(ctx context.Context, c Config) (Summary, error) {
 	// Nothing fetched outlives the run.
 	defer func() { _ = os.RemoveAll(work) }()
 	r := &run{Config: c, now: c.Now(), work: work, revs: newRevisions(), entries: map[string]fetcher.Entry{}, accepted: map[string]bool{},
-		entryCount: map[string]int64{}}
+		entryCount: map[string]int64{}, requests: newRecorder(c.Getter, sources), explained: map[string]string{}}
 	if err := r.fetchAll(ctx); err != nil {
 		return r.sum, err
 	}
@@ -113,7 +118,7 @@ func (r *run) fetchAll(ctx context.Context) error {
 			return fmt.Errorf("realrun: a class directory: %w", err)
 		}
 		start := appclock.Now()
-		err := f.Func(class)(ctx, r.Getter, dir)
+		err := f.Func(class)(ctx, r.requests, dir)
 		seconds := int(appclock.Now().Sub(start).Seconds())
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -162,9 +167,11 @@ func (r *run) source(ctx context.Context, s source.Source) error {
 	switch {
 	case !ran:
 		r.problem(s.ID, "not_run")
+		r.printRequests(s)
 		return nil
 	case e.Result != fetcher.ResultOK:
 		r.problem(s.ID, string(e.Result))
+		r.printRequests(s)
 		return nil
 	}
 	dir := filepath.Join(r.classDir(s.Class), s.Dir())
@@ -227,7 +234,7 @@ func (r *run) list(ctx context.Context, s source.Source, paths []string, text []
 	}
 	if got.Refused != "" {
 		r.problem(s.ID, "refused_"+got.Refused)
-		return nil
+		return r.tryExplain(ctx, s, paths, got.Refused)
 	}
 	r.sum.Sources++
 	result := "ok"
@@ -246,6 +253,16 @@ func (r *run) list(ctx context.Context, s source.Source, paths []string, text []
 	}
 	if got.Lists > 0 {
 		kv = append(kv, "lists", got.Lists)
+	}
+	if got.Addresses > 0 {
+		kv = append(kv, "addresses", got.Addresses)
+	}
+	if got.UnreadExceptions > 0 {
+		kv = append(kv, "exceptions", got.Exceptions, "unread_exceptions", got.UnreadExceptions)
+	}
+	// Said even when it is 0: a run that accepts a list with allow rules must show what its wildcard rules took.
+	if got.Exceptions > 0 {
+		kv = append(kv, "removed_by_pattern", got.PatternRemoved)
 	}
 	if !got.Version.IsZero() {
 		kv = append(kv, "version", stamp(got.Version))
@@ -268,6 +285,14 @@ func (r *run) list(ctx context.Context, s source.Source, paths []string, text []
 	if len(got.Holds) == 0 && licence == "pinned" {
 		r.accepted[s.ID] = true
 	}
+	// A list with many bad lines is read again for their form, held or not: a short list holds up to five before parse_rate. So is
+	// one with allow rules left out, whose form is what a person needs to read them.
+	switch {
+	case parseBadly(got.Bad, got.Lines-got.Addresses):
+		return r.tryExplain(ctx, s, paths, "parse_rate")
+	case got.UnreadExceptions > 0:
+		return r.tryExplain(ctx, s, paths, string(parse.CodeException))
+	}
 	return nil
 }
 
@@ -287,9 +312,7 @@ func (r *run) geoip(ctx context.Context, s source.Source, e fetcher.Entry, licen
 		return err
 	}
 	seconds := int(appclock.Now().Sub(start).Seconds())
-	for _, a := range got.KnownMismatch {
-		r.line("known-mismatch", "addr", a)
-	}
+	r.knownMismatch(got.KnownMismatch)
 	if got.Refused != "" {
 		r.problem(s.ID, "refused_"+got.Refused)
 		return nil
@@ -306,6 +329,26 @@ func (r *run) geoip(ctx context.Context, s source.Source, e fetcher.Entry, licen
 		"country_nodes", got.CountryNodes, "asn_names", got.ASNNames, "ir_ipv4", got.IRv4, "ir_ipv4_expect", within(v4, int64(got.IRv4)),
 		"ir_ipv6_64s", got.IRv6, "ir_ipv6_64s_expect", within(v6, int64(got.IRv6)))
 	return nil
+}
+
+// tryExplain is explain without the power to end the run: what it says is help for a person, and the other sources and the
+// tables are worth more than it. Only the context ends the run.
+func (r *run) tryExplain(ctx context.Context, s source.Source, paths []string, word string) error {
+	if err := r.explain(ctx, s, paths, word); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r.line("explain", "id", s.ID, "result", "failed")
+	}
+	return nil
+}
+
+// knownMismatch prints every address of the compiled list of 10.1 that the Country file places elsewhere. The address and the
+// expected country are this repository's constants; the found one is a country code of the file.
+func (r *run) knownMismatch(list []geoipimport.KnownMismatch) {
+	for _, k := range list {
+		r.line("known-mismatch", "kind", geoip.KindCountry, "check", geoip.ReasonKnown, "addr", k.Addr, "expected", k.Want, "found", k.Got)
+	}
 }
 
 func readLicence(path string) ([]byte, error) {

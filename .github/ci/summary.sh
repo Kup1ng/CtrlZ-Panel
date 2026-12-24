@@ -12,6 +12,11 @@ set -eu
 # make the run red; a skip (judged by the plan's rules below), cancelled and not reported stay red. Empty since T-367 closed with
 # all six cells green (run 51522405070, Plan.md D185): a failed cell is a red run.
 distro_open=""
+# The webstack jobs (step 10 of ci-web.sh, T-401) have never been green. Until each was once, a result of failure is said on
+# the run page and in the table and does not make the run red, and they are due on ci/webstack-<label> and by hand alone
+# (web.sh plan reads this line), so that no landing waits hours for jobs that gate nothing. Cancelled and not reported stay
+# red. The commit that empties the line makes them gate, and due on main and ci/full-* as well.
+webstack_open="T-401"
 # Whether this run is a lane's: the one kind of run that the plan scripts ever leave a job out of (the rule is told in full at the
 # verdict below; a run started by hand is never a lane, CJ2-r3-s-3).
 lane=0
@@ -101,7 +106,7 @@ tab=$(printf '\t')
   fi
   echo "Still owed by the local run (ci/local-only.sh in the workspace runs all of them; the IPv6 one is OPEN until a host with real IPv6 runs it):"
   echo
-  echo "- step 10 of scripts/ci-web.sh, the web stack in Docker (images, Caddy, the offline run): the web jobs here run steps 1 to 9 only, and build with stand-ins for the Dana font and the carried-over Glass rules, which the snapshot does not hold (their own summaries name what that leaves unproved);"
+  echo "- step 10 of scripts/ci-web.sh through Caddy for the viewport, language and theme projects (the webstack jobs run the functional and header cases, the offline smoke set and the stack specs); the web and webstack jobs build with stand-ins for the Dana font and the carried-over Glass rules, which the snapshot does not hold (the web job's own summary names what that leaves unproved);"
   echo "- the workspace mutants and the tests that read the workspace documents (the expected skips listed in the shard summaries);"
   echo "- the equality of the two shared copies (it needs both repositories);"
   echo "- gitleaks over the real history (GitHub holds snapshots only);"
@@ -114,6 +119,16 @@ tab=$(printf '\t')
   esac
   if [ "${WEB_PLAN:-}" = "0" ]; then
     echo "- **the web job**: it did not run, and neither did the browser tests (web-tests), because no path they read differs from the snapshot of main on GitHub (the plan job's log names the count); main's run carries the web verdict for this web tree, and ci/full-<label> runs it again;"
+  fi
+  if [ "${WEBSTACK_PLAN:-}" = "0" ]; then
+    if [ -n "$webstack_open" ]; then
+      echo "- **the webstack jobs** (step 10 of scripts/ci-web.sh, the screens against the real API behind Caddy): while $webstack_open is open they run on ci/webstack-<label> and by hand alone, so this run has no pass of step 10;"
+    else
+      echo "- **the webstack jobs** (step 10 of scripts/ci-web.sh, the screens against the real API behind Caddy): they do not run on a lane branch; main's run and ci/full-<label> run them;"
+    fi
+  fi
+  if [ -n "$webstack_open" ] && { [ "${WEBSTACK_FLOWS_RESULT:-}" = failure ] || [ "${WEBSTACK_FUNCTIONAL_RESULT:-}" = failure ]; }; then
+    echo "- **the webstack jobs**: FAILED (flows: ${WEBSTACK_FLOWS_RESULT:-unknown}, functional: ${WEBSTACK_FUNCTIONAL_RESULT:-unknown}), and not gating while $webstack_open is open. This run has no pass of step 10 through them; read the failed job;"
   fi
   if [ "${DISTRO_RESULT:-}" = failure ] && [ -n "$distro_open" ]; then
     echo "- **the distro job** (the Linux client script on six distributions): FAILED, and not gating while $distro_open is open (Plan.md D161). This run has no pass of the client script; read the failed cells, and $distro_open is not done while they fail;"
@@ -177,7 +192,7 @@ if [ "${DISTRO_INSTALL_PLAN:-}" = lost ] && [ "${DISTRO_INSTALL_RESULT:-}" = ski
   echo "summary: install check, plan word lost: $lost_say"
 fi
 bad=""
-for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" compose-upgrade:"${COMPOSE_UPGRADE_RESULT:-}" compose-restore:"${COMPOSE_RESTORE_RESULT:-}" adopt-old:"${ADOPT_OLD_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" catalog-scale:"${CATALOG_SCALE_RESULT:-}" distro:"${DISTRO_RESULT:-}" distro-install:"${DISTRO_INSTALL_RESULT:-}" helpers:"${HELPERS_RESULT:-}" web:"${WEB_RESULT:-}" web-tests:"${WEB_TESTS_RESULT:-}"; do
+for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" compose-upgrade:"${COMPOSE_UPGRADE_RESULT:-}" compose-restore:"${COMPOSE_RESTORE_RESULT:-}" adopt-old:"${ADOPT_OLD_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" catalog-scale:"${CATALOG_SCALE_RESULT:-}" distro:"${DISTRO_RESULT:-}" distro-install:"${DISTRO_INSTALL_RESULT:-}" helpers:"${HELPERS_RESULT:-}" web:"${WEB_RESULT:-}" web-tests:"${WEB_TESTS_RESULT:-}" webstack-flows:"${WEBSTACK_FLOWS_RESULT:-}" webstack-functional:"${WEBSTACK_FUNCTIONAL_RESULT:-}"; do
   job=${pair%%:*}
   result=${pair#*:}
   [ "$result" = success ] && continue
@@ -185,6 +200,15 @@ for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_R
     echo "::warning title=distro job FAILED, not gating ($distro_open open)::the Linux client script failed on at least one distribution; this run is not made red by it until the lane that closes $distro_open lands (Plan.md D161), and $distro_open is not done while it fails"
     continue
   fi
+  case "$job" in
+    webstack-flows|webstack-functional)
+      if [ "$result" = failure ] && [ -n "$webstack_open" ]; then
+        echo "::warning title=$job FAILED, not gating ($webstack_open open)::step 10 of ci-web.sh failed in this job; the run is not made red by it until the job was green once and webstack_open is emptied"
+        continue
+      fi
+      [ "$result" = skipped ] && [ "${WEBSTACK_PLAN:-}" = "0" ] && { [ "$lane" = 1 ] || [ -n "$webstack_open" ]; } && continue
+      ;;
+  esac
   [ "$job" = mutants ] && [ "$result" = skipped ] && [ "${MUTANT_SHARDS:-}" = "0" ] && continue
   [ "$job" = web ] && [ "$result" = skipped ] && [ "${WEB_PLAN:-}" = "0" ] && [ "$lane" = 1 ] && continue
   [ "$job" = web-tests ] && [ "$result" = skipped ] && [ "$tests_due" = 0 ] && continue
@@ -198,6 +222,7 @@ for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_R
     word=""
     case "$job" in
       web) word="${WEB_PLAN:-}" ;;
+      webstack-flows|webstack-functional) word="${WEBSTACK_PLAN:-}" ;;
       distro) word="${DISTRO_PLAN:-}" ;;
       distro-install) word="${DISTRO_INSTALL_PLAN:-}" ;;
       helpers) word="${HELPERS_PLAN:-}" ;;

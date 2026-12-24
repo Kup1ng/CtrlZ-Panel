@@ -17,16 +17,16 @@ import (
 // It lives beside the choice rule because both sides ask it: `ctrlz domain-apply` installs a certificate of the panel kind
 // for this host, and the admin has to judge the same host to say that the certificate is out of date.
 func ClaimHost(panelHost string) string {
-	if rest, ok := strings.CutPrefix(panelHost, "panel."); ok && !isPublicSuffix(rest) {
+	if rest, ok := strings.CutPrefix(panelHost, "panel."); ok && !IsPublicSuffix(rest) {
 		return "verify." + rest
 	}
 	return "verify." + panelHost
 }
 
-// isPublicSuffix says name is one under which anybody can register, by the list built into golang.org/x/net/publicsuffix. A last label the
+// IsPublicSuffix says name is one under which anybody can register, by the list built into golang.org/x/net/publicsuffix. A last label the
 // list does not know comes back as its own suffix too and is told apart by having no dot: "localhost" is no registry, and the default
 // panel.localhost keeps giving verify.localhost.
-func isPublicSuffix(name string) bool {
+func IsPublicSuffix(name string) bool {
 	suffix, icann := publicsuffix.PublicSuffix(name)
 	return suffix == name && (icann || strings.Contains(name, "."))
 }

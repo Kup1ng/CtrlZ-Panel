@@ -17,6 +17,11 @@ import (
 type FirstRevision struct {
 	// Entries are the distinct entries; Lines, Bad and Bytes are what the parse counted; Lists is the number of lists of an export.
 	Entries, Lines, Bad, Bytes, Lists int64
+	// Addresses are the bare address lines a domain list had, which are dropped; Exceptions the allow rules of an adblock-dns list and
+	// UnreadExceptions those of them left out because they cannot be read.
+	Addresses, Exceptions, UnreadExceptions int64
+	// PatternRemoved are the blocking rules of an adblock-dns list that its wildcard allow rules took out.
+	PatternRemoved int64
 	// Modes are the entries per mode of a source with `expect_modes`.
 	Modes map[string]int64
 	// Version and Modified are the dates of the header, zero when the source states none.
@@ -57,5 +62,7 @@ func JudgeFirst(ctx context.Context, reg *source.Registry, src source.Source, fi
 	return FirstRevision{
 		Entries: int64(len(sc.keys)), Lines: sc.stats.Lines, Bad: sc.stats.Bad, Bytes: sc.bytes, Lists: sc.lists, Modes: sc.modes,
 		Version: sc.stamps.Version, Modified: sc.stamps.Modified, Digest: sc.sha, Holds: holds,
+		Addresses: sc.stats.Drops[parse.DropAddress], Exceptions: sc.stats.Exceptions, UnreadExceptions: sc.stats.UnreadExceptions,
+		PatternRemoved: sc.stats.PatternRemoved,
 	}, nil
 }

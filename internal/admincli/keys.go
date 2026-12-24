@@ -123,6 +123,8 @@ func numbersText(r *keyring.Ring, domain string) string {
 // numbers and counts, never a key.
 func runKeysStatus(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "keys status")
+	// --counts is for `ctrlz keys status` on the host, which has no key: the lines it reads say how many values opened.
+	counts := fs.Bool("counts", false, "print how many stored values open, by key number, for the host command")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -131,30 +133,24 @@ func runKeysStatus(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *counts && domain != keyring.DomainAdminTOTP && domain != keyring.DomainSMSCred {
+		return usageErr("--counts is for admin_totp and sms_cred, whose values this tool can open")
+	}
 	return withTools(ctx, env, func(t *Tools) error {
+		if *counts {
+			return printOpenCounts(ctx, env, t, domain)
+		}
 		fmt.Fprintf(env.Stdout, "domain %s: %s\n", domain, numbersText(t.Keys, domain))
 		switch domain {
 		case keyring.DomainAdminTOTP:
-			var c keyCounts
-			if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
-				rows, err := g.AdminTOTPSecrets()
-				for _, r := range rows {
-					c.add(r.CT, opensWith(t.Keys.Open(domain, totp.AdminAAD(r.Admin), r.CT)))
-				}
-				return err
-			}); err != nil {
+			c, err := adminSeedCounts(ctx, t)
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(env.Stdout, "  admin_users.totp_secret_ct: %s\n", c.String())
 		case keyring.DomainSMSCred:
-			var c keyCounts
-			if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
-				rows, err := g.SMSCredentialsSealed()
-				for _, r := range rows {
-					c.add(r.CT, opensWith(sms.OpenCredentials(t.Keys, r.ID, r.Provider, r.CT)))
-				}
-				return err
-			}); err != nil {
+			c, err := gatewayCounts(ctx, t)
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(env.Stdout, "  sms_gateways.credentials_ct: %s\n", c.String())
@@ -182,6 +178,130 @@ func runKeysStatus(ctx context.Context, env Env, args []string) error {
 		}
 		return nil
 	})
+}
+
+// adminSeedCounts opens every admin seed and tallies it by the key number it names.
+func adminSeedCounts(ctx context.Context, t *Tools) (c keyCounts, err error) {
+	err = t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
+		c = keyCounts{}
+		rows, err := g.AdminTOTPSecrets()
+		for _, r := range rows {
+			c.add(r.CT, opensWith(t.Keys.Open(keyring.DomainAdminTOTP, totp.AdminAAD(r.Admin), r.CT)))
+		}
+		return err
+	})
+	return c, err
+}
+
+// gatewayCounts opens every gateway credential, the active and the pending ones.
+func gatewayCounts(ctx context.Context, t *Tools) (c keyCounts, err error) {
+	err = t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
+		c = keyCounts{}
+		rows, err := g.SMSCredentialsSealed()
+		for _, r := range rows {
+			c.add(r.CT, opensWith(sms.OpenCredentials(t.Keys, r.ID, r.Provider, r.CT)))
+		}
+		return err
+	})
+	return c, err
+}
+
+func printOpenCounts(ctx context.Context, env Env, t *Tools, domain string) error {
+	if t.Keys == nil || !t.Keys.Has(domain) {
+		// Every value would count as not opened, which a host would report as lost.
+		return errors.New("this domain's key is not loaded in this container")
+	}
+	column, count := "admin_users.totp_secret_ct", adminSeedCounts
+	if domain == keyring.DomainSMSCred {
+		column, count = "sms_gateways.credentials_ct", gatewayCounts
+	}
+	c, err := count(ctx, t)
+	if err != nil {
+		return err
+	}
+	c.printLines(env, column)
+	fmt.Fprintln(env.Stdout, "oc|end")
+	return nil
+}
+
+// printLines writes the closed form that the host reads (keyops.ParseOpened): `oc|column|number|values|opened`. A value whose
+// header does not read is under number 0, which is no key. Counts only.
+func (k *keyCounts) printLines(env Env, column string) {
+	nums := make([]int, 0, len(k.byKey))
+	for n := range k.byKey {
+		nums = append(nums, int(n))
+	}
+	sort.Ints(nums)
+	for _, n := range nums {
+		c := k.byKey[uint16(n)]
+		fmt.Fprintf(env.Stdout, "oc|%s|%d|%d|%d\n", column, n, c.total, c.open)
+	}
+	if k.unknown > 0 {
+		fmt.Fprintf(env.Stdout, "oc|%s|0|%d|0\n", column, k.unknown)
+	}
+}
+
+// RunKeyCounts is `ctrlz key-counts user_totp` in the tools container, which alone holds the user_totp keys: it opens every
+// seed, one tenant in a read-only transaction of its own, and prints how many opened by key number. It changes nothing.
+func RunKeyCounts(ctx context.Context, args []string, env Env) int {
+	env = env.withDefaults()
+	return finish(env, runKeyCounts(ctx, env, args))
+}
+
+func runKeyCounts(ctx context.Context, env Env, args []string) error {
+	fs := newFlags(env, "key-counts")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	domain, err := domainArg(pos, "key-counts")
+	if err != nil {
+		return err
+	}
+	if domain != keyring.DomainUserTOTP {
+		return usageErr("this tool counts user_totp only; the other domains are counted by ctrlz-admin keys status --counts")
+	}
+	t, err := env.OpenRekey(ctx)
+	if err != nil {
+		return err
+	}
+	if t.Close != nil {
+		defer t.Close()
+	}
+	if t.Keys == nil || !t.Keys.Has(domain) {
+		return errors.New("the user_totp key is not loaded")
+	}
+	var c keyCounts
+	var after uuid.UUID
+	for {
+		var ids []uuid.UUID
+		if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+			ids, err = g.TenantIDs(after, pageSize)
+			return err
+		}); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			var rows []store.TOTPSecret
+			if err := t.Store.WithTenant(ctx, id, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (err error) {
+				rows, err = tx.TOTPSecrets()
+				return err
+			}); err != nil {
+				return err
+			}
+			// Counted after the transaction, so that a retried one adds no seed twice.
+			for _, r := range rows {
+				c.add(r.CT, opensWith(t.Keys.Open(domain, totp.UserAAD(id, r.User), r.CT)))
+			}
+		}
+		if len(ids) < pageSize {
+			break
+		}
+		after = ids[len(ids)-1]
+	}
+	c.printLines(env, "users.totp_secret_ct")
+	fmt.Fprintln(env.Stdout, "oc|end")
+	return nil
 }
 
 // runDeclareLost is `keys declare-lost <domain>` (8.5): the key for a domain is
@@ -310,7 +430,7 @@ func runDeclareLost(ctx context.Context, env Env, args []string) error {
 				fmt.Fprintf(env.Stdout, "%s: the credentials that were waiting for a confirmation were sealed under key %d and cannot be opened; they were discarded (`sudo ctrlz admin sms discard %s` is the same step)\n", p.provider, *keyNo, p.provider)
 			}
 			if opened > 0 {
-				fmt.Fprintf(env.Stdout, "%d of the %d gateway credentials under key %d still open and need nothing; `rekey sms_cred` moves them to the newest key\n", opened, named, *keyNo)
+				fmt.Fprintf(env.Stdout, "%d of the %d gateway credentials under key %d still open and need nothing; `rekey sms_cred` moves them to the newest key, once every credential that does not open has been entered again and confirmed (it cannot re-encrypt one that does not open)\n", opened, named, *keyNo)
 			}
 		default:
 			fmt.Fprintln(env.Stdout, "declared lost: make a new key; nothing stored needs repair")
@@ -504,6 +624,7 @@ func runRekeyUser(ctx context.Context, env Env, args []string) error {
 	}
 	var res rekeyResult
 	var after uuid.UUID
+	var done int
 	for {
 		var ids []uuid.UUID
 		if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
@@ -541,6 +662,13 @@ func runRekeyUser(ctx context.Context, env Env, args []string) error {
 			if err != nil {
 				return err
 			}
+		}
+		// One line for each batch, so an operator with many tenants sees that the run is alive and how far it is. Counts only;
+		// what a batch committed stays committed, and a run that is stopped goes on from what is left.
+		done += len(ids)
+		if len(ids) > 0 {
+			fmt.Fprintf(env.Stderr, "rekey %s: %d tenants read, %d rewritten, %d already current, %d could not be opened\n",
+				domain, done, res.rewritten, res.current, res.failed)
 		}
 		if len(ids) < pageSize {
 			break

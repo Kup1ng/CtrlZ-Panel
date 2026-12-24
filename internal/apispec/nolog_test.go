@@ -13,10 +13,11 @@ import (
 
 // X3 of p7-admin-ops 13.2 (D19, T-333): no admin operation returns a query row, a source address or a per-domain count. The administrator
 // does not see what a tenant looked up, and a page that listed users with the last domain each asked for would break that promise without
-// touching ClickHouse. Two things hold it. First, the admin server cannot read the analytics store at all (the import lint of P5 A9 keeps the
-// driver and internal/analytics out of internal/adminapi and internal/store's admin methods). Second, this test: no schema of the admin
-// document, request or response, has a property named like a log field, unless the property is on the list below with the reason it is not
-// one. A new field with such a name fails until a reviewer reads the reason written for it.
+// touching ClickHouse. First, the admin server has no ClickHouse connection of its own: internal/lint TestClickHouseIsImportedByFourPlacesOnly
+// keeps the driver out of internal/adminapi and internal/store, and TestTheAdminServerReadsNoUsersStatistics there holds the other half of P5
+// A9: no analytics package in the admin server and no read of a user's statistics in Postgres. Second, this test: no schema of the admin document, request or response, has a property named like a log field, unless
+// the property is on the list below with the reason it is not one. A new field with such a name fails until a reviewer reads the reason
+// written for it.
 //
 // The vocabulary is the words a log row, or a count made from log rows, is made of. A property name is cut at its underscores and a word of it
 // is matched as a whole word, singular or plural, so `last_domain`, `top_domains`, `last_qname`, `query_log` and `recent_queries` are caught as

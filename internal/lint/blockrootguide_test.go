@@ -14,8 +14,8 @@ import (
 )
 
 // The labels of the root certificate's downloads and the guide's command against the files the panel really serves (P4b 14.2). The .crt file
-// is DER, and update-ca-certificates and update-ca-trust take the text form as the guide uses them, so a Linux user sent to the .crt button
-// gets a root that no store trusts and no error. Mutations: Linux named on the .crt label again, or left off the .pem one, in either
+// is DER, and Linux's tools are fed the text form, so a Linux user sent to the .crt button may get a root that no store trusts and no
+// error. Mutations: Linux named on the .crt label again, or left off the .pem one, in either
 // language; a command that reads a file of another name than the download's.
 func TestTheRootDownloadLabelsNameOnlyTheSystemsThatTakeTheirBytes(t *testing.T) {
 	root := repoRoot(t)

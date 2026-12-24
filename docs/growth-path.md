@@ -8,7 +8,7 @@ of its three parts, fails the build.
 
 | Stage | Layout | Why the schema allows it |
 |---|---|---|
-| 1 | Compose on one server, profile `small` or `standard` | the present state |
+| 1 | Compose on one server, profile `mini`, `small` or `standard` | the present state |
 | 2 | Postgres and ClickHouse on a server of their own, a streaming replica for Postgres | `api` and `admin` keep no state of their own, and each role has its own login and password |
 | 3 | sharded analytics and more than one `hub` | `tenant_id` leads the sorting key of every ClickHouse table, and nodes read one log by `seq` and are bound to no instance of the hub |
 
@@ -19,7 +19,7 @@ change of keys either.
 
 **What it is.** `deploy/compose/docker-compose.yml`: `caddy`, `api`, `admin`, `worker`, `hub`, `postgres`, `clickhouse`,
 two Valkey servers (one for `api`, one for `admin`), the two web containers and the one-shots. The profile
-(`deploy/compose/profiles/small.env` or `standard.env`, chosen by `scripts/select-profile.sh`) sets the memory of each
+(`deploy/compose/profiles/mini.env`, `small.env` or `standard.env`, chosen from the memory of the server by `ctrlz install` or `scripts/select-profile.sh`) sets the memory of each
 container, the Postgres tuning and the connection numbers.
 
 **What moves.** Nothing. This is the starting point and what every other stage is measured from.

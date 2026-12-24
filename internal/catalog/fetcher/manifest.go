@@ -204,7 +204,7 @@ func judgeEntry(fsys fs.FS, s *source.Source, e *Entry) error {
 	if _, ok := parse.PrintableASCII(e.ETag, etagLimit); !ok {
 		return refuse("an ETag that is not printable ASCII or is too long")
 	}
-	if e.ETag != "" && len(s.URLs) != 1 {
+	if e.ETag != "" && (len(s.URLs) != 1 || s.MaxParts > 0) {
 		return refuse("an ETag on a source of several files")
 	}
 	if e.Month != "" && !monRE.MatchString(e.Month) {

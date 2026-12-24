@@ -76,6 +76,10 @@ type prepRig struct {
 	failVerb, failText string
 	dockerDown         bool
 	timerDead          bool
+	// dropImage is a tag that is gone by the time somebody asks for it, and afterRehearsal what happens to the host behind the
+	// rehearsal's last verb.
+	dropImage      string
+	afterRehearsal func()
 
 	// The kill: the outside call at which the process dies, after that call has done its work.
 	killAt, ticks int
@@ -159,6 +163,9 @@ func (h *prepRig) answer(ctx context.Context, in io.Reader, name string, args ..
 	no := func() ([]byte, error) { return nil, errors.New("verb " + verb + " out of order") }
 	switch verb {
 	case "image-id":
+		if rest[0] == h.dropImage {
+			return []byte("\n"), nil
+		}
 		return []byte(h.images[rest[0]] + "\n"), nil
 	case "load":
 		tags, ids, err := ImageIdentity(rest[0])
@@ -174,10 +181,15 @@ func (h *prepRig) answer(ctx context.Context, in io.Reader, name string, args ..
 		h.kept = adoptServices()
 		var b strings.Builder
 		for _, s := range h.kept {
+			h.images["ctrlz/"+s+adoptOldTag] = "sha256:" + adoptPanelImage
 			b.WriteString(s + "|sha256:" + adoptPanelImage + "\n")
 		}
 		return []byte(b.String()), nil
 	case "scratch-remove":
+		if h.afterRehearsal != nil && slices.Contains(h.log, "script scratch-roles") {
+			h.afterRehearsal()
+			h.afterRehearsal = nil
+		}
 		h.runDir, h.container, h.volume, h.tenantData = false, false, false, false
 		if err := os.RemoveAll(h.penv.Paths.Scratch); err != nil {
 			h.t.Fatal(err)
@@ -242,6 +254,15 @@ func (h *prepRig) answer(ctx context.Context, in io.Reader, name string, args ..
 		return []byte(adoptDumpSchema), nil
 	case "scratch-roles":
 		return []byte(adoptDumpRoles), nil
+	case "verify-units":
+		if len(rest) != 3 {
+			return no()
+		}
+		for _, unit := range rest {
+			if _, err := os.Stat(unit); err != nil {
+				return no()
+			}
+		}
 	default:
 		h.t.Errorf("a verb the model does not know: %s", verb)
 		return no()
@@ -305,15 +326,30 @@ func (h *prepRig) systemctl(args []string) ([]byte, error) {
 	return nil, errors.New("unit not loaded: " + line)
 }
 
-// nothingLeft is what every end of a run must leave: no scratch, no unit, no script and no half-unpacked tree.
+// nothingLeft is what every end of a run must leave: no scratch, no unit of it, no script and no half-unpacked tree. The three units
+// of the run stay once step 6 wrote them, and nothing enables or starts one.
 func (h *prepRig) nothingLeft(t *testing.T, what string) {
 	t.Helper()
 	if h.scratchThere() || h.tenantData || h.active || h.enabled || h.retrying {
 		t.Errorf("%s: scratch dir %v, container %v, volume %v, timer %v, enabled %v, a try waiting %v", what, h.runDir, h.container, h.volume,
 			h.active, h.enabled, h.retrying)
 	}
+	units, err := filepath.Glob(filepath.Join(h.penv.Guard.SystemdDir, "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units {
+		if n := filepath.Base(u); n != AdoptJobUnit && n != AdoptBackUnit && n != AdoptDeadlineUnit {
+			t.Errorf("%s: left the unit %s", what, n)
+		}
+	}
+	for _, c := range h.log {
+		if (strings.HasPrefix(c, "systemctl enable") || strings.HasPrefix(c, "systemctl start") || strings.HasPrefix(c, "systemctl restart")) &&
+			(strings.Contains(c, AdoptJobUnit) || strings.Contains(c, AdoptBackUnit) || strings.Contains(c, AdoptDeadlineUnit)) {
+			t.Errorf("%s: prepare did %q", what, c)
+		}
+	}
 	for _, pattern := range []string{
-		filepath.Join(h.penv.Guard.SystemdDir, "*"),
 		filepath.Join(h.penv.Guard.Work, "*.sh"),
 		filepath.Join(h.penv.Guard.Work, ".*"),
 		filepath.Join(h.env.Paths.Opt, "releases", ".unpack-*"),
@@ -341,6 +377,15 @@ func (h *prepRig) prepared(t *testing.T, what string, r *AdoptPrepareReport) {
 	}
 	if !slices.Equal(h.kept, adoptServices()) {
 		t.Errorf("%s: tagged %v", what, h.kept)
+	}
+	// Step 6: the copy of the tool that the units run is the release's own, and the units name it.
+	tool, err := os.ReadFile(h.penv.Guard.Tool())
+	if err != nil || string(tool) != adoptTool {
+		t.Errorf("%s: the copy of the tool %q, %v", what, tool, err)
+	}
+	back, err := os.ReadFile(filepath.Join(h.penv.Guard.SystemdDir, AdoptBackUnit))
+	if err != nil || string(back) != RenderAdoptBack(h.penv.Guard.Tool()) {
+		t.Errorf("%s: the unit of the way back: %v", what, err)
 	}
 	conf, err := os.ReadFile(filepath.Join(h.penv.Guard.Work, "new", "firewall.conf"))
 	if err != nil || string(conf) != r.HostFile {
@@ -551,6 +596,18 @@ func TestAdoptPrepareRefuses(t *testing.T) {
 		{AdoptWriteFailed, "a prepared.json that can not be removed", "was not removed", func(t *testing.T, h *prepRig) {
 			writeAt(t, filepath.Join(h.penv.Guard.Work, adoptPreparedFile, "x"), "x")
 		}},
+		{AdoptDryRunFailed, "units that systemd does not take", "the units of the way back", func(_ *testing.T, h *prepRig) { h.failVerb = "verify-units" }},
+		{AdoptDryRunFailed, "an image of the old panel that is gone", "the image of the old worker", func(_ *testing.T, h *prepRig) {
+			h.dropImage = "ctrlz/worker" + adoptOldTag
+		}},
+		{AdoptDryRunFailed, "no settings of the old panel", "of the old panel is not there", func(t *testing.T, h *prepRig) {
+			// The check before reads .env, so it goes only after the rehearsal.
+			h.afterRehearsal = func() {
+				if err := os.Remove(filepath.Join(h.env.Paths.Opt, "deploy", "compose", ".env")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
 	}
 	tested := map[string]bool{}
 	for _, c := range cases {
@@ -588,7 +645,7 @@ func TestAdoptPrepareRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := regexp.MustCompile(`(?m)^\tAdopt[A-Za-z]+\s+= "([a-z0-9_]+)"$`).FindAllStringSubmatch(string(src), -1)
-	if len(all) != 11 {
+	if len(all) != 12 {
 		t.Fatalf("%d words were found in adoptprepare.go", len(all))
 	}
 	for _, m := range all {

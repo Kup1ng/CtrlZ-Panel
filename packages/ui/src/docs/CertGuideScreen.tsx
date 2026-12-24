@@ -22,6 +22,9 @@ export type CertSystem = (typeof CERT_SYSTEMS)[number];
 //
 // Chrome and Chromium on Linux read an NSS database of the user. Since version 146 a new one is made under .local/share, and an older one at
 // .pki/nssdb stays in use, so the command takes that one when it is there. `-a` reads the text form, the file named here.
+// No step and no command puts the root into Linux's system store: command line tools read that one, and curl there takes forged leaves that no
+// name constraint covers (p4b-proxy 10.3). Only the removal text names it, for a root that is already there.
+//
 // An entry of the same name goes first: a new root (another block_root_key, or another account) has another subject, NSS keeps one subject
 // under a name, and the root being replaced must not stay trusted. With no old entry the delete fails quietly.
 const NSS_DB = 'D="$HOME/.pki/nssdb"; [ -d "$D" ] || D="$HOME/.local/share/pki/nssdb"; certutil -d "sql:$D"';

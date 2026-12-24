@@ -266,7 +266,8 @@ func funcBody(t *testing.T, src, name string) string {
 	return rest[:j+2]
 }
 
-var adminOneOffVerbs = []string{"admin-otp", "admin-unlock", "admin-sms"}
+// The last is the one block of the key commands (10.10.9): the same traps, no mount of its own and no exit 2.
+var adminOneOffVerbs = []string{"admin-otp", "admin-unlock", "admin-sms", "admin-rekey|admin-declare-lost|keytool-rekey|keytool-declare-lost|admin-key-counts|keytool-counts"}
 
 func TestScriptOnlyRunOneoffStartsAContainerAndEveryBranchSetsTheTraps(t *testing.T) {
 	src := hostCompose(t)
@@ -302,7 +303,7 @@ func TestScriptOnlyRunOneoffStartsAContainerAndEveryBranchSetsTheTraps(t *testin
 			t.Errorf("%s names docker compose or execs: the container is started by run_oneoff alone", v)
 		}
 	}
-	// run_oneoff is called in the three verbs only, and each sets the three traps before its first call.
+	// run_oneoff is called in these blocks only, and each sets the three traps before its first call.
 	for _, v := range adminOneOffVerbs {
 		blk := verbBlock(t, src, v)
 		call := strings.Index(blk, "run_oneoff ")
@@ -322,7 +323,7 @@ func TestScriptOnlyRunOneoffStartsAContainerAndEveryBranchSetsTheTraps(t *testin
 	rest = strings.Replace(rest, body, "", 1)
 	for _, l := range strings.Split(rest, "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(l), "#") && strings.Contains(l, "run_oneoff ") {
-			t.Errorf("run_oneoff is called outside the three verbs: %s", strings.TrimSpace(l))
+			t.Errorf("run_oneoff is called outside the one-off verbs: %s", strings.TrimSpace(l))
 		}
 	}
 }

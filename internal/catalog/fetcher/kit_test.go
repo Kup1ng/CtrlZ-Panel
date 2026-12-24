@@ -28,6 +28,8 @@ type reply struct {
 	etag    string
 	lastMod string
 	err     error
+	// retryAfter is the Retry-After of a 429 or 503.
+	retryAfter time.Duration
 	// partial writes half the body and then fails, as a connection that drops mid-body does.
 	partial bool
 }
@@ -40,7 +42,9 @@ type call struct{ url, etag string }
 type fakeGetter struct {
 	mu      sync.Mutex
 	replies map[string]reply
-	calls   []call
+	// first are answers a URL gives before its lasting one, in order.
+	first map[string][]reply
+	calls []call
 
 	inflight, peak int
 	perHost        map[string]int
@@ -50,7 +54,7 @@ type fakeGetter struct {
 }
 
 func newFake() *fakeGetter {
-	return &fakeGetter{replies: map[string]reply{}, perHost: map[string]int{}}
+	return &fakeGetter{replies: map[string]reply{}, first: map[string][]reply{}, perHost: map[string]int{}}
 }
 
 func (g *fakeGetter) set(u string, r reply) { g.mu.Lock(); g.replies[u] = r; g.mu.Unlock() }
@@ -87,6 +91,9 @@ func (g *fakeGetter) Get(ctx context.Context, req fetch.Request, dst io.Writer) 
 	g.peak = max(g.peak, g.inflight)
 	g.peakHost = max(g.peakHost, g.perHost[host])
 	r, ok := g.replies[req.URL]
+	if q := g.first[req.URL]; len(q) > 0 {
+		r, ok, g.first[req.URL] = q[0], true, q[1:]
+	}
 	hook := g.hook
 	g.mu.Unlock()
 	defer func() {
@@ -110,8 +117,8 @@ func (g *fakeGetter) Get(ctx context.Context, req fetch.Request, dst io.Writer) 
 	if r.status == 304 || (req.ETag != "" && r.etag == req.ETag) {
 		return fetch.Response{Status: 304, NotModified: true, ETag: r.etag}, nil
 	}
-	if r.status >= 500 {
-		return fetch.Response{}, &fetch.Error{Code: fetch.CodeUnreachable, Status: r.status}
+	if r.status >= 500 || r.status == 429 {
+		return fetch.Response{}, &fetch.Error{Code: fetch.CodeUnreachable, Status: r.status, RetryAfter: r.retryAfter}
 	}
 	if r.status != 0 && r.status != 200 {
 		return fetch.Response{}, &fetch.Error{Code: fetch.CodeRefused, Status: r.status}

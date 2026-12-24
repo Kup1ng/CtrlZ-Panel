@@ -86,6 +86,7 @@ internal/hostops
 internal/hostops/adoptscript
 internal/hostops/backup
 internal/hostops/catalog
+internal/hostops/keyops
 internal/hostops/mounts
 internal/hostops/pull
 internal/hostops/restore
@@ -133,6 +134,7 @@ internal/logattr
 internal/migrate
 internal/migrategen
 internal/migratelint
+internal/mmapfile
 internal/mobileconfig
 internal/mutant
 internal/netkey
@@ -181,3 +183,4 @@ tools/genmig
 tools/genpublicapi
 tools/genseccomp
 tools/mutants
+tools/ostrust

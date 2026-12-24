@@ -51,11 +51,7 @@ func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger, nets analyt
 	if err != nil {
 		return nil, nil, err
 	}
-	ac := admission.AnalyticsConfig{}
-	if cfg.SmallProfile {
-		ac = admission.AnalyticsConfig{ProcessTurns: admission.AnalyticsProcessTurnsSmall, ProcessStreams: admission.StreamsProcessSmall, ProcessPG: admission.AnalyticsPGProcessSmall}
-	}
-	adm := admission.NewAnalytics(ac)
+	adm := admission.NewAnalytics(admission.AnalyticsForProfile(cfg.Profile))
 	// The names of filters and services come from a snapshot of the catalog that the port renews (analytics_catalog.go).
 	cat := newCatalogNames(st, appclock.Now, log)
 	r, err := analytics.New(analytics.Config{Conn: conn, Dir: analytics.StoreDirectory{Store: st}, Adm: adm, Catalog: cat, Networks: nets}) // nil nets leaves the network lists with the number only

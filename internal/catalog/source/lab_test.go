@@ -183,3 +183,15 @@ func TestLabRegistryIsOffline(t *testing.T) {
 		t.Fatal("the embedded registry is marked offline")
 	}
 }
+
+// The lab has one fixture host, so it names no provider: with one, the loader would refuse the overlay or the fixture would be
+// paced.
+func TestTheLabNamesNoProvider(t *testing.T) {
+	lab, err := Lab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lab.Providers(); len(got) != 0 {
+		t.Errorf("providers %v", got)
+	}
+}

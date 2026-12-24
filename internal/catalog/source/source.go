@@ -128,8 +128,14 @@ type Source struct {
 	Class       Class    `yaml:"class"`
 	URLs        []string `yaml:"urls"`
 	ChecksumURL string   `yaml:"checksum_url"`
-	Format      Format   `yaml:"format"`
-	Cut         *Cut     `yaml:"cut"`
+	// MaxParts says that the one URL is not the list but a manifest of the files the project splits it into, and how many of
+	// them at most (parts.go). Zero for every other source.
+	MaxParts int `yaml:"max_parts"`
+	// Provider joins sources whose hosts belong to one provider: the fetch function sends them one request at a time, with a
+	// wait between two (6.2). Empty is a source whose host is its own provider.
+	Provider string `yaml:"provider"`
+	Format   Format `yaml:"format"`
+	Cut      *Cut   `yaml:"cut"`
 
 	Licence       string `yaml:"licence"`
 	LicenceURL    string `yaml:"licence_url"`
@@ -215,6 +221,8 @@ var (
 	hashRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	fileRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 	listRE = regexp.MustCompile(`^[a-z0-9][a-z0-9!_-]*$`)
+	// A provider has no dot, so it can never be taken for a host name where the two name a queue of requests.
+	providerRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
 
 // monthHole is the placeholder of a GeoIP URL for the month of the file.
@@ -324,6 +332,9 @@ func Parse(b []byte) (*Registry, error) {
 		r.order = append(r.order, k)
 	}
 	sort.Slice(r.order, func(i, j int) bool { return r.order[i] < r.order[j] })
+	if err := r.checkProviders(); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -349,6 +360,15 @@ func validate(s *Source, r *Registry) error {
 	}
 	if s.Period.Std() < time.Hour || s.MaxAge.Std() < time.Hour {
 		return errors.New("period and max_age are at least one hour")
+	}
+
+	if s.Provider != "" && (!providerRE.MatchString(s.Provider) || len(s.URLs) == 0) {
+		return errors.New("a provider is a short word, on a source with a URL")
+	}
+	if s.MaxParts != 0 {
+		if err := validParts(s); err != nil {
+			return err
+		}
 	}
 
 	switch {

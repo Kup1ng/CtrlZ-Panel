@@ -6,7 +6,9 @@
 #   probe   does the runner have /dev/kvm? Writes kvm=yes or kvm=no to $GITHUB_OUTPUT; every later step runs only on yes. A runner
 #           without KVM ends the job green, with the reason in the job summary: the lab on TCG would be too slow for the soak.
 #   tools   jq on the runner, and `scripts/vmlab/lab-release.sh tools` (the lab builds of ctrlz-host, ctrlz and ctrlz-release)
-#   run     scripts/vmlab/vmlab.sh run as root: the image is fetched from VMLAB_IMAGE_URL and held to VMLAB_IMAGE_SHA256 (both
+#   inputs  the Node repository at NODE_REF and `scripts/vmlab/lab-inputs.sh build` (every download and build of the lab release's
+#           inputs); VMLAB_IMAGE_URL and RELEASE_OS_MANIFEST_SHA256 come from the step's env, named in the workflow
+#   run     scripts/vmlab/vmlab.sh run WORD as root (the scenario: see vmlab_scenario): the image is fetched from VMLAB_IMAGE_URL and held to VMLAB_IMAGE_SHA256 (both
 #           from the step's env, named in the workflow), the lab runs for VMLAB_SOAK_MINUTES, the logs end in the log directory
 #   judge   stops the lab's machines, then CTRLZ_VMLAB=1 go test -run TestVMLab over those logs; a skip or a missing pass line fails the step
 #   sweep   stops the lab's machines again, then: no value of the credential list of the run may be in a file that is about to be published
@@ -15,10 +17,12 @@
 # expression (check-tree.mjs holds the upload to exactly that). Everything with a credential in it (the disks, the keys, the
 # seeds, the list of the run's credential values) stays in $RUNNER_TEMP/vmlab-work, which no step uploads.
 #
-# What this job cannot do yet. lab-release.sh `build`, which vmlab.sh calls in its install-panel step, takes inputs that are not
-# made anywhere (the fixture catalogue, the web placeholder images, the pinned debs: the "seams" named at the head of that
-# script). It stops with status 70 and names the first missing one; this job places none of them. So until those exist the
-# first real run ends red at that step, with the logs of what ran before it, and the judge says what is missing.
+# What stops the inputs phase. lab-inputs.sh ends with status 70, naming it, while a download has no announcement day
+# (tools/release/announced.tsv, sources.yaml) or no pin; nothing of it is fetched before that.
+#
+# The scenario. One run is one scenario from empty disks (p6-ops 11.6.1), and the branch the run was started on names it:
+# ci/vmlab-<word>-<label> runs <word>, every other ref runs base. So the workflow stays one job with one artifact, two scenarios run
+# side by side from two branches, and no value a person types at the start of a run reaches a script.
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 out="${GITHUB_WORKSPACE:-$here}/vmlab-logs"
@@ -28,6 +32,19 @@ rel="$tmp/vmlab-release"
 list="$work/secrets.list"
 
 fail() { printf 'vmlab: %s\n' "$*" >&2; exit 1; }
+# The words with a step file and a judge in scripts/vmlab and internal/vmlab. A branch that asks for another is refused before the
+# lab is built, not run as base.
+vmlab_scenario() {
+  case "${GITHUB_REF_NAME:-}" in
+    ci/vmlab-*-*) word=${GITHUB_REF_NAME#ci/vmlab-}; word=${word%%-*} ;;
+    ci/vmlab-*) fail "the branch ${GITHUB_REF_NAME} names no scenario: ci/vmlab-<word>-<label>" ;;
+    *) word=base ;;
+  esac
+  case "$word" in
+    base | faults | failover | failback | secrecy) printf '%s\n' "$word" ;;
+    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy)" ;;
+  esac
+}
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 
 vmlab_probe() {
@@ -48,6 +65,9 @@ vmlab_probe() {
 
 vmlab_tools() {
   cd "$here"
+  scenario=$(vmlab_scenario) || exit 1
+  echo "vmlab: scenario $scenario"
+  note "### vmlab: scenario $scenario"
   # vmlab.sh installs its own host tools (qemu, cloud-localds, nft, jq ...) from the runner's Ubuntu archive; jq is asked for here
   # as well because the heartbeat and the API calls of the steps use it, and a missing one should stop before the lab starts.
   if ! command -v jq >/dev/null 2>&1; then
@@ -57,26 +77,55 @@ vmlab_tools() {
   jq --version
   sh scripts/go-pin-check.sh
   bash scripts/vmlab/lab-release.sh tools --out "$rel"
-  mkdir -p "$rel/inputs"
+}
+
+# The commit of the public Node repository that the lab is built against: its packaging and its binaries go into the lab release. No
+# credential is used, and what was fetched is compared with the pin.
+NODE_REF=0b809f5731a25ac1a6e898bd8cc6b914553d0597
+
+vmlab_inputs() {
+  cd "$here"
+  [ -n "${VMLAB_IMAGE_URL:-}" ] && [ -n "${RELEASE_OS_MANIFEST_SHA256:-}" ] || fail "inputs: VMLAB_IMAGE_URL and RELEASE_OS_MANIFEST_SHA256 come from the env of the step"
+  case $NODE_REF in *[!0-9a-f]*) fail "inputs: NODE_REF is not a commit" ;; esac
+  [ ${#NODE_REF} = 40 ] || fail "inputs: NODE_REF is not a commit"
+  # Outside the checkout, so that it is in no Docker build context.
+  node="$tmp/node-repo"
+  rm -rf "$node"
+  git init -q "$node"
+  git -C "$node" fetch -q --depth 1 https://github.com/Kup1ng/CtrlZ-Node.git "$NODE_REF"
+  git -C "$node" checkout -q --detach FETCH_HEAD
+  [ "$(git -C "$node" rev-parse HEAD)" = "$NODE_REF" ] || fail "inputs: the Node checkout is not at $NODE_REF"
+  # The SDKs the runner image brings are not used by this job, and the lab wants the room: two releases' images and the disks of
+  # four machines. Only on a GitHub runner, which is thrown away.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    sudo -n rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+    df -h /
+  fi
+  # The first fetch of a file input that is announced and not pinned yet prints its size and hash, for a reviewed edit of
+  # tools/release/sources.yaml; the build after it still refuses the unpinned file. With every input pinned this does nothing.
+  bash scripts/vmlab/lab-inputs.sh pins --out "$rel" || fail "inputs: lab-inputs.sh pins ended with status $? (70 names a missing announcement)"
+  bash scripts/vmlab/lab-inputs.sh build --out "$rel" --node-repo "$node" || fail "inputs: lab-inputs.sh build ended with status $? (70 names a missing announcement or pin)"
 }
 
 vmlab_run() {
   cd "$here"
   [ -n "${VMLAB_IMAGE_URL:-}" ] && [ -n "${VMLAB_IMAGE_SHA256:-}" ] || fail "run: VMLAB_IMAGE_URL and VMLAB_IMAGE_SHA256 come from the env of the step"
+  scenario=$(vmlab_scenario) || exit 1
   mkdir -p "$work" "$out"
   set +e
   sudo -n env "VMLAB_RELEASE_DIR=$rel" "VMLAB_OUT=$out" "VMLAB_WORK=$work" "VMLAB_SOAK_MINUTES=60" \
-    "VMLAB_IMAGE_URL=$VMLAB_IMAGE_URL" "VMLAB_IMAGE_SHA256=$VMLAB_IMAGE_SHA256" bash scripts/vmlab/vmlab.sh run
+    "VMLAB_IMAGE_URL=$VMLAB_IMAGE_URL" "VMLAB_IMAGE_SHA256=$VMLAB_IMAGE_SHA256" bash scripts/vmlab/vmlab.sh run "$scenario"
   rc=$?
   set -e
   # vmlab.sh ran as root: the judge (the runner's user) must read the logs and the list of values, and the upload must read the logs.
   sudo -n chown -R "$(id -u):$(id -g)" "$out"
   [ ! -e "$list" ] || sudo -n chown "$(id -u):$(id -g)" "$list"
-  [ "$rc" = 0 ] || fail "run: scripts/vmlab/vmlab.sh run ended with status $rc (status 70 names a missing input of lab-release.sh)"
+  [ "$rc" = 0 ] || fail "run: scripts/vmlab/vmlab.sh run $scenario ended with status $rc (status 70 names a missing input of lab-release.sh)"
 }
 
 vmlab_judge() {
   cd "$here"
+  scenario=$(vmlab_scenario) || exit 1
   vmlab_stop_machines || fail "judge: a lab machine was still running and could not be stopped, so the logs are not final"
   log=$(mktemp)
   rcf=$(mktemp)
@@ -84,12 +133,12 @@ vmlab_judge() {
   # The judge reads text files only; 20 minutes is far above what it needs, and below the bound of the job.
   # The status of go test goes to a file because the pipe to tee hides it; it is read in an if, since under set -e the subshell of
   # the pipe would end at a failing go test before it could write the status.
-  { if CTRLZ_VMLAB=1 CTRLZ_VMLAB_LOGS="$out" CTRLZ_VMLAB_SECRETS="$list" go test -count=1 -timeout 20m -v -run '^TestVMLab$' ./internal/vmlab/ 2>&1; then echo 0 > "$rcf"; else echo "$?" > "$rcf"; fi; } | tee "$log"
+  { if CTRLZ_VMLAB=1 CTRLZ_VMLAB_SCENARIO="$scenario" CTRLZ_VMLAB_LOGS="$out" CTRLZ_VMLAB_SECRETS="$list" go test -count=1 -timeout 20m -v -run '^TestVMLab$' ./internal/vmlab/ 2>&1; then echo 0 > "$rcf"; else echo "$?" > "$rcf"; fi; } | tee "$log"
   [ "$(cat "$rcf")" = 0 ] || fail "judge: go test ended with status $(cat "$rcf")"
   # A green that judged nothing is worse than a red: a skip, or a -run that matches no test, exits 0.
   grep -q -- '^--- PASS: TestVMLab ' "$log" || fail "judge: no pass line for TestVMLab, so nothing was judged"
   if grep -q -- '^--- SKIP: TestVMLab ' "$log"; then fail "judge: TestVMLab skipped with CTRLZ_VMLAB=1"; fi
-  note "vmlab: the lab ran to its end and TestVMLab passed over $(find "$out" -type f | wc -l | tr -d ' ') log file(s)"
+  note "vmlab: the scenario $scenario ran to its end and TestVMLab passed over $(find "$out" -type f | wc -l | tr -d ' ') log file(s)"
 }
 
 # The lab's machines and the writers that go with them. vmlab.sh starts every machine as root (qemu, -daemonize, -pidfile
@@ -106,13 +155,13 @@ vmlab_judge() {
 # (SIGKILL) is what vmlab.sh's own vm_kill does too.
 LAB_QEMU='^[q]emu-system-x86_64 -name lab-'
 LAB_FOLLOWER='[j]ournalctl -k -f -o short-unix'
-# The two other root writers of the log directory (CIJ2-S4). The orchestrator is `bash scripts/vmlab/vmlab.sh run` as the step starts it
+# The two other root writers of the log directory (CIJ2-S4). The orchestrator is `bash scripts/vmlab/vmlab.sh run WORD` as the step starts it
 # through sudo (a subshell it forks keeps that command line): after a cancel it may be alive, appending step logs to the directory and
 # able to start a machine again with vm_start after the machines were stopped. And the capture pipeline is `journalctl | grep
-# --line-buffered VMLAB-OUT >> outside/drop.log`: killing journalctl does not wait for the grep, so a last line can still arrive while the
+# --line-buffered VMLAB-OUT >> outside/drop.log` (the scenario secrecy has a second one, VMLAB-LAN, of the traffic inside the lab): killing journalctl does not wait for the grep, so a last line can still arrive while the
 # sweep reads the directory. The anchored brackets keep these patterns from matching the pkill and sudo that carry them.
-LAB_ORCHESTRATOR='^[b]ash scripts/vmlab/vmlab\.sh run$'
-LAB_CAPTURE='^[g]rep --line-buffered VMLAB-OUT$'
+LAB_ORCHESTRATOR='^[b]ash scripts/vmlab/vmlab\.sh run( [a-z][a-z0-9]*)?$'
+LAB_CAPTURE='^[g]rep --line-buffered VMLAB-(OUT|LAN)$'
 
 # One pid per line: the live lab qemu processes.
 vmlab_machines() {
@@ -216,8 +265,9 @@ vmlab_sweep() {
 case "${1:-}" in
   probe) vmlab_probe ;;
   tools) vmlab_tools ;;
+  inputs) vmlab_inputs ;;
   run) vmlab_run ;;
   judge) vmlab_judge ;;
   sweep) vmlab_sweep ;;
-  *) fail "usage: vmlab.sh probe|tools|run|judge|sweep" ;;
+  *) fail "usage: vmlab.sh probe|tools|inputs|run|judge|sweep" ;;
 esac

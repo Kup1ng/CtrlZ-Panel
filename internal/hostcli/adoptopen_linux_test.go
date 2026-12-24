@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
@@ -82,6 +83,16 @@ func (deadRunner) RunStdin(context.Context, io.Reader, string, ...string) ([]byt
 	return nil, errors.New("no program")
 }
 
+// idleRunner is a systemd on which no unit runs.
+type idleRunner struct{ deadRunner }
+
+func (idleRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	if name == "systemctl" && len(args) > 0 && args[0] == "show" {
+		return []byte("ActiveState=inactive\n"), nil
+	}
+	return nil, errors.New("no program")
+}
+
 // `adopt check` through the command line: a refused precondition is exit 9 with its word, an open run refuses it before it looks
 // (precondition 16), and it takes one FILE. Mutation: dropping the guard of `adopt check`, or ending with 0 over a refusal, fails here.
 func TestAdoptCheckCommandLine(t *testing.T) {
@@ -92,6 +103,15 @@ func TestAdoptCheckCommandLine(t *testing.T) {
 		a.Run = deadRunner{}
 		a.Paths.Opt, a.Paths.Etc, a.Paths.Proc, a.Paths.ChronyConf = dir, dir, dir, filepath.Join(dir, "chrony.conf")
 		a.Paths.ChronyDir, a.Paths.DaemonJSON = filepath.Join(dir, "nodes.d"), filepath.Join(dir, "daemon.json")
+		// The host files the window would copy: none of the real host's.
+		a.Host = hostops.InstallPaths{Etc: dir, Opt: dir, Srv: dir, Trust: dir, RootSymlnk: filepath.Join(dir, "root.json"),
+			HostTool: hostops.HostPaths{Tool: filepath.Join(dir, "sbin", "ctrlz"), SystemdDir: filepath.Join(dir, "systemd"),
+				FallbackFile: filepath.Join(dir, "lib", "firewall-fallback.nft"), StateDir: filepath.Join(dir, "var-host")},
+			Firewall: hostops.Paths{StateDir: filepath.Join(dir, "var-host"), NftablesConf: filepath.Join(dir, "nftables.conf")}}
+	}
+	env.Adopt.Rehearsal = func(p *hostops.AdoptPrepareEnv) {
+		p.Run = deadRunner{}
+		p.Guard = hostops.AdoptPaths{Work: filepath.Join(dir, "work"), SystemdDir: filepath.Join(dir, "systemd")}
 	}
 	run := func(args ...string) (int, string) {
 		var out, errOut bytes.Buffer
@@ -116,9 +136,6 @@ func TestAdoptCheckCommandLine(t *testing.T) {
 	}
 	// `prepare` on a host where no program answers: the checks refuse, and so does a scratch that can not be seen to be gone.
 	// Mutation: going on to unpack over a refusal would leave a releases/ directory below Opt.
-	env.Adopt.Rehearsal = func(p *hostops.AdoptPrepareEnv) {
-		p.Guard = hostops.AdoptPaths{Work: filepath.Join(dir, "work"), SystemdDir: filepath.Join(dir, "systemd")}
-	}
 	code, out = run("adopt", "prepare", filepath.Join(dir, "panel.ctrlz"), "--accept-drift", strings.Repeat("a", 64))
 	if code != hostops.AdoptRefused || !strings.Contains(out, "refused scratch_left: ") || !strings.Contains(out, "refused stack_down: ") {
 		t.Errorf("prepare on a dead host: exit %d, %q", code, out)
@@ -126,9 +143,47 @@ func TestAdoptCheckCommandLine(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "releases")); err == nil {
 		t.Error("a refused prepare unpacked a release")
 	}
-	for _, sub := range []string{"start", "status", "back", "cleanup"} {
-		if code, out := run("adopt", sub); code != ExitNotBuilt {
-			t.Errorf("adopt %s: exit %d, %q", sub, code, out)
+	for _, args := range [][]string{{"adopt", "start"}, {"adopt", "start", "a", "b"}, {"adopt", "start", "--yes"},
+		{"adopt", "status", "--wait", "x"}, {"adopt", "status", "--yes"}, {"adopt", "job", "x"}, {"adopt", "back", "--yes"}} {
+		if code, out := run(args...); code != ExitUsage {
+			t.Errorf("%v: exit %d, %q", args, code, out)
+		}
+	}
+	// Whether a job of `start` is on its way can not be asked on a dead host, so `back` does not say that nothing is. With a systemd
+	// that answers there is nothing to go back from, unless another command holds the host lock, which may be a `start` still at its
+	// checks. Mutations: `back` answering from adopt.json alone; asking no lock; starting its unit over nothing.
+	if code, out := run("adopt", "back"); code != ExitFailed || strings.Contains(out, "nothing to go back from") {
+		t.Errorf("back on a dead host: exit %d, %q", code, out)
+	}
+	env.Adopt.Window = func(w *hostops.AdoptWindowEnv) { w.Run = idleRunner{} }
+	held, err := hostlock.Acquire(context.Background(), env.LockPath, "ctrlz-host adopt start", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.LockWait = time.Millisecond
+	if code, out := run("adopt", "back"); code != ExitLockBusy || strings.Contains(out, "nothing to go back from") {
+		t.Errorf("back beside a running start: exit %d, %q", code, out)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := run("adopt", "back"); code != ExitOK || !strings.Contains(out, "nothing to go back from") {
+		t.Errorf("back with no run: exit %d, %q", code, out)
+	}
+	env.Adopt.Window = nil
+	if code, out := run("adopt", "status"); code != ExitOK {
+		t.Errorf("status with no run: exit %d, %q", code, out)
+	}
+	// With nothing of a conversion on the host `cleanup` does nothing and asks no program, by hand and by its timer. Mutations: a
+	// cleanup that asks the dead host before it looks, and `--timer` taken for a file.
+	for _, args := range [][]string{{"adopt", "cleanup"}, {"adopt", "cleanup", "--timer"}} {
+		if code, out := run(args...); code != ExitOK || !strings.Contains(out, "nothing to clean up") {
+			t.Errorf("%v: exit %d, %q", args, code, out)
+		}
+	}
+	for _, args := range [][]string{{"adopt", "cleanup", "--yes"}, {"adopt", "cleanup", "--timer", "x"}} {
+		if code, out := run(args...); code != ExitUsage {
+			t.Errorf("%v: exit %d, %q", args, code, out)
 		}
 	}
 	if err := os.WriteFile(hostlock.AdoptPath(rb.restore), []byte(`{"run":"r1","started_at":"2026-12-01T10:00:00Z","result":""}`), 0o600); err != nil {
@@ -137,8 +192,25 @@ func TestAdoptCheckCommandLine(t *testing.T) {
 	if code, out := run("adopt", "check", filepath.Join(dir, "panel.ctrlz")); code != ExitRestore || !strings.Contains(out, "adopt_open") || strings.Contains(out, "refused stack_down") {
 		t.Errorf("over an open run: exit %d, %q", code, out)
 	}
-	// `prepare` over an open run would load images and copy the database of a half converted host.
-	if code, out := run("adopt", "prepare", filepath.Join(dir, "panel.ctrlz")); code != ExitRestore || !strings.Contains(out, "adopt_open") || strings.Contains(out, "refused ") {
-		t.Errorf("prepare over an open run: exit %d, %q", code, out)
+	// `prepare` over an open run would load images and copy the database of a half converted host, and `start` would begin a
+	// second run over it.
+	for _, sub := range []string{"prepare", "start"} {
+		if code, out := run("adopt", sub, filepath.Join(dir, "panel.ctrlz")); code != ExitRestore || !strings.Contains(out, "adopt_open") || strings.Contains(out, "refused ") {
+			t.Errorf("%s over an open run: exit %d, %q", sub, code, out)
+		}
+	}
+	// The job and the way back are that run: an open one is no refusal to them. Mutation: putting either behind `guarded` ends
+	// with 30, and then nothing could finish a run.
+	// `cleanup` over an open run would remove the release it runs on. Mutation: cleaning by what is on the disk alone.
+	if code, out := run("adopt", "cleanup"); code != ExitFailed || !strings.Contains(out, "adopt run is open") {
+		t.Errorf("cleanup over an open run: exit %d, %q", code, out)
+	}
+	for _, args := range [][]string{{"adopt", "job"}, {"adopt", "back"}} {
+		if code, out := run(args...); code != ExitFailed || strings.Contains(out, "adopt_open") {
+			t.Errorf("%v over an open run: exit %d, %q", args, code, out)
+		}
+	}
+	if code, out := run("adopt", "status"); code != hostops.AdoptStatusOpen {
+		t.Errorf("status over an open run: exit %d, %q", code, out)
 	}
 }

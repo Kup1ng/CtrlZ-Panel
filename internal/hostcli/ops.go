@@ -142,8 +142,8 @@ func runInstall(ctx context.Context, e Env, args []string) int {
 		fmt.Fprintln(e.Stderr, "ctrlz-host install: --root-hash is required: the sha256 of root.json, read off the offline machine")
 		return ExitUsage
 	}
-	if cfg.Profile != "" && cfg.Profile != "small" && cfg.Profile != "standard" {
-		fmt.Fprintln(e.Stderr, "ctrlz-host install: --profile is small or standard")
+	if cfg.Profile != "" && !hostcheck.KnownProfile(cfg.Profile) {
+		fmt.Fprintln(e.Stderr, "ctrlz-host install: --profile is mini, small or standard")
 		return ExitUsage
 	}
 	// Two sites of one name are no Caddyfile, and domain-apply refuses these hosts later: say it now, before anything changes.

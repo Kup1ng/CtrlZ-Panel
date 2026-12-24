@@ -34,7 +34,7 @@ type Code string
 const (
 	CodeTooLarge    Code = "too_large"        // more bytes or entries than the registry allows
 	CodeHeader      Code = "header"           // a required header key is missing
-	CodeCount       Code = "count_mismatch"   // Number of entries differs from the lines that parsed
+	CodeCount       Code = "count_mismatch"   // Number of entries differs from the entry lines of the file
 	CodeShape       Code = "shape"            // a geosite export that is not in the upstream shape
 	CodeStamp       Code = "bad_date"         // a Version or Last modified that does not parse, is ahead or is older
 	CodeListMissing Code = "list_missing"     // a cut of the export whose list is not in it
@@ -42,7 +42,7 @@ const (
 	CodeRead        Code = "read"             // the reader failed (a truncated gzip, for one)
 	CodeUnsupported Code = "unsupported"      // a format this package does not read
 	CodeText        Code = "text"             // a licence text that is not UTF-8, holds a NUL or is too long
-	CodeException   Code = "exception_unread" // an @@ rule that cannot be read exactly: applying none of it would block more than the list
+	CodeException   Code = "exception_unread" // too many @@ rules that cannot be read exactly: leaving them out would block more than the list
 )
 
 // Error is the failure of one source.
@@ -85,6 +85,10 @@ const (
 	DropRegexp     Drop = "regexp"     // a regexp: rule of the export
 	DropAds        Drop = "ads"        // a rule of the export with the attribute ads
 	DropAttributed Drop = "attributed" // reserved: a rule the caller refused by its attribute
+	// DropAddress is a bare IP address on a line of a domain list. A DNS filter judges the name that is asked for, so such a
+	// line blocks nothing and is left out, as a hosts file's local names are. It is counted on its own: it is neither a bad line
+	// nor part of the whole that parse_rate judges (6.3).
+	DropAddress Drop = "address"
 )
 
 // Entry is one name of a list. The pointer given to emit is valid during the call only.
@@ -117,9 +121,15 @@ type Stats struct {
 	Drops   map[Drop]int64
 	Header  Header
 	Lists   int64 // geosite: lists in the export
-	// UnreadExceptions counts @@ rules of an adblock-dns list that could not be read exactly. Ignoring one would block more than the
-	// list does, so any makes the source fail with CodeException (S1-r1-9).
+	// Exceptions counts the @@ rules of an adblock-dns list, and UnreadExceptions those of them that could not be read exactly.
+	// Leaving one out blocks more than the list does (S1-r1-9), so ExceptionsFail bounds how many may stay unread, and the number
+	// is kept with the revision for a person to see.
+	Exceptions       int64
 	UnreadExceptions int64
+	// PatternRemoved counts the blocking rules that a pattern (allow.go) took out and no named @@ rule did. They are part of
+	// Drops[DropException] too; they have a number of their own because one pattern can take many, which a person who accepts a
+	// list has to see.
+	PatternRemoved int64
 }
 
 func (s *Stats) drop(d Drop) {
@@ -129,8 +139,26 @@ func (s *Stats) drop(d Drop) {
 	s.Drops[d]++
 }
 
-// ParseFails is the rule `parse_rate` of 6.3: more than 1% and more than 5 of the lines do not parse.
-func (s *Stats) ParseFails() bool { return s.Bad > 5 && s.Bad*100 > s.Lines }
+// ParseFails is the rule `parse_rate` of 6.3: more than 1% and more than 5 of the lines do not parse. The address lines of a
+// domain list are taken out of the whole first: counted in it, many of them would hide the bad lines beside them.
+func (s *Stats) ParseFails() bool { return s.Bad > 5 && s.Bad*100 > s.Lines-s.Drops[DropAddress] }
+
+// The bounds on the allow rules that may stay unread (6.2). Each of them leaves blocked what upstream lets through, which is the
+// wrong direction, so both hold: there are few of them, and few for the size of the list. A list may carry one that no resolver can
+// say (a regular expression); a list whose allow rules turned into a form this parser does not know is refused, and so is any
+// short list with one.
+const (
+	maxUnreadExceptions = 25
+	// linesPerUnread is how many lines of a list carry one unread allow rule. It is a share of the list and not of its allow
+	// rules: a list may have a handful of those, of which one regular expression would be a large share and yet block next to
+	// nothing more.
+	linesPerUnread = 10_000
+)
+
+// ExceptionsFail is the rule of 6.2 for the unread allow rules: more than 25 of them, or more than one for every 10,000 lines.
+func (s *Stats) ExceptionsFail() bool {
+	return s.UnreadExceptions > maxUnreadExceptions || s.UnreadExceptions*linesPerUnread > s.Lines
+}
 
 // Spec says how to read one source. SpecFor builds it from the registry.
 type Spec struct {
@@ -143,6 +171,10 @@ type Spec struct {
 	// Budget is shared by the parses of one source that has several files (New Domains), so the four files together stay within
 	// the one source's limits of 14, not four times over. Nil for a source of one file.
 	Budget *Budget
+	// Note, when set, is told of every line that was skipped and why. The importer sets none. Geosite, which stops at the first
+	// line that is not in the shape of the export, reads on to the end when it is set and tells it each such line; it returns the
+	// error of the first one all the same.
+	Note func(Note)
 }
 
 // SpecFor reads a registry entry of one file. A source with expect_modes holds the largest of its modes. A source of several
@@ -240,8 +272,13 @@ func Parse(ctx context.Context, r io.Reader, spec Spec, emit EmitFunc) (*Stats, 
 		if over {
 			st.Lines++
 			st.Bad++
-			if lr.overException && spec.Format == source.FormatAdblockDNS {
+			unread := lr.overException && spec.Format == source.FormatAdblockDNS
+			if unread {
+				st.Exceptions++
 				st.UnreadExceptions++
+			}
+			if spec.Note != nil {
+				spec.Note(Note{Line: lr.n, Why: WhyOverLong, Unread: unread})
 			}
 			leading = false
 			continue
@@ -281,10 +318,13 @@ func Parse(ctx context.Context, r io.Reader, spec Spec, emit EmitFunc) (*Stats, 
 	if err := st.Header.checkRequired(spec.Header.Required); err != nil {
 		return st, err
 	}
+	// The stated number is the check against a file that was cut off or added to, so it is held against every entry line read,
+	// the bad ones too: upstream counts an xn-- name that is no valid name, and what such lines say of the list is parse_rate's
+	// to judge. A count that is one off still refuses the file.
 	if hasRequired(spec.Header.Required, KeyEntries) {
 		want, ok := st.Header.Entries()
-		if !ok || want != st.Names {
-			return st, fail(CodeCount, 0, "header says %d entries, %d lines parsed", want, st.Names)
+		if !ok || want != st.Lines {
+			return st, fail(CodeCount, 0, "header says %d entries, the file has %d entry lines", want, st.Lines)
 		}
 	}
 	return st, nil

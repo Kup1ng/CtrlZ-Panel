@@ -64,11 +64,16 @@ func newReplayLab(t *testing.T) *replayLab {
 }
 
 // alignRowIDs gives the seeded rows of the restored database the ids that the newest database's rows have, for the tables whose id the seed
-// leaves to a default. They are the same rows in a real pair of databases (one is the other, older), and a facts row of another id would meet
-// the table's own unique key (a passkey's credential id, a floor's tenant, Endpoint and scope) instead of the row it stands for.
+// leaves to a default and whose rows the replay meets by that id: a passkey and a recovery code (the use and the sign count come from the
+// fact of the same id, and one that the facts lack is deleted), an API token (one whose id the facts lack is revoked) and a reset (written
+// DO NOTHING on its id, so another id is a second reset). In a real pair of databases they are the same rows, one older than the other;
+// unaligned, the two would be two histories and every case would meet the other's rows as made after the point.
+//
+// analytics_read_floors is not aligned: a floor is met on its key (tenant, Endpoint, scope), and another id is what it has after the daily
+// sweep and a later Clear. A case whose point is another id sets the ids itself (restore_history_test.go).
 func (l *replayLab) alignRowIDs() {
 	l.old.t.Helper()
-	for _, tbl := range []string{"webauthn_credentials", "recovery_codes", "api_tokens", "user_resets", "analytics_read_floors"} {
+	for _, tbl := range []string{"webauthn_credentials", "recovery_codes", "api_tokens", "user_resets"} {
 		for _, tenant := range []any{l.live.A.Tenant, l.live.B.Tenant} {
 			var id any
 			if err := l.live.super.QueryRow(l.live.ctx, "SELECT id FROM ctrlz."+tbl+" WHERE tenant_id = $1", tenant).Scan(&id); err != nil {

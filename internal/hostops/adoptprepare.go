@@ -2,9 +2,11 @@ package hostops
 
 // `ctrlz adopt prepare FILE` (p7-panel-convert 5): everything the conversion needs that can be done while the hand-made panel serves
 // users. It runs the checks of `check`, unpacks and verifies the release, loads its images, tags the images that run now, derives the
-// new firewall.conf, rehearses the migration on a copy of the database and writes prepared.json, which `start` asks for.
+// new firewall.conf, rehearses the migration on a copy of the database, puts the copy of the tool and the units of the run in place,
+// tries the way back dry and writes prepared.json, which `start` asks for.
 //
-// It stops and restarts no service, and the files it leaves lie below /opt/ctrlz/releases and the work directory of adopt. A release
+// It stops and restarts no service, and the files it leaves lie below /opt/ctrlz/releases, in the work directory of adopt and among
+// the units of systemd, where the three units of the run are written and neither enabled nor started. A release
 // that was refused does not stay under releases/, and no other one stays beside FILE's: a later `ctrlz rollback` would take it for the
 // release that ran before. Every step
 // may be run again after a kill at any point: the unpack starts over, an image that is loaded is left, a tag and a file are replaced,
@@ -42,6 +44,7 @@ const (
 	AdoptSchemaDrift     = "schema_drift"
 	AdoptDriftUnaccepted = "drift_unaccepted"
 	AdoptWriteFailed     = "write_failed"
+	AdoptDryRunFailed    = "dry_run_failed"
 )
 
 const (
@@ -51,6 +54,8 @@ const (
 	adoptNewDir = "new"
 	// adoptPreparedAge is how old a rehearsal `start` still takes: it must be of the same night (5.2).
 	adoptPreparedAge = 6 * time.Hour
+	// adoptToolCap bounds the read of the release's host tool, a static Go program.
+	adoptToolCap = 256 << 20
 )
 
 // ErrAdoptNotPrepared is a `start` with no rehearsal that still counts.
@@ -131,7 +136,7 @@ func (p *adoptPrepare) say(line string) {
 	}
 }
 
-// AdoptPrepare does steps 1 to 5 and 7 of 5.1. accept is the SHA-256 of the list of lacking rights the operator has read, or empty.
+// AdoptPrepare does steps 1 to 7 of 5.1. accept is the SHA-256 of the list of lacking rights the operator has read, or empty.
 func AdoptPrepare(ctx context.Context, env AdoptPrepareEnv, archive, accept string) *AdoptPrepareReport {
 	p := &adoptPrepare{env: env, r: &AdoptPrepareReport{}, archive: archive, accept: accept}
 	// Before anything else: a scratch holds every tenant's data, and a failed unit of its timer would fail the checks.
@@ -147,7 +152,7 @@ func AdoptPrepare(ctx context.Context, env AdoptPrepareEnv, archive, accept stri
 	if len(p.r.Refused) > 0 {
 		return p.r
 	}
-	for _, step := range []func(context.Context) bool{p.forget, p.unpack, p.images, p.keepImages, p.hostFile, p.rehearse, p.write} {
+	for _, step := range []func(context.Context) bool{p.forget, p.unpack, p.images, p.keepImages, p.hostFile, p.rehearse, p.ready, p.write} {
 		if ctx.Err() != nil {
 			p.r.refuse(AdoptWriteFailed, "the command was stopped")
 			break
@@ -319,6 +324,33 @@ func (p *adoptPrepare) hostFile(context.Context) bool {
 	}
 	if err != nil {
 		p.r.refuse(AdoptWriteFailed, "firewall.conf was not written to "+dir)
+		return false
+	}
+	return true
+}
+
+// ready is step 6: the copy of the tool that the units run, the units, and the dry run of the way back, so that nothing of it is
+// first tried at night. The copy is that of the release just verified.
+func (p *adoptPrepare) ready(ctx context.Context) bool {
+	p.say("trying the way back")
+	guard := AdoptGuard{Paths: p.env.Guard, Run: p.env.Run, State: AdoptStore{Dir: p.env.Paths.Ops}}
+	tool, err := readCapped(filepath.Join(p.kept.Dir, "host", "ctrlz"), adoptToolCap)
+	if err == nil {
+		err = os.MkdirAll(p.env.Guard.Work, 0o700)
+	}
+	if err == nil {
+		err = WriteAtomic(p.env.Guard.Work, filepath.Base(p.env.Guard.Tool()), tool, 0o755, nil)
+	}
+	if err != nil {
+		p.r.refuse(AdoptWriteFailed, "the copy of the tool was not written to "+p.env.Guard.Work)
+		return false
+	}
+	if err := guard.InstallUnits(ctx); err != nil {
+		p.r.refuse(AdoptDryRunFailed, "the units of the run were not installed: "+err.Error())
+		return false
+	}
+	if err := AdoptBackDryRun(ctx, p.env); err != nil {
+		p.r.refuse(AdoptDryRunFailed, "the way back would not work: "+err.Error())
 		return false
 	}
 	return true

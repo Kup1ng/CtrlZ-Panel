@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -127,8 +128,8 @@ type spec struct {
 	epoch                          time.Time
 	irV4                           []string // Iranian IPv4 networks besides the known addresses
 	irV6                           []string
-	wrongKnown                     netip.Addr // a known address given a wrong country
-	cityNets                       int        // extra City networks (node count)
+	wrongKnown                     []netip.Addr // known addresses given a wrong country
+	cityNets                       int          // extra City networks (node count)
 	asns                           map[uint32]string
 	extraASNs                      int // more numbers, each in a network of its own, for a file over the names limit
 	cityType, asnType, countryType string
@@ -157,7 +158,7 @@ func (s spec) files(t *testing.T) (city, asn, country []byte) {
 	var cn []net1
 	for _, k := range geoip.Known() {
 		c := k.Country
-		if k.Addr == s.wrongKnown {
+		if slices.Contains(s.wrongKnown, k.Addr) {
 			c = "ZZ"
 		}
 		cn = append(cn, net1{netip.PrefixFrom(k.Addr, k.Addr.BitLen()).String(), countryRec(c)})

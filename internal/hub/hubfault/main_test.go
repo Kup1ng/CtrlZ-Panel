@@ -4,6 +4,9 @@
 // put where a real one would be: a lock another transaction holds, a connection held by work that does not end, a node that does not
 // read, a write that is held or that fails.
 //
+// The one test that puts no fault is the delay of a change from its commit to the node (row T-081, delay_test.go), which needs
+// the same harness with the compiler and internal/profiles in front of it.
+//
 // The directory holds test files only, so no production code can depend on it.
 package hubfault_test
 

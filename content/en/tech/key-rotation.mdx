@@ -10,8 +10,7 @@ Each key has its own way to be replaced. This page gives the command, who runs i
 | Catalog key | `ctrlz keys --new catalog` | Server and offline machine | Publishing a data bundle works |
 | Backup signing key | `ctrlz rotate backup-sign` | Server | `ctrlz backup verify` |
 | Backup identities | `ctrlz-host backup keygen` | Offline machine and server | `ctrlz backup status` |
-| Domain keys | `keys derive --rotate DOMAIN`, run from the panel image | Server console | `ctrlz-admin keys status DOMAIN` |
-| TOTP seeds of users | `rekey user_totp`, run in the tools container | Server console | The counts it prints |
+| Domain keys | `ctrlz rekey DOMAIN` | Server | `ctrlz keys status` |
 | Hub spool key | `rotate-spool-key.sh --no-restart`, then a hub recreate | Server | The hub is recreated |
 | Hub TLS key, node CA, zone CA, block page root key | `ctrlz rotate hub-identity`, after a compromise only ([how](/docs/tech/compromise#hub-identity)) | Server | The command ends well only when the hub shows its new key |
 
@@ -76,64 +75,56 @@ The identities that open the backups are replaced by a new pair made offline wit
 
 ## The domain keys \{#domain-keys\}
 
-The domain keys are the per-purpose keys derived from `kek_root`. Do one domain at a time.
+The domain keys are the per-purpose keys derived from `kek_root`, one file per domain in the secrets folder. Three commands on the panel server do the whole work:
+
+```
+sudo ctrlz keys status
+sudo ctrlz rekey DOMAIN
+sudo ctrlz keys declare-lost DOMAIN --key-number N
+```
+
+The domains are `user_totp`, `admin_totp`, `sms_cred`, `otp_delivery`, `auth_mac`, `admin_mac`, `invite_sign` and `doh_token`. `cert_wrap` is reserved and has nothing to rotate.
+
+### See where each key stands \{#keys-status\}
+
+`sudo ctrlz keys status` shows, for every domain, the keys in its file, their ages, how many stored values name each one, and the one next step. It prints key numbers and counts, never a key and never whose values they are. It changes nothing and can run at any time, while another command runs too.
+
+A number alone proves nothing: after a loss, a key file made again can hold another key under the old number. For `user_totp`, `admin_totp` and `sms_cred` a container therefore opens the stored values and `keys status` says how many do not open. For the other domains nothing can open them, and the report says that it did not check. Claim links made under an `auth_mac` key that was removed are shown as ended, not as a missing key. A script can read its exit code:
+
+- 0: nothing to do.
+- 13: a rotation is not finished.
+- 14: a stored value names a key that is not there or that does not open it, or a key file is missing or damaged.
+- 1: the database could not be read, or a container could not open the stored values, so the state is not known.
+
+### Replace a key \{#rekey\}
+
+Do one domain at a time.
 
 <Steps>
 
-1. Copy `kek_root` back from your offline media into `/srv/ctrlz/secrets`, and add a key with `keys derive --rotate DOMAIN`. It is a command of the panel image, so on the server it runs in a container that sees only the secrets folder, as the first block below shows. Inside the container the folder is `/secrets`, which is the default of `--dir DIR`.
-2. Recreate the services that hold that key, so they read the new number. The old number stays readable. The line and the services of each domain are given below the steps.
-3. Re-encrypt what is stored: `ctrlz-admin rekey DOMAIN` for `admin_totp` and `sms_cred`. Domains such as `otp_delivery` and `invite_sign` store nothing to re-encrypt: wait for the longest life of what they sealed.
-4. Check with `ctrlz-admin keys status DOMAIN` that nothing is left under the old number.
-5. Remove the old line, recreate the same services again, write the audit note, and delete `kek_root` from the server again.
+1. Copy `kek_root` back from your offline media into `/srv/ctrlz/secrets`. A new key is derived from it. Not after the server was stolen or the root leaked: then make a new root, as [A lost kek_root](/docs/tech/compromise#kek-root) says, and give `--new-root`.
+2. Run `sudo ctrlz rekey DOMAIN`. It says what it will do and asks first; `--yes` answers for you. It adds a key, starts the services that read it again (a short stop of each), backs up the secrets, re-encrypts the stored values in batches, and removes the older keys once nothing uses them. The audit log gets a row before a key file changes.
+3. If it stops for any reason (a lost connection, a restart of the server, a service that does not come up), run the same command again, with the same flags. It carries on where it stopped and makes no further key. Until it has, the services may still use the older key, and `keys status` says that the rotation stopped.
+4. Run `sudo ctrlz keys status`, then delete `kek_root` from the server again.
 
 </Steps>
 
-Run `keys derive` as root on the panel server. `<version>` is the release that `sudo ctrlz status` prints.
+The services that are started again, in this order: `api` for `user_totp`, `auth_mac` and `doh_token`; `worker`, then `api`, for `otp_delivery`; `api`, then `admin`, for `invite_sign`; `admin` for `admin_totp` and `admin_mac`; `worker`, then `admin`, for `sms_cred`. The service that opens or checks a value goes before the one that makes it, so that no code, message or link made in between is lost. Keep this order when you start them by hand.
 
-```
-sudo docker run --pull never --rm --network none --read-only --cap-drop ALL --user 0:0 \
-  -v /srv/ctrlz/secrets:/secrets ctrlz/panel:<version> keys derive --rotate DOMAIN
-```
+When stored values name a key number above the newest one in the file (the file was made again, or put back from an older copy), the command asks you to type `derive key N of DOMAIN`, also with `--yes`. Go on only if `kek_root` is the one those values were made with. If the key was lost together with its root, stop: record the loss with `keys declare-lost`, then run `rekey` with `--new-root`, which takes a number above the lost one.
 
-The `ctrlz-admin` tool is in the admin container, not on the host. In a bash shell on the panel server, this makes a `ctrlz-admin` command that runs it there:
+An older key is sometimes kept. The command then ends with exit code 13 and says why:
 
-```
-cd /opt/ctrlz/current/deploy/compose
-ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
-```
+- Stored values still name it. Nothing can re-encrypt the DoH tokens under `doh_token` or the claim links under `auth_mac`: each owner rotates the Resolver of the Endpoint and makes a New link. Then run the command again. For the claim links of `auth_mac` only, `--end-claim-links` removes the key all the same: the command asks you to type `end claim links N`, also with `--yes`, and those links answer 404 until their owners make a New link. No flag removes a key that sealed values name.
+- Values that no table counts, such as device markers, tokens or invite links, may still be in use. It prints the date until which it waits; run it again after that. `--early` removes the older key now and ends those values. It does not by itself make a key while an older one still waits.
+- No backup holds the new key. Set the backup up or mend it and run the command again. `--no-backup` removes the key anyway: a server lost before the next backup then loses what was encrypted under the new key.
 
-Then:
+A rotation that still keeps an older key is carried on, not repeated, and the command then says that no new key is made. `--new-key` makes one more key all the same. For a key that has leaked give `--new-key --early`: otherwise the run can end with the leaked key still the one in use. When you run the command again after exit code 13, keep `--early` and `--end-claim-links` and leave `--new-key` out, or it makes yet another key. The command prints the line to run.
 
-```
-ctrlz-admin rekey DOMAIN
-ctrlz-admin keys status DOMAIN
-ctrlz-admin audit-note key.rotated --domain DOMAIN --key-number N
-```
-
-To recreate services, `host-compose.sh recreate` takes only hub, worker and admin, so it cannot recreate the api. Use this line from the compose folder of the release, and name the services that hold the domain:
-
-```
-cd /opt/ctrlz/current/deploy/compose
-sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env up -d --no-deps --force-recreate SERVICE...
-```
-
-The services of each domain:
-
-- `user_totp`, `auth_mac` and `doh_token`: api.
-- `otp_delivery`: api and worker.
-- `invite_sign`: api and admin.
-- `admin_totp` and `admin_mac`: admin.
-- `sms_cred`: admin and worker.
-
-The seeds of the users' authenticators have their own tool, in the tools container of Compose. Run it in the compose folder of the release with the release files and the environment file of the install:
-
-```
-cd /opt/ctrlz/current/deploy/compose
-sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey rekey user_totp
-```
+The other exit codes: 0 done, 1 refused before anything changed, 4 stopped part way (run it again), 5 an upgrade is open, 30 a restore is open, 31 another command is running, 32 not confirmed.
 
 <Warning>
-  Rotating `auth_mac` or `admin_mac` ends live login codes and resets the login locks. Do it in a quiet hour, and for a reason, never because of a run of wrong codes. The `doh_token` key has no rekey: keep the old line until every Endpoint that was sealed under it has rotated its resolver.
+  Rotating `auth_mac` or `admin_mac` ends live login codes and resets the login locks. Do it in a quiet hour, and for a reason, never because of a run of wrong codes.
 </Warning>
 
 ## The hub spool key \{#spool\}

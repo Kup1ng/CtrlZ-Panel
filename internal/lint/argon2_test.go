@@ -336,7 +336,7 @@ func composeShareProblems(compose string, profiles map[string]string) []string {
 func TestComposeGivesEveryHashingServiceItsShare(t *testing.T) {
 	compose := readDeploy(t, "docker-compose.yml")
 	profiles := map[string]string{}
-	for _, n := range []string{"small.env", "standard.env"} {
+	for _, n := range []string{"mini.env", "small.env", "standard.env"} {
 		profiles[n] = readDeploy(t, "profiles", n)
 	}
 	for _, p := range composeShareProblems(compose, profiles) {

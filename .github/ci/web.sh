@@ -2,7 +2,8 @@
 # The web jobs of the Panel (Plan.md D94): steps 1 to 9 of scripts/ci-web.sh on GitHub runners. One script with one phase per
 # step of a job, so that ci/github/check-tree.mjs can pin each step of those jobs by its exact run line. For a tree whose
 # ci-web.sh takes a part, the job web runs steps 1 to 8 and each cell of the job web-tests runs one part of the browser tests
-# of step 9 (see "parts" below); for one that does not, the job web runs steps 1 to 9. Both jobs have the same steps:
+# of step 9 (see "parts" below); for one that does not, the job web runs steps 1 to 9. The two webstack jobs (T-401) run
+# step 10, on a rootless Docker daemon of the web user. The jobs of steps 1 to 9 have the same steps:
 #
 #   plan        (plan job, called by plan.sh) web=1 or 0 and web_tests=1 or 0 on $GITHUB_OUTPUT: which web jobs this run carries
 #   web-inputs  reads changed paths on stdin and prints those the web job reads (the rule of plan, testable on its own)
@@ -10,15 +11,18 @@
 #   part-line   reads on stdin the line a part wrote and prints it only when it has the shape of that part's line
 #   npmrc-check refuses an .npmrc that names a registry or a credential, printing line numbers only (the rule of deps)
 #   lock        the last step with root: a second user for the tree's code, then no sudo, no Docker, no ptrace, no core dump
+#   lock-stack  lock, after what root must set up for a rootless daemon (webstack jobs only)
 #   toolchain   Node 26.13.1 and pnpm 12.18.0 from pinned archives checked against pinned hashes, into /opt/ctrlz-web/tool
 #   deps        as the web user: pnpm install --frozen-lockfile with every lifecycle script and every pnpmfile off
 #   heroui      the ONE step that holds the HeroUI install token: the HeroUI postinstall from the closure pinned below, alone
 #   run         as the web user: stand-ins for the two files the snapshot lacks, then scripts/ci-web.sh, whole or the one part
+#   stack-flows, stack-functional
+#               as the web user: the same stand-ins, a rootless daemon, the Panel image, then step 10 of scripts/ci-web.sh
 #
 # Two users. The runner's worker process keeps the token in its memory for the whole job, to mask it in the log, and runs
 # as the user `runner`; a process of that same user can raise the worker's core limit and kill it into a core dump, or
 # replace an assembly the worker has not loaded yet. So no code of the tree runs as `runner`: lock makes the user ctrlzweb,
-# copies the checkout into its home, and leaves one sudo rule, runner to ctrlzweb for the three as-web phases of a root-owned
+# copies the checkout into its home, and leaves one sudo rule, runner to ctrlzweb for the as-web phases of a root-owned
 # copy of this script. ctrlzweb cannot signal, trace or read a process of `runner`, cannot write the runner's files, and
 # has no sudo. The runner's own steps run only this script.
 #
@@ -162,9 +166,10 @@ web_inputs() {
   awk '
     $0 == "" { next }
     # Go-side files that web tests read as contracts: fieldCodes.test.ts (adminapi, pwstrength), errors.test.ts (httpx),
-    # auditView.test.ts (the audit registry) and kindPresets.test.ts (the preset seed, which tsc also compiles).
-    /^internal\/(adminapi|auth\/pwstrength|auth\/audit|httpx)\// { print; next }
-    /^migrations\/seed\// { print; next }
+    # auditView.test.ts (the audit registry) and kindPresets.test.ts (the preset seed, which tsc also compiles). fieldCodes.test.ts
+    # reads the installer in nodeadmin as well, and adminAlertText.test.ts the alert kinds of every Postgres migration.
+    /^internal\/(adminapi|auth\/pwstrength|auth\/audit|httpx|nodeadmin)\// { print; next }
+    /^migrations\/(seed|postgres)\// { print; next }
     # e2e-seed.test.ts (tools/web-lint) holds the SMS template keys of scripts/e2e-seed.mjs against this one file.
     /^internal\/sms\/templates\.go$/ { print; next }
     /^(cmd|internal|shared|migrations)\// { next }
@@ -184,6 +189,19 @@ web_inputs() {
 web_plan() {
   out="${GITHUB_OUTPUT:-/dev/null}"
   decide() { echo "web=$1" >>"$out"; echo "web plan: web=$1: $2"; browser_plan "$1"; }
+  # The webstack jobs (step 10, T-401) take hours and two downloads. While summary.sh names a row in webstack_open they gate
+  # nothing, and a landing must not wait for them: they run on ci/webstack-<label> and by hand alone. The commit that
+  # empties that line makes them gate, and run on main and on ci/full-* as well. A tree whose summary.sh does not have the
+  # line runs them there: running rather than guessing.
+  stack=0
+  stack_row=$(sed -n 's/^webstack_open="\([^"]*\)"$/\1/p' "$(dirname "$0")/summary.sh" 2>/dev/null || true)
+  case "${GITHUB_EVENT_NAME:-}" in workflow_dispatch) stack=1 ;; esac
+  case "${GITHUB_REF_NAME:-}" in
+    ci/webstack-*) stack=1 ;;
+    main|ci/full-*) [ -n "$stack_row" ] || stack=1 ;;
+  esac
+  echo "webstack=$stack" >>"$out"
+  echo "web plan: webstack=$stack"
   case "${GITHUB_EVENT_NAME:-}" in
     workflow_dispatch) decide 1 "a run started by hand"; return 0 ;;
   esac
@@ -251,12 +269,13 @@ webfast() {
 # Each property is then proved from outside. `sudo -n -l` lists every rule usable without a password, those of /etc/sudoers
 # and of any group included, so a rule limited to some commands (apt-get as root) is found too; any such rule but the one
 # above, or a Defaults that drops the password check, fails the job.
-web_lock() {
+web_lock() { # 0 for the web job, 1 for a webstack job (lock-stack)
+  stack=$1
   [ "$(id -u)" != 0 ] || fail "lock: runs as the runner's user, not as root"
   runner_user=$(id -un)
   runner_home=$(getent passwd "$runner_user" | cut -d: -f6)
   [ -d "$here/.github/ci" ] || fail "lock: no checkout at $here"
-  sudo -n env PATH=/usr/sbin:/usr/bin:/sbin:/bin SRC="$here" RUNNER_USER="$runner_user" RUNNER_HOME="$runner_home" OPT="$opt" WEB_USER="$web_user" WEB_HOME="$web_home" sh -eu -s <<'ROOT'
+  sudo -n env PATH=/usr/sbin:/usr/bin:/sbin:/bin SRC="$here" RUNNER_USER="$runner_user" RUNNER_HOME="$runner_home" OPT="$opt" WEB_USER="$web_user" WEB_HOME="$web_home" STACK="$stack" sh -eu -s <<'ROOT'
 sysctl -q -w kernel.yama.ptrace_scope=3
 sysctl -q -w 'kernel.core_pattern=|/bin/false'
 sysctl -q -w fs.suid_dumpable=0
@@ -283,12 +302,49 @@ mkdir "$WEB_HOME/tree"
 tar -C "$SRC" --exclude=./.git -cf - . | tar -C "$WEB_HOME/tree" -xf -
 chown -R "$WEB_USER:$WEB_USER" "$WEB_HOME"
 chmod 0750 "$RUNNER_HOME"
+if [ "$STACK" = 1 ]; then
+  # What a rootless Docker daemon of the web user needs, all of it before any code of the tree runs (p1-frontend 16.3): the
+  # helpers, a range of subordinate ids, user namespaces that AppArmor does not confine, ports 80 and 443 for a user, the
+  # kernel modules that such a daemon cannot load, a runtime directory, and the host folders the compose file mounts.
+  # The job's start, from which the stack phase counts its own time bound.
+  date +%s >"$OPT/start"
+  export DEBIAN_FRONTEND=noninteractive
+  # docker-ce-rootless-extras brings dockerd-rootless.sh and the rootlesskit it is made for. The runner image installs docker-ce
+  # without its recommended packages and then removes Docker's apt source and key (actions/runner-images, install-docker.sh),
+  # so the package has no source there. Docker's repository is put back for this one install, trusted by the one key whose
+  # fingerprint is pinned here, and taken away again.
+  docker_key=/etc/apt/keyrings/ctrlz-docker.asc
+  docker_list=/etc/apt/sources.list.d/ctrlz-docker.list
+  install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 60 https://download.docker.com/linux/ubuntu/gpg -o "$docker_key"
+  chmod 0644 "$docker_key"
+  # Every primary key of the file, not the first: apt would trust each key that a keyring holds.
+  gpghome=$(mktemp -d)
+  got=$(GNUPGHOME="$gpghome" gpg --batch --show-keys --with-colons "$docker_key" | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')
+  rm -rf "$gpghome"
+  [ "$got" = 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 ] || { echo "web: lock: the key of Docker's apt repository is not the pinned one" >&2; exit 1; }
+  codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=$docker_key] https://download.docker.com/linux/ubuntu $codename stable" >"$docker_list"
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends uidmap slirp4netns "docker-ce-rootless-extras=$(dpkg-query -W -f '${Version}' docker-ce)" >/dev/null
+  rm -f "$docker_list" "$docker_key"
+  command -v dockerd-rootless.sh >/dev/null 2>&1 || { echo "web: lock: no dockerd-rootless.sh on this runner" >&2; exit 1; }
+  grep -q "^$WEB_USER:" /etc/subuid || usermod --add-subuids 1000000-1065535 --add-subgids 1000000-1065535 "$WEB_USER"
+  sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+  sysctl -q -w net.ipv4.ip_unprivileged_port_start=80
+  modprobe -a ip_tables ip6_tables iptable_nat ip6table_nat br_netfilter nf_tables
+  install -d -o "$WEB_USER" -g "$WEB_USER" -m 0700 "/run/user/$(id -u "$WEB_USER")"
+  install -d -o "$WEB_USER" -g "$WEB_USER" -m 0755 /srv/ctrlz /etc/ctrlz /etc/ctrlz/trust /var/lib/ctrlz-host /etc/chrony/ctrlz-nts
+  # The judge of the images, kept where the tree's code cannot rewrite it before it runs.
+  install -o root -g root -m 0644 "$SRC/.github/ci/images.sh" "$OPT/images.sh"
+  : >"$OPT/stack"
+fi
 for f in /etc/sudoers.d/*; do
   if [ -f "$f" ] && grep -q NOPASSWD "$f"; then rm -f "$f"; fi
 done
 # A name with a dot is skipped by sudo, so the rule is checked under one and then moved into place.
 c="/bin/sh $OPT/web.sh as-web"
-printf '%s ALL=(%s) NOPASSWD: %s deps, %s heroui, %s run\n' "$RUNNER_USER" "$WEB_USER" "$c" "$c" "$c" >/etc/sudoers.d/ctrlz.web
+printf '%s ALL=(%s) NOPASSWD: %s deps, %s heroui, %s run, %s stack-flows, %s stack-functional\n' "$RUNNER_USER" "$WEB_USER" "$c" "$c" "$c" "$c" "$c" >/etc/sudoers.d/ctrlz.web
 chmod 0440 /etc/sudoers.d/ctrlz.web
 visudo -cqf /etc/sudoers.d/ctrlz.web
 mv /etc/sudoers.d/ctrlz.web /etc/sudoers.d/ctrlzweb
@@ -348,6 +404,8 @@ web_deps() {
   # The web job needs the Panel's ci-web.sh that knows the switch of this job (Panel commit "CTRLZ_WEB_GITHUB=1 for the
   # GitHub web job"); an older one would run its own install in step 1. Refused here, before the day's download is spent.
   grep -q 'CTRLZ_WEB_GITHUB' "$here/scripts/ci-web.sh" || fail "deps: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_GITHUB; the Panel commit that adds it must be on this branch"
+  # The same for a webstack job (lock-stack left the mark): its switch must be in the tree before a download is spent.
+  [ ! -f "$opt/stack" ] || grep -q 'CTRLZ_WEB_STACK_GITHUB' "$here/scripts/ci-web.sh" || fail "deps: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_STACK_GITHUB; the Panel commit that adds it must be on this branch"
   as_web_muted deps
 }
 
@@ -643,23 +701,16 @@ web_run() {
     esac
     case "$standins" in *dana*) echo "- **the Dana font**: the build used Geist under Dana's file name (the snapshot has no DanaVF.woff2, a commercial font). The file, its loading and every measure that depends on its metrics are proved only by the local run;" ;; esac
     case "$standins" in *glass*) echo "- **the rules carried over from the Glass theme**: glass-carryover.css was an empty stand-in (HeroUI Pro licence). Their effect (toggle button, badge, table header, chart tooltip, widget shadow) is in no stylesheet that was built or tested here; their own unit test and the lab cases that measure them are local;" ;; esac
-    echo "- step 10 of ci-web.sh (images, the Caddy stack, the offline run): it needs Docker and a second use of the token, and stays local."
+    echo "- step 10 of ci-web.sh (images, the Caddy stack, the offline run): the webstack jobs run it, when the run has them; the summary job says whether it has."
   } >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
   [ "$status" = 0 ] || fail "run: scripts/ci-web.sh failed (exit $status)"
   case "$part" in */*) [ -n "$line" ] || fail "run: part $part ended and left no line of its cases, so nothing says what it ran" ;; esac
   echo "web run: $did passed; stand-ins:${standins:- none}"
 }
 
-as_web_run() {
-  # The part, on standard input (env -i drops every name): empty for a tree whose ci-web.sh takes none.
-  part=""
-  IFS= read -r part || true
-  case "$part" in
-    ''|static|[1-9]/[1-9]) ;;
-    *) fail "as-web run: what came on standard input is not a part" ;;
-  esac
-  grep -q 'CTRLZ_WEB_GITHUB' scripts/ci-web.sh || fail "run: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_GITHUB"
-  # The marker that ci-web.sh step 1 reads in place of its own install; heroui proved what it says.
+# The marker that ci-web.sh step 1 reads in place of its own install (heroui proved what it says), and stand-ins for the two
+# files the snapshot lacks. Sets $standins.
+web_tree_ready() {
   printf 'done by the web job steps deps and heroui\n' >"$work/installed"
   standins=""
   if [ ! -f packages/ui/fonts/DanaVF.woff2 ]; then
@@ -674,6 +725,18 @@ as_web_run() {
     printf '/* Stand-in written by .github/ci/web.sh on the GitHub runner: the snapshot holds no copy of the HeroUI Pro rules. */\n' >packages/ui/styles/glass-carryover.css
     standins="$standins glass"
   fi
+}
+
+as_web_run() {
+  # The part, on standard input (env -i drops every name): empty for a tree whose ci-web.sh takes none.
+  part=""
+  IFS= read -r part || true
+  case "$part" in
+    ''|static|[1-9]/[1-9]) ;;
+    *) fail "as-web run: what came on standard input is not a part" ;;
+  esac
+  grep -q 'CTRLZ_WEB_GITHUB' scripts/ci-web.sh || fail "run: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_GITHUB"
+  web_tree_ready
   echo "web run: as $(id -un) in $tree; part: ${part:-none, steps 1 to 9}; stand-ins:${standins:- none}"
   if [ -z "$part" ]; then
     CTRLZ_WEB_GITHUB=1 sh scripts/ci-web.sh </dev/null
@@ -686,21 +749,103 @@ as_web_run() {
   return "$status"
 }
 
+# ---- stack -----------------------------------------------------------------------------------------------------------
+# Step 10 of ci-web.sh (T-401, p1-frontend 16.3). The runner's own Docker daemon is root for whoever reaches its socket, and
+# lock removed it; the daemon here is rootless and the web user's, so the tree's code gets no more than it had. No image
+# is saved, pushed or uploaded, and the daemon ends with the runner.
+
+# The timeout-minutes of the two jobs in ci.yml (web.test.mjs holds them equal). GitHub ends a job that reaches it as
+# "cancelled", which names no sub-step and is red even while these jobs do not gate, so the run is ended here first: `timeout`
+# on ci-web.sh, stack_margin seconds short of the job's end, counted from lock-stack, the job's first step after the checkout.
+stack_minutes() { case "$1" in flows) echo 120 ;; *) echo 270 ;; esac; }
+stack_margin=900
+
+web_stack() { # flows|functional
+  [ -f "$work/installed" ] || fail "stack-$1: the install steps did not finish"
+  [ -z "${HEROUI_AUTH_TOKEN+set}" ] || fail "stack-$1: the install token reached a step that runs the tree's code"
+  locked "stack-$1"
+  [ -f "$opt/stack" ] || fail "stack-$1: the job was locked with lock, not lock-stack"
+  status=0
+  as_web_muted "stack-$1" || status=$?
+  {
+    echo "### Web stack, the $1 part (scripts/ci-web.sh step 10)"
+    echo
+    case "$status" in
+      0) echo "Result: passed." ;;
+      124) echo "Result: **failed**: the run reached its time bound; the log names the sub-step it was in, under 'ci-web: FAILED'." ;;
+      *) echo "Result: **failed** (exit $status); the failed and the unrun sub-steps are named at the end of the log, under 'ci-web: FAILED'." ;;
+    esac
+    echo
+    echo "Not run through Caddy here: the viewport, language and theme projects of both apps (the panel's w1280-fa-light runs in the offline run of the flows part); the web job runs them against next start. The memory and process limits of the compose file are not applied by a rootless daemon (the compose job proves them), and the Dana font and the Glass rules are stand-ins, as in the web job."
+  } >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+  [ "$status" = 0 ] || fail "stack-$1: scripts/ci-web.sh failed (exit $status)"
+}
+
+as_web_stack() { # flows|functional
+  grep -q 'CTRLZ_WEB_STACK_GITHUB' scripts/ci-web.sh || fail "stack: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_STACK_GITHUB"
+  web_tree_ready
+  echo "web stack-$1: as $(id -un) in $tree; stand-ins:${standins:- none}"
+  XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  [ -d "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ] || fail "stack: no runtime directory $XDG_RUNTIME_DIR (lock-stack makes it)"
+  DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+  PATH="$PATH:/usr/sbin:/sbin"
+  export XDG_RUNTIME_DIR DOCKER_HOST PATH
+  log="$work/dockerd.log"
+  # cgroupfs, said: on this runner (cgroup v2 under systemd) dockerd picks the systemd cgroup driver, rootless too, and the web
+  # user has no session bus, so no container would start while `docker info` still answered. A rootless daemon that is told
+  # cgroupfs uses the driver "none": no bus, and no limits (p1-frontend 16.3).
+  dockerd-rootless.sh --exec-opt native.cgroupdriver=cgroupfs </dev/null >"$log" 2>&1 &
+  daemon=$!
+  n=0
+  until docker info >/dev/null 2>&1; do
+    n=$((n + 1))
+    if [ "$n" -gt 60 ] || ! kill -0 "$daemon" 2>/dev/null; then
+      tail -n 40 "$log" >&2
+      fail "stack: the rootless daemon did not come up"
+    fi
+    sleep 1
+  done
+  docker info --format '{{.SecurityOptions}}' | grep -q 'name=rootless' || fail "stack: the daemon that answers is not rootless"
+  driver=$(docker info --format '{{.CgroupDriver}}')
+  [ "$driver" = none ] || fail "stack: the daemon's cgroup driver is $driver, not none"
+  sh "$opt/images.sh" before
+  # One container before hours of work: the daemon can start one, and can give it the open files and the sysctl that the stack
+  # asks for (deploy/compose). The image is the Node base that the web images are built from, pinned by digest in the tree.
+  base=$(sed -n 's/^FROM \(node:[^ ]*@sha256:[0-9a-f]\{64\}\) AS deps$/\1/p' deploy/docker/web-deps.Dockerfile)
+  [ -n "$base" ] || fail "stack: deploy/docker/web-deps.Dockerfile has no pinned base image"
+  docker run --rm --ulimit nofile=65536:65536 --sysctl net.mptcp.enabled=0 "$base" true || { tail -n 40 "$log" >&2; fail "stack: the rootless daemon cannot run a container"; }
+  sh .github/ci/build-image.sh
+  left=$(($(stack_minutes "$1") * 60 - stack_margin - ($(date +%s) - $(cat "$opt/start"))))
+  [ "$left" -ge 600 ] || fail "stack: $left s are left before the time bound of the job, too few to start step 10"
+  status=0
+  # At the bound: TERM to the whole process group of ci-web.sh, so that it names its sub-step and takes its stack down, and
+  # KILL 300 s later. The daemon is outside that group. No input: a group in the background that read a terminal would stop.
+  CTRLZ_WEB_STACK_GITHUB="$1" timeout -k 300 "$left" sh scripts/ci-web.sh </dev/null || status=$?
+  sh "$opt/images.sh" after || status=1
+  kill "$daemon" 2>/dev/null || true
+  return "$status"
+}
+
 case "${1:-}" in
   plan) web_plan ;;
   web-inputs) web_inputs ;;
   parts) parts_known ;;
   part-line) part_line "${2:?usage: web.sh part-line I/N}" ;;
   npmrc-check) npmrc_check "${2:?usage: web.sh npmrc-check FILE}"; echo "web: ${2} names no registry and no credential" ;;
-  lock) web_lock ;;
+  lock) web_lock 0 ;;
+  lock-stack) web_lock 1 ;;
   toolchain) web_toolchain ;;
   deps) web_deps ;;
   heroui) web_heroui ;;
   run) web_run ;;
+  stack-flows) web_stack flows ;;
+  stack-functional) web_stack functional ;;
   as-web)
     case "${2:-}" in
       deps|heroui|run) as_web_env; "as_web_$2" ;;
-      *) fail "usage: web.sh as-web deps|heroui|run" ;;
+      stack-flows) as_web_env; as_web_stack flows ;;
+      stack-functional) as_web_env; as_web_stack functional ;;
+      *) fail "usage: web.sh as-web deps|heroui|run|stack-flows|stack-functional" ;;
     esac ;;
-  *) fail "usage: web.sh plan|web-inputs|parts|part-line|npmrc-check|lock|toolchain|deps|heroui|run" ;;
+  *) fail "usage: web.sh plan|web-inputs|parts|part-line|npmrc-check|lock|lock-stack|toolchain|deps|heroui|run|stack-flows|stack-functional" ;;
 esac

@@ -307,7 +307,9 @@ func dockerSubcommand(words []envWord, from, end int) (string, int) {
 var pullAllowed = map[string]string{
 	"scripts/compose-net-test.sh": "$bb",
 	"scripts/compose-smoke.sh":    "$bb",
-	"scripts/release-images.sh":   "$ref",
+	// The third-party images of the lab release of the adopt job (p7-panel-convert 11): the same `pull` lines of the plan.
+	"scripts/adoptlab/run.sh":   "$ref",
+	"scripts/release-images.sh": "$ref",
 	// The same `pull` lines of the plan of ctrlz-release, for the images of the upgrade smoke (T-354): pinned by digest in the Compose file.
 	"scripts/compose-upgrade-smoke.sh": "$ref",
 	// The CI overlay of the published tree (CJ2-r4-2). pull_pinned of distro.sh pulls the image of an install cell. The file

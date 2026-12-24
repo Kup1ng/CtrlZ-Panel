@@ -97,7 +97,7 @@ type catalog struct {
 	strict uint32
 }
 
-func (c catalog) Open(_ context.Context, _ store.CatalogVersionRow, wires []uint32) (*policy.CatalogSet, error) {
+func (c catalog) Open(_ context.Context, _ store.CatalogVersionRow, wires []uint32) (*policy.CatalogSet, func(), error) {
 	tables := map[uint32]*gtable.Table{}
 	for _, w := range wires {
 		var es []gtable.Entry
@@ -107,19 +107,23 @@ func (c catalog) Open(_ context.Context, _ store.CatalogVersionRow, wires []uint
 		}
 		data, err := (&gtable.Builder{Kind: gtable.KindFilter, CatalogVersion: 3, Key: testKey, Entries: es}).Build()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tab, err := gtable.Open(data)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tables[w] = tab
 	}
 	cat, err := policy.NewCatalog(nil, tables, nil, nil, policy.Rewrite{})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return policy.NewCatalogSet(cat)
+	set, err := policy.NewCatalogSet(cat)
+	if err != nil {
+		return nil, nil, err
+	}
+	return set, func() {}, nil
 }
 
 type fx struct {

@@ -19,9 +19,11 @@ import (
 const (
 	// AnalyticsTenantTurns is how many analytics requests of one tenant work at once, whatever its sessions and tokens.
 	AnalyticsTenantTurns = 4
-	// AnalyticsProcessTurns and AnalyticsProcessTurnsSmall are the process's turns in the standard and the small profile.
+	// AnalyticsProcessTurns, AnalyticsProcessTurnsSmall and AnalyticsProcessTurnsMini are the process's turns by profile.
+	// The mini number goes with CH_API_USER_MAX_MEMORY of profiles/mini.env, which holds these turns and 3 exports.
 	AnalyticsProcessTurns      = 12
 	AnalyticsProcessTurnsSmall = 6
+	AnalyticsProcessTurnsMini  = 4
 	// AnalyticsLine is the length of a tenant's own line, and AnalyticsWait is how long a request may wait in it, in all.
 	AnalyticsLine = 32
 	AnalyticsWait = 15 * time.Second
@@ -34,11 +36,12 @@ const (
 	// test adds the process's turns and streams of these to the sum of 6.5 property 9.
 	AnalyticsBytes = 2 << 20
 	StreamBytes    = 192 << 10
-	// StreamsProcess and StreamsProcessSmall are the Real-Time places of the process, standard and small.
+	// StreamsProcess, StreamsProcessSmall and StreamsProcessMini are the Real-Time places of the process by profile.
 	StreamsProcess      = 100
 	StreamsProcessSmall = 50
+	StreamsProcessMini  = 30
 	// AnalyticsPGProcess and AnalyticsPGProcessSmall are the Postgres slots (of the api's 16 connections) that what a turn
-	// or a stream reads there may hold at once, standard and small; a tenant holds one.
+	// or a stream reads there may hold at once, standard and small or mini; a tenant holds one.
 	AnalyticsPGProcess      = 6
 	AnalyticsPGProcessSmall = 3
 	// AnalyticsPGLine is how many requests of the process may wait for a Postgres slot in all. A tenant's own wait is
@@ -56,7 +59,7 @@ var (
 	ErrStreams = errors.New("admission: no stream place")
 )
 
-// AnalyticsConfig is what a test or the small profile changes. A zero number is the standard constant.
+// AnalyticsConfig is what a test or a smaller profile changes. A zero number is the standard constant.
 type AnalyticsConfig struct {
 	TenantTurns, ProcessTurns, Line int
 	Wait                            time.Duration
@@ -64,6 +67,18 @@ type AnalyticsConfig struct {
 	ProcessStreams                  int
 	ProcessPG                       int
 	Now                             appclock.Func
+}
+
+// AnalyticsForProfile is the configuration of a Compose profile (CTRLZ_PROFILE, profiles/*.env): the process's numbers of the
+// smaller profiles, and the standard ones for every other value.
+func AnalyticsForProfile(profile string) AnalyticsConfig {
+	switch profile {
+	case "mini":
+		return AnalyticsConfig{ProcessTurns: AnalyticsProcessTurnsMini, ProcessStreams: StreamsProcessMini, ProcessPG: AnalyticsPGProcessSmall}
+	case "small":
+		return AnalyticsConfig{ProcessTurns: AnalyticsProcessTurnsSmall, ProcessStreams: StreamsProcessSmall, ProcessPG: AnalyticsPGProcessSmall}
+	}
+	return AnalyticsConfig{}
 }
 
 // Analytics is the one analytics admission point of a process.

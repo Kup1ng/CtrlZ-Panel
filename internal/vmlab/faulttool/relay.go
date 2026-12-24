@@ -58,7 +58,7 @@ type relay struct {
 
 	conns, down, up atomic.Int64 // connections accepted and bytes passed on
 	maxDelayMS      atomic.Int64 // the longest any byte was held by a delay
-	heldDown        atomic.Int64 // bytes read from the panel that a hold kept back
+	heldDown        atomic.Int64 // bytes from the panel that were already read when a hold kept them back; what the hold leaves unread is in no counter, so 0 does not say that nothing was held
 	heldUp          atomic.Int64
 }
 

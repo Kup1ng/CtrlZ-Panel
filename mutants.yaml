@@ -17345,3 +17345,1991 @@ mutants:
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestEndpointViews]
+  - id: exposure-is-declared-the-floor-of-a-host-drops-to-5-gib
+    rule: exposure-is-declared
+    why: The floor of an install drops, so a host under 5.5 GiB takes a profile its memory does not hold.
+    edits:
+      - file: internal/hostcheck/profile.go
+        old: |-
+          MiniMinMemKiB = 5<<20 + 1<<19
+        new: |-
+          MiniMinMemKiB = 5 << 20
+    must_fail:
+      - pkg: ./internal/hostcheck
+        tests: [TestProfileForAtBothSidesOfEachEdge]
+  - id: exposure-is-declared-a-larger-profile-is-taken-on-request
+    rule: exposure-is-declared
+    why: --profile may name a larger profile than the memory holds, so the limits are over the memory of the host.
+    edits:
+      - file: internal/hostcheck/profile.go
+        old: |-
+          if rank(want) > rank(allowed) {
+        new: |-
+          if rank(want) > rank(allowed)+2 {
+    must_fail:
+      - pkg: ./internal/hostcheck
+        tests: [TestChooseProfile]
+  - id: exposure-is-declared-install-does-not-judge-the-memory
+    rule: exposure-is-declared
+    why: Step 1 of install no longer refuses on the memory, so a host under the floor is changed before it fails.
+    edits:
+      - file: internal/hostcheck/install.go
+        old: |-
+          if _, r := ChooseProfile(want, f.MemKiB); r != nil {
+        new: |-
+          if _, r := ChooseProfile(want, f.MemKiB+1<<30); r != nil {
+    must_fail:
+      - pkg: ./internal/hostcheck
+        tests: [TestInstallRefusesAProfileTheMemoryDoesNotAllow]
+  - id: exposure-is-declared-an-existing-compose-env-loses-its-profile
+    rule: exposure-is-declared
+    why: A repair install chooses again over a compose.env that is there and moves a running server to another profile.
+    edits:
+      - file: internal/hostops/profile.go
+        old: |-
+          if !hostcheck.KnownProfile(kept) {
+        new: |-
+          if kept != "" || !hostcheck.KnownProfile(kept) {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestAComposeEnvThatIsThereKeepsItsProfile]
+  - id: exposure-is-declared-a-new-compose-env-ignores-the-memory
+    rule: exposure-is-declared
+    why: A new compose.env takes the named profile or small whatever the host holds.
+    edits:
+      - file: internal/hostops/install.go
+        old: |-
+          if profile, refusal = hostcheck.ChooseProfile(s.cfg.Profile, s.env.MemKiB); refusal != nil {
+        new: |-
+          if profile, refusal = hostcheck.ChooseProfile(s.cfg.Profile, s.env.MemKiB+1<<30); refusal != nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestAFreshComposeEnvTakesTheProfileTheMemoryAllows]
+  - id: exposure-is-declared-a-limit-of-mini-grows-past-its-budget
+    rule: exposure-is-declared
+    why: A limit of the profile mini is raised and the containers together hold more than the smallest host has beside its kernel.
+    edits:
+      - file: deploy/compose/profiles/mini.env
+        old: |-
+          MEM_API=256m
+        new: |-
+          MEM_API=512m
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestEveryProfileFitsItsBudget]
+  - id: exposure-is-declared-the-recovery-container-takes-the-host
+    rule: exposure-is-declared
+    why: The recovery container of a restore may take more than the host has beside the WAL feed.
+    edits:
+      - file: scripts/host-backup.sh
+        old: |-
+          --memory 1g --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" -v "$3:/walfeed"
+        new: |-
+          --memory 4g --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" -v "$3:/walfeed"
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestTheRecoveryContainerFitsBesideItsFeed]
+  - id: exposure-is-declared-a-rehearsal-one-off-has-no-limit
+    rule: exposure-is-declared
+    why: The migrate one-off of the rehearsal runs with no memory limit beside the live stack.
+    edits:
+      - file: scripts/host-rehearsal.sh
+        old: |-
+          --memory 256m --security-opt
+        new: |-
+          --security-opt
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestEverySideContainerHasAMemoryLimit]
+  - id: exposure-is-declared-a-profile-leaves-a-size-to-the-default
+    rule: exposure-is-declared
+    why: mini.env no longer sets the shared memory of PostgreSQL, so a mini host runs with the default of another size of host.
+    edits:
+      - file: deploy/compose/profiles/mini.env
+        old: |-
+          PG_SHM_SIZE=128m
+        new: |-
+          # PG_SHM_SIZE=128m
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestEveryProfileVariableIsReadAndEveryReadSizeIsSet]
+  - id: exposure-is-declared-a-go-limit-reaches-its-container
+    rule: exposure-is-declared
+    why: The soft limit of a Go role reaches its container's limit, so the kernel kills it before the collector works harder.
+    edits:
+      - file: deploy/compose/profiles/mini.env
+        old: |-
+          GOMEMLIMIT_ADMIN=96MiB
+        new: |-
+          GOMEMLIMIT_ADMIN=128MiB
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestEveryGoLimitStaysUnderItsContainer]
+  - id: exposure-is-declared-postgres-of-mini-outgrows-its-container
+    rule: exposure-is-declared
+    why: The autovacuum memory of the profile mini is raised past what the container of PostgreSQL holds.
+    edits:
+      - file: deploy/compose/profiles/mini.env
+        old: |-
+          PG_MAINTENANCE_WORK_MEM=48MB
+        new: |-
+          PG_MAINTENANCE_WORK_MEM=96MB
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestEveryProfileHoldsPostgres]
+  - id: exposure-is-declared-select-profile-takes-a-larger-one
+    rule: exposure-is-declared
+    why: select-profile.sh writes a larger profile than the memory holds when it is named.
+    edits:
+      - file: scripts/select-profile.sh
+        old: |-
+          if [ "$(rank "$profile")" -gt "$(rank "$allowed")" ]; then
+        new: |-
+          if false; then
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestSelectProfileFollowsTheRuleOfTheInstall]
+  - id: exposure-is-declared-select-profile-forgets-the-kept-one
+    rule: exposure-is-declared
+    why: select-profile.sh --force chooses again over an .env that names a profile.
+    edits:
+      - file: scripts/select-profile.sh
+        old: |-
+          [ -n "$profile" ] || profile="$kept"
+        new: |-
+          true
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestSelectProfileKeepsTheProfileOfAnExistingServer]
+  - id: exposure-is-declared-mini-admits-the-turns-of-small
+    rule: exposure-is-declared
+    why: The api of mini admits the analytics turns of small, more than its ClickHouse holds.
+    edits:
+      - file: internal/admission/analytics.go
+        old: |-
+          ProcessTurns: AnalyticsProcessTurnsMini,
+        new: |-
+          ProcessTurns: AnalyticsProcessTurnsSmall,
+    must_fail:
+      - pkg: ./internal/admission
+        tests: [TestTheHeavyBudgetFitsTheContainer]
+  - id: exposure-is-declared-the-smoke-never-runs-mini
+    rule: exposure-is-declared
+    finding: SMALLHOST-C1-1
+    why: The Compose smoke takes small under CTRLZ_CI again, so no run starts the stack with mini's limits on real services.
+    edits:
+      - file: scripts/compose-smoke.sh
+        old: |-
+          default_profile=mini
+        new: |-
+          default_profile=small
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeSmokeRunsMiniUnderCI]
+  - id: tests-that-cannot-fail-the-smoke-asks-only-the-final-state-for-a-kill
+    rule: tests-that-cannot-fail
+    finding: SMALLHOST-C1-2
+    why: The smoke no longer reads the oom events, and a service that was killed at its limit and started again reads as never killed.
+    edits:
+      - file: scripts/compose-smoke.sh
+        old: |-
+          [ -z "$killed" ] || fail
+        new: |-
+          true || fail
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeSmokeFailsForAKillAtAMemoryLimit]
+  - id: exposure-is-declared-the-worker-one-off-has-no-soft-limit
+    rule: exposure-is-declared
+    finding: SMALLHOST-C1-5
+    why: The compile of the rehearsal runs under a hard limit with no GOMEMLIMIT, so a large catalogue is killed on a healthy server.
+    edits:
+      - file: internal/hostops/restore/rehearsalrig.go
+        old: |-
+          "GOMEMLIMIT=1300MiB")
+        new: |-
+          "GOGC=100")
+    must_fail:
+      - pkg: ./internal/hostops/restore
+        tests: [TestTheWorkerOneOffHasASoftLimitUnderItsContainer]
+  # P5 (T-405): the mutants of docs/specs/p5-analytics.md 11.1, 11.2 A1 and 11.8. Those of A1 that live in the Node (the client override
+  # ignored, the levels read from the compiled stacks, the flag read after the counter) belong to the Node repository's list, not to this one.
+  # 11.1, the reader and its users.
+  - id: exposure-is-declared-clickhouse-tenant-policy-covers-one-table
+    rule: exposure-is-declared
+    why: The tenant row policy names dns_raw instead of every table of ctrlz, so the six rollup tables have no tenant filter in the server (P5 3.4, 11.1 "a table without the policy").
+    edits:
+      - file: migrations/clickhouse/access.sql
+        old: |-
+          CREATE ROW POLICY OR REPLACE tenant_only ON ctrlz.* FOR SELECT
+        new: |-
+          CREATE ROW POLICY OR REPLACE tenant_only ON ctrlz.dns_raw FOR SELECT
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseRowPolicies]
+  - id: tests-that-cannot-fail-analytics-statement-without-the-tenant-line
+    rule: tests-that-cannot-fail
+    why: The one FROM of the reader's builder loses its tenant condition, so every statistics, log and preview statement leaves the tenant to the server's row policy alone (P5 6.1, 11.1 "a builder without the tenant line").
+    edits:
+      - file: internal/analytics/builder.go
+        old: |-
+          WHERE tenant_id = {tenant:UUID} AND " + col + " >= "
+        new: |-
+          WHERE " + col + " >= "
+    must_fail:
+      - pkg: ./internal/analytics
+        tests: [TestEveryStatementObeysTheRulesOfTheReader]
+  - id: tests-that-cannot-fail-a-scope-takes-its-tenant-from-a-request-parameter
+    rule: tests-that-cannot-fail
+    why: Summary reads as the id that the request's endpoint filter names, where the tenant may only be the one Open was given, so a caller chooses whose rows are read (P5 6.1, 11.1 "a Scope whose tenant comes from a parameter").
+    edits:
+      - file: internal/analytics/stats.go
+        old: |-
+          func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, error) {
+        new: |-
+          func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, error) {
+          	if f.EndpointID != uuid.Nil {
+          		s = &Scope{r: s.r, tenant: f.EndpointID, acc: s.acc}
+          	}
+    must_fail:
+      - pkg: ./internal/analytics
+        tests: [TestAScopeSendsOnlyItsOwnTenant]
+  - id: exposure-is-declared-clickhouse-reader-user-is-not-read-only
+    rule: exposure-is-declared
+    why: The ctrlz_api profile gets readonly 0, so a reader session may change any setting the constraints do not name (P5 3.4, 11.1 "a reader user with readonly 0").
+    edits:
+      - file: deploy/compose/clickhouse/users.xml
+        old: |-
+          <ctrlz_api>
+                <readonly>1</readonly>
+        new: |-
+          <ctrlz_api>
+                <readonly>0</readonly>
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseUsersAndConstraints]
+  - id: exposure-is-declared-clickhouse-reader-limit-without-its-constraint
+    rule: exposure-is-declared
+    why: The ctrlz_api limit max_memory_usage keeps its value and loses its const constraint, so only readonly stands between a reader and a larger one (P5 6.3, 11.1 "a limit without its constraint").
+    edits:
+      - file: deploy/compose/clickhouse/users.xml
+        old: |-
+          <max_execution_time><min>1</min><max>15</max><changeable_in_readonly/></max_execution_time>
+                  <readonly><const/></readonly>
+                  <max_threads><const/></max_threads>
+                  <max_memory_usage><const/></max_memory_usage>
+        new: |-
+          <max_execution_time><min>1</min><max>15</max><changeable_in_readonly/></max_execution_time>
+                  <readonly><const/></readonly>
+                  <max_threads><const/></max_threads>
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseUsersAndConstraints]
+  # 11.1, the hub.
+  - id: tests-that-cannot-fail-the-hub-stores-a-log-row-outside-the-nodes-pair
+    rule: tests-that-cannot-fail
+    why: The pair rule is no longer asked for a log row, so a node writes rows for any Endpoint it names, of any account (P5 5.4, 11.1 "an Endpoint outside N's pair writes nothing").
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          if !in.cfg.View.Allowed(ep, node, j.now) {
+          		j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
+        new: |-
+          if !in.cfg.View.Allowed(ep, node, j.now) && ep == uuid.Nil {
+          		j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestEveryRuleOfJudgingRefusesItsOwnRows]
+  - id: tests-that-cannot-fail-the-hub-stores-a-count-outside-the-nodes-pair
+    rule: tests-that-cannot-fail
+    why: The pair rule is no longer asked for a count or a category, so a node adds to the statistics of any Endpoint it names (P5 5.4, 11.1 "an Endpoint outside N's pair writes nothing").
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          if !in.cfg.View.Allowed(ep, node, j.now) {
+          		j.refusedByPair(node, ep, b.BucketStart, b.Window, p)
+        new: |-
+          if !in.cfg.View.Allowed(ep, node, j.now) && ep == uuid.Nil {
+          		j.refusedByPair(node, ep, b.BucketStart, b.Window, p)
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestWhatARestoreMadeUnattributableIsShownAsLost]
+  - id: tests-that-cannot-fail-the-hub-takes-the-tenant-from-the-batch
+    rule: tests-that-cannot-fail
+    why: The hub looks the tenant up for the first Endpoint of a piece and gives it to every later row, so one account's rows are stored as another's; the tenant of a row is its own Endpoint's (P5 5.4, 11.1 "each row under its own tenant").
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          // tried is set once a miss has asked for a refresh in this pass.
+        new: |-
+          // first is the tenant of the first Endpoint seen.
+          	first uuid.UUID
+          	// tried is set once a miss has asked for a refresh in this pass.
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          if t, ok := j.maps.Endpoints[ep]; ok {
+          		return t, true
+          	}
+          	if !j.tried {
+        new: |-
+          if t, ok := j.maps.Endpoints[ep]; ok {
+          		if j.first == uuid.Nil {
+          			j.first = t
+          		}
+          		return j.first, true
+          	}
+          	if !j.tried {
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestALogBatchIsStoredRowByRowUnderItsOwnTenant, TestSealedCountersBecomeCountRowsAndCategoriesWithTheTenantsRetention]
+  # 11.2 A1, the hub's half.
+  - id: tests-that-cannot-fail-the-hub-skips-the-level-check-of-a-log-row
+    rule: tests-that-cannot-fail
+    why: The hub stores a log row whatever the level in force is, so a level lowered after the query and before the upload does not act on what waits in a spool (P5 3.1, 11.2 A1 "the hub check skipped").
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          !ok || lvl != commonv1.AnalyticsLevel_ANALYTICS_LEVEL_FULL {
+        new: |-
+          !ok && lvl != commonv1.AnalyticsLevel_ANALYTICS_LEVEL_FULL {
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestALevelLoweredBetweenTheQueryAndTheUploadActsOnWhatIsInTheSpool, TestEveryRuleOfJudgingRefusesItsOwnRows]
+  - id: tests-that-cannot-fail-the-hub-skips-the-level-check-of-a-count
+    rule: tests-that-cannot-fail
+    why: The hub stores a count of a client or an Endpoint that is at None now, so statistics keep growing after the person turned them off (P5 3.1, 11.2 A1 "the hub check skipped").
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          if !ok || lvl < commonv1.AnalyticsLevel_ANALYTICS_LEVEL_SOME {
+        new: |-
+          if !ok && lvl < commonv1.AnalyticsLevel_ANALYTICS_LEVEL_SOME {
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestACountersLevelIsTheClientsOrTheHighestOfTheEndpointAndItsClients]
+  - id: tests-that-cannot-fail-the-hub-view-ignores-a-client-override
+    rule: tests-that-cannot-fail
+    why: The hub's view answers a client with the Endpoint's level, so a client set to None under an Endpoint at Full is still stored, and one set to Full under None is dropped (P5 3.1, 11.2 A1 "the client override ignored").
+    edits:
+      - file: internal/hub/hubview/view.go
+        old: |-
+          if l, has := e.over[string(clientHash)]; has {
+        new: |-
+          if l, has := e.over[string(clientHash)]; has && l == commonv1.AnalyticsLevel_ANALYTICS_LEVEL_UNSPECIFIED {
+    must_fail:
+      - pkg: ./internal/hub/hubview
+        tests: [TestLevelsAndTheTopLevelAndNodeInPair]
+  # 11.1, a job id of another tenant. The row policy and the statement's own tenant condition each close this alone, so a mutant has to
+  # take both away; a test that reads as the other tenant is what notices.
+  - id: tests-that-cannot-fail-a-domain-test-of-another-tenant-is-read-by-its-id
+    rule: tests-that-cannot-fail
+    docker: true
+    why: A domain test is found by its id alone, so one account reads the name another account typed and the answer to it (P5 10.2, 11.1 "B cannot read A's rows").
+    edits:
+      - file: migrations/postgres/0108_p5_analytics.sql
+        old: |-
+          CREATE POLICY tenant_isolation ON ctrlz.domain_tests
+            USING (tenant_id = ctrlz.current_tenant_id())
+        new: |-
+          CREATE POLICY tenant_isolation ON ctrlz.domain_tests
+            USING (true)
+      - file: internal/store/domaintests.go
+        old: |-
+          FROM ctrlz.domain_tests WHERE tenant_id = $1 AND id = $2
+        new: |-
+          FROM ctrlz.domain_tests WHERE $1::uuid IS NOT NULL AND id = $2
+    must_fail:
+      - pkg: ./internal/store
+        tests: [TestADomainTestIsTheTenantsAloneAndTheCapIsTwo]
+  - id: tests-that-cannot-fail-a-preview-job-of-another-tenant-is-claimed-by-its-id
+    rule: tests-that-cannot-fail
+    docker: true
+    why: The preview worker claims a job by its id alone, so a job of one account is taken up and changed under another's (P5 9.2, 11.1 "a job id of B run as A finds nothing").
+    edits:
+      - file: migrations/postgres/0003_tenant_tables.sql
+        old: |-
+          CREATE POLICY tenant_isolation ON filter_preview_jobs
+            USING (tenant_id = ctrlz.current_tenant_id())
+            WITH CHECK (tenant_id = ctrlz.current_tenant_id());
+        new: |-
+          CREATE POLICY tenant_isolation ON filter_preview_jobs
+            USING (true)
+            WITH CHECK (true);
+      - file: internal/store/preview.go
+        old: |-
+          filter_preview_jobs.profile_id))
+          WHERE tenant_id = $1 AND id = $2
+        new: |-
+          filter_preview_jobs.profile_id))
+          WHERE $1::uuid IS NOT NULL AND id = $2
+    must_fail:
+      - pkg: ./internal/worker/preview/dbtest
+        tests: [TestAJobIdOfAnotherTenantFindsNothing]
+  # 11.1, an erase or a clear of one account never touches another's rows.
+  - id: tests-that-cannot-fail-the-removal-of-one-tenant-takes-every-tenants-rows
+    rule: tests-that-cannot-fail
+    why: The DELETE of a Clear, of a lowered retention and of Delete Account joins its time bound with OR, so it removes the rows of every account older than the bound (P5 7.3).
+    edits:
+      - file: internal/worker/analytics/purge.go
+        old: |-
+          sb.WriteString(" AND " + col + " < "
+        new: |-
+          sb.WriteString(" OR " + col + " < "
+    must_fail:
+      - pkg: ./internal/worker/analytics
+        tests: [TestTheDeleteNamesTheTenantTheEndpointAndTheBound]
+  - id: tests-that-cannot-fail-the-erasure-of-one-account-takes-another-accounts-invite
+    rule: tests-that-cannot-fail
+    docker: true
+    why: The trace purge of Delete Account takes every accepted invite, not the one of the account that ends, so another account loses its own (P5 7.4).
+    edits:
+      - file: migrations/postgres/0211_p8_account_grace.sql
+        old: |-
+          WHERE s.accepted_tenant_id = p_id
+                            OR (s.accepted_tenant_id IS NULL
+        new: |-
+          WHERE s.accepted_tenant_id IS NOT NULL
+                            OR (s.accepted_tenant_id IS NULL
+      - file: migrations/postgres/0211_p8_account_grace.sql
+        old: |-
+          AND (d.accepted_tenant_id = p_id
+        new: |-
+          AND (d.accepted_tenant_id IS NOT NULL
+    must_fail:
+      - pkg: ./internal/store/catalogtest
+        tests: [TestP5PurgeTenantTraces]
+  # 11.2 A2, one reader. The driver half of A9 is the same lint: the admin server is not among the four.
+  - id: exposure-is-declared-clickhouse-driver-in-the-admin-server
+    rule: exposure-is-declared
+    why: The admin server imports the ClickHouse driver, so an admin route can write its own SELECT over every tenant's log, with no tenant line, floor or quota key (P5 6.1, 11.2 A2 and A9).
+    edits:
+      - file: internal/adminapi/routes_users.go
+        old: |-
+          openapi_types "github.com/oapi-codegen/runtime/types"
+        new: |-
+          openapi_types "github.com/oapi-codegen/runtime/types"
+          	_ "github.com/ClickHouse/clickhouse-go/v2"
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseIsImportedByFourPlacesOnly]
+  - id: exposure-is-declared-clickhouse-table-named-outside-the-builder
+    rule: exposure-is-declared
+    why: A file of the api holds its own statement over the raw log, which does not go through the builder's tenant condition (P5 6.1, 11.2 A2).
+    edits:
+      - file: internal/api/analytics_port.go
+        old: |-
+          // AnalyticsScope is the part of analytics.Scope the routes call.
+        new: |-
+          const mutantRows = "SELECT count() FROM ctrlz.dns_raw"
+
+          // AnalyticsScope is the part of analytics.Scope the routes call.
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseTablesAreNamedInTheBuilderOnly]
+  # 11.2 A3. The walks over the streams and oneof members live in the module `shared`; the runner tests a package there
+  # inside that module.
+  - id: tests-that-cannot-fail-an-upload-stream-with-no-validator
+    rule: tests-that-cannot-fail
+    why: The door of the upload streams loses its case of LogBatch, so a header of a log batch reaches the hub with no validator (SC 12, P5 11.2 A3).
+    edits:
+      - file: shared/wire/validate_telemetry.go
+        old: |2-
+          	case *telemetryv1.LogBatch:
+          		return ValidateLogBatch(b)
+        new: ""
+    must_fail:
+      - pkg: ./shared/wire
+        tests: [TestEveryUploadStreamHasAValidator]
+  - id: tests-that-cannot-fail-a-node-message-member-with-no-validator
+    rule: tests-that-cannot-fail
+    why: The door of NodeMessage loses its case of the Domain Test result, so that member of the oneof has no validator (P5 10.2, 11.2 A3).
+    edits:
+      - file: shared/wire/validate_node.go
+        old: |2-
+          	case *hubv1.NodeMessage_DomainTestResult:
+          		return ValidateDomainTestResult(b.DomainTestResult)
+        new: ""
+    must_fail:
+      - pkg: ./shared/wire
+        tests: [TestEveryNodeMessageMemberHasAValidator]
+  - id: tests-that-cannot-fail-a-stream-member-with-no-fuzz-seed
+    rule: tests-that-cannot-fail
+    why: The Domain Test result loses its fuzz seed, so the fuzzer of a node's messages starts with no message of that member (SC 12, P5 11.2 A3).
+    edits:
+      - file: shared/wire/validate_node_test.go
+        old: |2-
+          		{Body: &hubv1.NodeMessage_DomainTestResult{DomainTestResult: goodResult()}},
+        new: ""
+    must_fail:
+      - pkg: ./shared/wire
+        tests: [TestEveryStreamMemberHasAFuzzSeed]
+  - id: tests-that-cannot-fail-a-node-hub-request-with-no-codec-row
+    rule: tests-that-cannot-fail
+    why: The counters' stream loses its row of the hub's limits, so a request type of NodeHub has no bound on bytes or on repeated fields that is counted before the decode (P5 5.1, 11.2 A3).
+    edits:
+      - file: internal/hub/hubnet/codec.go
+        old: |-
+          "ctrlz.telemetry.v1.CountersBatch": {Bytes: 2<<20 + 100<<10, Occurrences: 672},
+        new: |-
+          // no row for the counters
+    must_fail:
+      - pkg: ./internal/hub/hubnet
+        tests: [TestEveryRequestTypeOfTheNodeHubServiceHasARow]
+  # 11.2 A4, the other half: the policy half is the mutant of 11.1 above.
+  - id: exposure-is-declared-clickhouse-sorting-key-does-not-start-with-the-tenant
+    rule: exposure-is-declared
+    why: The category rollup is sorted by time first, so one tenant's read scans every tenant's rows of the range and a split by tenant has nothing to split on (P5 3.5, 11.2 A4).
+    edits:
+      - file: migrations/clickhouse/0002_counters_and_rollups.sql
+        old: |-
+          ORDER BY (tenant_id, bucket, endpoint_id, profile_id, profile2_id, action, traffic_cat)
+        new: |-
+          ORDER BY (bucket, tenant_id, endpoint_id, profile_id, profile2_id, action, traffic_cat)
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseMigrationsShape]
+  # 11.2 A5. The canary of the secrets in the logs is a step of scripts/compose-smoke.sh, which no Go test names (P5 11.8 as built).
+  - id: exposure-is-declared-clickhouse-reader-password-mounted-into-the-worker
+    rule: exposure-is-declared
+    why: The worker is given the password of ctrlz_api too, so a secret of 3.4 is held by a second service and a fault of the worker reads as the tenants' reader (P5 3.4, 11.2 A5).
+    edits:
+      - file: deploy/compose/docker-compose.yml
+        old: |-
+          secrets: [pg_worker_password, pg_compiler_password, clickhouse_preview_password,
+        new: |-
+          secrets: [pg_worker_password, pg_compiler_password, clickhouse_api_password, clickhouse_preview_password,
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeSecretsAreFiles]
+  - id: tests-that-cannot-fail-a-spool-key-rotation-over-an-unfinished-one
+    rule: tests-that-cannot-fail
+    why: A rotation runs while spool_key_prev still holds a key, so that key is overwritten and every batch a node sealed to it can never be opened (P5 3.4, 11.2 A5).
+    edits:
+      - file: scripts/rotate-spool-key.sh
+        old: |-
+          if [ -s "$prev" ]; then
+        new: |-
+          if [ -s "$prev" ] && [ -z "$prev" ]; then
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestRotateSpoolKeyMovesTheOldKeyAndRefusesASecondRotation]
+  # 11.2 A6, the server half. The names in the logs of api, hub and worker have no test (P5 11.8 as built).
+  - id: exposure-is-declared-clickhouse-failed-query-text-in-the-server-log
+    rule: exposure-is-declared
+    why: The server logs a failed query again, with the searched name and the tenant id written out in the container log (P5 3.4, 11.2 A6).
+    edits:
+      - file: deploy/compose/clickhouse/ctrlz.xml
+        old: |-
+          <logger><name>executeQuery</name><level>none</level></logger>
+        new: |-
+          <logger><name>executeQuery</name><level>error</level></logger>
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseServerConfig]
+  - id: exposure-is-declared-clickhouse-query-log-kept
+    rule: exposure-is-declared
+    why: The server keeps system.query_log, which holds the text of every query with its names, outside Clear Analytics, retention and Delete Account (P5 3.4, 11.2 A6).
+    edits:
+      - file: deploy/compose/clickhouse/ctrlz.xml
+        old: |-
+          <query_log remove="remove"/>
+        new: |-
+          <query_log/>
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseServerConfig]
+  # 11.2 A8, admission.
+  - id: tests-that-cannot-fail-one-tenant-takes-every-analytics-turn
+    rule: tests-that-cannot-fail
+    why: A request that finds a process turn free takes it whatever its tenant already holds, so one account's sessions and tokens hold them all (P5 6.2, 11.2 A8).
+    edits:
+      - file: internal/admission/analytics.go
+        old: |-
+          if len(t.line) == 0 && t.held < a.cfg.TenantTurns && a.held < a.cfg.ProcessTurns {
+        new: |-
+          if len(t.line) == 0 && a.held < a.cfg.ProcessTurns {
+    must_fail:
+      - pkg: ./internal/admission
+        tests: [TestAnalyticsTenantTurnsAreBounded]
+  - id: tests-that-cannot-fail-a-freed-analytics-turn-goes-to-the-first-to-ask
+    rule: tests-that-cannot-fail
+    why: A freed process turn goes to the oldest waiting request, so an account that filled the line before an honest one is served first however many turns it already holds (P5 6.2, 11.2 A8).
+    edits:
+      - file: internal/admission/analytics.go
+        old: |-
+          if best == nil || t.held < best.held || (t.held == best.held && t.line[0].seq < best.line[0].seq) {
+        new: |-
+          if best == nil || t.line[0].seq < best.line[0].seq {
+    must_fail:
+      - pkg: ./internal/admission
+        tests: [TestAnalyticsFreedTurnGoesToTheTenantThatHoldsNone]
+      - pkg: ./internal/analytics
+        tests: [TestAnHonestTenantIsAnsweredWhileThreeTenantsHoldEveryTurn]
+  - id: tests-that-cannot-fail-an-analytics-statement-outlasts-the-wait-for-a-turn
+    rule: tests-that-cannot-fail
+    why: The reader gives a statement 30 seconds, longer than a request waits for a turn, so tenants with slow queries leave an honest one with 503 (P5 6.3, 11.2 A8).
+    edits:
+      - file: internal/analytics/analytics.go
+        old: |-
+          d = 10 * time.Second
+        new: |-
+          d = 30 * time.Second
+    must_fail:
+      - pkg: ./internal/analytics
+        tests: [TestAnHonestTenantIsAnsweredWhileThreeTenantsHoldEveryTurn]
+  - id: tests-that-cannot-fail-analytics-time-is-charged-to-no-budget
+    rule: tests-that-cannot-fail
+    why: A released turn adds nothing to its account's budget, so queries that time out or are cancelled cost their account nothing (P5 6.2, 11.2 A8).
+    edits:
+      - file: internal/admission/analytics.go
+        old: |-
+          a.charge(t, now, now.Sub(start))
+        new: |-
+          a.charge(t, now, 0*now.Sub(start))
+    must_fail:
+      - pkg: ./internal/admission
+        tests: [TestAnalyticsBudgetIsWallTime]
+  - id: tests-that-cannot-fail-an-analytics-operation-takes-an-ordinary-turn
+    rule: tests-that-cannot-fail
+    why: An analytics operation holds one of the account's ordinary turns while ClickHouse works, so a page of slow statements stops the account's other routes (P5 6.2, 11.2 A8).
+    edits:
+      - file: internal/httpx/pipeline.go
+        old: |-
+          if op.Pool != apispec.PoolAnalytics {
+        new: |-
+          if op.Pool != apispec.PoolStream {
+    must_fail:
+      - pkg: ./internal/httpx
+        tests: [TestAnalyticsOperationsTakeNoOrdinaryTurn]
+  - id: tests-that-cannot-fail-an-analytics-route-names-no-pool
+    rule: tests-that-cannot-fail
+    why: The summary route loses its x-ctrlz-pool, so it runs as an ordinary operation and holds an ordinary turn while ClickHouse works (P5 6.2, 11.2 A8).
+    edits:
+      - file: api/openapi.yaml
+        old: |-
+          `not_found`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
+                x-ctrlz-auth: session
+                x-ctrlz-rate: analytics-read
+                x-ctrlz-token: read
+                x-ctrlz-lock: none
+                x-ctrlz-outbox: none
+                x-ctrlz-pool: analytics
+        new: |-
+          `not_found`. Errors: `analytics_unavailable`, `analytics_too_heavy`, `not_found`, `rate_limited`, `server_busy`.
+                x-ctrlz-auth: session
+                x-ctrlz-rate: analytics-read
+                x-ctrlz-token: read
+                x-ctrlz-lock: none
+                x-ctrlz-outbox: none
+    must_fail:
+      - pkg: ./internal/apispec
+        tests: [TestPoolIsParsedAndChecked]
+  - id: exposure-is-declared-clickhouse-reader-quota-counts-no-errors
+    rule: exposure-is-declared
+    why: The reader's quota has no bound on failed queries, so an account whose queries fail fast costs the server without end while its time budget barely moves (P5 6.2, 11.2 A8).
+    edits:
+      - file: migrations/clickhouse/access.sql
+        old: |-
+          queries = 3000, errors = 200, read_rows
+        new: |-
+          queries = 3000, read_rows
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestClickHouseRowPolicies]
+  # 11.2 A2, every method of Scope has a two-tenant case.
+  - id: tests-that-cannot-fail-a-scope-method-with-no-two-tenant-case
+    rule: tests-that-cannot-fail
+    why: The reader gains a method that no case of 11.1 asks, neither against the fake nor against the real server, so nothing says whose rows it returns (P5 11.2 A2).
+    edits:
+      - file: internal/analytics/logs.go
+        old: |-
+          // The bounds of an export (8.4): rows, and the rows of each block, which is what an export holds in memory.
+        new: |-
+          // Newest is a method with no case.
+          func (s *Scope) Newest(ctx context.Context) (StreamPos, error) { return s.TailHead(ctx) }
+
+          // The bounds of an export (8.4): rows, and the rows of each block, which is what an export holds in memory.
+    must_fail:
+      - pkg: ./internal/analytics
+        tests: [TestEveryScopeMethodIsBoundToATwoTenantCase]
+      - pkg: ./internal/lint
+        tests: [TestEveryScopeMethodIsAskedOfTheRealServer]
+  # 11.2 A9, the admin server: the packages it links, what its functions read, and the admin document.
+  - id: exposure-is-declared-admin-server-imports-the-analytics-reader
+    rule: exposure-is-declared
+    why: The admin server imports the reader of the users' statistics, so a route of the administrator is one call from a tenant's log rows (P5 11.2 A9, T-334).
+    edits:
+      - file: internal/adminapi/server.go
+        old: "\t\"github.com/Kup1ng/CtrlZ-Panel/internal/apispec\"\n"
+        new: "\t_ \"github.com/Kup1ng/CtrlZ-Panel/internal/analytics\"\n\t\"github.com/Kup1ng/CtrlZ-Panel/internal/apispec\"\n"
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestTheAdminServerReadsNoUsersStatistics]
+  - id: exposure-is-declared-admin-server-counts-a-users-domain-tests
+    rule: exposure-is-declared
+    why: The user page of the administrator counts the names the user tested in place of the reports that wait, so a table of users' statistics is read for the admin (P5 11.2 A9, D19).
+    edits:
+      - file: internal/store/admin_users_p7.go
+        old: |-
+          const qAdminOpenFeedback = `SELECT count(*) FROM ctrlz.feedback_items WHERE tenant_id = $1 AND status IN ('new', 'read')`
+        new: |-
+          const qAdminOpenFeedback = `SELECT count(*) FROM ctrlz.domain_tests WHERE tenant_id = $1`
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestTheAdminServerReadsNoUsersStatistics]
+  - id: exposure-is-declared-admin-document-returns-a-looked-up-name
+    rule: exposure-is-declared
+    why: The support page's Endpoint row gains the last name the Endpoint looked up, so the administrator reads what a tenant asked for (P5 11.2 A9, T-334).
+    edits:
+      - file: api/admin-openapi.yaml
+        old: |-
+          last_query_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        new: |-
+          last_query_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+                  last_qname: {type: string, maxLength: 253}
+    must_fail:
+      - pkg: ./internal/apispec
+        tests: [TestNoAdminSchemaCarriesALogField]
+  # 11.2 A5, the previous spool key.
+  - id: tests-that-cannot-fail-the-smoke-searches-for-no-previous-spool-key
+    rule: tests-that-cannot-fail
+    why: The Compose smoke starts its stack with spool_key_prev empty, so the canary never looks for the key the hub holds during a rotation (P5 11.2 A5).
+    edits:
+      - file: scripts/compose-smoke.sh
+        old: |-
+          sh scripts/rotate-spool-key.sh --dir "$secrets" --no-restart >/dev/null || fail "rotate-spool-key failed"
+        new: |-
+          :
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestTheSmokeLooksForThePreviousSpoolKey]
+  # 11.2 A6, the names: one canary through every way a user's domain travels, on the real servers (TestNoUsersDomainInLogsAuditRiverOrAlerts).
+  - id: closed-values-in-logs-the-api-logs-the-name-of-a-domain-test
+    rule: closed-values-in-logs
+    docker: true
+    why: The api writes the name a user asked to test into its log, where it outlives Clear Analytics and Delete Account (P5 11.2 A6, 10.2).
+    edits:
+      - file: internal/api/routes_domaintests.go
+        old: |2-
+          		id = made
+        new: |2-
+          		id = made
+          		s.d.Log.Info("domain test asked", "domain", in.QName)
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestNoUsersDomainInLogsAuditRiverOrAlerts]
+  - id: closed-values-in-logs-the-hub-logs-the-name-of-a-refused-row
+    rule: closed-values-in-logs
+    docker: true
+    why: The hub writes the name of a row it refuses into its log, so a node's refused rows keep their users' domains on the panel (P5 11.2 A6, 5.3).
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
+        new: |-
+          in.cfg.Log.Warn("row refused", "qname", row.QnameWire)
+          		j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestNoUsersDomainInLogsAuditRiverOrAlerts]
+  - id: closed-values-in-logs-the-worker-logs-the-result-of-a-preview
+    rule: closed-values-in-logs
+    docker: true
+    why: The worker writes a preview's result, which lists the user's domains, into its log (P5 11.2 A6, 9.3).
+    edits:
+      - file: internal/worker/preview/preview.go
+        old: |-
+          r.cfg.Log.Info("preview ended", logattr.Enum("end", endCode(endLabel(e))))
+        new: |-
+          r.cfg.Log.Info("preview ended", logattr.Enum("end", endCode(endLabel(e))), "result", string(e.result))
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestNoUsersDomainInLogsAuditRiverOrAlerts]
+  # 11.2 A10, compiled ids.
+  - id: tests-that-cannot-fail-a-stack-record-without-its-profile-id
+    rule: tests-that-cannot-fail
+    why: The compiler writes a stack without the id of its first profile, so the node cannot say under which profile a query is counted (P5 3.2 item 1, 11.2 A10).
+    edits:
+      - file: internal/compiler/tenant.go
+        old: |-
+          st.Profile1Id = p1[:]
+        new: |-
+          st.Profile1Id = nil
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestStackRecordsHoldTheirProfileIDs]
+  - id: tests-that-cannot-fail-two-stacks-of-equal-content-become-one
+    rule: tests-that-cannot-fail
+    why: The view shares one object between stacks that differ only in their profile ids, so one profile's rows are counted under the other (P5 3.2 item 1, 11.2 A10).
+    edits:
+      - file: internal/compiler/view.go
+        old: |-
+          string(s.MergedOptions), string(s.Profile1Id), string(s.Profile2Id), s.MaxDepth
+        new: |-
+          string(s.MergedOptions), "", "", s.MaxDepth
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestStacksOfEqualContentAreToldApartByTheirIDs]
+  - id: tests-that-cannot-fail-an-older-log-is-never-given-its-ids
+    rule: tests-that-cannot-fail
+    why: A record with no id counts as current, so a log written by the compiler before the change keeps its records without ids until each tenant changes something (P5 3.2 item 1, 11.2 A10).
+    edits:
+      - file: internal/compiler/plan.go
+        old: |-
+          if old := v.Endpoints[k]; old != nil && proto.Equal(old, rec) {
+        new: |-
+          if old := v.Endpoints[k]; old != nil && (proto.Equal(old, rec) || len(old.GetBase().GetProfile1Id()) == 0) {
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestFirstStartFillsTheIDsOfAnOlderLog]
+  # ---- the hub and the compiler of P4 (lane COMPDELAY, gate T-403 finding P4B-4; p4-nodes 11.2) ----------------
+  - id: tests-that-cannot-fail-the-feed-reads-the-restart-flag-after-the-log
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A restart that commits between the read of the log and the read of the flag leaves the hub following the emptied log (p4-nodes 5.5).
+    edits:
+      - file: internal/hub/hubctl/feed.go
+        old: |2-
+          	wanted, err := f.wanted(ctx)
+          	if err != nil {
+          		return err
+          	}
+          	if wanted {
+          		if f.Log != nil {
+          			f.Log.Info("the config log waits for its restart after a restore; the hub follows it once it is written")
+          		}
+          	} else if err := f.begin(ctx); err != nil {
+          		return err
+          	}
+        new: |2-
+          	if err := f.begin(ctx); err != nil {
+          		return err
+          	}
+          	if _, err := f.wanted(ctx); err != nil {
+          		return err
+          	}
+    must_fail:
+      - pkg: ./internal/hub/hubctl
+        tests: [TestAFeedReadsTheFlagBeforeTheLog]
+  - id: tests-that-cannot-fail-a-gap-in-the-log-is-not-loaded-again
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A feed that meets a gap under its view no longer loads the log again, so it never follows a log whose entries it cannot take one by one.
+    edits:
+      - file: internal/hub/hubctl/feed.go
+        old: |2-
+          	return errors.Is(err, hubview.ErrGap) || errors.Is(err, hubview.ErrNewLog)
+        new: |2-
+          	return errors.Is(err, hubview.ErrNewLog)
+    must_fail:
+      - pkg: ./internal/hub/hubctl
+        tests: [TestARestartOfTheLogUnderARunningFeedIsLoadedAgain]
+  - id: tests-that-cannot-fail-a-forked-log-is-read-as-a-database-error
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A log that forked under the view is no longer one the feed loads again and says it is stuck on; it is retried as a failed read for ever.
+    edits:
+      - file: internal/hub/hubctl/feed.go
+        old: |-
+          errors.Is(err, hubview.ErrBehind) || errors.Is(err, hubview.ErrForked)
+        new: |-
+          errors.Is(err, hubview.ErrBehind)
+    must_fail:
+      - pkg: ./internal/hub/hubctl
+        tests: [TestALogThatGrowsBackWithAnotherEntryStaysStuck]
+  - id: tests-that-cannot-fail-the-failover-loop-runs-before-the-view-holds-the-log
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The start event runs on an empty view, signs an empty table and keeps it, and row F0 then withdraws the primary of every pair.
+    edits:
+      - file: internal/hub/hubfail/hubfail.go
+        old: |2-
+          	if l.cfg.Begun != nil && !l.cfg.Begun() {
+        new: |2-
+          	if l.cfg.Begun != nil && !l.cfg.Begun() && false {
+    must_fail:
+      - pkg: ./internal/hub/hubfail
+        tests: [TestTheLoopDoesNothingBeforeTheViewHoldsTheLog]
+  - id: tests-that-cannot-fail-the-view-takes-an-entry-of-another-chain
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The next entry is taken by its sequence alone, so the view follows a log that was rolled back and written on again.
+    edits:
+      - file: internal/hub/hubview/view.go
+        old: |-
+          !bytes.Equal(r.PrevHash, hash) {
+        new: |-
+          !bytes.Equal(r.PrevHash, hash) && false {
+    must_fail:
+      - pkg: ./internal/hub/hubview
+        tests: [TestAViewRefusesALogThatForkedFromTheEntryItHolds]
+  - id: tests-that-cannot-fail-a-load-takes-a-forked-log-that-grew-past
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A load compares only the head, so a forked log that grew past the view replaces what the nodes were judged by.
+    edits:
+      - file: internal/hub/hubview/view.go
+        old: |-
+          !bytes.Equal(rows[0].EntryHash, hash) {
+        new: |-
+          !bytes.Equal(rows[0].EntryHash, hash) && false {
+    must_fail:
+      - pkg: ./internal/hub/hubview
+        tests: [TestAViewRefusesALogThatForkedFromTheEntryItHolds]
+  - id: tests-that-cannot-fail-the-save-path-asks-for-no-suffix-cap
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    docker: true
+    why: A profile is saved with more wildcards of one suffix than a blob takes, cannot be compiled, and stays frozen on the nodes. The walk of TestSaveBuild gets 201 where it wants the 65th refused.
+    edits:
+      - file: internal/profiles/write.go
+        old: |2-
+          	if err := w.wildcardCap(); err != nil {
+          		return err
+          	}
+          	return store.MarkDirty(
+        new: |2-
+          	return store.MarkDirty(
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestSaveBuild]
+  - id: tests-that-cannot-fail-the-suffix-cap-lets-one-more-through
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    docker: true
+    why: The count of the save path is one above what a blob takes, so the 65th wildcard of a suffix is accepted and the profile cannot be compiled. TestSaveBuild wants it refused.
+    edits:
+      - file: internal/store/suffixcap.go
+        old: |-
+          HAVING count(*) > $4::int AND bool_or(touched)
+        new: |-
+          HAVING count(*) > $4::int + 1 AND bool_or(touched)
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestSaveBuild]
+  - id: tests-that-cannot-fail-a-mapped-ipv4-address-passes-as-ipv6
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A Redirect target of an IPv4-mapped address is saved, the profile blob refuses it, and the whole profile is kept from the nodes.
+    edits:
+      - file: internal/profiles/check.go
+        old: |2-
+          	return a.Is6() && !a.Is4In6()
+        new: |2-
+          	return a.Is6()
+    must_fail:
+      - pkg: ./internal/profiles
+        tests: [TestParseIPRefusesAMappedIPv4AsIPv6]
+  - id: tests-that-cannot-fail-an-expired-certificate-opens-every-method
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The grace of an expired certificate, which is for RenewCert alone, is given to every method (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hubnodes/check.go
+        old: |-
+          now, method == RenewMethod); !ok {
+        new: |-
+          now, true); !ok {
+      - file: internal/hub/hubnodes/check.go
+        old: |-
+          if id.Expired && method != RenewMethod {
+        new: |-
+          if id.Expired && method != RenewMethod && false {
+    must_fail:
+      - pkg: ./internal/hub
+        tests: [TestCertificateLifecycleAtTheDoor]
+  - id: tests-that-cannot-fail-an-enrollment-body-has-no-cap-of-its-own
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: An enrolment, which needs no certificate, is read whole up to sixteen times its cap (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hubnet/root.go
+        old: |-
+          preread(w, r, EnrollBodyBytes, EnrollReadTimeout)
+        new: |-
+          preread(w, r, 16*EnrollBodyBytes, EnrollReadTimeout)
+    must_fail:
+      - pkg: ./internal/hub/hubnet
+        tests: [TestRootEnrollmentRateAndBody]
+  - id: tests-that-cannot-fail-a-node-holds-twice-its-connections
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: One node certificate holds twice its share of the listener's connections (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hubnet/listener.go
+        old: |-
+          hublimit.NewCounts(MaxConnsPerNode)
+        new: |-
+          hublimit.NewCounts(2 * MaxConnsPerNode)
+    must_fail:
+      - pkg: ./internal/hub
+        tests: [TestNodeConnectionsCap]
+  - id: tests-that-cannot-fail-a-second-control-stream-is-kept-beside-the-first
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A node's older Control stream stays open beside the new one, so one node holds streams without end (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hubctl/control.go
+        old: |2-
+          		old.endWith(reasonReplaced)
+          		old.cancel()
+        new: |2-
+          		_ = old
+    must_fail:
+      - pkg: ./internal/hub/hubctl
+        tests: [TestANewStreamEndsTheOlder]
+  - id: tests-that-cannot-fail-a-later-stream-check-runs-on-the-pool-of-the-checks-at-open
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    docker: true
+    why: The pass over open streams takes the connections kept for checks at open, so a slow pass keeps every new stream out (p4-nodes 11.2 N12). The test counts the later checks on that pool and wants none.
+    edits:
+      - file: internal/hub/hub.go
+        old: |-
+          hubnodes.Rechecker{Reg: h.Streams, Nodes: d.Stores.Control,
+        new: |-
+          hubnodes.Rechecker{Reg: h.Streams, Nodes: d.Stores.L3,
+    must_fail:
+      - pkg: ./internal/hub/hubfault
+        tests: [TestL3ChecksAtOpenAdmitWithEveryOtherConnectionBusy]
+  - id: tests-that-cannot-fail-the-zone-ca-may-sign-an-ip-name
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The zone CA carries no exclusion of addresses, so a certificate under it can name any IP address (p4-nodes 11.2 N13).
+    edits:
+      - file: internal/hub/hubpki/zone.go
+        old: |2-
+          		ExcludedIPRanges: []*net.IPNet{
+          			{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)},
+          			{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)},
+          		},
+        new: |2-
+          		ExcludedIPRanges: []*net.IPNet{},
+    must_fail:
+      - pkg: ./internal/hub/hubpki
+        tests: [TestZoneCA]
+  - id: tests-that-cannot-fail-a-zone-under-a-public-suffix-becomes-a-ca
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A row written around the route makes a ten-year CA over names the operator does not own, such as dns.co.ir (p4-nodes 11.2 N13).
+    edits:
+      - file: internal/hub/hubpki/zone.go
+        old: |-
+          return suffix != rest
+        new: |-
+          return suffix != ""
+    must_fail:
+      - pkg: ./internal/hub/hubpki
+        tests: [TestZoneCARefusals]
+  - id: tests-that-cannot-fail-a-zone-ca-is-reused-over-another-key
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A replaced zone_ca_key leaves the old certificate in use, judged by its names and life only (p4-nodes 11.2 N13).
+    edits:
+      - file: internal/hub/hubpki/zone.go
+        old: |-
+          !pub.Equal(&key.PublicKey) {
+        new: |-
+          pub == nil {
+    must_fail:
+      - pkg: ./internal/hub/hubpki
+        tests: [TestZoneCAReuse]
+  - id: tests-that-cannot-fail-the-merge-window-has-no-cap
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A tenant that keeps writing holds every change of every tenant back for as long as it writes (row T-081).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |-
+          now.Sub(c.last) < c.cfg.Debounce && now.Sub(c.first) < c.cfg.Cap {
+        new: |-
+          now.Sub(c.last) < c.cfg.Debounce {
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestDebounceAndCap]
+  - id: tests-that-cannot-fail-the-debounce-is-counted-from-the-first-change
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A burst is written two seconds after its first change and not after its last, so it goes out in many entries (row T-081).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |-
+          now.Sub(c.last) < c.cfg.Debounce && now.Sub(c.first)
+        new: |-
+          now.Sub(c.first) < c.cfg.Debounce && now.Sub(c.first)
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestDebounceAndCap]
+  - id: tests-that-cannot-fail-a-change-of-membership-waits-for-a-mark
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A change of nodes or pairs, which has no outbox row, reaches the log only when some tenant writes (p4-nodes 11.2 N9).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: "!src.differs() && "
+        new: ""
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestEveryMembershipChangeReachesTheLogWithinTheBound]
+  - id: tests-that-cannot-fail-the-major-gate-skips-a-node-with-no-report
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A node that has reported nothing is left out of the minimum, so a format bump goes out before it can apply it (p4-nodes 11.2 N9).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |-
+          maj = latest
+        new: |-
+          continue
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestGateCountsAMissingReportAsLatest]
+  - id: tests-that-cannot-fail-a-compile-problem-goes-before-the-entry-is-written
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The page says a change reached the nodes while the commit of its entry can still fail (p4-nodes 11.2 N15).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |2-
+          		for i, ch := range chunks {
+        new: |2-
+          		for _, p := range pendingProblems {
+          			_ = be.SetProfileProblems(ctx, p.tenant, nil, p.drop)
+          		}
+          		for i, ch := range chunks {
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestAProblemGoesOnlyOnceTheEntryIsWritten]
+  - id: tests-that-cannot-fail-the-alert-of-a-frozen-profile-is-keyed-by-the-tenant-alone
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A second broken profile of an account raises no alert of its own (p4-nodes 11.2 N15).
+    edits:
+      - file: internal/compiler/alerts.go
+        old: |-
+          return closed.NewKey(a.Reason, closed.ID(a.Tenant), closed.ID(a.Profile))
+        new: |-
+          return closed.NewKey(a.Reason, closed.ID(a.Tenant))
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestAFrozenProfileIsStoredAndNamedInItsOwnAlert]
+  - id: tests-that-cannot-fail-compile-problems-are-written-on-a-lost-lease
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A compiler that waited on one tenant's row and lost the lease goes on writing over what the new holder found (p4-nodes 11.2 N15).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |2-
+          			if err := c.renew(ctx); err != nil {
+          				// A lost lease drops the retry set with everything else. Any other failure must not leave these notices stale.
+          				for _, rest := range pendingProblems[i:] {
+          					c.markRetry(rest.tenant, now)
+          				}
+          				return err
+          			}
+        new: |2-
+          			_ = i
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestALostLeaseStopsTheNextProblemWrite]
+  - id: tests-that-cannot-fail-the-write-of-compile-problems-waits-as-long-as-the-role-does
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    docker: true
+    why: One account's held row keeps the one compiler of every tenant for the role's lock timeout, as long as the lease (p4-nodes 11.2 N15). The test wants the write of a held row to end within 5 s.
+    edits:
+      - file: internal/compiler/db.go
+        old: |-
+          store.TxOpts{LockWait: problemLockWait}
+        new: |-
+          store.TxOpts{}
+    must_fail:
+      - pkg: ./internal/compiler/dbtest
+        tests: [TestAHeldProfileRowDoesNotStallTheCompiler]
+  - id: tests-that-cannot-fail-a-node-certificate-may-enroll-again
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The interceptor of the enrollment service is gone, so a node certificate reaches Enroll and Poll (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hub.go
+        old: |-
+          hubnodes.RecoverUnary(d.Log), hubnodes.EnrollmentGuard()
+        new: |-
+          hubnodes.RecoverUnary(d.Log)
+    must_fail:
+      - pkg: ./internal/hub
+        tests: [TestEveryMethodHasItsDoor]
+  - id: tests-that-cannot-fail-only-control-is-ended-with-a-revoked-node
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A revoked node keeps its open upload and transfer streams, since only Control is registered to be ended (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hubnodes/check.go
+        old: |-
+          remove := reg.Add(pre.NodeID, info.FullMethod, hubpki.CertSPKISHA256(pre.Cert), hubpki.SerialText(pre.Cert), pre.Cert.NotAfter, gen, end)
+        new: |-
+          remove := func() {}
+          		if info.FullMethod == "/ctrlz.hub.v1.NodeHub/Control" {
+          			remove = reg.Add(pre.NodeID, info.FullMethod, hubpki.CertSPKISHA256(pre.Cert), hubpki.SerialText(pre.Cert), pre.Cert.NotAfter, gen, end)
+          		}
+    must_fail:
+      - pkg: ./internal/hub
+        tests: [TestRevokedNodeEndsAStreamBlockedInRecv]
+  - id: tests-that-cannot-fail-a-revoked-node-is-sent-its-config-and-certificates
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: NodeConfig and CertBundle are built for a node whose row is revoked (p4-nodes 11.2 N2, the active read of G2).
+    edits:
+      - file: internal/hub/hubctl/control.go
+        old: |-
+          r.Status != "active" || !bytes.Equal(r.SPKI, ss.spki)
+        new: |-
+          !bytes.Equal(r.SPKI, ss.spki)
+    must_fail:
+      - pkg: ./internal/hub/hubctl
+        tests: [TestARevokedOrRekeyedNodeGetsNoConfigAndItsStreamEnds]
+  - id: tests-that-cannot-fail-each-ipv6-address-is-a-source-of-its-own
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A host that holds a /64 has as many sources as it has addresses, so the limit per source holds nothing (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hublimit/hublimit.go
+        old: |-
+          {"6/64:" + prefix(a, 64), 1},
+        new: |-
+          {"6/64:" + prefix(a, 128), 1},
+    must_fail:
+      - pkg: ./internal/hub/hublimit
+        tests: [TestConnLevels]
+  - id: tests-that-cannot-fail-no-handshake-slot-is-reserved-for-a-node
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A flood of strangers takes every handshake slot and no node can reconnect (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hublimit/hublimit.go
+        old: |-
+          if node && h.nRes < h.reserved
+        new: |-
+          if node && false && h.nRes < h.reserved
+    must_fail:
+      - pkg: ./internal/hub/hublimit
+        tests: [TestHandshakesTotalAndReserved]
+  - id: tests-that-cannot-fail-enrollment-runs-on-the-pool-of-the-checks-at-open
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    docker: true
+    why: A flood of enrollments takes the connections kept for the checks at open (p4-nodes 11.2 N2 and N12). The test fails where it reads the wiring, "Stores.L3 shares its pool with Stores.Enrollment".
+    edits:
+      - file: internal/hub/pools.go
+        old: |-
+          Enrollment: p.Enrollment,
+        new: |-
+          Enrollment: p.L3,
+    must_fail:
+      - pkg: ./internal/hub/hubfault
+        tests: [TestL3ChecksAtOpenAdmitWithEveryOtherConnectionBusy]
+  - id: tests-that-cannot-fail-the-compiler-holds-the-pairs-until-every-node-reported
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: One node with no report, a row nobody finished enrolling among them, keeps a revocation from ever reaching the log (p4-nodes 11.2 N9, SC 8a.11 L5).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |2-
+          	// A format bump travels as a catalog-class entry
+        new: |2-
+          	for _, n := range m.Nodes {
+          		if n.Status != "revoked" && n.BlobMajor == 0 {
+          			s.pair = nil
+          		}
+          	}
+          	// A format bump travels as a catalog-class entry
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestARevocationGoesOutAtTheLatestMajorWhileANodeHasNoReport]
+  - id: tests-that-cannot-fail-an-entry-carries-the-gate-and-not-the-latest-major
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: The revocation entry is written at the major of the oldest node, here one that reported nothing and is counted as 1, so the log goes back a format (p4-nodes 11.2 N9, SC 8a.11 L5).
+    edits:
+      - file: internal/compiler/compiler.go
+        old: |2-
+          			maj = latest
+        new: |2-
+          			maj = 1
+      - file: internal/compiler/compiler.go
+        old: |2-
+          	// A format bump travels as a catalog-class entry
+        new: |2-
+          	v.Major = gate(m, v.Major)
+          	// A format bump travels as a catalog-class entry
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestARevocationGoesOutAtTheLatestMajorWhileANodeHasNoReport]
+  - id: tests-that-cannot-fail-a-node-opens-twice-its-calls
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: One node holds twice its share of the calls open at once on the hub (p4-nodes 11.2 N2).
+    edits:
+      - file: internal/hub/hubnet/root.go
+        old: |-
+          hublimit.NewCounts(MaxOpenRPCs)
+        new: |-
+          hublimit.NewCounts(2 * MaxOpenRPCs)
+    must_fail:
+      - pkg: ./internal/hub/hubnet
+        tests: [TestRootOpenRPCsPerNode]
+  - id: tests-that-cannot-fail-the-control-door-does-not-validate
+    rule: tests-that-cannot-fail
+    finding: P4B-4
+    why: A node's message that the validator refuses reaches the rollout and the other handlers, and nothing counts it (p4-nodes 11.2 N1).
+    edits:
+      - file: internal/hub/hubctl/control.go
+        old: |-
+          wire.ValidateNodeMessage(m, ss.s.cfg.Now().Unix()); err != nil {
+        new: |-
+          wire.ValidateNodeMessage(m, ss.s.cfg.Now().Unix()); err != nil && false {
+    must_fail:
+      - pkg: ./internal/hub/hubctl
+        tests: [TestAMessageTheValidatorRefusesReachesNoHandler]
+# Registered mutants (P7 key commands of the host, p7-admin-ops 10.10.9, T-566).
+  - id: key-identity-rekey-removes-a-key-rows-name
+    rule: key-identity
+    why: "An older key that stored values name is taken out of the key file, so they can never be opened again (10.10.9)."
+    edits:
+      - file: internal/hostops/keyops/judge.go
+        old: |-
+          case l.Rows > 0 && !(endLinks && l.Rows == l.Links):
+        new: |-
+          case l.Rows < 0:
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyNeverRemovesAKeyThatRowsName]
+  - id: key-identity-rekey-does-not-wait-for-uncounted-values
+    rule: key-identity
+    why: "Tokens and markers no table counts end at once although their life has not passed."
+    edits:
+      - file: internal/hostops/keyops/judge.go
+        old: |-
+          case p.Wait > 0 && !early:
+        new: |-
+          case p.Wait < 0 && !early:
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyKeepsTheOlderKeyUntilItsUsesEnd]
+  - id: key-identity-rekey-removes-without-a-backup
+    rule: key-identity
+    why: "The older key goes although no backup holds the new one, so a lost server loses every value re-sealed since the last backup."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if len(free) > 0 && !backed && !r.o.NoBackup {
+        new: |-
+          if len(free) < 0 && !backed && !r.o.NoBackup {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyKeepsTheOlderKeyWithoutABackup]
+  - id: caps-and-endings-rekey-resume-makes-a-further-key
+    rule: caps-and-endings
+    why: "A run killed after the removal makes another key when run again instead of finishing."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if prev != nil && (prev.To
+        new: |-
+          if prev != nil && newKey && (prev.To
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyKilledAfterEveryChange]
+  - id: caps-and-endings-rekey-rotates-over-a-key-rotated-by-hand
+    rule: caps-and-endings
+    why: "A file that already holds an older line gets one more key that nobody asked for."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if !newKey && len(numbers) > 1 {
+        new: |-
+          if !newKey && len(numbers) > 9 {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyCarriesOnAFileRotatedByHand]
+  - id: key-identity-rekey-forgets-a-removal-that-stopped
+    rule: key-identity
+    why: "A run stopped after it wrote the shorter file leaves the containers on the removed keys for good."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          r.run.Removing = free
+        new: |-
+          r.run.Removing = free[:0]
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyKilledAfterEveryChange]
+  - id: key-identity-rekey-trusts-an-old-in-use-time
+    rule: key-identity
+    why: "The times of another copy of the key file are believed: no container is recreated, no wait starts, and a key goes at once."
+    edits:
+      - file: internal/hostops/keyops/judge.go
+        old: |-
+          if !r.File.Equal(written) {
+        new: |-
+          if r.File.IsZero() {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyAfterTheFileWasReplaced, TestRekeyDistrustsTimesOfAnotherFile]
+  - id: console-state-change-is-audited-rekey-adds-a-key-with-no-audit-row
+    rule: console-state-change-is-audited
+    why: "A key is added to a key file with no row in the audit log."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if err := r.note(); err != nil {
+          			// The run never began
+        new: |-
+          if err := error(nil); err != nil {
+          			// The run never began
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyKilledAfterEveryChange]
+  - id: console-state-change-is-audited-rekey-removes-a-key-with-no-audit-row
+    rule: console-state-change-is-audited
+    why: "A key line is removed with no row in the audit log."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if err := r.note(); err != nil {
+          			if !r.changed {
+        new: |-
+          if err := error(nil); err != nil {
+          			if !r.changed {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyRemovalNeedsItsOwnNote, TestRekeyKilledAfterEveryChange]
+  - id: key-identity-the-api-seals-codes-before-the-worker-can-open-them
+    rule: key-identity
+    why: "The api comes up on the new otp_delivery key first, and the worker ends every code queued meanwhile as unreadable (AUTH 10)."
+    edits:
+      - file: internal/hostops/keyops/domain.go
+        old: |-
+          []string{"worker", "api"}, LostNote
+        new: |-
+          []string{"api", "worker"}, LostNote
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyRecreatesTheReaderFirst, TestRekeyKilledAfterEveryChange]
+  - id: key-identity-the-admin-seals-before-the-worker-can-open
+    rule: key-identity
+    why: "The admin comes up on the new sms_cred key first, and a test send made meanwhile fails at the worker."
+    edits:
+      - file: internal/hostops/keyops/domain.go
+        old: |-
+          []string{"worker", "admin"}, RewrapAdmin
+        new: |-
+          []string{"admin", "worker"}, RewrapAdmin
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyRecreatesTheReaderFirst, TestRekeyKilledAfterEveryChange]
+  - id: key-identity-new-root-over-the-same-root
+    rule: key-identity
+    why: "--new-root derives a key from the root the present key came from and says the rotation is done, so a thief of that root keeps every new key."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if !r.foreignRoot && top <= newest {
+        new: |-
+          if !r.foreignRoot && top > 65534 {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyNewRootRefusedOnTheSameRoot]
+  - id: key-identity-a-number-rows-name-derived-unasked
+    rule: key-identity
+    why: "A lost number is given a second key with no question, and the loss can no longer be recorded."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if r.ahead > 0 {
+          		yes, err
+        new: |-
+          if r.ahead > 0 && o.NewRoot {
+          		yes, err
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyAsksBeforeItDerivesANumberThatRowsName]
+  - id: caps-and-endings-status-reads-the-open-run-only-for-one-line
+    rule: caps-and-endings
+    why: "A rotation that stopped before the recreate is reported as done with the new key, and owners are sent to rotate under the old one."
+    edits:
+      - file: internal/hostops/keyops/status.go
+        old: |-
+          case stopped(rec.Run, newest):
+        new: |-
+          case stopped(rec.Run, newest) && len(numbers) == 1:
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestStatusOfARunThatStoppedBeforeTheRecreate, TestStatusOfARemovalThatStopped]
+  - id: caps-and-endings-status-advises-over-a-key-no-service-started
+    rule: caps-and-endings
+    why: "A file rotated by hand whose services were not recreated gets the advice to make new links, which are then tagged under the old key."
+    edits:
+      - file: internal/hostops/keyops/status.go
+        old: |-
+          case len(numbers) > 1 && rec.InUse[newest].IsZero():
+        new: |-
+          case len(numbers) > 9 && rec.InUse[newest].IsZero():
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestStatusStates]
+  - id: boundary-input-status-database-down-hides-a-missing-key-file
+    rule: boundary-input
+    why: "With the database down a deleted key file answers 1 and not 14."
+    edits:
+      - file: internal/hostops/keyops/status.go
+        old: |-
+          if (unknown || r.RowsErr != nil) && c != ClassMissing {
+        new: |-
+          if r.RowsErr != nil || (unknown && c != ClassMissing) {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestStatusWithoutTheDatabase]
+  - id: key-identity-rekey-does-not-bind-the-times-to-its-own-file
+    rule: key-identity
+    why: "The times are not bound to the file the run wrote, so every later run takes them for those of another file and no wait ever ends."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          r.rec.File = written
+        new: |-
+          _ = written
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyKeepsTheOlderKeyUntilItsUsesEnd]
+  - id: tests-that-cannot-fail-gen-secrets-keeps-a-root-without-saying
+    rule: tests-that-cannot-fail
+    docker: true
+    why: "A new root is asked for, the old one is kept and nothing says so."
+    edits:
+      - file: scripts/gen-secrets.sh
+        old: |-
+          echo "secrets: CTRLZ_NEW_KEK_ROOT=1: a kek_root is already there
+        new: |-
+          : "secrets: CTRLZ_NEW_KEK_ROOT=1: a kek_root is already there
+    must_fail:
+      - pkg: ./internal/admincli
+        tests: [TestKeyIdentityMatrix]
+  - id: tests-that-cannot-fail-rekey-goes-on-after-a-no
+    rule: tests-that-cannot-fail
+    why: "The answer no to the plan is ignored and the key is changed."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          yes, err := o.Confirm(plan)
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes {
+          			return Outcome{}, ErrDeclined
+          		}
+        new: |-
+          yes, err := o.Confirm(plan)
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes && r.derive && !r.derive {
+          			return Outcome{}, ErrDeclined
+          		}
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyDeclinedChangesNothing]
+  - id: tests-that-cannot-fail-rekey-number-made-again-after-a-no
+    rule: tests-that-cannot-fail
+    why: "A key number that values already name is derived again although the person did not type the phrase."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          yes, err := r.typed(fmt.Sprintf("derive key %d of %s", r.run.To, p.Domain))
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes {
+          			return Outcome{}, ErrDeclined
+          		}
+        new: |-
+          yes, err := r.typed(fmt.Sprintf("derive key %d of %s", r.run.To, p.Domain))
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes && r.derive && !r.derive {
+          			return Outcome{}, ErrDeclined
+          		}
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyAsksBeforeItDerivesANumberThatRowsName]
+  - id: tests-that-cannot-fail-rekey-same-root-after-a-no
+    rule: tests-that-cannot-fail
+    why: "A key is taken from the root that may be the leaked one although the person did not type the phrase."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          yes, err := r.typed(fmt.Sprintf("derive key %d of %s from the same root", r.run.To, p.Domain))
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes {
+          			return Outcome{}, ErrDeclined
+          		}
+        new: |-
+          yes, err := r.typed(fmt.Sprintf("derive key %d of %s from the same root", r.run.To, p.Domain))
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes && r.derive && !r.derive {
+          			return Outcome{}, ErrDeclined
+          		}
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyAsksBeforeItDerivesANumberThatRowsName]
+  - id: tests-that-cannot-fail-rekey-claim-links-end-after-a-no
+    rule: tests-that-cannot-fail
+    why: "Claim links that still stand are ended although the person did not type the phrase."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          yes, err := r.typed("end claim links " + strconv.FormatInt(r.ending, 10))
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes {
+          			return Outcome{}, ErrDeclined
+          		}
+        new: |-
+          yes, err := r.typed("end claim links " + strconv.FormatInt(r.ending, 10))
+          		if err != nil {
+          			return Outcome{}, err
+          		}
+          		if !yes && r.derive && !r.derive {
+          			return Outcome{}, ErrDeclined
+          		}
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyEndsClaimLinksOnTheTypedPhrase]
+  - id: caps-and-endings-rekey-removes-after-a-failed-rewrap
+    rule: caps-and-endings
+    why: "A rewrap that could not open a value is taken as done."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if err := w.Rewrap(ctx, p.Domain, p.Rewrap); err != nil {
+        new: |-
+          if err := w.Rewrap(ctx, p.Domain, p.Rewrap); err != nil && ctx.Err() != nil {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyStopsWhenTheRewrapFails]
+  - id: tests-that-cannot-fail-rekey-rotates-the-reserved-domain
+    rule: tests-that-cannot-fail
+    why: "The reserved domain cert_wrap, which nothing mounts, is rotated."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if o.Domain == keyring.DomainCertWrap {
+        new: |-
+          if o.Domain == keyring.DomainCertWrap && o.Early {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyRefusals]
+  - id: key-identity-loss-of-a-key-that-is-there
+    rule: key-identity
+    why: "A MAC key that is in the file and in use is recorded as lost."
+    edits:
+      - file: internal/hostops/keyops/lost.go
+        old: |-
+          case present:
+        new: |-
+          case present && count > 1000000:
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestDeclareLostRefusals]
+  - id: key-identity-loss-of-a-number-nothing-names
+    rule: key-identity
+    why: "A number no value names is given up, and the run records a loss that did not happen."
+    edits:
+      - file: internal/hostops/keyops/lost.go
+        old: |-
+          case count == 0:
+        new: |-
+          case count == -1:
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestDeclareLostRefusals]
+  - id: key-identity-loss-of-an-admin-authenticator
+    rule: key-identity
+    why: "admin_totp is given up here although only reset-totp may end an admin's second factor."
+    edits:
+      - file: internal/hostops/keyops/lost.go
+        old: |-
+          case LostRefused:
+        new: |-
+          case LostRefused:
+          	case Lost(99):
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestDeclareLostRefusals]
+  - id: caps-and-endings-loss-that-stopped-is-not-marked
+    rule: caps-and-endings
+    why: "A declare-lost that stopped after one tenant leaves nothing that says so."
+    edits:
+      - file: internal/hostops/keyops/lost.go
+        old: |-
+          rec.Lost = l.Number
+        new: |-
+          rec.Lost = 0
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestDeclareLostOfSeeds]
+  - id: caps-and-endings-loss-mark-cleared-after-a-failure
+    rule: caps-and-endings
+    why: "The mark of a half-done declare-lost is cleared by the run that failed half way."
+    edits:
+      - file: internal/hostops/keyops/lost.go
+        old: |-
+          (runErr == nil || (err == nil
+        new: |-
+          (runErr != nil || (err == nil
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestDeclareLostFailures]
+  - id: key-identity-a-count-line-is-skipped
+    rule: key-identity
+    why: "A count the host cannot read is dropped, so a key that values name looks unused."
+    edits:
+      - file: internal/hostops/keyops/rows.go
+        old: |-
+          default:
+          			return Rows{}, errCountLine
+        new: |-
+          default:
+          			continue
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestParseCountsRefusesWhatItCannotRead]
+  - id: key-identity-claim-links-are-not-counted
+    rule: key-identity
+    docker: true
+    why: "The claim links are not counted, so the auth_mac key that opens them looks unused."
+    edits:
+      - file: internal/hostops/keyops/rows.go
+        old: |-
+          WHERE claim_link_key IS NOT NULL GROUP BY
+        new: |-
+          WHERE claim_link_key < 0 GROUP BY
+    must_fail:
+      - pkg: ./internal/hostops/keyops/keyopsdb
+        tests: [TestCountSQLOnTheRealSchema]
+  - id: key-identity-a-reader-of-a-key-is-not-recreated
+    rule: key-identity
+    why: "The worker keeps the old sms_cred key file after a rotation and breaks when the old key goes."
+    edits:
+      - file: internal/hostops/keyops/domain.go
+        old: |-
+          []string{"worker", "admin"}, RewrapAdmin
+        new: |-
+          []string{"admin"}, RewrapAdmin
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestKeyCommandsRecreateEveryReader]
+  - id: key-identity-the-admin-signs-before-the-api-knows
+    rule: key-identity
+    why: "The admin is recreated first and signs links under a number the api does not know (AUTH 8.4)."
+    edits:
+      - file: internal/hostops/keyops/domain.go
+        old: |-
+          []string{"api", "admin"}, LostNote
+        new: |-
+          []string{"admin", "api"}, LostNote
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestInviteSignRecreatesTheAPIFirst]
+  - id: key-identity-the-newest-key-line-can-be-removed
+    rule: key-identity
+    why: "The newest line can be taken out, so new values are sealed under an older key without saying so."
+    edits:
+      - file: internal/keyring/keylines.go
+        old: |-
+          n == have[len(have)-1] {
+        new: |-
+          n > have[len(have)-1] {
+    must_fail:
+      - pkg: ./internal/keyring
+        tests: [TestRemoveFileLines]
+  - id: tests-that-cannot-fail-a-key-file-the-containers-cannot-read
+    rule: tests-that-cannot-fail
+    why: "The new key file is readable by root only, so no container can start with it."
+    edits:
+      - file: internal/hostops/keyops/host.go
+        old: |-
+          const keyFileMode = 0o444
+        new: |-
+          const keyFileMode = 0o400
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestRekeyOnTheHost]
+  - id: caps-and-endings-keys-change-over-an-open-upgrade
+    rule: caps-and-endings
+    why: "Keys change while an upgrade is open, under containers its rollback will replace."
+    edits:
+      - file: internal/hostcli/keyops.go
+        old: |-
+          if st != nil && !st.Ended {
+        new: |-
+          if st != nil && st.Ended {
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestKeyChangesAreGuarded]
+  - id: caps-and-endings-rekey-over-an-open-restore
+    rule: caps-and-endings
+    why: "rekey runs while a restore is open."
+    edits:
+      - file: internal/hostcli/keyops.go
+        old: |-
+          return guarded(ctx, env, "rekey", true,
+        new: |-
+          return guarded(ctx, env, "rekey", false,
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestKeyChangesAreGuarded]
+  - id: caps-and-endings-declare-lost-over-an-open-restore
+    rule: caps-and-endings
+    why: "declare-lost runs while a restore is open."
+    edits:
+      - file: internal/hostcli/keyops.go
+        old: |-
+          return guarded(ctx, env, "keys declare-lost", true,
+        new: |-
+          return guarded(ctx, env, "keys declare-lost", false,
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestKeyChangesAreGuarded]
+  - id: boundary-input-declare-lost-takes-any-answer
+    rule: boundary-input
+    why: "Any non-empty line gives a key up."
+    edits:
+      - file: internal/hostcli/keyops.go
+        old: |-
+          strings.TrimSpace(line) == phrase
+        new: |-
+          strings.TrimSpace(line) != ""
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestKeyCommandsAskFirst]
+  - id: boundary-input-a-key-number-over-the-limit
+    rule: boundary-input
+    why: "The script passes any run of digits to the container."
+    edits:
+      - file: scripts/host-compose.sh
+        old: |-
+          [ "${#1}" -le 5 ] && [ "$1" -le 65535 ]
+        new: |-
+          true
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostComposeKeyVerbsRefuse]
+  - id: boundary-input-key-recreate-takes-any-service
+    rule: boundary-input
+    why: "key-recreate restarts any service it is named, the database included."
+    edits:
+      - file: scripts/host-compose.sh
+        old: |-
+          case "$1" in api|admin|worker) ;;
+        new: |-
+          case "$1" in *) ;;
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostComposeKeyVerbsRefuse]
+  - id: boundary-input-admin-rekey-takes-any-domain
+    rule: boundary-input
+    why: "admin-rekey passes any domain on to the admin container."
+    edits:
+      - file: scripts/host-compose.sh
+        old: |-
+          case "$1" in admin_totp|sms_cred) ;; *) refuse "admin-rekey takes admin_totp or sms_cred" ;; esac
+        new: |-
+          case "$1" in *) ;; esac
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostComposeKeyVerbsRefuse]
+  - id: caps-and-endings-keytool-reap-removes-any-one-off
+    rule: caps-and-endings
+    why: "keytool-reap removes every one-off container of the project, a running admin one included."
+    edits:
+      - file: scripts/host-compose.sh
+        old: |-
+          --filter label=com.docker.compose.service=rekey 
+        new: ""
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostComposeKeytoolReap]
+  - id: key-identity-new-key-over-a-waiting-rotation
+    rule: key-identity
+    why: "--new-key carries on a waiting rotation, so the key that leaked stays the one in use."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if !newKey || run.NewKey {
+        new: |-
+          if true {
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyEarlyOverAWaitingKeySaysItMakesNoKey]
+  - id: key-identity-claim-links-end-without-the-flag
+    rule: key-identity
+    why: "An older auth_mac key goes although claim links name it, and nobody was asked."
+    edits:
+      - file: internal/hostops/keyops/judge.go
+        old: |-
+          case l.Rows > 0 && !(endLinks && l.Rows == l.Links):
+        new: |-
+          case l.Rows > 0 && l.Rows != l.Links:
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyNeverRemovesAKeyThatRowsName]
+  - id: boundary-input-claim-links-end-without-the-phrase
+    rule: boundary-input
+    why: "Claim links of every tenant end although nobody typed the line."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          if !yes {
+          			return Outcome{}, ErrDeclined
+          		}
+          		r.endLinks = true
+        new: |-
+          if !yes && o.ConfirmPhrase == nil {
+          			return Outcome{}, ErrDeclined
+          		}
+          		r.endLinks = true
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyEndsClaimLinksOnTheTypedPhrase]
+  - id: caps-and-endings-rekey-keeps-a-refused-run
+    rule: caps-and-endings
+    why: "A refused run stays in the record and the next one takes it for one to finish."
+    edits:
+      - file: internal/hostops/keyops/rekey.go
+        old: |-
+          r.rec.Run = prev
+          			_ = w.SaveRecord(p.Domain, r.rec)
+        new: |-
+          _ = prev
+    must_fail:
+      - pkg: ./internal/hostops/keyops
+        tests: [TestRekeyRefusedNewRootIsForgotten]
+  - id: key-identity-status-takes-the-number-for-the-key
+    rule: key-identity
+    why: "A key made again under the old number is reported healthy although no stored value opens."
+    edits:
+      - file: internal/hostops/keyops/host.go
+        old: |-
+          args := []string{h.script(), "admin-key-counts", domain}
+        new: |-
+          args := []string{h.script(), "key-verbs", domain}
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestKeysStatusAsksWhetherValuesOpen]

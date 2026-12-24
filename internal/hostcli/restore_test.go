@@ -47,7 +47,7 @@ func runRestoreCLI(t *testing.T, e Env, d RestoreDeps, args ...string) (int, str
 
 func TestRestoreUsageAndTheLaterGroups(t *testing.T) {
 	e, _ := restoreEnv(t)
-	for _, args := range [][]string{{}, {"nonsense"}, {"abort", "extra"}, {"full", "--no-such-flag"}, {"full", "stray"}, {"full", "--to", "yesterday"}} {
+	for _, args := range [][]string{{}, {"nonsense"}, {"abort", "extra"}, {"abort", "--put-data-back", "extra"}, {"abort", "--putdataback"}, {"full", "--no-such-flag"}, {"full", "stray"}, {"full", "--to", "yesterday"}} {
 		if code, _, _ := runRestoreCLI(t, e, RestoreDeps{}, args...); code != ExitUsage {
 			t.Errorf("%v: exit %d", args, code)
 		}

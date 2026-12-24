@@ -598,7 +598,7 @@ func TestAPanickedLicenceFetchLeavesAnErrorForTheWaiters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	r := &run{f: newFetcher(t, reg, &memState{}), root: root, g: &hostGetter{g: g, slots: map[string]chan struct{}{}}, licences: map[string]*licence{}, cancel: func() {}}
+	r := &run{f: newFetcher(t, reg, &memState{}), root: root, pace: newPacer(g, nil, sleep), licences: map[string]*licence{}, cancel: func() {}}
 
 	func() {
 		defer func() {
@@ -606,9 +606,9 @@ func TestAPanickedLicenceFetchLeavesAnErrorForTheWaiters(t *testing.T) {
 				t.Error("the panic did not reach the caller")
 			}
 		}()
-		_, _ = r.licenceOf(context.Background(), licenceURL)
+		_, _ = r.licenceOf(context.Background(), r.pace.source(), licenceURL)
 	}()
-	text, err := r.licenceOf(context.Background(), licenceURL)
+	text, err := r.licenceOf(context.Background(), r.pace.source(), licenceURL)
 	if !errors.Is(err, errLicenceUnfinished) || len(text) != 0 {
 		t.Fatalf("a waiter got %q, %v", text, err)
 	}

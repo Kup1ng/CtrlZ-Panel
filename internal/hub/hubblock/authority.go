@@ -29,6 +29,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
@@ -170,10 +171,23 @@ type Intermediate struct {
 	NotAfter  time.Time
 }
 
+// wildcardParent is the name under which a wildcard could stand for host, or empty where none may be excluded: a public suffix
+// (excluding "co.ir" would take the block page from every name under it) or a single label, under which OpenSSL and curl take no
+// wildcard (they want two dots). A host that lies directly under a public suffix of two labels or more therefore stays open to
+// "*.<suffix>" in a client that does not know the list (10.3).
+func wildcardParent(host string) string {
+	_, parent, _ := strings.Cut(host, ".")
+	if !strings.Contains(parent, ".") || certcheck.IsPublicSuffix(parent) {
+		return ""
+	}
+	return parent
+}
+
 // IssueIntermediate signs one intermediate for an account under its stored root (rootDER). It is a CA with pathlen 0, serverAuth
 // alone, and critical name constraints that exclude every name the panel and the nodes live on (the live zones, the panel and admin
-// hosts, and everything under each of them) and every IP range, so a leaf of it cannot stand in for our own names whatever a stolen
-// node signs. A root that is not the root of this account under the present secret is refused (ErrRoot): the chain would not verify.
+// hosts, the parent of each where wildcardParent gives one, and everything under each of those) and every IP range, so a leaf of
+// it cannot stand in for our own names or addresses by a name in its SAN (the forms no name constraint covers: 10.3). A root that
+// is not the root of this account under the present secret is refused (ErrRoot): the chain would not verify.
 func (a *Authority) IssueIntermediate(tenant uuid.UUID, rootDER []byte, excluded []string, now time.Time) (Intermediate, error) {
 	rootKey, err := a.rootKey(tenant)
 	if err != nil {
@@ -193,6 +207,12 @@ func (a *Authority) IssueIntermediate(tenant uuid.UUID, rootDER []byte, excluded
 			continue
 		}
 		ex = append(ex, h, "."+h)
+		// The parent too: a wildcard lies inside no subtree of the host it matches. "*.ctrl-z.org" is neither
+		// "panel.ctrl-z.org" nor under it, so OpenSSL took such a leaf of a stolen node for the panel. A wildcard stands for one
+		// label, so the immediate parent is enough.
+		if parent := wildcardParent(h); parent != "" {
+			ex = append(ex, parent, "."+parent)
+		}
 	}
 	slices.Sort(ex)
 	ex = slices.Compact(ex)

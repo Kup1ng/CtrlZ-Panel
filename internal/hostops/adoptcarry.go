@@ -6,6 +6,7 @@ package hostops
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/netip"
 	"os"
@@ -56,6 +57,9 @@ func (c *adoptRun) secrets() {
 		switch {
 		case err != nil || !st.Mode().IsRegular():
 			c.r.refuse(AdoptSecretFile, name+" is not a plain file")
+		case st.Size() > adoptSecretCap:
+			// The copy of the window reads it under this limit.
+			c.r.refuse(AdoptSecretFile, fmt.Sprintf("%s is over %d MiB, so it is no secret", name, adoptSecretCap>>20))
 		case st.Size() == 0 && name != "egress_proxy" && name != "spool_key_prev":
 			c.r.refuse(AdoptSecretEmpty, name+" is empty")
 		case !slices.Contains(AdoptSecretNames(), name):

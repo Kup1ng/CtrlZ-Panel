@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -465,9 +466,10 @@ func TestStructuralFailuresAreRefusedAndRecorded(t *testing.T) {
 			c, _, _ := spec{epoch: month2.epoch}.files(t)
 			o.country = c
 		}},
-		"a file of another database":                   {spec: func(s *spec) { s.cityType = "GeoLite2-City" }},
-		"a known address in the wrong country":         {spec: func(s *spec) { s.wrongKnown = geoip.Known()[0].Addr }},
-		"a file that is not newer than the active one": {spec: func(s *spec) { s.epoch = month1.epoch.Add(-time.Hour) }},
+		"a file of another database": {spec: func(s *spec) { s.cityType = "GeoLite2-City" }},
+		// The first two of the list are Iranian, and one of them alone would pass (10.1).
+		"two known Iranian addresses in the wrong country": {spec: func(s *spec) { s.wrongKnown = []netip.Addr{geoip.Known()[0].Addr, geoip.Known()[1].Addr} }},
+		"a file that is not newer than the active one":     {spec: func(s *spec) { s.epoch = month1.epoch.Add(-time.Hour) }},
 		// Over the 200,000 names of 10.2: ASNNames stops with ErrNamesRefused, which is a refusal of the file and not an error of the importer.
 		"an ASN file with more names than the limit": {spec: func(s *spec) { s.extraASNs = geoip.MaxNameLines }},
 	}

@@ -16,6 +16,8 @@
 #
 #   prepare                   make the directories and the tmpfs, and the artifact directory of the compiler (owner 65532)
 #   start IMAGE DATA          the rehearsal database on the recovered data directory DATA: no network, read-only, no capability; waits until it accepts
+#                             The database and the one-offs have a memory limit (p6-ops 9.11): 1 GiB, 256 MiB for migrate (the Compose service has 128)
+#                             and 1536 MiB for the worker, the largest MEM_WORKER of a profile.
 #   setpw                     ALTER ROLE of ctrlz_migrator and ctrlz_compiler from pw/, inside the container, by psql's backtick
 #   repair                    migrations/postgres/bootstrap/repair.sh in the container (the same call as host-backup.sh bootstrap-repair)
 #   image SERVICE             the image of the compose service migrate or worker, which the one-offs run
@@ -81,7 +83,7 @@ case "$verb" in
     # The server binary itself, not the image's docker-entrypoint.sh, which looks for a database at PGDATA and not at -D (the reason is told at
     # recover-start of host-backup.sh).
     docker run -d --pull never --name "$db" --user 999:999 --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --env-file "$base/pg.env" \
+      --memory 1g --env-file "$base/pg.env" \
       -v "$2:/var/lib/postgresql/data" -v "$base/sock:/var/run/postgresql" \
       -v "$base/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" -v "$base/pw:/run/rehearsal-pw:ro" \
       -v "$here/migrations/postgres/bootstrap:/ctrlz-bootstrap:ro" \
@@ -127,13 +129,13 @@ case "$verb" in
     case "$1" in
       migrate)
         timeout 600 docker run --rm --pull never --name "$oneoff" --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-          --security-opt "seccomp=$dir/seccomp.json" --env-file "$base/migrate.env" \
+          --memory 256m --security-opt "seccomp=$dir/seccomp.json" --env-file "$base/migrate.env" \
           -v "$base/sock:/var/run/postgresql" -v "$base/secrets/migrate:/run/secrets:ro" \
           "$2" migrate
         ;;
       worker)
         timeout 600 docker run --rm --pull never --name "$oneoff" --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-          --security-opt "seccomp=$dir/seccomp.json" --env-file "$base/worker.env" \
+          --memory 1536m --security-opt "seccomp=$dir/seccomp.json" --env-file "$base/worker.env" \
           -v "$base/sock:/var/run/postgresql" -v "$base/secrets/worker:/run/secrets:ro" -v "$art:/var/lib/ctrlz/artifacts" \
           "$2" worker --restart-once
         ;;

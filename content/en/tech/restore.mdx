@@ -146,6 +146,7 @@ The state of a restore is in `restore.json`. While it is open, every command tha
 
 ```
 sudo ctrlz restore abort
+sudo ctrlz restore abort --put-data-back
 sudo ctrlz restore cleanup
 sudo ctrlz restore rotate-endpoint
 sudo ctrlz restore phone TENANT
@@ -154,9 +155,12 @@ sudo ctrlz restore phone TENANT
 - `restore full --resume` goes on from the step that stopped. Each step can be repeated.
 - `restore full --resume --skip-clickhouse REASON` gives up a ClickHouse step that cannot finish. `--skip-end-test REASON` closes a restore whose only failing checks are HTTPS, the compiler or the hub.
 - `restore abort` is allowed until the data has moved. It removes `restore.json` and starts the services.
-- `restore cleanup` removes the old data volume of a finished restore now.
+- `restore abort --put-data-back` undoes a restore after the data has moved: it stops everything, puts the data directory of before the restore back, removes what the restore built and the facts it saved, takes out any key line that step 8 had put back, and starts the services. Nothing written before the restore is lost, since that data is the newest there is. It is refused once step 8 has finished, and after the data has moved also for a restore that replaces the secret files (`--secrets`) or moves to another release (`--release`). If it is stopped half way, or the services do not start, run it again. From then on `--resume` is refused. If it says that a key line could not be taken out, take that line out of the key file by hand, as after a finished restore.
+- `restore cleanup` removes the old data volume of a finished restore now. It and the nightly run also remove anything that an undone restore could not remove itself.
 - `restore rotate-endpoint` finishes giving a new identity to the Endpoints that `restore.json` still lists.
 - `restore phone TENANT` lists the account's number and the kept ones, masked and numbered, and asks. It refuses a number that another account has, sets the one you choose, ends the user's sessions and writes an audit note.
+
+**If the database refuses the facts.** Step 8 applies [the facts](#facts) to the restored database. If a rule of the database refuses one of them, the whole of that step is rolled back, and the command names the table, the rule and the SQLSTATE. `--resume` gets the same answer from the same `ctrlz-host`. The tool leaves no fact out: each one ends, holds or removes something, and a restore without it would bring that back. So either undo the restore with `restore abort --put-data-back`, or finish it with `--resume` from a `ctrlz-host` that handles the rule. Report the table and the rule in both cases. They are names of the database and hold no data of any account.
 
 ## Restore one account \{#tenant\}
 

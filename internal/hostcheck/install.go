@@ -19,10 +19,12 @@ const (
 	CodeSubnetInUse = 35
 )
 
-// The floors of D31 (p6-ops 9.3 step 1).
+// The floors of D31 (p6-ops 9.3 step 1). The floor of the memory is MiniMinMemKiB (profile.go).
 const (
-	MinCPUs       = 2
-	MinMemKiB     = 7864320 // 7.5 GiB
+	MinCPUs = 2
+	// MinMemKiB is where the profile small begins (7.5 GiB). It was the floor of an install before the profile mini, and the name
+	// is what `adopt check` reads for its note about a server below it.
+	MinMemKiB     = 7864320
 	MinFreeDiskGB = 40
 )
 
@@ -45,6 +47,10 @@ type InstallFacts struct {
 	NCPU        int
 	MemKiB      int64
 	FreeDiskGiB int64
+	// Profile is --profile, "" when it was not given; KeptProfile is the CTRLZ_PROFILE of a compose.env that the host already has,
+	// which the install keeps.
+	Profile     string
+	KeptProfile string
 	// OwnInstalled says /opt/ctrlz/current exists: the disk, the ports and the subnets are then our own and are not checked.
 	OwnInstalled bool
 	TCPInUse     []int
@@ -78,8 +84,13 @@ func Install(f InstallFacts) *Refusal {
 	if f.NCPU < MinCPUs {
 		return &Refusal{CodeResources, fmt.Sprintf("this host has %d CPUs; the panel needs at least %d", f.NCPU, MinCPUs)}
 	}
-	if f.MemKiB < MinMemKiB {
-		return &Refusal{CodeResources, fmt.Sprintf("this host has %.1f GiB of memory; the panel needs at least 7.5", float64(f.MemKiB)/(1<<20))}
+	// A profile that is kept is not judged: an existing server runs it already, whatever the rule says about a new one.
+	want := f.Profile
+	if want == f.KeptProfile {
+		want = ""
+	}
+	if _, r := ChooseProfile(want, f.MemKiB); r != nil {
+		return r
 	}
 	if !f.OwnInstalled && f.FreeDiskGiB < MinFreeDiskGB {
 		return &Refusal{CodeResources, fmt.Sprintf("this host has %d GiB of free disk; the panel needs at least %d", f.FreeDiskGiB, MinFreeDiskGB)}

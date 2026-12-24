@@ -6,9 +6,9 @@
 #   - no pull_request or pull_request_target trigger: the repository is public and a fork
 #     must never get to run these jobs;
 #   - read-only token, and one repository credential: the HeroUI install token, handed to one step of
-#     the job web and one step of each cell of the job web-tests and to nothing else (D94; check-tree.mjs allows exactly that
-#     line in those two jobs, refuses the word that names such values anywhere else, comments included, and the comments
-#     here avoid it);
+#     the job web, one step of each cell of the job web-tests and one step of each webstack job and to nothing else (D94,
+#     T-401; check-tree.mjs allows exactly that line in those four jobs, refuses the word that names such values anywhere
+#     else, comments included, and the comments here avoid it);
 #   - actions are pinned to a full commit SHA, the version in the comment, and only
 #     actions/checkout and actions/setup-go are used here (vmlab.yml adds actions/upload-artifact). A release is
 #     pinned only when it is at least 14 days old (setup-go v7.1.0 was two days old and is not used yet);
@@ -52,6 +52,7 @@ jobs:
       local_mutants: ${{ steps.plan.outputs.local_mutants }}
       web: ${{ steps.plan.outputs.web }}
       web_tests: ${{ steps.plan.outputs.web_tests }}
+      webstack: ${{ steps.plan.outputs.webstack }}
       distro: ${{ steps.plan.outputs.distro }}
       distro_install: ${{ steps.plan.outputs.distro_install }}
       helpers: ${{ steps.plan.outputs.helpers }}
@@ -323,8 +324,10 @@ jobs:
       - name: The accepted corpus through the pinned Xray
         run: sh .github/ci/xray-corpus.sh
 
-  # T-158: the catalogue build at the size of D31, timed and measured. No container, and a runner of its own, because the test
-  # asserts a time and a peak of memory and anything beside it would be measured too.
+  # T-158: the catalogue build at the size of D31, timed and measured. A runner of its own, because the test asserts a time and
+  # a peak of memory and anything beside it would be measured too. The build needs no container; after it, on the same runner and
+  # not beside it, scripts/catalog-scale.sh starts the delay run of T-081 (scripts/delay-scale.sh), which starts a Postgres
+  # container, so the images are judged here as in the test shards.
   catalog-scale:
     name: catalog scale
     runs-on: ubuntu-24.04
@@ -337,8 +340,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: The catalogue build at the size of D31
+      - name: Note the images of the runner
+        run: sh .github/ci/images.sh before
+      - name: The catalogue build at the size of D31, then the delay of a change to the node
         run: sh .github/ci/catalog-scale.sh
+      - name: Judge the images the tests ran against
+        run: sh .github/ci/images.sh after
 
   # P7 A4 (T-367, spec p7-admin-ops 13.8): the real scripts/client/ctrlz-linux.sh on six distributions, each in a systemd
   # container of its own (internal/clientdistro TestLinuxScriptOnADistribution, which the shards skip by design). One cell per
@@ -552,13 +559,62 @@ jobs:
           CTRLZ_WEB_PART: ${{ matrix.part }}
         run: sh .github/ci/web.sh run
 
+  # Step 10 of scripts/ci-web.sh (T-401, docs/specs/p1-frontend.md 16.3): the screens against the real API behind the real
+  # Caddy, on a rootless Docker daemon of the web user. Two jobs and not a matrix, since a job that holds the install token
+  # has no strategy; each spends one HeroUI download, as web does. They run where a branch is about to land (web.sh plan).
+  webstack-flows:
+    name: webstack-flows
+    needs: plan
+    if: ${{ needs.plan.outputs.webstack != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No root for the rest of the job, after what a rootless Docker needs
+        run: sh .github/ci/web.sh lock-stack
+      - name: Node and pnpm at the pinned versions
+        run: sh .github/ci/web.sh toolchain
+      - name: Install with every script off
+        run: sh .github/ci/web.sh deps
+      - name: HeroUI Pro download, the one step with the install token
+        env:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: sh .github/ci/web.sh heroui
+      - name: Step 10 of scripts/ci-web.sh, the flows part
+        run: sh .github/ci/web.sh stack-flows
+
+  webstack-functional:
+    name: webstack-functional
+    needs: plan
+    if: ${{ needs.plan.outputs.webstack != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No root for the rest of the job, after what a rootless Docker needs
+        run: sh .github/ci/web.sh lock-stack
+      - name: Node and pnpm at the pinned versions
+        run: sh .github/ci/web.sh toolchain
+      - name: Install with every script off
+        run: sh .github/ci/web.sh deps
+      - name: HeroUI Pro download, the one step with the install token
+        env:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: sh .github/ci/web.sh heroui
+      - name: Step 10 of scripts/ci-web.sh, the functional part
+        run: sh .github/ci/web.sh stack-functional
+
   # One place to read the run: every job's duration, and a failure if any job failed. Not
   # run when the run was cancelled: a newer push cancels an older run through the concurrency
   # group, and a red summary for a run that was only superseded would be noise.
   summary:
     name: summary
     if: ${{ !cancelled() }}
-    needs: [plan, static, tests, tests-lab, mutants, compose, compose-upgrade, compose-restore, adopt-old, scan, xray-corpus, catalog-scale, distro, distro-install, helpers, web, web-tests]
+    needs: [plan, static, tests, tests-lab, mutants, compose, compose-upgrade, compose-restore, adopt-old, scan, xray-corpus, catalog-scale, distro, distro-install, helpers, web, web-tests, webstack-flows, webstack-functional]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -591,12 +647,15 @@ jobs:
           HELPERS_RESULT: ${{ needs.helpers.result }}
           WEB_RESULT: ${{ needs.web.result }}
           WEB_TESTS_RESULT: ${{ needs.web-tests.result }}
+          WEBSTACK_FLOWS_RESULT: ${{ needs.webstack-flows.result }}
+          WEBSTACK_FUNCTIONAL_RESULT: ${{ needs.webstack-functional.result }}
           MUTANT_SHARDS: ${{ needs.plan.outputs.mutant_shards }}
           WEB_PLAN: ${{ needs.plan.outputs.web }}
           WEB_PART_1: ${{ needs.web-tests.outputs.part_1 }}
           WEB_PART_2: ${{ needs.web-tests.outputs.part_2 }}
           WEB_PART_3: ${{ needs.web-tests.outputs.part_3 }}
           WEB_PART_4: ${{ needs.web-tests.outputs.part_4 }}
+          WEBSTACK_PLAN: ${{ needs.plan.outputs.webstack }}
           DISTRO_PLAN: ${{ needs.plan.outputs.distro }}
           DISTRO_INSTALL_PLAN: ${{ needs.plan.outputs.distro_install }}
           HELPERS_PLAN: ${{ needs.plan.outputs.helpers }}

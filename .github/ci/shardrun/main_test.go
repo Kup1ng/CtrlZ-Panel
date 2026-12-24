@@ -745,3 +745,21 @@ func TestLabBuildReadsTheTagsOfGoflags(t *testing.T) {
 		}
 	}
 }
+
+// TestAdoptLab of internal/adoptlab skips in a shard while CTRLZ_ADOPTLAB is off; a skip of a test of the judge itself, or of
+// TestAdoptLab with the switch on, fails the shard.
+func TestTheAdoptLabSkipIsExpectedOnlyInAShard(t *testing.T) {
+	skip := "func TestAdoptLab(t *testing.T) { t.Skip(\"CTRLZ_ADOPTLAB is not 1\") }\n"
+	t.Setenv("CTRLZ_ADOPTLAB", "")
+	if p := runTests(moduleShard(module(t, map[string]string{"internal/adoptlab": skip}))); len(p) != 0 {
+		t.Fatalf("the lab test skipping with the switch off failed the shard: %v", p)
+	}
+	judge := "func TestJudge(t *testing.T) { t.Skip(\"CTRLZ_ADOPTLAB is not 1\") }\n"
+	if p := runTests(moduleShard(module(t, map[string]string{"internal/adoptlab": judge}))); !has(p, "not an expected skip") {
+		t.Fatalf("a skipping judge test was accepted: %v", p)
+	}
+	t.Setenv("CTRLZ_ADOPTLAB", "1")
+	if p := runTests(moduleShard(module(t, map[string]string{"internal/adoptlab": skip}))); !has(p, "not an expected skip") {
+		t.Fatalf("the lab test skipping with the switch on was accepted: %v", p)
+	}
+}

@@ -221,7 +221,8 @@ function PreviewBody({profileId, profileName, readOnly, dialog, parsed, filterNa
           ) : null}
 
           {ended || gone ? (
-            <Alert status={stale ? "warning" : "danger"}>
+            /* A catalogue too large for a preview is not a failure of the run: nothing went wrong and running it again changes nothing. */
+            <Alert status={stale || data?.error === "catalog_too_large" ? "warning" : "danger"}>
               <Alert.Indicator />
               <Alert.Content>
                 <Alert.Description role="alert">{endText()}</Alert.Description>

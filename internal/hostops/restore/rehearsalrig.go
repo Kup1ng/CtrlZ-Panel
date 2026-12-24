@@ -141,7 +141,11 @@ func oneOffEnv(kind string) string {
 		lines = append(lines, file("CTRLZ_DB_PASSWORD_FILE", "pg_migrator_password"), "CTRLZ_D82_ACK_TENANTS=")
 	} else {
 		lines = append(lines, file("CTRLZ_DB_PASSWORD_FILE", "pg_worker_password"), file("CTRLZ_DB_COMPILER_PASSWORD_FILE", "pg_compiler_password"),
-			"CTRLZ_ARTIFACTS_DIR=/var/lib/ctrlz/artifacts", "CTRLZ_LISTEN=127.0.0.1:8083", "CTRLZ_DB_MAX_CONNS=2")
+			"CTRLZ_ARTIFACTS_DIR=/var/lib/ctrlz/artifacts", "CTRLZ_LISTEN=127.0.0.1:8083", "CTRLZ_DB_MAX_CONNS=2",
+			// The one-off has --memory 1536m (host-rehearsal.sh). Without a soft limit the collector waits for the heap to double,
+			// so a compile with more than half of that live is killed, and the rehearsal fails on a healthy server whose worker
+			// does the same compile. The number is the live worker's on the profile standard.
+			"GOMEMLIMIT=1300MiB")
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

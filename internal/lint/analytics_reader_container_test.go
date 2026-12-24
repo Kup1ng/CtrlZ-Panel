@@ -130,15 +130,17 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 	tenA, tenB := uuid.New(), uuid.New()
 	epA, epB := uuid.New(), uuid.New()
 	profA, profB := uuid.New(), uuid.New()
-	mk := func(ten, ep, prof uuid.UUID, n int) analytics.Fixture {
+	// recent is the first row id of a tenant's rows of the last minutes. B's are later in the order of ingest than A's, so the head of a
+	// stream tells the two tenants apart.
+	mk := func(ten, ep, prof uuid.UUID, n int, recent uint64) analytics.Fixture {
 		var f analytics.Fixture
 		f.Rows = analytics.GenerateRows(analytics.RowSpec{Tenant: ten, Endpoint: ep, Profile: prof, Clients: []uuid.UUID{phone, laptop, ghost}, Start: now.Add(-3 * time.Hour), N: n})
 		// A few rows of the last minutes, for the Real-Time poll.
-		f.Rows = append(f.Rows, analytics.GenerateRows(analytics.RowSpec{Tenant: ten, Endpoint: ep, Profile: prof, Clients: []uuid.UUID{phone}, Start: now.Add(-5 * time.Minute), Every: time.Second, N: 20, First: 10000})...)
+		f.Rows = append(f.Rows, analytics.GenerateRows(analytics.RowSpec{Tenant: ten, Endpoint: ep, Profile: prof, Clients: []uuid.UUID{phone}, Start: now.Add(-5 * time.Minute), Every: time.Second, N: 20, First: recent})...)
 		f.DeriveCounters()
 		return f
 	}
-	fa, fb := mk(tenA, epA, profA, 600), mk(tenB, epB, profB, 300)
+	fa, fb := mk(tenA, epA, profA, 600, 10000), mk(tenB, epB, profB, 300, 20000)
 	ing := chConn(t, addr, "ctrlz_ingest", pw["ingest"])
 	for _, f := range []analytics.Fixture{fa, fb} {
 		if err := analytics.LoadFixture(ctx, ing, f); err != nil {
@@ -381,6 +383,31 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 	more, _, err := a.Tail(ctx, analytics.LogQuery{}, pos, 200)
 	if err != nil || len(more) != 0 {
 		t.Errorf("a second poll: %d rows %v", len(more), err)
+	}
+
+	// TailHead, where a new stream starts, is the newest row of the scope's own tenant, and nothing of that tenant is after it.
+	for _, c := range []struct {
+		who  string
+		s    *analytics.Scope
+		rows []analytics.FixtureRow
+	}{{"A", a, fa.Rows}, {"B", b, fb.Rows}} {
+		var want analytics.StreamPos
+		for _, r := range c.rows {
+			if r.TS.Before(now.Add(-analytics.RealTimeWindow)) {
+				continue
+			}
+			if r.IngestSeq > want.IngestSeq || (r.IngestSeq == want.IngestSeq && r.RowID > want.RowID) {
+				want = analytics.StreamPos{IngestSeq: r.IngestSeq, RowID: r.RowID}
+			}
+		}
+		head, err := c.s.TailHead(ctx)
+		if err != nil || head != want || want.IngestSeq == 0 {
+			t.Errorf("%s TailHead: %+v %v, want %+v", c.who, head, err, want)
+		}
+		after, _, err := c.s.Tail(ctx, analytics.LogQuery{}, head, 200)
+		if err != nil || len(after) != 0 {
+			t.Errorf("%s: %d rows after its own head %v", c.who, len(after), err)
+		}
 	}
 
 	// Two tenants: B asking for A's ids is told they are not found (8.1), which a quiet account's zeros never are.

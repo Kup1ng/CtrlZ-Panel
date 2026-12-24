@@ -27,7 +27,10 @@ const (
 	ErrTimeout     = "timeout"
 	ErrUnavailable = "analytics_unavailable"
 	ErrTooLarge    = "too_large"
-	ErrInternal    = "internal"
+	// ErrCatalogTooBig says the filter tables the preview must map are over MaxCatalogBytes. It is its own code because
+	// too_large tells the user to try a shorter period, which does nothing for this.
+	ErrCatalogTooBig = "catalog_too_large"
+	ErrInternal      = "internal"
 )
 
 // The bounds of the result (9.2 step 5).
@@ -48,7 +51,7 @@ type endCode string
 
 func (c endCode) Valid() bool {
 	switch c {
-	case "done", "cancelled", "lost", ErrTimeout, ErrUnavailable, ErrTooLarge, ErrInternal:
+	case "done", "cancelled", "lost", ErrTimeout, ErrUnavailable, ErrTooLarge, ErrCatalogTooBig, ErrInternal:
 		return true
 	}
 	return false
@@ -268,7 +271,9 @@ func mapErr(ctx context.Context, err error) end {
 		return end{status: store.PreviewCancelled}
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return failed(ErrTimeout)
-	case errors.Is(err, analytics.ErrTooHeavy), errors.Is(err, ErrCatalogTooLarge):
+	case errors.Is(err, ErrCatalogTooLarge):
+		return failed(ErrCatalogTooBig)
+	case errors.Is(err, analytics.ErrTooHeavy):
 		return failed(ErrTooLarge)
 	case errors.Is(err, analytics.ErrUnavailable), errors.Is(err, admission.ErrAnalyticsBusy), errors.Is(err, admission.ErrAnalyticsBudget):
 		return failed(ErrUnavailable)

@@ -6,7 +6,9 @@
 # there, once as the restore guide says and once as the compromise guide says for a stolen server (--last), and ends by starting
 # the repository again with `backup init --new` and restoring from the new one. The fake runners of the Go tests cannot prove what this does: the verbs of host-backup.sh and
 # host-rehearsal.sh, a recovery PostgreSQL that starts, the WAL feeder through its bind mount, the promotion at a point in time,
-# the replay of the facts and the end test of the stack.
+# the replay of the facts and the end test of the stack. It ends with the key commands of the host (p7-admin-ops 10.10.9): `keys
+# status`, `rekey` and `keys declare-lost` on the running stack, whose verbs, one-off containers, database logins and recreated
+# services no fake can prove.
 #
 # The installer is not part of it (the VM lab covers it): the release tree, compose.env, the trust directory and the secrets are
 # laid out by hand where an install puts them. It writes /opt/ctrlz, /etc/ctrlz, /srv/ctrlz, /var/lib/ctrlz-ops,
@@ -101,6 +103,8 @@ install -m 0755 "$bin/ctrlz-host" "$h"
 install -d -m 0755 /srv/ctrlz
 for d in bundles catalog geoip inbox hostfw; do install -d -o 65532 -g 65532 "/srv/ctrlz/$d"; done
 CTRLZ_IMAGE="$image" sh "$cur/scripts/gen-secrets.sh" /srv/ctrlz/secrets >/dev/null || fail "gen-secrets failed"
+# The owner's copy of kek_root: no backup holds it (9.3), and `rekey` at the end needs it on a server that was restored.
+install -m 0400 /srv/ctrlz/secrets/kek_root "$work/kek_root"
 
 # Who holds the ports of the stack, in any TCP state. Run 51585181739 failed once because 443 was in use before Caddy asked for it, and
 # nothing in its log named the holder.
@@ -241,6 +245,59 @@ want 1 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE id = '$damaged';")" "the
 restore_full again --to "$target"
 want 0 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE id = '$damaged';")" "an endpoint made after the target, after the second restore"
 check_rows
+
+# The way out of a restore that cannot finish (9.6): the database refuses the replay, `restore abort` is refused because the data has
+# moved, and `restore abort --put-data-back` starts the stack on the data of before the restore. The rule is a trigger that only the
+# superuser of the replay meets, on a table that every replay updates. It is made before the point and dropped after it, so the restored
+# database has it and the newest one does not; a table made after the drop tells the two apart.
+echo "restore-e2e: a replay the database refuses, and the data put back"
+"$h" backup run wal
+"$h" backup run base
+sql <<'SQL'
+CREATE FUNCTION public.e2e_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION USING ERRCODE = '23514', TABLE = 'tenants', CONSTRAINT = 'e2e_refuse';
+END $$;
+CREATE TRIGGER e2e_refuse BEFORE UPDATE ON ctrlz.tenants FOR EACH ROW WHEN (current_user = 'postgres') EXECUTE FUNCTION public.e2e_refuse();
+SQL
+archive
+sleep 2
+trap_target=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 2
+q "DROP TRIGGER e2e_refuse ON ctrlz.tenants;"
+q "DROP FUNCTION public.e2e_refuse();"
+q "CREATE TABLE public.e2e_newest (x int);"
+archive
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+rc=0
+"$h" restore full --to "$trap_target" --last-worked "$now" --identity "$identity" >"$work/trap.plan" 2>&1 || rc=$?
+[ "$rc" = 2 ] || { cat "$work/trap.plan" >&2; fail "the plan of the refused restore exited $rc, want 2"; }
+confirm=$(sed -n 's/.*--confirm \([^ ]*\)$/\1/p' "$work/trap.plan" | tail -n 1)
+rc=0
+"$h" restore full --to "$trap_target" --last-worked "$now" --identity "$identity" --confirm "$confirm" >"$work/trap.log" 2>&1 || rc=$?
+cat "$work/trap.log"
+want 1 "$rc" "restore full over a rule that refuses the replay"
+grep -q 'table tenants, rule e2e_refuse' "$work/trap.log" || fail "the failure does not name the table and the rule"
+grep -q 'No fact is ever left out' "$work/trap.log" || fail "the failure does not say that no fact is left out"
+grep -q -- 'restore abort --put-data-back' "$work/trap.log" || fail "the failure names no way out"
+rc=0
+"$h" restore abort >"$work/trap-abort.log" 2>&1 || rc=$?
+want 1 "$rc" "restore abort after the data moved"
+"$h" restore abort --put-data-back >"$work/trap-back.log" 2>&1 || { cat "$work/trap-back.log" >&2; fail "putting the data back failed"; }
+cat "$work/trap-back.log"
+want 1 "$(q "SELECT count(*) FROM pg_tables WHERE tablename = 'e2e_newest';")" "the data of before the refused restore"
+want 0 "$(q "SELECT count(*) FROM pg_trigger WHERE tgname = 'e2e_refuse';")" "the restored database is gone"
+if ls -d "$pgdata".discarded-restore-* >/dev/null 2>&1; then fail "what the refused restore built is still on the disk"; fi
+[ ! -e /var/lib/ctrlz-ops/restore.json ] || fail "the undone restore is still recorded as open"
+if ls /var/lib/ctrlz-ops/facts-*.jsonl >/dev/null 2>&1; then fail "the facts of the undone restore are still on the disk"; fi
+grep -q '"undone_at"' /var/lib/ctrlz-ops/restore.*.aborted.json || fail "the record of the undo does not say that the services came up"
+rc=0
+"$h" restore abort --put-data-back >"$work/trap-again.log" 2>&1 || rc=$?
+want 1 "$rc" "a second restore abort --put-data-back"
+grep -q 'no restore is recorded' "$work/trap-again.log" || fail "a finished undo is not reported as no restore"
+check_rows
+q "DROP TABLE public.e2e_newest;"
+archive
 
 # A new server that takes its backups from a copy made elsewhere (content/*/tech/restore.mdx): the whole copy goes into the
 # server's repository first and both restores run without --repo. No volume, state, key or secret of the old server is left; the
@@ -386,4 +443,78 @@ grep -qF "(pin $new_pin)" "$work/identity.log" || fail "the pin file and the com
 want 1 "$(q "SELECT count(*) FROM ctrlz.certificates WHERE kind = 'node_ca' AND state = 'active' AND rtrim(chain_pem, chr(10)) = '$(cat /srv/ctrlz/secrets/node_ca_pem)';")" "the node_ca row of the new node CA"
 [ "$(zone_ca)" != "$old_zone" ] || fail "the zone CA of the old key is still active"
 want 1 "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.hub_identity_rotated';")" "the audit row of the new hub keys"
+
+# The key commands of the host (p7-admin-ops 10.10.9), on the restored stack.
+echo "restore-e2e: the key commands"
+api enrol
+install -m 0400 "$work/kek_root" /srv/ctrlz/secrets/kek_root
+# The exit code and the output of one ctrlz command; a wrong code prints the output.
+ctrlz_want() { # code, label, then the arguments
+  code=$1
+  label=$2
+  shift 2
+  rc=0
+  "$h" "$@" >"$work/keys-$label.log" 2>&1 </dev/null || rc=$?
+  cat "$work/keys-$label.log"
+  [ "$rc" = "$code" ] || fail "ctrlz $*: exit $rc, want $code"
+}
+numbers() { sed -n 's/^\([0-9][0-9]*\) .*/\1/p' "/srv/ctrlz/secrets/kek_$1" | tr '\n' ' '; }
+ctrlz_want 0 before keys status
+# Stored seeds: rewrapped in the containers, and the older key goes because a backup holds the new one.
+ctrlz_want 0 user-totp rekey user_totp --yes
+want "2 " "$(numbers user_totp)" "the key numbers of user_totp after its rekey"
+ctrlz_want 0 admin-totp rekey admin_totp --yes
+want "2 " "$(numbers admin_totp)" "the key numbers of admin_totp after its rekey"
+ctrlz_want 0 sms-cred rekey sms_cred --yes
+ctrlz_want 0 invite rekey invite_sign --yes --early
+grep -q '^2 ' /srv/ctrlz/secrets/pub_invite_sign || fail "the public half of invite_sign does not hold key 2"
+# Values no table counts keep the older key until they expire. --early ends that wait and not the claim links: every endpoint of
+# the seed has one under key 1, and only the typed line ends them. --yes does not answer it.
+ctrlz_want 13 auth-wait rekey auth_mac --yes
+want "1 2 " "$(numbers auth_mac)" "the key numbers of auth_mac while it waits"
+ctrlz_want 13 auth-links rekey auth_mac --yes --early
+want "1 2 " "$(numbers auth_mac)" "the key numbers of auth_mac while claim links name key 1"
+grep -q 'no new key is made' "$work/keys-auth-links.log" || fail "--early over a waiting key does not say that it made no key"
+links=$(q "SELECT count(*) FROM ctrlz.endpoints WHERE claim_link_key = 1;")
+[ "$links" -ge 1 ] || fail "no claim link names key 1 of auth_mac"
+ctrlz_want 32 auth-unconfirmed rekey auth_mac --yes --early --end-claim-links
+rc=0
+echo "end claim links $links" | "$h" rekey auth_mac --yes --early --end-claim-links >"$work/keys-auth-end.log" 2>&1 || rc=$?
+cat "$work/keys-auth-end.log"
+want 0 "$rc" "rekey auth_mac --end-claim-links"
+want "2 " "$(numbers auth_mac)" "the key numbers of auth_mac after the claim links ended"
+# The DoH tokens of the endpoints name key 1 and nothing re-encrypts them: no flag takes it out.
+ctrlz_want 13 doh rekey doh_token --yes --early --no-backup
+want "1 2 " "$(numbers doh_token)" "the key numbers of doh_token"
+api signin
+ctrlz_want 13 pending keys status
+
+# A lost key: the file holds another key under the number that the user's seed names.
+{
+  echo '# ctrlz keyring domain=user_totp'
+  printf '2 %s\n' "$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')"
+} >"$work/kek_user_totp"
+install -m 0444 "$work/kek_user_totp" /srv/ctrlz/secrets/kek_user_totp
+rm -f "$work/kek_user_totp"
+# The number is the one the seed names, so only the tools container can tell that the key does not open it.
+ctrlz_want 14 unopened keys status
+grep -q 'do NOT open' "$work/keys-unopened.log" || fail "keys status does not say that the seed does not open"
+ctrlz_want 32 lost-no keys declare-lost user_totp --key-number 2
+rc=0
+echo "lose user_totp 2" | "$h" keys declare-lost user_totp --key-number 2 >"$work/keys-lost.log" 2>&1 || rc=$?
+cat "$work/keys-lost.log"
+want 0 "$rc" "keys declare-lost user_totp"
+want 1 "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.declared_lost' AND target = 'domain:user_totp';")" "the audit row of the declared loss"
+want 0 "$(q "SELECT count(*) FROM ctrlz.users WHERE totp_secret_ct IS NOT NULL;")" "the seeds left after the declared loss"
+api signin --totp no
+# The key in the file is not one kek_root gives, so a plain rekey refuses before it changes anything.
+ctrlz_want 1 wrong-root rekey user_totp --yes
+want "2 " "$(numbers user_totp)" "the key numbers of user_totp after the refused rekey"
+ctrlz_want 0 new-root rekey user_totp --yes --new-root
+want "3 " "$(numbers user_totp)" "the key numbers of user_totp after --new-root"
+# The key just made comes from the root in place, so another --new-root has nothing to move away from and is refused.
+ctrlz_want 1 same-root rekey user_totp --yes --new-key --new-root
+want "3 " "$(numbers user_totp)" "the key numbers of user_totp after the refused --new-root"
+[ "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.rotated';")" -ge 6 ] || fail "the rotations have no audit rows"
+rm -f /srv/ctrlz/secrets/kek_root
 echo "restore-e2e: ok"

@@ -24,7 +24,22 @@ The policy key signs what nodes follow. If it leaked, a thief who can reach a no
 
 ## A lost domain key \{#domain-key\}
 
-A domain key is one of the per-purpose keys. Losing the file while you still have `kek_root` costs nothing: derive it again. If you lost both, the data sealed under it cannot be opened. Run the command for the domain, which records the loss and then clears or drops only what cannot be opened.
+A domain key is one of the per-purpose keys. Losing the file while you still have `kek_root` costs nothing: put `kek_root` back and derive the file again with `sudo sh /opt/ctrlz/current/scripts/host-compose.sh gen-secrets <version>`. A running container still holds what it read when it started, so then start every service that reads that file again, with `sudo sh /opt/ctrlz/current/scripts/host-compose.sh key-recreate SERVICE`. [Rotating keys](/docs/tech/key-rotation#rekey) lists the services of each domain, and the order to start them in. The same holds for a key line you put back by hand. If you lost both, the data encrypted under the key cannot be opened. `sudo ctrlz keys status` shows which key numbers are missing. Give each one up with:
+
+```
+sudo ctrlz keys declare-lost DOMAIN --key-number N
+```
+
+It first shows what goes with the key and what you have to do afterwards, and goes on only when you type the line it asks for (`lose DOMAIN N`). It refuses while the key is there and works. The loss is written to the audit log with its effect. If it stops half way, run it again.
+
+- For `sms_cred` and `user_totp` the command needs a key file in place, because only the key in place can prove value by value what is lost: make one first (`gen-secrets`, after [a new kek_root](#kek-root) if the old one is gone). It clears only what does not open.
+- For `sms_cred`, then save the gateway credentials again on the SMS page, confirm them with `sudo ctrlz admin sms confirm`, and only then run `sudo ctrlz rekey sms_cred`. The declaration clears only the pending credentials, and `rekey` cannot re-encrypt an active one that does not open. See [SMS gateways](/docs/tech/sms-gateways).
+- For `user_totp`, the authenticator of those users is switched off. They sign in with the password and set it up again.
+- For `admin_totp` the command refuses: reset the authenticator of each admin with `sudo ctrlz admin reset-totp --user X`. See [First sign-in](/docs/tech/first-login).
+- For `doh_token`, each owner rotates the Resolver of the Endpoint and makes a New link.
+- For `otp_delivery`, `auth_mac`, `admin_mac`, `invite_sign` and `doh_token`, nothing stored is changed: codes, markers, tokens or links made under the key stop working. Record the loss while the key file is still missing, before you make the new one. A file with the same number that is already back counts as present, and the command then refuses; record it from the admin container instead, with `ctrlz-admin keys declare-lost DOMAIN --key-number N --yes`. That command refuses `doh_token`, so record a loss of `doh_token` before you make its new file. After a loss is recorded with `sudo ctrlz keys declare-lost`, `keys status` still shows the values that name the key, says that the loss is recorded, and says what their owners have left to do.
+
+Losing a key never stops a password login, because no key touches the password.
 
 The tool `ctrlz-admin` is in the admin container, not on the host. In a bash shell on the panel server, this makes a `ctrlz-admin` command that runs it there:
 
@@ -33,32 +48,22 @@ cd /opt/ctrlz/current/deploy/compose
 ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
 ```
 
-Then:
-
-```
-ctrlz-admin keys declare-lost DOMAIN --key-number N --yes
-```
-
-- For `sms_cred`, save the gateway credentials again and confirm them with `sudo ctrlz admin sms confirm`. See [SMS gateways](/docs/tech/sms-gateways).
-- For `admin_totp`, reset the authenticator of each admin. See [First sign-in](/docs/tech/first-login).
-- For `user_totp`, record the loss with `ctrlz-admin keys declare-lost user_totp --key-number N --yes`, then, in the compose folder above, run `sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey declare-lost user_totp --key-number N --yes`. Users enrol their authenticator again.
-- For `otp_delivery` and `auth_mac`, make a new key. Live codes fail, and users ask for a new one.
-
-Losing a key never stops a password login, because no key touches the password.
-
 ## A lost kek_root \{#kek-root\}
 
 Losing `kek_root` alone changes nothing while the server runs. The containers keep their key files. It only stops further rotation. Make a new root, and put each domain on it.
 
 Run these as root on the panel server. `<version>` is the release that `sudo ctrlz status` prints. The first line makes the new `kek_root` in `/srv/ctrlz/secrets` and keeps the key files that are there. The second moves one domain onto it.
 
+The first line makes a root only where there is none. If a `kek_root` is still in that folder, move it out first: with one there the line keeps it and only says so. Delete a leaked or stolen one, and never copy it back from your offline media.
+
 ```
 sudo env CTRLZ_NEW_KEK_ROOT=1 sh /opt/ctrlz/current/scripts/host-compose.sh gen-secrets <version>
-sudo docker run --pull never --rm --network none --read-only --cap-drop ALL --user 0:0 \
-  -v /srv/ctrlz/secrets:/secrets ctrlz/panel:<version> keys derive --rotate DOMAIN --new-root
+sudo ctrlz rekey DOMAIN --new-root
 ```
 
-The older key lines stay readable until you have re-encrypted the data and removed them, as [Rotating keys](/docs/tech/key-rotation) says. Keep the new `kek_root` offline.
+With `--new-root` the key comes from the `kek_root` that is in place now, even while an older key still waits, and takes a number above every number that a stored value names. The command says so before it asks you to go on: be sure that the file in place is the new root you made. It refuses, and changes nothing, when the newest key of the domain already comes from the root in place, because a new key from the same root would replace nothing. The one exception is a key file that no longer holds a number which stored values name: it was made again after a loss, and the new key takes a number above that one. The command then asks you to type `derive key N of DOMAIN from the same root`, also with `--yes`: go on only if the root in place is one you made after the old one. Give the flag again when you run the command after a stop.
+
+`rekey` re-encrypts what it can and removes the older keys once nothing uses them, as [Rotating keys](/docs/tech/key-rotation#rekey) says. Keep the new `kek_root` offline.
 
 ## A lost admin password or authenticator \{#admin\}
 
@@ -169,7 +174,7 @@ A backup taken before this still holds the old keys. After a later restore from 
 4. The logs again. Until the account was deactivated, the thief could order certificates with it, and deactivating it revokes none of them. Once your CAA records name the new account, look in the Certificate Transparency logs again for the names of the zone and for the panel, claim page and admin hosts, and have the authority revoke every certificate that neither you nor the panel ordered. Then issue or upload new certificates. Until a new one is served, a device that does not trust the private CA cannot connect. A certificate can take a day to appear in the logs, so look once more the day after. A server that used the older script `ctrlz-acme-renew` had an account of that script on its disk too, and without its key nobody can deactivate it: put the CAA records of the panel's new account on the panel, claim page and admin hosts at once, and look in the logs again 30 days after the script's last certificate.
 5. SMS. Change the credentials of the gateway at the provider, save them in the panel and run `sudo ctrlz admin sms confirm`. See [SMS gateways](/docs/tech/sms-gateways). If the server used an outbound proxy with a password, change that password.
 6. The signing keys. Replace the policy key with `sudo ctrlz rotate policy` and the catalog key with `sudo ctrlz keys --new catalog`, with the new root, as [Rotating keys](/docs/tech/key-rotation#policy) says.
-7. The domain keys. Rotate each one as [The domain keys](/docs/tech/key-rotation#domain-keys) says, up to the step that removes the old line: until then the old key, which the thief has, is still accepted. If `kek_root` was on the server, make a new root first, as [A lost kek_root](#kek-root) says. `doh_token` has no rekey: remove its old line once every Endpoint has a new ID.
+7. The domain keys. Run `sudo ctrlz rekey DOMAIN --new-key --early` for each one, as [The domain keys](/docs/tech/key-rotation#domain-keys) says. Give both flags. `--new-key` makes a key even when an older rotation still waits; without it the command can only finish that rotation, and keep the key the thief has. `--early` removes the older key now; without it that key, which the thief has, is still accepted until what was made under it expires. For `auth_mac` run `sudo ctrlz rekey auth_mac --new-key --early --end-claim-links`: claim links made under the old key keep it in the file otherwise, and a thief who has it can make device markers and sign-in tickets for as long as it stays. The command shows how many Endpoints are concerned and asks you to type `end claim links N`. Their links answer 404 until their owners make a New link, so tell your users. If `kek_root` was on the server, make a new root first, as [A lost kek_root](#kek-root) says, and add `--new-root`: delete any copy of the old one in `/srv/ctrlz/secrets` before you make the new one, and do not copy it back from your offline media, whatever step 1 of that section says for a routine rotation. Nothing re-encrypts the values of `doh_token`: its old key stays until every Endpoint has a new ID and a New link, then run `sudo ctrlz rekey doh_token --early` again. After exit code 13, always repeat the command with the same flags except `--new-key` and `--new-root`; the command prints that line. Without `--early` or `--end-claim-links` the next run keeps the leaked key.
 8. Users. Encrypting the authenticator seeds again does not change them, and the thief has them, with the password hashes and the resolver IDs. Ask your users to turn two-step verification off and on again, to change their password, and to choose Get a new ID on each Endpoint and set up their devices with it.
 9. The spool key, as [The hub spool key](/docs/tech/key-rotation#spool) says.
 10. Exits. The configuration of each exit is stored in the database as you entered it, so the thief has the id, password or private key of every one, and the exit servers go on accepting them. Change them on every exit server as early as you can. Once the new nodes are enrolled, save the new values under Exits and locations on each node's page. Do not paste the old ones again, and do not copy them from an old node.

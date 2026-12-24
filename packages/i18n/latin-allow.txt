@@ -114,6 +114,8 @@ using # a button or menu of the operating system or browser, written as the devi
 this # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
 certificate # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
 Always # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Use # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-208)
+Defaults # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-208)
 Privacy # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
 Security # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
 Profiles # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
@@ -128,6 +130,9 @@ Distrust # a button or menu of the operating system or browser, written as the d
 Win # a key, a file or a command typed as written in the certificate guide
 R # a key, a file or a command typed as written in the certificate guide
 certmgr # a key, a file or a command typed as written in the certificate guide
+certlm # a key, a file or a command typed as written in the certificate guide
+GNOME # the name of a browser, "GNOME Web", as the system shows it (certificate guide, Linux)
+Web # the second word of "GNOME Web" (certificate guide, Linux)
 msc # a key, a file or a command typed as written in the certificate guide
 usr # a key, a file or a command typed as written in the certificate guide
 local # a key, a file or a command typed as written in the certificate guide

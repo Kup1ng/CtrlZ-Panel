@@ -80,6 +80,11 @@ type State struct {
 	// Until is the time the database is restored to: the target, or the end of the WAL window when there is none. Step 9 judges the age of the ClickHouse set
 	// against it (CHSetFreshEnough); an older restore.json has none and the base start stands in.
 	Until string `json:"until,omitempty"`
+	// PutBack is set by `restore abort --put-data-back` before it renames anything: the name under which the data directory that this restore
+	// built is taken out. While it is set the restore is only undone, never resumed.
+	PutBack string `json:"put_back,omitempty"`
+	// UndoneAt is written into the record of an undone restore once its services are up again.
+	UndoneAt string `json:"undone_at,omitempty"`
 	// FinishedAt is an RFC 3339 UTC time once the restore is complete: hostlock.RestoreOpen accepts nothing else as closed.
 	FinishedAt string `json:"finished_at,omitempty"`
 }

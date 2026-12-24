@@ -6,6 +6,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The relay passes, delays by a growing amount and holds one direction, and keeps the order. Mutations caught: a hold that
@@ -86,7 +88,10 @@ func TestRelayDelaysAndHoldsOneDirection(t *testing.T) {
 	if !read(t, c, 'd', 5*time.Second) {
 		t.Fatal("the byte held on the way up was lost")
 	}
-	if r.conns.Load() != 1 || r.down.Load() != 4 || r.up.Load() != 4 || r.maxDelayMS.Load() < 600 || r.heldDown.Load() != 1 {
+	// A byte is counted after it was written on, so the client can hold the last one a moment before its counter moves.
+	testwait.Until(t, 5*time.Second, "the count of the last byte", func() bool { return r.down.Load() == 4 && r.up.Load() == 4 })
+	// The held byte is counted when a read took it, and is left unread when the hold came between two reads: 1 or 0.
+	if r.conns.Load() != 1 || r.down.Load() != 4 || r.up.Load() != 4 || r.maxDelayMS.Load() < 600 || r.heldDown.Load() > 1 {
 		t.Errorf("the counters: %s", r.stats())
 	}
 }

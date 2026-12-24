@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 )
 
 // scripts/domain-apply.sh --certs-only is what the daily timer runs (p6-ops 5.6). The faults it must never have: restarting
@@ -36,6 +38,7 @@ type certsStub struct {
 	restoreRC  string
 	pruneRC    string
 	restoreDoc string // contents of restore.json, "" for none
+	adoptDoc   string // adopt.json beside restore.json
 	lockWait   string
 	holdLock   bool
 	args       []string
@@ -80,6 +83,11 @@ func runCertsScript(t *testing.T, s certsStub) certsRun {
 		t.Fatal(err)
 	}
 	restoreJSON := filepath.Join(root, "restore.json")
+	if s.adoptDoc != "" {
+		if err := os.WriteFile(filepath.Join(root, "adopt.json"), []byte(s.adoptDoc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if s.restoreDoc != "" {
 		if err := os.WriteFile(restoreJSON, []byte(s.restoreDoc), 0o600); err != nil {
 			t.Fatal(err)
@@ -401,5 +409,40 @@ func TestCertsScriptFailsWhenComposeCannotListServices(t *testing.T) {
 	r := runCertsScript(t, certsStub{oneShot: "changed", psRC: "1"})
 	if r.code == 0 || len(r.calls("--certs-only")) != 0 || strings.Contains(r.out, "caddy is not running") {
 		t.Errorf("code %d, out %q, calls %v", r.code, r.out, r.docker)
+	}
+}
+
+// An adopt run owns the host until it says which side runs (P7 panel conversion 6.4): the timer's run ends without a change and a
+// typed one is refused. The script's rule may be stricter than hostlock's and never looser. Mutations: not reading adopt.json;
+// taking a result without its time, or a time without a result, for a finished run.
+func TestCertsScriptWaitsOutAnOpenAdoptRun(t *testing.T) {
+	const at = `"2026-12-24T01:30:00Z"`
+	for name, c := range map[string]struct {
+		doc  string
+		open bool
+	}{
+		"a run that goes on":           {`{"run":"r","step":4,"result":""}`, true},
+		"no result":                    {`{"run":"r","finished_at":` + at + `}`, true},
+		"a result with no time":        {`{"run":"r","result":"reverted"}`, true},
+		"a finished time that is none": {`{"run":"r","result":"adopted","finished_at":"pending"}`, true},
+		"a result no tool writes":      {`{"run":"r","result":"done","finished_at":` + at + `}`, true},
+		"not an object":                {`"result":"adopted","finished_at":` + at, true},
+		"adopted, on many lines":       {"{\n  \"result\": \"adopted\",\n  \"finished_at\": " + at + "\n}\n", false},
+		"reverted and finished":        {`{"result":"reverted","finished_at":` + at + `}`, false},
+	} {
+		if _, finished, _ := hostlock.AdoptStanding([]byte(c.doc)); finished && c.open {
+			t.Fatalf("%s: hostlock calls it finished, so this case asks the script for another rule", name)
+		} else if !finished && !c.open {
+			t.Fatalf("%s: hostlock calls it open", name)
+		}
+		r := runCertsScript(t, certsStub{oneShot: "unchanged", adoptDoc: c.doc})
+		ran := len(r.calls("--certs-only")) == 1
+		if r.code != 0 || ran == c.open || strings.Contains(r.out, "adopt run is open") != c.open {
+			t.Errorf("%s: code %d, ran %v, out %q", name, r.code, ran, r.out)
+		}
+	}
+	r := runCertsScript(t, certsStub{args: []string{}, adoptDoc: `{"result":""}`})
+	if r.code == 0 || !strings.Contains(r.out, "adopt_open") || len(r.calls("run")) != 0 {
+		t.Errorf("a typed run over an open adopt run: code %d, out %q, calls %v", r.code, r.out, r.docker)
 	}
 }

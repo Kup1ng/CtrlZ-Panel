@@ -82,7 +82,7 @@ func TestInstallRefusalsInTheOrderOf93(t *testing.T) {
 		{"grant", func(f *InstallFacts) { f.GrantMissing = "catalog" }, CodeGrant},
 		{"archive", func(f *InstallFacts) { f.ArchiveError = "signature" }, CodeArchive},
 		{"cpu", func(f *InstallFacts) { f.NCPU = 1 }, CodeResources},
-		{"memory", func(f *InstallFacts) { f.MemKiB = MinMemKiB - 1 }, CodeResources},
+		{"memory", func(f *InstallFacts) { f.MemKiB = MiniMinMemKiB - 1 }, CodeResources},
 		{"disk", func(f *InstallFacts) { f.FreeDiskGiB = 39 }, CodeResources},
 		{"tcp port", func(f *InstallFacts) { f.TCPInUse = []int{9443} }, CodePortsInUse},
 		{"udp port", func(f *InstallFacts) { f.UDPInUse = []int{123} }, CodePortsInUse},

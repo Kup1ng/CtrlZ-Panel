@@ -207,8 +207,14 @@ func rotateDomain(env Env, dir string, root secret.Bytes, domain string, newRoot
 	// appending a key from another root would mix two roots in one file and make
 	// "re-derive from the root" untrue. --new-root is the explicit act of 8.5.
 	rotateFn := keyring.Rotate
+	var sameRoot bool
 	if newRoot {
 		rotateFn = keyring.RotateToNewRoot
+		// Judged before the file changes, and said after it: a second run of the same line after a stop is in order, but a
+		// person who made no new root must not read "key added" as having left the old one.
+		if prov, perr := keyring.Identify(root, domain, current); perr == nil {
+			sameRoot = prov.NewestFromRoot()
+		}
 	}
 	next, n, err := rotateFn(root, domain, current)
 	if err != nil {
@@ -219,6 +225,9 @@ func rotateDomain(env Env, dir string, root secret.Bytes, domain string, newRoot
 		return fmt.Errorf("%s: %w", keyring.FileName(domain), err)
 	}
 	fmt.Fprintf(env.Stdout, "domain %s: key %d added\n", domain, n)
+	if sameRoot {
+		fmt.Fprintf(env.Stderr, "ctrlz: key %d of %s already came from this kek_root, so --new-root moved nothing off it. If that root leaked, move it away, make a new one and run this again (spec 8.5)\n", n-1, domain)
+	}
 	// The public half follows the key file at once, so the api can be recreated with the new number
 	// before admin signs under it (spec 8.4).
 	if slices.Contains(keyring.PublicDomains(), domain) {

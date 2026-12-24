@@ -364,6 +364,9 @@ type counts struct {
 	IRv4         uint64 `json:"ir_ipv4"`
 	IRv6         uint64 `json:"ir_ipv6_64s"`
 	ASNNames     int    `json:"asn_names"`
+	// KnownWrong counts the addresses of the compiled list of 10.1 the Country file answers otherwise, within the bounds that
+	// let it pass.
+	KnownWrong int `json:"known_wrong,omitempty"`
 }
 
 // verdict is what judging a candidate set found.
@@ -373,6 +376,8 @@ type verdict struct {
 	counts  counts
 	epochs  map[geoip.Kind]time.Time
 	names   string // the temporary names file
+	// wrong are the known addresses the Country file answers otherwise, set whether the set passes or not.
+	wrong []geoip.Mismatch
 }
 
 func (v *verdict) hold(reason string) {
@@ -426,6 +431,10 @@ func (im *Importer) fresh(ctx context.Context, files fs.FS, m *updates.Manifest,
 	}
 	if v.refused != nil {
 		return im.refuse(ctx, snap, m, origin, digest, staged, v)
+	}
+	if len(v.wrong) > 0 {
+		// Within the bounds of 10.1, so not held: a person reads here that the list or the file is going stale, before it refuses.
+		im.log.Warn("geoip file answers known addresses otherwise", logattr.Int("addresses", len(v.wrong)))
 	}
 	return im.release(ctx, root, tmps, m, origin, e, text, digest, snap, staged, v)
 }
@@ -481,7 +490,9 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 		v.epochs[k] = time.Unix(int64(r.Reader.Metadata.BuildEpoch), 0).UTC()
 	}
 	country, asn, city := readers[geoip.KindCountry].Reader, readers[geoip.KindASN].Reader, readers[geoip.KindCity].Reader
-	if err := geoip.CheckKnown(country); err != nil {
+	wrong, err := geoip.CheckKnown(country)
+	v.wrong = wrong
+	if err != nil {
 		return refused(v, err)
 	}
 	space, err := geoip.IRSpace(country)
@@ -504,6 +515,7 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 	tmps.add(v.names)
 	v.counts = counts{
 		CityNodes: city.Metadata.NodeCount, ASNNodes: asn.Metadata.NodeCount, CountryNodes: country.Metadata.NodeCount, ASNNames: len(rows),
+		KnownWrong: len(v.wrong),
 	}
 	v.counts.IRv4, v.counts.IRv6 = space.Counts()
 

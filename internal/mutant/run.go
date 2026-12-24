@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -354,9 +355,25 @@ func goTestRetryingInfra(ctx context.Context, dir string, ex Expected, opt Optio
 	return retryInfra(ctx, infraAttempts, infraPause, func() (testOutcome, error) { return goTest(ctx, dir, ex, opt) })
 }
 
-func goTest(ctx context.Context, dir string, ex Expected, opt Options) (testOutcome, error) {
+// inModule returns the directory to run `go test` in for pkg and the name of the package there. A
+// package of a module nested in the tree (shared/, whose validators have their own mutants) is no
+// package of the root module: `go test ./shared/wire` at the root fails before a test runs, which
+// would read as a mutant that was never judged.
+func inModule(root, pkg string) (dir, rel string) {
+	d := path.Clean(strings.TrimPrefix(pkg, "./"))
+	for m := d; m != "." && m != "/"; m = path.Dir(m) {
+		moduleDir := filepath.Join(root, filepath.FromSlash(m))
+		if _, err := os.Stat(filepath.Join(moduleDir, "go.mod")); err == nil {
+			return moduleDir, "./" + strings.TrimPrefix(strings.TrimPrefix(d, m), "/")
+		}
+	}
+	return root, pkg
+}
+
+func goTest(ctx context.Context, root string, ex Expected, opt Options) (testOutcome, error) {
+	dir, pkg := inModule(root, ex.Pkg)
 	pat := "^(" + strings.Join(ex.Tests, "|") + ")$"
-	args := []string{"test", "-count=1", "-json", "-timeout", opt.Timeout.String(), "-run", pat, ex.Pkg}
+	args := []string{"test", "-count=1", "-json", "-timeout", opt.Timeout.String(), "-run", pat, pkg}
 	cmd := toolcmd.Go(ctx, opt.Env, args[0], args[1:]...).InDir(dir)
 	var stderr bytes.Buffer
 	cmd.StderrTo(&stderr)

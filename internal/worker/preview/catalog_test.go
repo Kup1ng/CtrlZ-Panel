@@ -46,19 +46,20 @@ func TestTheTablesOfAPreviewAreBoundedBeforeAnyIsRead(t *testing.T) {
 	cur := store.CatalogVersionRow{Version: 7, Tables: []store.CatalogTableRow{a, b, c}}
 	wires := []uint32{policy.FilterWire(1, 1), policy.FilterWire(1, 2)}
 
-	if _, err := (FileCatalog{Artifacts: arts, MaxBytes: int64(na + nb)}).Open(context.Background(), cur, wires); err != nil {
+	if _, err := openSet(t, FileCatalog{Artifacts: arts, MaxBytes: int64(na + nb)}, cur, wires); err != nil {
 		t.Fatalf("a set at the bound does not open (the unused table must not count): %v", err)
 	}
-	_, err = FileCatalog{Artifacts: arts, MaxBytes: int64(na + nb - 1)}.Open(context.Background(), cur, wires)
+	_, err = openSet(t, FileCatalog{Artifacts: arts, MaxBytes: int64(na + nb - 1)}, cur, wires)
 	if !errors.Is(err, ErrCatalogTooLarge) {
 		t.Fatalf("a set over the bound: %v", err)
 	}
-	if e := mapErr(context.Background(), err); e.status != store.PreviewFailed || e.code != ErrTooLarge {
+	// Mutation: the code of a result too large, whose text tells the user to try a shorter period.
+	if e := mapErr(context.Background(), err); e.status != store.PreviewFailed || e.code != ErrCatalogTooBig {
 		t.Fatalf("the end is %+v", e)
 	}
 	// A table with no file is a damaged catalog, not a large one.
 	missing := store.CatalogVersionRow{Version: 7, Tables: []store.CatalogTableRow{{FilterWire: 1, ModeWire: 1, Hash: make([]byte, 32)}}}
-	if _, err := (FileCatalog{Artifacts: arts}).Open(context.Background(), missing, wires[:1]); !errors.Is(err, ErrCatalog) || errors.Is(err, ErrCatalogTooLarge) {
+	if _, err := openSet(t, FileCatalog{Artifacts: arts}, missing, wires[:1]); !errors.Is(err, ErrCatalog) || errors.Is(err, ErrCatalogTooLarge) {
 		t.Fatalf("a missing file: %v", err)
 	}
 }
@@ -100,7 +101,7 @@ func TestThePreviewOpensTheServiceAndNeverProxiedTablesOfItsVersion(t *testing.T
 	cur := store.CatalogVersionRow{Version: 7, Tables: []store.CatalogTableRow{f}, Files: []store.CatalogFile{cat, svc, nr}}
 	wires := []uint32{policy.FilterWire(1, 1)}
 
-	got, err := (FileCatalog{Artifacts: arts}).Open(context.Background(), cur, wires)
+	got, err := openSet(t, FileCatalog{Artifacts: arts}, cur, wires)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,10 +117,10 @@ func TestThePreviewOpensTheServiceAndNeverProxiedTablesOfItsVersion(t *testing.T
 	}
 
 	// The two files count against the bound with the filter table.
-	if _, err := (FileCatalog{Artifacts: arts, MaxBytes: int64(nf + ns + nn)}).Open(context.Background(), cur, wires); err != nil {
+	if _, err := openSet(t, FileCatalog{Artifacts: arts, MaxBytes: int64(nf + ns + nn)}, cur, wires); err != nil {
 		t.Fatalf("a catalogue at the bound does not open: %v", err)
 	}
-	if _, err := (FileCatalog{Artifacts: arts, MaxBytes: int64(nf + ns + nn - 1)}).Open(context.Background(), cur, wires); !errors.Is(err, ErrCatalogTooLarge) {
+	if _, err := openSet(t, FileCatalog{Artifacts: arts, MaxBytes: int64(nf + ns + nn - 1)}, cur, wires); !errors.Is(err, ErrCatalogTooLarge) {
 		t.Fatalf("a catalogue over the bound with the service and never-proxied files: %v", err)
 	}
 
@@ -133,7 +134,7 @@ func TestThePreviewOpensTheServiceAndNeverProxiedTablesOfItsVersion(t *testing.T
 		"missing":         {{Kind: "service", Hash: make([]byte, 32), Size: 10}},
 	} {
 		bad := store.CatalogVersionRow{Version: 7, Tables: []store.CatalogTableRow{f}, Files: files}
-		if _, err := (FileCatalog{Artifacts: arts}).Open(context.Background(), bad, wires); !errors.Is(err, ErrCatalog) || errors.Is(err, ErrCatalogTooLarge) {
+		if _, err := openSet(t, FileCatalog{Artifacts: arts}, bad, wires); !errors.Is(err, ErrCatalog) || errors.Is(err, ErrCatalogTooLarge) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

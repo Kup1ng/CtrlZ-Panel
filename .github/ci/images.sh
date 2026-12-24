@@ -25,7 +25,8 @@
 #     tags the digest pull as testcontainers/ryuk:0.14.0, and a Docker with the containerd image store may list
 #     that row with no digest) is the bytes that were reviewed, so the judge is the bytes and not the row; or
 #   - it is the Panel's own image, built from the Dockerfile of the tree (ctrlz/panel:dev has no registry
-#     digest), the one exemption of the lint; or
+#     digest), the one exemption of the lint, or one of the three images that step 10 of ci-web.sh builds from the tree
+#     (ctrlz/web-deps:ci, ctrlz/web-panel:e2e, ctrlz/web-admin:e2e; the webstack jobs); or
 #   - it is a layer left by a build: no name and no digest, so nothing was pulled for it.
 # Anything else is named by repository and tag and fails the step. The digests are read from the tree, not typed
 # here, so a bump of a pin in the Compose file needs no edit of this script.
@@ -55,7 +56,7 @@ after)
   # The digests the tree pins, from the places that name them.
   : > "$work/pins"
   [ -f deploy/compose/docker-compose.yml ] || { echo "images: deploy/compose/docker-compose.yml is missing, so there is no pin to compare with" >&2; exit 1; }
-  find . -name 'Dockerfile*' -not -path './.git/*' -not -path '*/node_modules/*' > "$work/dockerfiles"
+  find . \( -name 'Dockerfile*' -o -name '*.Dockerfile' \) -not -path './.git/*' -not -path '*/node_modules/*' > "$work/dockerfiles"
   { cat deploy/compose/docker-compose.yml; while read -r f; do cat "$f"; done < "$work/dockerfiles"; } \
     | grep -oE '@sha256:[0-9a-f]{64}' | sed 's/^@//' | sort -u > "$work/pins" || true
   # A test file is not a pin: it may spell any digest it likes for a fake.
@@ -86,8 +87,12 @@ after)
       sha256:*) if grep -qxF "$digest" "$work/pins"; then continue; fi ;;
     esac
     if grep -qxF "$id" "$work/okids"; then continue; fi
-    # Built here: the Panel's own image, and the layers a build leaves, none of which was pulled.
-    if [ "$digest" = '<none>' ] && { [ "$repo:$tag" = ctrlz/panel:dev ] || [ "$repo:$tag" = '<none>:<none>' ]; }; then continue; fi
+    # Built here: the images of the tree, and the layers a build leaves, none of which was pulled.
+    if [ "$digest" = '<none>' ]; then
+      case "$repo:$tag" in
+        ctrlz/panel:dev|ctrlz/web-deps:ci|ctrlz/web-panel:e2e|ctrlz/web-admin:e2e|'<none>:<none>') continue ;;
+      esac
+    fi
     echo "images: $repo:$tag ($digest, image $(printf '%.19s' "$id")) appeared during the job and is not an image that the tree pins by digest" >&2
     bad=1
   done < "$work/new"

@@ -113,6 +113,8 @@ func TestAdoptUnitsAsSystemdReadsThem(t *testing.T) {
 	write(hostops.AdoptJobUnit, hostops.RenderAdoptJob("/bin/true"))
 	write(hostops.AdoptBackUnit, hostops.RenderAdoptBack("/bin/true"))
 	write(hostops.AdoptDeadlineUnit, hostops.RenderAdoptDeadline("verify", time.Hour))
+	write(hostops.AdoptCleanupUnit, hostops.RenderAdoptCleanup("/bin/true"))
+	write(hostops.AdoptCleanupTimer, hostops.RenderAdoptCleanupTimer())
 	// A stand-in for Docker's unit, so that the drop-in is read whether or not this machine has Docker.
 	write("docker.service", "[Unit]\nDescription=stand-in\n\n[Service]\nExecStart=/bin/true\n")
 	write(hostops.AdoptBootRuleName, hostops.RenderAdoptBootRule(filepath.Join(dir, "gate.nft")))

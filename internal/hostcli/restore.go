@@ -88,7 +88,7 @@ func restoreUsage(e Env) int {
 	fmt.Fprintln(e.Stderr, "                               [--identity FILE|-] [--verify-key FILE] [--confirm TEXT] [--resume]")
 	fmt.Fprintln(e.Stderr, "                               [--release N] [--secrets] [--repo DIR] [--last LINE:HASH] [--last-worked TIME] [--skip-clickhouse REASON, with --resume]")
 	fmt.Fprintln(e.Stderr, "                               [--skip-end-test REASON, with --resume, when only https, compiler or hub of the end test fail]")
-	fmt.Fprintln(e.Stderr, "       ctrlz-host restore abort")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host restore abort [--put-data-back]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON] [--accept-no-sign-in]")
 	fmt.Fprintln(e.Stderr, "                                 [--identity FILE|-] [--verify-key FILE]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore phone TENANT | rotate-endpoint")
@@ -110,10 +110,13 @@ func runRestoreWith(ctx context.Context, e Env, d RestoreDeps, args []string) in
 		}
 		return guarded(ctx, e, "restore full", false, func() int { return restoreFull(ctx, e, d, rf) })
 	case "abort":
-		if len(args) != 1 {
+		fs := flag.NewFlagSet("restore abort", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		back := fs.Bool("put-data-back", false, "put the data of before the restore back, after it has moved")
+		if fs.Parse(args[1:]) != nil || fs.NArg() != 0 {
 			return restoreUsage(e)
 		}
-		return guarded(ctx, e, "restore abort", false, func() int { return restoreAbort(ctx, e, d) })
+		return guarded(ctx, e, "restore abort", false, func() int { return restoreAbort(ctx, e, d, *back) })
 	case "tenant":
 		return runRestoreTenant(ctx, e, d, args[1:])
 	case "phone":
@@ -603,7 +606,7 @@ func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Pla
 	if err != nil {
 		recordRestoreFailure(ctx, e, cfg, be, started, err)
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
-		fmt.Fprintln(e.Stderr, "the restore is recorded: fix the cause and run `restore full --resume`, or `restore abort` before the data moved")
+		sayRestoreStopped(e, cfg.Ops, err)
 		if repo != "" {
 			fmt.Fprintln(e.Stderr, "give the same --repo DIR to --resume: restore.json does not keep it (the --last anchor it does)")
 		}
@@ -644,15 +647,44 @@ func askAnswers(e Env, diffs []string) (string, string, error) {
 	return m, dm, err
 }
 
-func restoreAbort(ctx context.Context, e Env, d RestoreDeps) int {
+// restoreAbort is `restore abort`, which ends a restore that moved nothing, and with back the one that puts the moved data back first.
+func restoreAbort(ctx context.Context, e Env, d RestoreDeps, back bool) int {
 	be, bd := e.backupEnv("restore abort")
-	cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Host: d.host(be, bd, nil, e.Stdout), Now: e.Now}
-	if err := cfg.Abort(ctx); err != nil {
+	cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Host: d.host(be, bd, nil, e.Stdout), Now: e.Now, Out: e.Stdout}
+	run, done := cfg.Abort, "the restore is aborted and the services start"
+	if back {
+		run, done = cfg.PutDataBack, "the restore is undone: the data of before it is back and the services start"
+	}
+	if err := run(ctx); err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore abort: %v\n", err)
 		return ExitFailed
 	}
-	fmt.Fprintln(e.Stdout, "the restore is aborted and the services start")
+	fmt.Fprintln(e.Stdout, done)
 	return ExitOK
+}
+
+// sweepPlainCopies removes what a killed or an undone restore left in plain text. The nightly run calls it before it looks at the
+// repository; the caller holds the host lock.
+func sweepPlainCopies(e Env, host restore.Host, ops string) {
+	sweepBaseTars(e, ops)
+	sweepUndoneLeft(e, host, ops)
+}
+
+func sweepBaseTars(e Env, ops string) {
+	if _, err := restore.SweepBaseTars(restore.WorkDir(ops)); err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", err)
+	}
+}
+
+func sweepUndoneLeft(e Env, host restore.Host, ops string) (removed []string) {
+	removed, err := restore.SweepUndone(ops, host)
+	for _, p := range removed {
+		fmt.Fprintf(e.Stdout, "removed %s, which an undone restore had left\n", filepath.Base(p))
+	}
+	if err != nil && !errors.Is(err, restore.ErrRestoreOpen) {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: undone restore: %v\n", err)
+	}
+	return removed
 }
 
 // restoreCleanup removes the old data volume of a finished restore (9.6 step 3): now is the command, which removes it at once, and not now is
@@ -693,6 +725,8 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	if serr := restore.SweepScratch(ctx, bd.Paths.Ops, host); serr != nil && !errors.Is(serr, restore.ErrRestoreOpen) {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: scratch: %v\n", serr)
 	}
+	// The plain copies that an undone restore (`restore abort --put-data-back`) could not remove itself go on both paths too.
+	undone := sweepUndoneLeft(e, host, bd.Paths.Ops)
 	// The tree that a killed rehearsal of another release staged (rehearse_stage.go) is a whole release with its scripts: it goes with the rest, once its rig is
 	// gone. The host lock this command holds keeps a rehearsal from running meanwhile.
 	if !rigLeft { // otherwise the tree and the image tags it lists wait for the next run
@@ -708,9 +742,7 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	}
 	if !now {
 		// What a killed run left in plain text goes with the nightly run (13.4 item 4). A failure here is told and does not stop the rest.
-		if _, serr := restore.SweepBaseTars(restore.WorkDir(bd.Paths.Ops)); serr != nil {
-			fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", serr)
-		}
+		sweepBaseTars(e, bd.Paths.Ops)
 		if _, serr := restore.SweepStageFiles(bd.Paths.Ops, bd.Paths.CHBackups, e.Now(), restore.StageMaxAge); serr != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", serr)
 		}
@@ -732,7 +764,7 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	if rigLeft {
 		return ExitFailed
 	}
-	if now && len(rep.Removed) == 0 {
+	if now && len(rep.Removed) == 0 && len(undone) == 0 {
 		fmt.Fprintln(e.Stdout, "there is no old data volume to remove")
 	}
 	return ExitOK

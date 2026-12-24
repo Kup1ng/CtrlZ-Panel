@@ -430,10 +430,9 @@ var netCutAllowed = map[string]string{
 	"internal/store/p4_jobs.go#(GlobalTx).PairJobParams":   "writes the two node addresses of the global pair into the params of a pair_change job; no client address",
 
 	// The first real GeoIP file (p6-catalog 10.1): the addresses are the compiled list of known ones, never a client's.
-	"internal/catalog/geoipimport/firstrevision.go#knownMismatch": "looks up the compiled list of well-known addresses in a GeoIP file and names those the file puts elsewhere; no client address",
-	"internal/catalog/realrun/run.go#(run).geoip":                 "prints those well-known addresses in the report of a catalogue run on GitHub; no client address",
-	"internal/resolvguard/resolvguard.go#Nameservers":             "reads the name servers of the process's own resolv.conf, whom the CAA check of an order asks; no client address",
-	"internal/catalog/realrun/tables.go#sortedKeys":               "sorts the string keys of a map; its type parameter is what the checker cannot follow, and no address reaches it",
+	"internal/catalog/realrun/run.go#(run).knownMismatch": "prints the well-known addresses a GeoIP file puts elsewhere in the report of a catalogue run on GitHub; no client address",
+	"internal/resolvguard/resolvguard.go#Nameservers":     "reads the name servers of the process's own resolv.conf, whom the CAA check of an order asks; no client address",
+	"internal/catalog/realrun/tables.go#sortedKeys":       "sorts the string keys of a map; its type parameter is what the checker cannot follow, and no address reaches it",
 
 	"internal/auth/throttle/throttle.go#(Who).part":                  "the one choke point of the throttle scopes: it builds the network and /48 key parts the registry names",
 	"internal/auth/throttle/throttle.go#(Service).AdminLoginHits":    "the admin login throttle reads the network part through the registry's scope (Who.part)",
@@ -461,6 +460,7 @@ var netCutAllowed = map[string]string{
 	"internal/worker/adminjobs/p4jobs.go#(Runner).pairChange": "writes the two advertised addresses of the global pair (nodes of ours, not a client) into the key and the text of a notice; it keys no bucket",
 	"internal/worker/adminjobs/p4jobs.go#pairHash":            "hashes the two advertised addresses of the global pair (nodes of ours, not a client) into the epoch record of a pair change; it keys no bucket",
 	"internal/worker/adminjobs/p4jobs.go#epochOf":             "compares the hash of the global pair a tenant's transaction read with the one the job began with; no client address is in it and it keys no bucket",
+	"internal/fetch/cause.go#causeOf":                         "reads the operation word of a dial error, to say which step of a fetch failed; the addresses the error holds are read by nothing",
 	"internal/fetch/client.go#(Client).Get":                   "reads the Date, ETag and the named headers of a source's RESPONSE; a client's address is in none of them",
 	"internal/acme/lego.go#(legoSession).caDate":              "reads the Date of the CA directory's RESPONSE, the clock of the CA for the end of a certificate (p6-ops 5.5); a client's address is not in it",
 	"internal/fetch/dial.go#(guard).checkAddr":                "judges the address a fetch is about to dial through shared/netclass (the checker stubs shared/): the address is the source's, never a client's, and it keys no bucket",
@@ -567,6 +567,8 @@ var netCutAllowed = map[string]string{
 	// adopt check (p7-panel-convert). A blank line above, so that these keys realign nothing.
 	"internal/hostops/adoptcheck.go#(adoptRun).archive":          "hands the reader of the release archive the sinks of its files (buffers and a hash), which hold no address; the lint cannot resolve their types; it keys no bucket",
 	"internal/hostops/adoptsources.go#(adoptRun).firewallInputs": "prints and judges the firewall.conf that FormatHostFile made from the live host for the adopt check; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+	"internal/hostops/adoptrevert.go#(adoptBack).restoreHost":    "reads adopt/gate.json, the addresses the hub probes, back into values to write the gate again; the addresses of nodes, the operator's own hosts, never a client; it keys no bucket and keeps nothing",
+	"internal/hostops/adoptjob.go#writeAdoptGateInput":           "writes the addresses the hub probes into adopt/gate.json, for the way back to write the gate again; the addresses of nodes, the operator's own hosts, never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/adoptsources.go#(adoptRun).nodes":          "names, in the report on the operator's terminal, the node address that the new firewall would shut out; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/adoptsources.go#adoptAllowPrefix":          "reads what an allow line of the live chrony configuration lets in, to hold the node addresses to it; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/adoptsources.go#(adoptRun).chrony":         "names, in the report on the operator's terminal, the node address that chrony does not let in; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",

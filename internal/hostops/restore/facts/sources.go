@@ -65,7 +65,7 @@ func Sources() []Source {
 		// By id.
 		{Name: "tenants", Table: "tenants", Order: "id", Cols: []string{"id", "status", "admin_hold", "deleted_at", "raw_retention_days", "aggregate_retention_months", "client_cleanup_days", "ip_cleanup_days", "delete_analytics", "purge_seq"}},
 		{Name: "endpoints", Table: "endpoints", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "resolver_id", "doh_token_ct", "doh_token_hash", "claim_link_hash", "claim_link_ct", "claim_link_key", "claim_link_at", "admin_state", "admin_hold", "legacy_dns", "require_authorized_ips", "authorize_secure_dns", "authorize_ddns", "expose_ip", "analytics_level"}},
-		{Name: "authorized_ips", Table: "authorized_ips", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "endpoint_id"}},
+		{Name: "authorized_ips", Table: "authorized_ips", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "endpoint_id", "ddns_host_id"}},
 		{Name: "endpoint_ddns_hosts", Table: "endpoint_ddns_hosts", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "endpoint_id"}},
 		{Name: "clients", Table: "clients", Where: "analytics_level IS NOT NULL", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "analytics_level"}},
 		{Name: "profiles_locks", Table: "profiles", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "lock_state", "lock_message", "lock_password_hash", "locked_by", "locked_at"}},

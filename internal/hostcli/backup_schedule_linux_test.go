@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 )
 
 // scheduleRun is the programs a backup run starts: it keeps each command line and the records sent to the admin container, and
@@ -247,6 +248,31 @@ func TestNightlyWithAWALRunBesideItStillRunsRetention(t *testing.T) {
 	// Printed after retention only.
 	if !strings.Contains(out, "; deleted ") {
 		t.Fatalf("retention did not run: %q", out)
+	}
+}
+
+// The nightly run of a repository that cannot be worked on still removes the plain tar of a database that a killed restore left.
+// Mutation: the sweep moved below the early returns of backupNightly.
+func TestTheNightlyRunSweepsPlainCopiesBeforeItFails(t *testing.T) {
+	r := newScheduleRig(t)
+	r.init(t)
+	runCLI(t, r.env, unitArgs(t, "wal")...)
+	if err := os.Remove(r.p.SignKeyFile()); err != nil {
+		t.Fatal(err)
+	}
+	work := restore.WorkDir(r.p.Ops)
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tar := filepath.Join(work, ".base-1.tar")
+	if err := os.WriteFile(tar, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := runCLI(t, r.env, unitArgs(t, "nightly")...); code != ExitFailed {
+		t.Fatalf("exit %d, %q", code, errs)
+	}
+	if _, err := os.Lstat(tar); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the plain tar is still there: %v", err)
 	}
 }
 

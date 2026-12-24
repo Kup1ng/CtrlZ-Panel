@@ -608,7 +608,7 @@
           "s4": "Choose Place all certificates in the following store, press Browse and pick Trusted Root Certification Authorities.",
           "s5": "Press Next, then Finish, and confirm the security warning. Restart the browser."
         },
-        "remove": "Press Win+R, type certmgr.msc, open Trusted Root Certification Authorities, then Certificates, select Ctrl Z Block Page and delete it.",
+        "remove": "If you chose Local Machine when you installed it, press Win+R, type certlm.msc and allow it as administrator. If you chose Current User, type certmgr.msc. Then open Trusted Root Certification Authorities, then Certificates, select Ctrl Z Block Page and delete it. If you are not sure which you chose, look in certlm.msc first.",
         "ignore": "Apps that pin their own certificates, and some programs that bring their own list of authorities, do not use it. Firefox 120 and later does use it, unless that was turned off in its settings (see the Firefox tab)."
       },
       "android": {
@@ -641,20 +641,19 @@
           "s3": "Open the certificate Ctrl Z Block Page in the list, and open Trust.",
           "s4": "Set When using this certificate to Always Trust, close the window and give your password again."
         },
-        "remove": "Open Keychain Access, find Ctrl Z Block Page in System, and delete it. If you installed the Apple profile instead, remove it in System Settings, Privacy and Security, Profiles.",
+        "remove": "Open Keychain Access and open the certificate Ctrl Z Block Page in System. Open Trust, set When using this certificate to Use System Defaults, close the window and give your password. Only then delete the certificate: deleting it alone can leave the Mac still trusting it. If you installed the Apple profile instead, remove it in System Settings, Privacy and Security, Profiles.",
         "ignore": "Apps that pin their own certificates do not use it. Firefox 120 and later does use it, unless that was turned off in its settings (see the Firefox tab)."
       },
       "linux": {
         "name": "Linux",
         "steps": {
           "s1": "Download the .pem file.",
-          "s2": "On Debian and Ubuntu, copy it to /usr/local/share/ca-certificates/ctrlz-block.crt and run sudo update-ca-certificates.",
-          "s3": "On Fedora, copy it to /etc/pki/ca-trust/source/anchors/ctrlz-block.pem and run sudo update-ca-trust.",
-          "s4": "Chrome and Chromium keep their own list. Install certutil with the first command below on Debian and Ubuntu, or the second on Fedora. Open the browser once, then run the third command in the folder of the downloaded file.",
-          "s5": "Restart the browser."
+          "s2": "Chrome and Chromium keep their own list. Install certutil with the first command below on Debian and Ubuntu, or the second on Fedora. Open the browser once, then run the third command in the folder of the downloaded file.",
+          "s3": "Restart the browser.",
+          "s4": "For Firefox, follow the Firefox tab."
         },
-        "remove": "Delete the file you copied and run the same update command again. For Chrome and Chromium, also run the command below.",
-        "ignore": "Firefox, and Chrome and Chromium on Linux, keep their own store (the Firefox tab, and the certutil step above). Programs that bring their own list, such as Python with certifi, ignore the system's."
+        "remove": "For Chrome and Chromium, run the command below. For Firefox, see the Firefox tab. If you also copied the file into the system's list, as this page once said, delete /usr/local/share/ca-certificates/ctrlz-block.crt and run sudo update-ca-certificates; on Fedora delete /etc/pki/ca-trust/source/anchors/ctrlz-block.pem and run sudo update-ca-trust.",
+        "ignore": "Firefox, and Chrome and Chromium on Linux, keep their own store (the Firefox tab, and the certutil step above). GNOME Web, command line tools and other programs that read the system's list do not trust it, since these steps leave that list alone. Do not add it there: the block page is for a browser, and some of those programs check a certificate less strictly than a browser does."
       },
       "firefox": {
         "name": "Firefox",

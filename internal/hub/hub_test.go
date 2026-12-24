@@ -515,12 +515,16 @@ func TestEveryMethodHasItsDoor(t *testing.T) {
 			t.Errorf("%s with a good certificate: %v", m.MethodName, err)
 		}
 	}
-	// Enrollment refuses a node certificate on both methods.
+	// Enrollment refuses a node certificate on both methods. The reason is asserted and not only the code: the service refuses a
+	// spent token and a wrong proof with the same code, so the code alone holds with the door gone.
 	ec := enrollv1.NewEnrollmentClient(node)
-	if _, err := ec.Enroll(ctx5(t), e.request()); code(err) != codes.PermissionDenied {
+	atTheDoor := func(err error) bool {
+		return code(err) == codes.PermissionDenied && status.Convert(err).Message() == "not for a node"
+	}
+	if _, err := ec.Enroll(ctx5(t), e.request()); !atTheDoor(err) {
 		t.Errorf("Enroll with a certificate: %v", err)
 	}
-	if _, err := ec.Poll(ctx5(t), &enrollv1.PollRequest{EnrollmentId: e.id, ProofSig: []byte{1}}); code(err) != codes.PermissionDenied {
+	if _, err := ec.Poll(ctx5(t), &enrollv1.PollRequest{EnrollmentId: e.id, ProofSig: []byte{1}}); !atTheDoor(err) {
 		t.Errorf("Poll with a certificate: %v", err)
 	}
 }

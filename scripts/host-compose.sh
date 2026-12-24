@@ -16,6 +16,15 @@
 #   admin-unlock NAME  ctrlz-admin unlock in a one-off admin container
 #   admin-sms pending | confirm PROVIDER HINT FINGERPRINT | discard PROVIDER  ctrlz-admin sms in a one-off admin container
 #   admin-reap         remove the one-off admin containers an earlier run left (docker rm -f; prints how many on stderr)
+#   key-recreate api|admin|worker  one container anew, waited for until it is healthy: `rekey` changed a key file it reads (p7-admin-ops 10.10.9)
+#   admin-rekey admin_totp|sms_cred  ctrlz-admin rekey in a one-off admin container
+#   admin-declare-lost sms_cred N  ctrlz-admin keys declare-lost sms_cred --key-number N --yes in a one-off admin container
+#   keytool-rekey      ctrlz rekey user_totp in a one-off container of the tools service rekey
+#   keytool-declare-lost N  ctrlz declare-lost user_totp --key-number N --yes in that service
+#   keytool-reap       remove the one-off containers of rekey that an earlier run left: they hold the one address its database role logs in from
+#   admin-key-counts admin_totp|sms_cred  ctrlz-admin keys status DOMAIN --counts in a one-off admin container: `keys status` asks which values open
+#   keytool-counts     ctrlz key-counts user_totp in a one-off container of the tools service rekey, for the same question
+#   key-verbs          does nothing: a script of a release without the key commands answers it with 2
 #   health             one line per service: name, state, health, exit code (doctor)
 #   rotate-endpoint TENANT ID..  ctrlz rotate-endpoint in the running api container: new identity for each Endpoint a restore brought back (P3 8.1, p7-admin-ops 9.6, 9.9)
 #   admin-oneoff audit-verify|audit-note|ops-record  ctrlz-admin in a one-off admin container (a restore has stopped the running one), stdin passed
@@ -78,14 +87,15 @@ fingerprint_ok() {
   return 1
 }
 
-# run_oneoff runs one `ctrlz-admin` command in a one-off admin container (compose run --rm --no-deps -T). The client runs in the
+# run_oneoff runs one command in a one-off container (compose run --rm --no-deps -T): `ctrlz-admin` in admin, or, with oneoff_prefix set, a
+# tool of the profile service rekey (Compose turns a profile on for a service that `run` names, so no --profile is given). The client runs in the
 # background and the script waits for it, because dash runs a trap only after a foreground command has ended: a TERM to this script
 # would otherwise wait for the container. Standard input is the null device on purpose: no command of these verbs may wait on a prompt.
 # The container has a name of its own, so a signal can stop it by name: `docker compose run` run from a pipe or a null device does not
 # pass a TERM on to the container (the CLI only forwards a signal to the plugin when it has a terminal), so a TERM to the client alone
 # would leave the container running to its end (AVS3-1). The code of the container is in rc.
 run_oneoff() {
-  cname="ctrlz-admin-run-$$"
+  cname="${oneoff_prefix:-ctrlz-admin-run}-$$"
   # Set before the client is started: a signal can arrive between the start and `child=$!`, and on_signal must still clean up.
   started=1
   docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T --name "$cname" "$@" </dev/null &
@@ -118,6 +128,13 @@ on_signal() {
   fi
   exit "$1"
 }
+# number_ok: a key number, 1 to 65535 with no leading zero.
+number_ok() {
+  case "$1" in ''|0*|*[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 5 ] && [ "$1" -le 65535 ]
+}
+# run_oneoff reads this; a variable of the caller's environment never does.
+oneoff_prefix=
 cd "$dir"
 verb=${1:-}
 [ $# -gt 0 ] && shift
@@ -294,6 +311,74 @@ case "$verb" in
     echo "host-compose: removed $n one-off admin container(s) that an earlier run left" >&2
     exit 0
     ;;
+  key-recreate)
+    # `rekey` changed a key file: the container reads it at its start, so it is made anew and waited for until it is healthy.
+    need_env
+    [ $# -eq 1 ] || refuse "key-recreate takes one service"
+    case "$1" in api|admin|worker) ;; *) refuse "key-recreate takes api, admin or worker" ;; esac
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate --wait --wait-timeout 300 "$1"
+    ;;
+  admin-rekey|admin-declare-lost|keytool-rekey|keytool-declare-lost|admin-key-counts|keytool-counts)
+    # The key commands of the containers, for `ctrlz rekey`, `ctrlz keys declare-lost` and `ctrlz keys status`: no mount, and no word
+    # from outside but a domain of a closed list and a key number. Each command line is written out, so no word of the caller reaches
+    # Compose as a flag.
+    need_env
+    child=
+    started=
+    trap 'on_signal 129' HUP
+    trap 'on_signal 130' INT
+    trap 'on_signal 143' TERM
+    case "$verb" in
+      admin-rekey)
+        [ $# -eq 1 ] || refuse "admin-rekey takes a domain"
+        case "$1" in admin_totp|sms_cred) ;; *) refuse "admin-rekey takes admin_totp or sms_cred" ;; esac
+        run_oneoff admin ctrlz-admin rekey "$1"
+        ;;
+      admin-declare-lost)
+        [ $# -eq 2 ] || refuse "admin-declare-lost takes a domain and a key number"
+        [ "$1" = sms_cred ] || refuse "admin-declare-lost takes sms_cred"
+        number_ok "$2" || refuse "the key number is 1 to 65535"
+        run_oneoff admin ctrlz-admin keys declare-lost sms_cred --key-number "$2" --yes
+        ;;
+      keytool-rekey)
+        [ $# -eq 0 ] || refuse "keytool-rekey takes no argument"
+        oneoff_prefix=ctrlz-rekey-run
+        run_oneoff rekey rekey user_totp
+        ;;
+      keytool-declare-lost)
+        [ $# -eq 1 ] || refuse "keytool-declare-lost takes a key number"
+        number_ok "$1" || refuse "the key number is 1 to 65535"
+        oneoff_prefix=ctrlz-rekey-run
+        run_oneoff rekey declare-lost user_totp --key-number "$1" --yes
+        ;;
+      admin-key-counts)
+        [ $# -eq 1 ] || refuse "admin-key-counts takes a domain"
+        case "$1" in admin_totp|sms_cred) ;; *) refuse "admin-key-counts takes admin_totp or sms_cred" ;; esac
+        run_oneoff admin ctrlz-admin keys status "$1" --counts
+        ;;
+      keytool-counts)
+        [ $# -eq 0 ] || refuse "keytool-counts takes no argument"
+        oneoff_prefix=ctrlz-rekey-run
+        run_oneoff rekey key-counts user_totp
+        ;;
+    esac
+    [ "$rc" -eq 0 ] || exit 1
+    ;;
+  key-verbs)
+    [ $# -eq 0 ] || refuse "key-verbs takes no argument"
+    exit 0
+    ;;
+  keytool-reap)
+    # A one-off rekey container that an earlier run left still holds the fixed address of its service, and the next one could not start.
+    # The labels are Compose's own, as for admin-reap; every failure of docker is 1.
+    [ $# -eq 0 ] || refuse "keytool-reap takes no argument"
+    ids=$(docker ps -aq --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=rekey --filter label=com.docker.compose.oneoff=True) || exit 1
+    [ -n "$ids" ] || exit 0
+    # shellcheck disable=SC2086
+    docker rm -f $ids >/dev/null || exit 1
+    echo "host-compose: removed a rekey container that an earlier run left" >&2
+    exit 0
+    ;;
   health)
     need_env
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}'
@@ -334,7 +419,7 @@ case "$verb" in
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T api ctrlz rotate-endpoint "$@"
     ;;
   *)
-    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-otp bootstrap|reset-password|reset-totp OUT NAME | admin-unlock NAME | admin-sms pending|confirm PROVIDER HINT FP|discard PROVIDER | admin-reap | health | unlock-user TENANT | rotate-endpoint TENANT ID.. | admin-oneoff audit-verify|audit-note|ops-record | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
+    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-otp bootstrap|reset-password|reset-totp OUT NAME | admin-unlock NAME | admin-sms pending|confirm PROVIDER HINT FP|discard PROVIDER | admin-reap | key-recreate api|admin|worker | admin-rekey DOMAIN | admin-declare-lost sms_cred N | keytool-rekey | keytool-declare-lost N | keytool-reap | admin-key-counts DOMAIN | keytool-counts | key-verbs | health | unlock-user TENANT | rotate-endpoint TENANT ID.. | admin-oneoff audit-verify|audit-note|ops-record | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
     exit 2
     ;;
 esac

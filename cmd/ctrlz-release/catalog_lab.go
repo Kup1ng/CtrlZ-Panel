@@ -102,6 +102,11 @@ func newFixtureGetter(reg *source.Registry, now time.Time) *fixtureGetter {
 		g.bodies[s.LicenceURL] = licence
 		for i, raw := range s.URLs {
 			body := labBody(&s, reg, i, now)
+			// A split list is served as its host serves it: the manifest at the source's URL and the one part beside it.
+			if s.MaxParts > 0 {
+				g.bodies[s.URLs[0]], g.bodies[s.PartURL(1)] = []byte(s.PartName(1)+"\n"), body
+				continue
+			}
 			for _, m := range months {
 				g.bodies[source.MonthURL(raw, m)] = body
 			}

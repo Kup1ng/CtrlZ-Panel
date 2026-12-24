@@ -127,6 +127,7 @@ var testSleepExempt = map[string]sleepExemption{
 	"internal/worker/smssend/smssend_r10_test.go:TestRetryRecordPausesDoubleAndEndWithTheContext":                            {1, "CLOCK: the pauses of the retry are durations of the real clock"},
 	"internal/worker/smssend/smssend_r2_test.go:TestAStreamOfCodesCannotStarveAnInvite":                                      {1, "SCENARIO: the provider answers slowly, so the rows of one pass overlap"},
 	"internal/store/catalogtest/watchdog_honest_test.go:TestTheWatchdogLeavesAnHonestQueueOnAHotRowAlone":                    {1, "SCENARIO: the sweep runs on a fixed cadence, as the watchdog's own does, while the honest transactions contend; the loop ends on the channel of the contenders and the tick is the sweep itself, not a wait for something to have happened (tenant-r18-16)"},
+	"tools/ostrust/serve_test.go:TestARequestAfterAFailedHandshakeStillOpensThePage":                                         {1, "SCENARIO: the request of a second connection arrives a while after the first one failed, which is the case under test"},
 }
 
 var testSleepDirs = []string{"internal/lint", "internal/adminapi", "internal/admincli", "internal/app", "internal/testvalkey", "internal/adminname", "internal/auth/adminnotice", "cmd"}

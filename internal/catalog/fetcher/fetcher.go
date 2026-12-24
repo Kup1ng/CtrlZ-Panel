@@ -25,13 +25,11 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"path"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -50,11 +48,13 @@ import (
 var ErrNotAnnounced = errors.New("fetcher: the source is not announced")
 
 const (
-	// hostsAtOnce bounds the requests in flight (6.2: "at most 4 hosts at once"); with a lock for each host it also holds "one request
-	// a host".
+	// hostsAtOnce bounds the requests in flight (6.2: "at most 4 hosts at once"); with a turn for each host (pace.go) it also
+	// holds "one request a host".
 	hostsAtOnce = 4
-	// checksumBytes is the cap of a published checksum file: a hash, a name and a newline.
+	// checksumBytes is the cap of a published checksum file: a hash, a name and a newline. manifestBytes is the cap of the
+	// manifest of a split list, a few names.
 	checksumBytes = 4096
+	manifestBytes = 4096
 	// periodSlackDiv: a source is skipped only when it is younger than its period less a tenth of it. The scheduler tries a class an
 	// interval after its last try began, and a source's last success lands minutes after that, so the same interval later the source
 	// is a few minutes younger than its period; without the slack it would be skipped every second run and fetched every second day.
@@ -95,6 +95,8 @@ type Config struct {
 	Log *slog.Logger
 	// RawLimit is the budget of the compressed files of one run; zero means source.MaxRawBytes. A test lowers it.
 	RawLimit int64
+	// Wait sits out the pauses of the pacing (pace.go); nil waits for real. A test records them.
+	Wait func(context.Context, time.Duration) error
 }
 
 // Fetcher builds the fetch functions of the three classes.
@@ -104,6 +106,7 @@ type Fetcher struct {
 	now   func() time.Time
 	log   *slog.Logger
 	raw   int64
+	wait  func(context.Context, time.Duration) error
 }
 
 // New checks the configuration. A fetcher with no registry, store or clock would fetch the wrong thing quietly.
@@ -115,7 +118,11 @@ func New(cfg Config) (*Fetcher, error) {
 	if raw <= 0 {
 		raw = source.MaxRawBytes
 	}
-	return &Fetcher{reg: cfg.Registry, state: cfg.State, now: cfg.Now, log: cfg.Log, raw: raw}, nil
+	wait := cfg.Wait
+	if wait == nil {
+		wait = sleep
+	}
+	return &Fetcher{reg: cfg.Registry, state: cfg.State, now: cfg.Now, log: cfg.Log, raw: raw, wait: wait}, nil
 }
 
 // Func is the fetch function of one class, to register with the engine.
@@ -226,36 +233,30 @@ func (f *Fetcher) run(ctx context.Context, g fetch.Getter, class source.Class, d
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r := &run{f: f, root: root, g: &hostGetter{g: g, slots: map[string]chan struct{}{}}, licences: map[string]*licence{}, cancel: cancel}
+	r := &run{f: f, root: root, pace: newPacer(g, f.reg.Providers(), f.wait), licences: map[string]*licence{}, cancel: cancel}
 	entries := make([]Entry, len(jobs))
 	done := make([]bool, len(jobs))
 
-	next := make(chan int, len(jobs))
-	for i := range jobs {
-		next <- i
-	}
-	close(next)
-	workers := min(hostsAtOnce, len(jobs))
+	// Each source has a goroutine of its own, and what is bounded is the requests in flight (pacer.places). A fixed set of
+	// workers would leave sources unasked while the workers sit out another provider's wait.
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for i := range jobs {
 		wg.Add(1)
 		safego.Go(f.log, unitSource, func() {
 			defer wg.Done()
-			for i := range next {
-				if ctx.Err() != nil {
-					return
-				}
-				var e Entry
-				var ferr error
-				if safego.Run(f.log, unitSource, func() { e, ferr = r.source(ctx, jobs[i]) }) {
-					ferr = errors.New("fetcher: a source panicked")
-				}
-				if ferr != nil {
-					r.abort(ferr)
-					return
-				}
-				entries[i], done[i] = e, true
+			if ctx.Err() != nil {
+				return
 			}
+			var e Entry
+			var ferr error
+			if safego.Run(f.log, unitSource, func() { e, ferr = r.source(ctx, jobs[i]) }) {
+				ferr = errors.New("fetcher: a source panicked")
+			}
+			if ferr != nil {
+				r.abort(ferr)
+				return
+			}
+			entries[i], done[i] = e, true
 		})
 	}
 	wg.Wait()
@@ -298,7 +299,7 @@ func writeManifest(root *os.Root, m *Manifest) error {
 type run struct {
 	f      *Fetcher
 	root   *os.Root
-	g      *hostGetter
+	pace   *pacer
 	cancel context.CancelFunc
 	used   atomic.Int64 // compressed bytes on disk, against Fetcher.raw
 
@@ -323,41 +324,6 @@ func (r *run) err() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.fatal
-}
-
-// hostGetter lets one request at a time go to a host (6.2). The slot is a channel and not a mutex: a mutex held across a call that takes
-// a context is refused by the cache-loader lint, and a channel lets a caller whose context ends stop waiting for its turn. The host is
-// the one the request names; a redirect the client follows inside the class's list is the client's own business.
-type hostGetter struct {
-	g     fetch.Getter
-	mu    sync.Mutex
-	slots map[string]chan struct{}
-}
-
-func (h *hostGetter) slot(host string) chan struct{} {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	c := h.slots[host]
-	if c == nil {
-		c = make(chan struct{}, 1)
-		h.slots[host] = c
-	}
-	return c
-}
-
-func (h *hostGetter) Get(ctx context.Context, req fetch.Request, dst io.Writer) (fetch.Response, error) {
-	host := ""
-	if u, err := url.Parse(req.URL); err == nil {
-		host = strings.ToLower(u.Hostname())
-	}
-	c := h.slot(host)
-	select {
-	case c <- struct{}{}:
-	case <-ctx.Done():
-		return fetch.Response{}, ctx.Err()
-	}
-	defer func() { <-c }()
-	return h.g.Get(ctx, req, dst)
 }
 
 // failure is the end of one source with a code of OPS 6.6: not an error of the run.
@@ -438,7 +404,8 @@ func (r *run) pull(ctx context.Context, j job, dirName string, stored *atomic.In
 	s := &j.src
 	e := Entry{ID: s.ID}
 
-	lic, err := r.licenceOf(ctx, s.LicenceURL)
+	g := r.pace.source()
+	lic, err := r.licenceOf(ctx, g, s.LicenceURL)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -450,7 +417,7 @@ func (r *run) pull(ctx context.Context, j job, dirName string, stored *atomic.In
 
 	// The validator goes only on a source of one data file whose licence text is still the newest revision's (6.2).
 	sent := ""
-	if len(s.URLs) == 1 && j.st.ETag != "" && bytes.Equal(j.st.LicenceSHA256, licSum[:]) {
+	if len(s.URLs) == 1 && s.MaxParts == 0 && j.st.ETag != "" && bytes.Equal(j.st.LicenceSHA256, licSum[:]) {
 		if v, ok := parse.PrintableASCII(j.st.ETag, etagLimit); ok {
 			sent = v
 		}
@@ -463,7 +430,13 @@ func (r *run) pull(ctx context.Context, j job, dirName string, stored *atomic.In
 	}
 	for i, month := range tries {
 		before := stored.Load()
-		files, status, err := r.pullFiles(ctx, s, month, sent, dirName, stored)
+		var files pulled
+		status := answered
+		if s.MaxParts > 0 {
+			files, err = r.pullParts(ctx, g, s, dirName, stored)
+		} else {
+			files, status, err = r.pullFiles(ctx, g, s, month, sent, dirName, stored)
+		}
 		if err != nil {
 			// A file that is not published yet for this month says 404: the month before is the one to take (5.4). Any other answer is
 			// the source's failure.
@@ -524,7 +497,7 @@ type pulled struct {
 }
 
 // pullFiles fetches the data files of one try, then the published checksum.
-func (r *run) pullFiles(ctx context.Context, s *source.Source, month time.Time, sent, dirName string, stored *atomic.Int64) (pulled, int, error) {
+func (r *run) pullFiles(ctx context.Context, g fetch.Getter, s *source.Source, month time.Time, sent, dirName string, stored *atomic.Int64) (pulled, int, error) {
 	var out pulled
 	var total int64
 	var sum []byte
@@ -543,7 +516,7 @@ func (r *run) pullFiles(ctx context.Context, s *source.Source, month time.Time, 
 		if len(s.URLs) == 1 {
 			req.ETag = sent
 		}
-		resp, err := r.g.Get(ctx, req, sk)
+		resp, err := g.Get(ctx, req, sk)
 		if err != nil {
 			sk.discard()
 			return pulled{}, 0, classify(ctx, err, sk.err)
@@ -574,31 +547,90 @@ func (r *run) pullFiles(ctx context.Context, s *source.Source, month time.Time, 
 		}
 	}
 	if s.ChecksumURL != "" && len(s.URLs) == 1 {
-		if err := r.checkPublished(ctx, s, sum); err != nil {
+		if err := r.checkPublished(ctx, g, s, sum); err != nil {
 			return pulled{}, 0, err
 		}
 	}
 	return out, answered, nil
 }
 
-// checkPublished compares the body with the SHA-256 the project publishes beside it (6.2).
-func (r *run) checkPublished(ctx context.Context, s *source.Source, got []byte) error {
+// pullParts fetches a split list: its manifest, then the parts it names, joined into the one data file of the source, so that
+// the importer and a bundle see a list of one file whose hash is of the joined bytes. No validator is sent or kept: a
+// manifest does not change when a part does, so the revision is told apart by its content alone, as that of New Domains is.
+func (r *run) pullParts(ctx context.Context, g fetch.Getter, s *source.Source, dirName string, stored *atomic.Int64) (pulled, error) {
+	man, err := r.pullSmall(ctx, g, s.URLs[0], manifestBytes)
+	if err != nil {
+		return pulled{}, err
+	}
+	n, err := parse.Parts(man, s.PartStem(), s.MaxParts)
+	if err != nil {
+		return pulled{}, failure{code: updates.CodeBadFile}
+	}
+	const name = "0.gz"
+	sk := &sink{h: sha256.New(), run: r, stored: stored, name: dirName + "/" + name}
+	lastModified := ""
+	for i := 1; i <= n; i++ {
+		// A part that does not end its last line would otherwise run into the first line of the next one. An empty line is no
+		// entry, so the newline changes nothing else.
+		if sk.n > 0 && sk.last != '\n' {
+			if _, err := sk.Write([]byte{'\n'}); err != nil {
+				sk.discard()
+				return pulled{}, classify(ctx, err, sk.err)
+			}
+		}
+		// The parts share the source's one max_bytes, as the files of New Domains do.
+		left := s.MaxBytes - sk.n
+		if left <= 0 {
+			sk.discard()
+			return pulled{}, failure{code: updates.CodeTooLarge}
+		}
+		resp, err := g.Get(ctx, fetch.Request{URL: s.PartURL(i), MaxBytes: left, WantHeaders: []string{"Last-Modified"}}, sk)
+		if err != nil {
+			sk.discard()
+			return pulled{}, classify(ctx, err, sk.err)
+		}
+		if resp.NotModified {
+			sk.discard()
+			return pulled{}, failure{code: updates.CodeUnreachable}
+		}
+		if v, ok := parse.PrintableASCII(resp.Headers["Last-Modified"], lastModifiedLimit); ok && i == 1 {
+			lastModified = v
+		}
+	}
+	if err := sk.finish(); err != nil {
+		return pulled{}, classify(ctx, err, sk.err)
+	}
+	b := Blob{Name: name, SHA256: hex.EncodeToString(sk.h.Sum(nil)), Size: sk.n, LastModified: lastModified}
+	return pulled{blobs: []Blob{b}}, nil
+}
+
+// pullSmall reads a file that describes a source and is not the list: a checksum file or a manifest. One above its cap is a
+// bad file (5.7 item 4), not a source above its size limit: the status page must not blame max_bytes for a project that
+// started answering with a page of HTML.
+func (r *run) pullSmall(ctx context.Context, g fetch.Getter, rawURL string, limit int64) ([]byte, error) {
 	var buf bytes.Buffer
-	if _, err := r.g.Get(ctx, fetch.Request{URL: s.ChecksumURL, MaxBytes: checksumBytes}, &buf); err != nil {
-		// A checksum file above its cap is a bad checksum file (5.7 item 4), not a source above its size limit: the status page must not
-		// blame max_bytes for a project that started answering with a page of HTML.
+	if _, err := g.Get(ctx, fetch.Request{URL: rawURL, MaxBytes: limit}, &buf); err != nil {
 		cerr := classify(ctx, err, nil)
 		var fl failure
 		if errors.As(cerr, &fl) && fl.code == updates.CodeTooLarge {
-			return failure{code: updates.CodeBadFile}
+			return nil, failure{code: updates.CodeBadFile}
 		}
-		return cerr
+		return nil, cerr
+	}
+	return buf.Bytes(), nil
+}
+
+// checkPublished compares the body with the SHA-256 the project publishes beside it (6.2).
+func (r *run) checkPublished(ctx context.Context, g fetch.Getter, s *source.Source, got []byte) error {
+	file, err := r.pullSmall(ctx, g, s.ChecksumURL, checksumBytes)
+	if err != nil {
+		return err
 	}
 	name := ""
 	if u, err := url.Parse(s.URLs[0]); err == nil {
 		name = path.Base(u.Path)
 	}
-	want, err := parse.Checksum(buf.Bytes(), name)
+	want, err := parse.Checksum(file, name)
 	if err != nil || !bytes.Equal(want, got) {
 		return failure{code: updates.CodeBadFile}
 	}
@@ -619,7 +651,7 @@ var errLicenceUnfinished = errors.New("fetcher: the licence fetch did not finish
 
 // licenceOf returns the text at a licence URL: UTF-8, no NUL, within the size of the column, not empty. The failure of a text is the
 // failure of every source that names it.
-func (r *run) licenceOf(ctx context.Context, rawURL string) ([]byte, error) {
+func (r *run) licenceOf(ctx context.Context, g fetch.Getter, rawURL string) ([]byte, error) {
 	r.licMu.Lock()
 	l, seen := r.licences[rawURL]
 	if !seen {
@@ -645,7 +677,7 @@ func (r *run) licenceOf(ctx context.Context, rawURL string) ([]byte, error) {
 		close(l.done)
 	}()
 	var buf bytes.Buffer
-	_, err := r.g.Get(ctx, fetch.Request{URL: rawURL, MaxBytes: parse.MaxLicenceText}, &buf)
+	_, err := g.Get(ctx, fetch.Request{URL: rawURL, MaxBytes: parse.MaxLicenceText}, &buf)
 	switch {
 	case err != nil:
 		l.err = classify(ctx, err, nil)
@@ -683,9 +715,11 @@ type sink struct {
 	h      hash.Hash
 	n      int64
 	first  []byte
-	f      *os.File
-	gz     *gzip.Writer
-	err    error
+	// last is the newest byte written, which says whether a part of a split list ended its line.
+	last byte
+	f    *os.File
+	gz   *gzip.Writer
+	err  error
 	// name is the path of the file inside the root, fixed when the sink is made.
 	name string
 }
@@ -749,6 +783,9 @@ func (s *sink) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	s.n += int64(len(p))
+	if len(p) > 0 {
+		s.last = p[len(p)-1]
+	}
 	return len(p), nil
 }
 

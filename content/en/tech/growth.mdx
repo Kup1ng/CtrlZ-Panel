@@ -6,7 +6,7 @@ Ctrl Z starts as Compose on one server. It is meant to grow in three stages with
 
 | Stage | Layout | Why the schema allows it |
 |---|---|---|
-| 1 | Compose on one server, profile `small` or `standard` | This is the present state. |
+| 1 | Compose on one server, profile `mini`, `small` or `standard` | This is the present state. |
 | 2 | Postgres and ClickHouse on a server of their own, with a streaming replica of Postgres | `api` and `admin` keep no state of their own, and each role has its own login and password. |
 | 3 | Sharded analytics and more than one `hub` | `tenant_id` leads the sorting key of every ClickHouse table, and nodes read one log by `seq` and are bound to no instance of the hub. |
 
