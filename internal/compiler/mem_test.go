@@ -43,6 +43,13 @@ type memBackend struct {
 	arts   map[string]artifactRow
 	snaps  []store.SnapshotRow
 	alerts []Alert
+	// problems is profile_compile_problems by tenant and profile. problemsErr makes every write of it fail while it is set, and
+	// problemWrites counts the writes that were made.
+	problems      map[uuid.UUID]map[uuid.UUID]store.ProfileProblem
+	problemsErr   error
+	problemWrites int
+	// onProblems runs inside each write that is made, so that a test can change the world between two of them.
+	onProblems func()
 
 	// failCommit makes the next Commit fail with this error, once.
 	failCommit error
@@ -176,6 +183,12 @@ func (m *memBackend) Tenant(_ context.Context, id uuid.UUID, compile func(*Tenan
 	}
 	in, ok := m.tenants[id]
 	rerr := m.rulesErr[id]
+	if ok {
+		in.Stored = nil
+		for _, p := range m.problems[id] {
+			in.Stored = append(in.Stored, p)
+		}
+	}
 	m.mu.Unlock()
 	if !ok {
 		return nil, false, nil
@@ -192,6 +205,39 @@ func (m *memBackend) Tenant(_ context.Context, id uuid.UUID, compile func(*Tenan
 		return out, true, out.readErr
 	}
 	return out, true, nil
+}
+
+func (m *memBackend) SetProfileProblems(_ context.Context, tenant uuid.UUID, put []ProfileFault, drop []uuid.UUID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.problemsErr != nil {
+		return m.problemsErr
+	}
+	m.problemWrites++
+	if m.onProblems != nil {
+		m.onProblems()
+	}
+	if m.problems == nil {
+		m.problems = map[uuid.UUID]map[uuid.UUID]store.ProfileProblem{}
+	}
+	if m.problems[tenant] == nil {
+		m.problems[tenant] = map[uuid.UUID]store.ProfileProblem{}
+	}
+	for _, id := range drop {
+		delete(m.problems[tenant], id)
+	}
+	for _, f := range put {
+		m.problems[tenant][f.Profile] = store.ProfileProblem{ProfileID: f.Profile, Reason: string(f.Reason), Suffix: f.Suffix}
+	}
+	return nil
+}
+
+// problem is what is stored about one profile.
+func (m *memBackend) problem(tenant, profile uuid.UUID) (store.ProfileProblem, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.problems[tenant][profile]
+	return p, ok
 }
 
 func (m *memBackend) Membership(context.Context) (*Membership, error) {

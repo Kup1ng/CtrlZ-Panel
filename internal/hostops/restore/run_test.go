@@ -24,8 +24,11 @@ func (l *mu) Lock(context.Context) (func(), error) { l.m.Lock(); return l.m.Unlo
 
 // fakeHost records what a restore does to it and can fail one step.
 type fakeHost struct {
-	t        *testing.T
-	data     string
+	t    *testing.T
+	data string
+	// ops is the ops directory of the run: the work directory is below it, as on the real host (WorkDir of host.go). It was beside the data directory,
+	// which is inside the volume of the database, so a test that planted a link there watched this fake's own work directory being made through it.
+	ops      string
 	feed     string
 	calls    []string
 	failAt   string
@@ -80,6 +83,7 @@ func (h *fakeHost) MoveAsideData(_ context.Context, name string) error {
 }
 func (h *fakeHost) StartServices(context.Context) error { return h.rec("start") }
 func (h *fakeHost) DataDir() string                     { return h.data }
+func (h *fakeHost) WorkDir() string                     { return WorkDir(h.ops) }
 func (h *fakeHost) FeedDir() string                     { return h.feed }
 func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (Promotion, error) {
 	if err := h.rec("recover"); err != nil {
@@ -127,7 +131,7 @@ func newRunRig(t *testing.T) *runRig {
 		t.Fatal(err)
 	}
 	w := &catalog.Writer{Dir: r.repo, Signer: signer, Lock: &mu{}, Now: func() time.Time { return r.now }}
-	r.host = &fakeHost{t: t, data: filepath.Join(t.TempDir(), "data"), feed: t.TempDir(), promoted: r.now.Add(-time.Minute)}
+	r.host = &fakeHost{t: t, data: filepath.Join(t.TempDir(), "data"), ops: ops, feed: t.TempDir(), promoted: r.now.Add(-time.Minute)}
 	r.cfg = Config{Repo: r.repo, Ops: ops, Host: r.host, Identities: []age.Identity{id}, Writer: w, Now: func() time.Time { return r.now }, PGUID: -1}
 
 	base := outer(t, []ent{{name: "PG_VERSION", body: "18\n"}}, []ent{{name: segName(1, 3), body: "w"}})

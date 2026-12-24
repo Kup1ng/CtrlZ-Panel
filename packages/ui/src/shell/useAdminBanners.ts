@@ -52,11 +52,13 @@ export function useAdminBanners(): ShellBanner[] {
   const alertRows = unresolvedAlerts(alerts.data);
   const alertBanner = (alert: (typeof alertRows)[number]): ShellBanner => {
     const words = alertText(alert, (key) => t.has(`alerts.${key}` as never));
+    const values = words.causeKey ? {...words.values, cause: t(`alerts.${words.causeKey}` as never)} : words.values;
     return {
       id: `alert:${alert.id}`,
       status: ALERT_STATUS[alert.severity],
-      title: t(`alerts.${words.titleKey}` as never, words.values as never),
-      text: words.textKey ? t(`alerts.${words.textKey}` as never, words.values as never) : undefined,
+      title: t(`alerts.${words.titleKey}` as never, values as never),
+      text: words.textKey ? t(`alerts.${words.textKey}` as never, values as never) : undefined,
+      actions: words.accountId ? [{id: "account", label: t("alerts.openAccount" as never), href: `/users/${words.accountId}`}] : undefined,
       // The banner leaves once the acknowledgement has gone through, so the focus is given back when the call has settled.
       // A failure leaves the banner and the focus where they are, and is said in a toast: nothing else in the shell reads this
       // mutation's error, so without it Dismiss looks like a dead button (wp10-r14-2). A 401 also ends the session through the guard.

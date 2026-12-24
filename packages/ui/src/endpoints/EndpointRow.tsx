@@ -11,6 +11,7 @@ import {ListRow} from "../data/ListRow.tsx";
 import {RowCounters, type RowCounter} from "../data/RowCounters.tsx";
 import {profileHref} from "../profiles/profileRoutes.ts";
 import {ANALYTICS_PAGES} from "../shell/analyticsPages.ts";
+import {AppleStaleMark} from "./AppleStaleMark.tsx";
 import {endpointHref} from "./endpointRoutes.ts";
 import {EndpointTypeIcon} from "./EndpointTypeIcon.tsx";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
@@ -22,7 +23,8 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 //
 // The whole row opens the Clients page; the counters, the profile links and the buttons are separate controls above that action. In
 // selection mode the row toggles instead, a box stands before it, and the buttons are not drawn. Status is words and a mark, never a
-// colour alone: Not Configured, Soft and Hard Disabled, Held and "has a schedule" are chips with text.
+// colour alone: Not Configured, Soft and Hard Disabled, Held and "has a schedule" are chips with text, and so is "download needed again" for an
+// Apple profile (AppleStaleMark.tsx), which outside the selection mode opens Help Me Configure.
 
 export type EndpointRowProps = {
   endpoint: Endpoint;
@@ -79,6 +81,7 @@ export function EndpointRow({endpoint: e, typeName, typeIcon, profileName, selec
           <Chip.Label>{t(`state.${e.admin_state}`)}</Chip.Label>
         </Chip>
       ) : null}
+      {e.apple_profile_stale ? <AppleStaleMark endpointName={e.name} {...(selecting ? {} : {onPress: onConfigure})} /> : null}
       {e.admin_hold ? (
         <Chip size="sm" variant="soft" color="warning">
           <Chip.Label>{t("list.row.heldChip")}</Chip.Label>

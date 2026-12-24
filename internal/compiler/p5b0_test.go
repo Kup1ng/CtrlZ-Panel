@@ -237,3 +237,51 @@ func TestDeletingTenantIsDeletedByACompilerThatJustStarted(t *testing.T) {
 		t.Fatal("tenant B lost its Endpoint")
 	}
 }
+
+// Keep-last-good rests on the record in the log, and a deletion takes the records out. So an Endpoint whose profile does not
+// compile when its account is brought back has nothing to fall back to: it is not served until the profile compiles (p4-nodes,
+// an accepted limit, which the operator alert states). What this holds: the alert is raised for that account, the other
+// tenant is untouched, and the Endpoint comes back by itself once the profile is mended.
+func TestAFailingProfileOfAnAccountBroughtBackIsNotServedUntilItCompiles(t *testing.T) {
+	e := newEnv(t, nil)
+	a, b := uid(1, 1), uid(1, 2)
+	ia, ib := newTenantInput(), newTenantInput()
+	ia.profile(uid(2, 1), "a.example")
+	ia.endpoint(uid(3, 1), uid(2, 1))
+	ib.profile(uid(2, 2), "b.example")
+	ib.endpoint(uid(3, 2), uid(2, 2))
+	e.m.tenants[a], e.m.tenants[b] = ia, ib
+	e.m.mark(a, uuid.New())
+	e.m.mark(b, uuid.New())
+	e.tick(0)
+	breakProfile(ia, uid(2, 1))
+	e.m.mark(a, uuid.New())
+	e.settle()
+	if st := e.node(); len(st.Endpoints) != 2 {
+		t.Fatalf("a failing profile of a live account keeps its Endpoint: %d served", len(st.Endpoints))
+	}
+
+	ia.Row.Status = "deleting"
+	e.m.mark(a, uuid.New())
+	e.settle()
+	ia.Row.Status = "active"
+	e.m.mark(a, uuid.New())
+	e.settle()
+	st := e.node()
+	if _, ok := st.Endpoints[uid(3, 1)]; ok {
+		t.Fatal("an Endpoint with no record and a failing profile was published")
+	}
+	if _, ok := st.Endpoints[uid(3, 2)]; !ok || len(st.Endpoints) != 1 {
+		t.Fatalf("tenant B: %d endpoints served", len(st.Endpoints))
+	}
+	if !e.alertFor(ReasonProfile, a) || e.alertFor(ReasonProfile, b) {
+		t.Fatal("the failure has to be reported for the account that has it, and for it alone")
+	}
+
+	mendProfile(ia)
+	e.m.mark(a, uuid.New())
+	e.settle()
+	if _, ok := e.node().Endpoints[uid(3, 1)]; !ok {
+		t.Fatal("the Endpoint did not come back once its profile compiled")
+	}
+}

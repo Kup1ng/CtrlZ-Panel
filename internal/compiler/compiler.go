@@ -798,6 +798,8 @@ type tenantResult struct {
 	storeFailed bool
 	// compileFailed says the compile itself panicked or could not read the rules, which a compile with no blob does not do.
 	compileFailed bool
+	// stored is the compile problems the database held in the tenant's snapshot.
+	stored []store.ProfileProblem
 }
 
 // wroteFile is a blob file a compile put in the store because it was not there.
@@ -848,6 +850,7 @@ func (c *Compiler) compileOne(ctx context.Context, id uuid.UUID, alive bool, now
 		written          uint64
 		wrote            []wroteFile
 		fenced           bool
+		stored           []store.ProfileProblem
 	)
 	// A compile that ends the pass binds nothing, so the files it put are removed here.
 	defer func() {
@@ -890,6 +893,7 @@ func (c *Compiler) compileOne(ctx context.Context, id uuid.UUID, alive bool, now
 			for i := range in.Endpoints {
 				keys = append(keys, string(in.Endpoints[i].ID[:]))
 			}
+			stored = in.Stored
 			if orig := in.RulesOf; orig != nil {
 				in.RulesOf = func(p uuid.UUID) ([]store.RuleRow, error) {
 					if renewErr = c.renew(ctx); renewErr != nil {
@@ -907,7 +911,7 @@ func (c *Compiler) compileOne(ctx context.Context, id uuid.UUID, alive bool, now
 			return c.compile(in, now, func(k string) *policyv1.EndpointRecord { return v.Endpoints[k] })
 		})
 	})
-	res.written, res.wrote = written, wrote
+	res.written, res.wrote, res.stored = written, wrote, stored
 	if renewErr != nil {
 		return res, renewErr
 	}
@@ -1158,6 +1162,9 @@ func (c *Compiler) fire(ctx context.Context, now time.Time) error {
 		// the tenant is compiled again (W4-r5-3).
 		pendingUse   []blobCharge
 		pendingClear []uuid.UUID
+		// What the profile page of a tenant says about its profiles is written only once the entry is, so it never says a
+		// change reached the nodes before it did.
+		pendingProblems []problemWrite
 	)
 	// flush writes the diffs of the slice and deletes the marks of the tenants in it. final also carries what belongs to the
 	// whole pass and not to a tenant: the catalog entry and the bump.
@@ -1230,7 +1237,23 @@ func (c *Compiler) fire(ctx context.Context, now time.Time) error {
 			delete(c.waiting, id)
 			delete(c.retry, id)
 		}
-		pending, pendingMarks, pendingBytes, pendingUse, pendingClear = nil, nil, 0, nil, nil
+		// Derived data: a write that fails costs this tenant another compile and not the others their entries. These writes have
+		// no fence, so the lease is renewed before each: a compiler that waited here and lost it must not write its older result
+		// over what the new holder found.
+		for i, p := range pendingProblems {
+			if err := c.renew(ctx); err != nil {
+				// A lost lease drops the retry set with everything else. Any other failure must not leave these notices stale.
+				for _, rest := range pendingProblems[i:] {
+					c.markRetry(rest.tenant, now)
+				}
+				return err
+			}
+			if err := be.SetProfileProblems(ctx, p.tenant, p.put, p.drop); err != nil {
+				c.cfg.Log.Warn("compiler: the compile problems of a tenant were not written", logattr.Enum("class", classOf2(err)))
+				c.markRetry(p.tenant, now)
+			}
+		}
+		pending, pendingMarks, pendingBytes, pendingUse, pendingClear, pendingProblems = nil, nil, 0, nil, nil, nil
 		return nil
 	}
 
@@ -1322,7 +1345,19 @@ func (c *Compiler) fire(ctx context.Context, now time.Time) error {
 		pending = append(pending, d)
 		pendingBytes += d.bytes
 		for _, r := range out.Problems {
-			problems = append(problems, Alert{Reason: r, Tenant: id})
+			// A profile that did not compile has an alert of its own below, with its id and the reason.
+			if r != ReasonProfile {
+				problems = append(problems, Alert{Reason: r, Tenant: id})
+			}
+		}
+		for _, f := range out.Failed {
+			problems = append(problems, Alert{Reason: ReasonProfile, Tenant: id, Profile: f.Profile, Cause: f.Reason})
+		}
+		// A degraded compile builds no profile, so it says nothing about which of them compile.
+		if !degraded {
+			if put, drop := problemDiff(res.stored, out.Failed); len(put)+len(drop) != 0 {
+				pendingProblems = append(pendingProblems, problemWrite{tenant: id, put: put, drop: drop})
+			}
 		}
 		switch {
 		case over:
@@ -1488,6 +1523,13 @@ func (c *Compiler) fire(ctx context.Context, now time.Time) error {
 		c.alert(ctx, a, now)
 	}
 	return nil
+}
+
+// problemWrite is one tenant's change to the stored compile problems, held until the entry of its compile is written.
+type problemWrite struct {
+	tenant uuid.UUID
+	put    []ProfileFault
+	drop   []uuid.UUID
 }
 
 // blobCharge is what a tenant's finished compile adds to its blob budget once its entry is written: the bytes of the files it put

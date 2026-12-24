@@ -413,6 +413,15 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	},
 	// The scripts run on the host or in CI, one command at a time. None of these values is a credential: a toolchain
 	// switch, a flag for Git Bash, a path, a list of names, or the name of the image under test.
+	// The real data run of the catalogue (p6-catalog 17.7), a manual GitHub job: two commands, one after the other.
+	"scripts/catalog-r1.sh": {
+		`GOTOOLCHAIN=local go build -o "$work/ctrlz-release" ./cmd/ctrlz-release`:                       "a toolchain switch of one build, no credential",
+		`TMPDIR="$work" "$work/ctrlz-release" catalog r1 --pins "$here/scripts/catalog-r1-pins.yaml" &`: "the run's temporary directory, a path, for one command that the script waits for and stops; no credential",
+	},
+	// The run of the catalogue build at the size of D31 (T-158), one `go test` on a CI runner that needs no container.
+	"scripts/catalog-scale.sh": {
+		`CTRLZ_SCALE=1 go test -count=1 -v -timeout 45m -run "^$name\$" ./internal/catalog/importer >"$log" 2>&1 || status=$?`: "the size switch of the scale test, a number; no credential",
+	},
 	"scripts/ci.sh": {
 		`export PATH="$gobin:$PATH"`:                               "the tool directory of the Go install, a path",
 		`GOOS=linux go vet ./...`:                                  "the target of a vet run",
@@ -460,7 +469,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	},
 	// The host tool's verbs (p6-ops 9.2 to 9.5): run as root by `ctrlz` for the length of one command, never a long-running process.
 	"scripts/host-compose.sh": {
-		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --wait --wait-timeout "$wait"`:                                   "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@" &`:                                                                     "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the two calls of the verb up go through this line, which runs as root for the length of one command",
 		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" stop`:                                                                  "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
 		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate "$@"`:                                 "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
 		`id=$(docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --status running -q worker 2>/dev/null | head -n 1)`:                "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
@@ -473,7 +482,8 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`CTRLZ_IMAGE="ctrlz/panel:$1" exec sh "$here/scripts/gen-secrets.sh" /srv/ctrlz/secrets`:                                                               "the name of the image gen-secrets.sh runs to prove the keys, a tag; the script is the one the release ships and sets no credential",
 	},
 	"scripts/host-backup.sh": {
-		`compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verbs run as root for the length of one command",
+		`compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`:             "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verbs run as root for the length of one command",
+		`become_compose() { exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "the same line as compose() above, for a verb whose last act is one compose call: it replaces the shell with the client",
 	},
 	// The rehearsal's database and one-offs (p7-admin-ops 9.10, 9.13 item 17). Every --env-file below is a file that the host tool or this script wrote below
 	// /run/ctrlz-rehearsal and holds names, paths and numbers: the passwords reach the containers as files (pw/, secrets/<service>/) and psql's backtick, as set-passwords does.
@@ -513,6 +523,21 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	"deploy/docker/Dockerfile": {
 		`RUN CGO_ENABLED=0 GOFLAGS=-trimpath go build -ldflags="-s -w" -o /out/ctrlz ./cmd/ctrlz \`: "toolchain switches of the build " +
 			"stage, no credential, and the stage is not in the image that ships",
+	},
+	// The upgrade and rollback run on a real Compose stack (T-354), for the length of one CI job on a throw-away project.
+	"scripts/compose-upgrade-smoke.sh": {
+		`dc() { docker compose -f "$rdir/deploy/compose/docker-compose.yml" -f "$rdir/deploy/compose/release.yml" --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file of the throw-away project, made by this script from names, ports and a directory path",
+		`export COMPOSE_PROJECT_NAME="$project"`: "the name of the throw-away project, which host-upgrade.sh takes no flag for",
+		`export CTRLZ_COMPOSE_ENV="$envfile"`:    "the path of that substitution file, read by host-upgrade.sh and host-compose.sh in place of /etc/ctrlz/compose.env; no credential",
+		`export CTRLZ_RELEASES="$releases"`:      "the directory of the two release trees of the run, read by host-upgrade.sh in place of /opt/ctrlz/releases; no credential",
+	},
+	"scripts/compose-restore-e2e.sh": {
+		`CGO_ENABLED=0 go build -trimpath -o "$built/" ./cmd/ctrlz-host ./cmd/ctrlz ./internal/vmlab/mkpanelfile`: "a build switch of the tools the harness builds; no credential",
+		`exec sudo env CTRLZ_CI=1 CTRLZ_E2E_BIN="$built" CTRLZ_IMAGE="${CTRLZ_IMAGE:-ctrlz/panel:dev}" PATH="$PATH" sh "$here/scripts/compose-restore-e2e.sh"`: "the harness " +
+			"running itself as root: a switch, two names of what was built and the search path; no credential",
+		`dc() { docker compose -f "$cur/deploy/compose/docker-compose.yml" -f "$cur/deploy/compose/release.yml" --env-file /etc/ctrlz/compose.env "$@"; }`: "Compose's own " +
+			"--env-file: the substitution file of the throw-away stack, made by this script from .env.example, image names and a directory path",
+		`CTRLZ_IMAGE="$image" sh "$cur/scripts/gen-secrets.sh" /srv/ctrlz/secrets >/dev/null || fail "gen-secrets failed"`: "the name of the image the generator runs",
 	},
 	"scripts/compose-smoke.sh": {
 		`dc() { docker compose -p "$project" -f deploy/compose/docker-compose.yml -f deploy/compose/ci-placeholder.yml --env-file "$(host_path "$envfile")" "$@"; }`: "Compose's own " +

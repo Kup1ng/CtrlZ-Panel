@@ -223,12 +223,20 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s Series: %v", c.who, err)
 			}
-			var blk uint64
+			var blk, byp, red uint64
 			for _, p := range ser.Points {
 				blk += p.Block
+				byp += p.Bypass
+				red += p.Redirect
 			}
 			if blk != got.Blocked {
 				t.Errorf("%s (%s): the series sums to %d blocked, the summary says %d", c.who, r.name, blk, got.Blocked)
+			}
+			// A Redirect whose location is down is stored with the action redirect (p4b-proxy 6.5): every statistic counts by
+			// that column, so it is a Redirect in the series as in the totals and never a Bypass. Fails if a statement counts a
+			// redirect row, or part of them, as Bypass.
+			if byp != c.want.bypass || red != c.want.redirect {
+				t.Errorf("%s (%s): the series sums to %d bypassed and %d redirected, want %d and %d", c.who, r.name, byp, red, c.want.bypass, c.want.redirect)
 			}
 		}
 
@@ -355,9 +363,14 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 	}
 	// The export gives the same rows in blocks.
 	var exported int
-	cut, err := a.Export(ctx, base, func(analytics.LogRow) error { exported++; return nil })
+	exportedAs := map[string]uint64{}
+	cut, err := a.Export(ctx, base, func(r analytics.LogRow) error { exported++; exportedAs[r.Action]++; return nil })
 	if err != nil || cut || uint64(exported) != wantA.rows {
 		t.Errorf("export: %d rows cut %v %v, want %d", exported, cut, err, wantA.rows)
+	}
+	// The export says of each row the action it was stored with, so the redirect rows of the file are Redirect there too.
+	if exportedAs["redirect"] != wantA.redirect || exportedAs["bypass"] != wantA.bypass {
+		t.Errorf("export by action %v, want %d redirect and %d bypass", exportedAs, wantA.redirect, wantA.bypass)
 	}
 	// A poll after nothing sees the rows of the last 15 minutes in order of ingest.
 	tail, pos, err := a.Tail(ctx, analytics.LogQuery{}, analytics.StreamPos{}, 200)

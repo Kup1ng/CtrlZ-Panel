@@ -101,7 +101,11 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_CATALOG_KEY_FILE": composeEnvFile, "CTRLZ_EGRESS_PROXY_FILE": composeEnvFile,
 		"CTRLZ_CATALOG_DIR": "/srv/ctrlz/catalog",
 		"CTRLZ_GEOIP_DIR":   "/srv/ctrlz/geoip",
-		"GOMEMLIMIT":        "${GOMEMLIMIT_WORKER:-560MiB}",
+		// The certificate issuer (p6-ops 5.10): the private half of acme_key, the public halves of the two intake keys and the two served host
+		// names. composeupdates_test.go holds them to the secrets the worker mounts.
+		"CTRLZ_ACME_KEY_FILE": composeEnvFile, "CTRLZ_WILDCARD_INTAKE_PUB_FILE": composeEnvFile, "CTRLZ_WEB_INTAKE_PUB_FILE": composeEnvFile,
+		"CTRLZ_PANEL_HOST": "${CTRLZ_PANEL_HOST:-panel.localhost}", "CTRLZ_ADMIN_HOST": "${CTRLZ_ADMIN_HOST:-admin.localhost}",
+		"GOMEMLIMIT": "${GOMEMLIMIT_WORKER:-560MiB}",
 	},
 	"hub": {
 		"CTRLZ_DB_MAX_CONNS": "${CTRLZ_HUB_DB_MAX_CONNS:-16}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
@@ -188,7 +192,7 @@ var composeHostVariables = map[string]string{
 	"CH_API_MAX_THREADS": "a number", "CH_INGEST_MAX_MEMORY": "a number of bytes", "CH_INGEST_USER_MAX_MEMORY": "a number of bytes",
 	"CH_MARK_CACHE_SIZE": "a number of bytes", "CH_INDEX_MARK_CACHE_SIZE": "a number of bytes",
 	"CH_PRIMARY_INDEX_CACHE_SIZE": "a number of bytes", "CH_MERGES_SOFT_LIMIT": "a number of bytes",
-	"MEM_WEB": "a size", "NODE_HEAP_WEB": "a number of MiB", "MEM_CADDY": "a size", "MEM_API": "a size", "MEM_ADMIN": "a size", "MEM_WORKER": "a size", "MEM_HUB": "a size",
+	"MEM_WEB": "a size", "NODE_HEAP_WEB": "a number of MiB", "MEM_EDGE": "a size", "MEM_API": "a size", "MEM_ADMIN": "a size", "MEM_WORKER": "a size", "MEM_HUB": "a size",
 	"MEM_POSTGRES": "a size", "MEM_CLICKHOUSE": "a size", "MEM_VALKEY": "a size",
 	"PG_EFFECTIVE_CACHE_SIZE": "a size", "PG_MAINTENANCE_WORK_MEM": "a size", "PG_MAX_CONNECTIONS": "a number", "PG_SHARED_BUFFERS": "a size",
 	"PG_SHM_SIZE": "a size", "PG_WORK_MEM": "a size",

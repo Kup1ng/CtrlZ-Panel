@@ -30,16 +30,22 @@ type BackupDeps struct {
 	Paths   backup.Paths
 	Run     hostops.Runner
 	Release func() string
-	// CreatePullAccount makes the system account ctrlz-pull and returns its group id (useradd and getent are not on the closed
-	// program list of hostexec, so the account belongs to the install's unit; until it is wired a nil seam leaves it to the owner and
-	// `backup init` ends with ExitPartial).
+	// Script is scripts/host-backup.sh; empty is the one of the current release.
+	Script string
 	// ServerMarkers are paths whose presence means this is a server, where `backup keygen` refuses (9.3). Nil means the real ones.
-	ServerMarkers     []string
+	ServerMarkers []string
+	// CreatePullAccount makes the system account ctrlz-pull, or sets an existing one right, and returns its group id (9.5).
 	CreatePullAccount func(ctx context.Context) (gid int, err error)
+	// PullGroup returns that group id and leaves the account as it is; a restore uses this one.
+	PullGroup func(ctx context.Context) (gid int, err error)
+	// PullInstall are the places `backup pull --install` writes on the off-site machine.
+	PullInstall pull.InstallPaths
 	// PullHome and PullGate are where allow-pull puts the account's line and the gate; empty is the real places.
 	PullHome, PullGate string
 	// Disk reads the free and the total bytes of the disk a path is on, for the pull's 20 percent stop. Nil is the real statfs.
 	Disk func(path string) (free, total uint64, err error)
+	// AfterCatalogRead is backup.Env's: a test puts a `wal` run beside a verify there. Nil on a host.
+	AfterCatalogRead func()
 }
 
 // Backup is the field of Env that tests and the lab replace.
@@ -53,6 +59,17 @@ func (e Env) backupDeps() BackupDeps {
 	}
 	if d.Disk == nil {
 		d.Disk = hostops.DiskUsage
+	}
+	if d.CreatePullAccount == nil {
+		run, script := d.Run, d.Script
+		d.CreatePullAccount = func(ctx context.Context) (int, error) { return backup.PullAccount(ctx, run, script) }
+	}
+	if d.PullGroup == nil {
+		run, script := d.Run, d.Script
+		d.PullGroup = func(ctx context.Context) (int, error) { return backup.PullGroup(ctx, run, script) }
+	}
+	if d.PullInstall == (pull.InstallPaths{}) {
+		d.PullInstall = pull.DefaultInstallPaths()
 	}
 	if d.Release == nil {
 		d.Release = func() string {
@@ -70,13 +87,15 @@ func (e Env) backupEnv(command string) (*backup.Env, BackupDeps) {
 	d := e.backupDeps()
 	rec := backup.AdminRecorder{Run: d.Run, Pending: filepath.Join(d.Paths.Ops, "pending")}
 	return &backup.Env{
-		Paths: d.Paths, Now: e.Now, PG: backup.ScriptPG{Run: d.Run}, Release: d.Release,
+		Paths: d.Paths, Now: e.Now, PG: backup.ScriptPG{Run: d.Run, Script: d.Script}, Release: d.Release,
 		Lock: catalog.FileLock{Path: filepath.Join(d.Paths.Ops, "catalog.lock"), Command: "ctrlz " + command},
-		CH:   backup.ScriptCH{Run: d.Run}, Disk: d.Disk, Rec: rec, Note: rec.NoteErr, Audit: rec,
+		CH:   backup.ScriptCH{Run: d.Run, Script: d.Script}, Disk: d.Disk, Rec: rec, Note: rec.NoteErr, Audit: rec,
+		AfterCatalogRead: d.AfterCatalogRead,
 	}, d
 }
 
 func runBackup(ctx context.Context, e Env, args []string) int {
+	defer hostops.StandardUmask()()
 	if len(args) == 0 {
 		return backupUsage(e)
 	}
@@ -104,45 +123,88 @@ func runBackup(ctx context.Context, e Env, args []string) int {
 }
 
 func backupUsage(e Env) int {
-	fmt.Fprintln(e.Stderr, "usage: ctrlz-host backup run wal|base|nightly | status | verify [--verify-key FILE] [--last N:HASH] [--all]")
+	fmt.Fprintln(e.Stderr, "usage: ctrlz-host backup run wal|base|clickhouse|nightly [--timer] | status | verify [--verify-key FILE] [--last N:HASH] [--all]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --recipients FILE | recipients FILE | keygen --out-dir DIR | allow-pull --from ADDRESS --key FILE")
-	fmt.Fprintln(e.Stderr, "       ctrlz-host backup pull --from HOST --dir DIR --verify-key FILE [--key FILE] [--known-hosts FILE] [--accept recipients|chain]")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host backup pull --from HOST --dir DIR --verify-key FILE [--key FILE] [--known-hosts FILE] [--install | --accept recipients|chain]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup rehearsed FILE")
 	return ExitUsage
 }
 
+// backupBaseUnit is the unit of deploy/host/units that runs `backup run base`.
+const backupBaseUnit = "ctrlz-backup-base.service"
+
+// runBackupRun is `backup run KIND [--timer]`. --timer is what the units of 9.1 pass: nobody typed the command, so it waits two hours
+// for the host lock instead of ten seconds, and on a panel where `backup init` never ran it says nothing and succeeds.
 func runBackupRun(ctx context.Context, e Env, args []string) int {
-	if len(args) != 1 {
+	timer := len(args) == 2 && args[1] == "--timer"
+	if len(args) != 1 && !timer {
 		return backupUsage(e)
 	}
+	if timer {
+		e.LockWait = e.TimerLockWait
+	}
+	var body func(context.Context, Env) int
 	switch args[0] {
 	case "wal":
-		return backupWAL(ctx, e)
+		return backupWAL(ctx, e, timer)
 	case "base":
-		return guarded(ctx, e, "backup run base", true, func() int { return backupBase(ctx, e) })
+		body = backupBase
 	case "nightly":
-		return guarded(ctx, e, "backup run nightly", true, func() int { return backupNightly(ctx, e) })
+		body = backupNightly
 	case "clickhouse":
-		return guarded(ctx, e, "backup run clickhouse", true, func() int { return backupClickHouse(ctx, e) })
+		body = backupClickHouse
+	default:
+		return backupUsage(e)
 	}
-	return backupUsage(e)
+	name := "backup run " + args[0]
+	if be, _ := e.backupEnv(name); be.NeverInitialised() {
+		return backupNotSetUp(ctx, e, be, name, timer)
+	}
+	return guarded(ctx, e, name, true, func() int { return body(ctx, e) })
+}
+
+// backupNotSetUp is a base, ClickHouse or nightly run on a panel where `backup init` never ran. It records the status row and nothing
+// else (9.1): no ops_runs row, which would say a backup was tried and failed, and no wait for the host lock. A timer's run succeeds,
+// so that no unit of a new panel stands failed; a typed one is told that nothing was backed up.
+func backupNotSetUp(ctx context.Context, e Env, be *backup.Env, name string, timer bool) int {
+	if err := be.Tick(ctx, nil); err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host %s: %v\n", name, err)
+	}
+	if timer {
+		return ExitOK
+	}
+	fmt.Fprintf(e.Stderr, "ctrlz-host %s: %v; nothing was backed up\n", name, backup.ErrNotInitialised)
+	return ExitFailed
 }
 
 // backupWAL is the minute run. It takes the catalog lock for each append and not the host lock, so it keeps archiving during a base
-// run or an upgrade (9.2); only a base that it asks for takes the host lock.
-func backupWAL(ctx context.Context, e Env) int {
-	be, _ := e.backupEnv("backup run wal")
+// run or an upgrade (9.2); only a base that it asks for takes the host lock. One `wal` run goes at a time: the timer's run leaves a run that
+// is already going to it, a typed one waits.
+func backupWAL(ctx context.Context, e Env, timer bool) int {
+	be, d := e.backupEnv("backup run wal")
+	be.SkipIfBusy = timer
 	rep, err := be.WALRun(ctx)
 	if err != nil {
-		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", err)
+		// The minute timer of a panel with no `backup init` yet would otherwise write this line 1,440 times a day.
+		if !timer || !errors.Is(err, backup.ErrNotInitialised) || !be.NeverInitialised() {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", err)
+		}
 		if errors.Is(err, backup.ErrNotInitialised) || errors.Is(err, seal.ErrNoRecipient) {
 			// Before `backup init` the run only records its state and is not a failure of the timer.
 			if terr := be.Tick(ctx, nil); terr != nil {
 				fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", terr)
 			}
+			// A repository that lost its key is not "before init": the unit fails, so that the host says so as well as the status row.
+			if errors.Is(err, backup.ErrNotInitialised) && be.KeyLost() {
+				return ExitFailed
+			}
 			return ExitOK
 		}
 		return ExitFailed
+	}
+	if rep.Busy {
+		// The run that holds the lock archives the queue and writes the status row.
+		return ExitOK
 	}
 	fmt.Fprintf(e.Stdout, "archived %d, waiting %d\n", rep.Archived, rep.Waiting)
 	// The head line, the secrets set when it changed and the status row (9.1). A failure of one is told and does not change the exit
@@ -150,14 +212,32 @@ func backupWAL(ctx context.Context, e Env) int {
 	if terr := be.Tick(ctx, &rep); terr != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", terr)
 	}
+	code := ExitOK
 	if len(rep.Conflicts) > 0 {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %d queued file(s) differ from their line (backup_verify_failed)\n", len(rep.Conflicts))
-		return ExitFailed
+		code = ExitFailed
 	}
+	if len(rep.Oversize) > 0 {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %d queued file(s) are larger than a WAL segment and were left (backup_verify_failed)\n", len(rep.Oversize))
+		code = ExitFailed
+	}
+	// A queued file that cannot be archived does not stop the base that opens the recovery window again.
 	if rep.NeedBase {
-		return guarded(ctx, e, "backup run base", true, func() int { return backupBase(ctx, e) })
+		// Under the timer the base runs in its own unit. Run here it would keep ctrlz-backup-wal.service active for as long as a base
+		// takes, and a timer starts no second run of an active service: no segment archived and no status row in that time (9.2). A
+		// base that is running already is left to it. When systemd refuses the start, the base is worth more than the minute runs.
+		if timer {
+			_, serr := d.Run.Run(ctx, "systemctl", "start", "--no-block", backupBaseUnit)
+			if serr == nil {
+				return code
+			}
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %s was not started; the base runs here\n", backupBaseUnit)
+		}
+		if base := guarded(ctx, e, "backup run base", true, func() int { return backupBase(ctx, e) }); base != ExitOK {
+			return base
+		}
 	}
-	return ExitOK
+	return code
 }
 
 func backupBase(ctx context.Context, e Env) int {
@@ -355,14 +435,11 @@ func runBackupInit(ctx context.Context, e Env, args []string) int {
 	}
 	return guarded(ctx, e, "backup init", true, func() int {
 		be, d := e.backupEnv("backup init")
-		gid, partial := -1, d.CreatePullAccount == nil
-		if d.CreatePullAccount != nil {
-			g, err := d.CreatePullAccount(ctx)
-			if err != nil {
-				fmt.Fprintf(e.Stderr, "ctrlz-host backup init: the pull account: %v\n", err)
-				return ExitFailed
-			}
-			gid = g
+		// The account first: a failure here leaves no key behind, so the same command can be run again.
+		gid, err := d.CreatePullAccount(ctx)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup init: the pull account: %v\n", err)
+			return ExitFailed
 		}
 		res, err := be.Init(ctx, text, gid)
 		if err != nil {
@@ -371,16 +448,13 @@ func runBackupInit(ctx context.Context, e Env, args []string) int {
 		}
 		fmt.Fprintln(e.Stdout, "keep this verify key with the identities, off this server:")
 		fmt.Fprint(e.Stdout, res.VerifyPub)
-		if partial {
-			fmt.Fprintln(e.Stderr, "ctrlz-host backup init: the repository and the catalog key are made; the account ctrlz-pull is not (its creation is not wired yet)")
-			return ExitPartial
-		}
 		return ExitOK
 	})
 }
 
 // runBackupAllowPull is `backup allow-pull --from ADDRESS --key FILE` (9.5): it writes the pull account's one authorized_keys line and
-// installs the gate that line names.
+// installs the gate that line names. It makes the account and gives it the repository first: a server rebuilt by a restore has neither,
+// since no backup holds them, and `backup init` refuses a repository that has a chain.
 func runBackupAllowPull(ctx context.Context, e Env, args []string) int {
 	fs := flag.NewFlagSet("backup allow-pull", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -396,10 +470,27 @@ func runBackupAllowPull(ctx context.Context, e Env, args []string) int {
 	}
 	return guarded(ctx, e, "backup allow-pull", false, func() int {
 		d := e.backupDeps()
-		err := backup.AllowPull(backup.AllowPullOptions{Home: d.PullHome, Gate: d.PullGate, From: *from, Key: string(key)})
-		if err != nil {
+		fail := func(err error) int {
 			fmt.Fprintf(e.Stderr, "ctrlz-host backup allow-pull: %v\n", err)
 			return ExitFailed
+		}
+		// A key or an address that will be refused is refused before anything on the host changes.
+		gate := d.PullGate
+		if gate == "" {
+			gate = backup.DefaultGate
+		}
+		if _, err := backup.AuthorizedKeyLine(*from, string(key), gate); err != nil {
+			return fail(err)
+		}
+		gid, err := d.CreatePullAccount(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		if err := backup.ShareRepo(d.Paths.Repo, gid); err != nil {
+			return fail(err)
+		}
+		if err := backup.AllowPull(backup.AllowPullOptions{Home: d.PullHome, Gate: d.PullGate, From: *from, Key: string(key)}); err != nil {
+			return fail(err)
 		}
 		return ExitOK
 	})
@@ -455,7 +546,8 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 	key := fs.String("key", "/root/.ssh/ctrlz-pull", "the private key of this machine")
 	known := fs.String("known-hosts", "/root/.ssh/ctrlz-known", "the server's host key, pinned")
 	accept := fs.String("accept", "", "recipients or chain")
-	if fs.Parse(args) != nil || fs.NArg() != 0 || *dir == "" || *from == "" || *vk == "" {
+	install := fs.Bool("install", false, "write the timer that runs this pull every 10 minutes")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *dir == "" || *from == "" || *vk == "" || (*install && *accept != "") {
 		return backupUsage(e)
 	}
 	b, err := os.ReadFile(*vk)
@@ -469,6 +561,22 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 		return ExitFailed
 	}
 	d := e.backupDeps()
+	if *install {
+		// What the timer would fail on every 10 minutes is told now, to the person who can put it right.
+		for _, p := range []string{*key, *known} {
+			if _, err := os.Stat(p); err != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+				return ExitFailed
+			}
+		}
+		s := pull.Schedule{From: *from, Dir: *dir, VerifyKey: *vk, Key: *key, KnownHosts: *known}
+		if err := pull.Install(ctx, d.Run, d.PullInstall, s); err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+			return ExitFailed
+		}
+		fmt.Fprintf(e.Stdout, "%s runs every 10 minutes; `journalctl -u %s` shows what it did\n", pull.TimerName, pull.ServiceName)
+		return ExitOK
+	}
 	cfg := pull.Config{
 		Dir: *dir, VerifyKeys: keys, Now: e.Now, Disk: d.Disk,
 		Remote: pull.RsyncRemote{Run: d.Run, Host: *from, Key: *key, KnownHosts: *known},

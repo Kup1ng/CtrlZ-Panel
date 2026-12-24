@@ -32,7 +32,8 @@ const (
 )
 
 // start is the work of a worker's first pass (6.2 item 7 and the flags of the classes): the tree and the rows are made to agree, the
-// `online` flag of each class says whether it has a source, and the failure streaks are read back from the rows.
+// `online` flag of each class says whether it has a source (with the repair of 6.7 rule 3), and the failure streaks are read back from
+// the rows.
 func (e *Engine) start(ctx context.Context) error {
 	if err := e.reconcileTree(ctx); err != nil {
 		return err
@@ -62,9 +63,19 @@ func (e *Engine) start(ctx context.Context) error {
 		if st.Online == online && !cleared {
 			continue
 		}
+		withdrawn := st.Online && !online && (spec.Class == ClassFilters || spec.Class == ClassServices)
 		st.Online = online
 		err := e.db.Do(ctx, func(tx Tx) error {
-			_, err := tx.UpdateStatusSet(st)
+			row := st
+			if withdrawn {
+				since, err := activeSince(tx, spec.Kind)
+				if err != nil {
+					return err
+				}
+				row.LastOKAt = since
+				row.State = stateOf(spec, row, e.now())
+			}
+			_, err := tx.UpdateStatusSet(row)
 			return err
 		})
 		if err != nil {
@@ -73,6 +84,23 @@ func (e *Engine) start(ctx context.Context) error {
 	}
 	e.alertDirty = true
 	return nil
+}
+
+// activeSince is when the kind's active bundle was put in use, or nil with none. It repairs the last success of filters and services
+// once, at the start where they stop being online (p6-ops 6.7 rule 3): while no source was announced every scheduled run fetched
+// nothing and was recorded as a success, so the stored time says the lists are fresh when they are as old as the last bundle. It runs
+// once because the row is written online = false in the same statement.
+func activeSince(tx Tx, kind Kind) (*time.Time, error) {
+	rows, err := tx.BundlesOfKind(KindName(kind), listLimit)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range rows {
+		if b.State == "active" {
+			return b.ActivatedAt, nil
+		}
+	}
+	return nil, nil
 }
 
 // hasSource says the class can be fetched: it registered a fetch function and has a client, or it is a binary class with the release

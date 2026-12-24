@@ -12,6 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/rules"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/storedrule"
 )
 
 // Batch operations on rules (spec 3.5, 8.3): one transaction, all or none. The same code runs inline for up to
@@ -216,6 +217,9 @@ func (e *Env) RulesBatch(tx store.Tx, profile uuid.UUID, in BatchIn) (BatchResul
 			if _, err := tx.RulesSetEnabled(w.pw, change, want); err != nil {
 				return BatchResult{}, err
 			}
+			if want {
+				w.grown = append(w.grown, change...)
+			}
 		}
 		for _, r := range rows {
 			out := "updated"
@@ -291,8 +295,8 @@ func (s *iranSet) has(key string) (bool, error) {
 				continue
 			}
 			seen[r.Key] = true
-			if p, err := parse(r.Key); err == nil { // a key that does not parse gets its error when it is asked about
-				ps, ks = append(ps, p.p), append(ks, r.Key)
+			if p, err := storedrule.Pattern(r.Key); err == nil { // a key that cannot be read gets its error when it is asked about
+				ps, ks = append(ps, p), append(ks, r.Key)
 			}
 		}
 		ir, err := s.w.iranian(ps)
@@ -308,7 +312,7 @@ func (s *iranSet) has(key string) (bool, error) {
 	if v, ok := s.m[key]; ok {
 		return v, nil
 	}
-	_, err := parse(key)
+	_, err := storedrule.Pattern(key)
 	return false, err
 }
 

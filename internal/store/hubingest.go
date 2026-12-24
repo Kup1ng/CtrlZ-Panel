@@ -23,6 +23,8 @@ const (
 	HubAlertNodeLogBudget        HubAlertKind = "node_log_budget"
 	HubAlertNodeSpoolDropping    HubAlertKind = "node_spool_dropping"
 	HubAlertLogBatchRefused      HubAlertKind = "log_batch_refused"
+	// HubAlertIngestRefusedAfterRestore: what a node kept from before a restore could not be attributed to it, and is shown as lost.
+	HubAlertIngestRefusedAfterRestore HubAlertKind = "ingest_refused_after_restore"
 )
 
 // HubIngestState is one row of analytics_ingest_state (5.5). A zero time is NULL, and a negative DiskFreePct is unknown.
@@ -52,10 +54,13 @@ func (s *Store) HubIngestStateWrite(ctx context.Context, stream string, st HubIn
 	})
 }
 
-const qHubGap = `INSERT INTO ctrlz.analytics_gaps (node_id, bucket) VALUES ($1, $2) ON CONFLICT DO NOTHING`
+// The writer learns of a revoke only with its next maps, up to 30 s later, after the node_revoked job may have deleted the node's marks;
+// a revoke is final, so a row written then would stay. The statement itself therefore refuses a revoked node.
+const qHubGap = `INSERT INTO ctrlz.analytics_gaps (node_id, bucket) SELECT $1::uuid, $2::timestamptz
+WHERE EXISTS (SELECT 1 FROM ctrlz.nodes WHERE id = $1::uuid AND status <> 'revoked') ON CONFLICT DO NOTHING`
 
 // HubGapsAdd records 5-minute buckets whose counters are lost for good (a lost window, a counter record that did not open, a dropped
-// block). It is idempotent, so a piece judged twice writes each bucket once. The buckets of one call are written in order, one statement
+// block). It is idempotent, so a piece judged twice writes each bucket once, and writes nothing for a revoked or unknown node. The buckets of one call are written in order, one statement
 // each, in one transaction.
 func (s *Store) HubGapsAdd(ctx context.Context, node uuid.UUID, buckets []time.Time) error {
 	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {

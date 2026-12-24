@@ -53,7 +53,7 @@ for (const {lang, dir} of LANGS) {
         xrayConfigFixture(w.a.id, {tag: "de-two", priority: 1, state: {state: "refused", error: "dial tcp: i/o timeout"}}),
         xrayConfigFixture(w.a.id, {tag: "lab", enabled: false, location: {id: "00000000-0000-4000-8000-000000000b01", wire_id: 9, label: "Lab exit"}}),
       ];
-      const handlers = fresh({...w.handlers, "GET /nodes/{id}/xray-configs": {body: {items: rows}}}, "PUT /xray-configs/{id}", {body: {config: rows[0], location_removed: false}});
+      const handlers = fresh({...w.handlers, "GET /nodes/{id}/xray-configs": {body: {items: rows}}}, "PUT /xray-configs/{id}", {body: {config: rows[0], location_removed: false, resolver_uses_location: false}});
       const mock = await openAdmin(context, baseURL, {handlers});
       await goto(page, `/nodes/${w.a.id}?tab=locations`, "tehran-1");
       await expect(page.getByTestId("xray-country-DE")).toBeVisible();
@@ -79,12 +79,12 @@ for (const {lang, dir} of LANGS) {
         location: row.location,
         profiles: 7,
         nodes: [
-          {node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true},
-          {node_id: w.b.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true},
+          {node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true, resolver_uses_location: false},
+          {node_id: w.b.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true, resolver_uses_location: false},
         ],
       });
       const handlers = fresh({...w.handlers, "GET /locations": {body: {items: [locations]}}, "GET /nodes/{id}/xray-configs": {body: {items: [row]}}}, "PUT /xray-configs/{id}", {
-        body: {config: row, location_removed: true},
+        body: {config: row, location_removed: true, resolver_uses_location: false},
       });
       const mock = await openAdmin(context, baseURL, {handlers});
       await goto(page, `/nodes/${w.a.id}?tab=locations`, "tehran-1");
@@ -96,6 +96,83 @@ for (const {lang, dir} of LANGS) {
       await confirm.click();
       await typeFresh(page);
       await expect.poll(() => bodies(mock, "PUT", `/xray-configs/${row.id}`).length).toBe(1);
+    });
+
+    // Mutants: an exit the node's resolver goes out through is switched off or deleted with no warning (the pair lacks the location, so nothing
+    // else asks); the answer's `resolver_uses_location` is not said after.
+    test("p4b 6.5: an exit the node's resolver goes out through is warned of before a delete or a switch off, and said after", async ({page, context, baseURL}) => {
+      const w = world();
+      const row = xrayConfigFixture(w.a.id, {tag: "de-one"});
+      const locations = xrayLocationRowFixture([w.a.id], {
+        location: row.location,
+        nodes: [{node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, resolver_uses_location: true}],
+      });
+      const handlers = fresh({...w.handlers, "GET /locations": {body: {items: [locations]}}, "GET /nodes/{id}/xray-configs": {body: {items: [row]}}}, "PUT /xray-configs/{id}", {
+        body: {config: row, location_removed: false, resolver_uses_location: true},
+      });
+      const mock = await openAdmin(context, baseURL, {handlers});
+      await goto(page, `/nodes/${w.a.id}?tab=locations`, "tehran-1");
+      const card = page.getByTestId("xray-config-de-one");
+
+      await card.getByRole("button", {name: N("xray.locations.actions.delete"), exact: true}).click();
+      await expect(page.getByTestId("xray-resolver-warning")).toHaveText(N("xray.removal.resolver"));
+      await expect(page.getByTestId("xray-removal-warning")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("xray-resolver-warning")).toHaveCount(0);
+
+      await page.getByRole("switch", {name: N("xray.locations.actions.switchLabel", {tag: "de-one"})}).locator("xpath=ancestor::label").click();
+      await expect(page.getByTestId("xray-resolver-warning")).toBeVisible();
+      expect(bodies(mock, "PUT", `/xray-configs/${row.id}`)).toHaveLength(0);
+      await page.getByTestId("xray-switch-off-confirm").click();
+      await typeFresh(page);
+      await expect(page.getByText(N("xray.locations.toast.resolverUsesLocation"))).toBeVisible();
+    });
+
+    test("p4b 6.5: the editor warns of the node's resolver before the save that takes its location away, and goes on with the second press", async ({page, context, baseURL}) => {
+      const w = world();
+      const row = xrayConfigFixture(w.a.id, {tag: "de-one"});
+      const locations = xrayLocationRowFixture([w.a.id], {
+        location: row.location,
+        nodes: [{node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, resolver_uses_location: true}],
+      });
+      const handlers = fresh(
+        {...w.handlers, "GET /locations": {body: {items: [locations]}}, "GET /nodes/{id}/xray-configs": {body: {items: [row]}}, "PUT /xray-configs/{id}": {body: {config: row, location_removed: false, resolver_uses_location: true}}},
+        "POST /xray-configs/{id}:reveal",
+        {body: {config: row, fragment: FRAGMENT}},
+      );
+      const mock = await openAdmin(context, baseURL, {handlers});
+      await goto(page, `/nodes/${w.a.id}?tab=locations&dialog=xrayConfig&configId=${row.id}`, "tehran-1");
+      await typeFresh(page);
+      const dialog = page.getByRole("dialog", {name: N("xray.editor.titleEdit", {tag: "de-one"})});
+      await expect(dialog.getByTestId("xray-editor-json")).toHaveValue(FRAGMENT);
+      await dialog.getByRole("switch", {name: N("xray.editor.on")}).locator("xpath=ancestor::label").click();
+      await expect(dialog.getByTestId("xray-resolver-warning")).toHaveText(N("xray.removal.resolver"));
+      const save = dialog.getByRole("button", {name: N("xray.editor.save"), exact: true});
+      await save.click();
+      expect(bodies(mock, "PUT", `/xray-configs/${row.id}`)).toHaveLength(0);
+      await save.click();
+      await expect(page.getByText(N("xray.locations.toast.resolverUsesLocation"))).toBeVisible();
+    });
+
+    // T-404-panel-half-2. Mutant: the editor drops the answer of its save and says only "saved", so a page whose rows did not load says nothing
+    // of a location the save took from the pair.
+    test("p4b 6.5: with no location rows to warn from, the editor still says after the save that the location was removed", async ({page, context, baseURL}) => {
+      const w = world();
+      const row = xrayConfigFixture(w.a.id, {tag: "de-one"});
+      const handlers = fresh(
+        {...w.handlers, "GET /locations": err(500, "internal"), "GET /nodes/{id}/xray-configs": {body: {items: [row]}}, "PUT /xray-configs/{id}": {body: {config: row, location_removed: true, resolver_uses_location: false}}},
+        "POST /xray-configs/{id}:reveal",
+        {body: {config: row, fragment: FRAGMENT}},
+      );
+      const mock = await openAdmin(context, baseURL, {handlers});
+      await goto(page, `/nodes/${w.a.id}?tab=locations&dialog=xrayConfig&configId=${row.id}`, "tehran-1");
+      await typeFresh(page);
+      const dialog = page.getByRole("dialog", {name: N("xray.editor.titleEdit", {tag: "de-one"})});
+      await expect(dialog.getByTestId("xray-editor-json")).toHaveValue(FRAGMENT);
+      await dialog.locator('input[name="note"]').fill("edited");
+      await dialog.getByRole("button", {name: N("xray.editor.save"), exact: true}).click();
+      await expect.poll(() => bodies(mock, "PUT", `/xray-configs/${row.id}`).length).toBe(1);
+      await expect(page.getByText(N("xray.locations.toast.locationRemoved"))).toBeVisible();
     });
 
     test("the import reads a paste, shows what is refused and what is unknown, and saves the chosen ones with the accepted paths", async ({page, context, baseURL}) => {

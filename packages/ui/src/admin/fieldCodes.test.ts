@@ -100,3 +100,25 @@ describe("a field's own sentence is also its invalid line (wp10-r19-1)", () => {
     });
   }
 });
+
+// ENROLLIP (p4-nodes 4.2a item 2). The codes of the one address of an enrolment reach `errSource` as variables, some of them from the
+// installer in `internal/nodeadmin`, so the scan above does not see them. Each needs a sentence of its own on this field: the general
+// "not accepted" does not say which address would work. Catches a code added to the route with no line, and a line removed.
+describe("the refusals of an enrolment's address", () => {
+  const literals = (source: string, pattern: RegExp) => [...source.matchAll(pattern)].map((m) => m[1]!);
+  const routes = readFileSync(join(handlers, "routes_nodes.go"), "utf8");
+  const problem = readFileSync(join(root, "internal/nodeadmin/install.go"), "utf8").match(/func \(i \*Installer\) SourceProblem\([\s\S]*?\n\}\n/)?.[0] ?? "";
+  const all = [...new Set([...literals(routes, /errSource\("([a-z_]+)"\)/g), ...literals(problem, /return "([a-z_]+)"/g)])].sort();
+
+  it("finds the codes it is meant to guard", () => {
+    expect(all).toEqual(["family", "proxy_address", "refused"]);
+  });
+
+  for (const locale of ["fa", "en"]) {
+    it(`each has its own sentence under the field in ${locale}`, () => {
+      const own = (read(locale, "admin.json").fieldErrors as {bound_ip: Record<string, string>}).bound_ip;
+      expect(all.filter((code) => !own[code])).toEqual([]);
+      expect(new Set(all.map((code) => own[code])).size).toBe(all.length);
+    });
+  }
+});

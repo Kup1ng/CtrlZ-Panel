@@ -471,9 +471,9 @@ security_definer:
   - name: ip_claim_admin_add
     isolation: tenant
     args: "p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid"
-    returns: "TABLE(claim_id uuid, outcome text)"
+    returns: "TABLE(claim_id uuid, outcome text, released jsonb)"
     owner: auth
-    auth_owner_reason: "acts for the tenant of the transaction (the admin route calls it in WithTenant of the account) and writes a range for that tenant's Endpoint, but reads the claims that overlap it in every tenant (ip_claims policy auth_claims) and every node's addresses"
+    auth_owner_reason: "acts for the tenant of the transaction (the admin route calls it in WithTenant of the account) and writes a range for that tenant's Endpoint, but reads the claims that overlap it in every tenant (ip_claims policy auth_claims) and every node's addresses, and releases the overlapping claims of accounts that are being deleted (0205)"
     execute: [admin]
     ranks: [ip_claims, "endpoints:ks", "policy_outbox:ins"]
   - name: keytool_totp_declare_lost
@@ -685,6 +685,16 @@ security_definer:
     auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the eighteen kinds the hub raises about nodes, about itself and about its analytics ingest (p4-nodes 7.3, p5-analytics 5.5; migrations 0106, 0107 and 0120); the hub holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
     execute: [hub]
     ranks: [alerts]
+  # Cut Endpoints (migration 0201).
+  - name: hub_cut_alerts_close
+    isolation: none
+    isolation_reason: "reads node_quarantine and ends rows of alerts, neither a tenant table: the alert of a cut names an account and an Endpoint by random ids in its params, and the function takes no argument, judges by the open cut rows alone, returns a count and is executable by the hub only"
+    args: ""
+    returns: "integer"
+    owner: auth
+    auth_owner_reason: "sets resolved_at of the open alerts of kind endpoint_dns_cut and endpoint_dns_cut_many that no open cut row of node_quarantine bears out (p4-nodes 7.6a); the hub holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
+    execute: [hub]
+    ranks: [alerts]
   # P6 operations (migration 0117).
   - name: worker_alert_close
     isolation: none
@@ -712,7 +722,7 @@ security_definer:
     owner: auth
     auth_owner_reason: "deletes the one tenant row that the worker names, once it is deleting, a day old and not held; the worker holds no DELETE on tenants and ctrlz_auth holds it under the policy auth_purge alone (status = deleting)"
     execute: [worker]
-    ranks: [tenants, idempotency_keys, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, tenant_admin_events, user_resets, restore_phones, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
+    ranks: [tenants, idempotency_keys, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_compile_problems, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, tenant_admin_events, user_resets, restore_phones, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
     inert_delete: "the purge of a deleting tenant (P5 7.4): a job of its own that runs when nothing inserts for that tenant any more, one statement whose WHERE holds every condition, and the cascade of the foreign keys, whose order lockrank reads from foreign_keys.yaml"
     no_trail: "the account is gone with its audit rows by design; what is kept is the analytics_purges row (a random id, no tenant row behind it) and the admin-side rows that hold random ids only (P5 7.4)"
   - name: worker_purge_tenant_traces

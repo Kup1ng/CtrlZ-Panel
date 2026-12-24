@@ -308,29 +308,22 @@ func (s *Server) PutFreeDnsSettings(ctx context.Context, req gen.PutFreeDnsSetti
 // servedHost is the host a service answers on while no requested one is applied: the applied host, else the variable
 // Caddy reads. "" when neither is known.
 func (s *Server) servedHost(kind certcheck.Kind, d store.DomainSettings) string {
-	applied, env := d.AppliedPanelHost, s.d.PanelHost
+	applied, configured := d.AppliedPanelHost, s.d.PanelHost
 	if kind == certcheck.Admin {
-		applied, env = d.AppliedAdminHost, s.d.AdminHost
+		applied, configured = d.AppliedAdminHost, s.d.AdminHost
 	}
-	for _, h := range []string{applied, httpx.HostName(env)} {
-		if h != "" {
-			return strings.ToLower(h)
-		}
-	}
-	return ""
+	return nodeadmin.ServedHost(applied, httpx.HostName(configured))
 }
 
 // hostForChoice is the host a panel or admin certificate must cover: the requested host, else the one served, else the
-// variable Caddy reads (p4-nodes 3.2 item 6, AUTH 7.2).
+// variable Caddy reads (p4-nodes 3.2 item 6, AUTH 7.2). The certificate issuer of the worker takes the same rule from the
+// same place (nodeadmin.ChoiceHost).
 func (s *Server) hostForChoice(kind certcheck.Kind, d store.DomainSettings) string {
 	requested := d.PanelHost
 	if kind == certcheck.Admin {
 		requested = d.AdminHost
 	}
-	if requested != "" {
-		return strings.ToLower(requested)
-	}
-	return s.servedHost(kind, d)
+	return nodeadmin.ChoiceHost(requested, "", s.servedHost(kind, d))
 }
 
 // chosenCert is the id of the row p4-nodes 4.3's choice rule picks now for a host served on a kind, or nil when it picks none.

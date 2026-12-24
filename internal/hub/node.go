@@ -175,6 +175,10 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		if blockKeys != nil {
 			cfg.BlockKeys = blockKeys
 		}
+		// Only where the log view is the pair rule of the uploads; a directory given from outside says nothing of its own readiness.
+		if h.view != nil && d.Directory == nil {
+			cfg.Ready = h.viewReady
+		}
 		h.tel = hubtel.New(cfg)
 		if intake == nil {
 			intake = h.tel
@@ -203,13 +207,15 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 			intake = teeIntake{intake, h.acme}
 		}
 	}
-	h.feed = &hubctl.Feed{St: d.Stores.Stream, Roll: h.Roll, Log: d.Log}
+	h.feed = &hubctl.Feed{St: d.Stores.Stream, Roll: h.Roll, Log: d.Log, Now: d.Now}
 	h.wireRole(d)
 	decider := &hubctl.LeaseDecider{Lease: h.lease, Trackers: tr, Eval: eval, Streams: func() int { return h.ctl.Streams() }}
 	// The gates of p7-admin-ops 9.8: GetHead is read on the transfer pool and the Control stream on the control pool (p4-nodes 5.7).
 	var ctlGate, xferGate *restartGate
 	if g, ok := gateOf(d.Stores.Stream); ok {
 		ctlGate = &g
+		// The same flag holds the feed back: it reads it on the control pool, as it reads the log.
+		h.feed.Wanted = g.LogRestartWanted
 	}
 	if g, ok := gateOf(d.Stores.Transfer); ok {
 		xferGate = &g

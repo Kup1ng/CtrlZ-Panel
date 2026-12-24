@@ -485,7 +485,7 @@ func (g GlobalTx) CatalogOverrides() ([]CatalogOverride, error) {
 // Domain checks and public sources ---------------------------------------------------------------------
 
 // A dead domain keeps the time it died. A domain that answers again after being dead is simply alive: reregistered_at is not set here, because a
-// domain that recovered is not one that was bought again (8.5); only a hit of New Domains sets it (CatalogDomainReregistered).
+// domain that recovered is not one that was bought again (8.5); only a hit of New Domains sets it (CatalogDomainsReregistered).
 const qCatalogDomainCheckSet = `INSERT INTO ctrlz.catalog_domain_check (pattern, state, checked_at, dead_since)
 VALUES ($1, $2, now(), CASE WHEN $2 = 'dead' THEN now() END)
 ON CONFLICT (pattern) DO UPDATE SET state = EXCLUDED.state, checked_at = now(),
@@ -507,16 +507,23 @@ func (g GlobalTx) CatalogDomainChecksSeed(patterns []string) error {
 }
 
 // The one place reregistered_at is written (8.5): a hit of New Domains (7 item 6) on a pattern first seen more than 35 days ago. A pattern with no row
-// or a younger one is no hit, so a service's own new domain does not raise it.
-const qCatalogDomainReregistered = `UPDATE ctrlz.catalog_domain_check SET reregistered_at = now() WHERE pattern = $1 AND first_seen_at < now() - interval '35 days'`
+// or a younger one is no hit, so a service's own new domain does not raise it. One statement takes a whole batch, because a round trip a hit would
+// hold the release lock for as long as a published list is long. The rows are locked in pattern order; the table is keyed by pattern and has no id,
+// so the statement is listed in the row-order lint.
+const qCatalogReregistered = `UPDATE ctrlz.catalog_domain_check SET reregistered_at = now()
+WHERE pattern = ANY (ARRAY(SELECT pattern FROM ctrlz.catalog_domain_check WHERE pattern = ANY ($1::text[]) AND first_seen_at < now() - interval '35 days'
+  ORDER BY pattern` + lockNoKeyUpdate + `))`
 
-// CatalogDomainReregistered records a hit of New Domains on a service domain and says whether the row took it (worker).
-func (g GlobalTx) CatalogDomainReregistered(pattern string) (bool, error) {
-	tag, err := g.tx.Exec(g.ctx, qCatalogDomainReregistered, pattern)
-	if err != nil {
-		return false, sanitize(err)
+// CatalogDomainsReregistered records the hits of New Domains on service domains (worker), at most MaxCatalogBatch.
+func (g GlobalTx) CatalogDomainsReregistered(patterns []string) error {
+	if len(patterns) == 0 {
+		return nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if len(patterns) > MaxCatalogBatch {
+		return errCatalogBatch
+	}
+	_, err := g.tx.Exec(g.ctx, qCatalogReregistered, patterns)
+	return sanitize(err)
 }
 
 const qCatalogDomainChecksDue = `SELECT pattern FROM ctrlz.catalog_domain_check ORDER BY checked_at NULLS FIRST, pattern LIMIT $1`

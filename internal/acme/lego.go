@@ -38,6 +38,9 @@ func init() {
 // the host list, the address rule, the proxy and the 2 minute time: lego never dials by itself.
 type legoConnector struct {
 	hc *http.Client
+	// directory answers the URL of a CA. It is always directoryURL in a binary; a test gives its own to point the same code
+	// at a CA that runs inside the test.
+	directory func(CA) (string, bool)
 }
 
 // NewLegoConnector returns the Connector. hc must be fetch.Client.HTTPClient() of the ACME class, never a client made
@@ -46,7 +49,7 @@ func NewLegoConnector(hc *http.Client) (Connector, error) {
 	if hc == nil {
 		return nil, errors.New("acme: the ACME class client is nil")
 	}
-	return &legoConnector{hc: hc}, nil
+	return &legoConnector{hc: hc, directory: directoryURL}, nil
 }
 
 // directoryURL is the compiled-in preset of a CA (5.1). A lab build may replace it for every CA (directory_lab.go).
@@ -83,7 +86,7 @@ func (u *legoUser) GetRegistration() *acme.ExtendedAccount { return u.reg }
 func (u *legoUser) GetPrivateKey() crypto.Signer           { return u.key }
 
 func (c *legoConnector) client(ca CA, key crypto.Signer, kid string) (*lego.Client, error) {
-	dir, ok := directoryURL(ca)
+	dir, ok := c.directory(ca)
 	if !ok {
 		return nil, &CAError{Kind: FailRefused, Detail: "unknown CA"}
 	}
@@ -145,13 +148,15 @@ func (c *legoConnector) Session(ctx context.Context, ca CA, key crypto.Signer, k
 			return nil, classify(err)
 		}
 	}
-	return &legoSession{cl: cl, hc: c.hc, ca: ca}, nil
+	dir, _ := c.directory(ca) // client() has answered it
+	return &legoSession{cl: cl, hc: c.hc, dir: dir}, nil
 }
 
 type legoSession struct {
 	cl *lego.Client
 	hc *http.Client
-	ca CA
+	// dir is the directory of the session's CA, for caDate.
+	dir string
 }
 
 func (s *legoSession) Obtain(ctx context.Context, r ObtainRequest) (string, error) {
@@ -195,11 +200,7 @@ func (s *legoSession) Revoke(ctx context.Context, chainPEM string, reason Revoke
 
 // caDate reads the Date header of the CA's directory; zero when it cannot be read.
 func (s *legoSession) caDate(ctx context.Context) time.Time {
-	dir, ok := directoryURL(s.ca)
-	if !ok {
-		return time.Time{}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, dir, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.dir, nil)
 	if err != nil {
 		return time.Time{}
 	}

@@ -22,12 +22,13 @@ import {actionOf, qtypeName, rcodeName, reasonOf, reportKindOf, type Reason, typ
 // it is a single line; narrower it is two, the name and the action first, and a break (a full-width empty item) sends the rest under them. The
 // order classes below are that second line, and `@2xl:order-none` puts everything back in reading order.
 
-const ACTION_COLOUR: Record<RowAction, string> = {block: "text-(--danger-text)", bypass: "text-(--success-text)", redirect: "", none: "text-muted"};
+const ACTION_COLOUR: Record<RowAction, string> = {block: "text-(--danger-text)", bypass: "text-(--success-text)", redirect: "", cut: "text-(--danger-text)", none: "text-muted"};
 
 export function ActionMark({action}: {action: RowAction}) {
   const t = useTranslations("analytics");
   if (action === "none") return <span role="img" aria-label={t("log.action.none")} className="text-muted grid size-5 shrink-0 place-items-center text-lg">·</span>;
-  return <SubIcon group="rules" name={`action-${action}`} label={t(`log.action.${action}`)} className={`size-5 shrink-0 ${ACTION_COLOUR[action]}`} />;
+  // A cut name got no answer, as a blocked one: it takes that mark, under its own word.
+  return <SubIcon group="rules" name={`action-${action === "cut" ? "block" : action}`} label={t(`log.action.${action}`)} className={`size-5 shrink-0 ${ACTION_COLOUR[action]}`} />;
 }
 
 export function ProtocolMark({protocol}: {protocol: string}) {

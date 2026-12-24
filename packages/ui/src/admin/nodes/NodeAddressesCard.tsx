@@ -24,6 +24,8 @@ import {looksLikeIp} from "./nodeParts.ts";
 // enrolment and are shown, not edited. The old address becomes an address given up (SC 8a.4) and a node in a pair queues a pair change,
 // and the card says both before the admin saves. The pair of fields is one draft of a server value: another admin's edit made while this
 // one is typing is a conflict, and the write reads the node again, also after the fresh-code dialog (`useCheckedWrite`).
+// `panel_source_ip` (p6-ops 9.5) is shown and not edited: it is an opening of the panel host that lasts as long as the node, and no other
+// page says it exists.
 // D82 (SC 5.2b): the FREE_IP pair is edited here too, both or neither; leaving both empty removes the pair, and its old advertised address is given up.
 
 type Draft = {dns_advertised_ip: string; proxy_advertised_ip: string; free_bind_ip: string; free_advertised_ip: string};
@@ -85,8 +87,14 @@ export function NodeAddressesCard({node, inGlobalPair = false}: {node: NodeView;
               {id: "bind-dns", label: t("node.addresses.bindDns"), value: node.dns_bind_ip ? <Tech>{node.dns_bind_ip}</Tech> : t("nodes.noAddress")},
               {id: "bind-proxy", label: t("node.addresses.bindProxy"), value: node.proxy_bind_ip ? <Tech>{node.proxy_bind_ip}</Tech> : t("nodes.noAddress")},
               ...(node.free_bind_ip ? [{id: "bind-free", label: t("node.addresses.bindFree"), value: <Tech>{node.free_bind_ip}</Tech>}] : []),
+              ...(node.panel_source_ip ? [{id: "panel-source", label: t("node.addresses.panelSource"), value: <Tech>{node.panel_source_ip}</Tech>}] : []),
             ]}
           />
+          {node.panel_source_ip ? (
+            <p className="text-muted text-xs" data-testid="addresses-panel-source-note">
+              {t("node.addresses.panelSourceNote")}
+            </p>
+          ) : null}
           {FIELDS.map((field) => (
             <div key={field} className="flex flex-col gap-2">
               <IpField

@@ -63,6 +63,8 @@ var sessionOnly = []beyondToken{
 	{[]string{"streamAnalyticsLogs"}, regexp.MustCompile(`(?i)\breal[- ]time\b|بلادرنگ|ریل[ \x{200C}]?تایم`)},
 	{[]string{"createDomainTest", "getDomainTest"}, regexp.MustCompile(`(?i)\bdomain[- ]test|آزمایش دامنه`)},
 	{[]string{"getPublicFreeDns"}, regexp.MustCompile(`(?i)\bfree dns\b|DNS رایگان`)},
+	// Not the bare "root certificate": a token may read it and download it.
+	{[]string{"ensureBlockCertificate"}, regexp.MustCompile(`(?i)\bask(s|ed|ing)? for (the |your )?(account's )?(root )?certificate\b|درخواست (ساخت )?گواهی`)},
 }
 
 var (
@@ -400,6 +402,8 @@ func TestTheWordingGuardCanFail(t *testing.T) {
 		"گذرواژهٔ قفل را در `lock_passwords` بدهید.",
 		"میزبان هیچ\u200cوقت نشانی را اثبات نمی\u200cکند.",
 		"آزمایش دامنه را اجرا کنید.",
+		"Ask for the account's root certificate first.",
+		"پیش از آن درخواست ساخت گواهی بدهید.",
 	} {
 		if len(wordingFindings([]readText{{"planted", bad}})) == 0 {
 			t.Errorf("accepted: %s", bad)

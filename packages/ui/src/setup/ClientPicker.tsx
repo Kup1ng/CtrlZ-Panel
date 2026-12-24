@@ -7,7 +7,8 @@ import {useDeferredValue, useMemo, useState} from "react";
 
 import {Tech} from "../data/Tech.tsx";
 
-// The client picker of the Resolvers dialog and of the Apple builder: the values of a client carry its label (`<resolver>-<client>.<zone>`,
+// The client picker at the top of the Resolvers and Help Me Configure dialogs, the one place that says whom a value, a setup link or a profile is
+// for: the values of a client carry its label (`<resolver>-<client>.<zone>`,
 // SC 3.2), so a device that should show up as its own client in the logs is set up with the client's own view. The search goes to the API
 // (`q`), because an Endpoint may have a thousand of them; the first page of the answer is the list. "" is the Endpoint itself.
 //
@@ -36,7 +37,7 @@ export function ClientPicker({
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<Option | null>(null);
   // The field shows the name of what is chosen, and reports it as typed text: that is not a search.
-  // A client chosen elsewhere (Resolvers hands it to this picker, and to the Apple builder) may be neither chosen here nor on the first page: it still
+  // A client chosen elsewhere (Resolvers hands it to the picker of Help Me Configure) may be neither chosen here nor on the first page: it still
   // needs an option, or the field would show nothing while the title and every value carry that client (S7-r3-3). Its label stands for its name then.
   const current = useMemo<Option | null>(() => (value === "" ? null : chosen?.id === value ? chosen : {id: value, name: value, label: value}), [value, chosen]);
   const shownName = current ? current.name : t("client.self");

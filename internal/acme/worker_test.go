@@ -27,6 +27,7 @@ func (l *fakeLease) Acquire(context.Context) (func(), <-chan struct{}, bool, err
 // Run takes the lease, ticks, and gives the lease back when the context ends.
 func TestRunTicksUnderTheLeaseAndReleasesIt(t *testing.T) {
 	h := newHarness(t)
+	h.store.settings.Enabled = true // with the switch off a pass reads no directory, so there would be nothing to see
 	lease := &fakeLease{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -56,6 +57,7 @@ func TestRunTicksUnderTheLeaseAndReleasesIt(t *testing.T) {
 // A worker that does not get the lease does nothing at all.
 func TestRunWithoutTheLeaseDoesNothing(t *testing.T) {
 	h := newHarness(t)
+	h.store.settings.Enabled = true // with the switch off a pass reads no directory, so there would be nothing to see
 	lease := &fakeLease{deny: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

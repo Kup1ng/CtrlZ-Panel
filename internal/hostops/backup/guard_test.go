@@ -107,7 +107,8 @@ func TestQueueGuardStopsKeepingSegmentsBeforeTheDiskFills(t *testing.T) {
 	r.queue(seg3, "other")
 	// 4 percent free: under the floor.
 	rep, err = r.env.WALRun(ctx)
-	if err != nil || !rep.QueueGuard || !rep.NeedBase {
+	// No base from this run: one taken before the gap line of the next run would not open the window again.
+	if err != nil || !rep.QueueGuard || rep.NeedBase {
 		t.Fatalf("the guard did not trip: %+v %v", rep, err)
 	}
 	if _, err := os.Stat(gap); err != nil {
@@ -117,8 +118,9 @@ func TestQueueGuardStopsKeepingSegmentsBeforeTheDiskFills(t *testing.T) {
 	// The next run closes the window with a gap line, once.
 	before := len(r.lineKinds(catalog.KindGap))
 	r.env.Disk = disks{r.env.Paths.WALArchive: {40 << 30, 100 << 30}}.read
-	if _, err := r.env.WALRun(ctx); err != nil {
-		t.Fatal(err)
+	r.now = r.now.Add(baseSpacing) // the base above was a moment ago
+	if rep, err := r.env.WALRun(ctx); err != nil || !rep.NeedBase {
+		t.Fatalf("the run after the guard asks for no base: %+v %v", rep, err)
 	}
 	if got := len(r.lineKinds(catalog.KindGap)); got != before+1 {
 		t.Fatalf("gap lines %d -> %d", before, got)

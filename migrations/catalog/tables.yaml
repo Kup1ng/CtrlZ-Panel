@@ -31,6 +31,7 @@ tenant:
   - notifications
   - phone_change_requests
   - policy_outbox
+  - profile_compile_problems
   - profile_download_tokens
   - profile_filters
   - profile_options

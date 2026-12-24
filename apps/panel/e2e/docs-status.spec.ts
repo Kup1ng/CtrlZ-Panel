@@ -158,7 +158,8 @@ for (const {lang, dir} of LANGS) {
       const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", {name: A("apiDocsPage.download")}).click()]);
       expect(download.suggestedFilename()).toBe("ctrlz-public-api.yaml");
       const saved = readFileSync((await download.path())!, "utf8");
-      expect(saved).toMatch(/^openapi: 3\./m);
+      // T-457: the file a person gets starts with the document, with no note of the build above it.
+      expect(saved).toMatch(/^openapi: 3\./);
       expect(saved).toContain("/endpoints:");
       expect(mock.calls.length).toBe(before);
     });
@@ -167,7 +168,7 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       await page.goto(apiDocsPath(lang));
       await expect(page.getByTestId("docs-count")).toBeVisible();
-      expect(mock.calls.filter((c) => !["/me", "/notifications", "/announcements", "/profiles", "/endpoints", "/unblock-requests"].some((p) => c.path.startsWith(p))).map((c) => `${c.method} ${c.path}`)).toEqual([]);
+      expect(mock.calls.filter((c) => !["/me", "/notifications", "/announcements", "/profiles", "/endpoints", "/unblock-requests", "/jobs/active"].some((p) => c.path.startsWith(p))).map((c) => `${c.method} ${c.path}`)).toEqual([]);
       for (const href of await page.evaluate(() => [...document.querySelectorAll("[href]")].map((el) => el.getAttribute("href") ?? ""))) expect(href.startsWith("/") && !href.startsWith("//") || href.startsWith("#"), href).toBe(true);
     });
   });

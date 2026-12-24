@@ -352,12 +352,19 @@ function Host({host, settings}: {host: AcmeHostView; settings: AcmeSettings}) {
   const seenFresh = host.caa_seen_at !== undefined && now - Date.parse(host.caa_seen_at) <= CAA_FRESH_MS;
   // The route refuses an ON without Let's Encrypt (`caa_ca`) or without a CAA proof of the last day (`caa_not_seen`); the page does not offer it. An OFF is always open.
   const canSwitchOn = settings.ca === "letsencrypt" && seenFresh;
+  // The certificate names every one of these, so each gets the records. The server's target is absolute already.
+  const also = host.also_hosts ?? [];
+  const cnames = host.cname
+    ? [host.cname.name, ...also.map((h) => `_acme-challenge.${h}`)].map((name) => `${name}. CNAME ${host.cname!.target.replace(/\.$/, "")}.`)
+    : [];
   return (
     <div className="bg-surface-secondary flex flex-col gap-3 rounded-(--radius-box) p-3" data-testid={`acme-host-${host.kind}`} data-caa-seen={host.caa_seen_at ? "yes" : "no"}>
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col">
           <span className="text-sm font-medium">{t(`acme.hosts.${host.kind}`)}</span>
-          <Tech className="text-muted text-xs">{host.host}</Tech>
+          {[host.host, ...also].map((name) => (
+            <Tech key={name} className="text-muted text-xs">{name}</Tech>
+          ))}
         </div>
         <Switch
           aria-label={t("acme.hosts.auto", {host: t(`acme.hosts.${host.kind}`)})}
@@ -376,7 +383,7 @@ function Host({host, settings}: {host: AcmeHostView; settings: AcmeSettings}) {
       {steps.showCaa ? (
         <div className="flex flex-col gap-2" data-testid={`acme-caa-${host.kind}`}>
           <p className="text-sm font-medium">{t("acme.hosts.caaTitle")}</p>
-          <p className="text-muted text-xs">{t("acme.hosts.caaText")}</p>
+          <p className="text-muted text-xs">{also.length > 0 ? t("acme.hosts.caaTextBoth") : t("acme.hosts.caaText")}</p>
           <ul className="flex flex-col gap-2">
             {host.caa.map((record) => (
               <li key={record} className="bg-default flex flex-wrap items-center justify-between gap-2 rounded-(--radius-box) p-2">
@@ -396,11 +403,13 @@ function Host({host, settings}: {host: AcmeHostView; settings: AcmeSettings}) {
       {steps.showCname && host.cname ? (
         <div className="flex flex-col gap-2" data-testid={`acme-cname-${host.kind}`}>
           <p className="text-sm font-medium">{t("acme.hosts.cnameTitle")}</p>
-          <p className="text-muted text-xs">{t("acme.hosts.cnameText")}</p>
-          <div className="bg-default flex flex-wrap items-center justify-between gap-2 rounded-(--radius-box) p-2">
-            <Tech className="text-xs [overflow-wrap:anywhere]">{`${host.cname.name}. CNAME ${host.cname.target}.`}</Tech>
-            <CopyButton text={`${host.cname.name}. CNAME ${host.cname.target}.`} label={t("acme.hosts.copyRecord")} />
-          </div>
+          <p className="text-muted text-xs">{also.length > 0 ? t("acme.hosts.cnameTextBoth") : t("acme.hosts.cnameText")}</p>
+          {cnames.map((record) => (
+            <div key={record} className="bg-default flex flex-wrap items-center justify-between gap-2 rounded-(--radius-box) p-2">
+              <Tech className="text-xs [overflow-wrap:anywhere]">{record}</Tech>
+              <CopyButton text={record} label={t("acme.hosts.copyRecord")} />
+            </div>
+          ))}
         </div>
       ) : null}
     </div>

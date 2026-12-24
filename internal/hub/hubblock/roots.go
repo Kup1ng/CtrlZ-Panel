@@ -29,9 +29,9 @@ type RootStore interface {
 	HubBlockRootSet(ctx context.Context, tenant uuid.UUID, der, spki []byte, notBefore, notAfter time.Time) (bool, error)
 }
 
-// Roots gives each account's root its certificate. An account's row is made empty by the tenant's own transaction when a block
-// page is first written (store.BlockRootEnsure), and the hub, which holds block_root_key, fills it. The key of the root is derived
-// at each use and written nowhere.
+// Roots gives each account's root its certificate. An account's row is made empty when the account first needs a page over HTTPS
+// (store.BlockRootEnsure: a block page or a Redirect through a location is written, or the certificate is asked for), and the hub,
+// which holds block_root_key, fills it. The key of the root is derived at each use and written nowhere.
 type Roots struct {
 	Auth  *Authority
 	Store RootStore

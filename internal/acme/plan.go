@@ -3,6 +3,7 @@ package acme
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,17 +16,32 @@ import (
 
 // wanted is one name set of 5.1: a certificate per live zone, and one for each host whose switch is on.
 type wanted struct {
-	kind  certcheck.Kind
-	zone  string
+	kind certcheck.Kind
+	zone string
+	// host is the site of a panel or admin set, the one the choice rule judges it by; names are all the names an order of it carries.
+	host  string
 	names []string
 	key   string // the alert key of 6.6
+	// beside is the panel host when the set is the claim page's, which is judged for its alerts and never ordered on its own: the
+	// panel's order carries its name.
+	beside string
 }
 
-func (w wanted) scope(d Domains) certcheck.Scope {
+func (w wanted) scope() certcheck.Scope {
 	if w.kind == certcheck.Wildcard {
 		return certcheck.Scope{Zones: []string{w.zone}}
 	}
-	return certcheck.Scope{Host: d.Host(w.kind)}
+	return certcheck.Scope{Host: w.host}
+}
+
+// touches says the row serves the site of the set: the zone's three names, or the host alone. An uploaded certificate that names the
+// panel host and not the claim host does not satisfy the panel's name set, and is still the one that serves the panel.
+func (w wanted) touches(r CertRow) bool {
+	if w.kind == certcheck.Wildcard {
+		return coversSet(r, w)
+	}
+	ch, err := certcheck.ParseChain([]byte(r.ChainPEM))
+	return err == nil && certcheck.CoversHost(ch[0].DNSNames, w.host)
 }
 
 // wantedSets lists the name sets. For orders only the hosts whose automatic switch is on are wanted; for the alerts of an
@@ -36,10 +52,14 @@ func wantedSets(d Domains, st Settings, forAlerts bool) []wanted {
 		out = append(out, wanted{kind: certcheck.Wildcard, zone: z, names: certcheck.ZoneNames(z), key: alertKey(certcheck.Wildcard, z, d)})
 	}
 	if d.PanelHost != "" && (forAlerts || st.AutoPanel) {
-		out = append(out, wanted{kind: certcheck.Panel, names: []string{d.PanelHost}, key: string(certcheck.Panel)})
+		out = append(out, wanted{kind: certcheck.Panel, host: d.PanelHost, names: certcheck.HostNames(certcheck.Panel, d.PanelHost), key: string(certcheck.Panel)})
+	}
+	if d.PanelHost != "" && forAlerts {
+		claim := certcheck.ClaimHost(d.PanelHost)
+		out = append(out, wanted{kind: certcheck.Panel, host: claim, names: []string{claim}, key: keyClaim, beside: d.PanelHost})
 	}
 	if d.AdminHost != "" && (forAlerts || st.AutoAdmin) {
-		out = append(out, wanted{kind: certcheck.Admin, names: []string{d.AdminHost}, key: string(certcheck.Admin)})
+		out = append(out, wanted{kind: certcheck.Admin, host: d.AdminHost, names: certcheck.HostNames(certcheck.Admin, d.AdminHost), key: string(certcheck.Admin)})
 	}
 	return out
 }
@@ -53,6 +73,10 @@ func renewalPoint(notBefore, notAfter time.Time, ari *time.Time) time.Time {
 	}
 	return p
 }
+
+// revocationsBack is how far back the planner and the class row read finished revocations: as far as the longest pause a
+// revocation ends (pausedUntil). With less, a pause that a revocation had lifted would come back when the request left the list.
+const revocationsBack = AfterIssuePause
 
 // revokedSet is the ids of the rows named in certificate_revocations and not done.
 func revokedSet(revs []Revocation) map[uuid.UUID]bool {
@@ -75,24 +99,34 @@ func choiceRows(rows []CertRow, kind certcheck.Kind, revoked map[uuid.UUID]bool)
 	return out
 }
 
-// due is the rule of 5.4: Choose finds nothing among the rows outside certificate_revocations that are before their renewal
-// point. So an uploaded row has its successor before it ends, and a fresh issued row beside a longer uploaded one is enough.
-func (i *Issuer) due(rows []CertRow, revoked map[uuid.UUID]bool, w wanted, d Domains, now time.Time) bool {
-	var cand []certcheck.Row
+// renewsAt is the rule of 5.4 read both ways: the set needs no order while the choice rule accepts a row outside
+// certificate_revocations that names every host of a panel or admin set and is before its renewal point, and at is the latest such
+// point, the time it needs one. So an uploaded
+// row has its successor before it ends, and a fresh issued row beside a longer uploaded one is enough.
+func (i *Issuer) renewsAt(rows []CertRow, revoked map[uuid.UUID]bool, w wanted, now time.Time) (at time.Time, ok bool) {
 	for _, r := range rows {
-		if r.Kind != w.kind || r.State != "active" || revoked[r.ID] {
+		if r.Kind != w.kind || r.State != "active" || revoked[r.ID] || (w.kind != certcheck.Wildcard && !coversSet(r, w)) {
 			continue
 		}
 		ch, err := certcheck.ParseChain([]byte(r.ChainPEM))
 		if err != nil {
 			continue
 		}
-		if !now.Before(renewalPoint(ch[0].NotBefore, ch[0].NotAfter, r.ARIStart)) {
+		point := renewalPoint(ch[0].NotBefore, ch[0].NotAfter, r.ARIStart)
+		if !now.Before(point) || !point.After(at) {
 			continue
 		}
-		cand = append(cand, certcheck.Row{ID: r.ID, State: "active", ChainPEM: r.ChainPEM})
+		one := []certcheck.Row{{ID: r.ID, State: "active", ChainPEM: r.ChainPEM}}
+		if _, _, pass := certcheck.Choose(one, w.kind, w.scope(), now, certcheck.Options{Roots: i.cfg.Roots}); pass {
+			at, ok = point, true
+		}
 	}
-	_, _, ok := certcheck.Choose(cand, w.kind, w.scope(d), now, certcheck.Options{Roots: i.cfg.Roots})
+	return at, ok
+}
+
+// due says the set needs an order now.
+func (i *Issuer) due(rows []CertRow, revoked map[uuid.UUID]bool, w wanted, now time.Time) bool {
+	_, ok := i.renewsAt(rows, revoked, w, now)
 	return !ok
 }
 
@@ -111,7 +145,7 @@ func (i *Issuer) plan(ctx context.Context, st Settings) error {
 	if err != nil {
 		return err
 	}
-	revs, err := i.cfg.Store.Revocations(ctx, now.Add(-RevokeRetry))
+	revs, err := i.cfg.Store.Revocations(ctx, now.Add(-revocationsBack))
 	if err != nil {
 		return err
 	}
@@ -125,6 +159,7 @@ func (i *Issuer) plan(ctx context.Context, st Settings) error {
 	}
 	revoked := revokedSet(revs)
 	var errs []error
+	errs = append(errs, i.closeGone(ctx, wantedSets(d, st, true)))
 	errs = append(errs, i.retireEnded(ctx, rows, d, now, revoked))
 	errs = append(errs, i.refreshARI(ctx, st, accounts, rows, now))
 	errs = append(errs, i.certAlerts(ctx, st, d, rows, revs, recent, now))
@@ -141,29 +176,10 @@ func (i *Issuer) makeOrders(ctx context.Context, st Settings, d Domains, rows []
 	var errs []error
 	for _, w := range wantedSets(d, st, false) {
 		mine := ordersOf(recent, w)
-		open, failedAt, issuedFailedAt := false, time.Time{}, time.Time{}
-		for _, o := range mine {
-			if o.State.Open() {
-				open = true
-			}
-			if o.State == OrderFailed && o.FinishedAt != nil && o.FinishedAt.After(failedAt) {
-				failedAt = *o.FinishedAt
-			}
-			// acme_result_invalid only comes after the CA has issued (order.go), so it is the code of a failure that cost
-			// a public certificate.
-			if o.State == OrderFailed && o.ErrorCode == CodeResultInvalid && o.FinishedAt != nil && o.FinishedAt.After(issuedFailedAt) {
-				issuedFailedAt = *o.FinishedAt
-			}
-		}
-		if open || !i.due(rows, revoked, w, d, now) {
+		if _, open := openOrder(mine); open || !i.due(rows, revoked, w, now) {
 			continue
 		}
-		if !failedAt.IsZero() && now.Sub(failedAt) < FailurePause && !revokedSince(rows, revs, w, failedAt) {
-			continue
-		}
-		// A failure after issuance is not retried by the clock: a persistent fault would issue two certificates every
-		// pause, and the CA's duplicate-certificate limit would lock the real renewal out (5.8).
-		if !issuedFailedAt.IsZero() && now.Sub(issuedFailedAt) < AfterIssuePause && !revokedSince(rows, revs, w, issuedFailedAt) {
+		if now.Before(pausedUntil(mine, rows, revs, w)) {
 			continue
 		}
 		purpose := PurposeIssue
@@ -179,6 +195,96 @@ func (i *Issuer) makeOrders(ctx context.Context, st Settings, d Domains, rows []
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// openOrder is the newest order of the list that has not ended.
+func openOrder(orders []Order) (Order, bool) {
+	for _, o := range orders {
+		if o.State.Open() {
+			return o, true
+		}
+	}
+	return Order{}, false
+}
+
+// pausedUntil is when the planner may next make an order for a set whose orders are mine, zero when nothing holds it back:
+// ReorderFloor after a done one, 6 hours after a failed one, far under the CA's limit of 5 failures an hour for one name, and AfterIssuePause after one that failed with
+// acme_result_invalid. That code only comes after the CA has issued (order.go), so it is a failure that cost a public certificate,
+// and a persistent fault retried by the clock would issue two certificates every pause until the CA's duplicate-certificate limit
+// locked the real renewal out (5.8). A row of the set that was revoked since ends each of these pauses.
+//
+// ReorderFloor holds only while the certificate of that done order is still in service. It is there for a certificate that is
+// due again at once; one that was retired, revoked or deleted is a different matter, and a floor over it would leave the set
+// with no public certificate for a day.
+func pausedUntil(mine []Order, rows []CertRow, revs []Revocation, w wanted) time.Time {
+	var doneAt, failedAt, issuedFailedAt time.Time
+	var doneCert *uuid.UUID
+	for _, o := range mine {
+		if o.State == OrderDone && o.FinishedAt != nil && o.FinishedAt.After(doneAt) {
+			doneAt, doneCert = *o.FinishedAt, o.CertID
+		}
+		if o.State != OrderFailed || o.FinishedAt == nil {
+			continue
+		}
+		if o.FinishedAt.After(failedAt) {
+			failedAt = *o.FinishedAt
+		}
+		if o.ErrorCode == CodeResultInvalid && o.FinishedAt.After(issuedFailedAt) {
+			issuedFailedAt = *o.FinishedAt
+		}
+	}
+	var until time.Time
+	hold := func(from time.Time, d time.Duration) {
+		if from.IsZero() || revokedSince(rows, revs, w, from) {
+			return
+		}
+		if end := from.Add(d); end.After(until) {
+			until = end
+		}
+	}
+	if inService(rows, revokedSet(revs), doneCert) {
+		hold(doneAt, ReorderFloor)
+	}
+	hold(failedAt, FailurePause)
+	hold(issuedFailedAt, AfterIssuePause)
+	return until
+}
+
+// inService says the row is there, active and not being revoked.
+func inService(rows []CertRow, revoked map[uuid.UUID]bool, id *uuid.UUID) bool {
+	if id == nil || revoked[*id] {
+		return false
+	}
+	for _, r := range rows {
+		if r.ID == *id {
+			return r.State == "active"
+		}
+	}
+	return false
+}
+
+// dueAtOnce says the set is due and the certificate of its newest done order, still in force, reached its renewal point within
+// ReorderFloor of being issued: the panel's clock or the CA's renewal window is wrong. Only a young order counts, because a CA
+// may move the window of an old certificate into the past to have it replaced, and that is an ordinary renewal. Young is twice
+// the floor, so the alert does not close and open again between the floor running out and the next order.
+func (i *Issuer) dueAtOnce(mine []Order, rows []CertRow, revoked map[uuid.UUID]bool, w wanted, now time.Time) bool {
+	var newest Order
+	for _, o := range mine {
+		if o.State == OrderDone && o.FinishedAt != nil && o.CertID != nil && (newest.FinishedAt == nil || o.FinishedAt.After(*newest.FinishedAt)) {
+			newest = o
+		}
+	}
+	if newest.FinishedAt == nil || now.Sub(*newest.FinishedAt) >= 2*ReorderFloor || !i.due(rows, revoked, w, now) {
+		return false
+	}
+	for _, r := range rows {
+		if r.ID != *newest.CertID || r.State != "active" || revoked[r.ID] {
+			continue
+		}
+		ch, err := certcheck.ParseChain([]byte(r.ChainPEM))
+		return err == nil && renewalPoint(ch[0].NotBefore, ch[0].NotAfter, r.ARIStart).Before(newest.FinishedAt.Add(ReorderFloor))
+	}
+	return false
 }
 
 // ordersOf are the orders of one set that are not tests: a test never stands in the way of a real order (3.2 item 2).
@@ -216,7 +322,7 @@ func revokedSince(rows []CertRow, revs []Revocation, w wanted, t time.Time) bool
 		byID[r.ID] = r
 	}
 	for _, rv := range revs {
-		if r, ok := byID[rv.CertID]; ok && r.Kind == w.kind && rv.CreatedAt.After(t) && coversSet(r, w) {
+		if r, ok := byID[rv.CertID]; ok && r.Kind == w.kind && rv.CreatedAt.After(t) && w.touches(r) {
 			return true
 		}
 	}
@@ -267,8 +373,8 @@ func (i *Issuer) successorCovers(r CertRow, end time.Time, rows []CertRow, revok
 				scopes = append(scopes, certcheck.Scope{Zones: []string{z}})
 			}
 		}
-	} else if h := d.Host(r.Kind); h != "" && certcheck.CoversHost(names, h) {
-		scopes = append(scopes, certcheck.Scope{Host: h})
+	} else {
+		scopes = hostScopes(r.Kind, names, d)
 	}
 	if len(scopes) == 0 {
 		return true // belongs to no zone or host of domain_settings
@@ -282,9 +388,28 @@ func (i *Issuer) successorCovers(r CertRow, end time.Time, rows []CertRow, revok
 	return true
 }
 
+// hostScopes are the sites of a panel or admin certificate that the leaf's names cover: what a later row has to serve before it
+// stands in for this one. For the panel kind that is the claim host too.
+func hostScopes(kind certcheck.Kind, names []string, d Domains) []certcheck.Scope {
+	h := d.Host(kind)
+	if h == "" {
+		return nil
+	}
+	var out []certcheck.Scope
+	for _, n := range certcheck.HostNames(kind, h) {
+		if certcheck.CoversHost(names, n) {
+			out = append(out, certcheck.Scope{Host: n})
+		}
+	}
+	return out
+}
+
 // refreshARI reads the renewal information of the active issued rows once a day (5.4). It needs the account of the row's CA to
 // be ready, and a CA with no ARI changes nothing.
 func (i *Issuer) refreshARI(ctx context.Context, st Settings, accounts []Account, rows []CertRow, now time.Time) error {
+	if !st.Enabled {
+		return nil // with the switch off no CA is asked anything no person asked for (5.10 item 5)
+	}
 	var errs []error
 	for _, r := range rows {
 		if r.State != "active" || r.Source != SourceIssued || r.ACMECA == "" {
@@ -336,43 +461,59 @@ func (i *Issuer) certAlerts(ctx context.Context, st Settings, d Domains, rows []
 	}
 	closeAlert := func(kind, key string) { errs = append(errs, i.cfg.Store.Close(ctx, kind, key)) }
 
+	// The sets that are ordered for: only those can be ordered again and again.
+	ordered := map[string]bool{}
+	if st.Enabled {
+		for _, w := range wantedSets(d, st, false) {
+			ordered[w.key+" "+w.zone] = true
+		}
+	}
+
 	for _, w := range wantedSets(d, st, true) {
-		chosen, res, ok := certcheck.Choose(choiceRows(rows, w.kind, revoked), w.kind, w.scope(d), now, certcheck.Options{Roots: i.cfg.Roots})
-		switch {
-		case !ok:
+		level, row, picked := i.expiryOf(rows, revoked, w, now)
+		version := ""
+		if row != uuid.Nil {
+			version = row.String()
+		}
+		switch level {
+		case expiryCritical:
+			raise("critical", AlertCritical, w.key, version, "")
+			closeAlert(AlertExpiring, w.key)
+		case expiryNear:
+			raise("warning", AlertExpiring, w.key, version, "")
+			closeAlert(AlertCritical, w.key)
+		default:
 			closeAlert(AlertExpiring, w.key)
 			closeAlert(AlertCritical, w.key)
+		}
+		switch {
+		case !picked:
 			closeAlert(AlertApplyLate, w.key)
-		default:
-			life, left := res.NotAfter.Sub(res.NotBefore), res.NotAfter.Sub(now)
+		case w.kind != certcheck.Wildcard:
+			applied := d.AppliedPanelCert
 			switch {
-			case left <= life/6:
-				raise("critical", AlertCritical, w.key, chosen.ID.String(), "")
-				closeAlert(AlertExpiring, w.key)
-			case left <= life/3:
-				raise("warning", AlertExpiring, w.key, chosen.ID.String(), "")
-				closeAlert(AlertCritical, w.key)
-			default:
-				closeAlert(AlertExpiring, w.key)
-				closeAlert(AlertCritical, w.key)
+			case w.beside != "":
+				applied = d.AppliedClaimCert
+			case w.kind == certcheck.Admin:
+				applied = d.AppliedAdminCert
 			}
-			if w.kind != certcheck.Wildcard {
-				applied := d.AppliedPanelCert
-				if w.kind == certcheck.Admin {
-					applied = d.AppliedAdminCert
-				}
-				if (applied == nil || *applied != chosen.ID) && now.Sub(createdOf(rows, chosen.ID)) > ApplyLate {
-					raise("warning", AlertApplyLate, w.key, chosen.ID.String(), "")
-				} else {
-					closeAlert(AlertApplyLate, w.key)
-				}
+			if (applied == nil || *applied != row) && now.Sub(createdOf(rows, row)) > ApplyLate {
+				raise("warning", AlertApplyLate, w.key, row.String(), "")
+			} else {
+				closeAlert(AlertApplyLate, w.key)
 			}
+		}
+		if w.beside != "" {
+			continue // no order is made for the claim host alone, so the order alerts are the panel set's
 		}
 		mine := ordersOf(recent, w)
 		// A failure after the CA issued is raised at once: it holds the set for a week (AfterIssuePause), so waiting a day
 		// for the alert would hide a fault the operator has to fix.
+		// So is a certificate that is due again as soon as it is issued (ReorderFloor): it needs a person as much.
 		if t, code, failing := failingSince(mine); failing && (now.Sub(t) >= RenewFailedAfter || code == CodeResultInvalid) {
 			raise("warning", AlertRenewFailed, w.key, "", code)
+		} else if ordered[w.key+" "+w.zone] && i.dueAtOnce(mine, rows, revoked, w, now) {
+			raise("warning", AlertRenewFailed, w.key, "", "")
 		} else {
 			closeAlert(AlertRenewFailed, w.key)
 		}
@@ -387,6 +528,110 @@ func (i *Issuer) certAlerts(ctx context.Context, st Settings, d Domains, rows []
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// expiry is how near a name set is to having no valid certificate.
+type expiry uint8
+
+const (
+	expiryFine expiry = iota
+	expiryNear
+	expiryCritical
+)
+
+// expiryOf judges one set, for its alerts and for the class row alike (5.4, 5.10 items 6 and 7): a third of the chosen row's
+// lifetime left is near, a sixth is critical. picked says the choice rule found a row, and row is it. With none, the level is
+// critical while an ended row of the set has not been replaced, and row is that one: the alert must not end at the moment the
+// certificate does, and Choose picks nothing from then on.
+//
+// The claim page's set speaks only where it differs from the panel's: one row for both hosts is the panel set's to report. With a
+// row for the panel host and none for the claim host it is critical with no row, since every claim link press then fails on TLS and
+// no other alert says so.
+func (i *Issuer) expiryOf(rows []CertRow, revoked map[uuid.UUID]bool, w wanted, now time.Time) (level expiry, row uuid.UUID, picked bool) {
+	cand := choiceRows(rows, w.kind, revoked)
+	chosen, res, ok := certcheck.Choose(cand, w.kind, w.scope(), now, certcheck.Options{Roots: i.cfg.Roots})
+	var panel certcheck.Row
+	served := false
+	if w.beside != "" {
+		panel, _, served = certcheck.Choose(cand, w.kind, certcheck.Scope{Host: w.beside}, now, certcheck.Options{Roots: i.cfg.Roots})
+	}
+	if !ok {
+		if ended, is := endedRow(rows, revoked, w, now); is {
+			return expiryCritical, ended, false
+		}
+		if served {
+			return expiryCritical, uuid.Nil, false
+		}
+		return expiryFine, uuid.Nil, false
+	}
+	if served && panel.ID == chosen.ID {
+		return expiryFine, uuid.Nil, false
+	}
+	life, left := res.NotAfter.Sub(res.NotBefore), res.NotAfter.Sub(now)
+	switch {
+	case left <= life/6:
+		return expiryCritical, chosen.ID, true
+	case left <= life/3:
+		return expiryNear, chosen.ID, true
+	}
+	return expiryFine, chosen.ID, true
+}
+
+// endedRow is the ended row of a set that nothing has replaced: active, not being revoked, serving the set's site and past
+// its not_after. The newest end wins, so the alert names the row the owner would look at.
+func endedRow(rows []CertRow, revoked map[uuid.UUID]bool, w wanted, now time.Time) (uuid.UUID, bool) {
+	var best uuid.UUID
+	var end time.Time
+	for _, r := range rows {
+		if r.Kind != w.kind || r.State != "active" || revoked[r.ID] {
+			continue
+		}
+		ch, err := certcheck.ParseChain([]byte(r.ChainPEM))
+		if err != nil || now.Before(ch[0].NotAfter) || !w.touches(r) {
+			continue
+		}
+		if ch[0].NotAfter.After(end) {
+			best, end = r.ID, ch[0].NotAfter
+		}
+	}
+	return best, !end.IsZero()
+}
+
+// alertKeys are the keys a name set can have (6.6).
+func alertKeys() []string {
+	return []string{string(certcheck.Wildcard), keyWildcardPrev, string(certcheck.Panel), keyClaim, string(certcheck.Admin)}
+}
+
+// closeGone closes the alerts of a key that no name set has: wildcard_prev after a transition, a host that was cleared
+// (5.10 item 6). Nothing else would close them, because every other close is made for a set. It runs at the start of a run
+// and when the list of such keys changes; a close that fails leaves it to run again.
+func (i *Issuer) closeGone(ctx context.Context, sets []wanted) error {
+	live := map[string]bool{}
+	for _, w := range sets {
+		live[w.key] = true
+	}
+	var gone []string
+	for _, k := range alertKeys() {
+		if !live[k] {
+			gone = append(gone, k)
+		}
+	}
+	sig := strings.Join(gone, ",")
+	if i.goneClosed && sig == i.gone {
+		return nil
+	}
+	var errs []error
+	for _, k := range gone {
+		// cert_revoke_pending is not here: processRevocations closes it for every key that has nothing pending.
+		for _, kind := range []string{AlertExpiring, AlertCritical, AlertApplyLate, AlertRenewFailed, AlertWaitingNode, AlertCAAMissing} {
+			errs = append(errs, i.cfg.Store.Close(ctx, kind, k))
+		}
+	}
+	err := errors.Join(errs...)
+	if err == nil {
+		i.goneClosed, i.gone = true, sig
+	}
+	return err
 }
 
 func createdOf(rows []CertRow, id uuid.UUID) time.Time {

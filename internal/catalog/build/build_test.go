@@ -439,6 +439,32 @@ func TestFiltersDropByTheRulesOfSection64(t *testing.T) {
 	}
 }
 
+// A pattern is registered again when the list holds it or its registrable name, and what is reported is the pattern (7 item 6); a row of the
+// never-proxied list is matched the same way. Mutations: the registrable name is not watched or not matched (nothing but the exact pattern);
+// every parent is watched, the suffix included (the list's co.uk flags brand.co.uk); a sibling counts (cdn.sibling.example); the listed name is
+// reported in place of the pattern.
+func TestAHitOfTheRegistrableNameIsAHitOfThePattern(t *testing.T) {
+	services := []Service{{Service: check.Service{Domains: []check.Domain{{Pattern: "cdn.brand.example"}, {Pattern: "cdn.sibling.example"}, {Pattern: "brand.co.uk"}, {Pattern: "plain.example"}}}}}
+	rows := []check.Row{{Pattern: "img.bank.example"}, {Pattern: "other.example"}}
+	watch := check.NewSet()
+	for _, d := range services[0].Domains {
+		watchPattern(watch, d.Pattern)
+	}
+	for _, r := range rows {
+		watchPattern(watch, r.Pattern)
+	}
+	var found []string
+	for _, listed := range []string{"brand.example", "www.sibling.example", "co.uk", "plain.example", "bank.example"} {
+		if watch.Has(listed) {
+			found = append(found, listed)
+		}
+	}
+	got := splitRegistered(found, services, rows)
+	if !slices.Equal(got.Services, []string{"cdn.brand.example", "plain.example"}) || !slices.Equal(got.Rows, []string{"img.bank.example"}) {
+		t.Errorf("registered again: services %v rows %v", got.Services, got.Rows)
+	}
+}
+
 func TestNewDomainsIsEmptiedByItsRetention(t *testing.T) {
 	reg, _ := source.Load()
 	b := parsedBase(t)

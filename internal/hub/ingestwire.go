@@ -42,6 +42,13 @@ func (d *IngestDeps) spoolKeys() (cur, prev, pub []byte, err error) {
 	return cur, prev, pub, nil
 }
 
+// viewReady says the log view holds a membership. Before that, on a hub that waits for the log of a restore (p4-nodes 5.5), the pair
+// rule refuses every node, so what nodes send is kept unjudged or left with them.
+func (h *Hub) viewReady() bool {
+	_, _, found := h.view.Membership()
+	return found
+}
+
 // buildIngest makes the analytics ingest from the deps, on the ingest pool, with the log view as the pair rule and the levels.
 func (h *Hub) buildIngest(d Deps, cur, prev []byte) (*hubingest.Ingest, error) {
 	if h.view == nil {
@@ -49,7 +56,7 @@ func (h *Hub) buildIngest(d Deps, cur, prev []byte) (*hubingest.Ingest, error) {
 	}
 	return hubingest.New(hubingest.Config{
 		Dir: d.Ingest.Dir, SpoolKey: cur, SpoolKeyPrev: prev, Sink: d.Ingest.Sink, DB: d.Stores.Ingest,
-		Maps: hubingest.NewHolder(hubingest.StoreSource(d.Stores.Ingest, d.Now), d.Now), View: h.view, Now: d.Now, Log: d.Log,
+		Maps: hubingest.NewHolder(hubingest.StoreSource(d.Stores.Ingest, d.Now), d.Now), View: h.view, Ready: h.viewReady, Now: d.Now, Log: d.Log,
 		Raise: h.raise, Resolve: h.resolve, LogsQuota: d.Ingest.LogsQuota, CountersQuota: d.Ingest.CountersQuota,
 	})
 }

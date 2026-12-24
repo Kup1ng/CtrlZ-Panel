@@ -26,7 +26,7 @@ export type AppleLink = components["schemas"]["AppleLink"];
 export const RESOLVER_PROTOCOLS = ["plain", "doh", "doh3", "dot", "doq"] as const satisfies readonly ResolverView["protocols"][number][];
 
 /** The ids of the registry of generators (spec p3 8.2). An id not in it is 404. */
-export const GENERATOR_IDS = ["windows-doh", "firefox-policy", "chromium-policy", "android-private-dns", "address-list"] as const;
+export const GENERATOR_IDS = ["windows-doh", "firefox-policy", "chromium-policy", "android-private-dns", "address-list", "linux-dot", "linux-doh"] as const;
 export type GeneratorId = (typeof GENERATOR_IDS)[number];
 
 /** `ready` is false while the zone or the pair is missing: nothing is generated, and the routes that generate answer 409 `setup_unavailable`. */

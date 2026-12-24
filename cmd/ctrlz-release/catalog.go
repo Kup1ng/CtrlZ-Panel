@@ -20,10 +20,14 @@ import (
 type deps struct {
 	registry func() (*source.Registry, error)
 	getter   func(reg *source.Registry) (fetch.Getter, error)
+	// inActions says the process runs in a GitHub Actions job, the one place `catalog r1` may download. Nil says it does not.
+	inActions func() bool
 }
 
 // realDeps is a function and not a package variable, so that nothing can swap the build machine's registry or getter at run time.
-func realDeps() deps { return deps{registry: source.Load, getter: realGetter} }
+func realDeps() deps {
+	return deps{registry: source.Load, getter: realGetter, inActions: func() bool { return os.Getenv("GITHUB_ACTIONS") == "true" }}
+}
 
 // realGetter is the panel's own fetch client (p6-ops 6.5) with the hosts of the registry, so the build machine asks the same hosts under the
 // same rules as the worker does: HTTPS on 443, a public address, a redirect inside the list, a size cap, and a Date header within an hour of
@@ -43,20 +47,24 @@ func classOf(kind string) (source.Class, bool) {
 	return "", false
 }
 
-// cmdCatalog is `catalog fetch` and `catalog check` (p6-catalog 13).
+// cmdCatalog is `catalog fetch` and `catalog check` (p6-catalog 13), and the real data run `catalog r1` (17.7).
 func cmdCatalog(ctx context.Context, args []string, out io.Writer, now time.Time, d deps) error {
 	if len(args) == 0 {
-		return errors.New("usage: catalog fetch|check ...")
+		return errors.New("usage: catalog fetch|check|r1|r1-pin ...")
 	}
 	switch args[0] {
 	case "fetch":
 		return catalogFetch(ctx, args[1:], out, now, d)
 	case "check":
 		return catalogCheck(args[1:], out, now, d)
+	case "r1":
+		return catalogR1(ctx, args[1:], out, now, d)
+	case "r1-pin":
+		return catalogR1Pin(args[1:], out, d)
 	case "fixture":
 		return catalogFixture(ctx, args[1:], out, now)
 	}
-	return errors.New("usage: catalog fetch|check ...")
+	return errors.New("usage: catalog fetch|check|r1|r1-pin ...")
 }
 
 func catalogFetch(ctx context.Context, args []string, out io.Writer, now time.Time, d deps) error {

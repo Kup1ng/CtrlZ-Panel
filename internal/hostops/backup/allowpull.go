@@ -6,16 +6,18 @@ import (
 	"path/filepath"
 )
 
-// Where the pull account's pieces are on the server (9.5). The account's home holds the ack file the gate writes; the gate script and
-// authorized_keys belong to root, so the account cannot change the command that its key is limited to.
+// Where the pull account's pieces are on the server (9.5). The account's home, the gate script and authorized_keys belong to root, so
+// the account cannot change the command that its key is limited to: in a home of its own it could move `.ssh` aside and write another.
+// The one directory it owns is state/, where the gate writes the ack file. The verb pull-account of host-backup.sh makes them.
 const (
 	DefaultPullHome = "/var/lib/ctrlz-pull"
+	DefaultPullAck  = DefaultPullHome + "/state/ack"
 	DefaultGate     = "/usr/local/lib/ctrlz/pull-gate.sh"
 )
 
 // AllowPullOptions are the inputs of `backup allow-pull --from ADDRESS --key FILE`.
 type AllowPullOptions struct {
-	Home string // the home of ctrlz-pull; it must exist, since the account is made by the install
+	Home string // the home of ctrlz-pull; it must exist, since PullAccount makes it
 	Gate string // where the gate script is put
 	From string // the address (or prefix) the off-site machine connects from
 	Key  string // the text of its public key
@@ -36,17 +38,33 @@ func AllowPull(o AllowPullOptions) error {
 		return err
 	}
 	if st, err := os.Stat(o.Home); err != nil || !st.IsDir() {
-		return errors.New("backup: the home of the account ctrlz-pull does not exist; the install makes the account")
+		return errors.New("backup: the home of the account ctrlz-pull does not exist; the account is not made")
 	}
-	if err := os.MkdirAll(filepath.Dir(o.Gate), 0o755); err != nil {
+	// The account runs the gate and sshd reads authorized_keys as the account, so each mode is set and not left to the umask of
+	// whoever made the directory or runs this.
+	if err := openDir(filepath.Dir(o.Gate)); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(o.Gate, PullGateScript(), 0o755); err != nil {
+	if err := writeReadable(o.Gate, PullGateScript(), 0o755); err != nil {
 		return err
 	}
 	ssh := filepath.Join(o.Home, ".ssh")
-	if err := os.MkdirAll(ssh, 0o755); err != nil {
+	if err := openDir(ssh); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(ssh, "authorized_keys"), []byte(line+"\n"), 0o644)
+	return writeReadable(filepath.Join(ssh, "authorized_keys"), []byte(line+"\n"), 0o644)
+}
+
+func openDir(p string) error {
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(p, 0o755)
+}
+
+func writeReadable(p string, data []byte, mode os.FileMode) error {
+	if err := writeFileAtomic(p, data, mode); err != nil {
+		return err
+	}
+	return os.Chmod(p, mode)
 }

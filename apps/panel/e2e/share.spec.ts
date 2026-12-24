@@ -1,3 +1,6 @@
+import {readFileSync} from "node:fs";
+import path from "node:path";
+
 import type {ScreenState} from "@ctrlz/api-client/testing/screenMock.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
@@ -14,6 +17,10 @@ import {DEAD_SHARE_LINK, VALID_SHARE_LINK, setupText} from "./setup-support.ts";
 test.beforeEach(({guard}) => guard.allowConsole(/status of (404|409|429|500|503)/));
 
 const STATUS_404 = {status: 404, body: {code: "not_found", message: "not found", request_id: "r-1"}};
+
+type Versions = {versions: {name: string; steps: {title: string}[]}[]};
+const guide = (lang: string, id: string): Versions =>
+  JSON.parse(readFileSync(path.join(__dirname, "../../../packages/ui/src/setup/content", lang, `${id}.json`), "utf8")) as Versions;
 
 for (const {lang, dir} of LANGS) {
   test.describe(`share page, ${lang} (${dir})`, () => {
@@ -163,6 +170,51 @@ for (const {lang, dir} of LANGS) {
       await menu.getByRole("menuitemradio", {name: lang === "fa" ? "تیره" : "Dark"}).click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       expect(mock.count("POST /public/share")).toBe(1);
+    });
+
+    // T-402: a visitor of a setup link installs the same root certificate the owner would, and is told the same. Catches: the flag of the share
+    // view not handed to the builder of the share page.
+    test("a private root is said on the share page too", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      mock.screens.resolver = {...mock.screens.resolver, private_root: true};
+      await page.goto(sharePath(lang, VALID_SHARE_LINK));
+      await page.getByTestId("configure-home").getByText(S("configure.entries.automatic.title"), {exact: true}).click();
+      await page.getByTestId("platform-list").locator('[data-platform="ios"]').click();
+      await expect(page.getByTestId("apple-root")).toContainText("Certificate Trust Settings");
+      expect(mock.count("POST /public/share/apple-profile")).toBe(0);
+    });
+
+    // Catches: the script and its setup code offered to the visitor of a link, who has no session for the generators.
+    test("T-367: a link offers no Linux script, and Manual Setup keeps the Linux steps", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      await page.goto(sharePath(lang, VALID_SHARE_LINK));
+      await page.getByTestId("configure-home").getByText(S("configure.entries.automatic.title"), {exact: true}).click();
+      await expect(page.getByTestId("platform-list").locator('[data-platform="ios"]')).toHaveCount(1);
+      await expect(page.getByTestId("platform-list").locator('[data-platform="linux"]')).toHaveCount(0);
+      await page.getByTestId("configure-back").click();
+      await page.getByTestId("configure-home").getByText(S("configure.entries.manual.title"), {exact: true}).click();
+      await page.getByTestId("platform-list").locator('[data-platform="linux"]').click();
+      await expect(page.getByTestId("wizard")).toBeVisible();
+      await expect(page.getByTestId("linux-script")).toHaveCount(0);
+      expect(mock.calls.filter((c) => c.path.includes("/generators"))).toEqual([]);
+    });
+
+    // A link has no session, so a version whose automatic setup is a generator has none here: the older Apple TV, reached from the Automatic
+    // list by the version picker. Catches: that place drawn as a heading over nothing, or with a generator asked for without a session.
+    test("T-241: a version a link has no automatic setup for says why, and its steps still open", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      const older = guide(lang, "apple-tv").versions[1]!;
+      await page.goto(sharePath(lang, VALID_SHARE_LINK));
+      await page.getByTestId("configure-home").getByText(S("configure.entries.automatic.title"), {exact: true}).click();
+      await page.getByTestId("platform-list").locator('[data-platform="apple-tv"]').click();
+      await expect(page.getByRole("button", {name: S("apple.create")})).toBeVisible();
+      await page.getByRole("radio", {name: older.name}).click();
+      const automatic = page.getByTestId("automatic");
+      await expect(automatic).toContainText(S("configure.noAutomatic"));
+      await expect(page.getByRole("button", {name: S("apple.create")})).toHaveCount(0);
+      await automatic.getByRole("button", {name: S("configure.startGuide")}).click();
+      await expect(page.getByTestId("wizard")).toContainText(older.steps[0]!.title);
+      expect(mock.calls.filter((c) => c.path.includes("/generators"))).toEqual([]);
     });
 
     test("T-244: the Apple profile of the link is asked with the link in the body and nothing else of the account", async ({page, context, baseURL}) => {

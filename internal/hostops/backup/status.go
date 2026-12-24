@@ -49,7 +49,7 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 	st.VerifyAt, st.VerifyOK = chk.VerifyAt, chk.VerifyOK
 	st.AuditOK, st.HeadUnsigned = chk.AuditOK, chk.HeadUnsigned
 	if wal != nil {
-		st.Conflicts = len(wal.Conflicts)
+		st.Conflicts = len(wal.Conflicts) + len(wal.Oversize)
 		st.OldestWaitingAt = wal.OldestWaitingAt
 		st.Waiting = wal.Waiting
 	} else {
@@ -75,8 +75,11 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 	}
 	// One rule for the minute run, the lock and this row (P7B6-r2-2): a placeholder in finished_at keeps the restore open here as there.
 	st.RestoreOpen = e.restoreOpen()
+	// A `backup init` that stopped half way leaves recipients.txt with no key and no repository: nothing can be backed up, so the row
+	// names no recipient, which is what keeps backup_no_recipient raised.
+	never := !st.RestoreOpen && e.NeverInitialised()
 	rc, err := e.loadRecipients()
-	if err == nil {
+	if err == nil && !never {
 		st.Initialised = true
 		st.RecipientHash = rc.Hash
 		st.Recipients = []string{seal.Fingerprint(rc.Hash)}
@@ -87,19 +90,24 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 			}
 		}
 	}
+	failed := func() {
+		f := false
+		st.VerifyOK, st.VerifyAt = &f, tm(e.Now())
+	}
 	keys, kerr := e.LocalKeys()
 	if kerr != nil {
-		// No key, no catalog: the repository is not initialised, and the row says so.
-		st.Initialised = false
+		// No key and no catalog: `backup init` never ran, and the row says so. A repository that holds a catalog and has no key that reads
+		// is not a new one: it can take no more lines, so it is a failed check. An open restore is in that state for a while by design.
+		if never || st.RestoreOpen {
+			st.Initialised = false
+		} else {
+			failed()
+		}
 		return st, nil
 	}
 	// The key is there, so `backup init` ran. A catalog that cannot be read, or that has no line a good while after init (the first minute
 	// run writes one), is a repository that lost what it held: it is a failed check and not a row with nothing to say, which would close
 	// backup_verify_failed and the window alerts behind it (P7B6-r1-19). The first minutes after init are an empty catalog and no fault.
-	failed := func() {
-		f := false
-		st.VerifyOK, st.VerifyAt = &f, tm(e.Now())
-	}
 	files, ferr := catalog.ReadFiles(e.Paths.Repo)
 	if ferr != nil {
 		failed()

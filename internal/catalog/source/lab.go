@@ -58,7 +58,7 @@ func LabLicence() []byte {
 // Lab returns the registry of a lab build: the embedded registry with the fixture sources announced and pointed at LabHost. It starts from
 // LoadEmbedded and not from Load, which answers with this registry in a lab build.
 //
-// What it changes of a source that is online and is not hagezi-nrd: every URL, the checksum URL and the licence URL (to LabHost, keeping the
+// hagezi-nrd is left unannounced, with the registry's own URLs. What it changes of every other source that is online: every URL, the checksum URL and the licence URL (to LabHost, keeping the
 // name of the file, which the checksum rule and the GeoIP month placeholder need), `announced`, `licence_sha256` (of LabLicence), and the
 // lowest count the first revision must have (1, because a fixture holds a dozen names and not the thousands of a list; the highest stays).
 // Its cuts follow their parent. Nothing else changes: formats, headers, limits and modes are the product's own, so the importer judges a
@@ -68,11 +68,23 @@ func Lab() (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return overlay(r)
+}
+
+// overlay turns r, which it changes, into the lab registry. It is apart from Lab so that a test can give it a registry that is already
+// announced, a state the shipped file reaches later.
+func overlay(r *Registry) (*Registry, error) {
 	sum := sha256.Sum256(LabLicence())
 	hash := hex.EncodeToString(sum[:])
 	for i := range r.sources {
 		s := &r.sources[i]
-		if s.Cut != nil || !s.Online() || s.ID == labLeft {
+		if s.ID == labLeft {
+			// Whatever the file says of it: once the shipped registry announces it, a lab that kept that would fetch its four files
+			// from fixtures that hold one and the same names, which the importer refuses as an overlap.
+			s.Announced, s.LicenceSHA256 = "", ""
+			continue
+		}
+		if s.Cut != nil || !s.Online() {
 			continue
 		}
 		for j, u := range s.URLs {

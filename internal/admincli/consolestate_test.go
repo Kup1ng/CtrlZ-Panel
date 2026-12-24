@@ -499,6 +499,54 @@ func TestEveryCommandThatClearsTheThrottleReportsAndAuditsEachStore(t *testing.T
 	}
 }
 
+// A run of `unlock` can be killed anywhere (the host's script removes the container on a Ctrl-C), so its row is committed before the
+// first scope is cleared and no clear is without one. The Valkey step runs after the database scopes are cleared: a kill there is
+// the cut run, and the row must be in the chain by then. A row that cannot be written stops the command before it clears anything.
+// Mutations caught: the before_clear row left out or written after the clear (both cases), and its error ignored (the second case).
+func TestUnlockRecordsItsStartBeforeItClearsAnything(t *testing.T) {
+	const started = `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'admin.unlock_cli' AND params = '{"via":"cli","database_cleared":false,"valkey_cleared":false,"before_clear":true}'::jsonb`
+
+	t.Run("the row is there when the scopes are cleared", func(t *testing.T) {
+		r := newRig(t)
+		r.readyAdmin()
+		r.lockLogin("root")
+		rowsThen := -1
+		r.clearRateLimits = func(context.Context) error { rowsThen = r.count(started); return nil }
+		if code := r.run("unlock", "--user", "root"); code != 0 {
+			t.Fatalf("exit %d: %q", code, r.errb.String())
+		}
+		if rowsThen != 1 {
+			t.Errorf("%d before_clear rows at the Valkey step: a run killed there leaves a cleared throttle and no record", rowsThen)
+		}
+	})
+
+	t.Run("no row, no clear", func(t *testing.T) {
+		r := newRig(t)
+		r.readyAdmin()
+		svc := r.lockLogin("root")
+		cleared := false
+		r.clearRateLimits = func(context.Context) error { cleared = true; return nil }
+		r.env.Exec(t, `CREATE FUNCTION ctrlz.test_fail_unlock_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.action = 'admin.unlock_cli' THEN RAISE EXCEPTION 'planted fault'; END IF; RETURN NEW; END $$`)
+		r.env.Exec(t, `CREATE TRIGGER test_fail_unlock_audit BEFORE INSERT ON ctrlz.audit_log
+		  FOR EACH ROW EXECUTE FUNCTION ctrlz.test_fail_unlock_audit()`)
+		if code := r.run("unlock", "--user", "root"); code != 1 {
+			t.Fatalf("exit %d, want 1: %q", code, r.errb.String())
+		}
+		if cleared {
+			t.Error("the request limits were cleared with no record")
+		}
+		for name, hit := range r.lockedKeys(svc, "root") {
+			if hit() == nil {
+				t.Errorf("%s was cleared with no record", name)
+			}
+		}
+		if strings.Contains(r.errb.String()+r.out.String(), "planted fault") {
+			t.Errorf("the database error text reached the operator: %q", r.errb.String())
+		}
+	})
+}
+
 // TestAResetWritesItsPasswordBeforeItClearsAnything is admin-r10-2. The reset commits, and from then on
 // the old password is dead and every session is revoked, so the new one-time password is the one thing
 // that must reach the file before anything else can stall or be killed: the clear that follows runs

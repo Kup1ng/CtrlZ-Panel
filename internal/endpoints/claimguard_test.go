@@ -357,3 +357,104 @@ func TestAdminRangeActsForTheTenantOfTheTransaction(t *testing.T) {
 		t.Errorf("the control changed %+v from %+v, want one more outbox row of A and nothing of B", after, before)
 	}
 }
+
+// TestARangeOfADeletingAccountDoesNotKeepAPressOut is the P3 gate's T-402-claims-1 (migration 0203): a range support made for A stays
+// active until A is purged, and until then it answered `unavailable` to everybody else on that network. While A lives B is refused, and
+// once A is deleting B's press moves the address, A's range is released and A's nodes are told. A's notice names the range that is gone
+// and not B's address, which a deletion that is undone would otherwise let A read. Mutations: 0130's body run again (B is refused for
+// good), the status test dropped from the branch (the first press of B would take a living account's range), the moved notice written
+// with the presser's address (the notice of the range is missing, or A's rows hold B's address).
+func TestARangeOfADeletingAccountDoesNotKeepAPressOut(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	_, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	bEp, bLink := f.plain(t, f.B.Tenant, f.B.Profile, "office")
+	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 20 WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant)
+	if _, err := f.press(t, aLink, "93.184.250.7"); err != nil {
+		t.Fatal(err)
+	}
+	var aEp uuid.UUID
+	f.scan(t, `SELECT endpoint_id FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '93.184.250.7/32'`, []any{f.A.Tenant}, &aEp)
+	if out := f.adminRange(t, aEp, "93.184.250.0/24"); out != "active" {
+		t.Fatalf("the range was not made: %s", out)
+	}
+	_, err := f.press(t, bLink, "93.184.250.9")
+	if refusal(t, err).Kind != endpoints.KindIPUnavailable {
+		t.Fatalf("a press into a living account's range: %v, want ip_unavailable", err)
+	}
+
+	f.exec(t, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, f.A.Tenant)
+	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
+	out, err := f.press(t, bLink, "93.184.250.9")
+	if err != nil || out.Outcome != "linked" {
+		t.Fatalf("a press into a deleting account's range: %+v, %v, want linked", out, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '93.184.250.0/24' AND state = 'released'`, f.A.Tenant); n != 1 {
+		t.Errorf("A's range was not released: %d", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND endpoint_id = $2 AND cidr = '93.184.250.9/32' AND state = 'active'`, f.B.Tenant, bEp.ID); n != 1 {
+		t.Errorf("B holds %d claims of the address, want one", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, f.A.Tenant); n != 1 {
+		t.Errorf("%d marks for A, want one: its nodes keep serving the range", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'claim_range_released' AND params ->> 'cidr' = '93.184.250.0/24'`, f.A.Tenant); n != 1 {
+		t.Errorf("%d notices of the released range, want one", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND (kind = 'ip_claim_moved' OR params::text LIKE '%93.184.250.9%')`, f.A.Tenant); n != 0 {
+		t.Errorf("%d notices of A hold B's address or say one address moved, want none", n)
+	}
+}
+
+// TestARangeOfSupportPassesTheClaimsOfADeletingAccount is migration 0205 (S41-1-1): a press moves one address of a deleting account, so
+// its other addresses must not keep the new holder's range out until the purge. A holds .10 and .11 and B has pressed from .10. While A
+// lives the range is refused for B; a suspended claim of A refuses it even once A is deleting; then B's range is made, .11 is released as
+// displaced and A's nodes are told. Mutations: 0176's body run again (the range is unavailable for good), the status test dropped (the
+// living account's address is released), 'suspended' released with 'active' (the suspended case answers active), the outbox insert
+// dropped (A's nodes keep serving .11).
+func TestARangeOfSupportPassesTheClaimsOfADeletingAccount(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	_, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	bEp, bLink := f.plain(t, f.B.Tenant, f.B.Profile, "office")
+	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 20 WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant)
+	for _, p := range []struct{ link, addr string }{{aLink, "93.184.250.10"}, {aLink, "93.184.250.11"}, {bLink, "93.184.250.10"}, {aLink, "93.184.250.12"}} {
+		if out, err := f.press(t, p.link, p.addr); err != nil || out.Outcome != "linked" {
+			t.Fatalf("press from %s: %+v %v", p.addr, out, err)
+		}
+	}
+	held := func(addr, state string) int {
+		return f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = $2::cidr AND state = $3`, f.A.Tenant, addr, state)
+	}
+	refused := func(what string) {
+		t.Helper()
+		if got := f.adminRange(t, bEp.ID, "93.184.250.0/24"); got != "unavailable" {
+			t.Fatalf("%s: %q, want unavailable", what, got)
+		}
+		if held("93.184.250.11/32", "active") != 1 {
+			t.Fatalf("%s: A's address did not stay", what)
+		}
+	}
+	refused("a living account's address")
+
+	f.exec(t, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, f.A.Tenant)
+	f.exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE tenant_id = $1 AND cidr = '93.184.250.12/32'`, f.A.Tenant)
+	refused("a suspended claim of a deleting account")
+	f.exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE tenant_id = $1 AND state = 'suspended'`, f.A.Tenant)
+
+	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
+	if got := f.adminRange(t, bEp.ID, "93.184.250.0/24"); got != "active" {
+		t.Fatalf("B's range over a deleting account's address: %q, want active", got)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '93.184.250.11/32' AND state = 'released' AND displaced_at IS NOT NULL`, f.A.Tenant); n != 1 {
+		t.Errorf("A's address was not released as displaced: %d", n)
+	}
+	for _, c := range []struct {
+		who    string
+		tenant uuid.UUID
+	}{{"A", f.A.Tenant}, {"B", f.B.Tenant}} {
+		if n := f.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, c.tenant); n != 1 {
+			t.Errorf("%d marks for %s, want one", n, c.who)
+		}
+	}
+}

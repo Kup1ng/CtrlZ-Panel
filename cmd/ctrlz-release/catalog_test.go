@@ -36,7 +36,8 @@ const (
 )
 
 var (
-	licText = []byte("Licence text.\n")
+	// The grant and the last words of the MIT licence, the licence the fixture registry declares.
+	licText = []byte("Permission is hereby granted, free of charge, to any person. NO OTHER DEALINGS IN THE SOFTWARE.\n")
 	listTxt = []byte("# Last modified: 25 Nov 2026 07:34 UTC\nexample.com\nexample.net\n")
 )
 
@@ -62,7 +63,8 @@ func fixtureDeps(t *testing.T) deps {
 	}
 	bodies := map[string][]byte{licURL: licText, listURL: listTxt, svcURL: []byte("svc.example\n")}
 	return deps{
-		registry: func() (*source.Registry, error) { return reg, nil },
+		inActions: func() bool { return true },
+		registry:  func() (*source.Registry, error) { return reg, nil },
 		getter: func(*source.Registry) (fetch.Getter, error) {
 			return getterFunc(func(_ context.Context, r fetch.Request, w io.Writer) (fetch.Response, error) {
 				b, ok := bodies[r.URL]
@@ -322,10 +324,10 @@ func TestCatalogUsage(t *testing.T) {
 			t.Errorf("%v: code %d, want 1", args, code)
 		}
 	}
-	// With the embedded registry nothing is announced yet, so the real binary asks for nothing and makes no bundle.
+	// With nothing announced the real binary asks for nothing and makes no bundle: the shipped registry with nothing announced.
 	out := filepath.Join(t.TempDir(), "x")
-	// (The registry is named, and is not whatever the build's Load answers: a lab build's Load announces the fixture sources.)
-	embedded := deps{registry: source.LoadEmbedded, getter: realGetter}
+	// (The registry is the file, and is not whatever the build's Load answers: a lab build's Load announces the fixture sources.)
+	embedded := deps{registry: func() (*source.Registry, error) { return unannouncedRegistry(t), nil }, getter: realGetter}
 	if code, _, e := doWith(t, embedded, "catalog", "fetch", "--class", "filters", "--out", out); code != 1 || !strings.Contains(e, "nothing is announced") {
 		t.Errorf("embedded registry: %d %q", code, e)
 	}

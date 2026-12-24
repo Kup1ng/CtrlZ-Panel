@@ -135,6 +135,7 @@ type r7Host struct {
 }
 
 func (h *r7Host) DataDir() string                    { return h.data }
+func (h *r7Host) WorkDir() string                    { return filepath.Join(filepath.Dir(h.data), "work") }
 func (h *r7Host) StopServices(context.Context) error { return nil }
 func (h *r7Host) OwnDatabase(context.Context) bool   { return h.owner }
 func (h *r7Host) PlanMoveAside(context.Context) (string, error) {

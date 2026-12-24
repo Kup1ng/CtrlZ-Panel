@@ -40,6 +40,14 @@ type fakeView struct {
 	level  map[uuid.UUID]commonv1.AnalyticsLevel
 	client map[[2]uuid.UUID]commonv1.AnalyticsLevel // (Endpoint, client hash as an id) to override
 	pairs  map[uuid.UUID]bool
+	// restart is when the view's log was written anew after a restore; zero for never.
+	restart time.Time
+}
+
+func (v *fakeView) Restarted(now time.Time) (time.Time, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.restart, !v.restart.IsZero() && now.Sub(v.restart) <= 24*time.Hour
 }
 
 func (v *fakeView) Allowed(ep, node uuid.UUID, _ time.Time) bool {

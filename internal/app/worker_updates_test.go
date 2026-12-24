@@ -3,11 +3,13 @@ package app_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
@@ -138,10 +140,11 @@ func TestWorkerRegistersTheCatalogImportersOnlyWithItsDirectory(t *testing.T) {
 }
 
 // The worker puts the catalogue fetch functions and client on the engine only through fetcher.Register, which gives nothing for an offline registry
-// (p6-catalog 13.2 item 6). The lab registry is offline and the shipped one is not. The offline case is built here by marking the shipped registry
-// offline, so it runs in every job and not only in the one that builds the lab tag: a wireCatalog that goes back to setting the fetchers inline would
-// fetch fixture.ctrlz.invalid on schedule and record a failed class on a healthy lab (LABCAT-r3-3, LABCAT-r4-1). The online case is the control: the
-// same call must register both classes and the client, so the offline assertion is not an empty test.
+// (p6-catalog 13.2 item 6) and nothing for a class with no announced source (p6-ops 6.7 rule 1). The offline case is built here by marking an
+// announcing registry offline, so it runs in every job and not only in the one that builds the lab tag: a wireCatalog that goes back to setting
+// the fetchers inline would fetch fixture.ctrlz.invalid on schedule and record a failed class on a healthy lab (LABCAT-r3-3, LABCAT-r4-1). The
+// announcing case is the control: the same call must register both classes and the client, so the other two assertions are not empty tests. The
+// shipped case is the one a panel runs: a fetch function there for an unannounced class would report success with nothing fetched.
 func TestWorkerRegistersCatalogFetchesOnlyForAnOnlineRegistry(t *testing.T) {
 	dir := t.TempDir()
 	pw := filepath.Join(dir, "pw")
@@ -162,7 +165,7 @@ func TestWorkerRegistersCatalogFetchesOnlyForAnOnlineRegistry(t *testing.T) {
 		return reg
 	}
 
-	offline := shipped()
+	offline := onlineCatalogRegistry(t)
 	offline.MarkOffline()
 	classes, client, err := app.WireCatalogForTest(cfg, offline)
 	if err != nil {
@@ -172,25 +175,39 @@ func TestWorkerRegistersCatalogFetchesOnlyForAnOnlineRegistry(t *testing.T) {
 		t.Fatalf("an offline registry got fetch functions %v (client %v): the engine would try its sources on schedule", classes, client)
 	}
 
-	classes, client, err = app.WireCatalogForTest(cfg, shipped())
+	classes, client, err = app.WireCatalogForTest(cfg, onlineCatalogRegistry(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(classes, func(i, j int) bool { return classes[i] < classes[j] })
 	if len(classes) != 2 || classes[0] != updates.ClassFilters || classes[1] != updates.ClassServices || !client {
-		t.Fatalf("an online registry got fetch functions %v (client %v), want filters and services and the client", classes, client)
+		t.Fatalf("an announcing registry got fetch functions %v (client %v), want filters and services and the client", classes, client)
 	}
 
-	// The registry the build itself loads (nil): the lab overlay in a lab build, the shipped file otherwise. Offline() decides for it as for the two above.
-	reg, err := source.Load()
+	// The shipped file, and the registry the build itself loads (nil): the lab overlay in a lab build, the shipped file otherwise. Both get
+	// exactly the classes the rule names, which is none while no source is announced.
+	build, err := source.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	classes, client, err = app.WireCatalogForTest(cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reg.Offline() != (len(classes) == 0 && !client) {
-		t.Fatalf("the build's registry is offline=%v but got fetch functions %v (client %v)", reg.Offline(), classes, client)
+	for _, c := range []struct {
+		name       string
+		reg, wired *source.Registry
+	}{{"shipped", shipped(), shipped()}, {"build", build, nil}} {
+		classes, _, err = app.WireCatalogForTest(cfg, c.wired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []updates.Class
+		if fetcher.Fetches(c.reg, source.ClassFilters) {
+			want = append(want, updates.ClassFilters)
+		}
+		if fetcher.Fetches(c.reg, source.ClassServices) {
+			want = append(want, updates.ClassServices)
+		}
+		sort.Slice(classes, func(i, j int) bool { return classes[i] < classes[j] })
+		if !slices.Equal(classes, want) {
+			t.Fatalf("%s registry: fetch functions %v, want %v", c.name, classes, want)
+		}
 	}
 }

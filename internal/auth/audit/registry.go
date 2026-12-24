@@ -45,7 +45,7 @@ func AdminEvents() []AdminEvent {
 		RegistrationModeChange{}, WebauthnConfigChange{},
 		SMSGatewayChange{}, SMSRoutingChange{}, SMSTemplateChange{}, SMSLimitsChange{}, SMSTestSend{},
 		KeyRotated{}, KeyDeclaredLost{}, KeyRekeyed{}, AlertAck{},
-		NodeEnrollmentCreate{}, NodeEnrollmentConfirm{}, NodeEnrollmentReject{},
+		NodeEnrollmentCreate{}, NodeEnrollmentConfirm{}, NodeEnrollmentReject{}, NodeEnrollmentSource{},
 		NodeApprove{}, NodeRevoke{}, NodeRemove{}, NodeAddressesChange{}, NodeUpdate{}, NodeDNSRequest{},
 		PairCreate{}, PairUpdate{}, PairDelete{}, GlobalPairSet{},
 		NodeTarget{},
@@ -53,7 +53,8 @@ func AdminEvents() []AdminEvent {
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
-		ClaimSuspend{}, ClaimLift{}, ClaimAdminAdd{},
+		ClaimSuspend{}, ClaimLift{}, ClaimAdminAdd{}, ClaimAdminDelete{},
+
 		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
 		TenantRestore{}, SystemRestore{}, UserPhoneSettled{},
 		ReleaseUpgraded{}, ReleaseRolledBack{}, OSUpgraded{},

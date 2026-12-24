@@ -229,15 +229,21 @@ export function batchConfigs<T>(configs: readonly T[], maxCount: number, maxByte
 export const SAVE_BATCH_BYTES = 48 * 1024;
 
 /**
- * What taking an exit out of its location does to the pair, from the rows of `GET /locations` (13.1: the page warns before, with the number
- * of profiles). `empties` is true when this config is the only one that is turned on for its location on this node, the node has the
- * location, and a node that shares a pair with it has it too: the pair then stops sharing it at once. `profiles` is how many profiles of
- * every tenant target the location. Rows not loaded yet say nothing, so a page that has no rows does not warn, and the answer of the route
- * (`location_removed`) is still shown after the change.
+ * What taking an exit out of its location does, from the rows of `GET /locations` (13.1: the page warns before). Both answers are about the
+ * only config that is turned on for its location on a node that has it. `empties`: a node that shares a pair with it has the location too,
+ * so the pair stops sharing it at once, and `profiles` is how many profiles of every tenant target it. `resolver`: the node's own resolver
+ * goes out through the location, whatever the pair has, since the exit is dialled on the node itself. Rows not loaded yet say nothing, so a
+ * page that has no rows does not warn, and the answer of the route (`takenNotices`) is still shown after the change.
  */
-export function removalImpact(rows: readonly XrayLocationRow[] | undefined, node: string, c: Pick<XrayConfigView, "location" | "enabled">): {empties: boolean; profiles: number} {
+export function removalImpact(rows: readonly XrayLocationRow[] | undefined, node: string, c: Pick<XrayConfigView, "location" | "enabled">): {empties: boolean; resolver: boolean; profiles: number} {
   const row = rows?.find((r) => r.location.id === c.location.id);
   const mine = row?.nodes.find((n) => n.node_id === node);
-  if (!row || !mine) return {empties: false, profiles: 0};
-  return {empties: c.enabled && mine.available && mine.enabled_configs === 1 && mine.pair_peer_has, profiles: row.profiles};
+  if (!row || !mine) return {empties: false, resolver: false, profiles: 0};
+  const last = c.enabled && mine.available && mine.enabled_configs === 1;
+  return {empties: last && mine.pair_peer_has, resolver: last && mine.resolver_uses_location, profiles: row.profiles};
+}
+
+/** The notices a change or a delete ends with, from the flags of its answer, as keys of `nodes.xray.locations.toast`. Empty when nothing was taken. */
+export function takenNotices(answer: {location_removed: boolean; resolver_uses_location: boolean}): ("locationRemoved" | "resolverUsesLocation")[] {
+  return [...(answer.location_removed ? (["locationRemoved"] as const) : []), ...(answer.resolver_uses_location ? (["resolverUsesLocation"] as const) : [])];
 }

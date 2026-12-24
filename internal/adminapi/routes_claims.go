@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -119,7 +121,32 @@ func claimNotice(tx store.Tx, kind, severity string, params map[string]string) e
 const (
 	noticeClaimSuspended = "claim_suspended"
 	noticeClaimLifted    = "claim_lifted"
+	noticeRangeDeleted   = "claim_range_deleted"
+	// noticeRangeYielded is the kind a press writes for a released range (endpoints.NoticeRangeReleased), written here for what a new range
+	// releases of an account that is being deleted.
+	noticeRangeYielded = "claim_range_released"
 )
+
+// noticeReleased tells each account that is being deleted which of its addresses a new range released (p7-admin-ops 6.5): it can still
+// be restored, and would otherwise find an address gone with no reason. It runs after the commit, in a transaction of the account told,
+// because notifications rank before ip_claims in the lock order. A row names that account's own address and never the new holder. A
+// failure is not retried or reported: the range is made, and the released claim is in the account's history.
+func (s *Server) noticeReleased(ctx context.Context, released []store.ReleasedClaim) {
+	bg := context.WithoutCancel(ctx)
+	at := s.now().UTC()
+	hour := strconv.FormatInt(at.Unix()/3600, 10)
+	for _, c := range released {
+		what := c.CIDR.String()
+		if c.CIDR.IsSingleIP() {
+			what = c.CIDR.Addr().String()
+		}
+		_ = s.d.Store.WithTenant(bg, c.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+			return tx.NotificationAddKeyed(noticeRangeYielded, "warning", map[string]string{
+				"key": c.Endpoint.String() + ":" + hour + ":" + what, "endpoint_id": c.Endpoint.String(), "cidr": what, "at": at.Format(time.RFC3339),
+			})
+		})
+	}
+}
 
 // suspendClaim moves one claim to suspended in one transaction of the claim's tenant (6.3). Order of the statements, by the lock order: the
 // notice (rank 440), the Endpoint's row, which every claim function takes first (p3 3.7), the claim, the event row, the mark of the outbox
@@ -284,6 +311,73 @@ func (s *Server) LiftIpClaim(ctx context.Context, req gen.LiftIpClaimRequestObje
 	return gen.LiftIpClaim200JSONResponse(claimOut(out)), nil
 }
 
+// DeleteIpClaimRange is POST /tenants/{tenant_id}/ip-claims/{claim_id}:delete (p7-admin-ops 6.4): support takes back a range it made. Without it the only
+// way out was to suspend and then lift, which told the customer twice that they had been suspended and refused every press from inside the
+// range in between. The claim goes to released in one transaction with the mark of the outbox, one neutral notice and the audit row.
+func (s *Server) DeleteIpClaimRange(ctx context.Context, req gen.DeleteIpClaimRangeRequestObject) (gen.DeleteIpClaimRangeResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reason, err := reasonOf(req.Body.Reason)
+	if err != nil {
+		return nil, err
+	}
+	note := deref(req.Body.Note)
+	tenant, claim := uuid.UUID(req.TenantId), uuid.UUID(req.ClaimId)
+	if tenant == uuid.Nil { // see suspendClaim
+		return nil, httpx.NotFound()
+	}
+	var out store.AdminClaimRow
+	err = s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+		row, ok, err := tx.AdminClaimGet(claim)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refusedNotFound
+		}
+		if row.State != "active" || row.Source != "admin" {
+			return refusedState
+		}
+		if err := claimNotice(tx, noticeRangeDeleted, "info", map[string]string{"cidr": row.CIDR}); err != nil {
+			return err
+		}
+		if found, err := tx.EndpointsLock([]uuid.UUID{row.EndpointID}); err != nil {
+			return err
+		} else if len(found) != 1 {
+			return refusedNotFound
+		}
+		if moved, err := tx.AdminClaimDeleteRange(claim); err != nil {
+			return err
+		} else if !moved {
+			return refusedState
+		}
+		if err := tx.AdminEventAdd("claim.admin_delete", string(reason), note, p.AdminID); err != nil {
+			return err
+		}
+		if err := store.MarkDirty(tx, store.AggregateEndpointSet, tx.TenantID()); err != nil {
+			return err
+		}
+		// The answer is read before the audit row, which ranks last: nothing is read after it.
+		var found bool
+		if out, found, err = tx.AdminClaimGet(claim); err != nil {
+			return err
+		} else if !found {
+			return refusedNotFound
+		}
+		_, err = audit.Admin(audit.OnTenant(tx), s.now(), p.AdminID, httpx.ClientIPFrom(tx.Context()), audit.ClaimAdminDelete{Claim: claim, Tenant: tenant, Reason: reason})
+		return err
+	})
+	if err != nil {
+		return nil, adminError(refusalError(err))
+	}
+	return gen.DeleteIpClaimRange200JSONResponse(claimOut(out)), nil
+}
+
 // rangeAddFunc is the store call the range route makes. It is a field of Server so that a test can stand between the route and the
 // function (to clear the tenant setting, 6.5 "no row"); the default is the one real call, store.Tx.IPClaimAdminAdd.
 type rangeAddFunc func(tx store.Tx, endpoint uuid.UUID, p netip.Prefix) (store.IPAdminAddResult, bool, error)
@@ -356,6 +450,7 @@ func (s *Server) AddIpClaimRange(ctx context.Context, req gen.AddIpClaimRangeReq
 		add = store.Tx.IPClaimAdminAdd
 	}
 	var out store.AdminClaimRow
+	var released []store.ReleasedClaim // of the try that committed
 	run := func() error {
 		return s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 			// An account in erasure is read only (p7-admin-ops 5.1). A range would reserve address space against other tenants that the erased
@@ -387,6 +482,7 @@ func (s *Server) AddIpClaimRange(ctx context.Context, req gen.AddIpClaimRangeReq
 			if err := rangeOutcomeError(res.Outcome, prefix); err != nil {
 				return err
 			}
+			released = res.Released
 			if err := tx.AdminEventAdd("claim.admin_add", string(reason), note, p.AdminID); err != nil {
 				return err
 			}
@@ -400,8 +496,9 @@ func (s *Server) AddIpClaimRange(ctx context.Context, req gen.AddIpClaimRangeReq
 			}
 			out = row
 			// The cidr and the note stay out of the row: it outlives the account's erasure and keeps ids and times only (p7-admin-ops 5.5).
+			// It names what the range displaced, in this transaction, so the record does not depend on the notices below.
 			_, err = audit.Admin(audit.OnTenant(tx), s.now(), p.AdminID, httpx.ClientIPFrom(tx.Context()),
-				audit.ClaimAdminAdd{Claim: res.ClaimID, Tenant: tenant, Endpoint: eid, PrefixLen: prefix.Bits(), Reason: reason})
+				rangeAudit(res, tenant, eid, prefix.Bits(), reason))
 			return err
 		})
 	}
@@ -419,5 +516,16 @@ func (s *Server) AddIpClaimRange(ctx context.Context, req gen.AddIpClaimRangeReq
 	if err != nil {
 		return nil, adminError(err)
 	}
+	s.noticeReleased(ctx, released)
 	return gen.AddIpClaimRange201JSONResponse(claimOut(out)), nil
+}
+
+// rangeAudit is the audit event of a range that was made, with what it displaced.
+func rangeAudit(res store.IPAdminAddResult, tenant, endpoint uuid.UUID, bits int, reason audit.AdminReason) audit.ClaimAdminAdd {
+	ev := audit.ClaimAdminAdd{Claim: res.ClaimID, Tenant: tenant, Endpoint: endpoint, PrefixLen: bits, Reason: reason}
+	for _, r := range res.Released {
+		ev.ReleasedClaims = append(ev.ReleasedClaims, r.Claim)
+		ev.ReleasedTenants = append(ev.ReleasedTenants, r.Tenant)
+	}
+	return ev
 }

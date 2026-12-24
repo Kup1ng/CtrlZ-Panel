@@ -155,6 +155,15 @@ func TestP4EnrolmentRecordIsFrozen(t *testing.T) {
 	want(t, "the hub writes the approval", h.seq("hub", nil, `UPDATE ctrlz.node_enrollments SET approved_by = NULL WHERE id = '`+id+`'`), "42501")
 	want(t, "the hub reads the token hash", h.seq("hub", nil, `SELECT token_hash FROM ctrlz.node_enrollments`), "")
 	want(t, "the admin reads the token hash", h.seq("admin", nil, `SELECT token_hash FROM ctrlz.node_enrollments`), "")
+	// 0200 (p4-nodes 4.2a): the admin changes the address of a token, the hub keeps the source it refused, and neither writes the
+	// other's. A refused source comes with its time.
+	want(t, "the admin re-addresses a token", h.seq("admin", nil, `UPDATE ctrlz.node_enrollments SET bound_ip = '198.51.100.2' WHERE id = '`+id+`'`), "")
+	want(t, "the hub re-addresses a token", h.seq("hub", nil, `UPDATE ctrlz.node_enrollments SET bound_ip = '198.51.100.2' WHERE id = '`+id+`'`), "42501")
+	refused := `UPDATE ctrlz.node_enrollments SET refused_from = '198.51.100.9', refused_at = now() WHERE id = '` + id + `'`
+	want(t, "the hub keeps a refused source", h.seq("hub", nil, refused), "")
+	want(t, "the admin writes a refused source", h.seq("admin", nil, refused), "42501")
+	want(t, "the worker reads a refused source", h.seq("worker", nil, `SELECT refused_from FROM ctrlz.node_enrollments`), "42501")
+	want(t, "a refused source without its time", h.seq("hub", nil, `UPDATE ctrlz.node_enrollments SET refused_from = '198.51.100.9' WHERE id = '`+id+`'`), "23514")
 	// The admin decides on a row the hub has written.
 	h.exec(pending(id))
 	want(t, "the admin approves", h.seq("admin", nil, approve(id)), "")

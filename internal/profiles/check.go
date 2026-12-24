@@ -253,6 +253,10 @@ type resolved struct {
 	flagged bool
 }
 
+// parseIP says whether s is one address of the family. An IPv4-mapped address (::ffff:a.b.c.d) is refused as an IPv6 one, as the
+// blob refuses it in a target and would compile it as sixteen bytes of nonsense in a block response or an ECS subnet: it is the IPv4
+// address it spells, and the person types that instead. Redirect targets, the custom block response and custom ECS (through
+// cidrShape) all come through here.
 func parseIP(s string, v4 bool) bool {
 	a, err := netip.ParseAddr(s)
 	if err != nil || a.Zone() != "" {
@@ -261,7 +265,7 @@ func parseIP(s string, v4 bool) bool {
 	if v4 {
 		return a.Is4()
 	}
-	return a.Is6()
+	return a.Is6() && !a.Is4In6()
 }
 
 // target checks a Redirect target against the location set and the shape rules (spec 3.7, 4.2).

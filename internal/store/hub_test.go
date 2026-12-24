@@ -59,7 +59,7 @@ func enrollIn(hash []byte, from string) store.HubEnrollIn {
 
 func TestHubEnrollWritesTheRecordOnce(t *testing.T) {
 	f := newHubFx(t)
-	f.issueToken(t, tokenHash(1), "", 15)
+	f.issueToken(t, tokenHash(1), "198.51.100.9", 15)
 	id, fp, err := f.hub.HubEnroll(f.ctx, enrollIn(tokenHash(1), "198.51.100.9"))
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestHubEnrollWritesTheRecordOnce(t *testing.T) {
 
 func TestHubEnrollExpiryAndBoundAddress(t *testing.T) {
 	f := newHubFx(t)
-	f.issueToken(t, tokenHash(2), "", -1) // already expired
+	f.issueToken(t, tokenHash(2), "198.51.100.9", -1) // already expired
 	if _, _, err := f.hub.HubEnroll(f.ctx, enrollIn(tokenHash(2), "198.51.100.9")); !errors.Is(err, store.ErrEnrollRefused) {
 		t.Fatalf("an expired token: %v", err)
 	}
@@ -110,10 +110,127 @@ func TestHubEnrollExpiryAndBoundAddress(t *testing.T) {
 	}
 }
 
+// refusedFrom is the refused source a row keeps, "" for none, with whether it has a time and whether it is still unused.
+func (f *hubFx) refusedFrom(t *testing.T, hash []byte) (from string) {
+	t.Helper()
+	var timed, untouched bool
+	if err := f.db.Scan(f.ctx, `SELECT COALESCE(host(refused_from), ''), refused_at IS NOT NULL, state = 'issued' AND csr_der IS NULL
+		FROM ctrlz.node_enrollments WHERE token_hash = $1`, []any{hash}, &from, &timed, &untouched); err != nil {
+		t.Fatal(err)
+	}
+	if timed != (from != "") || !untouched {
+		t.Fatalf("refused row: from %q, timed %t, unused %t", from, timed, untouched)
+	}
+	return from
+}
+
+// A token presented from another address than the one it is bound to is refused and writes no record; the address is kept
+// on that token's own row, the last one, and nobody without a live token writes one. A row without bound_ip, which only
+// a panel of the release before makes, admits no source at all (owner decision 9).
+//
+// Mutations it catches: the `bound_ip IS NULL OR` arm back in Enroll; the refused source rolled back with the refusal;
+// the source written without a match on the token, for an expired token or for a used one; the first source kept in place
+// of the last.
+func TestHubEnrollKeepsTheRefusedSourceOfItsOwnToken(t *testing.T) {
+	f := newHubFx(t)
+	bound, open, expired := tokenHash(4), tokenHash(5), tokenHash(6)
+	f.issueToken(t, bound, "203.0.113.1", 15)
+	f.issueToken(t, open, "", 15)
+	f.issueToken(t, expired, "203.0.113.1", -1)
+	refuse := func(hash []byte, from string) {
+		t.Helper()
+		if _, _, err := f.hub.HubEnroll(f.ctx, enrollIn(hash, from)); !errors.Is(err, store.ErrEnrollRefused) {
+			t.Fatalf("from %s: %v, want the refusal", from, err)
+		}
+	}
+	refuse(bound, "198.51.100.9")
+	if got := f.refusedFrom(t, bound); got != "198.51.100.9" {
+		t.Fatalf("kept %q", got)
+	}
+	refuse(bound, "2001:db8::9")
+	if got := f.refusedFrom(t, bound); got != "2001:db8::9" {
+		t.Fatalf("after a second refusal: %q", got)
+	}
+	// A token nobody issued, and an expired one, write nothing anywhere.
+	refuse(tokenHash(99), "198.51.100.77")
+	refuse(expired, "198.51.100.77")
+	var rows int
+	if err := f.db.Scan(f.ctx, `SELECT count(*) FROM ctrlz.node_enrollments WHERE refused_from = '198.51.100.77'`, nil, &rows); err != nil || rows != 0 {
+		t.Fatalf("a source without a live token was kept on %d rows (%v)", rows, err)
+	}
+	refuse(open, "198.51.100.9")
+	if got := f.refusedFrom(t, open); got != "198.51.100.9" {
+		t.Fatalf("a row without bound_ip kept %q", got)
+	}
+	id, _, err := f.hub.HubEnroll(f.ctx, enrollIn(bound, "203.0.113.1"))
+	if err != nil {
+		t.Fatalf("the bound address: %v", err)
+	}
+	// Used: a replay from elsewhere changes nothing.
+	refuse(bound, "198.51.100.88")
+	var from string
+	if err := f.db.Scan(f.ctx, `SELECT host(refused_from) FROM ctrlz.node_enrollments WHERE id = $1`, []any{id}, &from); err != nil || from != "2001:db8::9" {
+		t.Fatalf("a used token's refused source is %q (%v)", from, err)
+	}
+}
+
+// The admin's change of the address reaches an issued, unexpired record and no other: not an expired one the worker has
+// not moved yet, not a rejected one, not one the host has already sent its record for. The hub then admits the new address
+// and not the old one.
+//
+// Mutations it catches: the expiry or the state guard left out of the statement; a row other than the named one changed;
+// the grant of UPDATE (bound_ip) left out of migration 0200.
+func TestNodeEnrollmentSourceChangesOnlyALiveIssuedRecord(t *testing.T) {
+	f := newHubFx(t)
+	admin := f.db.Store(f.ctx, t, store.RoleAdmin)
+	f.issueToken(t, tokenHash(1), "203.0.113.1", 15)
+	f.issueToken(t, tokenHash(2), "203.0.113.1", -1)
+	f.issueToken(t, tokenHash(3), "203.0.113.1", 15)
+	f.issueToken(t, tokenHash(4), "203.0.113.1", 15)
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.node_enrollments SET state = 'rejected', rejected_at = now() WHERE token_hash = $1`, tokenHash(3)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.hub.HubEnroll(f.ctx, enrollIn(tokenHash(4), "203.0.113.1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		token byte
+		want  bool
+	}{{1, true}, {2, false}, {3, false}, {4, false}} {
+		var id uuid.UUID
+		if err := f.db.Scan(f.ctx, `SELECT id FROM ctrlz.node_enrollments WHERE token_hash = $1`, []any{tokenHash(c.token)}, &id); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := admin.WithGlobal(f.ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+			ok, err = g.NodeEnrollmentSource(id, netip.MustParseAddr("198.51.100.20"))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if ok != c.want {
+			t.Errorf("token %d: changed %t, want %t", c.token, ok, c.want)
+		}
+		var bound string
+		if err := f.db.Scan(f.ctx, `SELECT host(bound_ip) FROM ctrlz.node_enrollments WHERE id = $1`, []any{id}, &bound); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]string{true: "198.51.100.20", false: "203.0.113.1"}[c.want]; bound != want {
+			t.Errorf("token %d: bound %s, want %s", c.token, bound, want)
+		}
+	}
+	if _, _, err := f.hub.HubEnroll(f.ctx, enrollIn(tokenHash(1), "203.0.113.1")); !errors.Is(err, store.ErrEnrollRefused) {
+		t.Fatalf("the old address: %v", err)
+	}
+	if _, _, err := f.hub.HubEnroll(f.ctx, enrollIn(tokenHash(1), "198.51.100.20")); err != nil {
+		t.Fatalf("the new address: %v", err)
+	}
+}
+
 // approved makes the state the admin leaves: the enrolment approved and its node row, in the given status.
 func (f *hubFx) approved(t *testing.T, hash []byte, status string) (enr, node uuid.UUID, spki []byte) {
 	t.Helper()
-	f.issueToken(t, hash, "", 15)
+	f.issueToken(t, hash, "198.51.100.9", 15)
 	in := enrollIn(hash, "198.51.100.9")
 	in.SPKI = bytes.Repeat([]byte{hash[0]}, 32)
 	enr, _, err := f.hub.HubEnroll(f.ctx, in)

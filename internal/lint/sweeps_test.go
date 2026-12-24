@@ -92,6 +92,7 @@ var sweepNotASweep = map[string]string{
 	"qSessionsTrimRefresh":              sweepSubject,
 	"qRefreshRevokeOthers":              sweepSubject,
 	"qAPITokensRevoke":                  sweepSubject,
+	"qDDNSHandOver":                     sweepEndpointRows,
 	"qRefreshRevokeFamily":              sweepSubject,
 	"qRefreshRevokeFamilySession":       sweepSubject,
 	"promote_profile2":                  sweepSubject,
@@ -129,6 +130,7 @@ var sweepNotASweep = map[string]string{
 	"qSMSLimitsSet":                     sweepSingle,
 	"qServiceDelete":                    "keyed by its whole primary key (tenant, profile, service_slug): one row, named by the statement's own parameters",
 	"qBlockPageSet":                     "keyed by its whole primary key (tenant, profile): one row, named by the statement's own parameters; the table has no id column",
+	"qProfileProblemDelete":             "keyed by its whole primary key (tenant, profile): one row, named by the statement's own parameters; the table has no id column",
 	"qClientsDelete":                    sweepEndpointRows,
 	"qEndpointsBumpPair":                "steps pair_version of the Endpoints of one tenant, picked once by the ordered locking subselect and bounded by the Endpoint cap of the plan; an admin change of the global pair drives it through one job, nothing drives it by a timer",
 	"qLocFlagRules":                     "the location flags of one profile of one tenant (6.3): flips the column of the rows whose flag differs from their target, picked once by the ordered locking subselect; the profile bounds it",
@@ -136,7 +138,7 @@ var sweepNotASweep = map[string]string{
 	"qLocFlagDefault":                   "the location flag of the one options row of one profile of one tenant (6.3), keyed by its whole primary key",
 	"qLocFlagService":                   "the location flag of one service of one profile of one tenant (6.3), keyed by its whole primary key",
 	"qLocFlagOutboxDelete":              "deletes the location_flags rows the pass just worked, named by the ids it read (at most 100), in one DELETE by id (the worker holds no UPDATE, so no locking subselect), sorted by the caller of the statement",
-	"qAlertsCloseForNode":               "closes the open alerts of one node that the admin route revokes or removes, picked once by the ordered locking subselect; the node bounds it (at most one row of each of eight kinds)",
+	"qAlertsCloseForNode":               "closes the open alerts of one node that the admin route revokes or removes, picked once by the ordered locking subselect; the node bounds it (at most one row of each of nine kinds, and one for each of its cut Endpoints that has an alert of its own, at most CutAlertsPerNode); an admin action and not a timer",
 	"qProfilesBumpVersion":              "steps the version of the (at most 50) profiles one batch of the expired-rule purge names, picked once by the ordered locking subselect; the batch bounds it",
 	"qConfigLogDelete":                  "keyed by its primary key seq, which this table has in place of id: one row, named by the statement's own parameter, in a batch the caller bounds",
 	"qArtifactDelete":                   "keyed by its primary key hash, which this table has in place of id: one row, named by the statement's own parameter, in a batch the caller bounds",
@@ -148,6 +150,7 @@ var sweepNotASweep = map[string]string{
 	"qShareLinksRevoke":                 sweepEndpointRows,
 	"qDownloadLinksDelete":              sweepEndpointRows,
 	"qHubEnroll":                        "keyed by token_hash, a unique column (ctrlz.node_enrollments, migration 0002): the one enrolment the token names, written once by the call that presents the token; nothing drives it by a timer",
+	"qHubEnrollRefused":                 "keyed by token_hash, a unique column: the one enrolment the presented token names, written only by the call that presents it",
 	// P6 M1 (migration 0121, internal/store/catalog_release.go, catalog_sources.go, geoip_versions.go).
 	// P6 S2 (internal/store/catalog_content.go): the by-difference writes of the release. Each runs in the release transaction of the worker, under the release lock, with at most MaxCatalogBatch (10,000) rows named by its own array parameters.
 	"qCatalogServicesUpsert":       sweepCatalogBatch,
@@ -168,7 +171,7 @@ var sweepNotASweep = map[string]string{
 	"qCatalogVersionStampFailed":   "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
 	"qCatalogVersionDrop":          "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
 	"qCatalogStagedDrop":           "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
-	"qCatalogDomainReregistered":   "keyed by its whole primary key (pattern): one row, named by the statement's own parameter, written when a hit of New Domains names the domain; the table (catalog_domain_check) has no id column",
+	"qCatalogReregistered":         "the hits of New Domains the release names in its own array parameter, at most MaxCatalogBatch (10,000) in one statement (the store refuses more), locked in pattern order by its ARRAY subselect; written by the worker's release transaction when a build finds the names, and no timer drives it",
 	"qCatalogRequestsInterrupted":  "ends the requests a dead worker left running, in id order by the ordered locking subselect: a request is taken one at a time, so the rows it holds are the one or two a crash left; the worker runs it at start and hourly, and no other statement writes these rows besides the take and the answer",
 	"qCompilerCatalogMove":         "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
 	"qCatalogPurgeTables":          "deletes the rows of one retired or failed version, named by the statement's own parameter: the filter tables of one build are a few hundred rows (one for each filter and mode), and the hourly step runs one version at a time",
@@ -189,7 +192,8 @@ var sweepNotASweep = map[string]string{
 	"location_availability_sync":   "keeps the one row of (node, location) in step with the enabled configs of that pair, keyed by the whole primary key; the trigger of a write of one config, never a timer",
 	"node_alert_close":             "closes the one open alert of one kind and one node (alerts_open_key_uq allows no second), for the eight kinds of P4b 11 and the four of p6-ops 6.6, when the condition is gone; named by its own parameters, not by a timer",
 	"hub_alert_close":              "closes the one open alert of one kind and one key (alerts_open_key_uq allows no second), for the eighteen kinds the hub raises about nodes, about itself and about its analytics ingest, when the condition is gone; named by its own parameters, not by a timer",
-	"ip_claim_admin_add":           "releases the claims of one Endpoint of one tenant that lie inside the range an admin adds, locked in id order (id = ANY (ARRAY (SELECT id ... ORDER BY id FOR NO KEY UPDATE))); at most the 256 addresses of the widest range (a /24) and never more than the tenant's own quota, run by an admin action and not by a timer",
+	"hub_cut_alerts_close":         "ends the open alerts of cut Endpoints that no open row bears out, picked once by the ordered locking subselect; the open alerts of the two kinds bound it (for each node at most CutAlertsPerNode and one, and what a restore left of the same), and it judges by state and not by age",
+	"ip_claim_admin_add":           "releases the claims of one Endpoint of one tenant that lie inside the range an admin adds, locked in id order (id = ANY (ARRAY (SELECT id ... ORDER BY id FOR NO KEY UPDATE))); at most the 256 addresses of the widest range (a /24) and never more than the tenant's own quota; and releases, locked the same way, the active claims inside that range of accounts being deleted (0205), at most one for each of those 256 addresses; run by an admin action and not by a timer",
 }
 
 // sweepPrimaryKeys are the primary keys that are not just id. A bounded batch names the

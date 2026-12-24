@@ -72,6 +72,7 @@ func notLogFields() map[string]string {
 		"CatalogCategoryCoverage.one_domain":   "the same count for one catalogue category (P6)",
 		"AdminEndpointRow.first_query_at":      "the instant of the Endpoint's first answered query (P7 8); a time and no more: no name, no source address, no count of any domain",
 		"AdminEndpointRow.last_query_at":       "the instant of the Endpoint's last answered query (P7 8); a time and no more: no name, no source address, no count of any domain",
+		"NodeView.panel_source_ip":             "the address a node, a server of the operator, reached the panel from when it was enrolled (p6-ops 9.5, P4 10.1: the node page shows it); never a tenant's device and no part of any lookup",
 		"AdminFeedbackContext.reported_domain": "the one domain a tenant chose to send with a false positive or false negative report (P5 8.7, T-306); the admin response never names it `domain` (D19)",
 	}
 }

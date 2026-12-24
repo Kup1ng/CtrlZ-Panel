@@ -188,7 +188,7 @@ async function caddyRoot(dir, envFile) {
 }
 
 /** One HTTPS client per origin, with its own cookie jar. `*.localhost` is 127.0.0.1 (RFC 6761), whatever the resolver says. */
-function client(origin, ca) {
+export function client(origin, ca) {
   const jar = new Map();
   const host = new URL(origin).hostname;
   async function call(method, path, body, extraHeaders = {}) {
@@ -244,12 +244,12 @@ function client(origin, ca) {
 // A status line for an error: the code of the API's Problem body, never its text (R21).
 const describe = (r) => `HTTP ${r.status}${r.json?.code ? ` ${r.json.code}` : ""}`;
 
-async function expectStatus(label, r, ...ok) {
+export async function expectStatus(label, r, ...ok) {
   if (!ok.includes(r.status)) throw new Error(`${label}: ${describe(r)}`);
   return r;
 }
 
-async function waitForApi(api, label) {
+export async function waitForApi(api, label) {
   for (let i = 0; i < 90; i++) {
     try {
       // Any answer from the API proves it is up. A wrong login is a 4xx, a dead upstream is a 5xx from Caddy.

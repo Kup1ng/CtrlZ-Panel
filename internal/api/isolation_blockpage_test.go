@@ -120,6 +120,13 @@ func (e *isoEnv) blockPageFixtures() map[string]isolation.Fixture {
 		"getBlockCertificate": {Effect: isolation.Shows, Status: 200, Arrange: func(w isolation.Who) { base(w); root(w) },
 			Sees: func() []string { return []string{st[isolation.B].finger} },
 			Call: func() isolation.Result { return result(sess().get("/block-page/certificate")) }},
+		// The seed gave each tenant its empty root, so it is taken away for the call to have something to write: B's call makes B's
+		// row and leaves A without one.
+		"ensureBlockCertificate": {Effect: isolation.Changes, Status: 204, Arrange: func(w isolation.Who) {
+			base(w)
+			tenant, _, _ := seed(w)
+			f.env.Exec(f.t, `DELETE FROM ctrlz.block_roots WHERE tenant_id = $1`, tenant)
+		}, Call: func() isolation.Result { return result(sess().do("POST", "/block-page/certificate", nil)) }},
 		"downloadBlockCertificate": {Effect: isolation.Shows, Status: 200, Arrange: func(w isolation.Who) { base(w); root(w) },
 			Sees: func() []string { return []string{st[isolation.B].pemStart} },
 			Call: func() isolation.Result { return result(sess().get("/block-page/certificate/pem")) }},

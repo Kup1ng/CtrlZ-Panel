@@ -78,7 +78,8 @@ function Body({row, onClose}: {row: AnalyticsLogRow; onClose: () => void}) {
               <span>{t(`log.action.${action}`)}</span>
             </span>
           </Fact>
-          <Fact label={t("log.info.stage")}>{t(`log.stage.${(row.decision_stage || "none") as "rule"}`)}</Fact>
+          {/* No stage of a profile decided a cut: the node records it under Default, which would read as the profile's doing. */}
+          {action === "cut" ? null : <Fact label={t("log.info.stage")}>{t(`log.stage.${(row.decision_stage || "none") as "rule"}`)}</Fact>}
           <Fact label={t("log.info.reason")} testId="info-reason">
             {reasonText(reason)}
             {row.decision_ref ? (
@@ -91,7 +92,17 @@ function Body({row, onClose}: {row: AnalyticsLogRow; onClose: () => void}) {
           {row.profile_id ? <Fact label={t("log.info.profile")}>{named(row.profile_name, row.profile_deleted)}</Fact> : null}
           {row.profile2_id ? <Fact label={t("log.info.profile2")}>{named(row.profile2_name, row.profile2_deleted)}</Fact> : null}
           {row.schedule_window_id ? <Fact label={t("log.info.schedule")}>{t("log.info.scheduleActive")}</Fact> : null}
-          {row.location > 0 ? <Fact label={t("log.info.location")}>{t("log.info.locationNumber", {number: format.number(row.location)})}</Fact> : null}
+          {row.location > 0 ? (
+            <Fact label={t("log.info.location")}>
+              {t("log.info.locationNumber", {number: format.number(row.location)})}
+              {action === "redirect" ? (
+                // A row holds no flags, so it cannot say whether the location was up (p4b-proxy 6.5, "as built").
+                <span className="text-muted mt-0.5 block text-xs" data-testid="info-location-note">
+                  {t("log.info.locationNote")}
+                </span>
+              ) : null}
+            </Fact>
+          ) : null}
           <Fact label={t("log.info.type")}>
             <Tech>{qtypeName(row.qtype)}</Tech>
           </Fact>

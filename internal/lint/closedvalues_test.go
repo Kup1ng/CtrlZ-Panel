@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -64,6 +65,14 @@ var slogConstructors = map[string]bool{
 // one checks its argument against a fixed grammar and reduces it to a fixed word when
 // it does not fit; a new one needs a reviewer to add its name here.
 var grammarHelpers = map[string]bool{"RequestID": true, "Release": true, "TypeName": true, "FewDigits": true}
+
+// digestHelpers are the logattr functions that take bytes, and write them only when they are exactly a digest's length. A digest of a secret
+// with few values (a code, a number) is as good as the secret, so who may call one is a list too: the update engine, whose digests are those
+// of signed bundles. A new caller needs a reviewer to add its directory here.
+var (
+	digestHelpers = map[string]bool{"SHA256": true}
+	digestCallers = []string{"internal/updates/"}
+)
 
 func isSlogPkg(p *types.Package) bool { return p != nil && p.Path() == "log/slog" }
 
@@ -175,6 +184,9 @@ func slogProblems(fset *token.FileSet, files []file, info *types.Info) (problems
 			}
 			// A call into logattr: the key is a constant.
 			if lc, fn := logattrCall(info, call); lc != nil && !inLogattr {
+				if digestHelpers[fn.Name()] && !slices.ContainsFunc(digestCallers, func(dir string) bool { return strings.HasPrefix(f.path, dir) }) {
+					add(lc, "logattr.%s outside the packages that may log a digest", fn.Name())
+				}
 				if sig, _ := fn.Type().(*types.Signature); sig != nil && sig.Params().Len() > 0 && sig.Params().At(0).Name() == "key" {
 					if len(lc.Args) == 0 || !isConstString(info, lc.Args[0]) {
 						add(lc, "logattr.%s is given a key that is not a constant", fn.Name())
@@ -316,6 +328,9 @@ func paramAllowed(t ast.Expr, name, fn string, closedParams map[string]bool) boo
 		return s == "uuid.UUID" || s == "netip.AddrPort" || s == "time.Duration"
 	case *ast.ArrayType:
 		if id, ok := x.Elt.(*ast.Ident); ok {
+			if x.Len == nil && id.Name == "byte" {
+				return digestHelpers[fn]
+			}
 			return closedParams[id.Name]
 		}
 	}
@@ -449,6 +464,7 @@ const (
 import "log/slog"
 func Int(key string, n int) slog.Attr { return slog.Attr{} }
 func Mask(key string) slog.Attr { return slog.Attr{} }
+func SHA256(key string, sum []byte) slog.Attr { return slog.Attr{} }
 `
 	stubSMS = `package sms
 type Code string
@@ -497,6 +513,7 @@ func f(x o, v string) { x.Info("x", "k", v) }`, 0},
 		{"a closed type from a variable", `func f(v string) sms.Tag { return sms.Tag(v) }`, 1},
 		{"a closed type from a constant", `func f() sms.Tag { return sms.Tag("fixed") }`, 0},
 		{"a closed type through its Parse function", `func f(v string) sms.Tag { return sms.ParseTag(v) }`, 0},
+		{"a digest from a package that may not log one", `func f(l *slog.Logger, h []byte) { l.Info("x", logattr.SHA256("k", h)) }`, 1},
 	}
 	for _, c := range cases {
 		fset := token.NewFileSet()
@@ -539,6 +556,7 @@ func TestLogattrAPILintCanFail(t *testing.T) {
 		{`func Many[T closed.Closed](key string, v []T) slog.Attr { return slog.Attr{} }`, 0},
 		{`func ID(key string, id uuid.UUID) slog.Attr { return slog.Attr{} }`, 0},
 		{`func Bytes(key string, b []byte) slog.Attr { return slog.Attr{} }`, 1},
+		{`func SHA256(key string, sum []byte) slog.Attr { return slog.Attr{} }`, 0},
 		{`func RequestID(id string) slog.Attr { return slog.Attr{} }`, 0},
 		{`func Key(k string) slog.Attr { return slog.Attr{} }`, 1}, // the one string parameter is named key
 		{`func unexported(key string, v string) {}`, 0},

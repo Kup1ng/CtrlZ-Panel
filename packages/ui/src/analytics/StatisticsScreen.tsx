@@ -202,6 +202,10 @@ export function StatisticsScreen() {
             <GeographyCard scope={view.scope} chips={view.chips} fullOnly={fullOnly} onRefine={view.refine} />
 
             <p className="text-muted text-xs">{t("do_not_log")}</p>
+            {/* The totals count by the action of a query, and a cut one has to carry Bypass (p5 3.1): the page that shows them says so. */}
+            <p className="text-muted text-xs" data-testid="stats-cut-note">
+              {t("cut_in_totals")}
+            </p>
           </>
         )}
       </div>

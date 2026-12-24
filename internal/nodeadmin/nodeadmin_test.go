@@ -1,6 +1,7 @@
 package nodeadmin
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,10 @@ import (
 	"errors"
 	"io/fs"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -256,7 +261,7 @@ func writeBundle(t *testing.T, now time.Time, versions []uint64, badLast bool) *
 
 func installer(t *testing.T, s *bundleSet, deny ...string) *Installer {
 	t.Helper()
-	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", Public: s.public, Bundles: s.bundles, Trust: s.trust, DenyRootKeys: deny})
+	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", PanelHost: "panel.example.test", Public: s.public, Bundles: s.bundles, Trust: s.trust, DenyRootKeys: deny})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +280,10 @@ func TestInstallCommandIsTheOneOfTheSpec(t *testing.T) {
 	pin := strings.TrimSpace(string(s.public["hub_tls.spki"].Data))
 	script := sha256.Sum256(s.script)
 	root := sha256.Sum256(s.rootJSON)
-	want := " curl -k --pinnedpubkey sha256//" + pin + " -o /tmp/ctrlz-node.sh https://203.0.113.5:9443/install/node.sh" +
+	want := " curl -k --connect-timeout 40 --pinnedpubkey sha256//" + pin + " -o /tmp/ctrlz-node.sh https://203.0.113.5:9443/install/node.sh" +
+		` || { [ $? -ne 28 ] || { a=$(curl -kfs -m 10 --connect-to ::203.0.113.5:443 https://panel.example.test/node-address | tr -cd 0-9a-f:. | cut -c1-45)` +
+		`; if [ -n "$a" ]; then echo "Port 9443 of the panel did not answer this host. The panel sees it as: $a. If this is not the address you wrote, change it on the Enrol page. Wait 15 seconds and run the command again."` +
+		`; else echo "This host could not reach the panel on port 443 or 9443. Check that the panel is running and that the network lets this host reach it."; fi >&2; }; false; }` +
 		" && echo '" + hex.EncodeToString(script[:]) + "  /tmp/ctrlz-node.sh' | sha256sum -c" +
 		" && printf %s 'TOKEN-43-CHARS' | sudo sh /tmp/ctrlz-node.sh --hub 203.0.113.5 --pin sha256//" + pin +
 		" --token-stdin --root " + hex.EncodeToString(root[:]) +
@@ -336,17 +344,136 @@ func TestInstallCommandRefusesAProductionRootWithATestKey(t *testing.T) {
 func TestNewInstallerChecksTheHost(t *testing.T) {
 	s := writeBundle(t, time.Now(), []uint64{1}, false)
 	for _, bad := range []string{"", " ", "a b", "host;rm", "ho'st", "$(x)"} {
-		if _, err := NewInstaller(InstallConfig{HubHost: bad, Public: s.public, Bundles: s.bundles, Trust: s.trust}); err == nil {
-			t.Errorf("host %q accepted", bad)
+		if _, err := NewInstaller(InstallConfig{HubHost: bad, PanelHost: "panel.example.test", Public: s.public, Bundles: s.bundles, Trust: s.trust}); err == nil {
+			t.Errorf("hub host %q accepted", bad)
+		}
+		// The panel host goes into the same root shell line.
+		if _, err := NewInstaller(InstallConfig{HubHost: "hub.example.test", PanelHost: bad, Public: s.public, Bundles: s.bundles, Trust: s.trust}); err == nil {
+			t.Errorf("panel host %q accepted", bad)
 		}
 	}
-	i, err := NewInstaller(InstallConfig{HubHost: "2606:4700::1111", Public: s.public, Bundles: s.bundles, Trust: s.trust})
+	i, err := NewInstaller(InstallConfig{HubHost: "2606:4700::1111", PanelHost: "panel.example.test", Public: s.public, Bundles: s.bundles, Trust: s.trust})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd, err := i.Command("T", testAddrs, time.Now())
-	if err != nil || !strings.Contains(cmd, "https://[2606:4700::1111]:9443/") || !strings.Contains(cmd, "--hub [2606:4700::1111] ") {
+	if err != nil || !strings.Contains(cmd, "https://[2606:4700::1111]:9443/") || !strings.Contains(cmd, "--hub [2606:4700::1111] ") ||
+		!strings.Contains(cmd, "--connect-to ::[2606:4700::1111]:443 https://panel.example.test/node-address") {
 		t.Errorf("an IPv6 host must be in brackets: %v %q", err, cmd)
+	}
+}
+
+// What the host the command names says about an address before an enrolment is bound to it (p4-nodes 4.2a item 2): only
+// a hub host that is an address says anything.
+//
+// Mutations it catches: the family not compared; the class of the address judged again, which would refuse a private
+// source behind a public hub address (hairpin NAT, a VPN) and leave that node with no way to enrol; a name judged as an
+// address.
+func TestSourceProblem(t *testing.T) {
+	s := writeBundle(t, time.Now(), []uint64{1}, false)
+	for _, c := range []struct{ hub, bound, want string }{
+		{"93.184.216.200", "93.184.217.9", ""},
+		{"93.184.216.200", "2606:4700::9", "family"},
+		{"93.184.216.200", "10.1.2.3", ""},
+		{"93.184.216.200", "100.64.0.9", ""},
+		{"10.0.0.1", "10.1.2.3", ""},
+		{"10.0.0.1", "93.184.217.9", ""},
+		{"2606:4700::1111", "2606:4700::9", ""},
+		{"2606:4700::1111", "93.184.217.9", "family"},
+		{"2606:4700::1111", "fd00::9", ""},
+		{"hub.example.test", "2606:4700::9", ""},
+		{"hub.example.test", "10.1.2.3", ""},
+	} {
+		i, err := NewInstaller(InstallConfig{HubHost: c.hub, PanelHost: "panel.example.test", Public: s.public, Bundles: s.bundles, Trust: s.trust})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := i.SourceProblem(addr(c.bound)); got != c.want {
+			t.Errorf("%s behind the hub %s: %q, want %q", c.bound, c.hub, got, c.want)
+		}
+	}
+}
+
+// The command is run by a shell, with a curl that ends as the real one does. For a timeout (28), and for nothing else,
+// it asks the panel over 443 which address it sees, prints that with what to do, and installs nothing. When the second
+// request brings no address it says that the panel could not be reached, and names none. What the panel's unverified
+// answer holds beyond the characters of an address never reaches the terminal.
+//
+// Mutations it catches: the message for every failure, or none for a timeout; a timeout or another failure going on to
+// sudo; a success stopped by the fallback; the answer printed unfiltered or uncut; an empty address printed with the
+// advice to write it; -f left out of the second request, so the body of an error page is shown as the address.
+func TestInstallCommandSaysWhatTheShellShouldDoWhenThePortIsClosed(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1}, false)
+	cmd, err := installer(t, s).Command("TOKEN", testAddrs, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	for _, shell := range []string{"sh", "dash"} {
+		sh, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		ran++
+		for _, c := range []struct {
+			name, exit, answer string
+			message, installs  bool
+			seen               string
+			// second is how the request over 443 ends; unreached says the sentence without an address is wanted.
+			second    string
+			unreached bool
+		}{
+			{"a timeout", "28", `203.0.113.9\n`, true, false, "203.0.113.9", "0", false},
+			{"a timeout with a forged answer", "28", `2001:db8::7\033]0;X\007"; touch P; $(touch Q)\n`, true, false, "", "0", false},
+			{"a timeout with a long answer", "28", strings.Repeat("1", 80), true, false, strings.Repeat("1", 45), "0", false},
+			{"a timeout with 443 closed too", "28", "", false, false, "", "7", true},
+			{"a timeout with an empty answer", "28", "", false, false, "", "0", true},
+			{"a timeout with an error page", "28", "<h1>503 bad gateway, ref 0a1b2c3d</h1>", false, false, "", "22", true},
+			{"a wrong pin", "90", "203.0.113.9", false, false, "", "0", false},
+			{"a good fetch", "0", "203.0.113.9", false, true, "", "0", false},
+		} {
+			dir := t.TempDir()
+			for name, body := range map[string]string{
+				// An error status is exit 22 and no body with -f, and the page and exit 0 without it, as the real curl does.
+				"curl":      "#!/bin/sh\nfail=\nfor a in \"$@\"; do case \"$a\" in -*f*) fail=1;; */node-address) if [ \"$FAKE_SECOND\" = 22 ] && [ -z \"$fail\" ]; then printf '%b' \"$FAKE_ANSWER\"; exit 0; fi; [ \"$FAKE_SECOND\" != 0 ] || printf '%b' \"$FAKE_ANSWER\"; exit \"$FAKE_SECOND\";; esac; done\nexit \"$FAKE_EXIT\"\n",
+				"sha256sum": "#!/bin/sh\ncat >/dev/null\n",
+				"sudo":      "#!/bin/sh\ncat >/dev/null\n: >installed\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := exec.Command(sh, "-c", cmd)
+			run.Dir = dir
+			run.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_EXIT="+c.exit, "FAKE_ANSWER="+c.answer, "FAKE_SECOND="+c.second)
+			var stderr bytes.Buffer
+			run.Stderr = &stderr
+			runErr := run.Run()
+			said := stderr.String()
+			m := regexp.MustCompile(`The panel sees it as: ([0-9a-f:.]+)\. If this is not`).FindStringSubmatch(said)
+			_, statErr := os.Stat(filepath.Join(dir, "installed"))
+			switch {
+			case (m != nil) != c.message || strings.Contains(said, "did not answer") != c.message:
+				t.Errorf("%s, %s: message %t, want %t: %q", shell, c.name, m != nil, c.message, said)
+			case strings.Contains(said, "could not reach the panel") != c.unreached || c.unreached && strings.Contains(said, "sees it"):
+				t.Errorf("%s, %s: the panel said unreachable is wanted %t: %q", shell, c.name, c.unreached, said)
+			case m != nil && (len(m[1]) > 45 || c.seen != "" && m[1] != c.seen):
+				t.Errorf("%s, %s: the address printed is %q", shell, c.name, m[1])
+			case (statErr == nil) != c.installs || (runErr == nil) != c.installs:
+				t.Errorf("%s, %s: installed %t, exit %v", shell, c.name, statErr == nil, runErr)
+			case strings.ContainsAny(said, "\x1b\x07\""):
+				t.Errorf("%s, %s: the answer reached the terminal unfiltered: %q", shell, c.name, said)
+			}
+			for _, made := range []string{"P", "Q"} {
+				if _, err := os.Stat(filepath.Join(dir, made)); err == nil {
+					t.Errorf("%s, %s: the answer ran as shell text", shell, c.name)
+				}
+			}
+		}
+	}
+	if ran == 0 {
+		t.Skip("no sh on this machine")
 	}
 }
 
@@ -510,7 +637,7 @@ func (denyReadDir) ReadDir(string) ([]fs.DirEntry, error) { return nil, fs.ErrPe
 func TestInstallCommandAFaultOfTheBundleTreeIsNotNoNodeBundle(t *testing.T) {
 	now := time.Now()
 	s := writeBundle(t, now, []uint64{1}, false)
-	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", Public: s.public, Bundles: denyReadDir{s.bundles}, Trust: s.trust})
+	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", PanelHost: "panel.example.test", Public: s.public, Bundles: denyReadDir{s.bundles}, Trust: s.trust})
 	if err != nil {
 		t.Fatal(err)
 	}

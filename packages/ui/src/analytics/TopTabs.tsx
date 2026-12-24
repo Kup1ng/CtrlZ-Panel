@@ -59,19 +59,27 @@ export function useRowsOf() {
 }
 
 function TabBody({tab, scope, action, body, empty, rawNote, onItems}: {tab: TopTab; scope: StatsScope; action?: StatsAction; body: (top: AnalyticsTop, tab: TopTab) => ReactNode; empty?: ReactNode; rawNote?: ReactNode; onItems?: (top: AnalyticsTop) => void}) {
+  const t = useTranslations("analytics");
   const query = useAnalyticsTop(action ? {...scope, action} : scope, {by: tab.by, sort: tab.sort ?? "desc", limit: tab.limit ?? 10});
   const data = query.data;
   useEffect(() => {
     if (data && !query.isPlaceholderData) onItems?.(data);
   }, [data, query.isPlaceholderData, onItems]);
   return (
-    <QueryBody query={query} isEmpty={(d) => d.items.length === 0} empty={empty}>
+    // A trending list with no earlier period to order by is empty, and says why instead of "nothing here".
+    <QueryBody query={query} isEmpty={(d) => d.items.length === 0 && d.comparable !== false} empty={empty}>
       {(top) => (
         <div className="flex flex-col gap-3">
           <PartialBadge coverage={top.coverage} />
           {/* A refine outside the table's key sends the list to the raw log, which an Endpoint at Some does not keep (3.6): say so. */}
           {rawNote && top.coverage.reasons.includes("raw_only") ? rawNote : null}
-          {body(top, tab)}
+          {top.comparable === false ? (
+            <p className="text-muted text-sm" data-testid="top-not-comparable">
+              {t("kpi.change.incomplete")}
+            </p>
+          ) : (
+            body(top, tab)
+          )}
         </div>
       )}
     </QueryBody>

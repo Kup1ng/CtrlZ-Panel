@@ -94,7 +94,14 @@ func (d *fakeDB) HubConfigSent(context.Context, uuid.UUID, uint64) error { retur
 func (d *fakeDB) HubLogRestartWanted(context.Context) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.flagReads++
 	return d.restart, nil
+}
+
+func (d *fakeDB) flagReadCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.flagReads
 }
 
 func (d *fakeDB) setRestart(v bool) {

@@ -24,14 +24,14 @@ export function seriesPoints(series: AnalyticsSeries): ChartPoint[] {
   return series.points.map((p) => ({t: p.t * 1000, blocked: p.block, bypassed: p.bypass, redirected: p.redirect}));
 }
 
-/** The four tiles of the KPI row. The queries of a tile are `value`, and the equal period before it is `previous`. */
+/** The four tiles of the KPI row. The queries of a tile are `value`, and the equal period before it is `previous`, null when the server sent none because that period is not all there. */
 export function kpiTiles(summary: AnalyticsSummary): KpiTile[] {
   const {current, previous} = summary;
   return [
-    {id: "all", value: current.queries, previous: previous.queries, refused: current.refused},
-    {id: "blocked", value: current.blocked, previous: previous.blocked},
-    {id: "bypassed", value: current.bypassed, previous: previous.bypassed},
-    {id: "redirected", value: current.redirected, previous: previous.redirected},
+    {id: "all", value: current.queries, previous: previous?.queries ?? null, refused: current.refused},
+    {id: "blocked", value: current.blocked, previous: previous?.blocked ?? null},
+    {id: "bypassed", value: current.bypassed, previous: previous?.bypassed ?? null},
+    {id: "redirected", value: current.redirected, previous: previous?.redirected ?? null},
   ];
 }
 

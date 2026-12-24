@@ -2,6 +2,7 @@ package adminjobs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -68,11 +69,11 @@ func TestPairChangeBumpsEveryEndpointAndNotifiesAPlainDNSTenantOncePerAddresses(
 		t.Error("the notice went to the wrong tenants")
 	}
 
-	// A run again for the same addresses: the records are written again (a bump), and nobody is told twice.
+	// A job that finds the addresses every tenant was already taken to (a change of a spare pair) bumps nothing, and nobody is told.
 	r.queue(adminjobs.KindPairChange, map[string]string{})
 	r.runOnce()
-	if r.pairVersion(a.Endpoint) != a0+2 {
-		t.Error("a repeat run did not bump")
+	if r.pairVersion(a.Endpoint) != a0+1 {
+		t.Error("a job that found the addresses unchanged bumped")
 	}
 	if r.notices(a.Tenant, "pair_changed") != 1 {
 		t.Errorf("a repeat run told tenant A again: %d notices", r.notices(a.Tenant, "pair_changed"))
@@ -103,6 +104,151 @@ func TestPairChangeBumpsEveryEndpointAndNotifiesAPlainDNSTenantOncePerAddresses(
 	// The key is a hash and the notice carries the two addresses for the text, and no other tenant's.
 	if r.count(`SELECT count(*) FROM ctrlz.notifications WHERE kind = 'pair_changed' AND params ->> 'primary' = '192.0.2.77' AND params ->> 'fallback' = '192.0.2.2'`) != 1 {
 		t.Error("the notice does not carry the addresses")
+	}
+}
+
+// A person who only uses the Apple profile holds no Plain DNS claim, and the file on the device holds the old addresses (P3 7.3, T-248).
+// Catches: the Apple notice written only beside the Plain DNS one (B is told nothing); written for every tenant (A is told); the worker
+// without SELECT on the column (the job fails); and a key that does not hold the addresses (the second change is not told).
+func TestPairChangeTellsATenantWithADownloadedAppleProfileAndNoClaim(t *testing.T) {
+	r := newRig(t, adminjobs.Config{})
+	a, b := r.env.A, r.env.B
+	r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE tenant_id = $1`, b.Tenant)
+	r.env.Exec(t, `UPDATE ctrlz.endpoints SET apple_profile_generated_at = now() WHERE id = $1`, b.Endpoint)
+
+	id := r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	if state, progress := r.job(id); state != "done" || progress["tenants_notified"] != float64(2) {
+		t.Fatalf("state %s, progress %v", state, progress)
+	}
+	if r.notices(b.Tenant, "apple_profile_stale") != 1 || r.notices(b.Tenant, "pair_changed") != 0 {
+		t.Errorf("the Apple-only tenant holds %d download notices and %d pair notices, want 1 and 0",
+			r.notices(b.Tenant, "apple_profile_stale"), r.notices(b.Tenant, "pair_changed"))
+	}
+	if r.notices(a.Tenant, "apple_profile_stale") != 0 || r.notices(a.Tenant, "pair_changed") != 1 {
+		t.Error("a tenant that never downloaded a profile was told to download one, or lost its Plain DNS notice")
+	}
+
+	r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	if r.notices(b.Tenant, "apple_profile_stale") != 1 {
+		t.Errorf("a repeat run told tenant B again: %d notices", r.notices(b.Tenant, "apple_profile_stale"))
+	}
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET dns_advertised_ip = '192.0.2.77' WHERE id = $1`, seedNode1)
+	r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	if r.notices(b.Tenant, "apple_profile_stale") != 2 {
+		t.Errorf("tenant B was not told of the next change: %d notices", r.notices(b.Tenant, "apple_profile_stale"))
+	}
+}
+
+// A spare pair made or edited queues the job too and leaves the two addresses alone: a profile downloaded since the last change is
+// still right, so nothing may mark it (T-402). Mutations: the bump or the notice made whatever the addresses are; the progress
+// member `unchanged` not read by the job after it.
+func TestPairChangeThatLeavesTheAddressesAloneStalesNoProfile(t *testing.T) {
+	r := newRig(t, adminjobs.Config{})
+	a, b := r.env.A, r.env.B
+	r.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE tenant_id = $1`, b.Tenant)
+	r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	a0, b0 := r.pairVersion(a.Endpoint), r.pairVersion(b.Endpoint)
+	// Both download after the announcement.
+	r.env.Exec(t, `UPDATE ctrlz.endpoints SET apple_profile_generated_at = now(), apple_profile_pair_version = pair_version WHERE id IN ($1, $2)`, a.Endpoint, b.Endpoint)
+	r.env.Exec(t, `DELETE FROM ctrlz.policy_outbox`)
+
+	second := r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	check := func(id uuid.UUID, what string) {
+		t.Helper()
+		state, progress := r.job(id)
+		if state != "done" || progress["unchanged"] != true || progress["endpoints_bumped"] != float64(0) || progress["tenants_notified"] != float64(0) {
+			t.Fatalf("%s: state %s, progress %v", what, state, progress)
+		}
+		if r.pairVersion(a.Endpoint) != a0 || r.pairVersion(b.Endpoint) != b0 {
+			t.Errorf("%s: an Endpoint was bumped, so its profile says download again", what)
+		}
+		for _, tenant := range []uuid.UUID{a.Tenant, b.Tenant} {
+			if n := r.notices(tenant, "apple_profile_stale"); n != 0 {
+				t.Errorf("%s: %d download notices", what, n)
+			}
+			if n := r.count(`SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1`, tenant); n != 0 {
+				t.Errorf("%s: %d marks with nothing to compile", what, n)
+			}
+		}
+	}
+	check(second, "the job after a finished one")
+	// A job that found nothing to do may itself be superseded; the one after it still has nothing to do.
+	r.env.Exec(t, `UPDATE ctrlz.admin_jobs SET state = 'failed' WHERE id = $1`, second)
+	check3 := r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	check(check3, "the job after an unchanged one that did not finish")
+	// Two quick edits of a spare pair: the first job is superseded before the worker took it, and it was queued for the same pair.
+	r.queue(adminjobs.KindPairChange, r.pairParams())
+	last := r.supersede(adminjobs.KindPairChange, r.pairParams())
+	r.runOnce()
+	check(last, "the job after one superseded before it began, for the same addresses")
+}
+
+// pairParams is what the admin API queues a pair_change job with: the global pair as it is now.
+func (r *rig) pairParams() map[string]string {
+	r.t.Helper()
+	var b []byte
+	if err := r.admin.WithGlobal(r.env.Ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		b, err = g.PairJobParams()
+		return err
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	var p map[string]string
+	if err := json.Unmarshal(b, &p); err != nil || p["primary"] == "" || p["fallback"] == "" {
+		r.t.Fatalf("the params of a pair job: %s, %v", b, err)
+	}
+	return p
+}
+
+// The same addresses as the job before are not enough: a change and its reversal may both fall between two walks, and a job that was
+// superseded half way has not taken everybody to its pair. Mutations: `reached` taken from the pair alone; the unstarted job
+// between not looked for.
+func TestPairChangeWalksEveryTenantAfterAJobThatDidNotReachThem(t *testing.T) {
+	var r *rig
+	armed := false
+	var next uuid.UUID
+	r = newRig(t, adminjobs.Config{AfterPage: func(done int) {
+		if armed && done == 1 {
+			// A spare pair is edited while the walk of a real change is between its two tenants.
+			armed = false
+			next = r.supersede(adminjobs.KindPairChange, map[string]string{})
+		}
+	}})
+	a, b := r.env.A, r.env.B
+	r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET dns_advertised_ip = '192.0.2.91' WHERE id = $1`, seedNode1)
+	armed = true
+	r.queue(adminjobs.KindPairChange, map[string]string{})
+	r.runOnce()
+	if next == uuid.Nil {
+		t.Fatal("the hook did not run")
+	}
+	a0, b0 := r.pairVersion(a.Endpoint), r.pairVersion(b.Endpoint)
+	r.runOnce()
+	if r.pairVersion(a.Endpoint) != a0+1 || r.pairVersion(b.Endpoint) != b0+1 {
+		t.Errorf("after a job superseded half way: A %d to %d, B %d to %d, want one bump each", a0, r.pairVersion(a.Endpoint), b0, r.pairVersion(b.Endpoint))
+	}
+
+	// A change and its reversal, the first superseded before the worker took it.
+	a0, b0 = r.pairVersion(a.Endpoint), r.pairVersion(b.Endpoint)
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET dns_advertised_ip = '192.0.2.92' WHERE id = $1`, seedNode1)
+	r.queue(adminjobs.KindPairChange, r.pairParams())
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET dns_advertised_ip = '192.0.2.91' WHERE id = $1`, seedNode1)
+	last := r.supersede(adminjobs.KindPairChange, r.pairParams())
+	r.runOnce()
+	if state, progress := r.job(last); state != "done" || progress["endpoints_bumped"] != float64(2) {
+		t.Errorf("after a job superseded before it began: state %s, progress %v, want both Endpoints bumped", state, progress)
+	}
+	if r.pairVersion(a.Endpoint) != a0+1 || r.pairVersion(b.Endpoint) != b0+1 {
+		t.Error("an Endpoint was left alone")
 	}
 }
 
@@ -446,5 +592,75 @@ func TestAStuckP4JobSurvivesALostConnection(t *testing.T) {
 	}
 	if state, _ := r.job(revoke); state != "running" {
 		t.Errorf("a lost connection ended the stuck revoke as %s", state)
+	}
+}
+
+// A revoked node's marks of lost data go with it (p5-analytics 11.5 item 5): the table is global, so what it said would otherwise
+// show as Partial Data on the Statistics of every tenant. Another node's marks stay.
+func TestNodeRevokedRemovesTheGapMarksOfTheNodeAndNoOthers(t *testing.T) {
+	r := newRig(t, adminjobs.Config{})
+	// More rows than one batch of the delete takes, for the revoked node.
+	r.env.Exec(t, `INSERT INTO ctrlz.analytics_gaps (node_id, bucket)
+		SELECT $1::uuid, date_bin('5 minutes', now(), timestamptz '2000-01-01') - g * interval '5 minutes' FROM generate_series(1, 2500) AS g`, seedNode1)
+	r.env.Exec(t, `INSERT INTO ctrlz.analytics_gaps (node_id, bucket)
+		SELECT $1::uuid, date_bin('5 minutes', now(), timestamptz '2000-01-01') - g * interval '5 minutes' FROM generate_series(1, 7) AS g`, seedNode2)
+
+	id := r.queue(adminjobs.KindNodeRevoked, map[string]any{"node_ids": []string{seedNode1}})
+	r.runOnce()
+	if state, progress := r.job(id); state != "done" {
+		t.Fatalf("state %s, progress %v", state, progress)
+	}
+	// Mutations: the job leaves the marks; one batch only; the marks of every node go.
+	if n := r.count(`SELECT count(*) FROM ctrlz.analytics_gaps WHERE node_id = $1`, seedNode1); n != 0 {
+		t.Errorf("%d marks of the revoked node are left", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.analytics_gaps WHERE node_id = $1`, seedNode2); n != 7 {
+		t.Errorf("%d marks of the other node, want 7", n)
+	}
+}
+
+// The hub learns of a revoke with its next maps, up to 30 s after it, and may have the node's markers still to judge when the job is
+// done. What it writes then would stay for good, so the statement refuses a revoked node (p5-analytics 11.5 item 5). The daily sweep
+// takes what a transaction already in flight at the revoke left.
+func TestTheGapMarksOfARevokedNodeDoNotComeBack(t *testing.T) {
+	r := newRig(t, adminjobs.Config{})
+	hub := r.env.DB.Store(r.env.Ctx, t, store.RoleHub)
+	at := time.Now().UTC().Truncate(5 * time.Minute)
+	add := func(node string, bucket time.Time) {
+		t.Helper()
+		if err := hub.HubGapsAdd(r.env.Ctx, uuid.MustParse(node), []time.Time{bucket}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1`, seedNode1)
+	id := r.queue(adminjobs.KindNodeRevoked, map[string]any{"node_ids": []string{seedNode1}})
+	r.runOnce()
+	if state, progress := r.job(id); state != "done" {
+		t.Fatalf("state %s, progress %v", state, progress)
+	}
+	add(seedNode1, at)
+	add(seedNode2, at)
+	// Mutations: the insert does not look at the node's status; it refuses every node.
+	if n := r.count(`SELECT count(*) FROM ctrlz.analytics_gaps WHERE node_id = $1`, seedNode1); n != 0 {
+		t.Errorf("%d marks of the revoked node came back", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.analytics_gaps WHERE node_id = $1`, seedNode2); n != 1 {
+		t.Errorf("%d marks of the active node, want 1", n)
+	}
+
+	r.env.Exec(t, `INSERT INTO ctrlz.analytics_gaps (node_id, bucket) VALUES ($1, $2)`, seedNode1, at)
+	worker := r.env.Worker(t)
+	if err := worker.WithGlobal(r.env.Ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.AnalyticsBookkeepingSweep(100)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Mutations: the sweep takes only old rows; it takes the marks of an active node too.
+	if n := r.count(`SELECT count(*) FROM ctrlz.analytics_gaps WHERE node_id = $1`, seedNode1); n != 0 {
+		t.Errorf("the sweep left %d marks of the revoked node", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.analytics_gaps WHERE node_id = $1`, seedNode2); n != 1 {
+		t.Errorf("the sweep left %d marks of the active node, want 1", n)
 	}
 }

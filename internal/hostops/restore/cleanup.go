@@ -223,11 +223,11 @@ func SweepStageFiles(ops, chBackups string, now time.Time, minAge time.Duration)
 	return removed, errors.Join(errs...)
 }
 
-// SweepBaseTars removes the plain tar that step 3 of a restore (or the recovery of a scratch) opens beside the data directory and that a killed
-// run left: `.base-*.tar` in the parent of dataDir. It holds a whole database in plain text, so the next start removes it (13.2 X6). The
-// caller holds the host lock, so no run is writing one.
-func SweepBaseTars(dataDir string) (removed int, err error) {
-	paths, err := filepath.Glob(filepath.Join(filepath.Dir(dataDir), ".base-*.tar"))
+// SweepBaseTars removes the plain tar that step 4 of a restore (or the recovery of a scratch) makes in the work directory and that a killed
+// run left: `.base-*.tar`. It holds a whole database in plain text, so the next start removes it (13.2 X6). The caller holds the host lock,
+// so no run is writing one.
+func SweepBaseTars(work string) (removed int, err error) {
+	paths, err := filepath.Glob(filepath.Join(work, ".base-*.tar"))
 	if err != nil {
 		return 0, err
 	}

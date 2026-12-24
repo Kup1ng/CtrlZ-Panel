@@ -14,6 +14,7 @@ import {
   bucketSlugs,
   chunkSlugs,
   draftOf,
+  downKind,
   draftProblems,
   EMPTY_DRAFT,
   filterGroups,
@@ -39,6 +40,19 @@ const SET = [
 const names: Record<string, string> = {DE: "Germany", NL: "Netherlands", FR: "France"};
 const collator = new Intl.Collator("en");
 const fold = (s: string) => s.toLowerCase();
+
+// Mutant: Auto and Random get no line, or an address of the person's own is said to have a location that can go down.
+describe("the line about a location that is down", () => {
+  it("is for a location, Auto and Random, and for nothing else", () => {
+    expect(downKind({kind: "location", location_id: "x"})).toBe("one");
+    expect(downKind({kind: "auto"})).toBe("any");
+    expect(downKind({kind: "random"})).toBe("any");
+    expect(downKind({kind: "ip", ipv4: "203.0.113.7"})).toBeNull();
+    expect(downKind({kind: "host", host: "edge.example"})).toBeNull();
+    expect(downKind(undefined)).toBeNull();
+    expect(downKind(null)).toBeNull();
+  });
+});
 
 describe("grouping and search", () => {
   const groups = groupLocations(SET, (c) => names[c] ?? c, collator);
@@ -71,7 +85,9 @@ describe("addresses", () => {
   });
 
   it("reads IPv6 in the forms people write", () => {
-    for (const ok of ["::", "::1", "2001:db8::7", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::", "::ffff:1.2.3.4", "fe80::1", "1:2:3:4:5:6:1.2.3.4"]) expect(isIPv6(ok), ok).toBe(true);
+    for (const ok of ["::", "::1", "2001:db8::7", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::", "fe80::1", "1:2:3:4:5:6:1.2.3.4", "::ffff:0:0:1", "::1.2.3.4"]) expect(isIPv6(ok), ok).toBe(true);
+    // Mutant: the mapped check dropped, or done on the text and not on the groups (the last three spell it without the usual "::ffff:").
+    for (const mapped of ["::ffff:1.2.3.4", "::FFFF:203.0.113.7", "0:0:0:0:0:ffff:1.2.3.4", "::ffff:102:304", "0::0:ffff:102:304"]) expect(isIPv6(mapped), mapped).toBe(false);
     for (const bad of ["", ":", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "g::1", "12345::1", "1.2.3.4", "::1.2.3", "[::1]", "fe80::1%eth0", ":1:2:3:4:5:6:7"]) expect(isIPv6(bad), bad).toBe(false);
   });
 
@@ -175,6 +191,8 @@ describe("DestinationsFields", () => {
     expect(html).toContain("Germany");
     expect(html).toContain("Show the cities of Germany");
     expect(html).toContain("Home lab");
+    // Mutant: the picker says nothing about a location that is down.
+    expect(html).toContain(servicesEn.destinations.downHelp);
   });
 
   it("leaves Auto and Random out when the API says the set is too small for them (SC 10.2)", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import {AlertDialog, Button, Skeleton} from "@heroui/react";
+import {Alert, AlertDialog, Button, Skeleton} from "@heroui/react";
 import {Segment} from "@heroui-pro/react";
 import {SubIcon} from "@ctrlz/icons/SubIcon.tsx";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -12,7 +12,8 @@ import {useLeaveGuard} from "../dialog/useLeaveGuard.ts";
 import {SectionError} from "../feedback/SectionError.tsx";
 import {AppleBuilder} from "./AppleBuilder.tsx";
 import {GeneratorBlock} from "./GeneratorBlock.tsx";
-import {useGuide} from "./guide.ts";
+import {stepsFor, useGuide} from "./guide.ts";
+import {LinuxScriptSetup} from "./LinuxScriptSetup.tsx";
 import {
   PLATFORM_GROUPS,
   PLATFORMS,
@@ -39,10 +40,10 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 // The dialog's own close (the X, Escape) is locked while the call runs, and once the link is shown it asks the same question through `closeRef`: a close that
 // went straight to the address would meet the guard's extra history entry on top and leave the dialog open or the history out of step (S7-r3-2).
 //
-// The entries are Automatic Setup (the platforms that have a generator or the Apple profile), Manual Setup (every platform), See Resolvers
+// The entries are Automatic Setup (the platforms that have a generator, the Apple profile or the Linux script), Manual Setup (every platform), See Resolvers
 // and Copy Setup Link. The share page has no Copy Setup Link (a link made from a link is not a thing) and its See Resolvers is its own view.
 
-type Mode = "home" | "auto" | "manual" | "link";
+export type ConfigureMode = "home" | "auto" | "manual" | "link";
 
 export function ConfigureFlow({
   source,
@@ -52,6 +53,8 @@ export function ConfigureFlow({
   onDone,
   client = "",
   closeRef,
+  mode: givenMode,
+  onMode,
 }: {
   source: SetupSource;
   nav: SetupNav;
@@ -62,11 +65,17 @@ export function ConfigureFlow({
   client?: string;
   /** Filled with the dialog's close request: the frame calls it for the X and Escape, and it asks first while a link is shown. */
   closeRef?: RefObject<(() => void) | null>;
+  /** The entry that is open, when the caller keeps it. The owner's dialog does: a change of client can unmount this flow while the view of the
+   *  new client loads, and a person on "Copy setup link" must come back to it. The share page has no picker and lets the flow keep it. */
+  mode?: ConfigureMode;
+  onMode?: (mode: ConfigureMode) => void;
 }) {
   const t = useTranslations("setup");
   const c = useTranslations("common");
   const hold = useSecretHold();
-  const [mode, setMode] = useState<Mode>("home");
+  const [ownMode, setOwnMode] = useState<ConfigureMode>("home");
+  const mode = givenMode ?? ownMode;
+  const setMode = onMode ?? setOwnMode;
   const [asking, setAsking] = useState<{go: () => void} | null>(null);
   const [leaving, setLeaving] = useState(false);
   const held = hold.pending || hold.shown;
@@ -126,7 +135,7 @@ export function ConfigureFlow({
     flow = (
       <div className="flex flex-col gap-3">
         <BackButton onPress={() => guarded(() => setMode("home"))} isDisabled={hold.pending} />
-        <ShareLinkPanel endpointId={source.endpoint.id} endpointName={source.endpoint.name} initialClient={client} />
+        <ShareLinkPanel endpointId={source.endpoint.id} endpointName={source.endpoint.name} client={client} />
       </div>
     );
   } else {
@@ -171,7 +180,7 @@ export function ConfigureFlow({
   );
 }
 
-function PickList({source, mode, onBack, onNavigate}: {source: SetupSource; mode: Mode; onBack: () => void; onNavigate: (next: SetupNav) => void}) {
+function PickList({source, mode, onBack, onNavigate}: {source: SetupSource; mode: ConfigureMode; onBack: () => void; onNavigate: (next: SetupNav) => void}) {
   const list = mode === "auto" ? automaticPlatforms().filter((p) => source.kind === "endpoint" || Object.values(p.automatic).some((a) => a.kind === "apple")) : [...PLATFORMS];
   return (
     <div className="flex flex-col gap-3">
@@ -195,11 +204,21 @@ function BackButton({onPress, isDisabled}: {onPress: () => void; isDisabled?: bo
   );
 }
 
-function Home({source, onMode, onSeeResolvers}: {source: SetupSource; onMode: (mode: Mode) => void; onSeeResolvers: () => void}) {
+function Home({source, onMode, onSeeResolvers}: {source: SetupSource; onMode: (mode: ConfigureMode) => void; onSeeResolvers: () => void}) {
   const t = useTranslations("setup");
   return (
     <div className="flex flex-col gap-3" data-testid="configure-home">
       <p className="text-muted text-sm">{t("configure.intro")}</p>
+      {/* The "download needed again" mark of the list and the Endpoint page opens here, so what to do is said before an entry is chosen. */}
+      {source.kind === "endpoint" && source.endpoint.apple_profile_stale ? (
+        <Alert status="warning" role="note" data-testid="configure-apple-stale">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t("apple.staleTitle")}</Alert.Title>
+            <Alert.Description>{t("configure.appleStale")}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       <RowList aria-label={t("configure.intro")}>
         <ListRow icon={<Icon name="settings" className="size-5" />} title={t("configure.entries.automatic.title")} subtitle={t("configure.entries.automatic.text")} onPress={() => onMode("auto")} />
         <ListRow icon={<Icon name="rules" className="size-5" />} title={t("configure.entries.manual.title")} subtitle={t("configure.entries.manual.text")} onPress={() => onMode("manual")} />
@@ -266,7 +285,7 @@ function PlatformView({
   // The version is in the address with the platform (platforms.ts parseSetupNav), so a reload or a shared link opens the steps that were on screen.
   const version = versionOf(platform, nav.version);
   const automatic = automaticOf(platform, version);
-  // A generator needs a session; the share page can only offer the Apple profile of its own link.
+  // A generator needs a session, and so does the setup code of the Linux script; the share page can only offer the Apple profile of its own link.
   const offered = automatic && (automatic.kind === "apple" || source.kind === "endpoint") ? automatic : undefined;
 
   const back = () =>
@@ -284,7 +303,8 @@ function PlatformView({
       </div>
     );
   }
-  const current = guide.guide.versions.find((v) => v.id === version) ?? guide.guide.versions[0]!;
+  const chosen = guide.guide.versions.find((v) => v.id === version) ?? guide.guide.versions[0]!;
+  const current = {...chosen, steps: stepsFor(chosen, source.view)};
   const steps = current.steps.length;
   const step = nav.step === null ? null : Math.min(Math.max(nav.step, 1), steps);
   const pickVersion = (id: string) => guard(() => onNavigate({os: platform.id, step: nav.step === null ? null : 1, version: id}));
@@ -324,16 +344,20 @@ function PlatformView({
           {offered ? (
             <section aria-label={t("configure.entries.automatic.title")} className="flex flex-col gap-3">
               <h3 className="text-sm font-medium">{t("configure.entries.automatic.title")}</h3>
-              <p className="text-muted text-xs">{t(offered.kind === "apple" ? "configure.appleIntro" : "configure.generatorIntro")}</p>
+              <p className="text-muted text-xs">
+                {offered.kind === "script" ? guide.guide.script?.intro : t(offered.kind === "apple" ? "configure.appleIntro" : "configure.generatorIntro")}
+              </p>
               {platform.id === "windows" ? <WindowsDnsWarning view={source.view} /> : null}
               {offered.kind === "apple" ? (
                 source.kind === "endpoint" ? (
-                  <AppleBuilder mode="owner" endpointId={source.endpoint.id} profileId={source.endpoint.profile_id} client={client} stale={source.endpoint.apple_profile_stale} />
+                  <AppleBuilder mode="owner" endpointId={source.endpoint.id} profileId={source.endpoint.profile_id} client={client} stale={source.endpoint.apple_profile_stale} privateRoot={source.view.private_root} />
                 ) : (
-                  <AppleBuilder mode="share" link={source.link} client={source.view.client} />
+                  <AppleBuilder mode="share" link={source.link} client={source.view.client} privateRoot={source.view.private_root} />
                 )
-              ) : source.kind === "endpoint" ? (
+              ) : source.kind !== "endpoint" ? null : offered.kind === "generator" ? (
                 <GeneratorBlock endpointId={source.endpoint.id} generator={offered.generator} client={client} />
+              ) : guide.guide.script ? (
+                <LinuxScriptSetup text={guide.guide.script} view={source.view} endpointId={source.endpoint.id} client={client} />
               ) : null}
             </section>
           ) : (

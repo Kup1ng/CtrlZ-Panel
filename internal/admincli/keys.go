@@ -307,7 +307,7 @@ func runDeclareLost(ctx context.Context, env Env, args []string) error {
 		case keyring.DomainSMSCred:
 			fmt.Fprintln(env.Stdout, "declared lost: make a new key, then enter the gateway credentials again on the SMS page (the PUT returns a fingerprint; keep it), then run `sudo ctrlz admin sms pending` and `sudo ctrlz admin sms confirm <provider> --hint H --fingerprint F` on the server: credentials entered on the page carry no code until they are confirmed. A PUT is refused while a pending pair waits: if `sms pending` lists a pair you did not just stage, run `sudo ctrlz admin sms discard <provider>` first")
 			for _, p := range stranded {
-				fmt.Fprintf(env.Stdout, "%s: the credentials that were waiting for a confirmation were sealed under key %d and cannot be opened; they were discarded (`sudo ctrlz admin sms discard` is the same step)\n", p.provider, *keyNo)
+				fmt.Fprintf(env.Stdout, "%s: the credentials that were waiting for a confirmation were sealed under key %d and cannot be opened; they were discarded (`sudo ctrlz admin sms discard %s` is the same step)\n", p.provider, *keyNo, p.provider)
 			}
 			if opened > 0 {
 				fmt.Fprintf(env.Stdout, "%d of the %d gateway credentials under key %d still open and need nothing; `rekey sms_cred` moves them to the newest key\n", opened, named, *keyNo)

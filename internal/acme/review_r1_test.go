@@ -17,7 +17,7 @@ func TestAHeldOrderDoesNotBlockTheQueue(t *testing.T) {
 	h.enable()
 	h.store.settings.AutoPanel = true
 	h.caa.err = ErrNoAnswer
-	panel := h.queue(certcheck.Panel, PurposeIssue, []string{"panel.example.ir"})
+	panel := h.queue(certcheck.Panel, PurposeIssue, panelNames())
 	h.clk.advance(time.Second)
 	wild := h.queue(certcheck.Wildcard, PurposeIssue, zoneSet)
 	for range 2 {
@@ -33,10 +33,10 @@ func TestAHeldOrderDoesNotBlockTheQueue(t *testing.T) {
 	}
 	// It is taken again when the hold ends and the CAA answer is there.
 	h.caa.err = nil
-	h.caa.sets["panel.example.ir"] = []CAARecord{
+	h.setPanelCAA([]CAARecord{
 		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
 		{Tag: "issuewild", Value: ";"},
-	}
+	})
 	now := h.clk.now()
 	h.store.caaSeen[certcheck.Panel] = &now
 	h.clk.advance(CAAUntilSeen + time.Second)

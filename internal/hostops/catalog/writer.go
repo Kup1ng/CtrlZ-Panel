@@ -105,6 +105,9 @@ type Writer struct {
 	// failed is the case where the line may be on the disk although Append reports an error (P7B6-r4-1), and no real file system fails on
 	// demand.
 	SyncFile func(f *os.File) error
+	// WriteFile, when set, replaces the write of a line. Only a test sets it: a full disk takes the part of a line that fits and
+	// refuses the rest, and no real file system does that on demand.
+	WriteFile func(f *os.File, b []byte) (int, error)
 }
 
 // Tx is the writer inside the lock. Everything a writer decides from the catalog (does this segment have a line yet, which
@@ -297,6 +300,12 @@ func (tx *Tx) fileLines() ([]string, [][]Line, error) {
 	}
 	per := make([][]Line, len(files))
 	for i, f := range files {
+		// A piece of the newest file that has no newline yet is not a line: the next writer cuts it (load) and Verify ignores
+		// it. Parsing it would leave the writer that wrote it unable to read the catalog, and so to tell that no line names its
+		// object, or would count a line that is about to be cut (BACKUPFIX-S5-1).
+		if i == len(files)-1 {
+			f = f[:bytes.LastIndexByte(f, '\n')+1]
+		}
 		for _, text := range bytes.Split(f, []byte{'\n'}) {
 			if len(text) == 0 {
 				continue
@@ -410,14 +419,24 @@ func (tx *Tx) write(file string, l Line) (Line, error) {
 		return Line{}, err
 	}
 	created := tx.lastFile != file
-	_, werr := f.Write(append(append([]byte(nil), text...), '\n'))
+	write := (*os.File).Write
+	if tx.w.WriteFile != nil {
+		write = tx.w.WriteFile
+	}
+	if _, werr := write(f, append(append([]byte(nil), text...), '\n')); werr != nil {
+		// A full disk writes what fits and refuses the rest. The writer cuts that part itself, at once: the next one may be a
+		// long way off, and everything that decides about this line reads the file before then (BACKUPFIX-S5-1).
+		cerr := f.Close()
+		_, terr := tx.cutTorn(file)
+		return Line{}, errors.Join(werr, cerr, terr)
+	}
 	sync := (*os.File).Sync
 	if tx.w.SyncFile != nil {
 		sync = tx.w.SyncFile
 	}
 	serr := sync(f)
 	cerr := f.Close()
-	if err := errors.Join(werr, serr, cerr); err != nil {
+	if err := errors.Join(serr, cerr); err != nil {
 		return Line{}, err
 	}
 	if created {

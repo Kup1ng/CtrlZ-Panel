@@ -125,11 +125,24 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 		return builtNothing, 0, err
 	}
 	in := c.buildInput(s, version, key, b, p.take)
-	bctx, cancel := context.WithTimeout(ctx, buildLimit)
+	bctx, cancel := context.WithTimeout(ctx, c.cfg.BuildLimit)
 	defer cancel()
-	start := c.cfg.Now() // a duration only: no decision reads the panel clock
+	start := c.cfg.Now() // a length between two readings of this process: no stored time is compared with it
 	out, berr := build.Run(bctx, in)
-	ms := int32(min(c.cfg.Now().Sub(start).Milliseconds(), 1<<30))
+	took := c.cfg.Now().Sub(start)
+	ms := int32(min(took.Milliseconds(), 1<<30))
+	// T-158 bounds the whole build. The build looks at its context between the modes and while it reads a list, and not while it writes its last
+	// tables, so one that passes its limit there, or is stopped there, comes back as built. It is judged here as well: a build over the limit would
+	// otherwise be released, and a stop would leave the staged row for the next start to call a crash.
+	over := took > c.cfg.BuildLimit || errors.Is(bctx.Err(), context.DeadlineExceeded)
+	if berr == nil {
+		switch {
+		case ctx.Err() != nil:
+			berr = ctx.Err()
+		case over:
+			berr = context.DeadlineExceeded
+		}
+	}
 	if berr != nil {
 		var refused *build.RefusedError
 		switch {
@@ -147,7 +160,13 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 			})
 			return builtNothing, 0, ctx.Err()
 		default:
-			return builtFailed, version, c.failStaged(ctx, version, nil, ms, "build_error", undo)
+			// `build_timeout` tells whoever reads the report that the lists or the host are too slow for the limit, which a fault in a list does
+			// not. A build that was only too slow still has its report.
+			why := "build_error"
+			if over {
+				why = "build_timeout"
+			}
+			return builtFailed, version, c.failStaged(ctx, version, out, ms, why, undo)
 		}
 	}
 	if err := c.recordAndRelease(ctx, s, b, out, version, ms, p.trigger); err != nil {
@@ -420,7 +439,16 @@ func (c *Catalog) release(tx Tx, s *snapshot, b *base.Base, out *build.Output, v
 			ids = append(ids, src.ID)
 		}
 	}
-	return tx.CatalogPublicSourcesKeep(ids)
+	if err := tx.CatalogPublicSourcesKeep(ids); err != nil {
+		return err
+	}
+	// 7 item 6 and 8.5: a service domain among last month's new names (itself or its registrable name) may have changed owner, and the admin's flag
+	// is the only place a person learns of it. It is recorded with the release, so a build that is refused flags nothing. The store takes a hit only
+	// for a pattern first seen more than 35 days ago, and every release that still finds the name renews it, which is what "90 days after the last
+	// hit" counts from. A hit changes no table and no alert of its own.
+	// It is batched and the last write on purpose: the daily domain check writes the same rows and gives up on a lock it waits 10 s for, and the
+	// number of hits follows a list somebody else publishes.
+	return batches(out.Registered.Services, tx.CatalogDomainsReregistered)
 }
 
 // batches calls f over rows in groups of store.MaxCatalogBatch, so one statement never carries more than the store takes.

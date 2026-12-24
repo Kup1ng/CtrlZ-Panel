@@ -64,6 +64,10 @@ func TestCatalogWiringKeepsGeoIPOnlineOnlyAndAlwaysImported(t *testing.T) {
 	if _, fetchesGeo := got.Fetchers[updates.ClassGeoIP]; !fetchesGeo {
 		t.Error("an online registry that announces the geoip source got no geoip fetch function")
 	}
+	// Only geoip is announced in this registry, so the other two classes have nothing to ask (p6-ops 6.7 rule 1).
+	if len(got.Fetchers) != 1 {
+		t.Errorf("fetch functions %v, want geoip alone", got.Fetchers)
+	}
 	if got.Catalog == nil {
 		t.Error("an online registry got no catalogue fetch client")
 	}

@@ -151,6 +151,20 @@ for (const {lang, dir} of LANGS) {
       await page.keyboard.press("Escape");
     });
 
+    // Mutant: a Redirected row reads as proof the location was up; the log holds no flag that says so (p4b-proxy 6.5).
+    test("p4b 6.5: More Info of a Redirected row says the log does not record whether its location was up", async ({page, context, baseURL}) => {
+      const redirected = {...ROWS[2]!, location: 2};
+      await openActivity(context, baseURL, {scenario: {logs: () => ({rows: [redirected, ROWS[0]!], coverage: {from: 0, to: 1, share: 1, reasons: []}})}});
+      await page.goto(activityPath(lang));
+      const rows = page.getByTestId("log-row");
+      await rows.first().getByTestId("row-info").click();
+      await expect(page.getByTestId("info-location-note")).toHaveText(t("info.locationNote"));
+      await page.keyboard.press("Escape");
+      await rows.nth(1).getByTestId("row-info").click();
+      await expect(page.getByTestId("more-info")).toBeVisible();
+      await expect(page.getByTestId("info-location-note")).toHaveCount(0);
+    });
+
     test("8.7: Test now runs Domain Test on the row's name, type and Endpoint and puts today's decision beside the logged one, both versions named", async ({page, context, baseURL}) => {
       const mock = await openActivity(context, baseURL, {scenario: {pages: [[logRow(0, {qname: "allowed.example.test"})]]}});
       await page.goto(activityPath(lang));

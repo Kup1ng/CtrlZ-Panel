@@ -24,6 +24,10 @@ const (
 	Catalog
 )
 
+// DefaultCap is Config.Cap when it is left zero, as the hub leaves it. The host tool's upgrade watches a node for this long and more
+// (internal/hostops nodeWatch), and a test there holds the two together.
+const DefaultCap = 120 * time.Second
+
 // Config holds the numbers of 6.4 (D31, measured by the load test).
 type Config struct {
 	// Stagger is how long a node's cursor waits behind the previous node of the order for its ack (5 s).
@@ -44,7 +48,7 @@ func (c *Config) defaults() {
 		c.Soak = 60 * time.Second
 	}
 	if c.Cap <= 0 {
-		c.Cap = 120 * time.Second
+		c.Cap = DefaultCap
 	}
 	if c.Now == nil {
 		c.Now = appclock.Now

@@ -99,6 +99,9 @@ type Backend interface {
 	// found is false for a tenant that is gone. The rules are not in the input: in.RulesOf reads one profile's while compile
 	// runs, so the rules of a tenant are never all in memory at once (a Free plan allows 200,000).
 	Tenant(ctx context.Context, id uuid.UUID, compile func(in *TenantInput) *Output) (out *Output, found bool, err error)
+	// SetProfileProblems stores which profiles of one tenant did not compile and why, and drops the rows of the ones that do
+	// now: what the tenant's profile page reads. It is called once the entry of the tenant's compile is committed.
+	SetProfileProblems(ctx context.Context, tenant uuid.UUID, put []ProfileFault, drop []uuid.UUID) error
 	// Membership reads the nodes, the pairs and the global pair.
 	Membership(ctx context.Context) (*Membership, error)
 	// FreeDNS reads the free DNS switch, its budget and its version.

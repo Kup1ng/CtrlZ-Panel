@@ -14,8 +14,7 @@ import (
 // call it: settings and accounts are the admin's (the gate, the EAB value, the terms) and the worker's (the account's life), orders are queued by
 // either and driven by the worker alone, challenges are the worker's and the hub's.
 //
-// What is not here: the sweep that deletes finished orders (180 days) and the challenge cleanup come with the issuer (O6), because each is a
-// statement the bounded-sweeps lint reads and pins.
+// The statements that only the issuer runs (the locked read, its planner reads and the two retention sweeps) are in acme_issuer.go.
 
 // ErrAcmeOrderOpen is returned by AcmeOrderQueue when an order of the same kind and names is open already (a test beside a real order is
 // not the same; 3.2 item 2).
@@ -29,14 +28,20 @@ type AcmeSettings struct {
 	AutoAdmin      bool
 	CAAPanelSeenAt *time.Time
 	CAAAdminSeenAt *time.Time
+	// What each sighting was made for (certcheck.CAASubject), empty when the row holds none: the time counts only while this
+	// matches the present host and account (5.6).
+	CAAPanelSeenFor string
+	CAAAdminSeenFor string
 }
 
-const qAcmeSettingsGet = `SELECT enabled, ca, auto_panel, auto_admin, caa_panel_seen_at, caa_admin_seen_at FROM ctrlz.acme_settings`
+const qAcmeSettingsGet = `SELECT enabled, ca, auto_panel, auto_admin, caa_panel_seen_at, caa_admin_seen_at,
+COALESCE(caa_panel_seen_for, ''), COALESCE(caa_admin_seen_for, '') FROM ctrlz.acme_settings`
 
 // AcmeSettingsGet reads the settings row (admin and worker).
 func (g GlobalTx) AcmeSettingsGet() (AcmeSettings, error) {
 	var s AcmeSettings
-	err := g.tx.QueryRow(g.ctx, qAcmeSettingsGet).Scan(&s.Enabled, &s.CA, &s.AutoPanel, &s.AutoAdmin, &s.CAAPanelSeenAt, &s.CAAAdminSeenAt)
+	err := g.tx.QueryRow(g.ctx, qAcmeSettingsGet).Scan(&s.Enabled, &s.CA, &s.AutoPanel, &s.AutoAdmin, &s.CAAPanelSeenAt, &s.CAAAdminSeenAt,
+		&s.CAAPanelSeenFor, &s.CAAAdminSeenFor)
 	return s, sanitize(err)
 }
 
@@ -48,12 +53,18 @@ func (g GlobalTx) AcmeSettingsSet(enabled bool, ca string, autoPanel, autoAdmin 
 	return sanitize(err)
 }
 
-// A nil time leaves the column as it is, so the worker that saw one record does not forget the other.
-const qAcmeCAASeen = `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = COALESCE($1, caa_panel_seen_at), caa_admin_seen_at = COALESCE($2, caa_admin_seen_at) WHERE singleton`
+// One host's two columns, set or cleared, and the other host's left as they are: a record that is gone must take its sighting away
+// (5.6), which a COALESCE of the old value could not do.
+const qAcmeCAASeen = `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = CASE WHEN $1::text = 'panel' THEN $2::timestamptz ELSE caa_panel_seen_at END,
+caa_panel_seen_for = CASE WHEN $1::text = 'panel' THEN NULLIF($3::text, '') ELSE caa_panel_seen_for END,
+caa_admin_seen_at = CASE WHEN $1::text = 'admin' THEN $2::timestamptz ELSE caa_admin_seen_at END,
+caa_admin_seen_for = CASE WHEN $1::text = 'admin' THEN NULLIF($3::text, '') ELSE caa_admin_seen_for END WHERE singleton`
 
-// AcmeCAASeen records when the worker last saw the CAA record of the panel host and of the admin host (worker).
-func (g GlobalTx) AcmeCAASeen(panel, admin *time.Time) error {
-	_, err := g.tx.Exec(g.ctx, qAcmeCAASeen, panel, admin)
+// AcmeCAASeen records when the worker last saw the CAA record of the panel host or of the admin host and what it looked at
+// (seenFor, certcheck.CAASubject); a nil time and an empty seenFor clear both (worker). kind is 'panel' or 'admin'; any other value
+// writes nothing.
+func (g GlobalTx) AcmeCAASeen(kind string, at *time.Time, seenFor string) error {
+	_, err := g.tx.Exec(g.ctx, qAcmeCAASeen, kind, at, seenFor)
 	return sanitize(err)
 }
 
@@ -303,12 +314,14 @@ func collectAcmeOrders(rows pgx.Rows, err error) ([]AcmeOrder, error) {
 	return out, sanitize(rows.Err())
 }
 
-// The oldest queued order that is due, locked without waiting: two workers never take one order twice (5.3 step 1; the lease says there is
-// one, and this is what holds when it does not).
-const qAcmeOrderClaim = `SELECT ` + acmeOrderColumns + ` FROM ctrlz.acme_orders WHERE state = 'queued' AND (next_try_at IS NULL OR next_try_at <= $1)
+// The oldest order that waits to run and is due, locked without waiting: two workers never take one order twice (5.3 step 1; the lease says
+// there is one, and this is what holds when it does not). An order in waiting_node is one of them: it is tried again when its hour has passed
+// (5.3 step 6), and a claim of queued orders alone would leave it there for good.
+const qAcmeOrderClaim = `SELECT ` + acmeOrderColumns + ` FROM ctrlz.acme_orders WHERE state IN ('queued', 'waiting_node') AND (next_try_at IS NULL OR next_try_at <= $1)
 ORDER BY id LIMIT 1` + lockUpdateSkipLocked
 
-// AcmeOrderClaim takes the oldest queued order that is due at now and locks it for the rest of the transaction (worker). ok is false when none.
+// AcmeOrderClaim takes the oldest queued or waiting_node order that is due at now and locks it for the rest of the transaction (worker). ok is
+// false when none.
 func (g GlobalTx) AcmeOrderClaim(now time.Time) (AcmeOrder, bool, error) {
 	o, err := scanAcmeOrder(g.tx.QueryRow(g.ctx, qAcmeOrderClaim, now))
 	if errors.Is(err, pgx.ErrNoRows) {

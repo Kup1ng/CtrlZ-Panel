@@ -33,6 +33,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
 // BaseDir is the directory of a services bundle that holds the base (8.1), the name the importer reads.
@@ -139,7 +140,7 @@ func Directory(fsys fs.FS, c Check) (Report, error) {
 		}
 	}
 	if len(rep.Sources) == 0 {
-		return rep, errors.New("offline: the directory holds no source: nothing is announced in the registry, or the class has no online source")
+		return rep, errNoSource()
 	}
 	if failed := rep.Failed(); len(failed) > 0 && !c.AllowFailed {
 		return rep, fmt.Errorf("offline: %d source(s) did not end ok (first: %s); a bundle without them is allowed only with AllowFailed", len(failed), failed[0])
@@ -323,6 +324,9 @@ func (f Fetch) run(ctx context.Context, baseFiles base.Files) (Report, error) {
 		return Report{}, err
 	}
 	if err := ft.Func(f.Class)(ctx, f.Getter, f.Out); err != nil {
+		if errors.Is(err, updates.ErrNoSource) {
+			return Report{}, errNoSource()
+		}
 		if code, ok := fetch.CodeOf(err); ok {
 			return Report{}, fmt.Errorf("offline: the fetch ended with %s", code)
 		}
@@ -339,6 +343,12 @@ func (f Fetch) run(ctx context.Context, baseFiles base.Files) (Report, error) {
 		}
 	}
 	return Directory(root.FS(), f.Check)
+}
+
+// errNoSource is the refusal of a bundle with no source in it, said by the run that asked none and by the check of a directory that
+// lists none.
+func errNoSource() error {
+	return errors.New("offline: the directory holds no source: nothing is announced in the registry, or the class has no online source")
 }
 
 // writeBase writes the files that were read and judged, and no other, under base/. Writing from the judged bytes and not copying from the

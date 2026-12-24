@@ -62,7 +62,7 @@ const enrolWaiting = enrollmentFixture({
 });
 const enrolments = [
   enrolWaiting,
-  enrollmentFixture({state: "issued", key_fingerprint: undefined, hostname: undefined, os_release: undefined, node_version: undefined, expires_at: "2099-01-01T00:00:00Z"}),
+  enrollmentFixture({state: "issued", bound_ip: "192.0.2.50", refused_from: "2001:db8:1234:5678:9abc:def0:1234:5678", refused_at: "2026-11-24T09:56:00Z", key_fingerprint: undefined, hostname: undefined, os_release: undefined, node_version: undefined, expires_at: "2099-01-01T00:00:00Z"}),
   enrollmentFixture({state: "approved", hostname: "host-0", node_id: nodeA.id}),
   enrollmentFixture({state: "expired", hostname: "host-x"}),
 ];
@@ -352,10 +352,17 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "enrol-source",
+    path: `/nodes/enrol?dialog=enrolSource&enrollmentId=${enrolments[1]!.id}`,
+    ready: nodesHeading("pages.enrol.title"),
+    after: async (page, lang) => expect(page.getByRole("dialog", {name: nodesText(lang, "enrol.source.allowTitle")})).toBeVisible(),
+  },
+  {
     name: "enrol-result",
     path: "/nodes/enrol",
     ready: nodesHeading("pages.enrol.title"),
     after: async (page) => {
+      await page.locator('input[name="bound_ip"]').fill("192.0.2.50");
       await page.locator('input[name="dns_bind_ip"]').fill("203.0.113.31");
       await page.locator('input[name="proxy_bind_ip"]').fill("198.51.100.31");
       await page.getByTestId("enrol-submit").click();

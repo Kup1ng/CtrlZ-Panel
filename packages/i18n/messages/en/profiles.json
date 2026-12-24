@@ -468,5 +468,18 @@
     "filters": "Your filter choices are saved, but they take effect on DNS only after the operator publishes the service catalogue. Domain rules work now.",
     "services": "Your service choices are saved, but they take effect on DNS only after the operator publishes the service catalogue. Domain rules work now.",
     "template": "The lists behind these filters are still being prepared. The filters are switched on and saved with the profile, but nothing is blocked on the network yet."
+  },
+  "notApplied": {
+    "title": "Your last changes are not in effect yet",
+    "text": "They are saved, but DNS still answers with the last version of this profile that worked. Not applied since {since}.",
+    "reasons": {
+      "wildcard_suffix": "There are more than 64 wildcard rules under <tech>{suffix}</tech>. Switch off or delete some of them in <rules>Rules</rules>.",
+      "rule": "One of the rules cannot be applied. Check the rules you changed last.",
+      "target": "A redirect destination cannot be applied. Check the destinations in Rules, Services and Options.",
+      "service": "A service setting cannot be applied. Check Services.",
+      "filter": "A filter setting cannot be applied. Check Filters.",
+      "options": "An option cannot be applied. Check Options.",
+      "internal": "This profile could not be prepared. The administrator has been told, and there is nothing you need to change."
+    }
   }
 }

@@ -94,9 +94,20 @@ func (t Tx) IPClaimLink(endpoint uuid.UUID, addr netip.Addr) (IPLinkResult, erro
 type IPAdminAddResult struct {
 	ClaimID uuid.UUID // the range written; the nil uuid for any outcome but "active"
 	Outcome string
+	// Released are the claims of accounts being deleted that the range displaced (0205); empty for any outcome but "active". The caller
+	// tells those accounts after its commit, since a deletion can still be undone.
+	Released []ReleasedClaim
 }
 
-const qIPClaimAdminAdd = `SELECT claim_id, outcome FROM ctrlz_fn.ip_claim_admin_add($1, $2, $3)`
+// ReleasedClaim is a claim of another account that a range released.
+type ReleasedClaim struct {
+	Tenant   uuid.UUID    `json:"tenant_id"`
+	Claim    uuid.UUID    `json:"claim_id"`
+	Endpoint uuid.UUID    `json:"endpoint_id"`
+	CIDR     netip.Prefix `json:"cidr"`
+}
+
+const qIPClaimAdminAdd = `SELECT claim_id, outcome, released FROM ctrlz_fn.ip_claim_admin_add($1, $2, $3)`
 
 // IPClaimAdminAdd makes a range of the transaction's tenant on one of its Endpoints (P3 4.6 "Admin range", p7-admin-ops 6.5). The function
 // acts for the tenant that WithTenant set and for no other, so found is false (and nothing was written) when no tenant is set: the caller
@@ -108,7 +119,7 @@ const qIPClaimAdminAdd = `SELECT claim_id, outcome FROM ctrlz_fn.ip_claim_admin_
 func (t Tx) IPClaimAdminAdd(endpoint uuid.UUID, p netip.Prefix) (IPAdminAddResult, bool, error) {
 	var id *uuid.UUID
 	var r IPAdminAddResult
-	if err := t.tx.QueryRow(t.ctx, qIPClaimAdminAdd, endpoint, p, t.batch).Scan(&id, &r.Outcome); err != nil {
+	if err := t.tx.QueryRow(t.ctx, qIPClaimAdminAdd, endpoint, p, t.batch).Scan(&id, &r.Outcome, &r.Released); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return IPAdminAddResult{}, false, nil
 		}

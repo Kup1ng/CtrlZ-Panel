@@ -93,6 +93,17 @@ const CASES: Case[] = [
   },
   {name: "wizard-step-values", path: (l) => configurePath(l, ENDPOINT.home, "windows", 3), ready: (p) => expect(dialog(p).getByTestId("wizard")).toBeVisible()},
   {name: "wizard-linux-block", path: (l) => configurePath(l, ENDPOINT.home, "linux", 2), ready: (p) => expect(dialog(p).getByTestId("copy-block")).toBeVisible()},
+  // The script's page at its longest: DoH, with the setup code shown.
+  {
+    name: "configure-linux-script",
+    path: (l) => configurePath(l, ENDPOINT.home, "linux"),
+    ready: async (p, l) => {
+      const script = dialog(p).getByTestId("linux-script");
+      await script.getByRole("radio", {name: t(l, "resolvers.protocols.doh")}).click();
+      await script.getByTestId("linux-code").getByRole("button").first().click();
+      await expect(script.getByTestId("linux-code").getByTestId("copy-block")).toBeVisible();
+    },
+  },
   {name: "wizard-verify", path: (l) => configurePath(l, ENDPOINT.home, "windows", 6), ready: (p) => expect(dialog(p).getByTestId("verify-manual")).toBeVisible()},
   {
     name: "configure-link",

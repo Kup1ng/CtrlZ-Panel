@@ -75,3 +75,10 @@ func WireCatalogOnForTest(reg *source.Registry, catalogDir string, st *store.Sto
 	_, _, err := wireCatalogOn(reg, &ucfg, Config{CatalogDir: catalogDir}, st, discardLog(), nil, "")
 	return ucfg, err
 }
+
+// NewACMEForTest runs newACME with no database (the adapter only holds the store until its first statement) and says whether it built an issuer, so a
+// test can hold the configuration rules of the certificate issuer.
+func NewACMEForTest(cfg Config) (bool, error) {
+	run, err := newACME(cfg, "", nil, discardLog())
+	return run != nil, err
+}

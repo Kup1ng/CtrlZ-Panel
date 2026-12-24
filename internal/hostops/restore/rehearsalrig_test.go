@@ -119,8 +119,8 @@ func TestSweepRehearsalWipesThePasswordsAndTearsDown(t *testing.T) {
 // TestSweepRehearsalOnTheLiveHostTargetsTheRehearsalDirectory: the live host is turned into the rehearsal's, so the live data directory is never removed.
 func TestSweepRehearsalOnTheLiveHostTargetsTheRehearsalDirectory(t *testing.T) {
 	h, _ := newHost(t)
-	live := h.PGData
-	if err := os.MkdirAll(live+RehearsalSuffix, 0o755); err != nil {
+	live, rehearsal := h.PGData, h.ForRehearsal().PGData
+	if err := os.MkdirAll(rehearsal, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h.RehearsalScript = "/x/host-rehearsal.sh"
@@ -130,7 +130,7 @@ func TestSweepRehearsalOnTheLiveHostTargetsTheRehearsalDirectory(t *testing.T) {
 	if _, err := os.Stat(live); err != nil {
 		t.Fatal("the live data directory was removed")
 	}
-	if _, err := os.Stat(live + RehearsalSuffix); err == nil {
+	if _, err := os.Stat(rehearsal); err == nil {
 		t.Fatal("the rehearsal data directory was left")
 	}
 }

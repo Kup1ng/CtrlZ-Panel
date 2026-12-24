@@ -8,6 +8,16 @@ This page is for a Linux computer that uses systemd-resolved, such as current Ub
 - The setting names the host name of the Endpoint, so the certificate is checked. Nothing here turns the check off.
 - If your system does not use systemd-resolved, set the two addresses in the tool that it does use, and prefer a tool that can encrypt.
 
+## Automatic setup \{#automatic-setup\}
+
+The panel has a script that does the whole setup, checks the result and can take it back. It needs systemd-resolved from systemd 248 or newer. Open the Endpoint, press **Help me configure**, choose **Automatic setup** and then Linux. That page gives you:
+
+- the commands that download the script from the panel and check its hash,
+- the command that runs it,
+- the setup code, which you paste when the script asks for it.
+
+The script sets up DNS over TLS, or DNS over HTTPS for a network where DNS over TLS does not get through. The setup code is a secret of the Endpoint, so do not give it to anyone. To set the computer up by hand instead, follow the steps below.
+
 ## Steps \{#steps\}
 
 <SetupSteps platform="linux" />
@@ -15,5 +25,7 @@ This page is for a Linux computer that uses systemd-resolved, such as current Ub
 ## After you finish \{#after-you-finish\}
 
 After the restart, `resolvectl status` shows the servers that are in use. The two addresses of the Endpoint should be listed with the host name, and DNS over TLS should say yes.
+
+If you installed with the script over DNS over HTTPS, the list holds `127.0.53.53` and `127.0.53.54` instead, the two local programs that send your queries on, and DNS over TLS says no. There the check is the status command of the script, which the setup page shows.
 
 Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).

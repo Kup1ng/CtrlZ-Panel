@@ -1,6 +1,7 @@
 package hostfw
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,28 @@ func TestParseGoodFile(t *testing.T) {
 	s, at, err := Parse(file(nil), false)
 	if err != nil || len(s.Nodes) != 1 || len(s.RoleProbes) != 1 || !at.Equal(now) {
 		t.Fatalf("%+v %v %v", s, at, err)
+	}
+}
+
+// A worker of the release before writes enrol_open while the host tool is already new. The file is read whole and the
+// field changes nothing.
+//
+// Mutations it catches: the field removed from File (the reader refuses unknown fields, so the sets would freeze and
+// host_firewall stand for a day); the field read into the sets again (Sets has no such field to read it into).
+func TestParseReadsAndIgnoresTheRetiredEnrolOpen(t *testing.T) {
+	want, _, err := Parse(file(nil), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"true", "false"} {
+		b := []byte(strings.Replace(string(file(nil)), `"written_at"`, `"enrol_open":`+v+`,"written_at"`, 1))
+		if !strings.Contains(string(b), `"enrol_open":`+v) {
+			t.Fatalf("the field was not put into the file: %s", b)
+		}
+		got, at, err := Parse(b, false)
+		if err != nil || !at.Equal(now) || !reflect.DeepEqual(got, want) {
+			t.Errorf("enrol_open %s: %+v %v %v", v, got, at, err)
+		}
 	}
 }
 

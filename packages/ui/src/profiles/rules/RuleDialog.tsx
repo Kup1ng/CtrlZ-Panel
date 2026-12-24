@@ -13,6 +13,8 @@ import {useEffect, useMemo, useRef, useState} from "react";
 import {ThreeStateControl} from "../../controls/ThreeStateControl.tsx";
 import type {Action} from "../../controls/threeState.ts";
 import {DestinationsFields, useDestinationDraft, useTargetName, withLocation} from "../../destinations/DestinationsDialog.tsx";
+import {downKind} from "../../destinations/destinations.ts";
+import {DownNote} from "../../destinations/DownNote.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {CapacityNotice} from "../../feedback/CapacityNotice.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
@@ -30,6 +32,7 @@ import {
   COMMENT_MAX,
   createExpiry,
   geoPattern,
+  goesToLeftSet,
   isEmptyPatch,
   isGeoKind,
   parseGeo,
@@ -158,6 +161,12 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
   const target = destination.target;
   const hasDestination = locations.data ? locations.data.locations.length > 0 || locations.data.auto_random : true;
   const subject = rule ? rule.pattern : t("dialog.newRule");
+
+  // A Geo Rule that goes through a location closes all it matches while the location is down (p4b-proxy 6.5 item 11). With `inherit` the place
+  // is the folder's. A destination that left the set, the rule's own or the folder's, acts as Bypass instead, until another is chosen.
+  const goes = action === "inherit" ? {action: folder?.action, target: folder?.target} : {action, target};
+  const geoPlace = goes.target ? withLocation(goes.target, locations.data?.locations ?? []) : null;
+  const geoDown = (asGeo || geo.length > 0) && goes.action === "redirect" && !goesToLeftSet(rule, folder, action, target) ? downKind(geoPlace) : null;
 
   const tagsNow = useMemo(() => (pending.trim() === "" ? tags : tagsWithPending(tags, pending)), [tags, pending]);
   const geoReady = geo.filter((g) => g.country !== "");
@@ -377,6 +386,9 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
             <span>{t(`actionText.${action}`)}</span>
           </p>
           {needsTarget ? <p className="text-muted text-xs">{t("dialog.needDestination")}</p> : null}
+          {geoDown ? (
+            <DownNote testId="geo-rule-down">{geoDown === "one" ? t("dialog.geoDownOne", {where: targetName(geoPlace)}) : t("dialog.geoDownAny")}</DownNote>
+          ) : null}
         </fieldset>
 
         <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">

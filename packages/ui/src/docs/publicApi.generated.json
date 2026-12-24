@@ -955,7 +955,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the\nbranded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet)."
+   "description": "The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs so that a device\nshows the account's block page, and the temporary page of a location that is down, over HTTPS. Errors: `not_ready`\n(the account has no block page and no Redirect through a location yet, or the certificate is not issued yet)."
   },
   {
    "id": "downloadBlockCertificate",
@@ -1883,7 +1883,7 @@
      "in": "query",
      "required": true,
      "type": "string",
-     "description": "The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`.",
+     "description": "The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns`, `address-list`, `linux-dot` or `linux-doh`.",
      "limits": "1 to 32 characters"
     },
     {
@@ -1905,7 +1905,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,\nthe addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,\n`setup_unavailable` while the service has no domain or no addresses yet."
+   "description": "The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,\nthe addresses for a router or a TV, and the two setup codes of the Linux script (`linux-dot` and `linux-doh`). The Windows,\nFirefox and Chromium texts carry the DoH token. So does the `linux-doh` code, encoded as base64url, where it cannot be\nrecognised by eye: treat that code as the token itself. Errors: `not_found` for a generator that does not exist,\n`setup_unavailable` while the service has no domain or no addresses yet."
   },
   {
    "id": "getEndpointResolvers",
@@ -4057,6 +4057,7 @@
   "AnalyticsSummary": {
    "name": "AnalyticsSummary",
    "type": "object",
+   "description": "The counters of the range. `previous` is the equal period before, and is absent when that period is not all there to compare with, because part of it is past the retention, hidden by a Clear or lost.",
    "fields": [
     {
      "name": "benign_blocks",
@@ -4088,7 +4089,7 @@
     {
      "name": "previous",
      "type": "AnalyticsCounts",
-     "required": true,
+     "required": false,
      "ref": "AnalyticsCounts"
     },
     {
@@ -4103,6 +4104,12 @@
    "name": "AnalyticsTop",
    "type": "object",
    "fields": [
+    {
+     "name": "comparable",
+     "type": "boolean",
+     "required": false,
+     "description": "With the sort `trending` only. False when the period before is not all there to compare with; `items` is then empty."
+    },
     {
      "name": "coverage",
      "type": "AnalyticsCoverage",
@@ -6771,6 +6778,12 @@
      "limits": "0 to 64 characters"
     },
     {
+     "name": "not_applied",
+     "type": "ProfileNotApplied",
+     "required": false,
+     "ref": "ProfileNotApplied"
+    },
+    {
      "name": "updated_at",
      "type": "date-time",
      "required": true,
@@ -7023,6 +7036,32 @@
     }
    ]
   },
+  "ProfileNotApplied": {
+   "name": "ProfileNotApplied",
+   "type": "object",
+   "description": "This profile could not be compiled, so its last change has not reached the DNS nodes, which go on with the last version that compiled. It goes away by itself once a change compiles.",
+   "fields": [
+    {
+     "name": "reason",
+     "type": "\"wildcard_suffix\" | \"rule\" | \"target\" | \"service\" | \"filter\" | \"options\" | \"internal\"",
+     "required": true,
+     "limits": "0 to 16 characters"
+    },
+    {
+     "name": "since",
+     "type": "date-time",
+     "required": true,
+     "limits": "0 to 40 characters"
+    },
+    {
+     "name": "suffix",
+     "type": "string",
+     "required": false,
+     "description": "For wildcard_suffix, the domain that has more wildcard rules than one domain can have.",
+     "limits": "0 to 253 characters"
+    }
+   ]
+  },
   "ProfileRename": {
    "name": "ProfileRename",
    "type": "object",
@@ -7148,6 +7187,11 @@
     {
      "name": "legacy",
      "type": "object",
+     "required": false
+    },
+    {
+     "name": "private_root",
+     "type": "boolean",
      "required": false
     },
     {

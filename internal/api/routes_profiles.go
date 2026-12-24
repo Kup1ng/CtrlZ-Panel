@@ -212,8 +212,8 @@ func (s *Server) ListCatalogServices(ctx context.Context, _ gen.ListCatalogServi
 
 // profileOut builds the profile of a response: the row, its counters, the endpoints that use it and the Default Rule flag of the
 // list (T-127). The options row and the endpoint refs are the caller's to read, one for a single profile and one statement
-// for the list (p2-B3-r13-2).
-func (s *Server) profileOut(p store.Profile, counts store.ProfileCounts, o store.OptionsRow, keys locationKeys, refs []store.ProfileEndpointRef) (gen.Profile, error) {
+// for the list (p2-B3-r13-2). problem is what the compiler stored of the profile, the zero value when it compiles.
+func (s *Server) profileOut(p store.Profile, counts store.ProfileCounts, o store.OptionsRow, keys locationKeys, refs []store.ProfileEndpointRef, problem store.ProfileProblem) (gen.Profile, error) {
 	// A pause that has run out is not reported: nothing clears the column (only a later Disable or Enable writes it) and the node ends
 	// the pause by its own clock, so a past end would call a filtering profile disabled for good (T-401-screens-1). It is judged on
 	// the application clock, which is the one that stamped it (profiles.Disable).
@@ -225,6 +225,10 @@ func (s *Server) profileOut(p store.Profile, counts store.ProfileCounts, o store
 		Locked: p.Locked, DisabledUntil: until, LockMessage: p.LockMessage, LockedAt: p.LockedAt,
 		Counts:    gen.ProfileCounts{Endpoints: counts.Endpoints, Filters: counts.Filters, Services: counts.Services, Rules: counts.Rules, Options: counts.Options},
 		Endpoints: endpointRefs(refs)}
+	if problem.Reason != "" {
+		// The compiler wrote it from a snapshot: it goes when the next change compiles.
+		out.NotApplied = &gen.ProfileNotApplied{Since: problem.Since, Reason: gen.ProfileNotAppliedReason(problem.Reason), Suffix: strp(problem.Suffix)}
+	}
 	if o.DefaultAction == "redirect" {
 		d := &gen.DefaultRedirect{Kind: gen.DefaultRedirectKind(o.DefaultTarget.Kind)}
 		if o.DefaultTarget.Kind == "location" {
@@ -263,7 +267,24 @@ func (s *Server) profileView(tx store.Tx, id uuid.UUID) (gen.Profile, error) {
 	if err != nil {
 		return gen.Profile{}, err
 	}
-	return s.profileOut(p, counts, o, keys, refs[id])
+	problems, err := problemsByProfile(tx)
+	if err != nil {
+		return gen.Profile{}, err
+	}
+	return s.profileOut(p, counts, o, keys, refs[id], problems[id])
+}
+
+// problemsByProfile is the tenant's compile problems, which are few and usually none.
+func problemsByProfile(tx store.Tx) (map[uuid.UUID]store.ProfileProblem, error) {
+	list, err := tx.ProfileProblems()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]store.ProfileProblem, len(list))
+	for _, p := range list {
+		out[p.ProfileID] = p
+	}
+	return out, nil
 }
 
 // ListProfiles is GET /profiles.
@@ -322,8 +343,12 @@ func (s *Server) ListProfiles(ctx context.Context, _ gen.ListProfilesRequestObje
 		if err != nil {
 			return err
 		}
+		problems, err := problemsByProfile(tx)
+		if err != nil {
+			return err
+		}
 		for _, p := range ps {
-			v, err := s.profileOut(p, counts[p.ID], opts[p.ID], keys, refs[p.ID])
+			v, err := s.profileOut(p, counts[p.ID], opts[p.ID], keys, refs[p.ID], problems[p.ID])
 			if err != nil {
 				return err
 			}

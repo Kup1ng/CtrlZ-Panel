@@ -156,3 +156,70 @@ func TestD42ThroughEveryRouteThatEditsMovesOrCopies(t *testing.T) {
 		t.Errorf("the grandfathered row is still there after its delete")
 	}
 }
+
+// A key that today's public suffix list or IDNA tables refuse was accepted by those of its day. The checks of names that are
+// never proxied read it as the compiler does, so an Iranian one is still refused a Redirect at every route that asks, and any
+// other is edited like any rule.
+//
+// Mutants: the check reads the key with rules.Parse (PATCH and the group edit answer a 500, and the Folder Rule passes over the
+// key and accepts the Redirect); the key skipped by the read, so the row is not marked as acting as Bypass.
+func TestASavedKeyParseRefusesIsStillJudged(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	p := f.fresh(A.Tenant, A.User).mustProfile("Old keys", "custom")
+	base := "/profiles/" + p.ID.String()
+	host := map[string]any{"kind": "host", "host": "proxy.example.net"}
+	var folder struct {
+		ID uuid.UUID `json:"id"`
+	}
+	f.fresh(A.Tenant, A.User).post(base+"/folders", map[string]any{"name": "Bypass", "kind": "standard", "action": "bypass"}).want(201, "").json(&folder)
+	plant := func(key, action string, in any) string {
+		f.env.Exec(t, `INSERT INTO ctrlz.rules (tenant_id, profile_id, folder_id, rule_key, match_kind, action) VALUES ($1, $2, $3, $4, 'subdomains', $5)`,
+			A.Tenant, p.ID, in, key, action)
+		var s string
+		f.env.Scan(t, `SELECT id::text FROM ctrlz.rules WHERE profile_id = $1 AND rule_key = $2`, []any{p.ID, key}, &s)
+		return s
+	}
+	ir, other := plant("*.co.ir", "block", nil), plant("*.co.uk", "block", nil)
+	plant("*.ac.ir", "inherit", folder.ID)
+	redirect := map[string]any{"action": "redirect", "target": host}
+	for _, c := range []struct {
+		name string
+		send func() *resp
+		at   string
+	}{
+		{"an edit to Redirect", func() *resp { return f.fresh(A.Tenant, A.User).do("PATCH", base+"/rules/"+ir, redirect) }, "/pattern"},
+		{"a group edit to Redirect", func() *resp {
+			return f.fresh(A.Tenant, A.User).do("POST", base+"/rules:batch", map[string]any{"op": "edit", "ids": []string{ir}, "set": redirect}, idem(uuid.NewString()))
+		}, "/ids/0"},
+		{"a Folder Rule turned to Redirect", func() *resp {
+			return f.fresh(A.Tenant, A.User).do("PATCH", base+"/folders/"+folder.ID.String(), redirect)
+		}, "/action"},
+	} {
+		r := c.send()
+		var fl fieldList
+		_ = json.Unmarshal(r.Body, &fl)
+		if r.Code != 422 || !fl.has(c.at, "iranian_name") {
+			t.Errorf("%s of an Iranian key: %d %s, want 422 iranian_name at %s", c.name, r.Code, r.Body, c.at)
+		}
+	}
+	if r := f.fresh(A.Tenant, A.User).do("PATCH", base+"/rules/"+other, redirect); r.Code != 200 {
+		t.Errorf("an edit to Redirect of another old key: %d %s, want 200", r.Code, r.Body)
+	}
+	// Planted under a Redirect, as a catalog update would leave it: the list says it acts as Bypass.
+	f.env.Exec(t, `UPDATE ctrlz.rules SET action = 'redirect', target_kind = 'host', target_host = 'proxy.example.net' WHERE id = $1`, ir)
+	var list struct {
+		Items []struct {
+			Key    string `json:"key"`
+			Bypass bool   `json:"iranian_bypass"`
+		} `json:"items"`
+	}
+	f.fresh(A.Tenant, A.User).get(base+"/rules").want(200, "").json(&list)
+	marked := map[string]bool{}
+	for _, r := range list.Items {
+		marked[r.Key] = r.Bypass
+	}
+	if !marked["*.co.ir"] || marked["*.co.uk"] {
+		t.Errorf("iranian_bypass by key %v, want the Iranian key only", marked)
+	}
+}

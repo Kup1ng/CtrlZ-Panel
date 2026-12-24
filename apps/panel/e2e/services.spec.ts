@@ -416,6 +416,18 @@ for (const {lang, dir} of LANGS) {
       await expect(rule.getByRole("list", {name: text(lang, "rules", "dialog.tagsLabel")}).getByRole("listitem")).toHaveText(/brand-new\.example/);
     });
 
+    // FE 8.10: the offer repeats the typed domain, which may be longer than the dialog is wide. The dialog's body is its scroll box.
+    test("PR-05: at 360 px a long typed domain does not make the dialog scroll sideways", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.setViewportSize({width: 360, height: 740});
+      await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
+      const dialog = chooseDialog(page, lang);
+      await dialog.getByRole("searchbox", {name: S(lang, "choose.searchLabel")}).fill("a-brand-name-much-longer-than-a-phone-is-wide.example");
+      await expect(dialog.getByRole("button", {name: new RegExp(S(lang, "choose.addAsRule"))})).toContainText("a-brand-name-much-longer-than-a-phone-is-wide.example");
+      expect(await dialog.locator("[data-slot=\"modal-body\"]").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+
     test("T-164: while a search runs a category can be hidden, and its check box takes the services that were found, as its name says", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);

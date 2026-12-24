@@ -113,7 +113,7 @@ func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *sou
 	// every schedule and record a failed class on a healthy lab. And a source the registry does not announce is never fetched (D100): with one
 	// registered anyway the class would run weekly, find nothing and record a success, so the status page would say "ok" for a class that has
 	// never had a file. Without it the class stays offline-only until a release announces the source.
-	if src, ok := reg.Get(geoipimport.SourceID); online && ok && src.Fetchable() {
+	if online && fetcher.Fetches(reg, source.ClassGeoIP) {
 		if ucfg.Fetchers == nil {
 			ucfg.Fetchers = map[updates.Class]updates.FetchFunc{}
 		}
@@ -134,30 +134,42 @@ func wireGeoIP(ucfg *updates.Config, cat *importer.Catalog, dir string, reg *sou
 type geoipMaintainer interface {
 	Kind() updates.Kind
 	MaintainPublished(ctx context.Context) (version uint64, published bool, err error)
+	Waits(ctx context.Context) (bool, error)
 }
 
 type repairSettler interface {
-	SettleRepaired(ctx context.Context, kind updates.Kind, version uint64) error
+	SettleRepaired(ctx context.Context, kind updates.Kind, version uint64, waits bool) error
 }
 
 // SettleRepaired is repairSettler over the engine behind the seam.
-func (s *engineSeam) SettleRepaired(ctx context.Context, kind updates.Kind, version uint64) error {
+func (s *engineSeam) SettleRepaired(ctx context.Context, kind updates.Kind, version uint64, waits bool) error {
 	e, err := s.engine()
 	if err != nil {
 		return err
 	}
-	return e.SettleRepaired(ctx, kind, version)
+	return e.SettleRepaired(ctx, kind, version, waits)
 }
 
-// maintainAndSettle is the importer's hourly housekeeping that also tells the engine when it published. Maintain is where a publish an
+// maintainAndSettle is the importer's hourly housekeeping that also tells the engine what it found. Maintain is where a publish an
 // admin's accept could not finish is repaired, and the class row marked that failure; without this the row would stay failing, with the old
 // version, for a class whose nodes already have the new month (GEOW-r4-1). A failed settle is joined to the housekeeping's own errors and
 // shows in the engine's log; the repair does not publish a second time, so the row is then cleared by the next month's import as before.
+//
+// It also asks whether a month still waits for a person, so that the engine drops a held note that nothing stands behind (GEOW-r3-2). An hour
+// that published nothing settles only when nothing waits and nothing failed: a repair that has just failed leaves the accepted month
+// unpublished, and the note is then the one sign on the page that something is unfinished. An answer it cannot get counts as waiting.
 func maintainAndSettle(gi geoipMaintainer, settle repairSettler) func(context.Context) error {
 	return func(ctx context.Context) error {
 		version, published, err := gi.MaintainPublished(ctx)
-		if published {
-			if serr := settle.SettleRepaired(ctx, gi.Kind(), version); serr != nil {
+		if !published {
+			version = 0
+		}
+		waits, werr := gi.Waits(ctx)
+		if werr != nil {
+			waits, err = true, errors.Join(err, werr)
+		}
+		if published || (!waits && err == nil) {
+			if serr := settle.SettleRepaired(ctx, gi.Kind(), version, waits); serr != nil {
 				err = errors.Join(err, serr)
 			}
 		}

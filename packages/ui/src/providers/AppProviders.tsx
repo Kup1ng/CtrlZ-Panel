@@ -13,6 +13,8 @@ import {I18nProvider, RouterProvider} from "react-aria-components";
 // Loaded here for what it does: it removes the keys of the old add-address reminder at load and at the end of a session (W-r1-6). A page that
 // never loads the Endpoint chunk can still end a session, so the registration cannot live in a module only that chunk imports.
 import "../freeDns/forgetOldReminder.ts";
+// The same holds for what was kept of the large jobs: the login page ends a session without the Profiles chunk.
+import "../profiles/jobMemory.ts";
 import {VerifyOriginProvider} from "../setup/VerifyConfig.tsx";
 import {EnsureTheme} from "../theme/EnsureTheme.tsx";
 import {AppContextProvider} from "./appContext.tsx";

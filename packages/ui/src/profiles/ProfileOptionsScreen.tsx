@@ -9,6 +9,9 @@
 //
 // What the frame gives it (useProfileFrame): the profile, and `readOnly` while it is locked, which disables every control but the lock
 // switch. The options are one query (`GET /options`), and a write shows its new value at once and takes it back on a refusal.
+//
+// Under the rows, the account's root certificate (p4b-proxy 6.5): it is not an option of the profile and not part of the Branded choice, so a
+// locked profile can still download it.
 
 import {useProfileOptions} from "@ctrlz/api-client/hooks/options.ts";
 import {Skeleton} from "@heroui/react";
@@ -16,6 +19,7 @@ import {useTranslations} from "next-intl";
 
 import {useUrlDialog} from "../dialog/useUrlDialog.ts";
 import {SectionError} from "../feedback/SectionError.tsx";
+import {BlockRootCard} from "./blockpage/BlockRootCard.tsx";
 import {useProfileFrame} from "./ProfileFrameContext.tsx";
 import {BlockResponseRow} from "./options/BlockResponseRow.tsx";
 import {DefaultRuleRow} from "./options/DefaultRuleRow.tsx";
@@ -76,6 +80,7 @@ export function ProfileOptionsScreen({profileId}: {profileId: string}) {
           })}
         </ul>
       )}
+      {options.data ? <BlockRootCard openByDefault={options.data.block_response?.mode === "branded"} /> : null}
     </div>
   );
 }

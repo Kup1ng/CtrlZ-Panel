@@ -297,3 +297,48 @@ func TestCatalogAdminVersionAndRequestReads(t *testing.T) {
 		return nil
 	})
 }
+
+// The flag ends by itself 90 days after the last hit (8.5, D31). Mutations: `c.reregistered_at IS NOT NULL` for the service's flag flags adm-ir,
+// whose hit is 91 days old; the bare column in the domain read lists that old time; a shorter window loses adm-a's hit of 89 days.
+func TestCatalogRegisteredAgainEndsAfterNinetyDays(t *testing.T) {
+	ctx, db := p6Setup(t)
+	seedCatalogRows(t, ctx, db)
+	admin := db.Store(ctx, t, store.RoleAdmin)
+	if err := db.Exec(ctx, `INSERT INTO ctrlz.catalog_domain_check (pattern, state, reregistered_at) VALUES
+  ('x.adm.example.test', 'alive', now() - interval '89 days'), ('shop.adm-ir.test', 'alive', now() - interval '91 days')`); err != nil {
+		t.Fatal(err)
+	}
+	global(t, ctx, admin, func(g store.GlobalTx) error {
+		flagged, err := g.CatalogAdminServices("", "", "", "registered_again", "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var slugs []string
+		for _, s := range flagged {
+			slugs = append(slugs, s.Slug)
+		}
+		if !slices.Equal(slugs, []string{"adm-a"}) {
+			t.Errorf("the services registered again: %v, want adm-a alone", slugs)
+		}
+		old, ok, err := g.CatalogAdminServiceGet("adm-ir")
+		if err != nil || !ok || old.ReregisteredAgain {
+			t.Errorf("a hit of 91 days ago still flags its service: %v %v %v", old.ReregisteredAgain, ok, err)
+		}
+		for slug, want := range map[string]int{"adm-a": 1, "adm-ir": 0} {
+			doms, err := g.CatalogAdminDomains(slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, d := range doms {
+				if d.ReregisteredAt != nil {
+					n++
+				}
+			}
+			if n != want {
+				t.Errorf("%s lists %d domains with a time of registering again, want %d", slug, n, want)
+			}
+		}
+		return nil
+	})
+}

@@ -67,10 +67,19 @@ func TestWorkerRegistersTheGeoIPClassWithItsDirectory(t *testing.T) {
 	if geo, err := app.WireCatalogGeoipForTest(&with, load(map[string]string{"CTRLZ_GEOIP_DIR": geoDir})); err != nil || !geo {
 		t.Fatalf("with the GeoIP directory: geoip %v, error %v", geo, err)
 	}
-	// The shipped registry does not announce DB-IP yet (D100), so the class is registered for bundles and has no fetch function: it must not
-	// run weekly and report a success with nothing fetched.
-	if i, f, r := registered(with); !i || f || !r {
-		t.Fatalf("the geoip class has an importer %v, a fetch function %v, a re-signing check %v; want an importer and a check, and no fetch function for an unannounced source", i, f, r)
+	// The class is registered for bundles whatever the registry says, and has a fetch function only once the shipped registry announces
+	// DB-IP (D100): before that it must not run weekly and report a success with nothing fetched. The two states are each held, with
+	// registries of their own, by the test below.
+	shipped, err := source.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbip, ok := shipped.Get("dbip")
+	if !ok {
+		t.Fatal("the registry has no dbip source")
+	}
+	if i, f, r := registered(with); !i || f != (!shipped.Offline() && dbip.Fetchable()) || !r {
+		t.Fatalf("the geoip class has an importer %v, a fetch function %v, a re-signing check %v; want an importer and a check, and a fetch function only for an announced source", i, f, r)
 	}
 	if len(with.Steppers) != 2 {
 		t.Fatalf("%d steppers, want the catalogue's and the geoip importer's housekeeping", len(with.Steppers))

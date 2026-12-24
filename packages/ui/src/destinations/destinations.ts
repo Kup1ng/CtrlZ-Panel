@@ -21,6 +21,15 @@ export type CountryGroup = {
   label?: LocationRef;
 };
 
+/**
+ * How "when it is down" reads for a Redirect to this target (p4b-proxy 6.5): `one` for a fixed location, `any` for Auto and Random, whose sites
+ * close only when no location of the set is up. An address or a host name of the person's own is not a location and gets no such line.
+ */
+export function downKind(target: Target | null | undefined): "one" | "any" | null {
+  if (target?.kind === "location") return "one";
+  return target?.kind === "auto" || target?.kind === "random" ? "any" : null;
+}
+
 /** Groups the set by country, sorted by the country's name (locale collation); label-only locations come last, by label. */
 export function groupLocations(locations: readonly LocationRef[], regionName: (code: string) => string, collator: {compare: (a: string, b: string) => number}): CountryGroup[] {
   const byCountry = new Map<string, CountryGroup>();
@@ -70,7 +79,10 @@ export function isIPv4(value: string): boolean {
 
 const HEX_GROUP = /^[0-9a-fA-F]{1,4}$/;
 
-/** An IPv6 address in the forms people write: `::` once, up to eight groups, an IPv4 tail. No zone id and no brackets. */
+/**
+ * An IPv6 address in the forms people write: `::` once, up to eight groups, an IPv4 tail. No zone id and no brackets. An IPv4-mapped
+ * address (`::ffff:a.b.c.d`, in any spelling) is refused: it is the IPv4 address it spells, and the API refuses it as an IPv6 one.
+ */
 export function isIPv6(value: string): boolean {
   if (value === "" || /[^0-9a-fA-F:.]/.test(value)) return false;
   const doubles = value.split("::").length - 1;
@@ -88,9 +100,14 @@ export function isIPv6(value: string): boolean {
   const right = rest === undefined ? [] : side(rest);
   if (![...left, ...right].every((g) => HEX_GROUP.test(g))) return false;
   const count = left.length + right.length;
-  if (rest === undefined) return count === groupsNeeded;
+  if (rest === undefined) return count === groupsNeeded && !isMapped(left);
   groupsNeeded -= 1; // `::` stands for at least one group
-  return count <= groupsNeeded;
+  return count <= groupsNeeded && !isMapped([...left, ...Array<string>(8 - count).fill("0"), ...right]);
+}
+
+/** ::ffff:0:0/96, of the eight groups of an address (an IPv4 tail stands as two groups of which the value does not matter). */
+function isMapped(groups: readonly string[]): boolean {
+  return groups.slice(0, 5).every((g) => Number.parseInt(g, 16) === 0) && Number.parseInt(groups[5] ?? "", 16) === 0xffff;
 }
 
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;

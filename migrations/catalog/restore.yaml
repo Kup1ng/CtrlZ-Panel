@@ -364,6 +364,14 @@ tables:
       aggregate_id: rebuilt
       batch_id: rebuilt
       created_at: rebuilt
+  profile_compile_problems:
+    why: "what the compiler could not compile: its next full pass finds it again (9.8)"
+    columns:
+      tenant_id: rebuilt
+      profile_id: rebuilt
+      reason: rebuilt
+      suffix: rebuilt
+      since: rebuilt
   profile_download_tokens:
     why: "the parameters and use counts of a profile download link"
     columns:
@@ -1202,6 +1210,8 @@ tables:
       cert_der: ended:open_work
       free_bind_ip: ended:open_work
       free_advertised_ip: ended:open_work
+      refused_from: point
+      refused_at: point
   node_location_config_state:
     why: "the node reports it again"
     columns:
@@ -1246,6 +1256,9 @@ tables:
       reason: rebuilt
       reported_at: rebuilt
       cleared_at: rebuilt
+      section: rebuilt
+      last_reported_at: rebuilt
+      cut_alerted: rebuilt
   node_resolver_rules:
     why: "the whole row is the facts'"
     columns:
@@ -1654,7 +1667,7 @@ tables:
       finished_at: ended:open_work
       next_try_at: ended:open_work
   acme_settings:
-    why: "the switches are the facts'; the CAA marks are times"
+    why: "the switches are the facts'; a CAA mark is a time and what it was made for, which the admin judges against the restored host and account"
     columns:
       singleton: fact:acme_settings
       enabled: fact:acme_settings
@@ -1663,6 +1676,8 @@ tables:
       auto_admin: fact:acme_settings
       caa_panel_seen_at: fact:acme_settings
       caa_admin_seen_at: fact:acme_settings
+      caa_panel_seen_for: fact:acme_settings
+      caa_admin_seen_for: fact:acme_settings
       updated_at: fact:acme_settings
   bundle_requests:
     why: "a request that was open at the point ends"

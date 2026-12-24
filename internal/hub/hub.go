@@ -334,13 +334,9 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 	if err != nil {
 		return err
 	}
-	// The rollout starts from the head the hub finds now: nothing is served from a log the hub has not read (L12).
-	// The log view is read before the feed, so the head the feed starts from is one the view has applied (5.5).
-	if h.view != nil {
-		if err := h.view.Load(ctx, h.deps.Stores.View, h.arts); err != nil {
-			return fmt.Errorf("hub: the log view cannot be read at start: %w", err)
-		}
-	}
+	// The rollout starts from the head the hub finds now: nothing is served from a log the hub has not read (L12). The feed loads
+	// the log view before it reads that head, so the head it starts from is one the view has applied (5.5). After a restore the
+	// log is not there yet; the hub then listens and the feed begins once the compiler has written it.
 	if h.feed != nil {
 		if err := h.feed.Start(ctx); err != nil {
 			return fmt.Errorf("hub: the log cannot be read at start: %w", err)

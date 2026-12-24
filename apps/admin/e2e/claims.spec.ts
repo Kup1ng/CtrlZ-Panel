@@ -61,6 +61,22 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.p7.state.claims[0]!.state).toBe("released");
     });
 
+    // Mutation: Delete drawn on every active row (a pressed claim is the user's own), or the confirm calling the lift.
+    test("a range support made is deleted from the page, and a pressed address offers no delete", async ({page, context, baseURL}) => {
+      const range = claimFixture({cidr: "203.0.116.0/24", state: "active", source: "admin"});
+      const pressed = claimFixture({cidr: "198.51.100.9/32", state: "active", source: "link"});
+      const w = p7World({claims: [range, pressed]});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await gotoShell(page, lang as Lang, "/claims", P("claims.title"));
+      await expect(page.getByTestId(`claim-delete-${pressed.id}`)).toHaveCount(0);
+      await page.getByTestId(`claim-delete-${range.id}`).click();
+      const dialog = dialogOf(page, P("claims.delete.title"));
+      await pickReason(page, lang as Lang, dialog, "support");
+      await dialog.getByTestId("claim-delete-confirm").click();
+      await expect.poll(() => w.p7.state.claims.find((c) => c.id === range.id)!.state).toBe("released");
+      expect(w.p7.state.claims.find((c) => c.id === pressed.id)!.state).toBe("active");
+    });
+
     test("two tenants: lifting a claim of A changes nothing of B", async ({page, context, baseURL}) => {
       const mine = {...held, tenant_id: TENANT_A};
       const other = claimFixture({cidr: "203.0.115.0/24", state: "suspended", tenant_id: TENANT_B, tenant_phone_e164: "+989350002002"});

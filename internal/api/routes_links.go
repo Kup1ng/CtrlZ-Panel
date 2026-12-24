@@ -73,7 +73,10 @@ func (s *Server) GetEndpointResolvers(ctx context.Context, req gen.GetEndpointRe
 	}
 	var v setup.ResolverView
 	err = s.d.Store.WithTenant(ctx, pr.TenantID, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (err error) {
-		v, _, err = s.ep.ResolverFor(tx, uuid.UUID(req.Id), str(req.Params.Client))
+		if v, _, err = s.ep.ResolverFor(tx, uuid.UUID(req.Id), str(req.Params.Client)); err != nil || !v.Ready {
+			return err
+		}
+		v.PrivateRoot, err = s.ep.PrivateRoot(tx)
 		return err
 	})
 	if err != nil {

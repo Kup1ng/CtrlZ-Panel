@@ -1,7 +1,8 @@
 "use client";
 
 import {toast} from "@heroui/react";
-import {isJobFinished, isTerminalJobError, useActiveJob, type Job} from "@ctrlz/api-client/hooks/jobs.ts";
+import {isApiError} from "@ctrlz/api-client/errors.ts";
+import {activeJobQueryOptions, isJobFinished, isTerminalJobError, useActiveJob, type Job} from "@ctrlz/api-client/hooks/jobs.ts";
 import {folderListQuery, useDeleteFolder} from "@ctrlz/api-client/hooks/rules.ts";
 import {onSessionEnd, sessionGuard} from "@ctrlz/api-client/sessionEnd.ts";
 import {usePathname, useRouter} from "@ctrlz/i18n/navigation.ts";
@@ -12,7 +13,8 @@ import {useEffect} from "react";
 import {JobDialog} from "../jobs/JobDialog.tsx";
 import {jobErrorText, resultLines} from "../jobs/jobModel.ts";
 import {useJobOutcome} from "../jobs/useJobOutcome.ts";
-import {closeJobDialog, resolveFollowedJob, stopFollowingJob, takeJobOutcome, useFollowedJobs, type FollowedJobEntry} from "./followedJob.ts";
+import {closeJobDialog, followFoundJobs, resolveFollowedJob, stopFollowingJob, takeJobOutcome, useFollowedJobs, type FollowedJobEntry} from "./followedJob.ts";
+import {forgetJob, keptAction, mayLeaveFolder} from "./jobMemory.ts";
 import type {FollowedAction, MadeFolder} from "./jobTarget.ts";
 import {markNewProfile} from "./newProfile.ts";
 import {useAnnounceFlagged} from "./profileCreated.ts";
@@ -23,6 +25,12 @@ import {madeFolderIsEmpty} from "./rules/uploadCleanup.ts";
 // a large upload. The panel's shell mounts it once, above every screen, so a job is followed with its dialog open, after it is closed
 // ("keep going in the background") and after the person has moved on. It ends with the job: when the job is done or failed AND the dialog
 // is closed, the entry is dropped.
+//
+// The shell mounts it again after a reload, a new sign-in or the idle cover, each of which empties the store: every mount asks
+// `GET /jobs/active` once, so a job that is still running is followed again, and so is one that this browser followed and that ended with
+// no tab to see it (jobMemory.ts, which also says what each was). Nothing is polled when there is neither. A job this browser knows nothing
+// of (started on another device, or in a session that has ended since) is followed by its kind alone: a failed upload then says that an empty
+// folder may remain, since whether one was made cannot be known.
 //
 // What the end of a job does:
 //   - the lists and counters the job may have changed are read again (`useJob`, `invalidateAfterJob`);
@@ -47,16 +55,39 @@ onSessionEnd(() => {
 });
 
 export function FollowedJob() {
+  useFindJobs();
   return useFollowedJobs().map((entry) => <Follower key={entry.key} entry={entry} />);
+}
+
+/** Asks once per mount for the tenant's running job. It is not a subscribed query: a later focus of the tab must not pick up new ones. */
+function useFindJobs() {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    // An answer that arrives after this session ended is not the present person's (S1-r3-5).
+    const alive = sessionGuard();
+    queryClient.fetchQuery(activeJobQueryOptions()).then(
+      (job) => {
+        if (alive()) followFoundJobs(job);
+      },
+      // Nothing to say: the person asked for nothing. The jobs this browser kept do not depend on this answer and are followed all the
+      // same, each under its own retries: the shell mounts once per full load, so there may be no second question for a long time.
+      () => {
+        if (alive()) followFoundJobs(null);
+      },
+    );
+  }, [queryClient]);
 }
 
 const MAKES_A_PROFILE: readonly Job["kind"][] = ["import", "duplicate"];
 
-/** The title of the action that made a rules batch or an upload, in the words of its own screen. */
-function useActionTitle(): (action: FollowedAction) => string {
+/**
+ * The title of the action that made a rules batch or an upload, in the words of its own screen. None for an upload into a folder that was there
+ * before, read back from jobMemory.ts: the folder's name is not kept, and the job's kind names it instead.
+ */
+function useActionTitle(): (action: FollowedAction) => string | undefined {
   const r = useTranslations("rules");
   return (action) => {
-    if (action.do === "upload") return action.folder === undefined ? r("upload.titleNew") : r("upload.title", {name: action.folder});
+    if (action.do === "upload") return action.made ? r("upload.titleNew") : action.folder === undefined ? undefined : r("upload.title", {name: action.folder});
     return r(action.do === "delete" ? "batch.deleteJob" : `batch.${action.do}Title`);
   };
 }
@@ -107,7 +138,9 @@ function Follower({entry}: {entry: FollowedJobEntry}) {
     if (unnamed && !shown) stopFollowingJob(entry.key);
   }, [entry.key, unnamed, shown]);
 
-  const nameOf = (kind: Job["kind"]) => (entry.action ? actionTitle(entry.action) : j(`kind.${kind}`));
+  // What the job was for: what this entry was made with, else what an earlier tab of this browser kept.
+  const actionOf = (jobId: string) => entry.action ?? keptAction(jobId);
+  const nameOf = (kind: Job["kind"], action: FollowedAction | undefined) => (action && actionTitle(action)) ?? j(`kind.${kind}`);
 
   const query = useJobOutcome(entry.jobId, {
     onDone: (done) => {
@@ -115,7 +148,7 @@ function Follower({entry}: {entry: FollowedJobEntry}) {
       if (!MAKES_A_PROFILE.includes(done.kind)) {
         if (shown) return;
         const lines = resultLines(done.result);
-        toast.success(nameOf(done.kind), {
+        toast.success(nameOf(done.kind, actionOf(done.id)), {
           timeout: 10000,
           description: lines.length === 0 ? j("result.none") : lines.map(({key, count}) => j(`result.${key}`, {count})).join(" · "),
         });
@@ -139,14 +172,23 @@ function Follower({entry}: {entry: FollowedJobEntry}) {
       }
     },
     onFailed: (failed) => {
+      // The tab that tells the failure is the one that takes the folder away, so that is done once too.
       if (!takeJobOutcome(failed.id)) return;
-      if (entry.action?.do === "upload" && entry.action.made) void removeMadeFolder(entry.action.made);
+      const action = actionOf(failed.id);
+      if (action?.do === "upload" && action.made) void removeMadeFolder(action.made);
       if (shown) return;
       const error = jobErrorText(failed.error);
       const reason = error.namespace === "jobs" ? j(error.key) : e(error.key, {retryAfterS: 0});
-      failureToasts.add(toast.danger(j("error.title"), {timeout: 0, description: `${nameOf(failed.kind)}: ${reason}`}));
+      const folder = mayLeaveFolder(failed.kind, action) ? ` ${j("error.folderMayRemain")}` : "";
+      failureToasts.add(toast.danger(j("error.title"), {timeout: 0, description: `${nameOf(failed.kind, action)}: ${reason}${folder}`}));
     },
   });
+
+  // Swept, or deleted with its profile: a later load must not ask for it again.
+  const gone = isApiError(query.error) && query.error.status === 404;
+  useEffect(() => {
+    if (gone && entry.jobId !== undefined) forgetJob(entry.jobId);
+  }, [entry.jobId, gone]);
 
   const over = isJobFinished(query.data) || isTerminalJobError(query.error);
   useEffect(() => {
@@ -155,5 +197,9 @@ function Follower({entry}: {entry: FollowedJobEntry}) {
 
   const own = entry.kind === "import" || entry.kind === "duplicate" ? t(`dialogs.job.${entry.kind}`) : entry.action ? actionTitle(entry.action) : undefined;
 
-  return <JobDialog isOpen={shown} onClose={closeJobDialog} jobId={entry.jobId} resume={entry.resumed} title={entry.resumed ? undefined : own} />;
+  // The dialog of a followed upload says it too: with it open, the failure is told there and not in a toast.
+  const failed = query.data?.state === "failed" ? query.data : undefined;
+  const note = failed && mayLeaveFolder(failed.kind, actionOf(failed.id)) ? j("error.folderMayRemain") : undefined;
+
+  return <JobDialog isOpen={shown} onClose={closeJobDialog} jobId={entry.jobId} resume={entry.resumed} title={entry.resumed ? undefined : own} failureNote={note} />;
 }

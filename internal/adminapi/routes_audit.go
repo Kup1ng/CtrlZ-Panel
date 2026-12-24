@@ -71,27 +71,32 @@ func (s *Server) ListAudit(ctx context.Context, req gen.ListAuditRequestObject) 
 }
 
 // ListAlerts is GET /alerts: the operator's signal that a gateway has a
-// credential or credit problem (9.1). Open alerts come first, then resolved ones.
+// credential or credit problem (9.1). Open alerts come first, the most severe of them first, then resolved ones.
 func (s *Server) ListAlerts(ctx context.Context, req gen.ListAlertsRequestObject) (gen.ListAlertsResponseObject, error) {
-	cur, err := decodeKey(req.Params.Cursor, 2)
+	cur, err := decodeKey(req.Params.Cursor, 3)
 	if err != nil {
 		return nil, err
 	}
 	var resolved bool
+	var severity string
 	var after uuid.UUID
 	if cur != nil {
 		if cur[0] != "0" && cur[0] != "1" {
 			return nil, httpx.BadRequest()
 		}
 		resolved = cur[0] == "1"
-		if after, err = uuid.Parse(cur[1]); err != nil {
+		severity = cur[1]
+		if !gen.AlertRowSeverity(severity).Valid() {
+			return nil, httpx.BadRequest()
+		}
+		if after, err = uuid.Parse(cur[2]); err != nil {
 			return nil, httpx.BadRequest()
 		}
 	}
 	limit := pageLimit(req.Params.Limit)
 	out := gen.AlertPage{Items: []gen.AlertRow{}}
 	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
-		rows, err := g.AlertsPageAfter(cur != nil, resolved, after, limit+1)
+		rows, err := g.AlertsPageAfter(cur != nil, resolved, severity, after, limit+1)
 		if err != nil {
 			return err
 		}
@@ -102,7 +107,7 @@ func (s *Server) ListAlerts(ctx context.Context, req gen.ListAlertsRequestObject
 			if last.ResolvedAt != nil {
 				flag = "1"
 			}
-			out.NextCursor = ptr(encodeKey(flag, last.ID.String()))
+			out.NextCursor = ptr(encodeKey(flag, last.Severity, last.ID.String()))
 		}
 		for _, r := range rows {
 			out.Items = append(out.Items, gen.AlertRow{

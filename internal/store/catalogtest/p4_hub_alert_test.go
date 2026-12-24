@@ -24,7 +24,7 @@ func TestP4HubAlertClose(t *testing.T) {
 		"node_address_role", "node_outdated_free", "hub_wal_full", "clickhouse_disk", "ingest_stopped", "ingest_delayed", "node_log_budget",
 		"node_spool_dropping"}
 	// The ingest kinds that record a loss and the kinds an admin alone acknowledges: the function closes none of them.
-	ackOnly := []string{"ingest_block_dropped", "ingest_checkpoint_lost", "ingest_wal_dropped", "log_batch_refused", "cert_row_refused",
+	ackOnly := []string{"ingest_block_dropped", "ingest_checkpoint_lost", "ingest_wal_dropped", "log_batch_refused", "ingest_refused_after_restore", "cert_row_refused",
 		"node_ca_changed", "zone_ca_reissued", "failover_flapping", "node_quarantine_two_nodes"}
 	for _, k := range ackOnly {
 		alert(k, nodeC1)
@@ -88,6 +88,63 @@ func TestP4HubAlertClose(t *testing.T) {
 	}
 	if acl != "ctrlz_hub" {
 		t.Errorf("EXECUTE is held by %q, want the hub alone", acl)
+	}
+}
+
+// TestP4HubCutAlertsClose: ctrlz_fn.hub_cut_alerts_close (0201), EXECUTE for the hub alone. It ends the open alert of a cut with no open
+// row and the shared alert of a node with no open cut that lacks an alert of its own, and no other row.
+func TestP4HubCutAlertsClose(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	const epA, epB, epC = "0190a000-0000-7000-8000-00000000000a", "0190a000-0000-7000-8000-00000000000b", "0190a000-0000-7000-8000-00000000000c"
+	row := func(node, endpoint, section string, alerted, cleared bool) {
+		h.exec(`INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason, section, cut_alerted, cleared_at)
+			VALUES ($1, 1, replace($2::text, '-', ''), 'bad_section', $3, $4, CASE WHEN $5 THEN now() END)`, node, endpoint, section, alerted, cleared)
+	}
+	alert := func(kind, key, node, endpoint string) {
+		h.exec(`INSERT INTO ctrlz.alerts (severity, kind, params)
+			VALUES ('critical', $1, jsonb_build_object('key', $2::text, 'node_id', $3::text, 'endpoint_id', $4::text))`, kind, key, node, endpoint)
+	}
+	open := func(kind, key string) int {
+		return h.one(`SELECT count(*) FROM ctrlz.alerts WHERE kind = $1 AND params ->> 'key' = $2 AND resolved_at IS NULL`, kind, key)
+	}
+	// Node 1: A is cut, B was and is over, C has a row of another section only, and one open cut has no alert of its own.
+	row(nodeC1, epA, "policy_cut", true, false)
+	row(nodeC1, epB, "policy_cut", true, true)
+	row(nodeC1, epC, "", false, false)
+	row(nodeC1, "0190a000-0000-7000-8000-00000000000d", "policy_cut", false, false)
+	// Node 2: one open cut, with its alert.
+	row(nodeC2, epB, "policy_cut", true, false)
+	for _, e := range []string{epA, epB, epC} {
+		alert("endpoint_dns_cut", nodeC1+":"+e, nodeC1, e)
+	}
+	alert("endpoint_dns_cut", nodeC2+":"+epA, nodeC2, epA)
+	alert("endpoint_dns_cut", nodeC2+":"+epB, nodeC2, epB)
+	alert("endpoint_dns_cut_many", nodeC1, nodeC1, "")
+	alert("endpoint_dns_cut_many", nodeC2, nodeC2, "")
+	alert("node_stream_lost", nodeC1, nodeC1, "")
+
+	const call = `SELECT ctrlz_fn.hub_cut_alerts_close()::text`
+	for _, r := range []string{"admin", "worker", "compiler", "tenant", "keytool", "domain_apply"} {
+		if _, code := h.texts(r, nil, call); code != "42501" {
+			t.Errorf("%s calls hub_cut_alerts_close: %q, want 42501", r, code)
+		}
+	}
+	// B and C of node 1 (the cleared row, the other section), A of node 2 (node 1's row is not its own) and the shared alert of node 2.
+	if got, code := h.texts("hub", nil, call); code != "" || got[0] != "4" {
+		t.Fatalf("closed %v (%s), want 4", got, code)
+	}
+	want(t, "the hub ends the cut alerts", h.commitAs(h.super, "hub", call), "")
+	for _, c := range []struct {
+		kind, key string
+		open      int
+	}{
+		{"endpoint_dns_cut", nodeC1 + ":" + epA, 1}, {"endpoint_dns_cut", nodeC1 + ":" + epB, 0}, {"endpoint_dns_cut", nodeC1 + ":" + epC, 0},
+		{"endpoint_dns_cut", nodeC2 + ":" + epA, 0}, {"endpoint_dns_cut", nodeC2 + ":" + epB, 1},
+		{"endpoint_dns_cut_many", nodeC1, 1}, {"endpoint_dns_cut_many", nodeC2, 0}, {"node_stream_lost", nodeC1, 1},
+	} {
+		if got := open(c.kind, c.key); got != c.open {
+			t.Errorf("%s %s: %d open, want %d", c.kind, c.key, got, c.open)
+		}
 	}
 }
 

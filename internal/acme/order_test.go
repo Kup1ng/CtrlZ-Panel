@@ -71,11 +71,11 @@ func TestPanelOrderIsSealedToTheWebIntake(t *testing.T) {
 	h.store.settings.AutoPanel = true
 	now := h.clk.now()
 	h.store.caaSeen[certcheck.Panel] = &now
-	h.caa.sets["panel.example.ir"] = []CAARecord{
+	h.setPanelCAA([]CAARecord{
 		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
 		{Tag: "issuewild", Value: ";"},
-	}
-	id := h.queue(certcheck.Panel, PurposeIssue, []string{"panel.example.ir"})
+	})
+	id := h.queue(certcheck.Panel, PurposeIssue, panelNames())
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +83,11 @@ func TestPanelOrderIsSealedToTheWebIntake(t *testing.T) {
 		t.Fatalf("order: %+v", o)
 	}
 	rows, _ := h.store.CertRows(context.Background())
+	for _, host := range panelNames() {
+		if ch, err := certcheck.ParseChain([]byte(rows[0].ChainPEM)); err != nil || !certcheck.CoversHost(ch[0].DNSNames, host) {
+			t.Fatalf("the panel certificate does not name %s (%v)", host, err)
+		}
+	}
 	if _, err := intakeseal.Open(h.wildPrv, intakeseal.Web, h.store.sealed[rows[0].ID]); err == nil {
 		t.Fatal("a web key opened under the wildcard intake key")
 	}
@@ -108,7 +113,8 @@ func TestOrderNamesMustBeWanted(t *testing.T) {
 		"a zone that is not live":      {certcheck.Wildcard, certcheck.ZoneNames("ended.example.ir"), nil},
 		"a zone's names but one":       {certcheck.Wildcard, []string{"dns.example.ir", "*.dns.example.ir"}, nil},
 		"a zone's names and a foreign": {certcheck.Wildcard, append(append([]string{}, zoneSet...), "evil.example.ir"), nil},
-		"panel with its switch off":    {certcheck.Panel, []string{"panel.example.ir"}, nil},
+		"panel with its switch off":    {certcheck.Panel, panelNames(), nil},
+		"panel without the claim host": {certcheck.Panel, []string{"panel.example.ir"}, func(h *harness) { h.store.settings.AutoPanel = true }},
 		"admin host named for panel":   {certcheck.Panel, []string{"admin.example.ir"}, func(h *harness) { h.store.settings.AutoPanel = true }},
 		"admin with its switch off":    {certcheck.Admin, []string{"admin.example.ir"}, func(h *harness) { h.store.settings.AutoPanel = true }},
 	}
@@ -506,12 +512,12 @@ func TestHostResultWithAnExtraNameIsRefused(t *testing.T) {
 	h.store.settings.AutoPanel = true
 	now := h.clk.now()
 	h.store.caaSeen[certcheck.Panel] = &now
-	h.caa.sets["panel.example.ir"] = []CAARecord{
+	h.setPanelCAA([]CAARecord{
 		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
 		{Tag: "issuewild", Value: ";"},
-	}
-	h.conn.signNames = []string{"panel.example.ir", "other.example.ir"}
-	id := h.queue(certcheck.Panel, PurposeIssue, []string{"panel.example.ir"})
+	})
+	h.conn.signNames = append(panelNames(), "other.example.ir")
+	id := h.queue(certcheck.Panel, PurposeIssue, panelNames())
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
 	}

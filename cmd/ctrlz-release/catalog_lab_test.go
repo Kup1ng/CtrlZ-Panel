@@ -227,7 +227,7 @@ func TestFixtureDirectoryPassesTheOfflineCheck(t *testing.T) {
 //   - the licence text of every fixture source hashes to something other than the registry's licence_sha256, which is the rule the importers
 //     judge a first revision by (6.3: a changed licence holds it), so a directory that reached a production panel would be held at import.
 //
-// The second is checked against the embedded file whatever it announces, so it still bites after the first source is announced (R1).
+// The second is checked against the embedded file whatever it announces, so it still bites after sources.yaml announces its first source.
 func TestFixtureDirectoryIsRefusedByTheEmbeddedRegistry(t *testing.T) {
 	prod, err := source.LoadEmbedded()
 	if err != nil {

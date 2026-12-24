@@ -19,7 +19,7 @@ import {accountApi} from "./accountApi.ts";
 // trace. The dialog is mounted only while it is open, so it always starts with the box clear. The Activity Log's Clear is the same route
 // and uses this dialog too, with the Endpoint its filter names.
 
-export function ClearAnalyticsDialog({onClose, endpoint}: {onClose: () => void; /** The Endpoint to clear; without it, the account. */ endpoint?: {id: string; name: string}}) {
+export function ClearAnalyticsDialog({onClose, endpoint, onCleared}: {onClose: () => void; /** The Endpoint to clear; without it, the account. */ endpoint?: {id: string; name: string}; /** Told after the server has cleared, for rows a page holds outside the query cache. */ onCleared?: () => void}) {
   const t = useTranslations("account");
   const a = useTranslations("analytics");
   const c = useTranslations("common");
@@ -39,6 +39,7 @@ export function ClearAnalyticsDialog({onClose, endpoint}: {onClose: () => void; 
     try {
       await recover(() => (endpoint ? accountApi.clearEndpointAnalytics(endpoint.id) : accountApi.clearAnalytics()));
       toast.success(a("cleared"));
+      onCleared?.();
       // Whatever a Statistics or Activity Log page holds is gone from the server's view from this moment.
       void queryClient.invalidateQueries({queryKey: ["analytics"]});
       onClose();

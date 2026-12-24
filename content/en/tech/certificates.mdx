@@ -8,7 +8,7 @@ The [Certificates page](/certificates) of the admin app shows which certificate 
 |---|---|
 | Zone certificate | One certificate for the zone, its wildcard and the verify wildcard. The nodes serve it. |
 | Previous zone | The zone that is ending. Its certificate serves until the transition is over. |
-| Panel host | The certificate of the address of the panel. |
+| Panel host | The certificate of the address of the panel. One issued by the panel names the address of the claim page too (`verify.` before your domain), which claim links open. |
 | Admin host | The certificate of the address of the admin app. |
 
 A host that is outside the zone the nodes serve cannot be issued automatically until the settings for automatic issuing are done. Upload a certificate for it meanwhile.
@@ -35,6 +35,22 @@ A host that is outside the zone the nodes serve cannot be issued automatically u
 - Retire stops serving a row. It does not revoke the certificate. Another valid certificate takes over, or the host goes back to its private CA.
 
 If a node was stolen, revoke the node first, because a new key is sealed to every node that is active at that moment. The steps are in the [node runbook](/runbook).
+
+## Automatic issuing \{#automatic\}
+
+The panel can issue the zone certificate and renew it by itself. Nothing is asked of a certificate authority until you turn this on.
+
+1. On the Certificates page open "Automatic issuing settings", turn on "Automatic issuing and renewal" and choose the authority.
+2. The page then shows a link to the terms of the authority. Read them and press "Accept the terms". The panel accepts no terms by itself.
+3. The account is made, and the first order follows within a minute. Every name-server node has to answer the authority's check. If a node does not, the order waits and is tried again in an hour.
+
+A certificate is renewed when half of its lifetime is over, or earlier if the authority asks for it.
+
+The panel host and the admin host are outside the zone, so each has its own switch under "Panel and admin hosts" in the same settings, and its own records at your DNS provider: the CAA records, then, once the panel has seen them, the CNAME. The certificate of the panel names the claim page's host as well, so add both kinds of record for the panel's address and for `verify.` before your domain. The panel offers the switch only when both carry the CAA records.
+
+On a server that renews with the script `ctrlz-acme-renew`, turn on both switches together. The script keeps one certificate for the three hosts and renews none of them once any one of them has moved to another certificate, so a host left to it would run out.
+
+After the first certificate issued for the zone, run `domain-apply.sh` once on the server, as [Change the domain](/docs/tech/change-the-domain) shows. Until then the setup page keeps its manual check.
 
 ## The private CAs \{#private-ca\}
 

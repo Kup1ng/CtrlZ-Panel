@@ -5,6 +5,7 @@
   "log_mixed": "Some Endpoints are not at the Full level, so their queries are not in this list.",
   "preview_full_only": "The preview needs the log. No Endpoint of this profile is at the Full level.",
   "do_not_log": "Traffic of a Do Not Log folder is in no statistic and no log.",
+  "cut_in_totals": "A query of an Endpoint whose DNS is cut, because the node cannot read its settings, is counted as Bypassed here. If the cut lasts, support is told.",
   "maintenance": "Analytics is temporarily unavailable. DNS filtering is not affected.",
   "delayed": "Data is arriving late. Latest data: {time}.",
   "delayed_no_time": "Data may be arriving late. No time has been reported yet.",
@@ -28,7 +29,8 @@
       "up": "Up {percent} from the previous period",
       "down": "Down {percent} from the previous period",
       "same": "No change from the previous period",
-      "none": "No data in the previous period"
+      "none": "No data in the previous period",
+      "incomplete": "No complete earlier period to compare with"
     }
   },
   "chart": {
@@ -342,6 +344,7 @@
       "block": "Blocked",
       "bypass": "Bypassed",
       "redirect": "Redirected",
+      "cut": "DNS cut",
       "none": "No action"
     },
     "rcode": {
@@ -357,6 +360,7 @@
       "soft_disabled": "Soft disabled",
       "exfiltration": "Exfiltration guard",
       "degraded": "Degraded mode",
+      "cut": "Settings unreadable",
       "none": "No rule",
       "named": {
         "rule": "Rule: {name}",
@@ -422,6 +426,7 @@
       "scheduleActive": "A schedule window was active",
       "location": "Location",
       "locationNumber": "Location {number}",
+      "locationNote": "The log does not record whether the location was up. While it is down, the visitor gets a temporary page instead of the site; Test now shows how it is at this moment.",
       "type": "Record type",
       "rcode": "Response code",
       "cname": "CNAME chain",
@@ -507,7 +512,8 @@
         "none": "Not filtered",
         "block": "Blocked",
         "bypass": "Bypassed",
-        "redirect": "Redirected"
+        "redirect": "Redirected",
+        "cut": "DNS cut"
       },
       "name": "Name",
       "type": "Type",
@@ -529,7 +535,8 @@
         "cd": "Checking disabled"
       },
       "flag": {
-        "location_unavailable": "The chosen location was not available",
+        "location_unavailable": "The location was not available: opened directly",
+        "location_down": "The location is down: temporary page",
         "do_not_log": "Not logged (Do Not Log)",
         "via_cname": "Decided on a CNAME of the name",
         "rebind_blocked": "Answer with a private address blocked",
@@ -548,7 +555,8 @@
         "default": "Nothing matched, so the default rule of {profile} applied.",
         "system": "A rule of the system decided this, not your profile.",
         "soft_disabled": "This Endpoint is switched off, so queries pass without filtering.",
-        "degraded": "The settings of this Endpoint have not fully reached the node, so it answers in a safe mode without filtering."
+        "degraded": "The settings of this Endpoint have not fully reached the node, so it answers in a safe mode without filtering.",
+        "cut": "The node cannot read the settings of this Endpoint, so its DNS is cut until they arrive. If the cut lasts, support is told."
       },
       "thisProfile": "the profile of this Endpoint",
       "reference": "Reference",
@@ -561,6 +569,13 @@
       },
       "location": "Location",
       "locationText": "Location number {n}",
+      "thisLocation": "The chosen location",
+      "down": {
+        "title": "Location down",
+        "text": "{location} is down on the node that ran this test. A device that connects through this node gets our temporary page instead of the site until it is back; on HTTPS only with your root certificate. Your other node may still serve the site.",
+        "answer": "This is not the site's address: it only leads to the temporary page."
+      },
+      "direct": "The name is not redirected at the moment: the chosen location is not offered to this profile, or this node cannot redirect now. The site opens directly, from your own address.",
       "answers": "Answers",
       "answersNone": "The answer has no records.",
       "answerType": "Type",

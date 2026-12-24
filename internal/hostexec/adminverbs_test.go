@@ -97,14 +97,14 @@ func pgrpOf(pid string) (string, error) {
 	return f[2], nil
 }
 
-// A cancel of one of the three verbs sends TERM to sh, so the script's traps run, and the call returns with the script's own code. The
+// A cancel of one of the four verbs sends TERM to sh, so the script's traps run, and the call returns with the script's own code. The
 // stub waits in the background (`sleep & wait`) because dash would otherwise run its trap only when a foreground sleep ended: the
 // script's run_oneoff is written the same way, and a stub that slept in the foreground would not tell a working trap from a missing one
 // (AV3-4).
-func TestCancelOfAnAdminVerbSendsTermToTheScript(t *testing.T) {
-	for _, verb := range []string{"admin-otp", "admin-unlock", "admin-sms"} {
+func TestCancelOfAVerbThatTrapsSendsTermToTheScript(t *testing.T) {
+	for _, verb := range []string{"admin-otp", "admin-unlock", "admin-sms", "up"} {
 		t.Run(verb, func(t *testing.T) {
-			run := Runner{adminWaitDelay: 20 * time.Second}
+			run := Runner{termWaitDelay: 20 * time.Second}
 			script, dir := stub(t, `d=$(dirname "$0")
 trap 'kill $p 2>/dev/null; echo term > "$d/marker"; exit 143' TERM
 sleep 30 &
@@ -142,7 +142,7 @@ func TestAScriptThatIgnoresTermIsKilledAfterTheDelayInTheCallersGroup(t *testing
 	if err != nil {
 		t.Skip("no /proc/PID/stat here")
 	}
-	run := Runner{adminWaitDelay: 600 * time.Millisecond}
+	run := Runner{termWaitDelay: 600 * time.Millisecond}
 	script, dir := stub(t, `d=$(dirname "$0")
 trap 'echo term > "$d/marker"' TERM
 sed 's/.*) //' /proc/$$/stat | cut -d' ' -f3 > "$d/pgid"
@@ -189,10 +189,10 @@ while :; do sleep 0.2; done
 
 // Any other verb, admin-reap among them, keeps the default: a cancel kills sh at once and no trap runs.
 func TestCancelOfAnyOtherVerbKeepsTheDefaultKill(t *testing.T) {
-	for _, verb := range []string{"admin-reap", "up", "admin"} {
+	for _, verb := range []string{"admin-reap", "recreate", "admin"} {
 		t.Run(verb, func(t *testing.T) {
-			// A long delay for the admin verbs, so that a verb wrongly given it is seen: its trap runs.
-			run := Runner{adminWaitDelay: 20 * time.Second}
+			// A long delay for the verbs that trap, so that a verb wrongly given it is seen: its trap runs.
+			run := Runner{termWaitDelay: 20 * time.Second}
 			script, dir := stub(t, `d=$(dirname "$0")
 trap 'echo term > "$d/marker"; exit 143' TERM
 : > "$d/ready"

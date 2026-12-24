@@ -51,6 +51,21 @@ export function useLiftClaim() {
   });
 }
 
+/** `POST .../ip-claims/{claim_id}:delete`: support takes back an active range it made (6.4); the claim goes to `released`. */
+export function useDeleteRange() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({tenantId, claimId, ...body}: AdminReasonRequest & {tenantId: string; claimId: string}) => {
+      const params = {path: {tenant_id: tenantId, claim_id: claimId}};
+      return required(await adminApi.POST("/tenants/{tenant_id}/ip-claims/{claim_id}:delete", {params, body}));
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({queryKey: claimKeys.all});
+      void queryClient.invalidateQueries({queryKey: tenantKeys.all});
+    },
+  });
+}
+
 /** `POST /ip-claims:suspend`: one transaction for each item, so the answer says which were suspended and which were not (6.3). */
 export function useSuspendClaims() {
   const queryClient = useQueryClient();

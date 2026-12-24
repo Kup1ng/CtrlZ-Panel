@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,6 +50,10 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	// Before anything that can fail: a `wal` run that owes a base asks again only baseSpacing after this attempt (baseOwed). A stamp that
+	// cannot be written costs that spacing, not the base.
+	_ = os.MkdirAll(e.Paths.Ops, 0o700)
+	_ = writeFileAtomic(e.baseTried(), []byte(e.Now().UTC().Format(catalog.TimeLayout)+"\n"), 0o600)
 	// The host lock is held, so nothing else writes base/ or clickhouse/ and every temporary file there is a killed run's. A `wal` run
 	// writes secrets/ and wal/ without the lock, so those are cleaned by age only (P7A5-r2-1).
 	if err := errors.Join(CleanTemp(e.Paths.Repo, e.Now(), 0, "base", "clickhouse"), CleanTemp(e.Paths.Repo, e.Now(), TempMinAge, "secrets", "wal")); err != nil {
@@ -81,7 +86,7 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	if err := e.PG.BaseBackup(ctx, name); err != nil {
 		return rep, err
 	}
-	man, err := readManifest(filepath.Join(stage, "backup_manifest"))
+	man, err := readManifest(e.Paths.Staging, name)
 	if err != nil {
 		return rep, err
 	}
@@ -98,17 +103,21 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 		n++
 		obj = setName(catalog.KindBase, start, n)
 	}
-	res, err := e.putStream("base/"+obj, rc, func(w io.Writer) error { return writeBaseTar(w, stage) })
+	res, err := e.stageStream("base/"+obj, rc, func(w io.Writer) error { return writeBaseTar(w, e.Paths.Staging, name) })
 	if err != nil {
 		return rep, err
 	}
-	reached := false // set just before the Append: from there appendOrDrop decides about the object
+	// Before the Append (the lock, the catalog read, sysID) no line can exist and the object has no name yet, so it goes. From the
+	// Append on, appendOrDrop decides about it (P7B64-r1-2).
+	defer res.discard()
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
 			return err
 		}
-		reached = true
+		if err := res.publish(); err != nil {
+			return err
+		}
 		return appendOrDrop(tx, catalog.Line{
 			Kind: catalog.KindBase, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash,
 			Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN,
@@ -117,11 +126,6 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 		})
 	})
 	if err != nil {
-		// Before the Append (the lock, the catalog read, sysID) no line can exist: the object is unnamed and goes. After it, appendOrDrop looked
-		// at the catalog itself (P7B64-r1-2).
-		if !reached {
-			_ = os.Remove(filepath.Join(e.Paths.Repo, "base", obj)) // no line: not an object
-		}
 		return rep, err
 	}
 	return BaseReport{Object: obj, Size: res.CipherSize, Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN, Duration: end.Sub(start)}, nil
@@ -151,14 +155,13 @@ func appendOrDrop(tx *catalog.Tx, l catalog.Line) error {
 	return err
 }
 
-// removeOrphanSets deletes a base, ClickHouse or secrets object that has no line. The object is renamed into place before its line is
-// written, and the line waits for the catalog lock, so a run killed between the two (an upgrade, a reboot) leaves an object nobody names.
+// removeOrphanSets deletes a base, ClickHouse or secrets object that has no line. The object is renamed into place just before its line
+// is written, so a run killed between the two (an upgrade, a reboot) leaves an object nobody names.
 // Nothing replaces it, since a set's name is unique to its start second, and verify would report it every night and retention would
 // stop for good (P7A5-r1-9). The host lock is held, so no other base or ClickHouse run has an object in flight; a WAL object is not
 // judged here, because the queue brings its segment back and the WAL run replaces it. A `secrets` set is written by the `wal` run,
-// which holds no host lock and may have renamed its object into place a moment before its line: that kind is swept only when the
-// object is older than TempMinAge, which no live writer reaches (P7A5-r2-2). The B6 writer of secrets keeps to that: its line follows
-// its rename within the catalog-lock wait.
+// which holds no host lock: that kind is swept only when the object is older than TempMinAge (P7A5-r2-2). Every writer renames inside
+// the catalog transaction that this sweep also runs in (stagedObject), so the age is a second guard and not the only one.
 func removeOrphanSets(tx *catalog.Tx, repo string, now time.Time) error {
 	lines, err := tx.Lines()
 	if err != nil {
@@ -271,11 +274,75 @@ type manifest struct {
 	endLSN   string
 }
 
+// openStage opens the staged base `name` below the staging volume. The volume belongs to the postgres container (uid 999) and this runs as root,
+// so the directory has to be a directory at its name, not a link put in its place; what is read is then read below this handle.
+func openStage(staging, name string) (*os.Root, error) {
+	vol, err := os.OpenRoot(staging)
+	if err != nil {
+		return nil, err
+	}
+	defer vol.Close()
+	named, err := vol.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !named.IsDir() {
+		return nil, errors.New("backup: the staging directory of the base is not a directory")
+	}
+	dir, err := vol.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(named, opened) {
+		_ = dir.Close()
+		return nil, errors.New("backup: the staging directory of the base changed while it was opened")
+	}
+	return dir, nil
+}
+
+// openPlain opens a file that a container can write, for reading as root: below root, without waiting on a FIFO, and only when the descriptor is
+// the regular file at that name. os.Root follows a link that stays inside it even under O_NOFOLLOW, so the name is looked at again after the open.
+func openPlain(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|untrustedOpenFlags, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := f.Stat()
+	if err == nil {
+		var named os.FileInfo
+		if named, err = root.Lstat(name); err == nil && (!opened.Mode().IsRegular() || !named.Mode().IsRegular() || !os.SameFile(opened, named)) {
+			err = errors.New("not a regular file at its name")
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, opened, nil
+}
+
+// maxManifest bounds backup_manifest, which is read into memory.
+const maxManifest = 512 << 20
+
 // readManifest reads the WAL range of backup_manifest. A plain base has one range.
-func readManifest(path string) (manifest, error) {
-	b, err := readSmall(path, 512<<20)
+func readManifest(staging, name string) (manifest, error) {
+	dir, err := openStage(staging, name)
 	if err != nil {
 		return manifest{}, err
+	}
+	defer dir.Close()
+	f, _, err := openPlain(dir, "backup_manifest")
+	if err != nil {
+		return manifest{}, fmt.Errorf("backup: backup_manifest: %w", err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifest+1))
+	if err != nil {
+		return manifest{}, err
+	}
+	if len(b) > maxManifest {
+		return manifest{}, errors.New("backup: backup_manifest is over its limit")
 	}
 	var doc struct {
 		SystemIdentifier json.Number `json:"System-Identifier"`
@@ -298,15 +365,23 @@ func readManifest(path string) (manifest, error) {
 }
 
 // writeBaseTar writes the three files of a staged base into one tar. Anything else in the directory, or a file that is not
-// regular, is refused: the object holds what pg_basebackup wrote and nothing a stranger left in the volume.
-func writeBaseTar(w io.Writer, dir string) error {
-	ents, err := os.ReadDir(dir)
+// regular, is refused: the object holds what pg_basebackup wrote and nothing a stranger left in the volume. The size of each entry
+// is that of the handle that is read (openPlain), so a name swapped after the look cannot send a root-only file of the host into the object.
+func writeBaseTar(w io.Writer, staging, name string) error {
+	dir, err := openStage(staging, name)
 	if err != nil {
 		return err
 	}
-	var got []string
-	for _, ent := range ents {
-		got = append(got, ent.Name())
+	defer dir.Close()
+	// Read through the root's fs.FS and not through a file opened from the root: the lint of the sealed columns takes every `x.Open` for a key ring until it knows
+	// the type of x, and it does not follow a type out of a function that returns an *os.Root.
+	ents, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	got := make([]string, len(ents))
+	for i, ent := range ents {
+		got[i] = ent.Name()
 	}
 	sort.Strings(got)
 	want := baseFiles()
@@ -316,23 +391,15 @@ func writeBaseTar(w io.Writer, dir string) error {
 	}
 	tw := tar.NewWriter(w)
 	for _, n := range baseFiles() {
-		p := filepath.Join(dir, n)
-		st, err := os.Lstat(p)
+		f, st, err := openPlain(dir, n)
 		if err != nil {
-			return err
-		}
-		if !st.Mode().IsRegular() {
-			return fmt.Errorf("backup: %s in the staging directory is not a regular file", n)
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return err
+			return fmt.Errorf("backup: %s in the staging directory: %w", n, err)
 		}
 		err = tw.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: st.Size(), Typeflag: tar.TypeReg})
 		if err == nil {
-			_, err = io.Copy(tw, f)
+			_, err = io.CopyN(tw, f, st.Size())
 		}
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return err
 		}

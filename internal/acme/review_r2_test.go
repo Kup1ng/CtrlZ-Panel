@@ -48,11 +48,11 @@ func TestAMissingIntakeKeyFailsTheOrderBeforeTheCA(t *testing.T) {
 	h.enable()
 	h.iss.cfg.WebIntake = intakeseal.PublicKey{} // a key file that was never mounted
 	h.store.settings.AutoPanel = true
-	h.caa.sets["panel.example.ir"] = []CAARecord{
+	h.setPanelCAA([]CAARecord{
 		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
 		{Tag: "issuewild", Value: ";"},
-	}
-	id := h.queue(certcheck.Panel, PurposeIssue, []string{"panel.example.ir"})
+	})
+	id := h.queue(certcheck.Panel, PurposeIssue, panelNames())
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
 	}

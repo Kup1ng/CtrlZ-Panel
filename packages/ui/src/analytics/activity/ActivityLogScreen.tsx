@@ -181,7 +181,7 @@ export function ActivityLogScreen() {
       domain: feedbackDomain(row),
       endpoint_id: row.endpoint_id,
       profile_id: row.profile_id,
-      action: act === "none" ? undefined : act,
+      action: act === "none" || act === "cut" ? undefined : act,
       stage: STAGE_NUMBER[row.decision_stage],
       ref: feedbackRef(row),
     };
@@ -301,7 +301,16 @@ export function ActivityLogScreen() {
               <Icon name="download" className="size-4" />
               <span>{t("log.export.button")}</span>
             </Button>
-            <ClearLogButton target={clearOf} endpoint={clearEndpoint} />
+            <ClearLogButton
+              target={clearOf}
+              endpoint={clearEndpoint}
+              onCleared={() => {
+                // The Real-Time rows are not in the query cache, and a selection or More Info would keep showing a cleared row.
+                live.clear();
+                setSelected(null);
+                setInfo(null);
+              }}
+            />
           </div>
         </div>
 

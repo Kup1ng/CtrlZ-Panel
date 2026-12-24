@@ -476,6 +476,32 @@ for (const {lang, dir} of LANGS) {
       expect(byKey(mock, "over.test")).toBeUndefined();
     });
 
+    // p2-profiles 3.4 (T-403): neither the switch nor the bar's Enable has a form or a notice, so the toast is all the person is told. Without
+    // the limit's own words it read "one of the values is not valid", with no value to check.
+    test("T-403: a refused switch and a refused Enable say which limit was reached", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of 422/);
+      const mock = await openProfiles(context, baseURL, {rules: 500});
+      const refused = {status: 422, body: {...errorBody("validation_failed"), fields: [{name: "max_wildcards_per_suffix", code: "exceeded"}]}};
+      mock.on("PATCH /profiles/{id}/rules/{rule_id}", refused);
+      mock.on("POST /profiles/{id}/rules:batch", refused);
+      await page.goto(home(lang));
+      const sentence = text(lang, "errors", "limits.notice", {what: text(lang, "errors", "limits.names.max_wildcards_per_suffix")});
+      await expect(switchOf(page, lang, "example126.com")).not.toBeChecked();
+      await row(page, lang, "example126.com").locator(".switch__control").click();
+      const toasts = page.locator('[data-slot="toast"]').filter({hasText: sentence});
+      await expect(toasts).toHaveCount(1);
+      await expect(switchOf(page, lang, "example126.com")).not.toBeChecked();
+      // A toast goes by itself after a few seconds, so the second refusal is read on a page that has none.
+      await page.reload();
+      await expect(toasts).toHaveCount(0);
+      await row(page, lang, "example126.com").getByRole("button").first().click();
+      const bar = page.getByRole("toolbar", {name: COMMON[lang].selection.barLabel});
+      await bar.getByRole("button", {name: new RegExp(`^${R(lang, "batch.enable")}`)}).click();
+      await expect(toasts).toHaveCount(1);
+      // A refused change keeps the selection, so the person can switch something off and press Enable again.
+      await expect(bar).toBeVisible();
+    });
+
     test("T-181: a Geo Rule row is one rule, and an existing Geo Rule is edited in a row of its own", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL, {rules: 20});
       await page.goto(home(lang));
@@ -582,6 +608,26 @@ for (const {lang, dir} of LANGS) {
       await again.getByRole("radio", {name: R(lang, "three.set", {action: action(lang, "redirect"), subject: R(lang, "dialog.newRule")})}).click();
       await expect(dialogOf(page, lang, R(lang, "dialog.destinationTitle"))).toBeVisible();
       await expect(page.getByRole("dialog", {name: R(lang, "redirectWarn.title")})).toHaveCount(0);
+    });
+
+    // Mutants: a Geo Rule through a location says nothing of what closes while it is down; the line stays with another action.
+    test("p4b 6.5: a Geo Rule through a location says what closes while it is down", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL, {rules: 20});
+      await page.goto(`${home(lang)}?ruleDialog=add-edit-rule`);
+      const dialog = dialogOf(page, lang, R(lang, "dialog.add"));
+      const redirect = R(lang, "three.set", {action: action(lang, "redirect"), subject: R(lang, "dialog.newRule")});
+      await dialog.getByRole("button", {name: R(lang, "geo.add"), exact: true}).click();
+      await dialog.getByRole("combobox", {name: R(lang, "geo.countryLabel", {number: 1})}).fill(COUNTRY[lang].germany);
+      await page.getByRole("option", {name: COUNTRY[lang].germany, exact: true}).click();
+      await expect(dialog.getByTestId("geo-rule-down")).toHaveCount(0);
+      await dialog.getByRole("radio", {name: redirect}).click();
+      await dialogOf(page, lang, R(lang, "redirectWarn.title")).getByRole("button", {name: R(lang, "redirectWarn.continue")}).click();
+      const where = dialogOf(page, lang, R(lang, "dialog.destinationTitle"));
+      await where.getByRole("radio", {name: S(lang, "destinations.auto")}).click({force: true});
+      await where.getByRole("button", {name: R(lang, "dialog.destinationDone")}).click();
+      await expect(dialog.getByTestId("geo-rule-down")).toHaveText(R(lang, "dialog.geoDownAny"));
+      await dialog.getByRole("radio", {name: R(lang, "three.set", {action: action(lang, "block"), subject: R(lang, "dialog.newRule")})}).click();
+      await expect(dialog.getByTestId("geo-rule-down")).toHaveCount(0);
     });
 
     test("T-186: a Standard folder has the Folder Rule switch that shows its action, and a Magic folder has only Do Not Log", async ({page, context, baseURL}) => {

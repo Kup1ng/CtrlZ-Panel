@@ -227,8 +227,8 @@ const IRANIAN = /\.ir$|\.xn--mgba3a4f16a$/;
 
 /**
  * What a Domain Test of this name ends with, by the first word of the name, so a spec picks its case by typing it: `blocked.example`,
- * `allowed.example`, `redirect.example`, and the failures `nonode`, `timeout`, `unknown`, `disabled` and `busy`. Any other name is let
- * through by the default rule. A name that starts with `slow` is still `sent` for three reads.
+ * `allowed.example`, `redirect.example`, `down.example` (a Redirect whose location is down), `removed.example` (one whose location left the
+ * set), and the failures `nonode`, `timeout`, `unknown`, `disabled` and `busy`. Any other name is let through by the default rule. A name that starts with `slow` is still `sent` for three reads.
  */
 function domainTestOutcome(domain: string, qtype: "A" | "AAAA"): {error?: NonNullable<P["DomainTest"]["error"]>; result?: P["DomainTestResult"]} {
   const word = domain.split(".")[0] ?? "";
@@ -258,6 +258,13 @@ function domainTestOutcome(domain: string, qtype: "A" | "AAAA"): {error?: NonNul
   const passed = [miss(1, "rule", "no custom rule"), miss(2, "geo", "no geo rule"), miss(3, "service", "service"), miss(4, "filter", "no filter"), {level: 5, stage: "default" as const, slot: 1, hit: true, detail: "default"}];
   if (word === "redirect") {
     return {result: {...base, answers: [{type: qtype, ttl: 30, data: address}], action: "redirect", stage: "default", decision_ref: "default", location: 7, trace: passed}};
+  }
+  // As the node answers them (p4b-proxy 6.5 item 3): `redirect` with the flag is "down, page shown", and `bypass` with it "not in the set".
+  if (word === "down") {
+    return {result: {...base, answers: [{type: qtype, ttl: 30, data: address}], action: "redirect", stage: "default", decision_ref: "default", location: 2, flags: ["location_unavailable"], trace: passed}};
+  }
+  if (word === "removed") {
+    return {result: {...base, answers: [{type: qtype, ttl: 300, data: address}], action: "bypass", stage: "default", decision_ref: "default", flags: ["location_unavailable"], trace: passed}};
   }
   return {result: {...base, answers: [{type: qtype, ttl: 300, data: address}], action: "none", stage: "default", decision_ref: "default", ad: true, trace: passed}};
 }
@@ -885,6 +892,7 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
       state.rootReady
         ? ok({fingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", not_before: "2026-11-30T00:00:00Z", not_after: "2036-11-30T00:00:00Z"})
         : err(409, "not_ready"),
+    "POST /block-page/certificate": () => none,
     "GET /unblock-requests": (c) => {
       const status = c.query.get("status");
       const rows = state.unblock.filter((r) => (status ? r.status === status : r.status === "new" || r.status === "read"));
@@ -1179,8 +1187,14 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
     "GET /endpoints/{id}/generators": (c) => {
       if (!endpoint(c)) return notFound;
       const generator = c.query.get("generator") ?? "";
-      if (!["windows-doh", "firefox-policy", "chromium-policy", "android-private-dns", "address-list"].includes(generator)) return notFound;
+      if (!["windows-doh", "firefox-policy", "chromium-policy", "android-private-dns", "address-list", "linux-dot", "linux-doh"].includes(generator)) return notFound;
       if (!state.resolver.ready) return err(409, "setup_unavailable");
+      // The two setup codes of the Linux script have the server's form (one line of base64url JSON), and only the DoH one carries the token.
+      if (generator.startsWith("linux-")) {
+        const {host = "", doh_url: url = "", legacy} = state.resolver;
+        const code = {v: 1, host, primary: legacy?.dns1, fallback: legacy?.dns2, ...(generator === "linux-doh" ? {doh_path: url.slice(`https://${host}`.length)} : {})};
+        return {status: 200, headers: {"content-type": "text/plain"}, body: `${btoa(JSON.stringify(code)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}\n`};
+      }
       return {status: 200, headers: {"content-type": "text/plain"}, body: `# ${generator}\n${state.resolver.doh_url ?? ""}\n`};
     },
     "GET /endpoints/{id}/share-links": (c) => (endpoint(c) ? ok({links: state.shareLinks.get(idAt(c, 2)) ?? []}) : notFound),

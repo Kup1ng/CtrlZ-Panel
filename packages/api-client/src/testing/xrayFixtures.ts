@@ -49,7 +49,7 @@ export function xrayLocationRowFixture(nodes: string[], over: Partial<XrayLocati
   return {
     location,
     profiles: 0,
-    nodes: nodes.map((node) => ({node_id: node, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, healthy: true, latency_ms: 48})),
+    nodes: nodes.map((node) => ({node_id: node, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, resolver_uses_location: false, healthy: true, latency_ms: 48})),
     pairs: [],
     ...over,
   };

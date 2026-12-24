@@ -38,6 +38,9 @@ type Config struct {
 	BaseDir fs.FS
 	// Lab turns the floors of S11 off (a lab build).
 	Lab bool
+	// BuildLimit ends a build that has run this long; zero means the 15 minutes of T-158. It is a setting so that a test can run the path of a build
+	// over its limit without a build of a quarter of an hour. The worker leaves it zero.
+	BuildLimit time.Duration
 	// Resolver answers the domain checks of 8.5; nil turns them off.
 	Resolver Resolver
 	// Holder names this process in the lease `catalog_checks`.
@@ -83,6 +86,9 @@ func New(cfg Config) (*Catalog, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = appclock.Now
+	}
+	if cfg.BuildLimit <= 0 {
+		cfg.BuildLimit = buildLimit
 	}
 	return &Catalog{cfg: cfg, nudge: make(chan checkAsk, 1)}, nil
 }

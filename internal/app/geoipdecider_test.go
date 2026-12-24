@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -94,47 +95,64 @@ type fakeMaintainer struct {
 	version   uint64
 	published bool
 	err       error
+	waits     bool
+	waitsErr  error
 }
 
 func (fakeMaintainer) Kind() updates.Kind { return signv1.Kind_KIND_GEOIP }
 func (f fakeMaintainer) MaintainPublished(context.Context) (uint64, bool, error) {
 	return f.version, f.published, f.err
 }
+func (f fakeMaintainer) Waits(context.Context) (bool, error) { return f.waits, f.waitsErr }
 
-type fakeRepairSettler struct {
-	versions []uint64
-	err      error
+type repairCall struct {
+	version uint64
+	waits   bool
 }
 
-func (s *fakeRepairSettler) SettleRepaired(_ context.Context, _ updates.Kind, version uint64) error {
-	s.versions = append(s.versions, version)
+type fakeRepairSettler struct {
+	calls []repairCall
+	err   error
+}
+
+func (s *fakeRepairSettler) SettleRepaired(_ context.Context, _ updates.Kind, version uint64, waits bool) error {
+	s.calls = append(s.calls, repairCall{version, waits})
 	return s.err
 }
 
-// The hourly step tells the engine only when the importer published (GEOW-r4-1): a healthy hour settles nothing, a repair names its version,
-// and an error of either side is returned.
-func TestMaintainTellsTheEngineWhenItPublished(t *testing.T) {
+// The hourly step tells the engine when the importer published (GEOW-r4-1) and when no month waits, so that a held note left behind goes
+// (GEOW-r3-2): an hour with a month waiting and nothing published settles nothing, and so does one whose repair failed, although nothing
+// waits any more (the note is then what says an accepted month is unpublished). A repair names its version, an unknown answer counts as
+// waiting, and an error of any side is returned.
+func TestMaintainTellsTheEngineWhatItFound(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("maintain")
 	settleErr := errors.New("settle")
+	waitsErr := errors.New("waits")
 	cases := []struct {
 		name     string
 		m        fakeMaintainer
 		settleEr error
-		want     []uint64
+		want     []repairCall
 		wantErrs []error
 	}{
-		{"a healthy hour", fakeMaintainer{}, nil, nil, nil},
-		{"a repair names its version", fakeMaintainer{version: 7, published: true}, nil, []uint64{7}, nil},
-		{"a failed sweep after a repair still settles", fakeMaintainer{version: 7, published: true, err: boom}, nil, []uint64{7}, []error{boom}},
-		{"a failed repair settles nothing", fakeMaintainer{err: boom}, nil, nil, []error{boom}},
-		{"a failed settle is returned", fakeMaintainer{version: 7, published: true}, settleErr, []uint64{7}, []error{settleErr}},
+		{"a month waits and nothing was published", fakeMaintainer{waits: true}, nil, nil, nil},
+		{"a healthy hour with nothing waiting", fakeMaintainer{}, nil, []repairCall{{0, false}}, nil},
+		{"a repair names its version", fakeMaintainer{version: 7, published: true}, nil, []repairCall{{7, false}}, nil},
+		{"a repair while the next month waits", fakeMaintainer{version: 7, published: true, waits: true}, nil, []repairCall{{7, true}}, nil},
+		{"a version that was not published is not named", fakeMaintainer{version: 7}, nil, []repairCall{{0, false}}, nil},
+		{"a failed sweep after a repair still settles", fakeMaintainer{version: 7, published: true, err: boom}, nil, []repairCall{{7, false}}, []error{boom}},
+		{"a failed repair names no version", fakeMaintainer{err: boom, waits: true}, nil, nil, []error{boom}},
+		{"a failed repair with nothing waiting keeps the note", fakeMaintainer{err: boom}, nil, nil, []error{boom}},
+		{"an unknown wait keeps the note", fakeMaintainer{waitsErr: waitsErr}, nil, nil, []error{waitsErr}},
+		{"an unknown wait after a repair", fakeMaintainer{version: 7, published: true, waitsErr: waitsErr}, nil, []repairCall{{7, true}}, []error{waitsErr}},
+		{"a failed settle is returned", fakeMaintainer{version: 7, published: true}, settleErr, []repairCall{{7, false}}, []error{settleErr}},
 	}
 	for _, c := range cases {
 		s := &fakeRepairSettler{err: c.settleEr}
 		err := app.MaintainAndSettleForTest(c.m, s)(ctx)
-		if len(s.versions) != len(c.want) || (len(c.want) == 1 && s.versions[0] != c.want[0]) {
-			t.Errorf("%s: settled %v, want %v", c.name, s.versions, c.want)
+		if !slices.Equal(s.calls, c.want) {
+			t.Errorf("%s: settled %+v, want %+v", c.name, s.calls, c.want)
 		}
 		if len(c.wantErrs) == 0 && err != nil {
 			t.Errorf("%s: error %v", c.name, err)

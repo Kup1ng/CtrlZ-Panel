@@ -78,12 +78,14 @@ case "$verb" in
     if [ -n "$cid" ]; then
       docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$cid" | grep -E '^(CTRLZ_DB_NAME|CTRLZ_PG_CONN_[A-Z]+|CTRLZ_PG_[A-Z_]*TIMEOUT)=' > "$base/pg.env" || true
     fi
+    # The server binary itself, not the image's docker-entrypoint.sh, which looks for a database at PGDATA and not at -D (the reason is told at
+    # recover-start of host-backup.sh).
     docker run -d --pull never --name "$db" --user 999:999 --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
       --env-file "$base/pg.env" \
       -v "$2:/var/lib/postgresql/data" -v "$base/sock:/var/run/postgresql" \
       -v "$base/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" -v "$base/pw:/run/rehearsal-pw:ro" \
       -v "$here/migrations/postgres/bootstrap:/ctrlz-bootstrap:ro" \
-      "$1" postgres -D /var/lib/postgresql/data -c listen_addresses= -c archive_mode=off -c hba_file=/etc/postgresql/pg_hba.conf >/dev/null
+      --entrypoint postgres "$1" -D /var/lib/postgresql/data -c listen_addresses= -c archive_mode=off -c hba_file=/etc/postgresql/pg_hba.conf >/dev/null
     i=0
     until docker exec "$db" pg_isready -U postgres -d postgres >/dev/null 2>&1; do
       i=$((i + 1))

@@ -93,6 +93,12 @@ type fakeConnector struct {
 	ariAt      *time.Time
 	sessionErr error
 	eabSeen    *EAB
+	// dirAsks, registerAsks and sessions count what went to the CA.
+	dirAsks, registerAsks, sessions int
+	// obtainPanics makes every Obtain panic, as a parser would on an answer it cannot take, after the CA would have issued;
+	// revokePanics does the same for a revocation.
+	obtainPanics bool
+	revokePanics bool
 	// afterObtain runs when the CA has answered, before Obtain returns: a test cancels the pass there.
 	afterObtain func()
 }
@@ -108,6 +114,7 @@ func newFakeConnector(t testing.TB, ca *testCA, nw func() time.Time) *fakeConnec
 func (f *fakeConnector) Directory(_ context.Context, ca CA) (DirInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.dirAsks++
 	if f.dirErr != nil {
 		return DirInfo{}, f.dirErr
 	}
@@ -117,6 +124,7 @@ func (f *fakeConnector) Directory(_ context.Context, ca CA) (DirInfo, error) {
 func (f *fakeConnector) Register(_ context.Context, ca CA, _ crypto.Signer, eab *EAB) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.registerAsks++
 	if f.registerErr != nil {
 		return "", f.registerErr
 	}
@@ -128,6 +136,7 @@ func (f *fakeConnector) Register(_ context.Context, ca CA, _ crypto.Signer, eab 
 func (f *fakeConnector) Session(_ context.Context, ca CA, key crypto.Signer, kid string, relay Relay) (Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sessions++
 	if f.sessionErr != nil {
 		return nil, f.sessionErr
 	}
@@ -143,8 +152,11 @@ type fakeSession struct {
 func (s *fakeSession) Obtain(ctx context.Context, r ObtainRequest) (string, error) {
 	s.f.mu.Lock()
 	s.f.obtained = append(s.f.obtained, r)
-	oe, names, alt, life := s.f.obtainErr, s.f.signNames, s.f.signAltKey, s.f.life
+	oe, names, alt, life, broken := s.f.obtainErr, s.f.signNames, s.f.signAltKey, s.f.life, s.f.obtainPanics
 	s.f.mu.Unlock()
+	if broken {
+		panic("a chain the parser cannot take")
+	}
 	if oe != nil {
 		return "", oe
 	}
@@ -181,6 +193,9 @@ func (s *fakeSession) Obtain(ctx context.Context, r ObtainRequest) (string, erro
 func (s *fakeSession) Revoke(_ context.Context, chain string, _ RevokeReason) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.f.revokePanics {
+		panic("an answer to a revocation the parser cannot take")
+	}
 	if s.f.revokeErr != nil {
 		return s.f.revokeErr
 	}
@@ -210,12 +225,22 @@ type fakeCAA struct {
 	sets map[string][]CAARecord
 	err  error
 	asks int
+	// onAsk, when set, hears the host of every lookup.
+	onAsk func(string)
+	// panics makes every lookup panic.
+	panics bool
 }
 
 func (f *fakeCAA) LookupCAA(_ context.Context, host string) ([]CAARecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asks++
+	if f.onAsk != nil {
+		f.onAsk(host)
+	}
+	if f.panics {
+		panic("an answer the parser cannot take")
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -274,6 +299,16 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// panelNames are the names of the panel certificate, written out so that a change of certcheck.HostNames shows here.
+func panelNames() []string { return []string{"panel.example.ir", "verify.example.ir"} }
+
+// setPanelCAA gives both hosts of the panel certificate the same answer.
+func (h *harness) setPanelCAA(set []CAARecord) {
+	for _, host := range panelNames() {
+		h.caa.sets[host] = set
+	}
 }
 
 // tick runs one pass with the fake hub playing in the background: it marks challenges ready unless stop is set.

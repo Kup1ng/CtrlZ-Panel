@@ -6,10 +6,10 @@ import {useTranslations} from "next-intl";
 
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {BlockPageForm} from "./BlockPageForm.tsx";
-import {BlockRootCard} from "./BlockRootCard.tsx";
 
-// What opens under the Block Response row when Branded is the stored mode (P4b 14.2): the fixed notice about HTTPS, the page's fields with the
-// preview, and the account's root certificate. It reads the page only while it is shown, so a profile that is not Branded costs no request.
+// What opens under the Block Response row when Branded is the stored mode (P4b 14.2): the fixed notice about HTTPS and the page's fields with the
+// preview. The root certificate is a section of its own below the options (BlockRootCard), since a down location needs it too. It reads the page
+// only while it is shown, so a profile that is not Branded costs no request.
 
 export function BlockPageSection({profileId, readOnly}: {profileId: string; readOnly: boolean}) {
   const t = useTranslations("rules");
@@ -32,7 +32,6 @@ export function BlockPageSection({profileId, readOnly}: {profileId: string; read
       ) : (
         <BlockPageForm profileId={profileId} page={page.data} readOnly={readOnly} />
       )}
-      <BlockRootCard />
     </div>
   );
 }

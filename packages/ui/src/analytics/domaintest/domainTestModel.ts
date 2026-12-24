@@ -29,8 +29,8 @@ export function refKind(ref: string): RefKind {
 export type ReasonKind = "none" | "rule" | "geo" | "service" | "filter" | "exfiltration" | "default" | "system" | "soft_disabled" | "degraded";
 
 /**
- * Which sentence says why. The reference comes first for the two answers that share a stage with another cause: the degraded mode answers as
- * soft disabled does, and the exfiltration check is a filter-stage decision with no filter of the profile behind it.
+ * Which sentence says why. The reference comes first for the two answers that share a stage with another cause: the degraded mode is
+ * recorded under the Default stage (p4-nodes 7.6a), and the exfiltration check is a filter-stage decision with no filter of the profile behind it.
  */
 export function reasonKind(result: Pick<DomainTestResult, "stage" | "decision_ref">): ReasonKind {
   const kind = refKind(result.decision_ref);
@@ -87,6 +87,16 @@ export const POLICY_FLAGS = ["location_unavailable", "do_not_log", "via_cname", 
 export type PolicyFlag = (typeof POLICY_FLAGS)[number];
 export const knownFlags = (flags: readonly string[]): PolicyFlag[] => POLICY_FLAGS.filter((f) => flags.includes(f));
 
+/**
+ * What the flag `location_unavailable` means on a result, which only the action tells (p4b-proxy 6.5 item 3): with `redirect` the location is
+ * down and the node shows our temporary page instead of the site, so it is not a working Redirect; with `bypass` the location is not in the
+ * set and the name was let through. Null for a result without the flag.
+ */
+export function locationTrouble(result: Pick<DomainTestResult, "action" | "flags">): "down" | "direct" | null {
+  if (!result.flags.includes("location_unavailable")) return null;
+  return result.action === "redirect" ? "down" : result.action === "bypass" ? "direct" : null;
+}
+
 /** The header bits of the response, in the order a DNS tool lists them. */
 export function headerFlags(result: Pick<DomainTestResult, "rd" | "ra" | "ad" | "cd">): ("rd" | "ra" | "ad" | "cd")[] {
   return (["rd", "ra", "ad", "cd"] as const).filter((k) => result[k]);
@@ -95,8 +105,28 @@ export function headerFlags(result: Pick<DomainTestResult, "rd" | "ra" | "ad" | 
 /** Microseconds as milliseconds with one decimal, never "0 ms" for a query that did take time. */
 export const latencyMs = (us: number): number => (us > 0 ? Math.max(0.1, Math.round(us / 100) / 10) : 0);
 
+/** What a result or a log row reads as: its action, or `cut` for an Endpoint whose DNS the node has cut (p4-nodes 7.6a). */
+export type ShownAction = DomainTestResult["action"] | "cut";
+
+/** SERVFAIL, the answer of a cut Endpoint. */
+const SERVFAIL = 2;
+
+/**
+ * Whether the DNS of the Endpoint was cut for this answer. Both halves are needed: the reference `degraded` is also on the rows of a node of
+ * an earlier release, which answered such a query without filtering (a fleet in an upgrade, and the rows it left), and a cut is SERVFAIL.
+ * A limit (p4-nodes 7.6a): that node's answer came from the resolver, which can itself be SERVFAIL (a DNSSEC-bogus name, an authoritative
+ * server that is down), and then it reads as a cut although no alert exists. The row carries nothing that tells the two apart.
+ */
+export const isCut = (kind: string, rcode: number): boolean => kind === "degraded" && rcode === SERVFAIL;
+
+/**
+ * A cut answer carries no action (and a log row of one carries Bypass, since a row must have one), and either word would be the opposite of
+ * what happened, so the cut is read first (p5 3.1, 10.3).
+ */
+export const shownAction = (result: Pick<DomainTestResult, "action" | "decision_ref" | "rcode">): ShownAction => (isCut(refKind(result.decision_ref), result.rcode) ? "cut" : result.action);
+
 /** Which report a result can carry: a blocked name may be a false positive, a bypassed one a false negative (spec 8.7). */
-export function reportKind(action: DomainTestResult["action"]): "false_positive" | "false_negative" | undefined {
+export function reportKind(action: ShownAction): "false_positive" | "false_negative" | undefined {
   return action === "block" ? "false_positive" : action === "bypass" ? "false_negative" : undefined;
 }
 

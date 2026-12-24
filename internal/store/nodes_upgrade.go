@@ -41,7 +41,8 @@ type NodeUpgradeRow struct {
 	AppliedSeq      int64
 	// Head is the newest entry of the config log, the same for every node of a read.
 	Head int64
-	// OpenQuarantine is how many quarantine rows of the node are not cleared.
+	// OpenQuarantine is how many quarantine rows of the node a rollout must weigh: every row that is not cleared, but of the cut Endpoints
+	// (section policy_cut, p4-nodes 7.6a) only those first reported since a target that was set in the last 15 minutes.
 	OpenQuarantine int
 	DNSWithdrawn   bool
 	DNSHold        bool
@@ -50,9 +51,14 @@ type NodeUpgradeRow struct {
 	GlobalRole string
 }
 
+// A cut Endpoint is one account's and can stand for days, so it counts only when it is news to the rollout that is being watched: not
+// healed, and first reported after the node's target was set (p7-admin-ops 10.9 item 4). The age bound on the target is what keeps the
+// count read before a raise (the baseline of `ctrlz upgrade`) free of cuts that an earlier raise would count and the new one would not,
+// which would hide a cut the new version made. 15 minutes is longer than the 10 a node step is watched.
 const qNodeUpgradeRows = `SELECT n.id, n.slot, n.name, n.status, n.target_version, n.target_set_at, n.last_heartbeat_at, n.version_info, n.applied_seq,
   (SELECT COALESCE(max(l.seq), 0) FROM ctrlz.config_log l),
-  (SELECT count(*) FROM ctrlz.node_quarantine q WHERE q.node_id = n.id AND q.cleared_at IS NULL),
+  (SELECT count(*) FROM ctrlz.node_quarantine q WHERE q.node_id = n.id AND q.cleared_at IS NULL
+     AND (q.section <> 'policy_cut' OR (n.target_set_at > now() - interval '15 minutes' AND q.reported_at > n.target_set_at))),
   n.dns_withdrawn, n.dns_hold,
   CASE WHEN p.primary_node_id = n.id THEN 'primary' WHEN p.fallback_node_id = n.id THEN 'fallback' ELSE '' END
 FROM ctrlz.nodes n

@@ -14,6 +14,16 @@ import (
 
 var errOffline = errors.New("updates: the class has no online source")
 
+// The two answers of a fetch function that fetched nothing (p6-ops 6.7). A run that asked no source is no success: recorded as one it
+// would move last_ok_at every day and update_stale could never fire. So it is an answer of its own, the importer is not run, and only
+// the clock of the class moves.
+var (
+	// ErrNoSource says no source of the class is on.
+	ErrNoSource = errors.New("updates: no source of the class is on")
+	// ErrNothingDue says a source is on and each is younger than its period.
+	ErrNothingDue = errors.New("updates: no source of the class is due")
+)
+
 // classes tries every class that is due, one after the other, renewing the lease before each.
 func (e *Engine) classes(ctx context.Context) error {
 	rows, err := e.classRows(ctx)
@@ -49,9 +59,9 @@ func (e *Engine) getterFor(c Class) fetch.Getter {
 	return nil
 }
 
-// runClass makes one try of a class and records it. The returned code is how the try ended, empty for a success; the error is a failure of
-// the machinery (a lost lease, a store that is down), which is not recorded against the class.
-func (e *Engine) runClass(ctx context.Context, spec Spec) (Code, error) {
+// runClass makes one try of a class and records it. The returned word is how the try ended, empty for a success (a code of 6.6, or
+// nothing_due); the error is a failure of the machinery (a lost lease, a store that is down), which is not recorded against the class.
+func (e *Engine) runClass(ctx context.Context, spec Spec) (string, error) {
 	var (
 		o   outcome
 		err error
@@ -84,7 +94,7 @@ func (e *Engine) runClass(ctx context.Context, spec Spec) (Code, error) {
 	if err := e.record(ctx, spec.Class, o); err != nil {
 		return "", err
 	}
-	return o.code, nil
+	return o.answer(), nil
 }
 
 // fetchCode maps the error of a fetch function to a code of 6.6: a *fetch.Error keeps its own, anything else is a failed import.
@@ -121,6 +131,12 @@ func (e *Engine) runFetch(ctx context.Context, spec Spec, f FetchFunc) (outcome,
 	if err := f(ctx, e.getterFor(spec.Class), abs); err != nil {
 		if ctx.Err() != nil {
 			return outcome{}, ctx.Err()
+		}
+		switch {
+		case errors.Is(err, ErrNoSource):
+			return outcome{empty: emptyNoSource}, nil
+		case errors.Is(err, ErrNothingDue):
+			return outcome{empty: emptyNothingDue}, nil
 		}
 		return outcome{code: fetchCode(err)}, nil
 	}

@@ -49,18 +49,24 @@ func (g GlobalTx) PanelHost() (string, error) {
 	return h, nil
 }
 
-const qAlertsPageAfter = `SELECT id, severity, kind, params, created_at, resolved_at FROM ctrlz.alerts
+const qAlertsPageAfter = `SELECT id, severity, kind, params, created_at, resolved_at FROM ctrlz.alerts,
+  LATERAL (SELECT array_position(ARRAY['critical','warning','info'],
+    CASE WHEN resolved_at IS NULL THEN severity ELSE 'critical' END) AS urgency) u
 WHERE NOT $1::boolean
    OR ((resolved_at IS NOT NULL) > $2::boolean)
-   OR ((resolved_at IS NOT NULL) = $2::boolean AND id < $3::uuid)
-ORDER BY (resolved_at IS NOT NULL), id DESC LIMIT $4`
+   OR ((resolved_at IS NOT NULL) = $2::boolean AND (
+        u.urgency > array_position(ARRAY['critical','warning','info'], CASE WHEN $2::boolean THEN 'critical' ELSE $3::text END)
+     OR (u.urgency = array_position(ARRAY['critical','warning','info'], CASE WHEN $2::boolean THEN 'critical' ELSE $3::text END)
+         AND id < $4::uuid)))
+ORDER BY (resolved_at IS NOT NULL), u.urgency, id DESC LIMIT $5`
 
-// AlertsPageAfter is AlertsPage with a keyset cursor that follows the sort
-// order: open alerts first, then resolved ones, each newest id first. A cursor is
-// the last row's (resolved, id); paging by id alone would skip or repeat rows at
-// the boundary between the two groups. hasCursor false returns the first page.
-func (g GlobalTx) AlertsPageAfter(hasCursor, resolved bool, id uuid.UUID, limit int) ([]AlertRow, error) {
-	rows, err := g.tx.Query(g.ctx, qAlertsPageAfter, hasCursor, resolved, id, int32(limit))
+// AlertsPageAfter is AlertsPage with a keyset cursor that follows the sort order: open alerts first, the open ones by severity
+// (critical, warning, info) and then newest id, the resolved ones by newest id alone. Severity comes before age because the admin
+// banner reads one page only: by id, one account whose many profiles keep failing to compile filled that page with warnings and
+// an older critical alert was not shown. A cursor is the last row's (resolved, severity, id); paging by id alone would skip or
+// repeat rows where the groups meet. The severity of a resolved cursor is not read. hasCursor false returns the first page.
+func (g GlobalTx) AlertsPageAfter(hasCursor, resolved bool, severity string, id uuid.UUID, limit int) ([]AlertRow, error) {
+	rows, err := g.tx.Query(g.ctx, qAlertsPageAfter, hasCursor, resolved, severity, id, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}

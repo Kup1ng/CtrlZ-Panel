@@ -105,6 +105,19 @@ func (t Tx) AdminClaimLift(id uuid.UUID) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
+const qAdminClaimDeleteRange = `UPDATE ctrlz.ip_claims SET state = 'released' WHERE tenant_id = $1 AND id = $2 AND state = 'active' AND source = 'admin'`
+
+// AdminClaimDeleteRange releases an active range that support made, and says whether it did (p7-admin-ops 6.4). The source is in the
+// predicate and not only in the caller's look: a claim a person proved by a press is theirs to delete, and no admin route ends it
+// without the notices of a suspension.
+func (t Tx) AdminClaimDeleteRange(id uuid.UUID) (bool, error) {
+	tag, err := t.tx.Exec(t.ctx, qAdminClaimDeleteRange, t.tenant, id)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 const qFreeDNSEnabled = `SELECT enabled FROM ctrlz.free_dns_settings`
 
 // FreeDNSEnabled reads the switch of the free DNS (D55), for a notice that says what a source gets after its claim ends.

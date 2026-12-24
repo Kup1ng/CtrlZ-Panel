@@ -116,6 +116,20 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByText("Fixture-One-Time-9")).toHaveCount(0);
     });
 
+    // FE 8.10: "Issue the one-time password again" is offered while such a password is live, and takes nearly the whole card of a 360 px phone. The shell scrolls its
+    // main column. The label still fits on one line here, so the width cannot tell whether the button may wrap on a narrower phone: its computed white-space does.
+    test("at 360 px the Security tab does not scroll sideways, and the re-issue button may wrap", async ({page, context, baseURL}) => {
+      const security = {...tenantFixture().security, one_time_password_expires_at: new Date(Date.now() + 24 * 3_600_000).toISOString()};
+      const w = p7World({tenants: [tenantFixture({security})]});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await page.setViewportSize({width: 360, height: 780});
+      await open(page);
+      await page.getByRole("tab", {name: P("tenant.tabs.security")}).click();
+      await expect(page.getByTestId("tenant-reissue")).toBeVisible();
+      await expect(page.getByTestId("tenant-reissue")).toHaveCSS("white-space", "normal");
+      expect(await page.locator(".app-layout__main").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+
     test("a user with no second factor is told to use the forgotten-password path, not given a secret", async ({page, context, baseURL}) => {
       const w = p7World();
       await openAdmin(context, baseURL, {handlers: w.handlers});

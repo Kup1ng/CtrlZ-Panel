@@ -209,7 +209,7 @@ func newInstaller(cfg Config) (*nodeadmin.Installer, error) {
 	if !cfg.Install.Enabled() {
 		return nil, nil
 	}
-	ic := nodeadmin.InstallConfig{HubHost: cfg.Install.Host, Public: os.DirFS(cfg.Install.PublicDir),
+	ic := nodeadmin.InstallConfig{HubHost: cfg.Install.Host, PanelHost: cfg.PanelHost, Public: os.DirFS(cfg.Install.PublicDir),
 		Bundles: bundleroot.New(cfg.Install.BundlesDir), Trust: bundleroot.New(cfg.Install.TrustDir)}
 	if cfg.Env == EnvProduction {
 		ic.DenyRootKeys = hub.LabRootKeyIDs()
@@ -224,11 +224,11 @@ const unitHub hubUnit = "hub_node_port"
 func (u hubUnit) Valid() bool { return u == unitHub }
 
 // startHub builds the hub and serves its node port until ctx ends. The returned channel receives the one
-// error that stops it (or nil after a clean stop).
-func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logger) (<-chan error, error) {
+// error that stops it (or nil after a clean stop); the function is what the health mux asks about its log (healthMux).
+func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logger) (<-chan error, func() string, error) {
 	caPEM, err := os.ReadFile(cfg.Hub.NodeCAPEMFile)
 	if err != nil {
-		return nil, errors.New("hub: cannot read the node CA certificate")
+		return nil, nil, errors.New("hub: cannot read the node CA certificate")
 	}
 	deps := hub.Deps{
 		Stores: pools.Stores(), Now: appclock.Now, Log: log,
@@ -243,7 +243,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 		// ClickHouse is not dialled here: the first statement does it, so a ClickHouse that is down stops no login, failover or revocation.
 		ch, err := hubingest.OpenCH(cfg.Hub.CHAddr, cfg.Hub.CHUser, cfg.Hub.chPassword.Reveal())
 		if err != nil {
-			return nil, errors.New("hub: cannot set up the ClickHouse client")
+			return nil, nil, errors.New("hub: cannot set up the ClickHouse client")
 		}
 		deps.Ingest = &hub.IngestDeps{
 			Dir: cfg.Hub.SpoolDir, SpoolKeyPEM: cfg.Hub.spoolKey.Reveal(), SpoolKeyPrevPEM: cfg.Hub.spoolKeyPrev.Reveal(), Sink: ch,
@@ -252,11 +252,11 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 	}
 	h, err := hub.Build(ctx, deps)
 	if err != nil {
-		return nil, fmt.Errorf("hub: %w", err)
+		return nil, nil, fmt.Errorf("hub: %w", err)
 	}
 	ln, err := net.Listen("tcp", cfg.Hub.Listen)
 	if err != nil {
-		return nil, fmt.Errorf("hub: listen: %w", err)
+		return nil, nil, fmt.Errorf("hub: listen: %w", err)
 	}
 	log.Info("node port started", logattr.Addr("listen", listenAddr(ln)))
 	errc := make(chan error, 1)
@@ -267,7 +267,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 		}
 		errc <- err
 	})
-	return errc, nil
+	return errc, h.LogState, nil
 }
 
 // loadHubAnalytics reads the variables of the analytics ingest. CTRLZ_CH_ADDR, CTRLZ_CH_USER and CTRLZ_CH_PASSWORD_FILE are shared with the

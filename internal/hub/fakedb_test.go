@@ -31,6 +31,7 @@ type fakeDB struct {
 	ended      []string
 	alertErr   error // when set, an alert insert fails
 	restart    bool  // restore_state.log_restart_wanted
+	flagReads  int   // how often it was read, which a test waits on as a sign that the hub's loops went round
 	replaceErr error // when set, a CA row write fails
 	loads      int
 	downErr    error // when set, node reads fail (a database outage)

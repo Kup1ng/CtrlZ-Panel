@@ -37,6 +37,7 @@ execute ctrlz_fn.catalog_release_lock()
 execute ctrlz_fn.config_log_lock()
 execute ctrlz_fn.free_dns_public()
 execute ctrlz_fn.hub_alert_close(p_kind text, p_key text)
+execute ctrlz_fn.hub_cut_alerts_close()
 execute ctrlz_fn.ip_claim_admin_add(p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid)
 execute ctrlz_fn.ip_claim_link(p_endpoint_id uuid, p_addr inet, p_batch_id uuid)
 execute ctrlz_fn.ip_claim_release(p_claim_id uuid)
@@ -87,6 +88,7 @@ policy otp_challenges auth_challenges ALL PERMISSIVE using=true check=true
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy policy_outbox auth_endpoint_set INSERT PERMISSIVE using=- check=((aggregate_type = 'endpoint_set'::text) AND (aggregate_id = tenant_id))
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_compile_problems tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens auth_lookup SELECT PERMISSIVE using=true check=-
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -153,6 +155,7 @@ table ip_claims INSERT
 table ip_claims SELECT
 table ip_claims UPDATE
 table node_pairs SELECT
+table node_quarantine SELECT (cleared_at, cut_alerted, item, node_id, section)
 table nodes SELECT (dns_advertised_ip, free_advertised_ip, id, status, target_set_at, target_version, version_info)
 table nodes UPDATE (target_set_at, target_version)
 table notifications INSERT (kind, params, severity, tenant_id)

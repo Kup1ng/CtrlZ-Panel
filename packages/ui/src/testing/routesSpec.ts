@@ -5,7 +5,7 @@ import {expect, test} from "@playwright/test";
 
 import {hasLoginPage} from "../proxy/loginPage.ts";
 import {ADMIN_PROTECTED_PREFIXES, PANEL_PROTECTED_PREFIXES} from "../proxy/prefixes.ts";
-import {ADMIN_ROUTES, fatalProblems, gateProblems, listRoutes, pageFiles, PANEL_LAB_ROUTES, PANEL_ROUTES, routeOf, strayRoutes, withoutLocale} from "./routes.ts";
+import {ADMIN_ROUTES, fatalProblems, gateProblems, pageFiles, PANEL_LAB_ROUTES, PANEL_ROUTES, plain404Problems, PLAIN_404, routeOf, strayRoutes, withoutLocale} from "./routes.ts";
 
 // The body of `apps/*/e2e/routes.spec.ts` (spec 17.3, T-414, T-438). It reads files and starts no
 // browser, so it uses Playwright's own `test` and not the guard. The two apps share it, with their
@@ -27,22 +27,28 @@ export function declareRoutesSpec({app, appDir}: Options): void {
   const appTree = resolve(appDir, "src/app");
   const repoRoot = resolve(appDir, "../..");
   const lab: readonly string[] = app === "panel" ? PANEL_LAB_ROUTES : [];
+  // Every page and handler but the plain 404, which has a case of its own.
+  const screens = () => pageFiles(appTree).filter((file) => file !== PLAIN_404);
 
   test.describe(`routes of ${app}`, () => {
     test("every page is one of the screens of spec 19", () => {
-      const found = listRoutes(appTree).map(withoutLocale);
+      const found = screens().map(routeOf).map(withoutLocale).sort();
       const stray = strayRoutes(found, ALLOWED[app]);
       expect(stray, `pages outside the allowlist of spec 19 (add the screen to spec 19 first, then to packages/ui/src/testing/routes.ts): ${stray.join(", ")}`).toEqual([]);
     });
 
     test("every page lives under [locale], so no route skips the language and proxy rules", () => {
-      const outside = pageFiles(appTree).filter((file) => !file.startsWith("[locale]/"));
+      const outside = screens().filter((file) => !file.startsWith("[locale]/"));
       expect(outside, "pages and route handlers outside [locale]").toEqual([]);
     });
 
-    test("no Route Handler exists: the web tier serves pages and static files only", () => {
-      const handlers = pageFiles(appTree).filter((file) => /(^|\/)route\.(ts|js)$/.test(file));
+    test("no Route Handler exists but the plain 404: the web tier serves pages and static files only", () => {
+      const handlers = screens().filter((file) => /(^|\/)route\.(ts|js)$/.test(file));
       expect(handlers).toEqual([]);
+    });
+
+    test("the plain 404 is one constant answer (DOS-4)", () => {
+      expect(plain404Problems(readFileSync(resolve(appTree, PLAIN_404), "utf8"))).toEqual([]);
     });
 
     // gate-r2-10, gate-r2-15, gate-r2-19: the gate of 15.4 is a hand-kept list, and this is what keeps it the same set as the signed-in pages.

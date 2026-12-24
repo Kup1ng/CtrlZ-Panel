@@ -25,7 +25,8 @@ const (
 	MaxBytes = 64 << 10
 	// MaxAddrs is the most addresses in one set.
 	MaxAddrs = 64
-	// MaxAge is how old written_at may be before enrol_open is false, and MaxAhead how far in front of the host's clock.
+	// MaxAge is how old written_at may be before the file no longer becomes the last loaded one, and MaxAhead how far in front
+	// of the host's clock.
 	MaxAge   = 3 * time.Minute
 	MaxAhead = time.Minute
 )
@@ -42,15 +43,17 @@ type File struct {
 	Probes []string `json:"probes"`
 	// RoleProbes are the free_advertised_ip of each node that has one: TCP 53 alone.
 	RoleProbes []string `json:"role_probes"`
-	// EnrolOpen says an issued enrolment has no bound_ip yet, so 9443 is open to every address.
-	EnrolOpen bool      `json:"enrol_open"`
-	WrittenAt time.Time `json:"written_at"`
+	// RetiredEnrolOpen is the enrol_open of the releases before ENROLLIP, which opened 9443 to every address. Nothing here
+	// writes it and nothing reads its value. The name stays known because a file with an unknown field is refused whole:
+	// during an upgrade a worker of the release before still writes it, and a refusal would freeze the sets and raise
+	// host_firewall for a day. A host tool of the release before reads the missing field as false (p6-ops 9.5).
+	RetiredEnrolOpen *bool     `json:"enrol_open,omitempty"`
+	WrittenAt        time.Time `json:"written_at"`
 }
 
 // Sets are the four sets after the judgement, as addresses.
 type Sets struct {
 	Nodes, Sources9443, Probes, RoleProbes []netip.Addr
-	EnrolOpen                              bool
 }
 
 // Marshal writes the file the way the worker does: stable order, no space to guess at.
@@ -109,7 +112,6 @@ func Parse(b []byte, lab bool) (Sets, time.Time, error) {
 	if s.RoleProbes, err = addrs(f.RoleProbes, "role_probes", true, lab); err != nil {
 		return Sets{}, time.Time{}, err
 	}
-	s.EnrolOpen = f.EnrolOpen
 	return s, f.WrittenAt, nil
 }
 
@@ -143,8 +145,8 @@ func addrs(in []string, name string, probe, lab bool) ([]netip.Addr, error) {
 }
 
 // Fresh says the file's own clock is believable against the host's: not older than MaxAge and not more than MaxAhead in front.
-// A file that is not fresh keeps its sets and gives enrol_open false (a restore stops the worker, and the nodes must keep the hub
-// and chrony through it).
+// A file that is not fresh keeps its sets (a restore stops the worker, and the nodes must keep the hub and chrony through it)
+// and does not become the last loaded file.
 func Fresh(writtenAt, now time.Time) bool {
 	return now.Sub(writtenAt) <= MaxAge && writtenAt.Sub(now) <= MaxAhead
 }

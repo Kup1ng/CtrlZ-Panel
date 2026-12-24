@@ -6,6 +6,7 @@ import {
   MAX_DOMAINS,
   MAX_SSIDS,
   domainProblem,
+  draftKey,
   normalizeDomain,
   requestOf,
   shareParamsOf,
@@ -57,11 +58,11 @@ describe("domains", () => {
 
 describe("requestOf", () => {
   it("leaves out what is empty or off", () => {
-    expect(requestOf(EMPTY_APPLE_DRAFT)).toEqual({protocol: "doh"});
+    expect(requestOf(EMPTY_APPLE_DRAFT, "")).toEqual({protocol: "doh"});
   });
   it("carries every Advanced setting, Prevent Disablement included (T-250)", () => {
     expect(
-      requestOf({client: "kids", protocol: "dot", ssids: ["Home"], domains: ["example.com"], folderId: "f", excludeCommon: true, prohibitDisablement: true}),
+      requestOf({protocol: "dot", ssids: ["Home"], domains: ["example.com"], folderId: "f", excludeCommon: true, prohibitDisablement: true}, "kids"),
     ).toEqual({
       protocol: "dot",
       client: "kids",
@@ -76,8 +77,19 @@ describe("requestOf", () => {
 
 describe("shareParamsOf", () => {
   it("never carries a folder and takes the link's client", () => {
-    const params = shareParamsOf({...EMPTY_APPLE_DRAFT, folderId: "f", client: "other", domains: ["a.com"]}, "kids");
+    const params = shareParamsOf({...EMPTY_APPLE_DRAFT, folderId: "f", domains: ["a.com"]}, "kids");
     expect(params).toEqual({protocol: "doh", client: "kids", excluded_domains: ["a.com"]});
     expect("from_folder_id" in params).toBe(false);
+  });
+});
+
+// T-402: the client is the picker's and not the form's. Catches: a key made from the draft alone, so a link made for one client stays on screen
+// under the name of another; and a client kept in the request after the picker went back to the Endpoint itself.
+describe("whom the profile is for", () => {
+  it("is in the key of a made link and leaves the request when it is the Endpoint itself", () => {
+    expect(draftKey(EMPTY_APPLE_DRAFT, "kids")).not.toBe(draftKey(EMPTY_APPLE_DRAFT, ""));
+    expect(draftKey(EMPTY_APPLE_DRAFT, "kids")).not.toBe(draftKey(EMPTY_APPLE_DRAFT, "tv"));
+    expect(requestOf(EMPTY_APPLE_DRAFT, "")).not.toHaveProperty("client");
+    expect(shareParamsOf(EMPTY_APPLE_DRAFT, undefined)).not.toHaveProperty("client");
   });
 });

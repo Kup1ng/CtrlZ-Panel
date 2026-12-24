@@ -283,7 +283,12 @@ func judgeIPv6(rows [][]string) []string {
 			expired = r[2] == "0" && r[3] == "0"
 			continue
 		}
-		if r[2] == "0" && r[3] == "200" {
+		// The client is no node, so 9443 drops it (owner decision 9): curl's time limit, never an answer.
+		want := r[2] == "0" && r[3] == "200"
+		if r[1] == "9443" {
+			want = r[2] == "28"
+		}
+		if want {
 			ok[r[0]+"/"+r[1]] = true
 		} else {
 			p.add("ipv6", "%s %s: rc %s, http %s", r[0], r[1], r[2], r[3])
@@ -292,12 +297,48 @@ func judgeIPv6(rows [][]string) []string {
 	for _, ph := range []string{"fresh", "after-expiry"} {
 		for _, t := range []string{"panel", "9443"} {
 			if !ok[ph+"/"+t] {
-				p.add("ipv6", "no good fetch of %s over IPv6 in the phase %s", t, ph)
+				p.add("ipv6", "no expected fetch of %s over IPv6 in the phase %s", t, ph)
 			}
 		}
 	}
 	if !expired {
 		p.add("ipv6", "nothing shows that the neighbour entries were gone before the second fetch")
+	}
+	return p
+}
+
+// ---- the address of an enrolment ---------------------------------------------------------------------------------------
+
+// judgeEnrolIP reads enrolip.tsv rows (phase, from, curl's exit status): 9443 of the panel fetched while node1's
+// enrolment is bound to one address ("first") and after it was changed to the address the node dials from ("own"). The
+// bound address answers (0) and every other one times out (28), the client included.
+func judgeEnrolIP(rows [][]string) []string {
+	var p problems
+	want := map[string]string{
+		"before/first": "0", "before/own": "28", "before/client": "28",
+		"after/own": "0", "after/first": "28", "after/client": "28",
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("enrolip", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		k := r[0] + "/" + r[1]
+		w, ok := want[k]
+		if !ok {
+			p.add("enrolip", "an unknown row %s", k)
+			continue
+		}
+		seen[k] = true
+		if r[2] != w {
+			p.add("enrolip", "%s: curl ended %s, want %s", k, r[2], w)
+		}
+	}
+	for _, k := range []string{"before/first", "before/own", "before/client", "after/own", "after/first", "after/client"} {
+		if !seen[k] {
+			p.add("enrolip", "%s was not tried", k)
+		}
 	}
 	return p
 }
@@ -827,7 +868,9 @@ func allowedAlertKind(kind string) bool {
 			return true
 		}
 	}
-	return kind == "caa_missing"
+	// The backup timers run from the install on, and the lab types no `backup init`: the panel says that nothing is backed up
+	// (p7-admin-ops 9.5). Every other backup alert means a run that should have worked.
+	return kind == "caa_missing" || kind == "backup_no_recipient"
 }
 
 // judgeAlerts reads alerts.tsv (kind, count of the alerts open at the end of the soak).

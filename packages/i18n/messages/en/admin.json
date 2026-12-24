@@ -189,7 +189,7 @@
     },
     "block_key_missing": {
       "title": "Block page key missing on node {node}",
-      "text": "The node has asked for a block page key for 10 minutes and got none, so block pages on it show a certificate error. Check that the hub can sign and that the account has a block root."
+      "text": "The node has asked for a block page key for 10 minutes and got none, so block pages on it, and the page that says a location is down, show a certificate error. Check that the hub can sign and that the account has a block root."
     },
     "grants_full": {
       "title": "Proxy client list full on node {node}",
@@ -201,7 +201,7 @@
     },
     "location_down": {
       "title": "A location has no healthy config on node {node}",
-      "text": "No config of one location of this node has been healthy for 10 minutes. Open the node page and check the exits of that location."
+      "text": "No config of one location of this node has been healthy for 10 minutes. Until it is back, sites sent through that location do not open on this node: visitors get a temporary page, or are sent to the other node of the pair when it can serve them. Open the node page and check the exits of that location."
     },
     "xray_upgrade_blocked": {
       "title": "Xray upgrade did not take on node {node}",
@@ -255,6 +255,24 @@
       "title": "A DNS failover event was not recorded",
       "text": "The hub has not been able to record its failover decision for some minutes, so the pair table does not change. Check the database and the hub log."
     },
+    "openAccount": "Open the account",
+    "compiler_profile_failed": {
+      "title": "A profile could not be compiled",
+      "text": "Account {account}, profile {profile}: {cause}. Its endpoints answer with the last version that compiled. An endpoint with no earlier version is not served until the profile compiles: a new one, or any endpoint of an account brought back from deletion. This alert is not closed by itself.",
+      "causes": {
+        "wildcard_suffix": "there are too many wildcard rules under one domain",
+        "rule": "a rule cannot be applied",
+        "target": "a redirect destination cannot be applied",
+        "service": "a service setting cannot be applied",
+        "filter": "a filter setting cannot be applied",
+        "options": "an option cannot be applied",
+        "internal": "it could not be built because of an internal error"
+      }
+    },
+    "compiler_account_failed": {
+      "title": "An account could not be compiled",
+      "text": "Account {account}: its settings could not be read or compiled, and its endpoints keep what they had, which for an account just brought back from deletion is nothing. The compiler tries again by itself. If this stays open, check the database and the compiler service."
+    },
     "compiler_catalog_missing": {
       "title": "A service catalogue was missing",
       "text": "A tenant had a service or filter switched on while no catalogue was current, so none of them acted on DNS. The settings are saved and start to work when a catalogue is published. Domain rules are not affected. This alert is not closed by itself: if a catalogue is published now, acknowledge it."
@@ -307,9 +325,25 @@
       "title": "The CA of the node certificates was replaced",
       "text": "The authority that issues node certificates changed, and certificates the old one issued no longer chain to the new one. Check that every node still connects."
     },
+    "log_view_stuck": {
+      "title": "The hub cannot follow the configuration log",
+      "text": "The hub met a configuration log it cannot follow, for example one that went back after a restore, so nodes get nothing newer from it. If the database was restored by hand, restore it again with sudo ctrlz restore full (--to picks the time), which writes the log anew. Restarting the hub alone is not enough: the hub looks well again while nodes that hold the lost changes stay where they are. This alert is not closed by itself: acknowledge it once the nodes follow again."
+    },
+    "ingest_refused_after_restore": {
+      "title": "Data from before the restore could not be kept for node {node}",
+      "text": "After the restore this node sent logs or counts from before it that do not fit the pairs the backup brought back. They are not stored, and Statistics shows Partial data for that time. Check the pair of the node against what changed after the backup was taken. This alert is not closed by itself: acknowledge it once you have looked."
+    },
     "node_ahead_of_log": {
       "title": "Node {node} is ahead of the panel's log",
-      "text": "This node reports a configuration number above the head of the panel's log. It usually follows a restore that went back in time. The node is never fed backwards and keeps serving what it has. Check the restore, and when the log has caught up the alert closes by itself. Until then, leave this node out of an upgrade."
+      "text": "This node reports a configuration number above the head of the panel's log. It usually follows a restore that went back in time. The node is never fed backwards and keeps serving what it has. If the database was restored by hand, restore it again with sudo ctrlz restore full. The alert also closes by itself once the log passes the node's number, but the node may still take nothing from that log. Until it follows again, leave this node out of an upgrade."
+    },
+    "endpoint_dns_cut": {
+      "title": "DNS is cut for an Endpoint on node {node}",
+      "text": "Node {node} cannot read the settings of Endpoint {endpoint} of account {tenant} and has no earlier copy of them, so it answers the queries of this Endpoint with SERVFAIL. The node tries to repair this by itself. If the alert stays, check the disk of the node and the alerts of the compiler. The alert closes by itself some hours after the node stops reporting the cut."
+    },
+    "endpoint_dns_cut_many": {
+      "title": "DNS is cut for more Endpoints on node {node}",
+      "text": "Node {node} has cut the DNS of more Endpoints than these alerts name one by one. Check the disk of the node and the alerts of the compiler. The alert closes by itself when every Endpoint the node still has cut has an alert of its own."
     },
     "catalog_node_lag": {
       "title": "Node {node} is not on the released catalogue",
@@ -414,6 +448,11 @@
     "refreshed": "Another admin changed these values while you were editing. The form now shows the server's values. Check them and press Save again."
   },
   "fieldErrors": {
+    "bound_ip": {
+      "refused": "This is not an address the firewall can open for one server. Enter one IPv4 or IPv6 address: not a range, a loopback or a link-local address.",
+      "proxy_address": "This is the proxy address of a node, and port 9443 never opens for one. Enter the address the server calls the panel from, usually its DNS address.",
+      "family": "The install command reaches the panel by the other kind of address (IPv4 or IPv6), so a server cannot call from this one. Enter the server's address of that kind."
+    },
     "refused": "This value was not accepted.",
     "before_start": "The end must come after the start.",
     "in_the_past": "This time has already passed.",
@@ -450,7 +489,7 @@
     "public_suffix": "It is a public suffix such as .ir, not a domain of yours.",
     "price_required": "Every gateway the route can use needs a price first, while a daily money cap is set.",
     "pending_confirmation": "Its new credentials wait for the owner's confirmation at the server console.",
-    "pending_exists": "A pair of credentials already waits at the server console, so this save was refused. Only the session that saved it holds the fingerprint that confirms it. If you did not just save it yourself, someone else may have: discard it at the console (sudo ctrlz admin sms discard), check the admin sessions, and then save yours again.",
+    "pending_exists": "A pair of credentials already waits at the server console, so this save was refused. Only the session that saved it holds the fingerprint that confirms it. If you did not just save it yourself, someone else may have: discard it at the console ({command}), check the admin sessions, and then save yours again.",
     "outdated": "This node runs a build older than this change needs.",
     "catalog_missing": "This node has not fetched the current catalogue yet. Wait until it has, then try again.",
     "listed_twice": "The same value is given twice.",
@@ -813,7 +852,8 @@
       "node_enrollment": {
         "create": "Node enrolment started",
         "confirm": "Node enrolment confirmed",
-        "reject": "Node enrolment rejected"
+        "reject": "Node enrolment rejected",
+        "source": "Node enrolment address changed"
       },
       "node": {
         "approve": "Node approved",
@@ -871,7 +911,8 @@
       "claim": {
         "suspend": "Address claim suspended",
         "admin_add": "Address range added",
-        "lift": "Address claim suspension lifted"
+        "lift": "Address claim suspension lifted",
+        "admin_delete": "Address range deleted"
       },
       "update": {
         "class": "Update class switched or fetched now"
@@ -911,6 +952,7 @@
       "accepted_unknown": "Unknown parts accepted",
       "automatic": "Done by itself",
       "bound": "Bound to a source address",
+      "bound_ip": "Source address allowed",
       "changed": "Changed",
       "cleared": "Cleared",
       "count": "Count",
@@ -939,8 +981,10 @@
       "method": "Method",
       "name": "Name",
       "new": "Recipients now (fingerprint)",
+      "new_ip": "New source address",
       "node_id": "Node ID",
       "old": "Recipients before (fingerprint)",
+      "old_ip": "Earlier source address",
       "old_dns_ip": "Earlier DNS IP",
       "old_free_bind_ip": "Earlier free DNS bind IP",
       "old_free_ip": "Earlier free DNS IP",
@@ -962,6 +1006,8 @@
       "tenant_id": "Tenant",
       "endpoint_id": "Endpoint",
       "prefix_len": "Prefix length",
+      "released_claim_ids": "Claims released from accounts being deleted",
+      "released_tenant_ids": "Their accounts",
       "to": "To",
       "to_enabled": "Is enabled",
       "to_grant_width": "New grant width",
@@ -978,6 +1024,7 @@
       "audience": "Audience",
       "severity": "Severity",
       "banner": "Shown as a banner",
+      "before_clear": "Recorded before the clear",
       "started": "Already started",
       "from_analytics": "Was on",
       "to_analytics": "Is on",

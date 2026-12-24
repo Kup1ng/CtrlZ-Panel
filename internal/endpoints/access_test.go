@@ -334,6 +334,45 @@ func TestDDNSHosts(t *testing.T) {
 	if n := f.count(t, `SELECT count(*) FROM ctrlz.endpoint_ddns_hosts WHERE id = $1`, hosts[0].ID); n != 1 {
 		t.Error("a refused host delete deleted the host")
 	}
+	// An address the second host's last answer also holds is that host's after the first is deleted (T-402-endpoints-2). The row is removed
+	// again, so the cases below see the state they expect. Mutation: DeleteDDNSHost without DDNSHandOver deletes it.
+	f.exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true WHERE id = $1`, ep.ID)
+	f.exec(t, `UPDATE ctrlz.endpoint_ddns_hosts SET last_ips = ARRAY['203.0.113.77']::inet[], last_resolved_at = now() WHERE id = $1`, hosts[3].ID)
+	learn(hosts[4].ID, "203.0.113.77/32")
+	f.exec(t, `UPDATE ctrlz.endpoint_ddns_hosts SET last_ips = ARRAY['203.0.113.77']::inet[] WHERE id = $1`, hosts[4].ID)
+	if err := f.env.DeleteDDNSHost(f.ctx, f.st, f.A.Tenant, opts, a, ep.ID, hosts[4].ID, netip.Addr{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.authorized_ips WHERE cidr = '203.0.113.77/32' AND ddns_host_id = $1`, hosts[3].ID); n != 1 {
+		t.Error("an address another host of the Endpoint resolves to was deleted with the first")
+	}
+	f.exec(t, `DELETE FROM ctrlz.authorized_ips WHERE cidr = '203.0.113.77/32'`)
+
+	// A host that stopped answering days ago takes nothing over, nor one whose last lookup failed, however fresh its last answer, and
+	// no host once Dynamic DNS authorization is off, because the worker would never look at the row again. Mutations: the age limit
+	// of qDDNSHandOver dropped (the first address stays); `o.last_error IS NULL` dropped from it (the second); DeleteDDNSHost
+	// handing over without reading authorize_ddns (the third).
+	for _, c := range []struct {
+		host, addr, age, failed string
+		authorize               bool
+	}{
+		{"old-answer", "203.0.113.78/32", "48 hours", "", true},
+		{"failing-answer", "203.0.113.80/32", "1 hour", "lookup_failed", true},
+		{"switched-off", "203.0.113.79/32", "0 hours", "", false},
+	} {
+		make1(c.host)
+		gone := hosts[len(hosts)-1].ID
+		f.exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = $2 WHERE id = $1`, ep.ID, c.authorize)
+		f.exec(t, `UPDATE ctrlz.endpoint_ddns_hosts SET last_ips = ARRAY[$2::text::inet], last_resolved_at = now() - $3::text::interval, last_error = NULLIF($4::text, '') WHERE id = $1`, hosts[3].ID, c.addr, c.age, c.failed)
+		learn(gone, c.addr)
+		if err := f.env.DeleteDDNSHost(f.ctx, f.st, f.A.Tenant, opts, a, ep.ID, gone, netip.Addr{}); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.count(t, `SELECT count(*) FROM ctrlz.authorized_ips WHERE cidr = $1::text::cidr`, c.addr); n != 0 {
+			t.Errorf("%s: the address stayed", c.host)
+		}
+	}
+
 	// Require on, and the host's rows are all the Endpoint has.
 	if err := f.require(t, f.A.Tenant, ep.ID, v, true); err != nil {
 		t.Fatal(err)
@@ -374,6 +413,64 @@ func TestDDNSHosts(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM ctrlz.authorized_ips WHERE endpoint_id = $1`, ep.ID); n != 0 {
 		t.Error("the Endpoint's rows stayed")
+	}
+}
+
+// Under Require, a host delete that only hands its address to another host needs the same passwords as one that removes it
+// (spec 3.3, 5): the row would leave later, when that host moves, through the worker and with no password. Two tenants: B's host
+// with the same address takes nothing of A's. Mutation: the handed over rows not counted by deleteRows (the first delete goes
+// with no password, and the token's too).
+func TestDDNSHostDeleteThatHandsAnAddressOverNeedsThePasswords(t *testing.T) {
+	f := newFx(t)
+	locked := f.newProfile(t, f.A.Tenant, "locked")
+	f.lock(t, locked)
+	rows, err := f.env.Create(f.ctx, f.st, f.A.Tenant, opts, endpoints.CreateIn{Type: f.typ, Names: []string{"router"}, ProfileID: locked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := rows[0]
+	host := func(tenant, endpoint uuid.UUID, name string) uuid.UUID {
+		t.Helper()
+		h, err := f.env.CreateDDNSHost(f.ctx, f.st, tenant, opts, endpoint, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, `UPDATE ctrlz.endpoint_ddns_hosts SET last_ips = ARRAY['203.0.113.55'::inet], last_resolved_at = now() WHERE id = $1`, h.ID)
+		f.exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true WHERE id = $1`, endpoint)
+		return h.ID
+	}
+	home := host(f.A.Tenant, ep.ID, "home.example.org")
+	f.exec(t, `INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr, source, ddns_host_id) VALUES ($1, $2, '203.0.113.55/32', 'ddns', $3)`, f.A.Tenant, ep.ID, home)
+	v := &fakeVerifier{right: "pw"}
+	if err := f.require(t, f.A.Tenant, ep.ID, v, true, pw(locked, "pw")); err != nil {
+		t.Fatal(err)
+	}
+	second := host(f.A.Tenant, ep.ID, "other.example.org")
+	other := host(f.B.Tenant, f.B.Endpoint, "other.example.org")
+	owner := func() (id uuid.UUID) {
+		t.Helper()
+		f.scan(t, `SELECT ddns_host_id FROM ctrlz.authorized_ips WHERE endpoint_id = $1 AND cidr = '203.0.113.55/32'`, []any{ep.ID}, &id)
+		return id
+	}
+
+	err = f.env.DeleteDDNSHost(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), ep.ID, home, netip.Addr{})
+	if e := refusal(t, err); e.Kind != endpoints.KindLocked {
+		t.Fatalf("the delete of the owning host without the password: %v, want locked", e)
+	}
+	token := f.auth(f.A.Tenant, v)
+	token.Actor.Token = true
+	err = f.env.DeleteDDNSHost(f.ctx, f.st, f.A.Tenant, opts, token, ep.ID, home, netip.Addr{})
+	if e := refusal(t, err); e.Kind != endpoints.KindTokenNotAllowed {
+		t.Fatalf("the same delete by an API token: %v, want token_not_allowed", e)
+	}
+	if got := owner(); got != home {
+		t.Fatalf("a refused host delete moved the row to %v", got)
+	}
+	if err := f.env.DeleteDDNSHost(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v, pw(locked, "pw")), ep.ID, home, netip.Addr{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := owner(); got != second || got == other {
+		t.Errorf("the address belongs to %v, want the second host %v of the same Endpoint", got, second)
 	}
 }
 

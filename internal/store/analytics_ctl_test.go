@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -652,4 +653,53 @@ func TestAnOwnRealtimeLimitDecidesAnalyticsAccessMaxRealtime(t *testing.T) {
 	check("own 0", 0)
 	set(nil)
 	check("own value cleared to NULL", plan)
+}
+
+// p5-analytics 6.5: every tenant sees every lost bucket as Partial Data, and a comparison with an earlier period is taken away only
+// by the marks that can concern the tenant. Tenant B's Endpoints are on a second pair; a fifth node is in no pair any more.
+func TestTheGapsThatTakeAComparisonAwayAreThoseOfTheTenantsPairs(t *testing.T) {
+	f := newFixture(t)
+	s := f.db.Store(f.ctx, t, store.RoleTenant)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if err := f.db.Exec(f.ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const nodeA, nodeB, gone = "00000000-0000-7000-8000-0000000000c1", "00000000-0000-7000-8000-0000000000c3", "00000000-0000-7000-8000-0000000000c5"
+	exec(`INSERT INTO ctrlz.nodes (id, slot, name, status, dns_advertised_ip) VALUES
+		($1, 3, 'node-3', 'active', '192.0.2.3'), ('00000000-0000-7000-8000-0000000000c4', 4, 'node-4', 'active', '192.0.2.4')`, nodeB)
+	exec(`INSERT INTO ctrlz.node_pairs (id, primary_node_id, fallback_node_id) VALUES ('00000000-0000-7000-8000-0000000000d2', $1, '00000000-0000-7000-8000-0000000000c4')`, nodeB)
+	exec(`UPDATE ctrlz.endpoints SET pair_override_node_a = $2, pair_override_node_b = '00000000-0000-7000-8000-0000000000c4' WHERE tenant_id = $1`, f.B.Tenant, nodeB)
+
+	base := time.Now().UTC().Truncate(5 * time.Minute).Add(-time.Hour)
+	ofA, ofB, ofGone := base, base.Add(-5*time.Minute), base.Add(-10*time.Minute)
+	for node, at := range map[string]time.Time{nodeA: ofA, nodeB: ofB, gone: ofGone} {
+		exec(`INSERT INTO ctrlz.analytics_gaps (node_id, bucket) VALUES ($1, $2)`, node, at)
+	}
+	unix := func(in []time.Time) (out []int64) {
+		for _, v := range in {
+			out = append(out, v.Unix())
+		}
+		return out
+	}
+	for _, x := range []struct {
+		tenant uuid.UUID
+		own    []time.Time
+	}{{f.A.Tenant, []time.Time{ofA, ofGone}}, {f.B.Tenant, []time.Time{ofB, ofGone}}} {
+		f.inTenant(t, s, x.tenant, func(tx store.Tx) {
+			a, err := tx.AnalyticsAccess()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Mutations: the marks of every node count for the comparison; a foreign mark is hidden from the coverage; a node in no
+			// pair is taken for a foreign one.
+			if want := unix([]time.Time{ofA, ofB, ofGone}); !slices.Equal(unix(a.Gaps), want) {
+				t.Errorf("tenant %v: gaps %v, want %v", x.tenant, unix(a.Gaps), want)
+			}
+			if !slices.Equal(unix(a.OwnGaps), unix(x.own)) {
+				t.Errorf("tenant %v: own gaps %v, want %v", x.tenant, unix(a.OwnGaps), unix(x.own))
+			}
+		})
+	}
 }

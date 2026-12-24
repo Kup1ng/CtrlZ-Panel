@@ -10,6 +10,7 @@ import {
   type LogPageSize,
 } from "@ctrlz/api-client/hooks/analyticsLogs.ts";
 
+import {isCut} from "../domaintest/domainTestModel.ts";
 import {customProblem, type Window} from "../statsModel.ts";
 
 // The state and the reading of rows of the Activity Log page that are not React (spec p5-analytics 8.7). Every rule here is a plain test: the
@@ -209,10 +210,17 @@ export const rcodeName = (code: number): string => RCODE_NAMES[code] ?? `RCODE${
 
 // ---- A row -------------------------------------------------------------------------------------------------------------------
 
-export type RowAction = "block" | "bypass" | "redirect" | "none";
-export const actionOf = (row: AnalyticsLogRow): RowAction => (row.action === "block" || row.action === "bypass" || row.action === "redirect" ? row.action : "none");
+export type RowAction = "block" | "bypass" | "redirect" | "cut" | "none";
+/**
+ * What the row says was done. A query of a cut Endpoint is recorded with Bypass, because a row must have an action, and reference
+ * `degraded` (p5 3.1): the cut is read first, or the row would say the query went through.
+ */
+export const actionOf = (row: AnalyticsLogRow): RowAction => {
+  if (isCut(row.ref_kind, row.rcode)) return "cut";
+  return row.action === "block" || row.action === "bypass" || row.action === "redirect" ? row.action : "none";
+};
 
-export type Reason = {kind: "rule" | "service" | "filter" | "geo" | "default" | "system" | "soft_disabled" | "exfiltration" | "degraded" | "none"; name?: string};
+export type Reason = {kind: "rule" | "service" | "filter" | "geo" | "default" | "system" | "soft_disabled" | "exfiltration" | "degraded" | "cut" | "none"; name?: string};
 
 /**
  * Who decided, in the words of the row (8.7): the rule, service or filter by its name, or Default, System, Soft disabled. A Geo rule is a stage of its
@@ -220,6 +228,8 @@ export type Reason = {kind: "rule" | "service" | "filter" | "geo" | "default" | 
  */
 export function reasonOf(row: AnalyticsLogRow): Reason {
   const name = row.reason_name || undefined;
+  // "Degraded mode" is the unfiltered answer of an earlier node; a cut row says why it got no answer.
+  if (isCut(row.ref_kind, row.rcode)) return {kind: "cut"};
   if (row.decision_stage === "soft_disabled") return {kind: "soft_disabled"};
   if (row.decision_stage === "geo") return {kind: "geo", name};
   switch (row.ref_kind) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -99,7 +100,7 @@ func TestCAACadenceAndNoAnswer(t *testing.T) {
 	}
 	h.clk.advance(5 * time.Second)
 	h.caa.err = nil
-	h.caa.sets["panel.example.ir"] = goodSet2(h)
+	h.setPanelCAA(goodSet2(h))
 	h.caa.sets["admin.example.ir"] = goodSet2(h)
 	if err := h.caaStep(); err != nil || h.caa.asks != noAnswerAsks {
 		t.Fatalf("a query with no answer was asked again inside 5 minutes (%d, %d)", h.caa.asks, noAnswerAsks)
@@ -133,7 +134,7 @@ func TestCAARemovedStopsTheHostAndRaisesAnAlert(t *testing.T) {
 	h := newHarness(t)
 	h.enable()
 	h.store.settings.AutoPanel = true
-	h.caa.sets["panel.example.ir"] = goodSet2(h)
+	h.setPanelCAA(goodSet2(h))
 	if err := h.caaStep(); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +160,36 @@ func TestCAARemovedStopsTheHostAndRaisesAnAlert(t *testing.T) {
 	}
 	if h.store.hasAlert(AlertCAAMissing, "panel") || h.store.caaSeen[certcheck.Panel] == nil {
 		t.Fatal("the set came back and the alert stayed")
+	}
+}
+
+// The panel certificate names the claim host too, so the set counts as seen only when both hosts carry it: one that is missing
+// or gone at the claim host leaves a stolen node able to get a certificate of it, and stops the order that names it.
+func TestCAAOfThePanelNeedsTheClaimHostToo(t *testing.T) {
+	h := newHarness(t)
+	h.enable()
+	h.store.settings.AutoPanel = true
+	h.caa.sets["panel.example.ir"] = goodSet2(h)
+	if err := h.caaStep(); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.caaSeen[certcheck.Panel] != nil || !h.store.hasAlert(AlertCAAMissing, "panel") {
+		t.Fatalf("the claim host has no set: seen %v, alerts %v", h.store.caaSeen[certcheck.Panel], h.store.alerts)
+	}
+	id := h.queue(certcheck.Panel, PurposeIssue, panelNames())
+	if err := h.process(true); err != nil {
+		t.Fatal(err)
+	}
+	if o := h.orderState(id); o.State == OrderDone || len(h.conn.obtained) != 0 {
+		t.Fatalf("an order of a host with no set reached the CA: %+v", o)
+	}
+	h.setPanelCAA(goodSet2(h))
+	h.clk.advance(CAAUntilSeen)
+	if err := h.caaStep(); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.caaSeen[certcheck.Panel] == nil || h.store.hasAlert(AlertCAAMissing, "panel") {
+		t.Fatalf("both hosts carry the set: seen %v, alerts %v", h.store.caaSeen[certcheck.Panel], h.store.alerts)
 	}
 }
 
@@ -246,4 +277,100 @@ func TestObtainErrorKeepsTheRelaysOwnAnswers(t *testing.T) {
 	if !errors.As(obtainError(errors.New("other")), &ce) || ce.Kind != FailRefused {
 		t.Fatal("a CA failure is classified")
 	}
+}
+
+// S42-2-1: a sighting is of the names that were asked and of the account the records name. After either changes it says nothing: the
+// page would show the CNAME step of hosts that no CAA record limits. It goes at the next step, not after the hour, and a query with
+// no answer does not bring it back.
+func TestCAASightingGoesWithTheHostAndTheAccount(t *testing.T) {
+	const newHost = "panel.other.ir"
+	newNames := []string{newHost, "verify.other.ir"}
+	subject := func(h *harness, host string) string {
+		return certcheck.CAASubject(certcheck.Panel, host, h.store.accounts[LetsEncrypt].KidURL)
+	}
+	// seenAtOldHost returns a harness whose panel set was seen a minute ago, so the hourly cadence is far from due.
+	seenAtOldHost := func(t *testing.T) *harness {
+		h := newHarness(t)
+		h.enable()
+		h.setPanelCAA(goodSet2(h))
+		if err := h.caaStep(); err != nil {
+			t.Fatal(err)
+		}
+		if h.store.caaSeen[certcheck.Panel] == nil || h.store.caaFor[certcheck.Panel] != subject(h, "panel.example.ir") {
+			t.Fatalf("not seen: %v %q", h.store.caaSeen[certcheck.Panel], h.store.caaFor[certcheck.Panel])
+		}
+		h.clk.advance(time.Minute)
+		return h
+	}
+	gone := func(t *testing.T, h *harness) {
+		t.Helper()
+		if err := h.caaStep(); err != nil {
+			t.Fatal(err)
+		}
+		if h.store.caaSeen[certcheck.Panel] != nil || h.store.caaFor[certcheck.Panel] != "" {
+			t.Fatalf("the old sighting stays: %v %q", h.store.caaSeen[certcheck.Panel], h.store.caaFor[certcheck.Panel])
+		}
+	}
+
+	t.Run("the host changes", func(t *testing.T) {
+		h := seenAtOldHost(t)
+		h.store.domains.PanelHost = newHost
+		var asked []string
+		// The admin host is on its own cadence and is not what this is about.
+		h.caa.onAsk = func(host string) {
+			if host != "admin.example.ir" {
+				asked = append(asked, host)
+			}
+		}
+		gone(t, h)
+		// The set answers without the records, so the first host settles it.
+		if !slices.Equal(asked, newNames[:1]) {
+			t.Fatalf("asked %v", asked)
+		}
+		// Both new names carry the records: seen, for the new names.
+		for _, n := range newNames {
+			h.caa.sets[n] = goodSet2(h)
+		}
+		asked = nil
+		h.clk.advance(CAAUntilSeen)
+		if err := h.caaStep(); err != nil {
+			t.Fatal(err)
+		}
+		if h.store.caaSeen[certcheck.Panel] == nil || h.store.caaFor[certcheck.Panel] != subject(h, newHost) || !slices.Equal(asked, newNames) {
+			t.Fatalf("not seen at the new host: %v %q, asked %v", h.store.caaSeen[certcheck.Panel], h.store.caaFor[certcheck.Panel], asked)
+		}
+	})
+
+	t.Run("the account changes", func(t *testing.T) {
+		h := seenAtOldHost(t)
+		h.store.accounts[LetsEncrypt].KidURL += "9"
+		before := h.caa.asks
+		gone(t, h) // the records name the old account
+		if h.caa.asks == before {
+			t.Fatal("not asked again at once for the new account")
+		}
+	})
+
+	t.Run("no answer for the new host", func(t *testing.T) {
+		h := seenAtOldHost(t)
+		h.store.domains.PanelHost = newHost
+		h.caa.err = ErrNoAnswer
+		gone(t, h)
+		h.clk.advance(2 * CAAAfterSeen)
+		gone(t, h)
+	})
+
+	t.Run("after a restart", func(t *testing.T) {
+		h := seenAtOldHost(t)
+		h.store.domains.PanelHost = newHost
+		h.iss.lastCAA = map[certcheck.Kind]caaLook{} // nothing of the last look survives in memory
+		h.caa.err = ErrNoAnswer
+		gone(t, h)
+	})
+
+	t.Run("the host is cleared", func(t *testing.T) {
+		h := seenAtOldHost(t)
+		h.store.domains.PanelHost = ""
+		gone(t, h)
+	})
 }

@@ -198,11 +198,15 @@ type fakeComposer struct {
 	calls [][]string
 	rows  func() []byte
 	fail  map[string]bool
-	errs  map[string]error // a verb that ends with this error (an *ExitError, say), taken before fail
+	errs  map[string]error  // a verb that ends with this error (an *ExitError, say), taken before fail
+	onDo  func(verb string) // runs inside a call, to stand for what happens meanwhile (a Ctrl-C)
 }
 
 func (c *fakeComposer) Do(_ context.Context, verb string, args ...string) ([]byte, error) {
 	c.calls = append(c.calls, append([]string{verb}, args...))
+	if c.onDo != nil {
+		c.onDo(verb)
+	}
 	if e := c.errs[verb]; e != nil {
 		return nil, e
 	}

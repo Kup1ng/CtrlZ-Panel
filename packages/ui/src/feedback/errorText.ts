@@ -1,6 +1,7 @@
 "use client";
 
 import {errorMessageArgs, errorMessageKey} from "@ctrlz/api-client/errors.ts";
+import {exceededCap} from "@ctrlz/api-client/hooks/limits.ts";
 import {useTranslations} from "next-intl";
 import {useCallback, useMemo} from "react";
 
@@ -11,7 +12,18 @@ import {useCallback, useMemo} from "react";
 /** `(error) => text`, bound to the current language. */
 export function useErrorText(): (error: unknown) => string {
   const t = useTranslations("errors");
-  return useCallback((error: unknown) => t(errorMessageKey(error), errorMessageArgs(error)), [t]);
+  return useCallback(
+    (error: unknown) => {
+      // A refusal over a limit is a 422 `validation_failed`, and that code's sentence ("one of the values is not valid") is wrong for
+      // it: no value is. A switch or a button of the selection bar has no form and no CapacityNotice, only this line in a toast, so it
+      // names the limit that was reached (T-403: the 65th wildcard rule of a domain switched on). A limit this client has no name for
+      // keeps the sentence of the code, because the server also answers `exceeded` for a list that is only too long.
+      const cap = exceededCap(error);
+      if (cap !== null && cap.name !== "other") return t("limits.notice", {what: t(`limits.names.${cap.name}`)});
+      return t(errorMessageKey(error), errorMessageArgs(error));
+    },
+    [t],
+  );
 }
 
 /**

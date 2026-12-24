@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -53,6 +54,8 @@ type TenantInput struct {
 	Filters  []store.ProfileFilter
 	Options  []store.ProfileOptions
 	Maps     store.CompilerMaps
+	// Stored is the compile problems the database holds for the tenant's profiles, so that a pass writes only what changed.
+	Stored []store.ProfileProblem
 
 	// Degraded compiles the tenant with no new blob: no profile is built, and a stack or schedule comes from the record the log
 	// holds. What says who may query (the state and hold, tokens, authorized addresses, legacy DNS, claims, clients) still follows
@@ -77,6 +80,8 @@ type Output struct {
 	Kept map[string]bool
 	// Problems are what the pass found and an operator should hear of, each once per tenant and reason.
 	Problems []Reason
+	// Failed is each profile that did not compile and why, in the order of the input. The tenant's other profiles did.
+	Failed []ProfileFault
 	// NeedsCatalog says a profile an Endpoint uses has a service or a filter switched on. Such a setting acts on DNS only
 	// through the service catalogue, so while none is current the compiler tells the operator (ReasonCatalogMissing, D99). It is
 	// read from what the compile already holds and changes no record.
@@ -215,6 +220,11 @@ func CompileTenantWith(in *TenantInput, now time.Time, prev func(key string) *po
 		delete(held, p.ID) // a no-op for the database read
 		if err != nil {
 			problem(ReasonProfile)
+			fault := ProfileFault{Profile: p.ID, Reason: ProfileInternal}
+			if ce := (*CompileError)(nil); errors.As(err, &ce) {
+				fault.Reason, fault.Suffix = ce.Reason, ce.Suffix
+			}
+			out.Failed = append(out.Failed, fault)
 			continue
 		}
 		if in.Sink != nil {

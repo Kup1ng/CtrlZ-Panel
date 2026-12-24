@@ -17,7 +17,9 @@
 # asked (dnscrypt-proxy has no setting for "this server first": see render_doh_conf). Nothing here downloads anything, and no
 # mode or flag gives a TLS mode that may fall back to plain text, a plain remote server or a skipped certificate check (S10).
 # Where NetworkManager runs, one more drop-in stops it from giving systemd-resolved the network's own DNS servers, which
-# would be asked beside ours (see competing_links). The check at the end, and `status`, refuse any link or delegate that
+# would be asked beside ours (see competing_links). With --trust-ca the CA of a private zone is trusted by the DNS client
+# alone (systemd-resolved, or our two dnscrypt-proxy) and never added to the system's certificate store (see trust_env).
+# The check at the end, and `status`, refuse any link or delegate that
 # still does, any global server or setting that is not the script's own (see check_global), and a resolv.conf that does not
 # lead programs to the stub of systemd-resolved (see check_resolv).
 #
@@ -56,6 +58,14 @@ DOH_CONF2="$CONF_DIR/ctrlz-doh-fallback.toml"
 UNIT_NAME2=ctrlz-doh-fallback.service
 UNIT2="$ROOT/etc/systemd/system/$UNIT_NAME2"
 NM_DROPIN="$ROOT/etc/NetworkManager/conf.d/zz-ctrlz.conf"
+# The zone's CA and the roots the DNS client reads with it. Not in $CONF_DIR, which is root 0700: the client is not root.
+CA_DIR="$ROOT/etc/ctrlz-ca"
+CA_PATH="$CA_DIR/ctrlz-zone-ca.pem"
+CA_BUNDLE="$CA_DIR/roots.pem"
+CA_REFRESH="$CA_DIR/refresh-roots.sh"
+TRUST_DROPIN="$ROOT/etc/systemd/system/systemd-resolved.service.d/zz-ctrlz.conf"
+# The file a resolved built with GnuTLS reads its roots from on Debian and Ubuntu (see render_dropin_trust).
+GNUTLS_ROOTS="$ROOT/etc/ssl/certs/ca-certificates.crt"
 STUB_TARGET=/run/systemd/resolve/stub-resolv.conf
 LOCAL_DOH=127.0.53.53
 LOCAL_DOH2=127.0.53.54
@@ -80,7 +90,10 @@ KEEP=0
 TTY_RESTORE=0
 TMPD=""
 CA_FPR=""
-REMOVED_EARLIER=0
+# What became of an install that was there before this run: "" none was touched, partly, gone.
+EARLIER=""
+# 1 once systemd-resolved has restarted with the drop-in of this run: before that the machine does not use the new install.
+IN_USE=0
 cleanup() {
   rc=$?
   set +e
@@ -93,11 +106,23 @@ cleanup() {
       INSTALL_ACTIVE=0
       warn "undoing the install"
       undo
-      # "the check failed, undoing" reads as "the old state is back", and it is not: an install that was already there is
-      # gone too, so somebody who only meant to change the code or the mode would browse unfiltered without knowing.
-      [ "$REMOVED_EARLIER" = 0 ] ||
-        warn "the earlier install was removed too: this machine now uses the DNS of its network, not Ctrl Z; run install again"
     fi
+  fi
+  # "the check failed, undoing" reads as "the old state is back", and it is not: an install that was already there is gone
+  # too, or partly gone, so somebody who only meant to change the code or the mode would browse unfiltered without knowing.
+  if [ "$rc" -ne 0 ]; then
+    case $EARLIER in
+      partly)
+        warn "the earlier install is only partly removed: this machine may now use the DNS of its network, not Ctrl Z"
+        warn "fix what is named above, run uninstall, then run install again"
+        ;;
+      gone)
+        # --keep leaves the new install in place, but the machine uses it only when the run got as far as the restart of
+        # resolved: a unit that did not start, or a reload that failed, leaves the DNS of the network exactly as an undo does.
+        { [ "$KEEP" = 1 ] && [ "$IN_USE" = 1 ]; } ||
+          warn "the earlier install was removed: this machine now uses the DNS of its network, not Ctrl Z; run install again"
+        ;;
+    esac
   fi
   exit "$rc"
 }
@@ -377,10 +402,160 @@ parse_code() {
 }
 
 # ---- the private CA ----------------------------------------------------------------------------------------------
-# Checks that ca_pem is one certificate whose constraints keep it inside our zones (P4 4.3), by what openssl prints.
-# It runs before any file is written, so a code from a stranger adds no CA for a name outside a dns. zone.
+# Which CA the DNS client trusts is decided from the bytes of the certificate and from nothing anybody prints about
+# it. `openssl x509 -ext`, `x509 -text` and `asn1parse` write the value of a string as it is, line feeds included, so the
+# author of a certificate (who may be the stranger that sent the setup code) writes any line he likes into what they
+# print: a CA whose one constraint excluded an e-mail address once spelt "Permitted: <zone>" and both all-address
+# exclusions this way, and could sign for any web site (CLIENT-SCRIPT-1).
+
+# The DER element of tag $1 (hex) and content $2 (hex), with the length in its shortest form.
+der_tlv() {
+  dt_n=$((${#2} / 2))
+  if [ "$dt_n" -lt 128 ]; then
+    printf '%s%02x%s' "$1" "$dt_n" "$2"
+  elif [ "$dt_n" -lt 256 ]; then
+    printf '%s81%02x%s' "$1" "$dt_n" "$2"
+  else
+    printf '%s82%04x%s' "$1" "$dt_n" "$2"
+  fi
+}
+
+# The one value the name constraints of the CA may have, in hex, built from the zones of the code: what
+# internal/hub/hubpki/zone.go and the encoder of crypto/x509 write. Permitted: the zones in byte order, each once, as
+# <zone> and .<zone>. Excluded: all of IPv4, all of IPv6, the empty e-mail address and the empty URI, which by RFC 5280
+# exclude every name of their kind (a kind with no permitted subtree is otherwise unconstrained).
+nc_der() {
+  nd_p=""
+  # shellcheck disable=SC2086 # V_PREV is a checked hostname or nothing
+  for nd_z in $(printf '%s\n' "$V_ZONE" $V_PREV | sort -u); do
+    nd_p="$nd_p$(der_tlv 30 "$(der_tlv 82 "$(hexs "$nd_z")")")$(der_tlv 30 "$(der_tlv 82 "$(hexs ".$nd_z")")")"
+  done
+  nd_zero=00000000000000000000000000000000
+  nd_x=300a87080000000000000000
+  nd_x=${nd_x}30228720$nd_zero$nd_zero
+  nd_x=${nd_x}3002810030028600
+  der_tlv 30 "$(der_tlv a0 "$nd_p")$(der_tlv a1 "$nd_x")"
+}
+
+# Judges the DER certificate in the file $1, with $2 the hex of the only name constraints it may have, and prints one
+# word: "ok" or the kind of thing that is wrong. It walks the certificate as strict DER (one-byte tags, definite lengths
+# in their shortest form, every container filled exactly, nothing after the certificate, version 3) and then holds the
+# extensions to what the hub writes: each at most once, with the criticality and the value the hub gives it, and no other.
+# The subject, and the issuer equal to it, are the one name the hub writes (ZoneSubject): a tool that makes a list of
+# certificates writes the name above each one as it is (`trust extract --comment`), so a name with a line feed and a second
+# certificate in it put that second, unconstrained, CA into the list. The key is not read. Only POSIX awk: no strtonum, no
+# interval in a pattern (old mawk), and the hex is read in the short lines od writes.
+ca_judge() {
+  od -An -v -tx1 "$1" | awk -v want_nc="$2" '
+    function num(p) { return 16 * H[substr(b[p], 1, 1)] + H[substr(b[p], 2, 1)] }
+    # The bytes from p to before q in hex, or "?" when there are more of them than any value compared here has.
+    function hex(p, q,    s) {
+      if (q - p > max) return "?"
+      while (p < q) s = s b[p++]
+      return s
+    }
+    # Reads the element that starts at p and must end at or before lim: its tag, the first byte of its content (from) and
+    # the byte after it (to).
+    function tlv(p, lim,    l) {
+      if (p + 2 > lim || num(p) % 32 == 31) return 0
+      l = num(p + 1)
+      from = p + 2
+      if (l == 129) {
+        if (from >= lim) return 0
+        l = num(from)
+        from += 1
+        if (l < 128) return 0
+      } else if (l == 130) {
+        if (from + 1 >= lim) return 0
+        l = 256 * num(from) + num(from + 1)
+        from += 2
+        if (l < 256) return 0
+      } else if (l > 127) return 0
+      tag = b[p]
+      to = from + l
+      return to <= lim
+    }
+    function der(t, p, lim) { return tlv(p, lim) && tag == t }
+    # One RDN of one attribute, the common name, a PrintableString: "Ctrl Z zone CA " and 12 lower-case hex digits.
+    function hub_name(h,    i) {
+      if (length(h) != 80 || substr(h, 1, 56) != "3026312430220603550403131b4374726c205a207a6f6e6520434120") return 0
+      for (i = 57; i < 80; i += 2) if (substr(h, i, 2) !~ /^(3[0-9]|6[1-6])$/) return 0
+      return 1
+    }
+    function judge(    p, lim, top, next_ext, k, v, oid, crit, issuer, subject) {
+      if (!der("30", 0, n) || to != n) return "form"
+      top = from
+      if (!der("30", top, n)) return "form"
+      p = from
+      lim = to
+      # The signature algorithm and the signature, and nothing after them.
+      if (!der("30", lim, n)) return "form"
+      if (!der("03", to, n) || to != n) return "form"
+      if (!der("a0", p, lim) || hex(p, to) != "a003020102") return "form"
+      p = to
+      if (!der("02", p, lim)) return "form"
+      p = to
+      # Signature algorithm, issuer, validity, subject and public key.
+      for (k = 0; k < 5; k++) {
+        if (!der("30", p, lim)) return "form"
+        if (k == 1) issuer = hex(p, to)
+        if (k == 3) subject = hex(p, to)
+        p = to
+      }
+      # The extensions, last: the hub writes no unique identifiers.
+      if (!der("a3", p, lim) || to != lim) return "form"
+      if (!der("30", from, lim) || to != lim) return "form"
+      for (p = from; p < lim; p = next_ext) {
+        if (!der("30", p, lim)) return "form"
+        next_ext = to
+        if (!der("06", from, next_ext)) return "form"
+        oid = hex(from, to)
+        p = to
+        crit = "no"
+        if (der("01", p, next_ext)) {
+          # DER writes TRUE as ff and leaves FALSE out.
+          if (to - from != 1 || b[from] != "ff") return "form"
+          crit = "yes"
+          p = to
+        }
+        if (!der("04", p, next_ext) || to != next_ext) return "form"
+        v = from
+        if (oid in seen) return "twice"
+        seen[oid] = 1
+        if (oid == "551d1e") {
+          if (crit != "yes") return "critical"
+          if (hex(v, next_ext) != want_nc) return "nc"
+        } else if (oid == "551d13") {
+          if (crit != "yes" || hex(v, next_ext) != "30060101ff020100") return "bc"
+        } else if (oid == "551d25") {
+          if (crit != "no" || hex(v, next_ext) != "300a06082b06010505070301") return "eku"
+        } else if (oid == "551d0f") {
+          if (crit != "yes" || hex(v, next_ext) != "03020204") return "ku"
+        } else if (oid != "551d0e" || crit != "no" || !der("04", v, next_ext) || to != next_ext) {
+          return "other"
+        }
+      }
+      if (!("551d13" in seen)) return "bc"
+      if (!("551d1e" in seen)) return "critical"
+      if (!("551d25" in seen)) return "eku"
+      if (!hub_name(subject) || issuer != subject) return "name"
+      return "ok"
+    }
+    BEGIN {
+      for (i = 0; i < 16; i++) H[substr("0123456789abcdef", i + 1, 1)] = i
+      n = 0
+      max = length(want_nc) / 2
+      if (max < 16) max = 16
+    }
+    { for (i = 1; i <= NF; i++) b[n++] = $i }
+    END { print judge() }
+  '
+}
+
+# Checks that ca_pem is one certificate and, with --trust-ca, that it is the CA the hub issues for the zones of this code
+# (P4 4.3). It runs before any file is written, so a code from a stranger installs no CA but one of that shape.
 # Without --trust-ca nothing is installed, so only the text checks run (they need no openssl, and an expired CA that is
-# never trusted is no reason to refuse a DoT or DoH install); the openssl checks belong to the option (p6-ops 9.9).
+# never trusted is no reason to refuse a DoT or DoH install); the other checks belong to the option (p6-ops 9.9).
 check_ca() {
   TMPD=$(mktemp -d "${TMPDIR:-/tmp}/ctrlz-linux.XXXXXX") || die "cannot make a scratch directory"
   CA_FILE="$TMPD/ca.pem"
@@ -397,78 +572,109 @@ check_ca() {
   [ "$cc_bad" = 0 ] || die "ca_pem is not exactly one certificate"
   [ "$TRUST_CA" = 1 ] || return 0
   command -v openssl >/dev/null 2>&1 || die "openssl is needed to check the CA certificate; install it first"
-  # One more pass in a form openssl rewrites, so the file that goes to the store is what was checked.
-  openssl x509 -in "$CA_FILE" -noout >/dev/null 2>&1 || die "ca_pem is not a certificate"
-  openssl x509 -in "$CA_FILE" -noout -checkend 0 >/dev/null 2>&1 || die "the CA certificate has expired"
-  cc_ext=$(openssl x509 -in "$CA_FILE" -noout -ext basicConstraints,nameConstraints,extendedKeyUsage 2>/dev/null) ||
-    die "openssl 1.1.1 or newer is needed to check the CA certificate"
-  cc_rep=$(printf '%s\n' "$cc_ext" | awk '
-    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-    /^[ \t]*X509v3 Basic Constraints:/ { sec = "bc"; next }
-    /^[ \t]*X509v3 Name Constraints:/ { sec = "nc"; side = ""; if ($0 ~ /critical/) print "NCCRIT"; next }
-    /^[ \t]*X509v3 Extended Key Usage:/ { sec = "eku"; next }
-    /^[ \t]*X509v3 / { sec = ""; next }
-    sec == "bc" { print "BC " trim($0); next }
-    sec == "eku" { print "EKU " trim($0); next }
-    sec == "nc" {
-      t = trim($0)
-      if (t == "Permitted:") side = "P"
-      else if (t == "Excluded:") side = "E"
-      else if (t != "") print side " " t
-    }
-  ')
-  printf '%s\n' "$cc_rep" | grep -qx 'BC CA:TRUE, pathlen:0' || die "the CA certificate is not a CA with pathlen 0"
-  printf '%s\n' "$cc_rep" | grep -qx 'NCCRIT' || die "the CA certificate has no critical name constraints"
-  cc_want=$(
-    printf '%s\n.%s\n' "$V_ZONE" "$V_ZONE"
-    if [ -n "$V_PREV" ]; then printf '%s\n.%s\n' "$V_PREV" "$V_PREV"; fi
-  )
-  cc_want=$(printf '%s\n' "$cc_want" | sort)
-  cc_have=$(printf '%s\n' "$cc_rep" | sed -n 's/^P DNS://p' | sort)
-  [ -z "$(printf '%s\n' "$cc_rep" | grep '^P ' | grep -v '^P DNS:')" ] || die "the CA certificate permits more than the zone"
-  [ "$cc_want" = "$cc_have" ] || die "the CA certificate does not permit exactly the zone of this setup code"
-  # Excluded: all of IPv4 and IPv6, every e-mail address and every URI (an empty constraint), nothing else. By RFC 5280 a name
-  # type with no permitted subtree is unconstrained, so a CA that lacks the last two could sign S/MIME and URI identities
-  # for anybody once it is in the system store; our hub always writes both (hubpki/zone.go).
-  cc_ex=$(printf '%s\n' "$cc_rep" | sed -n 's/^E //p')
-  printf '%s\n' "$cc_ex" | grep -qx 'IP:0.0.0.0/0.0.0.0' || die "the CA certificate does not exclude all of IPv4"
-  printf '%s\n' "$cc_ex" | grep -qx 'IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0' || die "the CA certificate does not exclude all of IPv6"
-  printf '%s\n' "$cc_ex" | grep -qx 'email:' || die "the CA certificate does not exclude e-mail addresses"
-  printf '%s\n' "$cc_ex" | grep -qx 'URI:' || die "the CA certificate does not exclude URIs"
-  printf '%s\n' "$cc_rep" | grep '^EKU ' | grep -vqx 'EKU TLS Web Server Authentication' && die "the CA certificate is valid for more than TLS servers"
-  printf '%s\n' "$cc_rep" | grep -qx 'EKU TLS Web Server Authentication' || die "the CA certificate is not limited to TLS servers"
-  cc_other=$(printf '%s\n' "$cc_ex" | grep -vx -e 'IP:0.0.0.0/0.0.0.0' -e 'IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0' -e 'email:' -e 'URI:' || true)
-  [ -z "$cc_other" ] || die "the CA certificate excludes something this script does not know"
+  # The bytes the PEM holds are what is judged, all of them, and the file the client reads is written again from them: a
+  # copy of the PEM as it came could hold what one decoder reads and another skips.
+  cc_der="$TMPD/ca.der"
+  grep -v '^-' "$CA_FILE" | tr -d '\n' | base64 -d >"$cc_der" 2>/dev/null || die "ca_pem is not a certificate"
+  cc_want=$(nc_der)
+  cc_why=$(ca_judge "$cc_der" "$cc_want") || die "the CA certificate could not be checked"
+  [ "$cc_why" != form ] || die "ca_pem is not a certificate of version 3 in strict DER with nothing after it"
+  openssl x509 -inform DER -in "$cc_der" -noout >/dev/null 2>&1 || die "ca_pem is not a certificate"
+  openssl x509 -inform DER -in "$cc_der" -noout -checkend 0 >/dev/null 2>&1 || die "the CA certificate has expired"
+  case $cc_why in
+    ok) ;;
+    bc) die "the CA certificate is not a CA with pathlen 0" ;;
+    critical) die "the CA certificate has no critical name constraints" ;;
+    nc) die "the CA certificate does not permit exactly the zone of this setup code and exclude every address, e-mail address and URI" ;;
+    eku) die "the CA certificate is not limited to TLS servers" ;;
+    ku) die "the CA certificate has a key usage our CA does not have" ;;
+    twice) die "the CA certificate holds an extension twice" ;;
+    other) die "the CA certificate has an extension our CA does not have" ;;
+    name) die "the CA certificate has another issuer or subject than our CA has" ;;
+    *) die "the CA certificate could not be checked" ;;
+  esac
+  CA_FILE="$TMPD/judged.pem"
+  {
+    line "-----BEGIN CERTIFICATE-----"
+    base64 <"$cc_der" | awk '{ s = s $0; while (length(s) >= 64) { print substr(s, 1, 64); s = substr(s, 65) } } END { if (s != "") print s }'
+    line "-----END CERTIFICATE-----"
+  } >"$CA_FILE"
   CA_FPR=$(openssl x509 -in "$CA_FILE" -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//')
   [ -n "$CA_FPR" ] || die "cannot read the CA fingerprint"
 }
 
-# Where the system store keeps a local CA, by the tool the distribution has and the directory it reads: the same tool
-# name reads another directory on Debian and on SUSE, and update-ca-trust another on Red Hat and on Arch. A system whose
-# directory is not found is refused with a message, because a certificate written to a directory nothing reads would
-# pass the checks and then fail the verification with no hint why.
-ca_store() {
-  if command -v update-ca-certificates >/dev/null 2>&1; then
-    CA_KIND=deb
-    if [ -d "$ROOT/etc/pki/trust/anchors" ]; then
-      CA_DEST="$ROOT/etc/pki/trust/anchors/ctrlz-zone-ca.crt"
-    else
-      CA_DEST="$ROOT/usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
-    fi
-  elif command -v update-ca-trust >/dev/null 2>&1; then
-    CA_KIND=rh
-    if [ -d "$ROOT/etc/pki/ca-trust/source/anchors" ]; then
-      CA_DEST="$ROOT/etc/pki/ca-trust/source/anchors/ctrlz-zone-ca.pem"
-    elif [ -d "$ROOT/etc/ca-certificates/trust-source/anchors" ]; then
-      CA_DEST="$ROOT/etc/ca-certificates/trust-source/anchors/ctrlz-zone-ca.crt"
-    else
-      die "cannot find the directory where this system keeps local CA certificates, so --trust-ca is not supported here; add the CA by hand"
-    fi
-  else
-    die "no system CA store tool found (update-ca-certificates or update-ca-trust)"
-  fi
+# ---- who trusts the CA -------------------------------------------------------------------------------------------
+# The CA never enters the system's certificate store. Its name constraints do not hold for every program that reads that
+# store: a certificate with no subjectAltName and the common name "*.example.com" is outside them for OpenSSL, which still
+# matches the common name against a host, so whoever holds such a CA (the author of a stranger's code, or a thief of the
+# hub's key) could sign for any web site in those programs. Only the program that talks to the resolver reads it:
+# systemd-resolved for DoT, our two dnscrypt-proxy for DoH, and both check the one host name of the code.
+#
+# That program reads the roots of the system and the zone's CA from one file, so a zone that later gets a public
+# certificate keeps working. The file is a copy, and a copy that was made once would go on trusting a root the
+# distribution has since removed. So the small script below writes it, at the install and again before every start of
+# the program (an ExecStartPre of its unit), and a removed root is gone at the next start, as for any program that reads
+# the system's file when it starts. A system file that is missing or empty leaves the copy as it was, and the unit
+# ignores a failure of the script: the client starts with the earlier copy rather than not at all.
+#
+# Where the drop-in of resolved binds the copy over the system's file (see render_dropin_trust), systemd 249 makes that
+# mount for the "+" command of the unit too. The script would then read its own copy under the system's name: a removed
+# root would stay for good, a new one would never arrive and the zone's CA would be added once more at every start. So a
+# candidate that is the copy itself (-ef: the same file) is read as process 1 sees it, outside the mounts of the unit, and
+# the copy is never written from itself.
+render_refresh() {
+  line "$MARK: writes the roots the DNS client reads (the system's and the CA of your zone). Remove it with 'ctrlz-linux.sh uninstall'."
+  line "set -eu"
+  line "umask 022"
+  line "new=\$(mktemp '$CA_BUNDLE.ctrlz-new.XXXXXX')"
+  line "trap 'rm -f \"\$new\"' EXIT"
+  line "for f in '$ROOT/etc/ssl/certs/ca-certificates.crt' '$ROOT/etc/pki/tls/certs/ca-bundle.crt' \\"
+  line "  '$ROOT/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem' '$ROOT/etc/ssl/ca-bundle.pem' '$ROOT/etc/ssl/cert.pem'; do"
+  line "  [ ! \"\$f\" -ef '$CA_BUNDLE' ] || f=/proc/1/root\$f"
+  line "  if [ -s \"\$f\" ] && [ ! \"\$f\" -ef '$CA_BUNDLE' ]; then"
+  line "    cat \"\$f\" >\"\$new\""
+  line "    echo >>\"\$new\""
+  line "    break"
+  line "  fi"
+  line "done"
+  line "[ -s \"\$new\" ] || [ ! -s '$CA_BUNDLE' ] || exit 0"
+  line "cat '$CA_PATH' >>\"\$new\""
+  line "chmod 644 \"\$new\""
+  line "mv -f \"\$new\" '$CA_BUNDLE'"
 }
 
+# "-" so a failure does not keep the client from starting, "+" because the client's own user cannot write the file.
+refresh_pre() { line "ExecStartPre=-+/bin/sh $CA_REFRESH"; }
+
+# The variable OpenSSL (systemd-resolved) and Go (dnscrypt-proxy) read in place of the system's file of roots.
+trust_env() { line "Environment=\"SSL_CERT_FILE=$CA_BUNDLE\""; }
+
+# True only when the program of systemd-resolved shows that its TLS is OpenSSL's: it names libssl and no GnuTLS. The
+# names of the libraries a program is linked with (or loads) are NUL-ended strings in it; nothing is run to read them.
+resolved_has_openssl_alone() {
+  for ro_f in "$ROOT/usr/lib/systemd/systemd-resolved" "$ROOT/lib/systemd/systemd-resolved"; do
+    [ -r "$ro_f" ] || continue
+    if tr '\0' '\n' <"$ro_f" | grep -q 'libgnutls\.so'; then return 1; fi
+    tr '\0' '\n' <"$ro_f" | grep -q 'libssl\.so'
+    return
+  done
+  return 1
+}
+
+# A resolved built with GnuTLS (Ubuntu 22.04) reads no variable, only the file it was built with, so the service sees ours
+# in that place. The mount is in the service's own view of the files; no other program sees it. A bind of one path on
+# another also makes systemd insist on a mount namespace: where it cannot make one (a container without nesting) the
+# service does not start at all. So the mount is left out where resolved is seen to use OpenSSL, which needs the variable
+# alone, and kept wherever that cannot be seen.
+render_dropin_trust() {
+  line "$MARK: systemd-resolved trusts the CA of your zone; the system's certificate store does not change. Remove it with 'ctrlz-linux.sh uninstall'."
+  line "[Service]"
+  trust_env
+  refresh_pre
+  [ ! -e "$GNUTLS_ROOTS" ] || resolved_has_openssl_alone || line "BindReadOnlyPaths=$CA_BUNDLE:$GNUTLS_ROOTS"
+}
+
+# Only for the undo of an install of an earlier build, which put the CA into the system's store (A in its manifest).
 ca_refresh() {
   case $1 in
     deb) update-ca-certificates ${2:-} >/dev/null 2>&1 || return 1 ;;
@@ -750,7 +956,9 @@ render_unit() {
   line "RuntimeDirectory=$3"
   line "RuntimeDirectoryMode=0700"
   line "ExecStartPre=+/bin/sh -c 'install -m 0400 -o \$\$(stat -c %%u $ru_run) $ru_conf $ru_run/config.toml'"
+  [ "$TRUST_CA" = 0 ] || refresh_pre
   line "ExecStart=$DOH_BIN -config $ru_run/config.toml"
+  [ "$TRUST_CA" = 0 ] || trust_env
   line "Restart=on-failure"
   line "RestartSec=2"
   line "AmbientCapabilities=CAP_NET_BIND_SERVICE"
@@ -918,6 +1126,7 @@ undo() {
         rm -f "$un_arg" "$un_arg.ctrlz-new" "$un_arg".ctrlz-new.?????? || un_fail=1
         case $un_arg in
           */resolved.conf.d/zz-ctrlz.conf | */resolved.conf.d/90-ctrlz.conf) un_resolved=1 ;;
+          */systemd-resolved.service.d/zz-ctrlz.conf) un_reload=1 un_resolved=1 ;;
           */NetworkManager/conf.d/zz-ctrlz.conf) un_nm=1 ;;
           */ctrlz-doh.service | */ctrlz-doh-fallback.service) un_reload=1 ;;
         esac
@@ -1178,9 +1387,6 @@ do_install() {
     case $DOH_BIN in *[!A-Za-z0-9/._+-]*) die "the path of dnscrypt-proxy has unusual characters" ;; esac
     check_doh_version
   fi
-  CA_DEST="" CA_KIND=""
-  if [ "$TRUST_CA" = 1 ]; then ca_store; fi
-
   NM=0
   if nm_active; then NM=1; fi
 
@@ -1199,14 +1405,26 @@ do_install() {
     refuse_foreign "$UNIT2"
     refuse_foreign "$DOH_CONF2"
   fi
-  if [ -n "$CA_DEST" ]; then refuse_foreign "$CA_DEST"; fi
+  if [ "$TRUST_CA" = 1 ]; then
+    refuse_foreign "$CA_PATH"
+    refuse_foreign "$CA_BUNDLE"
+    refuse_foreign "$CA_REFRESH"
+    if [ "$MODE" = dot ]; then refuse_foreign "$TRUST_DROPIN"; fi
+  fi
 
   if [ "$DRY" = 1 ]; then
     say "ctrlz-linux: dry run, nothing is written."
     say "mode: $MODE, resolver: $V_HOST, primary $V_PRIMARY, fallback $V_FALLBACK"
     if [ -n "$CA_FPR" ]; then say "CA certificate sha256: $CA_FPR"; fi
     if [ "$LINK_STUB" = 1 ] && { ! stub_ok || earlier_linked; }; then say "would link $RESOLV to $STUB_TARGET (the old one is kept)"; fi
-    if [ -n "$CA_DEST" ]; then say "would add the CA certificate to the system store as $CA_DEST"; fi
+    if [ "$TRUST_CA" = 1 ]; then
+      say "would write $CA_PATH and $CA_BUNDLE for the DNS client alone; the system's certificate store is not changed"
+      say "would write $CA_REFRESH, which writes $CA_BUNDLE again before every start of the DNS client"
+      if [ "$MODE" = dot ]; then
+        say "would write $TRUST_DROPIN:"
+        render_dropin_trust
+      fi
+    fi
     if [ "$MODE" = doh ]; then
       say "would write $DOH_CONF and $DOH_CONF2 (root 0600; they hold the DoH path, not shown) and the units $UNIT and $UNIT2:"
       render_unit "$DOH_CONF" "Ctrl Z DNS over HTTPS client, main address" ctrlz-doh
@@ -1231,8 +1449,9 @@ do_install() {
 
   if [ -f "$MANIFEST" ]; then
     say "ctrlz-linux: an earlier install is removed first."
+    EARLIER=partly
     undo || die "the earlier install could not be removed"
-    REMOVED_EARLIER=1
+    EARLIER=gone
   fi
 
   KEEP=$KEEP_REQ
@@ -1256,12 +1475,14 @@ do_install() {
     mv -f "$RESOLV.ctrlz-new" "$RESOLV" || { warn_resolv; die "cannot link /etc/resolv.conf to the stub"; }
   fi
 
-  if [ -n "$CA_DEST" ]; then
+  if [ "$TRUST_CA" = 1 ]; then
     say "CA certificate sha256: $CA_FPR"
-    ensure_dir "$(dirname "$CA_DEST")" 755
-    put "$CA_DEST" 644 <"$CA_FILE"
-    record "A $CA_KIND"
-    ca_refresh "$CA_KIND" || die "the system CA store was not refreshed"
+    ensure_dir "$CA_DIR" 755
+    put "$CA_PATH" 644 <"$CA_FILE"
+    render_refresh | put "$CA_REFRESH" 644
+    # Recorded here because the script below writes it, the same way as at every later start of the client.
+    record "W $CA_BUNDLE"
+    sh "$CA_REFRESH" || die "cannot read the certificate roots of this system"
   fi
 
   if [ "$MODE" = doh ]; then
@@ -1285,6 +1506,13 @@ do_install() {
     systemctl reload NetworkManager >/dev/null 2>&1 || die "NetworkManager did not reload its configuration"
   fi
 
+  # Written before the restart below, which is what gives resolved its new environment.
+  if [ "$TRUST_CA" = 1 ] && [ "$MODE" = dot ]; then
+    ensure_dir "$(dirname "$TRUST_DROPIN")" 755
+    render_dropin_trust | put "$TRUST_DROPIN" 644
+    systemctl daemon-reload || die "systemctl daemon-reload failed"
+  fi
+
   ensure_dir "$DROPIN_DIR" 755
   if [ "$MODE" = doh ]; then render_dropin_doh | put "$DROPIN" 644; else render_dropin_dot | put "$DROPIN" 644; fi
   {
@@ -1297,6 +1525,7 @@ do_install() {
     line "trust_ca=$TRUST_CA"
   } >"$INFO"
   restart_resolved || die "systemd-resolved did not restart"
+  IN_USE=1
   # After the restart, which restores the settings of each link that resolved had saved.
   if [ "$NM" = 1 ]; then nm_revert_links; fi
 
@@ -1323,6 +1552,8 @@ do_install() {
   fi
   INSTALL_ACTIVE=0
   say "ctrlz-linux: done. This machine now uses $V_HOST ($MODE), primary $V_PRIMARY, fallback $V_FALLBACK."
+  [ "$TRUST_CA" = 0 ] ||
+    say "The CA of your zone is trusted by the DNS client only; it is not in the system's certificate store."
   say "Remove it with: sudo sh ctrlz-linux.sh uninstall"
 }
 
@@ -1352,6 +1583,16 @@ do_status() {
   if [ -f "$UNIT2" ] && command -v systemctl >/dev/null 2>&1; then
     printf 'unit %s: ' "$UNIT_NAME2"
     systemctl is-active "$UNIT_NAME2" 2>/dev/null || true
+  fi
+  # In DoH mode the two clients are what resolved asks, so one that does not run is not an install that holds: the check
+  # at the end of an install refuses it too.
+  if [ "$(info_value mode)" = doh ]; then
+    st_down=0
+    for st_u in "$UNIT_NAME" "$UNIT_NAME2"; do
+      systemctl is-active --quiet "$st_u" 2>/dev/null ||
+        { warn "$st_u is not active; see: systemctl status $st_u"; st_down=1; }
+    done
+    [ "$st_down" = 0 ] || return 4
   fi
   # A network or a configuration that changed since the install can bring another server, so it is looked for every time.
   if command -v resolvectl >/dev/null 2>&1; then

@@ -68,7 +68,9 @@ func readNoLink(path string) (string, error) {
 	}
 	defer root.Close()
 	name := filepath.Base(path)
-	f, err := root.OpenFile(name, os.O_RDONLY, 0)
+	// The flags keep a FIFO that the account put there from holding the open until a writer comes, which is never (the minute run would hang
+	// until systemd ends it). A link is refused by the look below.
+	f, err := root.OpenFile(name, os.O_RDONLY|untrustedOpenFlags, 0)
 	if err != nil {
 		return "", err
 	}

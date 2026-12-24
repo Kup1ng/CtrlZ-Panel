@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ func p2Drivers() map[string]func(*testing.T, *raceEnv) {
 		"max_rules_per_profile":     driveMaxRules,
 		"max_wildcards_per_profile": driveMaxWildcards,
 		"max_folders_per_profile":   driveMaxFolders,
+		"max_wildcards_per_suffix":  driveMaxWildcardsPerSuffix,
 		"profile.guard":             driveProfileGuard,
 		"profile.delete":            driveProfileDelete,
 		"profile.lock":              driveProfileLock,
@@ -146,6 +148,52 @@ func driveMaxWildcards(t *testing.T, e *raceEnv) {
 		return won.Yes(), err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// driveMaxWildcardsPerSuffix is the save path's check of blob.MaxBucket: the writers add their rule, ask, and roll back when the
+// suffix is over. Mutant: the check asked before the write, or outside the guard, lets racing writers all pass it.
+func driveMaxWildcardsPerSuffix(t *testing.T, e *raceEnv) {
+	const limit, free = 64, 3
+	e.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_wildcards_per_profile = 1000 WHERE tenant_id = $1`, e.A.Tenant)
+	e.exec(t, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action)
+	  SELECT $1::uuid, $2::uuid, 'p' || n || '*.example.com', 'glob', 'block' FROM generate_series(1, $3::int) n`, e.A.Tenant, e.A.Profile, limit-free)
+	over := errors.New("the suffix is full")
+	add := func(tenant, profile uuid.UUID, key string, settle, hold func()) (bool, error) {
+		ok, err := guarded(e, tenant, profile, settle, hold, func(tx store.Tx, w store.ProfileWrite) (bool, error) {
+			ids, won, err := tx.RulesInsert(w, []store.NewRule{{Key: key, MatchKind: "glob", Action: "block", Enabled: true}})
+			if err != nil || !won.Yes() {
+				return false, err
+			}
+			full, err := tx.WildcardSuffixOver(w, ids, limit)
+			if err == nil && full {
+				err = over
+			}
+			return err == nil, err
+		})
+		if errors.Is(err, over) {
+			return false, nil
+		}
+		return ok, err
+	}
+	settle := newBarrier(spenders, 400*time.Millisecond)
+	got := wins(t, spenders, func(i int, hold func()) (bool, error) {
+		return add(e.A.Tenant, e.A.Profile, fmt.Sprintf("race%d*.example.com", i), settle, hold)
+	})
+	if got != free {
+		t.Errorf("%d rules were added into %d free places of one suffix", got, free)
+	}
+	if n := e.count(t, `SELECT count(*) FROM ctrlz.rules WHERE profile_id = $1 AND match_kind = 'glob'`, e.A.Profile); n != limit {
+		t.Errorf("the suffix holds %d wildcards, want %d", n, limit)
+	}
+	// The full suffix is A's profile's: another suffix of it, and the same suffix of B, are free (two tenants).
+	for _, c := range []struct {
+		tenant, profile uuid.UUID
+		key             string
+	}{{e.A.Tenant, e.A.Profile, "x*.example.org"}, {e.B.Tenant, e.B.Profile, "x*.example.com"}} {
+		if ok, err := add(c.tenant, c.profile, c.key, func() {}, func() {}); err != nil || !ok {
+			t.Errorf("%s was refused: %v", c.key, err)
+		}
 	}
 }
 

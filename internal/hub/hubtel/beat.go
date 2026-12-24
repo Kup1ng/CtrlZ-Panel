@@ -318,6 +318,9 @@ type quarReq struct {
 	node         uuid.UUID
 	seq          uint64
 	item, reason string
+	// cut marks the report of a cut Endpoint, whose id is endpoint (cut.go).
+	cut      bool
+	endpoint uuid.UUID
 }
 
 // itemText is the text of a quarantined item: its bytes in hex, or the hash of them when long, so a row stays small.
@@ -346,20 +349,34 @@ func (t *Telemetry) quarantineOffer(node uuid.UUID, q *hubv1.QuarantineReport) {
 	}
 	w.n++
 	t.mu.Unlock()
+	req := quarReq{node: node, seq: q.Seq, item: itemText(q.Item), reason: q.Reason}
+	// A cut Endpoint (cut.go). One whose item is no Endpoint id names nothing and is dropped there, as an unknown id is.
+	if q.Scope == hubv1.Scope_SCOPE_RECORD && q.Section == store.HubCutSection {
+		id, err := uuid.FromBytes(q.Item)
+		if err != nil {
+			t.dropCutForeign.add()
+			return
+		}
+		req.cut, req.endpoint = true, id
+	}
 	select {
-	case t.quarQ <- quarReq{node: node, seq: q.Seq, item: itemText(q.Item), reason: q.Reason}:
+	case t.quarQ <- req:
 	default:
 		t.dropQuarFull.add()
 	}
 }
 
 func (t *Telemetry) quarLoop(ctx context.Context) {
+	sweep := time.NewTicker(t.cfg.CutTick)
+	defer sweep.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case r := <-t.quarQ:
 			t.quarantineWrite(ctx, r)
+		case <-sweep.C:
+			t.CutPass(ctx)
 		}
 	}
 }
@@ -367,6 +384,10 @@ func (t *Telemetry) quarLoop(ctx context.Context) {
 // quarantineWrite writes one report; the same failure reported by a second node raises the alert, one node's report acts
 // locally (R18, SC 9.7).
 func (t *Telemetry) quarantineWrite(ctx context.Context, r quarReq) {
+	if r.cut {
+		t.cutWrite(ctx, r)
+		return
+	}
 	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	inserted, nodes, err := t.cfg.Store.HubQuarantineAdd(wctx, r.node, r.seq, r.item, r.reason)

@@ -47,6 +47,8 @@ func Never() map[string]string {
 		// analytics store, and bringing back a purge that an erasure wrote would erase again what the restore means to keep.
 		"analytics_purges":      "an instruction to the analytics store, and analytics is not restored",
 		"analytics_read_floors": "a floor of the analytics store, and analytics is not restored",
+
+		"profile_compile_problems": "what the compiler found, which its next pass over the restored tenant finds again",
 	}
 }
 

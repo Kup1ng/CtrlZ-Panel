@@ -214,4 +214,8 @@ describe("fieldErrors.pending_exists of the admin", () => {
     expect(key("fa")).toContain("نشست دیگری");
     expect(key("fa")).not.toContain("تأیید یا رد");
   });
+  // Mutation caught: one language loses the command, so its reader is told to discard and not how.
+  it("names the command of the discard in both languages", () => {
+    for (const locale of ["en", "fa"]) expect(key(locale), locale).toContain("({command})");
+  });
 });

@@ -65,6 +65,8 @@ type Directory interface {
 	NodeInPair(node uuid.UUID, now time.Time) bool
 	Level(endpoint uuid.UUID, clientHash []byte) (level commonv1.AnalyticsLevel, ok bool)
 	TopLevel(endpoint uuid.UUID) (level commonv1.AnalyticsLevel, ok bool)
+	// Restarted is when a restore wrote the log anew, while that is recent: see judge.beforeRestore.
+	Restarted(now time.Time) (at time.Time, recent bool)
 }
 
 // Sink is ClickHouse as the writer uses it.
@@ -109,8 +111,12 @@ type Config struct {
 	DB                     DB
 	Maps                   *Holder
 	View                   Directory
-	Now                    func() time.Time
-	Log                    *slog.Logger
+	// Ready says View holds a membership to judge by. Nil is always ready. While it is false nothing is judged: the log waits for its
+	// restart after a restore (p4-nodes 5.5), every node would be refused by the pair rule, and the positions of the write-ahead log
+	// would move past batches the hub has acknowledged.
+	Ready func() bool
+	Now   func() time.Time
+	Log   *slog.Logger
 	// Raise queues an alert on the telemetry pool's one alert writer and says whether it took it.
 	Raise func(sev string, kind store.HubAlertKind, params map[string]string) bool
 	// Resolve queues the end of an alert on the same writer, after the raise that opened it. Nil leaves the alerts open for an admin ack.

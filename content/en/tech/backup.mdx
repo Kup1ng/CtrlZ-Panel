@@ -46,7 +46,50 @@ sudo ctrlz backup recipients FILE
 
 The second command replaces the recipients later. A change of recipients raises an alert, so it is noticed.
 
-At this version `backup init` ends with exit code 4 and says that the account `ctrlz-pull` is not made. The repository and the key are made and the backups work. The off-site copy that account is for is not described here yet.
+`backup init` also makes the system account `ctrlz-pull`, which has no password and is only for the [off-site copy](#offsite).
+
+## The off-site copy \{#offsite\}
+
+A second machine pulls the encrypted repository every 10 minutes. It pulls, so someone who takes the server cannot change or delete the copies. It needs Linux with systemd, `ssh` and `rsync`, and the server needs the package `rsync` too. The server is reached over SSH on port 22, by a name or an IPv4 address (`HOST` below).
+
+<Steps>
+
+1. On the second machine, put the `ctrlz-host` file of the release and make a key for the pull:
+
+   ```
+   sudo ssh-keygen -t ed25519 -N '' -f /root/.ssh/ctrlz-pull
+   ```
+
+2. Copy `ctrlz-pull.pub` to the server. There, allow it, with the address the second machine connects from:
+
+   ```
+   sudo ctrlz backup allow-pull --from ADDRESS --key ctrlz-pull.pub
+   ```
+
+3. Pin the server's host key. Read it on the server:
+
+   ```
+   cat /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+   On the second machine, write `/root/.ssh/ctrlz-known` with one line: `HOST`, a space, and the first two words of that output.
+
+4. Copy the verify key that `backup init` printed to `/root/verify.pub` on the second machine.
+5. Run one pull by hand, then set up the timer:
+
+   ```
+   sudo ./ctrlz-host backup pull --from HOST --dir /var/lib/ctrlz-copy --verify-key /root/verify.pub
+   sudo ./ctrlz-host backup pull --from HOST --dir /var/lib/ctrlz-copy --verify-key /root/verify.pub --install
+   ```
+
+</Steps>
+
+- `--install` copies the tool to `/usr/local/sbin/ctrlz` and enables the timer `ctrlz-backup-pull`. `journalctl -u ctrlz-backup-pull.service` shows each run. It refuses to run on the panel server.
+- A pull stops, fetching and deleting nothing, when a check fails or under 20 percent of its disk is free.
+- After you change the recipients, the pull stops until you accept the change on the second machine with `backup pull --accept recipients`, with the same `--from`, `--dir` and `--verify-key`.
+- A server rebuilt by a restore has neither the account nor its key line, because no backup holds them. Run `backup allow-pull` on it again, and pin its new host key on the second machine.
+- A restore on the same server that built a new repository, after you moved the old one aside, gives it to the account again. If the pull is refused after a restore, run `backup allow-pull` again.
+- To shut the second machine out, for example when it or its key is stolen, delete `/var/lib/ctrlz-pull/.ssh/authorized_keys` on the server and end a pull that is connected with `sudo loginctl terminate-user ctrlz-pull`. A restore does not give the access back; `backup allow-pull` does, so give it the key of a machine you trust.
 
 ## The runs \{#runs\}
 
@@ -59,12 +102,16 @@ sudo ctrlz backup run nightly
 
 | Run | What it does | Meant to run |
 |---|---|---|
-| `wal` | Archives the waiting segments. Before `backup init` it only records its state. | Every minute |
+| `wal` | Archives the waiting segments. | Every minute |
 | `base` | A base backup of PostgreSQL. | 01:30 |
 | `nightly` | Verifies the chain, applies the retention, writes the weekly secrets set, removes the old data volume of a finished restore after seven days. | 03:00 |
 | `clickhouse` | A backup of the analytics tables. | 04:30 |
 
-The times are Tehran time. The release does not install the timers that call these commands yet. Until it does, something of yours has to run them, and `backup status` and the [Backup page](/backup) show whether it does.
+The times are Tehran time. `install` and `upgrade` set up a systemd timer for each run (`ctrlz-backup-wal`, `ctrlz-backup-base`, `ctrlz-backup-nightly` and `ctrlz-backup-clickhouse`), so you do not schedule anything. You can also type any of the commands.
+
+- Before `backup init` a run only records the state of the backups and backs up nothing.
+- After `backup init` the next `wal` run starts the first base backup by itself. A `backup run base` typed at that moment can answer that the host is busy.
+- A daily run that was missed because the server was off runs after the next boot.
 
 ## Check the backups \{#check\}
 
@@ -80,7 +127,7 @@ sudo ctrlz backup verify [--verify-key FILE] [--last LINE:HASH] [--all]
 
 ## The Backup page and its alerts \{#page\}
 
-The [Backup page](/backup) is read-only. It shows the window, the newest object of each kind, the free space, when the recipients last changed and the result of the last check. The panel raises an alert for these. On a host of this release you will see `backup_no_offsite` from the first day, and `rehearsal_late` after 32 days. Both are expected until the off-site copy exists and the rehearsal can record a good run.
+The [Backup page](/backup) is read-only. It shows the window, the newest object of each kind, the free space, when the recipients last changed and the result of the last check. The panel raises an alert for these. Until `backup init` has run you will see `backup_no_recipient`. After it, on a host of this release you will see `backup_no_offsite` from the first day, and `rehearsal_late` after 32 days. Both stay until the off-site copy exists and a [rehearsal](/docs/tech/restore#rehearse) has recorded a good run.
 
 | Alert | When |
 |---|---|
@@ -89,12 +136,12 @@ The [Backup page](/backup) is read-only. It shows the window, the newest object 
 | `backup_base_late` | No good base for 26 hours. |
 | `backup_clickhouse_late` | No good analytics backup for 26 hours. |
 | `backup_gap` | A gap with no base after it. |
-| `backup_no_recipient`, `backup_recipients_changed` | No recipients, or they changed in the last 24 hours. |
+| `backup_no_recipient`, `backup_recipients_changed` | No recipients (also while `backup init` has not run, or did not finish), or they changed in the last 24 hours. |
 | `backup_verify_failed`, `audit_chain_broken` | The last check failed, or the audit chain does not match the catalog. |
 | `backup_disk` | Under 20 percent free on the repository disk. |
-| `backup_no_offsite` | No off-site copy has ever been acknowledged. This release cannot set up the off-site pull, so this alert stays on until it can. |
+| `backup_no_offsite` | No off-site copy has ever been acknowledged. Set up the [off-site copy](#offsite). |
 | `backup_offsite_late` | An off-site pull was set up, but its last acknowledgement is over 24 hours old, or its last complete set is over 50 hours old. |
-| `rehearsal_late` | 32 days with no good restore rehearsal. The command `ctrlz-host restore rehearse` exists and writes a record, and only the installed release can be rehearsed. Several of its ten checks are not built, so every record is "not good" and this alert cannot clear in this release. |
+| `rehearsal_late` | 32 days with no good [restore rehearsal](/docs/tech/restore#rehearse). |
 | `old_data_volume` | The old data volume left by a restore is due for removal within 48 hours. |
 | `upgrade_failed` | The newest upgrade or rollback failed. |
 

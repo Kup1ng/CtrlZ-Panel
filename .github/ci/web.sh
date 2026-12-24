@@ -1,15 +1,19 @@
 #!/bin/sh
-# The web job of the Panel (Plan.md D94): steps 1 to 9 of scripts/ci-web.sh on a GitHub runner. One script with one phase per
-# step of the job, so that ci/github/check-tree.mjs can pin each step of that job by its exact run line:
+# The web jobs of the Panel (Plan.md D94): steps 1 to 9 of scripts/ci-web.sh on GitHub runners. One script with one phase per
+# step of a job, so that ci/github/check-tree.mjs can pin each step of those jobs by its exact run line. For a tree whose
+# ci-web.sh takes a part, the job web runs steps 1 to 8 and each cell of the job web-tests runs one part of the browser tests
+# of step 9 (see "parts" below); for one that does not, the job web runs steps 1 to 9. Both jobs have the same steps:
 #
-#   plan        (plan job, called by plan.sh) web=1 or web=0 on $GITHUB_OUTPUT: does this run carry the web job
+#   plan        (plan job, called by plan.sh) web=1 or 0 and web_tests=1 or 0 on $GITHUB_OUTPUT: which web jobs this run carries
 #   web-inputs  reads changed paths on stdin and prints those the web job reads (the rule of plan, testable on its own)
+#   parts       exit 0 when the tree's ci-web.sh takes a part (summary.sh asks in its own checkout)
+#   part-line   reads on stdin the line a part wrote and prints it only when it has the shape of that part's line
 #   npmrc-check refuses an .npmrc that names a registry or a credential, printing line numbers only (the rule of deps)
 #   lock        the last step with root: a second user for the tree's code, then no sudo, no Docker, no ptrace, no core dump
 #   toolchain   Node 26.13.1 and pnpm 12.18.0 from pinned archives checked against pinned hashes, into /opt/ctrlz-web/tool
 #   deps        as the web user: pnpm install --frozen-lockfile with every lifecycle script and every pnpmfile off
 #   heroui      the ONE step that holds the HeroUI install token: the HeroUI postinstall from the closure pinned below, alone
-#   run         as the web user: stand-ins for the two files the snapshot lacks, then scripts/ci-web.sh steps 1 to 9
+#   run         as the web user: stand-ins for the two files the snapshot lacks, then scripts/ci-web.sh, whole or the one part
 #
 # Two users. The runner's worker process keeps the token in its memory for the whole job, to mask it in the log, and runs
 # as the user `runner`; a process of that same user can raise the worker's core limit and kill it into a core dump, or
@@ -37,6 +41,26 @@ opt=/opt/ctrlz-web
 tree="$web_home/tree"
 
 fail() { printf 'web: %s\n' "$*" >&2; exit 1; }
+
+# ---- parts -----------------------------------------------------------------------------------------------------------
+# Step 9 runs in parts so that no part takes much over 40 minutes (the whole of it took 2 h 20 min), and so that steps 2 to 8
+# have their verdict in a job of their own. Nothing built passes between jobs (the build holds HeroUI Pro code and must never
+# be an artifact or a cache entry of a public repository), so every part installs and builds for itself and is one more HeroUI
+# download. web_parts is the number of cells of web-tests; ci.yml's matrix, check-tree.mjs and summary.sh say the same number,
+# and web.test.mjs compares them.
+web_parts=4
+# Does the tree's ci-web.sh take a part? The one rule, asked by plan, by run and by the summary job, each in its own checkout.
+# A tree that does not (one cut before the switch) runs steps 1 to 9 as one, in the job web, as before.
+parts_known() { grep -q 'CTRLZ_WEB_GITHUB_PART' "$here/scripts/ci-web.sh" 2>/dev/null; }
+# stdin is what the tree wrote for part $1 (scripts/ci-web-parts.mjs): printed back only when it is one line of that part and of
+# that shape, counts and hashes and nothing else, so that nothing else of the web user's file reaches an output of the job.
+part_line() {
+  line=$(head -c 513)
+  app='[0-9]{1,6}:[0-9]{1,6}:[0-9]{1,6}:[0-9a-f]{64}'
+  [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || return 1
+  printf '%s\n' "$line" | grep -Eqx "part=$1 panel=$app admin=$app reruns=[0-9]" || return 1
+  printf '%s\n' "$line"
+}
 
 # ---- the pins -------------------------------------------------------------------------------------------------------
 # Node: https://nodejs.org/dist/v26.13.1/SHASUMS256.txt (read 2026-12-04); the run also reads that file and requires the
@@ -103,6 +127,23 @@ integrity() { printf 'sha512-%s' "$(openssl dgst -sha512 -binary "$1" | base64 -
 # design assumed, and a value sudo hands over stays readable in /proc/<pid>/environ of the as-web shell even after
 # as_web_env unsets it. The token of the heroui phase goes on stdin, which env -i leaves alone.
 as_web() { env -i /usr/bin/sudo -n -u "$web_user" /bin/sh "$opt/web.sh" as-web "$1"; }
+# A phase of the web user prints into the step's own log, where the runner also reads workflow commands: a line such as
+# "::set-output name=part_2::<any text>" from a spec, or from a dependency that runs in the build, would become an output of
+# the step, and the job web-tests hands those on to the job that holds the run's token. So commands are stopped around every
+# phase. The line that starts them again names 16 random bytes made here, which the tree cannot know in time (echo and
+# printf are builtins, so they are in no argument list). stderr goes the same way: the runner reads the two streams apart,
+# and a line of the tree on stderr could be read after the line that starts commands again. A process that the tree leaves
+# running could still print after it; summary.sh therefore prints no text of a part's line.
+as_web_muted() {
+  mute=$(od -An -N 16 -tx1 /dev/urandom | tr -d ' \n')
+  [ "${#mute}" = 32 ] || fail "$1: no random word to stop the workflow commands with"
+  echo "::stop-commands::$mute"
+  rc=0
+  as_web "$1" 2>&1 || rc=$?
+  # On a line of its own even when the tree's last one did not end, or commands would stay stopped.
+  printf '\n::%s::\n' "$mute"
+  return "$rc"
+}
 locked() { [ -f "$opt/web.sh" ] && id -u "$web_user" >/dev/null 2>&1 || fail "$1: the lock step did not run (no $opt/web.sh or no user $web_user)"; }
 
 # ---- plan ------------------------------------------------------------------------------------------------------------
@@ -142,7 +183,7 @@ web_inputs() {
 
 web_plan() {
   out="${GITHUB_OUTPUT:-/dev/null}"
-  decide() { echo "web=$1" >>"$out"; echo "web plan: web=$1: $2"; }
+  decide() { echo "web=$1" >>"$out"; echo "web plan: web=$1: $2"; browser_plan "$1"; }
   case "${GITHUB_EVENT_NAME:-}" in
     workflow_dispatch) decide 1 "a run started by hand"; return 0 ;;
   esac
@@ -170,6 +211,30 @@ web_plan() {
     n=$(printf '%s\n' "$inputs" | grep -c . || true)
     decide 1 "$n of $total path(s) that differ from main's snapshot $base are read by the web job, first: $(printf '%s\n' "$inputs" | head -n 1)"
   fi
+}
+
+# web_tests=1 or 0: do the jobs web-tests run? Only beside the job web, only for a tree whose ci-web.sh takes a part, and not on
+# ci/webfast-<label>, which asks for steps 1 to 8 alone, so that a type or text mistake costs minutes and no browser test. A
+# run started by hand on such a branch runs everything, as for every other word of the plan (CJ2-r3-s-3).
+browser_plan() {
+  tests=0
+  if [ "$1" != 1 ]; then
+    why="the job web does not run"
+  elif ! parts_known; then
+    why="the tree's scripts/ci-web.sh takes no part, so the job web runs steps 1 to 9 as one"
+  elif webfast; then
+    why="$GITHUB_REF_NAME asks for steps 1 to 8 alone: the browser tests are NOT run"
+  else
+    tests=1
+    why="the job web runs steps 1 to 8 and the $web_parts jobs web-tests run the browser tests"
+  fi
+  echo "web_tests=$tests" >>"$out"
+  echo "web plan: web_tests=$tests: $why"
+}
+webfast() {
+  [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] || return 1
+  case "${GITHUB_REF_NAME:-}" in ci/webfast-*) return 0 ;; esac
+  return 1
 }
 
 # ---- lock ------------------------------------------------------------------------------------------------------------
@@ -212,6 +277,8 @@ install -d -o "$RUNNER_USER" -g "$(id -gn "$RUNNER_USER")" -m 0755 "$OPT/tool"
 # Where heroui builds the pinned closure: the web user's own folder, but under root-owned ones (/opt/ctrlz-web, /opt, /),
 # so no node_modules or package.json of the tree can stand in a folder that node or a find-up passes through from there.
 install -d -o "$WEB_USER" -g "$WEB_USER" -m 0700 "$OPT/heroui"
+# Where a browser part leaves its one line for the run step, which reads it as data (part_line).
+install -d -o "$WEB_USER" -g "$WEB_USER" -m 0755 "$OPT/report"
 mkdir "$WEB_HOME/tree"
 tar -C "$SRC" --exclude=./.git -cf - . | tar -C "$WEB_HOME/tree" -xf -
 chown -R "$WEB_USER:$WEB_USER" "$WEB_HOME"
@@ -281,7 +348,7 @@ web_deps() {
   # The web job needs the Panel's ci-web.sh that knows the switch of this job (Panel commit "CTRLZ_WEB_GITHUB=1 for the
   # GitHub web job"); an older one would run its own install in step 1. Refused here, before the day's download is spent.
   grep -q 'CTRLZ_WEB_GITHUB' "$here/scripts/ci-web.sh" || fail "deps: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_GITHUB; the Panel commit that adds it must be on this branch"
-  as_web deps
+  as_web_muted deps
 }
 
 # The environment of every as-web phase: as_web starts sudo with env -i, so only what sudo and PAM add is here (pam_env may
@@ -365,7 +432,7 @@ web_heroui() {
   locked heroui
   # To the web user on its standard input: printf is a builtin, so the value is in no argument list.
   status=0
-  printf '%s' "$t" | as_web heroui || status=$?
+  printf '%s' "$t" | as_web_muted heroui || status=$?
   t=""
   [ "$status" = 0 ] || exit "$status"
   printf 'frozen lockfile with scripts off (pnpm %s, node %s), then the HeroUI Pro download alone from the pinned closure of %s, one of the day'"'"'s downloads of the token\n' "$pnpm_version" "$node_version" "$heroui_stub" >"$work/installed"
@@ -521,6 +588,24 @@ redacted() {
 web_run() {
   [ -f "$work/installed" ] || fail "run: the install steps did not finish"
   locked run
+  # Which steps of ci-web.sh this job runs. A tree whose ci-web.sh takes no part: steps 1 to 9. Else what CTRLZ_WEB_PART says,
+  # which the matrix of web-tests sets (I/N), or `static` in the job web, which sets none.
+  part="${CTRLZ_WEB_PART:-}"
+  if parts_known; then
+    part="${part:-static}"
+    case "$part" in
+      static) ;;
+      [1-9]/"$web_parts") [ "${part%/*}" -le "$web_parts" ] || fail "run: there is no part ${part%/*} of $web_parts" ;;
+      *) fail "run: CTRLZ_WEB_PART is static or I/$web_parts" ;;
+    esac
+  else
+    [ -z "$part" ] || fail "run: a part was asked of a tree whose scripts/ci-web.sh takes none"
+  fi
+  case "$part" in
+    '') did="steps 1 to 9"; title="Web (scripts/ci-web.sh steps 1 to 9)" ;;
+    static) did="steps 1 to 8"; title="Web (scripts/ci-web.sh steps 1 to 8)" ;;
+    *) did="steps 1, 6 and 9 of part $part"; title="Web tests, part ${part%/*} of $web_parts (scripts/ci-web.sh steps 1, 6 and 9)" ;;
+  esac
   # The snapshot leaves out two files of the web build for their licences (ci/publish.json): the Dana font and the rules
   # carried over from the HeroUI Pro Glass theme. as-web run gives each a stand-in in the web user's copy, never in a tree
   # that is published; what those two files decide is therefore not proved here, and the job summary says so.
@@ -528,27 +613,51 @@ web_run() {
   [ -f "$here/packages/ui/fonts/DanaVF.woff2" ] || standins="$standins dana"
   [ -f "$here/packages/ui/styles/glass-carryover.css" ] || standins="$standins glass"
   status=0
-  as_web run || status=$?
+  printf '%s\n' "$part" | as_web_muted run || status=$?
+  # The line of a browser part, for the summary job, which judges the parts together: read only when it is a regular file
+  # that the web user made (a link could name a file of the runner), short, and of the shape of part_line.
+  line=""
+  case "$part" in
+    */*)
+      f="$opt/report/line"
+      if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %U "$f")" = "$web_user" ] && [ "$(wc -c <"$f")" -le 512 ]; then
+        line=$(part_line "$part" <"$f") || line=""
+      fi
+      [ -z "$line" ] || printf 'part_%s=%s\n' "${part%/*}" "$line" >>"${GITHUB_OUTPUT:-/dev/null}" ;;
+  esac
   {
-    echo "### Web (scripts/ci-web.sh steps 1 to 9)"
+    echo "### $title"
     echo
     echo "Install: $(cat "$work/installed")."
     echo
     echo "The tree's code ran as the user $web_user, which cannot reach the runner's processes or root."
     echo
-    if [ "$status" = 0 ]; then echo "Result: steps 1 to 9 passed."; else echo "Result: **failed** (exit $status); the failed steps are named at the end of the log, under 'ci-web: FAILED' (lines 'ci-web:   step N:'); a tree whose ci-web.sh has no such summary stopped at the last '== ci-web: step' line."; fi
+    if [ "$status" = 0 ]; then echo "Result: $did passed."; else echo "Result: **failed** (exit $status); the failed steps are named at the end of the log, under 'ci-web: FAILED' (lines 'ci-web:   step N:'); a tree whose ci-web.sh has no such summary stopped at the last '== ci-web: step' line."; fi
+    case "$part" in */*) echo; if [ -n "$line" ]; then echo "Cases (listed:shard:ran:hash of the list): \`$line\`."; else echo "**No line of its cases**: the part did not get far enough to say what it ran."; fi ;; esac
     echo
     echo "Not proved by this job:"
     echo
+    case "$part" in
+      static) echo "- **the browser tests** (step 9): the jobs web tests run them, when the run has them; the summary job says whether they ran;" ;;
+      */*) echo "- steps 2 to 5, 7 and 8, which the job web runs, and the other parts of step 9;" ;;
+    esac
     case "$standins" in *dana*) echo "- **the Dana font**: the build used Geist under Dana's file name (the snapshot has no DanaVF.woff2, a commercial font). The file, its loading and every measure that depends on its metrics are proved only by the local run;" ;; esac
     case "$standins" in *glass*) echo "- **the rules carried over from the Glass theme**: glass-carryover.css was an empty stand-in (HeroUI Pro licence). Their effect (toggle button, badge, table header, chart tooltip, widget shadow) is in no stylesheet that was built or tested here; their own unit test and the lab cases that measure them are local;" ;; esac
     echo "- step 10 of ci-web.sh (images, the Caddy stack, the offline run): it needs Docker and a second use of the token, and stays local."
   } >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
   [ "$status" = 0 ] || fail "run: scripts/ci-web.sh failed (exit $status)"
-  echo "web run: steps 1 to 9 passed; stand-ins:${standins:- none}"
+  case "$part" in */*) [ -n "$line" ] || fail "run: part $part ended and left no line of its cases, so nothing says what it ran" ;; esac
+  echo "web run: $did passed; stand-ins:${standins:- none}"
 }
 
 as_web_run() {
+  # The part, on standard input (env -i drops every name): empty for a tree whose ci-web.sh takes none.
+  part=""
+  IFS= read -r part || true
+  case "$part" in
+    ''|static|[1-9]/[1-9]) ;;
+    *) fail "as-web run: what came on standard input is not a part" ;;
+  esac
   grep -q 'CTRLZ_WEB_GITHUB' scripts/ci-web.sh || fail "run: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_GITHUB"
   # The marker that ci-web.sh step 1 reads in place of its own install; heroui proved what it says.
   printf 'done by the web job steps deps and heroui\n' >"$work/installed"
@@ -565,13 +674,23 @@ as_web_run() {
     printf '/* Stand-in written by .github/ci/web.sh on the GitHub runner: the snapshot holds no copy of the HeroUI Pro rules. */\n' >packages/ui/styles/glass-carryover.css
     standins="$standins glass"
   fi
-  echo "web run: as $(id -un) in $tree; stand-ins:${standins:- none}"
-  CTRLZ_WEB_GITHUB=1 sh scripts/ci-web.sh
+  echo "web run: as $(id -un) in $tree; part: ${part:-none, steps 1 to 9}; stand-ins:${standins:- none}"
+  if [ -z "$part" ]; then
+    CTRLZ_WEB_GITHUB=1 sh scripts/ci-web.sh </dev/null
+    return
+  fi
+  rm -f "$opt/report/line"
+  status=0
+  CTRLZ_WEB_GITHUB=1 CTRLZ_WEB_GITHUB_PART="$part" CTRLZ_WEB_PART_REPORT="$opt/report/line" sh scripts/ci-web.sh </dev/null || status=$?
+  [ ! -f "$opt/report/line" ] || chmod 0644 "$opt/report/line"
+  return "$status"
 }
 
 case "${1:-}" in
   plan) web_plan ;;
   web-inputs) web_inputs ;;
+  parts) parts_known ;;
+  part-line) part_line "${2:?usage: web.sh part-line I/N}" ;;
   npmrc-check) npmrc_check "${2:?usage: web.sh npmrc-check FILE}"; echo "web: ${2} names no registry and no credential" ;;
   lock) web_lock ;;
   toolchain) web_toolchain ;;
@@ -583,5 +702,5 @@ case "${1:-}" in
       deps|heroui|run) as_web_env; "as_web_$2" ;;
       *) fail "usage: web.sh as-web deps|heroui|run" ;;
     esac ;;
-  *) fail "usage: web.sh plan|web-inputs|npmrc-check|lock|toolchain|deps|heroui|run" ;;
+  *) fail "usage: web.sh plan|web-inputs|parts|part-line|npmrc-check|lock|toolchain|deps|heroui|run" ;;
 esac

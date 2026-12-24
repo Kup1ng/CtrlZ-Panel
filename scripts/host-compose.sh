@@ -3,7 +3,8 @@
 # container runtime (internal/lint TestGoRunsNoContainerCommandOutsideDeploy), so every call it needs is a verb of this script, which
 # runs on a release: /opt/ctrlz/current/scripts/host-compose.sh, root only, started by `sh` and never by name from a PATH.
 #
-#   up [SECONDS]       compose up -d --wait for the whole stack (the unit ctrlz-panel.service and install step 5)
+#   up [SECONDS]       compose up -d --wait for the whole stack but the one-shot migrate-analytics, which is then started and not waited for
+#                      (the unit ctrlz-panel.service, install step 5 and step 10 of a restore)
 #   stop               compose stop
 #   recreate SERVICE.. compose up -d --no-deps --force-recreate for hub, worker or admin only
 #   worker-created     print the creation time of the running worker container (RFC 3339), or nothing when it does not run
@@ -29,6 +30,27 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 dir="$here/deploy/compose"
 envfile=${CTRLZ_COMPOSE_ENV:-/etc/ctrlz/compose.env}
 need_env() { [ -f "$envfile" ] || { echo "host-compose: $envfile is missing" >&2; exit 1; }; }
+
+# run_client runs one compose call of `up` and leaves its code in rc. The client runs in the background and is waited for, for the reason
+# run_oneoff does: a trap of dash runs only after a foreground command has ended. `up` makes two calls, so neither can be exec'd.
+run_client() {
+  docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@" &
+  child=$!
+  rc=0
+  wait "$child" || rc=$?
+  child=
+}
+# end_client passes a HUP, INT or TERM on: it sends the client of run_client a TERM, waits until it has ended and exits with 128 plus the
+# signal's number. Without it the client would go on starting services after the host tool has ended and let the host lock go.
+end_client() {
+  # `$!` is the client when the signal came between its start and `child=$!`; with no client it is empty, or one that has ended.
+  child=${child:-${!:-}}
+  if [ -n "$child" ]; then
+    kill -TERM "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
+  fi
+  exit "$1"
+}
 
 # refuse is a refusal of an argument by this script. It is 12 and never 2, so the host tool reads a 2 as "this release has no such verb" (10.10.5).
 refuse() { echo "host-compose: $*" >&2; exit 12; }
@@ -104,7 +126,20 @@ case "$verb" in
     need_env
     wait=${1:-300}
     case "$wait" in ''|*[!0-9]*) echo "host-compose: up takes a number of seconds" >&2; exit 2 ;; esac
-    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --wait --wait-timeout "$wait"
+    # migrate-analytics is a one-shot that no service waits for, and `up --wait` counts a container that has exited, with 0 too, as a failure
+    # unless another service waits for its completion. Inside the waited set it could fail a healthy start, when it ended before Compose first
+    # looked at it: the boot unit was marked failed, and a restore stayed open. So the stack is waited for without it, and it is started after
+    # and not waited for: it retries until ClickHouse answers, and a ClickHouse migration that fails stops no login (P5 3.4).
+    child=
+    trap 'end_client 129' HUP
+    trap 'end_client 130' INT
+    trap 'end_client 143' TERM
+    run_client up -d --wait --wait-timeout "$wait" --scale migrate-analytics=0
+    stack=$rc
+    # After a failed wait too: what did come up stays up, and the ClickHouse migrations are owed all the same.
+    run_client up -d --no-deps migrate-analytics
+    [ "$stack" -ne 0 ] || [ "$rc" -eq 0 ] || stack=1
+    exit "$stack"
     ;;
   stop)
     need_env

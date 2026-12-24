@@ -48,27 +48,30 @@ func TestADelayedStreamThatCaughtUpEndsItsAlertAndALaterDelayRaisesAgain(t *test
 	w := newWorld(t, nil)
 	ctx := context.Background()
 	w.sendLogs(node1, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil)))
+	w.in.stateOnce(ctx) // the first look at the backlog; the first look of a process also ends what an earlier one left open
+	ended := w.resolved(store.HubAlertIngestDelayed, "logs")
 	w.clk.add(11 * time.Minute)
 	w.in.stateOnce(ctx)
 	if w.db.states["logs"].State != "delayed" || w.raised(store.HubAlertIngestDelayed) != 1 {
 		t.Fatalf("state %+v, raised %d", w.db.states["logs"], w.raised(store.HubAlertIngestDelayed))
 	}
-	if n := w.resolved(store.HubAlertIngestDelayed, "logs"); n != 0 {
-		t.Fatalf("the alert of a stream that is delayed was ended %d times", n)
+	if n := w.resolved(store.HubAlertIngestDelayed, "logs"); n != ended {
+		t.Fatalf("the alert of a stream that is delayed was ended %d times", n-ended)
 	}
 	w.step(streamLogs)
 	w.in.stateOnce(ctx)
 	if st := w.db.states["logs"].State; st != "ok" {
 		t.Fatalf("state after the catch-up: %q", st)
 	}
-	if n := w.resolved(store.HubAlertIngestDelayed, "logs"); n != 1 {
-		t.Fatalf("the alert of a stream that caught up was ended %d times, want 1", n)
+	if n := w.resolved(store.HubAlertIngestDelayed, "logs"); n != ended+1 {
+		t.Fatalf("the alert of a stream that caught up was ended %d times, want 1", n-ended)
 	}
 	w.in.stateOnce(ctx)
-	if n := w.resolved(store.HubAlertIngestDelayed, "logs"); n != 1 {
-		t.Fatalf("a second look of a calm stream asked again: %d", n)
+	if n := w.resolved(store.HubAlertIngestDelayed, "logs"); n != ended+1 {
+		t.Fatalf("a second look of a calm stream asked again: %d", n-ended)
 	}
 	w.sendLogs(node1, w.logBatch(2, w.row(epA, ago(w, time.Minute), nil)))
+	w.in.stateOnce(ctx)
 	w.clk.add(11 * time.Minute)
 	w.in.stateOnce(ctx)
 	if w.db.states["logs"].State != "delayed" || w.raised(store.HubAlertIngestDelayed) != 2 {
@@ -180,6 +183,7 @@ func TestAnIngestWithNoResolverStillRunsItsStateLoop(t *testing.T) {
 	w := newWorld(t, func(c *Config) { c.Resolve = nil })
 	ctx := context.Background()
 	w.sendLogs(node1, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil)))
+	w.in.stateOnce(ctx)
 	w.clk.add(11 * time.Minute)
 	w.in.stateOnce(ctx)
 	w.step(streamLogs)

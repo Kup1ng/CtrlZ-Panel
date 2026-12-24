@@ -34,3 +34,30 @@ func TestComposeWorkerCarriesTheVariablesOfTheUpdateEngine(t *testing.T) {
 		}
 	}
 }
+
+// The worker runs the certificate issuer only when it is given acme_key, and the issuer needs the two intake public keys (newACME). The three secrets were
+// mounted before anything read them, so a file without the variables deploys a worker that issues nothing and says so in one line of its log. This holds the
+// variables to the secrets. The two host names are held too: without them the issuer would order the panel and admin certificates for the development names
+// while domain_settings names none. Mutations: a variable dropped from the worker, or one that names a secret the worker does not mount.
+func TestComposeWorkerCarriesTheVariablesOfTheCertificateIssuer(t *testing.T) {
+	services := loadCompose(t).Services
+	w, ok := services["worker"]
+	if !ok {
+		t.Fatal("no worker service")
+	}
+	for name, secret := range map[string]string{
+		"CTRLZ_ACME_KEY_FILE": "acme_key", "CTRLZ_WILDCARD_INTAKE_PUB_FILE": "wildcard_intake_pub", "CTRLZ_WEB_INTAKE_PUB_FILE": "web_intake_pub",
+	} {
+		if got := w.Environment[name]; got != "/run/secrets/"+secret {
+			t.Errorf("worker %s is %q, want /run/secrets/%s", name, got, secret)
+		}
+		if !slices.Contains(w.Secrets, secret) {
+			t.Errorf("worker %s names a secret the worker does not mount: %s", name, secret)
+		}
+	}
+	for _, name := range []string{"CTRLZ_PANEL_HOST", "CTRLZ_ADMIN_HOST"} {
+		if got, want := w.Environment[name], services["admin"].Environment[name]; got == "" || got != want {
+			t.Errorf("worker %s is %q, want the value the admin serves, %q", name, got, want)
+		}
+	}
+}

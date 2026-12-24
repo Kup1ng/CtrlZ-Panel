@@ -133,8 +133,9 @@ func (e *Env) AddAuthorized(ctx context.Context, st *store.Store, tenant uuid.UU
 // deleteRows is the body of every delete of authorized rows of one Endpoint, for the owner's routes and a DDNS host delete:
 // rule 1 (a row that holds the caller's address stays), rule 2 (the last row under Require stays, decided by the store
 // method) and the lock passwords of 3.3 when Require is on, since the devices that lose the access list then lose their
-// filtering. It runs inside Run, after Begin and the Endpoint's lock. field names an id of the request, or none.
-func deleteRows(tx store.Tx, g *Guard, endpoint uuid.UUID, ids []uuid.UUID, current netip.Addr, field func(i int) string, extra func() error) error {
+// filtering. It runs inside Run, after Begin and the Endpoint's lock. field names an id of the request, or none. handedOver is how
+// many rows of the request passed to another DDNS host instead of being deleted.
+func deleteRows(tx store.Tx, g *Guard, endpoint uuid.UUID, ids []uuid.UUID, handedOver int, current netip.Addr, field func(i int) string, extra func() error) error {
 	rows, err := tx.AuthorizedLock(endpoint, ids, current)
 	if err != nil {
 		return err
@@ -181,7 +182,10 @@ func deleteRows(tx store.Tx, g *Guard, endpoint uuid.UUID, ids []uuid.UUID, curr
 	if err != nil {
 		return err
 	}
-	if ep.RequireAuthorizedIPs && len(ids) > 0 {
+	// A row that was handed over counts like a deleted one. It stays only for as long as the other host resolves to it, and the worker
+	// removes it then with no password: without this, a second name pointed at the same address and then away would take the address
+	// out of a locked profile's Endpoint with no password at all (3.3: no user change reaches the worker unguarded).
+	if ep.RequireAuthorizedIPs && len(ids)+handedOver > 0 {
 		after[endpoint].Away = AwayAll
 	}
 	if err := g.Check(tx, before, after); err != nil {
@@ -212,7 +216,7 @@ func (e *Env) DeleteAuthorized(ctx context.Context, st *store.Store, tenant uuid
 		if len(found) != 1 {
 			return notFound()
 		}
-		return deleteRows(tx, g, endpoint, ids, current, func(i int) string { return fmt.Sprintf("/ids/%d", i) }, nil)
+		return deleteRows(tx, g, endpoint, ids, 0, current, func(i int) string { return fmt.Sprintf("/ids/%d", i) }, nil)
 	})
 }
 
@@ -360,6 +364,22 @@ func (e *Env) DeleteDDNSHost(ctx context.Context, st *store.Store, tenant uuid.U
 		} else if !ok {
 			return notFound()
 		}
+		// An address another host of the Endpoint also resolves to stays, as that host's: deleting one of two names of a router must not
+		// remove the router's address. The delete still needs the passwords it would need if the address left (deleteRows).
+		// With Dynamic DNS authorization off the worker never visits the Endpoint, so a row handed over would never be looked at again.
+		flags, ok, err := tx.DDNSFlags(endpoint)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return notFound()
+		}
+		handedOver := 0
+		if flags.Authorize {
+			if handedOver, err = tx.DDNSHandOver(endpoint, host, nil); err != nil {
+				return err
+			}
+		}
 		ids, err := tx.AuthorizedOfHost(endpoint, host)
 		if err != nil {
 			return err
@@ -398,6 +418,6 @@ func (e *Env) DeleteDDNSHost(ctx context.Context, st *store.Store, tenant uuid.U
 		}
 		// A host with no learned rows goes through the same path with no ids: nothing is turned away, nothing is marked, and the
 		// probe still reaches the check.
-		return deleteRows(tx, g, endpoint, ids, current, func(int) string { return "/id" }, removeHost)
+		return deleteRows(tx, g, endpoint, ids, handedOver, current, func(int) string { return "/id" }, removeHost)
 	})
 }

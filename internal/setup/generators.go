@@ -12,8 +12,9 @@ import (
 // SC 8a.8 live in the generators and nowhere else.
 //
 // The Apple profile is the registry's one member that is not here: it is built
-// by internal/mobileconfig from the same view. The Linux script and the in-panel
-// guide join in P7 (T-367, T-452).
+// by internal/mobileconfig from the same view. The in-panel guide (T-452) joins
+// in P7. The Linux script itself is a static file; its two entries here are the
+// setup codes it asks for (linux.go).
 type Generator struct {
 	ID       string
 	Platform string
@@ -28,6 +29,8 @@ func Generators() []Generator {
 		{ID: "chromium-policy", Platform: "chrome edge brave", Run: ChromiumPolicy},
 		{ID: "android-private-dns", Platform: "android", Run: AndroidPrivateDNS},
 		{ID: "address-list", Platform: "router apple-tv android-tv fire-tv samsung-tv", Run: AddressList},
+		{ID: "linux-dot", Platform: "linux", Run: LinuxDoTCode},
+		{ID: "linux-doh", Platform: "linux", Run: LinuxDoHCode},
 	}
 }
 

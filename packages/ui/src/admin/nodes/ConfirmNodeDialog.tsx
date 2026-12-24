@@ -2,6 +2,7 @@
 
 import {useConfirmEnrollment, useEnrollments, type NodeEnrollmentRow} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
+import {fieldErrors, hasCode} from "@ctrlz/api-client/errors.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, Checkbox, Description, FieldError, Input, Label, TextField, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
@@ -92,6 +93,9 @@ function ConfirmForm({row, onClose, onBusy, onDirty}: {row: NodeEnrollmentRow; o
   useReportDirty(typed.trim() !== "" || compared || typedName !== null, onDirty);
 
   const check = checkFingerprint(typed, row.key_fingerprint);
+  // The record came from a proxy address (p4-nodes 4.2a item 7): the general "address refused" line would send the admin to the four
+  // addresses, which are right. No field of this dialog is named, so the failure is the form's own and is worded here.
+  const fromProxy = hasCode(form.formError, "address_refused") && fieldErrors(form.formError)["enrolled_from"] !== undefined;
   const trimmed = cleanName(name);
   const ready = check === "match" && compared && trimmed !== "" && nameLength(trimmed) <= NAME_MAX;
 
@@ -187,7 +191,7 @@ function ConfirmForm({row, onClose, onBusy, onDirty}: {row: NodeEnrollmentRow; o
         <FieldError>{t("enrol.confirm.nameRequired")}</FieldError>
       </TextField>
 
-      <FormError error={form.formError} onRetry={() => keepFocus(() => submit())} />
+      <FormError error={form.formError} {...(fromProxy ? {message: t("enrol.confirm.fromProxy")} : {})} onRetry={() => keepFocus(() => submit())} />
       <OfflineNotice />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button variant="tertiary" isDisabled={pending} onPress={onClose}>

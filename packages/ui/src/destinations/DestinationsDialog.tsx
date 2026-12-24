@@ -232,6 +232,9 @@ export function DestinationsFields({draft, onChange, source, subject}: Destinati
                 </ul>
               )}
             </RadioGroup>
+            <p className="text-muted text-xs" data-testid="destinations-down-help">
+              {t("destinations.downHelp")}
+            </p>
           </>
         )
       ) : (

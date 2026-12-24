@@ -25,7 +25,35 @@ When you choose a destination for Redirect you can pick:
 
 ## Where to set it \{#where-to-set-it\}
 
-Redirect is an action like the others. You can give it to a service, to a rule, to a folder of rules, or to the Default Rule in the Options of the Profile. The first time you choose Redirect, the panel explains it once. If the destination you chose is not available at the moment, the name is let through as Bypass until it is.
+Redirect is an action like the others. You can give it to a service, to a rule, to a folder of rules, or to the Default Rule in the Options of the Profile. The first time you choose Redirect, the panel explains it once. A destination that is no longer offered to your Profile, for example one that was removed, is let through as Bypass until you choose another. A location that is still offered but down is a different case.
+
+## When a location is down \{#when-a-location-is-down\}
+
+A location can be down for a while. A name that you redirect through it is then not opened directly, so the site does not see your own address.
+
+- With **Auto** or **Random**, another working location is used first.
+- With one location, the other node of the pair is used when it can serve the site.
+- When neither is possible, the site does not open until the location is back, and the visitor gets a temporary page that says the site is temporarily unavailable and is not blocked.
+
+If the **Default Rule** redirects through the location, every site that only the Default Rule decides is closed meanwhile. Names of Iranian sites, names that a rule, folder or service of yours sends another way, and this panel still open, and some phones say that there is no internet. A **Geo Rule** behaves the same way for everything it matches.
+
+The **Domain test** shows such a name as **Location down**. The activity log shows it as Redirected, because it does not record whether the location was up.
+
+## What a visitor sees \{#what-a-visitor-sees\}
+
+This is true of the temporary page, and of your branded block page for a blocked name.
+
+| The visit | Without the root certificate | With the root certificate installed |
+|---|---|---|
+| An http address | The page | The page |
+| An https address in a browser | A certificate warning or a connection error, not the page | The page |
+| An https address in most Android apps, and in apps that accept only their own certificate | A connection error | A connection error |
+
+So without the certificate an https site is simply closed for a redirected name whose location is down. To see the page on https too, install [the root certificate](/docs/certificate) from **Root certificate** in the Options of your Profile.
+
+<Note>
+  Where another account shares your public address, a device can get a certificate warning instead of the page, even with your certificate installed.
+</Note>
 
 ## What it is not \{#what-it-is-not\}
 

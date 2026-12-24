@@ -82,8 +82,16 @@ describe.each(["fa", "en"] as const)("KpiRow, %s", (lang) => {
     }
     expect(screen.getByTestId("kpi-blocked").textContent).toContain(lang === "fa" ? "کاهش" : "Down");
     expect(screen.getByTestId("kpi-bypassed").textContent).toContain(lang === "fa" ? "افزایش" : "Up");
-    // No previous figure: no chip, and the sentence says so.
-    expect(screen.getByTestId("kpi-redirected").textContent).toContain(messages[lang].kpi.change.none);
+    // No earlier period: no chip, and the sentence says so where everyone reads it.
+    const incomplete = within(screen.getByTestId("kpi-redirected")).getByTestId("kpi-incomplete");
+    expect(incomplete.textContent).toBe(messages[lang].kpi.change.incomplete);
+    expect(incomplete.className).not.toContain("sr-only");
+  });
+
+  it("says no data, and not incomplete, for a whole earlier period with nothing in it", () => {
+    render(wrap(lang, <KpiRow tiles={[{id: "all", value: 3, previous: 0}]} />));
+    expect(screen.getByTestId("kpi-all").textContent).toContain(messages[lang].kpi.change.none);
+    expect(screen.queryByTestId("kpi-incomplete")).toBeNull();
   });
 
   it("shows the refused line on All queries only, and only above 0", () => {

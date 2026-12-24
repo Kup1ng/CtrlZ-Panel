@@ -783,6 +783,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "راه‌اندازی خودکار",
+        "id": "automatic-setup"
+      },
+      {
+        "depth": 2,
         "text": "گام‌ها",
         "id": "steps"
       },
@@ -805,6 +810,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Before you start",
         "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Automatic setup",
+        "id": "automatic-setup"
       },
       {
         "depth": 2,
@@ -3168,6 +3178,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "وقتی یک لوکیشن قطع است",
+        "id": "when-a-location-is-down"
+      },
+      {
+        "depth": 2,
+        "text": "بازدیدکننده چه می‌بیند",
+        "id": "what-a-visitor-sees"
+      },
+      {
+        "depth": 2,
         "text": "چه چیزی نیست",
         "id": "what-it-is-not"
       }
@@ -3190,6 +3210,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Where to set it",
         "id": "where-to-set-it"
+      },
+      {
+        "depth": 2,
+        "text": "When a location is down",
+        "id": "when-a-location-is-down"
+      },
+      {
+        "depth": 2,
+        "text": "What a visitor sees",
+        "id": "what-a-visitor-sees"
       },
       {
         "depth": 2,
@@ -3653,6 +3683,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "پیش از باز کردن نشانی ادمین",
+        "id": "before-sign-in"
+      },
+      {
+        "depth": 2,
         "text": "اولین ورود",
         "id": "first-sign-in"
       },
@@ -3675,6 +3710,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Make the first admin",
         "id": "bootstrap"
+      },
+      {
+        "depth": 2,
+        "text": "Before you open the admin address",
+        "id": "before-sign-in"
       },
       {
         "depth": 2,
@@ -3788,6 +3828,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "اگر میزبان از نشانی دیگری وصل شود",
+        "id": "other-address"
+      },
+      {
+        "depth": 2,
         "text": "تایید و تصویب",
         "id": "confirm"
       },
@@ -3825,6 +3870,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Make the install command",
         "id": "command"
+      },
+      {
+        "depth": 2,
+        "text": "If the host calls from another address",
+        "id": "other-address"
       },
       {
         "depth": 2,
@@ -3933,6 +3983,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "صدور خودکار",
+        "id": "automatic"
+      },
+      {
+        "depth": 2,
         "text": "مرجع‌های خصوصی",
         "id": "private-ca"
       },
@@ -3970,6 +4025,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "What you can do",
         "id": "actions"
+      },
+      {
+        "depth": 2,
+        "text": "Automatic issuing",
+        "id": "automatic"
       },
       {
         "depth": 2,
@@ -4088,6 +4148,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "نسخهٔ بیرون از سرور",
+        "id": "offsite"
+      },
+      {
+        "depth": 2,
         "text": "اجراها",
         "id": "runs"
       },
@@ -4135,6 +4200,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Start the backups",
         "id": "init"
+      },
+      {
+        "depth": 2,
+        "text": "The off-site copy",
+        "id": "offsite"
       },
       {
         "depth": 2,
@@ -4188,6 +4258,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "نقطهٔ زمانی بدون پایگاه دادهٔ سالم",
+        "id": "two-steps"
+      },
+      {
+        "depth": 2,
         "text": "چه چیزی بازیابی نمی‌شود",
         "id": "facts"
       },
@@ -4205,6 +4280,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "بازیابی یک حساب",
         "id": "tenant"
+      },
+      {
+        "depth": 2,
+        "text": "تمرین بازیابی",
+        "id": "rehearse"
       }
     ]
   },
@@ -4238,6 +4318,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "A point in time without a working database",
+        "id": "two-steps"
+      },
+      {
+        "depth": 2,
         "text": "What a restore does not bring back",
         "id": "facts"
       },
@@ -4255,6 +4340,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Restore one account",
         "id": "tenant"
+      },
+      {
+        "depth": 2,
+        "text": "Rehearse a restore",
+        "id": "rehearse"
       }
     ]
   },

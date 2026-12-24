@@ -45,7 +45,7 @@
       },
       "certificate": {
         "title": "Block page certificate",
-        "text": "Install the certificate so blocked HTTPS sites show your block page."
+        "text": "Install the certificate so HTTPS sites can show your block page, and the page that says a location is down."
       }
     }
   },
@@ -254,7 +254,7 @@
       "job_running": "A large job of the account is still running.",
       "unblock_state": "The unblock request was already answered or dismissed.",
       "asset_limit": "The account holds the most uploaded images that it may.",
-      "not_ready": "The thing is not made yet, such as the block page root certificate a few seconds after saving a page.",
+      "not_ready": "The thing is not made yet, such as the root certificate a few seconds after it is first needed: for a block page, for a Redirect through a location, or when the certificate section is opened.",
       "setup_unavailable": "Setup for the Endpoint is not ready: the administrator has to set the domain and the addresses.",
       "too_large": "The request is larger than the operation accepts.",
       "validation_failed": "A value is not valid. The <tech>{fields}</tech> list says which, with a code each.",

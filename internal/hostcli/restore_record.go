@@ -3,6 +3,8 @@ package hostcli
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,6 +52,29 @@ func recordRestoreFailure(ctx context.Context, e Env, cfg restore.Config, be *ba
 	}
 	if err := be.RecordRestoreFailure(ctx, step, started, runErr); err != nil {
 		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: the ops record of the failure waits in pending/ until the admin container is up")
+	}
+}
+
+// shareRestoredRepo gives the server's repository to the pull account again (9.5). A restore that found no repository (the operator moved a
+// doubtful one aside, then `--repo COPY`) makes a new one that is root's alone, and only `backup init` and `backup allow-pull` share a
+// repository. It acts only where the off-site copy was set up on this server, which its authorized_keys says: a rebuilt server has no
+// account until `backup allow-pull` makes one. It only looks the group up and never touches the account: one that the operator
+// disabled must not work again after a restore (BACKUPFIX-S4-1). A failure is told and does not fail the restore.
+func shareRestoredRepo(ctx context.Context, e Env, repo string) {
+	d := e.backupDeps()
+	home := d.PullHome
+	if home == "" {
+		home = backup.DefaultPullHome
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".ssh", "authorized_keys")); err != nil {
+		return
+	}
+	gid, err := d.PullGroup(ctx)
+	if err == nil {
+		err = backup.ShareRepo(repo, gid)
+	}
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: the off-site pull account may not be able to read the repository (%v): run `backup allow-pull` again\n", err)
 	}
 }
 

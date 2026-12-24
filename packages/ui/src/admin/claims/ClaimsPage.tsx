@@ -2,6 +2,7 @@
 
 import {
   SUSPEND_BATCH_MAX,
+  useDeleteRange,
   useIpClaims,
   useLiftClaim,
   useSuspendClaims,
@@ -24,7 +25,7 @@ import {stripInvisible} from "../../forms/invisible.ts";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {gridState, PagedGrid} from "../shared/PagedGrid.tsx";
 import {ReasonAction} from "../shared/ReasonAction.tsx";
-import {canLift, canSuspend, outcomeCounts, toggleSelected} from "./claimParts.ts";
+import {canDeleteRange, canLift, canSuspend, outcomeCounts, toggleSelected} from "./claimParts.ts";
 
 // p7-admin-ops 6: the claims of every account, and the suspended ones. No claim waits for an approval (D82), so there is no Waiting view and no Approve. A suspension is one
 // transaction for each claim, so the answer says which were suspended; a lift ends the suspension and the tenant proves the address again with the Endpoint link, never `active`.
@@ -35,7 +36,7 @@ type Tab = (typeof TABS)[number];
 const tabOf = (value: string | null): Tab => (value === "suspended" ? value : "all");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Act = {kind: "lift"; claim: AdminIpClaim} | {kind: "suspend"};
+type Act = {kind: "lift"; claim: AdminIpClaim} | {kind: "delete"; claim: AdminIpClaim} | {kind: "suspend"};
 
 const keyOf = (c: Pick<AdminIpClaim, "tenant_id" | "id">) => `${c.tenant_id}:${c.id}`;
 
@@ -141,6 +142,12 @@ export function ClaimsPage() {
                 {t("claims.lift.action")}
               </Button>
             ) : null}
+            {canDeleteRange(c) ? (
+              <Button size="sm" variant="danger-soft" aria-label={t("claims.delete.row", {cidr: c.cidr})} onPress={() => setAct({kind: "delete", claim: c})} data-testid={`claim-delete-${c.id}`}>
+                <Icon name="trash" className="size-4" />
+                {t("claims.delete.action")}
+              </Button>
+            ) : null}
           </span>
         ),
       },
@@ -223,6 +230,7 @@ function ClaimDialog({act, selected, onClose, onSuspended}: {act: Act; selected:
   const t = useTranslations("p7");
   const lift = useLiftClaim();
   const suspend = useSuspendClaims();
+  const remove = useDeleteRange();
 
   if (act.kind === "suspend") {
     return (
@@ -243,6 +251,21 @@ function ClaimDialog({act, selected, onClose, onSuspended}: {act: Act; selected:
     );
   }
   const {claim} = act;
+  if (act.kind === "delete") {
+    return (
+      <ReasonAction
+        onClose={onClose}
+        status="danger"
+        icon={<Icon name="trash" className="size-5" />}
+        title={t("claims.delete.title")}
+        confirmLabel={t("claims.delete.confirm")}
+        testId="claim-delete-confirm"
+        run={(value) => remove.mutateAsync({...value, tenantId: claim.tenant_id, claimId: claim.id})}
+      >
+        <p className="text-sm">{t.rich("claims.delete.text", {cidr: claim.cidr, phone: claim.tenant_phone_e164, tech: (chunks) => <Tech>{chunks}</Tech>})}</p>
+      </ReasonAction>
+    );
+  }
   return (
     <ReasonAction
       onClose={onClose}

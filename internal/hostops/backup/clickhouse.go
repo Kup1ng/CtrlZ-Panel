@@ -98,24 +98,23 @@ func (e *Env) CHRun(ctx context.Context) (CHReport, error) {
 		n++
 		obj = setName(catalog.KindClickHouse, start, n)
 	}
-	size, res, err := e.putCHCopy(name, "clickhouse/"+obj, rc)
+	size, res, err := e.stageCHCopy(name, "clickhouse/"+obj, rc)
 	if err != nil {
 		return rep, err
 	}
+	defer res.discard() // see BaseRun
 	rep.Plain = size
-	reached := false // see BaseRun
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
 			return err
 		}
-		reached = true
+		if err := res.publish(); err != nil {
+			return err
+		}
 		return appendOrDrop(tx, catalog.Line{Kind: catalog.KindClickHouse, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256, SysID: sys, Rcpt: rc.Hash})
 	})
 	if err != nil {
-		if !reached { // see BaseRun and appendOrDrop
-			_ = os.Remove(filepath.Join(e.Paths.Repo, "clickhouse", obj)) // no line: not an object
-		}
 		return rep, err
 	}
 	rep.Object, rep.Size = obj, res.CipherSize
@@ -195,45 +194,45 @@ func (s ScriptCH) Backup(ctx context.Context, name string) error {
 	return nil
 }
 
-// putCHCopy encrypts the plain copy `name` of the disk `backups` into the repository at rel. That directory belongs to the clickhouse
+// stageCHCopy encrypts the plain copy `name` of the disk `backups` for the repository object rel, under a temporary name. That directory belongs to the clickhouse
 // container, which the SQL users of the panel can reach, so the copy is treated as hostile input the way the pull's ack file is: it is
 // opened through a root on its directory (a link that leaves the directory is refused), opened without waiting (a FIFO does not hang the
 // run under the host lock), looked at on the descriptor (a regular file), read for exactly the size it had, and looked at again after
 // (a file that kept growing is refused). Without this, a swapped name could put kek_root or /etc/shadow into an object that is pulled off
 // site.
-func (e *Env) putCHCopy(name, rel string, rc *seal.Recipients) (int64, seal.Result, error) {
+func (e *Env) stageCHCopy(name, rel string, rc *seal.Recipients) (int64, *stagedObject, error) {
 	root, err := os.OpenRoot(e.Paths.CHBackups)
 	if err != nil {
-		return 0, seal.Result{}, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
+		return 0, nil, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
 	}
 	defer root.Close()
 	f, err := root.OpenFile(name, os.O_RDONLY|untrustedOpenFlags, 0)
 	if err != nil {
-		return 0, seal.Result{}, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
+		return 0, nil, fmt.Errorf("backup: the BACKUP left no copy on the disk: %w", err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return 0, seal.Result{}, err
+		return 0, nil, err
 	}
 	if !st.Mode().IsRegular() || st.Size() == 0 {
-		return 0, seal.Result{}, errors.New("backup: the copy on the disk is not a plain file or is empty")
+		return 0, nil, errors.New("backup: the copy on the disk is not a plain file or is empty")
 	}
 	named, err := root.Lstat(name)
 	if err != nil {
-		return 0, seal.Result{}, err
+		return 0, nil, err
 	}
 	if !named.Mode().IsRegular() || !os.SameFile(st, named) {
-		return 0, seal.Result{}, errors.New("backup: the copy on the disk is not the regular file at its name")
+		return 0, nil, errors.New("backup: the copy on the disk is not the regular file at its name")
 	}
-	res, err := e.putObject(rel, io.LimitReader(f, st.Size()), rc)
+	res, err := e.stageObject(rel, io.LimitReader(f, st.Size()), rc)
 	if err != nil {
-		return 0, seal.Result{}, err
+		return 0, nil, err
 	}
 	after, aerr := f.Stat()
 	if aerr != nil || res.PlainSize != st.Size() || after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
-		_ = os.Remove(filepath.Join(e.Paths.Repo, filepath.FromSlash(rel)))
-		return 0, seal.Result{}, errors.New("backup: the copy on the disk changed while it was read")
+		res.discard()
+		return 0, nil, errors.New("backup: the copy on the disk changed while it was read")
 	}
 	return st.Size(), res, nil
 }

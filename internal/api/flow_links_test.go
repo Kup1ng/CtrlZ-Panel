@@ -742,3 +742,34 @@ func TestShareListShowsTheLiveLinkAmongSpentOnes(t *testing.T) {
 	a.do("DELETE", path+"/"+list.Links[0].ID.String(), nil).want(204, "")
 	r.open(valueOf(t, live.URL)).want(404, "not_found")
 }
+
+// What the built file says it is follows the client that was asked for (T-247, T-402): the identifiers, the host and the file name of a client's
+// profile are the client's, and the Endpoint's own asked right after it are the Endpoint's again. Catches: a profile built for another client than
+// the request names, and identifiers that do not tell the two apart, so one profile would replace the other on the device.
+func TestAppleProfileIdentifiersFollowTheClientAskedFor(t *testing.T) {
+	r := newLinkRig(t)
+	for _, client := range []string{"kid", "", "kid"} {
+		params := map[string]any{"protocol": "doh"}
+		id, file, host := "com.ctrlz.dns."+r.ep.ID.String(), "ctrlz-dns.mobileconfig", r.ep.ResolverID+"."+linkZone
+		if client != "" {
+			params["client"] = client
+			id, file, host = id+".c."+client, "ctrlz-dns-"+client+".mobileconfig", r.ep.ResolverID+"-"+client+"."+linkZone
+		}
+		var link pLinkURL
+		r.apple(params).want(201, "").json(&link)
+		r.f.ck.add(2 * time.Second)
+		dl := r.download(valueOf(t, link.URL)).want(200, "")
+		body := string(dl.Body)
+		for _, want := range []string{"<string>" + id + "</string>", "<string>" + id + ".dns</string>", host} {
+			if !strings.Contains(body, want) {
+				t.Errorf("client %q: the profile does not hold %q", client, want)
+			}
+		}
+		if client == "" && strings.Contains(body, ".c.kid") {
+			t.Error("the Endpoint's own profile carries the identifiers of a client")
+		}
+		if got := dl.H.Get("Content-Disposition"); got != `attachment; filename="`+file+`"` {
+			t.Errorf("client %q: Content-Disposition %q", client, got)
+		}
+	}
+}

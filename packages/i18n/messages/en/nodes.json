@@ -301,7 +301,7 @@
       "steps": {
         "replace": "Replace the node in its pair with a node that already exists, and leave it running in no pair while its clients move.",
         "parent": "Remove the node's NS record and its address from the parent zone at the registrar.",
-        "remove": "When every node has reached the configuration entry of the pair change, remove the node here and stop its host at once. A removed node would go on answering with its last policy.",
+        "remove": "When every node has reached the configuration entry of the pair change, remove the node here and stop its host at once. A removed node would go on answering with its last policy. If it is leaving for good and may have lost statistics in the last 35 days, revoke it first: otherwise its lost-data marks take the comparison with the period before from every account, and after the removal nothing clears them. Revoking cannot be undone, and it deletes the addresses its secure DNS reports added and the automatic clients nobody edited.",
         "giveBack": "Give each address back to the provider only after its date in the list on the Nodes page."
       }
     },
@@ -456,7 +456,7 @@
         "label": "Remove",
         "row": "Remove {name}",
         "title": "Remove {name}?",
-        "text": "The row is deleted. Its two addresses go on the list on the Nodes page, each with the date it can go back to the provider.",
+        "text": "The row is deleted. Its two addresses go on the list on the Nodes page, each with the date it can go back to the provider. If the node may have lost statistics in the last 35 days, revoke it first: after the removal its lost-data marks stay and take the comparison with the period before from every account.",
         "confirm": "Remove the node",
         "done": "The node is removed.",
         "conditionsTitle": "Before a node can be removed",
@@ -490,7 +490,9 @@
       "freeAdvertised": "Free advertised address",
       "bindFree": "Free bind address",
       "freeBoth": "Give both free addresses, or leave both empty.",
-      "freeHint": "The free pair is both or neither. Leave both empty to remove it; its old advertised address is given up."
+      "freeHint": "The free pair is both or neither. Leave both empty to remove it; its old advertised address is given up.",
+      "panelSource": "Source address toward the panel",
+      "panelSourceNote": "The panel also opens TCP 9443, TCP 4460 and UDP 123 to this address, because the node reached the panel from it when it was enrolled. It cannot be changed yet. Revoking the node closes it."
     },
     "settings": {
       "title": "Name and proxy",
@@ -687,8 +689,8 @@
     "form": {
       "title": "New enrolment",
       "text": "Give the new host's addresses. The command this makes works once and for 15 minutes.",
-      "bound": "Only from this address",
-      "boundHint": "Optional. The host's own public address: the enrolment is refused from any other source.",
+      "bound": "IP address of the node",
+      "boundHint": "Port 9443 of the panel opens for this address only, so enter the address the server reaches the internet with, shown in your provider's panel (a private one only when the server reaches the panel over a private path, such as the same private network or a VPN).",
       "dnsBind": "DNS bind address",
       "dnsAdvertised": "DNS advertised address",
       "proxyBind": "Proxy bind address",
@@ -706,7 +708,8 @@
       "freeTitle": "Free DNS address (optional)",
       "freeText": "A third pair of addresses for free DNS, apart from the DNS address, so a claim never reaches a free user. Give both or neither; a node with none serves no free DNS.",
       "freeBind": "Free bind address",
-      "freeAdvertised": "Free advertised address"
+      "freeAdvertised": "Free advertised address",
+      "known": "Enrolling a server again? Use its address:"
     },
     "result": {
       "title": "Install command",
@@ -750,7 +753,12 @@
       "open": "Open the node",
       "openRow": "Open the node of {host}",
       "unnamed": "An unnamed host",
-      "free": "Free"
+      "free": "Free",
+      "portOpen": "Port 9443 is open for <tech>{ip}</tech>",
+      "portClosed": "Port 9443 is open for no address",
+      "refused": "Refused a call from <tech>{ip}</tech>",
+      "change": "Change address",
+      "changeRow": "Change address: enrolment made {when}"
     },
     "reject": {
       "title": "Reject this enrolment?",
@@ -784,11 +792,31 @@
       "nameHint": "Shown in the panel. Up to 64 characters.",
       "nameRequired": "Enter a name.",
       "submit": "Confirm the node",
-      "done": "The node is confirmed. It waits for approval on its page."
+      "done": "The node is confirmed. It waits for approval on its page.",
+      "fromProxy": "This server called from a proxy address of a node, and port 9443 never opens for one, so it cannot be confirmed. Make the server call the panel from its DNS address, then reject this enrolment and enrol it again."
     },
     "pendingBanner": {
       "title": "{count, plural, one {A host is waiting for your confirmation} other {# hosts are waiting for your confirmation}}",
       "open": "Open the enrolments"
+    },
+    "refused": {
+      "title": "The node called from another address",
+      "text": "It called from <tech>{from}</tech>, but port 9443 is open for <tech>{bound}</tech>. Allow it only if that address belongs to your new server.",
+      "textNone": "It called from <tech>{from}</tech>, and port 9443 is open for no address. Allow it only if that address belongs to your new server.",
+      "made": "Enrolment made {when}",
+      "allow": "Allow this address",
+      "allowRow": "Allow this address: {ip}"
+    },
+    "source": {
+      "allowTitle": "Allow this address?",
+      "changeTitle": "Change the address of the node",
+      "from": "This enrolment's token was used from <tech>{ip}</tech>.",
+      "text": "Port 9443 of the panel opens for this one address and closes for the old one. The command you copied and its time do not change.",
+      "doneTitle": "The address is changed",
+      "doneText": "Port 9443 now opens for <tech>{ip}</tech> only. Wait about 15 seconds, then run the same command on the server again.",
+      "closed": "This enrolment is not waiting for a server any more, so its address cannot be changed.",
+      "only": "Allow it only if that address belongs to your new server.",
+      "later": "Since you opened this, a call also came from <tech>{ip}</tech>. The address in the field was not changed."
     }
   },
   "pair": {
@@ -1148,7 +1176,8 @@
         "changed": "Saved",
         "deleted": "Deleted",
         "copied": "Copied {count} to the other node",
-        "locationRemoved": "The location is gone from this node, and the other node of its pair still has it: profiles that use it act as Bypass until it is back."
+        "locationRemoved": "The location is gone from this node, and the other node of its pair still has it: profiles that use it act as Bypass until it is back.",
+        "resolverUsesLocation": "This node's own resolver goes out through the location you took away. Those upstreams fail until it is back or you change the Resolver settings."
       }
     },
     "import": {
@@ -1241,6 +1270,8 @@
     },
     "removal": {
       "warning": "{count, plural, =0 {No profile targets this location.} one {# profile targets this location and will act as Bypass until it is back.} other {# profiles target this location and will act as Bypass until it is back.}} The other node of the pair has it now, and the pair stops sharing it as soon as this is done.",
+      "resolver": "This node's own resolver goes out through this location. Its upstreams that use it will fail until the location is back or you change the Resolver settings. In upstream mode, if no other upstream is left, names that are not cached stop resolving for every user of this node; in hybrid mode the node resolves them itself, from its own address.",
+      "resolverTitle": "The node's resolver goes out through this location",
       "switchTitle": "Turn off {tag}?",
       "switchConfirm": "Turn off",
       "editTitle": "This takes the location from its pair",

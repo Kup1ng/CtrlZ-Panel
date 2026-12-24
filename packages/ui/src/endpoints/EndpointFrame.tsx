@@ -17,6 +17,7 @@ import {profileHref} from "../profiles/profileRoutes.ts";
 import {FrameTabs} from "../screens/FrameTabs.tsx";
 import {NotFoundView} from "../shell/NotFoundView.tsx";
 import {PageHeader} from "../shell/PageHeader.tsx";
+import {AppleStaleMark} from "./AppleStaleMark.tsx";
 import {EndpointDialogs} from "./EndpointDialogs.tsx";
 import {EndpointFrameContext, type EndpointFrameValue} from "./EndpointFrameContext.tsx";
 import {endpointHref, endpointTabOf, ENDPOINT_TABS} from "./endpointRoutes.ts";
@@ -99,6 +100,7 @@ function EndpointFrameBody({endpoint, children}: {endpoint: Endpoint; children: 
             </Button>
           </>
         )}
+        {endpoint.apple_profile_stale ? <AppleStaleMark endpointName={endpoint.name} onPress={() => open("configure")} /> : null}
         <Button size="sm" variant="outline" aria-label={t("frame.editAria", {name: endpoint.name})} onPress={() => open("edit")}>
           <Icon name="edit" className="size-4" />
           {t("frame.edit")}

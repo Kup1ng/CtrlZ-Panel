@@ -115,7 +115,7 @@
       "v6": "IPv6 address",
       "v4Example": "203.0.113.7",
       "invalidV4": "The IPv4 address is not valid.",
-      "invalidV6": "The IPv6 address is not valid.",
+      "invalidV6": "The IPv6 address is not valid. An IPv4 address, also one written as ::ffff:…, goes in the IPv4 field.",
       "needOne": "Write at least one of the two addresses."
     },
     "ecs": {
@@ -139,6 +139,8 @@
     },
     "defaultRule": {
       "flag": "Redirects to {where}",
+      "downOne": "If {where} is down, every site that only the Default Rule decides is closed until it is back, and the visitor gets a temporary page. Iranian sites and this panel still open.",
+      "downAny": "If no location is up, every site that only the Default Rule decides is closed until one is back, and the visitor gets a temporary page. Iranian sites and this panel still open.",
       "d42Title": "Names of Iranian sites keep their state",
       "d42Text": "A proxy is never used for Iranian names. When a service or rule does not decide such a name, it is let through, whatever you choose here.",
       "changeTitle": "This changes where every undecided name goes",
@@ -294,7 +296,7 @@
       "title": "Block page",
       "notice": {
         "title": "HTTPS needs your certificate",
-        "text": "Without the root certificate installed on a device, a blocked HTTPS site shows a certificate error and not this page. A blocked http:// site shows the page as it is."
+        "text": "Without the root certificate installed on a device, a blocked HTTPS site shows a certificate error and not this page. A blocked http:// site shows the page as it is. The certificate is under Root certificate, below the options."
       },
       "logo": {
         "label": "Logo",
@@ -352,7 +354,10 @@
     },
     "blockRoot": {
       "title": "Root certificate",
-      "text": "Install it on each device that should see your block page over HTTPS. It belongs to your account only. Ctrl Z uses it for one thing, to show your block page for the names you block. Remove it if you stop using Branded or if Ctrl Z asks you to.",
+      "reason": "With it, a device can also show our pages on HTTPS sites: your block page, and the page that says a location is down.",
+      "without": "Without it, an HTTPS site shows a certificate warning or a connection error instead of the page. Many apps, on Android above all, show a connection error even with it.",
+      "visitor": "What a visitor sees",
+      "text": "Install it on each device that should see these pages over HTTPS. It belongs to your account only. Ctrl Z uses it only to show them: for names you block, and for redirected names while their location is down. Remove it if you no longer want these pages or if Ctrl Z asks you to.",
       "fingerprint": "SHA-256 fingerprint",
       "validUntil": "Valid until {date}",
       "downloads": "Download for",
@@ -362,7 +367,7 @@
       "guide": "How to install it",
       "warn": "Install it only from this page. A certificate from anywhere else may not be yours.",
       "preparing": "The certificate is being prepared",
-      "preparingText": "It is made a few seconds after the first page is saved. This page looks again by itself.",
+      "preparingText": "It is made a few seconds after you open this section. This page looks again by itself.",
       "loadFailed": "The certificate could not be read."
     }
   },
@@ -386,6 +391,8 @@
     "asnNote": "This rule is about a network number.",
     "action": "Action",
     "needDestination": "Choose where Redirect sends it.",
+    "geoDownOne": "If {where} is down, every site this Geo Rule matches is closed until it is back, and the visitor gets a temporary page. Iranian sites still open.",
+    "geoDownAny": "If no location is up, every site this Geo Rule matches is closed until one is back, and the visitor gets a temporary page. Iranian sites still open.",
     "expiry": "Expiry",
     "folder": "Folder",
     "folderLabel": "Folder of {name}",
@@ -583,9 +590,9 @@
     "chooseNew": "Choose the file the new folder is made from"
   },
   "certGuide": {
-    "title": "Install the block page certificate",
-    "subtitle": "Only needed for blocked HTTPS sites. Without it the browser shows a certificate error instead of your block page.",
-    "intro": "Download the certificate from Profile Options, under Block Response, in the Branded section. Install it only from there: it is yours alone, and one from anywhere else may not be.",
+    "title": "Install the root certificate",
+    "subtitle": "For HTTPS sites. Without it the browser shows a certificate warning or a connection error instead of your block page, or instead of the page that says a location is down.",
+    "intro": "Download the certificate from Profile Options, under Root certificate. Install it only from there: it is yours alone, and one from anywhere else may not be.",
     "tabsLabel": "System",
     "stepsTitle": "Steps",
     "removeTitle": "How to remove it",

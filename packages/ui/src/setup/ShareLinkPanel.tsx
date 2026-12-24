@@ -2,6 +2,7 @@
 
 import {Button} from "@heroui/react";
 import {Segment} from "@heroui-pro/react";
+import {exceededCap} from "@ctrlz/api-client/hooks/limits.ts";
 import {isShareLive, useCreateShareLink, useRevokeShareLink, useShareLinks} from "@ctrlz/api-client/hooks/setup.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -12,7 +13,6 @@ import {TechCopyRow} from "../data/TechCopyRow.tsx";
 import {useLockDialogWhile} from "../dialog/DialogLock.tsx";
 import {CapacityNotice} from "../feedback/CapacityNotice.tsx";
 import {FormError} from "../forms/FormError.tsx";
-import {ClientPicker} from "./ClientPicker.tsx";
 import {SecretCopyNote} from "./SecretCopyNote.tsx";
 import {useReportSecretHold} from "./SecretHold.tsx";
 import {SetupQr} from "./SetupQr.tsx";
@@ -26,8 +26,11 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 // a cache, not storage), and goes with the dialog. The list under it holds no value, only when each link ends and how often it was
 // used, which is all the API gives back later.
 //
-// Because the URL cannot be had again, the form is locked while a link is shown and while one is being made: a change of the client or the
-// lifetime would otherwise hide the only copy of a link that stays live and counts toward the cap, or show a link under a client it was not
+// Whom the link is for is the client of the dialog's picker, never a picker of its own: the title names that client, and the page the link opens
+// builds that client's profile (T-402).
+//
+// Because the URL cannot be had again, the form is locked while a link is shown and while one is being made (the dialog holds its picker too): a
+// change of the client or the lifetime would otherwise hide the only copy of a link that stays live and counts toward the cap, or show a link under a client it was not
 // made for. "Make another link" is the deliberate way to a new one. The dialog is held open while the create runs (wp9-r1-2), since its answer
 // is a one-time secret, and a link that is revoked from the list below is taken off the screen with it. The Back button of the flow is held too
 // (SecretHold.tsx), and asks before it drops a link that is shown.
@@ -38,10 +41,9 @@ const TTLS = [
   {id: "168", hours: 168},
 ] as const;
 
-export function ShareLinkPanel({endpointId, endpointName, initialClient = ""}: {endpointId: string; endpointName: string; initialClient?: string}) {
+export function ShareLinkPanel({endpointId, endpointName, client = ""}: {endpointId: string; endpointName: string; client?: string}) {
   const t = useTranslations("setup");
   const format = useAppFormat();
-  const [client, setClient] = useState(initialClient);
   const [ttl, setTtl] = useState<string>("24");
   const [created, setCreated] = useState<{url: string; expiresAt: string; id: string; key: string} | null>(null);
   const create = useCreateShareLink();
@@ -75,7 +77,6 @@ export function ShareLinkPanel({endpointId, endpointName, initialClient = ""}: {
   return (
     <div className="flex flex-col gap-4" data-testid="share-link-panel">
       <p className="text-muted text-sm">{t("link.intro")}</p>
-      <ClientPicker endpointId={endpointId} value={client} onChange={setClient} label={t("link.client")} isDisabled={locked} />
       <div className="flex flex-col gap-1">
         <span className="text-sm font-medium">{t("link.lifetime")}</span>
         <Segment aria-label={t("link.lifetime")} selectedKey={ttl} onSelectionChange={(key) => setTtl(String(key))} size="sm" isDisabled={locked}>
@@ -87,7 +88,8 @@ export function ShareLinkPanel({endpointId, endpointName, initialClient = ""}: {
         </Segment>
       </div>
 
-      <FormError error={create.error as unknown} onRetry={() => void make()} />
+      {/* A limit is the notice's to say: FormError words it the same way, so it would read twice. */}
+      <FormError error={exceededCap(create.error) ? null : (create.error as unknown)} onRetry={() => void make()} />
       <CapacityNotice error={create.error as unknown} />
 
       {shown ? (

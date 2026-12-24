@@ -1,6 +1,7 @@
 execute ctrlz.client_label_hash(p_label text)
 execute ctrlz.current_tenant_id()
 execute ctrlz_fn.hub_alert_close(p_kind text, p_key text)
+execute ctrlz_fn.hub_cut_alerts_close()
 execute ctrlz_fn.node_alert_close(p_kind text, p_node uuid)
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_read_floors hub_ingest SELECT PERMISSIVE using=true check=-
@@ -36,6 +37,7 @@ policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.cu
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy policy_outbox hub_endpoint_set_only INSERT RESTRICTIVE using=- check=((aggregate_type = 'endpoint_set'::text) AND (aggregate_id = tenant_id))
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_compile_problems tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_options tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -137,7 +139,7 @@ table node_dns_state INSERT (drain_since, drain_state, f3_due_at, f3_unmet, node
 table node_dns_state SELECT
 table node_dns_state UPDATE (drain_since, drain_state, f3_due_at, f3_unmet)
 table node_enrollments SELECT
-table node_enrollments UPDATE (cert_der, csr_der, dns_advertised_ip, dns_bind_ip, enrolled_at, enrolled_from, free_advertised_ip, free_bind_ip, hostname, key_fingerprint, node_version, os_release, proxy_advertised_ip, proxy_bind_ip, spki_sha256, state)
+table node_enrollments UPDATE (cert_der, csr_der, dns_advertised_ip, dns_bind_ip, enrolled_at, enrolled_from, free_advertised_ip, free_bind_ip, hostname, key_fingerprint, node_version, os_release, proxy_advertised_ip, proxy_bind_ip, refused_at, refused_from, spki_sha256, state)
 table node_location_config_state INSERT
 table node_location_config_state SELECT
 table node_location_config_state UPDATE

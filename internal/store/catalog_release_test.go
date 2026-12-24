@@ -538,18 +538,25 @@ func TestCatalogOverridesDomainChecksAndGeoip(t *testing.T) {
 	if err := db.Exec(ctx, `UPDATE ctrlz.catalog_domain_check SET first_seen_at = now() - interval '40 days' WHERE pattern = 'a.example.test'`); err != nil {
 		t.Fatal(err)
 	}
+	// One statement takes the whole batch: of a young pattern, one with no row and an old one, only the old one is marked, and no row is made.
+	// Mutations: the age is not asked (b is marked); the batch is an upsert (nothing.example.test appears); only the first of the batch is taken
+	// (a, last here, stays unmarked).
 	global(t, ctx, worker, func(g store.GlobalTx) error {
-		if ok, err := g.CatalogDomainReregistered("b.example.test"); err != nil || ok {
-			t.Errorf("a hit on a domain first seen today: %v %v", ok, err)
+		if err := g.CatalogDomainsReregistered([]string{"b.example.test", "nothing.example.test", "a.example.test"}); err != nil {
+			t.Errorf("a batch of hits: %v", err)
 		}
-		if ok, err := g.CatalogDomainReregistered("nothing.example.test"); err != nil || ok {
-			t.Errorf("a hit on a domain with no row: %v %v", ok, err)
+		if err := g.CatalogDomainsReregistered(nil); err != nil {
+			t.Errorf("no hits: %v", err)
 		}
-		if ok, err := g.CatalogDomainReregistered("a.example.test"); err != nil || !ok {
-			t.Errorf("a hit on an old domain: %v %v", ok, err)
+		if err := g.CatalogDomainsReregistered(make([]string, store.MaxCatalogBatch+1)); err == nil {
+			t.Error("a batch over the limit was taken")
 		}
 		return nil
 	})
+	var marked string
+	if err := db.Scan(ctx, `SELECT coalesce(string_agg(pattern, ',' ORDER BY pattern), '') FROM ctrlz.catalog_domain_check WHERE reregistered_at IS NOT NULL`, nil, &marked); err != nil || marked != "a.example.test" {
+		t.Errorf("marked as registered again: %q %v", marked, err)
+	}
 	if err := db.Scan(ctx, `SELECT reregistered_at FROM ctrlz.catalog_domain_check WHERE pattern = 'a.example.test'`, nil, &rereg); err != nil || rereg == nil {
 		t.Errorf("reregistered_at after the hit: %v %v", rereg, err)
 	}

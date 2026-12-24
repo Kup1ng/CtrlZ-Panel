@@ -55,6 +55,13 @@ type fakeDB struct {
 	leaseHeldByOther bool
 	leaseCalls       int
 	dueRows          []store.CatalogDomainCheck
+	// reregistered are the patterns releases recorded as registered again, in the order of the calls; reregisteredCalls counts the statements, and
+	// writtenAfterHits says a later statement of the release ran after the hits, which hold the rows the daily check waits on.
+	reregistered      []string
+	reregisteredCalls int
+	writtenAfterHits  bool
+	// checkSets are the answers the daily check wrote, as pattern=state.
+	checkSets []string
 }
 
 type fakeRev struct {
@@ -637,6 +644,7 @@ func (t *fakeTx) CatalogFilterStateSet(id, state string) error {
 func (t *fakeTx) CatalogPublicSourceSet(id, v string) error { t.d.public[id] = v; return nil }
 
 func (t *fakeTx) CatalogPublicSourcesKeep(keep []string) error {
+	t.d.writtenAfterHits = t.d.writtenAfterHits || t.d.reregisteredCalls > 0
 	k := map[string]bool{}
 	for _, x := range keep {
 		k[x] = true
@@ -709,8 +717,17 @@ func (t *fakeTx) CatalogVersionPurge(v int64) error {
 
 func (t *fakeTx) CatalogVersionDrop(v int64) error { delete(t.d.versions, v); return nil }
 
-func (t *fakeTx) CatalogDomainChecksSeed([]string) error       { return nil }
-func (t *fakeTx) CatalogDomainCheckSet(string, string) error   { return nil }
+func (t *fakeTx) CatalogDomainsReregistered(patterns []string) error {
+	t.d.reregistered = append(t.d.reregistered, patterns...)
+	t.d.reregisteredCalls++
+	return nil
+}
+
+func (t *fakeTx) CatalogDomainChecksSeed([]string) error { return nil }
+func (t *fakeTx) CatalogDomainCheckSet(pattern, state string) error {
+	t.d.checkSets = append(t.d.checkSets, pattern+"="+state)
+	return nil
+}
 func (t *fakeTx) CatalogDomainChecksDue(int) ([]string, error) { return nil, nil }
 func (t *fakeTx) CatalogDomainChecksDueRows(int) ([]store.CatalogDomainCheck, error) {
 	return t.d.dueRows, nil

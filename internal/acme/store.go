@@ -10,8 +10,8 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 )
 
-// The seam to Postgres. O2 builds the tables (p6-ops 3.2) and the store methods that satisfy these interfaces, running
-// as ctrlz_worker; this package asks for nothing else. Each method is one transaction in the real store, and the grants
+// The seam to Postgres. internal/acme/acmestore satisfies these interfaces over internal/store, running as ctrlz_worker
+// (p6-ops 3.2, 5.10 item 1); this package asks for nothing else. Each method is one transaction in the real store, and the grants
 // of 3.2 are the boundary: nothing here widens them. A method that needs a lock follows the order of 3.2 (`nodes`,
 // `acme_settings`, `acme_accounts`, `acme_orders`, `acme_challenges`, `acme_challenge_acks`, `certificates`,
 // `certificate_revocations`), and an alert has a transaction of its own because `alerts` ranks below the band.
@@ -69,13 +69,16 @@ type NewChallenge struct {
 // Accounts is acme_accounts and acme_settings.
 type Accounts interface {
 	Settings(ctx context.Context) (Settings, error)
-	// SetCAASeen writes caa_panel_seen_at or caa_admin_seen_at; nil clears it.
-	SetCAASeen(ctx context.Context, kind certcheck.Kind, at *time.Time) error
+	// SetCAASeen writes caa_panel_seen_at or caa_admin_seen_at with what was looked at (certcheck.CAASubject); a nil time and an
+	// empty seenFor clear both.
+	SetCAASeen(ctx context.Context, kind certcheck.Kind, at *time.Time, seenFor string) error
 	// ListAccounts returns the three rows.
 	ListAccounts(ctx context.Context) ([]Account, error)
 	// SaveAccount writes the columns of 3.2 item 2 that the worker may update (key_ct, kid_url, terms_url,
-	// accepted_terms_url, state, deactivate_requested_at, error_code). The row of a CA that is not seeded is an error.
-	SaveAccount(ctx context.Context, a Account) error
+	// accepted_terms_url, state, deactivate_requested_at, error_code) from next, under a lock of the row and by the rule of
+	// MergeAccount, so that an acceptance or a request the admin made since read was read is not lost. The row of a CA that is
+	// not seeded is an error.
+	SaveAccount(ctx context.Context, read, next Account) error
 }
 
 // Orders is acme_orders, acme_challenges and the certificate insert that ends an order.
@@ -136,11 +139,25 @@ type Alerts interface {
 // A nil lost channel is a lease that cannot be lost. Run stops the pass in flight when it is closed, because a second
 // worker may already hold the lease and would otherwise order the same names beside the first.
 //
-// The wiring must set the lease TTL above 2 x storeGrace (the two store-write steps after the CA issued, order.go) plus the
+// The wiring must set the lease TTL above 2 x StoreGrace (the two store-write steps after the CA issued, order.go) plus the
 // time the lost-lease watch needs to notice. A pass that lost the lease may keep writing its mark and hold for that long, and
 // a new holder resets an order that is still presenting and has no hold, which would order the same names a second time.
 type Leaser interface {
 	Acquire(ctx context.Context) (release func(), lost <-chan struct{}, ok bool, err error)
+}
+
+// Retention removes what is over (5.10 item 1).
+type Retention interface {
+	// Sweep removes, in bounded batches, the orders that finished OrderKeep before now and the challenges that expired
+	// ChallengeKeep before now.
+	Sweep(ctx context.Context, now time.Time) error
+}
+
+// Status is the row of update_status for the class `certificate`, which the issuer owns (5.10 item 7).
+type Status interface {
+	// SaveStatus writes the row by the rule of MergeStatus, and nothing when no value differs. The row is seeded by the
+	// migration; its absence is an error.
+	SaveStatus(ctx context.Context, next ClassStatus) error
 }
 
 // Store is everything the issuer reads and writes.
@@ -149,4 +166,6 @@ type Store interface {
 	Orders
 	Certs
 	Alerts
+	Retention
+	Status
 }

@@ -250,3 +250,18 @@ func TestStackOfNoFramesIsEmptyAndDoesNotPanic(t *testing.T) {
 		t.Errorf("an empty list gave %q", got)
 	}
 }
+
+// A digest is logged as hex only at a digest's length. Mutations: no length check (a short code passed as bytes is written out, reversibly);
+// base64 or raw bytes in place of hex (the value is not what an operator compares with the inbox name).
+func TestSHA256LogsOnlyADigest(t *testing.T) {
+	sum := make([]byte, 32)
+	sum[0], sum[31] = 0xab, 0x01
+	if got, want := value(logattr.SHA256("sha256", sum)), "ab"+strings.Repeat("00", 30)+"01"; got != want {
+		t.Errorf("a digest: %q, want %q", got, want)
+	}
+	for _, off := range [][]byte{nil, []byte("123456"), sum[:31], append(sum, 0)} {
+		if got := value(logattr.SHA256("sha256", off)); got != logattr.Invalid {
+			t.Errorf("%d bytes logged as %q", len(off), got)
+		}
+	}
+}

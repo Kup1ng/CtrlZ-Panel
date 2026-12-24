@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -147,6 +148,9 @@ func (d *DB) Tenant(ctx context.Context, id uuid.UUID, compile func(in *TenantIn
 		if in.Maps, err = t.CompilerMaps(); err != nil {
 			return err
 		}
+		if in.Stored, err = t.ProfileProblems(); err != nil {
+			return err
+		}
 		in.TenantID = id
 		// Read as the compiler role in the tenant's snapshot (the tables are global and the role holds SELECT on them), so a profile's
 		// set and the ids a rule names are one picture (6.2).
@@ -164,6 +168,29 @@ func (d *DB) Tenant(ctx context.Context, id uuid.UUID, compile func(in *TenantIn
 		return nil
 	})
 	return out, found, err
+}
+
+// problemLockWait is how long the write of the compile problems waits for a row of the tenant. The compiler is one for all
+// tenants: the insert key-shares the profile and tenant rows, which a delete with a large cascade or a restore of that account
+// holds for as long as it runs, and the role's own lock_timeout is as long as the lease. The notice is derived data, so it is
+// given up at once and written by the tenant's retry.
+const problemLockWait = 200 * time.Millisecond
+
+// SetProfileProblems writes one tenant's compile problems in one transaction of that tenant.
+func (d *DB) SetProfileProblems(ctx context.Context, tenant uuid.UUID, put []ProfileFault, drop []uuid.UUID) error {
+	return d.st.WithTenant(ctx, tenant, store.TxOpts{LockWait: problemLockWait}, func(t store.Tx) error {
+		for _, id := range drop {
+			if err := t.ProfileProblemDelete(id); err != nil {
+				return err
+			}
+		}
+		for _, f := range put {
+			if err := t.ProfileProblemPut(store.ProfileProblem{ProfileID: f.Profile, Reason: string(f.Reason), Suffix: f.Suffix}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Membership reads the nodes, the pairs and the global pair in one snapshot.

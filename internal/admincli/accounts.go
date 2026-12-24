@@ -258,17 +258,23 @@ type clearResult struct {
 // close (rule console-state-change-is-audited; admin-r7-3, -7 and, for the two resets, admin-r8-7).
 // The row says which store was cleared, with two booleans and no error text. Every command of
 // ctrlz-admin that clears the throttle goes through here, so none can report two stores as one or
-// skip its row on a partial failure.
+// skip its row on a partial failure. A run killed between the clear and this row leaves the row its
+// caller committed before: the reset's own, or for `unlock` the before_clear one.
 func clearAndAudit(ctx context.Context, env Env, t *Tools, admin store.AdminUser) clearResult {
 	res := clearResult{}
 	res.db, res.valkey = clearAdminThrottle(ctx, t, admin)
-	res.audit = t.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		_, err := audit.Admin(g, env.Now(), uuid.Nil, netip.Addr{}, audit.AdminUnlockCLI{
-			Admin: admin.ID, Via: cliVia, DatabaseCleared: res.db == nil, ValkeyCleared: res.valkey == nil,
-		})
-		return err
+	res.audit = writeUnlockRow(ctx, env, t, audit.AdminUnlockCLI{
+		Admin: admin.ID, Via: cliVia, DatabaseCleared: res.db == nil, ValkeyCleared: res.valkey == nil,
 	})
 	return res
+}
+
+// writeUnlockRow commits one admin.unlock_cli row in a transaction of its own.
+func writeUnlockRow(ctx context.Context, env Env, t *Tools, ev audit.AdminUnlockCLI) error {
+	return t.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := audit.Admin(g, env.Now(), uuid.Nil, netip.Addr{}, ev)
+		return err
+	})
 }
 
 // warnAfterReset prints one warning per store that failed, after a reset that has already
@@ -310,6 +316,11 @@ func runUnlock(ctx context.Context, env Env, args []string) error {
 		}
 		if !found {
 			return errNoSuchAdmin
+		}
+		// Before the first scope is cleared: the host's script ends this container with SIGKILL on a Ctrl-C, a TERM or a dropped SSH
+		// session, and a clear whose row was never written would leave the chain with no trace of it. No row, no clear.
+		if err := writeUnlockRow(ctx, env, t, audit.AdminUnlockCLI{Admin: admin.ID, Via: cliVia, BeforeClear: true}); err != nil {
+			return errors.New("the unlock could not be recorded in the audit log; nothing was cleared")
 		}
 		res := clearAndAudit(ctx, env, t, admin)
 		if res.audit != nil {

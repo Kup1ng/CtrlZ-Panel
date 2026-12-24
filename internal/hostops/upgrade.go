@@ -450,11 +450,7 @@ func (r *upgradeRun) checkSkips(ctx context.Context) error {
 	if len(r.cfg.Skip) == 0 {
 		return nil
 	}
-	all, err := env.Admin.Nodes(ctx)
-	if err != nil {
-		return err
-	}
-	found, err := CheckSkips(all, r.cfg.Skip, r.target.Info.NodeVersion)
+	found, err := CheckSkips(ctx, env.Admin, r.cfg.Skip, r.target.Info.NodeVersion, env.Clock)
 	if err != nil {
 		return err
 	}

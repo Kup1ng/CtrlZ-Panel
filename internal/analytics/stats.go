@@ -24,9 +24,10 @@ type Counts struct {
 // Summary is the answer of GET /analytics/summary (8.2). Coverage is that of the counters; the home country share is fed by raw
 // rows and carries its own.
 type Summary struct {
-	Range    Effective
-	Current  Counts
-	Previous Counts
+	Range   Effective
+	Current Counts
+	// Previous is the equal period before, nil when that period is not all there to compare with (6.5).
+	Previous *Counts
 	// Encrypted is the share of the queries that came over DoH, DoT, DoQ or DoH3, and the count of each protocol.
 	Encrypted    Encrypted
 	BenignBlocks BenignBlocks
@@ -215,6 +216,7 @@ func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, err
 	ke, prevFrom, from, to := s.windowOf(base, ksrc)
 	out.Range = ke
 	byProto := map[string][2]Counts{}
+	var previous Counts
 	err = c.query(b.kpis(ksrc, prevFrom, from, to, rf), func(r driver.Rows) error {
 		var proto string
 		var v [10]uint64
@@ -237,7 +239,7 @@ func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, err
 			dst.Refused += src.Refused
 		}
 		add(&out.Current, pc[0])
-		add(&out.Previous, pc[1])
+		add(&previous, pc[1])
 		out.Encrypted.ByProtocol[proto] = pc[0].Queries
 		if proto == "doh" || proto == "dot" || proto == "doq" || proto == "doh3" {
 			enc += pc[0].Queries
@@ -245,6 +247,9 @@ func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, err
 	}
 	if out.Current.Queries > 0 {
 		out.Encrypted.Share = float64(enc) / float64(out.Current.Queries)
+	}
+	if s.previousWhole(ksrc.table, prevFrom, from, rf.EndpointID) {
+		out.Previous = &previous
 	}
 	if out.Coverage, err = s.coverage(c, ksrc.table, from, to, rf, ksrc.rawOnly); err != nil {
 		return Summary{}, err
@@ -396,6 +401,9 @@ type Top struct {
 	Rest     uint64
 	Total    uint64
 	Coverage Coverage
+	// Comparable is false only for the sort trending when the period before is not all there (6.5): the list is then empty, since it
+	// is ordered by the change against that period.
+	Comparable bool
 }
 
 // topClientPairs is how many (Endpoint, hash) pairs a clients list reads before it resolves their labels (6.1).
@@ -451,30 +459,33 @@ func (s *Scope) Top(ctx context.Context, req TopRequest) (Top, error) {
 		cur, prev uint64
 	}
 	var rows []row
-	err = c.query(b.top(req.By, shape, src, prevFrom, from, to, rf, req.Sort, limit, defaultClientHash()), func(r driver.Rows) error {
-		var x row
-		dst := []any{&x.k1}
-		if shape.k2 != nil {
-			dst = append(dst, &x.k2)
+	comparable := req.Sort != SortTrending || s.previousWhole(src.table, prevFrom, from, rf.EndpointID)
+	if comparable {
+		err = c.query(b.top(req.By, shape, src, prevFrom, from, to, rf, req.Sort, limit, defaultClientHash()), func(r driver.Rows) error {
+			var x row
+			dst := []any{&x.k1}
+			if shape.k2 != nil {
+				dst = append(dst, &x.k2)
+			}
+			dst = append(dst, &x.cur)
+			if req.Sort == SortTrending {
+				dst = append(dst, &x.prev)
+			}
+			if err := r.Scan(dst...); err != nil {
+				return err
+			}
+			rows = append(rows, x)
+			return nil
+		})
+		if err != nil {
+			return Top{}, err
 		}
-		dst = append(dst, &x.cur)
-		if req.Sort == SortTrending {
-			dst = append(dst, &x.prev)
-		}
-		if err := r.Scan(dst...); err != nil {
-			return err
-		}
-		rows = append(rows, x)
-		return nil
-	})
-	if err != nil {
-		return Top{}, err
 	}
 	var total uint64
 	if err := c.query(b.topTotal(shape, src, from, to, rf), func(r driver.Rows) error { return r.Scan(&total) }); err != nil {
 		return Top{}, err
 	}
-	out := Top{Range: e, Total: total}
+	out := Top{Range: e, Total: total, Comparable: comparable}
 	if out.Coverage, err = s.coverage(c, src.table, from, to, rf, src.rawOnly); err != nil {
 		return Top{}, err
 	}

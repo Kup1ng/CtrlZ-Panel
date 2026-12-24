@@ -1,14 +1,12 @@
 package app_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -44,23 +42,17 @@ import (
 const catalogTestLicence = "MIT licence"
 
 // onlineCatalogRegistry is the shipped registry with one source of each fetched catalogue class announced, so that the fetch function of the class
-// asks for it (the shipped file announces none; Fetchable). It is not marked offline, so the worker wiring registers the fetch functions.
+// asks for it (Fetchable). It is not marked offline, so the worker wiring registers the fetch functions.
 func onlineCatalogRegistry(t *testing.T) *source.Registry {
 	t.Helper()
-	b, err := os.ReadFile("../catalog/source/sources.yaml")
+	shipped, err := source.LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(catalogTestLicence))
-	patched := b
-	for _, s := range []struct{ id, class string }{{"nocoin", "filters"}, {"bootmortis", "services"}} {
-		old := "  - id: " + s.id + "\n    class: " + s.class + "\n"
-		if !bytes.Contains(patched, []byte(old)) {
-			t.Fatalf("the registry has no %s entry in the expected shape", s.id)
-		}
-		patched = bytes.Replace(patched, []byte(old), []byte(old+"    announced: \"2026-11-01\"\n    licence_sha256: "+hex.EncodeToString(sum[:])+"\n"), 1)
-	}
-	reg, err := source.Parse(patched)
+	hash := hex.EncodeToString(sum[:])
+	// Only these two are announced, each with the hash of the licence of this test, whatever the shipped file announces.
+	reg, err := shipped.Unannounced().WithPins(map[string]string{"nocoin": hash, "bootmortis": hash}, "2026-11-01")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,14 +74,15 @@ func catalogTestService(slug string, wire int, category string, iranian bool, do
 		slug, wire, category, slug, iranian, strings.Join(ds, ","))
 }
 
-// catalogTestBase is the smallest base the gate accepts (the importer's own baseMap), with the protected list the test chooses.
-func catalogTestBase(protected string) fstest.MapFS {
-	svcs := []string{
+// catalogTestBase is the smallest base the gate accepts (the importer's own baseMap), with the protected list the test chooses and any further
+// services it needs.
+func catalogTestBase(protected string, extra ...string) fstest.MapFS {
+	svcs := append([]string{
 		catalogTestService("google", 122, "tools", false, "google.com"),
 		catalogTestService("gmail", 60002, "tools", false, "gmail.com"),
 		catalogTestService("youtube", 158, "video", false, "youtube.com"),
 		catalogTestService("digikala", 84, "shop", true, "digikala.com", "digikala.ir"),
-	}
+	}, extra...)
 	f := fstest.MapFS{}
 	put := func(n, s string) { f[n] = &fstest.MapFile{Data: []byte(s)} }
 	put(base.FileServices, "["+strings.Join(svcs, ",")+"]")

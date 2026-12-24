@@ -11,19 +11,25 @@ A full restore replaces the database with a backup, to the newest moment or to a
 
 ## Limits to know first \{#limits\}
 
-- On a new server prepared with `install --restore`, restore only to the end of the WAL, and leave out `--to`. A restore to a time needs facts from a newer database, and a new server has none. With `--to` the run goes as far as step 8 and stops there, after the old data volume has already moved aside.
-- On the old server PostgreSQL must be running. If it does not answer, the run stops in step 2, before anything is moved, with some services already stopped. Run `restore abort`, which starts them again, make PostgreSQL answer, and start over.
+- A restore to a time (`--to`) needs the newer state, the "facts", which it reads from the database that runs on the server. A new server prepared with `install --restore` has none, and neither has a server whose PostgreSQL does not answer: the tool refuses `--to` there and changes nothing. For a point in time, restore twice, as [A point in time without a working database](#two-steps) says.
+- On the old server PostgreSQL must be running. If it does not answer, a restore without `--to` stops in step 2, before any data is moved, with some services already stopped. Run `restore abort`, which starts them again, and make PostgreSQL answer. If it cannot be started, take [the two steps](#two-steps).
 - `--closing-only` asks two questions while it runs, one for the machines and one for the domain, and you type `facts` or `restored` to each. They are read from standard input, so `--identity -` cannot go with it: the tool refuses with exit code 2. Give `--identity FILE`, and remove the file afterwards.
 
 ## Restore everything \{#full\}
 
 ```
-sudo ctrlz restore full [--to TIME] [--stale-facts REASON] [--closing-only REASON] [--undelete REASON] [--identity FILE|-] [--verify-key FILE] [--confirm TEXT] [--resume]
+sudo ctrlz restore full --last-worked TIME [--to TIME] [--release N] [--clickhouse] [--secrets] [--stale-facts REASON] [--closing-only REASON] [--undelete REASON] [--identity FILE|-] [--verify-key FILE] [--repo DIR] [--last LINE:HASH] [--confirm TEXT] [--resume]
 ```
 
 | Flag | Meaning |
 |---|---|
+| `--last-worked TIME` | Needed for a new run: when the server last worked, in UTC. The tool compares it with the newest state it can recover. |
 | `--to TIME` | The point in time, in UTC, as `2026-12-01T10:00:00Z`. Without it the restore goes to the end of the WAL. |
+| `--release N` | Runs the restore under release N, which is still kept on the server, and moves the server to it. N must not be older than the release of the base, nor older than the lowest release the panel allows. |
+| `--clickhouse` | Restores the analytics from a ClickHouse backup too. Without it the analytics stay as they are. |
+| `--secrets` | Puts the newest `secrets` set in place of the secret files of the server, for files that are lost or damaged. A new server takes them without it. A live server with a missing or empty secret file is refused without it. |
+| `--repo DIR` | Reads the backups from DIR, such as a copy made off the server, and writes nothing there. |
+| `--last LINE:HASH` | The newest catalog line you trust. Nothing after it is read. |
 | `--identity FILE` | Your identity file. `-` reads it from standard input. It stays in the memory of the process and in no file of the server. |
 | `--verify-key FILE` | Your `verify.pub`. Without it the key on the server is used. |
 | `--confirm TEXT` | See below. |
@@ -33,8 +39,6 @@ sudo ctrlz restore full [--to TIME] [--stale-facts REASON] [--closing-only REASO
 A REASON is one word of this list, and there is no free text, because the audit log is kept for good: `mistake`, `compromise`, `user_request`, `support`, `abuse`, `payment`, `security`, `legal`, `test`, `other`.
 
 The first run changes nothing. It checks the chain and every hash, prints the plan (the timeline, the base, the window, the newest catalog line and how much is lost), and refuses with exit code 2 and the text you must type back. The text is printed, so copy it from there: it is the target time you gave with `--to`, and `end-of-wal-` followed by the end time of the window when you gave none. Run the same command again with `--confirm` and that text, so that a command pasted from another day does not run.
-
-Not yet available: `--release` and `--secrets` answer with exit code 3, and nothing is changed.
 
 ### The ten steps \{#steps\}
 
@@ -48,14 +52,65 @@ Not yet available: `--release` and `--secrets` answer with exit code 3, and noth
 6. Start the database, wait until it is promoted, and take the recovery settings away. The new timeline is archived from here.
 7. Set the password of each database role, run the migrations and check the access of each role.
 8. Replay the facts, write the signed `restore` line of the catalog and then the audit row, and verify the audit chain. Count what opens under the key files, and open the node certificates.
-9. Keep the analytics data as it is, and reopen the deletions that the restored backup may have lost.
+9. Keep the analytics data as it is, or restore it with `--clickhouse`, and reopen the deletions that the restored backup may have lost.
 10. Start the services, give the Endpoints that came back a new identity, take a new base, and record the run. `finished_at` is written into `restore.json`. The run prints what was revoked and what a person must do.
 
 </Steps>
 
+## A point in time without a working database \{#two-steps\}
+
+Use this on a new server, or on the old one when PostgreSQL cannot be started. The first restore goes to the end of the WAL and gives a working database with the newest state. The second restore goes to the time you want and takes the facts from that database.
+
+On a new server whose backups are a copy made elsewhere, do not use `--repo` for this. A restore writes its records into the repository of the server it runs on, and with `--repo` that repository gets the list of the backups but not the backups themselves, so the second restore would have nothing to start from. Before the first restore, put the whole copy into the server's repository (`COPY` is the directory that holds it):
+
+```
+sudo mkdir -p -m 0750 /var/backups/ctrlz/repo
+sudo cp -r --update=none COPY/. /var/backups/ctrlz/repo/
+```
+
+Then run both restores without `--repo`, and give `--verify-key FILE` to the first one, since a new server has no key of yours yet. A second restore with `--repo` after a restore of this server is refused, with nothing changed. What to do then depends on whether you trust the server:
+
+- The repository was written by this server's own earlier restore and you trust the server: add what it lacks from the copy with the `cp` line above, then run the restore without `--repo`.
+- The server or its repository is not trusted, for example after a break-in, or it is damaged: do not merge. The `cp` line keeps every file the server already has, so the restore would read the doubtful or damaged ones. Move the whole repository directory aside, so that nothing is left at its path, and run again with `--repo COPY`. Add `--last LINE:HASH` when a break-in is possible. The restore then builds a new repository from the copy:
+
+```
+sudo mv /var/backups/ctrlz/repo /var/backups/ctrlz/repo.aside
+```
+
+If the off-site copy was set up on this server, the restore gives the new repository to the pull account again. On a rebuilt server, or when the restore says that the account may not be able to read the repository, run `sudo ctrlz backup allow-pull --from ADDRESS --key FILE` again.
+
+<Steps>
+
+1. On the old server only: stop PostgreSQL, save the segments that still wait, and move the data directory aside. Nothing is deleted.
+
+   ```
+   sudo sh /opt/ctrlz/current/scripts/host-backup.sh pg-stop
+   sudo ctrlz backup run wal
+   sudo mv /var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker /var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker.broken
+   ```
+
+2. Restore to the end of the WAL, without `--to`. `LAST` is when the server last worked. On a new server this is the normal restore, with `--verify-key FILE`.
+
+   ```
+   sudo ctrlz restore full --last-worked LAST --identity FILE
+   ```
+
+3. When it has finished, restore again with `--to`. `NOW` is the current time, because the restored database works now.
+
+   ```
+   sudo ctrlz restore full --to TIME --last-worked NOW --identity FILE
+   ```
+
+</Steps>
+
+Run the command of step 2 and the command of step 3 twice each, the second time with `--confirm`, as above.
+
+- What never reached the archive is lost: at most about the last minute, plus whatever only the old data directory holds. Keep `/var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker.broken` until you are sure, then delete it yourself. No command removes it.
+- Without the move in step 1, the first restore stops in step 2 and names the directory to move. Move it, then go on with `restore full --resume --identity FILE`.
+
 ## What a restore does not bring back \{#facts\}
 
-Some things must stay done even if the restored backup is older. The restore reads them as "facts" from the newest database it can find, and applies them over the restored one:
+Some things must stay done even if the restored backup is older. The restore reads them as "facts" from the database that runs on the server, and applies them over the restored one. It does not yet read them from a stopped data directory or from the archived WAL; [two restores](#two-steps) do that by hand. The facts are:
 
 - the erasure of an account, and every node, pair, address and domain setting, because the machines are real;
 - certificates and their revocations, and the SMS gateway settings;
@@ -66,7 +121,7 @@ Nothing on a node is restored. A node compiles its state again and serves its la
 
 Three flags change what is applied:
 
-- `--stale-facts REASON` is for the case where the newest state the run can recover is more than 30 minutes older than the time you typed. The tool does not measure that and does not insist on the flag: it is your judgement. If you leave it out when it applies, the claims are not released.
+- `--stale-facts REASON` is for the case where the newest state the run can recover is more than 30 minutes older than the time you gave with `--last-worked`. The tool measures that and refuses without the flag.
 - `--closing-only REASON` is for damage done through the panel itself, where the newer state is the damage. What ended or narrowed something after the point holds. What opened something does not come back.
 - `--undelete REASON` is for a mass deletion by mistake. Endpoints, authorized addresses and DDNS hosts that the facts lack stay as restored.
 
@@ -91,6 +146,7 @@ sudo ctrlz restore phone TENANT
 ```
 
 - `restore full --resume` goes on from the step that stopped. Each step can be repeated.
+- `restore full --resume --skip-clickhouse REASON` gives up a ClickHouse step that cannot finish. `--skip-end-test REASON` closes a restore whose only failing checks are HTTPS, the compiler or the hub.
 - `restore abort` is allowed until the data has moved. It removes `restore.json` and starts the services.
 - `restore cleanup` removes the old data volume of a finished restore now.
 - `restore rotate-endpoint` finishes giving a new identity to the Endpoints that `restore.json` still lists.
@@ -109,3 +165,25 @@ sudo ctrlz restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFI
 - An Endpoint that comes back is disabled and gets a new identity, so no leaked identity returns. Its owner turns it on and sets the devices up again.
 - Never copied: sessions, tokens, passkeys, recovery codes and the like. A user who is missing comes back without a password, and signs in again with a code.
 - `--dry-run` reports what would be copied and changes nothing. `--undo-erasure REASON` is for a person who asked for an erased account back.
+
+## Rehearse a restore \{#rehearse\}
+
+A rehearsal restores the backup into a scratch database of its own, runs ten checks on it and writes a record. It changes no live data: the live database is only read, and the analytics backup is loaded beside the live tables and compared. Do one at least every four weeks: after 32 days without a good one the alert `rehearsal_late` is raised.
+
+The release file is the panel file of any release, the installed one or another, checked by the hash of `root.json`. On the panel server:
+
+```
+sudo ctrlz restore rehearse --release panel-<version>.ctrlz --root-hash <sha256 of root.json> --here --identity FILE
+```
+
+`--here` is needed there because the server receives your identity. To keep the identity off the server, rehearse on another machine with Docker from the [off-site copy](/docs/tech/backup#offsite):
+
+```
+sudo ./ctrlz-host restore rehearse --release panel-<version>.ctrlz --root-hash <sha256 of root.json> --root-file root.json --repo /var/lib/ctrlz-copy --verify-key /root/verify.pub --identity FILE
+```
+
+Then copy the record it names, from `/var/lib/ctrlz-ops/rehearsals/`, to the server and run `sudo ctrlz backup rehearsed FILE`.
+
+- A record is good only when all ten checks are `ok`. Only a good record moves the date of the alert.
+- The check that restores one account needs at least two accounts. With fewer it is `partial`, so the record is not good.
+- `--to TIME` rehearses a chosen second. Without it the tool picks one in the window.

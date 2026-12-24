@@ -58,6 +58,7 @@ policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.cu
 policy otp_challenges worker_deliverable_rows ALL PERMISSIVE using=deliverable check=deliverable
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_compile_problems tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_options tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -102,7 +103,7 @@ table acme_orders INSERT
 table acme_orders SELECT
 table acme_orders UPDATE (ca, certificate_id, error_code, error_detail, finished_at, missing_nodes, next_try_at, state)
 table acme_settings SELECT
-table acme_settings UPDATE (caa_admin_seen_at, caa_panel_seen_at)
+table acme_settings UPDATE (caa_admin_seen_at, caa_admin_seen_for, caa_panel_seen_at, caa_panel_seen_for)
 table activity_coverage DELETE
 table activity_coverage SELECT
 table admin_jobs INSERT (kind, params)
@@ -124,7 +125,7 @@ table announcements SELECT
 table authorized_ips DELETE
 table authorized_ips INSERT
 table authorized_ips SELECT
-table authorized_ips UPDATE (last_seen_at)
+table authorized_ips UPDATE (ddns_host_id, last_seen_at)
 table batch_jobs DELETE
 table batch_jobs SELECT
 table batch_jobs UPDATE
@@ -237,7 +238,7 @@ table endpoint_ddns_hosts UPDATE (last_error, last_ips, last_resolved_at)
 table endpoint_types INSERT
 table endpoint_types SELECT
 table endpoint_types UPDATE
-table endpoints SELECT (activity_lossy_at, analytics_level, authorize_ddns, id, last_query_at, legacy_dns, pair_override_node_a, pair_override_node_b, pair_version, profile2_id, profile_id, require_authorized_ips, tenant_id)
+table endpoints SELECT (activity_lossy_at, analytics_level, apple_profile_generated_at, authorize_ddns, id, last_query_at, legacy_dns, pair_override_node_a, pair_override_node_b, pair_version, profile2_id, profile_id, require_authorized_ips, tenant_id)
 table endpoints UPDATE (pair_version)
 table feedback_items DELETE
 table feedback_items SELECT (id, status, tenant_id, updated_at)

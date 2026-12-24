@@ -12,7 +12,7 @@ import {
   type SmsGatewayRequest,
   type SmsGatewayRow,
 } from "@ctrlz/api-client/admin/hooks/sms.ts";
-import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {fieldErrors, hasCode} from "@ctrlz/api-client/errors.ts";
 import {useQueryClient} from "@tanstack/react-query";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {isLocale} from "@ctrlz/i18n/locale.ts";
@@ -273,6 +273,7 @@ function EditForm({
   const {draft: cost, setDraft: setCost, conflict, serverValue, reset, keepMine} = useServerDraft(gateway.cost_per_message ?? "", sameMoney);
   const busy = useRef(false);
   const queryClient = useQueryClient();
+  const discardCommand = `sudo ctrlz admin sms discard ${gateway.provider}`;
   // No answer came after the server may have staged the pair: it waits at the console and the one value that confirms it is gone (merge-r3-13, gate-r32-7).
   const [lost, setLost] = useState(false);
   // Back, a reload and a closed tab ask first while a save of credentials runs: leaving would drop the fingerprint that the answer carries (gate-r32-6).
@@ -346,7 +347,10 @@ function EditForm({
       }
       // The API names the pair `credentials`; the page has one field per member, so the line goes under the first (an unplaced name
       // would be shown as the bare "validation failed" of the whole form, which hides that a pair already waits for the console).
-      if (!isHandledError(error)) form.fail(error, {rename: {credentials: fields[0] ? fields[0].name : "cost_per_message"}});
+      const under = fields[0] ? fields[0].name : "cost_per_message";
+      // Its line names the console command, which takes the gateway's id: the generic field line cannot fill that in.
+      if (hasCode(error, "validation_failed") && fieldErrors(error).credentials === "pending_exists") form.setFieldError(under, t("fieldErrors.pending_exists", {command: discardCommand}));
+      else if (!isHandledError(error)) form.fail(error, {rename: {credentials: under}});
     } finally {
       if (!done) busy.current = false;
       // The lock is for the call only: the parent outlives this form, and a lock left on would hold every later open of a dialog shut (gate-r33-12).
@@ -418,7 +422,7 @@ function EditForm({
         <Alert status="warning" data-testid="gateway-save-lost">
           <Alert.Indicator />
           <Alert.Content>
-            <Alert.Description>{t("sms.edit.lost", {pending: "sudo ctrlz admin sms pending", discard: "sudo ctrlz admin sms discard"})}</Alert.Description>
+            <Alert.Description>{t("sms.edit.lost", {pending: "sudo ctrlz admin sms pending", discard: discardCommand})}</Alert.Description>
           </Alert.Content>
         </Alert>
       ) : null}

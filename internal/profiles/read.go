@@ -4,6 +4,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/rules"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/storedrule"
 )
 
 // IranianKeys says, for each rule key, whether it is an Iranian name by the shared predicate (spec 3.6). Reads come back
@@ -17,11 +18,11 @@ func (e *Env) IranianKeys(tx store.Tx, keys []string) (map[string]bool, error) {
 	var ps []rules.Pattern
 	var ok []string
 	for _, k := range keys {
-		p, err := parse(k)
+		p, err := storedrule.Pattern(k)
 		if err != nil {
-			continue // a stored key always parses; skip rather than fail a read
+			continue // a stored key is canonical text; skip rather than fail a read
 		}
-		ps, ok = append(ps, p.p), append(ok, k)
+		ps, ok = append(ps, p), append(ok, k)
 	}
 	w := &wtx{e: e, tx: tx}
 	ir, err := w.iranian(ps)

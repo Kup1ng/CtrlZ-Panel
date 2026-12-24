@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,8 +46,8 @@ func TestLabRegistryPointsAnnouncedSourcesAtTheFixtureHost(t *testing.T) {
 			t.Fatalf("%s: the overlay changed more than the registry's URLs, licence hash, date and lowest count", s.ID)
 		}
 		if s.Online() && s.ID == labLeft {
-			if s.Fetchable() || s.URLs[0] != p.URLs[0] {
-				t.Fatalf("%s must stay as the registry has it", s.ID)
+			if s.Fetchable() || s.LicenceSHA256 != "" || !slices.Equal(s.URLs, p.URLs) {
+				t.Fatalf("%s: fetchable %v, hash %q; it must be left out, with the registry's own URLs", s.ID, s.Fetchable(), s.LicenceSHA256)
 			}
 			continue
 		}
@@ -84,6 +85,29 @@ func TestLabRegistryPointsAnnouncedSourcesAtTheFixtureHost(t *testing.T) {
 	}
 	if got, want := len(lab.Modes()), len(prod.Modes()); got != want {
 		t.Fatalf("%d modes, the registry has %d", got, want)
+	}
+}
+
+// The overlay of a registry that already announces hagezi-nrd still leaves it out. Catches: an overlay that only skips the source, so that a
+// pinned shipped file makes it fetchable in the lab.
+func TestLabOverlayLeavesAPinnedNrdOut(t *testing.T) {
+	emb, err := LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := emb.Unannounced().WithPins(map[string]string{labLeft: strings.Repeat("ab", 32)}, "2026-12-23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := pinned.Get(labLeft); !s.Fetchable() {
+		t.Fatalf("the premise: %s is not announced in the pinned registry", labLeft)
+	}
+	lab, err := overlay(pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := lab.Get(labLeft); s.Fetchable() || s.LicenceSHA256 != "" {
+		t.Fatalf("announced %q with hash %q", s.Announced, s.LicenceSHA256)
 	}
 }
 

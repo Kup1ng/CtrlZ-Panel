@@ -57,6 +57,7 @@
     "endpoint_hold": "Endpoint hold changed",
     "claim_admin_add": "Address range added",
     "claim_lift": "Suspension lifted",
+    "claim_admin_delete": "Address range deleted",
     "claim_suspend": "Address claim suspended"
   },
   "users": {
@@ -445,6 +446,13 @@
       "title": "Lift the suspension",
       "confirm": "Lift",
       "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> is released, not made active again: another account may hold the address now, so the account proves it again with its Endpoint link."
+    },
+    "delete": {
+      "row": "Delete the range {cidr}",
+      "action": "Delete",
+      "title": "Delete the range",
+      "confirm": "Delete range",
+      "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> is released. Devices on that network stop getting answers on the Endpoint's Plain DNS addresses unless the address is linked again. The account is told."
     },
     "suspend": {
       "action": "Suspend {count, plural, one {# claim} other {# claims}}",

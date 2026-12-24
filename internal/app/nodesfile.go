@@ -22,8 +22,9 @@ import (
 const (
 	// nodesFileEvery is how often the rows are read. With the path unit it is how long a new token waits for 9443.
 	nodesFileEvery = 10 * time.Second
-	// nodesFileRewrite is the age at which an unchanged file is written again, for written_at: the reader closes enrol_open
-	// after hostfw.MaxAge. It is under a minute so that the write falls on the fifth or sixth tick.
+	// nodesFileRewrite is the age at which an unchanged file is written again, for written_at: after hostfw.MaxAge the reader
+	// takes it for stale, and so does the host tool of a release before. It is under a minute so that the write falls on the
+	// fifth or sixth tick.
 	nodesFileRewrite = 50 * time.Second
 	// nodesReadFailures is the reads in a row, a minute of them, after which a failing read is an alert: one lost
 	// connection is not, and a row that can never be read must not leave the file going stale in silence.

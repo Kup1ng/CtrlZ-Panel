@@ -37,7 +37,7 @@ describe.each(["panel", "admin"])("next.config.ts of %s (gate-r8-3)", (app) => {
   it("has only the top-level and experimental keys that were reviewed", async () => {
     const config = await load(app);
     expect(Object.keys(config).sort()).toEqual(
-      ["experimental", "headers", "images", "output", "outputFileTracingExcludes", "outputFileTracingRoot", "poweredByHeader", "redirects", "transpilePackages", "turbopack", "webpack"].filter((k) => k in config).sort(),
+      ["experimental", "headers", "images", "output", "outputFileTracingExcludes", "outputFileTracingRoot", "poweredByHeader", "redirects", "rewrites", "transpilePackages", "turbopack", "webpack"].filter((k) => k in config).sort(),
     );
     // What next-intl's plugin adds on its own is its business. The one key of ours is the body limit (merge-r2-4): it bounds what Next buffers of a
     // request and touches nothing that the two points above rest on, and its value is read in the next case.
@@ -53,13 +53,22 @@ describe.each(["panel", "admin"])("next.config.ts of %s (gate-r8-3)", (app) => {
     expect(config.outputFileTracingExcludes).toEqual({"*": ["node_modules/.pnpm/sharp@*/**", "node_modules/.pnpm/@img+*/**", "node_modules/sharp/**", "node_modules/@img/**"]});
   });
 
-  // A rewrite for /_next/static/*.rsc was tried for gate-r8-1 and does not reach the request: Next has already cut the suffix when rewrites are
-  // matched (measured on next start, the lowercase suffix kept its 200 flight payload), and a redirect skips /_next. So the only rules are these,
-  // and the /_next/static/*.rsc answer is closed by Caddy (headersSpec.ts, gate-r8-1).
-  it("has the .rsc redirect (gate-r7-2) and no other rule", async () => {
+  // Two rules and no more. The redirect cuts a .rsc suffix (gate-r7-2). The rewrite takes a name under /_next/static/ that is no file to a route
+  // handler (DOS-4): without it [locale]/[...rest] renders a page for it, a flight payload for a .rsc one (gate-r8-1), under the edge limit for
+  // files. A plain list is Next's afterFiles, so a real file is served before the rule is looked at; beforeFiles would hide every chunk.
+  it("has the .rsc redirect (gate-r7-2), the rewrite of a missing file (DOS-4) and no other rule", async () => {
     const config = await load(app);
     expect(await (config.redirects as () => Promise<unknown>)()).toEqual([{source: "/:path(.+)\\.rsc", destination: "/:path", permanent: false}]);
-    expect(config.rewrites).toBeUndefined();
+    expect(await (config.rewrites as () => Promise<unknown>)()).toEqual([{source: "/_next/static/:path*", destination: "/no-such-file"}]);
+  });
+
+  it("answers the destination of that rewrite with a few words, never a page", async () => {
+    const {GET} = (await import(/* @vite-ignore */ `${appDir(app)}/src/app/no-such-file/route.ts`)) as {GET: () => Response};
+    const response = GET();
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.text()).toBe("Not Found");
   });
 
   // S8-r2-5: the share page of the panel is opened from a link that is a secret, and a meta tag comes too late for the first requests of the page

@@ -116,10 +116,18 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the stopped reset was not run", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0\n", ""}}, "the stopped reset was not run"},
 
 		// IPv6
-		{"the 9443 fetch over IPv6 failed", []mutation{{fileIPv6, "fresh\t9443\t0\t200", "fresh\t9443\t7\t000"}}, "fresh 9443: rc 7"},
+		{"9443 answered the client over IPv6", []mutation{{fileIPv6, "fresh\t9443\t28\t000", "fresh\t9443\t0\t200"}}, "fresh 9443: rc 0"},
+		{"9443 refused the client over IPv6 instead of dropping it", []mutation{{fileIPv6, "fresh\t9443\t28\t000", "fresh\t9443\t7\t000"}}, "fresh 9443: rc 7"},
 		{"the second fetch is missing", []mutation{{fileIPv6, "after-expiry\tpanel\t0\t200\n", ""}}, "phase after-expiry"},
 		{"the neighbour entries were not shown gone", []mutation{{fileIPv6, "neighbours\texpired\t0\t0\n", ""}}, "neighbour entries were gone"},
 		{"the neighbours were still there", []mutation{{fileIPv6, "neighbours\texpired\t0\t0", "neighbours\texpired\t0\t3"}}, "neighbour entries were gone"},
+
+		// the address of an enrolment
+		{"9443 was open to the client", []mutation{{fileEnrolIP, "before\tclient\t28", "before\tclient\t0"}}, "before/client: curl ended 0"},
+		{"the node's other address got in", []mutation{{fileEnrolIP, "before\town\t28", "before\town\t0"}}, "before/own: curl ended 0"},
+		{"the bound address was shut out", []mutation{{fileEnrolIP, "after\town\t0", "after\town\t28"}}, "after/own: curl ended 28"},
+		{"the old address stayed open", []mutation{{fileEnrolIP, "after\tfirst\t28", "after\tfirst\t0"}}, "after/first: curl ended 0"},
+		{"the address was never tried", []mutation{{fileEnrolIP, "after\tclient\t28\n", ""}}, "after/client was not tried"},
 
 		// L13
 		{"a query L13 names went unanswered", []mutation{{fileL13, "udp\tNOERROR\t1", "udp\tSERVFAIL\t0"}}, "not answered"},
@@ -328,5 +336,17 @@ func TestParseSSReadsEveryShapeOfALocalAddress(t *testing.T) {
 	}
 	if _, p := parseSS("tcp LISTEN nonsense\n"); len(p) == 0 {
 		t.Fatal("a line of ss that cannot be read was skipped")
+	}
+}
+
+// Mutation: allowing the backup_ prefix, which would pass a lab whose status row went stale or whose base backup is late.
+func TestOfTheBackupAlertsOnlyTheMissingRecipientIsExpected(t *testing.T) {
+	if p := judgeAlerts([][]string{{"backup_no_recipient", "1"}}); len(p) != 0 {
+		t.Errorf("an installed panel with no `backup init`: %v", p)
+	}
+	for _, kind := range []string{"backup_status_stale", "backup_wal_late", "backup_base_late", "backup_verify_failed"} {
+		if p := judgeAlerts([][]string{{kind, "1"}}); len(p) != 1 {
+			t.Errorf("%s: %v", kind, p)
+		}
 	}
 }

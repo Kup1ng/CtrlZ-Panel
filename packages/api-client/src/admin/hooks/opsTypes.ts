@@ -30,6 +30,7 @@ export const UPDATE_ERROR_CODES = [
   "clock_wrong",
   "node_refused",
   "tree_missing",
+  "no_source",
 ] as const;
 export type UpdateErrorCode = (typeof UPDATE_ERROR_CODES)[number];
 
@@ -48,6 +49,7 @@ export const ACME_ERROR_CODES = [
   "nodes_not_ready",
   "acme_not_ready",
   "acme_account_lost",
+  "intake_key_missing",
 ] as const;
 export type AcmeErrorCode = (typeof ACME_ERROR_CODES)[number];
 
@@ -199,6 +201,8 @@ export type AcmeAccountView = {
 export type AcmeHostView = {
   kind: "panel" | "admin";
   host: string;
+  /** Other names of the same certificate (the claim page's host beside the panel's): the same records are added at each. */
+  also_hosts?: string[];
   /** The exact CAA records of 5.6 step 1, once the `letsencrypt` account is ready: otherwise empty. */
   caa: string[];
   caa_seen_at?: string;

@@ -301,15 +301,18 @@ func (e *Env) PressClaimLink(ctx context.Context, st *store.Store, opts store.Tx
 	return out, nil
 }
 
-// The kinds of the two notices (P3 4.6 Notices). Neither names the other tenant, its Endpoint or its account, and neither is
+// The kinds of the notices of a press (P3 4.6 Notices). None names the other tenant, its Endpoint or its account, and none is
 // sent by SMS.
 const (
-	NoticeClaimLinked = "ip_claim_linked"
-	NoticeClaimMoved  = "ip_claim_moved"
+	NoticeClaimLinked   = "ip_claim_linked"
+	NoticeClaimMoved    = "ip_claim_moved"
+	NoticeRangeReleased = "claim_range_released"
 )
 
-// noticeLinked writes ip_claim_linked to the tenant of the Endpoint and ip_claim_moved to the tenant moved from. Each is one row
-// per Endpoint, address and clock hour: the notice key holds all three and meets the unique key of the notifications table, so the same
+// noticeLinked writes ip_claim_linked to the tenant of the Endpoint and, when the press moved a claim, one notice to the tenant
+// moved from: ip_claim_moved for a single address, which is the presser's own, and claim_range_released for a range (only a
+// deleting account's, 4.6), which names the range that is gone and never the presser's address: that is another customer's, and a
+// deletion can still be undone. Each is one row per Endpoint, address and clock hour: the notice key holds all three and meets the unique key of the notifications table, so the same
 // address pressed in a loop writes one row, while a second address of the hour is told as its own row (a leaked link pressed from a new
 // address must not hide behind the owner's familiar one). The rows are bounded by the Endpoint's press budget (claim-link-endpoint). The
 // notifications grant of the tenant role has no UPDATE of params, so an address cannot be appended to an earlier row. Failures are not
@@ -318,24 +321,31 @@ func (e *Env) noticeLinked(ctx context.Context, st *store.Store, info store.Clai
 	bg := context.WithoutCancel(ctx)
 	at := e.now()
 	hour := strconv.FormatInt(at.Unix()/3600, 10)
-	write := func(tenant uuid.UUID, kind, severity string, endpoint uuid.UUID, extra map[string]string) {
-		params := map[string]string{"key": endpoint.String() + ":" + hour + ":" + addr.String(), "endpoint_id": endpoint.String(), "address": addr.String(), "at": at.UTC().Format(time.RFC3339)}
-		for k, v := range extra {
-			params[k] = v
-		}
-		_ = st.WithTenant(bg, tenant, store.TxOpts{}, func(tx store.Tx) error {
-			return tx.NotificationAddKeyed(kind, severity, params)
-		})
+	// what is the address or the range the row is about; it is part of the key and it is the text of the params member named as.
+	params := func(endpoint uuid.UUID, as, what string) map[string]string {
+		return map[string]string{"key": endpoint.String() + ":" + hour + ":" + what, "endpoint_id": endpoint.String(), as: what, "at": at.UTC().Format(time.RFC3339)}
 	}
-	write(info.TenantID, NoticeClaimLinked, "info", info.EndpointID, nil)
-	if res.MovedTenant != uuid.Nil {
-		var extra map[string]string
+	_ = st.WithTenant(bg, info.TenantID, store.TxOpts{}, func(tx store.Tx) error {
+		return tx.NotificationAddKeyed(NoticeClaimLinked, "info", params(info.EndpointID, "address", addr.String()))
+	})
+	if res.MovedTenant == uuid.Nil {
+		return
+	}
+	_ = st.WithTenant(bg, res.MovedTenant, store.TxOpts{}, func(tx store.Tx) error {
+		was, found, err := tx.ClaimCIDR(res.MovedClaim)
+		if err != nil || !found {
+			return err
+		}
+		if was.Bits() < was.Addr().BitLen() {
+			return tx.NotificationAddKeyed(NoticeRangeReleased, "warning", params(res.MovedEndpoint, "cidr", was.String()))
+		}
+		p := params(res.MovedEndpoint, "address", addr.String())
 		if res.MovedTenant == info.TenantID {
 			// Inside one account the notice names the Endpoint that took it (4.6 Notices); across accounts it names nobody.
-			extra = map[string]string{"to_endpoint_id": info.EndpointID.String()}
+			p["to_endpoint_id"] = info.EndpointID.String()
 		}
-		write(res.MovedTenant, NoticeClaimMoved, "warning", res.MovedEndpoint, extra)
-	}
+		return tx.NotificationAddKeyed(NoticeClaimMoved, "warning", p)
+	})
 }
 
 // pressRetried runs a press once more when it met an exclusion violation (23P01: it raced a range or another press for the address) and

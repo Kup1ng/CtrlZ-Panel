@@ -42,7 +42,7 @@ func DefaultPaths() Paths {
 		WALArchive: "/var/lib/docker/volumes/ctrlz_walarchive/_data",
 		Staging:    "/var/lib/docker/volumes/ctrlz_backup_staging/_data",
 		SecretsDir: "/srv/ctrlz/secrets", ComposeEnv: "/etc/ctrlz/compose.env", TrustDir: "/etc/ctrlz/trust",
-		CHBackups: "/var/lib/docker/volumes/ctrlz_backups/_data", PullAck: DefaultPullHome + "/ack",
+		CHBackups: "/var/lib/docker/volumes/ctrlz_backups/_data", PullAck: DefaultPullAck,
 	}
 }
 
@@ -75,6 +75,9 @@ type Env struct {
 	PG      PG
 	Lock    catalog.Locker
 	Release func() string // the name of the release in use (/opt/ctrlz/current)
+	// SkipIfBusy makes a `wal` run that finds another one going end at once (WALReport.Busy) instead of waiting for it. The minute timer sets it;
+	// a typed run and the drain of a restore wait, since they promise an empty queue.
+	SkipIfBusy bool
 	// Note records an audit note through ctrlz-admin (`audit-note backup.recipients`); it is package B6's seam. A nil Note drops it.
 	Note func(ctx context.Context, event string, fields map[string]string) error
 	// CH is the ClickHouse side of a backup (clickhouse.go); nil means no ClickHouse set can be made.
@@ -87,11 +90,17 @@ type Env struct {
 	// only a test leaves it nil, the host tool always sets it.
 	Disk func(path string) (free, total uint64, err error)
 
+	// AfterCatalogRead, when set, runs in Verify after its first read of the catalog and before it looks at the objects. A test seam:
+	// it is where a `wal` run beside a long verify has to be.
+	AfterCatalogRead func()
+
 	// BaseAfterRestore replaces the base that follows a restore (RecordRestore); nil is BaseRecorded. A test seam.
 	BaseAfterRestore func(ctx context.Context) error
 
 	// syncFile is a test seam for the fsync of a catalog line (catalog.Writer.SyncFile); nil is the real one.
 	syncFile func(f *os.File) error
+	// writeFile is the same seam for the write of a catalog line (catalog.Writer.WriteFile).
+	writeFile func(f *os.File, b []byte) (int, error)
 }
 
 // MaxQueue is the number of waiting segments past which archive.sh writes `.gap` and drops (9.2, D31).

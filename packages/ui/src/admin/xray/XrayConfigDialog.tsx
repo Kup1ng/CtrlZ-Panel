@@ -21,7 +21,7 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {jsonErrorAt} from "./jsonError.ts";
 import {JsonField, LocationFields, UnknownKeys} from "./xrayFields.tsx";
-import {draftOfLocation, emptyLocation, locationDraftError, locationKeyOf, NOTE_MAX, PRIORITY_MAX, removalImpact, validTag, type LocationDraft} from "./xrayParts.ts";
+import {draftOfLocation, emptyLocation, locationDraftError, locationKeyOf, NOTE_MAX, PRIORITY_MAX, removalImpact, takenNotices, validTag, type LocationDraft} from "./xrayParts.ts";
 
 // p4b-proxy 14.1, "Editor": `?dialog=xrayConfig` makes a new exit and `?dialog=xrayConfig&configId=<id>` edits one. An edit opens through
 // `:reveal`, which asks for a fresh code first: no list holds a fragment, and this is the one place a fragment is read back. The fragment is
@@ -103,10 +103,11 @@ function EditorForm({
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const [leftOut, setLeftOut] = useState<"unasked" | "asked" | "accepted">("unasked");
   const [pending, setPending] = useState(false);
-  // 13.1: an edit that takes the last exit of a location away from a pair that uses it (turned off, or moved elsewhere) says so with the number of
-  // profiles, and goes on with the second press of Save.
+  // 13.1: an edit that takes the last exit of a location away (turned off, or moved elsewhere) from a pair that uses it, with the number of
+  // profiles, or from the node's own resolver, says so and goes on with the second press of Save. What the answer says it took is shown after,
+  // which is the only notice when the rows of `GET /locations` were not there to warn from.
   const locations = useLocations().data;
-  const impact = existing ? removalImpact(locations, node, existing) : {empties: false, profiles: 0};
+  const impact = existing ? removalImpact(locations, node, existing) : {empties: false, resolver: false, profiles: 0};
   const [warned, setWarned] = useState(false);
   const busy = useRef(false);
   const started = useRef(false);
@@ -144,7 +145,7 @@ function EditorForm({
   const sendsFragment = existing === undefined || changed;
 
   const movesAway = existing !== undefined && JSON.stringify(locationKeyOf(draft.location)).toLowerCase() !== JSON.stringify(locationKeyOf(draftOfLocation(existing.location))).toLowerCase();
-  const leaves = impact.empties && (!draft.enabled || movesAway);
+  const leaves = (impact.empties || impact.resolver) && (!draft.enabled || movesAway);
 
   function edit(next: Partial<Draft>) {
     setDraft((d) => ({...d, ...next}));
@@ -171,8 +172,9 @@ function EditorForm({
     const key = locationKeyOf(draft.location);
     const accept = [...accepted];
     try {
+      let notices: ReturnType<typeof takenNotices> = [];
       if (existing) {
-        await send(() =>
+        const out = await send(() =>
           update.mutateAsync({
             id: existing.id,
             location: key,
@@ -183,6 +185,7 @@ function EditorForm({
             ...(changed ? {fragment: cleanMultiline(text), accept_unknown: accept, accept_left_out: leftOut === "accepted"} : {}),
           }),
         );
+        notices = takenNotices(out);
       } else {
         await send(() =>
           create.mutateAsync({
@@ -192,6 +195,7 @@ function EditorForm({
         );
       }
       toast.success(t("xray.editor.saved"));
+      for (const key of notices) toast.warning(t(`xray.locations.toast.${key}`));
       setPending(false);
       busy.current = false;
       onBusy(false);
@@ -294,9 +298,15 @@ function EditorForm({
         <Alert status="warning" data-testid="xray-removal-warning">
           <Alert.Indicator />
           <Alert.Content>
-            <Alert.Title>{t("xray.removal.editTitle")}</Alert.Title>
+            <Alert.Title>{impact.empties ? t("xray.removal.editTitle") : t("xray.removal.resolverTitle")}</Alert.Title>
             <Alert.Description>
-              {t("xray.removal.warning", {count: impact.profiles})} {warned ? t("xray.removal.again") : null}
+              {impact.empties ? <span className="block">{t("xray.removal.warning", {count: impact.profiles})}</span> : null}
+              {impact.resolver ? (
+                <span className="block" data-testid="xray-resolver-warning">
+                  {t("xray.removal.resolver")}
+                </span>
+              ) : null}
+              {warned ? <span className="block">{t("xray.removal.again")}</span> : null}
             </Alert.Description>
           </Alert.Content>
         </Alert>

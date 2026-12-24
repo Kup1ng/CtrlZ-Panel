@@ -43,6 +43,27 @@ func TestNameHelpers(t *testing.T) {
 	}
 }
 
+// The name a list of new registrations would carry for a host (7 item 6). Mutations: the private section counts as a suffix (d1.cloudfront.net
+// answers itself); the last two labels are taken (brand.co.uk answers co.uk); a bare suffix is answered (co.uk, com).
+func TestRegistrableName(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"pubby.indazn.com", "indazn.com"},
+		{"brand.example", "brand.example"},
+		{"cdn.brand.example", "brand.example"},
+		{"a.b.brand.co.uk", "brand.co.uk"},
+		{"www.shaparak.ir", "shaparak.ir"},
+		{"d1.cloudfront.net", "cloudfront.net"},
+		{"x.blogspot.co.uk", "blogspot.co.uk"},
+		{"com", ""},
+		{"co.uk", ""},
+	} {
+		got, ok := RegistrableName(c.in)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("RegistrableName(%q) = %q, %v, want %q", c.in, got, ok, c.want)
+		}
+	}
+}
+
 func TestSetRelations(t *testing.T) {
 	s := NewSet("shop.example.com", "example.org")
 	for n, want := range map[string][4]bool{

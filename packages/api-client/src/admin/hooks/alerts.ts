@@ -17,7 +17,7 @@ export type AdminNotice = S["AdminNotice"];
 export type AlertSeverity = AlertRow["severity"];
 
 export const ALERT_POLL_MS = 60_000;
-/** One page is enough for a banner stack that shows at most a handful, and the API sorts unresolved first. */
+/** One page is enough for a banner stack that shows at most a handful, and the API sorts unresolved first, critical first among them. */
 export const ALERT_PAGE_SIZE = 50;
 
 export const alertKeys = {list: ["admin", "alerts"] as const};

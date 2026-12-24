@@ -55,7 +55,7 @@ func (e *Env) writer() (*catalog.Writer, error) {
 		s, _, err := e.settleSigner(tx)
 		return s, err
 	}
-	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now, Resolve: resolve, SyncFile: e.syncFile}, nil
+	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now, Resolve: resolve, SyncFile: e.syncFile, WriteFile: e.writeFile}, nil
 }
 
 // sysID asks the database, and falls back to the repository's own last line: a segment that waits in the queue while the database
@@ -90,31 +90,57 @@ func catalogSysIDOK(s string) bool {
 	return true
 }
 
-// putObject writes zstd+age of src to repo/<rel> in the order of 9.4: a temporary name in the final directory, fsync, rename. A
-// file already at rel is replaced: an object without a line is never adopted, and one with a line is not rewritten (the caller
-// checked). The caller then appends the line, and only then removes the plain copy.
-func (e *Env) putObject(rel string, src io.Reader, rc *seal.Recipients) (seal.Result, error) {
-	return e.putStream(rel, rc, func(w io.Writer) error {
+// stagedObject is an object that is written and synced under a temporary name and does not have its own name yet. It takes it (publish)
+// inside the catalog transaction that writes its line, and nowhere else. So whoever holds the catalog lock sees no object whose line is
+// still to come, and that is what lets a verify that runs beside a writer tell an object in flight from one that no line names (verify.go).
+type stagedObject struct {
+	seal.Result
+	tmp, final string
+	published  bool
+}
+
+// publish gives the object its name (9.4). A file already at that name is replaced: an object without a line is never adopted, and one
+// with a line is not rewritten (the caller checked). The caller holds the catalog lock, appends the line next, and only then removes the
+// plain copy.
+func (o *stagedObject) publish() error {
+	if err := os.Rename(o.tmp, o.final); err != nil {
+		return err
+	}
+	o.published = true
+	syncDir(filepath.Dir(o.final))
+	return nil
+}
+
+// discard removes an object that was never published, so a caller can defer it on every path.
+func (o *stagedObject) discard() {
+	if !o.published {
+		_ = os.Remove(o.tmp)
+	}
+}
+
+// stageObject writes zstd+age of src beside repo/<rel>: a temporary name in the final directory, then fsync (9.4).
+func (e *Env) stageObject(rel string, src io.Reader, rc *seal.Recipients) (*stagedObject, error) {
+	return e.stageStream(rel, rc, func(w io.Writer) error {
 		_, err := io.Copy(w, src)
 		return err
 	})
 }
 
-// putStream is putObject for a producer that writes the plain bytes itself (the tar of a base), in the caller's goroutine.
-func (e *Env) putStream(rel string, rc *seal.Recipients, produce func(io.Writer) error) (seal.Result, error) {
+// stageStream is stageObject for a producer that writes the plain bytes itself (the tar of a base), in the caller's goroutine.
+func (e *Env) stageStream(rel string, rc *seal.Recipients, produce func(io.Writer) error) (*stagedObject, error) {
 	final := filepath.Join(e.Paths.Repo, filepath.FromSlash(rel))
 	dir := filepath.Dir(final)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	tmp := filepath.Join(dir, "."+filepath.Base(final)+"."+hex.EncodeToString(rnd[:])+".tmp")
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	ok := false
 	defer func() {
@@ -125,25 +151,21 @@ func (e *Env) putStream(rel string, rc *seal.Recipients, produce func(io.Writer)
 	}()
 	sw, err := seal.NewWriter(f, rc)
 	if err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	perr := produce(sw)
 	res, cerr := sw.Close()
 	if err := errors.Join(perr, cerr); err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	if err := f.Sync(); err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	if err := f.Close(); err != nil {
-		return seal.Result{}, err
-	}
-	if err := os.Rename(tmp, final); err != nil {
-		return seal.Result{}, err
+		return nil, err
 	}
 	ok = true
-	syncDir(dir)
-	return res, nil
+	return &stagedObject{Result: res, tmp: tmp, final: final}, nil
 }
 
 func syncDir(dir string) {

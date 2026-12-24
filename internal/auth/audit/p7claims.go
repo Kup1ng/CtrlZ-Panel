@@ -27,17 +27,32 @@ type (
 		Endpoint  uuid.UUID   `json:"endpoint_id"`
 		PrefixLen int         `json:"prefix_len"`
 		Reason    AdminReason `json:"reason"`
+		// ReleasedClaims and ReleasedTenants are the claims of accounts being deleted that the range displaced (migration 0205) and
+		// their accounts, paired by position: ids, never an address. What support's act did to other accounts has to be read from this
+		// row, because the released claim rows go with the purge and the notice to those accounts is sent after the commit and is not
+		// retried. Absent when the range displaced nothing.
+		ReleasedClaims  []uuid.UUID `json:"released_claim_ids,omitempty"`
+		ReleasedTenants []uuid.UUID `json:"released_tenant_ids,omitempty"`
+	}
+	// ClaimAdminDelete records one range support took back (p7-admin-ops 6.4). Like the other rows it holds no address.
+	ClaimAdminDelete struct {
+		Claim  uuid.UUID   `json:"-"`
+		Tenant uuid.UUID   `json:"tenant_id"`
+		Reason AdminReason `json:"reason"`
 	}
 )
 
-func (ClaimSuspend) Action() string  { return "claim.suspend" }
-func (ClaimLift) Action() string     { return "claim.lift" }
-func (ClaimAdminAdd) Action() string { return "claim.admin_add" }
+func (ClaimSuspend) Action() string     { return "claim.suspend" }
+func (ClaimLift) Action() string        { return "claim.lift" }
+func (ClaimAdminAdd) Action() string    { return "claim.admin_add" }
+func (ClaimAdminDelete) Action() string { return "claim.admin_delete" }
 
-func (e ClaimSuspend) Target() string  { return idTarget("claim", e.Claim) }
-func (e ClaimLift) Target() string     { return idTarget("claim", e.Claim) }
-func (e ClaimAdminAdd) Target() string { return idTarget("claim", e.Claim) }
+func (e ClaimSuspend) Target() string     { return idTarget("claim", e.Claim) }
+func (e ClaimLift) Target() string        { return idTarget("claim", e.Claim) }
+func (e ClaimAdminAdd) Target() string    { return idTarget("claim", e.Claim) }
+func (e ClaimAdminDelete) Target() string { return idTarget("claim", e.Claim) }
 
-func (ClaimSuspend) adminEvent()  {}
-func (ClaimLift) adminEvent()     {}
-func (ClaimAdminAdd) adminEvent() {}
+func (ClaimSuspend) adminEvent()     {}
+func (ClaimLift) adminEvent()        {}
+func (ClaimAdminAdd) adminEvent()    {}
+func (ClaimAdminDelete) adminEvent() {}

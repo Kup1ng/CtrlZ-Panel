@@ -53,6 +53,24 @@ func TestSettleDecidedClearsTheHeldNoteAndNamesTheVersion(t *testing.T) {
 	}
 }
 
+// The note of a file that no importer read is not what a person decided on: the class lost its directory and got it back between the month
+// that was held and the decision. The note stays, and the accept still names its version. Mutation: the decision clears every held note.
+func TestSettleDecidedKeepsTheNoteOfAFileNoImporterRead(t *testing.T) {
+	k := newKit(t, nil)
+	active := int64(5)
+	st := k.db.status["geoip"]
+	st.Enabled, st.LastError, st.AvailableNote, st.ActiveVersion = true, "held", "no_importer", &active
+	k.db.status["geoip"] = st
+
+	if err := k.eng.SettleDecided(context.Background(), signv1.Kind_KIND_GEOIP, 9, ""); err != nil {
+		t.Fatal(err)
+	}
+	st = k.db.class("geoip")
+	if st.LastError != "held" || st.AvailableNote != "no_importer" || st.ActiveVersion == nil || *st.ActiveVersion != 9 {
+		t.Fatalf("class row %+v, want version 9 and the note no_importer", st)
+	}
+}
+
 // An accept that committed the month but could not publish its bundle is a failed try of the class (GEOW-r3-4): the held note goes, the code
 // and the failure count show on the row, the active version stays what the nodes are offered, and the alert of a failure that lasts is raised.
 // A clean row would have hidden that the nodes still serve last month.
@@ -97,7 +115,7 @@ func TestSettleRepairedClearsAFailedAcceptsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.clock.Add(2 * time.Hour)
-	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 9); err != nil {
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 9, false); err != nil {
 		t.Fatal(err)
 	}
 	st = k.db.class("geoip")
@@ -117,18 +135,59 @@ func TestSettleRepairedClearsAFailedAcceptsFailure(t *testing.T) {
 	st = k.db.class("geoip")
 	st.LastError, st.Failures = "unreachable", 2
 	k.db.status["geoip"] = st
-	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 10); err != nil {
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 10, false); err != nil {
 		t.Fatal(err)
 	}
 	st = k.db.class("geoip")
 	if st.LastError != "unreachable" || st.Failures != 2 || *st.ActiveVersion != 10 {
 		t.Fatalf("class row %+v: another code is not the repair's to clear", st)
 	}
-	// A kind that is no class and a zero version change nothing.
-	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_UNSPECIFIED, 1); err != nil {
+	// A kind that is no class changes nothing, and version 0 (nothing was published) never moves the version.
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_UNSPECIFIED, 1, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 0); err != nil || *k.db.class("geoip").ActiveVersion != 10 {
+	if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 0, false); err != nil || *k.db.class("geoip").ActiveVersion != 10 {
 		t.Fatalf("version 0: error %v", err)
+	}
+}
+
+// A held note that no held month stands behind goes with the next hourly step, published or not: a decision whose SettleDecided failed left
+// it (GEOW-r3-2). While a month does wait, the note stays, and so does the note of a file that no importer read, although nothing waits.
+// Mutations, one each: the note is never cleared (the first two cases); it is cleared although a month waits (the third and the fourth);
+// version 0 is written as the active version (the second); the note no_importer is cleared with the others (the last two).
+func TestSettleRepairedClearsAHeldNoteOnlyWhenNothingWaits(t *testing.T) {
+	cases := []struct {
+		name     string
+		note     string
+		version  uint64
+		waits    bool
+		wantErr  string
+		wantNote string
+		wantVer  int64
+	}{
+		{"a repair with nothing waiting", "licence", 9, false, "", "", 9},
+		{"nothing published, nothing waiting", "licence", 0, false, "", "", 5},
+		{"a repair while the next month waits", "licence", 9, true, "held", "licence", 9},
+		{"nothing published, a month waits", "licence", 0, true, "held", "licence", 5},
+		{"a repair, a file no importer read", "no_importer", 9, false, "held", "no_importer", 9},
+		{"nothing published, a file no importer read", "no_importer", 0, false, "held", "no_importer", 5},
+	}
+	for _, c := range cases {
+		k := newKit(t, nil)
+		tried := k.clock.Now().Add(-time.Hour)
+		active := int64(5)
+		st := k.db.status["geoip"]
+		st.Enabled, st.LastError, st.AvailableNote, st.LastTryAt, st.LastOKAt, st.ActiveVersion = true, "held", c.note, &tried, &tried, &active
+		k.db.status["geoip"] = st
+		if err := k.eng.SettleRepaired(context.Background(), signv1.Kind_KIND_GEOIP, c.version, c.waits); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		st = k.db.class("geoip")
+		if st.LastError != c.wantErr || st.AvailableNote != c.wantNote || st.ActiveVersion == nil || *st.ActiveVersion != c.wantVer {
+			t.Errorf("%s: class row %+v", c.name, st)
+		}
+		if st.LastOKAt == nil || !st.LastOKAt.Equal(tried) || st.Failures != 0 {
+			t.Errorf("%s: class row %+v: taking a note off is not a try of the class", c.name, st)
+		}
 	}
 }

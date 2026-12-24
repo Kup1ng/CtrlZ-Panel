@@ -281,10 +281,12 @@ func TestAFailedSourceRefusesTheBundleUnlessAllowed(t *testing.T) {
 
 // With nothing announced a run asks for nothing and writes no bundle: an empty signed bundle would only look like a release.
 func TestAClassWithNothingAnnouncedWritesNoBundle(t *testing.T) {
-	reg, err := source.Load()
+	shipped, err := source.LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The shipped registry as it is before anything is announced, so that the test stays true after the file announces its sources.
+	reg := shipped.Unannounced()
 	g := served()
 	for _, class := range offline.Classes() {
 		var b fs.FS

@@ -15,7 +15,7 @@ import {useOptionWriter} from "./useOptionWriter.ts";
 // Block Response (T-205): `0.0.0.0` and `::` (the default), NXDOMAIN, REFUSED, Custom with two fields, and Branded (P4b 14.2). The three plain
 // modes and Branded answer at once. Custom opens its two fields in place with Save; until it is saved the stored mode stays in force and
 // Cancel puts the select back to it. Branded makes the profile's page row and opens the block page section under the row: the logo, the
-// title, the message, Unblock Reporting, the preview, and the account's root certificate.
+// title, the message, Unblock Reporting and the preview.
 
 export function BlockResponseRow({profileId, options, readOnly, onLearnMore}: {profileId: string; options: Options; readOnly: boolean; onLearnMore: (name: RowName) => void}) {
   const t = useTranslations("rules");

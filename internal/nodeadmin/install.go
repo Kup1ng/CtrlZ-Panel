@@ -58,6 +58,9 @@ const (
 type InstallConfig struct {
 	// HubHost is CTRLZ_HUB_HOST, comma separated; the first entry is the host the command names.
 	HubHost string
+	// PanelHost is CTRLZ_PANEL_HOST, the name Caddy serves. A node whose first fetch times out asks it for the address the
+	// panel sees it as (GET /node-address).
+	PanelHost string
 	// Public holds hub_tls.spki. Bundles holds node/<version>/manifest.json and is a directory the worker writes (production passes an
 	// internal/bundleroot tree). Trust holds root.json and is a directory no container writes: the root is what the command tells a new node
 	// to trust, so a compromised worker must not be able to choose it (p6-ops 3.3).
@@ -68,30 +71,63 @@ type InstallConfig struct {
 
 // Installer makes the install command of 4.2 step 1.
 type Installer struct {
-	host string
-	cfg  InstallConfig
+	host, panel string
+	cfg         InstallConfig
 }
 
-// NewInstaller checks the host list. A host that is not a name or an address the script accepts is refused
+// NewInstaller checks the two hosts. A host that is not a name or an address the script accepts is refused
 // at start, because the command is a line the admin pastes into a root shell.
 func NewInstaller(cfg InstallConfig) (*Installer, error) {
 	first, _, _ := strings.Cut(cfg.HubHost, ",")
-	first = strings.TrimSpace(first)
-	if first == "" || len(first) > 253 {
-		return nil, errors.New("nodeadmin: no hub host")
+	hub, err := commandHost(first)
+	if err != nil {
+		return nil, fmt.Errorf("nodeadmin: the hub host %w", err)
 	}
-	for _, c := range first {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-' || c == ':') {
-			return nil, errors.New("nodeadmin: the hub host has a character the install script refuses")
-		}
+	panel, err := commandHost(cfg.PanelHost)
+	if err != nil {
+		return nil, fmt.Errorf("nodeadmin: the panel host %w", err)
 	}
 	if cfg.Public == nil || cfg.Bundles == nil || cfg.Trust == nil {
 		return nil, errors.New("nodeadmin: the install files are not mounted")
 	}
-	if strings.Contains(first, ":") { // an IPv6 literal is written in brackets in a URL and for --hub
-		first = "[" + first + "]"
+	return &Installer{host: hub, panel: panel, cfg: cfg}, nil
+}
+
+// commandHost is a host as the command writes it: only the characters of a name or an address, so nothing in it can be
+// shell syntax, and an IPv6 literal in brackets, as a URL and --hub take it.
+func commandHost(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > 253 {
+		return "", errors.New("is missing or too long")
 	}
-	return &Installer{host: first, cfg: cfg}, nil
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-' || c == ':') {
+			return "", errors.New("has a character the install command refuses")
+		}
+	}
+	if strings.Contains(s, ":") {
+		s = "[" + s + "]"
+	}
+	return s, nil
+}
+
+// SourceProblem says why a node could not reach the hub from bound, the one address its enrolment is to be bound to,
+// as far as the host the command names can tell: "family" when that host is an address of the other family, ""
+// otherwise. A hub host that is a name says nothing: it may resolve to either family.
+//
+// The class of bound is not judged. A private source does reach a public address of the panel through a hairpin NAT
+// (the panel then sees the router's LAN address) or a private route or VPN to it, the panel cannot tell those from a
+// wrong address, and a refusal would leave such a node with no way to enrol. A wrong private address opens the port to
+// that address only, and the command then prints the one the panel sees.
+func (i *Installer) SourceProblem(bound netip.Addr) string {
+	hub, err := netip.ParseAddr(strings.Trim(i.host, "[]"))
+	if err != nil {
+		return ""
+	}
+	if hub.Unmap().Is4() != bound.Unmap().Is4() {
+		return "family"
+	}
+	return ""
 }
 
 // EnrollAddrs are the four addresses of a new node (4.2 step 1).
@@ -122,6 +158,14 @@ func fleetList(fleet []netip.Addr) string {
 // Command is the line shown once. token is the 43 characters of hubtoken.New. The line starts with a space so
 // that Ubuntu's default HISTCONTROL=ignoreboth keeps it out of the shell history; the token goes to the script
 // on stdin through the builtin printf, so it is in no process list.
+//
+// 9443 is open only to the address the enrolment is bound to, so a host that calls from another one sees a timeout
+// (curl's exit 28) and nothing else. For that exit alone the command asks the panel, over 443, which address it sees
+// and prints it with what to do; --connect-timeout outlasts the seconds the firewall needs to open the port of a new
+// token. The same timeout is what a panel that is down or a network that filters the port gives, so the address is
+// named only when the second request brought one (-f: the body of an error page is no address), and the advice holds
+// also when it is the address already written. The answer comes over an unverified connection and is only printed:
+// everything but the characters of an address is removed from it first.
 func (i *Installer) Command(token string, a EnrollAddrs, now time.Time) (string, error) {
 	pin, err := i.pin()
 	if err != nil {
@@ -141,7 +185,10 @@ func (i *Installer) Command(token string, a EnrollAddrs, now time.Time) (string,
 	}
 	rootSum := sha256.Sum256(rootJSON)
 	var b strings.Builder
-	b.WriteString(" curl -k --pinnedpubkey sha256//" + pin + " -o /tmp/ctrlz-node.sh https://" + i.host + ":" + hubPort + "/install/node.sh")
+	b.WriteString(" curl -k --connect-timeout 40 --pinnedpubkey sha256//" + pin + " -o /tmp/ctrlz-node.sh https://" + i.host + ":" + hubPort + "/install/node.sh")
+	b.WriteString(" || { [ $? -ne 28 ] || { a=$(curl -kfs -m 10 --connect-to ::" + i.host + ":443 https://" + i.panel + "/node-address | tr -cd 0-9a-f:. | cut -c1-45)")
+	b.WriteString("; if [ -n \"$a\" ]; then echo \"Port " + hubPort + " of the panel did not answer this host. The panel sees it as: $a. If this is not the address you wrote, change it on the Enrol page. Wait 15 seconds and run the command again.\"")
+	b.WriteString("; else echo \"This host could not reach the panel on port 443 or " + hubPort + ". Check that the panel is running and that the network lets this host reach it.\"; fi >&2; }; false; }")
 	b.WriteString(" && echo '" + script + "  /tmp/ctrlz-node.sh' | sha256sum -c")
 	b.WriteString(" && printf %s '" + token + "' | sudo sh /tmp/ctrlz-node.sh --hub " + i.host + " --pin sha256//" + pin)
 	b.WriteString(" --token-stdin --root " + hex.EncodeToString(rootSum[:]))

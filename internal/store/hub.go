@@ -48,26 +48,45 @@ type HubEnrollIn struct {
 const qHubEnroll = `UPDATE ctrlz.node_enrollments SET csr_der = $2, spki_sha256 = $3, key_fingerprint = pg_catalog.encode($3::bytea, 'hex'),
   hostname = $4, os_release = $5, node_version = $6, dns_bind_ip = $7, dns_advertised_ip = $8, proxy_bind_ip = $9,
   proxy_advertised_ip = $10, enrolled_from = $11, free_bind_ip = $12, free_advertised_ip = $13, enrolled_at = pg_catalog.now(), state = 'pending_approval'
-WHERE token_hash = $1 AND state = 'issued' AND expires_at > pg_catalog.now() AND (bound_ip IS NULL OR bound_ip >>= $11)
+WHERE token_hash = $1 AND state = 'issued' AND expires_at > pg_catalog.now() AND bound_ip >>= $11
 RETURNING id, key_fingerprint`
 
+// qHubEnrollRefused keeps, on the enrolment whose own live token came from another address, that address: the firewall
+// lets a host in only from bound_ip, but a host that shares a set with another node (or reaches the panel over a path it
+// does not filter) gets this far, and the admin can then name the address with one click. It matches the token's row
+// alone, so a caller with no live token writes nothing, and one row holds one address, the last.
+const qHubEnrollRefused = `UPDATE ctrlz.node_enrollments SET refused_from = $2, refused_at = pg_catalog.now()
+WHERE token_hash = $1 AND state = 'issued' AND expires_at > pg_catalog.now() AND (bound_ip IS NULL OR NOT bound_ip >>= $2)`
+
 // HubEnroll writes the record of a first Enroll and returns the enrolment id and the fingerprint (the
-// hex SHA-256 of the key). A token that is not live, or a source outside the token's bound address,
-// writes nothing and is ErrEnrollRefused.
+// hex SHA-256 of the key). A token that is not live, or a source that is not the token's bound address
+// (a row without one matches no source), writes no record and is ErrEnrollRefused; for a live token the
+// refused source is kept (qHubEnrollRefused).
 func (s *Store) HubEnroll(ctx context.Context, in HubEnrollIn) (uuid.UUID, string, error) {
 	var id uuid.UUID
 	var fp string
+	// The refusal is returned after the transaction, not from inside it: an error from inside would roll the refused
+	// source back with it.
+	refused := false
 	err := s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
 		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubEnroll, in.TokenHash, in.CSR, in.SPKI, in.Hostname, in.OSRelease, in.NodeVersion,
 			addrArg(in.DNSBind), addrArg(in.DNSAdv), addrArg(in.ProxyBind), addrArg(in.ProxyAdv), addrArg(in.From), addrArg(in.FreeBind), addrArg(in.FreeAdv)).Scan(&id, &fp))
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return ErrEnrollRefused
+		if ok {
+			return nil
 		}
-		return nil
+		refused = true
+		if !in.From.IsValid() {
+			return nil
+		}
+		_, err = g.tx.Exec(g.ctx, qHubEnrollRefused, in.TokenHash, addrArg(in.From))
+		return sanitize(err)
 	})
+	if err == nil && refused {
+		err = ErrEnrollRefused
+	}
 	return id, fp, err
 }
 
@@ -482,6 +501,17 @@ const (
 	// HubAlertNodeAheadOfLog says a node's Heartbeat.applied_seq is above the head of the panel's log (p7-admin-ops 9.8). It follows a restore whose
 	// head floor missed what a node holds; the node is never fed backwards. Critical, keyed by the node's id, closed by node_alert_close (migration 0175).
 	HubAlertNodeAheadOfLog HubAlertKind = "node_ahead_of_log"
+	// HubAlertEndpointDNSCut says a node cannot read the policy of an Endpoint and answers SERVFAIL for it (p4-nodes 7.6a, Plan.md D167 item 2).
+	// Critical, keyed by the node's and the Endpoint's ids, raised by HubCutReport and ended by HubCutAlertsClose (hubcut.go), through
+	// ctrlz_fn.hub_cut_alerts_close (migration 0201).
+	HubAlertEndpointDNSCut HubAlertKind = "endpoint_dns_cut"
+	// HubAlertEndpointDNSCutMany says a node has cut more Endpoints than CutAlertsPerNode alerts name. Critical, keyed by the node's id,
+	// raised and ended as the one above.
+	HubAlertEndpointDNSCutMany HubAlertKind = "endpoint_dns_cut_many"
+	// HubAlertLogViewStuck says the hub met a config log it cannot follow, such as one that went back after a restore that did not
+	// restart it, so no node gets anything newer from it (p4-nodes 5.5 item 8, which says why restarting the hub is not the way
+	// out). It is about the hub (key "hub") and ends by an admin's acknowledgement, not by hub_alert_close.
+	HubAlertLogViewStuck HubAlertKind = "log_view_stuck"
 )
 
 // HubAlertIsNodeKind says whether a kind is one of P4b's, which ctrlz_fn.node_alert_close ends (it closes these kinds and no other,

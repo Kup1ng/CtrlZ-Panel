@@ -12,7 +12,7 @@ type Reason string
 
 // The reasons.
 const (
-	ReasonProfile         Reason = "profile_failed"        // a profile did not compile, or a tenant could not be read or compiled; its Endpoints keep the stacks they had, and the tenant is tried again
+	ReasonProfile         Reason = "profile_failed"        // a profile did not compile, or a tenant could not be read or compiled; its Endpoints keep the stacks they had (one with no record gets none), and the tenant is tried again
 	ReasonSchedule        Reason = "schedule_failed"       // an Endpoint's zone is unknown; it keeps the schedule it had
 	ReasonClientsCut      Reason = "clients_cut"           // an Endpoint has more clients than one record may carry
 	ReasonAuthorizedCut   Reason = "authorized_cut"        // an Endpoint has more authorized prefixes than one record may carry
@@ -79,27 +79,57 @@ func (k keyPart) String() string { return string(k) }
 // Valid says the part is the one value there is.
 func (k keyPart) Valid() bool { return k == keyRelease }
 
-// alertParams is the params of an alert: the reason only.
+// alertParams is the params of an alert about no tenant in particular, or about a tenant and no one profile of it: the reason only,
+// beside the tenant id of the profile alerts below.
 type alertParams struct {
 	Reason Reason `json:"reason"`
 }
 
-// Alert is one alert a pass wants raised. Tenant is Nil for one that is about the log and not a tenant.
-type Alert struct {
-	Reason Reason
-	Tenant uuid.UUID
+// tenantParams names the tenant a profile_failed alert is about when it is about no one profile: the tenant could not be read or
+// compiled at all.
+type tenantParams struct {
+	Reason Reason    `json:"reason"`
+	Tenant uuid.UUID `json:"tenant_id"`
 }
 
-// key is the dedupe key of the alert: one open alert for a reason and a tenant.
+// profileParams names the account, the profile and why. The ids are opaque and Cause is a closed word: no name of the profile and
+// no suffix of its rules is in an alert.
+type profileParams struct {
+	Reason  Reason        `json:"reason"`
+	Tenant  uuid.UUID     `json:"tenant_id"`
+	Profile uuid.UUID     `json:"profile_id"`
+	Cause   ProfileReason `json:"cause"`
+}
+
+// Alert is one alert a pass wants raised. Tenant is Nil for one that is about the log and not a tenant. Profile and Cause are set
+// for the alert of one profile that did not compile, so that each has its own alert.
+type Alert struct {
+	Reason  Reason
+	Tenant  uuid.UUID
+	Profile uuid.UUID
+	Cause   ProfileReason
+}
+
+// key is the dedupe key of the alert: one open alert for a reason and a tenant, and for a profile.
 func (a Alert) key() closed.Key {
-	if a.Tenant == uuid.Nil {
+	switch {
+	case a.Tenant == uuid.Nil:
 		return closed.NewKey(a.Reason)
+	case a.Profile == uuid.Nil:
+		return closed.NewKey(a.Reason, closed.ID(a.Tenant))
 	}
-	return closed.NewKey(a.Reason, closed.ID(a.Tenant))
+	return closed.NewKey(a.Reason, closed.ID(a.Tenant), closed.ID(a.Profile))
 }
 
 func (a Alert) params() closed.Params {
-	p, err := closed.NewParams(alertParams{Reason: a.Reason})
+	var v any = alertParams{Reason: a.Reason}
+	switch {
+	case a.Profile != uuid.Nil:
+		v = profileParams{Reason: a.Reason, Tenant: a.Tenant, Profile: a.Profile, Cause: a.Cause}
+	case a.Reason == ReasonProfile && a.Tenant != uuid.Nil:
+		v = tenantParams{Reason: a.Reason, Tenant: a.Tenant}
+	}
+	p, err := closed.NewParams(v)
 	if err != nil {
 		return closed.Params{}
 	}

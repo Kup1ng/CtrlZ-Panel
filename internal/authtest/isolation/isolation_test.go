@@ -1,7 +1,9 @@
 package isolation
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -242,5 +244,29 @@ func TestCrossAtStatusIsHeldPerPlace(t *testing.T) {
 	fx.CrossAtStatus = map[string]int{"query:cursor": 200}
 	if p := strings.Join(Complete(ops, map[string]Fixture{"a": fx}), "\n"); !strings.Contains(p, "CrossAtStatus for query:cursor") {
 		t.Fatalf("Complete said %q for a success status", p)
+	}
+}
+
+// TestJSONObjectStaysUnderTheArgumentLimit: the digest is one statement over every table a service can write. Catches: one call for all
+// of them again (Postgres answers 54023 and every walk of the harness stops at its first case), a pair cut across two calls, and a pair
+// lost or moved, which would leave a table of a tenant unread.
+func TestJSONObjectStaysUnderTheArgumentLimit(t *testing.T) {
+	for _, n := range []int{1, 50, 51, 130} {
+		var pairs []string
+		for i := range n {
+			pairs = append(pairs, fmt.Sprintf("'k%d'", i), fmt.Sprintf("v%d", i))
+		}
+		var back []string
+		for _, call := range strings.Split(jsonObject(pairs), " || ") {
+			args := strings.Split(strings.TrimSuffix(strings.TrimPrefix(call, "jsonb_build_object("), ")"), ", ")
+			// 100 is what Postgres takes, not the constant under test.
+			if len(args) > 100 || len(args)%2 != 0 {
+				t.Errorf("%d pairs: a call has %d arguments", n, len(args))
+			}
+			back = append(back, args...)
+		}
+		if !slices.Equal(back, pairs) {
+			t.Errorf("%d pairs: the calls hold %d arguments, want the %d given, in order", n, len(back), len(pairs))
+		}
 	}
 }

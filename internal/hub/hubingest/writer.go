@@ -231,6 +231,10 @@ func (w *streamWriter) step(ctx context.Context) (bool, error) {
 		w.applyHeld()
 		return true, w.insertInFlight(ctx, inflight)
 	}
+	// Asked after the piece in flight, which was judged already, and before the next one is built: the records wait in the WAL.
+	if in.cfg.Ready != nil && !in.cfg.Ready() {
+		return false, nil
+	}
 	w.held = nil
 	p := w.build(ctx)
 	if p == nil {

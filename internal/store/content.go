@@ -101,6 +101,7 @@ func scanTarget(kind *string, loc *uuid.UUID, v4, v6, host *string) Target {
 	if host != nil {
 		t.Host = *host
 	}
+	t.IPv4, t.IPv6 = foldMapped(t.IPv4, t.IPv6)
 	return t
 }
 
@@ -200,7 +201,20 @@ func (t Tx) RulesInsert(w ProfileWrite, rs []NewRule) ([]uuid.UUID, Won, error) 
 	if err := rows.Err(); err != nil {
 		return nil, Won{}, sanitize(err)
 	}
-	return ids, won(len(ids) == len(rs)), nil
+	if len(ids) != len(rs) {
+		return ids, Won{}, nil
+	}
+	// The connection is free once the ids are read, so the row can be made in the same transaction.
+	rows.Close()
+	for _, r := range rs {
+		if r.Target.throughLocation() {
+			if err := t.BlockRootEnsure(); err != nil {
+				return nil, Won{}, err
+			}
+			break
+		}
+	}
+	return ids, won(true), nil
 }
 
 // qRulesCapReached says which per-profile cap a batch of n rules with nw wildcards would pass. It is
@@ -384,9 +398,16 @@ func (t Tx) RuleUpdate(w ProfileWrite, r RuleRow) (Won, error) {
 		return Won{}, err
 	}
 	var id uuid.UUID
-	return wonOf(t.tx.QueryRow(t.ctx, qRuleUpdate, t.tenant, w.id, r.ID, nullUUID(r.FolderID), r.Key, r.MatchKind, r.Negated, r.Action,
+	wn, err := wonOf(t.tx.QueryRow(t.ctx, qRuleUpdate, t.tenant, w.id, r.ID, nullUUID(r.FolderID), r.Key, r.MatchKind, r.Negated, r.Action,
 		nullIf(r.Target.Kind), nullUUID(r.Target.LocationID), nullIf(r.Target.IPv4), nullIf(r.Target.IPv6), nullIf(r.Target.Host),
 		r.Enabled, r.ExpiresAt, nullIf(r.Comment), r.LocationUnavailable).Scan(&id))
+	if err != nil || !wn.Yes() {
+		return wn, err
+	}
+	if err := t.rootForRedirect(r.Target); err != nil {
+		return Won{}, err
+	}
+	return wn, nil
 }
 
 const qRulesSetEnabled = `UPDATE ctrlz.rules SET enabled = $4 WHERE tenant_id = $1 AND profile_id = $2 AND id = ANY (ARRAY(SELECT id FROM ctrlz.rules
@@ -531,6 +552,9 @@ func (t Tx) FolderInsert(w ProfileWrite, f FolderRow) (uuid.UUID, Won, error) {
 	if err != nil || !wn.Yes() {
 		return uuid.Nil, Won{}, err
 	}
+	if err := t.rootForRedirect(f.Target); err != nil {
+		return uuid.Nil, Won{}, err
+	}
 	return id, wn, nil
 }
 
@@ -547,7 +571,13 @@ func (t Tx) FolderUpdate(w ProfileWrite, f FolderRow) (bool, error) {
 	}
 	tag, err := t.tx.Exec(t.ctx, qFolderUpdate, t.tenant, w.id, f.ID, f.Name, nullIf(f.Action), nullIf(f.Target.Kind), nullUUID(f.Target.LocationID),
 		nullIf(f.Target.IPv4), nullIf(f.Target.IPv6), nullIf(f.Target.Host), f.LocationUnavailable)
-	return tag.RowsAffected() == 1, sanitize(err)
+	if err != nil || tag.RowsAffected() != 1 {
+		return false, sanitize(err)
+	}
+	if err := t.rootForRedirect(f.Target); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 const qFolderDelete = `DELETE FROM ctrlz.rule_folders WHERE tenant_id = $1 AND profile_id = $2 AND id = $3`
@@ -653,7 +683,10 @@ func (t Tx) ServiceUpsert(w ProfileWrite, s ServiceRow) error {
 	}
 	_, err := t.tx.Exec(t.ctx, qServiceUpsert, t.tenant, w.id, s.Slug, s.Enabled, s.Action, nullIf(s.Target.Kind), nullUUID(s.Target.LocationID),
 		nullIf(s.Target.IPv4), nullIf(s.Target.IPv6), nullIf(s.Target.Host), s.LocationUnavailable)
-	return sanitize(err)
+	if err != nil {
+		return sanitize(err)
+	}
+	return t.rootForRedirect(s.Target)
 }
 
 const qServiceDelete = `DELETE FROM ctrlz.profile_services WHERE tenant_id = $1 AND profile_id = $2 AND service_slug = $3`
@@ -773,6 +806,7 @@ func scanOptions(row interface{ Scan(dest ...any) error }, profile *uuid.UUID) (
 	o.DefaultAction = str(action)
 	o.DefaultTarget = scanTarget(kind, loc, v4, v6, host)
 	o.BlockResponse, o.BlockV4, o.BlockV6, o.ECSMode, o.ECSV4, o.ECSV6 = str(resp), str(b4), str(b6), str(ecs), str(e4), str(e6)
+	foldMappedOptions(&o)
 	return o, nil
 }
 
@@ -835,7 +869,10 @@ func (t Tx) OptionsSet(w ProfileWrite, o OptionsRow) error {
 		o.BlockExfiltration, o.RebindProtection, o.DisableDNSSEC, o.BlockTTL, o.RedirectTTL, o.BypassTTL, nullIf(o.BlockResponse),
 		nullIf(o.BlockV4), nullIf(o.BlockV6), nullIf(o.ECSMode), nullIf(o.ECSV4), nullIf(o.ECSV6), o.DNS64, o.CNAMEFlattening, o.SafeSearch,
 		o.RestrictedYouTube)
-	return sanitize(err)
+	if err != nil {
+		return sanitize(err)
+	}
+	return t.rootForRedirect(o.DefaultTarget)
 }
 
 // ---------------------------------------------------------------------------

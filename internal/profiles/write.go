@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Shared/blob"
 	shared "github.com/Kup1ng/CtrlZ-Shared/locations"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
@@ -25,6 +26,9 @@ type wtx struct {
 	snap   locations.Snapshot
 	set    []shared.Key
 	setOK  bool
+
+	// grown are the rules this write inserted, gave a new pattern or switched on; mark asks the wildcard cap about them.
+	grown []uuid.UUID
 }
 
 // begin opens a guarded write. items is how many items the request carries, which max_rules_per_request
@@ -71,9 +75,27 @@ func refusedGuard(tx store.Tx, profile uuid.UUID) error {
 	return &Error{Kind: KindConflict}
 }
 
-// mark records that the profile must be recompiled, once however many rows the transaction wrote (spec 3.2).
+// mark records that the profile must be recompiled, once however many rows the transaction wrote (spec 3.2). It first refuses a
+// write the compiler could never make a blob of: every path that changes the rules of a profile ends here, after all its rows, so a
+// write that switches one rule off and adds another is judged by what it leaves.
 func (w *wtx) mark() error {
+	if err := w.wildcardCap(); err != nil {
+		return err
+	}
 	return store.MarkDirty(w.tx, store.AggregateProfile, w.pw.ID())
+}
+
+// wildcardCap holds a profile to the number of wildcard rules one suffix can have in the blob (blob.MaxBucket). The error rolls the
+// whole write back.
+func (w *wtx) wildcardCap() error {
+	over, err := w.tx.WildcardSuffixOver(w.pw, w.grown, blob.MaxBucket)
+	if err != nil {
+		return err
+	}
+	if over {
+		return invalid(Field{"max_wildcards_per_suffix", CodeExceeded})
+	}
+	return nil
 }
 
 // load reads the location snapshot once.

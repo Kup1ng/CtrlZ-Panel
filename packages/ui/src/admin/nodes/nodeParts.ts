@@ -1,4 +1,4 @@
-import type {NodeHealth, NodeView} from "@ctrlz/api-client/admin/hooks/nodes.ts";
+import type {NodeEnrollmentRow, NodeHealth, NodeView} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
 
 // Pure parts of the P4 admin pages (p4-nodes 10.1), kept out of the components so each rule has a test that names its Plan row.
@@ -195,6 +195,36 @@ export const flapUntilActive = (until: string | undefined, now: number = Date.no
 /** How many enrolments are waiting for their fingerprint to be compared, counting only those whose command has not run out. */
 export const waitingEnrolments = (rows: readonly {state: string; expires_at: string}[], now: number = Date.now()): number =>
   rows.filter((e) => e.state === "pending_approval" && Date.parse(e.expires_at) > now).length;
+
+/** An address the page already knows for the host of a node, offered when that host is enrolled again (p4-nodes 10.1). */
+export type KnownAddress = {nodeId: string; node: string; ip: string};
+
+/**
+ * For each node: the DNS address clients are given, and the address its enrolment came from when that is another one (a host behind NAT or
+ * with an address of its own for management). Each address once, whichever node names it first: two buttons with one value would read as
+ * a choice where there is none.
+ */
+export function knownAddresses(
+  nodes: readonly Pick<NodeView, "id" | "name" | "dns_advertised_ip">[],
+  enrolments: readonly Pick<NodeEnrollmentRow, "node_id" | "enrolled_from">[],
+): KnownAddress[] {
+  const seen = new Set<string>();
+  return nodes.flatMap((node) =>
+    [node.dns_advertised_ip, ...enrolments.filter((e) => e.node_id === node.id).map((e) => e.enrolled_from)].flatMap((ip) => {
+      if (!ip || seen.has(ip)) return [];
+      seen.add(ip);
+      return [{nodeId: node.id, node: node.name, ip}];
+    }),
+  );
+}
+
+/** True while port 9443 is open for this record's address: an issued command that has not run out. Only such a record has its address changed. */
+export const awaitingHost = (row: Pick<NodeEnrollmentRow, "state" | "expires_at">, now: number = Date.now()): boolean =>
+  row.state === "issued" && enrollmentOpen(row.state, row.expires_at, now);
+
+/** The records whose token the hub saw from another address than the one port 9443 is open for, and whose command still works. */
+export const refusedCalls = <Row extends Pick<NodeEnrollmentRow, "state" | "expires_at" | "refused_from">>(rows: readonly Row[], now: number = Date.now()): (Row & {refused_from: string})[] =>
+  rows.filter((row): row is Row & {refused_from: string} => awaitingHost(row, now) && !!row.refused_from);
 
 /**
  * The node that already holds the DNS address a pending host asks for. No table holds two nodes with one `dns_ip` (SC 8a.7), and the approval

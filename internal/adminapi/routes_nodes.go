@@ -42,6 +42,46 @@ func errAddress(field string) *httpx.Error {
 	return httpx.New(http.StatusUnprocessableEntity, httpx.CodeAddressRefused).WithFields(httpx.FieldError{Name: field, Code: "refused"})
 }
 
+// errSource refuses the one address an enrolment is to be bound to; code says which rule refused it, so the page can say
+// what to do (p4-nodes 4.2a item 2).
+func errSource(code string) *httpx.Error {
+	return httpx.New(http.StatusUnprocessableEntity, httpx.CodeAddressRefused).WithFields(httpx.FieldError{Name: "bound_ip", Code: code})
+}
+
+// parseSource reads that address. It is required: the firewall opens 9443 to it and to nothing else, so an enrolment
+// without one could never be used (owner decision 9). Usable is the firewall file's own rule, so an address accepted here
+// is one the sets hold.
+func parseSource(text *string) (netip.Addr, *httpx.Error) {
+	if text == nil {
+		return netip.Addr{}, errValidation("bound_ip", "required")
+	}
+	a, err := nodeadmin.ParseAddr(*text)
+	if err != nil || !hostfw.Usable(a) {
+		return netip.Addr{}, errSource("refused")
+	}
+	return a, nil
+}
+
+// judgeSource asks the two questions about a readable address that need the fleet and the deployment. A proxy address
+// is left out of every set, so it would be bound to an address that is never let in. A node that could not reach the hub
+// from it, because the hub host is an address of the other family, is told at the form. A private address is taken
+// also behind a public hub address (nodeadmin.Installer.SourceProblem).
+func (s *Server) judgeSource(bound netip.Addr, proxies []netip.Addr, seen bool) *httpx.Error {
+	for _, p := range proxies {
+		if p.IsValid() && p.Unmap() == bound.Unmap() {
+			return errSource("proxy_address")
+		}
+	}
+	// An address the hub itself saw this token come from has arrived once already.
+	if seen || s.d.Install == nil {
+		return nil
+	}
+	if code := s.d.Install.SourceProblem(bound); code != "" {
+		return errSource(code)
+	}
+	return nil
+}
+
 // addressesClaimed refuses an advertised dns or free address that a claim of any tenant holds (P3 4.6, Node and panel addresses). The
 // trigger nodes_address_claimed is the guarantee, under the claim locks; this is the same question asked first, so the answer is a name
 // and says nothing of whose claim it is. Only an address the write changes is asked, so a node whose address already sits in a claim can
@@ -146,11 +186,9 @@ func (s *Server) CreateNodeEnrollment(ctx context.Context, req gen.CreateNodeEnr
 	if herr != nil {
 		return nil, herr
 	}
-	var bound netip.Addr
-	if req.Body.BoundIp != nil {
-		if bound, err = nodeadmin.ParseAddr(*req.Body.BoundIp); err != nil {
-			return nil, errAddress("bound_ip")
-		}
+	bound, herr := parseSource(req.Body.BoundIp)
+	if herr != nil {
+		return nil, herr
 	}
 	if s.d.Install == nil {
 		return nil, httpx.Unavailable()
@@ -161,13 +199,21 @@ func (s *Server) CreateNodeEnrollment(ctx context.Context, req gen.CreateNodeEnr
 	}
 	// The fleet is read first and a failed read fails the request: a command without the list would let the new node's host use another
 	// node as its resolver (p6-ops 9.6, T-561), and the admin could not tell.
+	var proxies []netip.Addr
 	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
 		var err error
-		addrs.Fleet, err = g.NodeFleetDNSIPs()
+		if addrs.Fleet, err = g.NodeFleetDNSIPs(); err != nil {
+			return err
+		}
+		proxies, err = g.NodeProxyAddresses()
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The new node's own proxy pair counts as "any node".
+	if herr := s.judgeSource(bound, append(proxies, addrs.ProxyBind, addrs.ProxyAdv), false); herr != nil {
+		return nil, herr
 	}
 	command, err := s.d.Install.Command(token, addrs, s.now())
 	if err != nil {
@@ -185,7 +231,7 @@ func (s *Server) CreateNodeEnrollment(ctx context.Context, req gen.CreateNodeEnr
 		if id, expires, err = g.NodeEnrollmentCreate(hash, enrollmentTTL, bound); err != nil {
 			return err
 		}
-		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeEnrollmentCreate{Enrollment: id, Bound: bound.IsValid()})
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeEnrollmentCreate{Enrollment: id, BoundIP: auditAddr(&bound)})
 		return err
 	})
 	if err != nil {
@@ -194,8 +240,58 @@ func (s *Server) CreateNodeEnrollment(ctx context.Context, req gen.CreateNodeEnr
 	return gen.CreateNodeEnrollment201JSONResponse{Id: id, ExpiresAt: expires.UTC(), InstallCommand: command}, nil
 }
 
+// SetNodeEnrollmentSource is POST /node-enrollments/{id}:source (4.2a item 5): the admin corrects the one address of an
+// issued enrolment. The token and its expiry stay, so the command already copied to the host is run again.
+func (s *Server) SetNodeEnrollmentSource(ctx context.Context, req gen.SetNodeEnrollmentSourceRequestObject) (gen.SetNodeEnrollmentSourceResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bound, herr := parseSource(req.Body.BoundIp)
+	if herr != nil {
+		return nil, herr
+	}
+	err = s.global(ctx, func(g store.GlobalTx) error {
+		rec, _, found, err := g.NodeEnrollmentLock(req.Id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return httpx.NotFound()
+		}
+		if rec.State != "issued" {
+			return errEnrollmentState()
+		}
+		proxies, err := g.NodeProxyAddresses()
+		if err != nil {
+			return err
+		}
+		seen := rec.RefusedFrom != nil && rec.RefusedFrom.Unmap() == bound.Unmap()
+		if herr := s.judgeSource(bound, proxies, seen); herr != nil {
+			return herr
+		}
+		// The statement holds the expiry: an expired record is still 'issued' until the worker moves it.
+		ok, err := g.NodeEnrollmentSource(req.Id, bound)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errEnrollmentState()
+		}
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeEnrollmentSource{Enrollment: req.Id, OldIP: auditAddr(rec.BoundIP), NewIP: auditAddr(&bound)})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetNodeEnrollmentSource204Response{}, nil
+}
+
 func enrollmentRow(e store.NodeEnrollment) gen.NodeEnrollmentRow {
-	return gen.NodeEnrollmentRow{
+	row := gen.NodeEnrollmentRow{
 		Id: e.ID, State: gen.NodeEnrollmentRowState(e.State), CreatedAt: e.CreatedAt.UTC(), ExpiresAt: e.ExpiresAt.UTC(),
 		BoundIp: addrText(e.BoundIP), NodeId: e.NodeID, KeyFingerprint: nonEmpty(e.Fingerprint),
 		DnsBindIp: addrText(e.DNSBind), DnsAdvertisedIp: addrText(e.DNSAdv), ProxyBindIp: addrText(e.ProxyBind), ProxyAdvertisedIp: addrText(e.ProxyAdv),
@@ -203,6 +299,12 @@ func enrollmentRow(e store.NodeEnrollment) gen.NodeEnrollmentRow {
 		Hostname: nonEmpty(e.Hostname), OsRelease: nonEmpty(e.OSRelease), NodeVersion: nonEmpty(e.NodeVersion),
 		EnrolledAt: timePtr(e.EnrolledAt), EnrolledFrom: addrText(e.EnrolledFrom), ApprovedAt: timePtr(e.ApprovedAt), RejectedAt: timePtr(e.RejectedAt),
 	}
+	// A refused source is something to act on only while the token can still be used and the address is not already the
+	// bound one.
+	if e.State == "issued" && e.RefusedFrom != nil && (e.BoundIP == nil || e.RefusedFrom.Unmap() != e.BoundIP.Unmap()) {
+		row.RefusedFrom, row.RefusedAt = addrText(e.RefusedFrom), timePtr(e.RefusedAt)
+	}
+	return row
 }
 
 // ListNodeEnrollments is GET /node-enrollments.
@@ -394,14 +496,27 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 		if rec.ProxyAdv != nil {
 			nn.ProxyAdv = *rec.ProxyAdv
 		}
-		// The address the host enrolled from is kept when it is a private path to the panel (p6-ops 9.5): the host firewall then
-		// opens the hub and chrony to it as well as to the DNS address. The new node's own proxy pair counts as "any node".
+		// The address the host enrolled from is kept when it is a private path to the panel or the address the admin wrote
+		// (hostfw.PanelSource, p6-ops 9.5), so it can be a public one: the host firewall then opens the hub and chrony to it as
+		// well as to the DNS address, for as long as the node lives. The new node's own proxy pair counts as "any node".
 		if rec.EnrolledFrom != nil {
 			proxies, err := g.NodeProxyAddresses()
 			if err != nil {
 				return err
 			}
-			nn.PanelSource = hostfw.PanelSource(*rec.EnrolledFrom, nn.DNSAdv, append(proxies, nn.ProxyBind, nn.ProxyAdv))
+			proxies = append(proxies, nn.ProxyBind, nn.ProxyAdv)
+			// A proxy address is in no set of the firewall, so a node that dials from one is shut out once its
+			// certificate is issued: it is refused here, where the admin still can change what the host does.
+			for _, a := range proxies {
+				if a.IsValid() && a.Unmap() == rec.EnrolledFrom.Unmap() {
+					return errAddress("enrolled_from")
+				}
+			}
+			var bound netip.Addr
+			if rec.BoundIP != nil {
+				bound = *rec.BoundIP
+			}
+			nn.PanelSource = hostfw.PanelSource(*rec.EnrolledFrom, nn.DNSAdv, bound, proxies)
 		}
 		if nodeID, err = g.NodeInsert(nn); err != nil {
 			return claimRace(err)
@@ -551,7 +666,7 @@ func nodeView(n store.NodeRow) gen.NodeView {
 		Id: n.ID, Slot: n.Slot, Name: n.Name, Status: gen.NodeViewStatus(n.Status), ResolveMode: gen.NodeViewResolveMode(n.ResolveMode),
 		ProxyBlocked: n.ProxyBlocked, DnsBindIp: addrText(n.DNSBind), DnsAdvertisedIp: addrText(n.DNSAdv),
 		ProxyBindIp: addrText(n.ProxyBind), ProxyAdvertisedIp: addrText(n.ProxyAdv), KeyFingerprint: nonEmpty(n.SPKIHex),
-		FreeBindIp: addrText(n.FreeBind), FreeAdvertisedIp: addrText(n.FreeAdv), RoleHeld: n.RoleHeld,
+		FreeBindIp: addrText(n.FreeBind), FreeAdvertisedIp: addrText(n.FreeAdv), RoleHeld: n.RoleHeld, PanelSourceIp: addrText(n.PanelSource),
 		CreatedAt: n.CreatedAt.UTC(), LastHeartbeatAt: timePtr(n.LastHeartbeatAt),
 		NodeVersion: nonEmpty(vi.nodeVersion), UnboundVersion: nonEmpty(vi.unboundVersion), CatalogVersion: nonEmpty(vi.catalogVersion),
 		BlobMajorMax: vi.blobMajorMax, Isolated: vi.isolated, Quarantined: vi.quarantined, Qps: vi.qps, CacheHitPermille: vi.cacheHit,

@@ -98,11 +98,25 @@ type NodeClock struct {
 
 // The times of 10.9 item 4.
 const (
-	nodeReads      = 12                // reads of the preflight
-	nodeReadEvery  = 5 * time.Second   // between two reads
-	nodeHold       = 120 * time.Second // the window in which every read must be good
-	nodeStepMax    = 10 * time.Minute  // from the raise to the end of the step
-	nodeRetryEvery = 10 * time.Second  // a raise that answered too_soon
+	nodeReadEvery = 5 * time.Second // between two reads
+	// nodeLag is how far behind, in time, a healthy node's applied_seq may be on the head of the config log. The listing reads the head
+	// live but applied_seq as the node's last stored Heartbeat said it: the hub stores one at most every 30 s (hubtel.BeatEvery, looked
+	// at every 5 s, of a Heartbeat sent every 5 s), so it is up to 40 s old, and a new entry also reaches a node up to 5 s later for
+	// each node ahead of it in the rollout and has to be fetched and applied. Asking applied_seq to equal the head of the same read
+	// therefore calls a healthy node behind for as long as the log keeps changing, which on a live panel is always (T-354). It stays
+	// under nodeHold, so every entry that existed when a good window began has to be applied before that window can end.
+	nodeLag = 75 * time.Second
+	// catalogHold is the longest the rollout holds a catalog entry, and what is written after it, back from every node but its canary
+	// (internal/compiler/rollout Config.Cap).
+	catalogHold = 120 * time.Second
+	// nodeWatch is how long the preflight and --skip-node watch a speaking node for the head of their first read. The entry at that head
+	// may have been written that instant and then be held, and a released node still needs nodeLag to show it. A watch of nodeLag alone
+	// refused a healthy fleet, and let --skip-node leave a healthy node behind, for a while after every catalog change.
+	nodeWatch      = catalogHold + nodeLag
+	preflightReads = int(nodeWatch/nodeReadEvery) + 1 // the reads of one watch span nodeWatch
+	nodeHold       = 120 * time.Second                // the window in which every read must be good
+	nodeStepMax    = 10 * time.Minute                 // from the raise to the end of the step
+	nodeRetryEvery = 10 * time.Second                 // a raise that answered too_soon
 )
 
 // NodeStop is the end of a run at a node: the node and the closed word of the record (UpgradeErrors).
@@ -151,40 +165,56 @@ func speaking(n NodeInfo) bool {
 	return n.HeartbeatAgeS != nil && *n.HeartbeatAgeS < HeartbeatFresh && !n.Isolated
 }
 
-// NodePreflight is the node part of the preflight (step 1): every node but the skipped ones speaks, is not isolated, and has applied the
-// head of the configuration log in at least one of twelve reads five seconds apart. The word is node_not_ready and the node is named.
-func NodePreflight(ctx context.Context, admin NodeAdmin, skip map[string]bool, clk NodeClock) error {
+// reached says the node's applied_seq has come to want. A value above the head is one the log cannot give (a node ahead of a restored
+// log, p7-admin-ops 9.8): it never counts as reached, and the operator leaves such a node out with --skip-node.
+func reached(n NodeInfo, want int64) bool { return n.AppliedSeq >= want && n.AppliedSeq <= n.Head }
+
+// watchCatchUp reads the listing every nodeReadEvery, preflightReads times at most, until done says the answer is known. It returns the
+// last listing and, by node id, whether a node was seen to reach the head its first read showed. The goal is fixed when the watch begins:
+// a head that moves with every change of a user would never be reached by a column that is written every 30 s.
+func watchCatchUp(ctx context.Context, admin NodeAdmin, clk NodeClock, done func([]NodeInfo, map[string]bool) bool) ([]NodeInfo, map[string]bool, error) {
+	goal := map[string]int64{}
 	caught := map[string]bool{}
-	var last []NodeInfo
-	for i := 0; i < nodeReads; i++ {
+	for read := 1; ; read++ {
 		all, err := admin.Nodes(ctx)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		last = activeNodes(all, skip)
-		for _, n := range last {
-			if n.AppliedSeq == n.Head {
+		for _, n := range all {
+			want, seen := goal[n.ID]
+			if !seen {
+				want, goal[n.ID] = n.Head, n.Head
+			}
+			if reached(n, want) {
 				caught[n.ID] = true
 			}
 		}
-		if i == nodeReads-1 {
-			break
-		}
-		done := true
-		for _, n := range last {
-			if !caught[n.ID] || !speaking(n) {
-				done = false
-			}
-		}
-		if done {
-			break
+		if read >= preflightReads || done(all, caught) {
+			return all, caught, nil
 		}
 		clk.Sleep(nodeReadEvery)
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 	}
-	for _, n := range last {
+}
+
+// NodePreflight is the node part of the preflight (step 1): every node but the skipped ones speaks, is not isolated, and has applied, in
+// one of the reads of watchCatchUp, the configuration log up to the head it had when the preflight began. The word is node_not_ready and
+// the node is named.
+func NodePreflight(ctx context.Context, admin NodeAdmin, skip map[string]bool, clk NodeClock) error {
+	all, caught, err := watchCatchUp(ctx, admin, clk, func(all []NodeInfo, caught map[string]bool) bool {
+		for _, n := range activeNodes(all, skip) {
+			if !caught[n.ID] || !speaking(n) {
+				return false
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	for _, n := range activeNodes(all, skip) {
 		if !speaking(n) || !caught[n.ID] {
 			return &NodeStop{Node: n.ID, Word: "node_not_ready"}
 		}
@@ -426,6 +456,7 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 	start := clk.Now()
 	say("  node %s: asked to run %d", n.Name, version)
 	var goodSince time.Time
+	var heads headTrail
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -441,7 +472,9 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 		if failed(cur, version) {
 			return &NodeStop{Node: n.ID, Word: "node_failed"}
 		}
-		good := cur.RunningVersion != nil && *cur.RunningVersion == version && speaking(cur) && cur.AppliedSeq == cur.Head &&
+		// Every read is noted, the bad ones too, or the trail would have holes where the node was restarting.
+		want := heads.due(clk.Now(), cur.Head)
+		good := cur.RunningVersion != nil && *cur.RunningVersion == version && speaking(cur) && reached(cur, want) &&
 			cur.OpenQuarantine <= baseline && !cur.DNSWithdrawn
 		switch {
 		case !good:
@@ -458,6 +491,28 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 		}
 		clk.Sleep(nodeReadEvery)
 	}
+}
+
+// headSeen is the head one read showed.
+type headSeen struct {
+	at   time.Time
+	head int64
+}
+
+// headTrail holds the heads the reads of one wait have shown, so a node is judged against a head old enough to have reached it: a node
+// that stops applying falls behind nodeLag later however much the log moves, and one that keeps up is not judged against an entry that is
+// seconds old.
+type headTrail []headSeen
+
+// due notes the head of a read taken at now and returns what the node must have applied by then: the newest head seen at least nodeLag
+// ago, and while none is that old, the head of the wait's first read.
+func (t *headTrail) due(now time.Time, head int64) int64 {
+	s := append(*t, headSeen{at: now, head: head})
+	for len(s) > 1 && !s[1].at.After(now.Add(-nodeLag)) {
+		s = s[1:]
+	}
+	*t = s
+	return s[0].head
 }
 
 // DescribeNodeStop is the line printed when a run stops at a node.
@@ -506,18 +561,35 @@ type SkipFinding struct {
 	Behind bool
 }
 
-// CheckSkips judges --skip-node (10.4 step 3): the ids must name nodes, and a node that is speaking and has applied the head of the log
-// is not one to leave out. The panel would move ahead of a node that still serves DNS, which is the case the order of the upgrade exists
-// to prevent (SC 8a.9), so the operator takes it out of service first (isolate or revoke). nodeVersion is the release's, 0 when it has none.
-func CheckSkips(all []NodeInfo, skip []string, nodeVersion uint64) ([]SkipFinding, error) {
+// CheckSkips judges --skip-node (10.4 step 3): the ids must name nodes, and a node the preflight would accept is not one to leave out.
+// The panel would move ahead of a node that still serves DNS, which is the case the order of the upgrade exists to prevent (SC 8a.9), so
+// the operator takes it out of service first (isolate or revoke). One read cannot tell: the stored applied_seq of a healthy node trails a
+// changing log by up to the write pace, so a node that is speaking is watched as the preflight watches it. A node that is down, cut off or
+// not active is judged at the first read. nodeVersion is the release's, 0 when it has none.
+func CheckSkips(ctx context.Context, admin NodeAdmin, skip []string, nodeVersion uint64, clk NodeClock) ([]SkipFinding, error) {
+	serving := func(n NodeInfo) bool { return n.Status == "active" && speaking(n) }
+	all, caught, err := watchCatchUp(ctx, admin, clk, func(all []NodeInfo, caught map[string]bool) bool {
+		waiting := false
+		for _, id := range skip {
+			n, ok := find(all, id)
+			if !ok || (serving(n) && caught[id]) {
+				return true // the run is refused whatever the others do
+			}
+			waiting = waiting || serving(n)
+		}
+		return !waiting
+	})
+	if err != nil {
+		return nil, err
+	}
 	var out []SkipFinding
 	for _, id := range skip {
 		n, ok := find(all, id)
 		if !ok {
 			return nil, &refusal{"unknown_node", "--skip-node names " + id + ", which is no node of this panel"}
 		}
-		if n.Status == "active" && speaking(n) && n.AppliedSeq == n.Head {
-			return nil, &refusal{"skip_healthy", "node " + n.Name + " is speaking and has the head of the configuration; leaving it behind would let the panel move ahead of a node that still answers DNS: isolate or revoke it first"}
+		if serving(n) && caught[id] {
+			return nil, &refusal{"skip_healthy", "node " + n.Name + " is speaking and follows the configuration; leaving it behind would let the panel move ahead of a node that still answers DNS: isolate or revoke it first"}
 		}
 		behind := nodeVersion >= 2 && (n.RunningVersion == nil || *n.RunningVersion+1 < nodeVersion)
 		out = append(out, SkipFinding{Node: n, Behind: behind})

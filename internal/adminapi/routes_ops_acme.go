@@ -49,8 +49,24 @@ func caaRecords(kidURL string) []string {
 	}
 }
 
+// caaSighting is the time a web host's CAA set was seen, or nil when no sighting counts. The worker stores what it looked at beside
+// the time, and a sighting of other names than the host has now, or of another account, is none (5.6): no record was seen that limits
+// who may issue for these. The host changes in the admin's own transaction, ahead of the worker's next look, so it is judged here and
+// not by the worker alone.
+func (s *Server) caaSighting(kind certcheck.Kind, st store.AcmeSettings, accts []store.AcmeAccount, d store.DomainSettings) *time.Time {
+	at, seenFor := st.CAAPanelSeenAt, st.CAAPanelSeenFor
+	if kind == certcheck.Admin {
+		at, seenFor = st.CAAAdminSeenAt, st.CAAAdminSeenFor
+	}
+	le, _ := accountOf(accts, "letsencrypt")
+	if want := certcheck.CAASubject(kind, s.hostForChoice(kind, d), le.KidURL); want == "" || seenFor != want {
+		return nil
+	}
+	return at
+}
+
 // acmeSettingsView is the settings, the three accounts, and per host the CAA records (once the letsencrypt account is ready) and the CNAME (only
-// after the worker saw the CAA set, 5.6 step 2).
+// after the worker saw the CAA set, 5.6 step 2). also_hosts are the other names of the certificate, which need the same records.
 func (s *Server) acmeSettingsView(g opsTx) (gen.AcmeSettingsView, error) {
 	st, err := g.AcmeSettingsGet()
 	if err != nil {
@@ -78,20 +94,24 @@ func (s *Server) acmeSettingsView(g opsTx) (gen.AcmeSettingsView, error) {
 	for _, h := range []struct {
 		kind certcheck.Kind
 		view gen.AcmeHostViewKind
-		seen *time.Time
 	}{
-		{certcheck.Panel, gen.AcmeHostViewKindPanel, st.CAAPanelSeenAt},
-		{certcheck.Admin, gen.AcmeHostViewKindAdmin, st.CAAAdminSeenAt},
+		{certcheck.Panel, gen.AcmeHostViewKindPanel},
+		{certcheck.Admin, gen.AcmeHostViewKindAdmin},
 	} {
 		host := s.hostForChoice(h.kind, d)
 		if host == "" {
 			continue
 		}
-		v := gen.AcmeHostView{Kind: h.view, Host: host, Caa: []string{}, CaaSeenAt: timePtr(h.seen)}
+		seen := s.caaSighting(h.kind, st, accts, d)
+		v := gen.AcmeHostView{Kind: h.view, Host: host, Caa: []string{}, CaaSeenAt: timePtr(seen)}
+		// The panel's certificate names the claim host too, so the admin has the records to add at both.
+		if also := certcheck.HostNames(h.kind, host)[1:]; len(also) > 0 {
+			v.AlsoHosts = &also
+		}
 		if kid != "" {
 			v.Caa = caaRecords(kid)
 		}
-		if h.seen != nil && d.DNSZone != "" {
+		if seen != nil && d.DNSZone != "" {
 			v.Cname = &gen.AcmeCnameView{Name: "_acme-challenge." + host, Target: "_acme-challenge." + d.DNSZone + "."}
 		}
 		out.Hosts = append(out.Hosts, v)
@@ -159,9 +179,20 @@ func (s *Server) PutAcmeSettings(ctx context.Context, req gen.PutAcmeSettingsReq
 		// A switch turned on needs a fresh sighting of its host's CAA set; one that is already on keeps working while the sighting ages.
 		for _, sw := range []struct {
 			want, was bool
-			seen      *time.Time
-		}{{b.AutoPanel, cur.AutoPanel, cur.CAAPanelSeenAt}, {b.AutoAdmin, cur.AutoAdmin, cur.CAAAdminSeenAt}} {
-			if sw.want && !sw.was && (sw.seen == nil || now.Sub(*sw.seen) > caaFreshness) {
+			kind      certcheck.Kind
+		}{{b.AutoPanel, cur.AutoPanel, certcheck.Panel}, {b.AutoAdmin, cur.AutoAdmin, certcheck.Admin}} {
+			if !sw.want || sw.was {
+				continue
+			}
+			accts, err := g.AcmeAccountsAdmin()
+			if err != nil {
+				return err
+			}
+			d, err := g.DomainGet()
+			if err != nil {
+				return err
+			}
+			if seen := s.caaSighting(sw.kind, cur, accts, d); seen == nil || now.Sub(*seen) > caaFreshness {
 				return errConflict(httpx.CodeCAANotSeen)
 			}
 		}
@@ -428,17 +459,17 @@ func (s *Server) IssueCertificate(ctx context.Context, req gen.IssueCertificateR
 			if host == "" {
 				return errConflict(httpx.CodeDomainNotSet)
 			}
-			auto, seen := st.AutoPanel, st.CAAPanelSeenAt
+			auto := st.AutoPanel
 			if kind == certcheck.Admin {
-				auto, seen = st.AutoAdmin, st.CAAAdminSeenAt
+				auto = st.AutoAdmin
 			}
 			if !auto {
 				return errConflict(httpx.CodeAutoOff)
 			}
-			if seen == nil || s.now().Sub(*seen) > caaFreshness {
+			if seen := s.caaSighting(kind, st, accts, d); seen == nil || s.now().Sub(*seen) > caaFreshness {
 				return errConflict(httpx.CodeCAANotSeen)
 			}
-			names = []string{host}
+			names = certcheck.HostNames(kind, host)
 		}
 		if id, err = g.AcmeOrderQueue(string(kind), string(purpose), names, p.AdminID); err != nil {
 			if errors.Is(err, store.ErrAcmeOrderOpen) {

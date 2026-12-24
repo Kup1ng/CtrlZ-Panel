@@ -75,6 +75,10 @@ type Input struct {
 	// Primary and Fallback are the pair's dns_advertised_ip values, from
 	// endpoint_pair_ips(); the zero Addr when there is no pair.
 	Primary, Fallback netip.Addr
+	// ZoneCAPEM is the certificate of the active private zone CA (PEM), or empty when the hub has issued none or it is for another zone.
+	ZoneCAPEM string
+	// PrevZone is the other zone that CA permits, during a domain transition. It is empty otherwise.
+	PrevZone string
 }
 
 // Legacy holds the Plain DNS addresses, primary first (SC 8a.8).
@@ -108,6 +112,11 @@ type Stamps struct {
 // ResolverView is the P3 9.3 schema. DoHURL and the DoH stamps carry the DoH
 // token, so a view is a secret: String and GoString never print it.
 type ResolverView struct {
+	// ZoneCAPEM and PrevZone go into the setup code of the Linux script and nowhere else (p6-ops 9.9). They are json:"-" so the API's view and
+	// the share view (a page without a session) do not change. They hold public values, and Ready does not depend on them.
+	ZoneCAPEM string `json:"-"`
+	PrevZone  string `json:"-"`
+
 	Ready      bool         `json:"ready"`
 	Reason     Reason       `json:"reason,omitempty"`
 	ResolverID string       `json:"resolver_id"`
@@ -118,6 +127,9 @@ type ResolverView struct {
 	Bootstrap  []netip.Addr `json:"bootstrap,omitempty"`
 	Stamps     *Stamps      `json:"stamps,omitempty"`
 	Protocols  []Protocol   `json:"protocols"`
+	// PrivateRoot is set by the routes that show the view, not by View: it says that an Apple profile made now installs the private zone CA as
+	// a root on the device (p3 7.3), which a person is told before the profile exists.
+	PrivateRoot bool `json:"private_root,omitempty"`
 }
 
 // String keeps the DoH token out of a log line or an error that formats a view
@@ -184,6 +196,7 @@ func View(in Input) (ResolverView, error) {
 		return ResolverView{}, err
 	}
 	v.Stamps = st
+	v.ZoneCAPEM, v.PrevZone = in.ZoneCAPEM, in.PrevZone
 	v.Ready = true
 	return v, nil
 }

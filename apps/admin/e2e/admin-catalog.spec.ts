@@ -41,6 +41,15 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/versions:rebuild");
     });
 
+    // FE 8.10: the link to the Updates page is a sentence, which a button of one line runs out of a phone with. The shell scrolls its main column, not the document.
+    test("Status: at 360 px nothing scrolls sideways, the long link to Updates included", async ({page, context, baseURL}) => {
+      await openAdmin(context, baseURL, {handlers: world().handlers});
+      await page.setViewportSize({width: 360, height: 780});
+      await goto(page, "/catalog");
+      await expect(page.getByTestId("status-updates-link")).toBeVisible();
+      expect(await page.locator(".app-layout__main").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+
     test("Changes: a held revision is accepted with a note, and the row leaves the list", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});

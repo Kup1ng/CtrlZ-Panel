@@ -34,7 +34,7 @@ Two cases need care:
 
 1. Replace the node in its pair with a node that already exists (when all four slots are held, in the replacement order below), and leave it running in no pair while its clients move. A change of a node of the global pair also changes the addresses on the free DNS page: free users who typed the old address keep it until it stops answering, and get no notice.
 2. Remove the node's NS record and its address from the parent zone at the registrar.
-3. When every node has applied the entry of the pair change (the node page shows that the drain is done), remove the node here and stop its host at once. A removed node would go on answering with its last policy.
+3. When every node has applied the entry of the pair change (the node page shows that the drain is done), remove the node here and stop its host at once. A removed node would go on answering with its last policy. If it is leaving for good and may have lost statistics in the last 35 days (an outage with lost counts, a full spool), revoke it first: otherwise its lost-data marks take the comparison with the period before from every account (p5-analytics 6.5), and after the removal nothing clears them. Revoking cannot be undone, and it deletes the addresses its secure DNS reports added and the automatic clients nobody edited. A node that will serve again is not revoked; put it back in a pair, or wait: its marks are not read after 35 days.
 4. Give each address back to the provider only after its date in the list on the Nodes page.
 
 ## Move a node to a new address
@@ -45,7 +45,7 @@ The bind address (`dns_bind_ip`, `proxy_bind_ip`) is not edited live in P4: a ho
 
 ## Replacement order
 
-At four nodes every slot is held, a waiting or revoked row included, so a new host cannot be confirmed until a node is removed, and a node in a pair cannot be removed. A new host whose DNS address the old node holds (a key rotation, a revoked host that comes back, a bind address behind 1:1 NAT) cannot be approved while the old row exists, whatever slot is free. The Nodes page states this order when no slot is free. Go in this order, each step an ordinary pair change, removal or approval:
+At four nodes every slot is held, a waiting or revoked row included, so a new host cannot be confirmed until a node is removed, and a node in a pair cannot be removed. A new host whose DNS address the old node holds (a key rotation, a revoked host that comes back, a bind address behind 1:1 NAT) cannot be approved while the old row exists, whatever slot is free. The Nodes page states this order when no slot is free. Go in this order, each step an ordinary pair change, removal or approval (what step 3 of Retire a node says about revoking before a removal holds for step 2 here):
 
 1. Put a node that already exists in the old node's place in its pair. When no node is free, first remove a pair that no Endpoint uses: every pair but the global one.
 2. Remove the old node once the removal is accepted.

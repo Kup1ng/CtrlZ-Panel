@@ -39,6 +39,7 @@ var harnessPackages = map[string]string{
 	"internal/store/growth":               "tests of the growth path (T-378) and no code: a standby with a TLS login, two hubs on one database; no production code has a reason to import it",
 	"internal/xraycorpus":                 "one test and no code: it runs the pinned Xray binary that CI fetches over the share-link corpus (T-067); no production code has a reason to import it",
 	"internal/vmlab/mkreserved":           "the lab's maker of a validly signed certs or images file (p6-ops 11.6); the product builder refuses both kinds on purpose, so no production code may import or build this",
+	"internal/vmlab/mkpanelfile":          "the signed panel file of the end-to-end restore (T-353): it holds one text file and installs nothing, so no production code may import or build this",
 	"internal/worker/analytics/tracetest": "one test and no code: the no-trace test of Delete Account (T-314) starts Postgres and ClickHouse containers and reads every table as the superuser; no production code has a reason to import it",
 }
 
@@ -302,21 +303,14 @@ func parsePlanted(t *testing.T, fset *token.FileSet, srcs []planted) []file {
 // own, and a package declared in harnessPackages or not (the classification is TestEveryPackageIsProductionOrADeclaredHarness).
 func TestTestOnlyImportsLintCanFail(t *testing.T) {
 	m := module
-	// Each case is judged with the declared packages present, so no list entry goes stale.
-	base := []planted{
-		{"internal/testtls/t.go", `var X int`},
-		{"internal/testpg/t.go", `var X int`},
-		{"internal/testvalkey/t.go", `var X int`},
-		{"internal/testwait/t.go", `var X int`},
-		{"internal/authtest/t.go", `var X int`},
-		{"internal/auth/passkey/passkeytest/t.go", `var X int`},
-		{"internal/store/catalogtest/t.go", `var X int`},
-		{"internal/xraycorpus/t.go", `var X int`},
-		{"internal/store/growth/t.go", `var X int`},
-		{"internal/worker/analytics/tracetest/t.go", `var X int`},
-		{"internal/vmlab/mkreserved/t.go", `var X int`},
-		{"deploy/t.go", `var X int`},
+	// Each case is judged with the declared packages present, so no list entry goes stale. The planted set is made from harnessPackages itself: a copy
+	// written by hand fell behind the first time a package was added (internal/vmlab/mkpanelfile), and then every case here failed for that and not for
+	// what it plants. Sorted, so that the entry left out at the end of this test is the same one on every run.
+	var base []planted
+	for dir := range harnessPackages {
+		base = append(base, planted{dir + "/t.go", `var X int`})
 	}
+	sort.Slice(base, func(i, j int) bool { return base[i].path < base[j].path })
 	cases := []struct {
 		name  string
 		extra []planted

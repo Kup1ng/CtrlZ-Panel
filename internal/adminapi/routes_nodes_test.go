@@ -57,11 +57,12 @@ func (r *rig) recordFree(t *testing.T, label, version, dnsBind, dnsAdv, proxyBin
 	return r.recordFrom(t, "203.0.113.77", label, version, dnsBind, dnsAdv, proxyBind, proxyAdv, freeBind, freeAdv)
 }
 
-// recordFrom is recordFree with the source address `Enroll` saw.
+// recordFrom is recordFree with the source address `Enroll` saw, which is also the address the record is bound to: the hub
+// admits no other.
 func (r *rig) recordFrom(t *testing.T, from, label, version, dnsBind, dnsAdv, proxyBind, proxyAdv, freeBind, freeAdv string) (id, fp string) {
 	t.Helper()
-	r.env.Scan(t, `INSERT INTO ctrlz.node_enrollments (token_hash, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), now() + interval '15 minutes') RETURNING id::text`,
-		[]any{"token-" + uuid.NewString()}, &id)
+	r.env.Scan(t, `INSERT INTO ctrlz.node_enrollments (token_hash, expires_at, bound_ip) VALUES (sha256(convert_to($1, 'UTF8')), now() + interval '15 minutes', $2::text::inet) RETURNING id::text`,
+		[]any{"token-" + uuid.NewString(), from}, &id)
 	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET csr_der = '\x01', spki_sha256 = sha256(convert_to($2, 'UTF8')),
   key_fingerprint = encode(sha256(convert_to($2, 'UTF8')), 'hex'), hostname = 'node-host', os_release = 'Ubuntu 24.04', node_version = $7,
   dns_bind_ip = $3, dns_advertised_ip = $4, proxy_bind_ip = $5, proxy_advertised_ip = $6,
@@ -77,26 +78,43 @@ func (r *rig) goodRecord(t *testing.T, label string, n int) (id, fp string) {
 }
 
 // TestConfirmKeepsAPrivateEnrolSourceAsPanelSource (p6-ops 9.5): the address the host enrolled from becomes nodes.panel_source_ip
-// only when it is a private path. The host firewall opens the hub and chrony to it, so a public source (a NAT many hosts share) or
-// a proxy address kept here would open them to other machines. A private DNS bind address the host did enrol from is kept: the
-// firewall adds no private bind address by itself, so without it the node is shut out once its certificate is issued.
+// when it is a private path, or the public address the admin wrote on the enrolment. The host firewall opens the hub and
+// chrony to it, so a public source nobody named (a NAT many hosts share) is not kept, and a record that came from a proxy
+// address, which is in no set, is refused. A private DNS bind address the host did enrol from is kept: the firewall adds no
+// private bind address by itself, so without it the node is shut out once its certificate is issued.
 //
-// Mutations it catches: the route not setting the column; keeping the source whatever its class or whatever it equals; dropping
-// the DNS bind address; reading no proxy addresses of the other nodes; leaving the new node's own proxy pair out; the audit row
-// not saying whether the confirmation kept a source, or carrying the address.
+// Mutations it catches: the route not setting the column; keeping the source whatever its class or whatever it equals; the
+// bound address not reaching the rule; dropping the DNS bind address; confirming a record that came from a proxy address,
+// with the other nodes' proxy addresses or the new node's own pair not asked; the audit row not saying whether the
+// confirmation kept a source, or carrying the address.
 func TestConfirmKeepsAPrivateEnrolSourceAsPanelSource(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	r.seedRealNodes(t)
-	confirm := func(n int, what, from string) (nodeID, kept string) {
+	record := func(n int, what, from string) (id, fp string) {
 		t.Helper()
-		id, fp := r.recordFrom(t, from, what, wire.MinFreeIPNodeVersion, fmt.Sprintf("10.0.1.%d", n), fmt.Sprintf("93.184.217.%d", n),
+		return r.recordFrom(t, from, what, wire.MinFreeIPNodeVersion, fmt.Sprintf("10.0.1.%d", n), fmt.Sprintf("93.184.217.%d", n),
 			fmt.Sprintf("10.0.2.%d", n), fmt.Sprintf("93.184.217.%d", n+100), "", "")
+	}
+	confirm := func(n int, what, from string, named bool) (nodeID, kept string) {
+		t.Helper()
+		id, fp := record(n, what, from)
+		if !named {
+			// A record of the release before: issued with no address.
+			r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET bound_ip = NULL WHERE id = $1`, id)
+		}
 		var done struct {
 			NodeID string `json:"node_id"`
 		}
 		b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": fmt.Sprintf("node-%d", n)}).want(201, "").json(&done)
 		r.env.Scan(t, `SELECT COALESCE(host(panel_source_ip), '') FROM ctrlz.nodes WHERE id = $1`, []any{done.NodeID}, &kept)
+		// The node shows the opening, and only when there is one: nothing else tells the admin that the panel host lets
+		// this address in for the life of the node. Mutation: the column left out of the read or of the view.
+		var view map[string]any
+		b.get("/nodes/"+done.NodeID).want(200, "").json(&view)
+		if shown, _ := view["panel_source_ip"].(string); shown != kept {
+			t.Errorf("%s: the node shows panel_source_ip %q, the row holds %q", what, shown, kept)
+		}
 		var said, params string
 		r.env.Scan(t, `SELECT params ->> 'panel_source', params::text FROM ctrlz.audit_log WHERE action = 'node_enrollment.confirm' AND params ->> 'node_id' = $1`,
 			[]any{done.NodeID}, &said, &params)
@@ -106,21 +124,31 @@ func TestConfirmKeepsAPrivateEnrolSourceAsPanelSource(t *testing.T) {
 		return done.NodeID, kept
 	}
 	// This node stays: its proxy bind address, 10.0.2.1, is the "proxy address of any node" of a later case.
-	if _, kept := confirm(1, "a private path", "10.77.0.7"); kept != "10.77.0.7" {
+	if _, kept := confirm(1, "a private path", "10.77.0.7", true); kept != "10.77.0.7" {
 		t.Fatalf("a private enrol source gave panel_source_ip %q", kept)
 	}
-	for i, c := range []struct{ what, from, want string }{
-		{"a public source", "93.184.217.250", ""},
-		{"its private DNS bind address", "10.0.1.3", "10.0.1.3"},
-		{"its own proxy address", "10.0.2.4", ""},
-		{"another node's proxy address", "10.0.2.1", ""},
+	for i, c := range []struct {
+		what, from, want string
+		named            bool
+	}{
+		{"a public source the admin named", "93.184.217.250", "93.184.217.250", true},
+		{"a public source of a record with no address", "93.184.217.251", "", false},
+		{"its private DNS bind address", "10.0.1.4", "10.0.1.4", true},
 	} {
-		id, kept := confirm(i+2, c.what, c.from)
+		id, kept := confirm(i+2, c.what, c.from, c.named)
 		if kept != c.want {
 			t.Errorf("%s gave panel_source_ip %q, want %q", c.what, kept, c.want)
 		}
 		// Four slots and two seeded nodes: the next case needs this one's.
 		r.env.Exec(t, `DELETE FROM ctrlz.nodes WHERE id = $1`, id)
+	}
+	for n, c := range map[int]struct{ what, from string }{5: {"its own proxy address", "10.0.2.5"}, 6: {"another node's proxy address", "10.0.2.1"}} {
+		id, fp := record(n, c.what, c.from)
+		before := r.count(t, `SELECT count(*) FROM ctrlz.nodes`)
+		resp := b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "n"}).want(422, "address_refused")
+		if !strings.Contains(string(resp.Body), "enrolled_from") || r.count(t, `SELECT count(*) FROM ctrlz.nodes`) != before {
+			t.Errorf("%s: %s", c.what, resp.Body)
+		}
 	}
 }
 
@@ -129,6 +157,11 @@ func testInstaller(t *testing.T) *nodeadmin.Installer { return testInstallerAt(t
 
 // testInstallerAt is testInstaller with the node floor of versions.json at floor (0: no versions.json, as before the file existed).
 func testInstallerAt(t *testing.T, floor uint64) *nodeadmin.Installer {
+	return testInstallerFor(t, floor, "hub.example.test")
+}
+
+// testInstallerFor is testInstallerAt with the hub host the command names.
+func testInstallerFor(t *testing.T, floor uint64, hubHost string) *nodeadmin.Installer {
 	t.Helper()
 	now := time.Now()
 	var keys []*signv1.PublicKey
@@ -173,7 +206,7 @@ func testInstallerAt(t *testing.T, floor uint64) *nodeadmin.Installer {
 	}
 	pin := sha256.Sum256([]byte("hub key"))
 	inst, err := nodeadmin.NewInstaller(nodeadmin.InstallConfig{
-		HubHost: "hub.example.test",
+		HubHost: hubHost, PanelHost: "panel.example.test",
 		Public:  fstest.MapFS{"hub_tls.spki": {Data: []byte(base64.StdEncoding.EncodeToString(pin[:]) + "\n")}},
 		Bundles: fstest.MapFS{"node/1/manifest.json": {Data: ej}},
 		Trust:   trust,
@@ -192,7 +225,7 @@ func (r *rig) withInstall(t *testing.T) {
 }
 
 var enrollBody = map[string]any{
-	"dns_bind_ip": "10.0.0.5", "dns_advertised_ip": "93.184.216.34", "proxy_bind_ip": "10.0.0.6", "proxy_advertised_ip": "93.184.216.134",
+	"bound_ip": "203.0.113.77", "dns_bind_ip": "10.0.0.5", "dns_advertised_ip": "93.184.216.34", "proxy_bind_ip": "10.0.0.6", "proxy_advertised_ip": "93.184.216.134",
 }
 
 func withBody(extra map[string]any) map[string]any {
@@ -232,8 +265,8 @@ func TestCreateNodeEnrollment(t *testing.T) {
 		Expires string `json:"expires_at"`
 		Command string `json:"install_command"`
 	}
-	b.post("/node-enrollments", withBody(map[string]any{"bound_ip": "203.0.113.77"})).want(201, "").json(&out)
-	if !strings.HasPrefix(out.Command, " curl -k --pinnedpubkey sha256//") || !strings.Contains(out.Command, "--dns-advertised-ip 93.184.216.34") {
+	b.post("/node-enrollments", enrollBody).want(201, "").json(&out)
+	if !strings.HasPrefix(out.Command, " curl -k --connect-timeout 40 --pinnedpubkey sha256//") || !strings.Contains(out.Command, "https://panel.example.test/node-address") || !strings.Contains(out.Command, "--dns-advertised-ip 93.184.216.34") {
 		t.Fatalf("command %q", out.Command)
 	}
 	// The token is in the command and nowhere else: the row holds the SHA-256 of its 32 bytes, and no log line and
@@ -253,7 +286,8 @@ func TestCreateNodeEnrollment(t *testing.T) {
 	}
 	var params string
 	r.env.Scan(t, `SELECT params::text FROM ctrlz.audit_log WHERE action = 'node_enrollment.create'`, nil, &params)
-	if strings.Contains(params, token) || !strings.Contains(jsonCompact(params), `"bound":true`) {
+	// The address is in the row: the record is deleted some days after it ends. Mutation: the address left out.
+	if strings.Contains(params, token) || !strings.Contains(jsonCompact(params), `"bound_ip":"203.0.113.77"`) {
 		t.Fatalf("audit params %s", params)
 	}
 	r.assertQuiet(t, token)
@@ -264,6 +298,14 @@ func TestCreateNodeEnrollment(t *testing.T) {
 	list.json(&page)
 	if len(page.Items) != 1 || page.Items[0]["state"] != "issued" || strings.Contains(string(list.Body), token) || strings.Contains(string(list.Body), "token") {
 		t.Fatalf("list %s", list.Body)
+	}
+
+	// Without the address no enrolment is made, and the answer names the field (owner decision 9).
+	without := withBody(nil)
+	delete(without, "bound_ip")
+	resp := b.post("/node-enrollments", without).want(422, "validation_failed")
+	if !strings.Contains(string(resp.Body), `"name":"bound_ip"`) || !strings.Contains(string(resp.Body), `"code":"required"`) {
+		t.Errorf("the missing address is not named: %s", resp.Body)
 	}
 
 	// The addresses: an embedded IPv4 form, a zone, a bind address nobody can bind, and an advertised address that
@@ -278,7 +320,7 @@ func TestCreateNodeEnrollment(t *testing.T) {
 		bad = append(bad, map[string]any{"dns_advertised_ip": "192.168.1.5"})
 	}
 	for _, extra := range bad {
-		resp := b.post("/node-enrollments", withBody(extra)).want(422, "address_refused")
+		resp = b.post("/node-enrollments", withBody(extra)).want(422, "address_refused")
 		if !strings.Contains(string(resp.Body), `"fields"`) {
 			t.Errorf("%v: no field named in %s", extra, resp.Body)
 		}
@@ -286,8 +328,124 @@ func TestCreateNodeEnrollment(t *testing.T) {
 	// A zone suffix is outside the alphabet of an address in the schema (`%` is not in `ip`), so the boundary refuses it before any
 	// rule is asked: 400, with no field named.
 	b.post("/node-enrollments", withBody(map[string]any{"proxy_bind_ip": "fe80::1%eth0"})).want(400, "bad_request")
+	// The address the enrolment is bound to says why it is refused: a proxy address of this request or of a node, and, when
+	// the hub host is an address, one that could not reach it.
+	r.seedRealNodes(t)
+	for _, c := range []struct{ host, bound, code string }{
+		{"hub.example.test", "10.0.0.6", "proxy_address"},
+		{"hub.example.test", "93.184.216.134", "proxy_address"},
+		{"hub.example.test", "93.184.216.101", "proxy_address"},
+		{"hub.example.test", "127.0.0.1", "refused"},
+		{"hub.example.test", "fe80::1", "refused"},
+		{"93.184.216.200", "2606:4700::1111", "family"},
+	} {
+		r.h = r.handler(t, func(d *Deps) { d.Install = testInstallerFor(t, 0, c.host) })
+		resp = b.post("/node-enrollments", withBody(map[string]any{"bound_ip": c.bound})).want(422, "address_refused")
+		if !strings.Contains(string(resp.Body), `"name":"bound_ip"`) || !strings.Contains(string(resp.Body), `"code":"`+c.code+`"`) {
+			t.Errorf("%s behind %s: %s, want the code %s", c.bound, c.host, resp.Body, c.code)
+		}
+	}
 	if n := r.count(t, rows); n != before+1 {
 		t.Fatalf("%d enrolments, want the one", n)
+	}
+	// A private address behind a public hub address is taken: through a hairpin NAT or a private route it is the source
+	// the panel sees, and a refusal would leave that node with no way to enrol. Mutation: the class judged again.
+	r.h = r.handler(t, func(d *Deps) { d.Install = testInstallerFor(t, 0, "93.184.216.200") })
+	b.post("/node-enrollments", withBody(map[string]any{"bound_ip": "192.168.1.1"})).want(201, "")
+}
+
+// TestSetNodeEnrollmentSource covers POST /node-enrollments/{id}:source (4.2a item 5) and what the list shows of a refused
+// source.
+//
+// Mutations it catches: a route that takes a rejected or expired record; the proxy addresses not asked; a new token or a new
+// expiry made; refused_from shown when it is the bound address or after the record is used; the family asked of an address
+// the hub itself saw; a private address refused; no audit row, or one that does not say which address was let in before
+// and after.
+func TestSetNodeEnrollmentSource(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.seedRealNodes(t)
+	r.h = r.handler(t, func(d *Deps) { d.Install = testInstallerFor(t, 0, "93.184.216.200") })
+	source := func(id string, body map[string]any) *aresp { return b.post("/node-enrollments/"+id+":source", body) }
+	to := func(a string) map[string]any { return map[string]any{"bound_ip": a} }
+	source(uuid.NewString(), to("93.184.217.9")).want(404, "not_found")
+
+	var out struct {
+		ID string `json:"id"`
+	}
+	b.post("/node-enrollments", withBody(map[string]any{"bound_ip": "93.184.217.7"})).want(201, "").json(&out)
+	read := func() (bound, rest string) {
+		t.Helper()
+		r.env.Scan(t, `SELECT host(bound_ip), encode(token_hash, 'hex') || ' ' || expires_at::text || ' ' || state FROM ctrlz.node_enrollments WHERE id = $1`, []any{out.ID}, &bound, &rest)
+		return bound, rest
+	}
+	_, before := read()
+
+	b.post("/node-enrollments/"+out.ID+":source", map[string]any{}).want(422, "validation_failed")
+	for a, code := range map[string]string{"93.184.216.101": "proxy_address", "0.0.0.0": "refused", "2606:4700::1111": "family"} {
+		if resp := source(out.ID, to(a)).want(422, "address_refused"); !strings.Contains(string(resp.Body), `"code":"`+code+`"`) {
+			t.Errorf("%s: %s, want the code %s", a, resp.Body, code)
+		}
+	}
+	if bound, _ := read(); bound != "93.184.217.7" {
+		t.Fatalf("a refused change moved the address to %s", bound)
+	}
+	// A private address behind the public hub address of this deployment is taken.
+	source(out.ID, to("10.9.9.9")).want(204, "")
+	source(out.ID, to("93.184.217.9")).want(204, "")
+	if bound, after := read(); bound != "93.184.217.9" || after != before {
+		t.Fatalf("after the change: bound %s, the rest %q, was %q", bound, after, before)
+	}
+	if got := r.auditCount(t, "node_enrollment.source"); got != 2 {
+		t.Fatalf("%d audit rows", got)
+	}
+	for _, c := range []struct{ old, new string }{{"93.184.217.7", "10.9.9.9"}, {"10.9.9.9", "93.184.217.9"}} {
+		if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'node_enrollment.source' AND params ->> 'old_ip' = $1 AND params ->> 'new_ip' = $2`,
+			c.old, c.new); n != 1 {
+			t.Errorf("%d audit rows say the address moved from %s to %s", n, c.old, c.new)
+		}
+	}
+
+	// The hub refused the token from an address of the other family, which the route would otherwise not take.
+	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET refused_from = '2606:4700::5', refused_at = now() WHERE id = $1`, out.ID)
+	shown := func() (from, at string) {
+		t.Helper()
+		var page struct {
+			Items []struct {
+				ID   string `json:"id"`
+				From string `json:"refused_from"`
+				At   string `json:"refused_at"`
+			} `json:"items"`
+		}
+		b.get("/node-enrollments").want(200, "").json(&page)
+		for _, i := range page.Items {
+			if i.ID == out.ID {
+				return i.From, i.At
+			}
+		}
+		t.Fatal("the record is not listed")
+		return "", ""
+	}
+	if from, at := shown(); from != "2606:4700::5" || at == "" {
+		t.Fatalf("shown %q at %q", from, at)
+	}
+	source(out.ID, to("2606:4700::5")).want(204, "")
+	if from, at := shown(); from != "" || at != "" {
+		t.Fatalf("the bound address is still shown as refused: %q %q", from, at)
+	}
+
+	// Only an issued and unexpired record.
+	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET expires_at = now() - interval '1 minute' WHERE id = $1`, out.ID)
+	source(out.ID, to("93.184.217.9")).want(409, "enrollment_state")
+	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET expires_at = now() + interval '15 minutes', state = 'rejected' WHERE id = $1`, out.ID)
+	source(out.ID, to("93.184.217.9")).want(409, "enrollment_state")
+	if from, _ := shown(); from != "" {
+		t.Fatalf("a rejected record shows %q", from)
+	}
+	pending, _ := r.goodRecord(t, "source-pending", 30)
+	source(pending, to("93.184.217.9")).want(409, "enrollment_state")
+	if got := r.auditCount(t, "node_enrollment.source"); got != 3 {
+		t.Fatalf("%d audit rows after the refusals, want the three changes", got)
 	}
 }
 
@@ -710,6 +868,7 @@ func TestNodeRoutesNeedAFreshAdmin(t *testing.T) {
 	b.post("/node-enrollments", enrollBody).want(403, "totp_fresh_required")
 	b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": strings.Repeat("ab", 32), "name": "x"}).want(403, "totp_fresh_required")
 	b.post("/node-enrollments/"+id+":reject", map[string]any{}).want(403, "totp_fresh_required")
+	b.post("/node-enrollments/"+id+":source", map[string]any{"bound_ip": "203.0.113.77"}).want(403, "totp_fresh_required")
 	b.get("/node-enrollments").want(200, "")
 	b.get("/nodes").want(200, "")
 	b.get("/nodes/addresses-given-up").want(200, "")

@@ -219,6 +219,43 @@ func serverChainStartsWith(repo string, verified []catalog.Line) error {
 	return nil
 }
 
+// RestoresNotIn counts the restores that the catalog of repo records and the verified lines do not. A restore makes a new timeline and writes its
+// `restore` line into the repository of this server, never into a --repo copy; a restore from a copy that lacks the line would choose that timeline
+// again, and its history file and segments would collide with the ones already there (BACKUPFIX-C1-2). A restore is told by its timeline and its two
+// times, which a carried copy of its line repeats. A row that does not parse is passed over: this only refuses, and verify judges the files.
+func RestoresNotIn(repo string, verified []catalog.Line) (int, error) {
+	type one struct {
+		timeline          int
+		promoted, stopped string
+	}
+	known := map[one]bool{}
+	for _, l := range verified {
+		if l.Kind == catalog.KindRestore && l.Restore != nil {
+			known[one{l.Restore.Timeline, l.Restore.PromotedAt, l.Restore.StoppedAt}] = true
+		}
+	}
+	files, err := catalog.ReadFiles(repo)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	missing := map[one]bool{}
+	for _, f := range files {
+		for _, row := range bytes.Split(f, []byte("\n")) {
+			l, perr := catalog.ParseLine(row)
+			if perr != nil || l.Kind != catalog.KindRestore || l.Restore == nil {
+				continue
+			}
+			if k := (one{l.Restore.Timeline, l.Restore.PromotedAt, l.Restore.StoppedAt}); !known[k] {
+				missing[k] = true
+			}
+		}
+	}
+	return len(missing), nil
+}
+
 // HoldsOwnCatalog says whether repo already has catalog files that are not a half-made copy: the chain of this server, which the catalog writer of step 10
 // extends and which a run with --repo never verified (C1R-SEC-r1-3). A directory that is missing or has no catalog file is empty, and the copy of step 4 seeds it.
 func HoldsOwnCatalog(repo string) (bool, error) {

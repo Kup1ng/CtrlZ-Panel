@@ -475,7 +475,11 @@ func (s *Server) UpdateXrayConfig(ctx context.Context, req gen.UpdateXrayConfigR
 		if err != nil {
 			return err
 		}
-		out = gen.XrayConfigWritten{Config: configView(next, states), LocationRemoved: oldAvail && !newAvail && peerHas}
+		viaLost, err := exitLost(g, cur.NodeID, cur.Location.ID, oldAvail, newAvail)
+		if err != nil {
+			return err
+		}
+		out = gen.XrayConfigWritten{Config: configView(next, states), LocationRemoved: oldAvail && !newAvail && peerHas, ResolverUsesLocation: viaLost}
 		return nil
 	})
 	if err != nil {
@@ -484,13 +488,24 @@ func (s *Server) UpdateXrayConfig(ctx context.Context, req gen.UpdateXrayConfigR
 	return gen.UpdateXrayConfig200JSONResponse(out), nil
 }
 
-// DeleteXrayConfig is DELETE /xray-configs/{id}: 204, or 200 with location_removed when the node lost a location its pair still had.
+// exitLost says a change took from the node a location its own resolver goes out through. Asked in the transaction of the change,
+// which holds the node's lock as PUT /nodes/{id}/resolver does, so the two cannot pass each other. It does not ask the pair: the
+// exit is dialled on the node itself, so the peer having the location saves nothing.
+func exitLost(g store.GlobalTx, node, location uuid.UUID, had, has bool) (bool, error) {
+	if !had || has {
+		return false, nil
+	}
+	return g.ResolverUsesLocation(node, location)
+}
+
+// DeleteXrayConfig is DELETE /xray-configs/{id}: 204, or 200 when the node lost a location that its pair still had (location_removed)
+// or that its own resolver goes out through (resolver_uses_location).
 func (s *Server) DeleteXrayConfig(ctx context.Context, req gen.DeleteXrayConfigRequestObject) (gen.DeleteXrayConfigResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	removed := false
+	removed, viaLost := false, false
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		pre, ok, err := g.XrayConfigGet(req.Id)
 		if err != nil {
@@ -540,6 +555,9 @@ func (s *Server) DeleteXrayConfig(ctx context.Context, req gen.DeleteXrayConfigR
 			return err
 		}
 		removed = oldAvail && !newAvail && peerHas
+		if viaLost, err = exitLost(g, cur.NodeID, cur.Location.ID, oldAvail, newAvail); err != nil {
+			return err
+		}
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()),
 			audit.XrayConfigDelete{Config: cur.ID, Node: cur.NodeID, Tag: audit.XrayTagOf(cur.Tag)})
 		return err
@@ -547,8 +565,8 @@ func (s *Server) DeleteXrayConfig(ctx context.Context, req gen.DeleteXrayConfigR
 	if err != nil {
 		return nil, err
 	}
-	if removed {
-		return gen.DeleteXrayConfig200JSONResponse(gen.XrayConfigDeleted{LocationRemoved: true}), nil
+	if removed || viaLost {
+		return gen.DeleteXrayConfig200JSONResponse(gen.XrayConfigDeleted{LocationRemoved: removed, ResolverUsesLocation: viaLost}), nil
 	}
 	return gen.DeleteXrayConfig204Response{}, nil
 }
@@ -773,7 +791,11 @@ func (s *Server) ListLocations(ctx context.Context, _ gen.ListLocationsRequestOb
 		if err != nil {
 			return err
 		}
-		out.Items = locationRows(locs, nodes, facts, avail, pairs, uses)
+		exits, err := g.ResolverViaAll()
+		if err != nil {
+			return err
+		}
+		out.Items = locationRows(locs, nodes, facts, avail, pairs, uses, exits)
 		return nil
 	})
 	if err != nil {
@@ -787,7 +809,7 @@ type nodeLoc struct{ node, loc uuid.UUID }
 // locationRows puts the facts together: per location and node, the counts, availability and the node's report; per pair, whether both
 // of its nodes have the location. Health is the best of the enabled configs of the lowest priority number that the node reports healthy,
 // as 6.4 has it for a location, and latency is that config's.
-func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []store.LocationConfigFact, avail []store.LocationAvail, pairs []store.PairRow, uses map[uuid.UUID]int) []gen.XrayLocationRow {
+func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []store.LocationConfigFact, avail []store.LocationAvail, pairs []store.PairRow, uses map[uuid.UUID]int, exits []store.ResolverVia) []gen.XrayLocationRow {
 	configs, enabled := map[nodeLoc]int{}, map[nodeLoc]int{}
 	reported := map[nodeLoc]*store.LocationConfigFact{}
 	healthyBest := map[nodeLoc]*store.LocationConfigFact{}
@@ -822,6 +844,10 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 			healthyBest[k] = f
 		}
 	}
+	through := map[nodeLoc]bool{}
+	for _, v := range exits {
+		through[nodeLoc{v.Node, v.Location}] = true
+	}
 	has := map[nodeLoc]bool{}
 	for _, a := range avail {
 		has[nodeLoc{a.Node, a.Location}] = true
@@ -838,7 +864,7 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 		row := gen.XrayLocationRow{Location: locationView(l), Profiles: uses[l.ID], Nodes: []gen.XrayLocationNode{}, Pairs: []gen.XrayLocationPair{}}
 		for _, n := range shown {
 			k := nodeLoc{n.ID, l.ID}
-			v := gen.XrayLocationNode{NodeId: n.ID, Configs: configs[k], EnabledConfigs: enabled[k], Available: has[k], PairPeerHas: peerHas(pairs, has, n.ID, l.ID)}
+			v := gen.XrayLocationNode{NodeId: n.ID, Configs: configs[k], EnabledConfigs: enabled[k], Available: has[k], PairPeerHas: peerHas(pairs, has, n.ID, l.ID), ResolverUsesLocation: through[k]}
 			if r := reported[k]; r != nil {
 				v.ReportedAt = timePtr(r.ReportedAt)
 			}

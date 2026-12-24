@@ -12,8 +12,8 @@ import (
 
 // The admin's half of the node tables (p4-nodes 4.2 steps 1 to 5, 9.2): enrolment records, the nodes
 // list and the reports of a node. Every method runs in WithGlobal as ctrlz_admin, so its reach is the
-// role's grants and nothing more (migration 0100: the admin inserts a node row without status or
-// failover columns, and writes an enrolment through three columns of INSERT and five of UPDATE). A node
+// role's grants and nothing more (migrations 0100 and 0200: the admin inserts a node row without status or
+// failover columns, and writes an enrolment through three columns of INSERT and six of UPDATE). A node
 // is never tenant data, so nothing here is scoped to a tenant.
 
 // NodeEnrollment is one row of node_enrollments as the admin page shows it (4.2 step 4). It carries no
@@ -40,19 +40,22 @@ type NodeEnrollment struct {
 	EnrolledFrom *netip.Addr
 	ApprovedAt   *time.Time
 	RejectedAt   *time.Time
+	// RefusedFrom is the last address the hub refused while it held this record's own token (p4-nodes 4.2a), nil for none.
+	RefusedFrom *netip.Addr
+	RefusedAt   *time.Time
 }
 
 const enrollmentColumns = `id, state, created_at, expires_at, bound_ip, node_id, COALESCE(key_fingerprint, ''),
   dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip, free_bind_ip, free_advertised_ip,
   COALESCE(hostname, ''), COALESCE(os_release, ''), COALESCE(node_version, ''),
-  enrolled_at, enrolled_from, approved_at, rejected_at`
+  enrolled_at, enrolled_from, approved_at, rejected_at, refused_from, refused_at`
 
 func scanEnrollment(row pgx.Row) (NodeEnrollment, error) {
 	var e NodeEnrollment
 	err := row.Scan(&e.ID, &e.State, &e.CreatedAt, &e.ExpiresAt, scanAddr(&e.BoundIP), &e.NodeID, &e.Fingerprint,
 		scanAddr(&e.DNSBind), scanAddr(&e.DNSAdv), scanAddr(&e.ProxyBind), scanAddr(&e.ProxyAdv), scanAddr(&e.FreeBind), scanAddr(&e.FreeAdv),
 		&e.Hostname, &e.OSRelease, &e.NodeVersion,
-		&e.EnrolledAt, scanAddr(&e.EnrolledFrom), &e.ApprovedAt, &e.RejectedAt)
+		&e.EnrolledAt, scanAddr(&e.EnrolledFrom), &e.ApprovedAt, &e.RejectedAt, scanAddr(&e.RefusedFrom), &e.RefusedAt)
 	return e, err
 }
 
@@ -61,7 +64,7 @@ VALUES ($1, now() + make_interval(secs => $2), $3) RETURNING id, expires_at`
 
 // NodeEnrollmentCreate stores the hash of a new token with its expiry, which the database adds to its own
 // clock (the hub compares expires_at with now() as well, so both sides use one clock), and returns the id
-// and the expiry it computed. bound is the address the token is bound to, invalid for none.
+// and the expiry it computed. bound is the one address the token may be used from and 9443 opens for.
 func (g GlobalTx) NodeEnrollmentCreate(tokenHash []byte, ttl time.Duration, bound netip.Addr) (uuid.UUID, time.Time, error) {
 	var id uuid.UUID
 	var exp time.Time
@@ -101,7 +104,7 @@ func (g GlobalTx) NodeEnrollmentLock(id uuid.UUID) (e NodeEnrollment, spki []byt
 	err = row.Scan(&e2.ID, &e2.State, &e2.CreatedAt, &e2.ExpiresAt, scanAddr(&e2.BoundIP), &e2.NodeID, &e2.Fingerprint,
 		scanAddr(&e2.DNSBind), scanAddr(&e2.DNSAdv), scanAddr(&e2.ProxyBind), scanAddr(&e2.ProxyAdv), scanAddr(&e2.FreeBind), scanAddr(&e2.FreeAdv),
 		&e2.Hostname, &e2.OSRelease, &e2.NodeVersion,
-		&e2.EnrolledAt, scanAddr(&e2.EnrolledFrom), &e2.ApprovedAt, &e2.RejectedAt, &spki)
+		&e2.EnrolledAt, scanAddr(&e2.EnrolledFrom), &e2.ApprovedAt, &e2.RejectedAt, scanAddr(&e2.RefusedFrom), &e2.RefusedAt, &spki)
 	found, err = notFound(err)
 	return e2, spki, found, err
 }
@@ -113,6 +116,20 @@ const qNodeEnrollmentReject = `UPDATE ctrlz.node_enrollments SET state = 'reject
 func (g GlobalTx) NodeEnrollmentReject(id uuid.UUID) error {
 	_, err := g.tx.Exec(g.ctx, qNodeEnrollmentReject, id)
 	return sanitize(err)
+}
+
+// The guard on state and expiry is here and not only in the route: an expired row stays 'issued' until the worker moves
+// it, and it must not get an address after its token is dead.
+const qNodeEnrollmentSource = `UPDATE ctrlz.node_enrollments SET bound_ip = $2 WHERE id = $1 AND state = 'issued' AND expires_at > pg_catalog.now()`
+
+// NodeEnrollmentSource changes the one address of an issued, unexpired record; its token and expiry stay. ok is false for
+// any other record.
+func (g GlobalTx) NodeEnrollmentSource(id uuid.UUID, bound netip.Addr) (ok bool, err error) {
+	tag, err := g.tx.Exec(g.ctx, qNodeEnrollmentSource, id, addrArg(bound))
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 const qNodeEnrollmentApprove = `UPDATE ctrlz.node_enrollments SET state = 'approved', node_id = $2, approved_by = $3, approved_at = now() WHERE id = $1`
@@ -168,7 +185,8 @@ type NewNode struct {
 	FreeBind  netip.Addr // invalid means none; both free addresses are set or neither
 	FreeAdv   netip.Addr
 	SPKI      []byte
-	// PanelSource is the private address the node dialled the panel from, invalid for none (hostfw.PanelSource).
+	// PanelSource is the address the node dialled the panel from, private or the public one the admin wrote, invalid for
+	// none (hostfw.PanelSource).
 	PanelSource netip.Addr
 }
 
@@ -216,6 +234,8 @@ type NodeRow struct {
 	ProxyAdv     *netip.Addr
 	FreeBind     *netip.Addr
 	FreeAdv      *netip.Addr
+	// PanelSource is nodes.panel_source_ip, an opening of the panel host that only the node page shows (hostfw.PanelSource).
+	PanelSource *netip.Addr
 	// RoleHeld is nodes.role_held: the role check holds the node's Plain DNS until two probe rounds match (SC 5.2b).
 	RoleHeld        bool
 	SPKIHex         string
@@ -242,6 +262,7 @@ type NodeRow struct {
 
 const nodeColumns = `n.id, n.slot, n.name, n.status, n.resolve_mode, n.proxy_blocked,
   n.dns_bind_ip, n.dns_advertised_ip, n.proxy_bind_ip, n.proxy_advertised_ip, n.free_bind_ip, n.free_advertised_ip, n.role_held,
+  n.panel_source_ip,
   COALESCE(encode(n.spki_sha256, 'hex'), ''), n.created_at, n.last_heartbeat_at, n.version_info, n.applied_seq,
   (SELECT COALESCE(max(l.seq), 0) FROM ctrlz.config_log l),
   n.dns_withdrawn, n.dns_hold, n.dns_last_failback_at, n.dns_flap_until,
@@ -260,6 +281,7 @@ func scanNode(row pgx.Row) (NodeRow, error) {
 	var pending int64
 	err := row.Scan(&n.ID, &slot, &n.Name, &n.Status, &n.ResolveMode, &n.ProxyBlocked,
 		scanAddr(&n.DNSBind), scanAddr(&n.DNSAdv), scanAddr(&n.ProxyBind), scanAddr(&n.ProxyAdv), scanAddr(&n.FreeBind), scanAddr(&n.FreeAdv), &n.RoleHeld,
+		scanAddr(&n.PanelSource),
 		&n.SPKIHex, &n.CreatedAt, &n.LastHeartbeatAt, &n.VersionInfo, &n.AppliedSeq, &n.ConfigHead,
 		&n.DNSWithdrawn, &n.DNSHold, &n.DNSLastFailback, &n.DNSFlapUntil, &n.PairPeer, &pending,
 		&n.F3Unmet, &n.F3DueAt, &n.DrainState, &n.DrainSince, &n.ProxyUnreachable)

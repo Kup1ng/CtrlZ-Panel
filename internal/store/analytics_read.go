@@ -31,6 +31,10 @@ type AnalyticsAccessRow struct {
 	// Gaps are the 5-minute buckets, within the last 35 days, whose counters are lost for good (the table holds no tenant
 	// data; every tenant sees the same ones).
 	Gaps []time.Time
+	// OwnGaps are those of Gaps that count against a comparison with an earlier period (p5-analytics 6.5): all but the buckets
+	// marked only by nodes of pairs that serve none of this tenant's Endpoints, so such a node cannot switch the figures off here.
+	// A node that is in no pair any more counts, since it may have served the tenant.
+	OwnGaps []time.Time
 	// IngestState is the worst state of the two ingest streams: "ok", "delayed" or "stopped".
 	IngestState string
 	// IngestSilent is true when the hub has written no state row at all, or one of its rows is older than 90 s: the state above is then
@@ -48,7 +52,17 @@ const (
 	qAnalyticsTenant = `SELECT raw_retention_days, aggregate_retention_months, home_countries::text[] FROM ctrlz.tenants WHERE id = $1`
 	qAnalyticsFloors = `SELECT endpoint_id, scope, cleared_at, set_at FROM ctrlz.analytics_read_floors WHERE tenant_id = $1`
 	qAnalyticsLevels = `SELECT id, analytics_level FROM ctrlz.endpoints WHERE tenant_id = $1`
-	qAnalyticsGaps   = `SELECT DISTINCT bucket FROM ctrlz.analytics_gaps WHERE bucket > now() - interval '35 days' ORDER BY bucket DESC LIMIT 10000`
+	// One row a bucket, with whether it counts for this tenant (OwnGaps): others are the nodes of pairs that serve none of its Endpoints.
+	qAnalyticsGaps = `WITH mine AS (
+  SELECT m.node FROM ctrlz.endpoints e CROSS JOIN ctrlz.public_settings ps LEFT JOIN ctrlz.node_pairs gp ON gp.id = ps.global_pair_id
+  CROSS JOIN LATERAL (VALUES (coalesce(e.pair_override_node_a, gp.primary_node_id)), (coalesce(e.pair_override_node_b, gp.fallback_node_id))) AS m(node)
+  WHERE e.tenant_id = $1 AND m.node IS NOT NULL
+), others AS (
+  SELECT o.node FROM ctrlz.node_pairs np CROSS JOIN LATERAL (VALUES (np.primary_node_id), (np.fallback_node_id)) AS o(node)
+  WHERE o.node NOT IN (SELECT node FROM mine)
+)
+SELECT bucket, bool_or(node_id NOT IN (SELECT node FROM others)) FROM ctrlz.analytics_gaps
+WHERE bucket > now() - interval '35 days' GROUP BY bucket ORDER BY bucket DESC LIMIT 10000`
 	// The age is judged with the database clock, as the hub writes updated_at with it: the hub writes every 10 s (P5 5.5), so a row
 	// older than 90 s is a hub that has stopped reporting and says nothing about the ingest, whatever state it holds.
 	qAnalyticsIngest = `SELECT state, newest_ts, updated_at < now() - interval '90 seconds' FROM ctrlz.analytics_ingest_state`
@@ -102,17 +116,21 @@ func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 		return AnalyticsAccessRow{}, sanitize(err)
 	}
 
-	rows, err = t.tx.Query(t.ctx, qAnalyticsGaps)
+	rows, err = t.tx.Query(t.ctx, qAnalyticsGaps, t.tenant)
 	if err != nil {
 		return AnalyticsAccessRow{}, sanitize(err)
 	}
 	for rows.Next() {
 		var b time.Time
-		if err := rows.Scan(&b); err != nil {
+		var own bool
+		if err := rows.Scan(&b, &own); err != nil {
 			rows.Close()
 			return AnalyticsAccessRow{}, sanitize(err)
 		}
 		out.Gaps = append(out.Gaps, b)
+		if own {
+			out.OwnGaps = append(out.OwnGaps, b)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

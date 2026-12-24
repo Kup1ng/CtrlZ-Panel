@@ -58,7 +58,7 @@ describe("alertText", () => {
     const kinds = [
       "failover_membership", "failover_withdrawal", "failover_withdrawal_resolve", "failover_failback", "failover_hold", "failover_release", "failover_force_failback",
       "failover_flapping", "failover_event_not_committed", "zone_ca_reissued", "zone_invalid", "wildcard_unusable", "nts_leaf_written", "node_outdated_free",
-      "node_address_role", "node_cannot_resolve", "node_revocation_pending", "node_quarantine_two_nodes", "node_ca_changed", "node_ahead_of_log",
+      "node_address_role", "node_cannot_resolve", "node_revocation_pending", "node_quarantine_two_nodes", "node_ca_changed", "node_ahead_of_log", "log_view_stuck", "ingest_refused_after_restore",
     ];
     for (const lang of ["en", "fa"]) {
       const there = has(catalogue(lang));
@@ -111,7 +111,29 @@ describe("alertText", () => {
       const there = has(catalogue(lang));
       expect(alertText({kind: "compiler", params: {reason: "catalog_missing"}}, there), lang).toMatchObject({titleKey: "compiler_catalog_missing.title", textKey: "compiler_catalog_missing.text", code: "catalog_missing"});
       expect(there("compiler_catalog_missing.title") && there("compiler_catalog_missing.text"), lang).toBe(true);
+      // An alert written before it named its account: nothing to say beyond the generic line.
       expect(alertText({kind: "compiler", params: {reason: "profile_failed"}}, there), lang).toMatchObject({titleKey: "generic.title"});
+    }
+  });
+
+  // T-403. Mutant: the alert names no account, profile or reason, or an unknown cause shows a message key.
+  it("names the account, the profile and the cause of a profile that did not compile, in both languages", () => {
+    const tenant = "0f5c9a2e-1111-4222-8333-444455556666";
+    const profile = "7b1d2c3e-1111-4222-8333-444455556666";
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const cause of ["wildcard_suffix", "rule", "target", "service", "filter", "options", "internal"]) {
+        const words = alertText({kind: "compiler", params: {reason: "profile_failed", tenant_id: tenant, profile_id: profile, cause}}, there);
+        expect(words, `${lang} ${cause}`).toMatchObject({titleKey: "compiler_profile_failed.title", textKey: "compiler_profile_failed.text", causeKey: `compiler_profile_failed.causes.${cause}`, accountId: tenant, values: {account: "0f5c9a2e", profile: "7b1d2c3e"}});
+        expect(there(words.causeKey!), `${lang} ${cause}`).toBe(true);
+      }
+      expect(alertText({kind: "compiler", params: {reason: "profile_failed", tenant_id: tenant, profile_id: profile, cause: "newer"}}, there).causeKey).toBe("compiler_profile_failed.causes.internal");
+      const account = alertText({kind: "compiler", params: {reason: "profile_failed", tenant_id: tenant}}, there);
+      expect(account, lang).toMatchObject({titleKey: "compiler_account_failed.title", accountId: tenant});
+      expect(account.causeKey, lang).toBeUndefined();
+      expect(there("compiler_account_failed.title") && there("compiler_account_failed.text") && there("openAccount"), lang).toBe(true);
+      // Only an id becomes a link.
+      expect(alertText({kind: "compiler", params: {reason: "profile_failed", tenant_id: "../../x"}}, there).accountId, lang).toBeUndefined();
     }
   });
 
@@ -124,6 +146,36 @@ describe("alertText", () => {
         expect(there(`compiler_${reason}.title`) && there(`compiler_${reason}.text`), `${lang} ${reason}`).toBe(true);
       }
       expect(alertText({kind: "node_ahead_of_log", params: {node_id: id, applied_seq: 9, head: 3}}, there), lang).toMatchObject({titleKey: "node_ahead_of_log.title", textKey: "node_ahead_of_log.text", values: {node: "0f5c9a2e"}});
+    }
+  });
+
+  it("names the node, the Endpoint and the account of a cut Endpoint, in both languages (p4-nodes 7.6a)", () => {
+    const params = {key: "k", node_id: "0f5c9a2e-1111-4222-8333-444455556666", endpoint_id: "11111111-2222-4333-8444-555566667777", tenant_id: "99999999-8888-4777-8666-555544443333"};
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      expect(alertText({kind: "endpoint_dns_cut", params}, there), lang).toMatchObject({
+        titleKey: "endpoint_dns_cut.title",
+        textKey: "endpoint_dns_cut.text",
+        values: {node: "0f5c9a2e", endpoint: params.endpoint_id, tenant: params.tenant_id},
+      });
+      const words = entry(lang, "endpoint_dns_cut");
+      expect(words.title, `${lang} title`).toContain("{node}");
+      for (const value of ["{node}", "{endpoint}", "{tenant}"]) expect(words.text, `${lang} ${value}`).toContain(value);
+    }
+  });
+
+  it("words the shared alert of a node with more cut Endpoints than are named (p4-nodes 7.6a)", () => {
+    const shared = {node_id: "0f5c9a2e-1111-7000-8000-000000000001", key: "0f5c9a2e-1111-7000-8000-000000000001"};
+    for (const lang of ["en", "fa"]) {
+      // Catches: the kind without words in one language, which reads as the generic line.
+      expect(alertText({kind: "endpoint_dns_cut_many", params: shared}, has(catalogue(lang))), lang).toMatchObject({
+        titleKey: "endpoint_dns_cut_many.title",
+        textKey: "endpoint_dns_cut_many.text",
+        values: {node: "0f5c9a2e"},
+      });
+      const words = entry(lang, "endpoint_dns_cut_many");
+      expect(words.title, `${lang} title`).toContain("{node}");
+      expect(words.text, `${lang} text`).toContain("{node}");
     }
   });
 

@@ -5,7 +5,7 @@ import {resolverViewFixture} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {describe, expect, it} from "vitest";
 
 import {GUIDE_LOADERS} from "./content/index.ts";
-import {VALUE_KEYS, valueOf, type Guide} from "./guide.ts";
+import {VALUE_KEYS, stepsFor, valueOf, type Guide} from "./guide.ts";
 import {PLATFORMS, PLATFORM_IDS, automaticOf, versionOf} from "./platforms.ts";
 
 // T-243: the platforms are exactly the fourteen of the Plan, each with steps in both languages. T-242: a version picker where a platform has
@@ -47,7 +47,8 @@ describe.each(PLATFORMS)("$id", (platform) => {
     for (const [index, version] of fa.versions.entries()) {
       const other = en.versions[index]!;
       expect(version.steps.length, version.id).toBeGreaterThanOrEqual(3);
-      expect(other.steps.map((s) => [s.show ?? [], s.link ?? null, s.verify ?? false])).toEqual(version.steps.map((s) => [s.show ?? [], s.link ?? null, s.verify ?? false]));
+      const marks = (s: (typeof version.steps)[number]) => [s.show ?? [], s.link ?? null, s.verify ?? false, s.when ?? null];
+      expect(other.steps.map(marks)).toEqual(version.steps.map(marks));
       expect(version.name.trim()).not.toBe("");
       expect(other.name.trim()).not.toBe("");
     }
@@ -104,6 +105,23 @@ describe.each(PLATFORMS)("$id", (platform) => {
     for (const id of Object.keys(platform.automatic)) expect(platform.versions).toContain(id);
     expect(versionOf(platform, "nonsense")).toBe(platform.versions[0]);
     expect(automaticOf(platform, platform.versions[0]!)).toBe(platform.automatic[platform.versions[0]!]);
+  });
+});
+
+// T-402: a private zone's profile installs a root certificate, and iOS does not trust it until the person says so. Catches: the step dropped from a
+// language, left without its mark (every person is told to trust a certificate they do not have), or not naming where the switch is.
+describe("the trust of the root certificate on iOS", () => {
+  it("is a step of both languages, after the install, that names the path and the certificate, shown only for a private root", () => {
+    for (const lang of ["fa", "en"] as const) {
+      const version = read(lang, "ios").versions[0]!;
+      const at = version.steps.findIndex((s) => s.when === "private_root");
+      expect(at).toBeGreaterThan(0);
+      for (const word of ["General", "About", "Certificate Trust Settings", "Ctrl Z zone CA"]) expect(version.steps[at]!.text, lang).toContain(word);
+      expect(stepsFor(version, resolverViewFixture({private_root: true}))).toHaveLength(version.steps.length);
+      const without = stepsFor(version, resolverViewFixture());
+      expect(without).toHaveLength(version.steps.length - 1);
+      expect(without.some((s) => s.when !== undefined)).toBe(false);
+    }
   });
 });
 

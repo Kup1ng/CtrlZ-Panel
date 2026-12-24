@@ -29,8 +29,8 @@ const maxOut = 8 << 20
 
 // Runner is the real hostops.Runner. Its zero value is the one the tool uses.
 type Runner struct {
-	// adminWaitDelay replaces defaultAdminWaitDelay when it is set; only a test of this package sets it.
-	adminWaitDelay time.Duration
+	// termWaitDelay replaces defaultTermWaitDelay when it is set; only a test of this package sets it.
+	termWaitDelay time.Duration
 }
 
 var (
@@ -94,14 +94,15 @@ func (r Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, n
 		}
 	}
 	cmd.WaitDelay = 5 * time.Second
-	if adminVerb(name, args) {
-		// The three verbs that start a one-off admin container (p7-admin-ops 10.10.2 Signals). exec.CommandContext would send SIGKILL to
-		// sh on a cancel (INT, TERM or HUP of the tool), and no trap would run: the container, the run directory and a password in it
-		// would stay. TERM lets the script's traps stop the container by name and remove the directory. The script is not given a
-		// process group of its own: under sudo in a terminal that would put it in a background group, where a read or a mode change
-		// stops it, and Setpgid does not compile off Unix. The delay is long enough for docker to stop a container.
+	if termVerb(name, args) {
+		// The verbs whose script waits for a docker client that it did not exec: the three that start a one-off admin container
+		// (p7-admin-ops 10.10.2 Signals) and `up`. exec.CommandContext would send SIGKILL to sh on a cancel (INT, TERM or HUP of the
+		// tool), and no trap would run: the container, the run directory and a password in it would stay, and the client of `up` would
+		// go on starting services after the host lock is gone. TERM lets the script's traps end what it started. The script is not
+		// given a process group of its own: under sudo in a terminal that would put it in a background group, where a read or a mode
+		// change stops it, and Setpgid does not compile off Unix. The delay is long enough for docker to stop a container.
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-		cmd.WaitDelay = r.adminDelay()
+		cmd.WaitDelay = r.termDelay()
 	}
 	err = cmd.Run()
 	if out.over {
@@ -120,25 +121,25 @@ func (r Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, n
 	return out.b.Bytes(), nil
 }
 
-// defaultAdminWaitDelay is how long the script of an admin verb has, after the TERM of a cancel, to stop its container and clean up
+// defaultTermWaitDelay is how long the script of such a verb has, after the TERM of a cancel, to end what it started and clean up
 // before it is killed.
-const defaultAdminWaitDelay = 60 * time.Second
+const defaultTermWaitDelay = 60 * time.Second
 
-func (r Runner) adminDelay() time.Duration {
-	if r.adminWaitDelay > 0 {
-		return r.adminWaitDelay
+func (r Runner) termDelay() time.Duration {
+	if r.termWaitDelay > 0 {
+		return r.termWaitDelay
 	}
-	return defaultAdminWaitDelay
+	return defaultTermWaitDelay
 }
 
-// adminVerb reports whether args are the script and one of the verbs that run a one-off admin container: admin-otp, admin-unlock and
-// admin-sms. admin-reap and every other verb keep the default kill. It is a switch so that no package-level table exists to be changed.
-func adminVerb(name string, args []string) bool {
+// termVerb reports whether args are the script and one of the verbs that trap a TERM: admin-otp, admin-unlock, admin-sms and up.
+// admin-reap and every other verb keep the default kill. It is a switch so that no package-level table exists to be changed.
+func termVerb(name string, args []string) bool {
 	if name != "sh" || len(args) < 2 {
 		return false
 	}
 	switch args[1] {
-	case "admin-otp", "admin-unlock", "admin-sms":
+	case "admin-otp", "admin-unlock", "admin-sms", "up":
 		return true
 	}
 	return false

@@ -33,9 +33,11 @@ export type JobDialogProps = {
   resume?: boolean;
   /** What the job is for: "Upload rules", "Duplicate profile". */
   title?: ReactNode;
+  /** What else a failure of this job may have left behind, said under its error. */
+  failureNote?: string;
 };
 
-export function JobDialog({isOpen, onClose, jobId, resume = false, title}: JobDialogProps) {
+export function JobDialog({isOpen, onClose, jobId, resume = false, title, failureNote}: JobDialogProps) {
   const t = useTranslations("jobs");
   const e = useTranslations("errors");
   // The first job the active query names is kept while the dialog is open (followedJobId), so the end of the job, which turns the query to
@@ -112,6 +114,7 @@ export function JobDialog({isOpen, onClose, jobId, resume = false, title}: JobDi
           <div className="flex flex-col gap-2" role="alert">
             <p className="text-sm font-medium">{t("error.title")}</p>
             <p className="text-sm">{error.namespace === "jobs" ? t(error.key) : e(error.key, {retryAfterS: 0})}</p>
+            {failureNote ? <p className="text-muted text-xs">{failureNote}</p> : null}
             {fields.length > 0 ? (
               <ul className="text-muted flex max-h-48 flex-col gap-0.5 overflow-auto text-xs">
                 {fields.map((f, i) => (

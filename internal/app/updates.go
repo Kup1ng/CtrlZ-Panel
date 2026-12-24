@@ -39,14 +39,9 @@ func newUpdates(cfg Config, st *store.Store, log *slog.Logger, resolver importer
 	if cfg.BundlesDir == "" || cfg.InboxDir == "" || cfg.TrustDir == "" {
 		return nil, nil, errors.New("the update engine needs CTRLZ_BUNDLES_DIR, CTRLZ_INBOX_DIR and CTRLZ_TRUST_DIR together")
 	}
-	// The egress_proxy file is one line or empty (3.3); its value may hold credentials, so it is read here and handed on, never logged.
-	var proxy string
-	if cfg.EgressProxyFile != "" {
-		p, err := secret.FromFile(cfg.EgressProxyFile)
-		if err != nil {
-			return nil, nil, err
-		}
-		proxy = strings.TrimSpace(p.Reveal())
+	proxy, err := egressProxy(cfg)
+	if err != nil {
+		return nil, nil, err
 	}
 	host, err := fetch.MirrorHost(cfg.ReleaseMirror)
 	if err != nil {
@@ -88,6 +83,19 @@ func newUpdates(cfg Config, st *store.Store, log *slog.Logger, resolver importer
 		geoSeam.set(e)
 	}
 	return e, checks, nil
+}
+
+// egressProxy is the proxy of the worker's outbound fetches, "" for a direct client. The egress_proxy file is one line or empty (p6-ops 3.3); its value may hold
+// credentials, so it is read here, for the update engine and for the certificate issuer alike, handed on and never logged.
+func egressProxy(cfg Config) (string, error) {
+	if cfg.EgressProxyFile == "" {
+		return "", nil
+	}
+	p, err := secret.FromFile(cfg.EgressProxyFile)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(p.Reveal()), nil
 }
 
 // wireCatalog registers the catalogue importers (p6-catalog 6): one Catalog behind the filters and services classes, the fetch functions of the same two,

@@ -4,7 +4,7 @@
 
 ## Read a row \{#read-a-row\}
 
-Each row has the name that was asked, the Endpoint and client, the record type, the protocol, the action and the response code. The action is **Blocked**, **Bypassed**, **Redirected** or **No action**. The reason says what decided it:
+Each row has the name that was asked, the Endpoint and client, the record type, the protocol, the action and the response code. The action is **Blocked**, **Bypassed**, **Redirected**, **DNS cut** or **No action**. **DNS cut** means the node cannot read the settings of the Endpoint, so the query got no DNS answer. If the cut lasts, support is told. The reason says what decided it:
 
 | Reason | Meaning |
 |---|---|
@@ -15,9 +15,12 @@ Each row has the name that was asked, the Endpoint and client, the record type, 
 | Default | The Default Rule |
 | System | A rule of the system |
 | Soft disabled | The Endpoint is soft disabled |
+| Settings unreadable | The DNS of the Endpoint is cut |
 | Exfiltration guard | The protection against data smuggled in DNS names |
 
 A name that was reached through a CNAME is tagged **via CNAME**, because the decision was about the name at the end of the chain.
+
+A **Redirected** row says where the name was sent, not whether that location was up. While a location is down, the visitor of a redirected name gets a temporary page instead of the site. **Test now** on the row shows how it is at this moment.
 
 ## Search and filter \{#search\}
 

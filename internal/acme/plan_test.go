@@ -441,3 +441,85 @@ func TestEndedRowsAreRetiredOnlyWhenSomethingCoversThem(t *testing.T) {
 		}
 	})
 }
+
+// A panel row issued or uploaded for the panel host alone does not satisfy the panel's name set: the certificate is ordered again
+// with the claim host, which would otherwise have none once `ctrlz domain-apply` installed a later panel-only row.
+func TestAPanelRowWithoutTheClaimHostIsOrderedAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		names []string
+		want  int
+	}{
+		{"panel host alone", []string{"panel.example.ir"}, 1},
+		{"both hosts", panelNames(), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enable()
+			h.store.settings.AutoPanel = true
+			now := h.clk.now()
+			h.store.caaSeen[certcheck.Panel] = &now
+			h.addRow(certcheck.Panel, SourceIssued, c.names, now, now.Add(90*day))
+			if err := h.plan(); err != nil {
+				t.Fatal(err)
+			}
+			got := 0
+			orders, _ := h.store.RecentOrders(t0ctx, now.Add(-day))
+			for _, o := range orders {
+				if o.Kind == certcheck.Panel {
+					got++
+					if !sameNames(o.Names, panelNames()) {
+						t.Errorf("the order names %v", o.Names)
+					}
+				}
+			}
+			if got != c.want {
+				t.Errorf("%d panel orders, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// The claim host has its own alert where its certificate differs from the panel's: an upload for both hosts that ends behind a
+// later panel-only row, or no certificate at all for it while the panel has one. Without it every claim link fails on TLS while
+// the panel looks valid.
+func TestTheClaimHostLeftWithoutACertificateRaisesAnAlert(t *testing.T) {
+	h := newHarness(t)
+	h.enable()
+	step := func() {
+		t.Helper()
+		if err := h.plan(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step()
+	if h.store.hasAlert(AlertCritical, "claim") {
+		t.Fatal("an alert with no certificate of either host: the server is on its own pair or the private CA")
+	}
+	now := h.clk.now()
+	both := h.addRow(certcheck.Panel, SourceUploaded, panelNames(), now.Add(-80*day), now.Add(10*day))
+	step()
+	if !h.store.hasAlert(AlertCritical, "panel") || h.store.hasAlert(AlertCritical, "claim") {
+		t.Fatalf("one row for both hosts is the panel's alert alone: %v", h.store.alerts)
+	}
+	h.addRow(certcheck.Panel, SourceUploaded, []string{"panel.example.ir"}, now, now.Add(90*day))
+	step()
+	if h.store.hasAlert(AlertCritical, "panel") || !h.store.hasAlert(AlertCritical, "claim") {
+		t.Fatalf("the claim host's own row is near its end: %v", h.store.alerts)
+	}
+	h.clk.advance(11 * day) // the two-name row ends
+	step()
+	if !h.store.hasAlert(AlertCritical, "claim") {
+		t.Fatalf("the claim host has no certificate and nothing says so (row %s ended): %v", both.ID, h.store.alerts)
+	}
+	both.State = "retired"
+	step()
+	if !h.store.hasAlert(AlertCritical, "claim") {
+		t.Fatalf("with the ended row gone the panel is covered and the claim host is not: %v", h.store.alerts)
+	}
+	h.addRow(certcheck.Panel, SourceIssued, panelNames(), h.clk.now(), h.clk.now().Add(90*day))
+	step()
+	if h.store.hasAlert(AlertCritical, "claim") {
+		t.Fatalf("covered again: %v", h.store.alerts)
+	}
+}

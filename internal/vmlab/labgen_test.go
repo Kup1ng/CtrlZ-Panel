@@ -79,7 +79,8 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	}
 	put(fileInstall, "panel\t0\nnode1\t0\nnode2\t0\n")
 	put(fileRepeat, "killed-run\t0\t1\nstopped-service\t0\t1\n")
-	put(fileIPv6, "fresh\tpanel\t0\t200\nfresh\t9443\t0\t200\nneighbours\texpired\t0\t0\nafter-expiry\tpanel\t0\t200\nafter-expiry\t9443\t0\t200\n")
+	put(fileIPv6, "fresh\tpanel\t0\t200\nfresh\t9443\t28\t000\nneighbours\texpired\t0\t0\nafter-expiry\tpanel\t0\t200\nafter-expiry\t9443\t28\t000\n")
+	put(fileEnrolIP, "before\tfirst\t0\nbefore\town\t28\nbefore\tclient\t28\nafter\town\t0\nafter\tfirst\t28\nafter\tclient\t28\n")
 	var l13 strings.Builder
 	for i := 0; i < 20; i++ {
 		l13.WriteString("udp\tNOERROR\t1\ntcp\tNOERROR\t1\n")

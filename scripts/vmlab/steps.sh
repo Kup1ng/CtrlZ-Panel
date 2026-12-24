@@ -121,10 +121,47 @@ wait_fingerprint() {
   done
 }
 
+# fetch9443 ROLE [SOURCE]: the exit status of curl on that machine fetching node.sh from the hub, from SOURCE when given: 0
+# when the panel's host firewall lets the address in, 28 when it drops it.
+fetch9443() {
+  local rc=0
+  vm "$1" "curl -sk --connect-timeout 8 --max-time 20 ${2:+--interface $2} -o /dev/null 'https://${IP4[panel]}:9443/install/node.sh'" >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+wait_fetch9443() { # ROLE [SOURCE]: fetch until it answers, for 90 s at most; prints the last status
+  local rc end
+  end=$(( $(now) + 90 ))
+  while :; do
+    rc=$(fetch9443 "$@")
+    if [ "$rc" = 0 ] || [ "$(now)" -ge "$end" ]; then break; fi
+    sleep 5
+  done
+  echo "$rc"
+}
+
+# 9443 opens for the address written on the enrolment and for no other (owner decision 9). The enrolment is bound to the
+# node's DNS address when this starts, which the node can dial from on request: once that answers, the firewall holds the
+# token, so the timeouts of the node's own address and of the client show a closed port and not a late one. Then the
+# address is changed to the node's own, which is the one server.sh will dial from.
+prove_bound() { # ROLE ENROLMENT
+  local r=$1 id=$2
+  : >"$OUT/enrolip.tsv"
+  printf 'before\tfirst\t%s\n' "$(wait_fetch9443 "$r" "${DNS_IP[$r]}")" | out_append enrolip.tsv
+  printf 'before\town\t%s\n' "$(fetch9443 "$r")" | out_append enrolip.tsv
+  printf 'before\tclient\t%s\n' "$(fetch9443 client)" | out_append enrolip.tsv
+  api_ok POST "/node-enrollments/$id:source" "$(jq -cn --arg s "${IP4[$r]}" '{bound_ip:$s}')" >/dev/null
+  printf 'after\town\t%s\n' "$(wait_fetch9443 "$r")" | out_append enrolip.tsv
+  printf 'after\tfirst\t%s\n' "$(fetch9443 "$r" "${DNS_IP[$r]}")" | out_append enrolip.tsv
+  printf 'after\tclient\t%s\n' "$(fetch9443 client)" | out_append enrolip.tsv
+}
+
 enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, approve. Prints the node id.
   local body resp id cmd hash token opts fp node tok
-  local r=$1 rc=0
-  body=$(jq -cn --arg d "${DNS_IP[$r]}" --arg p "${PROXY_IP[$r]}" '{dns_bind_ip:$d,dns_advertised_ip:$d,proxy_bind_ip:$p,proxy_advertised_ip:$p}')
+  local bound r=$1 rc=0
+  # The node dials the panel from the first address of its interface. node1 is bound to its DNS address first (prove_bound).
+  bound=${IP4[$r]}
+  [ "$r" != node1 ] || bound=${DNS_IP[$r]}
+  body=$(jq -cn --arg s "$bound" --arg d "${DNS_IP[$r]}" --arg p "${PROXY_IP[$r]}" '{bound_ip:$s,dns_bind_ip:$d,dns_advertised_ip:$d,proxy_bind_ip:$p,proxy_advertised_ip:$p}')
   resp=$(api_ok POST /node-enrollments "$body")
   id=$(jq -r .id <<<"$resp"); cmd=$(jq -r .install_command <<<"$resp")
   hash=$(sed -n "s/.*echo '\([0-9a-f]\{64\}\)  \/tmp\/ctrlz-node.sh'.*/\1/p" <<<"$cmd")
@@ -133,6 +170,7 @@ enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, appro
   secret_add "$token"
   [ -n "$hash" ] && [ -n "$token" ] && [ -n "$opts" ] || { log "the install command has a shape the lab does not know"; return 1; }
   put_tools "$r"
+  if [ "$r" = node1 ]; then prove_bound "$r" "$id"; fi
   printf '%s' "$token" | vm "$r" "umask 077; cat >$RD/token"
   vms "$r" "$RD" "$hash" "$opts" <<'EOF' || rc=$?
 cd "$1"
@@ -146,6 +184,7 @@ EOF
   # The record waits for the admin to type the fingerprint the host showed. The field is `key_fingerprint` (NodeEnrollmentRow).
   # The agent is only started when server.sh ends and sends its Enroll on its own schedule, so the field is polled for.
   fp=$(wait_fingerprint "$id" "${ENROL_WAIT:-180}") || { log "no fingerprint on the enrolment record"; return 1; }
+  admin_fresh # the install and the two waits above can outlast the step-up of the create
   node=$(api_ok POST "/node-enrollments/$id:confirm" "$(jq -cn --arg f "$fp" --arg n "lab-$r" '{fingerprint:$f,name:$n}')" | jq -r .node_id)
   tok=$(admin_stepup POST "/nodes/$node:approve")
   API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
@@ -250,6 +289,8 @@ EOF
 }
 
 # ---- IPv6 -----------------------------------------------------------------------------------------------------------------
+# The panel's page answers the client over IPv6, and 9443 drops it: the client is no node, and 9443 is never open to
+# everybody (owner decision 9).
 step_ipv6_fetch() {
   local n
   local v6=${IP6[panel]}

@@ -931,3 +931,81 @@ func TestOpsRunsSweepKeepsTheNewestAndTheNewestGoodOfEachKind(t *testing.T) {
 		}
 	}
 }
+
+// T-402-endpoints-2: two names of one Endpoint resolve to one address and the row is the first name's. When that name moves away
+// while the other still resolves to the address, the address stays and becomes the other's; when the other stops naming it too, it
+// goes. B's host answers with the same address throughout and keeps its own row only.
+// A second name whose last lookup failed may be a dead one (S41-1-2): the address is not handed to it, even with an answer an hour
+// old and even when it fails in the same pass that the first name moves, or it could never leave.
+// Mutations: `o.last_error IS NULL` dropped from qDDNSHandOver, or the failed hosts no longer processed first (the two cases with a
+// failing second name fail); DDNSHandOver not called by the pass (the address leaves with the first name); its `o.endpoint_id`/tenant
+// predicate dropped (A's row would pass to B's host); `NOT (cidr = ANY keep)` dropped (ownership churns every pass, and the last step fails).
+// The age limit is held by the host delete's test in internal/endpoints.
+func TestDDNSKeepsAnAddressAnotherHostOfTheEndpointStillResolvesTo(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true`)
+	r.env.Exec(t, `INSERT INTO ctrlz.endpoint_ddns_hosts (tenant_id, endpoint_id, hostname) VALUES ($1, $2, 'second1.example.test')`, a.Tenant, a.Endpoint)
+	r.res.by["home1.example.test"] = addrs("8.8.8.8")
+	r.res.by["second1.example.test"] = addrs("8.8.8.8")
+	r.res.by["home2.example.test"] = addrs("8.8.8.8")
+	r.run(periodic.JobDDNS)
+
+	owned := func(tenant any, host, addr string) int {
+		return r.count(`SELECT count(*) FROM ctrlz.authorized_ips i JOIN ctrlz.endpoint_ddns_hosts h ON h.tenant_id = i.tenant_id AND h.id = i.ddns_host_id
+			WHERE i.tenant_id = $1 AND h.hostname = $2 AND i.cidr = $3::text::cidr`, tenant, host, addr)
+	}
+	if owned(a.Tenant, "home1.example.test", "8.8.8.8/32") != 1 {
+		t.Fatal("the row is not the first host's, so the case below would prove nothing")
+	}
+
+	// The first name moves and the second still answers with the address.
+	r.res.by["home1.example.test"] = addrs("1.1.1.1")
+	r.run(periodic.JobDDNS)
+	if owned(a.Tenant, "second1.example.test", "8.8.8.8/32") != 1 {
+		t.Fatal("an address the other host still resolves to was removed or did not become its own")
+	}
+	if owned(b.Tenant, "home2.example.test", "8.8.8.8/32") != 1 {
+		t.Error("B's row moved")
+	}
+
+	// The second name moves too: nobody names the address any more.
+	r.res.by["second1.example.test"] = addrs("1.1.1.1")
+	r.run(periodic.JobDDNS)
+	if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND cidr = '8.8.8.8/32'`, a.Tenant) != 0 {
+		t.Error("an address no host of the Endpoint resolves to stayed")
+	}
+
+	// Both names answer with a new address and the first takes the row; then the first moves while the second is failing: first in
+	// the same pass, then with the failure already on record beside an answer an hour old.
+	left := func() int {
+		return r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND cidr = '9.9.9.9/32'`, a.Tenant)
+	}
+	for _, known := range []bool{false, true} {
+		r.res.fail["second1.example.test"] = false
+		r.res.by["home1.example.test"] = addrs("9.9.9.9")
+		r.res.by["second1.example.test"] = addrs("9.9.9.9")
+		r.run(periodic.JobDDNS)
+		if left() != 1 || owned(a.Tenant, "home1.example.test", "9.9.9.9/32") != 1 {
+			t.Fatal("the new address is not the first host's, so the case below would prove nothing")
+		}
+		r.res.fail["second1.example.test"] = true
+		if known {
+			r.env.Exec(t, `UPDATE ctrlz.endpoint_ddns_hosts SET last_resolved_at = now() - interval '1 hour', last_error = 'lookup_failed' WHERE tenant_id = $1 AND hostname = 'second1.example.test'`, a.Tenant)
+		}
+		r.res.by["home1.example.test"] = addrs("1.1.1.1")
+		r.run(periodic.JobDDNS)
+		if left() != 0 {
+			t.Errorf("failure already recorded %v: the address was handed to a name whose lookup failed", known)
+		}
+	}
+	// The second name answers again and still holds the address: it learns it again.
+	r.res.fail["second1.example.test"] = false
+	r.run(periodic.JobDDNS)
+	if owned(a.Tenant, "second1.example.test", "9.9.9.9/32") != 1 {
+		t.Error("a name that failed once did not learn its address again")
+	}
+	if owned(b.Tenant, "home2.example.test", "8.8.8.8/32") != 1 {
+		t.Error("B's row moved")
+	}
+}

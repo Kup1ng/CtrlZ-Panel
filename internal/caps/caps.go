@@ -202,6 +202,9 @@ func Entries() []Entry {
 		// P7 B4: the number of plans. The table has no tenant to lock, so the statement locks every plan row (in id order) and counts after.
 		{Name: "plans.count", Kind: Cap, Consts: []string{"MaxPlans"}, Wins: []string{"GlobalTx.PlanInsert"}},
 		{Name: "max_folders_per_profile", Kind: Cap, Consts: []string{"MaxFoldersPerProfile"}, Wins: []string{"Tx.FolderInsert"}},
+		// The wildcard rules of one suffix are bounded by the profile blob (blob.MaxBucket). The count is asked after the writes of a
+		// request, under the guard's row lock, which makes it exact; the method answers with the rows that are over.
+		{Name: "max_wildcards_per_suffix", Kind: Cap, Rows: []string{"Tx.WildcardSuffixOver"}},
 		// The guard steps the profile's version once per writer, and its row lock is what orders them.
 		{Name: "profile.guard", Kind: Step, Wins: []string{"Tx.ProfileGuard"}},
 		{Name: "profile.delete", Kind: Ending, Wins: []string{"Tx.ProfileDelete"}},
@@ -493,7 +496,7 @@ func Bounds() []Bound {
 		// O10: the host tool (p6-ops 9.3 to 9.5). Each is checked on the one file, listing or output in hand, in the one root process that
 		// holds /run/ctrlz-firewall.lock or /run/ctrlz-host.lock; nothing is stored or shared that racing actors could spend.
 		{"MaxAddrs", "addresses one set of the node file may hold (internal/hostfw, p6-ops 9.5), counted on the one file in hand by the reader; a refused file is a failure of the run, nothing shared that racing actors could spend"},
-		{"MaxAge", "how old written_at of the node file may be before enrol_open is false (internal/hostfw, p6-ops 9.5): compared with the host's clock on the file in hand; stored nowhere"},
+		{"MaxAge", "how old written_at of the node file may be before the file is stale and does not become the last loaded one (internal/hostfw, p6-ops 9.5): compared with the host's clock on the file in hand; stored nowhere"},
 		{"MaxAhead", "how far in front of the host's clock written_at of the node file may be (internal/hostfw, p6-ops 9.5): compared on the file in hand; stored nowhere"},
 		{"MaxResolvers", "pinned resolvers the host file holds (internal/hostops, p6-ops 9.5), counted on the one file in hand; a root file only an operator edits"},
 		{"maxIPJSON", "bytes of the output of one ip -j the firewall run reads (internal/hostops), cut on the output in hand; nothing shared that racing actors could spend"},
@@ -528,6 +531,10 @@ func Bounds() []Bound {
 		// Package C1, the restore (p7-admin-ops 9.6 to 9.10): sizes and counts of the host tool's own commands, checked on the bytes or the list in hand.
 		{"MaxFile", "bytes of the pinned facts file a restore reads back (internal/hostops/restore/facts), cut on the stream in hand before it is decoded; the file is the host tool's own, root-only, and nothing shared that racing actors could spend"},
 		{"StageMaxAge", "age at which the nightly run removes a plain staging dump or ClickHouse copy that a killed restore left (internal/hostops/restore cleanup.go), compared with the host's clock on the file in hand; a time, nothing that racing actors could spend"},
+		{"maxDataFile", "size of a history file or postgresql.auto.conf that a restore reads in the recovered data directory (internal/hostops/restore host.go), checked on the file in hand because the database containers write there; nothing shared that racing actors could spend"},
+		{"maxManifest", "size of the backup_manifest of one base backup that the backup run reads (internal/hostops/backup base.go), checked on the file in hand under the host lock; nothing shared that racing actors could spend"},
+		{"maxQueued", "size of one file of the archive queue that the backup run reads (internal/hostops/backup wal.go): the size of a WAL segment, checked on the file in hand under the host lock; how many files wait is MaxQueue"},
+		{"maxArgs", "arguments of one Postgres function call (FUNC_MAX_ARGS) that the digest of the isolation tests stays under (internal/authtest/isolation tenants.go): the shape of one statement; test support, nothing any actor could spend"},
 		{"maxConfBytes", "size of one configuration file of the release that a restore copies into the recovered data directory (internal/hostops/restore host.go), checked on the file in hand"},
 		{"maxRotateArgs", "Endpoint ids on one command line of `ctrlz rotate-endpoint` that the host tool sends (internal/hostops/restore host_audit.go), cut on the list in hand so the line stays short; nothing shared that racing actors could spend"},
 		{"maxRotate", "Endpoint ids one `ctrlz rotate-endpoint` call accepts (internal/admincli rotateendpoint.go), checked on the arguments in hand; nothing shared that racing actors could spend"},

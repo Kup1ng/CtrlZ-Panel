@@ -217,6 +217,16 @@ func TestAnObjectWhoseLineSyncFailedStaysNamed(t *testing.T) {
 		}
 		check(t, r, catalog.KindSecrets)
 	})
+	t.Run("wal", func(t *testing.T) {
+		r := newRig(t)
+		walRun(t, r) // the gap line of `.on` is written before the sync starts to fail
+		r.queue(seg3, "a segment")
+		r.env.syncFile = failSync
+		if _, err := r.env.WALRun(testCtx()); err == nil {
+			t.Fatal("a failed sync is a success")
+		}
+		check(t, r, catalog.KindWAL)
+	})
 }
 
 // P7B64-r1-2: an Append that fails before anything is written (here Validate: no size or hash) leaves no line, so its object is removed at once;

@@ -27,9 +27,14 @@ type memStore struct {
 	revs      map[uuid.UUID]*Revocation
 	alerts    map[string]map[string]string
 	caaSeen   map[certcheck.Kind]*time.Time
+	caaFor    map[certcheck.Kind]string
 	now       func() time.Time
 	// failFinish makes FinishOrder return the error, to test a lost race.
 	failFinish error
+	// panicFinish makes FinishOrder panic, so nothing of the pass after the CA's answer can be relied on.
+	panicFinish bool
+	// settingsPanics makes the next calls of Settings panic: the one read of a pass that no step's guard covers.
+	settingsPanics int
 	// failListAccounts and failRaise make the two calls fail, to test an error before the CA is asked and one after a
 	// waiting_node order was written.
 	failListAccounts, failRaise error
@@ -43,32 +48,53 @@ type memStore struct {
 	// failEnd makes the next UpdateOrder that ends an order (state failed) return the error once, as a database that is away
 	// for the whole grace does.
 	failEnd error
+	// revReads and sweeps count the calls, for the cadences of 5.10.
+	revReads, sweeps int
+	// status is the certificate row of update_status; statusWrites counts the writes that changed it.
+	status       ClassStatus
+	statusWrites int
+}
+
+func (s *memStore) SaveStatus(_ context.Context, next ClassStatus) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if out, changed := MergeStatus(s.status, next); changed {
+		s.status = out
+		s.statusWrites++
+	}
+	return nil
 }
 
 func newMemStore(now func() time.Time) *memStore {
 	s := &memStore{
 		accounts: map[CA]*Account{}, challenge: map[uuid.UUID]*Challenge{}, sealed: map[uuid.UUID][]byte{},
-		revs: map[uuid.UUID]*Revocation{}, alerts: map[string]map[string]string{}, caaSeen: map[certcheck.Kind]*time.Time{}, now: now,
+		revs: map[uuid.UUID]*Revocation{}, alerts: map[string]map[string]string{}, caaSeen: map[certcheck.Kind]*time.Time{}, caaFor: map[certcheck.Kind]string{}, now: now,
 	}
 	for _, ca := range AllCAs() {
 		s.accounts[ca] = &Account{CA: ca, State: AccountNew}
 	}
 	s.settings = Settings{CA: LetsEncrypt}
+	s.status = ClassStatus{State: ClassNever} // the default of the seeded row
 	return s
 }
 
 func (s *memStore) Settings(context.Context) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.settingsPanics > 0 {
+		s.settingsPanics--
+		panic("a row the reader cannot take")
+	}
 	st := s.settings
 	st.CAAPanelSeen, st.CAAAdminSeen = s.caaSeen[certcheck.Panel], s.caaSeen[certcheck.Admin]
+	st.CAAPanelFor, st.CAAAdminFor = s.caaFor[certcheck.Panel], s.caaFor[certcheck.Admin]
 	return st, nil
 }
 
-func (s *memStore) SetCAASeen(_ context.Context, k certcheck.Kind, at *time.Time) error {
+func (s *memStore) SetCAASeen(_ context.Context, k certcheck.Kind, at *time.Time, seenFor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.caaSeen[k] = at
+	s.caaSeen[k], s.caaFor[k] = at, seenFor
 	return nil
 }
 
@@ -85,14 +111,37 @@ func (s *memStore) ListAccounts(context.Context) ([]Account, error) {
 	return out, nil
 }
 
-func (s *memStore) SaveAccount(_ context.Context, a Account) error {
+func (s *memStore) SaveAccount(_ context.Context, read, next Account) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.accounts[a.CA]; !ok {
+	cur, ok := s.accounts[next.CA]
+	if !ok {
 		return errors.New("no such account row")
 	}
-	c := a
-	s.accounts[a.CA] = &c
+	c := MergeAccount(*cur, read, next)
+	s.accounts[next.CA] = &c
+	return nil
+}
+
+func (s *memStore) Sweep(_ context.Context, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweeps++
+	var kept []*Order
+	gone := map[uuid.UUID]bool{}
+	for _, o := range s.orders {
+		if !o.State.Open() && o.FinishedAt != nil && o.FinishedAt.Before(now.Add(-OrderKeep)) {
+			gone[o.ID] = true
+			continue
+		}
+		kept = append(kept, o)
+	}
+	s.orders = kept
+	for id, c := range s.challenge {
+		if gone[c.OrderID] || c.ExpiresAt.Before(now.Add(-ChallengeKeep)) {
+			delete(s.challenge, id)
+		}
+	}
 	return nil
 }
 
@@ -219,6 +268,9 @@ func (s *memStore) ActiveIssuedCount(_ context.Context, kind certcheck.Kind) (in
 }
 
 func (s *memStore) FinishOrder(ctx context.Context, orderID uuid.UUID, c NewCert) (uuid.UUID, error) {
+	if s.panicFinish {
+		panic("a row the store cannot take")
+	}
 	if s.blockFinish {
 		<-ctx.Done()
 		return uuid.Nil, ctx.Err()
@@ -232,8 +284,11 @@ func (s *memStore) FinishOrder(ctx context.Context, orderID uuid.UUID, c NewCert
 		return uuid.Nil, s.failFinish
 	}
 	o := s.order(orderID)
-	if o == nil || !o.State.Open() {
-		return uuid.Nil, errors.New("the order is not open")
+	if o == nil {
+		return uuid.Nil, errors.New("no such order")
+	}
+	if !o.State.Open() {
+		return uuid.Nil, ErrOrderEnded
 	}
 	used := map[int]bool{}
 	for _, r := range s.certs {
@@ -255,7 +310,8 @@ func (s *memStore) FinishOrder(ctx context.Context, orderID uuid.UUID, c NewCert
 	s.certs = append(s.certs, &CertRow{ID: id, Kind: c.Kind, Source: SourceIssued, State: "active", ChainPEM: c.ChainPEM, ACMECA: c.CA, IssueSlot: slot, CreatedAt: s.now()})
 	s.sealed[id] = c.SealedKey
 	fin := s.now()
-	o.State, o.CertID, o.FinishedAt = OrderDone, &id, &fin
+	// A done order carries no code of an earlier attempt, as the adapter writes it.
+	o.State, o.CertID, o.FinishedAt, o.ErrorCode, o.ErrorDetail = OrderDone, &id, &fin, "", ""
 	return id, nil
 }
 
@@ -337,6 +393,7 @@ func (s *memStore) SetARIStart(_ context.Context, id uuid.UUID, at time.Time) er
 func (s *memStore) Revocations(_ context.Context, doneSince time.Time) ([]Revocation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.revReads++
 	var out []Revocation
 	for _, r := range s.revs {
 		if r.DoneAt == nil || r.DoneAt.After(doneSince) {

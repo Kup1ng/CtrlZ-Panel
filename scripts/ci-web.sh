@@ -17,7 +17,7 @@
 #   1  pnpm install --frozen-lockfile        (HEROUI_AUTH_TOKEN is needed only on a cold cache)
 #   2  generated files are current           (API types, radius, icons)
 #   3  tsc --noEmit in every package
-#   4  ESLint, check-css, check-rounded-field
+#   4  ESLint, check-css, check-rounded-field, check-linux-script
 #   5  unit tests in every package
 #   6  next build of both apps, one at a time
 #   7  scripts/check-web-bundle.mjs          (WP5's, and its own tests; a missing script fails the step), then
@@ -155,12 +155,14 @@ step3_body() {
 run_step 3 step3_body
 
 # --- 4 ---------------------------------------------------------------------
-step 4 "eslint, check-css, check-rounded-field"
+step 4 "eslint, check-css, check-rounded-field, check-linux-script"
 step4_body() {
   rc=0
   pnpm eslint . || soft_fail
   node tools/web-lint/check-css.mjs || soft_fail
   node tools/web-lint/check-rounded-field.mjs || soft_fail
+  # Before step 6, whose panel build rewrites the served script and its hash from the source.
+  node tools/web-lint/check-linux-script.mjs || soft_fail
   [ "$rc" = 0 ]
 }
 run_step 4 step4_body
@@ -168,7 +170,9 @@ run_step 4 step4_body
 # --- 5 ---------------------------------------------------------------------
 step 5 "unit tests"
 step5_body() {
-  if [ "$github" = 1 ]; then pnpm -r --no-bail test; else pnpm -r test; fi
+  # --no-sort: in topological order pnpm leaves out every package that depends on a failed one, so a red test of packages/ui hid
+  # whatever the docs and the two apps had to say, and it took a second run of the job to hear it.
+  if [ "$github" = 1 ]; then pnpm -r --no-sort --no-bail test; else pnpm -r test; fi
 }
 run_step 5 step5_body
 

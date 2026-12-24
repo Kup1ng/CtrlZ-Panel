@@ -30,7 +30,7 @@ var forbidden = []string{
 // back to the Endpoint, token and client of the view.
 func TestGeneratorsE7(t *testing.T) {
 	gens := Generators()
-	if len(gens) != 5 {
+	if len(gens) != 7 {
 		t.Fatalf("registry holds %d generators", len(gens))
 	}
 	for _, c := range loadGolden(t) {
@@ -43,6 +43,10 @@ func TestGeneratorsE7(t *testing.T) {
 			out, err := g.Run(v)
 			if err != nil || out == "" {
 				t.Fatalf("%s/%s: %q, %v", c.Name, g.ID, out, err)
+			}
+			// A Linux setup code is opaque text, so the rules below are read against the JSON inside it.
+			if g.Platform == "linux" {
+				out = decodeLinuxCode(t, out)
 			}
 			for _, bad := range forbidden {
 				if strings.Contains(out, bad) {

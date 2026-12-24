@@ -55,6 +55,47 @@ type outcome struct {
 	unchanged bool
 	// scheduled says the try was the scheduler's, so the next try is set from the interval or the backoff; an imported file leaves it.
 	scheduled bool
+	// empty says the fetch asked no source (p6-ops 6.7): neither a success nor a failure.
+	empty emptyRun
+}
+
+// emptyRun is why a fetch asked no source.
+type emptyRun uint8
+
+const (
+	emptyNoSource emptyRun = iota + 1
+	emptyNothingDue
+)
+
+// answer is the word an operator's fetch request is answered with, empty for a success.
+func (o outcome) answer() string {
+	switch o.empty {
+	case emptyNoSource:
+		return string(CodeNoSource)
+	case emptyNothingDue:
+		return resultNothingDue
+	}
+	return string(o.code)
+}
+
+// applyEmpty writes a run that asked no source: the try and the next one move, and the last success, the failures and the note stay.
+// The state is judged by age as always, so a class that is fed by nothing turns stale at the matrix's age.
+func applyEmpty(spec Spec, st store.UpdateClass, o outcome, now time.Time) store.UpdateClass {
+	if o.scheduled {
+		next := now.Add(spec.Interval)
+		st.NextTryAt = &next
+	}
+	switch {
+	case o.empty == emptyNoSource && st.LastError != string(CodeHeld):
+		// A version that waits for a person keeps `held`: the page shows its reason only beside that word, and it is what the
+		// person can act on.
+		st.LastError = string(CodeNoSource)
+	case o.empty == emptyNothingDue && st.LastError == string(CodeNoSource):
+		// A source is on again, so the word is no longer true.
+		st.LastError = ""
+	}
+	st.State = stateOf(spec, st, now)
+	return st
 }
 
 // applyOutcome writes the result of a try into the class row and sets the state. A success clears the failures and the error; a held
@@ -63,6 +104,9 @@ type outcome struct {
 func applyOutcome(spec Spec, st store.UpdateClass, o outcome, now time.Time) store.UpdateClass {
 	t := now
 	st.LastTryAt = &t
+	if o.empty != 0 {
+		return applyEmpty(spec, st, o, now)
+	}
 	if o.setAvailable {
 		st.AvailableVersion = o.available
 	}

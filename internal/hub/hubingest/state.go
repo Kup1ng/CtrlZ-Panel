@@ -12,7 +12,8 @@ import (
 const (
 	DiskLowPct   = 20 // every ceiling and the day budget are a tenth
 	DiskPausePct = 12 // the log stream pauses and every counter row is folded
-	// DelayedAfter is how far behind the newest inserted ts may be, with a WAL that is not empty, before the stream is "delayed" (5.5).
+	// DelayedAfter is how far behind the newest inserted ts may be, with a WAL that has not been empty for as long, before the stream is
+	// "delayed" (5.5).
 	DelayedAfter = 10 * time.Minute
 	// DiskCloseMargin is how far above DiskLowPct the disk must be before clickhouse_disk is ended: a disk that merges push across the line
 	// every few seconds is one open alert, not a row for each crossing.
@@ -145,12 +146,23 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		if !in.stopped[i].Load() && in.gate.Load() && (in.lastInsert[i].Load() > 0 || st.BacklogBytes == 0) {
 			in.alert.ok(store.HubAlertIngestStopped, s.name())
 		}
+		// The newest ts alone says little: a counter window is stamped with its start, so on a healthy panel the newest one is a
+		// little over 10 minutes old whenever the next file sits in the WAL for the half second before its insert.
+		switch {
+		case st.BacklogBytes == 0:
+			in.backlogSince[i] = stamp{}
+		case in.backlogSince[i].t.IsZero():
+			in.backlogSince[i] = stamp{now}
+		}
+		late := st.BacklogBytes > 0 && now.Sub(behind) > DelayedAfter
 		switch {
 		case in.stopped[i].Load() || in.paused[i].Load():
 			st.State = "stopped"
-		case st.BacklogBytes > 0 && now.Sub(behind) > DelayedAfter:
+		case late && now.Sub(in.backlogSince[i].t) > DelayedAfter:
 			st.State = "delayed"
 			in.alert.fire("warning", store.HubAlertIngestDelayed, s.name())
+		case late:
+			// Not known yet: the stream may only have a batch in hand. An alert an earlier process raised is left as it is.
 		default:
 			in.alert.ok(store.HubAlertIngestDelayed, s.name())
 		}

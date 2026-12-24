@@ -333,11 +333,16 @@ type (
 	}
 	// AdminUnlockCLI says which store the unlock cleared. The row is written even when one store could
 	// not be cleared, because the command changes state scope by scope (round 7, admin-r7-3 and -7).
+	// `unlock` also writes one before it clears anything, with BeforeClear and both stores false: the run
+	// can be killed between the clear and the row of its result, and the clear must not be left without
+	// a record. A before_clear row with no result row after it is a run that was cut. The name is not
+	// `started`: the audit page gives a param one label by its name, and `started` is announcement.update's.
 	AdminUnlockCLI struct {
 		Admin           uuid.UUID `json:"-"`
 		Via             Via       `json:"via"`
 		DatabaseCleared bool      `json:"database_cleared"`
 		ValkeyCleared   bool      `json:"valkey_cleared"`
+		BeforeClear     bool      `json:"before_clear,omitempty"`
 	}
 
 	AdminLogin struct {

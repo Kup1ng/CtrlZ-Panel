@@ -1,13 +1,17 @@
 package updates_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,7 +45,7 @@ func inboxKit(t *testing.T) (k *kit, imp *recImporter, before activeFilters) {
 // code; the second failure 25 hours after the first raises exactly one update_failed, a third adds no second, and a good file closes it.
 // Mutations that fail it: a refusal that clears the active row or removes its directory; a class row that is not written for a refused file; an
 // alert that is raised twice or not at the 24-hour arm; a refused file that is left in the inbox; an expired or lower file that reaches the
-// importer.
+// importer; a refused version whose directory stays in the tree.
 func TestARefusedOfflineFileKeepsTheActiveVersionAndAlertsOnce(t *testing.T) {
 	const v1 = 202612041200
 	for _, c := range []struct {
@@ -87,13 +91,10 @@ func TestARefusedOfflineFileKeepsTheActiveVersionAndAlertsOnce(t *testing.T) {
 				if !k.stagingEmpty() {
 					t.Fatalf("refusal %d: staging left behind", n)
 				}
-				// A file refused before the importer is staged nowhere: the kind's directory holds the active version and nothing else. The
-				// importer's own refusal keeps the directory under its failed row until retention takes it, which is no version in use.
-				if c.imports == 0 {
-					es, err := os.ReadDir(filepath.Join(k.bundles, "filters"))
-					if err != nil || len(es) != 1 || es[0].Name() != "202612041200" {
-						t.Fatalf("refusal %d: the kind's directory holds %v (%v), want only the active version", n, es, err)
-					}
+				// Whoever refused it, the file leaves nothing behind: the kind's directory holds the active version and nothing else.
+				es, err := os.ReadDir(filepath.Join(k.bundles, "filters"))
+				if err != nil || len(es) != 1 || es[0].Name() != "202612041200" {
+					t.Fatalf("refusal %d: the kind's directory holds %v (%v), want only the active version", n, es, err)
 				}
 			}
 			refuse(1)
@@ -309,5 +310,42 @@ func TestAFiltersFileSignedByThePanelKeyCountsAgainstItsClass(t *testing.T) {
 	before.same(t, "a panel-key filters file", readActive(t, k, v1), v1)
 	if len(imp.calls) != calls || len(k.db.bundlesOf("filters")) != 1 {
 		t.Fatalf("the file reached the importer or left a row: calls %d rows %+v", len(imp.calls)-calls, k.db.bundlesOf("filters"))
+	}
+}
+
+// Both kinds of refusal say which file it was, by the SHA-256 it is named by in the inbox: one refused on reading, and one the importer
+// refused. Mutations: the attribute dropped from either line; the manifest's sum or the version logged in its place.
+func TestARefusedFileIsNamedByItsHashInTheLog(t *testing.T) {
+	const v1 = 202612041200
+	var out bytes.Buffer
+	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Failed(updates.CodeBadFile)}
+	k := newKit(t, func(c *updates.Config) {
+		c.Importers = []updates.Importer{imp}
+		c.Log = slog.New(slog.NewJSONHandler(&out, nil))
+	})
+	expired := k.put(k.archiveAt(signv1.Kind_KIND_FILTERS, v1, k.clock.Now().Unix()-100*86_400, 90*86_400, map[string]string{"sources.json": `{"v":1}`}, 4))
+	k.tick()
+	refused := k.put(k.archive(signv1.Kind_KIND_FILTERS, v1+1, map[string]string{"sources.json": `{"v":2}`}, 4))
+	k.tick()
+	if len(imp.calls) != 1 {
+		t.Fatalf("the importer ran %d times, want once", len(imp.calls))
+	}
+	sums := map[string]string{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		var rec struct {
+			Msg    string `json:"msg"`
+			SHA256 string `json:"sha256"`
+		}
+		if json.Unmarshal([]byte(line), &rec) == nil && rec.SHA256 != "" {
+			sums[rec.Msg] = rec.SHA256
+		}
+	}
+	for msg, name := range map[string]string{"bundle refused": expired, "import failed": refused} {
+		if sums[msg] != strings.TrimSuffix(name, ".ctrlz") {
+			t.Errorf("%q names %q, want the hash of %s", msg, sums[msg], name)
+		}
+	}
+	if k.exists("filters/202612041201") {
+		t.Error("the refused version left its directory")
 	}
 }

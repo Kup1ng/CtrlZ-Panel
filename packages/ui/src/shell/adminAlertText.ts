@@ -1,4 +1,5 @@
 import type {AlertRow} from "@ctrlz/api-client/admin/hooks/alerts.ts";
+import {isUuid} from "@ctrlz/api-client/hooks/support.ts";
 
 // Spec 13.6. What an operator alert says. The API gives a kind and closed params (`RowParams`), never text, so the
 // words are ours: `admin.alerts.<kind>` with the params as values, and a generic line for a kind this client does
@@ -26,8 +27,16 @@ export type AlertText = {
   titleKey: string;
   /** A key under `admin.alerts`, or none. */
   textKey?: string;
-  /** The first eight characters of the node's id, enough to find it in the node list; empty for an alert with no node. */
-  values: {provider: string; node: string};
+  /**
+   * `node`, `account` and `profile` are the first eight characters of the ids, enough to find a node in the node list or a profile on its
+   * account. `endpoint` and `tenant` are the whole ids of a cut Endpoint and its account (endpoint_dns_cut), since there are too many to find
+   * one by a part. Each is empty for an alert that names none. Ids and no names: a name is the account's own words.
+   */
+  values: {provider: string; node: string; account: string; profile: string; endpoint: string; tenant: string};
+  /** A key under `admin.alerts` whose words are the `{cause}` of the text. */
+  causeKey?: string;
+  /** The id of the account the alert is about, for the link to its page. Only ever a UUID. */
+  accountId?: string;
   /** The closed code the worker recorded (`no_credentials`, `timeout`...), for a `<Tech>` line. Never user text. */
   code?: string;
 };
@@ -45,7 +54,31 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   // The hub raises most node alerts with `node_id` and three (node_stream_lost, node_cannot_resolve, node_revocation_pending)
   // with `node`; both name the same node.
   const rawNode = param(alert, "node_id") ?? param(alert, "node");
-  const values = {provider, node: typeof rawNode === "string" ? rawNode.slice(0, 8) : ""};
+  const rawTenant = param(alert, "tenant_id");
+  const accountId = typeof rawTenant === "string" && isUuid(rawTenant) ? rawTenant : undefined;
+  const rawProfile = param(alert, "profile_id");
+  const profile = typeof rawProfile === "string" ? rawProfile.slice(0, 8) : "";
+  const id = (name: string): string => {
+    const raw = param(alert, name);
+    return typeof raw === "string" ? raw : "";
+  };
+  const values = {
+    provider,
+    node: typeof rawNode === "string" ? rawNode.slice(0, 8) : "",
+    account: accountId?.slice(0, 8) ?? "",
+    profile,
+    endpoint: id("endpoint_id"),
+    tenant: id("tenant_id"),
+  };
+
+  // T-403: a profile the compiler refuses, or an account it could not compile at all. The reason of both is `profile_failed`; an alert
+  // raised before it named the account has none, and reads as the generic line.
+  if (alert.kind === "compiler" && code === "profile_failed" && accountId !== undefined) {
+    const words = profile ? "compiler_profile_failed" : "compiler_account_failed";
+    const cause = `compiler_profile_failed.causes.${String(param(alert, "cause"))}`;
+    const causeKey = profile ? (known(cause) ? cause : "compiler_profile_failed.causes.internal") : undefined;
+    return {titleKey: `${words}.title`, textKey: `${words}.text`, values, code, causeKey, accountId};
+  }
 
   if (alert.kind === "sms_gateway") {
     const cls = failureClass(param(alert, "class"));
@@ -53,8 +86,9 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
     return {titleKey: "sms_gateway.title", textKey, values, code};
   }
   // The compiler's alerts share one kind and name their reason in the params (internal/compiler/alerts.go). A reason with words of its own
-  // gets them; any other falls to the generic line, as a kind it does not know would.
-  if (alert.kind === "compiler" && code !== undefined && known(`compiler_${code}.title`)) {
+  // gets them; any other falls to the generic line, as a kind it does not know would. `profile_failed` is left to the branch above: its words
+  // name an account, so one that names none would show them with their placeholders unfilled.
+  if (alert.kind === "compiler" && code !== undefined && code !== "profile_failed" && known(`compiler_${code}.title`)) {
     return {titleKey: `compiler_${code}.title`, textKey: known(`compiler_${code}.text`) ? `compiler_${code}.text` : undefined, values, code};
   }
   if (known(`${alert.kind}.title`)) {

@@ -140,7 +140,7 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 			return ExitFailed
 		}
 		live := d.realHost(be, bd, lines, e.Stdout)
-		cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Identities: ids, Now: e.Now}
+		cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Identities: ids, Now: e.Now, ScratchSpace: scratchSpace(d.Preflight)}
 		// A tenant restore stops no service, so the note goes through the running admin container, not a one-off one.
 		rec := backup.AdminRecorder{Run: bd.Run, Pending: filepath.Join(bd.Paths.Ops, "pending")}
 		var h tenant.Host

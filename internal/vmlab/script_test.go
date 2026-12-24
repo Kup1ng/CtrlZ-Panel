@@ -168,7 +168,7 @@ func TestScriptRunsExactlyTheStepsTheJudgeNames(t *testing.T) {
 func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
 	text := readScript(t, "steps.sh") + readScript(t, "infra.sh")
 	for _, f := range []string{
-		fileMeta, fileSteps, fileDrops, fileAllow, fileRootHints, fileInstall, fileRepeat, fileIPv6, fileL13, fileL13Flood,
+		fileMeta, fileSteps, fileDrops, fileAllow, fileRootHints, fileInstall, fileRepeat, fileIPv6, fileEnrolIP, fileL13, fileL13Flood,
 		fileProtocols, fileExpectPorts, fileHostFilter, fileLinuxDoT, fileImport, fileRotation, fileRotRefusals, fileUnbound, fileAdminTerm,
 		fileReboot, fileRebootAfter, fileDoctorRC, fileDoctorOut, fileSoakProbes, fileSoakBeat, filePositive, fileAlerts, "power/$name.f1",
 		"check/$c.rc", "check/$c.out", "check/$c.before", "check/$c.after", "listeners/$n.ss", "listeners/scan-$n.tsv",

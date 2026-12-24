@@ -2088,6 +2088,39 @@ func (e ProfileDocumentKind) Valid() bool {
 	}
 }
 
+// Defines values for ProfileNotAppliedReason.
+const (
+	ProfileNotAppliedReasonFilter         ProfileNotAppliedReason = "filter"
+	ProfileNotAppliedReasonInternal       ProfileNotAppliedReason = "internal"
+	ProfileNotAppliedReasonOptions        ProfileNotAppliedReason = "options"
+	ProfileNotAppliedReasonRule           ProfileNotAppliedReason = "rule"
+	ProfileNotAppliedReasonService        ProfileNotAppliedReason = "service"
+	ProfileNotAppliedReasonTarget         ProfileNotAppliedReason = "target"
+	ProfileNotAppliedReasonWildcardSuffix ProfileNotAppliedReason = "wildcard_suffix"
+)
+
+// Valid indicates whether the value is a known member of the ProfileNotAppliedReason enum.
+func (e ProfileNotAppliedReason) Valid() bool {
+	switch e {
+	case ProfileNotAppliedReasonFilter:
+		return true
+	case ProfileNotAppliedReasonInternal:
+		return true
+	case ProfileNotAppliedReasonOptions:
+		return true
+	case ProfileNotAppliedReasonRule:
+		return true
+	case ProfileNotAppliedReasonService:
+		return true
+	case ProfileNotAppliedReasonTarget:
+		return true
+	case ProfileNotAppliedReasonWildcardSuffix:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProfileServiceAction.
 const (
 	ProfileServiceActionBlock    ProfileServiceAction = "block"
@@ -3812,7 +3845,7 @@ type AnalyticsStatus struct {
 // AnalyticsStatusState defines model for AnalyticsStatus.State.
 type AnalyticsStatusState string
 
-// AnalyticsSummary defines model for AnalyticsSummary.
+// AnalyticsSummary The counters of the range. `previous` is the equal period before, and is absent when that period is not all there to compare with, because part of it is past the retention, hidden by a Clear or lost.
 type AnalyticsSummary struct {
 	BenignBlocks struct {
 		Count int64   `json:"count"`
@@ -3843,7 +3876,7 @@ type AnalyticsSummary struct {
 		Coverage AnalyticsCoverage `json:"coverage"`
 		Share    float64           `json:"share"`
 	} `json:"home_country"`
-	Previous AnalyticsCounts `json:"previous"`
+	Previous *AnalyticsCounts `json:"previous,omitempty"`
 
 	// Range The range the answer is about, widened to the edges of its step and cut to the raw retention when the widget had to read the raw log.
 	Range AnalyticsRange `json:"range"`
@@ -3851,6 +3884,9 @@ type AnalyticsSummary struct {
 
 // AnalyticsTop defines model for AnalyticsTop.
 type AnalyticsTop struct {
+	// Comparable With the sort `trending` only. False when the period before is not all there to compare with; `items` is then empty.
+	Comparable *bool `json:"comparable,omitempty"`
+
 	// Coverage Partial Data. `share` is raw rows over counted queries, at most 1, and 1 for a widget fed by counters.
 	Coverage AnalyticsCoverage `json:"coverage"`
 	Items    []struct {
@@ -5418,7 +5454,10 @@ type Profile struct {
 	Locked          bool               `json:"locked"`
 	LockedAt        *time.Time         `json:"locked_at,omitempty"`
 	Name            string             `json:"name"`
-	UpdatedAt       time.Time          `json:"updated_at"`
+
+	// NotApplied This profile could not be compiled, so its last change has not reached the DNS nodes, which go on with the last version that compiled. It goes away by itself once a change compiles.
+	NotApplied *ProfileNotApplied `json:"not_applied,omitempty"`
+	UpdatedAt  time.Time          `json:"updated_at"`
 }
 
 // ProfileKind defines model for Profile.Kind.
@@ -5512,6 +5551,18 @@ type ProfileLock struct {
 	Message  *string `json:"message,omitempty"`
 	Password string  `json:"password"`
 }
+
+// ProfileNotApplied This profile could not be compiled, so its last change has not reached the DNS nodes, which go on with the last version that compiled. It goes away by itself once a change compiles.
+type ProfileNotApplied struct {
+	Reason ProfileNotAppliedReason `json:"reason"`
+	Since  time.Time               `json:"since"`
+
+	// Suffix For wildcard_suffix, the domain that has more wildcard rules than one domain can have.
+	Suffix *string `json:"suffix,omitempty"`
+}
+
+// ProfileNotAppliedReason defines model for ProfileNotApplied.Reason.
+type ProfileNotAppliedReason string
 
 // ProfileRename defines model for ProfileRename.
 type ProfileRename struct {
@@ -5659,11 +5710,12 @@ type ResolverView struct {
 		Dns1 IpAddress `json:"dns1"`
 		Dns2 IpAddress `json:"dns2"`
 	} `json:"legacy,omitempty"`
-	Protocols  []ResolverViewProtocols `json:"protocols"`
-	Ready      bool                    `json:"ready"`
-	Reason     *ResolverViewReason     `json:"reason,omitempty"`
-	ResolverId string                  `json:"resolver_id"`
-	Stamps     *struct {
+	PrivateRoot *bool                   `json:"private_root,omitempty"`
+	Protocols   []ResolverViewProtocols `json:"protocols"`
+	Ready       bool                    `json:"ready"`
+	Reason      *ResolverViewReason     `json:"reason,omitempty"`
+	ResolverId  string                  `json:"resolver_id"`
+	Stamps      *struct {
 		Doh ProtocolStamps `json:"doh"`
 		Doq ProtocolStamps `json:"doq"`
 		Dot ProtocolStamps `json:"dot"`
@@ -6702,7 +6754,7 @@ type ListClientsParams struct {
 
 // GetEndpointGeneratorParams defines parameters for GetEndpointGenerator.
 type GetEndpointGeneratorParams struct {
-	// Generator The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`.
+	// Generator The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns`, `address-list`, `linux-dot` or `linux-doh`.
 	Generator string `form:"generator" json:"generator"`
 
 	// Client A client label of the Endpoint. Without it the view is the Endpoint's own.
@@ -7230,6 +7282,9 @@ type ServerInterface interface {
 	// GetBlockCertificate The account's block page root certificate
 	// (GET /block-page/certificate)
 	GetBlockCertificate(w http.ResponseWriter, r *http.Request)
+	// EnsureBlockCertificate Ask for the account's root certificate to be made
+	// (POST /block-page/certificate)
+	EnsureBlockCertificate(w http.ResponseWriter, r *http.Request)
 	// DownloadBlockCertificate Download the root certificate
 	// (GET /block-page/certificate/{format})
 	DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat)
@@ -7884,6 +7939,12 @@ func (_ Unimplemented) Register(w http.ResponseWriter, r *http.Request) {
 // GetBlockCertificate The account's block page root certificate
 // (GET /block-page/certificate)
 func (_ Unimplemented) GetBlockCertificate(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// EnsureBlockCertificate Ask for the account's root certificate to be made
+// (POST /block-page/certificate)
+func (_ Unimplemented) EnsureBlockCertificate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10991,6 +11052,20 @@ func (siw *ServerInterfaceWrapper) GetBlockCertificate(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBlockCertificate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EnsureBlockCertificate operation middleware
+func (siw *ServerInterfaceWrapper) EnsureBlockCertificate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EnsureBlockCertificate(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14583,6 +14658,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/block-page/certificate", wrapper.GetBlockCertificate)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/block-page/certificate", wrapper.EnsureBlockCertificate)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/block-page/certificate/{format}", wrapper.DownloadBlockCertificate)
 	})
 	r.Group(func(r chi.Router) {
@@ -17226,6 +17304,42 @@ type GetBlockCertificatedefaultJSONResponse struct {
 }
 
 func (response GetBlockCertificatedefaultJSONResponse) VisitGetBlockCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnsureBlockCertificateRequestObject struct {
+}
+
+type EnsureBlockCertificateResponseObject interface {
+	VisitEnsureBlockCertificateResponse(w http.ResponseWriter) error
+}
+
+type EnsureBlockCertificate204Response struct {
+}
+
+func (response EnsureBlockCertificate204Response) VisitEnsureBlockCertificateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type EnsureBlockCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response EnsureBlockCertificatedefaultJSONResponse) VisitEnsureBlockCertificateResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -21611,6 +21725,9 @@ type StrictServerInterface interface {
 	// GetBlockCertificate The account's block page root certificate
 	// (GET /block-page/certificate)
 	GetBlockCertificate(ctx context.Context, request GetBlockCertificateRequestObject) (GetBlockCertificateResponseObject, error)
+	// EnsureBlockCertificate Ask for the account's root certificate to be made
+	// (POST /block-page/certificate)
+	EnsureBlockCertificate(ctx context.Context, request EnsureBlockCertificateRequestObject) (EnsureBlockCertificateResponseObject, error)
 	// DownloadBlockCertificate Download the root certificate
 	// (GET /block-page/certificate/{format})
 	DownloadBlockCertificate(ctx context.Context, request DownloadBlockCertificateRequestObject) (DownloadBlockCertificateResponseObject, error)
@@ -23696,6 +23813,30 @@ func (sh *strictHandler) GetBlockCertificate(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBlockCertificateResponseObject); ok {
 		if err := validResponse.VisitGetBlockCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EnsureBlockCertificate operation middleware
+func (sh *strictHandler) EnsureBlockCertificate(w http.ResponseWriter, r *http.Request) {
+	var request EnsureBlockCertificateRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EnsureBlockCertificate(ctx, request.(EnsureBlockCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EnsureBlockCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EnsureBlockCertificateResponseObject); ok {
+		if err := validResponse.VisitEnsureBlockCertificateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

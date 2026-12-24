@@ -363,8 +363,9 @@ paths:
   /block-page/certificate:
     get:
       description: |
-        The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
-        branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet).
+        The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs so that a device
+        shows the account's block page, and the temporary page of a location that is down, over HTTPS. Errors: `not_ready`
+        (the account has no block page and no Redirect through a location yet, or the certificate is not issued yet).
       operationId: getBlockCertificate
       responses:
         "200":
@@ -1055,12 +1056,14 @@ paths:
     get:
       description: |
         The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,
-        the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,
+        the addresses for a router or a TV, and the two setup codes of the Linux script (`linux-dot` and `linux-doh`). The Windows,
+        Firefox and Chromium texts carry the DoH token. So does the `linux-doh` code, encoded as base64url, where it cannot be
+        recognised by eye: treat that code as the token itself. Errors: `not_found` for a generator that does not exist,
         `setup_unavailable` while the service has no domain or no addresses yet.
       operationId: getEndpointGenerator
       parameters:
         - $ref: '#/components/parameters/Id'
-        - description: The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`.
+        - description: The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns`, `address-list`, `linux-dot` or `linux-doh`.
           in: query
           name: generator
           required: true
@@ -3291,6 +3294,7 @@ components:
         - realtime
       type: object
     AnalyticsSummary:
+      description: The counters of the range. `previous` is the equal period before, and is absent when that period is not all there to compare with, because part of it is past the retention, hidden by a Clear or lost.
       properties:
         benign_blocks:
           properties:
@@ -3403,7 +3407,6 @@ components:
       required:
         - range
         - current
-        - previous
         - encrypted
         - benign_blocks
         - home_country
@@ -3411,6 +3414,9 @@ components:
       type: object
     AnalyticsTop:
       properties:
+        comparable:
+          description: With the sort `trending` only. False when the period before is not all there to compare with; `items` is then empty.
+          type: boolean
         coverage:
           $ref: '#/components/schemas/AnalyticsCoverage'
         items:
@@ -5659,6 +5665,8 @@ components:
           maxLength: 64
           pattern: ^(?:[^\p{C}]|\x{200C})*$
           type: string
+        not_applied:
+          $ref: '#/components/schemas/ProfileNotApplied'
         updated_at:
           format: date-time
           maxLength: 40
@@ -5877,6 +5885,34 @@ components:
       required:
         - items
       type: object
+    ProfileNotApplied:
+      description: This profile could not be compiled, so its last change has not reached the DNS nodes, which go on with the last version that compiled. It goes away by itself once a change compiles.
+      properties:
+        reason:
+          enum:
+            - wildcard_suffix
+            - rule
+            - target
+            - service
+            - filter
+            - options
+            - internal
+          maxLength: 16
+          type: string
+        since:
+          format: date-time
+          maxLength: 40
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+          type: string
+        suffix:
+          description: For wildcard_suffix, the domain that has more wildcard rules than one domain can have.
+          maxLength: 253
+          pattern: ^[^\p{C}]*$
+          type: string
+      required:
+        - since
+        - reason
+      type: object
     ProfileRename:
       additionalProperties: false
       properties:
@@ -5992,6 +6028,8 @@ components:
             - dns1
             - dns2
           type: object
+        private_root:
+          type: boolean
         protocols:
           items:
             enum:

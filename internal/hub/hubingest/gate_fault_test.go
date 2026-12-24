@@ -108,6 +108,7 @@ func TestAFailingGateWithAWALThatHoldsDataIsDelayedAndAlerted(t *testing.T) {
 	w.in.gate.Store(false)
 	w.sink.vErr = authFailed()
 	w.sendLogs(node1, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil)))
+	w.in.stateOnce(context.Background())
 	w.clk.add(11 * time.Minute)
 	w.in.gateOpen(context.Background()) // one try only, so the stream is delayed and not stopped
 	w.in.stateOnce(context.Background())

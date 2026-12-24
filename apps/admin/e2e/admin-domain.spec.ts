@@ -229,6 +229,18 @@ for (const {lang, dir} of LANGS) {
 
     // ---- certificates -----------------------------------------------------------------------------------------------------------
 
+    // FE 8.10: the link to the Certificates page is a sentence, which a button of one line runs out of a phone with. The shell scrolls its main column, not the document.
+    // The Persian words fit on one line at this width, so the width alone guards English only: the computed white-space guards both.
+    test("T-344: at 360 px nothing scrolls sideways, the long link to the Certificates page included", async ({page, context, baseURL}) => {
+      await openAdmin(context, baseURL, {handlers: world().handlers});
+      await page.setViewportSize({width: 360, height: 780});
+      await goto(page);
+      await expect(page.getByTestId("certs-to-ops")).toBeVisible();
+      await expect(page.getByTestId("domain-form")).toBeVisible();
+      await expect(page.getByTestId("certs-to-ops")).toHaveCSS("white-space", "normal");
+      expect(await page.locator(".app-layout__main").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+
     const certs = (now = Date.now()) => [
       certificateFixture({kind: "wildcard", names: ["*.dns.example.ir", "dns.example.ir"], not_after: new Date(now + 200 * DAY).toISOString()}),
       certificateFixture({kind: "panel", names: ["panel.example.ir"], not_after: new Date(now + 10 * DAY).toISOString()}),

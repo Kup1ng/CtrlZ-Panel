@@ -7,6 +7,7 @@ import {
   headerFlags,
   knownFlags,
   latencyMs,
+  locationTrouble,
   profileOfSlot,
   rcodeName,
   rcodeTextKey,
@@ -14,6 +15,7 @@ import {
   refKind,
   reportContext,
   reportKind,
+  shownAction,
   stageNumber,
 } from "./domainTestModel.ts";
 
@@ -40,6 +42,19 @@ describe("reasonKind", () => {
     expect(reasonKind({stage: "filter", decision_ref: "filter:3"})).toBe("filter");
     expect(reasonKind({stage: "soft_disabled", decision_ref: ""})).toBe("soft_disabled");
     expect(reasonKind({stage: "none", decision_ref: ""})).toBe("none");
+  });
+});
+
+describe("shownAction", () => {
+  it("reads a cut before the action, which a cut answer does not have (p4-nodes 7.6a)", () => {
+    expect(shownAction({action: "none", decision_ref: "degraded", rcode: 2})).toBe("cut");
+    expect(shownAction({action: "none", decision_ref: "default", rcode: 2})).toBe("none");
+    expect(shownAction({action: "block", decision_ref: "filter:3", rcode: 0})).toBe("block");
+    expect(reportKind(shownAction({action: "bypass", decision_ref: "degraded", rcode: 2}))).toBeUndefined();
+  });
+
+  it("does not read a cut into a degraded answer that was not SERVFAIL, the unfiltered one of an earlier node", () => {
+    for (const rcode of [0, 3]) expect(shownAction({action: "bypass", decision_ref: "degraded", rcode})).toBe("bypass");
   });
 });
 
@@ -103,6 +118,16 @@ describe("words of the answer", () => {
     expect(latencyMs(3_400)).toBe(3.4);
     expect(latencyMs(40)).toBe(0.1);
     expect(latencyMs(0)).toBe(0);
+  });
+});
+
+// Mutant: a down location and one that left the set read the same, or a flag on another action says either.
+describe("what location_unavailable means", () => {
+  it("is told by the action", () => {
+    expect(locationTrouble({action: "redirect", flags: ["location_unavailable"]})).toBe("down");
+    expect(locationTrouble({action: "bypass", flags: ["via_cname", "location_unavailable"]})).toBe("direct");
+    expect(locationTrouble({action: "block", flags: ["location_unavailable"]})).toBeNull();
+    expect(locationTrouble({action: "redirect", flags: []})).toBeNull();
   });
 });
 

@@ -214,6 +214,18 @@ export function useConfirmEnrollment() {
   });
 }
 
+/** Changes the one address an issued enrolment is bound to (p4-nodes 4.2a item 5). The token and its expiry stay. */
+export function useSetEnrollmentSource() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({id, bound_ip}: {id: string; bound_ip: string}) => {
+      await adminApi.POST("/node-enrollments/{id}:source", {params: {path: {id}}, body: {bound_ip}});
+    },
+    // Not awaited: the dialog says what was done at once, and the list follows. Awaited, the record would change under the open form.
+    onSettled: () => void queryClient.invalidateQueries({queryKey: nodeKeys.enrollments}),
+  });
+}
+
 export function useRejectEnrollment() {
   const invalidate = useInvalidateNodes();
   return useMutation({

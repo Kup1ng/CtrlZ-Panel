@@ -27,7 +27,7 @@ func TestProfileOutReportsOnlyAPauseThatIsStillOn(t *testing.T) {
 		{"ends now", pauseEnd(now), false},
 		{"still on", pauseEnd(now.Add(time.Second)), true},
 	} {
-		out, err := s.profileOut(store.Profile{ID: uuid.New(), Name: "Home", Kind: "custom", DisabledUntil: c.until}, store.ProfileCounts{}, store.OptionsRow{}, nil, nil)
+		out, err := s.profileOut(store.Profile{ID: uuid.New(), Name: "Home", Kind: "custom", DisabledUntil: c.until}, store.ProfileCounts{}, store.OptionsRow{}, nil, nil, store.ProfileProblem{})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

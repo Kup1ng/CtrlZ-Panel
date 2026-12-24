@@ -434,6 +434,8 @@ describe("the idle cover (wp4-r6-3)", () => {
     expect(ended).not.toHaveBeenCalled();
     vi.advanceTimersByTime(2_000);
     expect(ended).toHaveBeenCalledTimes(1);
+    // Mutation caught: the cover passes no reason, so what every tab shares is wiped for one forgotten tab.
+    expect(ended).toHaveBeenCalledWith("cover");
     off();
     stop();
   });

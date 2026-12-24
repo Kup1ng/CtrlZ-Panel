@@ -4,7 +4,7 @@ import {dirname, join} from "node:path";
 
 import {afterEach, describe, expect, it} from "vitest";
 
-import {fatalProblems, gateProblems, listRoutes, strayRoutes, withoutLocale} from "./routes.ts";
+import {fatalProblems, gateProblems, listRoutes, plain404Problems, strayRoutes, withoutLocale} from "./routes.ts";
 
 let dir = "";
 afterEach(() => {
@@ -105,5 +105,25 @@ describe("fatalProblems (gate-r7-1)", () => {
   it("names a style element and an inner-HTML style", () => {
     expect(fatalProblems(true, "export default () => <html><head><style>{'a{}'}</style></head></html>")).toHaveLength(1);
     expect(fatalProblems(true, "export default () => <style dangerouslySetInnerHTML={{__html: 'a{}'}} />")).toHaveLength(2);
+  });
+});
+
+// The file is let through by its name, so its text is judged. Each refused text is one way that a server could grow behind that name.
+describe("plain404Problems", () => {
+  const answer = (body: string) => `// a comment\nexport function GET(): Response {\n  return new Response("Not Found", {\n    status: 404,\n    headers: {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"},\n  });\n}\n${body}`;
+
+  it("accepts one constant 404", () => {
+    expect(plain404Problems(answer(""))).toEqual([]);
+  });
+
+  it.each([
+    ["a second method", answer("export function POST(): Response { return new Response(null); }")],
+    ["an import", `import {x} from "y";\n${answer("")}`],
+    ["another status", answer("").replace("404", "200")],
+    ["a request that is read", answer("").replace("GET()", "GET(request: Request)")],
+    ["a value that is computed", answer("").replace('"no-store"', "process.env.X ?? \"\"")],
+    ["an empty file", ""],
+  ])("refuses %s", (_, source) => {
+    expect(plain404Problems(source)).toHaveLength(1);
   });
 });

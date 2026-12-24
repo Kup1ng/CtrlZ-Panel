@@ -2,9 +2,9 @@
 // and the CAA check, on top of lego.
 //
 // It runs in `worker` alone, the one service with a route out. It never opens a database: everything it reads or writes
-// goes through the Store of store.go, which the migration of O2 and the store methods of O2 implement. That seam is the
-// whole of what this package asks of Postgres, so the issuer is tested here against a memory store, and against Pebble
-// on GitHub (testdata/pebble_test.go.txt, which waits for the lab job that starts Pebble).
+// goes through the Store of store.go, which internal/acme/acmestore implements over internal/store. That seam is the
+// whole of what this package asks of Postgres, so the issuer is tested here against a memory store, the adapter against
+// Postgres with the same cases, and an issue and a renewal end to end against Pebble run inside the test.
 //
 // The rules that hold the package together, each fixed by the spec:
 //   - a key is made for each certificate in worker memory, sealed to the intake key of its kind and forgotten (5.1);
@@ -37,6 +37,15 @@ func AllCAs() []CA { return []CA{LetsEncrypt, LetsEncryptStaging, ZeroSSL} }
 
 // Valid says c is a preset.
 func (c CA) Valid() bool { return c == LetsEncrypt || c == LetsEncryptStaging || c == ZeroSSL }
+
+// ParseCA returns the preset a stored text names; false for any other text, the empty one of an order not yet tried too.
+func ParseCA(s string) (CA, bool) {
+	c := CA(s)
+	if !c.Valid() {
+		return "", false
+	}
+	return c, true
+}
 
 // Purpose is acme_orders.purpose.
 type Purpose string
@@ -95,7 +104,30 @@ const (
 	CodeNotReady         Code = "acme_not_ready"
 	CodeIntakeMissing    Code = "intake_key_missing"
 	CodeAccountLost      Code = "acme_account_lost"
+	// The two below are never stored in an order or an account: they name, in the params of an alert, what the alert is about.
+	CodeTermsChanged      Code = "acme_terms_changed"
+	CodeAccountDeactivate Code = "account_deactivate"
 )
+
+// Valid reports membership of the closed set. A row or an alert may hold these values and no other.
+func (c Code) Valid() bool {
+	switch c {
+	case CodeUnreachable, CodeRateLimited, CodeValidationFailed, CodeTermsNeeded, CodeEABNeeded, CodeRefused, CodeResultInvalid,
+		CodeNamesUnwanted, CodeSlotsFull, CodeCAAMissing, CodeNodesNotReady, CodeNotReady, CodeIntakeMissing, CodeAccountLost,
+		CodeTermsChanged, CodeAccountDeactivate:
+		return true
+	}
+	return false
+}
+
+// ParseCode returns the code a stored text names; false for any other text.
+func ParseCode(s string) (Code, bool) {
+	c := Code(s)
+	if !c.Valid() {
+		return "", false
+	}
+	return c, true
+}
 
 // Limits of p6-ops 12.
 const (
@@ -112,6 +144,11 @@ const (
 	OrderRetry = 15 * time.Minute
 	// FailurePause is the time after a failed order of a set in which no new one is made.
 	FailurePause = 6 * time.Hour
+	// ReorderFloor is the time after a done order of a set in which no new one is made, while the certificate of that order is
+	// still in service and no row of the set was revoked since. A certificate that is due again that soon means a wrong panel clock or a wrong ARI answer: every new one is due at
+	// once, so without the floor the planner would order each minute until every issue slot is taken, and the real renewal
+	// would then find none. Such orders are renewals, which the CA's rate limits may not stop. `:issue` does not wait.
+	ReorderFloor = 24 * time.Hour
 	// AfterIssuePause is the time after an order that failed with acme_result_invalid (the CA issued and the result was
 	// lost or refused) in which no new order is made for the set, unless a row of the set was revoked since. Each such order
 	// costs up to two public certificates and Let's Encrypt allows 5 for one set of names in 7 days, so a fault that persists must
@@ -139,7 +176,80 @@ const (
 	MaxActiveIssued = 32
 	// MaxErrorDetail is the length of acme_orders.error_detail.
 	MaxErrorDetail = 300
+	// RevokeCheck is how often the revocations are read between the events that make the issuer read them at once: every read
+	// takes connections of a pool of four.
+	RevokeCheck = time.Minute
+	// SweepEvery, OrderKeep and ChallengeKeep are the retention of 5.10 item 1. An ended order is what the pauses and the
+	// history read, so it stays for half a year; an expired challenge is read by nobody and stays a day for the operator.
+	SweepEvery    = time.Hour
+	OrderKeep     = 180 * 24 * time.Hour
+	ChallengeKeep = 24 * time.Hour
 )
+
+// MergeAccount is the rule of a worker's write of an account (5.10 item 2). cur is the row as it is now, held under a lock;
+// read is the row as the issuer read it before it asked the CA; next is what the issuer wants the row to be. The admin writes
+// accepted_terms_url and deactivate_requested_at too, and a call to a CA takes minutes: of those two, one the issuer did not
+// change stays as it is now, and one it changed is written only while the row still holds what was read. The EAB fields and the
+// time of the acceptance are the admin's alone. Everything else is next's.
+func MergeAccount(cur, read, next Account) Account {
+	out := next
+	out.AcceptedTermsURL = cur.AcceptedTermsURL
+	if next.AcceptedTermsURL != read.AcceptedTermsURL && cur.AcceptedTermsURL == read.AcceptedTermsURL {
+		out.AcceptedTermsURL = next.AcceptedTermsURL
+	}
+	out.DeactivateRequested = cur.DeactivateRequested
+	if !sameStored(next.DeactivateRequested, read.DeactivateRequested) && sameStored(cur.DeactivateRequested, read.DeactivateRequested) {
+		out.DeactivateRequested = next.DeactivateRequested
+	}
+	out.EABKid, out.EABHMACCT, out.AcceptedAt = cur.EABKid, cur.EABHMACCT, cur.AcceptedAt
+	return out
+}
+
+// sameStored compares two times as the database keeps them, to the microsecond.
+func sameStored(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
+// ClassState is update_status.state as the issuer writes it for the class `certificate`.
+type ClassState string
+
+// The states, in the order they are judged: the first that holds is the row's (5.10 item 7).
+const (
+	ClassStale   ClassState = "stale"
+	ClassOff     ClassState = "off"
+	ClassFailing ClassState = "failing"
+	ClassNever   ClassState = "never"
+	ClassOK      ClassState = "ok"
+)
+
+// ClassStatus is the worker's columns of the `certificate` row of update_status (5.10 item 7). The version and release columns
+// of the other classes stay empty for it, and `enabled` is not the worker's.
+type ClassStatus struct {
+	State ClassState
+	// Online says the gate of 5.4 is open.
+	Online bool
+	// LastOKAt is when the newest issued row was stored, never a run that issued nothing.
+	LastOKAt *time.Time
+	// LastTryAt is when a CA was last asked for an order, or for a directory while there is no account.
+	LastTryAt *time.Time
+	NextTryAt *time.Time
+	Failures  int
+	LastError Code
+}
+
+// MergeStatus is the rule of the write: cur is the row as it is, next what the issuer judged. A restarted worker has asked no CA
+// yet, so an older or absent last try does not replace the stored one. changed false means nothing is to be written.
+func MergeStatus(cur, next ClassStatus) (out ClassStatus, changed bool) {
+	if cur.LastTryAt != nil && (next.LastTryAt == nil || next.LastTryAt.Before(*cur.LastTryAt)) {
+		next.LastTryAt = cur.LastTryAt
+	}
+	same := cur.State == next.State && cur.Online == next.Online && cur.Failures == next.Failures && cur.LastError == next.LastError &&
+		sameStored(cur.LastOKAt, next.LastOKAt) && sameStored(cur.LastTryAt, next.LastTryAt) && sameStored(cur.NextTryAt, next.NextTryAt)
+	return next, !same
+}
 
 // Account is a row of acme_accounts as the worker sees it. KeyCT and EABHMACCT are sealed to acme_key and never leave
 // this package's use of them.
@@ -166,6 +276,9 @@ type Settings struct {
 	AutoAdmin    bool
 	CAAPanelSeen *time.Time
 	CAAAdminSeen *time.Time
+	// CAAPanelFor and CAAAdminFor are what those sightings were made for (certcheck.CAASubject).
+	CAAPanelFor string
+	CAAAdminFor string
 }
 
 // Domains is what the worker reads of domain_settings to know which name sets are wanted (5.1).
@@ -176,9 +289,11 @@ type Domains struct {
 	CurrentZone string
 	PanelHost   string
 	AdminHost   string
-	// AppliedPanelCert and AppliedAdminCert are applied_*_cert_id of domain_settings.
+	// AppliedPanelCert, AppliedAdminCert and AppliedClaimCert are applied_*_cert_id of domain_settings. The claim page's is a row of
+	// the panel kind, which can be another than the panel host's.
 	AppliedPanelCert *uuid.UUID
 	AppliedAdminCert *uuid.UUID
+	AppliedClaimCert *uuid.UUID
 }
 
 // Host returns the host of a panel or admin kind.

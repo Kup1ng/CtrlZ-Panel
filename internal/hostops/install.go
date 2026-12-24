@@ -1168,6 +1168,11 @@ func (s *installRun) step7(ctx context.Context) error {
 	out := filepath.Join(p.Etc, "bootstrap-password")
 	// Under the lock install already holds: a one-off admin container or a run directory that a killed run left must not meet this one.
 	env.AdminOTP().CleanRun(ctx, func(w string) { env.say("install: %s", w) })
+	// A Ctrl-C, TERM or HUP during the reap: no verb has run. The text of a verb that did not end well ("the first admin may have
+	// been created") would send the operator to reset the password of an admin nobody made. Nothing has been renamed yet either.
+	if ctx.Err() != nil {
+		return errors.New("step 7 was stopped before anything ran; no admin was created by this run; run install again")
+	}
 	// The verb writes a new file and refuses a path that exists. It gets a path of its own, and the file replaces an earlier
 	// bootstrap-password only after the verb ended with 0: the path of that file was printed by the earlier run, and the operator may
 	// not have read it yet. When the admin exists already (exit 10) no new password is made, and the old file is the only copy

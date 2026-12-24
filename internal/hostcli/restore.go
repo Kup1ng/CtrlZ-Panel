@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
@@ -77,6 +78,8 @@ func (r *reasonFlag) Set(v string) error {
 }
 
 func runRestore(ctx context.Context, e Env, args []string) int {
+	// A restore writes into the repository too: the catalog of --repo and the drain of the queue.
+	defer hostops.StandardUmask()()
 	return runRestoreWith(ctx, e, RestoreDeps{}, args)
 }
 
@@ -156,7 +159,8 @@ func (d RestoreDeps) realHost(be *backup.Env, bd BackupDeps, lines []catalog.Lin
 			}
 			return errors.New("the WAL queue did not empty")
 		},
-		AuditVerify: nil, // filled below, once the chain is known
+		ArchiveHistory: be.ArchiveHistory,
+		AuditVerify:    nil, // filled below, once the chain is known
 	}
 	if len(lines) > 0 {
 		h.SysID = lines[len(lines)-1].SysID
@@ -362,6 +366,12 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		return ExitFailed
 	}
+	if rf.resume {
+		// Step 7 writes an object and then its line; a kill between them must not stop the run that goes on and writes both again.
+		if st, lerr := restore.Load(restore.Path(bd.Paths.Ops)); lerr == nil && st.NewTimeline > 0 {
+			rep.Forgive(backup.HistoryObject(st.NewTimeline))
+		}
+	}
 	if !rep.OK() {
 		for _, p := range rep.Problems {
 			fmt.Fprintln(e.Stderr, "problem: "+p)
@@ -409,6 +419,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		// A restore that finished but was killed before its record leaves restore.json closed. Run would refuse it, and the failure record that followed
 		// would put a failed row beside a good restore: the resume only writes the record (R3-5).
 		if st.FinishedAt != "" {
+			shareRestoredRepo(ctx, e, serverRepo)
 			return resumeFinished(ctx, e, cfg, serverBe)
 		}
 		if st.To != "" {
@@ -482,6 +493,13 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 			return ExitFailed
 		}
 	}
+	if rf.repo != "" && rf.repo != serverRepo {
+		if lerr := laterRestoreProblem(serverRepo, lines); lerr != nil {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full:", lerr)
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: nothing was changed")
+			return ExitFailed
+		}
+	}
 	// A restore to a time brings the facts back at step 8; without a database of this system to take them from it would run steps 3 to 7 and fail there with
 	// `restore abort` refused (C1R-R3-1). Refused here, with nothing changed.
 	if prob := factsSourceProblem(ctx, host, p); prob != "" {
@@ -492,6 +510,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	// The preflight of 9.6: disk, the clock and the time the operator types (stale facts). Nothing has stopped and restore.json is not written. The live
 	// database is the newest state only when it is this system's own (R6-1); memory is a warning here and a refusal at step 5 (C1R-SEC-r1-5).
 	pf := d.Preflight
+	pf.WorkDir = restore.WorkDir(bd.Paths.Ops)
 	if pf.LiveDatabase == nil {
 		pf.LiveDatabase = ownDatabaseOf(ctx, host)
 	}
@@ -558,7 +577,11 @@ func serverEnv(be *backup.Env, serverRepo string) *backup.Env {
 // finishRestore runs the steps and then the record. be is the Env of the server's own repository, so the base after the restore and its line are
 // written there; repo is the --repo DIR the command read from, which restore.json does not hold, so a resume must be given it again.
 func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Plan, lines []catalog.Line, be *backup.Env, started time.Time, repo string) int {
-	if err := cfg.Run(ctx, p, lines); err != nil {
+	err := cfg.Run(ctx, p, lines)
+	// Whatever the run's result: one that failed after it made a new repository would leave the off-site copy shut out until someone
+	// noticed backup_offsite_late.
+	shareRestoredRepo(ctx, e, be.Paths.Repo)
+	if err != nil {
 		recordRestoreFailure(ctx, e, cfg, be, started, err)
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		fmt.Fprintln(e.Stderr, "the restore is recorded: fix the cause and run `restore full --resume`, or `restore abort` before the data moved")
@@ -666,7 +689,7 @@ func restoreCleanup(ctx context.Context, e Env, d RestoreDeps, now bool) int {
 	}
 	if !now {
 		// What a killed run left in plain text goes with the nightly run (13.4 item 4). A failure here is told and does not stop the rest.
-		if _, serr := restore.SweepBaseTars(pgdata); serr != nil {
+		if _, serr := restore.SweepBaseTars(restore.WorkDir(bd.Paths.Ops)); serr != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore cleanup: %v\n", serr)
 		}
 		if _, serr := restore.SweepStageFiles(bd.Paths.Ops, bd.Paths.CHBackups, e.Now(), restore.StageMaxAge); serr != nil {

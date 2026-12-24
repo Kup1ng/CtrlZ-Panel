@@ -207,6 +207,10 @@ func (im *Importer) Import(ctx context.Context, files fs.FS, m *updates.Manifest
 		}
 	}
 	if e == nil {
+		if origin == updates.OriginOnline && len(man.Sources) == 0 {
+			// A fetch that asked no source answers so itself (p6-ops 6.7); an empty directory here would be recorded as a good fetch.
+			return updates.Failed(updates.CodeImportFailed), nil
+		}
 		return updates.Unchanged(), nil
 	}
 	snap, err := im.load(ctx)

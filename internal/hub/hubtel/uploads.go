@@ -121,6 +121,11 @@ func serveUpload[M any](ctx context.Context, t *Telemetry, method string, recv f
 
 // ReportActivity is the NodeHub method of 5.4: the node's ActivityBatches in, one Ack each out.
 func (t *Telemetry) ReportActivity(s grpc.BidiStreamingServer[telemetryv1.ActivityBatch, telemetryv1.Ack]) error {
+	// Before the log view holds a membership every Endpoint is unknown to the pair rule, and a durable Ack would tell the node to
+	// forget entries that were not taken. Unavailable leaves the batch with the node, which sends it again.
+	if t.cfg.Ready != nil && !t.cfg.Ready() {
+		return status.Error(codes.Unavailable, "the hub does not follow the configuration log yet")
+	}
 	return serveUpload(s.Context(), t, "activity", s.Recv, s.Send, func(b *telemetryv1.ActivityBatch) int { return hubnet.SizeOf(b) }, func(_ context.Context, node uuid.UUID, b *telemetryv1.ActivityBatch) *telemetryv1.Ack {
 		if err := wire.ValidateTelemetryMessage(b, t.cfg.Now().Unix()); err != nil {
 			t.dropBatchInvalid.add()

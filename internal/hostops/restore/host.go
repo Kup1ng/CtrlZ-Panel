@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -71,6 +73,9 @@ type RealHost struct {
 	// Drain runs the `wal` run until its queue is empty (step 3); the host tool wires it to backup.Env.WALRun, which this package cannot
 	// import (backup imports restore).
 	Drain func(ctx context.Context) error
+	// ArchiveHistory seals the history file of the new timeline into the repository and gives it its `wal` line (step 7); the host tool
+	// wires it to backup.Env.ArchiveHistory.
+	ArchiveHistory func(ctx context.Context, name string, content []byte) error
 	// SysID is the system identifier the catalog names: the live database is "the newest database there is" only when it has it.
 	SysID string
 	// Lines are the verified catalog lines, for the heads the restore line carries and the audit sequence.
@@ -233,8 +238,9 @@ func (h *RealHost) StopServices(ctx context.Context) error {
 	}
 	if err != nil {
 		// A database that does not answer is a system that is stopped already: the old volume holds the newest state (9.7), and recovering
-		// it in a container is not built here, so the run stops before anything is moved.
-		return fmt.Errorf("the live database does not answer, so the facts cannot be taken: %w", err)
+		// it in a container is not built here, so the run stops before anything is moved. A database that cannot be started is restored as
+		// on a new server once the operator has moved its directory aside, so the text names that directory.
+		return fmt.Errorf("the live database does not answer, so the facts cannot be taken. If it cannot be started, stop postgres, move %s aside (keep it) and restore to the end of the WAL, as the restore guide says: %w", h.PGData, err)
 	}
 	if !ours {
 		if err := h.removeFacts(""); err != nil {
@@ -302,6 +308,11 @@ func (h *RealHost) DrainWAL(ctx context.Context) error {
 // PlanMoveAside names where the data directory goes: beside it, in the same volume, so the move is a rename and nothing is copied. "" when
 // there is no data directory.
 func (h *RealHost) PlanMoveAside(ctx context.Context) (string, error) {
+	// The level above the data directory is inside the volume the postgres container writes (it is stopped by now). A link it left there would
+	// make the move and the extraction after it work on a directory of the host, so it stops the run here, with nothing moved.
+	if err := requireDir(filepath.Dir(h.PGData)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
 	if _, err := os.Lstat(h.PGData); errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	} else if err != nil {
@@ -337,9 +348,10 @@ func (h *RealHost) MoveAsideData(ctx context.Context, name string) error {
 	return os.Rename(h.PGData, name)
 }
 
-// DataDir and FeedDir are the host paths of the new data directory and of the WAL feed.
+// DataDir and FeedDir are the host paths of the new data directory and of the WAL feed, and WorkDir that of the host's own plain copies.
 func (h *RealHost) DataDir() string { return h.PGData }
 func (h *RealHost) FeedDir() string { return h.Feed }
+func (h *RealHost) WorkDir() string { return WorkDir(h.Ops) }
 
 // InstallConfig replaces the four files of the data directory by the release's own (step 5), and makes the feed (a tmpfs of the host, 2 GiB,
 // root-owned). The feed is made here because it must exist when Config.prepareFeed makes req/ and out/ in it, and the files in it must be
@@ -484,8 +496,14 @@ func (h *RealHost) putFetchScript() error {
 
 // afterPromotion reads the new timeline, takes the recovery settings away and queues the history file for the archive.
 func (h *RealHost) afterPromotion(rec Recovery, at time.Time) (Promotion, error) {
-	walDir := filepath.Join(h.PGData, "pg_wal")
-	ents, err := os.ReadDir(walDir)
+	// The recovery container had this directory and ran over the content of a backup: it is read and written below an os.Root, so that no link it
+	// holds sends root outside it.
+	root, err := os.OpenRoot(h.PGData)
+	if err != nil {
+		return Promotion{}, err
+	}
+	defer root.Close()
+	ents, err := fs.ReadDir(root.FS(), "pg_wal")
 	if err != nil {
 		return Promotion{}, err
 	}
@@ -501,7 +519,7 @@ func (h *RealHost) afterPromotion(rec Recovery, at time.Time) (Promotion, error)
 	if best <= rec.Timeline {
 		return Promotion{}, fmt.Errorf("the server promoted but wrote no history file above timeline %d", rec.Timeline)
 	}
-	b, err := os.ReadFile(filepath.Join(walDir, name))
+	b, err := readDataFile(root, path.Join("pg_wal", name))
 	if err != nil {
 		return Promotion{}, err
 	}
@@ -514,17 +532,17 @@ func (h *RealHost) afterPromotion(rec Recovery, at time.Time) (Promotion, error)
 	if fork == "" {
 		return Promotion{}, errors.New("the history file of the new timeline names no fork position")
 	}
-	if err := h.dropRecoverySettings(); err != nil {
+	if err := h.dropRecoverySettings(root); err != nil {
 		return Promotion{}, err
 	}
 	// The archiver of the real server picks up `.ready` files at its start. Created by root, then given to the postgres user: a file that
 	// the user cannot rename to `.done` would be archived again at every start.
-	ready := filepath.Join(walDir, "archive_status", name+".ready")
-	if err := os.MkdirAll(filepath.Dir(ready), 0o700); err != nil {
+	ready := path.Join("pg_wal", "archive_status", name+".ready")
+	if err := root.MkdirAll(path.Dir(ready), 0o700); err != nil {
 		return Promotion{}, err
 	}
 	// Exclusive: a marker that is there already (a run that goes on) is the marker.
-	f, err := os.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := root.OpenFile(ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
 		err = f.Close()
 	}
@@ -532,44 +550,71 @@ func (h *RealHost) afterPromotion(rec Recovery, at time.Time) (Promotion, error)
 		return Promotion{}, err
 	}
 	if u := h.pguid(); u >= 0 {
-		if err := os.Lchown(ready, u, u); err != nil {
+		if err := root.Lchown(ready, u, u); err != nil {
 			return Promotion{}, err
 		}
 	}
 	return Promotion{At: at, Timeline: best, ForkLSN: fork}, nil
 }
 
-// dropRecoverySettings cuts the block step 5 appended (confMarker to the end) and removes recovery.signal if PostgreSQL left it.
-func (h *RealHost) dropRecoverySettings() error {
-	path := filepath.Join(h.PGData, "postgresql.auto.conf")
-	b, err := os.ReadFile(path)
+// maxDataFile bounds the text files of the data directory that a restore reads: a history file or postgresql.auto.conf.
+const maxDataFile = 1 << 20
+
+// readDataFile reads one of them below the data directory. PostgreSQL's containers write in there, so anything but a small regular file
+// is refused: a FIFO would hang the restore and a sparse file would fill the memory of the host.
+func readDataFile(root *os.Root, rel string) ([]byte, error) {
+	fi, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxDataFile {
+		return nil, fmt.Errorf("%s is not a small regular file", rel)
+	}
+	return root.ReadFile(rel)
+}
+
+// KeepHistory implements HistoryKeeper. The file is read from the data directory, where PostgreSQL keeps every history file, so a resume
+// finds it as well as the run that made it.
+func (h *RealHost) KeepHistory(ctx context.Context, timeline int) error {
+	if h.ArchiveHistory == nil {
+		return errors.New("no archive of the history file is wired")
+	}
+	root, err := os.OpenRoot(h.PGData)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := fmt.Sprintf("%08X.history", timeline)
+	b, err := readDataFile(root, path.Join("pg_wal", name))
+	if err != nil {
+		return err
+	}
+	err = h.ArchiveHistory(ctx, name, b)
+	if errors.Is(err, ErrHistoryNotKept) {
+		h.say("WARNING: %v. A restore to a point after this one may not be possible from this repository: put right what this names (the recipients with `ctrlz backup recipients FILE`), then take a new base with `ctrlz backup run base`", err)
+		return nil
+	}
+	return err
+}
+
+// dropRecoverySettings cuts the block step 5 appended (confMarker to the end) and removes recovery.signal if PostgreSQL left it. root is the data
+// directory.
+func (h *RealHost) dropRecoverySettings(root *os.Root) error {
+	b, err := readDataFile(root, "postgresql.auto.conf")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if i := strings.Index(string(b), confMarker); i >= 0 {
-		tmp, err := os.CreateTemp(h.PGData, ".auto.conf-*")
-		if err != nil {
+		if err := writeRooted(root, "postgresql.auto.conf", b[:i], 0o600); err != nil {
 			return err
 		}
-		_, err = tmp.WriteString(string(b)[:i])
-		if cerr := tmp.Close(); err == nil {
-			err = cerr
-		}
-		if err == nil {
-			err = os.Chmod(tmp.Name(), 0o600)
-		}
-		if err == nil && h.pguid() >= 0 {
-			err = os.Lchown(tmp.Name(), h.pguid(), h.pguid())
-		}
-		if err == nil {
-			err = os.Rename(tmp.Name(), path)
-		}
-		if err != nil {
-			_ = os.Remove(tmp.Name())
-			return err
+		if u := h.pguid(); u >= 0 {
+			if err := root.Lchown("postgresql.auto.conf", u, u); err != nil {
+				return err
+			}
 		}
 	}
-	if err := os.Remove(filepath.Join(h.PGData, "recovery.signal")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := root.Remove("recovery.signal"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

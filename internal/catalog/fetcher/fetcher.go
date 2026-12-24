@@ -10,7 +10,9 @@
 // this package can reach the internet (K4).
 //
 // Nothing is fetched until the owner has been told (fixed rule 4, p6-catalog 17.7): a source whose `announced` is empty is skipped by
-// a class run and refused by fetchOne, so the day the registry gains a date is the day the first byte moves, and not before.
+// a class run and refused by fetchOne, so the day the registry gains a date is the day the first byte moves, and not before. A class
+// with no such source gets no fetch function in the worker (Fetches), and a run that asks no source is an error and never an empty
+// directory (p6-ops 6.7), so nothing that was not fetched is recorded as fetched.
 package fetcher
 
 import (
@@ -160,38 +162,59 @@ type job struct {
 	st  SourceState
 }
 
+// Fetches says the panel may ask a source of the class: the registry is not the offline lab one, and it announces a source of the class
+// that has an address. It is the one rule of which classes get a fetch function (p6-ops 6.7 rule 1); Register and the worker's geoip
+// wiring both ask it. The admin's switch of a source is not part of it, because that changes while the worker runs.
+func Fetches(reg *source.Registry, class source.Class) bool {
+	if reg.Offline() {
+		return false
+	}
+	for _, s := range reg.Sources() {
+		if s.Class == class && s.Online() && s.Fetchable() {
+			return true
+		}
+	}
+	return false
+}
+
 // selected lists the sources a run of the class asks for, in registry order: online, announced, on, and not younger than their
-// period (less the slack).
-func (f *Fetcher) selected(ctx context.Context, class source.Class) ([]job, error) {
+// period (less the slack). on says at least one announced source of the class is switched on, young or not.
+func (f *Fetcher) selected(ctx context.Context, class source.Class) (out []job, on bool, err error) {
 	now := f.now()
-	var out []job
 	for _, s := range f.reg.Sources() {
 		if s.Class != class || !s.Online() || !s.Fetchable() {
 			continue
 		}
 		st, err := f.state.Source(ctx, s.ID)
 		if err != nil {
-			return nil, fmt.Errorf("fetcher: state of a source: %w", err)
+			return nil, false, fmt.Errorf("fetcher: state of a source: %w", err)
 		}
 		if st.Off {
 			continue
 		}
+		on = true
 		p := s.Period.Std()
 		if !st.LastSuccess.IsZero() && now.Sub(st.LastSuccess) < p-p/periodSlackDiv {
 			continue
 		}
 		out = append(out, job{src: s, st: st})
 	}
-	return out, nil
+	return out, on, nil
 }
 
-// run is one class's FetchFunc. It returns an error only for a run that cannot go on: the context ended, the clock is wrong (every
-// answer of a data class would be refused the same way), the directory cannot be written or a source panicked. A source that failed
-// is an entry with its code, and the rest go on (6.1).
+// run is one class's FetchFunc. It returns an error for a run that asks no source (updates.ErrNoSource, updates.ErrNothingDue: nothing
+// is written), and otherwise only for a run that cannot go on: the context ended, the clock is wrong (every answer of a data class
+// would be refused the same way), the directory cannot be written or a source panicked. A source that failed is an entry with its
+// code, and the rest go on (6.1).
 func (f *Fetcher) run(ctx context.Context, g fetch.Getter, class source.Class, dir string) error {
-	jobs, err := f.selected(ctx, class)
-	if err != nil {
+	jobs, on, err := f.selected(ctx, class)
+	switch {
+	case err != nil:
 		return err
+	case len(jobs) == 0 && on:
+		return updates.ErrNothingDue
+	case len(jobs) == 0:
+		return updates.ErrNoSource
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -765,15 +788,16 @@ func (s *sink) gzipMagic() bool { return len(s.first) == 2 && s.first[0] == 0x1f
 func errDiskFull() error { return syscall.ENOSPC }
 
 // Register puts the online half of the catalogue on the engine's configuration: the fetch functions of the filters and services classes
-// (not geoip: its fetch function is registered by the worker with the importer of the class, app.wireGeoIP, under the same offline rule) and the
-// fetch client of the catalogue class with the hosts of the registry. It does nothing for
-// an offline registry (the lab overlay). That registry announces its sources so that the importer and the offline fixture can read them,
-// but its host never resolves, so a fetch function registered on it would make the engine try every source on schedule and record a
-// failed class on a healthy lab (p6-catalog 13.2 item 6: a lab panel never fetches). Without a fetch function and a client the classes have no
-// source, and the engine makes no try and records none. `ctrlz-release` does not come through here, so the fixture is still fetched, through
-// its fake client.
+// that have a source to ask (Fetches; not geoip: its fetch function is registered by the worker with the importer of the class,
+// app.wireGeoIP, under the same rule) and, when any of the three classes has one, the fetch client of the catalogue class with the
+// hosts of the registry. A class without a fetch function has no online source: the engine makes no try and records none, the page
+// says "offline only", and the class ages from its last bundle (p6-ops 6.7). That is also what an offline registry (the lab overlay)
+// gets. It announces its sources so that the importer and the offline fixture can read them, but its host never resolves, so a fetch
+// function registered on it would record a failed class on a healthy lab (p6-catalog 13.2 item 6). `ctrlz-release` does not come
+// through here, so the fixture is still fetched, through its fake client.
 func (f *Fetcher) Register(cfg *updates.Config, proxy string) error {
-	if f.reg.Offline() {
+	filters, services := Fetches(f.reg, source.ClassFilters), Fetches(f.reg, source.ClassServices)
+	if !filters && !services && !Fetches(f.reg, source.ClassGeoIP) {
 		return nil
 	}
 	cl, err := fetch.New(fetch.Config{Class: fetch.ClassCatalog, Hosts: Hosts(f.reg), Proxy: proxy})
@@ -783,8 +807,12 @@ func (f *Fetcher) Register(cfg *updates.Config, proxy string) error {
 	if cfg.Fetchers == nil {
 		cfg.Fetchers = map[updates.Class]updates.FetchFunc{}
 	}
-	cfg.Fetchers[updates.ClassFilters] = f.Func(source.ClassFilters)
-	cfg.Fetchers[updates.ClassServices] = f.Func(source.ClassServices)
+	if filters {
+		cfg.Fetchers[updates.ClassFilters] = f.Func(source.ClassFilters)
+	}
+	if services {
+		cfg.Fetchers[updates.ClassServices] = f.Func(source.ClassServices)
+	}
 	// The hosts of the registry go to the fetch client's catalogue class, which the engine builds from Config.Catalog.
 	cfg.Catalog = cl
 	return nil

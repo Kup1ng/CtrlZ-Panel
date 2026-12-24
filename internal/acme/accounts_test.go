@@ -13,6 +13,7 @@ func acct(h *harness, ca CA) Account { return *h.store.accounts[ca] }
 // It accepts nothing by itself and registers nothing until the admin's acceptance equals the stored terms.
 func TestNewAccountReadsTermsAndWaitsForTheAdmin(t *testing.T) {
 	h := newHarness(t)
+	h.store.settings.Enabled = true // the worker asks a CA for a directory only with the switch on
 	if err := h.tick(); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +41,7 @@ func TestNewAccountReadsTermsAndWaitsForTheAdmin(t *testing.T) {
 
 func TestAcceptedTermsRegisterTheAccountAndSealItsKey(t *testing.T) {
 	h := newHarness(t)
+	h.store.settings.Enabled = true // the worker asks a CA for a directory only with the switch on
 	if err := h.tick(); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +72,7 @@ func TestAcceptedTermsRegisterTheAccountAndSealItsKey(t *testing.T) {
 // acme_key, it registers with them.
 func TestEABAccountNeedsTheAdminsFields(t *testing.T) {
 	h := newHarness(t)
+	h.store.settings.Enabled = true // the worker asks a CA for a directory only with the switch on
 	h.store.settings.CA = ZeroSSL
 	if err := h.tick(); err != nil {
 		t.Fatal(err)
@@ -99,6 +102,7 @@ func TestEABAccountNeedsTheAdminsFields(t *testing.T) {
 // a pause, not on every pass.
 func TestUnreachableDirectoryIsAskedAgainLater(t *testing.T) {
 	h := newHarness(t)
+	h.store.settings.Enabled = true // the worker asks a CA for a directory only with the switch on
 	h.conn.dirErr = &CAError{Kind: FailUnreachable}
 	if err := h.tick(); err != nil {
 		t.Fatal(err)

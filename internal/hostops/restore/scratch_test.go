@@ -50,7 +50,8 @@ func scratchHost(t *testing.T) (*RealHost, *argRunner) {
 func TestScratchHostIsABeside(t *testing.T) {
 	live, r := scratchHost(t)
 	sc := live.ForScratch()
-	if sc.PGData != live.PGData+ScratchSuffix || live.PGData == sc.PGData {
+	// HOST-1: the scratch is not beside the live data directory, inside the volume the postgres container writes, but in the root-only work directory.
+	if sc.PGData != filepath.Join(WorkDir(live.Ops), "data"+ScratchSuffix) || filepath.Dir(WorkDir(live.Ops)) != live.Ops {
 		t.Fatalf("scratch dir %q", sc.PGData)
 	}
 	// Only a scratch host removes its data, and only the scratch one.
@@ -170,7 +171,7 @@ func (r *stdinRunner) RunStdin(_ context.Context, in io.Reader, _ string, args .
 func TestRehearsalHostHasItsOwnDirectoryAndContainer(t *testing.T) {
 	live, r := scratchHost(t)
 	rh := live.ForRehearsal()
-	if rh.PGData != live.PGData+RehearsalSuffix || rh.Container != RehearsalContainer || rh.PGData == live.ForScratch().PGData {
+	if rh.PGData != filepath.Join(WorkDir(live.Ops), "data"+RehearsalSuffix) || rh.Container != RehearsalContainer || rh.PGData == live.ForScratch().PGData {
 		t.Fatalf("%q %q", rh.PGData, rh.Container)
 	}
 	if err := os.MkdirAll(rh.PGData, 0o755); err != nil {
@@ -210,8 +211,9 @@ func TestSweepScratchRemovesWhatAKilledRunLeft(t *testing.T) {
 	h, r := newHost(t)
 	var scripts []string
 	r.psql = func(s string) (string, error) { scripts = append(scripts, s); return "", nil }
-	for _, suf := range []string{ScratchSuffix, RehearsalSuffix} {
-		if err := os.MkdirAll(filepath.Join(h.PGData+suf, "base"), 0o755); err != nil {
+	scratches := []string{h.ForScratch().PGData, h.ForRehearsal().PGData}
+	for _, dir := range scratches {
+		if err := os.MkdirAll(filepath.Join(dir, "base"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -231,9 +233,9 @@ func TestSweepScratchRemovesWhatAKilledRunLeft(t *testing.T) {
 	if err := SweepScratch(context.Background(), h.Ops, h); err != nil {
 		t.Fatal(err)
 	}
-	for _, suf := range []string{ScratchSuffix, RehearsalSuffix} {
-		if _, err := os.Lstat(h.PGData + suf); !os.IsNotExist(err) {
-			t.Errorf("the scratch %s is still there: %v", suf, err)
+	for _, dir := range scratches {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Errorf("the scratch %s is still there: %v", filepath.Base(dir), err)
 		}
 	}
 	if n := countVerb(r.verbs, "scratch-stop"); n != 2 {

@@ -45,7 +45,9 @@ func (h *Hub) logView(d Deps, signer *hubsign.Signer) (hubtel.Directory, hubctl.
 		Alert: h.raise, Resolve: h.resolve,
 		// An unknown zone counts as probing: the prober has nothing to probe through, so no round completes and Ready is false.
 		Probing: h.probing(d),
-		Now:     d.Now, Log: d.Log,
+		// The feed is built after the loop and is in place before either runs.
+		Begun: func() bool { return h.feed == nil || h.feed.Begun() },
+		Now:   d.Now, Log: d.Log,
 	})
 	if dir == nil {
 		dir = h.view
@@ -98,6 +100,26 @@ func (h *Hub) wireFailover(d Deps) {
 		h.Roll.SetRelease(h.fail)
 	}
 	h.feed.Before = h.catch
+	h.feed.Reload = func(ctx context.Context) error { return h.view.Load(ctx, d.Stores.View, h.arts) }
+	// An admin ends the alert: ctrlz_fn.hub_alert_close does not know the kind (p4-nodes 5.5 item 8).
+	h.feed.Stuck = func() bool {
+		return h.raise("critical", store.HubAlertLogViewStuck, map[string]string{"key": notViewedKey})
+	}
+}
+
+// notViewedKey is the key of the one alert about the hub's own log view: no node is its subject.
+const notViewedKey = "hub"
+
+// LogState is what the log feed says of the log, "" while it follows it: GET /healthz of the hub answers 503 with it (p4-nodes
+// 5.5 item 7). A hub with no feed (a test that replaces the NodeHub server) has no log to follow.
+func (h *Hub) LogState() string {
+	if h.feed == nil {
+		return ""
+	}
+	if s := h.feed.State(); s != hubctl.LogFollowing {
+		return s.String()
+	}
+	return ""
 }
 
 // probing is the failover loop's Probing hook: an unknown zone counts as probing. A method of its own so that a test reads the closure

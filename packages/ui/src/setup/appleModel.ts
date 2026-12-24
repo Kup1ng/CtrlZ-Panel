@@ -9,9 +9,9 @@ export const MAX_DOMAINS = 100;
 export const SSID_MAX_BYTES = 32;
 export const DOMAIN_MAX_LENGTH = 253;
 
+// Whom the profile is for is not part of the draft: the dialog's picker (or the share link) says it and the builder is handed it, so the draft cannot
+// keep an older choice than the one the title names (T-402: a profile built for another client than the screen showed).
 export type AppleDraft = {
-  /** The client label, or "" for the Endpoint itself. */
-  client: string;
   protocol: "doh" | "dot";
   ssids: string[];
   domains: string[];
@@ -21,7 +21,14 @@ export type AppleDraft = {
   prohibitDisablement: boolean;
 };
 
-export const EMPTY_APPLE_DRAFT: AppleDraft = {client: "", protocol: "doh", ssids: [], domains: [], folderId: "", excludeCommon: false, prohibitDisablement: false};
+/**
+ * The life of a profile link (spec p3 7.3): 15 minutes. The screen counts it from the moment the answer arrived and never compares the
+ * server's end time with the device's clock: a phone that is minutes ahead would take a live link off the screen at once, and every new
+ * one after it. A link that dies first (its downloads are spent) is replaced by the button beside it.
+ */
+export const APPLE_LINK_MS = 15 * 60_000;
+
+export const EMPTY_APPLE_DRAFT: AppleDraft = {protocol: "doh", ssids: [], domains: [], folderId: "", excludeCommon: false, prohibitDisablement: false};
 
 export type EntryProblem = "empty" | "too_long" | "invalid" | "duplicate" | "full";
 
@@ -63,11 +70,11 @@ export function domainProblem(value: string, list: readonly string[]): EntryProb
   return null;
 }
 
-/** The request of the owner's builder (the profile's folder may be named). Empty lists and false flags are left out. */
-export function requestOf(draft: AppleDraft): AppleProfileRequest {
+/** The request of the owner's builder (the profile's folder may be named), for `client` ("" is the Endpoint itself). Empty lists and false flags are left out. */
+export function requestOf(draft: AppleDraft, client: string): AppleProfileRequest {
   return {
     protocol: draft.protocol,
-    ...(draft.client ? {client: draft.client} : {}),
+    ...(client ? {client} : {}),
     ...(draft.ssids.length ? {excluded_ssids: draft.ssids} : {}),
     ...(draft.domains.length ? {excluded_domains: draft.domains} : {}),
     ...(draft.folderId ? {from_folder_id: draft.folderId} : {}),
@@ -78,10 +85,10 @@ export function requestOf(draft: AppleDraft): AppleProfileRequest {
 
 /** The params of a share link's builder: no folder (the page shows no profile data), and the link's client when it has one. */
 export function shareParamsOf(draft: AppleDraft, linkClient: string | undefined): ShareAppleParams {
-  const {from_folder_id: _folder, ...rest} = requestOf({...draft, folderId: "", client: linkClient ?? draft.client});
+  const {from_folder_id: _folder, ...rest} = requestOf({...draft, folderId: ""}, linkClient ?? "");
   void _folder;
   return rest;
 }
 
-/** The part of the draft that decides what the profile holds. A change to any of it makes a link already made out of date. */
-export const draftKey = (draft: AppleDraft): string => JSON.stringify(draft);
+/** Everything that decides what the profile holds: the draft and whom it is for. A change to any of it makes a link already made out of date. */
+export const draftKey = (draft: AppleDraft, client: string): string => JSON.stringify([client, draft]);

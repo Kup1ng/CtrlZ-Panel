@@ -233,8 +233,9 @@ func (s *Store) HubBlockRootSet(ctx context.Context, tenant uuid.UUID, der, spki
 
 const qBlockRootEnsure = `INSERT INTO ctrlz.block_roots (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`
 
-// BlockRootEnsure adds the account's empty block_roots row when there is none. Every writer of a block_pages row calls it in
-// the same transaction (10.5), so the hub finds a row to give a certificate.
+// BlockRootEnsure adds the account's empty block_roots row when there is none, so the hub finds a row to give a certificate.
+// Every writer of a block_pages row calls it in the same transaction (10.5), and so does every writer of a Redirect through a
+// location (6.5, blockroot.go).
 func (t Tx) BlockRootEnsure() error {
 	if _, err := t.tx.Exec(t.ctx, qBlockRootEnsure, t.tenant); err != nil {
 		return sanitize(err)

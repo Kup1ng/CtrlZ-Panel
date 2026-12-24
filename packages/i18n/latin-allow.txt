@@ -134,6 +134,8 @@ local # a key, a file or a command typed as written in the certificate guide
 share # a key, a file or a command typed as written in the certificate guide
 ca # a key, a file or a command typed as written in the certificate guide
 ctrlz # a key, a file or a command typed as written in the certificate guide
+restore # a word of the command sudo ctrlz restore full, typed as written, in the two alerts about a log restored by hand
+full # the other word of that command
 block # a key, a file or a command typed as written in the certificate guide
 update # a key, a file or a command typed as written in the certificate guide
 etc # a key, a file or a command typed as written in the certificate guide
@@ -167,3 +169,5 @@ CIDR # the name of the notation of an address range (203.0.113.0/24), the label 
 Internet # the name of the checkbox in the Windows connection properties, written as the device shows it
 Protocol # the name of the checkbox in the Windows connection properties, written as the device shows it
 Version # the name of the checkbox in the Windows connection properties, written as the device shows it
+zone # part of the name of the service's root certificate, "Ctrl Z zone CA", written as the device shows it (P3 7.3, T-402)
+SERVFAIL # the DNS answer code of a failed server, what a node answers for a cut Endpoint, in its admin alert

@@ -21,7 +21,7 @@ import {keepRetry} from "../shared/restoreFocus.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {BUNDLE_UPLOAD_DIALOG, BundleUploadDialog} from "./BundleUploadDialog.tsx";
 import {ListSkeleton, OpsAlerts, OpsNav} from "./OpsChrome.tsx";
-import {BINARY_CLASSES, canFetchNow, errorKey, hasOwnSwitch, IMPORT_COMMAND, orderedClasses, STATE_LOOK, UPDATE_ALERT_KINDS, uploadWay} from "./opsParts.ts";
+import {BINARY_CLASSES, canFetchNow, errorKey, hasOwnSwitch, hasVersions, IMPORT_COMMAND, orderedClasses, STATE_LOOK, UPDATE_ALERT_KINDS, uploadWay} from "./opsParts.ts";
 
 // p6-ops 10.2, "Updates" (`/updates`). One row for each of the ten classes of 6.1: the state, the version in use and its age, the version that
 // is available, the last success, the last error in words, the next try, and the actions Fetch now, On or off and Upload. A class with no online
@@ -110,19 +110,23 @@ function ClassRow({row, onUpload}: {row: UpdateRow; onUpload: () => void}) {
 
       <div className="flex min-w-0 flex-col gap-3">
         <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-          <Fact label={t("updates.row.active")}>
-            {row.active_version !== undefined ? (
-              <span>
-                <Tech>{row.active_version}</Tech>
-                {row.activated_at ? <span className="text-muted"> · {t("updates.row.since", {when: format.relative(row.activated_at)})}</span> : null}
-              </span>
-            ) : (
-              <span className="text-muted">{t("updates.row.activeNone")}</span>
-            )}
-          </Fact>
-          <Fact label={t("updates.row.available")}>
-            {row.available_version ? <Tech>{row.available_version}</Tech> : <span className="text-muted">{t("updates.row.availableNone")}</span>}
-          </Fact>
+          {hasVersions(row.class) ? (
+            <>
+              <Fact label={t("updates.row.active")}>
+                {row.active_version !== undefined ? (
+                  <span>
+                    <Tech>{row.active_version}</Tech>
+                    {row.activated_at ? <span className="text-muted"> · {t("updates.row.since", {when: format.relative(row.activated_at)})}</span> : null}
+                  </span>
+                ) : (
+                  <span className="text-muted">{t("updates.row.activeNone")}</span>
+                )}
+              </Fact>
+              <Fact label={t("updates.row.available")}>
+                {row.available_version ? <Tech>{row.available_version}</Tech> : <span className="text-muted">{t("updates.row.availableNone")}</span>}
+              </Fact>
+            </>
+          ) : null}
           <Fact label={t("updates.row.lastOk")}>{row.last_ok_at ? format.relative(row.last_ok_at) : <span className="text-muted">{t("updates.row.lastOkNone")}</span>}</Fact>
           <Fact label={t("updates.row.next")}>
             {row.next_try_at && row.enabled && row.online ? format.relative(row.next_try_at) : <span className="text-muted">{t("updates.row.nextNone")}</span>}

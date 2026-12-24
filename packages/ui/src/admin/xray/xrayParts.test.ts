@@ -19,6 +19,7 @@ import {
   stateKeyOf,
   STALE_AFTER_MS,
   suggestTag,
+  takenNotices,
   validTag,
 } from "./xrayParts.ts";
 
@@ -125,13 +126,21 @@ describe("the warning before a removal", () => {
   const row = (over: Partial<XrayLocationRow["nodes"][number]>, profiles = 3): XrayLocationRow => ({
     location: {id: "L", wire_id: 1, country_code: "DE", city: "Frankfurt"},
     profiles,
-    nodes: [{node_id: "n", configs: 1, enabled_configs: 1, available: true, pair_peer_has: true, ...over}],
+    nodes: [{node_id: "n", configs: 1, enabled_configs: 1, available: true, pair_peer_has: true, resolver_uses_location: false, ...over}],
     pairs: [],
   });
   const config = {location: {id: "L", wire_id: 1, country_code: "DE", city: "Frankfurt"}, enabled: true};
 
   it("warns, with the number, when the last exit of a location a pair uses goes", () => {
-    expect(removalImpact([row({})], "n", config)).toEqual({empties: true, profiles: 3});
+    expect(removalImpact([row({})], "n", config)).toEqual({empties: true, resolver: false, profiles: 3});
+  });
+
+  // Mutants: the resolver warning asks for the pair partner too; it is given while another exit of the node keeps the location.
+  it("warns of the node's resolver when the last exit of a location it goes out through goes, with or without a pair partner", () => {
+    expect(removalImpact([row({resolver_uses_location: true, pair_peer_has: false})], "n", config)).toEqual({empties: false, resolver: true, profiles: 3});
+    expect(removalImpact([row({resolver_uses_location: true})], "n", config)).toEqual({empties: true, resolver: true, profiles: 3});
+    expect(removalImpact([row({resolver_uses_location: true, enabled_configs: 2})], "n", config).resolver).toBe(false);
+    expect(removalImpact([row({resolver_uses_location: true})], "n", {...config, enabled: false}).resolver).toBe(false);
   });
 
   it("does not warn when another exit of the node keeps the location, the partner lacks it, or the exit is already off", () => {
@@ -141,9 +150,19 @@ describe("the warning before a removal", () => {
   });
 
   it("says nothing while the rows are not loaded or do not name the location", () => {
-    expect(removalImpact(undefined, "n", config)).toEqual({empties: false, profiles: 0});
+    expect(removalImpact(undefined, "n", config)).toEqual({empties: false, resolver: false, profiles: 0});
     expect(removalImpact([row({})], "other", config).empties).toBe(false);
     expect(removalImpact([row({})], "n", {...config, location: {...config.location, id: "M"}}).empties).toBe(false);
+  });
+});
+
+// Mutant: one flag of the answer hides the other, or the resolver's is dropped.
+describe("what a change says it took", () => {
+  it("names each thing the answer flags", () => {
+    expect(takenNotices({location_removed: false, resolver_uses_location: false})).toEqual([]);
+    expect(takenNotices({location_removed: true, resolver_uses_location: false})).toEqual(["locationRemoved"]);
+    expect(takenNotices({location_removed: false, resolver_uses_location: true})).toEqual(["resolverUsesLocation"]);
+    expect(takenNotices({location_removed: true, resolver_uses_location: true})).toEqual(["locationRemoved", "resolverUsesLocation"]);
   });
 });
 

@@ -79,6 +79,12 @@ func (e *Env) ResolverFor(tx store.Tx, endpoint uuid.UUID, client string) (setup
 		return setup.ResolverView{}, row, err
 	}
 	in := setup.Input{ResolverID: row.ResolverID, DoHToken: string(token.Reveal()), Client: client, Zone: zone}
+	// Read for every view, though only the Linux setup codes use it: a generator reads the view and nothing else (8.1).
+	if zone != "" {
+		if in.ZoneCAPEM, in.PrevZone, err = zoneTrust(tx, zone); err != nil {
+			return setup.ResolverView{}, row, err
+		}
+	}
 	for _, p := range pairs {
 		if p.EndpointID == endpoint {
 			in.Primary, in.Fallback = p.PrimaryDNSIP, p.FallbackDNSIP
@@ -86,6 +92,16 @@ func (e *Env) ResolverFor(tx store.Tx, endpoint uuid.UUID, client string) (setup
 	}
 	v, err := setup.View(in)
 	return v, row, err
+}
+
+// PrivateRoot says whether an Apple profile built now installs the private zone CA as a root (7.3). The view routes ask it so the screen can
+// say it, and what iOS needs afterwards, before anyone installs the file (T-402). It is the same trustFor the download builds with.
+func (e *Env) PrivateRoot(tx store.Tx) (bool, error) {
+	trust, err := e.trustFor(tx, e.now())
+	if err != nil {
+		return false, err
+	}
+	return trust.Mode() == mobileconfig.TrustPrivateEmbed, nil
 }
 
 // Generate runs one generator of the registry (8.2) over the Endpoint's current view. An id that is not in the registry is
@@ -428,6 +444,9 @@ func (e *Env) OpenShare(ctx context.Context, st *store.Store, opts store.TxOpts,
 		}
 		if !v.Ready {
 			return &Error{Kind: KindSetupUnavailable}
+		}
+		if v.PrivateRoot, err = e.PrivateRoot(tx); err != nil {
+			return err
 		}
 		c, won, err := tx.ShareLinkConsume(id, info.EndpointID, now)
 		if err != nil {

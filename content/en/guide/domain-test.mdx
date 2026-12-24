@@ -18,7 +18,11 @@ The test asks the DNS node that serves the Endpoint what it would answer now, wi
 
 ## Read the result \{#read\}
 
-The result gives the action, which is Blocked, Bypassed, Redirected or Not filtered, and what decided it: a rule, a Geo rule, a service, a filter, the Default Rule or the system, by name. If a rule of yours does not seem to work, the result shows which earlier decision beat it.
+The result gives the action, which is Blocked, Bypassed, Redirected, Not filtered or DNS cut, and what decided it: a rule, a Geo rule, a service, a filter, the Default Rule or the system, by name. If a rule of yours does not seem to work, the result shows which earlier decision beat it.
+
+**DNS cut** means the node cannot read the settings of the Endpoint, so it gets no DNS answer. If the cut lasts, support is told.
+
+A result that says **Location down** means the location chosen for the name is down on the node that ran the test: an address in the answer only leads to a temporary page, not to the site, and an AAAA test can have an empty answer. A result that says Bypassed because the location was not available means the name is not redirected: the site opens directly, from your own address. See [When a location is down](/docs/guide/locations-and-redirect#when-a-location-is-down).
 
 ## When it cannot answer \{#errors\}
 

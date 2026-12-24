@@ -38,10 +38,10 @@ func TestKillAfterEachStepAndRunAgain(t *testing.T) {
 				t.Fatal("a killed restore is closed")
 			}
 			// What a SIGKILL leaves that a panic does not: the plain tar of step 4.
-			if err := os.MkdirAll(filepath.Dir(r.host.data), 0o750); err != nil {
+			if err := os.MkdirAll(r.host.WorkDir(), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			stale := filepath.Join(filepath.Dir(r.host.data), ".base-killed.tar")
+			stale := filepath.Join(r.host.WorkDir(), ".base-killed.tar")
 			if err := os.WriteFile(stale, []byte("a whole database"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestKillAfterEachStepAndRunAgain(t *testing.T) {
 			if st.Step != 10 || st.FinishedAt == "" || r.open(t) {
 				t.Fatalf("not finished: %+v", st)
 			}
-			if m, _ := filepath.Glob(filepath.Join(filepath.Dir(r.host.data), ".base-*.tar")); len(m) != 0 {
+			if m, _ := filepath.Glob(filepath.Join(r.host.WorkDir(), ".base-*.tar")); len(m) != 0 {
 				t.Fatalf("a plain copy of the base is left: %v", m)
 			}
 			restores := 0

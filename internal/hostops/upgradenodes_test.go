@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler/rollout"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtel"
 )
 
 // simFleet is a few nodes that behave as the hub and the database do: a raise within 180 s of the last one is too_soon, a raised node runs
@@ -24,6 +27,11 @@ type simNode struct {
 	latchedTarget uint64
 	clearedAt     time.Time
 	clearDelay    time.Duration // how long the node takes to report idle after the clear; zero is 10 s
+	// With a movingLog only: the node applies nothing written after stuckAt, or nothing after it restarted on the new build; a silent
+	// node stores no Heartbeat, so its row stays as the test set it.
+	stuckAt          time.Time
+	frozenOnNewBuild bool
+	silent           bool
 }
 
 func (n *simNode) clearAfter() time.Duration {
@@ -41,7 +49,49 @@ type simFleet struct {
 	lastRaise   time.Time
 	lastClear   time.Time
 	reads       int
-	headPerRead func(read int) (applied, head int64) // for the preflight tests
+	headPerRead func(read int) (applied, head int64) // for a listing whose two numbers a test writes by hand
+	log         *movingLog                           // for a listing whose two numbers move with the clock
+}
+
+// movingLog is a config log that keeps growing while the fleet is judged, with the delays a real node has: an entry is applied `apply` after
+// it was written (the rollout's stagger and the fetch), and the hub stores a node's applied_seq only every `write`, and at once when the
+// version it reports changes (internal/hub/hubtel beat.go). The listing's head, applied_seq and heartbeat age then come from the clock.
+type movingLog struct {
+	epoch               time.Time
+	every, apply, write time.Duration
+}
+
+// head is the newest entry at t; 100 is the log as it was at the epoch.
+func (l *movingLog) head(t time.Time) int64 {
+	if t.Before(l.epoch) {
+		return 100
+	}
+	return 100 + int64(t.Sub(l.epoch)/l.every)
+}
+
+// stored is what the node's row holds at now: the applied_seq of its last stored Heartbeat and the age of that write.
+func (l *movingLog) stored(n *simNode, now time.Time) (applied, age int64) {
+	at := l.epoch.Add(now.Sub(l.epoch).Truncate(l.write))
+	restarted := n.raisedFor != 0 && !n.neverRuns && !n.latched && !now.Before(n.doneAt)
+	if restarted && n.doneAt.After(at) {
+		at = n.doneAt // the new version is written at once
+	}
+	seen := at.Add(-l.apply)
+	if !n.stuckAt.IsZero() && seen.After(n.stuckAt) {
+		seen = n.stuckAt
+	}
+	if restarted && n.frozenOnNewBuild && seen.After(n.doneAt) {
+		seen = n.doneAt
+	}
+	return l.head(seen), int64(now.Sub(at) / time.Second)
+}
+
+// newLiveFleet is a fleet on a panel with users: an entry every `every`, applied 8 s after it, stored every 35 s (BeatEvery and the
+// hub's tick). The first read falls 30 s after a write, so a healthy node's stored applied_seq is behind the head from the start.
+func newLiveFleet(every time.Duration) *simFleet {
+	f := newFleet()
+	f.log = &movingLog{epoch: f.now.Add(-time.Hour), every: every, apply: 8 * time.Second, write: 35 * time.Second}
+	return f
 }
 
 func newFleet() *simFleet { return &simFleet{now: time.Unix(10000, 0)} }
@@ -97,6 +147,13 @@ func (f *simFleet) Nodes(context.Context) ([]NodeInfo, error) {
 		}
 		if f.headPerRead != nil {
 			c.AppliedSeq, c.Head = f.headPerRead(f.reads)
+		}
+		if f.log != nil {
+			c.Head = f.log.head(f.now)
+			if !n.silent {
+				applied, age := f.log.stored(n, f.now)
+				c.AppliedSeq, c.HeartbeatAgeS = applied, &age
+			}
 		}
 		out = append(out, c)
 	}
@@ -297,7 +354,7 @@ func TestNodePhaseSkipsAndClears(t *testing.T) {
 	}
 }
 
-func TestNodePreflightReadsTwelveTimesFiveSecondsApart(t *testing.T) {
+func TestNodePreflightReadsSpanTheLag(t *testing.T) {
 	f := newFleet()
 	f.add(1, "", 7)
 	f.add(2, "", 7)
@@ -315,7 +372,7 @@ func TestNodePreflightReadsTwelveTimesFiveSecondsApart(t *testing.T) {
 	if d := f.now.Sub(start); d != 15*time.Second {
 		t.Errorf("waited %v", d)
 	}
-	// Never caught up: refused after the twelve reads, naming the node.
+	// Never caught up: refused after the reads of the whole watch (40, five seconds apart: the hold of the rollout and the lag), naming the node.
 	f2 := newFleet()
 	f2.add(1, "", 7)
 	f2.headPerRead = func(int) (int64, int64) { return 7, 10 }
@@ -325,8 +382,8 @@ func TestNodePreflightReadsTwelveTimesFiveSecondsApart(t *testing.T) {
 	if !errors.As(err, &stop) || stop.Word != "node_not_ready" || stop.Node != "node-a" {
 		t.Fatalf("got %v", err)
 	}
-	if f2.reads != 12 || f2.now.Sub(start2) != 55*time.Second {
-		t.Errorf("%d reads over %v, want 12 over 55 s", f2.reads, f2.now.Sub(start2))
+	if f2.reads != 40 || f2.now.Sub(start2) != 195*time.Second {
+		t.Errorf("%d reads over %v, want 40 over 195 s", f2.reads, f2.now.Sub(start2))
 	}
 	// A node that does not speak, or is isolated, is not ready; a skipped one is not asked.
 	f3 := newFleet()
@@ -485,5 +542,206 @@ func TestNodePhaseNodeRunningTheVersionWithAFailureIsNotDone(t *testing.T) {
 	}{Target: 7, State: "failed"}
 	if err := NodePhase(context.Background(), f, 8, nil, f.clock(), say); err != nil || len(f.raises) != 0 {
 		t.Errorf("nodes that run the version with no failure of it: %v, raises %v", err, f.raises)
+	}
+}
+
+// T-354: on a live panel the log changes all the time and applied_seq is stored only every half minute, so a healthy node's row is behind the
+// head on nearly every read. The preflight and every node's step still end well, whether changes come every few seconds or twice a minute.
+// Mutation: requiring applied_seq == head, in the preflight or in the step, refuses the run or ends the first node in node_timeout.
+func TestNodeHealthWhileTheConfigKeepsChanging(t *testing.T) {
+	for _, every := range []time.Duration{3 * time.Second, 30 * time.Second} {
+		f := newLiveFleet(every)
+		f.add(1, "primary", 7)
+		f.add(2, "", 7)
+		f.add(3, "", 7)
+		f.add(4, "fallback", 7)
+		first, err := f.Nodes(context.Background())
+		if err != nil || first[0].AppliedSeq >= first[0].Head {
+			t.Fatalf("every %v: the model shows a node at the head (%d of %d, %v), so it proves nothing", every, first[0].AppliedSeq, first[0].Head, err)
+		}
+		if err := NodePreflight(context.Background(), f, nil, f.clock()); err != nil {
+			t.Fatalf("every %v: the preflight refused healthy nodes: %v", every, err)
+		}
+		if err := NodePhase(context.Background(), f, 8, nil, f.clock(), say); err != nil {
+			t.Fatalf("every %v: healthy nodes ended the phase: %v", every, err)
+		}
+		if len(f.raises) != 4 {
+			t.Errorf("every %v: raised %v", every, f.raises)
+		}
+	}
+}
+
+// A node that applies nothing once it runs the new build is not healthy, although it had passed the head the wait began with.
+// Mutation: judging against the head of the wait's first read alone, with no bound on the lag, or not judging applied_seq at all, lets
+// node-b pass and raises node-c.
+func TestNodeStuckOnTheNewBuildFailsWhileTheConfigChanges(t *testing.T) {
+	for _, every := range []time.Duration{3 * time.Second, 30 * time.Second} {
+		f := newLiveFleet(every)
+		f.add(1, "", 7)
+		bad := f.add(2, "", 7)
+		bad.frozenOnNewBuild = true
+		f.add(3, "", 7)
+		err := NodePhase(context.Background(), f, 8, nil, f.clock(), say)
+		var stop *NodeStop
+		if !errors.As(err, &stop) || stop.Node != "node-b" || stop.Word != "node_timeout" {
+			t.Fatalf("every %v: got %v, want a stop at node-b with node_timeout", every, err)
+		}
+		if !reflect.DeepEqual(f.raises, []string{"node-a", "node-b"}) {
+			t.Errorf("every %v: raised %v", every, f.raises)
+		}
+	}
+}
+
+// The bound covers the worst lag a healthy node has: a row 40 s old (the write pace, the hub's tick and the Heartbeat) of a node that is
+// 20 s behind the log (the stagger of four nodes and the fetch). A node that is always 100 s behind is past it.
+// Mutation: a bound of 45 s or 30 s restarts the window of the healthy node on every write; no bound at all passes the slow one.
+func TestNodeLagBound(t *testing.T) {
+	for _, c := range []struct {
+		apply time.Duration
+		ok    bool
+	}{{20 * time.Second, true}, {100 * time.Second, false}} {
+		f := newLiveFleet(2 * time.Second)
+		f.log.apply, f.log.write = c.apply, 40*time.Second
+		f.add(1, "", 7)
+		err := NodePhase(context.Background(), f, 8, nil, f.clock(), say)
+		var stop *NodeStop
+		if c.ok && err != nil {
+			t.Errorf("a node %v behind in a row 40 s old: %v", c.apply, err)
+		}
+		if !c.ok && (!errors.As(err, &stop) || stop.Word != "node_timeout") {
+			t.Errorf("a node %v behind: got %v, want node_timeout", c.apply, err)
+		}
+	}
+}
+
+// The head a node is judged against is the newest one at least nodeLag old, and the wait's first until one is that old.
+// Mutation: returning the newest head, or keeping the first one for ever, changes the values.
+func TestHeadTrailDue(t *testing.T) {
+	var trail headTrail
+	start := time.Unix(10000, 0)
+	for read := 0; read <= 30; read++ {
+		got := trail.due(start.Add(time.Duration(read)*nodeReadEvery), int64(1000+read))
+		if want := int64(1000 + max(0, read-15)); got != want {
+			t.Errorf("read %d: due %d, want %d", read, got, want)
+		}
+	}
+	if len(trail) > 16 {
+		t.Errorf("the trail keeps %d heads, more than the lag spans", len(trail))
+	}
+}
+
+// nodeLag has to clear the pace at which the column it judges is written, with room for the tick, the Heartbeat and the stagger, and stay
+// under the window, or an entry that exists as a window begins is never required by its end.
+// Mutation: raising hubtel.BeatEvery, or a nodeLag of nodeHold or more, fails here.
+func TestNodeLagClearsTheWritePaceAndStaysInTheWindow(t *testing.T) {
+	if least := hubtel.BeatEvery + 30*time.Second; nodeLag < least {
+		t.Errorf("nodeLag is %v, under %v: a healthy node would be judged behind", nodeLag, least)
+	}
+	if nodeLag >= nodeHold {
+		t.Errorf("nodeLag %v is not under the window %v", nodeLag, nodeHold)
+	}
+}
+
+// A node that stopped applying before the upgrade is refused by the preflight on a moving log too.
+// Mutation: a preflight that no longer looks at applied_seq accepts it.
+func TestNodePreflightRefusesAStuckNodeWhileTheConfigChanges(t *testing.T) {
+	f := newLiveFleet(3 * time.Second)
+	f.add(1, "", 7)
+	bad := f.add(2, "", 7)
+	bad.stuckAt = f.now.Add(-10 * time.Minute)
+	err := NodePreflight(context.Background(), f, nil, f.clock())
+	var stop *NodeStop
+	if !errors.As(err, &stop) || stop.Node != "node-b" || stop.Word != "node_not_ready" {
+		t.Fatalf("got %v, want node-b not ready", err)
+	}
+}
+
+// --skip-node on a live panel: a healthy node whose row trails the log is still one the panel must not move ahead of. A node that stopped
+// applying may be left out after it was watched, and one that does not speak at once.
+// Mutation: judging the first read alone, or applied_seq == head, lets the healthy node be skipped; watching a silent node waits for nothing.
+func TestCheckSkipsWhileTheConfigChanges(t *testing.T) {
+	check := func(f *simFleet, ids ...string) error {
+		_, err := CheckSkips(context.Background(), f, ids, 8, f.clock())
+		return err
+	}
+	refused := func(err error, word string) bool {
+		var r *refusal
+		return errors.As(err, &r) && r.word == word
+	}
+	f := newLiveFleet(3 * time.Second)
+	n := f.add(1, "", 7)
+	if err := check(f, n.ID); !refused(err, "skip_healthy") {
+		t.Errorf("a healthy node behind its write pace: %v", err)
+	}
+	f = newLiveFleet(3 * time.Second)
+	stuck := f.add(1, "", 7)
+	stuck.stuckAt = f.now.Add(-10 * time.Minute)
+	if err := check(f, stuck.ID); err != nil || f.reads != preflightReads {
+		t.Errorf("a node that stopped applying: %v after %d reads, want it left out after %d", err, f.reads, preflightReads)
+	}
+	f = newLiveFleet(3 * time.Second)
+	gone := f.add(1, "", 7)
+	age := int64(900)
+	gone.silent, gone.HeartbeatAgeS = true, &age
+	start := f.now
+	if err := check(f, gone.ID); err != nil || f.reads != 1 || !f.now.Equal(start) {
+		t.Errorf("a silent node: %v after %d reads and %v", err, f.reads, f.now.Sub(start))
+	}
+	// One healthy node among those named refuses the run.
+	healthy := f.add(2, "", 7)
+	if err := check(f, gone.ID, healthy.ID); !refused(err, "skip_healthy") {
+		t.Errorf("a silent and a healthy node: %v", err)
+	}
+	if err := check(f, "node-zz"); !refused(err, "unknown_node") {
+		t.Errorf("an id that is no node: %v", err)
+	}
+}
+
+// A node above the head of the log reports a state the log cannot give (p7-admin-ops 9.8): the preflight refuses it and --skip-node may
+// leave it out.
+// Mutation: `applied_seq >= goal` with no upper bound accepts it and refuses the skip.
+func TestNodeAheadOfTheLogIsNotCaughtUp(t *testing.T) {
+	f := newFleet()
+	n := f.add(1, "", 7)
+	f.headPerRead = func(int) (int64, int64) { return 15, 10 }
+	err := NodePreflight(context.Background(), f, nil, f.clock())
+	var stop *NodeStop
+	if !errors.As(err, &stop) || stop.Word != "node_not_ready" {
+		t.Errorf("a node ahead of the log: %v", err)
+	}
+	if found, err := CheckSkips(context.Background(), f, []string{n.ID}, 8, f.clock()); err != nil || len(found) != 1 {
+		t.Errorf("leaving a node ahead of the log out: %v, %v", found, err)
+	}
+}
+
+// A catalog entry written just before the command holds every node but its canary for up to the rollout's cap, and a released node's row
+// shows it up to a lag later. A healthy node in that state passes the preflight and is not one --skip-node may leave out.
+// Mutation: a watch of nodeLag alone, or of the hold alone, refuses the preflight and accepts the skip.
+func TestNodeHeldByACatalogEntryIsStillHealthy(t *testing.T) {
+	// The head of the first read is 101, the held entry. The node's row stays at 100 until the cap has passed and a write has carried it.
+	held := func() (*simFleet, *simNode) {
+		f := newFleet()
+		n := f.add(1, "", 7)
+		written := f.now
+		f.headPerRead = func(int) (int64, int64) {
+			if f.now.Sub(written) >= rollout.DefaultCap+40*time.Second {
+				return 101, 101
+			}
+			return 100, 101
+		}
+		return f, n
+	}
+	f, _ := held()
+	if err := NodePreflight(context.Background(), f, nil, f.clock()); err != nil {
+		t.Errorf("the preflight refused a node the rollout held: %v", err)
+	}
+	f, n := held()
+	_, err := CheckSkips(context.Background(), f, []string{n.ID}, 8, f.clock())
+	var r *refusal
+	if !errors.As(err, &r) || r.word != "skip_healthy" {
+		t.Errorf("--skip-node on a node the rollout held: %v, want skip_healthy", err)
+	}
+	if catalogHold != rollout.DefaultCap {
+		t.Errorf("catalogHold is %v and the rollout holds an entry for up to %v", catalogHold, rollout.DefaultCap)
 	}
 }

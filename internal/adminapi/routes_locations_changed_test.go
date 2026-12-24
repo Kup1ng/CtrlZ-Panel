@@ -43,6 +43,12 @@ func TestPairRoutesQueueLocationsChanged(t *testing.T) {
 	var made pairOut
 	b.post("/pairs", pb(n3, n4, false)).want(201, "").json(&made)
 	r.wantLocJob(t, "create pair", 1)
+	// The pair_change job beside it is queued with the global pair, not the spare one just made: the job after it reads this when
+	// this one is superseded before it began (store.PairJobParams). Mutation: the job queued with no params.
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'pair_change' AND state = 'queued'
+		AND params ->> 'primary' = '93.184.216.1' AND params ->> 'fallback' = '93.184.216.2'`); n != 1 {
+		t.Errorf("%d queued pair_change jobs hold the global pair, want 1", n)
+	}
 
 	b.put("/pairs/"+made.ID, map[string]any{"primary_node_id": n4, "fallback_node_id": n3, "make_global": false}).want(200, "")
 	r.wantLocJob(t, "update pair", 2)

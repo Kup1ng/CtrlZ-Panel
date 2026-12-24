@@ -260,7 +260,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 		if serr := live.SweepRehearsal(ctx); serr != nil {
 			fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: what an earlier rehearsal left could not all be removed")
 		}
-		cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Identities: ids, Now: e.Now}
+		cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Identities: ids, Now: e.Now, ScratchSpace: scratchSpace(d.Preflight)}
 		var rig rehearse.Rig
 		if rd.Rig != nil {
 			rig = rd.Rig(live, cfg, plan, lines, target)

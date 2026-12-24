@@ -18,6 +18,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 )
 
 // orderTimeout bounds one order from the first call to the last. The waits inside it are Present's 120 s for the nodes and
@@ -32,7 +33,13 @@ func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
 	if err != nil || !ok {
 		return err
 	}
-	err = i.processOne(ctx, st, o)
+	// Whatever the order comes to, the class row is judged again in this pass.
+	i.lastStatus = time.Time{}
+	if safego.Run(i.cfg.Log, unitOrder, func() { err = i.processOne(ctx, st, o) }) {
+		// The oldest due order is taken first, so one that panics would be taken again at every Tick and stand in front of all
+		// the others: it is held. A panic from the CA's order on never comes this far (run).
+		err = errors.Join(errPanicked, i.hold(ctx, o, OrderRetry))
+	}
 	if err != nil {
 		// Whatever failed may have left the order in presenting or validating (a store error after the CA issued, say),
 		// and NextOrder never returns those. Reading ResetStuck again at the next Tick puts such an order back in the queue
@@ -92,7 +99,7 @@ func (i *Issuer) processOne(ctx context.Context, st Settings, o Order) error {
 		return i.fail(ctx, o, CodeIntakeMissing, "")
 	}
 	if o.Kind != certcheck.Wildcard {
-		switch i.lookupCAA(ctx, d.Host(o.Kind), accounts) {
+		switch i.lookupCAAAll(ctx, certcheck.HostNames(o.Kind, d.Host(o.Kind)), accounts) {
 		case caaNoAnswer:
 			return i.hold(ctx, o, CAAUntilSeen) // holds the order (5.6) and lets the others pass
 		case caaMissing:
@@ -141,18 +148,25 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 		validating := OrderValidating
 		_ = i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &validating})
 	}
+	i.lastAsked = i.now()
 	sess, err := i.cfg.Connector.Session(ctx, acct.CA, acctKey, acct.KidURL, rl)
 	if err != nil {
 		return i.orderFailed(ctx, o, acct, err)
 	}
 	octx, cancel := context.WithTimeout(ctx, orderTimeout)
 	defer cancel()
-	chain, err := sess.Obtain(octx, ObtainRequest{
+	req := ObtainRequest{
 		Names:       o.Names,
 		Key:         key,
 		Profile:     profileOf(acct.CA),
 		ReplacesPEM: i.replacesOf(ctx, o, acct.CA),
-	})
+	}
+	var chain string
+	if safego.Run(i.cfg.Log, unitOrder, func() { chain, err = sess.Obtain(octx, req) }) {
+		// lego reads the CA's answers in here, the certificate too, so the CA may have issued before the panic. It is treated
+		// as a certificate that could not be stored, or the next pass would order the same names again.
+		return i.afterIssueFailed(ctx, o, errPanicked)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err() // a shutdown: the order is queued again at the next start
@@ -164,7 +178,11 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 	// cut off for a short grace, so a stalled database still ends the pass.
 	sctx, stop := context.WithTimeout(context.WithoutCancel(ctx), i.storeWait)
 	defer stop()
-	if err := i.finish(sctx, o, acct, st, d, key, chain); err != nil {
+	// A panic over the CA's chain is one more way not to store what was issued.
+	if safego.Run(i.cfg.Log, unitOrder, func() { err = i.finish(sctx, o, acct, st, d, key, chain) }) {
+		err = errPanicked
+	}
+	if err != nil {
 		var ps *postStoreError
 		if errors.As(err, &ps) {
 			// FinishOrder committed: the certificate is stored and the order is done. Nothing more is marked on it.
@@ -182,9 +200,9 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 	return nil
 }
 
-// storeGrace is how long each store write step after the CA issued may run when the pass is cancelled. An Issuer holds
-// its own copy (storeWait), so a test can shorten it without a package-level variable.
-const storeGrace = 30 * time.Second
+// StoreGrace is how long each store write step after the CA issued may run when the pass is cancelled. An Issuer holds
+// its own copy (storeWait), so a test can shorten it without a package-level variable. The adapter's lease counts two of them.
+const StoreGrace = 30 * time.Second
 
 // reportAfterCancel logs the error of the store writes after the CA issued when the pass was cancelled. hold reports a Tick
 // error only while its context lives, and these writes are the ones the operator most needs to hear about. A log line is a
@@ -301,8 +319,9 @@ func (i *Issuer) orderFailed(ctx context.Context, o Order, acct Account, err err
 		case FailTermsNeeded:
 			// The terms moved: read them again and wait for a new acceptance (5.3).
 			if info, derr := i.cfg.Connector.Directory(ctx, acct.CA); derr == nil && info.TermsURL != "" {
-				acct.TermsURL, acct.AcceptedTermsURL, acct.State = info.TermsURL, "", AccountTerms
-				if serr := i.cfg.Store.SaveAccount(ctx, acct); serr != nil {
+				next := acct
+				next.TermsURL, next.AcceptedTermsURL, next.State = info.TermsURL, "", AccountTerms
+				if serr := i.saveAccount(ctx, acct, next); serr != nil {
 					return serr
 				}
 			}
@@ -377,7 +396,7 @@ func (i *Issuer) finish(ctx context.Context, o Order, acct Account, st Settings,
 	if err != nil {
 		return err
 	}
-	id, err := i.cfg.Store.FinishOrder(ctx, o.ID, NewCert{
+	_, err = i.cfg.Store.FinishOrder(ctx, o.ID, NewCert{
 		Kind: o.Kind, ChainPEM: res.ChainPEM, SealedKey: sealed, Names: res.Names,
 		NotBefore: res.NotBefore, NotAfter: res.NotAfter, CA: acct.CA,
 	})
@@ -387,7 +406,8 @@ func (i *Issuer) finish(ctx context.Context, o Order, acct Account, st Settings,
 	if err != nil {
 		return err
 	}
-	_ = id
+	// The new row may be the successor a pending revocation waits for (5.5): look at them again at the next pass.
+	i.lastRevoke = time.Time{}
 	k := alertKey(o.Kind, zoneOf(o), d)
 	if err := i.cfg.Store.Close(ctx, AlertWaitingNode, k); err != nil {
 		return &postStoreError{err}
@@ -411,8 +431,8 @@ func zoneOf(o Order) string {
 	return strings.ToLower(o.Names[0])
 }
 
-// namesWanted is the rule of 5.1: an order's names are the three of a live zone (not the placeholder), or the one host of an
-// automatic panel or admin certificate whose switch is on. Anything else, such as a zone that has ended or a host whose switch
+// namesWanted is the rule of 5.1: an order's names are the three of a live zone (not the placeholder), or those of an automatic
+// panel or admin certificate whose switch is on (certcheck.HostNames). Anything else, such as a zone that has ended or a host whose switch
 // is off, is names_unwanted.
 func (i *Issuer) namesWanted(o Order, d Domains, st Settings) bool {
 	switch o.Kind {
@@ -424,9 +444,9 @@ func (i *Issuer) namesWanted(o Order, d Domains, st Settings) bool {
 		}
 		return false
 	case certcheck.Panel:
-		return st.AutoPanel && d.PanelHost != "" && sameNames(o.Names, []string{d.PanelHost})
+		return st.AutoPanel && d.PanelHost != "" && sameNames(o.Names, certcheck.HostNames(o.Kind, d.PanelHost))
 	case certcheck.Admin:
-		return st.AutoAdmin && d.AdminHost != "" && sameNames(o.Names, []string{d.AdminHost})
+		return st.AutoAdmin && d.AdminHost != "" && sameNames(o.Names, certcheck.HostNames(o.Kind, d.AdminHost))
 	}
 	return false
 }

@@ -308,6 +308,8 @@ var pullAllowed = map[string]string{
 	"scripts/compose-net-test.sh": "$bb",
 	"scripts/compose-smoke.sh":    "$bb",
 	"scripts/release-images.sh":   "$ref",
+	// The same `pull` lines of the plan of ctrlz-release, for the images of the upgrade smoke (T-354): pinned by digest in the Compose file.
+	"scripts/compose-upgrade-smoke.sh": "$ref",
 	// The CI overlay of the published tree (CJ2-r4-2). pull_pinned of distro.sh pulls the image of an install cell. The file
 	// exists only in the published tree (the work tree has no .github at all, which is why pullAllowedStale lets its absence pass
 	// there and nowhere else: once the walk reads any file under .github/, a missing distro.sh is stale). What makes the pull
@@ -512,8 +514,14 @@ func composeFlagVars(text string) map[string]bool {
 	return out
 }
 
+// manyWords stands for the subcommand of a compose command whose words before it can be more than the source shows: a flag's value
+// that is all of the caller's words ($@) or an unquoted expansion splits, and the word the lint would read as the subcommand is then
+// not the one compose reads. It is on no list, so the command fails.
+const manyWords = "behind a word that can expand to several"
+
 // composeSubcommandOf is the subcommand in words[from:end], the words after `docker compose`: the first one that is no
-// global flag, no global flag's value and no variable of -f pairs; "" when the words run out.
+// global flag, no global flag's value and no variable of -f pairs; "" when the words run out, and manyWords when a word in
+// front of it can split.
 func composeSubcommandOf(words []envWord, from, end int, flagVars map[string]bool) string {
 	for m := from; m < end; m++ {
 		w := unquote(words[m].text)
@@ -521,14 +529,56 @@ func composeSubcommandOf(words []envWord, from, end int, flagVars map[string]boo
 			continue // $files: the -f pairs of the script's own assignment
 		}
 		if strings.HasPrefix(w, "-") {
+			if splitsIntoWords(words[m]) {
+				return manyWords
+			}
 			if !strings.Contains(w, "=") && composeValueFlags[strings.TrimLeft(w, "-")] {
 				m++
+				if m < end && splitsIntoWords(words[m]) {
+					return manyWords
+				}
 			}
 			continue
 		}
 		return w
 	}
 	return ""
+}
+
+// splitsIntoWords says whether a word can become several words when the shell runs it: it forwards all of the positional
+// parameters, or it holds an expansion that no quotes protect.
+func splitsIntoWords(wd envWord) bool {
+	return forwardsAllWords(wd) || unquotedExpansion(wd.text)
+}
+
+// unquotedExpansion says whether a raw shell word holds a $ or a backtick outside single and double quotes. A quote inside a
+// `$(...)` of a quoted word does not close it, as shellWords reads it.
+func unquotedExpansion(w string) bool {
+	rs := []rune(w)
+	for i := 0; i < len(rs); i++ {
+		switch rs[i] {
+		case '\x5c':
+			i++
+		case '\'':
+			for i++; i < len(rs) && rs[i] != '\''; i++ {
+			}
+		case '"':
+			depth := 0
+			for i++; i < len(rs) && (rs[i] != '"' || depth > 0); i++ {
+				switch {
+				case rs[i] == '\x5c':
+					i++
+				case rs[i] == '$' && i+1 < len(rs) && rs[i+1] == '(':
+					depth++
+				case rs[i] == ')' && depth > 0:
+					depth--
+				}
+			}
+		case '$', '`':
+			return true
+		}
+	}
+	return false
 }
 
 // fixedComposeSubcommand is the subcommand of a function body whose every docker compose command names an allowed one
@@ -589,6 +639,7 @@ func fixedComposeSubcommand(body string, flagVars map[string]bool) string {
 func dockerWrappers(text string, flagVars map[string]bool) (names map[string]bool, fixed map[string]string, lines map[int]bool) {
 	names, fixed, lines = map[string]bool{}, map[string]string{}, map[int]bool{}
 	phys := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	read := map[string]int{} // the definitions of a name that have its fixed subcommand
 	for s := 0; s < len(phys); s++ {
 		m := shellFuncStart.FindStringSubmatch(phys[s])
 		if m == nil {
@@ -605,6 +656,9 @@ func dockerWrappers(text string, flagVars map[string]bool) (names map[string]boo
 		passes := strings.Contains(body, "$@") || strings.Contains(body, "$*")
 		if passes && (strings.Contains(body, "docker compose") || strings.Contains(body, "docker-compose")) {
 			if sub := fixedComposeSubcommand(strings.Join(phys[s+1:min(e+1, len(phys))], "\n"), flagVars); sub != "" {
+				if fixed[m[1]] == "" || fixed[m[1]] == sub {
+					read[m[1]]++
+				}
 				fixed[m[1]] = sub
 				continue
 			}
@@ -614,8 +668,24 @@ func dockerWrappers(text string, flagVars map[string]bool) (names map[string]boo
 			}
 		}
 	}
+	// Which definition a call reaches is not in the source (one per branch of an `if`, a later one that replaces it), so a name is
+	// fixed only when every definition of it in the text is, with the one subcommand. The definitions are counted by their shape
+	// and not by the lines read above, so one that does not start its line counts too. Any other name with a fixed definition is
+	// judged as docker compose itself.
+	code := nonComment(text)
+	for name := range fixed {
+		defs := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])(?:` + name + `[ \t]*\([ \t]*\)|function[ \t]+` + name + `\b)`)
+		if len(defs.FindAllString(code, -1)) != read[name] {
+			delete(fixed, name)
+			names[name] = true
+		}
+	}
 	return names, fixed, lines
 }
+
+// wholeExpansion matches a word that is nothing but a variable, a positional parameter or a substitution: the command it becomes
+// is not in the source. A path such as "$dir/x" is not one (`release-debs.sh docker --out "$IN/debs"` names no docker command).
+var wholeExpansion = regexp.MustCompile(`^\$(\{.*\}|\(.*\)|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?])$`)
 
 // dockerImageProblems judges every docker command of a shell text (rule point 2), also inside a command
 // substitution: the image word of run, create and pull, the --pull flag of any command, the pull allow list and
@@ -682,6 +752,44 @@ func forwardsAllWords(wd envWord) bool {
 	return false
 }
 
+// fixedCallProblem judges the words a call hands to a function whose compose subcommand is fixed: none of them may bring a
+// --pull the lint cannot see. A word that forwards all of the caller's words or splits can bring any flag, and a word that is
+// wholly a variable ("$1", "$p") can be --pull=always. `run` and `exec` stop reading flags at the service, so there the words
+// after it go to the container and are free; a flag's value may be a quoted variable, the flag's name and the service may not.
+// "" when the words are fine.
+func fixedCallProblem(sub string, words []envWord) string {
+	if slices.ContainsFunc(words, forwardsAllWords) {
+		return "forwards all of the words it was given, so a --pull among them would reach docker compose unjudged"
+	}
+	const unread = "hands docker compose a word the lint cannot read where a flag can stand, so a --pull in it would not be judged"
+	for m := 0; m < len(words); m++ {
+		if unquotedExpansion(words[m].text) {
+			return unread
+		}
+		w := unquote(words[m].text)
+		if strings.HasPrefix(w, "-") {
+			flag, _, joined := strings.Cut(w, "=")
+			if strings.Contains(flag, "$") {
+				return unread
+			}
+			if !joined && dockerValueFlags[strings.TrimLeft(w, "-")] && m+1 < len(words) {
+				m++
+				if unquotedExpansion(words[m].text) {
+					return unread
+				}
+			}
+			continue
+		}
+		if strings.Contains(w, "$") {
+			return unread
+		}
+		if sub == "run" || sub == "exec" {
+			return "" // the service
+		}
+	}
+	return ""
+}
+
 // dockerLineProblems judges one logical line of shell text.
 func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 	var out []string
@@ -696,8 +804,8 @@ func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 		head := baseName(unquote(words[i].text))
 		if sub := ctx.fixed[head]; sub != "" {
 			// A call of a function that names the subcommand itself: its words cannot change the subcommand, but a
-			// --pull among them would still override pull_policy. A call that forwards all of its own caller's words is
-			// refused: a --pull can be among them, and the calls of the forwarding function are not judged (it names no
+			// --pull among them would still override pull_policy. A call whose words the lint cannot read is refused: a
+			// --pull can be among them, and the calls of a function that hands its own words on are not judged (it names no
 			// docker compose).
 			end := i + 1
 			for end < len(words) && !words[end].sep {
@@ -706,8 +814,8 @@ func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 			if p := pullFlagProblem(append([]envWord{{text: sub}}, words[i+1:end]...)); p != "" {
 				out = append(out, head+": "+p)
 			}
-			if slices.ContainsFunc(words[i+1:end], forwardsAllWords) {
-				out = append(out, head+": forwards all of the words it was given, so a --pull among them would reach docker compose unjudged")
+			if p := fixedCallProblem(sub, words[i+1:end]); p != "" {
+				out = append(out, head+": "+p)
 			}
 			continue
 		}
@@ -729,6 +837,12 @@ func dockerLineProblems(path, line string, ctx dockerCtx) []string {
 			out = append(out, head+": "+p)
 		}
 		sub, j := dockerSubcommand(words, i+1, end)
+		// `docker "$@"` or `docker $verb`: the subcommand is not in the source, and it may be pull. For docker-compose and a
+		// wrapper the subcommand is read below, from the words after the name.
+		if head == "docker" && !isWrapper && wholeExpansion.MatchString(sub) {
+			out = append(out, "docker "+sub+": a docker subcommand the lint cannot read")
+			continue
+		}
 		// docker compose, docker-compose and a wrapper function of one: the subcommand is the first word after
 		// the global flags, and it must be on the allow list.
 		if sub == "compose" || head == "docker-compose" || isWrapper {

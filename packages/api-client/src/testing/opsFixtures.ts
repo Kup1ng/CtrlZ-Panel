@@ -158,6 +158,7 @@ export function acmeSettingsFixture(over: Partial<AcmeSettings> = {}, now = Date
       {
         kind: "panel",
         host: "panel.example.ir",
+        also_hosts: ["verify.example.ir"],
         caa: ['panel.example.ir. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.example.org/acme/acct/1"', 'panel.example.ir. CAA 0 issuewild ";"'],
         caa_seen_at: iso(now, -2 * HOUR),
         cname: {name: "_acme-challenge.panel.example.ir", target: "_acme-challenge.dns.example.ir"},

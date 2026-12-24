@@ -40,6 +40,12 @@ const config: NextConfig = {
   async redirects() {
     return [{source: "/:path(.+)\\.rsc", destination: "/:path", permanent: false}];
   },
+  // A name under /_next/static/ that is no file must render no page: the edge counts that prefix as files (Caddyfile, DOS-4). Next has a plain 404
+  // of its own for it, but reaches it only when no route matches, and [locale]/[...rest] matches `_next` as a locale. These rules are matched after
+  // the real files are looked up and before any dynamic route (afterFiles, which is what a plain list is).
+  async rewrites() {
+    return [{source: "/_next/static/:path*", destination: "/no-such-file"}];
+  },
   // The share page is opened from a link that is itself the secret (spec p3 7.2). Its metadata tags set the same policy, but a meta tag comes after
   // the stylesheet links of the head, and the Dana preload is a Link header that the browser fetches before it parses a byte, so those first
   // requests would go out with the default policy and a Referer that holds the link. The response header is in force before any of them. Behind Caddy

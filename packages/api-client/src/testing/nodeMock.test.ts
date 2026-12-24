@@ -4,7 +4,7 @@ import path from "node:path";
 
 import {describe, expect, it} from "vitest";
 
-import {freeCounterFixture, hexFingerprint, nodeFixture, pairFixture} from "./adminFixtures.ts";
+import {enrollmentFixture, freeCounterFixture, hexFingerprint, nodeFixture, pairFixture} from "./adminFixtures.ts";
 import {createCatalogMock} from "./catalogMock.ts";
 import type {MockCall} from "./mock.ts";
 import {createNodeMock} from "./nodeMock.ts";
@@ -145,7 +145,7 @@ describe("the P4 admin mock", () => {
 
   it("answers the enrolment with the install command once, and a wrong fingerprint with fingerprint_mismatch", () => {
     const {handlers, state} = createNodeMock();
-    const made = handlers["POST /node-enrollments"]!(call("POST", "/node-enrollments", {dns_bind_ip: "203.0.113.20", dns_advertised_ip: "203.0.113.20", proxy_bind_ip: "198.51.100.20", proxy_advertised_ip: "198.51.100.20"}), undefined as never) as {status: number; body: {install_command: string}};
+    const made = handlers["POST /node-enrollments"]!(call("POST", "/node-enrollments", {dns_bind_ip: "203.0.113.20", dns_advertised_ip: "203.0.113.20", proxy_bind_ip: "198.51.100.20", proxy_advertised_ip: "198.51.100.20", bound_ip: "192.0.2.50"}), undefined as never) as {status: number; body: {install_command: string}};
     expect(made.status).toBe(201);
     expect(made.body.install_command).toContain("sudo sh");
     // The list holds no command: it is shown once.
@@ -161,6 +161,31 @@ describe("the P4 admin mock", () => {
     const grouped = hexFingerprint(1).toUpperCase().replace(/(.{8})/g, "$1:").slice(0, -1);
     const ok = handlers["POST /node-enrollments/{id}:confirm"]!(call("POST", `/node-enrollments/${state.enrollments[0]!.id}:confirm`, {fingerprint: grouped, name: "n1"}), undefined as never) as {status: number};
     expect(ok.status).toBe(201);
+  });
+});
+
+describe("the one address of an enrolment in the admin mock (p4-nodes 4.2a)", () => {
+  type Reply = {status?: number; body?: {code?: string}};
+  const addresses = {dns_bind_ip: "203.0.113.20", dns_advertised_ip: "203.0.113.20", proxy_bind_ip: "198.51.100.20", proxy_advertised_ip: "198.51.100.20"};
+
+  // Catches the mock losing the requirement: a page that stopped sending bound_ip would then pass every case against it.
+  it("makes no enrolment without the address", () => {
+    const {handlers, state} = createNodeMock();
+    const made = handlers["POST /node-enrollments"]!(call("POST", "/node-enrollments", addresses), undefined as never) as Reply;
+    expect(made).toMatchObject({status: 422, body: {code: "validation_failed"}});
+    expect(state.enrollments).toEqual([]);
+  });
+
+  // Catches a change that keeps the refused source once it is the bound one, or one that changes a record no longer waiting for its host.
+  it("changes the address of an issued record only, and drops the refused source that became the bound one", () => {
+    const {handlers, state} = createNodeMock({enrollments: [enrollmentFixture({state: "issued", bound_ip: "192.0.2.50", refused_from: "192.0.2.9", refused_at: "2026-11-24T10:00:00Z"})]});
+    const id = state.enrollments[0]!.id;
+    const change = () => handlers["POST /node-enrollments/{id}:source"]!(call("POST", `/node-enrollments/${id}:source`, {bound_ip: "192.0.2.9"}), undefined as never) as Reply;
+    expect(change().status).toBe(204);
+    expect(state.enrollments[0]).toMatchObject({bound_ip: "192.0.2.9"});
+    expect(state.enrollments[0]).not.toHaveProperty("refused_from");
+    state.enrollments[0]!.state = "pending_approval";
+    expect(change()).toMatchObject({status: 409, body: {code: "enrollment_state"}});
   });
 });
 

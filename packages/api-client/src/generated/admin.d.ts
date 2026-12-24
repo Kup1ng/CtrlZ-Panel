@@ -687,14 +687,44 @@ export interface paths {
         put?: never;
         /**
          * Make an enrolment token and its install command (p4-nodes 4.2 step 1)
-         * @description The token is 32 random bytes, valid 15 minutes, single use, optionally bound to a source address.
+         * @description The token is 32 random bytes, valid 15 minutes, single use and bound to one source address, `bound_ip`,
+         *     which is required: TCP 9443 of the panel opens for that address and for no other (p4-nodes 4.2a).
          *     Only its SHA-256 is stored. The install command, which holds the token, is in this response and
          *     nowhere else. When the pin file of the hub or `root.json` is not there yet the answer is
          *     `service_unavailable` and no enrolment is made; when no node bundle passes the checks above the floor
-         *     of `versions.json` (p6-ops 6.2 item 10) it is `no_node_bundle`, also with no enrolment. Errors:
-         *     `address_refused`, `no_node_bundle`, `service_unavailable`, `totp_fresh_required`.
+         *     of `versions.json` (p6-ops 6.2 item 10) it is `no_node_bundle`, also with no enrolment. A request without
+         *     `bound_ip` is `validation_failed` (field `bound_ip`, code `required`). An `address_refused` of `bound_ip` names
+         *     why: `refused` (not an address the firewall can hold), `proxy_address` (a proxy address of this request or of
+         *     a node) or `family` (the hub host is an address of the other family). A private address is accepted also when
+         *     the hub host is a public one: hairpin NAT or a private route can make it the source the panel sees. Errors:
+         *     `validation_failed`, `address_refused`, `no_node_bundle`, `service_unavailable`, `totp_fresh_required`.
          */
         post: operations["createNodeEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/node-enrollments/{id}:source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the address an issued enrolment is bound to (p4-nodes 4.2a)
+         * @description For a node that calls the panel from another address than the one written. The token and its expiry
+         *     stay, so the same install command is run again; the firewall follows within seconds. Only an issued,
+         *     unexpired record has its address changed. The rules of `bound_ip` are those of
+         *     `POST /node-enrollments`, against the proxy addresses of the nodes; an address equal to `refused_from`
+         *     of the record, which the hub itself saw, is not asked for its family. Errors: `not_found`,
+         *     `enrollment_state`, `validation_failed`, `address_refused`, `totp_fresh_required`.
+         */
+        post: operations["setNodeEnrollmentSource"];
         delete?: never;
         options?: never;
         head?: never;
@@ -715,7 +745,8 @@ export interface paths {
          * @description The fingerprint the admin typed from the console of the host must equal the one of the record. One
          *     transaction inserts the pending node row (the key of the record, the first free slot), moves the
          *     record to approved and writes the audit row. The would-be PairTable, with the node counted as active,
-         *     must be valid (SC 8a.4). Errors: `not_found`, `fingerprint_mismatch`, `enrollment_state`,
+         *     must be valid (SC 8a.4). A record whose Enroll came from a proxy address is refused (`address_refused`,
+         *     field `enrolled_from`): the firewall would shut that node out. Errors: `not_found`, `fingerprint_mismatch`, `enrollment_state`,
          *     `key_reused`, `node_limit_reached`, `address_refused`, `address_reused`, `address_claimed` (a tenant's claim holds the dns or free address, P3 4.6), `node_outdated` (the record's node_version is below the first D82 release, SC 5.2b), `table_invalid`, `totp_fresh_required`.
          */
         post: operations["confirmNodeEnrollment"];
@@ -1324,15 +1355,17 @@ export interface paths {
          * Change a config (p4b-proxy 13.1)
          * @description With `fragment` absent the stored fragment, its `accepted_unknown` and its `schema_version` stay as they are, so the
          *     priority and the switch change without the fragment being read by the page. `location_removed` is true when the change
-         *     took the location away from this node while its pair peer still has it. Errors: `not_found`, `xray_rejected`,
+         *     took the location away from this node while its pair peer still has it. `resolver_uses_location` is true when it took
+         *     away a location the node's own resolver goes out through, whatever the peer has: those upstreams then fail until the
+         *     location is back or the Resolve settings change. Errors: `not_found`, `xray_rejected`,
          *     `xray_unknown_keys`, `xray_left_out`, `tag_taken`, `location_invalid`, `totp_fresh_required`.
          */
         put: operations["updateXrayConfig"];
         post?: never;
         /**
          * Delete a config (p4b-proxy 13.1)
-         * @description 204, or 200 with `location_removed: true` when the delete took the location away from this node while its pair peer
-         *     still has it. Errors: `not_found`, `totp_fresh_required`.
+         * @description 204, or 200 when the delete took the location away from this node and either its pair peer still has it
+         *     (`location_removed`) or the node's own resolver goes out through it (`resolver_uses_location`). Errors: `not_found`, `totp_fresh_required`.
          */
         delete: operations["deleteXrayConfig"];
         options?: never;
@@ -2558,6 +2591,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_id}/ip-claims/{claim_id}:delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete an address range that support added (p7-admin-ops 6.4)
+         * @description Moves an `active` claim with `source` `admin` to `released`, so support can take back a range it made by mistake without suspending it. The
+         *     claim leaves the compiled set and the tenant gets one neutral notice. A claim that a link press made, and a `suspended` one, are
+         *     `claim_state`: the first is the tenant's own to delete and the second ends by a lift. Errors: `not_found`, `claim_state`.
+         */
+        post: operations["deleteIpClaimRange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims": {
         parameters: {
             query?: never;
@@ -2574,7 +2629,7 @@ export interface paths {
          *     `out_of_range` or `reserved_range`). The user must have pressed the Endpoint's link from inside the range in the last 24 hours (`ip_not_proven`), and the
          *     range must not overlap another account's or Endpoint's address, another range, a suspended claim or a node's address (`ip_unavailable`; the field `cidr`
          *     `node_address` for a node). A range that would pass the account's `max_ip_claims` is `validation_failed` on `max_ip_claims` (`exceeded`). The Endpoint's own
-         *     /32 claims inside the range become part of it. The tenant is not notified. An account in erasure (`deleting`) is read only: `tenant_state`. Errors: `ip_not_proven`, `ip_unavailable`, `not_found`, `tenant_state`, `validation_failed`.
+         *     /32 claims inside the range become part of it. An active claim of another account that is being deleted does not refuse the range: it is released and that account gets a notice. The tenant of the range is not notified. An account in erasure (`deleting`) is read only: `tenant_state`. Errors: `ip_not_proven`, `ip_unavailable`, `not_found`, `tenant_state`, `validation_failed`.
          */
         post: operations["addIpClaimRange"];
         delete?: never;
@@ -3262,7 +3317,7 @@ export interface components {
             next_cursor?: string;
         };
         CreateNodeEnrollmentRequest: {
-            /** @description Only this source address may enrol with the token. */
+            /** @description The one source address the token may be used from and TCP 9443 opens for. Required: without it the answer is validation_failed with field bound_ip and code required. */
             bound_ip?: string;
             dns_bind_ip: string;
             dns_advertised_ip: string;
@@ -3279,6 +3334,10 @@ export interface components {
             expires_at: string;
             /** @description Shown once. It holds the token. */
             install_command: string;
+        };
+        SetNodeEnrollmentSourceRequest: {
+            /** @description The new source address. Required, as in CreateNodeEnrollmentRequest. */
+            bound_ip?: string;
         };
         ConfirmNodeEnrollmentRequest: {
             fingerprint: string;
@@ -3318,6 +3377,13 @@ export interface components {
             approved_at?: string;
             /** Format: date-time */
             rejected_at?: string;
+            /** @description The last source address the hub refused while it held this record's token. Present only while the record is issued and the address is not bound_ip. */
+            refused_from?: string;
+            /**
+             * Format: date-time
+             * @description When refused_from was refused.
+             */
+            refused_at?: string;
         };
         NodeEnrollmentPage: {
             items: components["schemas"]["NodeEnrollmentRow"][];
@@ -3348,6 +3414,8 @@ export interface components {
             /** @description The role check holds the node's Plain DNS until two probe rounds match (SC 5.2b, Hold). True for a new node, after any change of an address, and while the roles of its addresses are crossed. */
             role_held: boolean;
             key_fingerprint?: string;
+            /** @description The address the node reached the panel from when it was enrolled, kept when the confirmation also opened TCP 9443, TCP 4460 and UDP 123 of the panel to it (p6-ops 9.5). Absent when the firewall needs none. No route changes it yet. */
+            panel_source_ip?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3790,9 +3858,13 @@ export interface components {
         XrayConfigWritten: {
             config: components["schemas"]["XrayConfigView"];
             location_removed: boolean;
+            /** @description The change took from this node a location its own resolver goes out through (an upstream with via_location), whatever the pair peer has. */
+            resolver_uses_location: boolean;
         };
         XrayConfigDeleted: {
             location_removed: boolean;
+            /** @description The delete took from this node a location its own resolver goes out through (an upstream with via_location), whatever the pair peer has. */
+            resolver_uses_location: boolean;
         };
         XrayConfigInput: {
             location: components["schemas"]["XrayLocationKey"];
@@ -3864,6 +3936,8 @@ export interface components {
             available: boolean;
             /** @description A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks. */
             pair_peer_has: boolean;
+            /** @description The resolver of this node goes out through this location (an upstream with via_location, in upstream or hybrid mode): taking the location from the node takes that path too. */
+            resolver_uses_location: boolean;
             healthy?: boolean;
             latency_ms?: number;
             /** Format: date-time */
@@ -4098,6 +4172,8 @@ export interface components {
             /** @enum {string} */
             kind: "panel" | "admin";
             host: string;
+            /** @description Other names the same certificate carries, the claim page's host beside the panel's. Each needs the CAA records at itself and a CNAME of its own to the same target (p6-ops 5.6). */
+            also_hosts?: string[];
             caa: string[];
             /** Format: date-time */
             caa_seen_at?: string;
@@ -6185,6 +6261,31 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    setNodeEnrollmentSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNodeEnrollmentSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Changed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     confirmNodeEnrollment: {
         parameters: {
             query?: never;
@@ -7106,7 +7207,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted, and the location is gone from this node. */
+            /** @description Deleted, and the location is gone from this node while something still looks for it there. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8714,6 +8815,34 @@ export interface operations {
         };
     };
     liftIpClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                claim_id: components["parameters"]["ClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The claim after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpClaim"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteIpClaimRange: {
         parameters: {
             query?: never;
             header?: never;

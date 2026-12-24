@@ -96,12 +96,48 @@ type judge struct {
 	in   *Ingest
 	now  time.Time
 	maps *Maps
+	// restoredAt is when a restore wrote the log anew, while restored says that is recent.
+	restoredAt time.Time
+	restored   bool
 	// tried is set once a miss has asked for a refresh in this pass.
 	tried bool
 }
 
 func (in *Ingest) newJudge() *judge {
-	return &judge{in: in, now: in.cfg.Now(), maps: in.cfg.Maps.Current()}
+	j := &judge{in: in, now: in.cfg.Now(), maps: in.cfg.Maps.Current()}
+	j.restoredAt, j.restored = in.cfg.View.Restarted(j.now)
+	return j
+}
+
+// beforeRestore says whether what the pair rule refuses, of the time at (unix seconds), is to be recorded as lost: a node kept it
+// while the panel was down and served it under a membership that the restore may not have brought back (p5-analytics 5.4). Only the
+// time before the log was written anew counts, and only for a day after it. It is no general rule: a client that keeps the address
+// of a node that lost its Endpoint would otherwise mark that node's periods as partial for ever.
+func (j *judge) beforeRestore(at int64) bool { return j.restored && at < j.restoredAt.Unix() }
+
+// loseToRestore records the five-minute buckets from start as lost for the node and tells the admin. The alerter says it at most once
+// an hour for a node.
+func (j *judge) loseToRestore(node uuid.UUID, start int64, window uint32, p *pieceBuilder) {
+	added := false
+	for _, b := range gapBuckets(start-start%wire.CounterWindowShort, window) {
+		added = p.lose(node, b) || added
+	}
+	if added {
+		j.in.alert.fire("warning", store.HubAlertIngestRefusedAfterRestore, node.String())
+	}
+}
+
+// refusedByPair counts a row or a count of an Endpoint that the node may not report for, of the time at, and records the loss when a
+// restore is why. An Endpoint that the view does not hold at all gets no gap: it was deleted, or it was made after the backup and went
+// with the restore, and there is no account left to tell that something is missing from it.
+func (j *judge) refusedByPair(node, ep uuid.UUID, at int64, window uint32, p *pieceBuilder) {
+	p.refuse(rPair, 1)
+	if !j.beforeRestore(at) {
+		return
+	}
+	if _, known := j.in.cfg.View.TopLevel(ep); known {
+		j.loseToRestore(node, at, window, p)
+	}
 }
 
 // tenantOf finds the tenant of an Endpoint. A miss refreshes the maps once in a while (at most every 5 s), because a new Endpoint's
@@ -254,7 +290,7 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 	}
 	ep := idOf(row.EndpointId)
 	if !in.cfg.View.Allowed(ep, node, j.now) {
-		p.refuse(rPair, 1)
+		j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
 		return
 	}
 	if row.Ts/dayLen != day {
@@ -338,6 +374,11 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 	if b.Lost {
 		if !in.cfg.View.NodeInPair(node, j.now) {
 			p.refuse(rPair, 1)
+			// The node's own word that it lost a window of before the restore, from a node the restored membership has no pair for.
+			if j.beforeRestore(b.BucketStart) {
+				p.charge(node, len(gapBuckets(b.BucketStart, b.Window)))
+				j.loseToRestore(node, b.BucketStart, b.Window, p)
+			}
 			return nil
 		}
 		g := gapReq{node: node, buckets: gapBuckets(b.BucketStart, b.Window)}
@@ -347,8 +388,11 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 	}
 	lostWindow := func(why string) {
 		p.refuse(why, 1)
-		if in.cfg.View.NodeInPair(node, j.now) {
+		switch {
+		case in.cfg.View.NodeInPair(node, j.now):
 			p.gaps = append(p.gaps, gapReq{node: node, buckets: gapBuckets(b.BucketStart, b.Window)})
+		case j.beforeRestore(b.BucketStart):
+			j.loseToRestore(node, b.BucketStart, b.Window, p)
 		}
 	}
 	if in.attempts(streamCounters, node, at) >= in.cfg.MaxOpeningTry {
@@ -399,7 +443,7 @@ func (in *Ingest) judgeCounter(ctx context.Context, j *judge, node uuid.UUID, b 
 	}
 	ep := idOf(epRaw)
 	if !in.cfg.View.Allowed(ep, node, j.now) {
-		p.refuse(rPair, 1)
+		j.refusedByPair(node, ep, b.BucketStart, b.Window, p)
 		return
 	}
 	tenant, ok := j.tenantOf(ctx, ep)

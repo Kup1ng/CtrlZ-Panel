@@ -123,6 +123,41 @@ for (const {lang, dir} of LANGS) {
       await expect(r.locator(".flag")).toHaveCount(1);
     });
 
+    // Mutants: the Default Rule through a location says nothing of what closes while it is down, before or after Save; the line stays with Bypass.
+    test("p4b 6.5: a Default Rule through a location says what closes while it is down, and the picker says it too", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL, {rules: 50});
+      await open(page, lang);
+      const subject = title(lang, "default_rule");
+      const r = row(page, "default_rule");
+      await expect(r.getByTestId("default-rule-down")).toHaveCount(0);
+      await choice(r, lang, "redirect", subject).click();
+      const dialog = page.getByRole("dialog", {name: text(lang, "services", "destinations.title", {subject})});
+      await expect(dialog.getByTestId("destinations-down-help")).toHaveText(text(lang, "services", "destinations.downHelp"));
+      await expect(dialog.getByTestId("default-rule-dialog-down")).toHaveCount(0);
+      await place(dialog, regionName(lang, "NL"));
+      await expect(dialog.getByTestId("default-rule-dialog-down")).toContainText(regionName(lang, "NL"));
+      await dialog.getByRole("button", {name: text(lang, "services", "destinations.save")}).click();
+      await expect(dialog).toBeHidden();
+      await expect(r.getByTestId("default-rule-down")).toContainText(regionName(lang, "NL"));
+      await choice(r, lang, "bypass", subject).click();
+      await expect(r.getByTestId("default-rule-down")).toHaveCount(0);
+    });
+
+    // Mutant: the dialog opens on a destination that left the set and says its sites close while it is down, although they open directly.
+    test("p4b 6.5: a Default Rule whose destination left the set says nothing of a down location until another is picked", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL, {rules: 50});
+      optionsOf(mock).default_rule = {action: "redirect", target: {kind: "location", location_id: "00000000-0000-4000-8000-00000000dead", location: {country: "SE"}}};
+      optionsOf(mock).default_location_unavailable = true;
+      await page.goto(`${profilePath(lang, PROFILE.home, "options")}?profileDialog=default-rule`);
+      const subject = title(lang, "default_rule");
+      const dialog = page.getByRole("dialog", {name: text(lang, "services", "destinations.title", {subject})});
+      await expect(dialog.getByTestId("d42-notice")).toBeVisible();
+      await expect(dialog.getByTestId("default-rule-dialog-down")).toHaveCount(0);
+      await expect(row(page, "default_rule").getByTestId("default-rule-down")).toHaveCount(0);
+      await place(dialog, regionName(lang, "NL"));
+      await expect(dialog.getByTestId("default-rule-dialog-down")).toContainText(regionName(lang, "NL"));
+    });
+
     test("T-178: changing a saved Redirect to another place warns that every undecided name moves, and the same place does not", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL, {rules: 50});
       const first = mock.screens.locations[3]!; // the Netherlands

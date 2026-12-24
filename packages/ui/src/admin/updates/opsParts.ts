@@ -41,6 +41,9 @@ export function uploadWay(cls: UpdateClass): UploadWay {
 /** "Fetch now" is for a class with a source and never for `certificate`, whose way is `:issue` (`class_offline_only`). */
 export const canFetchNow = (row: Pick<UpdateRow, "class" | "online">): boolean => row.class !== "certificate" && row.online;
 
+/** `certificate` has no bundle, so no version in use and none available: its row shows neither line (p6-ops 5.10 item 7). */
+export const hasVersions = (cls: UpdateClass): boolean => cls !== "certificate";
+
 /** The switch of `certificate` is `acme_settings.enabled` (`class_fixed`): the page links there instead of switching. */
 export const hasOwnSwitch = (cls: UpdateClass): boolean => cls !== "certificate";
 

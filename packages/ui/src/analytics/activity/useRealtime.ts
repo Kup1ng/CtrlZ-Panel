@@ -22,6 +22,9 @@ import {mergeLive, REALTIME_KEEP} from "./logModel.ts";
 //    so an unattended tab holds none of the tenant's Real-Time places.
 //  - A full quota (409 `realtime_limit`) is a state of its own and the page says the number. An ended session, a stopped analytics store and
 //    any other failure are states with a way to try again, never a silent stop.
+//  - A stream that ends with `unavailable` is what a server that is shutting down sends (an upgrade, a restart). The page waits and opens
+//    it again, a few times over about a minute, before it says analytics is unavailable.
+//  - A Clear empties the list: the server hides those rows from then on, and the ones already here must go too.
 //
 // The state is keyed by the filters and the search text: another key is another list, and the rows of the old one are not shown for it.
 
@@ -30,7 +33,8 @@ export type RealtimeStatus = "connecting" | "live" | "paused" | "limit" | "sessi
 type State = {key: string; status: RealtimeStatus; rows: AnalyticsLogRow[]; error: unknown};
 type Action =
   | {type: "status"; key: string; status: RealtimeStatus; error?: unknown}
-  | {type: "rows"; key: string; rows: AnalyticsLogRow[]};
+  | {type: "rows"; key: string; rows: AnalyticsLogRow[]}
+  | {type: "clear"; key: string};
 
 const fresh = (key: string): State => ({key, status: "connecting", rows: [], error: undefined});
 
@@ -38,6 +42,7 @@ function reduce(state: State, action: Action): State {
   // An answer that belongs to another list (the filters changed while it was on its way) is dropped.
   const base = state.key === action.key ? state : fresh(action.key);
   if (action.type === "rows") return {...base, status: "live", rows: mergeLive(base.rows, action.rows, REALTIME_KEEP)};
+  if (action.type === "clear") return {...base, rows: []};
   return {...base, status: action.status, error: action.error};
 }
 
@@ -58,6 +63,12 @@ const wait = (ms: number, signal: AbortSignal) =>
 
 /** Failures of the network that are worth trying again, with a pause that grows. After this many the page says so and offers a button. */
 const NETWORK_TRIES = 3;
+
+/** The pauses before the tries after an `unavailable` end: about a minute in all, which spans a restart of the panel. */
+const DRAIN_WAITS_MS = [2000, 4000, 8000, 16000, 30000] as const;
+
+/** What a server that is away for a moment answers, itself or through the proxy in front of it. */
+const isAway = (error: unknown) => !isApiError(error) || error.status === 502 || error.status === 503 || error.status === 504;
 
 export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "filters" | "q">}) {
   const {enabled, scope} = options;
@@ -85,6 +96,25 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
       // change or a reauth of the person in another tab rotates the cookie, the server cuts the stream held by the old one, and the
       // browser already carries the new one. A session that is really gone answers session_expired to that second open (C12-r2-4).
       let reopenedForSession = false;
+      // How many of the tries after an `unavailable` end have been taken; a stream that delivers starts the count again.
+      let drained = 0;
+      const alive = () => {
+        failures = 0;
+        drained = 0;
+        reopenedForSession = false;
+      };
+      // A stream opens again by itself only while a person is at the page.
+      const forPerson = async () => {
+        if (isUserPresent()) return;
+        setAway(true);
+        await waitForPresence(signal);
+        if (!signal.aborted) setAway(false);
+      };
+      const drainPause = async () => {
+        dispatch({type: "status", key, status: "connecting"});
+        await wait(DRAIN_WAITS_MS[drained++]!, signal);
+        if (!signal.aborted) await forPerson();
+      };
       while (!signal.aborted) {
         try {
           const lastEventId = position.current?.key === key ? position.current.id : undefined;
@@ -93,14 +123,12 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
             {lastEventId, signal},
             {
               onRows: (rows, id) => {
-                failures = 0;
-                reopenedForSession = false;
+                alive();
                 if (id) position.current = {key, id};
                 dispatch({type: "rows", key, rows});
               },
               onTick: (id) => {
-                failures = 0;
-                reopenedForSession = false;
+                alive();
                 if (id) position.current = {key, id};
                 dispatch({type: "status", key, status: "live"});
               },
@@ -112,22 +140,27 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
             await wait(500, signal);
             continue;
           }
+          if (ended === "unavailable" && drained < DRAIN_WAITS_MS.length) {
+            await drainPause();
+            continue;
+          }
           if (ended === "session" || ended === "unavailable") {
             dispatch({type: "status", key, status: ended});
             return;
           }
           // `lifetime` (30 minutes) or a body that ended with no word: open it again from where it stopped, once a person is at the page.
-          if (!isUserPresent()) {
-            setAway(true);
-            await waitForPresence(signal);
-            if (signal.aborted) return;
-            setAway(false);
-          }
+          await forPerson();
+          if (signal.aborted) return;
           await wait(500, signal);
         } catch (error) {
           if (signal.aborted) return;
           if (hasCode(error, "realtime_limit")) return dispatch({type: "status", key, status: "limit", error});
           if (hasCode(error, "session_expired")) return dispatch({type: "status", key, status: "session", error});
+          // Inside the tries of a restart, a server that is still away costs one of them.
+          if (drained > 0 && drained < DRAIN_WAITS_MS.length && isAway(error)) {
+            await drainPause();
+            continue;
+          }
           if (hasCode(error, "analytics_unavailable")) return dispatch({type: "status", key, status: "unavailable", error});
           const network = !isApiError(error) || error.status === 503;
           failures += 1;
@@ -153,6 +186,8 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
     rows: view.rows,
     error: view.error,
     isPaused: paused || away,
+    /** Drops the rows on show, after a Clear. The position stays, so the stream goes on with what comes next. */
+    clear: useCallback(() => dispatch({type: "clear", key}), [key]),
     pause: useCallback(() => setPaused(true), []),
     resume: useCallback(() => setPaused(false), []),
     /** Tries again after a stop that is not the person's (an error, an ended session, a full quota). */

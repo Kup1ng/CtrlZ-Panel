@@ -105,6 +105,7 @@ func judgeLab(dir string, secrets []string) []string {
 	}
 	add(judgeInstall(d.rows(fileInstall), d.rows(fileRepeat)))
 	add(judgeIPv6(d.rows(fileIPv6)))
+	add(judgeEnrolIP(d.rows(fileEnrolIP)))
 	add(judgeL13(d.rows(fileL13), d.read(fileL13Flood)))
 	want := m["EXPECT_ANSWER"]
 	if want == "" {

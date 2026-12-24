@@ -9,16 +9,22 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
+// noteNoImporter is the note of a held class whose file is staged and was never read, because the worker had no importer for its kind. It is
+// named apart from the other held notes because no person's decision answers it (heldForAPerson).
+const noteNoImporter = "no_importer"
+
 // afterImport is item 5 of p6-ops 6.2: what happens to a file that was read. A refused file is recorded against its class. A staged file
 // of a data kind goes to the kind's importer at once; any other kind stays staged, which makes it available to nodes and installs nothing.
 // It returns the code the file ended with ("" for success, held included) so the upload rows can be answered. done says the file's
 // outcome is written although err is errLeaseLost: an importer that finished while the beat was cancelling it (O3b-r6-1). The caller then
 // closes the file as usual and ends the pass.
-func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origin) (code Code, done bool, err error) {
+//
+// sum is the SHA-256 the file is named by in the inbox, for the log lines.
+func (e *Engine) afterImport(ctx context.Context, res importResult, sum []byte, origin Origin) (code Code, done bool, err error) {
 	if res.code != "" {
-		// The origin says how the file arrived (upload, cli or mirror): with no class and no alert for a forged file, it is what an operator has
-		// to go on. The file name (its hash) is not logged: logattr takes no plain text, and the hash is no more than what the inbox held.
-		e.log.Warn("bundle refused", logattr.Enum("code", res.code), logattr.Enum("origin", origin))
+		// With no class and no alert for a forged file, the line is what an operator has to go on: which file (the hash of a signed bundle
+		// is no secret) and how it arrived (upload, cli or mirror).
+		e.log.Warn("bundle refused", logattr.SHA256("sha256", sum), logattr.Enum("code", res.code), logattr.Enum("origin", origin))
 		// A file the scheduler fetched is recorded by the scheduler, once, with its backoff: recording here too would count one failure twice.
 		if res.class != "" && origin != OriginMirror {
 			return res.code, false, e.record(ctx, res.class, outcome{code: res.code})
@@ -37,7 +43,7 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	imp, ok := e.importer[res.kind]
 	if !ok {
 		// CAT's importer is not registered in this build: the files wait staged and the class says why.
-		return "", false, e.record(ctx, res.class, outcome{held: "no_importer", staged: version})
+		return "", false, e.record(ctx, res.class, outcome{held: noteNoImporter, staged: version})
 	}
 	br, err := openRoot(e.cfg.BundlesDir)
 	if err != nil {
@@ -67,7 +73,9 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		// The file's row says failed and the class row counts the failure in one transaction: a write that fails between them would leave
 		// a failed row the next pass takes for "the same file again", and the class would never hear of it (O3b-r1-2). A mirror file has no
 		// class row to write: the scheduler records its failure, once, with its backoff.
-		if err := e.failAndRecord(ctx, spec, kn, version, o, origin != OriginMirror); err != nil {
+		// Closed before the directory is removed under it.
+		_ = sub.Close()
+		if err := e.failAndRecord(ctx, spec, res.kind, version, sum, o, origin != OriginMirror); err != nil {
 			// A lost lease stays on the error: the pass ends there whatever the store says now (O3b-r1-4).
 			return "", false, errors.Join(err, lostErr(lost))
 		}
@@ -150,18 +158,28 @@ func (e *Engine) activateAndRecord(ctx context.Context, spec Spec, kn string, ve
 
 // failAndRecord marks the file's own row failed and, when record is set, writes the class row in the same transaction. A row the store no
 // longer has is no reason to keep the class row from the importer's answer.
-func (e *Engine) failAndRecord(ctx context.Context, spec Spec, kn string, version int64, o outcome, record bool) error {
+//
+// Once that is written the version's directory goes: the inbox file is removed, the same file offered again changes nothing and no request can
+// activate a failed row, so nothing would read it before retention did. Not when the write fails, since the row stays staged and the file that
+// comes again is not placed again for a staged row. Not for a row that was in use, either.
+func (e *Engine) failAndRecord(ctx context.Context, spec Spec, kind Kind, version int64, sum []byte, o outcome, record bool) error {
 	now := e.now()
-	e.log.Warn("import failed", logattr.Enum("code", o.code))
+	kn := KindName(kind)
+	e.log.Warn("import failed", logattr.SHA256("sha256", sum), logattr.Enum("code", o.code))
+	unused := false
 	err := e.db.Do(ctx, func(tx Tx) error {
+		unused = false // a retried transaction starts again
 		if version > 0 {
 			b, err := tx.BundleGet(kn, version)
 			switch {
 			case err == nil:
+				unused = b.State == "staged" || b.State == "failed"
 				if _, err := tx.BundleSetState(b.ID, "failed", nil, string(o.code)); err != nil {
 					return err
 				}
-			case !errors.Is(err, store.ErrNotFound):
+			case errors.Is(err, store.ErrNotFound):
+				unused = true
+			default:
 				return blinkRead(err)
 			}
 		}
@@ -173,7 +191,20 @@ func (e *Engine) failAndRecord(ctx context.Context, spec Spec, kn string, versio
 	if err == nil && record {
 		e.noteStreak(spec.Class, o, now)
 	}
+	if err == nil && unused {
+		e.removeVersion(kind, uint64(version))
+	}
 	return err
+}
+
+// removeVersion deletes a version's directory, as far as it can: one that stays has a failed row or none, and retention or the start removes it.
+func (e *Engine) removeVersion(kind Kind, version uint64) {
+	br, err := openRoot(e.cfg.BundlesDir)
+	if err != nil {
+		return
+	}
+	defer br.Close()
+	removeAll(br, versionDir(kind, version))
 }
 
 // resultOutcome says what the class row should record for what an importer answered. A failure of a file is written by failAndRecord
@@ -218,10 +249,7 @@ func (e *Engine) undoStage(ctx context.Context, res importResult, cause error) e
 		return err
 	})
 	if err == nil && gone {
-		if br, oerr := openRoot(e.cfg.BundlesDir); oerr == nil {
-			removeAll(br, versionDir(res.kind, res.m.Version))
-			_ = br.Close()
-		}
+		e.removeVersion(res.kind, res.m.Version)
 	}
 	return errors.Join(cause, err)
 }

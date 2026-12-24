@@ -143,13 +143,17 @@
         "title": "Part of your account was restored from a backup",
         "text": "Support restored some of your settings from an earlier point. Any device Endpoint that came back is turned off and has a new address and token: turn it on and set your devices up again. If you did not ask for this, contact support."
       },
+      "apple_profile_stale": {
+        "title": "Download your Apple profile again",
+        "text": "The DNS server addresses changed, and an Apple profile you downloaded holds the old ones. In Endpoints, open each Endpoint marked “Download needed again”, make the profile again and install it on the device."
+      },
       "pair_changed": {
         "title": "The DNS server addresses changed",
         "text": "Devices and routers that use plain DNS must now use {primary} and {fallback}. Update each one that still has the old addresses."
       },
       "domain_changed": {
         "title": "The service domain changed",
-        "text": "{reinstall, select, yes {The service domain is now {zone}. If you installed our certificate authority on a device, remove the old one and install the new one from the setup page.} other {The service domain is now {zone}. New setup links and files use it from now on.}}"
+        "text": "{reinstall, select, yes {The service domain is now {zone}. If you installed our certificate authority on a device, remove the old one and install the new one from the setup page. If an Endpoint is marked “Download needed again”, make its Apple profile again and install it.} other {The service domain is now {zone}. New setup links and files use it from now on. If an Endpoint is marked “Download needed again”, make its Apple profile again and install it.}}"
       },
       "authorized_review": {
         "title": "Review your authorized addresses",
@@ -190,6 +194,14 @@
       "claim_suspended": {
         "title": "An address was suspended",
         "text": "Support suspended the address {cidr}, so it no longer filters your devices on that network. {free_dns, select, yes {Devices on that network can still use the free DNS addresses, without filtering.} other {Devices on that network get no answer from us.}} Contact support."
+      },
+      "claim_range_deleted": {
+        "title": "An address range was removed",
+        "text": "Support removed the address range {cidr} from your account. To filter a network in it again, open your Endpoint's link from that network, or ask support."
+      },
+      "claim_range_released": {
+        "title": "A linked address was released",
+        "text": "{cidr} was released on {when}: your account was being deleted, and an address in it was given to another Endpoint. To filter that network again, open your Endpoint's link from it, or ask support."
       },
       "claim_lifted": {
         "title": "An address suspension was lifted",

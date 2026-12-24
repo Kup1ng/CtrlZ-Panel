@@ -128,6 +128,7 @@ type cleanupStubHost struct {
 }
 
 func (h cleanupStubHost) DataDir() string { return h.data }
+func (h cleanupStubHost) WorkDir() string { return filepath.Join(filepath.Dir(h.data), "work") }
 
 // `restore cleanup` removes the old data volume of a finished restore and says so, and leaves an open one alone.
 func TestRestoreCleanupCommand(t *testing.T) {

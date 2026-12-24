@@ -89,13 +89,15 @@ func PanelKinds() []signv1.Kind {
 	}
 }
 
-// RequiredUnits are the files of P6 under host/units/ (9.1), each by its path below /etc/systemd/system/. The
-// build fails when one is missing, so a release that cannot start itself at boot or renew its certificates is
-// not made.
+// RequiredUnits are the files under host/units/ (p6-ops 9.1, and the backup timers of p7-admin-ops 9.1), each by its path below
+// /etc/systemd/system/. The build fails when one is missing, so a release that cannot start itself at boot, renew its certificates
+// or back itself up is not made.
 func RequiredUnits() []string {
 	return []string{
 		"ctrlz-panel.service", "ctrlz-cert-apply.service", "ctrlz-cert-apply.timer",
 		"ctrlz-firewall.service", "ctrlz-firewall.timer", "ctrlz-firewall.path", "ctrlz-firewall-boot.service",
+		"ctrlz-backup-wal.service", "ctrlz-backup-wal.timer", "ctrlz-backup-base.service", "ctrlz-backup-base.timer",
+		"ctrlz-backup-clickhouse.service", "ctrlz-backup-clickhouse.timer", "ctrlz-backup-nightly.service", "ctrlz-backup-nightly.timer",
 		"docker.service.d/ctrlz-firewall.conf",
 	}
 }

@@ -29,6 +29,10 @@
     "soft_disabled": "Soft disabled",
     "hard_disabled": "Hard disabled"
   },
+  "appleStale": {
+    "label": "Download needed again",
+    "aria": "Download needed again for Endpoint {name}"
+  },
   "lastQuery": "Last query {when}",
   "noQuery": "No query yet",
   "list": {
@@ -483,7 +487,7 @@
       "failing": "Check failing",
       "deleteAria": "Delete host {name}",
       "deleteTitle": "Delete {name}?",
-      "deleteText": "The addresses that came from this host are removed from the Authorized IPs too.",
+      "deleteText": "The addresses that came from this host are removed from the Authorized IPs too, except one that another host of this Endpoint also resolves to.",
       "deleteSubmit": "Delete",
       "deleted": "Host deleted."
     },

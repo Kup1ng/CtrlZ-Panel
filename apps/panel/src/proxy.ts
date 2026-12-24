@@ -21,5 +21,5 @@ export default createProxy({
 // public/ or root metadata file (a test requests every one, and fails on a name that matches no
 // file). A dotted path such as /fa/profiles/x.y still runs the proxy.
 export const config = {
-  matcher: ["/((?!logo\\.png$|icon\\.png$).*)"],
+  matcher: ["/((?!logo\\.png$|icon\\.png$|ctrlz-linux\\.sh$).*)"],
 };

@@ -230,13 +230,16 @@ func (e *Env) SecretsRun(ctx context.Context, force bool) (SecretsReport, error)
 			n++
 			obj = setName(catalog.KindSecrets, now, n)
 		}
-		res, err := e.putStream("secrets/"+obj, rc, func(sw io.Writer) error { return writeSecretsTar(sw, files, release, now) })
+		res, err := e.stageStream("secrets/"+obj, rc, func(sw io.Writer) error { return writeSecretsTar(sw, files, release, now) })
 		if err != nil {
 			return err
 		}
+		defer res.discard()
 		sys, err := e.sysID(ctx, tx)
 		if err != nil {
-			_ = tx.Root().Remove("secrets/" + obj) // no line: not an object
+			return err
+		}
+		if err := res.publish(); err != nil {
 			return err
 		}
 		// A failed Append keeps the object when its line reached the disk (appendOrDrop, P7B64-r1-1).

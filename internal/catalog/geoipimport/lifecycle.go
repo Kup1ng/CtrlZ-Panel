@@ -224,6 +224,16 @@ func (im *Importer) Maintain(ctx context.Context) error {
 	return err
 }
 
+// Waits says whether a month is held for a person now. The worker asks before it takes a held note off the class row of the engine: the
+// publish of an accepted month can be repaired while the next one already waits.
+func (im *Importer) Waits(ctx context.Context) (bool, error) {
+	snap, err := im.load(ctx)
+	if err != nil {
+		return false, err
+	}
+	return snap.byState("held") != nil, nil
+}
+
 // MaintainPublished is Maintain that also says whether it published a bundle and which version. The worker needs it because the repair of a
 // publish an admin's accept could not finish happens here and nowhere else, and the class row of the engine (which that failure marked) can
 // only be cleared by someone who knows the repair worked (GEOW-r4-1).

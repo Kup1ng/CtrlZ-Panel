@@ -5,20 +5,27 @@
 // cleared by both; this registry is the same promise for the stores that are not in it. Every end of a session calls `runSessionEnd` next to
 // its `queryClient.clear()`, so a store that registers here cannot be forgotten by one path.
 
-const handlers = new Set<() => void>();
+/**
+ * `"cover"` is the idle cover, which unmounts a tab's page. It need not end the session: the panel's cover logs nothing out, and other
+ * tabs may be in use. So a store that all tabs share (localStorage) is not wiped for it; a store of this tab's memory is dropped as at
+ * any end. No argument is a real end: logout, a new identity, cookies expired.
+ */
+export type SessionEndReason = "cover";
+
+const handlers = new Set<(reason?: SessionEndReason) => void>();
 
 /** Registers what to forget when a session ends. Returns what unregisters it. */
-export function onSessionEnd(handler: () => void): () => void {
+export function onSessionEnd(handler: (reason?: SessionEndReason) => void): () => void {
   handlers.add(handler);
   return () => void handlers.delete(handler);
 }
 
 /** The session of this tab is over (logout, a new identity, cookies expired, idle cover): drop what belonged to it. */
-export function runSessionEnd(): void {
+export function runSessionEnd(reason?: SessionEndReason): void {
   epoch++;
   for (const handler of [...handlers]) {
     try {
-      handler();
+      handler(reason);
     } catch {
       // One store failing to reset must not leave the others (or the logout that called this) half done.
     }

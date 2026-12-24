@@ -7,6 +7,7 @@ import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, Chip} from "@heroui/react";
 import {useTranslations} from "next-intl";
 
+import {WRAPPING_BUTTON} from "../../controls/wrappingButton.ts";
 import {Tech} from "../../data/Tech.tsx";
 import {TechCopyRow} from "../../data/TechCopyRow.tsx";
 import {Facts, NodeCard} from "../nodes/NodeCard.tsx";
@@ -126,7 +127,7 @@ export function SecurityTab({view, onAsk}: {view: TenantView; onAsk: (ask: Ask) 
             {t("tenant.actions.reset")}
           </Button>
           {can.reissue ? (
-            <Button variant="secondary" onPress={() => onAsk({kind: "reissue"})} data-testid="tenant-reissue">
+            <Button variant="secondary" className={WRAPPING_BUTTON} onPress={() => onAsk({kind: "reissue"})} data-testid="tenant-reissue">
               {t("tenant.actions.reissue")}
             </Button>
           ) : null}

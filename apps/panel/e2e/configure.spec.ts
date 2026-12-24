@@ -1,8 +1,12 @@
+import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import path from "node:path";
 
 import type {Page} from "@playwright/test";
 import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
+import {resolverViewFixture} from "@ctrlz/api-client/testing/screenFixtures.ts";
+import type {ScriptText} from "@ctrlz/ui/setup/guide.ts";
+import {LINUX_SCRIPT_SHA256} from "@ctrlz/ui/setup/linuxScript.generated.ts";
 import {PLATFORMS} from "@ctrlz/ui/setup/platforms.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
@@ -18,12 +22,20 @@ import {setupText} from "./setup-support.ts";
 
 test.use({viewport: {width: 1280, height: 900}});
 
-type Step = {title: string; text: string; show?: string[]; link?: string; verify?: boolean};
+type Step = {title: string; text: string; show?: string[]; link?: string; verify?: boolean; when?: string};
 type Version = {id: string; name: string; steps: Step[]};
-const guide = (lang: Lang, id: string): {versions: Version[]} =>
-  JSON.parse(readFileSync(path.join(__dirname, "../../../packages/ui/src/setup/content", lang, `${id}.json`), "utf8")) as {versions: Version[]};
+const guide = (lang: Lang, id: string): {versions: Version[]; script?: ScriptText} =>
+  JSON.parse(readFileSync(path.join(__dirname, "../../../packages/ui/src/setup/content", lang, `${id}.json`), "utf8")) as {versions: Version[]; script?: ScriptText};
 
 const dialog = (page: Page) => page.getByRole("dialog");
+
+/** Chooses in the picker at the top of the open dialog. The field is left first: a list opens when the field takes the focus. */
+const chooseClient = async (page: Page, label: string, option: string) => {
+  const field = dialog(page).getByRole("combobox", {name: label});
+  await field.blur();
+  await field.click();
+  await page.getByRole("option", {name: option, exact: true}).click();
+};
 
 for (const {lang, dir} of LANGS) {
   test.describe(`${lang} (${dir})`, () => {
@@ -39,7 +51,7 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog(page).getByTestId("resolver-sections")).toBeVisible();
     });
 
-    test("T-243: Manual Setup lists the fourteen platforms, Automatic Setup only those that have one", async ({page, context, baseURL}) => {
+    test("T-243: Manual and Automatic Setup list the fourteen platforms, each of which has an automatic way", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(configurePath(lang));
       await dialog(page).getByText(s("configure.entries.manual.title"), {exact: true}).click();
@@ -48,9 +60,8 @@ for (const {lang, dir} of LANGS) {
       for (const p of PLATFORMS) await expect(list.locator(`[data-platform="${p.id}"]`)).toHaveText(platformName(lang, p.id));
       await dialog(page).getByTestId("configure-back").click();
       await dialog(page).getByText(s("configure.entries.automatic.title"), {exact: true}).click();
-      await expect(list.locator('[data-platform="linux"]')).toHaveCount(0);
-      await expect(list.locator('[data-platform="windows"]')).toHaveCount(1);
-      await expect(list.locator("[data-platform]")).toHaveCount(13);
+      await expect(list.locator('[data-platform="linux"]')).toHaveCount(1);
+      await expect(list.locator("[data-platform]")).toHaveCount(14);
     });
 
     test("T-242: picking a platform in Manual Setup opens its first step, with the platform and step in the address", async ({page, context, baseURL}) => {
@@ -78,15 +89,17 @@ for (const {lang, dir} of LANGS) {
               await expect(wizard.getByText(version.steps[0]!.title, {exact: false}).first()).toBeVisible({timeout: 2_000});
             }).toPass();
           }
-          for (const [index, step] of version.steps.entries()) {
+          // The mock's view has a public certificate, so a step for a private root is not shown.
+          const steps = version.steps.filter((step) => !step.when);
+          for (const [index, step] of steps.entries()) {
             await expect(wizard, `${platform.id} ${version.id} step ${index + 1}`).toHaveAttribute("data-step", String(index + 1));
             await expect(wizard.getByText(step.title, {exact: false}).first()).toBeVisible();
             await expect(wizard.getByText(step.text, {exact: true})).toBeVisible();
-            if (index < version.steps.length - 1) await wizard.getByRole("button", {name: s("wizard.next")}).click();
+            if (index < steps.length - 1) await wizard.getByRole("button", {name: s("wizard.next")}).click();
           }
           // The last step offers Done, and the dots name every step.
           await expect(wizard.getByRole("button", {name: commonText(lang, "done")})).toBeVisible();
-          await expect(wizard.getByRole("list", {name: s("wizard.steps")}).getByRole("listitem")).toHaveCount(version.steps.length);
+          await expect(wizard.getByRole("list", {name: s("wizard.steps")}).getByRole("listitem")).toHaveCount(steps.length);
         }
       });
     }
@@ -218,10 +231,109 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog(page).getByTestId("windows-other-dns")).toHaveCount(0);
     });
 
-    test("T-241: a platform with no automatic setup goes straight to its steps and says why", async ({page, context, baseURL}) => {
-      await openProfiles(context, baseURL);
-      await page.goto(configurePath(lang, ENDPOINT.home, "linux"));
-      await expect(dialog(page).getByText(s("configure.noAutomatic"))).toBeVisible();
+    // ---- Automatic Setup of Linux: the client script (p6-ops 9.9, T-367) ----
+
+    for (const [width, height] of [[360, 740], [1280, 900]] as const) {
+      test.describe(`the Linux script at ${width} px`, () => {
+        test.use({viewport: {width, height}});
+        const words = guide(lang, "linux").script!;
+        const code = (page: Page) => dialog(page).getByTestId("linux-code");
+        const row = (page: Page, label: string) => dialog(page).getByTestId("linux-script").locator(".tech-copy-row").filter({hasText: label}).locator("bdi");
+        const generators = (mock: Awaited<ReturnType<typeof openProfiles>>) => mock.calls.filter((c) => c.path.endsWith("/generators")).map((c) => c.query.get("generator"));
+        const decode = (text: string) => JSON.parse(Buffer.from(text.trim(), "base64url").toString("utf8")) as Record<string, unknown>;
+        // Nothing may make the dialog scroll sideways: the commands and the file paths are long and have few places to break.
+        const fits = (page: Page) =>
+          dialog(page).getByTestId("linux-script").evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= window.innerWidth + 1 && el.getBoundingClientRect().left >= -1);
+
+        test("T-367: the download from this panel with its hash, the run command, what changes, status and removal", async ({page, context, baseURL}) => {
+          await openProfiles(context, baseURL);
+          await page.goto(configurePath(lang, ENDPOINT.home, "linux"));
+          const script = dialog(page).getByTestId("linux-script");
+          await expect(script).toBeVisible();
+          await expect(dialog(page).getByTestId("automatic")).toContainText(words.intro);
+          const download = script.getByRole("group", {name: words.download.label});
+          await expect(download).toContainText(`curl -fsSLO ${new URL(page.url()).origin}/ctrlz-linux.sh`);
+          await expect(download).toContainText(LINUX_SCRIPT_SHA256);
+          await expect(download).toContainText("sha256sum -c -");
+          // For a panel whose certificate curl and wget refuse: the same file, saved by the browser.
+          const link = script.getByRole("link", {name: words.download.link});
+          await expect(link).toHaveAttribute("href", "/ctrlz-linux.sh");
+          await expect(link).toHaveAttribute("download", "ctrlz-linux.sh");
+          await expect(script).toContainText(words.download.certificate);
+          // The mock's zone has a public certificate: no --trust-ca, and the words say when it would be needed.
+          await expect(row(page, words.run.label)).toHaveText("sudo sh ctrlz-linux.sh install");
+          await expect(script.getByTestId("linux-trust-ca")).toHaveText(words.run.publicCa);
+          await expect(row(page, words.status.statusLabel)).toHaveText("sudo sh ctrlz-linux.sh status");
+          await expect(row(page, words.status.removeLabel)).toHaveText("sudo sh ctrlz-linux.sh uninstall");
+          const changes = script.getByTestId("linux-changes");
+          await expect(changes.getByRole("listitem")).toHaveCount(words.changes.items.length);
+          await expect(changes).toContainText("/etc/systemd/resolved.conf.d/zz-ctrlz.conf");
+          await expect(changes).not.toContainText("/etc/ctrlz");
+          expect(await fits(page)).toBe(true);
+          // The manual steps stay, behind the same button as for every platform.
+          await dialog(page).getByRole("button", {name: s("configure.startGuide")}).click();
+          await expect(page).toHaveURL(/step=1/);
+          await expect(dialog(page).getByTestId("wizard")).toBeVisible();
+        });
+
+        // Catches: the code fetched or drawn before it is asked for, a code of the other mode left on screen after the choice changes, the
+        // token in the DoT code, and a code that is copied as plain text.
+        test("T-367: the setup code is asked for only when shown, per connection type, as a secret, and hides again", async ({page, context, baseURL}) => {
+          const mock = await openProfiles(context, baseURL);
+          await page.goto(configurePath(lang, ENDPOINT.home, "linux"));
+          await expect(code(page).getByRole("button", {name: words.code.show})).toBeVisible();
+          await expect(code(page).getByTestId("copy-block")).toHaveCount(0);
+          expect(generators(mock)).toEqual([]);
+
+          await code(page).getByRole("button", {name: words.code.show}).click();
+          const dot = code(page).getByRole("group", {name: s("generators.linux-dot")});
+          await expect(dot).toHaveAttribute("data-one-time-secret", "");
+          await expect(code(page).getByRole("button", {name: copyName(lang, s("generators.linux-dot"))})).toBeVisible();
+          await expect(code(page).getByTestId("copy-note")).toHaveText(s("copyNote"));
+          expect(decode(await dot.innerText())).not.toHaveProperty("doh_path");
+          expect(generators(mock)).toEqual(["linux-dot"]);
+          expect(await fits(page)).toBe(true);
+
+          await dialog(page).getByTestId("linux-script").getByRole("radio", {name: s("resolvers.protocols.doh")}).click();
+          await expect(row(page, words.run.label)).toHaveText("sudo sh ctrlz-linux.sh install --doh");
+          await expect(dialog(page).getByTestId("linux-changes")).toContainText("/etc/ctrlz");
+          // The warning follows the choice. It stands beside the button, not inside linux-code.
+          await expect(dialog(page).getByTestId("linux-script")).toContainText(words.code.secretDoh);
+          await expect(dialog(page).getByTestId("linux-script")).not.toContainText(words.code.secretDot);
+          await expect(code(page).getByTestId("copy-block")).toHaveCount(0);
+          expect(generators(mock)).toEqual(["linux-dot"]);
+
+          await code(page).getByRole("button", {name: words.code.show}).click();
+          const doh = code(page).getByRole("group", {name: s("generators.linux-doh")});
+          await expect(doh).toBeVisible();
+          expect(decode(await doh.innerText()).doh_path).toBe("/TOKEN_TOKEN_TOKEN");
+          expect(generators(mock)).toEqual(["linux-dot", "linux-doh"]);
+          expect(await fits(page)).toBe(true);
+
+          await code(page).getByRole("button", {name: words.code.hide}).click();
+          await expect(code(page).getByTestId("copy-block")).toHaveCount(0);
+        });
+
+        test("T-367: a zone with a private root adds --trust-ca and says what it does", async ({page, context, baseURL}) => {
+          const mock = await openProfiles(context, baseURL);
+          mock.screens.resolver = resolverViewFixture({private_root: true});
+          await page.goto(configurePath(lang, ENDPOINT.home, "linux"));
+          await expect(row(page, words.run.label)).toHaveText("sudo sh ctrlz-linux.sh install --trust-ca");
+          await expect(dialog(page).getByTestId("linux-trust-ca")).toHaveText(words.run.privateCa);
+          await expect(dialog(page).getByTestId("linux-changes")).toContainText(words.changes.trustCa.text);
+        });
+      });
+    }
+
+    // The script is a public file of the panel, asked for with no cookie at all: the computer that downloads it has no session. Catches: the
+    // path left out of the proxy's matcher (a redirect or a page), and a served file that is not the one whose hash the page gives.
+    test("T-367: /ctrlz-linux.sh is served without a session, with the hash the page gives", async ({playwright, baseURL}) => {
+      const anonymous = await playwright.request.newContext({baseURL: baseURL!, ignoreHTTPSErrors: true});
+      const response = await anonymous.get("/ctrlz-linux.sh", {maxRedirects: 0});
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"] ?? "").not.toContain("text/html");
+      expect(createHash("sha256").update(await response.body()).digest("hex")).toBe(LINUX_SCRIPT_SHA256);
+      await anonymous.dispose();
     });
 
     test("a deployment with no zone shows the not-ready state in the wizard too", async ({page, context, baseURL}) => {
@@ -246,6 +358,28 @@ for (const {lang, dir} of LANGS) {
         const builder = dialog(page).getByTestId("apple-builder");
         await expect(builder.getByTestId("apple-unsigned")).toContainText(s("apple.unsignedTitle"));
         await expect(builder.getByTestId("apple-result")).toHaveCount(0);
+      });
+
+      // T-402: a profile that installs a root certificate says so before it is made, with the iOS trust path, and the wizard has the step.
+      // Catches: the view's flag not handed to the builder; the warning or the step shown under a public certificate, or left out under a private one.
+      test("a private root is said before the profile is made, and the iOS steps switch its trust on", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL);
+        await page.goto(configurePath(lang, ENDPOINT.home, "ios"));
+        const builder = dialog(page).getByTestId("apple-builder");
+        await expect(builder.getByTestId("apple-unsigned")).toBeVisible();
+        await expect(builder.getByTestId("apple-root")).toHaveCount(0);
+
+        mock.screens.resolver = {...mock.screens.resolver, private_root: true};
+        await page.goto(configurePath(lang, ENDPOINT.home, "ios"));
+        const root = builder.getByTestId("apple-root");
+        await expect(root).toContainText(s("apple.rootTitle"));
+        await expect(root).toContainText("Certificate Trust Settings");
+        await expect(root).toContainText("Ctrl Z zone CA");
+        await expect(builder.getByTestId("apple-result")).toHaveCount(0);
+
+        const trust = guide(lang, "ios").versions[0]!.steps.findIndex((step) => step.when === "private_root") + 1;
+        await page.goto(configurePath(lang, ENDPOINT.home, "ios", trust));
+        await expect(dialog(page).getByTestId("wizard")).toContainText("Certificate Trust Settings");
       });
 
       test("T-248: an Endpoint whose resolver changed after a download says the profile must be downloaded again", async ({page, context, baseURL}) => {
@@ -310,6 +444,40 @@ for (const {lang, dir} of LANGS) {
         await expect(builder.getByRole("button", {name: s("apple.create")})).toBeVisible();
       });
 
+      // Mutations: no button beside the link (a spent link has no replacement), the expiry timer dropped (the dead QR stays).
+      test("a profile link can be made again, and one that has ended leaves the screen", async ({page, context, baseURL}) => {
+        await openProfiles(context, baseURL);
+        await page.clock.install();
+        await page.goto(configurePath(lang, ENDPOINT.home, "ios"));
+        const builder = dialog(page).getByTestId("apple-builder");
+        await builder.getByRole("button", {name: s("apple.create")}).click();
+        await builder.getByRole("button", {name: s("apple.another")}).click();
+        await expect(builder.getByTestId("apple-result")).toHaveCount(0);
+        await builder.getByRole("button", {name: s("apple.create")}).click();
+        await expect(builder.getByTestId("apple-result")).toBeVisible();
+        await page.clock.fastForward("16:00");
+        await expect(builder.getByTestId("apple-result")).toHaveCount(0);
+        await expect(builder.getByTestId("apple-ended")).toHaveText(s("apple.ended"));
+        await expect(builder.getByRole("button", {name: s("apple.create")})).toBeVisible();
+      });
+
+      // The device's clock is 14.5 minutes ahead of the server's. Mutation: the screen ends the link at `expires_at` by the device's clock
+      // (the link would leave after half a minute, and so would every new one).
+      test("a profile link stays its whole life on a device whose clock is ahead", async ({page, context, baseURL}) => {
+        await openProfiles(context, baseURL);
+        await page.clock.install({time: Date.now() + 14.5 * 60_000});
+        await page.goto(configurePath(lang, ENDPOINT.home, "ios"));
+        const builder = dialog(page).getByTestId("apple-builder");
+        await builder.getByRole("button", {name: s("apple.create")}).click();
+        await expect(builder.getByTestId("apple-result")).toBeVisible();
+        await page.clock.fastForward("05:00");
+        await expect(builder.getByTestId("apple-result")).toBeVisible();
+        await expect(builder.getByTestId("apple-ended")).toHaveCount(0);
+        await page.clock.fastForward("11:00");
+        await expect(builder.getByTestId("apple-result")).toHaveCount(0);
+        await expect(builder.getByTestId("apple-ended")).toHaveText(s("apple.ended"));
+      });
+
       test("a name over 32 bytes is refused before any request, with the reason", async ({page, context, baseURL}) => {
         await openProfiles(context, baseURL);
         await page.goto(configurePath(lang, ENDPOINT.home, "ios"));
@@ -369,7 +537,7 @@ for (const {lang, dir} of LANGS) {
         await panel.getByRole("button", {name: s("link.create")}).click();
         const result = panel.getByTestId("share-link-result");
         await expect(result).toBeVisible();
-        await expect(panel.getByRole("combobox", {name: s("link.client")})).toBeDisabled();
+        await expect(dialog(page).getByRole("combobox", {name: s("client.label")})).toBeDisabled();
         await expect(panel.getByRole("radio", {name: s("link.ttl.168")})).toBeDisabled();
         await expect(result.getByTestId("copy-note")).toHaveText(s("copyNote"));
         await expect(result).toContainText("/s/");
@@ -382,15 +550,19 @@ for (const {lang, dir} of LANGS) {
         await expect(panel.getByRole("radio", {name: s("link.ttl.168")})).toBeEnabled();
       });
 
-      test("T-241: the lifetime and the client are chosen before the link is made", async ({page, context, baseURL}) => {
+      // T-402: the top picker is the only place that says whom the link is for, and the panel stays open while the view of that client loads.
+      // Catches: the panel given a picker of its own again (the title would name one client and the link carry another), and the open entry kept
+      // inside the flow, which the change of client unmounts (the person would be back on the four entries).
+      test("T-241: the client of the top picker and the lifetime are chosen before the link is made", async ({page, context, baseURL}) => {
         await openProfiles(context, baseURL, {clients: 20});
         await page.goto(configurePath(lang));
         await dialog(page).getByText(s("configure.entries.link.title"), {exact: true}).click();
         const panel = dialog(page).getByTestId("share-link-panel");
+        await chooseClient(page, s("client.label"), "device-2");
+        await expect(dialog(page).getByRole("heading", {name: /device-2/})).toBeVisible();
+        await expect(panel.getByRole("button", {name: s("link.create")})).toBeVisible();
+        await expect(panel.getByRole("combobox")).toHaveCount(0);
         await panel.getByRole("radio", {name: s("link.ttl.168")}).click();
-        const field = panel.getByRole("combobox", {name: s("link.client")});
-        await field.click();
-        await page.getByRole("option", {name: "device-2", exact: true}).click();
         const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/share-links"));
         await panel.getByRole("button", {name: s("link.create")}).click();
         expect((await posted).postDataJSON()).toEqual({client: "device-2", ttl_hours: 168});
@@ -460,6 +632,36 @@ for (const {lang, dir} of LANGS) {
         const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/apple-profile"));
         await dialog(page).getByTestId("apple-builder").getByRole("button", {name: s("apple.create")}).click();
         expect((await posted).postDataJSON()).toEqual({protocol: "doh", client: "device-3"});
+      });
+
+      // T-402: A, then the Endpoint itself, then A again on a builder that stays mounted (both views are cached by then). Catches: the builder keeping
+      // the client it first opened with, so the profile is another client's than the title and the picker name; and a picker of its own in Advanced.
+      test("the Apple profile follows the picker at the top when the client changes while the builder is open", async ({page, context, baseURL}) => {
+        await openProfiles(context, baseURL, {clients: 30});
+        await page.goto(configurePath(lang, ENDPOINT.home, "ios"));
+        const builder = dialog(page).getByTestId("apple-builder");
+        await expect(builder).toBeVisible();
+        await chooseClient(page, s("client.label"), "device-2");
+        await expect(dialog(page).getByRole("heading", {name: /device-2/})).toBeVisible();
+        await expect(builder).toBeVisible();
+        await builder.getByRole("button", {name: s("apple.advanced")}).click();
+        await expect(builder.getByRole("combobox")).toHaveCount(0);
+
+        await chooseClient(page, s("client.label"), s("client.self"));
+        await expect(dialog(page).getByRole("heading", {name: /device-2/})).toHaveCount(0);
+        const forSelf = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/apple-profile"));
+        await builder.getByRole("button", {name: s("apple.create")}).click();
+        expect((await forSelf).postDataJSON()).toEqual({protocol: "doh"});
+        await expect(builder.getByTestId("apple-result")).toBeVisible();
+
+        // The picker is held while a link is shown; a change of the form drops the link and frees it.
+        await builder.getByRole("radio", {name: s("resolvers.protocols.dot")}).click();
+        await expect(builder.getByTestId("apple-result")).toHaveCount(0);
+        await chooseClient(page, s("client.label"), "device-2");
+        await expect(dialog(page).getByRole("heading", {name: /device-2/})).toBeVisible();
+        const forClient = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/apple-profile"));
+        await builder.getByRole("button", {name: s("apple.create")}).click();
+        expect((await forClient).postDataJSON()).toEqual({protocol: "dot", client: "device-2"});
       });
 
       test("a client chosen at the top of Help me configure is asked for too, and Resolvers opened afresh starts on the Endpoint itself", async ({page, context, baseURL}) => {

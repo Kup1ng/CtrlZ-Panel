@@ -26,6 +26,10 @@
           "text": "Plain DNS is not encrypted. For encrypted DNS use Automatic Setup to build and install the Apple profile."
         },
         {
+          "title": "Install the profile",
+          "text": "If you use the Apple profile: after it downloads, open the file. macOS only stores it: open System Settings, find Profiles (under Privacy & Security, or Device Management under General, depending on the version), open the profile there and choose Install. Encrypted DNS is not on until then."
+        },
+        {
           "title": "Check the setup",
           "text": "A few seconds after saving, run this check to see that the device uses this Endpoint.",
           "verify": true
@@ -56,6 +60,10 @@
         {
           "title": "For encryption",
           "text": "Plain DNS is not encrypted. For encrypted DNS use Automatic Setup to build the Apple profile."
+        },
+        {
+          "title": "Install the profile",
+          "text": "If you use the Apple profile: after it downloads, open the file. macOS only stores it: open System Preferences, Profiles, select the profile and choose Install. Encrypted DNS is not on until then."
         },
         {
           "title": "Check the setup",

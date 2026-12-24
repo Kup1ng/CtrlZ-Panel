@@ -76,6 +76,12 @@ type fakeStore struct {
 	lossy    [][]uuid.UUID
 	lossyTn  []uuid.UUID
 	coverage int
+	// The cut Endpoints (cut_test.go): what was reported and closed, and the rows and the error the sweep is answered with.
+	cutReports []cutCall
+	cutClosed  []cutCall
+	cutRows    []store.HubCutRow
+	cutSweeps  []int // the closes done at each call that ends alerts
+	cutErr     error
 }
 
 func newFake() *fakeStore {

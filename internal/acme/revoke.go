@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 )
 
 // Revocation (5.5). The admin's route inserts certificate_revocations rows; this is the worker's half. It asks the CA to revoke
@@ -71,7 +72,11 @@ func (i *Issuer) processRevocations(ctx context.Context, st Settings) error {
 			pending[key] = true
 			continue
 		}
-		done, err := i.revokeAtCA(ctx, rv, row, accounts, now)
+		var done bool
+		if safego.Run(i.cfg.Log, unitPass, func() { done, err = i.revokeAtCA(ctx, rv, row, accounts, now) }) {
+			// Waits like a CA that did not answer, and does not stand in front of the revocations behind it.
+			done, err = false, errors.Join(errPanicked, i.retryRevocation(ctx, rv, now, CodeRefused))
+		}
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -82,7 +87,7 @@ func (i *Issuer) processRevocations(ctx context.Context, st Settings) error {
 	for k := range pending {
 		errs = append(errs, i.cfg.Store.Raise(ctx, "warning", AlertRevokePending, k, map[string]string{"key": k}))
 	}
-	for _, k := range []string{string(certcheck.Wildcard), "wildcard_prev", string(certcheck.Panel), string(certcheck.Admin)} {
+	for _, k := range alertKeys() {
 		if !pending[k] {
 			errs = append(errs, i.cfg.Store.Close(ctx, AlertRevokePending, k))
 		}
@@ -97,7 +102,7 @@ func revokeKey(r CertRow, d Domains) string {
 	if ch, err := certcheck.ParseChain([]byte(r.ChainPEM)); err == nil {
 		for _, z := range d.LiveZones {
 			if z != d.CurrentZone && certcheck.CoversZone(ch[0].DNSNames, z) {
-				return "wildcard_prev"
+				return keyWildcardPrev
 			}
 		}
 	}
@@ -123,7 +128,11 @@ func (i *Issuer) newerCovers(row CertRow, rows []CertRow, revoked map[uuid.UUID]
 			scopes = append(scopes, certcheck.Scope{Zones: []string{z}})
 		}
 	} else if h := d.Host(row.Kind); h != "" {
+		// The host of the kind in any case, so that a row of another name (an older host) still waits for a successor of this one.
 		scopes = append(scopes, certcheck.Scope{Host: h})
+		if claim := certcheck.ClaimHost(h); row.Kind == certcheck.Panel && certcheck.CoversHost(ch[0].DNSNames, claim) {
+			scopes = append(scopes, certcheck.Scope{Host: claim})
+		}
 	}
 	if len(scopes) == 0 {
 		return false

@@ -68,6 +68,69 @@ describe("useRealtime", () => {
     expect(result.current.status).not.toBe("session");
   });
 
+  // T-405-read-4: a server that shuts down ends its streams with `unavailable`, and the next one is there a few seconds later.
+  it("opens the stream again after an unavailable end, and says unavailable only when about a minute of tries have failed", async () => {
+    vi.useFakeTimers();
+    try {
+      run.mockResolvedValue("unavailable");
+      const {result} = renderHook(() => useRealtime({enabled: true, scope}));
+      await act(() => vi.advanceTimersByTimeAsync(1999));
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe("connecting"); // Mutation: the first end is final.
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(run).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(4000 + 8000 + 16000 + 30000));
+      expect(run).toHaveBeenCalledTimes(6);
+      expect(result.current.status).toBe("unavailable"); // Mutation: the tries never end.
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(run).toHaveBeenCalledTimes(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a refused open during a restart as one of the tries, and starts the count again when rows flow", async () => {
+    vi.useFakeTimers();
+    try {
+      run
+        .mockResolvedValueOnce("unavailable")
+        .mockRejectedValueOnce(Object.assign(new Error("analytics_unavailable"), {name: "ApiError", status: 503, code: "analytics_unavailable"}))
+        .mockImplementationOnce(async (_params: unknown, _options: unknown, handlers: {onTick: (id?: string) => void}) => {
+          handlers.onTick("1.1");
+          return "unavailable";
+        })
+        .mockImplementation(hang);
+      const {result} = renderHook(() => useRealtime({enabled: true, scope}));
+      await act(() => vi.advanceTimersByTimeAsync(2000 + 4000));
+      expect(run).toHaveBeenCalledTimes(3); // Mutation: the 503 of the restarting server ends the tries.
+      // The tick started the count again, so the next pause is the first one.
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(run).toHaveBeenCalledTimes(4);
+      expect(result.current.status).not.toBe("unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // T-405-read-2: after a Clear the rows already in the page go, and the stream goes on from where it was.
+  it("drops the rows on show when cleared, and keeps the position", async () => {
+    let push: ((id: string) => void) | undefined;
+    run.mockImplementation((params: unknown, options: {signal: AbortSignal}, handlers: {onRows: (rows: unknown[], id: string) => void}) => {
+      push = (id) => handlers.onRows([{row_id: id, ts: 1}], id);
+      return hang(params, options);
+    });
+    const {result} = renderHook(() => useRealtime({enabled: true, scope}));
+    await waitFor(() => expect(push).toBeDefined());
+    act(() => push!("7"));
+    expect(result.current.rows).toHaveLength(1);
+    act(() => result.current.clear());
+    expect(result.current.rows).toHaveLength(0); // Mutation: the cleared rows stay on screen.
+    act(() => result.current.pause());
+    act(() => result.current.resume());
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    expect(run.mock.calls[1]![1]).toMatchObject({lastEventId: "7"});
+  });
+
   it("says the session is over when the second open ends with session too", async () => {
     run.mockResolvedValue("session");
     const {result} = renderHook(() => useRealtime({enabled: true, scope}));

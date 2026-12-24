@@ -79,6 +79,7 @@ type labConfig struct {
 // labCerts holds the zone CA and the three leaves.
 type labCerts struct {
 	ca        *hubpki.ZoneCA
+	caKey     *ecdsa.PrivateKey
 	caPEM     string
 	good      tls.Certificate
 	foreign   tls.Certificate
@@ -102,6 +103,7 @@ func newLabCerts(t testing.TB, zone string) *labCerts {
 	}
 	c := &labCerts{
 		ca:    ca,
+		caKey: caKey,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.CertDER()})),
 		good:  tls.Certificate{Certificate: [][]byte{leaf.DER}, PrivateKey: leaf.Key},
 	}
@@ -128,6 +130,21 @@ func newLabCerts(t testing.TB, zone string) *labCerts {
 	}
 	c.wrongName = tls.Certificate{Certificate: [][]byte{wder}, PrivateKey: wk}
 	return c
+}
+
+// strangerLeaf is a certificate of the zone's CA for names outside every zone, in the common name alone. The CA's name
+// constraints do not reach a common name with a "*", and OpenSSL still matches it against a host (T367-S1-2).
+func (c *labCerts) strangerLeaf(t testing.TB) []byte {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, labLeafTemplate("*.example.com", nil, time.Now()), c.ca.Cert(), &k.PublicKey, c.caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 func labLeafTemplate(cn string, names []string, now time.Time) *x509.Certificate {

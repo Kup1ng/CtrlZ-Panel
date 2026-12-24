@@ -35,13 +35,18 @@ const jobPairChange = "pair_change"
 func errNodeState() *httpx.Error { return httpx.New(http.StatusConflict, httpx.CodeNodeState) }
 
 // queuePairChange ends the unfinished pair_change job and queues the one that covers the state after this change.
-// params carry nothing: the worker reads the state, not the change.
+// The worker reads the state, not the change; the params are the global pair as this change leaves it (store.PairJobParams), so
+// it is called after the change is written.
 func (s *Server) queuePairChange(g store.GlobalTx, admin uuid.UUID) error {
-	if _, err := g.AdminJobInsert(jobPairChange, nil, admin); err != nil {
+	params, err := g.PairJobParams()
+	if err != nil {
+		return err
+	}
+	if _, err := g.AdminJobInsert(jobPairChange, params, admin); err != nil {
 		return err
 	}
 	// A pair or the global pair that changes moves the set of locations of every profile (p4b-proxy 6.3), so the flags are judged again.
-	_, err := g.AdminJobInsert(jobLocationsChanged, nil, admin)
+	_, err = g.AdminJobInsert(jobLocationsChanged, nil, admin)
 	return err
 }
 
@@ -306,7 +311,7 @@ func (s *Server) RemoveNode(ctx context.Context, req gen.RemoveNodeRequestObject
 			return err
 		}
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeRemove{
-			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: oldAddr(n.DNSAdv), OldProxyIP: oldAddr(n.ProxyAdv), OldFreeIP: oldAddr(n.FreeAdv),
+			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: auditAddr(n.DNSAdv), OldProxyIP: auditAddr(n.ProxyAdv), OldFreeIP: auditAddr(n.FreeAdv),
 		})
 		return err
 	})
@@ -324,8 +329,8 @@ func tableReadError(err error) error {
 	return err
 }
 
-// oldAddr is the audit value of an address a node gives up.
-func oldAddr(a *netip.Addr) audit.NodeAddr {
+// auditAddr is an optional address of a row as an audit param, empty for none.
+func auditAddr(a *netip.Addr) audit.NodeAddr {
 	if t := addrText(a); t != nil {
 		return audit.NodeAddrOf(*t)
 	}
@@ -529,16 +534,16 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		var oldFree, oldFreeBind audit.NodeAddr
 		var oldDNS, oldProxy audit.NodeAddr
 		if n.DNSAdv == nil || *n.DNSAdv != dns {
-			oldDNS = oldAddr(n.DNSAdv)
+			oldDNS = auditAddr(n.DNSAdv)
 		}
 		if n.ProxyAdv == nil || *n.ProxyAdv != proxy {
-			oldProxy = oldAddr(n.ProxyAdv)
+			oldProxy = auditAddr(n.ProxyAdv)
 		}
 		if n.FreeAdv != nil && (!freeAdv.IsValid() || *n.FreeAdv != freeAdv) {
-			oldFree = oldAddr(n.FreeAdv)
+			oldFree = auditAddr(n.FreeAdv)
 		}
 		if n.FreeBind != nil && (!freeBind.IsValid() || *n.FreeBind != freeBind) {
-			oldFreeBind = oldAddr(n.FreeBind)
+			oldFreeBind = auditAddr(n.FreeBind)
 		}
 		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeAddressesChange{
 			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: oldDNS, OldProxyIP: oldProxy, OldFreeIP: oldFree, OldFreeBindIP: oldFreeBind,

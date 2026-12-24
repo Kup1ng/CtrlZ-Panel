@@ -7,14 +7,15 @@
 # release N must be able to drive the files of release N-1 after a rollback, and a release older than this script has none of these verbs.
 # Root only, started by `sh`, never by name from a PATH. It takes no secret as an argument and prints nothing but what the verb says.
 #
-#   stop-apps RELEASE_DIR          stop hub, worker, admin and api, so that nothing writes while the data services are recreated
+#   stop-apps RELEASE_DIR          stop hub, worker, admin, api and migrate-analytics, so that nothing writes while the data services are recreated
 #   data RELEASE_DIR               recreate postgres, clickhouse and the two Valkeys with --force-recreate and wait until they are healthy: a file
 #                                  that is mounted can differ while the image does not, and Compose does not see that
 #   bootstrap-repair RELEASE_DIR   migrations/postgres/bootstrap/repair.sh in the new postgres
-#   migrate RELEASE_DIR            `migrate` and then `migrate-analytics` as one-off containers
+#   migrate RELEASE_DIR            `migrate` and then `migrate-analytics` as one-off containers, after the service's own container of
+#                                  migrate-analytics is removed
 #   migrate-analytics RELEASE_DIR  `migrate-analytics` alone: the restore of a kept release (`restore full --release N`) runs it from here, since the scripts of a
 #                                  release older than this verb do not have it
-#   apps RELEASE_DIR               up -d --wait --remove-orphans for everything else
+#   apps RELEASE_DIR               up -d --wait --remove-orphans for everything else but migrate-analytics, which migrate has run
 #   ready RELEASE_DIR              /readyz of api and of admin, asked from inside their containers by the binary's own healthcheck
 #   hub-pin RELEASE_DIR            prints hub_tls.spki, the pin the hub wrote on the hub_public volume (admin mounts it), read from the host side of
 #                                  the mount so that no image needs a program for it
@@ -37,9 +38,13 @@ dir="$rel/deploy/compose"
 [ -d "$dir" ] || { echo "host-upgrade: $rel is not a release" >&2; exit 1; }
 cd "$dir"
 compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }
+# migrate-analytics has a fixed address (the only one ClickHouse lets its user in from) and restarts on failure. A container of it that still
+# waits or retries holds the address, so the one-off below would be refused it, and ClickHouse has no lock against two migration runners.
+# A release whose ClickHouse migration keeps failing would then refuse the upgrade that carries the fix.
+drop_analytics() { compose rm -sf migrate-analytics; }
 case "$verb" in
   stop-apps)
-    compose stop hub worker admin api
+    compose stop hub worker admin api migrate-analytics
     ;;
   data)
     compose up -d --no-deps --force-recreate --wait --wait-timeout 300 postgres clickhouse valkey-api valkey-admin
@@ -48,16 +53,22 @@ case "$verb" in
     compose exec -T postgres gosu postgres sh /ctrlz-bootstrap/repair.sh
     ;;
   migrate)
+    # Here and not only in stop-apps: a rollback runs the failed release's migrate before it stops anything.
+    drop_analytics
     compose run --rm migrate
     compose run --rm migrate-analytics
     ;;
   migrate-analytics)
     # --no-deps, as host-backup.sh's verb of the same name: Compose would otherwise start the Postgres `migrate` service this one depends on, which a restore
     # under --release must not do before its own steps (JOIN-R2-4).
+    drop_analytics
     compose run --rm --no-deps migrate-analytics
     ;;
   apps)
-    compose up -d --wait --wait-timeout 300 --remove-orphans
+    # migrate-analytics is left out: the migrate verb has just run it as a one-off. It is a one-shot that no service waits for, and `up --wait`
+    # counts a container that has exited, with 0 too, as a failure unless another service waits for its completion. Started here it failed this
+    # step, and rolled a healthy upgrade back, whenever it ended before Compose first looked at it. Its old container is removed.
+    compose up -d --wait --wait-timeout 300 --remove-orphans --scale migrate-analytics=0
     ;;
   ready)
     compose exec -T api /usr/local/bin/ctrlz healthcheck http://127.0.0.1:8080/readyz

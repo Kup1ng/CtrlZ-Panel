@@ -40,6 +40,12 @@ const config: NextConfig = {
   async redirects() {
     return [{source: "/:path(.+)\\.rsc", destination: "/:path", permanent: false}];
   },
+  // A name under /_next/static/ that is no file must render no page: the edge counts that prefix as files (Caddyfile, DOS-4). Next has a plain 404
+  // of its own for it, but reaches it only when no route matches, and [locale]/[...rest] matches `_next` as a locale. These rules are matched after
+  // the real files are looked up and before any dynamic route (afterFiles, which is what a plain list is).
+  async rewrites() {
+    return [{source: "/_next/static/:path*", destination: "/no-such-file"}];
+  },
 };
 
 export default withNextIntl(withMDX(config));

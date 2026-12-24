@@ -179,6 +179,21 @@ export function sameTarget(a: Target | undefined | null, b: Target | undefined |
   return a.kind === b.kind && a.location_id === b.location_id && a.ipv4 === b.ipv4 && a.ipv6 === b.ipv6 && a.host === b.host;
 }
 
+/**
+ * Whether the rule being written would act as Bypass because the destination it goes through has left the profile's set: its own stored one
+ * while neither the action nor the destination is changed, or, when it follows its folder, the folder's. Such a destination is not "down"
+ * (p4b-proxy 6.5), so nothing about a temporary page is said beside it.
+ */
+export function goesToLeftSet(
+  rule: Pick<Rule, "action" | "target" | "location_unavailable"> | null,
+  folder: Pick<Folder, "location_unavailable"> | undefined,
+  action: Action,
+  target: Target | null,
+): boolean {
+  if (action === "inherit") return folder?.location_unavailable === true;
+  return rule?.location_unavailable === true && action === rule.action && sameTarget(target, rule.target);
+}
+
 /** The PATCH of an edit: only what the person changed, so a value equal to the stored one is not set (spec 3.7, first paragraph). */
 export function rulePatch(rule: Rule, draft: RuleDraft): RulePatch {
   const patch: RulePatch = {};

@@ -58,6 +58,10 @@ func TestBlockRootProfileHasOneRemovableRootPayloadWithStableIdentifiers(t *test
 	if strip(text) != strip(string(b.Data)) {
 		t.Errorf("two roots of one account differ beyond the certificate")
 	}
+	// Mutant: either description of the profile names the block page alone, so a person consents to less than the root is used for.
+	if n := strings.Count(text, "your block page, and the page that says a location is down"); n != 2 {
+		t.Errorf("%d descriptions name both uses of the root, want 2", n)
+	}
 	if a.FileName != "ctrlz-block-root.mobileconfig" {
 		t.Errorf("file name %q", a.FileName)
 	}

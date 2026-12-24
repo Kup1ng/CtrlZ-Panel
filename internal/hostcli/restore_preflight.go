@@ -1,12 +1,14 @@
 package hostcli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 )
@@ -34,8 +36,29 @@ const (
 	memoryMargin = 1 << 30
 )
 
-// diskNeed is what the data file system must have free for a base whose object is size bytes.
+// diskNeed is what one file system must have free for a base whose object is size bytes when it holds both plain copies, the tar of the work
+// directory and the tree extracted from it: a restore of everything on one disk, and every scratch recovery, whose tree is in the work directory too.
 func diskNeed(size int64) uint64 { return uint64(size)*plainRatio*plainCopies + diskGrowth }
+
+// plainSize is the estimate of one plain copy of that base.
+func plainSize(size int64) uint64 { return uint64(size) * plainRatio }
+
+// scratchSpace is the check of a scratch recovery (`restore tenant`, the rehearsal) before it extracts: its tar and its data directory are both on
+// the disk of the work directory, which is not always the one of the database, and filling the root disk of a running panel would stop it.
+func scratchSpace(d PreflightDeps) func(string, catalog.Line) error {
+	d = d.withDefaults()
+	return func(work string, base catalog.Line) error {
+		need := diskNeed(base.Size)
+		free, err := d.FreeBytes(existingAncestor(work))
+		if err != nil {
+			return errors.New("the free disk space of the work directory could not be measured")
+		}
+		if free < need {
+			return fmt.Errorf("disk: %d MiB free below %s where a scratch recovery of this base needs about %d MiB", free>>20, work, need>>20)
+		}
+		return nil
+	}
+}
 
 // memoryNote is a warning and not a refusal: the preflight runs while the whole stack holds its memory, and the tmpfs of the WAL feed is mounted only after
 // step 2 has stopped it. The hard check of what is free is made at step 5, where the tmpfs is made (restore.RealHost.checkFeedMemory; C1R-SEC-r1-5), and it can
@@ -57,6 +80,10 @@ func memoryNote(d PreflightDeps) string {
 type PreflightDeps struct {
 	// FreeBytes is the space free on the file system that holds path.
 	FreeBytes func(path string) (uint64, error)
+	// WorkDir is the work directory of the run (restore.WorkDir), where the tar of the base is written; "" is the one of the real ops directory.
+	WorkDir string
+	// SameDisk says whether two paths are on one file system, where the two plain copies share the free space.
+	SameDisk func(a, b string) bool
 	// MemAvailable is the memory a new tmpfs may use.
 	MemAvailable func() (uint64, error)
 	// MemTotal is the memory the machine has, which no running service changes.
@@ -70,6 +97,12 @@ type PreflightDeps struct {
 func (d PreflightDeps) withDefaults() PreflightDeps {
 	if d.FreeBytes == nil {
 		d.FreeBytes = realFreeBytes
+	}
+	if d.WorkDir == "" {
+		d.WorkDir = restore.WorkDir(backup.DefaultPaths().Ops)
+	}
+	if d.SameDisk == nil {
+		d.SameDisk = realSameDisk
 	}
 	if d.MemAvailable == nil {
 		d.MemAvailable = realMemAvailable
@@ -91,11 +124,26 @@ func preflightProblems(p restore.Plan, d PreflightDeps, now, lastWorked time.Tim
 		out = append(out, fmt.Sprintf("the clock of this server (%s) is before the newest catalog line (%s): a restore line written now would be dated before its own chain; set the clock first",
 			now.UTC().Format(catalog.TimeLayout), p.Newest.UTC().Format(catalog.TimeLayout)))
 	}
+	// Step 4 writes the plain tar of the base into the work directory and extracts it into the data directory. The two can be two disks (the ops
+	// directory is on the root disk, the volumes may be on their own): each then holds one copy, and one disk holds both.
+	data := existingAncestor(filepath.Dir(restore.DefaultPGData))
+	work := existingAncestor(d.WorkDir)
 	need := diskNeed(p.Base.Size)
-	if free, err := d.FreeBytes(existingAncestor(filepath.Dir(restore.DefaultPGData))); err != nil {
+	apart := !d.SameDisk(data, work)
+	if apart {
+		need = plainSize(p.Base.Size) + diskGrowth
+	}
+	if free, err := d.FreeBytes(data); err != nil {
 		out = append(out, "the free disk space could not be measured")
 	} else if free < need {
 		out = append(out, fmt.Sprintf("disk: %d MiB free where the base (line %d) needs about %d MiB for its extraction and the replay; the old data volume is moved aside, not copied", free>>20, p.Base.N, need>>20))
+	}
+	if apart {
+		if free, err := d.FreeBytes(work); err != nil {
+			out = append(out, "the free disk space of the work directory could not be measured")
+		} else if tar := plainSize(p.Base.Size); free < tar {
+			out = append(out, fmt.Sprintf("disk: %d MiB free below %s where the plain tar of the base (line %d) needs about %d MiB", free>>20, d.WorkDir, p.Base.N, tar>>20))
+		}
 	}
 	// A total that cannot be measured is no refusal (the note says so); a total that is measured and too small is one, before anything has stopped.
 	if total, err := d.MemTotal(); err == nil && total < preflightMemory+memoryMargin {

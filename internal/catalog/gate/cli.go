@@ -125,7 +125,7 @@ func Main(args []string, env Env, out, errOut io.Writer) int {
 			if err != nil {
 				return fail("eval", err)
 			}
-			l, err := nameLines(raw)
+			l, err := NameLines(raw)
 			if err != nil {
 				return fail("eval "+name, err)
 			}
@@ -161,9 +161,9 @@ func loadBase(env Env, dir string) (*base.Base, error) {
 	return base.Parse(files)
 }
 
-// nameLines reads a list file of the eval directory: a name a line, `#` comments. A line that is not a canonical name is an error: a
+// NameLines reads a list file of the eval directory: a name a line, `#` comments. A line that is not a canonical name is an error: a
 // held-out site that could never be matched would lower the share without a word.
-func nameLines(raw []byte) ([]string, error) {
+func NameLines(raw []byte) ([]string, error) {
 	var out []string
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(make([]byte, 0, 4096), 4096)

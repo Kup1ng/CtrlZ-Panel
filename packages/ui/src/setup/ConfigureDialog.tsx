@@ -5,7 +5,7 @@ import {useEndpoint, type Endpoint} from "@ctrlz/api-client/hooks/endpoints.ts";
 import {useResolverView} from "@ctrlz/api-client/hooks/setup.ts";
 import {useTranslations} from "next-intl";
 import {useSearchParams} from "next/navigation";
-import {useCallback, useMemo, useRef} from "react";
+import {useCallback, useMemo, useRef, useState} from "react";
 
 import {DialogFrame} from "../dialog/DialogFrame.tsx";
 import {DialogLockProvider, useDialogLockState} from "../dialog/DialogLock.tsx";
@@ -17,7 +17,7 @@ import {urlWithMany} from "../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
 import {ClientPicker} from "./ClientPicker.tsx";
-import {ConfigureFlow} from "./ConfigureFlow.tsx";
+import {ConfigureFlow, type ConfigureMode} from "./ConfigureFlow.tsx";
 import {parseSetupNav, setupOsValue} from "./platforms.ts";
 import {SecretHoldScope, useSecretHold} from "./SecretHold.tsx";
 import type {SetupNav} from "./setupSource.ts";
@@ -53,6 +53,8 @@ function ConfigureBody({id, known, client, onClient}: {id: string; known?: Endpo
   const endpoint = known ?? fetched.data;
   const view = useResolverView(id, client);
   const lock = useDialogLockState();
+  // Held here, above the part that a change of client swaps for a skeleton.
+  const [mode, setMode] = useState<ConfigureMode>("home");
 
   const parsed = parseSetupNav(parseSetupOs(params.get("setupOs")));
   const platform = parsed?.platform;
@@ -101,6 +103,8 @@ function ConfigureBody({id, known, client, onClient}: {id: string; known?: Endpo
         onDone={close}
         client={client}
         closeRef={closeRef}
+        mode={mode}
+        onMode={setMode}
       />
     );
   }

@@ -363,6 +363,16 @@ func (t Tx) ClaimGet(endpoint, id uuid.UUID) (ClaimRow, bool, error) {
 	return c, ok, err
 }
 
+const qClaimCIDR = `SELECT c.cidr FROM ctrlz.ip_claims c WHERE c.tenant_id = $1 AND c.id = $2`
+
+// ClaimCIDR reads the network of one claim of the tenant in any state, so the notice of a claim that a press has just released can
+// say what was released. ClaimGet cannot: it shows no released claim.
+func (t Tx) ClaimCIDR(id uuid.UUID) (netip.Prefix, bool, error) {
+	var p netip.Prefix
+	ok, err := notFound(t.tx.QueryRow(t.ctx, qClaimCIDR, t.tenant, id).Scan(scanPrefix(&p)))
+	return p, ok, err
+}
+
 const qClaimSetAutoDelete = `UPDATE ctrlz.ip_claims SET auto_delete = $4
 WHERE tenant_id = $1 AND endpoint_id = $2 AND id = $3 AND state = 'active' RETURNING id`
 

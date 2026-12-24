@@ -91,25 +91,33 @@ func TestLicenceIsAskedFirstAndOncePerURL(t *testing.T) {
 	}
 }
 
-// Fixed rule 4: a source the owner was not told about is never fetched. The embedded registry has no announced source today, so a run of
-// every class asks for nothing and writes an empty manifest.
+// runEmpty runs a class that has nothing to ask and checks that it says so and writes nothing: an empty directory would be imported and
+// recorded as a good fetch (p6-ops 6.7).
+func runEmpty(t *testing.T, f *Fetcher, class source.Class, g *fakeGetter, want error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := f.Func(class)(context.Background(), g, dir); !errors.Is(err, want) {
+		t.Fatalf("%s: run = %v, want %v", class, err, want)
+	}
+	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 0 {
+		t.Fatalf("%s: a run that asked nothing wrote %v (%v)", class, ents, err)
+	}
+}
+
+// Fixed rule 4: a source the owner was not told about is never fetched. The shipped registry with nothing announced
+// names the same URLs, so a run of every class over it asks for nothing and says no source is on.
+//
+// Mutation: an empty run returns nil again, so the engine records a fetch of nothing as a success.
 func TestAnUnannouncedSourceIsNeverFetched(t *testing.T) {
-	reg, err := source.Load()
+	shipped, err := source.LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range reg.Sources() {
-		if s.Announced != "" {
-			t.Skipf("%s is announced: the registry has moved past the state this test pins", s.ID)
-		}
-	}
+	reg := shipped.Unannounced()
 	g := served()
 	f := newFetcher(t, reg, &memState{})
 	for _, c := range []source.Class{source.ClassFilters, source.ClassServices, source.ClassGeoIP} {
-		_, m := mustRun(t, f, c, g)
-		if len(m.Sources) != 0 {
-			t.Errorf("%s: %d sources were fetched", c, len(m.Sources))
-		}
+		runEmpty(t, f, c, g, updates.ErrNoSource)
 	}
 	if u := g.urls(); len(u) != 0 {
 		t.Fatalf("requests were made: %v", u)
@@ -155,15 +163,17 @@ func TestAClassRunTakesOnlyItsOwnSources(t *testing.T) {
 }
 
 // A source that is off, or younger than its period, is not asked for; a source one second past the period less its slack is.
+//
+// Mutation: a run whose only source that is on is still young says no source is on (the class would turn stale although healthy).
 func TestOffAndYoungSourcesAreSkipped(t *testing.T) {
 	reg := twoSources(t)
 	st := &memState{}
 	st.put("one/a", SourceState{Off: true})
 	st.put("two/b", SourceState{LastSuccess: clockNow.Add(-2 * time.Hour)})
 	g := served()
-	_, m := mustRun(t, newFetcher(t, reg, st), source.ClassFilters, g)
-	if len(m.Sources) != 0 || len(g.urls()) != 0 {
-		t.Fatalf("a skipped source was fetched: %+v %v", m.Sources, g.urls())
+	runEmpty(t, newFetcher(t, reg, st), source.ClassFilters, g, updates.ErrNothingDue)
+	if len(g.urls()) != 0 {
+		t.Fatalf("a skipped source was fetched: %v", g.urls())
 	}
 
 	// 24 h period with a tenth of slack: 21 h 36 min is the threshold.
@@ -177,9 +187,12 @@ func TestOffAndYoungSourcesAreSkipped(t *testing.T) {
 	} {
 		st.put("two/b", SourceState{LastSuccess: clockNow.Add(-tc.age)})
 		st.put("one/a", SourceState{Off: true})
-		_, m := mustRun(t, newFetcher(t, reg, st), source.ClassFilters, served())
-		if got := len(m.Sources) == 1; got != tc.want {
-			t.Errorf("age %v: fetched = %v, want %v", tc.age, got, tc.want)
+		if !tc.want {
+			runEmpty(t, newFetcher(t, reg, st), source.ClassFilters, served(), updates.ErrNothingDue)
+			continue
+		}
+		if _, m := mustRun(t, newFetcher(t, reg, st), source.ClassFilters, served()); len(m.Sources) != 1 {
+			t.Errorf("age %v: entries = %+v, want the due source", tc.age, m.Sources)
 		}
 	}
 }
@@ -512,21 +525,15 @@ func TestRequestsAreBoundedAndOnePerHost(t *testing.T) {
 	}
 }
 
-// The first thing a run does is not to write: a run that selects no source still writes a manifest, so the importer sees an
-// ordinary directory.
-func TestAnEmptyRunWritesAnEmptyManifest(t *testing.T) {
+// A run of a class whose sources the admin switched off says no source is on and writes nothing.
+//
+// Mutation: the switch not read before "on" is decided, so switched-off sources look merely young.
+func TestAClassWithEverySourceOffIsNoSource(t *testing.T) {
 	reg := twoSources(t)
 	st := &memState{}
 	st.put("one/a", SourceState{Off: true})
-	st.put("two/b", SourceState{Off: true})
-	dir, m := mustRun(t, newFetcher(t, reg, st), source.ClassFilters, served())
-	if len(m.Sources) != 0 {
-		t.Fatal("sources in an empty run")
-	}
-	ents, _ := os.ReadDir(dir)
-	if len(ents) != 1 || ents[0].Name() != ManifestName {
-		t.Errorf("directory holds %v", ents)
-	}
+	st.put("two/b", SourceState{Off: true, LastSuccess: clockNow})
+	runEmpty(t, newFetcher(t, reg, st), source.ClassFilters, served(), updates.ErrNoSource)
 }
 
 func TestNewRefusesAnIncompleteConfig(t *testing.T) {

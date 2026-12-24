@@ -111,6 +111,9 @@ func (a *alerter) fire(sev string, kind store.HubAlertKind, key string) {
 		notRaised = o.Raising(key)
 	}
 	params := map[string]string{"key": key}
+	if kind == store.HubAlertIngestRefusedAfterRestore {
+		params["node_id"] = key // the page names the node by it
+	}
 	if !a.raise(sev, kind, params) {
 		a.mu.Lock()
 		delete(a.last, k) // the queue refused it: ask again at the next look
@@ -363,4 +366,7 @@ type Ingest struct {
 	// started is when this process built the Ingest: a stream that has inserted nothing since is as late as the time it has had a
 	// backlog (5.5 delayed), which the in-memory newest ts cannot say after a start.
 	started stamp
+	// backlogSince is the first look at which the stream's WAL held something, of the looks since it was last empty. The state loop
+	// alone reads and writes it.
+	backlogSince [2]stamp
 }

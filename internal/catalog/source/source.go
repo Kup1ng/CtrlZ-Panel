@@ -408,8 +408,8 @@ func validate(s *Source, r *Registry) error {
 		if _, err := time.Parse("2006-01-02", s.Announced); err != nil {
 			return errors.New("announced is not a date")
 		}
-		// A hash that was never read cannot hold a first revision, so it may be empty until the owner is told and the
-		// first real run reads the text; from then on it is required.
+		// A hash that was never read cannot hold a first revision, so it may be empty only while the source is not
+		// announced. The real data run pins its hashes apart from the file (17.7.1): announcing here is a later, manual step.
 		if s.Licence != LicenceOwn && !hashRE.MatchString(s.LicenceSHA256) {
 			return errors.New("announced source without licence_sha256")
 		}

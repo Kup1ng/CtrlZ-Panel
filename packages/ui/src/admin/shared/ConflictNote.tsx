@@ -4,6 +4,7 @@ import {Button} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useRef, type ReactNode} from "react";
 
+import {WRAPPING_BUTTON} from "../../controls/wrappingButton.ts";
 import {keepFocus} from "./restoreFocus.ts";
 
 // Under a field the admin edited and another admin then changed (wp10-r5-3, useServerForm `conflicts`). The write has no
@@ -16,8 +17,7 @@ import {keepFocus} from "./restoreFocus.ts";
 
 // A Button is one line (nowrap, fixed height), and the note sits in one cell of a grid: at 768 the Limits form has two columns and the cell is about
 // 176px wide, so "Use the server's value" (161px) was wider than the 152px inside the note's padding and touched its edge. The answers may wrap, and
-// grow to two lines, and never be wider than the note.
-const ANSWER = "h-auto md:h-auto min-h-(--control-h) max-w-full py-1.5 text-center whitespace-normal";
+// grow to two lines, and never be wider than the note (WRAPPING_BUTTON).
 
 export function ConflictNote({name, value, onKeep, onUseServer}: {name: string; value: ReactNode; onKeep: () => void; onUseServer: () => void}) {
   const t = useTranslations("admin");
@@ -29,10 +29,10 @@ export function ConflictNote({name, value, onKeep, onUseServer}: {name: string; 
         {value === "" || value === null || value === undefined ? t("conflict.empty") : value}
       </span>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="tertiary" className={ANSWER} onPress={() => keepFocus(onKeep, root.current)}>
+        <Button size="sm" variant="tertiary" className={WRAPPING_BUTTON} onPress={() => keepFocus(onKeep, root.current)}>
           {t("conflict.keep")}
         </Button>
-        <Button size="sm" variant="tertiary" className={ANSWER} onPress={() => keepFocus(onUseServer, root.current)}>
+        <Button size="sm" variant="tertiary" className={WRAPPING_BUTTON} onPress={() => keepFocus(onUseServer, root.current)}>
           {t("conflict.useServer")}
         </Button>
       </div>

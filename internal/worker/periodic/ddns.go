@@ -56,6 +56,15 @@ type answer struct {
 	skipped bool
 }
 
+// usable says the answer is one ddnsHost takes addresses from; any other is recorded as a failure of the host.
+func (a answer) usable() bool {
+	if a.err != nil {
+		return false
+	}
+	public, _ := classify(a.addrs)
+	return len(public) > 0 && len(public) <= ddnsMaxAddrs
+}
+
 // lookupAll resolves the hosts of the tenant, a few at a time, starting at index start and wrapping round. A lookup that panics
 // is a failed one. When ctx ends first, the hosts not yet asked, and those it cut short, are skipped; next is where the following
 // pass should start (0 when every host was answered), so the hosts the budget keeps reaching late are first next time.
@@ -246,17 +255,22 @@ func (r *Runner) ddnsEndpoint(ctx context.Context, tenant uuid.UUID, hosts []sto
 			return err
 		}
 		changed, waiting := false, false
-		for i, h := range hosts {
-			if answers[i].skipped || !slices.Contains(current, h.Host) {
-				continue
+		// The hosts whose answer cannot be used go first: DDNSHandOver gives no address to a host whose last lookup failed, so every
+		// failure of this pass is on record before a row changes hands. In the Endpoint's own order a name that failed now but not
+		// last pass would take the address over and, never answering again, keep it.
+		for _, usable := range []bool{false, true} {
+			for i, h := range hosts {
+				if answers[i].skipped || answers[i].usable() != usable || !slices.Contains(current, h.Host) {
+					continue
+				}
+				c, d, a, err := r.ddnsHost(tx, tenant, flags, h, answers[i])
+				if err != nil {
+					return err
+				}
+				changed = changed || c
+				waiting = waiting || d
+				alerts = append(alerts, a...)
 			}
-			c, d, a, err := r.ddnsHost(tx, tenant, flags, h, answers[i])
-			if err != nil {
-				return err
-			}
-			changed = changed || c
-			waiting = waiting || d
-			alerts = append(alerts, a...)
 		}
 		if changed {
 			// The authorized prefixes of the Endpoint are in its record (a DDNS host makes no claim, D82).
@@ -322,6 +336,10 @@ func (r *Runner) ddnsHost(tx store.Tx, tenant uuid.UUID, flags store.DDNSFlags, 
 		}
 		changed = changed || wrote
 		kept = append(kept, p.String())
+	}
+	// A row whose address another name of the Endpoint still answers with is that name's from now on, so it is not stale.
+	if _, err := tx.DDNSHandOver(ep, h.Host, texts); err != nil {
+		return false, false, nil, err
 	}
 	stale, err := tx.DDNSStale(ep, h.Host, texts)
 	if err != nil {

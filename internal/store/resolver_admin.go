@@ -59,6 +59,45 @@ func (g GlobalTx) NodeResolverMode(node uuid.UUID) (string, bool, error) {
 	return mode, ok, err
 }
 
+// ResolverVia is a location a node's resolver goes out through.
+type ResolverVia struct{ Node, Location uuid.UUID }
+
+// A node goes out through a location when one of its upstream rows names it and the node uses its upstream rows at all: in recursive
+// mode it asks its own Unbound alone (p4-nodes 7.7), so a row left from another mode sends nothing anywhere.
+const qResolverUsesLocation = `SELECT EXISTS (SELECT 1 FROM ctrlz.node_upstreams u JOIN ctrlz.nodes n ON n.id = u.node_id
+  WHERE u.node_id = $1 AND u.via_location_id = $2 AND n.resolve_mode <> 'recursive')`
+
+// ResolverUsesLocation says whether the node's resolver goes out through the location. A change that takes the location from the node
+// takes that path too, whatever the other node of its pair has: the exit is dialled on the node itself (p4b-proxy 8.3).
+func (g GlobalTx) ResolverUsesLocation(node, location uuid.UUID) (bool, error) {
+	var yes bool
+	if err := g.tx.QueryRow(g.ctx, qResolverUsesLocation, node, location).Scan(&yes); err != nil {
+		return false, sanitize(err)
+	}
+	return yes, nil
+}
+
+const qResolverViaAll = `SELECT DISTINCT u.node_id, u.via_location_id FROM ctrlz.node_upstreams u JOIN ctrlz.nodes n ON n.id = u.node_id
+  WHERE u.via_location_id IS NOT NULL AND n.resolve_mode <> 'recursive'`
+
+// ResolverViaAll is ResolverUsesLocation for every node at once.
+func (g GlobalTx) ResolverViaAll() ([]ResolverVia, error) {
+	rows, err := g.tx.Query(g.ctx, qResolverViaAll)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []ResolverVia
+	for rows.Next() {
+		var x ResolverVia
+		if err := rows.Scan(&x.Node, &x.Location); err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, x)
+	}
+	return out, sanitize(rows.Err())
+}
+
 const qNodeUpstreamsOf = `SELECT id, group_name, position, kind, address, bootstrap_ip, COALESCE(tls_name, ''), timeout_ms, health_interval_s, trusted, via_location_id
 FROM ctrlz.node_upstreams WHERE node_id = $1 ORDER BY group_name, position`
 

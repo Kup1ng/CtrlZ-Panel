@@ -40,6 +40,15 @@ const LANGS = [
 const bell = (page: Page) => page.locator(".shell-bell").first();
 const badge = (page: Page) => bell(page).locator(".badge");
 
+// The first answer of the bell has reached the page. The timer of the next poll is set when an answer arrives and not when the request leaves,
+// so a test that moves the clock as soon as the mock has seen the request can end its minute just before the timer is due (run 51398500306,
+// with the two Playwright runs side by side). Call it before the page is opened.
+async function bellLoaded(page: Page) {
+  const answer = await page.waitForResponse((r) => r.url().includes("/notifications"));
+  await answer.finished();
+  await page.waitForTimeout(50);
+}
+
 for (const {lang} of LANGS) {
   test.describe(`${lang}`, () => {
     test.use({viewport: {width: 1280, height: 800}});
@@ -306,8 +315,10 @@ for (const {lang} of LANGS) {
     test("the bell polls every minute while the tab is visible", async ({page, context, baseURL}) => {
       const mock = await open(context, baseURL);
       await page.clock.install();
+      const loaded = bellLoaded(page);
       await page.goto(`/${lang}/profiles`);
       await expect(page.locator(".shell-page")).toBeVisible();
+      await loaded;
       await expect(badge(page)).toHaveCount(0);
       const before = mock.count("GET /notifications");
       mock.state.notifications = [notificationFixture()];
@@ -319,9 +330,10 @@ for (const {lang} of LANGS) {
     test("the bell stops polling after half an hour without input, and the next input takes it up again (wp4-r2-2)", async ({page, context, baseURL}) => {
       const mock = await open(context, baseURL);
       await page.clock.install();
+      const loaded = bellLoaded(page);
       await page.goto(`/${lang}/profiles`);
       await expect(page.locator(".shell-page")).toBeVisible();
-      await expect.poll(() => mock.count("GET /notifications")).toBeGreaterThanOrEqual(1);
+      await loaded;
       // A minute at a time, with the answer in between: the interval is read again after every fetch.
       // The next timer is set when the answer to a poll arrives, not when the request leaves, so a fixed 80 ms wait was a race: under load the
       // answer came after the next minute had begun, that minute ended just before the timer was due, and the count was 0 (gate-r8, seen at the

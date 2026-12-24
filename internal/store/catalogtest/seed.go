@@ -41,9 +41,9 @@ INSERT INTO ctrlz.sms_deliveries (source, source_id, gateway_id, provider, templ
 INSERT INTO ctrlz.sms_provider_templates (gateway_id, key, locale, provider_template_id, param_names)
   VALUES ('00000000-0000-7000-8000-0000000000f1', 'otp', 'fa', '123456', '{CODE}');
 INSERT INTO ctrlz.otp_challenges (phone_e164, purpose, code_hash, delivery_ct, expires_at, ip)
-  VALUES ('+989120000098', 'login', '', '', now() + interval '5 minutes', '198.51.100.9');
+  VALUES ('+989120000098', 'login', '\x01', '\x02', now() + interval '5 minutes', '198.51.100.9');
 INSERT INTO ctrlz.otp_challenges (phone_e164, purpose, code_hash, delivery_ct, expires_at, ip)
-  VALUES ('+989120000097', 'login', '', NULL, now() + interval '5 minutes', '198.51.100.9');
+  VALUES ('+989120000097', 'login', '\x01', NULL, now() + interval '5 minutes', '198.51.100.9');
 `
 
 // SeedIDs are the ids a test needs to find the seeded rows again.
@@ -114,6 +114,8 @@ INSERT INTO ctrlz.profile_services (tenant_id, profile_id, service_slug, action,
 INSERT INTO ctrlz.rule_folders (tenant_id, id, profile_id, name) VALUES ('{{.Tenant}}', '00000000-0000-7000-8000-0000000{{.Index}}0b01', '{{.Profile}}', 'work');
 INSERT INTO ctrlz.rules (tenant_id, profile_id, folder_id, rule_key, match_kind, action, target_kind, target_ipv4)
   VALUES ('{{.Tenant}}', '{{.Profile}}', '00000000-0000-7000-8000-0000000{{.Index}}0b01', 'example.test', 'domain', 'redirect', 'ip', '203.0.113.7');
+-- A compile problem of the second profile, so the table has a row for each tenant; a compiler that runs over the seed drops it.
+INSERT INTO ctrlz.profile_compile_problems (tenant_id, profile_id, reason) VALUES ('{{.Tenant}}', '{{.Profile2}}', 'internal');
 INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id, title) VALUES ('{{.Tenant}}', '{{.Profile}}', '00000000-0000-7000-8000-0000000{{.Index}}0a01', 'Blocked');
 INSERT INTO ctrlz.block_roots (tenant_id) VALUES ('{{.Tenant}}');
 

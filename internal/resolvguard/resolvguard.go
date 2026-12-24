@@ -83,3 +83,23 @@ func CheckText(conf string) error {
 	}
 	return nil
 }
+
+// Nameservers returns `address:53` of every name server line of a resolv.conf, in order: the servers a query of this
+// process's own asks (the CAA check of p6-ops 5.6). In a container on a user-defined network that is Docker's embedded
+// resolver, which forwards to what Check has judged. A line that holds no address, or a file that cannot be read, gives
+// none, and a resolver with no server answers nothing.
+func Nameservers(path string) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" {
+			if a, err := netip.ParseAddr(f[1]); err == nil {
+				out = append(out, netip.AddrPortFrom(a, 53).String())
+			}
+		}
+	}
+	return out
+}

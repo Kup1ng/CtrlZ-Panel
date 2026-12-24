@@ -132,6 +132,9 @@ type Config struct {
 	// the process, as the compiler's does), and the two files are optional (no catalog_key means no geoip or dnsroot is published, and
 	// no egress_proxy means a direct client).
 	BundlesDir, InboxDir, TrustDir, CatalogKeyFile, EgressProxyFile, ReleaseMirror string
+	// ACMEKeyFile is CTRLZ_ACME_KEY_FILE, the private half of acme_key (p6-ops 3.3, 5.10 item 4). With it the worker runs the certificate issuer, which also needs the
+	// two intake public keys (Intake); without it there is no issuer. Worker only: the file opens the account keys of every CA. EgressProxyFile is the issuer's proxy too.
+	ACMEKeyFile string
 	// CatalogDir is CTRLZ_CATALOG_DIR, the tree of p6-catalog 3.3 (raw/ and tables/) that the catalogue importer writes; empty means the worker has no catalogue importer,
 	// so the filters and services classes stage their files and say no_importer. CatalogBaseDir is CTRLZ_CATALOG_BASE_DIR, optional: a directory of the base files
 	// the first release is made from when no base was ever accepted (D100); a services bundle brings the base otherwise. Worker only.
@@ -346,6 +349,12 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 			return Config{}, errors.New("CTRLZ_ARTIFACTS_DIR is for the worker only")
 		}
 		c.ArtifactsDir = d
+	}
+	if f := getenv("CTRLZ_ACME_KEY_FILE"); f != "" {
+		if role != RoleWorker {
+			return Config{}, errors.New("CTRLZ_ACME_KEY_FILE is for the worker only")
+		}
+		c.ACMEKeyFile = f
 	}
 	if f := getenv("CTRLZ_CH_PREVIEW_PASSWORD_FILE"); f != "" {
 		if role != RoleWorker {

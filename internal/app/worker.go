@@ -131,6 +131,14 @@ func startWorker(ctx context.Context, cfg Config, resolvConf string, rt *Runtime
 	if catalogChecks != nil {
 		loops[loopCatalogChecks] = catalogChecks
 	}
+	// The certificate issuer (p6-ops 5.3, 5.10), under lease `acme`. No acme_key, no issuer.
+	issuer, err := newACME(cfg, resolvConf, st, log)
+	if err != nil {
+		return nil, err
+	}
+	if issuer != nil {
+		loops[loopACME] = issuer
+	}
 	// The watch over the backups and the upgrade (P7 9.5): a dead timer raises nothing, so the alerts come from here. It reads only the
 	// two tables the host tool fills and needs no directory or key, so every worker runs it.
 	backupWatch, err := adminops.New(adminops.Config{DB: adminops.PG{S: st}, Log: log})
@@ -202,12 +210,14 @@ const (
 	loopCatalogChecks workerLoop = "catalog_checks"
 	// loopNodesFile writes the node file of the host firewall (p6-ops 9.5).
 	loopNodesFile workerLoop = "nodes_file"
-	loopStop      workerLoop = "stop" // the goroutine that waits for the loops at shutdown
+	// loopACME is the certificate issuer (p6-ops 5).
+	loopACME workerLoop = "acme"
+	loopStop workerLoop = "stop" // the goroutine that waits for the loops at shutdown
 )
 
 // Valid reports membership.
 func (l workerLoop) Valid() bool {
-	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopBackupWatch || l == loopCatalogChecks || l == loopNodesFile || l == loopStop
+	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopBackupWatch || l == loopCatalogChecks || l == loopNodesFile || l == loopACME || l == loopStop
 }
 
 // resolvConfPath is the file Docker writes the worker's forwarding targets into (see resolvguard). startWorker takes the path as an

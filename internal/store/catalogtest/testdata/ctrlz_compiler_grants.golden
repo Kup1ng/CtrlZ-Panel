@@ -25,6 +25,7 @@ policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = 
 policy policy_outbox compiler_drain_delete DELETE PERMISSIVE using=true check=-
 policy policy_outbox compiler_drain_select SELECT PERMISSIVE using=true check=-
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_compile_problems tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_options tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -99,6 +100,10 @@ table policy_artifacts SELECT
 table policy_artifacts UPDATE
 table policy_outbox DELETE
 table policy_outbox SELECT
+table profile_compile_problems DELETE
+table profile_compile_problems INSERT
+table profile_compile_problems SELECT
+table profile_compile_problems UPDATE
 table profile_filters SELECT
 table profile_options SELECT
 table profile_presets SELECT

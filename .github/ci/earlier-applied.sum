@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0178_p7_c3_schema_compat.sql
+# newest: 0198_p8_location_flags_repair.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -130,3 +130,8 @@ eccddb5213b412b2b804943d566b667d837cf3c1b843c58670568a1f701bfe34  0171_p7_int24_
 a6912f6a441317bb0807b3a73c5f0d55efb417d3f100beea9c77aa000f85fbef  0175_p7_c1_node_ahead_of_log.sql
 67794afc83f918000c293a0bf65abc8c2b68c054e844a4553faa989e4c755055  0176_p3_claim_admin_add_tenant.sql
 59d873478aa481019ead15504fec2474d833a11556f7407e5962dd038741a272  0178_p7_c3_schema_compat.sql
+50a689b7e4e40ecf64e0b5cf5ef6d16a9340887db702ae3b8226fa90e7c249b4  0180_p6_panel_source_ip.sql
+17d69881c19c3784b4c80dfcd2059f8d48ba5590fcf0785653aff1c7723a7664  0186_p8_domain_apply_issued.sql
+20975425b68b9572391d5a6a9965092108add851d7800e60d02bc44b147e2479  0187_p8_applied_verify_origin.sql
+1ed44fb2a4d207e4d2b47899fb9d6db6f6c445ef3c483a20fdf0c9ed6c66838a  0191_p8_erasure_leftovers.sql
+cba88dbea04480468c37409cdf5c69ef0419742981d99a380e5b6ef2957e8990  0198_p8_location_flags_repair.sql

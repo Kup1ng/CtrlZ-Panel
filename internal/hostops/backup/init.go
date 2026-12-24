@@ -100,20 +100,17 @@ func (e *Env) Init(ctx context.Context, recipients []byte, gid int) (InitResult,
 			return res, err
 		}
 	}
-	if gid >= 0 {
-		if err := os.Chown(e.Paths.Repo, 0, gid); err != nil {
-			return res, err
-		}
-		if err := os.Chmod(e.Paths.Repo, 0o750|os.ModeSetgid); err != nil {
-			return res, err
-		}
-	}
 	for _, d := range []string{"base", "wal", "clickhouse", "secrets"} {
 		p := filepath.Join(e.Paths.Repo, d)
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			return res, err
 		}
 		res.Created = append(res.Created, d+"/")
+	}
+	if gid >= 0 {
+		if err := ShareRepo(e.Paths.Repo, gid); err != nil {
+			return res, err
+		}
 	}
 	// recipients.txt is placed before the key is made. The owner may have put the very file at its place (the path the spec names) and
 	// pointed --recipients at it, so a file that holds the same bytes is the file; one that differs is for `backup recipients`. Doing the

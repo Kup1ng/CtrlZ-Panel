@@ -447,6 +447,14 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
       claim.state = "released";
       return ok(claim);
     }),
+    "POST /tenants/{tenant_id}/ip-claims/{claim_id}:delete": write("POST /tenants/{tenant_id}/ip-claims/{claim_id}:delete", (call) => {
+      const claim = state.claims.find((c) => c.id === seg(call, 4) && c.tenant_id === tenantOf(call));
+      if (!claim) return fail(404, "not_found");
+      // Only a range support made, and only while it is active (6.4): a pressed claim is the user's to delete.
+      if (claim.state !== "active" || claim.source !== "admin") return fail(409, "claim_state");
+      claim.state = "released";
+      return ok(claim);
+    }),
     // The admin range (6.5). The model keeps what a page meets: a cidr of IPv4 from /24 to /32 with no host bits (else 422 on `cidr`), a range that holds the
     // lab's node address (93.184.216.0/24, as the server's test nodes) is 409 `ip_unavailable` with the field `node_address`, a press of this Endpoint's link
     // inside the range in the last 24 hours is needed (else 409 `ip_not_proven`), another account's claim in the range is 409 `ip_unavailable`, and the

@@ -21,9 +21,9 @@ import (
 )
 
 // The routes of the branded block page (docs/specs/p4b-proxy.md 13.2): the page row of a profile, the logo upload, the root
-// certificate of the account and the inbox of unblock requests. Nothing here writes a table: the page goes through
-// internal/profiles (the guard and the outbox mark), the logo through internal/assets, and a request's status through the
-// store's own statement.
+// certificate of the account and the inbox of unblock requests. No SQL is written here: the page goes through
+// internal/profiles (the guard and the outbox mark), the logo through internal/assets, and a request's status and the empty
+// root through the store's own statements.
 
 // blockPageOut is the response of a page row. A profile with no row shows the default page.
 func blockPageOut(r store.BlockPageRow, found bool) gen.BlockPage {
@@ -214,6 +214,21 @@ func (s *Server) GetBlockCertificate(ctx context.Context, _ gen.GetBlockCertific
 	}
 	sum := sha256.Sum256(row.DER)
 	return gen.GetBlockCertificate200JSONResponse{Fingerprint: hex.EncodeToString(sum[:]), NotBefore: row.NotBefore, NotAfter: row.NotAfter}, nil
+}
+
+// EnsureBlockCertificate is POST /block-page/certificate, which the certificate section calls when there is no root to show: an
+// account that never made a block page can still be sent to the temporary page of a location that is down (p4b-proxy 6.5), and
+// its certificate is to be installed before then. It only adds the empty row the hub fills; a GET does not, because a read
+// token and a read must change nothing.
+func (s *Server) EnsureBlockCertificate(ctx context.Context, _ gen.EnsureBlockCertificateRequestObject) (gen.EnsureBlockCertificateResponseObject, error) {
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.writeTx(ctx, pr.TenantID, func(tx store.Tx) error { return tx.BlockRootEnsure() }); err != nil {
+		return nil, err
+	}
+	return gen.EnsureBlockCertificate204Response{}, nil
 }
 
 // DownloadBlockCertificate is GET /block-page/certificate/{format}. It is served only here, over the panel's HTTPS: a copy on

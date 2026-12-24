@@ -3082,6 +3082,8 @@ type AcmeEab struct {
 
 // AcmeHostView defines model for AcmeHostView.
 type AcmeHostView struct {
+	// AlsoHosts Other names the same certificate carries, the claim page's host beside the panel's. Each needs the CAA records at itself and a CNAME of its own to the same target (p6-ops 5.6).
+	AlsoHosts *[]string        `json:"also_hosts,omitempty"`
 	Caa       []string         `json:"caa"`
 	CaaSeenAt *time.Time       `json:"caa_seen_at,omitempty"`
 	Cname     *AcmeCnameView   `json:"cname,omitempty"`
@@ -4233,7 +4235,7 @@ type CreateInviteRequest struct {
 
 // CreateNodeEnrollmentRequest defines model for CreateNodeEnrollmentRequest.
 type CreateNodeEnrollmentRequest struct {
-	// BoundIp Only this source address may enrol with the token.
+	// BoundIp The one source address the token may be used from and TCP 9443 opens for. Required: without it the answer is validation_failed with field bound_ip and code required.
 	BoundIp          *string `json:"bound_ip,omitempty"`
 	DnsAdvertisedIp  string  `json:"dns_advertised_ip"`
 	DnsBindIp        string  `json:"dns_bind_ip"`
@@ -4581,26 +4583,32 @@ type NodeEnrollmentPage struct {
 
 // NodeEnrollmentRow defines model for NodeEnrollmentRow.
 type NodeEnrollmentRow struct {
-	ApprovedAt        *time.Time             `json:"approved_at,omitempty"`
-	BoundIp           *string                `json:"bound_ip,omitempty"`
-	CreatedAt         time.Time              `json:"created_at"`
-	DnsAdvertisedIp   *string                `json:"dns_advertised_ip,omitempty"`
-	DnsBindIp         *string                `json:"dns_bind_ip,omitempty"`
-	EnrolledAt        *time.Time             `json:"enrolled_at,omitempty"`
-	EnrolledFrom      *string                `json:"enrolled_from,omitempty"`
-	ExpiresAt         time.Time              `json:"expires_at"`
-	FreeAdvertisedIp  *string                `json:"free_advertised_ip,omitempty"`
-	FreeBindIp        *string                `json:"free_bind_ip,omitempty"`
-	Hostname          *string                `json:"hostname,omitempty"`
-	Id                openapi_types.UUID     `json:"id"`
-	KeyFingerprint    *string                `json:"key_fingerprint,omitempty"`
-	NodeId            *openapi_types.UUID    `json:"node_id,omitempty"`
-	NodeVersion       *string                `json:"node_version,omitempty"`
-	OsRelease         *string                `json:"os_release,omitempty"`
-	ProxyAdvertisedIp *string                `json:"proxy_advertised_ip,omitempty"`
-	ProxyBindIp       *string                `json:"proxy_bind_ip,omitempty"`
-	RejectedAt        *time.Time             `json:"rejected_at,omitempty"`
-	State             NodeEnrollmentRowState `json:"state"`
+	ApprovedAt        *time.Time          `json:"approved_at,omitempty"`
+	BoundIp           *string             `json:"bound_ip,omitempty"`
+	CreatedAt         time.Time           `json:"created_at"`
+	DnsAdvertisedIp   *string             `json:"dns_advertised_ip,omitempty"`
+	DnsBindIp         *string             `json:"dns_bind_ip,omitempty"`
+	EnrolledAt        *time.Time          `json:"enrolled_at,omitempty"`
+	EnrolledFrom      *string             `json:"enrolled_from,omitempty"`
+	ExpiresAt         time.Time           `json:"expires_at"`
+	FreeAdvertisedIp  *string             `json:"free_advertised_ip,omitempty"`
+	FreeBindIp        *string             `json:"free_bind_ip,omitempty"`
+	Hostname          *string             `json:"hostname,omitempty"`
+	Id                openapi_types.UUID  `json:"id"`
+	KeyFingerprint    *string             `json:"key_fingerprint,omitempty"`
+	NodeId            *openapi_types.UUID `json:"node_id,omitempty"`
+	NodeVersion       *string             `json:"node_version,omitempty"`
+	OsRelease         *string             `json:"os_release,omitempty"`
+	ProxyAdvertisedIp *string             `json:"proxy_advertised_ip,omitempty"`
+	ProxyBindIp       *string             `json:"proxy_bind_ip,omitempty"`
+
+	// RefusedAt When refused_from was refused.
+	RefusedAt *time.Time `json:"refused_at,omitempty"`
+
+	// RefusedFrom The last source address the hub refused while it held this record's token. Present only while the record is issued and the address is not bound_ip.
+	RefusedFrom *string                `json:"refused_from,omitempty"`
+	RejectedAt  *time.Time             `json:"rejected_at,omitempty"`
+	State       NodeEnrollmentRowState `json:"state"`
 }
 
 // NodeEnrollmentRowState defines model for NodeEnrollmentRow.State.
@@ -4668,20 +4676,23 @@ type NodeView struct {
 	// F3Unmet The conditions that keep a withdrawn or held node out of F3's return, in the order the page lists them. Each is one of
 	// held, hub_fit, peer_view, stable_period and flapping (the database holds the same closed list); a page shows a name it does
 	// not know as it is. Empty when there are none or F3 has nothing to say (the node is not withdrawn, or in no pair).
-	F3Unmet           *[]string           `json:"f3_unmet,omitempty"`
-	FreeAdvertisedIp  *string             `json:"free_advertised_ip,omitempty"`
-	FreeBindIp        *string             `json:"free_bind_ip,omitempty"`
-	Id                openapi_types.UUID  `json:"id"`
-	Isolated          *bool               `json:"isolated,omitempty"`
-	KeyFingerprint    *string             `json:"key_fingerprint,omitempty"`
-	LastHeartbeatAt   *time.Time          `json:"last_heartbeat_at,omitempty"`
-	Name              string              `json:"name"`
-	NodeVersion       *string             `json:"node_version,omitempty"`
-	PairPeerId        *openapi_types.UUID `json:"pair_peer_id,omitempty"`
-	PendingRequests   int                 `json:"pending_requests"`
-	ProxyAdvertisedIp *string             `json:"proxy_advertised_ip,omitempty"`
-	ProxyBindIp       *string             `json:"proxy_bind_ip,omitempty"`
-	ProxyBlocked      bool                `json:"proxy_blocked"`
+	F3Unmet          *[]string           `json:"f3_unmet,omitempty"`
+	FreeAdvertisedIp *string             `json:"free_advertised_ip,omitempty"`
+	FreeBindIp       *string             `json:"free_bind_ip,omitempty"`
+	Id               openapi_types.UUID  `json:"id"`
+	Isolated         *bool               `json:"isolated,omitempty"`
+	KeyFingerprint   *string             `json:"key_fingerprint,omitempty"`
+	LastHeartbeatAt  *time.Time          `json:"last_heartbeat_at,omitempty"`
+	Name             string              `json:"name"`
+	NodeVersion      *string             `json:"node_version,omitempty"`
+	PairPeerId       *openapi_types.UUID `json:"pair_peer_id,omitempty"`
+
+	// PanelSourceIp The address the node reached the panel from when it was enrolled, kept when the confirmation also opened TCP 9443, TCP 4460 and UDP 123 of the panel to it (p6-ops 9.5). Absent when the firewall needs none. No route changes it yet.
+	PanelSourceIp     *string `json:"panel_source_ip,omitempty"`
+	PendingRequests   int     `json:"pending_requests"`
+	ProxyAdvertisedIp *string `json:"proxy_advertised_ip,omitempty"`
+	ProxyBindIp       *string `json:"proxy_bind_ip,omitempty"`
+	ProxyBlocked      bool    `json:"proxy_blocked"`
 
 	// ProxyListening Whether the proxy role listens on PROXY_IP 80 and 443 (Heartbeat.proxy). Absent until reported.
 	ProxyListening       *bool `json:"proxy_listening,omitempty"`
@@ -5001,6 +5012,12 @@ type SetFeedbackStatusRequest struct {
 
 // SetFeedbackStatusRequestStatus defines model for SetFeedbackStatusRequest.Status.
 type SetFeedbackStatusRequestStatus string
+
+// SetNodeEnrollmentSourceRequest defines model for SetNodeEnrollmentSourceRequest.
+type SetNodeEnrollmentSourceRequest struct {
+	// BoundIp The new source address. Required, as in CreateNodeEnrollmentRequest.
+	BoundIp *string `json:"bound_ip,omitempty"`
+}
 
 // SetTenantEntitlementsRequest The whole row of overrides. `null` means the plan's value.
 type SetTenantEntitlementsRequest struct {
@@ -5517,6 +5534,9 @@ type XrayCandidate struct {
 // XrayConfigDeleted defines model for XrayConfigDeleted.
 type XrayConfigDeleted struct {
 	LocationRemoved bool `json:"location_removed"`
+
+	// ResolverUsesLocation The delete took from this node a location its own resolver goes out through (an upstream with via_location), whatever the pair peer has.
+	ResolverUsesLocation bool `json:"resolver_uses_location"`
 }
 
 // XrayConfigInput defines model for XrayConfigInput.
@@ -5602,6 +5622,9 @@ type XrayConfigView struct {
 type XrayConfigWritten struct {
 	Config          XrayConfigView `json:"config"`
 	LocationRemoved bool           `json:"location_removed"`
+
+	// ResolverUsesLocation The change took from this node a location its own resolver goes out through (an upstream with via_location), whatever the pair peer has.
+	ResolverUsesLocation bool `json:"resolver_uses_location"`
 }
 
 // XrayCopyRequest defines model for XrayCopyRequest.
@@ -5660,6 +5683,9 @@ type XrayLocationNode struct {
 	// PairPeerHas A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks.
 	PairPeerHas bool       `json:"pair_peer_has"`
 	ReportedAt  *time.Time `json:"reported_at,omitempty"`
+
+	// ResolverUsesLocation The resolver of this node goes out through this location (an upstream with via_location, in upstream or hybrid mode): taking the location from the node takes that path too.
+	ResolverUsesLocation bool `json:"resolver_uses_location"`
 }
 
 // XrayLocationPair defines model for XrayLocationPair.
@@ -6183,6 +6209,9 @@ type ConfirmNodeEnrollmentJSONRequestBody = ConfirmNodeEnrollmentRequest
 // RejectNodeEnrollmentJSONRequestBody defines body for RejectNodeEnrollment for application/json ContentType.
 type RejectNodeEnrollmentJSONRequestBody = Empty
 
+// SetNodeEnrollmentSourceJSONRequestBody defines body for SetNodeEnrollmentSource for application/json ContentType.
+type SetNodeEnrollmentSourceJSONRequestBody = SetNodeEnrollmentSourceRequest
+
 // PatchNodeJSONRequestBody defines body for PatchNode for application/json ContentType.
 type PatchNodeJSONRequestBody = PatchNodeRequest
 
@@ -6281,6 +6310,9 @@ type SetFeedbackStatusJSONRequestBody = SetFeedbackStatusRequest
 
 // ReplyFeedbackJSONRequestBody defines body for ReplyFeedback for application/json ContentType.
 type ReplyFeedbackJSONRequestBody = ReplyFeedbackRequest
+
+// DeleteIpClaimRangeJSONRequestBody defines body for DeleteIpClaimRange for application/json ContentType.
+type DeleteIpClaimRangeJSONRequestBody = AdminReasonRequest
 
 // LiftIpClaimJSONRequestBody defines body for LiftIpClaim for application/json ContentType.
 type LiftIpClaimJSONRequestBody = AdminReasonRequest
@@ -6548,6 +6580,9 @@ type ServerInterface interface {
 	// RejectNodeEnrollment Withdraw a token or reject a pending record (p4-nodes 4.2 step 4)
 	// (POST /node-enrollments/{id}:reject)
 	RejectNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id)
+	// SetNodeEnrollmentSource Change the address an issued enrolment is bound to (p4-nodes 4.2a)
+	// (POST /node-enrollments/{id}:source)
+	SetNodeEnrollmentSource(w http.ResponseWriter, r *http.Request, id Id)
 	// ListNodes Nodes (p4-nodes 9.2)
 	// (GET /nodes)
 	ListNodes(w http.ResponseWriter, r *http.Request, params ListNodesParams)
@@ -6746,6 +6781,9 @@ type ServerInterface interface {
 	// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
 	// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
 	ReplyFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId)
+	// DeleteIpClaimRange Delete an address range that support added (p7-admin-ops 6.4)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:delete)
+	DeleteIpClaimRange(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
 	// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
 	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
 	LiftIpClaim(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId)
@@ -7253,6 +7291,12 @@ func (_ Unimplemented) RejectNodeEnrollment(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// SetNodeEnrollmentSource Change the address an issued enrolment is bound to (p4-nodes 4.2a)
+// (POST /node-enrollments/{id}:source)
+func (_ Unimplemented) SetNodeEnrollmentSource(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListNodes Nodes (p4-nodes 9.2)
 // (GET /nodes)
 func (_ Unimplemented) ListNodes(w http.ResponseWriter, r *http.Request, params ListNodesParams) {
@@ -7646,6 +7690,12 @@ func (_ Unimplemented) SetFeedbackStatus(w http.ResponseWriter, r *http.Request,
 // ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
 // (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
 func (_ Unimplemented) ReplyFeedback(w http.ResponseWriter, r *http.Request, tenantId TenantId, feedbackId FeedbackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteIpClaimRange Delete an address range that support added (p7-admin-ops 6.4)
+// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:delete)
+func (_ Unimplemented) DeleteIpClaimRange(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -9990,6 +10040,32 @@ func (siw *ServerInterfaceWrapper) RejectNodeEnrollment(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// SetNodeEnrollmentSource operation middleware
+func (siw *ServerInterfaceWrapper) SetNodeEnrollmentSource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetNodeEnrollmentSource(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListNodes operation middleware
 func (siw *ServerInterfaceWrapper) ListNodes(w http.ResponseWriter, r *http.Request) {
 
@@ -11634,6 +11710,41 @@ func (siw *ServerInterfaceWrapper) ReplyFeedback(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteIpClaimRange operation middleware
+func (siw *ServerInterfaceWrapper) DeleteIpClaimRange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "claim_id" -------------
+	var claimId ClaimId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "claim_id", chi.URLParam(r, "claim_id"), &claimId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claim_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteIpClaimRange(w, r, tenantId, claimId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // LiftIpClaim operation middleware
 func (siw *ServerInterfaceWrapper) LiftIpClaim(w http.ResponseWriter, r *http.Request) {
 
@@ -12557,6 +12668,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/node-enrollments", wrapper.CreateNodeEnrollment)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/node-enrollments/{id}:source", wrapper.SetNodeEnrollmentSource)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/node-enrollments/{id}:confirm", wrapper.ConfirmNodeEnrollment)
 	})
 	r.Group(func(r chi.Router) {
@@ -12861,6 +12975,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:lift", wrapper.LiftIpClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/ip-claims/{claim_id}:delete", wrapper.DeleteIpClaimRange)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/tenants/{tenant_id}/endpoints/{endpoint_id}/ip-claims", wrapper.AddIpClaimRange)
@@ -16102,6 +16219,44 @@ func (response RejectNodeEnrollmentdefaultJSONResponse) VisitRejectNodeEnrollmen
 	return err
 }
 
+type SetNodeEnrollmentSourceRequestObject struct {
+	Id   Id `json:"id"`
+	Body *SetNodeEnrollmentSourceJSONRequestBody
+}
+
+type SetNodeEnrollmentSourceResponseObject interface {
+	VisitSetNodeEnrollmentSourceResponse(w http.ResponseWriter) error
+}
+
+type SetNodeEnrollmentSource204Response struct {
+}
+
+func (response SetNodeEnrollmentSource204Response) VisitSetNodeEnrollmentSourceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetNodeEnrollmentSourcedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetNodeEnrollmentSourcedefaultJSONResponse) VisitSetNodeEnrollmentSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListNodesRequestObject struct {
 	Params ListNodesParams
 }
@@ -18934,6 +19089,51 @@ func (response ReplyFeedbackdefaultJSONResponse) VisitReplyFeedbackResponse(w ht
 	return err
 }
 
+type DeleteIpClaimRangeRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	ClaimId  ClaimId  `json:"claim_id"`
+	Body     *DeleteIpClaimRangeJSONRequestBody
+}
+
+type DeleteIpClaimRangeResponseObject interface {
+	VisitDeleteIpClaimRangeResponse(w http.ResponseWriter) error
+}
+
+type DeleteIpClaimRange200JSONResponse AdminIpClaim
+
+func (response DeleteIpClaimRange200JSONResponse) VisitDeleteIpClaimRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteIpClaimRangedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeleteIpClaimRangedefaultJSONResponse) VisitDeleteIpClaimRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type LiftIpClaimRequestObject struct {
 	TenantId TenantId `json:"tenant_id"`
 	ClaimId  ClaimId  `json:"claim_id"`
@@ -20078,6 +20278,9 @@ type StrictServerInterface interface {
 	// RejectNodeEnrollment Withdraw a token or reject a pending record (p4-nodes 4.2 step 4)
 	// (POST /node-enrollments/{id}:reject)
 	RejectNodeEnrollment(ctx context.Context, request RejectNodeEnrollmentRequestObject) (RejectNodeEnrollmentResponseObject, error)
+	// SetNodeEnrollmentSource Change the address an issued enrolment is bound to (p4-nodes 4.2a)
+	// (POST /node-enrollments/{id}:source)
+	SetNodeEnrollmentSource(ctx context.Context, request SetNodeEnrollmentSourceRequestObject) (SetNodeEnrollmentSourceResponseObject, error)
 	// ListNodes Nodes (p4-nodes 9.2)
 	// (GET /nodes)
 	ListNodes(ctx context.Context, request ListNodesRequestObject) (ListNodesResponseObject, error)
@@ -20276,6 +20479,9 @@ type StrictServerInterface interface {
 	// ReplyFeedback Answer a feedback item (p7-admin-ops 8.2)
 	// (POST /tenants/{tenant_id}/feedback/{feedback_id}:reply)
 	ReplyFeedback(ctx context.Context, request ReplyFeedbackRequestObject) (ReplyFeedbackResponseObject, error)
+	// DeleteIpClaimRange Delete an address range that support added (p7-admin-ops 6.4)
+	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:delete)
+	DeleteIpClaimRange(ctx context.Context, request DeleteIpClaimRangeRequestObject) (DeleteIpClaimRangeResponseObject, error)
 	// LiftIpClaim Lift the suspension of a claim (p7-admin-ops 6.3)
 	// (POST /tenants/{tenant_id}/ip-claims/{claim_id}:lift)
 	LiftIpClaim(ctx context.Context, request LiftIpClaimRequestObject) (LiftIpClaimResponseObject, error)
@@ -22440,6 +22646,39 @@ func (sh *strictHandler) RejectNodeEnrollment(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// SetNodeEnrollmentSource operation middleware
+func (sh *strictHandler) SetNodeEnrollmentSource(w http.ResponseWriter, r *http.Request, id Id) {
+	var request SetNodeEnrollmentSourceRequestObject
+
+	request.Id = id
+
+	var body SetNodeEnrollmentSourceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetNodeEnrollmentSource(ctx, request.(SetNodeEnrollmentSourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetNodeEnrollmentSource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetNodeEnrollmentSourceResponseObject); ok {
+		if err := validResponse.VisitSetNodeEnrollmentSourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListNodes operation middleware
 func (sh *strictHandler) ListNodes(w http.ResponseWriter, r *http.Request, params ListNodesParams) {
 	var request ListNodesRequestObject
@@ -24345,6 +24584,40 @@ func (sh *strictHandler) ReplyFeedback(w http.ResponseWriter, r *http.Request, t
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReplyFeedbackResponseObject); ok {
 		if err := validResponse.VisitReplyFeedbackResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteIpClaimRange operation middleware
+func (sh *strictHandler) DeleteIpClaimRange(w http.ResponseWriter, r *http.Request, tenantId TenantId, claimId ClaimId) {
+	var request DeleteIpClaimRangeRequestObject
+
+	request.TenantId = tenantId
+	request.ClaimId = claimId
+
+	var body DeleteIpClaimRangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteIpClaimRange(ctx, request.(DeleteIpClaimRangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteIpClaimRange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteIpClaimRangeResponseObject); ok {
+		if err := validResponse.VisitDeleteIpClaimRangeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

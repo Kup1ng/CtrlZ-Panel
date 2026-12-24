@@ -81,6 +81,21 @@ func anchorRepoProblem(verifiedRepo, serverRepo string, ignored int) error {
 	return nil
 }
 
+// laterRestoreProblem is the refusal of a fresh `restore full --repo` when the repository of this server records a restore that the chain of --repo
+// does not (BACKUPFIX-C1-2). That is the second restore of a new server given the same copy again, or any restore from a copy made before one.
+// --resume is not judged: the restore line of the run it goes on with is such a line. Both ways on are told (BACKUPFIX-S2-2): merging moves the
+// trust back to this server's files, which is wrong after a break-in and useless when they are damaged.
+func laterRestoreProblem(serverRepo string, verified []catalog.Line) error {
+	n, err := restore.RestoresNotIn(serverRepo, verified)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	return fmt.Errorf("the repository of this server (%s) records %d restore(s) that the backups in --repo do not have: a restore from --repo would take a timeline this server has used, and its WAL would collide with what is here. If an earlier restore of this server wrote that repository and you trust the server, copy into it what it lacks from that directory (sudo cp -r --update=none DIR/. %s/) and run this restore without --repo. If the server or its repository is not trusted or is damaged, do not merge, since the copy keeps every file the server has: move %s aside, so that nothing is left at that path, and run again with --repo DIR, adding --last LINE:HASH when a break-in is possible; the restore then builds a new repository from DIR", serverRepo, n, serverRepo, serverRepo)
+}
+
 // ownDatabaseOf says whether the live database is the system's own, for the preflight of 9.7: the host answers it when it can (restore.DatabaseOwner), and a host
 // that cannot has no database whose state the facts are read from.
 func ownDatabaseOf(ctx context.Context, h restore.Host) func() bool {
@@ -95,7 +110,8 @@ func ownDatabaseOf(ctx context.Context, h restore.Host) func() bool {
 // directory, or the fresh cluster `install --restore` made, which has another system identifier) and a database that does not answer. Step 8 needs those facts for
 // a point in time, and the scratch recovery that would take them from the archived WAL is not built, so the run would extract, recover and verify and then stop at
 // step 8 on every resume, with `restore abort` refused from step 3 on (C1R-R3-1). A restore to the end of the WAL needs no facts from elsewhere: the restored state is
-// the newest one. A host that cannot say (it is not a restore.DatabaseOwner) is not judged here. "" is no problem.
+// the newest one. A second restore with --to then takes its facts from that restored database, which is the way the message and the restore guide give
+// (scripts/compose-restore-e2e.sh runs it). A host that cannot say (it is not a restore.DatabaseOwner) is not judged here. "" is no problem.
 func factsSourceProblem(ctx context.Context, h restore.Host, p restore.Plan) string {
 	if p.Target.IsZero() {
 		return ""
@@ -104,7 +120,7 @@ func factsSourceProblem(ctx context.Context, h restore.Host, p restore.Plan) str
 	if !ok || o.OwnDatabase(ctx) {
 		return ""
 	}
-	return "a restore to a time needs the facts of the newest state, and this server has no database of this system to take them from (a new server, a database of another system, or one that does not answer); the scratch recovery that would take them from the archived WAL is not built. Restore to the end of the WAL (leave out --to), or start the database of this system and run again"
+	return "a restore to a time needs the facts of the newest state, and this server has no database of this system to take them from (a new server, a database of another system, or one that does not answer); the scratch recovery that would take them from the archived WAL is not built. First restore to the end of the WAL (leave out --to), then run this restore with --to again: the restored database gives the facts. On a server whose backups are a copy from elsewhere, put the whole copy, objects included, into /var/backups/ctrlz/repo first and give neither restore --repo. Or start the database of this system and run again (the restore guide has the steps)"
 }
 
 // sayAnchor tells what --last left out of the chain: lines after it, and objects in the repository that only such lines name. Neither is read.

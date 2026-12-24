@@ -104,14 +104,17 @@ export function useUpdateXrayConfig() {
   });
 }
 
-/** Resolves to `{location_removed}`: true when the delete took the location from a pair that used it (200), false for the plain 204. */
+/**
+ * Resolves to `{location_removed, resolver_uses_location}`: the delete took the location from a pair that used it, or from the node's own
+ * resolver (200); both false for the plain 204.
+ */
 export function useDeleteXrayConfig() {
   const invalidate = useInvalidateXray();
   return useMutation({
     mutationFn: async (id: string) => {
-      // The error middleware throws for a non-2xx, so what comes back is the 204 (no body) or the 200 of a removed location.
+      // The error middleware throws for a non-2xx, so what comes back is the 204 (no body) or the 200 that says what was taken.
       const {data} = await adminApi.DELETE("/xray-configs/{id}", {params: {path: {id}}});
-      return {location_removed: data?.location_removed === true};
+      return {location_removed: data?.location_removed === true, resolver_uses_location: data?.resolver_uses_location === true};
     },
     onSettled: invalidate,
   });

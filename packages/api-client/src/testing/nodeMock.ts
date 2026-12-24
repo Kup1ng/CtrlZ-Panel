@@ -313,8 +313,9 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
 
     "GET /node-enrollments": () => ok(page(state.enrollments)),
     "POST /node-enrollments": write("POST /node-enrollments", (call) => {
-      const body = call.body as {dns_advertised_ip: string; proxy_advertised_ip: string};
-      if (!body?.dns_advertised_ip) return fail(422, "validation_failed");
+      const body = call.body as {dns_advertised_ip: string; proxy_advertised_ip: string; bound_ip?: string};
+      // As the route: the one address is required (p4-nodes 4.2a), so a page that forgot it cannot pass against the mock.
+      if (!body?.dns_advertised_ip || !body.bound_ip) return fail(422, "validation_failed");
       const row: NodeEnrollmentRow = {id: newId(), state: "issued", created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), ...(body as object)} as NodeEnrollmentRow;
       state.enrollments.unshift(row);
       return ok({id: row.id, expires_at: row.expires_at, install_command: state.installCommand}, 201);
@@ -347,6 +348,20 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       if (!row) return fail(404, "not_found");
       if (row.state !== "pending_approval" && row.state !== "issued") return fail(409, "enrollment_state");
       row.state = "rejected";
+      return {status: 204};
+    }),
+    "POST /node-enrollments/{id}:source": write("POST /node-enrollments/{id}:source", (call) => {
+      const row = state.enrollments.find((e) => e.id === idOf(call));
+      if (!row) return fail(404, "not_found");
+      if (row.state !== "issued") return fail(409, "enrollment_state");
+      const body = call.body as {bound_ip?: string};
+      if (!body?.bound_ip) return fail(422, "validation_failed");
+      // As the route: the record shows a refused source only while it is not the bound one.
+      row.bound_ip = body.bound_ip;
+      if (row.refused_from === body.bound_ip) {
+        delete row.refused_from;
+        delete row.refused_at;
+      }
       return {status: 204};
     }),
 
@@ -455,7 +470,7 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
             const peer = p.primary_node_id === n.id ? p.fallback_node_id : p.fallback_node_id === n.id ? p.primary_node_id : null;
             return peer !== null && state.xrayConfigs.some((c) => c.node_id === peer && c.enabled && c.location.id === location.id);
           });
-          return {node_id: n.id, configs: mine.length, enabled_configs: on.length, available: on.length > 0, pair_peer_has: peerHas};
+          return {node_id: n.id, configs: mine.length, enabled_configs: on.length, available: on.length > 0, pair_peer_has: peerHas, resolver_uses_location: false};
         }),
         pairs: state.pairs.map((p) => {
           const has = (id: string) => state.xrayConfigs.some((c) => c.node_id === id && c.enabled && c.location.id === location.id);
@@ -528,7 +543,7 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       const body = call.body as {tag: string; priority: number; enabled: boolean; note?: string};
       if (state.xrayConfigs.some((c) => c.node_id === row.node_id && c.id !== row.id && c.tag === body.tag)) return fail(409, "tag_taken");
       Object.assign(row, {tag: body.tag, priority: body.priority, enabled: body.enabled, note: body.note ?? ""});
-      return ok({config: row, location_removed: false});
+      return ok({config: row, location_removed: false, resolver_uses_location: false});
     }),
     "DELETE /xray-configs/{id}": write("DELETE /xray-configs/{id}", (call) => {
       const at = state.xrayConfigs.findIndex((c) => c.id === idOf(call, 2));

@@ -155,6 +155,7 @@
     "none": "No client found"
   },
   "configure": {
+    "appleStale": "An Apple profile of this Endpoint was downloaded before something in it changed, so the device that has it may stop resolving names. Choose Automatic setup and the device, make the profile again and install it over the old one. If it was made for a client, choose that client at the top first.",
     "dialogTitle": "Help me configure: {name}",
     "back": "Back",
     "intro": "How do you want to set up your device?",
@@ -224,12 +225,19 @@
     "firefox-policy": "Firefox policy",
     "chromium-policy": "Chrome, Edge and Brave policy",
     "android-private-dns": "Private DNS host name",
-    "address-list": "Addresses to enter"
+    "address-list": "Addresses to enter",
+    "linux-dot": "Setup code (DoT)",
+    "linux-doh": "Setup code (DoH)"
   },
   "apple": {
+    "rootTitle": "This profile installs a root certificate",
+    "rootText": "The service uses its own certificate authority, so the profile installs it on the device as a root certificate. It is made to vouch only for the service's own domain. Install the profile only if you trust this service.",
+    "rootStepsTitle": "On an iPhone or iPad, switch full trust on after you install it. Until then names do not load.",
+    "rootStepOpen": "Open Settings, General, About, Certificate Trust Settings.",
+    "rootStepTrust": "Turn on full trust for the certificate whose name starts with “Ctrl Z zone CA”, and confirm.",
+    "rootMac": "On a Mac, if names do not load after you install it, open Keychain Access and set that certificate to Always Trust.",
     "protocol": "Profile protocol",
     "advanced": "Advanced settings",
-    "client": "Client",
     "ssids": "Excluded Wi-Fi networks",
     "ssidsHint": "The DNS profile is not used on these networks. Up to 50 names.",
     "domains": "Excluded domains",
@@ -259,6 +267,8 @@
     "qrHint": "Scan it with the camera of the Apple device.",
     "download": "Download the profile",
     "linkLabel": "Download link",
+    "another": "Make a new link",
+    "ended": "The link has ended. Make a new one.",
     "expires": "Valid until {when}",
     "staleTitle": "Download it again",
     "staleText": "The endpoint ID, the DNS addresses, the service domain or the private root certificate changed after you downloaded the profile. Build a new profile and install it again."
@@ -266,7 +276,6 @@
   "link": {
     "another": "Make another link",
     "intro": "You create a link that shows the setup guide of this Endpoint with no sign-in. It stops working when the ID is rotated or the link is revoked.",
-    "client": "Client of the link",
     "lifetime": "Lifetime",
     "ttl": {
       "1": "One hour",

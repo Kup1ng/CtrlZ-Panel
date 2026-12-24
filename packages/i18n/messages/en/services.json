@@ -10,6 +10,7 @@
     "autoText": "The nearest destination is picked.",
     "random": "Random",
     "randomText": "One of the destinations is picked each time.",
+    "downHelp": "While a location is down, the sites sent through it do not open until it is back: the visitor gets a temporary page. Auto and Random use another working location first.",
     "list": "Countries",
     "none": "No location is available yet",
     "noneText": "No location is on both nodes of your pair yet, so Redirect through a location is not possible. It becomes possible when the administrator adds one on both.",
@@ -30,7 +31,7 @@
     "host": "Hostname",
     "needOne": "Write at least one of the two addresses.",
     "invalidV4": "The IPv4 address is not valid.",
-    "invalidV6": "The IPv6 address is not valid.",
+    "invalidV6": "The IPv6 address is not valid. An IPv4 address, also one written as ::ffff:…, goes in the IPv4 field.",
     "invalidHost": "The hostname is not valid.",
     "label": {
       "auto": "Auto",

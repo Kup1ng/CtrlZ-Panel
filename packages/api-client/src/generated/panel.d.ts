@@ -2254,7 +2254,9 @@ export interface paths {
         /**
          * One generated setup text
          * @description The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,
-         *     the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,
+         *     the addresses for a router or a TV, and the two setup codes of the Linux script (`linux-dot` and `linux-doh`). The Windows,
+         *     Firefox and Chromium texts carry the DoH token. So does the `linux-doh` code, encoded as base64url, where it cannot be
+         *     recognised by eye: treat that code as the token itself. Errors: `not_found` for a generator that does not exist,
          *     `setup_unavailable` while the service has no domain or no addresses yet.
          */
         get: operations["getEndpointGenerator"];
@@ -2822,12 +2824,19 @@ export interface paths {
         };
         /**
          * The account's block page root certificate
-         * @description The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
-         *     branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet).
+         * @description The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs so that a device
+         *     shows the account's block page, and the temporary page of a location that is down, over HTTPS. Errors: `not_ready`
+         *     (the account has no block page and no Redirect through a location yet, or the certificate is not issued yet).
          */
         get: operations["getBlockCertificate"];
         put?: never;
-        post?: never;
+        /**
+         * Ask for the account's root certificate to be made
+         * @description Called when the certificate section is opened and `GET` answers `not_ready`: it makes the account's empty root, which
+         *     the hub then gives a certificate, so `GET` answers it shortly after. Once the root is there it changes nothing.
+         *     A session only: an API token has no use for it.
+         */
+        post: operations["ensureBlockCertificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3554,10 +3563,11 @@ export interface components {
             /** Format: int64 */
             refused: number;
         };
+        /** @description The counters of the range. `previous` is the equal period before, and is absent when that period is not all there to compare with, because part of it is past the retention, hidden by a Clear or lost. */
         AnalyticsSummary: {
             range: components["schemas"]["AnalyticsRange"];
             current: components["schemas"]["AnalyticsCounts"];
-            previous: components["schemas"]["AnalyticsCounts"];
+            previous?: components["schemas"]["AnalyticsCounts"];
             encrypted: {
                 /** Format: double */
                 share: number;
@@ -3609,6 +3619,8 @@ export interface components {
             coverage: components["schemas"]["AnalyticsCoverage"];
         };
         AnalyticsTop: {
+            /** @description With the sort `trending` only. False when the period before is not all there to compare with; `items` is then empty. */
+            comparable?: boolean;
             range: components["schemas"]["AnalyticsRange"];
             items: {
                 /** @description Absent on an "other" item. */
@@ -3845,6 +3857,16 @@ export interface components {
             lock_message?: string;
             /** Format: date-time */
             locked_at?: string;
+            not_applied?: components["schemas"]["ProfileNotApplied"];
+        };
+        /** @description This profile could not be compiled, so its last change has not reached the DNS nodes, which go on with the last version that compiled. It goes away by itself once a change compiles. */
+        ProfileNotApplied: {
+            /** Format: date-time */
+            since: string;
+            /** @enum {string} */
+            reason: "wildcard_suffix" | "rule" | "target" | "service" | "filter" | "options" | "internal";
+            /** @description For wildcard_suffix, the domain that has more wildcard rules than one domain can have. */
+            suffix?: string;
         };
         ProfileList: {
             items: components["schemas"]["Profile"][];
@@ -4725,6 +4747,7 @@ export interface components {
                 doq: components["schemas"]["ProtocolStamps"];
             };
             protocols: ("plain" | "doh" | "doh3" | "dot" | "doq")[];
+            private_root?: boolean;
         };
         ShareLink: {
             /** Format: uuid */
@@ -8112,7 +8135,7 @@ export interface operations {
     getEndpointGenerator: {
         parameters: {
             query: {
-                /** @description The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`. */
+                /** @description The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns`, `address-list`, `linux-dot` or `linux-doh`. */
                 generator: string;
                 /** @description A client label of the Endpoint. Without it the view is the Endpoint's own. */
                 client?: components["parameters"]["ClientLabel"];
@@ -8956,6 +8979,25 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BlockRoot"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    ensureBlockCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The root is there, issued or waiting to be. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

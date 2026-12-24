@@ -29,6 +29,7 @@ const (
 	fileInstall     = "install/first.tsv"
 	fileRepeat      = "install/repeat.tsv"
 	fileIPv6        = "ipv6.tsv"
+	fileEnrolIP     = "enrolip.tsv"
 	fileL13         = "l13.tsv"
 	fileL13Flood    = "l13-flood.txt"
 	fileProtocols   = "protocols.tsv"

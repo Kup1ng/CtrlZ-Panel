@@ -98,6 +98,9 @@ type Access struct {
 	Levels map[uuid.UUID]string
 	// Gaps are the 5-minute buckets whose counters are lost for good, within the last 35 days.
 	Gaps []time.Time
+	// OwnGaps are those of Gaps that a comparison with an earlier period counts (6.5): marks of nodes of pairs that serve none of
+	// the tenant's Endpoints are left out.
+	OwnGaps []time.Time
 	// IngestState is "ok", "delayed" or "stopped".
 	IngestState string
 	// IngestSilent is true when the hub has written no state or has stopped writing it (older than 90 s). Only the status route reads it.

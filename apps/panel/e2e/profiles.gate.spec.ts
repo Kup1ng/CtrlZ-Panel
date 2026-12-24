@@ -7,7 +7,7 @@ import enCommon from "../../../packages/i18n/messages/en/common.json";
 import faCommon from "../../../packages/i18n/messages/fa/common.json";
 import enJobs from "../../../packages/i18n/messages/en/jobs.json";
 import faJobs from "../../../packages/i18n/messages/fa/jobs.json";
-import {profileRow} from "./profiles-list-support.ts";
+import {jobReads, profileRow} from "./profiles-list-support.ts";
 import {FOLDER, LANGS, PROFILE, folderPath, openProfiles, profileHeader, profilePath, profilesPath, screen, text, type Lang, type ScreensMock} from "./profiles-support.ts";
 
 // The gate of P2, screens (docs/reviews/p2-profiles/gate-2026-12-23.md), each at a phone and a desktop width in both languages:
@@ -109,7 +109,7 @@ for (const {lang, dir} of LANGS) {
       });
 
       for (const place of ["list", "header"] as const) {
-        test(`T-401-screens-1: on a page left open the ${place} stops saying disabled when the pause ends, with nothing read again`, async ({page, context, baseURL}) => {
+        test(`T-401-screens-1: on a page left open the ${place} stops saying disabled when the pause ends, by the clock alone`, async ({page, context, baseURL}) => {
           const mock = await openProfiles(context, baseURL, {rules: 20});
           await page.clock.install();
           homeProfile(mock).disabled_until = new Date(Date.now() + 5 * 60_000).toISOString();
@@ -117,11 +117,21 @@ for (const {lang, dir} of LANGS) {
           const said = place === "list" ? profileRow(page, lang, "Home") : profileHeader(page);
           const word = place === "list" ? P(lang, "list.disabled") : opening(lang, "frame.disabledUntil", "when");
           await expect(said).toContainText(word);
-          const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/profiles")).length;
+          const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/profiles")).map((c) => c.path);
+          // Every first read is waited for by name before any is counted. The header says the word as soon as the one profile is here, while the list
+          // (for the switcher) and the filters of the tab are only being sent then; at a phone width no sidebar has asked for the list before.
+          const first = place === "list" ? ["/profiles"] : ["/profiles", `/profiles/${PROFILE.home}`, `/profiles/${PROFILE.home}/filters`];
+          await expect.poll(reads).toEqual(expect.arrayContaining(first));
           const before = reads();
           await page.clock.runFor(6 * 60_000);
           await expect(said).not.toContainText(word);
-          expect(reads()).toBe(before);
+          // A profile's pages read their one profile again once a minute, for the notice of a change that did not reach DNS (p2 9.3, T-403).
+          // None of those answers can have taken the word away: the mock's pause ends on the real clock, which has not run five minutes, so
+          // each still says it is on. Nothing else is read again, and the list page reads nothing at all.
+          expect(Date.parse(homeProfile(mock).disabled_until!)).toBeGreaterThan(Date.now());
+          const noticePoll = place === "header" ? `/profiles/${PROFILE.home}` : undefined;
+          const others = (paths: string[]) => paths.filter((p) => p !== noticePoll);
+          expect(others(reads())).toEqual(others(before));
         });
       }
 
@@ -264,6 +274,123 @@ for (const {lang, dir} of LANGS) {
         // A toast goes after 4 seconds unless it is told to stay.
         await page.waitForTimeout(5_000);
         await expect(told).toBeVisible();
+      });
+
+      // The store of followed jobs is memory: without the question at load, a job still running over a reload would fail in silence.
+      test("T-401-screens-3: a large job that fails after a reload is still told, with no dialog opened for it", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL, {rules: 20});
+        mock.screens.job = {id: uid("jb", 702), kind: "rules_batch", state: "running", progress: 0, total: 5000};
+        const job = heldJob(mock);
+        await page.goto(profilesPath(lang));
+        await page.reload();
+        await expect(screen(page, "profiles-list")).toBeVisible();
+        await expect.poll(() => mock.calls.filter((c) => c.method === "GET" && c.path === `/jobs/${uid("jb", 702)}`).length).toBeGreaterThan(0);
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        job.fail("profile_locked");
+        await expect(page.getByText(`${JOBS[lang].kind.rules_batch}: ${text(lang, "errors", "profile_locked")}`)).toBeVisible({timeout: 15_000});
+      });
+
+      // What a later tab does for an upload comes from what this browser kept of it (jobMemory.ts): the server's job names no folder.
+      test("T-401-screens-4: an upload from a new file that fails after a reload keeps its title and takes its folder away", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL, {rules: 20});
+        const job = heldJob(mock);
+        await page.goto(`${profilePath(lang, PROFILE.home, "custom-rules")}?ruleDialog=upload-new`);
+        const upload = page.getByRole("dialog", {name: R(lang, "upload.titleNew")});
+        await upload.locator("input[type=file]").setInputFiles(manyRules);
+        await upload.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+        await expect(anyJobDialog(page, lang)).toContainText(JOBS[lang].state.running);
+        await keepGoing(page, lang).click();
+        const made = () => mock.screens.folders.get(PROFILE.home)!.filter((f) => f.name === "many");
+        const deletes = () => mock.calls.filter((c) => c.method === "DELETE" && c.path.includes("/folders/")).length;
+        const before = jobReads(mock.calls);
+        await page.reload();
+        await expect.poll(() => jobReads(mock.calls)).toBeGreaterThan(before);
+        expect(made()).toHaveLength(1);
+        job.fail("profile_locked");
+        await expect(page.getByText(`${R(lang, "upload.titleNew")}: ${text(lang, "errors", "profile_locked")}`, {exact: true})).toBeVisible({timeout: 15_000});
+        await expect.poll(deletes).toBe(1);
+        expect(made()).toHaveLength(0);
+      });
+
+      test("T-401-screens-4: a failed upload that this browser knows nothing of says an empty folder may remain", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL, {rules: 20});
+        mock.screens.job = {id: uid("jb", 703), kind: "upload", state: "running", progress: 0, total: 5000};
+        const job = heldJob(mock);
+        await page.goto(profilesPath(lang));
+        await expect.poll(() => jobReads(mock.calls)).toBeGreaterThan(0);
+        job.fail("profile_locked");
+        const told = `${JOBS[lang].kind.upload}: ${text(lang, "errors", "profile_locked")} ${JOBS[lang].error.folderMayRemain}`;
+        await expect(page.getByText(told, {exact: true})).toBeVisible({timeout: 15_000});
+        expect(mock.calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+      });
+
+      test("T-401-screens-3: a job that fails while no tab is open is told by the next one, once", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL, {rules: 20});
+        heldJob(mock);
+        await page.goto(`${folderPath(lang, PROFILE.home, FOLDER.streaming)}?ruleDialog=upload`);
+        const upload = page.getByRole("dialog", {name: R(lang, "upload.title", {name: "Streaming"})});
+        await upload.locator("input[type=file]").setInputFiles(manyRules);
+        await upload.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+        await expect(anyJobDialog(page, lang)).toContainText(JOBS[lang].state.running);
+        await keepGoing(page, lang).click();
+        await page.close();
+        // It fails with nothing open, so `GET /jobs/active` names no job to the tab that comes next.
+        mock.screens.job = {...mock.screens.job!, state: "failed", error: {code: "profile_locked"}};
+        mock.on("GET /jobs/{id}", () => ({body: mock.screens.job!}));
+        const next = await context.newPage();
+        await next.goto(profilesPath(lang));
+        const told = next.getByText(`${JOBS[lang].kind.upload}: ${text(lang, "errors", "profile_locked")}`, {exact: true});
+        await expect(told).toBeVisible({timeout: 15_000});
+        const reads = jobReads(mock.calls);
+        await next.reload();
+        await expect(screen(next, "profiles-list")).toBeVisible();
+        await next.waitForTimeout(3_000);
+        await expect(told).toHaveCount(0);
+        expect(jobReads(mock.calls)).toBe(reads);
+      });
+
+      // Mutation caught: the kept jobs are followed only when `GET /jobs/active` answers, so a reload during an overload tells nothing.
+      test("T-401-screens-3: a kept job's failure is told when the question for the running job fails", async ({page, context, baseURL, guard}) => {
+        guard.allowConsole(/status of 500/);
+        const mock = await openProfiles(context, baseURL, {rules: 20});
+        const job = heldJob(mock);
+        await page.goto(`${folderPath(lang, PROFILE.home, FOLDER.streaming)}?ruleDialog=upload`);
+        const upload = page.getByRole("dialog", {name: R(lang, "upload.title", {name: "Streaming"})});
+        await upload.locator("input[type=file]").setInputFiles(manyRules);
+        await upload.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+        await expect(anyJobDialog(page, lang)).toContainText(JOBS[lang].state.running);
+        await keepGoing(page, lang).click();
+        mock.on("GET /jobs/active", () => ({status: 500, body: errorBody("internal")}));
+        await page.reload();
+        // Failed only now: the page before the reload must not be the one that tells it.
+        job.fail("profile_locked");
+        await expect(page.getByText(`${JOBS[lang].kind.upload}: ${text(lang, "errors", "profile_locked")}`, {exact: true})).toBeVisible({timeout: 30_000});
+      });
+
+      test("T-401-screens-3: two tabs that follow one job tell its failure once between them", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL, {rules: 20});
+        const id = uid("jb", 704);
+        mock.screens.job = {id, kind: "rules_batch", state: "running", progress: 0, total: 5000};
+        const job = heldJob(mock);
+        const other = await context.newPage();
+        const tabs = [page, other];
+        for (const tab of tabs) {
+          const running = tab.waitForResponse((r) => r.url().endsWith(`/jobs/${id}`));
+          await tab.goto(profilesPath(lang));
+          await running;
+        }
+        // Both tabs must read the failure, or one that told it alone would prove nothing.
+        const read = tabs.map((tab) => tab.waitForResponse(async (r) => r.url().endsWith(`/jobs/${id}`) && ((await r.json()) as {state: string}).state === "failed"));
+        job.fail("profile_locked");
+        await Promise.all(read);
+        const told = async () => {
+          let count = 0;
+          for (const tab of tabs) count += await tab.getByText(`${JOBS[lang].kind.rules_batch}: ${text(lang, "errors", "profile_locked")}`).count();
+          return count;
+        };
+        await expect.poll(told).toBe(1);
+        await page.waitForTimeout(1_000);
+        expect(await told()).toBe(1);
       });
 
       test("T-401-screens-4: a failed large upload takes away the folder that was made for its file", async ({page, context, baseURL}) => {

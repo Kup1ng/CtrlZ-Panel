@@ -44,7 +44,7 @@ export function OpsNav() {
 }
 
 const STATUS = {critical: "danger", warning: "warning", info: "accent"} as const;
-const CERT_KEYS = ["wildcard", "wildcard_prev", "panel", "admin"] as const;
+const CERT_KEYS = ["wildcard", "wildcard_prev", "panel", "claim", "admin"] as const;
 const TRUST_KEYS = ["root", "bundle", "policy", "catalog"] as const;
 
 /**

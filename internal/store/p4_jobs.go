@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"net/netip"
 	"time"
 
@@ -68,6 +69,18 @@ const qHasServingClaim = `SELECT EXISTS (SELECT 1 FROM ctrlz.ip_claims WHERE ten
 func (t Tx) HasServingClaim() (bool, error) {
 	var yes bool
 	if err := t.tx.QueryRow(t.ctx, qHasServingClaim, t.tenant).Scan(&yes); err != nil {
+		return false, sanitize(err)
+	}
+	return yes, nil
+}
+
+const qHasDownloadedAppleProfile = `SELECT EXISTS (SELECT 1 FROM ctrlz.endpoints WHERE tenant_id = $1 AND apple_profile_generated_at IS NOT NULL)`
+
+// HasDownloadedAppleProfile says whether an Apple profile of any of the tenant's Endpoints was ever downloaded: a device that holds one carries
+// the two DNS addresses inside the file, so it has to be downloaded again when the pair changes, Plain DNS claim or not.
+func (t Tx) HasDownloadedAppleProfile() (bool, error) {
+	var yes bool
+	if err := t.tx.QueryRow(t.ctx, qHasDownloadedAppleProfile, t.tenant).Scan(&yes); err != nil {
 		return false, sanitize(err)
 	}
 	return yes, nil
@@ -249,15 +262,33 @@ func (t Tx) RevokedLearnedLock(endpoint uuid.UUID, nodes []uuid.UUID, after uuid
 	return out, sanitize(rows.Err())
 }
 
-const qPairEpochBefore = `SELECT progress ->> 'pair', progress ->> 'epoch' FROM ctrlz.admin_jobs
-WHERE kind = 'pair_change' AND id <> $1 AND created_at < $2::timestamptz AND progress ->> 'epoch' IS NOT NULL
-ORDER BY created_at DESC, id DESC LIMIT 1`
+const qPairEpochBefore = `SELECT j.progress ->> 'pair', j.progress ->> 'epoch',
+  (j.state = 'done' OR COALESCE((j.progress ->> 'unchanged')::boolean, false))
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.admin_jobs n WHERE n.kind = 'pair_change' AND n.id <> $1 AND n.created_at > j.created_at
+    AND n.created_at < $2::timestamptz AND n.progress ->> 'epoch' IS NULL
+    AND ROW(n.params ->> 'primary', n.params ->> 'fallback') IS DISTINCT FROM ROW($3::text, $4::text))
+FROM ctrlz.admin_jobs j WHERE j.kind = 'pair_change' AND j.id <> $1 AND j.created_at < $2::timestamptz AND j.progress ->> 'epoch' IS NOT NULL
+ORDER BY j.created_at DESC, j.id DESC LIMIT 1`
 
 // PairEpochBefore reads what the latest earlier pair_change job recorded in its progress: the hash of the address pair it
 // announced and the epoch of that pair (the job that first announced it). ok is false when no earlier job recorded one. The
 // next job reuses the epoch when the pair is the same, so a repeat tells nobody twice, and starts a new one when it is not,
-// so a move back to an earlier pair is told again (the key of a notice holds the epoch).
-func (g GlobalTx) PairEpochBefore(job uuid.UUID, created time.Time) (pair, epoch string, ok bool, err error) {
-	ok, err = notFound(g.tx.QueryRow(g.ctx, qPairEpochBefore, job, created).Scan(&pair, &epoch))
-	return pair, epoch, ok, err
+// so a move back to an earlier pair is told again (the key of a notice holds the epoch). reached says that every tenant has
+// been taken to that pair: the earlier job finished, or it found the pair unchanged itself (which it does only after a job
+// that had reached everybody). It is false after a job that was superseded half way, and when a job since was superseded
+// before it began and was not queued for the pair now (PairJobParams): the pair then moved and came back, unseen by any walk.
+func (g GlobalTx) PairEpochBefore(job uuid.UUID, created time.Time, now PairAddresses) (pair, epoch string, reached, ok bool, err error) {
+	ok, err = notFound(g.tx.QueryRow(g.ctx, qPairEpochBefore, job, created, now.Primary.String(), now.Fallback.String()).Scan(&pair, &epoch, &reached))
+	return pair, epoch, reached, ok, err
+}
+
+// PairJobParams are the params a pair_change job is queued with: the global pair as the change that queues it leaves it, or nil
+// while there is none. The job works from the state and not from these. They are for the job after it, which has no other record
+// of the pair a job stood for when that job was superseded before it began.
+func (g GlobalTx) PairJobParams() ([]byte, error) {
+	a, ok, err := g.GlobalPairAddresses()
+	if err != nil || !ok {
+		return nil, err
+	}
+	return json.Marshal(map[string]string{"primary": a.Primary.String(), "fallback": a.Fallback.String()})
 }

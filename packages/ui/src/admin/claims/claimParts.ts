@@ -15,6 +15,11 @@ export function canLift(row: Row): boolean {
   return row.state === "suspended";
 }
 
+/** Support may take back only a range it made, while it is active (6.4); a pressed claim is the user's own to delete. */
+export function canDeleteRange(row: Row & Pick<AdminIpClaim, "source">): boolean {
+  return row.state === "active" && row.source === "admin";
+}
+
 export type SuspendOutcome = "suspended" | "not_found" | "claim_state";
 
 /** The counts of a batch answer, so the page says "3 suspended, 1 was already not active" and not a bare success. */

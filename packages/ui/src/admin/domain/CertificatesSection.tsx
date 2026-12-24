@@ -9,6 +9,7 @@ import type {DataGridColumn} from "@heroui-pro/react";
 import {useTranslations} from "next-intl";
 import {useMemo, useRef, useState} from "react";
 
+import {WRAPPING_BUTTON} from "../../controls/wrappingButton.ts";
 import {Tech} from "../../data/Tech.tsx";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
@@ -141,7 +142,7 @@ export function CertificatesSection() {
           <p className="text-muted max-w-2xl text-sm">{t("domain.certs.text")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/certificates" className={buttonVariants({variant: "secondary"})} data-testid="certs-to-ops">
+          <Link href="/certificates" className={buttonVariants({variant: "secondary", className: WRAPPING_BUTTON})} data-testid="certs-to-ops">
             <Icon name="shield" className="size-4" />
             {ops("certs.fromDomain")}
           </Link>

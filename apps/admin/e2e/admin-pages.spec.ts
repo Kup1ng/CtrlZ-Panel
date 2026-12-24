@@ -2162,7 +2162,7 @@ for (const {lang, dir} of LANGS) {
         await edit.locator('input[name="gw_sms_ir_api_key"]').fill("fixture-key-value");
         const before = mock.calls.filter((c) => c.path === "/sms/gateways" && c.method === "GET").length;
         await edit.getByRole("button", {name: A("sms.edit.submit")}).click();
-        await expect(edit.getByTestId("gateway-save-lost")).toContainText(A("sms.edit.lost", {pending: "sudo ctrlz admin sms pending", discard: "sudo ctrlz admin sms discard"}));
+        await expect(edit.getByTestId("gateway-save-lost")).toContainText(A("sms.edit.lost", {pending: "sudo ctrlz admin sms pending", discard: "sudo ctrlz admin sms discard sms_ir"}));
         await expect(edit.getByRole("button", {name: C("retry")})).toHaveCount(0);
         await expect.poll(() => mock.calls.filter((c) => c.path === "/sms/gateways" && c.method === "GET").length).toBeGreaterThan(before);
       });
@@ -2179,7 +2179,7 @@ for (const {lang, dir} of LANGS) {
         const dialog = page.getByRole("dialog", {name: A("sms.edit.title", {provider: "sms.ir"})});
         await dialog.locator('input[name="gw_sms_ir_api_key"]').fill("fixture-key-value");
         await dialog.getByRole("button", {name: A("sms.edit.submit")}).click();
-        await expect(dialog.getByText(A("fieldErrors.pending_exists"))).toBeVisible();
+        await expect(dialog.getByText(A("fieldErrors.pending_exists", {command: "sudo ctrlz admin sms discard sms_ir"}))).toBeVisible();
         await expect(dialog.locator('input[name="gw_sms_ir_api_key"]')).toHaveAttribute("aria-invalid", "true");
       });
 

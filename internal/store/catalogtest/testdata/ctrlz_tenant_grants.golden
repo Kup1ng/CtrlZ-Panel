@@ -64,6 +64,7 @@ policy job_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.curre
 policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_compile_problems tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_options tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -105,7 +106,7 @@ table api_tokens UPDATE (allowed_ips, last_used_at, name, revoked_at)
 table authorized_ips DELETE
 table authorized_ips INSERT (cidr, city, cleanup_opt_in, created_at, ddns_host_id, endpoint_id, id, isp, last_seen_at, source, tenant_id, updated_at)
 table authorized_ips SELECT (cidr, city, cleanup_opt_in, created_at, ddns_host_id, endpoint_id, id, isp, last_seen_at, source, tenant_id, updated_at)
-table authorized_ips UPDATE (cleanup_opt_in)
+table authorized_ips UPDATE (cleanup_opt_in, ddns_host_id)
 table batch_jobs INSERT
 table batch_jobs SELECT
 table block_pages DELETE
@@ -166,6 +167,7 @@ table notifications UPDATE (read_at)
 table phone_change_requests INSERT
 table phone_change_requests SELECT
 table policy_outbox INSERT
+table profile_compile_problems SELECT
 table profile_download_tokens DELETE
 table profile_download_tokens INSERT
 table profile_download_tokens SELECT

@@ -68,3 +68,23 @@ func mkfifo(p string) error {
 	}
 	return nil
 }
+
+// BACKUPFIX-S1-1: the pull account writes the directory of its ack file, and root reads it every minute. A FIFO there is refused at once.
+//
+// Mutation: readNoLink opening without untrustedOpenFlags; the open then waits for a writer that never comes and the minute run hangs.
+func TestReadAckDoesNotWaitOnAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ack")
+	if err := mkfifo(path); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := readNoLink(path); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a FIFO was read as the ack file")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the read of the ack file waits on a FIFO")
+	}
+}

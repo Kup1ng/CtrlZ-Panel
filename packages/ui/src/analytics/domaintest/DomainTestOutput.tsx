@@ -1,19 +1,20 @@
 "use client";
 
 import {domainTestEnded, type DomainTest, type useDomainTest} from "@ctrlz/api-client/hooks/domainTests.ts";
-import {useProfile} from "@ctrlz/api-client/hooks/profiles.ts";
+import {useProfile, useProfileLocations} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useFolders} from "@ctrlz/api-client/hooks/rules.ts";
 import {Alert, Skeleton} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
+import {useTargetName} from "../../destinations/DestinationsDialog.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {RuleDialog} from "../../profiles/rules/RuleDialog.tsx";
 import {clearRuleDraftDomain, setRuleDraftDomain} from "../../profiles/rules/ruleDraft.ts";
 import {ReportDialog, type ReportContext} from "../ReportDialog.tsx";
 import {DomainTestResultCard} from "./DomainTestResultCard.tsx";
-import {profileOfSlot, reportContext, reportKind} from "./domainTestModel.ts";
+import {profileOfSlot, reportContext, reportKind, shownAction} from "./domainTestModel.ts";
 import type {DomainTestRun} from "./useDomainTestRun.ts";
 
 // What one Domain Test run shows (spec p5 10.3): the waiting card, one alert for each way a test ends without an answer, or the result card with
@@ -80,8 +81,13 @@ function Done({run, test, actions}: {run: DomainTestRun; test: DomainTest; actio
   const folders = useFolders(actions ? profileId : undefined);
   const [bypassOpen, setBypassOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const kind = actions ? reportKind(result.action) : null;
+  const kind = actions ? reportKind(shownAction(result)) : null;
   const profileName = profile.data?.name;
+  // A result names its location by the node's number; the profile's set is where that number has a place.
+  const locations = useProfileLocations(result.location > 0 ? profileId : undefined);
+  const targetName = useTargetName();
+  const place = result.location > 0 ? locations.data?.locations.find((l) => l.wire_id === result.location) : undefined;
+  const locationName = place ? targetName({kind: "location", location: place}) : undefined;
 
   // The rule dialog starts from a domain that waits for one opening (the same hand-over Choose Service uses), and from Bypass. It needs the
   // profile's name and folders, so the button appears when both have arrived.
@@ -95,6 +101,7 @@ function Done({run, test, actions}: {run: DomainTestRun; test: DomainTest; actio
         qtype={run.qtype}
         result={result}
         profileName={profileName}
+        locationName={locationName}
         hasSecondProfile={run.endpoint.profile2_id !== undefined}
         onCreateBypass={
           canBypass
@@ -130,7 +137,7 @@ function Done({run, test, actions}: {run: DomainTestRun; test: DomainTest; actio
             {label: t("report.fact.domain"), value: <Tech className="break-all">{run.domain}</Tech>},
             {label: t("report.fact.endpoint"), value: run.endpoint.name},
             ...(profileName ? [{label: t("report.fact.profile"), value: profileName}] : []),
-            {label: t("report.fact.result"), value: `${t(`domainTest.result.action.${result.action}`)} · ${t(`domainTest.result.stage.${result.stage}`)}`},
+            {label: t("report.fact.result"), value: `${t(`domainTest.result.action.${shownAction(result)}`)} · ${t(`domainTest.result.stage.${result.stage}`)}`},
           ]}
         />
       ) : null}

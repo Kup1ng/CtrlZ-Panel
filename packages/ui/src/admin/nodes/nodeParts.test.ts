@@ -3,6 +3,7 @@ import {describe, expect, it} from "vitest";
 
 import {
   addressHolder,
+  awaitingHost,
   checkFingerprint,
   counterRange,
   drainKey,
@@ -11,11 +12,13 @@ import {
   groupFingerprint,
   HEALTH_LOOK,
   isSafeNow,
+  knownAddresses,
   lagState,
   looksLikeIp,
   nodeActions,
   normaliseFingerprint,
   outcomeKey,
+  refusedCalls,
   removeBlockedByPair,
   reportsFrom,
   servingCount,
@@ -170,5 +173,53 @@ describe("addressHolder (SC 8a.9, Replacement order)", () => {
     expect(addressHolder(old, [old])).toBeUndefined();
     expect(addressHolder(fresh, [{...old, status: "pending"}, fresh])).toBeUndefined();
     expect(addressHolder(fresh, undefined)).toBeUndefined();
+  });
+});
+
+// ENROLLIP (p4-nodes 4.2a and 10.1): the addresses offered at a second enrolment, and which records have a port open or a refused call.
+
+describe("knownAddresses (ENROLLIP)", () => {
+  const nodes = [
+    {id: "a", name: "tehran-1", dns_advertised_ip: "203.0.113.10"},
+    {id: "b", name: "tehran-2", dns_advertised_ip: "203.0.113.11"},
+  ];
+
+  // Catches: the enrolment's source left out (a host behind NAT is then offered only the address clients get), or taken from another node's record.
+  it("offers each node's DNS address and the address its own enrolment came from", () => {
+    expect(knownAddresses(nodes, [{node_id: "b", enrolled_from: "10.0.0.7"}, {enrolled_from: "192.0.2.1"}])).toEqual([
+      {nodeId: "a", node: "tehran-1", ip: "203.0.113.10"},
+      {nodeId: "b", node: "tehran-2", ip: "203.0.113.11"},
+      {nodeId: "b", node: "tehran-2", ip: "10.0.0.7"},
+    ]);
+  });
+
+  // Catches: the same address as two buttons, which reads as a choice where there is none.
+  it("names an address once", () => {
+    expect(knownAddresses(nodes, [{node_id: "a", enrolled_from: "203.0.113.10"}])).toHaveLength(2);
+    expect(knownAddresses([{id: "c", name: "no-address"}], [])).toEqual([]);
+  });
+});
+
+describe("awaitingHost and refusedCalls (ENROLLIP)", () => {
+  const now = Date.parse("2026-12-23T10:00:00Z");
+  const later = "2026-12-23T10:05:00Z";
+  const earlier = "2026-12-23T09:55:00Z";
+
+  // Catches: an expired command still offering a change (the route answers enrollment_state), or a host that has already called in.
+  it("is true only for an issued record whose command still works", () => {
+    expect(awaitingHost({state: "issued", expires_at: later}, now)).toBe(true);
+    expect(awaitingHost({state: "issued", expires_at: earlier}, now)).toBe(false);
+    expect(awaitingHost({state: "pending_approval", expires_at: later}, now)).toBe(false);
+  });
+
+  // Catches: a warning for a record nobody can act on, or for one the hub refused nothing of.
+  it("warns only of a refused call on such a record", () => {
+    const rows = [
+      {id: "1", state: "issued" as const, expires_at: later, refused_from: "192.0.2.9"},
+      {id: "2", state: "issued" as const, expires_at: earlier, refused_from: "192.0.2.9"},
+      {id: "3", state: "issued" as const, expires_at: later},
+      {id: "4", state: "rejected" as const, expires_at: later, refused_from: "192.0.2.9"},
+    ];
+    expect(refusedCalls(rows, now).map((r) => r.id)).toEqual(["1"]);
   });
 });

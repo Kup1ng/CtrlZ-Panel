@@ -47,7 +47,7 @@ type Tx interface {
 	CatalogOverrides() ([]store.CatalogOverride, error)
 	CatalogDomainCheckSet(pattern, state string) error
 	CatalogDomainChecksSeed(patterns []string) error
-	CatalogDomainReregistered(pattern string) (bool, error)
+	CatalogDomainsReregistered(patterns []string) error
 	CatalogDomainChecksDue(limit int) ([]string, error)
 	CatalogDomainChecksDueRows(limit int) ([]store.CatalogDomainCheck, error)
 

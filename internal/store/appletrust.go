@@ -45,8 +45,6 @@ var ErrAppleTrustRow = errors.New("store: the zone CA row is not a usable root f
 // revoked row when it is the only one), so neither changes the mode. LIMIT is the hub's.
 const qAppleWildcards = `SELECT chain_pem FROM ctrlz.certificates WHERE kind = 'wildcard' AND state = 'active' ORDER BY not_before DESC LIMIT 400`
 
-const qAppleZoneCA = `SELECT chain_pem, names FROM ctrlz.certificates WHERE kind = 'zone_ca' AND state = 'active' ORDER BY created_at DESC, not_before DESC LIMIT 1`
-
 // AppleTrust reads the zone, the active wildcard rows and the active zone CA, and says which mode the zone is in at now. Both tables are global
 // and read as ctrlz_tenant, whose policies show the zone CA rows and the active wildcard rows only (migration 0131).
 func (t Tx) AppleTrust(now time.Time) (AppleTrust, error) {
@@ -70,25 +68,18 @@ func (t Tx) AppleTrust(now time.Time) (AppleTrust, error) {
 			return out, nil
 		}
 	}
-	var chain string
-	var names []string
-	ok, err := notFound(t.tx.QueryRow(t.ctx, qAppleZoneCA).Scan(&chain, &names))
+	ca, ok, err := t.ZoneCA()
 	if err != nil || !ok {
 		return out, err
-	}
-	// ParseChain refuses any block that is not a certificate, so a key that landed in the row is an error here and never reaches a profile.
-	certs, err := certcheck.ParseChain([]byte(chain))
-	if err != nil {
-		return out, ErrAppleTrustRow
 	}
 	// The hub signs the zone CA name-constrained to the live zones and writes the same zones into names, but it reissues only on its next pass
 	// after a domain change, and never for a zone it refuses (domain_invalid). Until then the newest active row is the CA of another zone, which
 	// no leaf of this zone chains to: a profile that embeds it installs and then fails every lookup, so it is no root at all (a 409 for the
 	// download, a stale mark for the profiles that hold an older root). With no zone set there is nothing to compare.
-	if zone != "" && !slices.Contains(names, zone) {
+	if zone != "" && !slices.Contains(ca.Zones, zone) {
 		return out, ErrAppleTrustRow
 	}
-	out.RootDER = certs[0].Raw
+	out.RootDER = ca.RootDER
 	return out, nil
 }
 

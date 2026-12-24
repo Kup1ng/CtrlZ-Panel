@@ -438,7 +438,7 @@ func TestSummaryAssembly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Current != (Counts{100, 40, 50, 10, 5}) || got.Previous != (Counts{50, 15, 25, 10, 2}) {
+	if got.Current != (Counts{100, 40, 50, 10, 5}) || got.Previous == nil || *got.Previous != (Counts{50, 15, 25, 10, 2}) {
 		t.Errorf("counts %+v / %+v", got.Current, got.Previous)
 	}
 	if got.Encrypted.Share != 0.8 || got.Encrypted.ByProtocol["doh"] != 80 {

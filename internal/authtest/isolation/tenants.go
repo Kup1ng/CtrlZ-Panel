@@ -3,6 +3,7 @@ package isolation
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func restoreTables() []struct{ table, key string } {
 // asset, a page write adds the account's block root, an answer moves a request, and each does it for B only. And for the two of the
 // filter mode preview (P5 9.1): a start adds a job for B only, and the seed gives each tenant one job and its result.
 func contentTables() []string {
-	return []string{"profiles", "profile_options", "profile_filters", "profile_services", "rule_folders", "rules", "block_pages",
+	return []string{"profiles", "profile_options", "profile_filters", "profile_services", "rule_folders", "rules", "block_pages", "profile_compile_problems",
 		"idempotency_keys", "batch_jobs", "policy_outbox", "job_outbox", "feedback_items",
 		"tenant_assets", "block_roots", "unblock_requests",
 		// P5: Clear and retention write floors and purges and drop stored preview results; Delete Account ends the tenant's tokens and links.
@@ -233,6 +234,20 @@ func rowsDigest(table, where string) string {
 	return fmt.Sprintf(`(SELECT coalesce(md5(string_agg(x::text, '|' ORDER BY x::text)), '') FROM ctrlz.%s x WHERE %s)`, table, where)
 }
 
+// maxArgs is the most arguments Postgres takes in one function call (FUNC_MAX_ARGS; SQLSTATE 54023 above it). The digest has two
+// for each table it reads, so one call holds them only up to 45 tables, and the schema has more.
+const maxArgs = 100
+
+// jsonObject is the SQL of one jsonb object of pairs (key, value, key, value and so on): as many jsonb_build_object calls as the
+// limit asks, joined with ||. maxArgs is even, so a pair is never cut in two.
+func jsonObject(pairs []string) string {
+	var calls []string
+	for c := range slices.Chunk(pairs, maxArgs) {
+		calls = append(calls, "jsonb_build_object("+strings.Join(c, ", ")+")")
+	}
+	return strings.Join(calls, " || ")
+}
+
 // Digest fingerprints every row the tenant owns in the tables the services write, one entry
 // per table, and the rows that belong to it through its phones and its subject columns: the
 // login and reset codes, the tickets, the invites addressed to it, the announcements for it.
@@ -251,7 +266,7 @@ func (s *Tenants) Digest(w Who) map[string]string {
 		Lit("auth_tickets"), rowsDigest("auth_tickets", "subject_tenant = "+tl),
 		Lit("announcements"), rowsDigest("announcements", "tenant_id = "+tl))
 	var js string
-	s.Env.Scan(s.T, "SELECT jsonb_build_object("+strings.Join(parts, ", ")+")::text", nil, &js)
+	s.Env.Scan(s.T, "SELECT ("+jsonObject(parts)+")::text", nil, &js)
 	out := map[string]string{}
 	if err := json.Unmarshal([]byte(js), &out); err != nil {
 		s.T.Fatal(err)

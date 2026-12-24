@@ -16,6 +16,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/sweepbatch"
 )
 
 // The three jobs of P4 (docs/specs/p4-nodes.md 8): pair_change, domain_change and node_revoked.
@@ -39,6 +40,7 @@ const (
 	notifyPairChanged      = "pair_changed"
 	notifyDomainChanged    = "domain_changed"
 	notifyAuthorizedReview = "authorized_review"
+	notifyAppleStale       = "apple_profile_stale"
 )
 
 // noticeKey is the dedupe key of a notice: the hash of the state it announces, never the state itself. The parts are
@@ -65,6 +67,8 @@ type PairProgress struct {
 	// reads them (store.PairEpochBefore).
 	Pair  string `json:"pair,omitempty"`
 	Epoch string `json:"epoch,omitempty"`
+	// Unchanged says the pair is the one every tenant was already taken to, so this job bumps and tells nobody.
+	Unchanged bool `json:"unchanged,omitempty"`
 }
 
 func pairHash(a store.PairAddresses) string {
@@ -81,17 +85,27 @@ func epochOf(a store.PairAddresses, prog PairProgress) string {
 }
 
 // pairChange raises pair_version of every Endpoint, marks the tenant's Endpoint records dirty, and tells each tenant that
-// holds a Plain DNS claim which two addresses the global pair has now. The addresses are read inside each tenant's own
+// holds a Plain DNS claim which two addresses the global pair has now, and each tenant that ever downloaded an Apple profile
+// to download it again (the file holds the addresses, and a person who uses only the profile has no claim to be told by).
+// The two notices are separate because a tenant may need either or both, and each is acted on differently. The addresses are read inside each tenant's own
 // transaction, so a change that lands while the job walks is seen by the tenants after it, and the job that change queues
 // walks the tenants before it.
+//
+// The job is also queued by changes that leave the two addresses as they are: a spare pair made, edited or deleted, or an
+// address of a node that only a spare pair holds. Such a job does nothing to a tenant, because a bump marks every
+// downloaded Apple profile as one to download again, and the notice would say the addresses changed (T-402). "As they are"
+// is judged against the job before this one, and only when that one reached every tenant: after a job that was superseded
+// half way, or with none to compare with, every tenant is walked as for a change.
+// The global pair is the only pair an Endpoint has in version 1 (D30: pair_override is always NULL). A pair of its own for an
+// Endpoint (T-516) must widen this test, since a spare pair would then be somebody's pair.
 //
 // Why a repeat notifies nobody twice, and a move back does tell: the notice is keyed by the two addresses and by the epoch of
 // that pair. The epoch is the job that first announced the pair: a later job that finds the same pair announced by the job
 // before it (a run again, or a job that supersedes a half-done one) keeps that epoch, and the unique index holds one notice per
 // tenant and key; a job that finds a different pair than the one before it starts a new epoch, so a return to an earlier pair
 // (A to B and then A again), which a tenant must act on, is told again. The pair and its epoch are in the job's progress, which
-// is written before the first tenant is read. A repeat bump is not a harm; it only makes the compiler write the records again
-// (spec 8).
+// is written before the first tenant is read. A bump repeated after a job that did not finish only makes the compiler write
+// the records again and leaves a mark on a profile that the change had staled anyway (spec 8).
 func (r *Runner) pairChange(ctx context.Context, j store.AdminJob, report Report) (any, error) {
 	var prog PairProgress
 	// What the pair is now and whose epoch it is, recorded before the first notice goes out.
@@ -101,7 +115,7 @@ func (r *Runner) pairChange(ctx context.Context, j store.AdminJob, report Report
 		if start, haveStart, err = g.GlobalPairAddresses(); err != nil || !haveStart {
 			return err
 		}
-		prev, epoch, ok, err := g.PairEpochBefore(j.ID, j.CreatedAt)
+		prev, epoch, reached, ok, err := g.PairEpochBefore(j.ID, j.CreatedAt, start)
 		if err != nil {
 			return err
 		}
@@ -109,6 +123,7 @@ func (r *Runner) pairChange(ctx context.Context, j store.AdminJob, report Report
 		prog.Epoch = j.ID.String()
 		if ok && prev == prog.Pair {
 			prog.Epoch = epoch
+			prog.Unchanged = reached
 		}
 		return nil
 	}); err != nil {
@@ -128,20 +143,38 @@ func (r *Runner) pairChange(ctx context.Context, j store.AdminJob, report Report
 		// The notice goes first: notifications rank below endpoints, and a statement may not take a lock under one the
 		// transaction holds (internal/lockrank).
 		notified := false
-		if addrs, ok, err := tx.GlobalPairAddresses(); err != nil {
+		addrs, ok, err := tx.GlobalPairAddresses()
+		if err != nil {
 			return err
-		} else if ok {
+		}
+		// A pair that moved while this job walked is a change, whatever the job began with.
+		if ok && prog.Unchanged && pairHash(addrs) == prog.Pair {
+			return nil
+		}
+		if ok {
 			claim, err := tx.HasServingClaim()
 			if err != nil {
 				return err
 			}
+			apple, err := tx.HasDownloadedAppleProfile()
+			if err != nil {
+				return err
+			}
+			// Both are keyed by the pair and its epoch, so a repeat tells nobody twice and a move back tells again.
+			state := []string{addrs.Primary.String(), addrs.Fallback.String(), epochOf(addrs, prog)}
 			if claim {
-				notified, err = tx.NoticeOnce(notifyPairChanged, "warning",
-					noticeKey(notifyPairChanged, addrs.Primary.String(), addrs.Fallback.String(), epochOf(addrs, prog)),
+				notified, err = tx.NoticeOnce(notifyPairChanged, "warning", noticeKey(notifyPairChanged, state...),
 					mustJSON(map[string]string{"primary": addrs.Primary.String(), "fallback": addrs.Fallback.String()}))
 				if err != nil {
 					return err
 				}
+			}
+			if apple {
+				wrote, err := tx.NoticeOnce(notifyAppleStale, "warning", noticeKey(notifyAppleStale, state...), nil)
+				if err != nil {
+					return err
+				}
+				notified = notified || wrote
 			}
 		}
 		n, err := tx.EndpointsBumpPairVersion()
@@ -326,6 +359,19 @@ type revokedParams struct {
 // and a client row by client_cap, so an Endpoint seldom needs a second page; the bound keeps one transaction short.
 const revokedPage = 200
 
+// dropNodeGaps removes the lost-data marks a revoked node made (p5-analytics 11.5 item 5): its word is no longer taken, and a
+// mark of it shows on every tenant's Statistics. A mark it made for a real loss goes with the rest.
+func (r *Runner) dropNodeGaps(ctx context.Context, nodes []uuid.UUID) error {
+	_, err := sweepbatch.Drain(ctx, sweepbatch.Plan{Size: 1000, Max: 1000}, func(ctx context.Context, size int) (n int, more bool, err error) {
+		err = r.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+			n, err = g.NodeGapsDeleteBatch(nodes, size)
+			return err
+		})
+		return n, n >= size, err
+	})
+	return err
+}
+
 // nodeRevoked deletes what a revoked node reported (4.5): per tenant, per Endpoint, in a transaction of its own under the
 // Endpoint's lock (P3 3.7), the secure_dns addresses it learned, one row at a time through the one delete method of
 // authorized_ips (P3 5 rule 2), and the auto client rows it created that nobody has touched since. A row the rule refuses
@@ -356,6 +402,9 @@ func (r *Runner) nodeRevoked(ctx context.Context, j store.AdminJob, report Repor
 		prog.Tenants = done
 		report(prog)
 	})
+	if err == nil {
+		err = r.dropNodeGaps(ctx, nodes)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -55,6 +55,12 @@ func (i *classImporter) Import(ctx context.Context, files fs.FS, m *updates.Mani
 	if err != nil {
 		return updates.Failed(updates.CodeBadFile), nil
 	}
+	if origin == updates.OriginOnline && len(mf.Sources) == 0 {
+		// A run that asked no source says so before it gets here (p6-ops 6.7). An empty directory that arrives all the same is a fault
+		// of the fetch function, and answered "unchanged" it would be recorded as a good fetch. A bundle may list no source: a
+		// services bundle can carry the base alone.
+		return updates.Failed(updates.CodeImportFailed), nil
+	}
 	org, trigger := originOnline, TriggerSchedule
 	var contentAt *time.Time
 	if origin != updates.OriginOnline {

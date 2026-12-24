@@ -11,7 +11,7 @@ import type {ClearTarget} from "./logModel.ts";
 // everywhere. It clears the whole account, or the one Endpoint the filter names; the route cannot clear less, so any other filter or a search
 // text disables the button and the line beside it says why. The dialog's success refreshes every `analytics` query, so the list reloads by itself.
 
-export function ClearLogButton({target, endpoint}: {target: ClearTarget; /** The named Endpoint, once the list of Endpoints has it. */ endpoint?: {id: string; name: string}}) {
+export function ClearLogButton({target, endpoint, onCleared}: {target: ClearTarget; /** The named Endpoint, once the list of Endpoints has it. */ endpoint?: {id: string; name: string}; onCleared?: () => void}) {
   const t = useTranslations("analytics");
   const [open, setOpen] = useState(false);
   const reasonId = useId();
@@ -30,7 +30,7 @@ export function ClearLogButton({target, endpoint}: {target: ClearTarget; /** The
           </span>
         )}
       </span>
-      {open ? <ClearAnalyticsDialog endpoint={target.kind === "endpoint" ? endpoint : undefined} onClose={() => setOpen(false)} /> : null}
+      {open ? <ClearAnalyticsDialog endpoint={target.kind === "endpoint" ? endpoint : undefined} onClose={() => setOpen(false)} onCleared={onCleared} /> : null}
     </>
   );
 }

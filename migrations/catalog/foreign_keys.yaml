@@ -117,6 +117,8 @@ foreign_keys:
   - "profile_filters(filter_id,mode) -> catalog_filter_mode(filter_id,mode) no_action"
   - "profile_filters(tenant_id) -> tenants(id) cascade"
   - "profile_filters(tenant_id,profile_id) -> profiles(tenant_id,id) cascade"
+  - "profile_compile_problems(tenant_id) -> tenants(id) cascade"
+  - "profile_compile_problems(tenant_id,profile_id) -> profiles(tenant_id,id) cascade"
   - "profile_options(default_target_location_id) -> locations(id) no_action"
   - "profile_options(tenant_id) -> tenants(id) cascade"
   - "profile_options(tenant_id,profile_id) -> profiles(tenant_id,id) cascade"

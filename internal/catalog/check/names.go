@@ -90,6 +90,24 @@ func IsICANNSuffix(s string) bool {
 	return suf == s && icann
 }
 
+// RegistrableName is the name a person registers: one label under the public suffix of the ICANN section, so it is what a list of newly
+// registered domains carries when a name changes owner (7 item 6). False for a name that is itself such a suffix. A private suffix
+// (cloudfront.net) is somebody's own registered domain, so the walk goes on up to the ICANN one under it.
+func RegistrableName(s string) (string, bool) {
+	suf, icann := publicsuffix.PublicSuffix(s)
+	for !icann {
+		i := strings.IndexByte(suf, '.')
+		if i < 0 {
+			break // a top level domain the list does not know
+		}
+		suf, icann = publicsuffix.PublicSuffix(suf[i+1:])
+	}
+	if len(s) <= len(suf) {
+		return "", false
+	}
+	return s[strings.LastIndexByte(s[:len(s)-len(suf)-1], '.')+1:], true
+}
+
 // Set is a set of names with the three relations the lists use: a name is in it, under a member, or has a member under it.
 type Set struct {
 	m   map[string]struct{}

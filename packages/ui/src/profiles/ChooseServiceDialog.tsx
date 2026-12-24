@@ -11,6 +11,7 @@ import {useLocale, useTranslations} from "next-intl";
 import {useMemo, useState, type ReactNode} from "react";
 
 import {ThreeStateControl} from "../controls/ThreeStateControl.tsx";
+import {WRAPPING_BUTTON} from "../controls/wrappingButton.ts";
 import {Tech} from "../data/Tech.tsx";
 import type {Action} from "../controls/threeState.ts";
 import {DestinationsFields, useDestinationDraft, useTargetName, withLocation} from "../destinations/DestinationsDialog.tsx";
@@ -430,9 +431,11 @@ function NoMatch({profileId, query}: {profileId: string; query: string}) {
     <div className="flex flex-col items-start gap-2 py-3" role="status">
       <p className="text-sm font-medium">{t("choose.noMatch")}</p>
       <p className="text-muted text-sm">{t("choose.noMatchText")}</p>
+      {/* The typed domain may be long: it takes a line of its own and breaks anywhere. */}
       <Button
         size="sm"
         variant="secondary"
+        className={`${WRAPPING_BUTTON} flex-wrap`}
         onPress={() => {
           if (domain) setRuleDraftDomain(domain);
           router.push(`${profileHref(profileId, "rules")}?ruleDialog=add-edit-rule`);
@@ -440,7 +443,7 @@ function NoMatch({profileId, query}: {profileId: string; query: string}) {
       >
         <Icon name="plus" className="size-4" />
         {t("choose.addAsRule")}
-        {domain ? <Tech>{domain}</Tech> : null}
+        {domain ? <Tech className="min-w-0 [overflow-wrap:anywhere]">{domain}</Tech> : null}
       </Button>
     </div>
   );

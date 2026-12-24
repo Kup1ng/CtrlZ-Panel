@@ -260,7 +260,11 @@ func (s *Server) GetAnalyticsSummary(ctx context.Context, req gen.GetAnalyticsSu
 	}
 	var out gen.AnalyticsSummary
 	out.Range, out.Coverage = rangeOut(sum.Range), coverageOut(sum.Coverage)
-	out.Current, out.Previous = countsOut(sum.Current), countsOut(sum.Previous)
+	out.Current = countsOut(sum.Current)
+	if sum.Previous != nil {
+		p := countsOut(*sum.Previous)
+		out.Previous = &p
+	}
 	out.Encrypted.Share = sum.Encrypted.Share
 	bp := sum.Encrypted.ByProtocol
 	out.Encrypted.ByProtocol.Udp, out.Encrypted.ByProtocol.Tcp = int64(bp["udp"]), int64(bp["tcp"])
@@ -348,6 +352,9 @@ func (s *Server) GetAnalyticsTop(ctx context.Context, req gen.GetAnalyticsTopReq
 		return nil, analyticsError(err)
 	}
 	out := gen.AnalyticsTop{Range: rangeOut(top.Range), Coverage: coverageOut(top.Coverage), Rest: int64(top.Rest), Total: int64(top.Total)}
+	if tr.Sort == analytics.SortTrending {
+		out.Comparable = &top.Comparable
+	}
 	type item = struct {
 		Deleted    *bool                       `json:"deleted,omitempty"`
 		EndpointId *uuid.UUID                  `json:"endpoint_id,omitempty"`

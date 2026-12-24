@@ -50,7 +50,7 @@ const base: DomainTestResult = {
 };
 
 const card = (result: DomainTestResult, extra: Partial<Parameters<typeof DomainTestResultCard>[0]> = {}) => (
-  <DomainTestResultCard domain="ads.example" qtype="A" result={result} profileName="Home" hasSecondProfile={false} onCreateBypass={undefined} onReport={undefined} {...extra} />
+  <DomainTestResultCard domain="ads.example" qtype="A" result={result} profileName="Home" locationName={undefined} hasSecondProfile={false} onCreateBypass={undefined} onReport={undefined} {...extra} />
 );
 
 describe.each(["fa", "en"] as const)("the result card in %s", (lang) => {
@@ -97,6 +97,62 @@ describe.each(["fa", "en"] as const)("the result card in %s", (lang) => {
     rerender(wrap(lang, card(base, {onCreateBypass: create, onReport: report})));
     expect(screen.getByRole("button", {name: words.createBypass})).toBeTruthy();
     expect(screen.getByRole("button", {name: words.report})).toBeTruthy();
+  });
+
+  it("says that the DNS is cut, never that the name was not filtered, for a cut Endpoint (p4-nodes 7.6a)", () => {
+    // What the node answers: SERVFAIL, no action, stage default, reference degraded.
+    render(wrap(lang, card({...base, rcode: 2, action: "none", stage: "default", decision_ref: "degraded", answers: [], trace: [{level: 0, stage: "default", slot: 0, hit: false, detail: "cut: a profile is missing"}]})));
+    expect(screen.getByTestId("domain-test-action").textContent).toBe(words.action.cut);
+    expect(screen.getByTestId("domain-test-result").getAttribute("data-action")).toBe("cut");
+    expect(screen.getByTestId("domain-test-reason").textContent).toBe(words.reasonText.cut);
+    // The node's one trace step is its reason for the cut, with level 0 and stage default: shown as a step it would read as a CNAME
+    // name that the Default rule did not match. Catches: the trace section shown for a cut result.
+    expect(screen.queryByTestId("domain-test-trace")).toBeNull();
+    const shownText = screen.getByTestId("domain-test-result").textContent ?? "";
+    for (const wrong of [words.levelCname, words.stage.default, words.traceHint]) expect(shownText).not.toContain(wrong);
+  });
+
+  // A node of an earlier release answered a degraded Endpoint without filtering, under the same reference.
+  it("does not call an answered query of the same reference cut", () => {
+    render(wrap(lang, card({...base, rcode: 0, action: "none", stage: "default", decision_ref: "degraded"})));
+    expect(screen.getByTestId("domain-test-result").getAttribute("data-action")).toBe("none");
+    expect(screen.getByTestId("domain-test-reason").textContent).toBe(words.reasonText.degraded);
+  });
+
+  // Mutant: the card heads a down location "Redirected", or shows its proxy address with nothing that says what it is.
+  it("says a location is down, and does not show its Redirect as a working one", () => {
+    render(wrap(lang, card({...base, action: "redirect", location: 7, flags: ["location_unavailable"]}, {locationName: "Frankfurt"})));
+    expect(screen.getByTestId("domain-test-action").textContent).toBe(words.down.title);
+    expect(screen.getByTestId("domain-test-action").textContent).not.toBe(words.action.redirect);
+    expect(screen.getByTestId("domain-test-location").textContent).toContain(words.down.text.replace("{location}", "Frankfurt"));
+    expect(screen.getByTestId("domain-test-down-answer").textContent).toBe(words.down.answer);
+    expect(screen.getByTestId("domain-test-flags").textContent).toContain(words.flag.location_down);
+    expect(screen.getByTestId("domain-test-flags").textContent).not.toContain(words.flag.location_unavailable);
+  });
+
+  // Mutant: the line about "this address" is drawn above an answer that holds none (an AAAA test of a down location is empty).
+  it("says nothing about an address when the down answer has none", () => {
+    render(wrap(lang, card({...base, action: "redirect", location: 7, flags: ["location_unavailable"], answers: []}, {qtype: "AAAA"})));
+    expect(screen.getByTestId("domain-test-location").getAttribute("data-trouble")).toBe("down");
+    expect(screen.getByText(words.answersNone)).toBeTruthy();
+    expect(screen.queryByTestId("domain-test-down-answer")).toBeNull();
+  });
+
+  // Mutant: the texts are chosen by the flag alone, so a location that left the set reads as a temporary fault.
+  it("says a location that left the set let the name through, with nothing about a temporary page", () => {
+    render(wrap(lang, card({...base, action: "bypass", flags: ["location_unavailable"]})));
+    expect(screen.getByTestId("domain-test-action").textContent).toBe(words.action.bypass);
+    expect(screen.getByTestId("domain-test-location").textContent).toContain(words.direct);
+    expect(screen.queryByTestId("domain-test-down-answer")).toBeNull();
+    expect(screen.getByTestId("domain-test-flags").textContent).toContain(words.flag.location_unavailable);
+    expect(screen.getByTestId("domain-test-flags").textContent).not.toContain(words.flag.location_down);
+  });
+
+  // Mutant: the location is named by its number although the page knows its place, or the line is left out without one.
+  it("names the location a down answer is cut on, by its number while the place is not known", () => {
+    render(wrap(lang, card({...base, action: "redirect", location: 7, flags: ["location_unavailable"]})));
+    const number = new Intl.NumberFormat(lang === "fa" ? "fa-IR" : "en").format(7);
+    expect(screen.getByTestId("domain-test-location").textContent).toContain(words.locationText.replace("{n}", number));
   });
 
   it("shows an empty answer and a name with no category in words", () => {

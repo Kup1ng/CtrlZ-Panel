@@ -112,6 +112,7 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("kpi-bypassed-value")).toHaveText(nf(lang, 8500));
       await expect(page.getByTestId("kpi-redirected-value")).toHaveText(nf(lang, 200));
       await expect(page.getByTestId("kpi-refused")).toBeVisible();
+      await expect(page.getByTestId("stats-cut-note")).toHaveText(text("cut_in_totals"));
       // 10,000 against 8,000 is up 25 percent; the sentence is there for a reader that cannot see the chip.
       await expect(page.getByTestId("kpi-all")).toContainText(text("kpi.change.up", {percent: new Intl.NumberFormat(lang === "fa" ? "fa-IR" : "en-US", {style: "percent", maximumFractionDigits: 1}).format(0.25)}));
     });

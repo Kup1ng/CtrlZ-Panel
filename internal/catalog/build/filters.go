@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -54,7 +55,8 @@ type ModeReport struct {
 	IR int `json:"ir,omitempty"`
 	// Expired says New Domains was emptied by its retention (7 item 4).
 	Expired bool `json:"expired,omitempty"`
-	// Registered are names of the watch list that appear among the names of a Last Month list: registered again (7 item 6).
+	// Registered is a sample of the names of the watch list that appear among the names of a Last Month list: registered again (7 item 6).
+	// It is for reading; what acts on a hit reads FiltersOutput.Registered, which is whole.
 	Registered []string `json:"registered,omitempty"`
 }
 
@@ -73,7 +75,8 @@ type FilterInput struct {
 	Protected *check.Set
 	Common    *check.Set
 	Sentinels []base.Sentinel
-	// Watch holds the patterns of services and of the Iranian list that a New Domains name must not equal without a report.
+	// Watch holds the patterns of services and of the Iranian list, each with its registrable name (watchPattern), that a New Domains name must
+	// not equal without a report.
 	Watch *check.Set
 }
 
@@ -86,6 +89,9 @@ type FiltersOutput struct {
 	Refused []string
 	// Found says which sources had an accepted revision, for S8.
 	Found map[string]bool
+	// Registered is every name of the watch list found among the Last Month names, sorted and unique. It is not capped like the report's sample:
+	// a hit that is not listed here is never flagged, and it is bounded by the watch list, which we make, not by the list of a remote source.
+	Registered []string
 }
 
 type probe struct {
@@ -119,6 +125,7 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 		filter, mode := m.Key.Filter(), m.Key.Mode()
 		var keys []uint64
 		var samples []probe
+		hits := map[string]struct{}{}
 		maxLabels := 0
 		anySource := false
 
@@ -144,15 +151,17 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 				rep.Before++
 				rep.PerSource[id]++
 				name := e.Name.String()
+				// The watch comes before the drops: they say what goes into the filter table, and a name that does not (.ir above all, where most of
+				// the Iranian list lives) was still registered again.
+				if mode == check.ModeLastMonth && in.Watch.Has(name) {
+					hits[name] = struct{}{}
+				}
 				if why := dropOf(filter, name, e.Exact, src, in, sentinelHosts, sentinelAlerts); why != "" {
 					rep.Drops.add(why, name, check.MaxSamples)
 					if why == "ir" {
 						rep.IR++
 					}
 					return nil
-				}
-				if mode == check.ModeLastMonth && in.Watch.Has(name) && len(rep.Registered) < check.MaxSamples {
-					rep.Registered = append(rep.Registered, name)
 				}
 				h := e.Key(&key)
 				keys = append(keys, h)
@@ -169,6 +178,11 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 			if err != nil {
 				return nil, fmt.Errorf("source %s: %w", id, err)
 			}
+		}
+		if len(hits) > 0 {
+			found := slices.Sorted(maps.Keys(hits))
+			out.Registered = append(out.Registered, found...)
+			rep.Registered = slices.Clone(found[:min(len(found), check.MaxSamples)])
 		}
 		slices.Sort(keys)
 		keys = slices.Compact(keys)
@@ -189,6 +203,9 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 			out.Refused = append(out.Refused, fmt.Sprintf("%s: %v", m.Key, pf))
 		}
 	}
+	// One mode has a watch today; the sort keeps the promise of the field should a second one come.
+	slices.Sort(out.Registered)
+	out.Registered = slices.Compact(out.Registered)
 	for _, f := range sortedKeys(sentinelAlerts) {
 		out.Alerts = append(out.Alerts, Alert{Kind: "catalog_sentinel", Filter: f, Count: sentinelAlerts[f]})
 	}

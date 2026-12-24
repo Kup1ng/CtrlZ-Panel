@@ -345,6 +345,22 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("action-error")).toHaveText(errText(lang, "node_in_table"));
     });
 
+    // Catches: the lasting opening of the panel host for a node shown on no page, so that nobody can know the address is let in; or a row
+    // made up for a node that has none.
+    test("ENROLLIP: a node whose own address opens the panel's ports says so, and one without says nothing", async ({page, context, baseURL}) => {
+      const w = world();
+      w.state.nodes.find((n) => n.id === w.c.id)!.panel_source_ip = "192.0.2.40";
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, w.c.id, "shiraz-1");
+      const card = page.getByTestId("node-addresses");
+      await expect(card.getByTestId("fact-panel-source")).toContainText("192.0.2.40");
+      await expect(card.getByTestId("addresses-panel-source-note")).toHaveText(N("node.addresses.panelSourceNote"));
+      await goto(page, w.a.id, "tehran-1");
+      await expect(card.getByTestId("fact-bind-dns")).toBeVisible();
+      await expect(card.getByTestId("fact-panel-source")).toHaveCount(0);
+      await expect(card.getByTestId("addresses-panel-source-note")).toHaveCount(0);
+    });
+
     test("T-340: the advertised addresses are checked on the page, then saved with the fresh code, and the old one is said to go to the given-up list", async ({page, context, baseURL}) => {
       const w = world({freshRequired: true});
       const mock = await openAdmin(context, baseURL, {handlers: w.handlers});

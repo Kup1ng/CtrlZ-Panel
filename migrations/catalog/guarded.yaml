@@ -527,6 +527,7 @@ personal_open:
     free_bind_ip: "the address the enrolling node says its free DNS listens on; infrastructure of the operator, not a person"
     free_advertised_ip: "the address the enrolling node says its free DNS is reached on; infrastructure of the operator, not a person"
     enrolled_from: "the source address of the node's Enroll call, which the admin compares with the host; infrastructure of the operator, not a person"
+    refused_from: "the last source address the hub refused while it held this enrolment's own token, shown to the admin so that they can name it; only the token's holder writes it"
     hostname: "the host name the enrolling node reports for itself; a host of the operator, not a person"
   node_upstreams:
     address: "the address of an upstream resolver the operator configured; infrastructure, not a person"
@@ -538,7 +539,7 @@ personal_open:
     proxy_bind_ip: "the address a node of the operator listens on for the proxy; infrastructure, not a person"
     free_advertised_ip: "the address of a node the operator owns, published for free DNS; infrastructure, not a person"
     free_bind_ip: "the address a node of the operator listens on for free DNS; infrastructure, not a person"
-    panel_source_ip: "the private address a node of the operator dials the panel from; infrastructure, not a person"
+    panel_source_ip: "the address a node of the operator dials the panel from: a private path, or the public address the admin wrote for its enrolment; infrastructure, not a person"
   node_addresses_retired:
     address: "an address of a node the operator owned and gave up, kept to refuse it another role; infrastructure, not a person"
 
@@ -634,7 +635,7 @@ open:
   acme_settings:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [ca]
+    columns: [ca, caa_admin_seen_for, caa_panel_seen_for]
   acme_accounts:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -962,7 +963,7 @@ open:
   node_quarantine:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [item, reason]
+    columns: [item, reason, section]
   node_resolver_rules:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -999,6 +1000,10 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [aggregate_type]
+  profile_compile_problems:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "a closed reason word and a name suffix out of the tenant's own rules; no column is about a person"
+    columns: [reason, suffix]
   profile_filters:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the tenant's own configuration, labels and statuses; no column is a phone, an address, a device or network name or a place, and a label is what the tenant typed for its own object"

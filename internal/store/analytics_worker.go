@@ -392,8 +392,13 @@ func (g GlobalTx) TenantAnnouncementsPurge(tenant uuid.UUID) (int, error) {
 const qCoverageSweep = `DELETE FROM ctrlz.activity_coverage WHERE ctid IN (SELECT ctid FROM ctrlz.activity_coverage WHERE hour < now() - interval '400 days' LIMIT $1) AND hour < now() - interval '400 days'`
 const qGapsSweep = `DELETE FROM ctrlz.analytics_gaps WHERE (node_id, bucket) IN (SELECT node_id, bucket FROM ctrlz.analytics_gaps WHERE bucket < now() - interval '400 days' LIMIT $1) AND bucket < now() - interval '400 days'`
 
-// AnalyticsBookkeepingSweep deletes up to limit activity coverage hours and as many lost counter buckets older than 400 days. Both
-// tables are global and hold no tenant data. It returns what it deleted; a result of limit or more in either says more may wait.
+// The marks of a revoked node are deleted by its node_revoked job, and the hub refuses new ones; this takes what a transaction that
+// was already in flight at the revoke wrote after the job (p5-analytics 11.5 item 5).
+const qRevokedGapsSweep = `DELETE FROM ctrlz.analytics_gaps WHERE (node_id, bucket) IN (SELECT node_id, bucket FROM ctrlz.analytics_gaps WHERE node_id IN (SELECT id FROM ctrlz.nodes WHERE status = 'revoked') LIMIT $1) AND node_id IN (SELECT id FROM ctrlz.nodes WHERE status = 'revoked')`
+
+// AnalyticsBookkeepingSweep deletes up to limit activity coverage hours, as many lost counter buckets older than 400 days and as
+// many of revoked nodes. Both tables are global and hold no tenant data. It returns the largest of the three counts; limit or more
+// says more may wait.
 func (g GlobalTx) AnalyticsBookkeepingSweep(limit int) (int, error) {
 	if limit < 1 {
 		return 0, errors.New("store: sweep batch size must be positive")
@@ -406,7 +411,11 @@ func (g GlobalTx) AnalyticsBookkeepingSweep(limit int) (int, error) {
 	if err != nil {
 		return int(a.RowsAffected()), sanitize(err)
 	}
-	return int(max(a.RowsAffected(), b.RowsAffected())), nil
+	c, err := g.tx.Exec(g.ctx, qRevokedGapsSweep, int32(limit))
+	if err != nil {
+		return int(max(a.RowsAffected(), b.RowsAffected())), sanitize(err)
+	}
+	return int(max(a.RowsAffected(), b.RowsAffected(), c.RowsAffected())), nil
 }
 
 // An Endpoint's floor goes when it can hide nothing more: it is older than 31 days (the hub takes no row older than 30, and the

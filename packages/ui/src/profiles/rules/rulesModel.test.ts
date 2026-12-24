@@ -6,6 +6,7 @@ import {
   editMembers,
   effectiveRuleAction,
   geoPattern,
+  goesToLeftSet,
   isEmptyPatch,
   KEEP_ALL,
   knownTotal,
@@ -174,5 +175,25 @@ describe("toBase64", () => {
     const bytes = new Uint8Array(200_000).fill(65);
     expect(atob(toBase64(bytes)).length).toBe(200_000);
     expect(toBase64(new TextEncoder().encode("hi"))).toBe("aGk=");
+  });
+});
+
+// p4b-proxy 6.5: the line that says what closes while a location is down is not shown beside a destination that left the set.
+describe("a destination that left the set", () => {
+  const stored = {kind: "location", location_id: "l1"} as const;
+  const redirected = rule({action: "redirect", target: stored, location_unavailable: true});
+
+  // Mutant: only the rule's own flag is read, so a rule that follows a folder whose destination left the set is said to close its sites.
+  it("is the folder's for a rule that follows its folder", () => {
+    expect(goesToLeftSet(rule({action: "inherit"}), {location_unavailable: true}, "inherit", null)).toBe(true);
+    expect(goesToLeftSet(null, {location_unavailable: true}, "inherit", null)).toBe(true);
+    expect(goesToLeftSet(rule({action: "inherit"}), {location_unavailable: false}, "inherit", null)).toBe(false);
+  });
+
+  // Mutant: the flag of the stored destination, or the folder's, is kept after another action or destination is chosen.
+  it("is the rule's own only while neither its action nor its destination changes", () => {
+    expect(goesToLeftSet(redirected, undefined, "redirect", stored)).toBe(true);
+    expect(goesToLeftSet(redirected, {location_unavailable: true}, "redirect", {kind: "location", location_id: "l2"})).toBe(false);
+    expect(goesToLeftSet(rule({action: "block", location_unavailable: false}), {location_unavailable: true}, "redirect", stored)).toBe(false);
   });
 });

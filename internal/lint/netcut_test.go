@@ -338,6 +338,9 @@ var netCutAllowed = map[string]string{
 	"internal/api/routes_links.go#(Server).OpenShare":            "copies the Resolver view (the two node addresses of the pair, nodes of ours and not a client) into its generated response type; it keys no bucket and keeps nothing",
 	"internal/setup/generators.go#Generators":                    "lists the generators that write the two node addresses of the pair as text; it handles no address itself, keys no bucket and keeps nothing",
 	"internal/setup/stamp.go#protocolStamps":                     "puts the two node addresses of the pair into the DNS Stamps of one protocol (nodes of ours, not a client); it keys no bucket and keeps nothing",
+	"internal/setup/linux.go#linuxSetupCode":                     "writes the two node addresses of the pair into the setup code of the Linux script (nodes of ours, not a client); it keys no bucket and keeps nothing",
+	"internal/setup/linux.go#LinuxDoTCode":                       "hands on the text of linuxSetupCode, the DoT setup code a person copies; it keys no bucket and keeps nothing",
+	"internal/setup/linux.go#LinuxDoHCode":                       "hands on the text of linuxSetupCode, the DoH setup code a person copies; it keys no bucket and keeps nothing",
 	"internal/auth/ticket/ticket.go#FromRequest":                 "reads the ticket header, a name of its own",
 	"internal/analytics/logs.go#scanLogRow":                      "reads the stored source address of one log row into the row the Activity Log shows to the tenant that owns it (P5 8.2); it keys no bucket and keeps nothing",
 	"internal/analytics/fixture.go#LoadFixture":                  "writes the made-up source addresses of a test fixture into the raw log through the ingest user's batch (P5 6.6); it handles no client address, keys no bucket and keeps nothing",
@@ -406,7 +409,7 @@ var netCutAllowed = map[string]string{
 	"internal/nodeadmin/addr.go#CheckAdvertised":                      "asks shared/netclass for the class of an operator's node address (public, private, reserved); infrastructure of the operator, never a client's",
 	"internal/nodeadmin/install.go#(Installer).Command":               "writes the four addresses of a new node into the install command the admin pastes on the host; infrastructure of the operator",
 	"internal/nodeadmin/install.go#fleetList":                         "writes the advertised DNS_IP of the nodes already enrolled into the --fleet-dns-ips value of the install command; infrastructure of the operator, never a client's",
-	"internal/adminapi/routes_nodes.go#(Server).CreateNodeEnrollment": "hands the four addresses of a new node to the install command and reads the optional source address a token is bound to; infrastructure of the operator",
+	"internal/adminapi/routes_nodes.go#(Server).CreateNodeEnrollment": "hands the four addresses of a new node to the install command and reads the source address the token is bound to; infrastructure of the operator",
 	"internal/adminapi/routes_xray.go#locationRows":                   "orders the node rows of the admin's Locations page by slot, which sort.SliceStable takes as a slice the checker cannot follow; the rows are the operator's nodes and the code reads no address of them",
 	"internal/adminapi/xray_logic.go#probeURLOK":                      "asks shared/netclass whether a probe address the admin typed is public; the operator's own setting for what an exit is probed through, never a client's address",
 	"internal/adminapi/routes_nodes.go#addrText":                      "renders an optional address of a node row or an enrolment record for the admin API; infrastructure of the operator",
@@ -420,6 +423,17 @@ var netCutAllowed = map[string]string{
 	"internal/store/fn.go#(Tx).IPClaimAdminAdd":                   "a registered claim function: it hands the prefix of an admin range to the driver as a statement parameter",
 	"internal/adminapi/routes_claims.go#parseRangePrefix":         "reads the cidr of an admin range and checks its family and host bits before the statement",
 	"internal/adminapi/routes_claims.go#(Server).AddIpClaimRange": "reads the cidr of an admin range through parseRangePrefix and hands the prefix to the claim function",
+	"internal/adminapi/routes_claims.go#(Server).noticeReleased":  "writes the range an account that is being deleted has lost into that account's own notice; the notice key it goes into names one notice of one tenant and counts nothing",
+
+	// The global pair (p4-nodes 6.4): the two addresses are nodes of ours, compared with what an earlier job recorded.
+	"internal/store/p4_jobs.go#(GlobalTx).PairEpochBefore": "hands the two node addresses of the global pair to the driver as text, to compare them with the params of an earlier job; no client address",
+	"internal/store/p4_jobs.go#(GlobalTx).PairJobParams":   "writes the two node addresses of the global pair into the params of a pair_change job; no client address",
+
+	// The first real GeoIP file (p6-catalog 10.1): the addresses are the compiled list of known ones, never a client's.
+	"internal/catalog/geoipimport/firstrevision.go#knownMismatch": "looks up the compiled list of well-known addresses in a GeoIP file and names those the file puts elsewhere; no client address",
+	"internal/catalog/realrun/run.go#(run).geoip":                 "prints those well-known addresses in the report of a catalogue run on GitHub; no client address",
+	"internal/resolvguard/resolvguard.go#Nameservers":             "reads the name servers of the process's own resolv.conf, whom the CAA check of an order asks; no client address",
+	"internal/catalog/realrun/tables.go#sortedKeys":               "sorts the string keys of a map; its type parameter is what the checker cannot follow, and no address reaches it",
 
 	"internal/auth/throttle/throttle.go#(Who).part":                  "the one choke point of the throttle scopes: it builds the network and /48 key parts the registry names",
 	"internal/auth/throttle/throttle.go#(Service).AdminLoginHits":    "the admin login throttle reads the network part through the registry's scope (Who.part)",

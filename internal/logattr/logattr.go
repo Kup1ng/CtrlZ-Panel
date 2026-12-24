@@ -4,7 +4,8 @@
 // (internal/lint, TestClosedValuesInLogs) fails any call on a *slog.Logger that
 // passes anything else: no raw key and value pair, no slog.String, no slog.Any, no
 // message built from data. The constructors here take numbers, bools, ids, addresses
-// and values of types that name their own closed set (closed.Closed). A value
+// and values of types that name their own closed set (closed.Closed), and SHA256 the
+// digest of a file that is no secret. A value
 // outside its set is logged as the fixed word "invalid"; it is never cleaned up and
 // never passed through. There is no constructor that takes a plain string value, and
 // the lint judges this package's signatures too, so adding one fails the build of
@@ -17,6 +18,8 @@
 package logattr
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"net/netip"
 	"reflect"
@@ -47,6 +50,16 @@ func ID(key string, id uuid.UUID) slog.Attr { return slog.String(key, id.String(
 
 // Addr is a network address. An address is numbers and dots; it cannot spell text.
 func Addr(key string, a netip.AddrPort) slog.Attr { return slog.String(key, a.String()) }
+
+// SHA256 is the digest of a file as 64 lower-case hex digits, or "invalid" when sum is not 32 bytes. It is for the digest of something that
+// is no secret, a signed bundle above all. A digest of a six-digit code or of a mobile number can be guessed back, so internal/lint holds
+// the list of the packages that may call it.
+func SHA256(key string, sum []byte) slog.Attr {
+	if len(sum) != sha256.Size {
+		return slog.String(key, Invalid)
+	}
+	return slog.String(key, hex.EncodeToString(sum))
+}
 
 // Enum is a member of a closed set, or "invalid".
 func Enum[T closed.Closed](key string, v T) slog.Attr {

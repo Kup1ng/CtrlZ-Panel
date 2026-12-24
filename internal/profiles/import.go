@@ -880,6 +880,10 @@ func (e *Env) UploadRules(tx store.Tx, profile, folderID uuid.UUID, d RulesDocum
 		if !won.Yes() {
 			return BatchResult{}, &Error{Kind: KindConflict}
 		}
+		// Only a row the file switched on: a row that changes its action alone must stay editable in a bucket that is already over.
+		if u.row.Enabled && !byKey[u.row.Key].Enabled {
+			w.grown = append(w.grown, u.row.ID)
+		}
 	}
 	if res.Created+res.Updated > 0 {
 		if err := w.mark(); err != nil {

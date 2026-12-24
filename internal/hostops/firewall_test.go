@@ -308,23 +308,28 @@ func TestBadInputsAreRecordedWithoutTheirValueAndTheRestLoads(t *testing.T) {
 	}
 }
 
-func TestRefusedNodeFileKeepsTheLastSetsAndClosesEnrolOpen(t *testing.T) {
+// A worker of the release before writes enrol_open while an enrolment without an address waits. The new host tool loads
+// the file and opens 9443 to the sets alone.
+//
+// Mutations it catches: the renderer or the run acting on the retired field again; the field refused with the file.
+func TestRefusedNodeFileKeepsTheLastSetsAndTheRetiredEnrolOpenOpensNothing(t *testing.T) {
 	r := newRig(t)
 	f := goodFile(r.now)
-	f.EnrolOpen = true
+	on := true
+	f.RetiredEnrolOpen = &on
 	r.nodes(f)
 	r.apply()
 	text, _ := os.ReadFile(r.env.Paths.FirewallFile)
-	if !strings.Contains(string(text), "tcp dport 9443 accept") {
-		t.Fatal("enrol_open did not open 9443")
+	if !strings.Contains(string(text), "185.12.64.7") || len(r.state().Failures) != 0 {
+		t.Fatalf("the file of a worker of the release before was not loaded: %v", r.state().Failures)
+	}
+	if strings.Contains(string(text), "iifname != @docker_ifs tcp dport 9443 accept") || strings.Contains(string(text), "ct status dnat tcp dport 9443 accept") {
+		t.Fatal("enrol_open opened 9443 to every address")
 	}
 	r.now = r.now.Add(time.Minute)
 	r.write(filepath.Join(r.env.Paths.HostFwDir, "nodes.json"), `{"nodes":["10.0.0.1/8"]}`)
 	r.apply()
 	text, _ = os.ReadFile(r.env.Paths.FirewallFile)
-	if strings.Contains(string(text), "iifname != @docker_ifs tcp dport 9443 accept") {
-		t.Fatal("a refused file left 9443 open to everyone")
-	}
 	if !strings.Contains(string(text), "185.12.64.7") {
 		t.Fatal("a refused file dropped the nodes' access")
 	}
@@ -336,12 +341,11 @@ func TestRefusedNodeFileKeepsTheLastSetsAndClosesEnrolOpen(t *testing.T) {
 func TestStaleNodeFileKeepsItsSetsWithoutAFailure(t *testing.T) {
 	r := newRig(t)
 	f := goodFile(r.now.Add(-10 * time.Minute))
-	f.EnrolOpen = true
 	r.nodes(f)
 	r.apply()
 	text, _ := os.ReadFile(r.env.Paths.FirewallFile)
-	if !strings.Contains(string(text), "185.12.64.7") || strings.Contains(string(text), "iifname != @docker_ifs tcp dport 9443 accept") {
-		t.Fatal("a stale file must keep its sets and give enrol_open false")
+	if !strings.Contains(string(text), "185.12.64.7") {
+		t.Fatal("a stale file must keep its sets")
 	}
 	if st := r.state(); len(st.Failures) != 0 {
 		t.Fatalf("a stale file is no failure (a restore stops the worker): %v", st.Failures)
@@ -708,7 +712,6 @@ func TestChronyRestartedByThisRunIsNotJudgedDown(t *testing.T) {
 func TestAbsentNodeFileEmptiesTheSetsAfterAnAcceptedOne(t *testing.T) {
 	r := newRig(t)
 	f := goodFile(r.now)
-	f.EnrolOpen = true
 	r.nodes(f)
 	r.apply()
 	if text, _ := os.ReadFile(r.env.Paths.FirewallFile); !strings.Contains(string(text), "185.12.64.7") {

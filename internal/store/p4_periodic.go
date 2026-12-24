@@ -445,6 +445,37 @@ func (t Tx) DDNSStale(endpoint, host uuid.UUID, keep []string) ([]DDNSStaleRow, 
 	return out, sanitize(rows.Err())
 }
 
+// qDDNSHandOver locks the rows it moves in key order, as every writer of several rows of the table does.
+const qDDNSHandOver = `UPDATE ctrlz.authorized_ips a SET ddns_host_id = (SELECT o.id FROM ctrlz.endpoint_ddns_hosts o
+    WHERE o.tenant_id = $1 AND o.endpoint_id = $2 AND o.id <> $3 AND a.cidr::inet = ANY (o.last_ips)
+      AND o.last_resolved_at > now() - interval '24 hours' AND o.last_error IS NULL ORDER BY o.id LIMIT 1)
+WHERE a.tenant_id = $1 AND a.endpoint_id = $2 AND a.id = ANY (ARRAY(SELECT x.id FROM ctrlz.authorized_ips x
+    WHERE x.tenant_id = $1 AND x.endpoint_id = $2 AND x.ddns_host_id = $3 AND NOT (x.cidr = ANY ($4::text[]::cidr[]))
+      AND EXISTS (SELECT 1 FROM ctrlz.endpoint_ddns_hosts o
+        WHERE o.tenant_id = $1 AND o.endpoint_id = $2 AND o.id <> $3 AND x.cidr::inet = ANY (o.last_ips)
+          AND o.last_resolved_at > now() - interval '24 hours' AND o.last_error IS NULL)` + orderedUpdate + `))`
+
+// DDNSHandOver gives the rows the host made, and whose address is not among keep, to another host of the Endpoint whose last
+// lookup was used (no last_error), is under 24 hours old and still holds the address (the first of them by id). The Endpoint holds
+// one row for an address however many names resolve to it, so the row belongs to whichever name came first; without this, that
+// name moving away (or being deleted) removed an address another name of the same router still resolves to (T-402). Both limits
+// are because a failed lookup never clears last_ips: a name that has died (expired, abandoned) keeps its last answer for good,
+// and would take over an address its router gave up, which then could never leave the Authorized IPs and would authorize whoever
+// gets that address next. A name that only failed once adds the address again with its next good answer. The age limit (the
+// worker's ddnsStale) is for a host the pass has not asked for a day, which has no error on record. keep is
+// the host's current answer; for a host that is being deleted it is empty, never nil (a NULL array would move nothing). moved is
+// how many rows changed hands: a user's delete of the host must still be guarded as a delete of them (p3 3.3).
+func (t Tx) DDNSHandOver(endpoint, host uuid.UUID, keep []string) (moved int, err error) {
+	if keep == nil {
+		keep = []string{}
+	}
+	tag, err := t.tx.Exec(t.ctx, qDDNSHandOver, t.tenant, endpoint, host, keep)
+	if err != nil {
+		return 0, sanitize(err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 const qDDNSHostIDs = `SELECT id FROM ctrlz.endpoint_ddns_hosts WHERE tenant_id = $1 AND endpoint_id = $2`
 
 // DDNSHostIDs lists the hosts the Endpoint has now. The pass reads its work long before it writes (the lookups take

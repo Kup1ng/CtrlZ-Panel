@@ -874,6 +874,7 @@ func (t Tx) CompilerOptions() ([]ProfileOptions, error) {
 		o.DefaultAction = str(action)
 		o.DefaultTarget = scanTarget(kind, loc, v4, v6, host)
 		o.BlockResponse, o.BlockV4, o.BlockV6, o.ECSMode, o.ECSV4, o.ECSV6 = str(resp), str(b4), str(b6), str(ecs), str(e4), str(e6)
+		foldMappedOptions(&o.OptionsRow)
 		out = append(out, o)
 	}
 	return out, sanitize(rows.Err())

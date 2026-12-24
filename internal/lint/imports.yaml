@@ -240,3 +240,5 @@ third_party:
 without_non_test_import:
   - module: github.com/maxmind/mmdbwriter
     why: writes the small mmdb fixtures of the internal/geoip tests in memory, so no binary file is committed (p6-catalog 10)
+  - module: github.com/letsencrypt/pebble/v2
+    why: the test CA (MPL-2.0) that internal/acme's end-to-end test runs inside the test process, so an issue and a renewal go through a real ACME server with no image, no network and no real CA (p6-ops 5.10 item 9); it is in no binary

@@ -94,6 +94,9 @@ tables:
     worker: "S(-lock_password_hash) I(tenant_id,id,name,kind) U(version,updated_at)"
     admin: "S(tenant_id,id,name,kind,lock_state,locked_at) U(lock_state,lock_message,lock_password_hash,locked_by,locked_at)"
     scoped: "S(tenant_id,id)"
+  profile_compile_problems:
+    tenant: "S"
+    compiler: "S I U D"
   profile_options:
     tenant: "S I U D"
     compiler: "S"
@@ -142,7 +145,7 @@ tables:
     tenant: "S(-doh_token_hash-activity_lossy_at) I(tenant_id,id,name,type,group_id,comment,resolver_id,doh_token_ct,doh_token_hash,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,apple_profile_root) U(name,type,group_id,comment,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,resolver_id,doh_token_ct,doh_token_hash,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,apple_profile_root,claim_link_hash,claim_link_ct,claim_link_key,claim_link_at) D"
     hub: "S(id,tenant_id,pair_override_node_a,pair_override_node_b,pair_version,first_query_at,last_query_at,authorize_secure_dns,activity_lossy_at) U(first_query_at,last_query_at,activity_lossy_at)"
     compiler: "S(-doh_token_ct-apple_profile_pair_version-apple_profile_resolver_id-claim_link_hash-claim_link_ct-claim_link_key-claim_link_at-activity_lossy_at)"
-    worker: "S(tenant_id,id,legacy_dns,authorize_ddns,require_authorized_ips,last_query_at,profile_id,profile2_id,pair_override_node_a,pair_override_node_b,pair_version,activity_lossy_at,analytics_level) U(pair_version)"
+    worker: "S(tenant_id,id,legacy_dns,authorize_ddns,require_authorized_ips,last_query_at,profile_id,profile2_id,pair_override_node_a,pair_override_node_b,pair_version,activity_lossy_at,analytics_level,apple_profile_generated_at) U(pair_version)"
     admin: "S(tenant_id,id,type,admin_state,admin_hold,first_query_at,last_query_at,apple_profile_generated_at,apple_profile_root,claim_link_key) U(admin_hold)"
     auth: "S(tenant_id,id,resolver_id,pair_override_node_a,pair_override_node_b,admin_state,legacy_dns,admin_hold,claim_link_hash,claim_link_key)"
   endpoint_ddns_hosts:
@@ -159,10 +162,10 @@ tables:
     worker: "S D"
     scoped: "S(tenant_id,id,endpoint_id,source)"
   authorized_ips:
-    tenant: "S(-learned_by_node_id) I(-learned_by_node_id) U(cleanup_opt_in) D"
+    tenant: "S(-learned_by_node_id) I(-learned_by_node_id) U(cleanup_opt_in,ddns_host_id) D"
     hub: "S(tenant_id,id,endpoint_id,cidr,last_seen_at,source) I(tenant_id,endpoint_id,cidr,source,last_seen_at,learned_by_node_id) U(last_seen_at)"
     compiler: "S(tenant_id,id,endpoint_id,cidr)"
-    worker: "S I U(last_seen_at) D"
+    worker: "S I U(last_seen_at,ddns_host_id) D"
     scoped: "S(tenant_id,id,endpoint_id,source)"
   ip_claims:
     scoped: "S(tenant_id,id,state) U(state)"
@@ -298,9 +301,9 @@ tables:
     admin: "S I(-status-dns_withdrawn-dns_hold-dns_last_failback_at-dns_flap_until-xray_rev-role_held-target_version-target_set_at) U(name,resolve_mode,proxy_blocked,dns_advertised_ip,proxy_advertised_ip,status,dns_bind_ip,proxy_bind_ip,xray_rev,free_bind_ip,free_advertised_ip) D"
     auth: "S(id,dns_advertised_ip,free_advertised_ip,status,version_info,target_version,target_set_at) U(target_version,target_set_at)"
   node_enrollments:
-    hub: "S U(csr_der,spki_sha256,dns_bind_ip,dns_advertised_ip,proxy_bind_ip,proxy_advertised_ip,free_bind_ip,free_advertised_ip,hostname,os_release,node_version,key_fingerprint,state,enrolled_at,enrolled_from,cert_der)"
+    hub: "S U(csr_der,spki_sha256,dns_bind_ip,dns_advertised_ip,proxy_bind_ip,proxy_advertised_ip,free_bind_ip,free_advertised_ip,hostname,os_release,node_version,key_fingerprint,state,enrolled_at,enrolled_from,cert_der,refused_from,refused_at)"
     worker: "S(id,state,expires_at,enrolled_at,node_id,cert_der,bound_ip,enrolled_from) U(state) D"
-    admin: "S I(token_hash,expires_at,bound_ip) U(state,node_id,approved_by,approved_at,rejected_at)"
+    admin: "S I(token_hash,expires_at,bound_ip) U(bound_ip,state,node_id,approved_by,approved_at,rejected_at)"
   node_certs:
     hub: "S I U"
     admin: "S U"
@@ -362,6 +365,8 @@ tables:
     hub: "S I U"
     compiler: "S"
     admin: "S U"
+    # P8 (0201): what hub_cut_alerts_close reads to say which alerts of a cut still stand.
+    auth: "S(node_id,item,cleared_at,section,cut_alerted)"
   certificates:
     # T-248 (0129): created_at is the moment the row exists, which the Apple profile staleness compares against.
     tenant: "S(kind,state,not_before,chain_pem,names,created_at)"
@@ -385,7 +390,7 @@ tables:
     admin: "S"
   # P6 (0117, items 1, 2, 3): the issuer, revocation and the bundle store. No tenant, auth, compiler or keytool grant.
   acme_settings:
-    worker: "S U(caa_panel_seen_at,caa_admin_seen_at)"
+    worker: "S U(caa_panel_seen_at,caa_admin_seen_at,caa_panel_seen_for,caa_admin_seen_for)"
     admin: "S U(enabled,ca,auto_panel,auto_admin)"
   acme_accounts:
     worker: "S U(key_ct,kid_url,terms_url,accepted_terms_url,state,deactivate_requested_at,error_code)"

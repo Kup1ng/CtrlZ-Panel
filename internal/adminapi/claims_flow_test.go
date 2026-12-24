@@ -448,3 +448,54 @@ func TestSuspendClaimLeavesTheRestOfTheTenantsService(t *testing.T) {
 		t.Fatal("lifting a claim changed something else of the tenant's service")
 	}
 }
+
+// TestDeleteARange is 6.4: support takes back a range it made. It is released, the nodes are told, the customer gets one neutral notice,
+// and nothing but an active range of that tenant can be ended this way. Mutations: the `source = 'admin'` predicate of the statement and
+// the route's look dropped (the press-made claim would end); no MarkDirty (no new outbox mark); the tenant of the path ignored (A's rows
+// move, or A's id reaches B's range).
+func TestDeleteARange(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a, bb := r.env.A, r.env.B
+	del := func(tenant, claim any) *aresp {
+		return b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:delete", tenant, claim), map[string]any{"reason": "support", "note": "wrong width"})
+	}
+	mine := r.plantClaim(t, a.Tenant, a.Endpoint, "93.184.240.0/24", "admin")
+	theirs := r.plantClaim(t, bb.Tenant, bb.Endpoint, "93.184.241.0/24", "admin")
+	aRows, bRows := r.tenantRows(t, a.Tenant), r.tenantRows(t, bb.Tenant)
+
+	// Another tenant's claim, a claim a press made, and the nil tenant: refused, and nothing is written for anybody.
+	del(a.Tenant, theirs).want(404, "not_found")
+	del(bb.Tenant, mine).want(404, "not_found")
+	del(bb.Tenant, bb.Claim).want(409, "claim_state")
+	del("00000000-0000-0000-0000-000000000000", theirs).want(404, "not_found")
+	if r.tenantRows(t, a.Tenant) != aRows || r.tenantRows(t, bb.Tenant) != bRows || r.claimAudits(t, "claim.admin_delete") != 0 {
+		t.Fatal("a refused delete left a row behind")
+	}
+
+	marks := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, bb.Tenant)
+	del(bb.Tenant, theirs).want(200, "")
+	if s := r.claimState(t, theirs); s != "released" {
+		t.Fatalf("the range is %s, want released", s)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, bb.Tenant); n != marks+1 {
+		t.Errorf("%d endpoint_set marks after %d: the nodes were not told", n, marks)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'claim_range_deleted' AND params ->> 'cidr' = '93.184.241.0/24'`, bb.Tenant); n != 1 {
+		t.Errorf("%d notices, want one", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind IN ('claim_suspended', 'claim_lifted')`, bb.Tenant); n != 0 {
+		t.Errorf("%d notices of a suspension: the customer was told they were suspended", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.tenant_admin_events WHERE tenant_id = $1 AND action = 'claim.admin_delete' AND note = 'wrong width'`, bb.Tenant); n != 1 {
+		t.Errorf("%d admin events, want one", n)
+	}
+	if n := r.claimAudits(t, "claim.admin_delete"); n != 1 {
+		t.Errorf("%d audit rows, want one", n)
+	}
+	if r.tenantRows(t, a.Tenant) != aRows {
+		t.Error("A's rows moved when B's range was deleted")
+	}
+	// Written out, not through del: the lint of documented error codes reads the path from the call that asserts it.
+	b.post(fmt.Sprintf("/tenants/%s/ip-claims/%s:delete", bb.Tenant, theirs), map[string]any{"reason": "support"}).want(409, "claim_state")
+}

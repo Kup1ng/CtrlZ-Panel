@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 )
@@ -119,9 +120,32 @@ func (i *Issuer) lookupCAA(ctx context.Context, host string, accounts []Account)
 	return caaMissing
 }
 
+// lookupCAAAll judges every host of a certificate. The set is bound only when each host is, since CAA is what keeps a stolen node
+// from getting a certificate of any one of them (5.6). A host that answered without the set settles it, whatever another did not
+// answer.
+func (i *Issuer) lookupCAAAll(ctx context.Context, hosts []string, accounts []Account) caaState {
+	out := caaBound
+	for _, h := range hosts {
+		switch i.lookupCAA(ctx, h, accounts) {
+		case caaMissing:
+			return caaMissing
+		case caaNoAnswer:
+			out = caaNoAnswer
+		}
+	}
+	return out
+}
+
+// caaLook is the last CAA question about a host: when, and about what (certcheck.CAASubject).
+type caaLook struct {
+	at time.Time
+	of string
+}
+
 // checkCAA runs the cadence of 5.6: every 5 minutes until seen, then hourly, once the letsencrypt account is ready. It writes
-// caa_*_seen_at; a set that was seen and is gone clears it, stops the orders of that host and raises caa_missing when the
-// automatic certificate is on.
+// caa_*_seen_at with what it looked at; a set that was seen and is gone clears it, stops the orders of that host and raises
+// caa_missing when the automatic certificate is on. A sighting of other names or another account is cleared first, and the new
+// ones are asked about at once.
 func (i *Issuer) checkCAA(ctx context.Context, st Settings) error {
 	accounts, err := i.cfg.Store.ListAccounts(ctx)
 	if err != nil {
@@ -131,14 +155,25 @@ func (i *Issuer) checkCAA(ctx context.Context, st Settings) error {
 	if err != nil {
 		return err
 	}
+	le, _ := accountOf(accounts, LetsEncrypt)
 	now := i.now()
 	var errs []error
 	for _, k := range []certcheck.Kind{certcheck.Panel, certcheck.Admin} {
-		seen, auto := st.CAAPanelSeen, st.AutoPanel
+		seen, seenFor, auto := st.CAAPanelSeen, st.CAAPanelFor, st.AutoPanel
 		if k == certcheck.Admin {
-			seen, auto = st.CAAAdminSeen, st.AutoAdmin
+			seen, seenFor, auto = st.CAAAdminSeen, st.CAAAdminFor, st.AutoAdmin
 		}
 		host := d.Host(k)
+		subject := certcheck.CAASubject(k, host, le.KidURL)
+		// A sighting made for other names or another account says nothing about these (5.6). It goes before anything is asked,
+		// so a query with no answer leaves it gone. It is judged on the stored value, so a restart does not forget it.
+		if seen != nil && (subject == "" || seenFor != subject) {
+			if err := i.cfg.Store.SetCAASeen(ctx, k, nil, ""); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			seen = nil
+		}
 		if host == "" {
 			continue
 		}
@@ -146,26 +181,27 @@ func (i *Issuer) checkCAA(ctx context.Context, st Settings) error {
 		if seen != nil {
 			every = CAAAfterSeen
 		}
-		if last, ok := i.lastCAA[k]; ok && now.Sub(last) < every {
+		// The cadence spaces questions about the same thing. New names or a new account have not been asked about.
+		if last, ok := i.lastCAA[k]; ok && last.of == subject && now.Sub(last.at) < every {
 			continue
 		}
 		if !i.caaAskable(accounts) {
 			continue // nothing is asked, so nothing is spaced: the first query goes out once the account is ready
 		}
-		state := i.lookupCAA(ctx, host, accounts)
-		// The time is recorded for a query with no answer too. Each try walks every pinned server with its own timeout, so
-		// asking again on the next 5 s Tick would hold the whole Tick for seconds while the resolver is down. A no-answer
-		// changes nothing else (5.6) and waits for the same cadence.
-		i.lastCAA[k] = now
+		// The time is recorded before the query, so one with no answer counts too, and one whose answer panics the reader. Each
+		// try walks every pinned server with its own timeout, so asking again on the next 5 s Tick would hold the whole Tick
+		// for seconds while the resolver is down. A no-answer changes nothing else (5.6) and waits for the same cadence.
+		i.lastCAA[k] = caaLook{at: now, of: subject}
+		state := i.lookupCAAAll(ctx, certcheck.HostNames(k, host), accounts)
 		if state == caaNoAnswer {
 			continue
 		}
 		switch state {
 		case caaBound:
-			errs = append(errs, i.cfg.Store.SetCAASeen(ctx, k, &now), i.cfg.Store.Close(ctx, AlertCAAMissing, string(k)))
+			errs = append(errs, i.cfg.Store.SetCAASeen(ctx, k, &now, subject), i.cfg.Store.Close(ctx, AlertCAAMissing, string(k)))
 		case caaMissing:
 			if seen != nil {
-				errs = append(errs, i.cfg.Store.SetCAASeen(ctx, k, nil))
+				errs = append(errs, i.cfg.Store.SetCAASeen(ctx, k, nil, ""))
 			}
 			if auto {
 				errs = append(errs, i.cfg.Store.Raise(ctx, "critical", AlertCAAMissing, string(k), map[string]string{"key": string(k), "code": string(CodeCAAMissing)}))

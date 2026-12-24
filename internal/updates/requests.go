@@ -15,11 +15,13 @@ import (
 
 // The result codes of a request that are not codes of 6.6.
 const (
-	resultOK            = "ok"
-	resultBundleState   = "bundle_state"
-	resultBelowMin      = "below_min_version"
-	resultOfflineOnly   = "class_offline_only"
-	resultNoImporter    = "no_importer"
+	resultOK          = "ok"
+	resultBundleState = "bundle_state"
+	resultBelowMin    = "below_min_version"
+	resultOfflineOnly = "class_offline_only"
+	resultNoImporter  = "no_importer"
+	// resultNothingDue answers a fetch of a class whose sources are all younger than their period. It is healthy, so it is no code of a class.
+	resultNothingDue    = "nothing_due"
 	maxRequestsPerTick  = 8
 	fetchRequestFailure = string(CodeImportFailed)
 )
@@ -289,7 +291,7 @@ func (e *Engine) fetchRequest(ctx context.Context, class Class) (string, error) 
 	if err := e.renew(ctx); err != nil {
 		return "", err
 	}
-	code, err := e.runClass(ctx, spec)
+	answer, err := e.runClass(ctx, spec)
 	switch {
 	case errors.Is(err, errOffline):
 		// The class has no source on this host (an offline-only install, or nothing registered): the page says so.
@@ -298,8 +300,8 @@ func (e *Engine) fetchRequest(ctx context.Context, class Class) (string, error) 
 		return "", errors.Join(err, ctx.Err())
 	case err != nil:
 		return fetchRequestFailure, nil
-	case code != "":
-		return string(code), nil
+	case answer != "":
+		return answer, nil
 	}
 	return resultOK, nil
 }

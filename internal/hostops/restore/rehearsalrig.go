@@ -87,8 +87,8 @@ func (h *RealHost) RehearsalStart(ctx context.Context) error {
 		return err
 	}
 	base := h.rehearsalDir()
-	if err := os.WriteFile(filepath.Join(base, "pg_hba.conf"), []byte(rehearsalHBA), 0o644); err != nil {
-		return fmt.Errorf("pg_hba.conf of the rehearsal was not written: %w", err)
+	if err := writeFile0644(filepath.Join(base, "pg_hba.conf"), []byte(rehearsalHBA)); err != nil {
+		return err
 	}
 	h.rpw = map[string][]byte{}
 	for _, r := range append(rehearsalRoles(), "worker") {
@@ -115,9 +115,14 @@ func (h *RealHost) RehearsalStart(ctx context.Context) error {
 	return nil
 }
 
-// writeFile0644 writes a file that a container user other than root reads from the root-only directory above it.
+// writeFile0644 writes a file that a container user other than root reads from the root-only directory above it. The mode is set again after the write,
+// since the mode of the write itself is cut by the umask of the operator's shell: under 027 or 077 the rehearsal database (uid 999) could read neither its
+// pg_hba.conf nor the password files, and never started.
 func writeFile0644(path string, b []byte) error {
 	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return errors.New("a rehearsal file was not written")
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
 		return errors.New("a rehearsal file was not written")
 	}
 	return nil

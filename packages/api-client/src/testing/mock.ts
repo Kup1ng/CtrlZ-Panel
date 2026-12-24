@@ -100,6 +100,8 @@ export function defaultHandlers(): Record<MockKey, MockHandler> {
       return {body: s.followPageLocale && page ? {...s.me, user: {...s.me.user, locale: page}} : s.me};
     },
     "GET /auth/config": () => ({body: publicConfigFixture()}),
+    // The panel's shell asks it once on every load, to follow a job that was running before the load (T-401). No job by default.
+    "GET /jobs/active": () => ({body: {}}),
     // The Status page reads the ingest state (P5 8.9); a spec of the statistics screens installs its own over this one.
     "GET /analytics/status": () => ({
       body: {state: "ok", newest_ts: 1_700_000_000, retention: {raw_days: 30, aggregate_months: 12}, floors: {endpoints: []}, levels: {none: 0, some: 0, full: 0}, realtime: {used: 0, max: 5}},

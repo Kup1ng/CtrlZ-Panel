@@ -620,15 +620,22 @@ func TestAnUnannouncedSourceIsRefused(t *testing.T) {
 	}
 }
 
+// A bundle may list no source and changes nothing. A fetched directory never does: a run that asked no source says so before the
+// importer (p6-ops 6.7), so one that arrives all the same is a fault, and "unchanged" would record it as a good fetch.
+//
+// Mutation: the online empty directory answered unchanged again.
 func TestADirectoryWithoutTheSourceIsUnchanged(t *testing.T) {
 	h := newHarness(t)
 	dir := t.TempDir()
 	m := fetcher.Manifest{Version: 1, Class: source.ClassGeoIP}
 	b, _ := json.Marshal(m)
 	must(t, os.WriteFile(filepath.Join(dir, fetcher.ManifestName), b, 0o644))
-	r, err := h.imp.Import(context.Background(), os.DirFS(dir), nil, updates.OriginOnline)
+	r, err := h.imp.Import(context.Background(), os.DirFS(dir), &updates.Manifest{Version: 1}, updates.OriginUpload)
 	must(t, err)
 	wantUnchanged(t, r)
+	r, err = h.imp.Import(context.Background(), os.DirFS(dir), nil, updates.OriginOnline)
+	must(t, err)
+	wantFailed(t, r, updates.CodeImportFailed)
 }
 
 // A transaction that fails in the middle of the release changes nothing: the old set is the active one and no revision exists for the new one.

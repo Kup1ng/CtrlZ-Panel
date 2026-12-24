@@ -11,3 +11,11 @@ const (
 	AlertWaitingNode   = "acme_waiting_node"
 	AlertTermsChanged  = "acme_terms_changed"
 )
+
+// keyWildcardPrev is the alert key of a live zone that is not the current one (6.6). The other keys of a name set are the
+// kinds of certcheck.
+const keyWildcardPrev = "wildcard_prev"
+
+// keyClaim is the alert key of the claim page's host, which the panel's certificate serves too (certcheck.HostNames). It is apart from
+// `panel` because an uploaded certificate, or an older row, can cover the one host and not the other.
+const keyClaim = "claim"

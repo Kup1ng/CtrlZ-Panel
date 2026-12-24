@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,7 +59,7 @@ func TestBuildPlacesEachAddressInItsSets(t *testing.T) {
 		Sources9443: []string{"10.0.0.5", "185.12.64.1", "185.12.64.2", "185.12.64.3", "185.12.64.33", "185.12.70.1", "185.12.70.2", "185.12.70.3"},
 		Probes:      []string{"185.12.64.1", "185.12.64.2", "185.12.64.3"},
 		RoleProbes:  []string{"185.12.64.9"},
-		EnrolOpen:   false, WrittenAt: t0,
+		WrittenAt:   t0,
 	}
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("got  %+v\nwant %+v", f, want)
@@ -66,14 +67,22 @@ func TestBuildPlacesEachAddressInItsSets(t *testing.T) {
 	roundTrip(t, f, false)
 }
 
-func TestBuildOpensEnrolmentOnlyWhileAnIssuedOneHasNoBoundIP(t *testing.T) {
-	f, _ := Build(nil, []Enrolment{{State: "issued"}}, t0, false)
-	if !f.EnrolOpen {
-		t.Error("an issued enrolment with no bound_ip must open 9443")
+// An issued enrolment opens 9443 to its bound address and to nothing else; one without an address (a panel of the release
+// before issued it) adds nothing, and the file never says enrol_open, which a host tool of that release would act on.
+//
+// Mutations it catches: the writer setting enrol_open for an unbound enrolment, or writing the retired field at all; an
+// unbound enrolment adding a source.
+func TestBuildNeverOpensForAnEnrolmentWithoutAnAddress(t *testing.T) {
+	f, err := Build(nil, []Enrolment{{State: "issued"}, {State: "issued", BoundIP: ip("185.12.70.1")}, {State: "issued", BoundIP: ip("2a01:4f8::71")}}, t0, false)
+	if err != nil || !slices.Equal(f.Sources9443, []string{"185.12.70.1", "2a01:4f8::71"}) || len(f.Nodes) != 0 {
+		t.Fatalf("9443 %v, nodes %v, err %v", f.Sources9443, f.Nodes, err)
 	}
-	f, _ = Build(nil, []Enrolment{{State: "issued", BoundIP: ip("185.12.70.1")}, {State: "pending_approval", EnrollSource: ip("185.12.70.2")}}, t0, false)
-	if f.EnrolOpen {
-		t.Error("bound or approving enrolments must not open 9443 to everyone")
+	b, err := Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.RetiredEnrolOpen != nil || strings.Contains(string(b), "enrol_open") {
+		t.Errorf("the writer wrote the retired field: %s", b)
 	}
 }
 
@@ -133,7 +142,7 @@ func TestBuildIsStableSoAnUnchangedSetWritesTheSameBytes(t *testing.T) {
 func TestAnEnrolSourceStaysInTheNodesSetAfterTheCertificate(t *testing.T) {
 	for _, from := range []string{"10.0.0.5", "10.20.0.7"} {
 		bind, adv, proxy := ip("10.0.0.5"), ip("185.12.64.7"), ip("10.0.0.6")
-		n := Node{Live: true, DNSAdvertised: adv, DNSBind: bind, ProxyBind: proxy, PanelSource: PanelSource(ip(from), adv, []netip.Addr{proxy})}
+		n := Node{Live: true, DNSAdvertised: adv, DNSBind: bind, ProxyBind: proxy, PanelSource: PanelSource(ip(from), adv, netip.Addr{}, []netip.Addr{proxy})}
 		f, err := Build([]Node{n}, []Enrolment{{State: "approved", EnrollSource: ip(from), NodeLive: true, HasCertificate: true}}, t0, false)
 		if err != nil {
 			t.Fatal(err)
@@ -187,9 +196,9 @@ func TestBuildKeepsProxyAddressesOutOfEverySet(t *testing.T) {
 // a revoked node leaves every set while the tokens stand.
 //
 // Mutations it catches: ErrTooMany for the sources (the last file would keep a revoked node); dropping the node addresses
-// from the sources; enrol_open changed by the cut.
+// from the sources.
 func TestBuildCutsOnlyTheEnrolmentSourcesWhenTheyOverflow(t *testing.T) {
-	enrols := []Enrolment{{State: "issued"}}
+	var enrols []Enrolment
 	for i := 0; i <= MaxAddrs; i++ {
 		enrols = append(enrols, Enrolment{State: "issued", BoundIP: ip("185.12.65." + strconv.Itoa(i+1))})
 	}
@@ -204,8 +213,8 @@ func TestBuildCutsOnlyTheEnrolmentSourcesWhenTheyOverflow(t *testing.T) {
 		if !errors.Is(err, ErrSourcesCut) || errors.Is(err, ErrTooMany) {
 			t.Fatalf("got %v, want ErrSourcesCut", err)
 		}
-		if !slices.Equal(f.Nodes, c.want) || !slices.Equal(f.Sources9443, c.want) || !f.EnrolOpen {
-			t.Fatalf("live %t: nodes %v, 9443 %v, open %t", c.node.Live, f.Nodes, f.Sources9443, f.EnrolOpen)
+		if !slices.Equal(f.Nodes, c.want) || !slices.Equal(f.Sources9443, c.want) {
+			t.Fatalf("live %t: nodes %v, 9443 %v", c.node.Live, f.Nodes, f.Sources9443)
 		}
 		roundTrip(t, f, false)
 	}

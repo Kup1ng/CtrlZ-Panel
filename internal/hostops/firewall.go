@@ -178,7 +178,7 @@ func (a *applyRun) run() int {
 		}
 	}
 	in := RenderInput{Host: host, Nodes: sets.Nodes, Sources9443: sets.Sources9443, Probes: sets.Probes, RoleProbes: sets.RoleProbes,
-		EnrolOpen: sets.EnrolOpen, Proxy: proxy, DockerIfs: ifs}
+		Proxy: proxy, DockerIfs: ifs}
 	text := Render(in)
 
 	a.keepFile(p.FallbackFile, []byte(Fallback()), 0o644, "fallback file")
@@ -242,7 +242,7 @@ func (a *applyRun) saveHashes() {
 }
 
 // nodeSets reads nodes.json through os.Root with the flags of 6.2 item 8, judges it, and keeps the sets of the last good file when
-// this one is refused. A stale file keeps its sets and gives enrol_open false.
+// this one is refused. A stale file keeps its sets and does not become the last good one.
 func (a *applyRun) nodeSets() hostfw.Sets {
 	b, err := bundleroot.New(a.env.Paths.HostFwDir).ReadFile(hostfw.FileName, hostfw.MaxBytes)
 	var sets hostfw.Sets
@@ -263,21 +263,18 @@ func (a *applyRun) nodeSets() hostfw.Sets {
 		if errors.As(perr, &re) {
 			a.fail(re.Rule)
 		}
-		k := a.kept()
-		k.EnrolOpen = false
-		return k
+		return a.kept()
 	}
 	sets = s
 	if !hostfw.Fresh(written, a.now) {
-		// A restore stops the worker, so a stale file is no failure: keep its sets and close enrol_open.
-		sets.EnrolOpen = false
+		// A restore stops the worker, so a stale file is no failure: keep its sets.
 		return sets
 	}
 	a.st.Sets = &hostfw.File{Nodes: strs(s.Nodes), Sources9443: strs(s.Sources9443), Probes: strs(s.Probes), RoleProbes: strs(s.RoleProbes), WrittenAt: written}
 	return sets
 }
 
-// kept is the sets of the last accepted file, with enrol_open false.
+// kept is the sets of the last accepted file.
 func (a *applyRun) kept() hostfw.Sets {
 	if a.st.Sets == nil {
 		return hostfw.Sets{}
@@ -290,7 +287,6 @@ func (a *applyRun) kept() hostfw.Sets {
 	if err != nil {
 		return hostfw.Sets{}
 	}
-	s.EnrolOpen = false
 	return s
 }
 

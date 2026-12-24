@@ -350,3 +350,26 @@ func TestSweepRowsKeepsTheRowsOfARevisionCommittedBetweenItsReads(t *testing.T) 
 		t.Fatalf("the held revision has %d of its 3 rows after the sweep", n)
 	}
 }
+
+// Waits is what lets the engine drop a held note that nothing stands behind. Mutations: an answer read from any other state (false while the
+// big month is held), or a constant (true before it arrives, or after it is rejected).
+func TestWaitsIsTrueOnlyWhileAMonthIsHeld(t *testing.T) {
+	h := newHarness(t)
+	waits := func(want bool) {
+		t.Helper()
+		got, err := h.imp.Waits(context.Background())
+		must(t, err)
+		if got != want {
+			t.Errorf("Waits = %v, want %v", got, want)
+		}
+	}
+	waits(false)
+	wantActivated(t, h.online(offerOf(t, month1, "2026-11")))
+	waits(false)
+	big := month2
+	big.cityNets = 600
+	wantHeld(t, h.online(offerOf(t, big, "2026-12")), "size")
+	waits(true)
+	must(t, h.imp.Reject(context.Background(), h.revByState("held").ID, uuid.New()))
+	waits(false)
+}

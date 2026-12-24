@@ -52,7 +52,6 @@ type RenderInput struct {
 	Host HostFile
 	// Nodes, Sources9443, Probes and RoleProbes are the node file's sets after its judgement.
 	Nodes, Sources9443, Probes, RoleProbes []netip.Addr
-	EnrolOpen                              bool
 	// Proxy is egress_proxy's address and port; invalid when there is none.
 	Proxy netip.AddrPort
 	// DockerIfs are the Docker bridges that exist when the run renders: docker0 and each br-<12 hex>. The eight Compose names are
@@ -185,10 +184,6 @@ func (r *renderer) input() {
 		r.p("\t\t%s %s saddr @nodes_%s fib saddr . iif oif exists tcp dport 4460 accept\n", outside, ip, fam)
 		r.p("\t\t%s %s saddr @nodes_%s fib saddr . iif oif exists udp dport 123 accept\n", outside, ip, fam)
 	}
-	if in.EnrolOpen {
-		r.p("\t\t# An issued enrolment has no bound_ip yet: the install command fetches node.sh over 9443 first.\n")
-		r.p("\t\t%s tcp dport 9443 accept\n", outside)
-	}
 	r.p("\t\t%s icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept\n", outside)
 	r.p("\t\t%s icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept\n", outside)
 	r.p("\t\t%s ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept\n", outside)
@@ -232,9 +227,6 @@ func (r *renderer) forward() {
 	r.p("\t\t%s oifname \"br-cz-ingress\" ct status dnat tcp dport { 80, 443 } accept\n", outside)
 	for _, fam := range []string{"4", "6"} {
 		r.p("\t\t%s oifname \"br-cz-hubin\" ct status dnat %s saddr @src9443_%s fib saddr . iif oif exists tcp dport 9443 accept\n", outside, ipKeyword(fam), fam)
-	}
-	if in.EnrolOpen {
-		r.p("\t\t%s oifname \"br-cz-hubin\" ct status dnat tcp dport 9443 accept\n", outside)
 	}
 	// hub_ingress: the prober, the TXT check and the role check ask nodes only.
 	const hub = `iifname "br-cz-hubin" oifname != @docker_ifs`

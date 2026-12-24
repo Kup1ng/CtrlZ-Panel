@@ -38,6 +38,12 @@ describe("the adapter of the 8.2 answers", () => {
     expect(tiles[3]?.refused).toBeUndefined();
   });
 
+  it("gives no earlier figure, not a zero, when the server sent no earlier period", () => {
+    const {previous, ...without} = summary;
+    expect(previous.queries).toBe(50);
+    expect(kpiTiles(without).map((t) => t.previous)).toEqual([null, null, null, null]);
+  });
+
   it("lists the six protocols, the encrypted four first, with shares that add to one", () => {
     const rows = protocolRows(summary);
     expect(rows.map((r) => r.protocol)).toEqual(["doh", "dot", "doq", "doh3", "tcp", "udp"]);

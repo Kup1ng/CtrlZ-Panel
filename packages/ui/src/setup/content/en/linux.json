@@ -26,5 +26,69 @@
         }
       ]
     }
-  ]
+  ],
+  "script": {
+    "intro": "A script sets up this computer, checks that names go through this Endpoint and can take it all back. It needs systemd-resolved (systemd 248 or newer), running and enabled.",
+    "protocol": "Connection type",
+    "dotHint": "DNS over TLS, the usual choice. Nothing else has to be installed.",
+    "dohHint": "DNS over HTTPS, for a network where DNS over TLS does not get through. It needs dnscrypt-proxy 2.1 or newer from your distribution. The script downloads nothing, and tells you when the program is missing. Debian 12, Ubuntu 22.04 and Ubuntu 24.04 have no usable version: use DoT there.",
+    "download": {
+      "title": "Download and check the script",
+      "label": "Download commands",
+      "text": "Run both lines. The second has to print “ctrlz-linux.sh: OK”. If it prints anything else, delete the file and do not run it. Without curl, wget fetches the same address.",
+      "certificate": "If curl or wget says that it cannot verify the certificate of this panel, do not turn that check off. Download the script with your browser here instead, put it on the Linux computer with the name ctrlz-linux.sh, and run only the second line in its folder. If your browser also warned about the certificate of this panel, even once, that line proves nothing by itself, because the file and the hash both came over the connection it warned about. Before you run the script, compare the SHA-256 fingerprint of the certificate, as your browser shows it, with the one your administrator reads from the server at the same time, and do not run the script if they differ.",
+      "link": "Download the script in this browser"
+    },
+    "run": {
+      "title": "Run it",
+      "label": "Install command",
+      "text": "Run it in the folder that holds the file. It asks for the setup code.",
+      "privateCa": "This service uses its own certificate authority, so the command has --trust-ca. The script prints the fingerprint of that authority. This page does not show it: to check it, compare it with the one your administrator gives you, and add --dry-run to see it before anything is written. Only the DNS client of this computer trusts that authority. The certificate store of the system is not changed, so browsers and other programs do not trust that authority. openssl has to be installed. With DoT, this option does not work in some containers: systemd-resolved does not start there, and the script takes the install back.",
+      "publicCa": "Do not add --trust-ca unless your administrator says that the service uses its own certificate authority. It makes the DNS client of this computer, and nothing else, trust that authority. If the script says that its check failed, reload this page after a few minutes and look at the command again: it has --trust-ca once the panel knows that the service uses its own certificate authority."
+    },
+    "code": {
+      "title": "Paste the setup code",
+      "text": "When the script asks for the code, paste it and press Enter. What you paste is not shown on the screen.",
+      "secretDot": "This code names your Endpoint. Do not give it to anyone.",
+      "secretDoh": "This code holds the DoH token of your Endpoint: whoever has it can use the Endpoint. Do not give it to anyone.",
+      "show": "Show the setup code",
+      "hide": "Hide the setup code"
+    },
+    "changes": {
+      "title": "What the script changes",
+      "items": [
+        {
+          "text": "One settings file for systemd-resolved. Every name goes encrypted to the two servers of this Endpoint, with no way back to plain DNS.",
+          "files": ["/etc/systemd/resolved.conf.d/zz-ctrlz.conf"]
+        },
+        {
+          "text": "Where NetworkManager runs, one file that stops it from handing the DNS servers of your network to the system. While the script is installed, names that only your network or a VPN knows do not open.",
+          "files": ["/etc/NetworkManager/conf.d/zz-ctrlz.conf"]
+        },
+        {
+          "text": "If resolv.conf does not lead to systemd-resolved, the script stops and says so. Add --link-stub to let it change that link; it keeps the old one.",
+          "files": ["/etc/resolv.conf"]
+        },
+        {
+          "text": "At the end it checks the result, and undoes what it wrote when the check fails. Installing again first checks the code and the computer, and a refusal there changes nothing. Then it removes the earlier install: if the new one fails after that, the computer is back on the DNS of your network, not on this Endpoint."
+        }
+      ],
+      "doh": {
+        "text": "With DoH, also two services that run dnscrypt-proxy, and their settings, which only root can read.",
+        "files": ["/etc/ctrlz", "/etc/systemd/system/ctrlz-doh.service", "/etc/systemd/system/ctrlz-doh-fallback.service"]
+      },
+      "trustCa": {
+        "text": "With --trust-ca, the certificate authority of the service in a folder of its own, which only the DNS client is told to read. The folder also holds a small script that copies the certificate roots of your system again before every start of the DNS client. The certificate store of the system is not changed. The second file is for DoT only: it points systemd-resolved at the folder.",
+        "files": ["/etc/ctrlz-ca", "/etc/systemd/system/systemd-resolved.service.d/zz-ctrlz.conf"]
+      },
+      "note": "The script downloads nothing. Add --dry-run to the install command to see what it would write, without writing it."
+    },
+    "status": {
+      "title": "Status and removal",
+      "statusLabel": "Status command",
+      "statusText": "It says whether the settings still hold, and warns when something else on the computer now competes with them.",
+      "removeLabel": "Remove command",
+      "removeText": "It removes exactly what the script wrote and puts resolv.conf back. Keep the downloaded file for this."
+    }
+  }
 }

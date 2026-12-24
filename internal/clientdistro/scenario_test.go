@@ -20,7 +20,8 @@ import (
 //	no query on the plain one  not one query reaches a plain server, in a good run, a failover, a stop or a refusal
 //	resolution ends            with both encrypted services stopped (the plain port still answering) every query fails
 //	files of before            after uninstall, and after a failed install undoes itself, the footprint is the one of
-//	                           before the script ran, /etc/resolv.conf and the trust store included
+//	                           before the script ran, /etc/resolv.conf and /etc/ctrlz-ca included; --trust-ca never changes the
+//	                           trust store of the system
 //	wrong certificate          a certificate of an unknown authority, one for another name, and a good one whose CA the
 //	                           machine was not told to trust, are each refused before any query is sent
 //	a link with its own DNS    a link given a DNS server (the plain port of a node) and the domain "~." or a search domain
@@ -58,6 +59,9 @@ func TestLinuxScriptOnADistribution(t *testing.T) {
 
 	e := &env{t: t, d: d, m: m, lab: l}
 	e.before = e.snapshot()
+	e.bundle = e.bundleSum()
+	// Which TLS library systemd-resolved is built with decides how it is told of a private CA (GnuTLS reads no variable).
+	t.Logf("%s: the TLS libraries of systemd-resolved: %q", d.ID, strings.TrimSpace(m.run(time.Minute, resolvedTLSLibraries).out))
 	e.version = strings.TrimSpace(m.run(time.Minute, "dnscrypt-proxy -version 2>/dev/null | head -n 1").out)
 	t.Logf("%s: dnscrypt-proxy %q, systemd %s", d.ID, e.version, strings.TrimSpace(m.run(time.Minute, "systemctl --version | head -n 1").out))
 	// The row says whether the release has a dnscrypt-proxy package; the machine must agree, so a package that went missing
@@ -128,6 +132,33 @@ type env struct {
 	lab     *lab
 	before  string // the footprint of the script before anything ran
 	version string // dnscrypt-proxy -version
+	bundle  string // the hash of the distribution's file of roots before anything ran
+}
+
+const resolvedTLSLibraries = "ldd /usr/lib/systemd/systemd-resolved /lib/systemd/systemd-resolved 2>/dev/null | grep -oE 'lib(ssl|gnutls)[^ ]*' | sort -u"
+
+func (e *env) bundleSum() string {
+	e.t.Helper()
+	r := e.m.run(time.Minute, "sha256sum < "+e.d.Bundle)
+	if r.rc != 0 {
+		e.t.Fatalf("hashing %s: exit %d\n%s", e.d.Bundle, r.rc, clip(r.out))
+	}
+	return r.out
+}
+
+// strangerNameRefused holds the system's trust to T367-S1-2: a certificate the zone's CA signs for www.example.com, by its
+// common name, is refused by a program that reads the system's store. The same certificate passes with the CA named, so
+// the refusal is that of the store and not of the certificate.
+func (e *env) strangerNameRefused() {
+	e.t.Helper()
+	e.m.putData("/root/stranger.pem", "600", e.lab.certs.strangerLeaf(e.t))
+	const verify = "openssl verify -purpose sslserver -verify_hostname www.example.com "
+	if r := e.m.run(time.Minute, verify+"-CAfile /etc/ctrlz-ca/ctrlz-zone-ca.pem /root/stranger.pem 2>&1"); r.rc != 0 {
+		e.t.Errorf("the control fails, so the check below proves nothing: exit %d\n%s", r.rc, clip(r.out))
+	}
+	if r := e.m.run(time.Minute, verify+"/root/stranger.pem 2>&1"); r.rc == 0 {
+		e.t.Errorf("the system's trust accepts a certificate of the zone's CA for www.example.com:\n%s", clip(r.out))
+	}
 }
 
 // dohRefusal says why the script must refuse --doh on this machine, and the words its refusal carries; why is empty where it
@@ -155,7 +186,7 @@ func modeName(doh bool) string {
 // resolver link, and the CA anchor directories of the four distribution families.
 const snapshotScript = `
 {
-for d in /etc/systemd/resolved.conf.d /etc/NetworkManager/conf.d /etc/ctrlz /var/lib/ctrlz-linux /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/ca-certificates/trust-source/anchors /etc/pki/trust/anchors; do
+for d in /etc/systemd/resolved.conf.d /etc/systemd/system/systemd-resolved.service.d /etc/NetworkManager/conf.d /etc/ctrlz /etc/ctrlz-ca /var/lib/ctrlz-linux /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/ca-certificates/trust-source/anchors /etc/pki/trust/anchors; do
   if [ -e "$d" ]; then find "$d" -printf 'tree %p %y %m %u:%g %l\n'; find "$d" -type f -exec sha256sum {} + ; else echo "absent $d"; fi
 done
 find /etc/systemd -maxdepth 1 -type d -printf 'dir %p\n'
@@ -289,7 +320,7 @@ func (e *env) afterUninstall(r result, doh bool) {
 	}
 	e.problems("files after uninstall", judgeSnapshots(e.before, e.snapshot()))
 	if e.caTrusted() {
-		e.t.Error("the lab CA is still in the system's trust store after uninstall")
+		e.t.Error("the lab CA is in the system's trust store after uninstall")
 	}
 	e.resolvedRestored("after uninstall")
 	if doh {
@@ -355,9 +386,10 @@ func (e *env) lifecycle(doh bool) {
 	// The script's own verification already asked: it must have asked the main address, and only it.
 	c = e.lab.counts()
 	e.problems("the queries of the install's own check", judgeInstallCheck(mode, c))
-	if !e.caTrusted() {
-		t.Error("--trust-ca did not put the lab CA in the system's trust store")
+	if e.caTrusted() || e.bundleSum() != e.bundle {
+		t.Error("--trust-ca changed the system's trust store: the CA is for the DNS client alone")
 	}
+	e.strangerNameRefused()
 	// A second install over the first, on the real systemd: it removes the first (units, resolved, CA) and writes again,
 	// and the uninstall at the end must still give back the machine of before the first.
 	again := e.install(doh, "--trust-ca")
@@ -387,6 +419,7 @@ func (e *env) lifecycle(doh bool) {
 		t.Errorf("status does not show an installed %s:\n%s", mode, clip(st.out))
 	}
 	places["the output of status"] = st.out
+	e.rootsWrittenAtStart(doh)
 
 	if doh {
 		e.problems("the DoH path token", judgeSecret(e.lab.cfg.Token, e.leaks(places)))
@@ -396,6 +429,25 @@ func (e *env) lifecycle(doh bool) {
 	e.afterUninstall(un, doh)
 	if doh {
 		e.problems("the DoH path token after uninstall", judgeSecret(e.lab.cfg.Token, e.leaks(places)))
+	}
+}
+
+// rootsWrittenAtStart holds the client's unit to writing its file of roots again when it starts, on the real systemd: a
+// line added by hand is gone after a restart, so a root the distribution removes is gone at the next start too.
+func (e *env) rootsWrittenAtStart(doh bool) {
+	e.t.Helper()
+	unit := "systemd-resolved.service"
+	if doh {
+		unit = "ctrlz-doh.service"
+	}
+	const stale = "# stale"
+	e.want(e.m.run(time.Minute, "echo '"+stale+"' >>/etc/ctrlz-ca/roots.pem"), 0, "writing into the client's file of roots")
+	// A restart counts toward the start limit of the unit, and the scenario has restarted it already.
+	e.want(e.m.run(2*time.Minute, "systemctl reset-failed "+unit+" >/dev/null 2>&1; systemctl restart "+unit), 0, "restarting "+unit)
+	if r := e.m.run(time.Minute, "grep -cxF '"+stale+"' /etc/ctrlz-ca/roots.pem"); r.rc != 1 {
+		// The unit ignores a failure of that step (its "-"), so what it did is read from the files and the journal.
+		why := e.m.run(time.Minute, "ls -ln /etc/ctrlz-ca; grep -c 'BEGIN CERTIFICATE' /etc/ctrlz-ca/roots.pem; journalctl -u "+unit+" --no-pager -n 15 -o cat 2>&1 | sed -E 's#[0-9a-f]{32}#<token>#g'")
+		e.t.Errorf("%s started without writing its file of roots again: exit %d, %q\n%s", unit, r.rc, clip(r.out), clip(why.out))
 	}
 }
 
@@ -412,6 +464,22 @@ func (e *env) checkWritten(doh bool) {
 	for _, u := range units {
 		if s := strings.TrimSpace(e.m.run(time.Minute, "systemctl is-enabled "+u).out); s != "enabled" {
 			t.Errorf("%s is %q, want enabled: it would not run after a reboot", u, s)
+		}
+	}
+	for path, want := range map[string]string{"/etc/ctrlz-ca": "755:root", "/etc/ctrlz-ca/ctrlz-zone-ca.pem": "644:root", "/etc/ctrlz-ca/roots.pem": "644:root", "/etc/ctrlz-ca/refresh-roots.sh": "644:root"} {
+		if got := e.fileMode(path); got != want {
+			t.Errorf("%s is %s, want %s", path, got, want)
+		}
+	}
+	// The zone's CA and the roots of the system, so a zone that gets a public certificate keeps working.
+	if r := e.m.run(time.Minute, "grep -c 'BEGIN CERTIFICATE' /etc/ctrlz-ca/roots.pem"); r.rc != 0 || strings.TrimSpace(r.out) == "1" {
+		t.Errorf("the client's file of roots holds no root of the system: exit %d, %q", r.rc, clip(r.out))
+	}
+	if !doh {
+		// What the running resolver was started with, which is what the drop-in is for.
+		r := e.m.run(time.Minute, "tr '\\0' '\\n' </proc/$(systemctl show -p MainPID --value systemd-resolved)/environ | grep '^SSL_CERT_FILE='")
+		if strings.TrimSpace(r.out) != "SSL_CERT_FILE=/etc/ctrlz-ca/roots.pem" {
+			t.Errorf("systemd-resolved runs with %q, want the client's file of roots", clip(r.out))
 		}
 	}
 	if got := e.fileMode("/etc/systemd/resolved.conf.d/zz-ctrlz.conf"); got != "644:root" {
@@ -742,8 +810,9 @@ func (e *env) diagnose(doh bool, flags ...string) string {
 		{"the units' own account", "systemctl show ctrlz-doh.service ctrlz-doh-fallback.service -p DynamicUser -p User -p MainPID -p Result -p ExecMainStatus -p ExecStartPre -p CapabilityBoundingSet 2>&1"},
 		{"the system bus", "ls -l /run/dbus 2>&1 | head -n 5; systemctl is-active dbus.socket dbus.service dbus-broker.service dbus-daemon.service 2>&1"},
 		{"listeners", "ss -H -lntu 2>&1"},
-		{"openssl, DoT port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":853 -servername " + host + " -verify_hostname " + host + " 2>&1 | grep -E 'Verif|verify|error|Protocol' | head -n 8"},
-		{"openssl, DoH port, the machine's own trust store", "echo | timeout 20 openssl s_client -connect " + primary + ":443 -servername " + host + " -verify_hostname " + host + " -alpn h2 2>&1 | grep -E 'Verif|verify|error|Protocol|ALPN' | head -n 8"},
+		{"what the DNS client trusts", "ls -ln /etc/ctrlz-ca; grep -c 'BEGIN CERTIFICATE' /etc/ctrlz-ca/roots.pem; systemctl show systemd-resolved -p Environment -p BindReadOnlyPaths; " + resolvedTLSLibraries},
+		{"openssl, DoT port, the client's file of roots", "echo | timeout 20 openssl s_client -CAfile /etc/ctrlz-ca/roots.pem -connect " + primary + ":853 -servername " + host + " -verify_hostname " + host + " 2>&1 | grep -E 'Verif|verify|error|Protocol' | head -n 8"},
+		{"openssl, DoH port, the client's file of roots", "echo | timeout 20 openssl s_client -CAfile /etc/ctrlz-ca/roots.pem -connect " + primary + ":443 -servername " + host + " -verify_hostname " + host + " -alpn h2 2>&1 | grep -E 'Verif|verify|error|Protocol|ALPN' | head -n 8"},
 		{"the trust files", "ls -l " + e.d.Bundle + " /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs /etc/pki/tls/cert.pem 2>&1 | head -n 12"},
 	} {
 		out := e.m.run(2*time.Minute, "( "+cmd.sh+" ) 2>&1 | sed -E 's#[0-9a-f]{32}#<token>#g'").out

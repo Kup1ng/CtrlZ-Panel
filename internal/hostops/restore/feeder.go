@@ -276,15 +276,3 @@ func touchIn(r *os.Root, name string) error {
 	}
 	return f.Close()
 }
-
-// touch is touchIn for a path the host owns (the data directory).
-func touch(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return f.Close()
-}

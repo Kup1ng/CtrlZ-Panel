@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/google/uuid"
 )
 
 // Coverage is the Partial Data of 6.5: how much of what the scope counted is in the rows a widget reads, and why when it is
@@ -82,6 +83,27 @@ func (s *Scope) coverage(c *call, t Table, from, to time.Time, f resolved, rawOn
 	}
 	cov.Reasons = reasons
 	return cov, nil
+}
+
+// lostShare is how much of the period before may be lost, as one part in lostShare of its length, and still be compared with.
+const lostShare = 100
+
+// previousWhole says whether the period before a widget's range, [prevFrom, from), is all there in table t (6.5). A change against a
+// period that is partly past the retention, hidden by a Clear or lost is a figure about the hole and not about the traffic, so
+// none is made. An account younger than the range is not such a case: nothing of it is missing.
+func (s *Scope) previousWhole(t Table, prevFrom, from time.Time, endpoint uuid.UUID) bool {
+	acc := s.acc
+	if prevFrom.Before(acc.retentionStart(t)) || acc.clearedAfter(t, prevFrom, endpoint) {
+		return false
+	}
+	var lost time.Duration
+	// OwnGaps and not Gaps: a node of another pair must not be able to take the figures from a tenant it never served.
+	for _, g := range acc.OwnGaps {
+		if g.Add(5*time.Minute).After(prevFrom) && g.Before(from) {
+			lost += 5 * time.Minute
+		}
+	}
+	return lost <= from.Sub(prevFrom)/lostShare
 }
 
 // reasonsWithShed adds `shed` when the share is low and nothing else explains it.

@@ -76,6 +76,24 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock.calls, "GET", /^\/domain-tests\/[^/]+$/).length).toBeGreaterThanOrEqual(2);
     });
 
+    // Mutants: a down location is headed "Redirected" or named by its number; a location that left the set reads as down.
+    test("p4b 6.5: a location that is down is not shown as a working Redirect, and one that left the set opened directly", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      mock.screens.locations = mock.screens.locations.map((l, i) => ({...l, wire_id: i + 1}));
+      await page.goto(path(lang));
+      await run(page, lang, "down.example");
+      const card = page.getByTestId("domain-test-result");
+      await expect(page.getByTestId("domain-test-action")).toHaveText(a(lang, "result.down.title"));
+      // The mock's result names location 2, which is Frankfurt in the profile's set.
+      await expect(card.getByTestId("domain-test-location")).toContainText("Frankfurt");
+      await expect(card.getByTestId("domain-test-down-answer")).toHaveText(a(lang, "result.down.answer"));
+
+      await run(page, lang, "removed.example");
+      await expect(page.getByTestId("domain-test-action")).toHaveText(a(lang, "result.action.bypass"));
+      await expect(card.getByTestId("domain-test-location")).toContainText(a(lang, "result.direct"));
+      await expect(card.getByTestId("domain-test-down-answer")).toHaveCount(0);
+    });
+
     test("AAAA is sent as the record type", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(path(lang));

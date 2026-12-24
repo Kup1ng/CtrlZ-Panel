@@ -4,7 +4,7 @@
 # the repository through rrsync, read only. Anything else is rrsync's refusal. The command line the machine sent is data: only the
 # exact form of an ack is written, and nothing of it reaches a shell.
 set -eu
-ack=${CTRLZ_PULL_ACK:-/var/lib/ctrlz-pull/ack}
+ack=${CTRLZ_PULL_ACK:-/var/lib/ctrlz-pull/state/ack}
 repo=${CTRLZ_BACKUP_DIR:-/var/backups/ctrlz/repo}
 cmd=${SSH_ORIGINAL_COMMAND:-}
 case "$cmd" in

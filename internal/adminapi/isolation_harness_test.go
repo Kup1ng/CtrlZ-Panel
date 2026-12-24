@@ -12,6 +12,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest/isolation"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store/catalogtest"
@@ -271,6 +272,21 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			},
 		},
 
+		// GATESETUP (p7-admin-ops 6.4). A range is what this route ends, so each side's seeded claim is first made one of support's.
+		"deleteIpClaimRange": {
+			Effect: isolation.Changes, Status: 200,
+			Arrange: func(w isolation.Who) {
+				id := e.of(w)
+				r.env.Exec(t, `UPDATE ctrlz.ip_claims SET source = 'admin', proof_method = 'admin' WHERE tenant_id = $1 AND id = $2`, id.Tenant, id.Claim)
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Call: func() isolation.Result {
+				return aresult(e.b.post("/tenants/"+tenantB()+"/ip-claims/"+r.env.B.Claim.String()+":delete", map[string]any{"reason": "support"}))
+			},
+		},
+
 		// CLAIMROUTE (p7-admin-ops 6.5). The seeded claims sit in 10.x, a reserved block no range may cover, so each side first gets a fresh public
 		// link /32 of its own Endpoint (proven now, so the 24-hour proof holds), and the call makes B's /24 around it. The two sides end in the same shape.
 		"addIpClaimRange": e.changes(201, func(w isolation.Who) {
@@ -464,6 +480,14 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				e.id, _ = r.goodRecord(t, "isolation-reject", 41)
 			},
 			func() *aresp { return e.b.post("/node-enrollments/"+e.id+":reject", nil) }),
+		"setNodeEnrollmentSource": e.elsewhere(204, "changes the address of an enrolment record", `SELECT count(*) FROM ctrlz.node_enrollments WHERE bound_ip = '198.51.100.99'`,
+			func() {
+				e.login()
+				r.env.Scan(t, `INSERT INTO ctrlz.node_enrollments (token_hash, expires_at, bound_ip) VALUES (sha256('isolation-source'), now() + interval '15 minutes', '198.51.100.98') RETURNING id::text`, nil, &e.id)
+			},
+			func() *aresp {
+				return e.b.post("/node-enrollments/"+e.id+":source", map[string]any{"bound_ip": "198.51.100.99"})
+			}),
 		"listNodes":            e.reads(login, "/nodes", nil),
 		"getNode":              e.reads(func() { e.login(); e.id = seedNode1 }, "/nodes/{id}", nil),
 		"listAddressesGivenUp": e.reads(login, "/nodes/addresses-given-up", nil),
@@ -703,7 +727,8 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				e.login()
 				r.env.Exec(t, `DELETE FROM ctrlz.acme_orders`)
 				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'ready', kid_url = 'https://acme.example.test/acct/1', deactivate_requested_at = NULL WHERE ca = 'letsencrypt'`)
-				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'letsencrypt', auto_panel = true, caa_panel_seen_at = now()`)
+				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'letsencrypt', auto_panel = true, caa_panel_seen_at = now(), caa_panel_seen_for = $1`,
+					certcheck.CAASubject(certcheck.Panel, panelHost, "https://acme.example.test/acct/1"))
 			},
 			func() *aresp {
 				return e.b.post("/certificates:issue", map[string]any{"kind": "panel", "purpose": "issue"})

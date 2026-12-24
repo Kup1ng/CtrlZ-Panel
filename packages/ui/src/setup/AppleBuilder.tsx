@@ -1,19 +1,21 @@
 "use client";
 
-import {Accordion, Alert, buttonVariants, Description, Label, ListBox, Select, Switch} from "@heroui/react";
+import {Accordion, Alert, Button, buttonVariants, Description, Label, ListBox, Select, Switch} from "@heroui/react";
 import {Segment} from "@heroui-pro/react";
+import {exceededCap} from "@ctrlz/api-client/hooks/limits.ts";
 import {useFolders} from "@ctrlz/api-client/hooks/rules.ts";
 import {useCreateAppleProfile, useCreateShareAppleProfile, type AppleLink} from "@ctrlz/api-client/hooks/setup.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useState} from "react";
+import {useEffect, useState} from "react";
 
 import {TechCopyRow} from "../data/TechCopyRow.tsx";
 import {useLockDialogWhile} from "../dialog/DialogLock.tsx";
 import {CapacityNotice} from "../feedback/CapacityNotice.tsx";
 import {FormError} from "../forms/FormError.tsx";
 import {
+  APPLE_LINK_MS,
   EMPTY_APPLE_DRAFT,
   MAX_DOMAINS,
   MAX_SSIDS,
@@ -25,29 +27,38 @@ import {
   ssidProblem,
   type AppleDraft,
 } from "./appleModel.ts";
-import {ClientPicker} from "./ClientPicker.tsx";
 import {SecretCopyNote} from "./SecretCopyNote.tsx";
 import {useReportSecretHold} from "./SecretHold.tsx";
 import {SetupQr} from "./SetupQr.tsx";
 import {TagListField} from "./TagListField.tsx";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 
-// WF "Endpoints", the Apple profile: Advanced settings (Client ID, Exclude Wi-Fi, Exclude Domains or a folder, Exclude common domains,
+// WF "Endpoints", the Apple profile: Advanced settings (Exclude Wi-Fi, Exclude Domains or a folder, Exclude common domains,
 // Prevent Disablement), then Download and a QR code (spec p3 7.3, T-245, T-246, T-250, T-251).
 //
 // The profile is not built here: `POST /endpoints/{id}/apple-profile` stores the request and answers a link that lives 15 minutes and
 // serves 3 downloads. The link goes to the QR code and to the Download button, from this component's state alone: it is a secret of the
 // screen (the profile it makes holds the DoH token) and is gone when the form changes or the dialog closes.
 //
+// While the zone is served under the private CA the profile installs that CA as a root certificate, and iOS does not trust it for TLS until the
+// person switches full trust on: both are said before the link is made (`privateRoot`, from the Resolver view; p3 7.3, T-402).
+//
 // The profile is unsigned (D27, T-251): the warning is on the screen before the link is made, not after, so nobody meets iOS's own
 // "not signed" notice first. Prevent Disablement (`ProhibitDisablement`) is the profile's own key and is for supervised devices; it has
 // nothing to do with D8's Prevent Deactivation (T-250).
+//
+// Whom the profile is for is not asked here (the wireframe's Client ID field): the picker at the top of the dialog, or the share link, says it, and
+// it arrives as `client`. A second picker, hidden in Advanced and seeded once, built a profile for another client than the title named (T-402).
 
-export type AppleBuilderProps =
+export type AppleBuilderProps = {
+  /** The profile would install the private zone CA as a root (`private_root` of the Resolver view). */
+  privateRoot?: boolean;
+} & (
   /** `stale`: the Endpoint says a profile was downloaded and the resolver ID, the pair, the service domain or the private root changed since (T-248): the person is told to build it again. */
   | {mode: "owner"; endpointId: string; profileId: string; client?: string; stale?: boolean}
   /** The share page: no session, so no client list and no folder. The link's own client (if it has one) is the profile's. */
-  | {mode: "share"; link: string; client?: string};
+  | {mode: "share"; link: string; client?: string}
+);
 
 /**
  * What keeps the page where it is when the link answers with an error. A plain navigation to `/p/<value>` that answers JSON (409, 404, 429, 503) would
@@ -65,8 +76,10 @@ export function AppleBuilder(props: AppleBuilderProps) {
   const t = useTranslations("setup");
   const format = useAppFormat();
   const owner = props.mode === "owner";
-  const [draft, setDraft] = useState<AppleDraft>({...EMPTY_APPLE_DRAFT, client: props.client ?? ""});
+  const client = props.client ?? "";
+  const [draft, setDraft] = useState<AppleDraft>(EMPTY_APPLE_DRAFT);
   const [result, setResult] = useState<{link: AppleLink; key: string} | null>(null);
+  const [ended, setEnded] = useState(false);
   const ownerCreate = useCreateAppleProfile();
   const shareCreate = useCreateShareAppleProfile();
   const folders = useFolders(owner ? props.profileId : undefined);
@@ -75,8 +88,8 @@ export function AppleBuilder(props: AppleBuilderProps) {
   const callRunning = ownerCreate.isPending || shareCreate.isPending;
   const error = (owner ? ownerCreate.error : shareCreate.error) as unknown;
 
-  // A link made for an earlier form is not the one for this form: it is dropped the moment anything changes.
-  const live = result && result.key === draftKey(draft) ? result.link : null;
+  // A link made for an earlier form, or for another client, is not the one for this screen: it is dropped the moment anything changes.
+  const live = result && result.key === draftKey(draft, client) ? result.link : null;
   const holding = callRunning && live === null;
   // The answer is a link that carries the DoH token: the dialog stays open until it lands (wp9-r1-2).
   useLockDialogWhile(holding);
@@ -84,11 +97,28 @@ export function AppleBuilder(props: AppleBuilderProps) {
   // The flow around the builder does not leave while the call runs, and asks before it leaves with the link on screen (S7-r2-2, S7-r2-9).
   useReportSecretHold(holding, live !== null);
 
+  // A link ends after its 15 minutes and the screen says so, instead of leaving a QR code and a Download button that answer 404 (T-402).
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => {
+      setResult(null);
+      setEnded(true);
+    }, APPLE_LINK_MS);
+    return () => clearTimeout(timer);
+  }, [result]);
+
+  /** The way to a new link when the three downloads are spent, which the page is not told. */
+  function another() {
+    setResult(null);
+    setEnded(false);
+  }
+
   async function create() {
-    const key = draftKey(draft);
+    setEnded(false);
+    const key = draftKey(draft, client);
     try {
       const link = props.mode === "owner"
-        ? await ownerCreate.mutateAsync({endpointId: props.endpointId, ...requestOf(draft)})
+        ? await ownerCreate.mutateAsync({endpointId: props.endpointId, ...requestOf(draft, client)})
         : await shareCreate.mutateAsync({link: props.link, params: shareParamsOf(draft, props.client)});
       setResult({link, key});
     } catch {
@@ -128,9 +158,6 @@ export function AppleBuilder(props: AppleBuilderProps) {
           </Accordion.Heading>
           <Accordion.Panel>
             <Accordion.Body className="flex flex-col gap-4">
-              {props.mode === "owner" ? (
-                <ClientPicker endpointId={props.endpointId} value={draft.client} onChange={(client) => change({client})} label={t("apple.client")} />
-              ) : null}
               <TagListField
                 label={t("apple.ssids")}
                 description={t("apple.ssidsHint")}
@@ -207,6 +234,22 @@ export function AppleBuilder(props: AppleBuilderProps) {
         </Accordion.Item>
       </Accordion>
 
+      {props.privateRoot ? (
+        <Alert status="warning" role="note" data-testid="apple-root">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t("apple.rootTitle")}</Alert.Title>
+            <Alert.Description>{t("apple.rootText")}</Alert.Description>
+            <p className="mt-2 text-sm font-medium">{t("apple.rootStepsTitle")}</p>
+            <ol className="list-decimal ps-5 text-sm">
+              <li>{t("apple.rootStepOpen")}</li>
+              <li>{t("apple.rootStepTrust")}</li>
+            </ol>
+            <p className="text-muted mt-2 text-xs">{t("apple.rootMac")}</p>
+          </Alert.Content>
+        </Alert>
+      ) : null}
+
       <Alert status="warning" role="note" data-testid="apple-unsigned">
         <Alert.Indicator />
         <Alert.Content>
@@ -215,7 +258,8 @@ export function AppleBuilder(props: AppleBuilderProps) {
         </Alert.Content>
       </Alert>
 
-      <FormError error={error} onRetry={() => void create()} />
+      {/* A limit is the notice's to say: FormError words it the same way, so it would read twice. */}
+      <FormError error={exceededCap(error) ? null : error} onRetry={() => void create()} />
       <CapacityNotice error={error} />
 
       {live ? (
@@ -230,12 +274,22 @@ export function AppleBuilder(props: AppleBuilderProps) {
             <TechCopyRow label={t("apple.linkLabel")} value={live.url} secret hint={t("apple.expires", {when: format.dateTime(live.expires_at)})} />
           </div>
           <SecretCopyNote />
+          <Button variant="secondary" size="sm" onPress={another}>
+            {t("apple.another")}
+          </Button>
         </div>
       ) : (
-        <PrimaryButton fullWidth isPending={callRunning} onPress={() => void create()}>
+        <>
+          {ended ? (
+            <p className="text-muted text-sm" role="status" data-testid="apple-ended">
+              {t("apple.ended")}
+            </p>
+          ) : null}
+          <PrimaryButton fullWidth isPending={callRunning} onPress={() => void create()}>
           <Icon name="qr" className="size-4" />
           {t("apple.create")}
-        </PrimaryButton>
+          </PrimaryButton>
+        </>
       )}
     </div>
   );

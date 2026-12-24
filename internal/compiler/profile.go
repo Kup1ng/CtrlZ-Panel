@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"errors"
-	"fmt"
 	"net/netip"
 
 	"github.com/google/uuid"
@@ -11,10 +10,10 @@ import (
 	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
 	shared "github.com/Kup1ng/CtrlZ-Shared/locations"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
-	"github.com/Kup1ng/CtrlZ-Shared/rules"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/storedrule"
 )
 
 // ProfileData is everything one profile compiles from, read in one snapshot of the tenant.
@@ -103,15 +102,17 @@ var ErrProfile = errors.New("compiler: profile does not compile")
 //   - an `inherit` action takes the folder's action, target and location flag; a rule of a `do_not_log` folder gets
 //     the flag and keeps its own action; a `bypass` folder (Magic Bypass, D8) is stored and not compiled in v1;
 //   - a disabled service or filter is absent, which differs from Bypass.
+//
+// Every failure is a *CompileError, whose reason is what the profile's owner is told.
 func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 	spec := &blob.Spec{DisabledUntil: p.DisabledUntil}
 	var err error
 	if p.Options != nil {
 		if err = optionsOf(p.Options, &spec.Options); err != nil {
-			return nil, fmt.Errorf("%w: options", ErrProfile)
+			return nil, fail(ProfileOptions)
 		}
 		if spec.Default, spec.DefaultTarget, err = actionOf(p.Options.DefaultAction, &p.Options.DefaultTarget, m, p.Locs.set()); err != nil {
-			return nil, fmt.Errorf("%w: default rule", ErrProfile)
+			return nil, fail(ProfileTarget)
 		}
 	}
 	if p.Options != nil && p.Options.BlockResponse == "branded" {
@@ -124,7 +125,7 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		}
 		folder, inFolder := p.Folders[r.FolderID]
 		if r.FolderID != uuid.Nil && !inFolder {
-			return nil, fmt.Errorf("%w: rule of a missing folder", ErrProfile)
+			return nil, fail(ProfileRule)
 		}
 		if inFolder && folder.Kind == "bypass" {
 			continue
@@ -132,22 +133,26 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		act, tgt, unavailable := r.Action, &r.Target, r.LocationUnavailable
 		if act == "inherit" {
 			if !inFolder || folder.Action == "" {
-				return nil, fmt.Errorf("%w: inherit without a folder action", ErrProfile)
+				return nil, fail(ProfileRule)
 			}
 			act, tgt, unavailable = folder.Action, &folder.Target, folder.LocationUnavailable
 		}
-		pat, err := rules.Parse(r.Key)
+		pat, err := storedrule.Pattern(r.Key)
 		if err != nil || pat.Kind.String() != r.MatchKind || pat.Negated != r.Negated {
-			return nil, fmt.Errorf("%w: rule key", ErrProfile)
+			return nil, fail(ProfileRule)
 		}
 		a, ts, err := actionOf(act, tgt, m, p.Locs.set())
 		if err != nil || a == blob.ActNone {
-			return nil, fmt.Errorf("%w: rule action", ErrProfile)
+			if act == "redirect" {
+				return nil, fail(ProfileTarget)
+			}
+			return nil, fail(ProfileRule)
 		}
 		rs := blob.RuleSpec{ID: r.ID, Pattern: pat, Action: a, Target: ts, DoNotLog: inFolder && folder.Kind == "do_not_log",
 			LocationUnavailable: unavailable}
 		if r.ExpiresAt != nil {
-			rs.ExpiresAt = r.ExpiresAt.Unix()
+			// 0 means "never" in the blob, so an expiry at or before 1970 is the first second of it: lapsed, as it says.
+			rs.ExpiresAt = max(r.ExpiresAt.Unix(), 1)
 		}
 		spec.Rules = append(spec.Rules, rs)
 	}
@@ -158,11 +163,11 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		}
 		w, ok := m.Services[s.Slug]
 		if !ok {
-			return nil, fmt.Errorf("%w: unknown service", ErrProfile)
+			return nil, fail(ProfileService)
 		}
 		a, ts, err := actionOf(s.Action, &s.Target, m, p.Locs.serviceSet(s.Slug))
 		if err != nil || a == blob.ActNone {
-			return nil, fmt.Errorf("%w: service action", ErrProfile)
+			return nil, fail(ProfileService)
 		}
 		spec.Services = append(spec.Services, blob.ServiceSpec{Wire: w, Action: a, Target: ts, LocationUnavailable: s.LocationUnavailable})
 	}
@@ -173,21 +178,25 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		}
 		fw, ok := m.Filters[f.FilterID]
 		if !ok {
-			return nil, fmt.Errorf("%w: unknown filter", ErrProfile)
+			return nil, fail(ProfileFilter)
 		}
 		mw, ok := filterMode(m.Modes[f.FilterID], f.Mode)
 		if !ok {
-			return nil, fmt.Errorf("%w: unknown filter mode", ErrProfile)
+			return nil, fail(ProfileFilter)
 		}
 		spec.Filters = append(spec.Filters, blob.FilterSpec{FilterID: fw, ModeWire: mw})
 	}
+	// The builder refuses this too, but only here can the suffix be named for the profile's owner.
+	if suffix, over := overfullSuffix(spec.Rules); over {
+		return nil, &CompileError{Reason: ProfileWildcardSuffix, Suffix: suffix}
+	}
 	data, err := blob.Build(spec)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrProfile, err)
+		return nil, fail(ProfileInternal)
 	}
 	opened, err := blob.Open(data)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrProfile, err)
+		return nil, fail(ProfileInternal)
 	}
 	h := opened.Hash()
 	hdr := opened.Header()
@@ -196,20 +205,47 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 	return &Profile{Bytes: data, Hash: h[:], Opts: &opts, MaxLabels: uint32(hdr.MaxLabels), HasDestGeo: hdr.HasDestGeo(), Explicit: hdr.Explicit()}, nil
 }
 
-// filterMode is the wire id of the mode a profile names. A filter with one mode stores none: that mode is it. A filter
-// with several and no name cannot be written (the foreign key of profile_filters), so it reads as unknown.
+// overfullSuffix is the suffix that holds more wildcard rules than a blob takes, the first one in name order when several do, so
+// that the same rules always name the same one.
+func overfullSuffix(specs []blob.RuleSpec) (string, bool) {
+	count := map[string]int{}
+	for i := range specs {
+		if pat := &specs[i].Pattern; pat.Kind.IsWildcard() {
+			count[string(pat.LiteralSuffix())]++
+		}
+	}
+	first, over := "", false
+	for wire, n := range count {
+		if n <= blob.MaxBucket {
+			continue
+		}
+		name, err := names.FromCanonicalWire([]byte(wire))
+		if err != nil {
+			continue // the builder refuses the pattern itself
+		}
+		if text := name.String(); !over || text < first {
+			first, over = text, true
+		}
+	}
+	return first, over
+}
+
+// filterMode is the wire id of the mode a profile names. A row with no name was written while the filter had one mode. If the
+// catalog has given the filter more since, the row keeps the first one (the lowest wire id), which is the one it was switched on
+// as: a catalog change must not freeze the profiles that already use the filter.
 func filterMode(modes map[string]uint16, mode string) (uint16, bool) {
 	if mode != "" {
 		w, ok := modes[mode]
 		return w, ok
 	}
-	if len(modes) != 1 {
-		return 0, false
-	}
+	var first uint16
+	found := false
 	for _, w := range modes {
-		return w, true
+		if !found || w < first {
+			first, found = w, true
+		}
 	}
-	return 0, false
+	return first, found
 }
 
 // actionOf turns the action and target columns into a blob action and target. "" is the null Default Rule.
@@ -246,13 +282,13 @@ func targetOf(t *store.Target, m *store.CompilerMaps, set []uint16) (*blob.Targe
 		ts := &blob.TargetSpec{Kind: blob.TargetIP}
 		var err error
 		if t.IPv4 != "" {
-			if ts.V4, err = netip.ParseAddr(t.IPv4); err != nil {
-				return nil, err
+			if ts.V4, err = netip.ParseAddr(t.IPv4); err != nil || !ts.V4.Is4() {
+				return nil, errAddr
 			}
 		}
 		if t.IPv6 != "" {
-			if ts.V6, err = netip.ParseAddr(t.IPv6); err != nil {
-				return nil, err
+			if ts.V6, err = netip.ParseAddr(t.IPv6); err != nil || !ts.V6.Is6() || ts.V6.Is4In6() {
+				return nil, errAddr
 			}
 		}
 		return ts, nil

@@ -15,6 +15,7 @@ import {
   errorKey,
   groupByKind,
   hasOwnSwitch,
+  hasVersions,
   nodeCommand,
   nodeKindState,
   nodeRootStatus,
@@ -64,6 +65,11 @@ describe("classes", () => {
     expect(UPDATE_CLASSES.filter((c) => !hasOwnSwitch(c))).toEqual(["certificate"]);
   });
 
+  // Mutation: the version lines drawn for `certificate` again, which would say "nothing yet" beside a certificate that is in use.
+  it("draws the version lines for every class but certificate", () => {
+    expect(UPDATE_CLASSES.filter((c) => !hasVersions(c))).toEqual(["certificate"]);
+  });
+
   it("orders the classes as the matrix does and drops one it does not know", () => {
     const shuffled = [...UPDATE_CLASSES].reverse().map((c) => row({class: c}));
     const unknown = {...row({class: "geoip"}), class: "future"} as unknown as UpdateRow;
@@ -74,6 +80,8 @@ describe("classes", () => {
     expect(errorKey("signature")).toBe("lastError.signature");
     expect(errorKey("acme_rate_limited")).toBe("acmeError.acme_rate_limited");
     expect(errorKey("something_new")).toBe("lastError.unknown");
+    expect(errorKey("no_source")).toBe("lastError.no_source");
+    expect(errorKey("intake_key_missing")).toBe("acmeError.intake_key_missing");
     expect(errorKey(undefined)).toBeNull();
   });
 });

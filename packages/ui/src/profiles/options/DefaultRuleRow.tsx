@@ -11,6 +11,8 @@ import {useEffect, useState} from "react";
 
 import {ThreeStateControl} from "../../controls/ThreeStateControl.tsx";
 import {DestinationsDialog, useTargetName} from "../../destinations/DestinationsDialog.tsx";
+import {downKind} from "../../destinations/destinations.ts";
+import {DownNote} from "../../destinations/DownNote.tsx";
 import {parseProfileDialog} from "../../dialog/dialogValues.ts";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {OptionRow} from "./OptionRow.tsx";
@@ -22,6 +24,9 @@ import {useOptionWriter} from "./useOptionWriter.ts";
 // dialog says, before Save, what the Redirect does not touch (D42: Iranian names keep their state) and, when a Redirect is already set,
 // that the new place applies to every undecided name at once. The row shows the flag and place of a saved Redirect on the button, as the
 // service cards do.
+//
+// A Redirect through a location says what closes while that location is down (p4b-proxy 6.5 item 11), on the row and in the dialog before Save.
+// A destination that left the set is not down: it acts as Bypass, which the control says, so the line is not shown beside it.
 //
 // A Redirect with no shared destination (the location set is empty and no Auto or Random) is shown and disabled with its reason
 // (T-166), through the same three-state control as the services.
@@ -68,9 +73,20 @@ export function DefaultRuleRow({profileId, options, readOnly, onLearnMore}: {pro
   const where = action === "redirect" ? targetName(stored) : "";
   const flag = stored?.kind === "location" && stored.location?.country ? <Flag code={stored.location.country} /> : <Icon name="globe" className="size-4" />;
 
+  /** What stays closed while the location of `target` is down: every name that only this rule decides. */
+  const downText = (target: Target | null | undefined): string | null => {
+    const kind = downKind(target);
+    if (kind === null) return null;
+    return kind === "one" ? t("options.defaultRule.downOne", {where: targetName(target)}) : t("options.defaultRule.downAny");
+  };
+  const rowDown = action === "redirect" && !options.default_location_unavailable ? downText(stored) : null;
+
   /** What the dialog says before Save: D42 always (T-523), and the move of every undecided name when a saved Redirect would change place (T-178). */
   const notice = (drafted: Target | null) => {
     const picked = withLocation(drafted ?? undefined, locations.data?.locations);
+    // The dialog opens on the stored destination. One that left the set is not down, here as on the row, until another is picked.
+    const pickedLeftSet = action === "redirect" && options.default_location_unavailable && sameTarget(picked, stored);
+    const pickedDown = pickedLeftSet ? null : downText(picked);
     return (
       <div className="flex flex-col gap-2">
         <Alert status="warning" data-testid="d42-notice">
@@ -89,6 +105,7 @@ export function DefaultRuleRow({profileId, options, readOnly, onLearnMore}: {pro
             </Alert.Content>
           </Alert>
         ) : null}
+        {pickedDown ? <DownNote testId="default-rule-dialog-down">{pickedDown}</DownNote> : null}
       </div>
     );
   };
@@ -119,6 +136,7 @@ export function DefaultRuleRow({profileId, options, readOnly, onLearnMore}: {pro
           {t("options.defaultRule.flag", {where})}
         </p>
       ) : null}
+      {rowDown ? <DownNote testId="default-rule-down">{rowDown}</DownNote> : null}
       <DestinationsDialog
         isOpen={open}
         onClose={() => {

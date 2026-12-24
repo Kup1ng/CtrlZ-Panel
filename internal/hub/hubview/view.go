@@ -13,6 +13,7 @@
 package hubview
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -42,6 +43,23 @@ const (
 	// batch and batchBytes size one read of the tail: an entry may be 15 MiB, so a batch stops once it has read this much.
 	batch      = 16
 	batchBytes = 8 << 20
+)
+
+// Why a view cannot go on from where it is. The feed tells them from a database error, which is worth another try as it is: these
+// say the log is not the one the view was built from, and only a new Load can say whether it can be followed (p4-nodes 5.5).
+var (
+	// ErrGap is a log whose next entry is not the one after the view's seq: the restart of p7-admin-ops 9.8 starts at a sequence
+	// far above the old one, and pruning can take entries that a hub which was cut off still needed.
+	ErrGap = errors.New("hubview: the log has a gap")
+	// ErrNewLog is an entry that starts a log while the view already holds one, whatever its sequence.
+	ErrNewLog = errors.New("hubview: a new log began")
+	// ErrBehind is a Load of a log whose head is below what the view holds. The view keeps what it has, so that it, the rollout
+	// and the nodes only go forward; the restore path passes because its new log starts above every sequence a node holds.
+	ErrBehind = errors.New("hubview: the log is behind the view")
+	// ErrForked is a log that holds another entry at the view's seq than the one the view applied, or whose next entry does not
+	// continue it: a log that was rolled back and written on again. The sequence alone cannot tell (SC 9.6 chains the hashes),
+	// and nodes that hold the applied entry could not follow what comes after.
+	ErrForked = errors.New("hubview: the log no longer holds the entry the view applied")
 )
 
 // Store reads the log on the control pool.
@@ -165,12 +183,42 @@ func (c *carrier) nodesOf(pair string) []string {
 
 // View is the hub's log view.
 type View struct {
-	mu       sync.RWMutex
-	seq      uint64
+	mu  sync.RWMutex
+	seq uint64
+	// hash is the entry_hash of the entry at seq as the log row or the snapshot names it; nil when the view does not know it.
+	hash     []byte
 	eps      map[string]ep
 	carriers []*carrier
+	// restart is when the newest log the view has seen was written anew after a restore; zero for none.
+	restart moment
 
 	skipped atomic.Uint64
+}
+
+// moment is a time in a type of its own, so a struct that holds a mutex and a time does not read as a hand-written cache.
+type moment struct{ t time.Time }
+
+// restartOf is when a restore wrote this log anew (p7-admin-ops 9.8), and zero when e is not the first entry of such a log. The first
+// entry of any log has 32 zero bytes as its previous hash (SC 9.6); the one a new panel writes is entry 1, and the one the restart
+// after a restore writes starts far above it, at about the clock in milliseconds.
+func restartOf(e *policyv1.ConfigEntry) time.Time {
+	var none [32]byte
+	if e.Seq <= 1 || !bytes.Equal(e.PrevHash, none[:]) {
+		return time.Time{}
+	}
+	return time.Unix(e.CreatedAt, 0)
+}
+
+// Restarted is the instant the log was written anew after a restore, while that is at most PairMemory old. What the nodes kept
+// from before it is judged by the membership the restore brought back, which may not be the one they served under, so what the pair
+// rule refuses of that time is a loss to record and not a node speaking out of turn (p5-analytics 5.4).
+func (v *View) Restarted(now time.Time) (at time.Time, recent bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.restart.t.IsZero() || now.Sub(v.restart.t) > PairMemory {
+		return time.Time{}, false
+	}
+	return v.restart.t, true
 }
 
 // New makes an empty view, the view of an empty log.
@@ -207,14 +255,58 @@ type Applied struct {
 // Load reads the older kept snapshot and every entry after it. An empty log gives an empty view. A snapshot that cannot be read
 // or does not match its row is passed over for the newer one, and then for the whole log, as the compiler does, so a missing
 // file costs a longer read and not a hub that cannot start.
+//
+// A running hub loads again when the log was replaced under it (5.5), so the new state is built aside and swapped in one step:
+// a report that asks Allowed meanwhile is judged by the old state and never by an empty one. A log whose head is below the view's
+// seq is refused with ErrBehind and one that holds another entry at that seq with ErrForked; both change nothing, and so does a
+// read that fails. One goroutine loads and catches (the feed's), so the seq cannot move between the checks and the swap.
 func (v *View) Load(ctx context.Context, st Store, files Files) error {
+	next := New()
+	if err := next.read(ctx, st, files); err != nil {
+		return err
+	}
+	if next.seq < v.Seq() {
+		return ErrBehind
+	}
+	if err := v.stillHeld(ctx, st); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.seq, v.hash, v.eps, v.carriers = next.seq, next.hash, next.eps, next.carriers
+	// A log that is loaded again because pruning took entries no longer holds its first one: what was seen of its start stays.
+	if !next.restart.t.IsZero() {
+		v.restart = next.restart
+	}
+	v.skipped.Add(next.skipped.Load())
+	return nil
+}
+
+// stillHeld refuses a log that has another entry at the view's seq than the one applied. A log that has no entry there is not
+// refused: pruning takes old entries, and the log a restore writes starts far above (p7-admin-ops 9.8).
+func (v *View) stillHeld(ctx context.Context, st Store) error {
+	v.mu.RLock()
+	seq, hash := v.seq, v.hash
+	v.mu.RUnlock()
+	if seq == 0 || len(hash) == 0 {
+		return nil
+	}
+	rows, err := st.HubLogEntries(ctx, seq-1, seq, 1, batchBytes)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 1 && rows[0].Seq == seq && len(rows[0].EntryHash) != 0 && !bytes.Equal(rows[0].EntryHash, hash) {
+		return ErrForked
+	}
+	return nil
+}
+
+// read fills a view that nothing else reads yet.
+func (v *View) read(ctx context.Context, st Store, files Files) error {
 	snaps, err := st.HubSnapshots(ctx, 2)
 	if err != nil {
 		return err
 	}
-	v.mu.Lock()
-	v.seq, v.eps, v.carriers = 0, map[string]ep{}, nil
-	v.mu.Unlock()
 	// Oldest first: the older snapshot is the one the spec names (6.5), and the newer is the fallback.
 	for i := len(snaps) - 1; i >= 0; i-- {
 		if v.fromSnapshot(snaps[i], files) {
@@ -228,9 +320,29 @@ func (v *View) Load(ctx context.Context, st Store, files Files) error {
 			return err
 		}
 		if n == 0 || v.Seq() == before {
-			return nil
+			return v.readStart(ctx, st)
 		}
 	}
+}
+
+// readStart reads the oldest entry the log still holds, to learn whether a restore wrote this log. A view loaded from a snapshot
+// never applies that entry: the restart writes its entries and its first snapshot in one transaction. Once pruning has taken the
+// entry, a hub that starts afterwards cannot tell, and judges as after any start.
+func (v *View) readStart(ctx context.Context, st Store) error {
+	rows, err := st.HubLogEntries(ctx, 0, math.MaxInt64, 1, batchBytes)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	e, derr := wire.DecodeEntry(rows[0].Payload)
+	if derr != nil {
+		return nil // an entry that does not decode says nothing of when it was written
+	}
+	if at := restartOf(e); !at.IsZero() {
+		v.mu.Lock()
+		v.restart = moment{at}
+		v.mu.Unlock()
+	}
+	return nil
 }
 
 func (v *View) fromSnapshot(s store.SnapshotRow, files Files) bool {
@@ -252,7 +364,7 @@ func (v *View) fromSnapshot(s store.SnapshotRow, files Files) bool {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.seq, v.eps, v.carriers = sn.Seq, eps, nil
+	v.seq, v.hash, v.eps, v.carriers = sn.Seq, s.EntryHash, eps, nil
 	if sn.PairTable != nil {
 		v.carriers = []*carrier{newCarrier(sn.Seq, sn.PairTable)}
 	}
@@ -269,7 +381,8 @@ func (v *View) Catch(ctx context.Context, st Store, upTo uint64) ([]Applied, err
 			return out, err
 		}
 		if n == 0 {
-			return out, errors.New("hubview: the log has no entry after the view's seq")
+			// The head named an entry that the read does not find: the log changed between the two.
+			return out, ErrGap
 		}
 	}
 	return out, nil
@@ -286,8 +399,11 @@ func (v *View) catch(ctx context.Context, st Store, upTo uint64, out *[]Applied)
 		return 0, err
 	}
 	for _, r := range rows {
-		if r.Seq != v.Seq()+1 {
-			return 0, errors.New("hubview: the log has a gap")
+		v.mu.RLock()
+		seq, hash := v.seq, v.hash
+		v.mu.RUnlock()
+		if err := follows(seq, hash, r); err != nil {
+			return 0, err
 		}
 		e, derr := wire.DecodeEntry(r.Payload)
 		if derr != nil {
@@ -295,16 +411,42 @@ func (v *View) catch(ctx context.Context, st Store, upTo uint64, out *[]Applied)
 			// stop revoking for every entry after it.
 			v.skipped.Add(1)
 			v.mu.Lock()
-			v.seq = r.Seq
+			v.seq, v.hash = r.Seq, r.EntryHash
 			v.mu.Unlock()
 			continue
 		}
 		a := v.Apply(e)
+		v.mu.Lock()
+		v.hash = r.EntryHash
+		v.mu.Unlock()
 		if out != nil {
 			*out = append(*out, a)
 		}
 	}
 	return len(rows), nil
+}
+
+// follows says whether the row r is the next entry for a view at seq, whose entry has this hash (nil when not known).
+//
+// The first entry of any log has 32 zero bytes as its previous hash, and no other has (SC 9.6). A view that holds nothing takes it
+// at whatever sequence it has: the log of a restart starts at about the clock in milliseconds, and a hub that started on the
+// emptied log, or a restart that had nothing to write and cleared its flag on an empty one, meets it there. A view that already
+// holds a log takes it for a new log even when the sequence happens to follow.
+func follows(seq uint64, hash []byte, r store.LogRow) error {
+	var none [32]byte // the previous hash of the first entry of a log
+	first := bytes.Equal(r.PrevHash, none[:])
+	switch {
+	case seq == 0 && (first || r.Seq == 1):
+		return nil
+	case seq > 0 && first:
+		return ErrNewLog
+	case seq > 0 && r.Seq == seq+1:
+		if len(hash) != 0 && len(r.PrevHash) != 0 && !bytes.Equal(r.PrevHash, hash) {
+			return ErrForked
+		}
+		return nil
+	}
+	return ErrGap
 }
 
 // Apply moves the view by one entry that the caller has validated, in the order a node applies it (deletes of Endpoints, then
@@ -349,7 +491,11 @@ func (v *View) Apply(e *policyv1.ConfigEntry) Applied {
 	if e.PairTable != nil {
 		a.Emptied = v.carry(e.Seq, e.CreatedAt, e.PairTable)
 	}
-	v.seq = e.Seq
+	if at := restartOf(e); !at.IsZero() {
+		v.restart = moment{at}
+	}
+	// The entry's hash is not part of the entry: catch sets it from the row.
+	v.seq, v.hash = e.Seq, nil
 	return a
 }
 

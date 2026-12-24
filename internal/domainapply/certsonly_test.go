@@ -420,3 +420,40 @@ func TestCertsOnlyNeverCopiesTheTargetOfASymlinkedSnippet(t *testing.T) {
 		t.Fatal("the snippet is still a link")
 	}
 }
+
+// Once the issuer takes over a server that ran on the stopgap script, the script renews nothing unless all three snippets are its
+// own, so the one run has to move all three to issued rows. The issuer's panel row names the claim host (certcheck.HostNames);
+// a row of the panel host alone would leave the claim host on the script's pair, which nothing renews any more.
+func TestCertsOnlyMovesAllThreeSitesToTheIssuedRows(t *testing.T) {
+	const stem = "ctrlz-web-20261203010203"
+	w := newWorld(t)
+	src := w.applied()
+	for _, n := range []string{stem + ".crt", stem + ".key"} {
+		if err := os.WriteFile(filepath.Join(w.dir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := "tls /data/ctrlz-tls/" + stem + ".crt /data/ctrlz-tls/" + stem + ".key\n"
+	for _, h := range []string{"panel.example.ir", "admin.example.ir", "verify.example.ir"} {
+		if err := os.WriteFile(filepath.Join(w.dir, snippetName(h)), []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	panel, _ := w.cert(certcheck.HostNames(certcheck.Panel, "panel.example.ir"), 80*24*time.Hour, nil)
+	panel.Kind = "panel"
+	admin := w.web("admin.example.ir", "admin", 80*24*time.Hour)
+	src.certs = []store.DomainApplyCert{panel, admin}
+	if changed, err := w.certsOnly(src); err != nil || !changed {
+		t.Fatalf("changed %v, err %v", changed, err)
+	}
+	files := w.files()
+	for host, want := range map[string]string{
+		"panel.example.ir":  snippetText(certcheck.Panel, panel.ID),
+		"verify.example.ir": snippetText(certcheck.Panel, panel.ID),
+		"admin.example.ir":  snippetText(certcheck.Admin, admin.ID),
+	} {
+		if got := files[snippetName(host)]; got != want {
+			t.Errorf("the snippet of %s is %q, want %q", host, got, want)
+		}
+	}
+}

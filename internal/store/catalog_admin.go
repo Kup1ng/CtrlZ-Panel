@@ -125,11 +125,15 @@ type CatalogAdminService struct {
 	Dead, ReregisteredAgain                             bool
 }
 
+// The "registered again" flag shows for 90 days after the last hit (8.5, D31) and then ends by itself, so a wrong revision of New Domains leaves
+// nothing behind that a person must clear. The row keeps its time; only the reading of it expires.
+const catalogReregisteredSQL = `c.reregistered_at > now() - interval '90 days'`
+
 const catalogAdminServiceSelect = `SELECT s.slug, s.category_id, s.name_en, s.name_fa, COALESCE(s.logo_ref, ''), s.state, s.origin, s.wire_id,
   NOT s.redirect_allowed, s.name_fa_reviewed, s.risk_flag, s.allowed_regions, d.n, COALESCE(d.dead, false), COALESCE(d.rereg, false)
 FROM ctrlz.catalog_service s
 LEFT JOIN LATERAL (
-  SELECT count(*)::int AS n, bool_or(c.state = 'dead') AS dead, bool_or(c.reregistered_at IS NOT NULL) AS rereg
+  SELECT count(*)::int AS n, bool_or(c.state = 'dead') AS dead, bool_or(` + catalogReregisteredSQL + `) AS rereg
   FROM ctrlz.catalog_service_domain x LEFT JOIN ctrlz.catalog_domain_check c ON c.pattern = x.pattern WHERE x.slug = s.slug) d ON true`
 
 // $1 is the slug after which the page starts; the four filters are empty strings when unset. The flag filter is the four flags of 15.1.
@@ -181,7 +185,8 @@ type CatalogAdminDomain struct {
 	CheckedAt, DeadSince, ReregisteredAt *time.Time
 }
 
-const qCatalogAdminDomains = `SELECT x.pattern, x.kind, x.origin, COALESCE(c.state, 'unknown'), c.checked_at, c.dead_since, c.reregistered_at
+const qCatalogAdminDomains = `SELECT x.pattern, x.kind, x.origin, COALESCE(c.state, 'unknown'), c.checked_at, c.dead_since,
+  CASE WHEN ` + catalogReregisteredSQL + ` THEN c.reregistered_at END
 FROM ctrlz.catalog_service_domain x LEFT JOIN ctrlz.catalog_domain_check c ON c.pattern = x.pattern
 WHERE x.slug = $1 ORDER BY x.pattern LIMIT 2001`
 

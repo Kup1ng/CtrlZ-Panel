@@ -10,14 +10,15 @@ import (
 )
 
 // The admin events of the node routes (p4-nodes 9.2). They live in a file of their own so that the routes
-// of P4 add events without touching the P1 list. None carries a token or a key; the two that give addresses up
-// carry the old ones as NodeAddr, an operator's infrastructure address and no client's.
+// of P4 add events without touching the P1 list. None carries a token or a key. The two that give addresses up
+// carry the old ones as NodeAddr, and the two that move the opening of 9443 before a node exists carry the address
+// it opened for: an operator's infrastructure address and no client's.
 type (
-	// NodeEnrollmentCreate records that an enrolment token was made. The token is nowhere: only its hash is stored,
-	// in the enrolment row, and Bound says whether it was bound to a source address.
+	// NodeEnrollmentCreate records that an enrolment token was made and the address 9443 was opened for. The token
+	// is nowhere: only its hash is stored, in the enrolment row.
 	NodeEnrollmentCreate struct {
 		Enrollment uuid.UUID `json:"-"`
-		Bound      bool      `json:"bound"`
+		BoundIP    NodeAddr  `json:"bound_ip"`
 	}
 	// NodeEnrollmentConfirm records that the admin confirmed the fingerprint of a record and the pending node row
 	// that followed.
@@ -33,19 +34,31 @@ type (
 	NodeEnrollmentReject struct {
 		Enrollment uuid.UUID `json:"-"`
 	}
+	// NodeEnrollmentSource records that the address an issued enrolment is bound to was changed, which moves the
+	// opening of 9443 with it (p4-nodes 4.2a). Both addresses are kept: the row is changed in place and deleted some
+	// days after it ends, so without them nobody could tell later which address had been let in. OldIP is empty for a
+	// row the release before made with no address.
+	NodeEnrollmentSource struct {
+		Enrollment uuid.UUID `json:"-"`
+		OldIP      NodeAddr  `json:"old_ip"`
+		NewIP      NodeAddr  `json:"new_ip"`
+	}
 )
 
 func (NodeEnrollmentCreate) Action() string  { return "node_enrollment.create" }
 func (NodeEnrollmentConfirm) Action() string { return "node_enrollment.confirm" }
 func (NodeEnrollmentReject) Action() string  { return "node_enrollment.reject" }
+func (NodeEnrollmentSource) Action() string  { return "node_enrollment.source" }
 
 func (e NodeEnrollmentCreate) Target() string  { return idTarget("node_enrollment", e.Enrollment) }
 func (e NodeEnrollmentConfirm) Target() string { return idTarget("node_enrollment", e.Enrollment) }
 func (e NodeEnrollmentReject) Target() string  { return idTarget("node_enrollment", e.Enrollment) }
+func (e NodeEnrollmentSource) Target() string  { return idTarget("node_enrollment", e.Enrollment) }
 
 func (NodeEnrollmentCreate) adminEvent()  {}
 func (NodeEnrollmentConfirm) adminEvent() {}
 func (NodeEnrollmentReject) adminEvent()  {}
+func (NodeEnrollmentSource) adminEvent()  {}
 
 // The audit values of the node routes that are not ids or numbers. Each is a closed type (rule
 // closed-values-in-logs): a node address and a node name come from the operator, never from a client or a user,

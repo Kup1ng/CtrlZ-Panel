@@ -22,6 +22,7 @@ import {
   rcodeName,
   reasonOf,
   reportKindOf,
+  rowLine,
   ruleDomains,
   ruleIdOf,
   setFilter,
@@ -170,6 +171,18 @@ describe("a row in words", () => {
     expect(reasonOf(row({decision_stage: "soft_disabled", ref_kind: "system"}))).toEqual({kind: "soft_disabled"});
     expect(reasonOf(row({decision_stage: "", ref_kind: "none"}))).toEqual({kind: "none"});
     expect(actionOf(row({action: "none"}))).toBe("none");
+  });
+
+  it("words a row of a cut Endpoint by its reference, not by the Bypass it has to carry (p4-nodes 7.6a)", () => {
+    const cut = row({action: "bypass", rcode: 2, decision_stage: "default", ref_kind: "degraded", decision_ref: "degraded"});
+    expect(actionOf(cut)).toBe("cut");
+    expect(reasonOf(cut)).toEqual({kind: "cut"});
+    // No report: there is no filtering to call wrong.
+    expect(reportKindOf(cut)).toBeNull();
+    expect(rowLine(cut, "12:00").split("\t")[1]).toBe("cut");
+    // An earlier node answered such a query without filtering, under the same reference: that row went through.
+    expect(actionOf(row({action: "bypass", rcode: 0, ref_kind: "degraded", decision_ref: "degraded"}))).toBe("bypass");
+    expect(reasonOf(row({action: "bypass", rcode: 0, ref_kind: "degraded", decision_ref: "degraded"}))).toEqual({kind: "degraded"});
   });
 
   it("finds the rule that decided a row by its id", () => {

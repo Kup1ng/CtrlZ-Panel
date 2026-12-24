@@ -28,7 +28,7 @@ function world(over: Partial<NodeMockState> = {}) {
     enrolled_from: "192.0.2.9",
     expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
   });
-  const issued = enrollmentFixture({state: "issued", key_fingerprint: undefined, hostname: undefined, os_release: undefined, node_version: undefined, expires_at: new Date(Date.now() + 5 * 60_000).toISOString()});
+  const issued = enrollmentFixture({state: "issued", bound_ip: "192.0.2.50", key_fingerprint: undefined, hostname: undefined, os_release: undefined, node_version: undefined, expires_at: new Date(Date.now() + 5 * 60_000).toISOString()});
   return {waiting, issued, ...createNodeMock({nodes: [nodeFixture({slot: 1, name: "tehran-1"})], enrollments: [waiting, issued], ...over})};
 }
 
@@ -104,13 +104,14 @@ for (const {lang, dir} of LANGS) {
       await goto(page);
       await expect(page.locator('input[name="dns_advertised_ip"]')).toHaveCount(0);
       await page.getByRole("switch", {name: N("enrol.form.same")}).locator("xpath=ancestor::label").click();
+      await fill(page, "bound_ip", "192.0.2.50");
       await fill(page, "dns_bind_ip", "10.0.0.5");
       await fill(page, "dns_advertised_ip", "203.0.113.31");
       await fill(page, "proxy_bind_ip", "10.0.0.6");
       await fill(page, "proxy_advertised_ip", "198.51.100.31");
       await page.getByTestId("enrol-submit").click();
       await expect(page.getByTestId("one-time-result")).toBeVisible();
-      expect(bodies(mock, "POST", "/node-enrollments")).toEqual([{dns_bind_ip: "10.0.0.5", dns_advertised_ip: "203.0.113.31", proxy_bind_ip: "10.0.0.6", proxy_advertised_ip: "198.51.100.31"}]);
+      expect(bodies(mock, "POST", "/node-enrollments")).toEqual([{dns_bind_ip: "10.0.0.5", dns_advertised_ip: "203.0.113.31", proxy_bind_ip: "10.0.0.6", proxy_advertised_ip: "198.51.100.31", bound_ip: "192.0.2.50"}]);
     });
 
     test("T-340: a refused address and a missing pin file are said with their own words, and nothing is shown as made", async ({page, context, baseURL}) => {
@@ -119,6 +120,7 @@ for (const {lang, dir} of LANGS) {
       await goto(page);
       await fill(page, "dns_bind_ip", "203.0.113.31");
       await fill(page, "proxy_bind_ip", "198.51.100.31");
+      await fill(page, "bound_ip", "192.0.2.50");
       await page.getByTestId("enrol-submit").click();
       await expect(page.getByTestId("enrol-form").getByText(errText(lang, "address_refused"))).toBeVisible();
       await expect(page.getByTestId("one-time-result")).toHaveCount(0);
@@ -130,6 +132,7 @@ for (const {lang, dir} of LANGS) {
       await goto(page);
       await fill(page, "dns_bind_ip", "203.0.113.31");
       await fill(page, "proxy_bind_ip", "198.51.100.31");
+      await fill(page, "bound_ip", "192.0.2.50");
       await page.getByTestId("enrol-submit").click();
       await expect(page.getByTestId("enrol-lost")).toContainText(N("enrol.form.lost"));
     });
@@ -307,4 +310,178 @@ for (const {lang, dir} of LANGS) {
       await expect(row.getByRole("button")).toHaveCount(0);
     });
   });
+}
+
+// ENROLLIP (owner decision 9, p4-nodes 4.2a and 10.1): port 9443 of the panel opens for the one address the admin writes. The page asks
+// for it first, says what the route refuses it for, shows which address each open command waits for, and lets a node that called from
+// another one be allowed in one step. At a phone's width and a desktop's, in both languages.
+
+const BOUND = "192.0.2.50";
+const OTHER = "192.0.2.9";
+const LATER = "198.51.100.77";
+
+function refusedWorld(over: Partial<NodeMockState> = {}) {
+  const row = enrollmentFixture({
+    state: "issued",
+    bound_ip: BOUND,
+    refused_from: OTHER,
+    refused_at: new Date(Date.now() - 60_000).toISOString(),
+    key_fingerprint: undefined,
+    hostname: undefined,
+    os_release: undefined,
+    node_version: undefined,
+    expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+  });
+  return {row, ...createNodeMock({nodes: [nodeFixture({slot: 1, name: "tehran-1"})], enrollments: [row], ...over})};
+}
+
+for (const {lang, dir} of LANGS) {
+  for (const width of [360, 1280] as const) {
+    test.describe(`admin enrolment address, ${lang} (${dir}), ${width} px`, () => {
+      test.use({viewport: {width, height: width === 360 ? 780 : 900}});
+      const A = (path: string, values?: Record<string, string | number>) => adm(lang, path, values);
+      const N = (path: string, values?: Record<string, string | number>) => nodesText(lang, path, values);
+      const goto = (page: Page) => gotoShell(page, lang as Lang, "/nodes/enrol", N("pages.enrol.title"));
+      const fill = async (page: Page, name: string, value: string) => page.locator(`input[name="${name}"]`).fill(value);
+      const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+      // Catches: the field made optional again, moved below the four addresses, or a known address that fills another field.
+      test("ENROLLIP: the node's address is the first field, is required, says why, and a known address fills it", async ({page, context, baseURL}) => {
+        const w = refusedWorld();
+        const mock = await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page);
+        const form = page.getByTestId("enrol-form");
+        await expect(form.locator("input").first()).toHaveAttribute("name", "bound_ip");
+        await expect(form).toContainText(N("enrol.form.boundHint"));
+        await fill(page, "dns_bind_ip", "203.0.113.31");
+        await fill(page, "proxy_bind_ip", "198.51.100.31");
+        await form.getByTestId("enrol-submit").click();
+        await expect(form.getByText(N("enrol.form.required"))).toHaveCount(1);
+        await expect(page.locator('input[name="bound_ip"]')).toHaveAttribute("aria-invalid", "true");
+        expect(bodies(mock, "POST", "/node-enrollments")).toEqual([]);
+        await form.getByTestId("enrol-known").getByRole("button", {name: /203\.0\.113\.11/}).click();
+        await expect(page.locator('input[name="bound_ip"]')).toHaveValue("203.0.113.11");
+        await expect(form.getByText(N("enrol.form.required"))).toHaveCount(0);
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await form.getByTestId("enrol-submit").click();
+        await expect(page.getByTestId("one-time-result")).toBeVisible();
+        expect(bodies(mock, "POST", "/node-enrollments")).toEqual([
+          {dns_bind_ip: "203.0.113.31", dns_advertised_ip: "203.0.113.31", proxy_bind_ip: "198.51.100.31", proxy_advertised_ip: "198.51.100.31", bound_ip: "203.0.113.11"},
+        ]);
+      });
+
+      // Catches: a field code with no line of its own, which reads as the general "not accepted" and says nothing of what to do.
+      test("ENROLLIP: each refusal of the address is said under the field in its own words", async ({page, context, baseURL}) => {
+        const w = refusedWorld();
+        let code = "refused";
+        await openAdmin(context, baseURL, {handlers: {...w.handlers, "POST /node-enrollments": () => err(422, "address_refused", {fields: [{name: "bound_ip", code}]})}});
+        await goto(page);
+        await fill(page, "dns_bind_ip", "203.0.113.31");
+        await fill(page, "proxy_bind_ip", "198.51.100.31");
+        const form = page.getByTestId("enrol-form");
+        for (const [i, next] of (["refused", "proxy_address", "family"] as const).entries()) {
+          code = next;
+          await fill(page, "bound_ip", `10.0.0.${i + 1}`);
+          await form.getByTestId("enrol-submit").click();
+          await expect(form.getByText(A(`fieldErrors.bound_ip.${next}`))).toBeVisible();
+          await expect(page.locator('input[name="bound_ip"]')).toHaveAttribute("aria-invalid", "true");
+        }
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await expect(page.getByTestId("one-time-result")).toHaveCount(0);
+      });
+
+      // Catches: the refused source not shown, the dialog filled with the bound address instead, the change sent without the fresh code,
+      // or a warning that stays once the address is allowed.
+      test("ENROLLIP: a node that called from another address is named with both addresses, and one action allows it", async ({page, context, baseURL}) => {
+        const w = refusedWorld({freshRequired: true});
+        const mock = await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page);
+        const warning = page.getByTestId("enrol-refused");
+        await expect(warning).toContainText(N("enrol.refused.title"));
+        await expect(warning).toContainText(N("enrol.refused.text", {from: OTHER, bound: BOUND}));
+        // Above the form and whole on the screen: not only in a row of a list that scrolls sideways.
+        await expect(warning.getByRole("button")).toBeInViewport();
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await expect(page.getByTestId(`port-${w.row.id}`)).toHaveText(N("enrol.list.portOpen", {ip: BOUND}));
+        await warning.getByRole("button", {name: N("enrol.refused.allowRow", {ip: OTHER})}).click();
+        await expect(page).toHaveURL(new RegExp(`dialog=enrolSource&enrollmentId=${w.row.id}`));
+        const dialog = page.getByRole("dialog", {name: N("enrol.source.allowTitle")});
+        await expect(dialog.getByTestId("source-from")).toContainText(OTHER);
+        await expect(dialog.locator('input[name="bound_ip"]')).toHaveValue(OTHER);
+        // Said where the button is, not only in the alert behind the dialog.
+        await expect(dialog.getByTestId("source-from")).toContainText(N("enrol.source.only"));
+        await dialog.getByTestId("source-submit").click();
+        await expect(page.getByRole("dialog", {name: A("fresh.title")})).toBeVisible();
+        await typeCode(page, "totp_code", CODE);
+        await expect.poll(() => bodies(mock, "POST", `/node-enrollments/${w.row.id}:source`)).toEqual([{bound_ip: OTHER}, {bound_ip: OTHER}]);
+        // What to do next is said where the admin is looking.
+        await expect(page.getByTestId("source-changed")).toContainText(N("enrol.source.doneText", {ip: OTHER}));
+        await page.getByTestId("source-changed").getByRole("button", {name: commonText(lang, "done")}).click();
+        await expect(page.getByTestId("source-changed")).toHaveCount(0);
+        await expect(page).not.toHaveURL(/dialog=|enrollmentId=/);
+        await expect(warning.getByRole("button")).toHaveCount(0);
+        await expect(page.getByTestId(`port-${w.row.id}`)).toHaveText(N("enrol.list.portOpen", {ip: OTHER}));
+      });
+
+      // Catches: the open field, or the address sent, read from the record on every render, so that whoever holds the token puts another
+      // address under the admin's hand between the look and the press; and a later call that is not said at all.
+      test("ENROLLIP: an address that changes while the dialog is open is said and never moved into the field", async ({page, context, baseURL}) => {
+        const w = refusedWorld();
+        const mock = await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page);
+        await page.getByTestId("enrol-refused").getByRole("button", {name: N("enrol.refused.allowRow", {ip: OTHER})}).click();
+        const dialog = page.getByRole("dialog", {name: N("enrol.source.allowTitle")});
+        const input = dialog.locator('input[name="bound_ip"]');
+        await expect(input).toHaveValue(OTHER);
+        await expect(dialog.getByTestId("source-later")).toBeEmpty();
+        w.state.enrollments[0]!.refused_from = LATER;
+        // The next poll of the list, 10 s at most, brings the other address.
+        await expect(dialog.getByTestId("source-later")).toContainText(LATER, {timeout: 20_000});
+        await expect(dialog.getByTestId("source-later")).toContainText(N("enrol.source.only"));
+        await expect(dialog.getByTestId("source-from")).toContainText(OTHER);
+        await expect(input).toHaveValue(OTHER);
+        expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+        await dialog.getByTestId("source-submit").click();
+        await expect.poll(() => bodies(mock, "POST", `/node-enrollments/${w.row.id}:source`)).toEqual([{bound_ip: OTHER}]);
+      });
+
+      // Catches: no way to change the address of a host the firewall dropped (the panel never saw it), a request for text that is no
+      // address, the route's refusal lost in the dialog, and a change offered for a record that no longer waits.
+      test("ENROLLIP: an open command's address is changed from its row, with the refusals under the field", async ({page, context, baseURL}) => {
+        const w = world();
+        const mock = await openAdmin(context, baseURL, {handlers: {...w.handlers, "POST /node-enrollments/{id}:source": err(422, "address_refused", {fields: [{name: "bound_ip", code: "family"}]})}});
+        await goto(page);
+        await expect(page.getByTestId("enrol-refused").getByRole("button")).toHaveCount(0);
+        // Only the command that still waits has the action: the host that has called in does not.
+        await expect(page.getByTestId(`source-${w.waiting.id}`)).toHaveCount(0);
+        await page.getByTestId(`source-${w.issued.id}`).click();
+        const dialog = page.getByRole("dialog", {name: N("enrol.source.changeTitle")});
+        const input = dialog.locator('input[name="bound_ip"]');
+        await expect(input).toHaveValue(BOUND);
+        await input.fill("somewhere");
+        await dialog.getByTestId("source-submit").click();
+        await expect(dialog.getByText(N("enrol.form.invalid"))).toBeVisible();
+        expect(bodies(mock, "POST", `/node-enrollments/${w.issued.id}:source`)).toEqual([]);
+        await input.fill("10.0.0.7");
+        await dialog.getByTestId("source-submit").click();
+        await expect(dialog.getByText(A("fieldErrors.bound_ip.family"))).toBeVisible();
+        expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+        await page.goto(`/${lang}/nodes/enrol?dialog=enrolSource&enrollmentId=${w.waiting.id}`);
+        await expect(page.getByTestId("source-closed")).toContainText(N("enrol.source.closed"));
+        await expect(page.getByTestId("source-submit")).toHaveCount(0);
+      });
+
+      // Catches: the proxy-source refusal of the confirmation read as "an address is wrong", which sends the admin to the four addresses.
+      test("ENROLLIP: a host that called from a proxy address is refused at the confirmation in words that say what to do", async ({page, context, baseURL}) => {
+        const w = world();
+        await openAdmin(context, baseURL, {handlers: {...w.handlers, "POST /node-enrollments/{id}:confirm": err(422, "address_refused", {fields: [{name: "enrolled_from", code: "refused"}]})}});
+        await page.goto(`/${lang}/nodes/enrol?dialog=confirmNode&enrollmentId=${w.waiting.id}`);
+        const dialog = page.getByRole("dialog", {name: N("enrol.confirm.title")});
+        await dialog.locator('input[name="typed_fingerprint"]').fill(FP);
+        await dialog.getByRole("checkbox", {name: N("enrol.confirm.addresses")}).locator("xpath=ancestor::label").click();
+        await dialog.getByTestId("confirm-node-submit").click();
+        await expect(dialog.getByText(N("enrol.confirm.fromProxy"))).toBeVisible();
+      });
+    });
+  }
 }

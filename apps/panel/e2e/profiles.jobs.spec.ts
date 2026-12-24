@@ -1,4 +1,4 @@
-import type {Page} from "@playwright/test";
+import type {BrowserContext, Page} from "@playwright/test";
 import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
 import {profileFixture, uid} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
@@ -42,10 +42,10 @@ function jobMakes(mock: ScreensMock, name: string, flagged: number, decoy?: stri
   });
 }
 
-/** A running job that the tenant already has, of a kind that no profile dialog makes. */
+/** A running job that the tenant already has, of a kind that no profile dialog makes. It stays running: the shell follows it from the load on. */
 function runningJob(mock: ScreensMock, kind: "rules_batch" | "upload") {
   mock.screens.job = {id: uid("jb", 700), kind, state: "running", progress: 0, total: 5000, profile_id: PROFILE.home};
-  mock.screens.jobReads = 0;
+  mock.on("GET /jobs/{id}", () => ({body: mock.screens.job!}));
 }
 
 for (const {lang, dir} of LANGS) {
@@ -350,6 +350,12 @@ for (const {lang, dir} of LANGS) {
         // Two seconds is the poll's interval: three of them with nothing asked.
         await page.waitForTimeout(6_500);
         expect(jobReads(mock.calls)).toBe(2);
+        // What the browser kept of the job goes with the 404: the next load does not ask for it again.
+        mock.screens.job = null;
+        await page.reload();
+        await expect(page.locator(".shell-page")).toBeVisible();
+        await page.waitForTimeout(2_000);
+        expect(jobReads(mock.calls)).toBe(2);
       });
 
       test("S1-r3-3: a 404 on a job whose dialog is open ends the spinner and the polling, and the dialog says the job is gone", async ({page, context, baseURL}) => {
@@ -378,7 +384,8 @@ for (const {lang, dir} of LANGS) {
       });
     });
 
-    test("S1-r2-4: the idle cover takes the followed job with the session: after Continue no job dialog opens and nothing asks for the job", async ({page, context, baseURL}) => {
+    /** A large Import whose job dialog is open when the idle limit passes: the page is covered while the job runs. */
+    async function coveredImport(page: Page, context: BrowserContext, baseURL: string | undefined) {
       const mock = await openProfiles(context, baseURL);
       mock.on("GET /jobs/{id}", () => ({body: {...mock.screens.job!, state: "running"}}));
       await page.clock.install();
@@ -391,12 +398,37 @@ for (const {lang, dir} of LANGS) {
       // Past the idle limit with no input: the page is covered, with the job dialog still marked open in the store.
       await page.clock.runFor(2 * 60 * 60_000 + 60_000);
       await expect(page.locator(".shell-page")).toHaveCount(0);
+      return mock;
+    }
+    const resume = lang === "fa" ? "ادامه" : "Continue";
+
+    // p2 9.6 (T-401, jobMemory.ts): the cover ends no panel session, so the browser's record of the job stays.
+    test("S1-r2-4: the idle cover takes the job dialog with the page: after Continue none opens, and the kept job is followed closed and told", async ({page, context, baseURL}) => {
+      const mock = await coveredImport(page, context, baseURL);
+      // It failed under the cover: the server names no running job, so only the kept record leads to it.
+      mock.screens.job = {...mock.screens.job!, state: "failed", error: {code: "profile_locked"}};
+      mock.on("GET /jobs/{id}", () => ({body: mock.screens.job!}));
       const before = jobReads(mock.calls);
-      await page.getByRole("button", {name: lang === "fa" ? "ادامه" : "Continue"}).click();
-      await expect(page.locator(".shell-page")).toBeVisible();
-      await page.clock.runFor(10_000);
+      await page.getByRole("button", {name: resume}).click();
+      await expect(page.getByText(`${text(lang, "jobs", "kind.import")}: ${text(lang, "errors", "profile_locked")}`, {exact: true})).toBeVisible();
       await expect(dialogNamed(page, lang, "dialogs.job.import")).toHaveCount(0);
-      // Whoever is at the page now is not told about, or asked for, the job of the session that was covered.
+      // One read says how it ended, and an ended job is not asked for again.
+      await page.clock.runFor(10_000);
+      expect(jobReads(mock.calls)).toBe(before + 1);
+    });
+
+    // What S1-r2-4 protects: after a session that is over, nobody is told about, or asked for, its job.
+    test("S1-r2-4: a session found over at Continue takes the kept job with it: the login page, and nothing asks for the job", async ({page, context, baseURL, guard}) => {
+      // The ended session's 401s, and the login page's 404 for what this mock does not serve.
+      guard.allowConsole(/status of (401|404)/);
+      const mock = await coveredImport(page, context, baseURL);
+      const kept = () => page.evaluate(() => Object.keys(window.localStorage).filter((k) => k.startsWith("ctrlz.job.")).length);
+      expect(await kept()).toBe(1);
+      const before = jobReads(mock.calls);
+      mock.expire(401);
+      await page.getByRole("button", {name: resume}).click();
+      await page.waitForURL((url) => url.pathname === `/${lang}/login`);
+      await expect.poll(kept).toBe(0);
       expect(jobReads(mock.calls)).toBe(before);
     });
 

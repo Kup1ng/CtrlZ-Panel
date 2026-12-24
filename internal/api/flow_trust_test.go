@@ -404,3 +404,34 @@ func TestAppleProfileTrustTwoTenants(t *testing.T) {
 	// A reissue reaches the tenant that downloaded and says nothing about the other's Endpoint to A.
 	r.a.get("/endpoints/"+epB.ID.String()).want(404, "not_found")
 }
+
+// The view says whether a profile made now would install a root certificate, to the owner and to the visitor of a share link, so a person is told
+// before the file exists (P3 7.3, T-402). It follows the rows the download follows. Catches: the flag left out of either route, set where no profile
+// can be built, or still set once a public wildcard covers the zone.
+func TestResolverViewSaysWhenTheProfileInstallsARoot(t *testing.T) {
+	r := newTrustRig(t)
+	now := r.f.ck.now()
+	shared := valueOf(t, r.share(map[string]any{}).URL)
+	check := func(when string, want bool) {
+		t.Helper()
+		var owner struct {
+			PrivateRoot bool `json:"private_root"`
+		}
+		r.a.get("/endpoints/"+r.ep.ID.String()+"/resolvers").want(200, "").json(&owner)
+		var visitor struct {
+			Resolvers struct {
+				PrivateRoot bool `json:"private_root"`
+			} `json:"resolvers"`
+		}
+		r.f.ck.add(2 * time.Second)
+		r.open(shared).want(200, "").json(&visitor)
+		if owner.PrivateRoot != want || visitor.Resolvers.PrivateRoot != want {
+			t.Errorf("%s: private_root owner %v, visitor %v, want %v", when, owner.PrivateRoot, visitor.Resolvers.PrivateRoot, want)
+		}
+	}
+	check("no zone CA yet, so no profile installs anything", false)
+	r.zoneCA(t, newTrustCA(t, "zone CA", now.Add(-time.Hour), now.Add(3650*24*time.Hour)), now)
+	check("the zone is served under the private CA", true)
+	r.publicWildcard(t)
+	check("a public wildcard covers the zone", false)
+}

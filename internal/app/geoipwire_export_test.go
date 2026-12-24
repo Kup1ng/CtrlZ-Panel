@@ -59,10 +59,11 @@ func NewGeoipDeciderForTest(gi GeoipLifecycleForTest, settle ClassSettlerForTest
 type GeoipMaintainerForTest interface {
 	Kind() updates.Kind
 	MaintainPublished(ctx context.Context) (version uint64, published bool, err error)
+	Waits(ctx context.Context) (bool, error)
 }
 
 type RepairSettlerForTest interface {
-	SettleRepaired(ctx context.Context, kind updates.Kind, version uint64) error
+	SettleRepaired(ctx context.Context, kind updates.Kind, version uint64, waits bool) error
 }
 
 // MaintainAndSettleForTest builds the hourly run over fakes.

@@ -17,6 +17,28 @@ func ClaimHost(panelHost string) string {
 	return "verify." + strings.TrimPrefix(panelHost, "panel.")
 }
 
+// HostNames are the names the certificate of a web host carries (p6-ops 5.1). A certificate of the panel kind serves two sites, the
+// panel's and the claim page's, so one that names the panel host alone leaves every claim link with no public certificate once
+// `ctrlz domain-apply` has installed it. The planner's name sets, the check of an order's names and of what the CA answered, the CAA
+// sighting and the route that queues an order all ask here, so no two of them can differ.
+func HostNames(kind Kind, host string) []string {
+	if kind == Panel {
+		return []string{host, ClaimHost(host)}
+	}
+	return []string{host}
+}
+
+// CAASubject is what a CAA sighting of a web host was made for (p6-ops 5.6): the names that were asked and the Let's Encrypt account
+// the two records name. The worker stores it beside the time and the admin counts that time only while it equals this for the
+// present host and account, because a record seen for other names, or bound to another account, limits nothing about these. It is one
+// function so that the two cannot differ. Empty when the host or the account is missing, which no stored sighting counts for.
+func CAASubject(kind Kind, host, kidURL string) string {
+	if host == "" || kidURL == "" {
+		return ""
+	}
+	return strings.Join(append(HostNames(kind, host), kidURL), " ")
+}
+
 // VerifyOrigin is the value of CTRLZ_VERIFY_ORIGIN (p4-nodes 10.3): the origins the panel's pages may open a connection to for
 // the verify probe, one for each live zone that an active wildcard of rows covers by Choose, comma separated, in the order of
 // zones. Without a cover the nodes serve a zone on the zone CA, which no browser trusts, so it has no origin; with none covered

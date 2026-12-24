@@ -7,6 +7,12 @@ import {join, sep} from "node:path";
 
 const PAGE_FILE = /^(page\.(tsx|ts|jsx|js|mdx)|route\.(ts|js))$/;
 
+/**
+ * The one Route Handler an app may have: the plain 404 that next.config.ts rewrites a missing name under /_next/static/ to (DOS-4). It
+ * serves no page and has no language, so it stands outside [locale] and is no screen of spec 19. `plain404Problems` holds what it may be.
+ */
+export const PLAIN_404 = "no-such-file/route.ts";
+
 /** Every page and route handler under `appDir`, as a path from it with forward slashes, route groups still in. */
 export function pageFiles(appDir: string): string[] {
   const out: string[] = [];
@@ -185,6 +191,16 @@ export function gateProblems(files: readonly string[], prefixes: readonly string
     }
   }
   return problems;
+}
+
+/**
+ * What is wrong with the source of PLAIN_404, or nothing. It is let through by name, so it is held to one constant answer: a GET that
+ * takes no request, imports nothing, calls nothing and says 404. Anything more is a server behind the web tier, which has none (14.1).
+ */
+export function plain404Problems(source: string): string[] {
+  const code = source.replace(/^\s*\/\/.*$/gm, "").trim();
+  const constant = /^export function GET\(\): Response \{\s*return new Response\("Not Found", \{\s*status: 404,\s*headers: \{(?:"[a-z-]+": "[^"\\]*"(?:, )?)+\},\s*\}\);\s*\}$/;
+  return constant.test(code) ? [] : [`${PLAIN_404} is more than one constant 404 answer: a Route Handler that does work belongs in the API`];
 }
 
 /**

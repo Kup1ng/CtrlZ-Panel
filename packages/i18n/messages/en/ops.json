@@ -140,6 +140,7 @@
     "clock_wrong": "the clock of the panel or of the source is off",
     "node_refused": "a node refused the bundle",
     "tree_missing": "the bundles directory is not the one the panel expects; check the mount, or create its .tree file by hand if the data was lost",
+    "no_source": "no source is switched on, so nothing was fetched",
     "unknown": "something went wrong"
   },
   "acmeError": {
@@ -155,7 +156,8 @@
     "caa_missing": "the CAA records of the host are gone",
     "nodes_not_ready": "a name-server node has not answered the challenge",
     "acme_not_ready": "the account at the authority is not ready",
-    "acme_account_lost": "the account at the authority was lost"
+    "acme_account_lost": "the account at the authority was lost",
+    "intake_key_missing": "the key that seals this certificate is not mounted at the worker"
   },
   "alerts": {
     "region": "Open alerts",
@@ -201,7 +203,7 @@
       },
       "cert_renew_failed": {
         "title": "Renewing the {name} certificate keeps failing",
-        "text": "A day of failures. The certificate in use serves until it ends. The order is on the Certificates page."
+        "text": "A day of failures, or a new certificate that was due again at once (then check the server's clock). The certificate in use serves until it ends. The orders are on the Certificates page."
       },
       "cert_expiring": {
         "title": "The {name} certificate ends soon",
@@ -209,7 +211,7 @@
       },
       "cert_critical": {
         "title": "The {name} certificate is about to end",
-        "text": "A sixth of its life is left. After it ends the zone falls back to its private CA."
+        "text": "A sixth of its life is left, or no certificate covers the name. Without one it falls back to its private CA."
       },
       "cert_revoke_pending": {
         "title": "The revocation of {name} is not finished",
@@ -450,6 +452,7 @@
       "wildcard": "zone",
       "wildcard_prev": "previous zone",
       "panel": "panel host",
+      "claim": "claim page host",
       "admin": "admin host"
     },
     "state": {
@@ -644,10 +647,12 @@
       "needsAccount": "The records appear once the Let's Encrypt account is ready.",
       "caaTitle": "Step 1: the CAA records",
       "caaText": "Add exactly these two records for the host in the parent zone, which no node serves, and no other CAA record. They bind the host to the account of this panel.",
+      "caaTextBoth": "Add exactly these two records for each of the hosts above in the parent zone, which no node serves, and no other CAA record. They bind the hosts to the account of this panel.",
       "caaSeen": "Seen {when}",
       "caaNotSeen": "Not seen yet. The panel looks every five minutes.",
       "cnameTitle": "Step 2: the CNAME record",
       "cnameText": "Only now: point the challenge name at the zone, so the nodes can answer it.",
+      "cnameTextBoth": "Only now: point the challenge name of each host at the zone, so the nodes can answer it.",
       "copyRecord": "Copy the record"
     }
   }

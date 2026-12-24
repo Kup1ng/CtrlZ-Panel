@@ -1,7 +1,6 @@
 "use client";
 
 import type {AnalyticsLogRow} from "@ctrlz/api-client/hooks/analyticsLogs.ts";
-import type {DomainTestResult} from "@ctrlz/api-client/hooks/domainTests.ts";
 import {endpointDetailQuery} from "@ctrlz/api-client/hooks/endpoints.ts";
 import {Alert, Button} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
@@ -10,9 +9,10 @@ import {useId, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {useErrorText} from "../../feedback/errorText.ts";
+import {locationTrouble, shownAction} from "../domaintest/domainTestModel.ts";
 import {DomainTestOutput} from "../domaintest/DomainTestOutput.tsx";
 import {useDomainTestRun} from "../domaintest/useDomainTestRun.ts";
-import {actionOf, isTestableType} from "./logModel.ts";
+import {actionOf, isTestableType, type RowAction} from "./logModel.ts";
 
 // More Info's "Test now" (spec p5-analytics 8.7 and 10): it runs Domain Test on the row's name, type and Endpoint, through the same run and the
 // same output as the Domain Test page (`useDomainTestRun`, `DomainTestOutput`), and shows today's decision beside the one that was logged, with
@@ -21,13 +21,21 @@ import {actionOf, isTestableType} from "./logModel.ts";
 // A row that is not A or AAAA is disabled for good with the words of `test_types`, and so is a row whose Endpoint is gone, since the test needs
 // an Endpoint to run on. The Endpoint is read when the button is pressed, because the test needs its profiles to word the reason.
 
-function Side({title, action, stage, configSeq, catalogVersion, testId}: {title: string; action: DomainTestResult["action"]; stage: string; configSeq: number; catalogVersion: number; testId: string}) {
+// `down`: today's answer is a Redirect whose location is down, which is not the working Redirect its action reads as.
+function Side({title, action, down = false, stage, configSeq, catalogVersion, testId}: {title: string; action: RowAction; down?: boolean; stage: string; configSeq: number; catalogVersion: number; testId: string}) {
   const t = useTranslations("analytics");
   return (
     <section className="bg-surface-secondary flex min-w-0 flex-col gap-1.5 rounded-(--radius-box) p-3" aria-label={title} data-testid={testId}>
       <h3 className="text-muted text-xs font-medium">{title}</h3>
       <p className="text-sm font-medium">
-        {t(`log.action.${action}`)} <span className="text-muted font-normal">·</span> {t(`log.stage.${(stage || "none") as "rule"}`)}
+        {down ? t("domainTest.result.down.title") : t(`log.action.${action}`)}
+        {/* A cut was decided by no stage of a profile: the node records it under Default, which would read as the profile's doing. */}
+        {action === "cut" ? null : (
+          <>
+            {" "}
+            <span className="text-muted font-normal">·</span> {t(`log.stage.${(stage || "none") as "rule"}`)}
+          </>
+        )}
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
         <dt className="text-muted">{t("log.info.configSeq")}</dt>
@@ -77,7 +85,7 @@ export function TestNowButton({row}: {row: AnalyticsLogRow}) {
 
   // While a new run is starting (waiting includes the POST) the old run's answer must not stay beside the wait card.
   const result = !runner.waiting && runner.test.data?.state === "done" ? runner.test.data.result : undefined;
-  const changed = result !== undefined && (result.action !== actionOf(row) || result.stage !== (row.decision_stage || "none"));
+  const changed = result !== undefined && (shownAction(result) !== actionOf(row) || result.stage !== (row.decision_stage || "none"));
 
   return (
     <div className="flex flex-col gap-3" data-testid="test-now">
@@ -103,7 +111,7 @@ export function TestNowButton({row}: {row: AnalyticsLogRow}) {
             <>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="test-now-compare">
                 <Side testId="test-now-then" title={t("log.info.testNowThen")} action={actionOf(row)} stage={row.decision_stage} configSeq={row.config_seq} catalogVersion={row.catalog_version} />
-                <Side testId="test-now-now" title={t("log.info.testNowNow")} action={result.action} stage={result.stage} configSeq={result.config_seq} catalogVersion={result.catalog_version} />
+                <Side testId="test-now-now" title={t("log.info.testNowNow")} action={shownAction(result)} down={locationTrouble(result) === "down"} stage={result.stage} configSeq={result.config_seq} catalogVersion={result.catalog_version} />
               </div>
               {changed ? (
                 <p className="text-sm font-medium" role="status" data-testid="test-now-changed">

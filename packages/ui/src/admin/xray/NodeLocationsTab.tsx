@@ -22,14 +22,15 @@ import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {StateChip} from "./xrayFields.tsx";
 import {XRAY_CONFIG_DIALOG, XrayConfigDialog} from "./XrayConfigDialog.tsx";
 import {XRAY_IMPORT_DIALOG, XrayImportDialog} from "./XrayImportDialog.tsx";
-import {draftOfLocation, groupByCountry, locationKeyOf, PRIORITY_MAX, placeName, removalImpact, stateKeyOf, type CountryGroup} from "./xrayParts.ts";
+import {draftOfLocation, groupByCountry, locationKeyOf, PRIORITY_MAX, placeName, removalImpact, stateKeyOf, takenNotices, type CountryGroup} from "./xrayParts.ts";
 
 // p4b-proxy 14.1, "Node, Locations" (`/nodes/[id]?tab=locations`): the exits of one node by country with their flag, city, tag, priority,
 // state (applied, refused with its error, last good, pending), health and latency; paste or add, edit, copy to another node, the switch and
 // the priority (both without the fragment, so neither asks the node for a credential), and delete. States: loading, empty with the next step,
 // error with a retry, and stale (the node has not reported: the last values with their time). No row holds a fragment. A delete or a switch
 // that would empty a location the pair still uses asks first, with the number of profiles that target it (13.1; the count comes with
-// `GET /locations`, which holds no tenant data), and the answer's `location_removed` is shown after it as before.
+// `GET /locations`, which holds no tenant data), and so does one that takes away a location the node's own resolver goes out through. The
+// answer's `location_removed` and `resolver_uses_location` are shown after the change.
 
 export function NodeLocationsTab({node}: {node: NodeView}) {
   const t = useTranslations("nodes");
@@ -166,8 +167,9 @@ function ConfigRow({c, node, locations}: {c: XrayConfigView; node: NodeView; loc
   async function change(patch: {enabled?: boolean; priority?: number}) {
     try {
       const out = await send(() => update.mutateAsync(quickBody(c, patch)));
-      if (out.location_removed) toast.warning(t("xray.locations.toast.locationRemoved"));
-      else toast.success(t("xray.locations.toast.changed"));
+      const notices = takenNotices(out);
+      for (const key of notices) toast.warning(t(`xray.locations.toast.${key}`));
+      if (notices.length === 0) toast.success(t("xray.locations.toast.changed"));
     } catch {
       // A refused call is said by the shared handler (a fresh code, a session that ended) or by the toast of the client; the row keeps its old value.
     }
@@ -227,7 +229,7 @@ function ConfigRow({c, node, locations}: {c: XrayConfigView; node: NodeView; loc
         )}
       </td>
       <td className="py-2 pe-3">
-        <Switch aria-label={t("xray.locations.actions.switchLabel", {tag: c.tag})} isSelected={c.enabled} isDisabled={pending || revoked} onChange={(enabled) => (!enabled && impact.empties ? setConfirm("off") : void change({enabled}))}>
+        <Switch aria-label={t("xray.locations.actions.switchLabel", {tag: c.tag})} isSelected={c.enabled} isDisabled={pending || revoked} onChange={(enabled) => (!enabled && (impact.empties || impact.resolver) ? setConfirm("off") : void change({enabled}))}>
           <Switch.Content>
             <Switch.Control>
               <Switch.Thumb />
@@ -248,8 +250,8 @@ function ConfigRow({c, node, locations}: {c: XrayConfigView; node: NodeView; loc
           </Button>
         </div>
         {confirm === "copy" ? <CopyDialog c={c} from={node} onClose={() => setConfirm(null)} /> : null}
-        {confirm === "delete" ? <DeleteDialog c={c} profiles={impact.empties ? impact.profiles : undefined} onClose={() => setConfirm(null)} /> : null}
-        {confirm === "off" ? <SwitchOffDialog c={c} profiles={impact.profiles} onClose={() => setConfirm(null)} /> : null}
+        {confirm === "delete" ? <DeleteDialog c={c} profiles={impact.empties ? impact.profiles : undefined} resolver={impact.resolver} onClose={() => setConfirm(null)} /> : null}
+        {confirm === "off" ? <SwitchOffDialog c={c} profiles={impact.empties ? impact.profiles : undefined} resolver={impact.resolver} onClose={() => setConfirm(null)} /> : null}
       </td>
     </tr>
   );
@@ -265,8 +267,18 @@ function RemovalWarning({profiles}: {profiles: number}) {
   );
 }
 
-/** Turning off the last exit of a location the pair uses: asked first, with the number of profiles that target it. */
-function SwitchOffDialog({c, profiles, onClose}: {c: XrayConfigView; profiles: number; onClose: () => void}) {
+/** The warning of a change that takes away a location the node's own resolver goes out through (p4b-proxy 8.3, 13.1). */
+function ResolverWarning() {
+  const t = useTranslations("nodes");
+  return (
+    <p className="border-warning rounded-(--radius-box) border p-3 text-sm" role="note" data-testid="xray-resolver-warning">
+      {t("xray.removal.resolver")}
+    </p>
+  );
+}
+
+/** Turning off the last exit of a location that the pair or the node's resolver uses: asked first. `profiles` is given when the pair loses it. */
+function SwitchOffDialog({c, profiles, resolver, onClose}: {c: XrayConfigView; profiles: number | undefined; resolver: boolean; onClose: () => void}) {
   const t = useTranslations("nodes");
   const update = useUpdateXrayConfig();
   return (
@@ -280,16 +292,18 @@ function SwitchOffDialog({c, profiles, onClose}: {c: XrayConfigView; profiles: n
       testId="xray-switch-off-confirm"
       run={async () => {
         const out = await update.mutateAsync(quickBody(c, {enabled: false}));
-        if (out.location_removed) toast.warning(t("xray.locations.toast.locationRemoved"));
-        else toast.success(t("xray.locations.toast.changed"));
+        const notices = takenNotices(out);
+        for (const key of notices) toast.warning(t(`xray.locations.toast.${key}`));
+        if (notices.length === 0) toast.success(t("xray.locations.toast.changed"));
       }}
     >
-      <RemovalWarning profiles={profiles} />
+      {profiles !== undefined ? <RemovalWarning profiles={profiles} /> : null}
+      {resolver ? <ResolverWarning /> : null}
     </ActionDialog>
   );
 }
 
-function DeleteDialog({c, profiles, onClose}: {c: XrayConfigView; profiles: number | undefined; onClose: () => void}) {
+function DeleteDialog({c, profiles, resolver, onClose}: {c: XrayConfigView; profiles: number | undefined; resolver: boolean; onClose: () => void}) {
   const t = useTranslations("nodes");
   const del = useDeleteXrayConfig();
   return (
@@ -303,12 +317,14 @@ function DeleteDialog({c, profiles, onClose}: {c: XrayConfigView; profiles: numb
       testId="xray-delete-confirm"
       run={async () => {
         const out = await del.mutateAsync(c.id);
-        if (out.location_removed) toast.warning(t("xray.locations.toast.locationRemoved"));
-        else toast.success(t("xray.locations.toast.deleted"));
+        const notices = takenNotices(out);
+        for (const key of notices) toast.warning(t(`xray.locations.toast.${key}`));
+        if (notices.length === 0) toast.success(t("xray.locations.toast.deleted"));
       }}
     >
       <p className="text-sm">{t("xray.delete.text")}</p>
       {profiles !== undefined ? <RemovalWarning profiles={profiles} /> : null}
+      {resolver ? <ResolverWarning /> : null}
     </ActionDialog>
   );
 }

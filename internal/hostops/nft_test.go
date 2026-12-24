@@ -17,7 +17,7 @@ func addrs(ss ...string) []netip.Addr {
 	return out
 }
 
-// shapes are the inputs S6 renders: no node file, empty sets, the caps, enrol_open, uplink6 none, router6 and gateway6 on a host
+// shapes are the inputs S6 renders: no node file, empty sets, the caps, uplink6 none, router6 and gateway6 on a host
 // with two outside interfaces, and a host bridge br-lan that exists.
 func shapes() map[string]RenderInput {
 	router := HostFile{
@@ -40,7 +40,6 @@ func shapes() map[string]RenderInput {
 	m := map[string]RenderInput{
 		"no node file": {},
 		"full":         withHost(nodeSets, router),
-		"enrol open":   withEnrol(withHost(nodeSets, router)),
 		"uplink6 none": withHost(nodeSets, none),
 		"gateway6":     withHost(nodeSets, gw),
 		"host bridge":  {DockerIfs: []string{"docker0", "br-0123456789ab", "br-lan"}, Host: router},
@@ -60,7 +59,6 @@ func wordRe(w string) *regexp.Regexp {
 }
 
 func withHost(in RenderInput, h HostFile) RenderInput { in.Host = h; return in }
-func withEnrol(in RenderInput) RenderInput            { in.EnrolOpen = true; return in }
 
 type rule struct{ chain, text string }
 
@@ -215,15 +213,27 @@ func TestRouterAdvertisementAndDHCPv6OnlyOnUplink6(t *testing.T) {
 	}
 }
 
-func TestRefusedOrStaleNodeFileOpens9443ToNoAddress(t *testing.T) {
-	text := Render(RenderInput{Host: shapes()["full"].Host})
-	for _, r := range rules(t, text) {
-		if strings.Contains(r.text, "tcp dport 9443") && !strings.Contains(r.text, "@src9443_") {
-			t.Errorf("9443 is open without a source set: %s", r.text)
+// Port 9443 is never open to every address (owner decision 9): in every render, each accept of it names one of the two
+// source sets, so a host outside them, and every host when the sets are empty, is dropped.
+//
+// Mutation it catches: the rule that opened 9443 while an enrolment had no address, in either chain.
+func TestNoRenderOpens9443ToEveryAddress(t *testing.T) {
+	all := shapes()
+	all["no sets"] = RenderInput{Host: shapes()["full"].Host}
+	for name, in := range all {
+		accepts := 0
+		for _, r := range rules(t, Render(in)) {
+			if !strings.Contains(r.text, "9443") {
+				continue
+			}
+			accepts++
+			if !strings.Contains(r.text, "ip saddr @src9443_4 ") && !strings.Contains(r.text, "ip6 saddr @src9443_6 ") {
+				t.Errorf("%s: 9443 without a source set: %s", name, r.text)
+			}
 		}
-	}
-	if !strings.Contains(Render(shapes()["enrol open"]), "iifname != @docker_ifs tcp dport 9443 accept") {
-		t.Error("enrol_open does not open 9443")
+		if accepts == 0 {
+			t.Errorf("%s: no rule of 9443 was read", name)
+		}
 	}
 }
 

@@ -19,10 +19,11 @@ import (
 // What a page may say that is not ours: the flags of the tools it calls (docker). A flag of a command that is not built yet is still defined in the
 // code (it answers exit 3), so the pages may name it as "not yet available" and this test still holds them to the name.
 
-// otherToolFlags are the flags the pages give to programs that are not ours: `docker run` in the compromise and key rotation pages.
+// otherToolFlags are the flags the pages give to programs that are not ours: `docker run` in the compromise and key rotation pages,
+// and curl's --connect-to in the page that adds a node.
 func isOtherToolFlag(name string) bool {
 	switch name {
-	case "pull", "network", "read-only", "cap-drop":
+	case "pull", "network", "read-only", "cap-drop", "connect-to", "update": // docker's, curl's, and `cp --update=none` of the restore guide
 		return true
 	}
 	return false

@@ -35,6 +35,10 @@ func (e *Env) LoadChecks() Checks {
 
 // UpdateChecks changes the file under the catalog lock, so the `wal` run and the nightly run do not write over each other.
 func (e *Env) UpdateChecks(ctx context.Context, change func(*Checks)) error {
+	// The directory first: the lock file lives in it, and a run before `backup init` is the first to need either.
+	if err := os.MkdirAll(e.Paths.Ops, 0o700); err != nil {
+		return err
+	}
 	release, err := e.Lock.Lock(ctx)
 	if err != nil {
 		return err
@@ -44,9 +48,6 @@ func (e *Env) UpdateChecks(ctx context.Context, change func(*Checks)) error {
 	change(&c)
 	b, err := json.Marshal(c)
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(e.Paths.Ops, 0o700); err != nil {
 		return err
 	}
 	return writeFileAtomic(e.checksPath(), append(b, '\n'), 0o600)

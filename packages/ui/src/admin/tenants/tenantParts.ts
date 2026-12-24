@@ -123,6 +123,7 @@ export const KNOWN_EVENTS = [
   "endpoint.hold",
   "claim.lift",
   "claim.admin_add",
+  "claim.admin_delete",
   "claim.suspend",
 ] as const;
 

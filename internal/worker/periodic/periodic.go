@@ -47,12 +47,13 @@ const (
 	JobErasures    Job = "erasure_sweep"
 	JobOpsRuns     Job = "ops_runs_sweep"
 	JobCleanup     Job = "cleanup"
+	JobBlockRoots  Job = "block_roots"
 )
 
 // Valid reports membership.
 func (j Job) Valid() bool {
 	switch j {
-	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep, JobAnalytics, JobFeedback, JobErasures, JobOpsRuns, JobCleanup:
+	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep, JobAnalytics, JobFeedback, JobErasures, JobOpsRuns, JobCleanup, JobBlockRoots:
 		return true
 	}
 	return false
@@ -204,6 +205,7 @@ func (r *Runner) specs() []spec {
 		{job: JobCounters, every: 10 * time.Minute, budget: time.Hour, daily: true, run: r.FreeCounters},
 		{job: JobHorizon, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.Horizon},
 		{job: JobBlockSweep, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.BlockSweep},
+		{job: JobBlockRoots, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.BlockRoots},
 		{job: JobAnalytics, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.AnalyticsSweep},
 		{job: JobFeedback, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.FeedbackSweep},
 		{job: JobErasures, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.ErasureSweep},

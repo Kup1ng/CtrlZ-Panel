@@ -2,9 +2,11 @@ package adminapi
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -681,39 +683,44 @@ func TestAuditAndAlerts(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	r.env.Exec(t, `DELETE FROM ctrlz.alerts`)
-	// Three open and two resolved alerts, so a page boundary falls between the groups.
-	for i := 0; i < 3; i++ {
-		r.env.Exec(t, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', 'test_open', jsonb_build_object('key', $1::text))`, uuid.NewString())
+	// Open alerts of every severity and two resolved ones, with ids in an order that a list by id gets wrong: the critical one is
+	// the oldest. Pages of two put a boundary inside a severity, between two severities and between the groups.
+	// Mutations: order open alerts by id alone (the critical one leaves the first page); drop the severity from the cursor's
+	// condition (rows repeat or go missing); rank the resolved rows by severity too (the older critical one moves before the newer info).
+	alertID := func(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }
+	for i, sev := range []string{"critical", "warning", "warning", "warning", "info"} {
+		r.env.Exec(t, `INSERT INTO ctrlz.alerts (id, severity, kind, params) VALUES ($1, $2, 'test_open', jsonb_build_object('key', $3::text))`,
+			alertID(i+1), sev, alertID(i+1))
 	}
-	for i := 0; i < 2; i++ {
-		r.env.Exec(t, `INSERT INTO ctrlz.alerts (severity, kind, params, resolved_at) VALUES ('info', 'test_done', '{}', now())`)
+	for i, sev := range []string{"critical", "info"} {
+		r.env.Exec(t, `INSERT INTO ctrlz.alerts (id, severity, kind, params, resolved_at) VALUES ($1, $2, 'test_done', '{}', now())`,
+			alertID(i+6), sev)
 	}
 	var order []string
 	cursor := ""
-	for pages := 0; pages < 6; pages++ {
+	for pages := 0; pages < 8; pages++ {
 		path := "/alerts?limit=2"
 		if cursor != "" {
 			path += "&cursor=" + cursor
 		}
 		var p struct {
 			Items []struct {
-				ID         string  `json:"id"`
-				Kind       string  `json:"kind"`
-				ResolvedAt *string `json:"resolved_at"`
+				ID string `json:"id"`
 			} `json:"items"`
 			Next *string `json:"next_cursor"`
 		}
 		b.get(path).want(200, "").json(&p)
 		for _, it := range p.Items {
-			order = append(order, it.Kind)
+			order = append(order, it.ID)
 		}
 		if p.Next == nil {
 			break
 		}
 		cursor = *p.Next
 	}
-	if strings.Join(order, ",") != "test_open,test_open,test_open,test_done,test_done" {
-		t.Fatalf("alerts paged in the order %v", order)
+	want := []string{alertID(1), alertID(4), alertID(3), alertID(2), alertID(5), alertID(7), alertID(6)}
+	if !slices.Equal(order, want) {
+		t.Fatalf("alerts paged in the order %v, want %v", order, want)
 	}
 	var first struct {
 		Items []struct {

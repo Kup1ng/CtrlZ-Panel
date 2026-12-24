@@ -52,10 +52,10 @@ var (
 //     A private bind address that differs is not there for being the bind address, since another machine may hold it on the panel's
 //     networks; it is there when `Enroll` came from it, as panel_source_ip (PanelSource).
 //   - Sources9443: Nodes, the bound_ip of each issued enrolment, the Enroll source of each enrolment in pending_approval, or approved with a
-//     live node and no certificate yet.
+//     live node and no certificate yet. Nothing opens 9443 to every address (owner decision 9): an issued enrolment with no
+//     bound_ip, which only a panel of the release before could make, adds nothing.
 //   - No proxy address: a panel_source_ip or an enrolment source that is the proxy bind or advertised address of any node row is left out
 //     (ErrProxySource). It is judged here and not only at confirmation, because a proxy address can be set or changed afterwards.
-//   - EnrolOpen: an issued enrolment has no bound_ip, so the install command may fetch node.sh from any address.
 //   - Probes: dns_advertised_ip of each live node; RoleProbes: free_advertised_ip of each live node that has one. Both only when public (lab:
 //     any), because a probe address that is not public would turn the hub's accept toward a container or a private network.
 //
@@ -93,20 +93,16 @@ func Build(nodes []Node, enrols []Enrolment, now time.Time, lab bool) (File, err
 		}
 	}
 	srcSet.merge(nodeSet)
-	open := false
 	for _, e := range enrols {
 		switch {
 		case e.State == "issued":
-			if e.BoundIP.IsValid() {
-				source(&srcSet, e.BoundIP)
-			} else {
-				open = true
-			}
+			// The invalid address of a row without bound_ip is dropped by the set.
+			source(&srcSet, e.BoundIP)
 		case e.State == "pending_approval", e.State == "approved" && e.NodeLive && !e.HasCertificate:
 			source(&srcSet, e.EnrollSource)
 		}
 	}
-	f := File{Nodes: nodeSet.strings(), Sources9443: srcSet.strings(), Probes: probeSet.strings(), RoleProbes: roleSet.strings(), EnrolOpen: open,
+	f := File{Nodes: nodeSet.strings(), Sources9443: srcSet.strings(), Probes: probeSet.strings(), RoleProbes: roleSet.strings(),
 		WrittenAt: now.UTC()}
 	for _, s := range [][]string{f.Nodes, f.Probes, f.RoleProbes} {
 		if len(s) > MaxAddrs {
@@ -125,16 +121,18 @@ func Build(nodes []Node, enrols []Enrolment, now time.Time, lab bool) (File, err
 }
 
 // PanelSource is the one rule of nodes.panel_source_ip when a node is confirmed (p6-ops 9.5): from is the source address
-// `Enroll` saw, which the admin saw on the record, and it is kept only when it is a private path to the panel. So it is
-// dropped when it is the node's advertised DNS address (the sets hold that by their own rule), when its class is `public` (a
-// public source may be a NAT that many hosts share), and when it is a proxy address of any node (a proxy address is in no
-// set). The private DNS bind address of a node behind 1:1 NAT is kept like any other private source: Build does not add a
-// private bind address of its own, so dropping it here would cut off, once its certificate is issued, a node that shares a
-// private network with the panel. The invalid address means "none". A form the column or the reader would refuse is dropped
-// too, so an odd source never fails a confirmation.
-func PanelSource(from, dnsAdv netip.Addr, proxies []netip.Addr) netip.Addr {
+// `Enroll` saw, which the admin saw on the record, and bound the bound_ip the admin wrote for this enrolment. It is kept
+// when it is a private path to the panel, or when it is the address the admin wrote: a public source may be a NAT that many
+// hosts share, so the panel keeps one only on the admin's word, and without it a node that calls from a third public address
+// would be shut out once its certificate is issued. It is dropped when it is the node's advertised DNS address (the sets
+// hold that by their own rule) and when it is a proxy address of any node (a proxy address is in no set). The private DNS
+// bind address of a node behind 1:1 NAT is kept like any other private source: Build does not add a private bind address of
+// its own, so dropping it here would cut off a node that shares a private network with the panel. The invalid address means
+// "none". A form the column or the reader would refuse is dropped too, so an odd source never fails a confirmation.
+func PanelSource(from, dnsAdv, bound netip.Addr, proxies []netip.Addr) netip.Addr {
 	from = from.Unmap()
-	if !usable(from) || netclass.IsPublic(from) || netclass.EmbedsIPv4(from) || from == dnsAdv.Unmap() {
+	named := bound.IsValid() && from == bound.Unmap()
+	if !Usable(from) || (netclass.IsPublic(from) && !named) || netclass.EmbedsIPv4(from) || from == dnsAdv.Unmap() {
 		return netip.Addr{}
 	}
 	for _, p := range proxies {
@@ -145,8 +143,9 @@ func PanelSource(from, dnsAdv netip.Addr, proxies []netip.Addr) netip.Addr {
 	return from
 }
 
-// usable says the reader would accept a as a value: one unicast address with no zone and no IPv4-mapped form.
-func usable(a netip.Addr) bool {
+// Usable says the reader would accept a as a value: one unicast address with no zone and no IPv4-mapped form. The route
+// that takes a source address from the admin asks the same question, so it cannot accept one the firewall would drop.
+func Usable(a netip.Addr) bool {
 	return a.IsValid() && a.Zone() == "" && !a.Is4In6() &&
 		a.IsGlobalUnicast() && !a.IsLoopback() && !a.IsLinkLocalUnicast() && !a.IsUnspecified() && !a.IsMulticast()
 }
@@ -156,7 +155,7 @@ func usable(a netip.Addr) bool {
 type addrSet map[netip.Addr]struct{}
 
 func (s *addrSet) add(a netip.Addr) {
-	if !usable(a) {
+	if !Usable(a) {
 		return
 	}
 	if *s == nil {

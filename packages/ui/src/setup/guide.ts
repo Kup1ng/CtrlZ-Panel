@@ -20,9 +20,34 @@ export type GuideStep = {
   link?: "ips";
   /** The last step: the verification of spec p3 8.4 sits under it. */
   verify?: boolean;
+  /** The wizard shows the step only while the view says so. The documentation page shows every step, so the text says its condition too. */
+  when?: "private_root";
 };
 export type GuideVersion = {id: string; name: string; steps: GuideStep[]};
-export type Guide = {versions: GuideVersion[]};
+/** A line of what the script changes, and the files it is about. A path is drawn apart from the sentence, left to right. */
+export type ScriptChange = {text: string; files?: string[]};
+
+/**
+ * The words of the Linux script's Automatic Setup (p6-ops 9.9, T-367), in content/<language>/linux.json beside its manual steps. No command,
+ * address or hash is in them: linuxScript.ts builds those, so both languages show the same ones.
+ */
+export type ScriptText = {
+  intro: string;
+  protocol: string;
+  dotHint: string;
+  dohHint: string;
+  download: {title: string; label: string; text: string; certificate: string; link: string};
+  run: {title: string; label: string; text: string; privateCa: string; publicCa: string};
+  code: {title: string; text: string; secretDot: string; secretDoh: string; show: string; hide: string};
+  changes: {title: string; items: ScriptChange[]; doh: ScriptChange; trustCa: ScriptChange; note: string};
+  status: {title: string; statusLabel: string; statusText: string; removeLabel: string; removeText: string};
+};
+
+export type Guide = {versions: GuideVersion[]; script?: ScriptText};
+
+/** The steps of a version that apply to this view: the trust of a root certificate is asked of nobody whose profile installs none. */
+export const stepsFor = (version: GuideVersion, view: ResolverView): GuideStep[] =>
+  version.steps.filter((step) => step.when !== "private_root" || view.private_root === true);
 
 /** The text of a value, or `undefined` when the view does not have it (not ready). */
 export function valueOf(view: ResolverView, key: ValueKey): string | undefined {

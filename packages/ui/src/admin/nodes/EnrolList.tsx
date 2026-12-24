@@ -17,11 +17,13 @@ import {stripDialogParam} from "../shared/dialogUrl.ts";
 import {gridOf, restoreFocusLater} from "../shared/restoreFocus.ts";
 import {ActionDialog} from "./ActionDialog.tsx";
 import {ConfirmNodeDialog} from "./ConfirmNodeDialog.tsx";
-import {enrollmentOpen} from "./nodeParts.ts";
+import {EnrolSourceDialog, openSourceDialog} from "./EnrolSourceDialog.tsx";
+import {awaitingHost, enrollmentOpen} from "./nodeParts.ts";
 
 // T-340. The enrolments, newest first. A host that has called in waits for its fingerprint to be compared; one that has not is still an
 // install command that works until its time. Compare and confirm opens `?dialog=confirmNode&enrollmentId=<id>` (one history entry for the
 // two parameters, so Back closes it); Reject spends the token. A confirmed enrolment links to its node, which waits for approval.
+// A command that still waits for its host says which one address port 9443 is open for, and lets it be changed (p4-nodes 4.2a).
 
 const STATE_LOOK: Record<NodeEnrollmentState, {color: "default" | "accent" | "success" | "warning" | "danger"; icon: "info" | "warning" | "check" | "close"}> = {
   issued: {color: "default", icon: "info"},
@@ -41,7 +43,7 @@ export function EnrolList() {
   const [rejecting, setRejecting] = useState<NodeEnrollmentRow | null>(null);
   const reject = useRejectEnrollment();
 
-  function closeConfirm() {
+  function closeDialog() {
     const pushed = wasPushed("dialog");
     dialog.close();
     // A tab that arrived on the link has no entry to go back to: both parameters are taken out of the address.
@@ -85,6 +87,17 @@ export function EnrolList() {
                 {e.enrolled_at ? <span>{t("enrol.list.called", {when: format.dateTime(e.enrolled_at)})}</span> : null}
                 {e.enrolled_from ? <span>{t.rich("enrol.list.from", {ip: e.enrolled_from, tech: (chunks) => <Tech>{chunks}</Tech>})}</span> : null}
                 {enrollmentOpen(e.state, e.expires_at) ? <span className="text-muted">{t("enrol.list.expires", {when: format.dateTime(e.expires_at)})}</span> : null}
+                {awaitingHost(e) ? (
+                  <span className="[overflow-wrap:anywhere]" data-testid={`port-${e.id}`}>
+                    {e.bound_ip ? t.rich("enrol.list.portOpen", {ip: e.bound_ip, tech: (chunks) => <Tech>{chunks}</Tech>}) : t("enrol.list.portClosed")}
+                  </span>
+                ) : null}
+                {awaitingHost(e) && e.refused_from ? (
+                  <span className="flex items-start gap-1 font-medium [overflow-wrap:anywhere]">
+                    <Icon name="warning" className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{t.rich("enrol.list.refused", {ip: e.refused_from, tech: (chunks) => <Tech>{chunks}</Tech>})}</span>
+                  </span>
+                ) : null}
               </div>
             </div>
           );
@@ -125,7 +138,13 @@ export function EnrolList() {
                   {t("enrol.list.compare")}
                 </PrimaryButton>
               ) : null}
-              {e.state === "pending_approval" || (e.state === "issued" && enrollmentOpen(e.state, e.expires_at)) ? (
+              {awaitingHost(e) ? (
+                <Button size="sm" variant="secondary" aria-label={t("enrol.list.changeRow", {when: format.dateTime(e.created_at)})} onPress={() => openSourceDialog(e.id)} data-testid={`source-${e.id}`}>
+                  <Icon name="edit" className="size-4" />
+                  {t("enrol.list.change")}
+                </Button>
+              ) : null}
+              {e.state === "pending_approval" || awaitingHost(e) ? (
                 <Button size="sm" variant="danger-soft" aria-label={t("enrol.list.rejectRow", {host})} onPress={() => setRejecting(e)} data-testid={`reject-${e.id}`}>
                   <Icon name="close" className="size-4" />
                   {t("enrol.list.reject")}
@@ -161,7 +180,8 @@ export function EnrolList() {
         minWidth="min-w-[44rem]"
         empty={{icon: "nodes", title: t("enrol.list.empty.title"), description: t("enrol.list.empty.text")}}
       />
-      <ConfirmNodeDialog dialog={dialog} enrollmentId={idParam.value} onClose={closeConfirm} />
+      <ConfirmNodeDialog dialog={dialog} enrollmentId={idParam.value} onClose={closeDialog} />
+      <EnrolSourceDialog dialog={dialog} enrollmentId={idParam.value} onClose={closeDialog} />
       <ActionDialog
         open={rejecting !== null}
         onClose={() => {

@@ -413,11 +413,48 @@ func TestBackupHoldsNoIdentity(t *testing.T) {
 				return nil
 			}
 			rel, _ := filepath.Rel(root, path)
-			if p := backupIdentityProblems(string(b)); p != "" {
+			if p := backupIdentityProblemsOf(filepath.ToSlash(rel), string(b)); p != "" {
 				t.Errorf("%s: %s", filepath.ToSlash(rel), p)
 			}
 			return nil
 		})
+	}
+}
+
+// backupHarness is the one script that plays the owner's offline machine: the end-to-end restore makes a key pair of its own on a
+// throw-away CI runner and restores with it. It refuses to start anywhere else (backupHarnessGuard), so no server and no real identity
+// meets it; for that file, and only while it holds the guard, the two names it needs are not judged.
+const (
+	backupHarness      = "scripts/compose-restore-e2e.sh"
+	backupHarnessGuard = `[ "${CTRLZ_CI:-}" = 1 ] || fail "only on a CI runner`
+)
+
+func backupIdentityProblemsOf(rel, text string) string {
+	if rel == backupHarness && strings.Contains(text, backupHarnessGuard) {
+		text = strings.NewReplacer("identity-1.txt", "", "keygen --out-dir", "").Replace(text)
+	}
+	return backupIdentityProblems(text)
+}
+
+// The exception is one file with its guard, and two names: an identity itself is refused there too.
+//
+// Mutation: the exception by directory or by suffix, without the guard, or for the whole file.
+func TestTheBackupHarnessExceptionIsNarrow(t *testing.T) {
+	uses := "identity=$work/keys/identity-1.txt\nctrlz-host backup keygen --out-dir /out\n"
+	guarded := backupHarnessGuard + " (CTRLZ_CI=1)\"\n" + uses
+	if p := backupIdentityProblemsOf(backupHarness, guarded); p != "" {
+		t.Fatalf("the harness is refused: %s", p)
+	}
+	for name, got := range map[string]string{
+		"another script":        backupIdentityProblemsOf("scripts/host-backup.sh", guarded),
+		"a script below deploy": backupIdentityProblemsOf("deploy/compose-restore-e2e.sh", guarded),
+		"the harness unguarded": backupIdentityProblemsOf(backupHarness, uses),
+		"an identity itself":    backupIdentityProblemsOf(backupHarness, guarded+"AGE-SECRET-KEY-1\n"),
+		"another identity":      backupIdentityProblemsOf(backupHarness, guarded+"identity-0.txt\n"),
+	} {
+		if got == "" {
+			t.Errorf("%s is let through", name)
+		}
 	}
 }
 

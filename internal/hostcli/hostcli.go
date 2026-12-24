@@ -59,6 +59,8 @@ type Env struct {
 	LockPath    string
 	RestorePath string
 	LockWait    time.Duration
+	// TimerLockWait is how long a run a timer started (`backup run KIND --timer`) waits for the lock in place of LockWait (9.1, D31).
+	TimerLockWait time.Duration
 
 	// Recreate restarts the services that read the trust directory (hub, worker, admin) so they load the new root. It is a seam:
 	// the compose runner belongs to O10 (hostops), which gives it here; until then it is nil and `root install` says it did the
@@ -121,6 +123,9 @@ func (e Env) withDefaults() Env {
 	}
 	if e.LockWait == 0 {
 		e.LockWait = hostlock.TypedWait
+	}
+	if e.TimerLockWait == 0 {
+		e.TimerLockWait = hostlock.TimerWait
 	}
 	e.AllowLab = e.AllowLab || trust.Lab
 	return e
@@ -185,7 +190,7 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile small|standard] [--ntp a,b] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host admin reset-password|reset-totp|unlock --user NAME | admin sms pending|confirm PROVIDER --hint H --fingerprint F|discard PROVIDER")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|nightly | status | verify | init | recipients | keygen | pull")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|clickhouse|nightly | status | verify | init | recipients | keygen | pull")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse (restore alone lists the flags)")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE")

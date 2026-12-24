@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,12 @@ func TestEmbeddedRegistryKeepsK2(t *testing.T) {
 		if s.Format == FormatDomains && s.Match == "" {
 			t.Errorf("%s: no match", s.ID)
 		}
-		// Nothing is announced to the owner yet, so nothing may be fetched (17.7).
+		// `announced` in the shipped file is the switch of the product: a panel built from it fetches the source on its own schedule. The
+		// owner's yes of 2026-12-23 covers the real data run on GitHub Actions alone (Plan.md D167 item 12), whose pins live in
+		// scripts/catalog-r1-pins.yaml. Catches: those pins written here. When the owner allows servers to fetch, record it in Plan.md
+		// and change this check.
 		if s.Fetchable() {
-			t.Errorf("%s is fetchable before the owner was told", s.ID)
+			t.Errorf("%s is fetchable before the owner allowed servers to fetch it", s.ID)
 		}
 	}
 }
@@ -294,5 +298,52 @@ func TestDirIsOnePathElementAndUniquePerID(t *testing.T) {
 	under := Source{ID: "a__b"}
 	if under.Dir() == (&Source{ID: "a/_b"}).Dir() {
 		t.Error("an underscore id collides with a slash id")
+	}
+}
+
+// The two copies of a registry that differ from the file in what is announced. Catches: a copy that writes into the registry it was made
+// from (a panel's registry would gain the pins of one run), a cut that keeps its parent's old hash, a pin of something that is not
+// fetched, and a second hash taking the place of the first.
+func TestWithPinsAndUnannouncedAreCopies(t *testing.T) {
+	emb, err := LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := emb.Sources()
+	hash := strings.Repeat("ab", 32)
+	got, err := emb.WithPins(map[string]string{"geosite": hash}, "2026-12-23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"geosite", "geosite/category-ir"} {
+		if s, _ := got.Get(id); s.LicenceSHA256 != hash {
+			t.Errorf("%s: hash %q", id, s.LicenceSHA256)
+		}
+	}
+	if s, _ := got.Get("geosite"); !s.Fetchable() || s.Announced != "2026-12-23" {
+		t.Errorf("geosite: announced %q", s.Announced)
+	}
+	if !reflect.DeepEqual(before, emb.Sources()) {
+		t.Fatal("the registry the copy was made from changed")
+	}
+	bare := got.Unannounced()
+	for _, s := range bare.Sources() {
+		if s.Announced != "" || s.LicenceSHA256 != "" {
+			t.Errorf("%s: still announced %q or pinned", s.ID, s.Announced)
+		}
+	}
+	if s, _ := got.Get("geosite"); !s.Fetchable() {
+		t.Error("Unannounced changed the registry it was made from")
+	}
+	for name, pins := range map[string]map[string]string{
+		"a cut":        {"geosite/category-ir": hash},
+		"the base":     {"base": hash},
+		"no source":    {"nobody": hash},
+		"not a hash":   {"dbip": "abc"},
+		"another hash": {"geosite": strings.Repeat("cd", 32)},
+	} {
+		if _, err := got.WithPins(pins, "2026-12-23"); err == nil {
+			t.Errorf("%s was pinned", name)
+		}
 	}
 }

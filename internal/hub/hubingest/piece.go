@@ -50,7 +50,9 @@ type pieceBuilder struct {
 	foldCnt map[foldKey]*countRow
 	foldCat map[foldKey]*catRow
 	gaps    []gapReq
-	mapsAt  time.Time
+	// lost holds the buckets that lose has put into gaps, so that a piece of many refused rows asks for each once.
+	lost   map[lostBucket]struct{}
+	mapsAt time.Time
 	// pending is a record read and not yet judged, for each node; done marks a node with nothing left to read.
 	pending map[uuid.UUID]*hubwal.Record
 	done    map[uuid.UUID]bool
@@ -66,6 +68,25 @@ func newPiece(stream streamKind, mapsAt time.Time) *pieceBuilder {
 		foldCnt: map[foldKey]*countRow{}, foldCat: map[foldKey]*catRow{}, mapsAt: mapsAt,
 		pending: map[uuid.UUID]*hubwal.Record{}, done: map[uuid.UUID]bool{}, caps: newCapsDelta(), refused: map[string]uint64{},
 	}
+}
+
+type lostBucket struct {
+	node uuid.UUID
+	at   int64
+}
+
+// lose puts one bucket of a node into the piece's gaps, and says whether the piece did not hold it yet.
+func (p *pieceBuilder) lose(node uuid.UUID, bucket time.Time) bool {
+	k := lostBucket{node, bucket.Unix()}
+	if _, have := p.lost[k]; have {
+		return false
+	}
+	if p.lost == nil {
+		p.lost = map[lostBucket]struct{}{}
+	}
+	p.lost[k] = struct{}{}
+	p.gaps = append(p.gaps, gapReq{node: node, buckets: []time.Time{bucket}})
+	return true
 }
 
 func (p *pieceBuilder) block(t table, part string) *block {

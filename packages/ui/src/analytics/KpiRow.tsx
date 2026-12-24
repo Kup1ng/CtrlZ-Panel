@@ -77,8 +77,15 @@ export function KpiRow({tiles, isLoading = false}: {tiles?: readonly KpiTile[]; 
                     </span>
                   ) : null}
                 </div>
-                {/* The chip is the picture of the change; the sentence is for a reader that cannot see it. */}
-                <span className="sr-only">{said}</span>
+                {/* The chip is the picture of the change; the sentence is for a reader that cannot see it. With no earlier period there is no chip,
+                    and the sentence is shown, so a missing figure is not read as no change. */}
+                {tile.previous === null ? (
+                  <span className="text-muted text-xs" data-testid="kpi-incomplete">
+                    {t("kpi.change.incomplete")}
+                  </span>
+                ) : (
+                  <span className="sr-only">{said}</span>
+                )}
                 {change.kind === "none" ? null : (
                   <KPI.Trend aria-hidden trend={change.kind === "up" ? "up" : change.kind === "down" ? "down" : "neutral"}>
                     {percent}

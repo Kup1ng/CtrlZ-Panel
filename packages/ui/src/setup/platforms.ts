@@ -7,8 +7,11 @@ import type {GeneratorId} from "@ctrlz/api-client/hooks/setup.ts";
 export const PLATFORM_GROUPS = ["computer", "mobile", "browser", "tv", "router"] as const;
 export type PlatformGroup = (typeof PLATFORM_GROUPS)[number];
 
-/** What Automatic Setup does for a platform: a generator's text to copy, or the Apple profile builder. Absent when the platform has none. */
-export type Automatic = {kind: "generator"; generator: GeneratorId} | {kind: "apple"};
+/**
+ * What Automatic Setup does for a platform: a generator's text to copy, the Apple profile builder, or the Linux client script with its setup
+ * code (p6-ops 9.9). Absent when the platform has none.
+ */
+export type Automatic = {kind: "generator"; generator: GeneratorId} | {kind: "apple"} | {kind: "script"};
 
 export const PLATFORM_ID_LIST = ["windows", "mac", "linux", "ios", "android", "chrome", "firefox", "edge", "brave", "apple-tv", "android-tv", "fire-tv", "samsung-tv", "router"] as const;
 export type PlatformId = (typeof PLATFORM_ID_LIST)[number];
@@ -27,12 +30,13 @@ export type Platform = {
 
 const generator = (id: GeneratorId): Automatic => ({kind: "generator", generator: id});
 const apple: Automatic = {kind: "apple"};
+const script: Automatic = {kind: "script"};
 
 /** The fourteen platforms of T-243, in the order of the Plan. */
 export const PLATFORMS: readonly Platform[] = [
   {id: "windows", group: "computer", icon: "desktop", versions: ["11", "10"], automatic: {"11": generator("windows-doh"), "10": generator("address-list")}},
   {id: "mac", group: "computer", icon: "laptop", versions: ["13", "12"], automatic: {"13": apple, "12": apple}},
-  {id: "linux", group: "computer", icon: "terminal", versions: ["resolved"], automatic: {}},
+  {id: "linux", group: "computer", icon: "terminal", versions: ["resolved"], automatic: {resolved: script}},
   {id: "ios", group: "mobile", icon: "phone", versions: ["14"], automatic: {"14": apple}},
   {id: "android", group: "mobile", icon: "phone", versions: ["9"], automatic: {"9": generator("android-private-dns")}},
   {id: "chrome", group: "browser", icon: "browser", versions: ["browser"], automatic: {browser: generator("chromium-policy")}},

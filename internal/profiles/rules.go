@@ -10,6 +10,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/rules"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/storedrule"
 )
 
 // Rules and folders (spec 3.7, 6.3, 8.2).
@@ -191,6 +192,7 @@ func (w *wtx) insertRules(b ruleBatch) ([]uuid.UUID, error) {
 		}
 		return nil, &Error{Kind: KindConflict}
 	}
+	w.grown = append(w.grown, ids...)
 	return ids, nil
 }
 
@@ -337,11 +339,12 @@ func (e *Env) UpdateRule(tx store.Tx, profile, id uuid.UUID, in RulePatch) (stor
 		if np != nil {
 			p = *np
 		} else {
-			pp, perr := parse(nr.Key)
-			if perr != nil {
-				return store.RuleRow{}, perr // a stored key always parses; a defect if not
+			// Read as the compiler reads it: a key saved under an older suffix or IDNA table is still judged here.
+			sp, serr := storedrule.Pattern(nr.Key)
+			if serr != nil {
+				return store.RuleRow{}, serr // a stored key is canonical text; a defect if not
 			}
-			p = pp.p
+			p = sp
 		}
 		ir, err := w.iranian([]rules.Pattern{p})
 		if err != nil {
@@ -371,6 +374,10 @@ func (e *Env) UpdateRule(tx store.Tx, profile, id uuid.UUID, in RulePatch) (stor
 		return store.RuleRow{}, err
 	case !won.Yes():
 		return store.RuleRow{}, invalid(Field{"max_wildcards_per_profile", CodeExceeded})
+	}
+	// A switch on or a new pattern can put the rule into a suffix bucket that is full.
+	if patternSet || (nr.Enabled && !cur.Enabled) {
+		w.grown = append(w.grown, id)
 	}
 	if err := w.mark(); err != nil {
 		return store.RuleRow{}, err
@@ -574,9 +581,9 @@ func (w *wtx) inheritingIranian(folder uuid.UUID) (bool, error) {
 		}
 		ps := make([]rules.Pattern, 0, len(keys))
 		for _, k := range keys {
-			// A key the parser no longer takes (a grandfathered row) cannot be looked up, so it cannot be judged.
-			if p, perr := parse(k); perr == nil {
-				ps = append(ps, p.p)
+			// A key that is not canonical text cannot be looked up; the compiler refuses its profile, so no node acts on it.
+			if p, perr := storedrule.Pattern(k); perr == nil {
+				ps = append(ps, p)
 			}
 		}
 		ir, err := w.iranian(ps)

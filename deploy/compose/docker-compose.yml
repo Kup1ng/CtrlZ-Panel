@@ -223,7 +223,10 @@ services:
       - ./caddy/claim:/etc/caddy/claim:ro
       - caddy_data:/data
       - caddy_config:/config
-    mem_limit: ${MEM_CADDY:-256m}
+    # Not MEM_CADDY, the name of earlier releases. A host's env file is written once, at install, and neither an upgrade nor a restore
+    # rewrites its sizes, so a small-profile host from before kept 128m, which one connection passes (the Caddyfile at
+    # max_header_size). No old file holds MEM_EDGE, so such a host gets the default with no step of the operator's.
+    mem_limit: ${MEM_EDGE:-256m}
     # A fixed address on app: api and admin accept X-Forwarded-For from this one
     # peer only (CTRLZ_TRUSTED_PROXY), so a container that reaches them over app or
     # backend cannot write the header itself (review round 3, admin-r3-13).
@@ -344,7 +347,7 @@ services:
   # Tenant jobs, sweeps, River, and the policy compiler on its own pool with its
   # own credentials (spec section 13, item 1). It is the one Go service with a
   # route out, on the egress network: the SMS drivers dial their two fixed
-  # hosts (D23). ACME and update fetches arrive with the phases that need them.
+  # hosts (D23). The update fetches (p6-ops 6) and the certificate issuer (p6-ops 5) leave on the same network.
   worker:
     <<: *go-service
     command: ["worker"]
@@ -386,6 +389,14 @@ services:
       # The GeoIP files the worker writes (p6-catalog 10.1), the volume mounted below read-write; with it and the catalogue directory set the worker registers the geoip importer.
       CTRLZ_GEOIP_DIR: /srv/ctrlz/geoip
       CTRLZ_EGRESS_PROXY_FILE: /run/secrets/egress_proxy
+      # The certificate issuer (p6-ops 5.10): with acme_key the worker runs it, under lease `acme`, and seals each issued private key to the public half
+      # of the intake key of its kind. It asks no CA anything until the owner turns automatic issuing on and accepts the CA's terms. The two host names
+      # are the ones the api and the admin serve, for the panel and admin certificates while domain_settings names none.
+      CTRLZ_ACME_KEY_FILE: /run/secrets/acme_key
+      CTRLZ_WILDCARD_INTAKE_PUB_FILE: /run/secrets/wildcard_intake_pub
+      CTRLZ_WEB_INTAKE_PUB_FILE: /run/secrets/web_intake_pub
+      CTRLZ_PANEL_HOST: ${CTRLZ_PANEL_HOST:-panel.localhost}
+      CTRLZ_ADMIN_HOST: ${CTRLZ_ADMIN_HOST:-admin.localhost}
     # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4). The rest is P6's (p6-ops 3.3): acme_key (X25519, seals the
     # ACME account keys and EAB values) with its public half, catalog_key (Ed25519, signs the geoip and dnsroot manifests), egress_proxy (one line or
     # empty: the proxy of internal/fetch) and the public halves of the two intake keys, to which an issued key is sealed. The worker is the one
@@ -509,9 +520,14 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
       caddy-init: {condition: service_completed_successfully}
+    # The hub is unhealthy while it waits for the log of a restore, which lasts as long as the compiler needs for every tenant
+    # (p4-nodes 5.5 item 7). `up --wait` gives up at once on an unhealthy container, so its start period is the wait limit of
+    # `host-compose.sh up 600`. A success inside it makes the container healthy at once. The price: a hub that starts broken and
+    # does not exit is called unhealthy after ten minutes and not after one.
     healthcheck:
       <<: *go-health-8080
       test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:7443/healthz"]
+      start_period: 600s
     mem_limit: ${MEM_HUB:-640m}
     networks: [hub_ingress, backend]
 

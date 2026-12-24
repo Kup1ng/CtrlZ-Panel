@@ -27,19 +27,45 @@
 	# is 15 s for a read that makes no progress and a minimum of 32768 bytes a second, so a body that is small (a sign-in form is a few
 	# hundred bytes, the web rules cap it at 9999) is over at 15 s at the latest, as before, and a client that trickles earns nothing. The
 	# one thing that is larger is a chunk of a bundle upload (1 MiB, the admin host): at 32 KB/s it needs 47 s, which read_body (a hard cap
-	# on the whole body) leaves room for. Caddy has no read window per route: request_body has no read_timeout (2.11.9 knows max_size and set
+	# on the whole body) leaves room for. No route has a read window of its own: request_body has no read_timeout (2.11.9 knows max_size and set
 	# only), and the whole :443 listener, both hosts, takes one pace, so the pace is this one and not a longer window for one route
-	# (O13-r3-3). The admin's own pace for a chunk is the same formula (rawBodyPace in internal/httpx/rawbody.go). The deadline also ends an HTTP/2 stream's read.
-	# Caddy 2.11.6 cut the request header limit from Go's 1 MB to 16 KiB, and a request over it gets Go's own bare 431 before any route
-	# runs, so the hardening headers would be missing. The old limit keeps the 431 that Node answers behind this edge, which the headers spec
-	# measures with a 20 KB header (gate-r19-2).
+	# (O13-r3-3; 2.11.9 does have a per-route `timeouts` handler, marked experimental, which is not used). The admin's own pace for a
+	# chunk is the same formula (rawBodyPace in internal/httpx/rawbody.go). The deadline also ends an HTTP/2 stream's read.
+	# The request header limit (max_header_size) is the price of one anonymous request, so it is about as small as the edge's own rules
+	# allow (CONTAINERS-1, DOS-1). HTTP/2 lets a client name a 4 KB cookie field once and repeat it for one byte each, Go joins the repeats
+	# into a new string for every request, and the web handle keeps a request until its body has arrived or read_body_idle ends it. At the
+	# 1 MB that stood here, one connection held about a quarter of a gigabyte from under 1 MB of upload, twice the memory of this container.
+	#  - 48KB is 48,000 bytes. Go then reads a head of up to 52,096 bytes over HTTP/1.1 and offers a header list of 48,320 over HTTP/2.
+	#  - It is not lower because the web rules let a Next-Router-State-Tree of 40,000 characters through and answer a longer one with their
+	#    own 404 (headers spec, gate-r4-11), and at 32KB both would be Go's bare 431. It also lets a 20 KB header that is no cookie reach
+	#    Node, so Node's 431 keeps the hardening headers. The Cookie field has a much lower limit of its own (cookie_cap below), because it
+	#    is the one field Go copies for each request: the repeats of any other field stay one string.
+	#  - A request over the limit gets Go's bare 431 before any route runs, with none of the hardening headers. No browser request of
+	#    either app comes near it: Node and both Go services behind this edge refuse a head of more than about 16 KB.
+	# What the limit does not bound is the NUMBER of fields, and most of a request's memory follows it. Go takes up to 500 header values and,
+	# apart from them, 500 names in a Trailer field. Each is a map entry, and Caddy keeps several copies of both maps while the request lives (the
+	# request, the copy for the error log, the proxy's copy, one more where header_up is set). No setting of 2.11.9 lowers either count, or the
+	# HTTP/2 streams of a connection (it configures Go's server with an empty HTTP/2 config, so there are Go's 250). No rule can refuse a
+	# Trailer, because Go takes it out of the headers before any route. 480 short fields are about 17 KB, so a lower limit here would not help.
+	# What one connection can still hold, measured on Caddy itself with this file in the review of the change, 250 streams:
+	#  - unfinished POSTs to /api with 460 empty headers, 480 trailer names and an 8,000 byte cookie: 124 MB of live heap and 12.7 MB of
+	#    stacks, 153 MB at the peak (32 MB of heap without the extra fields and names);
+	#  - unfinished POSTs to a page with 480 headers, 480 trailer names and a 15,000 byte cookie: about 100 MB over idle;
+	#  - claim pages nobody reads, with the fields: about 80 MB over idle, for as long as write_idle allows (60 s).
+	# Long names add about 50 KiB a request to that (measured on Go's server alone). So MEM_EDGE is 256m in the small profile: ONE such
+	# connection fits and TWO DO NOT; about four pass the 512m of the standard one. Caddy is then killed and restarted. A host whose env
+	# file is from before MEM_EDGE runs at the 256m default, whatever its profile (docker-compose.yml).
+	# Nothing limits how many connections one address opens (p6-ops forbids a per-source rule in the host firewall, because many users share
+	# an address). A cap on requests in flight to an upstream does not count unfinished ones: request_buffers reads the body before an
+	# upstream is chosen. GOMEMLIMIT does not help: Caddy already sets it from the container's limit, and this memory is live. Closing it
+	# takes a Caddy built with lower counts, or a limit per source; neither is decided.
 	servers {
 		# HTTP/1.1 and HTTP/2 only (P3 7.5 Transport, owner answer 76): no HTTP/3 listener on 443/udp and no Alt-Svc. QUIC acts on 0-RTT data before it
 		# has checked the client's address, so over HTTP/3 a sender could spoof the victim's source and press a claim link without ever seeing the
 		# answer; only the source of a completed TCP handshake proves an address (4.6 rule 1). The route also refuses a press whose X-Ctrlz-Proto
 		# is not HTTP/1.1 or HTTP/2.0.
 		protocols h1 h2
-		max_header_size 1MB
+		max_header_size 48KB
 		timeouts {
 			read_header 10s
 			read_body 60s
@@ -122,8 +148,15 @@
 #
 # It sits at site level, outside both handles, so the answers of Go (/api/*), the files of public/
 # (/logo.png, /icon.png), Next's own 308s and Caddy's own errors get the same headers. Go sets none of them.
+#
+# Caddy compresses nothing, here or anywhere else, and no `encode` line may come back. Its encoder stays in memory until the answer is
+# written out, and the client chooses when that is: it grants no flow control window and asks for 250 large answers on one connection.
+# Each held zstd encoder was about 2 MiB (gzip about 1 MiB), so one connection passed the memory of this container, and the request
+# counts below did not help, because an answer with a length is taken into the encoder whole and the place is given back before a byte
+# has left. Next compresses its pages and files itself (compress is on by default), in its own process, where the counts bound it. The
+# claim page is 15 KB and goes as it is. The answers of the Go services are not compressed: only Go could do that safely, into memory
+# and before the first byte is written, so that what a slow client holds is the compressed bytes and no encoder.
 (hardening) {
-	encode zstd gzip
 	header {
 		Referrer-Policy "no-referrer"
 		X-Content-Type-Options "nosniff"
@@ -144,6 +177,18 @@
 		Permissions-Policy {args[0]}
 		?Content-Security-Policy "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 	}
+}
+
+# A Cookie field larger than Node and both Go services take (their head limit is about 16 KB) is answered here, with no body. It is
+# imported in every handle that can write an answer or wait for a body. Go joins the cookie fields of an HTTP/2 request into one new
+# string for each request, and it lives as long as the request: while the web handle waits for the body, and while any answer with a body
+# waits for a client that does not read it, Node's and the api's own 431 included. An answer with no body needs no flow control window,
+# so this one is gone at once. The real cookies of either app are under 2 KB.
+# It counts bytes. size() of a string in this expression language counts characters, a header may hold any byte above 0x7F, and four such
+# bytes can be one character: the plain size() let through a cookie field of nearly three times the figure.
+(cookie_cap) {
+	@huge_cookie expression bytes({header.Cookie}).size() > 16000
+	respond @huge_cookie 431
 }
 
 # What only the web handle needs. It is imported inside `handle { ... }` of each site and nowhere else:
@@ -171,6 +216,9 @@
 	# request that has no path.
 	@bad_target not expression {http.request.uri}.matches('^/')
 	respond @bad_target 400
+
+	# Before the proxy and its request_buffers, which would hold the request, cookie and all, while it waits for a body.
+	import cookie_cap
 
 	# No page of either app takes a body larger than a sign-in form (a few hundred bytes). Next reads every non-GET body to the end
 	# before it answers, holds up to 10 MB of it for each open request (its proxyClientMaxBodySize), and logs an aborted body as an
@@ -204,10 +252,10 @@
 	header @method_not_allowed Allow "GET, HEAD, POST"
 	respond @method_not_allowed "Method Not Allowed" 405
 
-	# The files take GET and HEAD only. /logo.png and /icon.png skip the proxy, so only this rule keeps
+	# The files take GET and HEAD only. /logo.png, /icon.png and the panel's /ctrlz-linux.sh skip the proxy, so only this rule keeps
 	# Next's bare 500 away from a POST on them.
 	@file_not_read {
-		path /_next/static/* /logo.png /icon.png
+		path /_next/static/* /logo.png /icon.png /ctrlz-linux.sh
 		not method GET HEAD
 	}
 	header @file_not_read Allow "GET, HEAD"
@@ -241,8 +289,9 @@
 	@dot_segment expression {http.request.uri.path}.matches('(^|/)[.][.]?(/|$)')
 	respond @dot_segment 404
 
-	# A name under /_next/static/ that ends in .rsc is served by Next's catch-all as a flight payload.
-	# The redirects() of next.config.ts cannot cut this spelling. The s flag lets the dot match a decoded newline too:
+	# A name under /_next/static/ that ends in .rsc: the app answers it with a plain 404 (the rewrite of next.config.ts), and this
+	# rule keeps it from the app at all. Without the rewrite Next's catch-all served it as a flight payload, and the redirects()
+	# of next.config.ts cannot cut this spelling. The s flag lets the dot match a decoded newline too:
 	# `no%0Athing.rsc` is one name to Next (merge-r2-2).
 	@rsc_static path_regexp (?is)^/_next/static/.*\.rsc$
 	respond @rsc_static 404
@@ -272,6 +321,57 @@
 	respond @upgrade 400
 }
 
+# Requests in flight to the two web containers (DOS-4). Each app is one Node process that renders every page for every visitor, a
+# visitor with no account included, and nothing bounded how many renders were open at once. The web handle of each site has a
+# reverse_proxy line for its files and one for its pages, and each takes only so many requests at once (unhealthy_request_count); the
+# next one is answered 503 at once.
+# max_conns_per_host is not used: it makes the excess wait inside Caddy, which nothing would then bound.
+#  - 20 pages. It is the highest number of renders at once that has been measured: 640 page loads, 20 at a time, peaked at 131 MiB on
+#    the test panel, about half of what the small profile gives the container (256 MiB, heap 150 MiB; the comment at web-panel in
+#    docker-compose.yml). That measurement had no memory limit, so a higher figure is not taken on trust. The standard profile has
+#    more memory and takes the same figure.
+#  - 128 files. A file of the build or of public/ renders nothing, and one page load asks for tens of them at once, so files are counted
+#    apart. They are not free for the process: Next compresses each one as it sends it, and a gzip stream costs it about half a MiB
+#    (512 requests at once for the largest file took Node 26 from 47 MiB to 319 MiB with Next's compression code alone; the small profile
+#    gives the container 256 MiB). 128 is about 70 MiB on top of the pages and still several cold page loads at once. It was not measured
+#    on the real image. Caddy keeps one count for each dial address and not for each reverse_proxy, so the files dial the same container
+#    by its rooted name (web-panel.).
+#  - What counts as a file is matched on the target as it was written, case included: Next serves a page for /_NEXT/static/x, so it
+#    is counted as a page. A name under /_next/static/ that is no file is Next's plain "Not Found" and no page (headers spec).
+#  - /api/* is not counted, so a page that is already open keeps working while new page loads are refused.
+#  - GET / and HEAD / from this machine are never refused, on a third line (@host_root). GET / of both hosts is what `ctrlz upgrade`,
+#    `ctrlz rollback` and a restore ask to see the apps alive (internal/hostops/health.go, any status from 500 up fails it): counted,
+#    a client that held the pages for that check's window kept a release from being installed. The host asks on 127.0.0.1, which
+#    Docker hands to this container from a bridge address, so the line takes private sources only. From anywhere else / stays with
+#    the pages, because Next's redirect there has a body, which a client that reads nothing holds like a page, and a line with no
+#    count for everyone would be a way to the renderer with no bound.
+# What this does not do, since nothing here limits one source:
+#  - one client can fill a count and keep every other visitor's page loads at 503 for as long as it goes on. A place is held until the
+#    client has taken the whole answer, not until Node has made it, so it is enough to ask for 20 pages and read nothing. Caddy writes
+#    in pieces of 32 KB and gives each piece write_idle (60 s, the default): an answer that is never read keeps its place for 60 s, and
+#    one that is read at 550 bytes a second or more keeps it until it is done, minutes for a large one. Releasing the place earlier
+#    would mean Caddy holding the answers itself, under a count of its own that fits its memory and that a connection or two would fill.
+#  - a client that resets its request frees the place at once, and Node may still finish that render. A flood of resets is therefore
+#    not held to 20 renders, and what it does to the memory of the web container is not measured.
+#  - Caddy looks at the count and then raises it, so requests that arrive together can pass it by a few.
+# A POST whose body has not arrived takes no place: request_buffers reads it before the upstream is chosen.
+
+# What a visitor sees when a count is full: the 503 that Caddy makes, with a few words in both languages and the time to wait,
+# where the browser would show an empty error page. A refused file of a page shows nothing, and a reload fetches it. Imported in the
+# handle_errors of the two web sites, after the hardening headers. no-store is written without quotes: a lint of the claim site
+# (internal/lint/claimtext_test.go) edits the first quoted one of the file, which has to stay the one of the claim text.
+(web_busy) {
+	@busy expression {err.status_code} == 503
+	header @busy {
+		Retry-After "5"
+		Content-Type "text/plain; charset=utf-8"
+		Cache-Control no-store
+	}
+	respond @busy "سرور شلوغ است. چند ثانیه دیگر صفحه را دوباره باز کنید.
+The server is busy. Reload the page in a few seconds.
+" 503
+}
+
 {$CTRLZ_PANEL_HOST:panel.localhost} {
 	# Written by domain-apply (P4 10.4): "tls <chain> <key>" for this host. The ? makes the pattern a glob (one wildcard; Caddy
 	# refuses a pattern with a character class), and a glob may match nothing, so a host with no snippet runs on the
@@ -286,6 +386,7 @@
 		respond "" 404
 	}
 	handle /api/* {
+		import cookie_cap
 		reverse_proxy api:8080 {
 			# The Go services take the rightmost X-Forwarded-For value as the
 			# client (spec 2.3 step 5). Caddy already overwrites an incoming value
@@ -294,11 +395,27 @@
 			header_up X-Forwarded-For {remote_host}
 		}
 	}
+	# A new node whose first fetch from the hub times out asks here which address the panel sees it from (p4-nodes 4.2a):
+	# port 9443 opens for the address the admin wrote alone, so a host that calls from another one reaches no other part of
+	# the panel that could tell it. The answer is the address of the connection itself: no header of the client is read,
+	# nothing goes to a service and nothing is stored. Anyone may ask and the answer has a body, so a large Cookie is refused
+	# first, as on every handle that writes one. No `route` here: Caddy runs a route before every `respond` beside it, so the
+	# cap would never run. In Caddy's own order the headers are set, then the responds with a matcher in the order written.
+	handle /node-address {
+		import cookie_cap
+		@not_get not method GET
+		respond @not_get "Method Not Allowed" 405
+		header Content-Type "text/plain; charset=utf-8"
+		header Cache-Control no-store
+		respond "{remote_host}
+" 200
+	}
 	# The Apple profile download link that the api hands out is https://<panel host>/p/<value> (P3 7.1): a person scans or taps
 	# it, so it must reach the download operation, not the Next.js app (which has no /p page and would answer 404). The prefix is
 	# stripped and the value becomes the path parameter; every shape of value, junk included, goes to the api so that the answer
 	# is its one 404 and not the web app's. quiet_log already keeps the URI of this path out of the access log.
 	handle_path /p/* {
+		import cookie_cap
 		rewrite * /api/v1/public/apple-profile{path}
 		reverse_proxy api:8080 {
 			header_up X-Forwarded-For {remote_host}
@@ -306,16 +423,33 @@
 	}
 	handle {
 		import web_rules
+		# The files and the pages have a count each, see the limits above the sites.
+		@next_file expression {http.request.uri}.matches('^/(_next/static/[^?]*|logo[.]png|icon[.]png)([?]|$)')
+		reverse_proxy @next_file web-panel.:3000 {
+			request_buffers 16KB
+			unhealthy_request_count 128
+		}
+		# The end test of the host tool, which a full page count must not fail: see the limits above the sites.
+		@host_root {
+			method GET HEAD
+			remote_ip private_ranges
+			expression {http.request.uri}.matches('^/([?]|$)')
+		}
+		reverse_proxy @host_root web-panel:3000 {
+			request_buffers 16KB
+		}
 		reverse_proxy web-panel:3000 {
 			# More than the max_size of web_rules, see there.
 			request_buffers 16KB
+			unhealthy_request_count 20
 		}
 	}
 	# A 502, 503 or 504 that Caddy makes itself (a web or API upstream restarting) has no Next code in
 	# its path, so the headers are repeated for it from the same snippet, with this site's own
-	# Permissions-Policy. The status is kept and the body is empty, as it was without this block.
+	# Permissions-Policy. The status is kept and the body is empty, except for the 503 of a full count (web_busy).
 	handle_errors {
 		import hardening "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self), clipboard-write=(self)"
+		import web_busy
 		respond "" {err.status_code}
 	}
 }
@@ -327,6 +461,7 @@
 	import quiet_log
 	import hardening "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(), publickey-credentials-create=(), clipboard-write=(self)"
 	handle /api/* {
+		import cookie_cap
 		reverse_proxy admin:8081 {
 			# The Go services take the rightmost X-Forwarded-For value as the
 			# client (spec 2.3 step 5). Caddy already overwrites an incoming value
@@ -337,16 +472,33 @@
 	}
 	handle {
 		import web_rules
+		# The files and the pages have a count each, see the limits above the sites.
+		@next_file expression {http.request.uri}.matches('^/(_next/static/[^?]*|logo[.]png|icon[.]png)([?]|$)')
+		reverse_proxy @next_file web-admin.:3000 {
+			request_buffers 16KB
+			unhealthy_request_count 128
+		}
+		# The end test of the host tool, which a full page count must not fail: see the limits above the sites.
+		@host_root {
+			method GET HEAD
+			remote_ip private_ranges
+			expression {http.request.uri}.matches('^/([?]|$)')
+		}
+		reverse_proxy @host_root web-admin:3000 {
+			request_buffers 16KB
+		}
 		reverse_proxy web-admin:3000 {
 			# More than the max_size of web_rules, see there.
 			request_buffers 16KB
+			unhealthy_request_count 20
 		}
 	}
 	# A 502, 503 or 504 that Caddy makes itself (a web or API upstream restarting) has no Next code in
 	# its path, so the headers are repeated for it from the same snippet, with this site's own
-	# Permissions-Policy. The status is kept and the body is empty, as it was without this block.
+	# Permissions-Policy. The status is kept and the body is empty, except for the 503 of a full count (web_busy).
 	handle_errors {
 		import hardening "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(), publickey-credentials-create=(), clipboard-write=(self)"
+		import web_busy
 		respond "" {err.status_code}
 	}
 }
@@ -387,6 +539,7 @@
 	# confirmed line, because this is our own domain: a tenant can send someone else its own link with "run what it prints", and a one-step
 	# confirm would link the reader's server to that tenant with the account code never shown (the reason of spec p3 7.5 Two presses).
 	handle @claim_text {
+		import cookie_cap
 		header {
 			Content-Type "text/plain; charset=utf-8"
 			Cache-Control "no-store"
@@ -416,6 +569,7 @@ wget -O- --header='Content-Type: application/json' --post-data='\{\"link\":\"{ht
 " 200
 	}
 	handle @claim_page {
+		import cookie_cap
 		# The CSP admits the page's one script and one style by their hashes (a test of internal/lint recomputes them from the file), and the
 		# only request the page makes is to its own origin. These lines are not deferred, so the hardening snippet's `?` default does not replace them.
 		header {
@@ -434,6 +588,7 @@ wget -O- --header='Content-Type: application/json' --post-data='\{\"link\":\"{ht
 		path /api/v1/public/claim-link
 	}
 	handle @claim_press {
+		import cookie_cap
 		# The api's route takes at most 256 bytes (x-ctrlz-max-body); this keeps a larger body from being read at all.
 		request_body {
 			max_size 1KB

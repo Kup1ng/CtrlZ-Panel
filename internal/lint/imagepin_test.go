@@ -656,7 +656,7 @@ func TestImagePinLintCanFail(t *testing.T) {
 				// trap calls, and the one build that says --pull=false (ci-web.sh, web-deps-stamp.sh).
 				// A function that names the subcommand itself (run_oneoff of host-compose.sh): its callers' words are a
 				// service and its command.
-				"scripts/o.sh": "one() {\n  name=x\n  docker compose -p x --env-file \"$f\" run --rm --name \"$name\" \"$@\" </dev/null &\n}\none -v \"$d:/out\" admin tool --out-file /out/otp >/dev/null\ncase \"$v\" in\n  a) one admin tool sms pending ;;\nesac\n",
+				"scripts/o.sh": "one() {\n  name=x\n  docker compose -p x --env-file \"$f\" run --rm --name \"$name\" \"$@\" </dev/null &\n}\none -v \"$d:/out\" admin tool --out-file /out/otp >/dev/null\ncase \"$v\" in\n  a) one admin tool sms pending ;;\nesac\none admin tool \"$cmd\" \"--user=$name\" \"--hint=$3\"\none -v \"$(host_path \"$d\"):/out\" admin tool\nbash s.sh docker --out \"$IN/debs\"\n",
 				"scripts/w.sh": "if true; then\n  files=\"-f a.yml -f b.yml\"\n  w() {\n    docker compose -p x $files \"$@\"\n  }\n  w up -d\n  cleanup() {\n    docker compose -p x $files down\n  }\n  trap cleanup EXIT\nfi\ndocker build --pull=false -q -t x .\n",
 				// An override file that repeats a pinned reference of the Compose file (imageCopyExempt).
 				"deploy/compose/e2e-offline.yml": "services:\n  cut:\n    image: " + pin("caddy", "2.10") + "\n",
@@ -812,6 +812,63 @@ func TestImagePinLintCanFail(t *testing.T) {
 		},
 		"a copy with another digest in the exempt file": func(s *imageSources) {
 			s.others["deploy/compose/e2e-offline.yml"] = "services:\n  cut:\n    image: caddy" + ":2.10@sha256:" + strings.Repeat("b", 64) + "\n"
+		},
+		// A function with a fixed compose subcommand relaxes the rule for its callers' words; these are the ways that
+		// relaxation could let a fetch through. A second definition of the name (one per branch of an if) that leaves the
+		// subcommand to the caller, also one the definition reader does not see because it does not start its line.
+		// Mutations these catch: a name left fixed when not every definition of it is (or when two have two subcommands); a word
+		// that splits skipped as a compose flag or its value; a docker subcommand from a variable not judged; each of the word
+		// rules of fixedCallProblem left out, and its `run`/`exec` cut at the service widened or dropped.
+		"a second definition of a fixed function leaves the subcommand open": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "if a; then\n  one() {\n    docker compose run --rm \"$@\"\n  }\nelse\n  one() {\n    docker compose \"$@\"\n  }\nfi\none pull\n"
+		},
+		"a later definition of a fixed function is no compose command": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one() {\n  \"$@\"\n}\none pull\n"
+		},
+		"a definition of a fixed function that does not start its line": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "if a; then :; else one() { \"$@\"; }; fi\none pull\n"
+		},
+		// The caller's words as the subcommand of a docker command beside the fixed compose command.
+		"a docker subcommand that is the caller's words": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "two() {\n  docker compose ps\n  docker \"$@\"\n}\ntwo pull alpine\n"
+		},
+		"a docker subcommand from a variable": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker \"$sub\" alpine\n"
+		},
+		// The value of a compose flag takes the caller's words, so the word after it is not the subcommand.
+		"a compose flag value that takes all of the caller's words": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "three() {\n  docker compose -p \"$@\" up\n}\nthree x pull\n"
+		},
+		"a compose flag joined to an unquoted variable": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker compose --project-name=$p up -d\n"
+		},
+		"a compose flag value that is an unquoted variable": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "docker compose -p $p up -d\n"
+		},
+		// Words handed on in another form than $@: each can carry --pull=always before the service.
+		"a fixed function is handed positional parameters": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "two() {\n  one \"$1\" \"$2\" admin true\n}\ntwo --pull always\n"
+		},
+		"a fixed function is handed an unquoted variable": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "a=\"$*\"; one $a\n"
+		},
+		"a fixed function is handed a quoted variable as a flag": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one \"$p\" admin true\n"
+		},
+		"a fixed function is handed a flag joined to an unquoted variable": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one --name=$v admin true\n"
+		},
+		"two definitions of one name with two fixed subcommands": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "five() {\n  docker compose up -d \"$@\"\n}\nfive() {\n  docker compose run --rm \"$@\"\n}\nfive api \"$p\"\n"
+		},
+		"a fixed function is handed a flag whose name is a variable": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one \"--$flag\" admin true\n"
+		},
+		"a fixed function is handed an unquoted flag value": func(s *imageSources) {
+			s.others["scripts/o.sh"] += "one -v $v admin true\n"
+		},
+		"a fixed up function is handed a variable after a service": func(s *imageSources) {
+			s.others["scripts/s.sh"] += "four() {\n  docker compose up -d \"$@\"\n}\nfour api \"$p\"\n"
 		},
 		"an indented wrapper pulls": func(s *imageSources) {
 			s.others["scripts/w.sh"] += "if true; then\n  w pull\nfi\n"

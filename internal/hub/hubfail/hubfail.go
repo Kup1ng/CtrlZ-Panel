@@ -118,8 +118,11 @@ type Config struct {
 	Resolve hubalert.Resolve
 	// Probing says whether the prober probes at all (it does not while no live zone is known); nil means it does.
 	Probing func() bool
-	Now     func() time.Time
-	Log     *slog.Logger
+	// Begun says the log view holds the log the hub starts from (p4-nodes 5.5 item 3); nil means it does. A hub that starts on a
+	// log emptied by a restore has an empty view until the compiler has written the new one.
+	Begun func() bool
+	Now   func() time.Time
+	Log   *slog.Logger
 	// Tick replaces TickEvery, for tests.
 	Tick time.Duration
 }
@@ -350,6 +353,12 @@ func (l *Loop) reset() {
 
 // Tick runs one evaluation tick. The hub calls it from Run; tests call it with a test clock.
 func (l *Loop) Tick(ctx context.Context) {
+	// Before the view holds the log there is no membership to decide from. A start event run on the empty one would sign an empty
+	// table and keep it as last_table, and row F0 would then withdraw the primary of every pair when the real membership arrives.
+	// Nothing is read either, so the release point stays unknown and no node is told the log is empty.
+	if l.cfg.Begun != nil && !l.cfg.Begun() {
+		return
+	}
 	now := l.cfg.Now()
 	l.ctx = ctx
 	st, err := l.cfg.Store.HubFailRead(ctx)

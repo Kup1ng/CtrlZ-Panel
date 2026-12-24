@@ -7,6 +7,8 @@
 //	ctrlz-release check      --sources FILE                       report inputs whose upstream has a newer release
 //	ctrlz-release catalog fetch --class C --out NEWDIR [--base DIR]   the fetch functions of the worker, run here (p6-catalog 13)
 //	ctrlz-release catalog check --class C --dir DIR                the check that `build dir` runs on a filters, services or geoip directory
+//	ctrlz-release catalog r1 [--pins F] [--mode M] [--base DIR --eval DIR]   the real data run of p6-catalog 17.7, in GitHub Actions only
+//	ctrlz-release catalog r1-pin --log FILE [--pins F] [--accept ID=H] --out NEW   the run's pins file from the hashes a run printed
 //	ctrlz-release build dir  --kind K --from DIR --out DIR ...    a bundle directory and its unsigned manifest
 //	ctrlz-release build dnsroot --zone F --anchors-deb DEB --out DIR
 //	ctrlz-release build panel --repo DIR --out DIR ...            the tree of p7-admin-ops 10.2

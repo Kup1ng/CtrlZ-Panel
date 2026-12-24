@@ -118,7 +118,7 @@ func (s fakeScope) Summary(_ context.Context, rng analytics.Range, f analytics.F
 	}
 	n := countOf(s.tenant)
 	e := analytics.Effective{From: rng.From, To: rng.To, Step: analytics.Step30m, TZ: rng.TZ}
-	return analytics.Summary{Range: e, Current: analytics.Counts{Queries: n, Blocked: n / 2}, Previous: analytics.Counts{Queries: n - 1},
+	return analytics.Summary{Range: e, Current: analytics.Counts{Queries: n, Blocked: n / 2}, Previous: &analytics.Counts{Queries: n - 1},
 		Encrypted:   analytics.Encrypted{Share: 0.5, ByProtocol: map[string]uint64{"doh": n}},
 		HomeCountry: analytics.HomeCountry{Share: 1, Countries: []analytics.CountryCount{{Code: "IR", Queries: n}}},
 		Coverage:    analytics.Coverage{From: rng.From, To: rng.To, Share: 1}}, nil

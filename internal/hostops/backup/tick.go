@@ -34,7 +34,7 @@ const statusSlack = 30 * time.Second
 func (e *Env) Tick(ctx context.Context, wal *WALReport) error {
 	var errs []error
 	// Before `backup init`, or with a recipient file that went bad, the steps have nothing to write to: the status row says so (9.5).
-	if _, rerr := e.loadRecipients(); rerr == nil && (wal == nil || !wal.NoRecipient) && !e.restoreOpen() {
+	if _, rerr := e.loadRecipients(); rerr == nil && (wal == nil || !wal.NoRecipient) && !e.restoreOpen() && !e.NeverInitialised() {
 		if e.Paths.SecretsDir != "" {
 			errs = append(errs, e.secretsStep(ctx))
 		}
@@ -56,7 +56,7 @@ func (e *Env) restoreOpen() bool {
 // statusDue paces the status row. A run that found something the watch must hear of at once (a conflict, a window event, a changed
 // recipient file) writes it without waiting for the period.
 func (e *Env) statusDue(wal *WALReport) bool {
-	if wal != nil && (len(wal.Conflicts) > 0 || wal.GapWritten || wal.QueueGuard || wal.RecipientsChanged || wal.NoRecipient || wal.OnCreated) {
+	if wal != nil && (len(wal.Conflicts) > 0 || len(wal.Oversize) > 0 || wal.GapWritten || wal.QueueGuard || wal.RecipientsChanged || wal.NoRecipient || wal.OnCreated) {
 		return true
 	}
 	t, err := time.Parse(catalog.TimeLayout, e.LoadChecks().StatusAt)

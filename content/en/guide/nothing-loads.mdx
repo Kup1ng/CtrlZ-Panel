@@ -8,6 +8,7 @@ Open the Endpoint in the panel.
 
 - **Hard disabled** answers nothing, by design. Choose Active.
 - **Held** means support holds the Endpoint, and it does not answer until released. Contact support.
+- **DNS cut** in the Activity log or Domain test means the node cannot read the settings of the Endpoint, so it gets no DNS answer. If the cut lasts, support is told.
 - A card that shows a time for the last query means queries reach it. If it says **No query yet**, they do not, and the problem is on the device or the network.
 
 To tell whether the filter is the cause, set the Endpoint to **Soft disabled**. It then answers like an ordinary resolver. If the problem goes, the Profile is the cause, so use [Domain test](/docs/guide/domain-test). Set it back to Active afterwards.

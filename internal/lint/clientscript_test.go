@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -102,6 +103,12 @@ func newClBox(t *testing.T) *clBox {
       echo $(($(cat "$f") - 1)) > "$f"
       echo "Job for systemd-resolved.service failed: start request repeated too quickly." >&2
       exit 1
+    fi
+    # restart_pass lets that many restarts of resolved through and refuses every one after them.
+    g='`+slash+`/restart_pass'
+    if [ "$2" = systemd-resolved ] && [ -e "$g" ]; then
+      [ "$(cat "$g")" -gt 0 ] || { echo "Job for systemd-resolved.service failed." >&2; exit 1; }
+      echo $(($(cat "$g") - 1)) > "$g"
     fi ;;
   # A unit of ours stops being active once it is stopped. enable_fail and stop_fail make systemd refuse; with stop_fail the
   # unit keeps running and neither it nor its disable goes through.
@@ -896,7 +903,7 @@ func clZoneCA(t *testing.T, o clCAOpts) (certPEM string, der []byte) {
 	}
 	tpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(time.Now().UnixNano()),
-		Subject:               pkix.Name{CommonName: "ctrlz zone ca test"},
+		Subject:               pkix.Name{CommonName: "Ctrl Z zone CA 0123456789ab"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign,
@@ -976,23 +983,20 @@ func TestClientScriptTrustsAZoneCAOnlyWithTheOptionAndAfterChecksingIt(t *testin
 	if !strings.Contains(out, strings.Join(fpr, ":")) {
 		t.Errorf("the fingerprint was not printed:\n%s", out)
 	}
-	if got := b.read("usr/local/share/ca-certificates/ctrlz-zone-ca.crt"); got != caPEM {
+	if got := b.read(clCAFile); got != caPEM {
 		t.Errorf("the stored certificate differs:\n%s", got)
-	}
-	if !strings.Contains(b.calls(), "update-ca-certificates \n") && !strings.Contains(b.calls(), "update-ca-certificates\n") {
-		t.Errorf("the store was not refreshed:\n%s", b.calls())
 	}
 	if out, rc := b.run("", "uninstall"); rc != 0 {
 		t.Fatalf("uninstall %d\n%s", rc, out)
 	}
-	if !strings.Contains(b.calls(), "update-ca-certificates --fresh") {
-		t.Errorf("the store was not refreshed after removal:\n%s", b.calls())
+	if strings.Contains(b.calls(), "update-ca-certificates") {
+		t.Errorf("the system's store was touched:\n%s", b.calls())
 	}
 	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Errorf("left %v", after)
 	}
 
-	// Without the option nothing goes into the store, and a failing query names it, then everything is undone. The code
+	// Without the option nothing is trusted, and a failing query names it, then everything is undone. The code
 	// carries ca_pem for every zone, so the line does not claim the zone is private (T367-R2-2).
 	_ = os.Remove(filepath.Join(b.stub, "query.txt"))
 	out, rc = b.run(code, "install")
@@ -1292,18 +1296,6 @@ func TestClientScriptRefusesEverySpellingOfAnAddressNoResolverHasAndWritesTheCan
 	}
 }
 
-// O12-r1-1: a CA that leaves e-mail addresses or URIs unconstrained, or that is valid for more than TLS servers, would be
-// trusted system-wide for them; the three cases are in TestClientScriptRefusesACAThatCouldSignOutsideTheZone, and this
-// one pins that the CA our hub writes (all four exclusions, serverAuth only) is still accepted.
-func TestClientScriptAcceptsTheCAOurHubWrites(t *testing.T) {
-	clNeedOpenSSL(t)
-	b := newClBox(t)
-	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
-	if out, rc := b.run(clCode(clCAJSON(t, "", caPEM)), "install", "--trust-ca", "--dry-run"); rc != 0 {
-		t.Fatalf("the hub's own CA (%d):\n%s", rc, out)
-	}
-}
-
 // O12-r1-4: a second install without --link-stub is refused when the first one linked resolv.conf, because the undo that
 // comes first would put the old file back and the install would link it again unasked.
 func TestClientScriptSecondInstallDoesNotRelinkResolvConfUnasked(t *testing.T) {
@@ -1341,59 +1333,144 @@ func TestClientScriptSecondInstallDoesNotRelinkResolvConfUnasked(t *testing.T) {
 }
 
 // O12-r1-5: the CA goes to the directory the distribution's tool reads, and a system with none is refused with a message.
-func TestClientScriptPutsTheCAWhereTheDistributionsToolReadsIt(t *testing.T) {
+// The files of the zone's CA, under the scratch root.
+const (
+	clCAFile       = "etc/ctrlz-ca/ctrlz-zone-ca.pem"
+	clCARoots      = "etc/ctrlz-ca/roots.pem"
+	clTrustDropIn  = "etc/systemd/system/systemd-resolved.service.d/zz-ctrlz.conf"
+	clGnuTLSRoots  = "etc/ssl/certs/ca-certificates.crt"
+	clAnotherRoots = "etc/pki/tls/certs/ca-bundle.crt"
+)
+
+// T367-S1-2: a certificate with no subjectAltName and the common name "*.example.com" is outside the name constraints of
+// the CA for OpenSSL, which still matches that common name against a host. So the CA goes into no store that a browser or
+// a tool reads: only systemd-resolved (DoT) or the two dnscrypt-proxy (DoH) are told of it. Mutations: put it into the
+// system store again; leave the variable out of a unit; leave the system's roots out of the file (a zone that gets a
+// public certificate stops resolving); leave the file a GnuTLS resolver reads as it was; restart resolved with no
+// daemon-reload before it.
+func TestClientScriptTrustsTheCAForItsOwnDNSClientOnly(t *testing.T) {
 	clNeedOpenSSL(t)
 	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
 	code := clCode(clCAJSON(t, "", caPEM))
-	cases := []struct {
-		name, tool string
-		dirs       []string
-		dest       string // "" means refused
+	const public = "# a public root\n-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+	anchors := []string{"usr/local/share/ca-certificates", "etc/pki/ca-trust/source/anchors"}
+	for name, tc := range map[string]struct {
+		doh   bool
+		roots string // the system's file of roots
 	}{
-		{"SUSE", "update-ca-certificates", []string{"etc/pki/trust/anchors"}, "etc/pki/trust/anchors/ctrlz-zone-ca.crt"},
-		{"Debian", "update-ca-certificates", nil, "usr/local/share/ca-certificates/ctrlz-zone-ca.crt"},
-		{"Red Hat", "update-ca-trust", []string{"etc/pki/ca-trust/source/anchors"}, "etc/pki/ca-trust/source/anchors/ctrlz-zone-ca.pem"},
-		{"Arch", "update-ca-trust", []string{"etc/ca-certificates/trust-source/anchors"}, "etc/ca-certificates/trust-source/anchors/ctrlz-zone-ca.crt"},
-		{"a family we do not know", "update-ca-trust", nil, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		"DoT, the file of Debian": {false, clGnuTLSRoots},
+		"DoT, the file of Fedora": {false, clAnotherRoots},
+		"DoH":                     {true, clGnuTLSRoots},
+	} {
+		t.Run(name, func(t *testing.T) {
 			b := newClBox(t)
-			// A real update-ca-certificates or update-ca-trust (a CI runner has one) would be found where a case expects none.
-			b.hide("update-ca-certificates", "update-ca-trust")
-			if tc.tool != "update-ca-certificates" {
-				_ = os.Remove(filepath.Join(b.bin, "update-ca-certificates"))
-				b.stubCmd(tc.tool)
-			}
-			for _, d := range tc.dirs {
+			b.stubCmd("update-ca-trust")
+			for _, d := range append(slices.Clone(anchors), filepath.ToSlash(filepath.Dir(tc.roots))) {
 				if err := os.MkdirAll(b.path(d), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
-			before := b.files()
-			out, rc := b.run(code, "install", "--trust-ca")
-			if tc.dest == "" {
-				if rc == 0 || !strings.Contains(out, "not supported here") {
-					t.Fatalf("exit %d, want a refusal saying so:\n%s", rc, out)
-				}
-				if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
-					t.Errorf("a refusal left %v", after)
-				}
-				return
+			if err := os.WriteFile(b.path(tc.roots), []byte(public), 0o644); err != nil {
+				t.Fatal(err)
 			}
-			if rc != 0 {
+			args := []string{"install"}
+			if tc.doh {
+				b.dohProxy()
+				b.okDoH()
+				args, code = append(args, "--doh"), clCode(clCAJSON(t, `,"doh_path":"/`+clToken+`"`, caPEM))
+			} else {
+				code = clCode(clCAJSON(t, "", caPEM))
+			}
+			before := b.files()
+			if out, rc := b.run(code, append(args, "--trust-ca")...); rc != 0 {
 				t.Fatalf("exit %d\n%s", rc, out)
 			}
-			if got := b.read(tc.dest); got != caPEM {
-				t.Errorf("the certificate in %s differs", tc.dest)
+			for _, f := range b.files() {
+				for _, d := range anchors {
+					if strings.HasPrefix(f, d+"/") {
+						t.Errorf("a certificate in a directory of the system's store: %s", f)
+					}
+				}
+			}
+			if strings.Contains(b.calls(), "update-ca") {
+				t.Errorf("a tool of the system's store ran:\n%s", b.calls())
+			}
+			if got := b.read(tc.roots); got != public {
+				t.Errorf("the system's file of roots changed:\n%s", got)
+			}
+			if got := b.read(clCAFile); got != caPEM {
+				t.Errorf("the zone's CA differs:\n%s", got)
+			}
+			if got, want := b.read(clCARoots), public+"\n"+caPEM; got != want {
+				t.Errorf("the client's file of roots is\n%s\nwant\n%s", got, want)
+			}
+			root := filepath.ToSlash(b.root)
+			variable := `Environment="SSL_CERT_FILE=` + root + "/" + clCARoots + "\"\n"
+			if tc.doh {
+				for _, u := range []string{"ctrlz-doh.service", "ctrlz-doh-fallback.service"} {
+					if got := b.read("etc/systemd/system/" + u); !strings.Contains(got, variable) {
+						t.Errorf("%s does not name the roots:\n%s", u, got)
+					}
+				}
+				if b.exists(clTrustDropIn) {
+					t.Error("DoH changes the service of systemd-resolved, which speaks plain DNS to the two clients")
+				}
+			} else {
+				got := b.read(clTrustDropIn)
+				if !strings.Contains(got, "[Service]\n"+variable) {
+					t.Errorf("the drop-in of the service does not name the roots:\n%s", got)
+				}
+				bind := "BindReadOnlyPaths=" + root + "/" + clCARoots + ":" + root + "/" + clGnuTLSRoots + "\n"
+				if has := strings.Contains(got, "BindReadOnlyPaths"); has != (tc.roots == clGnuTLSRoots) || has && !strings.Contains(got, bind) {
+					t.Errorf("the file a GnuTLS resolver reads (there: %v):\n%s", tc.roots == clGnuTLSRoots, got)
+				}
+				calls := b.calls()
+				if reload, restart := strings.Index(calls, "systemctl daemon-reload"), strings.Index(calls, "systemctl restart systemd-resolved"); reload < 0 || reload > restart {
+					t.Errorf("resolved restarted before systemd read the drop-in:\n%s", calls)
+				}
+			}
+			// The same code without the option: the earlier trust goes with the earlier install.
+			if out, rc := b.run(code, args...); rc != 0 {
+				t.Fatalf("install without the option: %d\n%s", rc, out)
+			}
+			if b.exists(clCAFile) || b.exists(clCARoots) || b.exists(clTrustDropIn) {
+				t.Errorf("an install without the option left the trust: %v", b.files())
+			}
+			if tc.doh {
+				if got := b.read("etc/systemd/system/ctrlz-doh.service"); strings.Contains(got, "SSL_CERT_FILE") {
+					t.Errorf("a unit without the option names a file of roots:\n%s", got)
+				}
 			}
 			if out, rc := b.run("", "uninstall"); rc != 0 {
 				t.Fatalf("uninstall %d\n%s", rc, out)
 			}
-			if b.exists(tc.dest) {
-				t.Errorf("%s was left", tc.dest)
+			if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Errorf("left %v", after)
 			}
 		})
+	}
+}
+
+// An earlier build put the CA into the system's store and recorded it: its manifest is still undone whole.
+func TestClientScriptUndoesTheStoreEntryOfAnEarlierBuild(t *testing.T) {
+	b := newClBox(t)
+	const dest = "usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
+	for rel, body := range map[string]string{
+		dest:                           "x\n",
+		"var/lib/ctrlz-linux/manifest": "W " + filepath.ToSlash(b.root) + "/" + dest + "\nA deb\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(b.path(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(b.path(rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if b.exists(dest) || !strings.Contains(b.calls(), "update-ca-certificates --fresh") {
+		t.Errorf("the entry of the store stayed (file: %v):\n%s", b.exists(dest), b.calls())
 	}
 }
 
@@ -1402,7 +1479,7 @@ func TestClientScriptTouchesNoDirectoryItDidNotCreate(t *testing.T) {
 	clNeedOpenSSL(t)
 	b := newClBox(t)
 	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
-	existing := b.path("usr/local/share/ca-certificates")
+	existing := b.path("etc/systemd/system/systemd-resolved.service.d")
 	if err := os.MkdirAll(existing, 0o775); err != nil {
 		t.Fatal(err)
 	}
@@ -1431,7 +1508,7 @@ func TestClientScriptTouchesNoDirectoryItDidNotCreate(t *testing.T) {
 	if out, rc := b2.run("", "uninstall"); rc != 0 {
 		t.Fatalf("uninstall %d\n%s", rc, out)
 	}
-	for _, d := range []string{"usr", "var/lib/ctrlz-linux", "etc/systemd"} {
+	for _, d := range []string{"etc/ctrlz-ca", "var/lib/ctrlz-linux", "etc/systemd"} {
 		if b2.exists(d) {
 			t.Errorf("%s was left after uninstall", d)
 		}
@@ -1546,10 +1623,9 @@ func (b *clBox) inheritedPath() string {
 func TestClientScriptTrustCAInstallsOverItself(t *testing.T) {
 	clNeedOpenSSL(t)
 	b := newClBox(t)
-	b.hide("update-ca-certificates", "update-ca-trust")
 	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
 	code := clCode(clCAJSON(t, "", caPEM))
-	const dest = "usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
+	const dest = clCAFile
 	for i := 1; i <= 2; i++ {
 		if out, rc := b.run(code, "install", "--trust-ca"); rc != 0 {
 			t.Fatalf("install %d: exit %d\n%s", i, rc, out)
@@ -1565,7 +1641,7 @@ func TestClientScriptTrustCAInstallsOverItself(t *testing.T) {
 		t.Errorf("%s was left", dest)
 	}
 	// A file that is not ours, with no manifest naming it, is still refused.
-	if err := os.MkdirAll(b.path("usr/local/share/ca-certificates"), 0o755); err != nil {
+	if err := os.MkdirAll(b.path("etc/ctrlz-ca"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(b.path(dest), []byte("someone else's\n"), 0o644); err != nil {
@@ -2365,7 +2441,7 @@ func TestClientScriptSaysWhyResolvConfCannotBeReplaced(t *testing.T) {
 // T367-S4-1: a second install removes the first before it can be checked. One that fails ends unfiltered and says so, and
 // a refusal that is known in advance comes before the first install is touched.
 func TestClientScriptSaysThatAFailedSecondInstallRemovedTheFirst(t *testing.T) {
-	const gone = "the earlier install was removed too"
+	const gone = "the earlier install was removed"
 	b := newClBox(t)
 	before := b.files()
 	b.set("query.txt", "x: 198.51.100.7\n")
@@ -2399,6 +2475,73 @@ func TestClientScriptSaysThatAFailedSecondInstallRemovedTheFirst(t *testing.T) {
 	}
 	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Errorf("left %v", after)
+	}
+}
+
+// T367-C1-1: the removal of the earlier install goes through its whole manifest, so when one step fails the others have
+// run: the drop-in is gone and resolved restarted, and the message said only that the earlier install could not be removed.
+// Mutation: that message alone, with nothing about the DNS the machine uses now.
+func TestClientScriptSaysThatTheEarlierInstallIsPartlyGone(t *testing.T) {
+	b := newClBox(t)
+	b.dohProxy()
+	b.okDoH()
+	if out, rc := b.run(clCode(clDoHJSON()), "install", "--doh"); rc != 0 {
+		t.Fatalf("install %d\n%s", rc, out)
+	}
+	b.set("stop_fail", "")
+	out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
+	if rc == 0 {
+		t.Fatalf("the second install went on over a client that does not stop:\n%s", out)
+	}
+	for _, w := range []string{"the earlier install could not be removed", "only partly removed: this machine may now use the DNS of its network", "run uninstall, then run install again"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("%q is not said:\n%s", w, out)
+		}
+	}
+	if strings.Contains(out, "the earlier install was removed") {
+		t.Errorf("a partial removal is called a whole one:\n%s", out)
+	}
+	if b.exists("etc/systemd/resolved.conf.d/zz-ctrlz.conf") {
+		t.Error("the case proves nothing: the drop-in is still there")
+	}
+}
+
+// T367-C2-1: --keep leaves the failed install in place, but the machine uses it only once resolved has restarted with its
+// drop-in. A second install that fails before that has removed the first one and filters nothing, and it said nothing.
+// Mutations: leave the warning out whenever --keep is given; take the new install for the one in use before the restart of
+// resolved; give the warning under --keep even when resolved did restart with the new drop-in.
+func TestClientScriptSaysUnderKeepWhetherTheNewInstallIsInUse(t *testing.T) {
+	const gone = "the earlier install was removed: this machine now uses the DNS of its network, not Ctrl Z"
+	for name, tc := range map[string]struct {
+		doh   bool
+		fail  func(b *clBox)
+		why   string
+		inUse bool
+	}{
+		"a client does not start":    {true, func(b *clBox) { b.set("enable_fail", "") }, "did not start", false},
+		"resolved does not restart":  {false, func(b *clBox) { b.set("restart_pass", "1") }, "did not restart", false},
+		"the check at the end fails": {false, func(b *clBox) { b.set("query.txt", "x: 198.51.100.7\n") }, "the check failed", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newClBox(t)
+			args, code := []string{"install"}, clJSON("")
+			if tc.doh {
+				b.dohProxy()
+				b.okDoH()
+				args, code = append(args, "--doh"), clDoHJSON()
+			}
+			if out, rc := b.run(clCode(code), args...); rc != 0 {
+				t.Fatalf("install %d\n%s", rc, out)
+			}
+			tc.fail(b)
+			out, rc := b.run(clCode(code), append(args, "--keep")...)
+			if rc == 0 || !strings.Contains(out, tc.why) || !strings.Contains(out, "is left in place (--keep)") {
+				t.Fatalf("exit %d, want a failed install that is kept (%q):\n%s", rc, tc.why, out)
+			}
+			if strings.Contains(out, gone) == tc.inUse {
+				t.Errorf("the new install in use: %v, and the warning that nothing filters says otherwise:\n%s", tc.inUse, out)
+			}
+		})
 	}
 }
 

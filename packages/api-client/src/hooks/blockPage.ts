@@ -74,6 +74,20 @@ export function useBlockRoot(options: {enabled?: boolean} = {}) {
   return useQuery({...blockRootQuery(), enabled: options.enabled ?? true});
 }
 
+/**
+ * `POST /block-page/certificate`: the account's empty root is made, so the hub gives it a certificate. The certificate section sends it when
+ * `GET` answers `not_ready`: an account that never chose Branded has no root, and nothing else would make one for it (p4b-proxy 6.5).
+ */
+export function useEnsureBlockRoot() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      await api.POST("/block-page/certificate");
+    },
+    onSuccess: () => void queryClient.invalidateQueries({queryKey: blockPageKeys.root}),
+  });
+}
+
 export const UNBLOCK_PAGE_SIZE = 50;
 
 export const unblockRequestsQuery = (status: "open" | UnblockStatus = "open") =>

@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -21,6 +23,16 @@ func setAccount(r *opsRig, ca, state, kid, terms string) {
 			r.f.accounts[i].State, r.f.accounts[i].KidURL, r.f.accounts[i].TermsURL = state, kid, terms
 		}
 	}
+}
+
+// see records a sighting as the worker writes it: the time, and the present names and account it was made for.
+func see(r *opsRig, kind certcheck.Kind, host, kid string, at *time.Time) {
+	subject := certcheck.CAASubject(kind, host, kid)
+	if kind == certcheck.Admin {
+		r.f.settings.CAAAdminSeenAt, r.f.settings.CAAAdminSeenFor = at, subject
+		return
+	}
+	r.f.settings.CAAPanelSeenAt, r.f.settings.CAAPanelSeenFor = at, subject
 }
 
 func putSettings(enabled bool, ca string, panel, admin bool) gen.AcmeSettingsPut {
@@ -37,7 +49,7 @@ func TestOpsAcmeSettingsShowCaaOnceTheAccountIsReadyAndCnameOnceSeen(t *testing.
 	}
 	setAccount(r, "letsencrypt", "ready", "https://acme.example/acct/1", "")
 	seen := r.now.Add(-time.Hour)
-	r.f.settings.CAAPanelSeenAt = &seen
+	see(r, certcheck.Panel, "panel.example.test", "https://acme.example/acct/1", &seen)
 	r.get("/settings/acme").want(200, "").into(&v)
 	panel, admin := v.Hosts[0], v.Hosts[1]
 	if panel.Kind != "panel" || len(panel.Caa) != 2 || !strings.Contains(panel.Caa[0], "accounturi=https://acme.example/acct/1") || panel.Caa[1] != `CAA 0 issuewild ";"` {
@@ -49,6 +61,60 @@ func TestOpsAcmeSettingsShowCaaOnceTheAccountIsReadyAndCnameOnceSeen(t *testing.
 	if admin.Cname != nil {
 		t.Fatalf("the admin host shows a CNAME before its CAA was seen: %+v", admin)
 	}
+	// The panel certificate names the claim host too, which needs its own records; the admin certificate names its host alone.
+	if panel.AlsoHosts == nil || !slices.Equal(*panel.AlsoHosts, []string{"verify.example.test"}) || admin.AlsoHosts != nil {
+		t.Fatalf("also_hosts = %v and %v", panel.AlsoHosts, admin.AlsoHosts)
+	}
+}
+
+// S42-2-1: a fresh sighting of other names than the host has now, or of another account, is no sighting, on the page, at the switch
+// and at :issue. The host changes in the admin's own transaction, so this holds before the worker has looked again.
+func TestOpsAcmeSightingCountsOnlyForThePresentHostAndAccount(t *testing.T) {
+	const kid = "https://acme.example/acct/1"
+	for name, change := range map[string]func(r *opsRig){
+		"the panel and admin hosts change": func(r *opsRig) { r.f.domain.PanelHost, r.f.domain.AdminHost = "panel.other.test", "admin.other.test" },
+		"a new account":                    func(r *opsRig) { setAccount(r, "letsencrypt", "ready", kid+"9", "") },
+		"a sighting with nothing stored beside it": func(r *opsRig) {
+			r.f.settings.CAAPanelSeenFor, r.f.settings.CAAAdminSeenFor = "", ""
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOpsRig(t)
+			r.f.domain.DNSZone = "dns.example.test"
+			setAccount(r, "letsencrypt", "ready", kid, "")
+			fresh := r.now.Add(-time.Hour)
+			see(r, certcheck.Panel, "panel.example.test", kid, &fresh)
+			see(r, certcheck.Admin, "admin.example.test", kid, &fresh)
+			var before gen.AcmeSettingsView
+			r.get("/settings/acme").want(200, "").into(&before)
+			for _, h := range before.Hosts {
+				if h.CaaSeenAt == nil || h.Cname == nil {
+					t.Fatalf("not seen before the change: %+v", h)
+				}
+			}
+
+			change(r)
+			var after gen.AcmeSettingsView
+			r.get("/settings/acme").want(200, "").into(&after)
+			if len(after.Hosts) != 2 {
+				t.Fatalf("hosts = %+v", after.Hosts)
+			}
+			for _, h := range after.Hosts {
+				if h.CaaSeenAt != nil || h.Cname != nil {
+					t.Errorf("the old sighting still counts on the page: %+v", h)
+				}
+			}
+			r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(409, "caa_not_seen")
+			r.put("/settings/acme", putSettings(true, "letsencrypt", false, true)).want(409, "caa_not_seen")
+			r.f.settings.Enabled, r.f.settings.AutoPanel, r.f.settings.AutoAdmin = true, true, true
+			for _, kind := range []gen.CertificateKindName{"panel", "admin"} {
+				r.post("/certificates:issue", gen.IssueRequest{Kind: kind, Purpose: "issue"}).want(409, "caa_not_seen")
+			}
+			if len(r.f.orders) != 0 || len(r.f.audits) != 0 {
+				t.Fatalf("a refusal wrote: %v", r.auditActions())
+			}
+		})
+	}
 }
 
 func TestOpsPutAcmeSettingsRules(t *testing.T) {
@@ -57,14 +123,16 @@ func TestOpsPutAcmeSettingsRules(t *testing.T) {
 	r.put("/settings/acme", putSettings(true, "zerossl", true, false)).want(422, "caa_ca")
 	r.put("/settings/acme", putSettings(true, "zerossl", false, false)).want(422, "acme_eab_needed")
 	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(409, "caa_not_seen")
+	const kid = "https://acme.example/acct/1"
+	setAccount(r, "letsencrypt", "ready", kid, "")
 	old := r.now.Add(-48 * time.Hour)
-	r.f.settings.CAAPanelSeenAt = &old
+	see(r, certcheck.Panel, "panel.example.test", kid, &old)
 	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(409, "caa_not_seen")
 	if len(r.f.audits) != 0 || r.f.settings.Enabled {
 		t.Fatal("a refusal wrote")
 	}
 	fresh := r.now.Add(-time.Hour)
-	r.f.settings.CAAPanelSeenAt = &fresh
+	see(r, certcheck.Panel, "panel.example.test", kid, &fresh)
 	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(200, "")
 	if !r.f.settings.Enabled || !r.f.settings.AutoPanel {
 		t.Fatalf("settings = %+v", r.f.settings)
@@ -152,15 +220,15 @@ func TestOpsIssueCertificateGate(t *testing.T) {
 	r.f.settings.AutoPanel = true
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(409, "caa_not_seen")
 	old := r.now.Add(-30 * time.Hour)
-	r.f.settings.CAAPanelSeenAt = &old
+	see(r, certcheck.Panel, "panel.example.test", "https://acme.example/acct/1", &old)
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(409, "caa_not_seen")
 	if len(r.f.orders) != 0 || len(r.f.audits) != 0 {
 		t.Fatalf("a refusal queued an order: %v", r.auditActions())
 	}
 	fresh := r.now.Add(-time.Hour)
-	r.f.settings.CAAPanelSeenAt = &fresh
+	see(r, certcheck.Panel, "panel.example.test", "https://acme.example/acct/1", &fresh)
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(202, "")
-	if o := r.f.orders[0]; o.Kind != "panel" || len(o.Names) != 1 || o.Names[0] != "panel.example.test" {
+	if o := r.f.orders[0]; o.Kind != "panel" || !slices.Equal(o.Names, []string{"panel.example.test", "verify.example.test"}) {
 		t.Fatalf("order = %+v", o)
 	}
 	r.post("/certificates:issue", issue("wildcard", "issue", &zone)).want(202, "")

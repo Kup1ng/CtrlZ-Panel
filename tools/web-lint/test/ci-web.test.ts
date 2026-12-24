@@ -275,11 +275,12 @@ describe.skipIf(process.platform === "win32")("ci-web.sh in the GitHub web job g
     expect(r.err).toMatch(/step 3: tsc --noEmit/);
   });
 
-  it("runs the three checks of step 4 one after the other even when the first fails", () => {
+  it("runs the checks of step 4 one after the other even when the first fails", () => {
     const r = run({...github(), STUB_FAIL: "eslint"});
     expect(r.status).toBe(1);
     expect(log().some((l) => l.includes("check-css"))).toBe(true);
     expect(log().some((l) => l.includes("check-rounded-field"))).toBe(true);
+    expect(log().some((l) => l.includes("check-linux-script"))).toBe(true);
     expect(r.err).toMatch(/step 4:/);
   });
 

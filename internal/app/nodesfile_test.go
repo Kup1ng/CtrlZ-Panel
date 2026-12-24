@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
@@ -38,7 +41,7 @@ func TestNodesFileLoopIsBuiltWhereThereIsAFirewall(t *testing.T) {
 
 // The loop judges the age of its file by the wall clock, as the reader judges written_at. appclock.Now is time.Now, whose
 // monotonic reading hides every step of the clock from Sub: after a step (chrony at boot) the reader would hold the file
-// stale, with enrol_open closed, until the loop's own count of 50 s ran out. The test of the rows below cannot see this,
+// stale until the loop's own count of 50 s ran out. The test of the rows below cannot see this,
 // because its clock starts from time.Now().UTC(), which carries no such reading.
 //
 // Mutation: keeping the time of a write as the clock gave it.
@@ -92,7 +95,37 @@ func nftSet(t *testing.T, table, name string) []string {
 	return strings.Split(el, ", ")
 }
 
-const enrolOpenRule = `oifname "br-cz-hubin" ct status dnat tcp dport 9443 accept`
+// openToAll is the rules of a table that accept TCP 9443 without naming a source set. There is none, whatever the rows. Only an
+// accept is judged: the declarations of the sets src9443_4 and src9443_6 carry the number in their names and open nothing.
+func openToAll(table string) []string {
+	var out []string
+	for _, l := range strings.Split(table, "\n") {
+		if strings.Contains(l, "9443") && strings.Contains(l, " accept") && !strings.Contains(l, "@src9443_4 ") && !strings.Contains(l, "@src9443_6 ") {
+			out = append(out, strings.TrimSpace(l))
+		}
+	}
+	return out
+}
+
+// The check of the path test can fail: it passes the render as it is, with its empty and its filled source sets, and finds an
+// accept of 9443 that names no set, also one that lists the port among others.
+//
+// Mutation it catches: reading the set declarations as rules, or reading no rule at all.
+func TestOpenToAllFindsAnOpenRuleAndNoSetName(t *testing.T) {
+	for name, in := range map[string]hostops.RenderInput{
+		"empty": {}, "filled": {Sources9443: []netip.Addr{netip.MustParseAddr("185.12.64.200")}},
+	} {
+		table := hostops.Render(in)
+		if got := openToAll(table); len(got) != 0 {
+			t.Fatalf("%s: %q", name, got)
+		}
+		for _, rule := range []string{"tcp dport 9443 accept", "tcp dport { 80, 443, 9443 } accept"} {
+			if got := openToAll(table + "\t\t" + rule + "\n"); !slices.Equal(got, []string{rule}) {
+				t.Fatalf("%s: found %q, want %q", name, got, rule)
+			}
+		}
+	}
+}
 
 type nodesRig struct {
 	t    *testing.T
@@ -139,12 +172,12 @@ func addrs(in ...string) []netip.Addr {
 	return out
 }
 
-func (r *nodesRig) wantSets(what string, nodes, sources, probes, roles []netip.Addr, open bool) {
+func (r *nodesRig) wantSets(what string, nodes, sources, probes, roles []netip.Addr) {
 	r.t.Helper()
 	s, _ := r.file()
-	if !slices.Equal(s.Nodes, nodes) || !slices.Equal(s.Sources9443, sources) || !slices.Equal(s.Probes, probes) || !slices.Equal(s.RoleProbes, roles) || s.EnrolOpen != open {
-		r.t.Fatalf("%s:\n nodes %v, want %v\n 9443 %v, want %v\n probes %v, want %v\n role %v, want %v\n open %t, want %t",
-			what, s.Nodes, nodes, s.Sources9443, sources, s.Probes, probes, s.RoleProbes, roles, s.EnrolOpen, open)
+	if !slices.Equal(s.Nodes, nodes) || !slices.Equal(s.Sources9443, sources) || !slices.Equal(s.Probes, probes) || !slices.Equal(s.RoleProbes, roles) {
+		r.t.Fatalf("%s:\n nodes %v, want %v\n 9443 %v, want %v\n probes %v, want %v\n role %v, want %v",
+			what, s.Nodes, nodes, s.Sources9443, sources, s.Probes, probes, s.RoleProbes, roles)
 	}
 }
 
@@ -200,7 +233,7 @@ func (r *nodesRig) enrolIssued(token, bound string) {
 // enrolled is an enrolment the host has sent its record for, from the address from.
 func (r *nodesRig) enrolled(token, from string) {
 	r.t.Helper()
-	r.enrolIssued(token, "")
+	r.enrolIssued(token, from)
 	r.exec(`UPDATE ctrlz.node_enrollments SET csr_der = '\x01', spki_sha256 = sha256(convert_to($1, 'UTF8')), key_fingerprint = encode(sha256(convert_to($1, 'UTF8')), 'hex'),
 		hostname = 'node-host', os_release = 'Ubuntu 24.04', node_version = '1.0.0', dns_bind_ip = '10.0.0.5', dns_advertised_ip = '185.12.64.7',
 		enrolled_from = $2::text::inet, enrolled_at = now(), state = 'pending_approval' WHERE token_hash = sha256(convert_to($1, 'UTF8'))`, token, from)
@@ -211,8 +244,8 @@ func (r *nodesRig) enrolled(token, from string) {
 // every installed panel were empty, so no node could enrol.
 //
 // Mutations it catches: the loop not reading or not writing (no file); migration 0180's grants left out (the read fails);
-// panel_source_ip or the proxy addresses left out of the store read; an issued enrolment or enrol_open not reaching the table;
-// a revoked node or an expired token still in a set; no rewrite for written_at or after a clock step back; a removed file left
+// panel_source_ip or the proxy addresses left out of the store read; an issued enrolment not reaching the table; 9443 opened to
+// every address for any row; a refused source put into a set; a revoked node or an expired or rejected token still in a set; no rewrite for written_at or after a clock step back; a removed file left
 // until the minute; a write failure, too many addresses or a proxy address as a source with no alert, a second alert, or the
 // alert never ended, or one that keeps its first reason when a write fails under it; a revocation held back while too many enrolments stand.
 func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
@@ -224,8 +257,8 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.newLoop()
 
 	r.step(ctx)
-	r.wantSets("an empty panel", nil, nil, nil, nil, false)
-	if table := r.apply(); nftSet(t, table, "src9443_4") != nil || strings.Contains(table, enrolOpenRule) {
+	r.wantSets("an empty panel", nil, nil, nil, nil)
+	if table := r.apply(); nftSet(t, table, "src9443_4") != nil || len(openToAll(table)) != 0 {
 		t.Fatal("an empty panel opens 9443")
 	}
 
@@ -233,7 +266,7 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.enrolIssued("bound", "185.12.64.200")
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
-	r.wantSets("a bound token", nil, addrs("185.12.64.200"), nil, nil, false)
+	r.wantSets("a bound token", nil, addrs("185.12.64.200"), nil, nil)
 	table := r.apply()
 	if got := nftSet(t, table, "src9443_4"); !slices.Equal(got, []string{"185.12.64.200"}) {
 		t.Fatalf("9443 sources %v", got)
@@ -241,24 +274,58 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	if got := nftSet(t, table, "nodes_4"); got != nil {
 		t.Fatalf("a token put %v in the nodes set", got)
 	}
-	// A token bound to nothing opens 9443 to every address, so that node.sh can be fetched; an expired one opens nothing.
+	// The sets follow the one address of an enrolment and nothing else (owner decision 9). The hub refuses the token from a
+	// second address and keeps that address on the row, and the second address is in no set.
+	hubStore, admin := d.Store(ctx, t, store.RoleHub), d.Store(ctx, t, store.RoleAdmin)
+	token := sha256.Sum256([]byte("bound"))
+	if _, _, err := hubStore.HubEnroll(ctx, store.HubEnrollIn{TokenHash: token[:], From: netip.MustParseAddr("185.12.64.201")}); !errors.Is(err, store.ErrEnrollRefused) {
+		t.Fatalf("Enroll from a second address: %v", err)
+	}
+	sourcesAre := func(what string, want ...string) {
+		t.Helper()
+		r.now = r.now.Add(10 * time.Second)
+		r.step(ctx)
+		r.wantSets(what, nil, addrs(want...), nil, nil)
+		table := r.apply()
+		if got := nftSet(t, table, "src9443_4"); !slices.Equal(got, want) {
+			t.Fatalf("%s: 9443 sources %v, want %v", what, got, want)
+		}
+		if open := openToAll(table); len(open) != 0 {
+			t.Fatalf("%s: 9443 is open to every address: %v", what, open)
+		}
+	}
+	sourcesAre("a refused second address", "185.12.64.200")
+	// The admin names the other address: the first leaves, the second enters.
+	var id uuid.UUID
+	if err := d.Scan(ctx, `SELECT id FROM ctrlz.node_enrollments WHERE token_hash = $1`, []any{token[:]}, &id); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		ok, err := g.NodeEnrollmentSource(id, netip.MustParseAddr("185.12.64.201"))
+		if err == nil && !ok {
+			err = errors.New("the record did not take the address")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sourcesAre("the address changed", "185.12.64.201")
+	// Revoked: the address leaves. Expired: it leaves before the worker has moved the row.
+	r.exec(`UPDATE ctrlz.node_enrollments SET state = 'rejected', rejected_at = now() WHERE id = $1`, id)
+	sourcesAre("a rejected enrolment")
+	r.enrolIssued("old", "185.12.64.202")
+	sourcesAre("a second token", "185.12.64.202")
+	r.exec(`UPDATE ctrlz.node_enrollments SET expires_at = now() - interval '1 minute' WHERE token_hash = sha256(convert_to('old', 'UTF8'))`)
+	sourcesAre("an expired enrolment")
+	// A row of the release before, issued with no address, opens nothing.
 	r.exec(`DELETE FROM ctrlz.node_enrollments`)
 	r.enrolIssued("unbound", "")
-	r.enrolIssued("old", "185.12.64.201")
-	r.exec(`UPDATE ctrlz.node_enrollments SET expires_at = now() - interval '1 minute' WHERE token_hash = sha256(convert_to('old', 'UTF8'))`)
-	r.now = r.now.Add(10 * time.Second)
-	r.step(ctx)
-	r.wantSets("an unbound token", nil, nil, nil, nil, true)
-	if !strings.Contains(r.apply(), enrolOpenRule) {
-		t.Fatal("an issued enrolment with no bound address does not open 9443")
-	}
-	// A worker that stopped writing leaves a stale file, and the host then closes 9443 to the world; the next step renews it.
+	sourcesAre("an enrolment with no address")
+	// A worker that stopped writing leaves a stale file; the next step renews it.
 	r.now = r.now.Add(4 * time.Minute)
-	if strings.Contains(r.apply(), enrolOpenRule) {
-		t.Fatal("a file four minutes old still opens 9443 to every address")
-	}
+	_, stale := r.file()
 	r.step(ctx)
-	if !strings.Contains(r.apply(), enrolOpenRule) {
+	if _, written := r.file(); !written.After(stale) {
 		t.Fatal("the loop did not renew a stale file")
 	}
 
@@ -276,7 +343,7 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
 	nodes := addrs("10.20.0.7", "185.12.64.7")
-	r.wantSets("a node and two enrolments", nodes, addrs("10.20.0.7", "10.20.0.8", "10.20.0.9", "185.12.64.7"), addrs("185.12.64.7"), addrs("185.12.64.9"), false)
+	r.wantSets("a node and two enrolments", nodes, addrs("10.20.0.7", "10.20.0.8", "10.20.0.9", "185.12.64.7"), addrs("185.12.64.7"), addrs("185.12.64.9"))
 	table = r.apply()
 	if got := nftSet(t, table, "nodes_4"); !slices.Equal(got, []string{"10.20.0.7", "185.12.64.7"}) {
 		t.Fatalf("nodes set %v", got)
@@ -285,14 +352,14 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.exec(`UPDATE ctrlz.node_enrollments SET cert_der = '\x3001' WHERE token_hash = sha256(convert_to('approved', 'UTF8'))`)
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
-	r.wantSets("a certificate issued", nodes, addrs("10.20.0.7", "10.20.0.8", "185.12.64.7"), addrs("185.12.64.7"), addrs("185.12.64.9"), false)
+	r.wantSets("a certificate issued", nodes, addrs("10.20.0.7", "10.20.0.8", "185.12.64.7"), addrs("185.12.64.7"), addrs("185.12.64.9"))
 
 	// A revoked node leaves every set.
 	r.exec(`DELETE FROM ctrlz.node_enrollments`)
 	r.exec(`UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1`, node)
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
-	r.wantSets("a revoked node", nil, nil, nil, nil, false)
+	r.wantSets("a revoked node", nil, nil, nil, nil)
 	table = r.apply()
 	for _, gone := range []string{"10.20.0.7", "185.12.64.7", "185.12.64.9"} {
 		if strings.Contains(table, gone) {
@@ -323,7 +390,7 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	}
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
-	r.wantSets("after the file was removed", nil, nil, nil, nil, false)
+	r.wantSets("after the file was removed", nil, nil, nil, nil)
 
 	// A write that fails: one alert, however many steps, ended by the first write that works, also by a new process.
 	path := filepath.Join(r.dir, hostfw.FileName)
@@ -361,14 +428,14 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
 	two := addrs("10.20.0.20", "185.12.64.20")
-	r.wantSets("too many sources", two, two, addrs("185.12.64.20"), nil, false)
+	r.wantSets("too many sources", two, two, addrs("185.12.64.20"), nil)
 	if open, _, reason := r.alerts(); open != 1 || reason != "nodes_file_too_many" {
 		t.Fatalf("too many sources: %d open, reason %q", open, reason)
 	}
 	r.exec(`UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1`, second)
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
-	r.wantSets("revoked while too many sources stand", nil, nil, nil, nil, false)
+	r.wantSets("revoked while too many sources stand", nil, nil, nil, nil)
 	if open, _, _ := r.alerts(); open != 1 {
 		t.Fatalf("%d alerts open while the sources are still too many", open)
 	}
@@ -386,7 +453,7 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
 	both := addrs("185.12.64.30", "185.12.64.40")
-	r.wantSets("a proxy address as a panel source", both, both, both, nil, false)
+	r.wantSets("a proxy address as a panel source", both, both, both, nil)
 	if strings.Contains(r.apply(), "10.20.0.30") {
 		t.Fatal("a proxy address is in the table")
 	}
@@ -417,7 +484,7 @@ func TestNodesFileFromTheRowsToTheHostFirewall(t *testing.T) {
 	r.now = r.now.Add(10 * time.Second)
 	r.step(ctx)
 	with := addrs("10.20.0.30", "185.12.64.30", "185.12.64.40")
-	r.wantSets("the proxy address moved away", with, with, both, nil, false)
+	r.wantSets("the proxy address moved away", with, with, both, nil)
 	if open, _, _ := r.alerts(); open != 0 {
 		t.Fatalf("%d alerts open after the source is let in again", open)
 	}

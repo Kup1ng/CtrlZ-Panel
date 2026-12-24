@@ -229,7 +229,6 @@ func TestStartSweepsEveryPlainCopy(t *testing.T) {
 		t.Fatal("a young stage file stays after the start of a run")
 	}
 	parent := t.TempDir()
-	data := filepath.Join(parent, "data")
 	tar := filepath.Join(parent, ".base-123.tar")
 	if err := os.WriteFile(tar, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
@@ -238,7 +237,7 @@ func TestStartSweepsEveryPlainCopy(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := SweepBaseTars(data); err != nil || n != 1 {
+	if n, err := SweepBaseTars(parent); err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
 	if _, err := os.Lstat(tar); !errors.Is(err, os.ErrNotExist) {

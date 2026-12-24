@@ -61,3 +61,21 @@ func TestCheckFile(t *testing.T) {
 		t.Errorf("a host forward in a file: %v", err)
 	}
 }
+
+// The CAA check asks the servers the container's file names and no other. Mutations: taking an address of a comment (the
+// ExtServers line) would ask a server past Docker's resolver; dropping the port, or writing an IPv6 address without its
+// brackets, gives a server no query reaches.
+func TestNameservers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "resolv.conf")
+	conf := head + "nameserver 2001:db8::53\nnameserver not-an-address\n# nameserver 192.0.2.9\n# ExtServers: [192.0.2.53]\n"
+	if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(Nameservers(path), " ")
+	if want := "127.0.0.11:53 [2001:db8::53]:53"; got != want {
+		t.Fatalf("name servers %q, want %q", got, want)
+	}
+	if got := Nameservers(filepath.Join(t.TempDir(), "absent")); got != nil {
+		t.Fatalf("an absent file gave %v", got)
+	}
+}

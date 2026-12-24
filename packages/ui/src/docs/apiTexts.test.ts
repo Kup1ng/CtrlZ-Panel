@@ -64,11 +64,19 @@ describe("the Persian texts of the API reference", () => {
     }
     // Things the document does not list as members: a header the answer carries, a literal the description states, a name of a limit.
     for (const extra of ["X-Ctrlz-Truncated", ".ir", "root", "max_ddns_hosts", "max_endpoint_groups"]) names.add(extra);
+    // Values a description names and no member holds: a parameter of type string whose values are the registry ids. Each is allowed in the text of its
+    // own operation alone, and only while that operation still names it between backticks, so a renamed generator fails here.
+    const stated: Record<string, string[]> = {getEndpointGenerator: ["linux-dot", "linux-doh"]};
+    for (const [id, values] of Object.entries(stated)) {
+      const op = api.operations.find((o) => o.id === id);
+      const said = [op?.description, ...(op?.parameters ?? []).map((f) => f.description)].join(" ");
+      for (const value of values) expect(said, `${id} names ${value}`).toContain(`\`${value}\``);
+    }
     const unknown: string[] = [];
     for (const [id, text] of Object.entries(generated.fa as Record<string, string>)) {
       for (const m of text.matchAll(/`([^`]*)`/g)) {
         const span = m[1]!;
-        if (!/[A-Za-z]/.test(span) || names.has(span) || /^[a-z]+\/[a-z0-9.+-]+$/.test(span)) continue;
+        if (!/[A-Za-z]/.test(span) || names.has(span) || stated[id]?.includes(span) || /^[a-z]+\/[a-z0-9.+-]+$/.test(span)) continue;
         unknown.push(`${id}: ${span}`);
       }
     }

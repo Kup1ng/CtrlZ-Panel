@@ -3,6 +3,7 @@ import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import enShell from "../../../packages/i18n/messages/en/shell.json";
 import faShell from "../../../packages/i18n/messages/fa/shell.json";
 
+import {callsTo} from "./endpoint-screens-support.ts";
 import {digits} from "./profiles-list-support.ts";
 import {LANGS, PROFILE, openProfiles, profilePath, screen, text, type Lang} from "./profiles-support.ts";
 
@@ -29,12 +30,14 @@ for (const {lang, dir} of LANGS) {
       await expect(section).toBeVisible();
       await expect(section.getByTestId("block-page-notice")).toContainText(rules(lang, "options.blockPage.notice.title"));
       await expect(section.getByTestId("block-page-preview")).toBeVisible();
-      await expect(section.getByTestId("block-root")).toBeVisible();
-      await expect(section.getByTestId("block-root-warning")).toContainText(rules(lang, "options.blockRoot.warn"));
+      // The certificate is a section of its own below the options, which Branded opens (p4b-proxy 6.5).
+      const root = page.getByTestId("block-root");
+      await expect(section.getByTestId("block-root")).toHaveCount(0);
+      await expect(root.getByTestId("block-root-warning")).toContainText(rules(lang, "options.blockRoot.warn"));
       // The three downloads are links of the panel's own API, and the guide link is a page of the panel.
-      for (const f of ["crt", "pem", "mobileconfig"]) await expect(section.getByTestId(`block-root-${f}`)).toHaveAttribute("href", `/api/v1/block-page/certificate/${f}`);
-      await expect(section.getByTestId("block-root-guide")).toHaveAttribute("href", new RegExp(`/${lang}/docs/certificate$`));
-      await expect(section.getByTestId("block-root-fingerprint")).toHaveText(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+      for (const f of ["crt", "pem", "mobileconfig"]) await expect(root.getByTestId(`block-root-${f}`)).toHaveAttribute("href", `/api/v1/block-page/certificate/${f}`);
+      await expect(root.getByTestId("block-root-guide")).toHaveAttribute("href", new RegExp(`/${lang}/docs/certificate$`));
+      await expect(root.getByTestId("block-root-fingerprint")).toHaveText(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
 
       // The preview follows the fields, and Unblock Reporting adds its action.
       await section.getByRole("textbox", {name: new RegExp(rules(lang, "options.blockPage.fields.title"))}).fill("Blocked here");
@@ -83,6 +86,29 @@ for (const {lang, dir} of LANGS) {
       const root = page.getByTestId("block-root");
       await expect(root.getByTestId("block-root-preparing")).toContainText(rules(lang, "options.blockRoot.preparing"));
       await expect(root.getByTestId("block-root-crt")).toHaveCount(0);
+      mock.screens.rootReady = true;
+      await expect(root.getByTestId("block-root-crt")).toBeVisible({timeout: 20_000});
+    });
+
+    // Mutants: the section lives in the Branded fields only; a visit to the options asks for the root; opening it does not ask for a missing
+    // one, or asks again at each look.
+    test("p4b 6.5: the certificate is offered without Branded, closed, with its reason, and opening it asks for a missing one once", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of 409/);
+      const mock = await openProfiles(context, baseURL, {rules: 50});
+      mock.screens.rootReady = false;
+      await page.goto(profilePath(lang, PROFILE.home, "options"));
+      const root = page.getByTestId("block-root");
+      await expect(root.getByTestId("block-root-reason")).toHaveText(rules(lang, "options.blockRoot.reason"));
+      await expect(page.getByTestId("block-page-section")).toHaveCount(0);
+      expect(callsTo(mock.calls, "GET", "/block-page/certificate")).toHaveLength(0);
+
+      await root.getByRole("button", {name: rules(lang, "options.blockRoot.title")}).click();
+      await expect(root.getByTestId("block-root-without")).toContainText(rules(lang, "options.blockRoot.without"));
+      await expect(root.getByRole("link", {name: rules(lang, "options.blockRoot.visitor")})).toHaveAttribute("href", new RegExp(`/${lang}/docs/guide/locations-and-redirect#what-a-visitor-sees$`));
+      await expect.poll(() => callsTo(mock.calls, "POST", "/block-page/certificate").length).toBe(1);
+      // The page looks again by itself, and asks for the root only the once.
+      await expect.poll(() => callsTo(mock.calls, "GET", "/block-page/certificate").length, {timeout: 25_000}).toBeGreaterThanOrEqual(3);
+      expect(callsTo(mock.calls, "POST", "/block-page/certificate")).toHaveLength(1);
       mock.screens.rootReady = true;
       await expect(root.getByTestId("block-root-crt")).toBeVisible({timeout: 20_000});
     });

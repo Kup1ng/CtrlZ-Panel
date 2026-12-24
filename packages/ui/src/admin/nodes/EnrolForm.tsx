@@ -1,14 +1,15 @@
 "use client";
 
-import {NODE_LIMIT, useCreateEnrollment, useNodes} from "@ctrlz/api-client/admin/hooks/nodes.ts";
+import {NODE_LIMIT, useCreateEnrollment, useEnrollments, useNodes} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Alert, Switch} from "@heroui/react";
+import {Alert, Button, Switch} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
-import {useRef, useState} from "react";
+import {useId, useRef, useState} from "react";
 
 import {answerMayBeLost} from "../../account/accountApi.ts";
+import {Tech} from "../../data/Tech.tsx";
 import {useLeaveGuard} from "../../dialog/useLeaveGuard.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
@@ -21,10 +22,10 @@ import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {IpField} from "./IpField.tsx";
 import {ReplacementSteps} from "./ReplacementOrder.tsx";
 import {NodeCard} from "./NodeCard.tsx";
-import {looksLikeIp} from "./nodeParts.ts";
+import {knownAddresses, looksLikeIp} from "./nodeParts.ts";
 
-// p4-nodes 4.2 step 1, T-340. The admin gives the four addresses of the new host (and, if they like, the one address the enrolment may come
-// from) and gets the install command once. The command carries the token, so it is shown in a state-only dialog, kept in no query, no key,
+// p4-nodes 4.2 step 1, T-340. The admin gives the one address the new host calls from, which port 9443 of the panel opens for (4.2a,
+// required), and the four addresses of the node, and gets the install command once. The command carries the token, so it is shown in a state-only dialog, kept in no query, no key,
 // no URL and no storage, and the mutation is reset as soon as the answer is in the dialog's state (FE 9, 10). It starts with a space on
 // purpose, so the dialog says to copy it whole. The advertised addresses follow the bind addresses until the admin says the host is behind 1:1 NAT.
 // D82 (SC 5.2b): a third pair, the FREE_IP, both or neither. A node with no pair serves no free DNS, and the install command carries the pair when it is set.
@@ -46,6 +47,8 @@ export function EnrolForm() {
   const {send, pending: writing} = useCheckedWrite();
   const form = useAdminForm();
   const nodes = useNodes();
+  const enrolments = useEnrollments();
+  const knownLabel = useId();
   const [values, setValues] = useState<Record<Field | "bound_ip", string>>(EMPTY);
   const [same, setSame] = useState(true);
   const [result, setResult] = useState<Result | null>(null);
@@ -57,6 +60,8 @@ export function EnrolForm() {
 
   const known = nodes.data?.pages.flatMap((p) => p.items) ?? [];
   const full = known.length >= NODE_LIMIT && !nodes.hasNextPage;
+  // For a host that is enrolled again: the addresses the page already has for each node, so they are not typed from memory.
+  const addresses = knownAddresses(known, enrolments.data?.pages.flatMap((p) => p.items) ?? []);
   const set = (field: keyof typeof values, value: string) => {
     setValues((current) => ({...current, [field]: value}));
     form.clearField(field);
@@ -93,6 +98,8 @@ export function EnrolForm() {
       refused = true;
       form.setFieldError(field, text === "" ? t("enrol.form.required") : t("enrol.form.invalid"));
     };
+    const bound = values.bound_ip.trim();
+    check("bound_ip", bound);
     check("dns_bind_ip", body.dns_bind_ip);
     check("proxy_bind_ip", body.proxy_bind_ip);
     if (!same) {
@@ -103,8 +110,6 @@ export function EnrolForm() {
     check("free_bind_ip", freeBind, freeAdvertised === "");
     if (!same) check("free_advertised_ip", freeAdvertised, freeBind === "");
     else if (freeBind !== "" && freeAdvertised === "") check("free_advertised_ip", freeAdvertised);
-    const bound = values.bound_ip.trim();
-    check("bound_ip", bound, true);
     if (refused) return;
 
     busy.current = true;
@@ -112,7 +117,7 @@ export function EnrolForm() {
     setLost(false);
     form.clear();
     try {
-      const created = await send(() => create.mutateAsync({...body, ...(freeBind && freeAdvertised ? {free_bind_ip: freeBind, free_advertised_ip: freeAdvertised} : {}), ...(bound ? {bound_ip: bound} : {})}));
+      const created = await send(() => create.mutateAsync({...body, bound_ip: bound, ...(freeBind && freeAdvertised ? {free_bind_ip: freeBind, free_advertised_ip: freeAdvertised} : {})}));
       setResult({command: created.install_command, expiresAt: created.expires_at});
       // The command now lives in this component's state only.
       create.reset();
@@ -146,6 +151,34 @@ export function EnrolForm() {
           </Alert>
         ) : null}
         <AuthForm form={form} onSubmit={() => void submit()}>
+          <div className="flex flex-col gap-2">
+            <IpField
+              name="bound_ip"
+              label={t("enrol.form.bound")}
+              description={t("enrol.form.boundHint")}
+              value={values.bound_ip}
+              onChange={(v) => set("bound_ip", v)}
+              isDisabled={disabled}
+              error={form.fieldMessage("bound_ip")}
+              className="sm:max-w-lg"
+            />
+            {addresses.length > 0 ? (
+              <div role="group" aria-labelledby={knownLabel} className="flex min-w-0 flex-col gap-1.5" data-testid="enrol-known">
+                <span id={knownLabel} className="text-muted text-xs">
+                  {t("enrol.form.known")}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {addresses.map((x) => (
+                    // A node's name runs to 64 characters and an IPv6 address to 45: the button wraps them instead of leaving a phone.
+                    <Button key={x.ip} size="sm" variant="secondary" isDisabled={disabled} className="h-auto min-h-9 max-w-full flex-wrap justify-start py-1.5 text-start whitespace-normal" onPress={() => set("bound_ip", x.ip)}>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{x.node}</span>
+                      <Tech className="min-w-0 break-all">{x.ip}</Tech>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {FIELDS.filter((f) => !same || f.endsWith("bind_ip")).map((field) => (
               <IpField key={field} name={field} label={fieldLabel(field)} value={values[field]} onChange={(v) => set(field, v)} isDisabled={disabled} error={form.fieldMessage(field)} />
@@ -173,16 +206,6 @@ export function EnrolForm() {
               </Switch.Content>
             </Switch>
           </div>
-          <IpField
-            name="bound_ip"
-            label={t("enrol.form.bound")}
-            description={t("enrol.form.boundHint")}
-            value={values.bound_ip}
-            onChange={(v) => set("bound_ip", v)}
-            isDisabled={disabled}
-            error={form.fieldMessage("bound_ip")}
-            className="sm:max-w-sm"
-          />
           {lost ? (
             <Alert status="warning" data-testid="enrol-lost">
               <Alert.Indicator />

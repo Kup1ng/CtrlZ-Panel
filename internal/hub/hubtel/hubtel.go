@@ -104,6 +104,11 @@ type TelemetryStore interface {
 	Alerter
 	HubWriteBeat(ctx context.Context, node uuid.UUID, in store.HubBeat) error
 	HubQuarantineAdd(ctx context.Context, node uuid.UUID, seq uint64, item, reason string) (inserted bool, nodes int, err error)
+	// HubCutReport, HubCutRows, HubCutClose and HubCutAlertsClose are the cut Endpoints (cut.go).
+	HubCutReport(ctx context.Context, node, endpoint uuid.UUID, seq uint64, reason string) (store.HubCutOutcome, error)
+	HubCutRows(ctx context.Context) ([]store.HubCutRow, error)
+	HubCutClose(ctx context.Context, node, endpoint uuid.UUID) error
+	HubCutAlertsClose(ctx context.Context) (int, error)
 	HubEndpointTenants(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	HubActivityWrite(ctx context.Context, tenant uuid.UUID, items []store.HubActivityItem) (store.HubActivityResult, error)
 	HubFreeCounters(ctx context.Context, node uuid.UUID, batch uint64, bucket int64, items []store.HubFreeItem) (bool, error)
@@ -168,6 +173,9 @@ type Config struct {
 	// BlockKeys answers BlockKeyRequest (10.3); nil answers none.
 	BlockKeys BlockKeys
 
+	// Ready says Directory holds a membership to judge an upload by (p4-nodes 5.5). Nil is always ready.
+	Ready func() bool
+
 	// Live lists the nodes of the hub's latest membership (not revoked), and known is false while none is loaded. The alerts of a node
 	// that is not in it are not raised and are ended (p4b.go nodeLive). Nil means every node is live.
 	Live func() (nodes []uuid.UUID, known bool)
@@ -185,6 +193,7 @@ type Config struct {
 
 	// Tunables for tests; zero takes the values above.
 	BeatTick, ActivityTick, CoverageTick time.Duration
+	CutTick                              time.Duration
 	KeysPerNode, KeysTotal               int
 }
 
@@ -201,6 +210,7 @@ type Telemetry struct {
 
 	// Drops, by cause (5.3, 5.4, 5.7). Every drop is counted, none is silent.
 	dropBeatSkew, dropQuarCap, dropQuarFull                               counter
+	dropCutForeign, dropCutWrite, dropCutHeldFull, wroteCuts, closedCuts  counter // cut.go
 	dropBatchInvalid, dropBatchRate, dropBatchSize                        counter
 	dropPair, dropKeyCap, dropClientCap, dropNoRecord, dropNoTenant       counter
 	dropLearnProto, dropLearnRate, dropLearnCap                           counter
@@ -229,7 +239,11 @@ type Telemetry struct {
 	aheadOpen    *hubalert.Open // the end of a node_ahead_of_log alert: the node's applied_seq is not above the log's head
 	quar         map[uuid.UUID]*hourWindow
 	quarQ        quarQueue
-	batchAt      map[uuid.UUID]stamp // last accepted ActivityBatch of each node
+	// heard is, for each node, since when its Heartbeats have come without a gap (cut.go). Only quarLoop touches it.
+	heard map[uuid.UUID]stamp
+	// held is, for each node, the report of each cut Endpoint that waits for a view to judge it (cut.go). Only quarLoop touches it.
+	held    map[uuid.UUID]map[uuid.UUID]quarReq
+	batchAt map[uuid.UUID]stamp // last accepted ActivityBatch of each node
 
 	act     *activity
 	out     *outside
@@ -279,6 +293,9 @@ func New(cfg Config) *Telemetry {
 	if cfg.CoverageTick <= 0 {
 		cfg.CoverageTick = CoverageEvery
 	}
+	if cfg.CutTick <= 0 {
+		cfg.CutTick = CutEvery
+	}
 	if cfg.KeysPerNode <= 0 {
 		cfg.KeysPerNode = ActivityKeysPerNode
 	}
@@ -292,6 +309,7 @@ func New(cfg Config) *Telemetry {
 		lastP4b:   make(map[uuid.UUID]string),
 		skewed:    make(map[uuid.UUID]*skewState),
 		quar:      make(map[uuid.UUID]*hourWindow),
+		held:      make(map[uuid.UUID]map[uuid.UUID]quarReq),
 		quarQ:     make(quarQueue, QuarantineQueue),
 		batchAt:   make(map[uuid.UUID]stamp),
 		spoolRows: make(map[uuid.UUID]uint64),
@@ -332,6 +350,8 @@ func (t *Telemetry) Run(ctx context.Context) {
 func (t *Telemetry) Stats() Stats {
 	return Stats{
 		"drop_beat_skew": t.dropBeatSkew.n.Load(), "drop_quarantine_cap": t.dropQuarCap.n.Load(), "drop_quarantine_full": t.dropQuarFull.n.Load(),
+		"drop_cut_foreign": t.dropCutForeign.n.Load(), "drop_cut_write": t.dropCutWrite.n.Load(), "wrote_cuts": t.wroteCuts.n.Load(), "closed_cuts": t.closedCuts.n.Load(),
+		"drop_cut_held_full": t.dropCutHeldFull.n.Load(),
 		"drop_batch_invalid": t.dropBatchInvalid.n.Load(), "drop_batch_rate": t.dropBatchRate.n.Load(), "drop_batch_size": t.dropBatchSize.n.Load(),
 		"drop_pair": t.dropPair.n.Load(), "drop_key_cap": t.dropKeyCap.n.Load(), "drop_client_cap": t.dropClientCap.n.Load(),
 		"drop_no_record": t.dropNoRecord.n.Load(), "drop_no_tenant": t.dropNoTenant.n.Load(),

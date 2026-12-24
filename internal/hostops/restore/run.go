@@ -41,6 +41,8 @@ type Host interface {
 	MoveAsideData(ctx context.Context, name string) error
 	// DataDir is the host path of the new data directory, where the base is extracted (step 4).
 	DataDir() string
+	// WorkDir is the root-only directory of the host's own plain copies (restore.WorkDir): the tar an extraction reads is made there.
+	WorkDir() string
 	// FeedDir is the host path of the tmpfs the recovery container reads (step 5).
 	FeedDir() string
 	// InstallConfig replaces postgresql.auto.conf, postgresql.conf, pg_hba.conf and pg_ident.conf of the extracted data directory by the
@@ -84,6 +86,16 @@ type FactsPinner interface {
 type FactsResumer interface {
 	ResumeFacts(path, sha256hex string, none, dbStopped bool)
 }
+
+// HistoryKeeper is implemented by a Host that puts the history file of the new timeline into the repository. Step 7 calls it before the real
+// server starts, because that server may drop the file when archive_command hands it over: a new server has no `walarchive/.on` yet.
+type HistoryKeeper interface {
+	KeepHistory(ctx context.Context, timeline int) error
+}
+
+// ErrHistoryNotKept is the archive of a history file that no repeat can cure: the restore says so and goes on, since the data is restored
+// and the panel is down until it ends.
+var ErrHistoryNotKept = errors.New("restore: the history file of the new timeline cannot be kept")
 
 // RestoreNoter is implemented by a Host that writes the `system.restore` row of the audit chain (9.7 Audit). Step 10 calls it after the signed
 // `restore` line and before the services start; the state carries every value the row holds.
@@ -143,8 +155,10 @@ type Config struct {
 	// since the host extracts as root and the container drops every capability (P7A5-r1-12, r1-22). 0 means the image's 999; -1 leaves
 	// ownership alone (a test that is not root).
 	PGUID int
-	// Chown replaces os.Lchown, for a test that is not root.
+	// Chown replaces the Lchown of the data directory's files, for a test that is not root.
 	Chown func(path string, uid, gid int) error
+	// ScratchSpace refuses a scratch recovery whose base does not fit on the disk of the work directory; nil judges nothing. The host tool sets it.
+	ScratchSpace func(work string, base catalog.Line) error
 }
 
 // DefaultPGUID is the postgres user of the official image.
@@ -210,7 +224,7 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 		return errors.New("restore: this restore is finished already")
 	}
 	// Every start removes the plain tar that a killed run left beside the data directory, whichever step it died in (13.2 X6).
-	if _, err := SweepBaseTars(c.Host.DataDir()); err != nil {
+	if _, err := SweepBaseTars(c.Host.WorkDir()); err != nil {
 		return err
 	}
 	steps := []struct {
@@ -306,7 +320,15 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			return c.chownTree(c.Host.DataDir())
 		}},
 		{6, "recovery", func(ctx context.Context, s *State) error { return c.recover(ctx, p, lines, s) }},
-		{7, "verify the database", func(ctx context.Context, s *State) error { return c.Host.Verify(ctx, p.Base) }},
+		{7, "verify the database", func(ctx context.Context, s *State) error {
+			// Before Verify starts the real server (HistoryKeeper).
+			if k, ok := c.Host.(HistoryKeeper); ok {
+				if err := k.KeepHistory(ctx, s.NewTimeline); err != nil {
+					return fmt.Errorf("the history file of timeline %d was not put into the repository: %w", s.NewTimeline, err)
+				}
+			}
+			return c.Host.Verify(ctx, p.Base)
+		}},
 		{8, "facts and key lines", func(ctx context.Context, s *State) error {
 			h, err := c.Host.ReplayFacts(ctx, *s)
 			if err == nil {
@@ -369,9 +391,12 @@ func (c Config) extract(p Plan) error {
 	defer f.Close()
 	// The base object is age, then zstd, then tar. seal.Open yields the plain (zstd) bytes; the line signed the ciphertext hash, so a
 	// changed object is refused before a byte is trusted.
-	dir := c.Host.DataDir()
+	dir, work := c.Host.DataDir(), c.Host.WorkDir()
 	// A tar that a killed run left is a whole database in plain text; the next start removes it before it makes another (13.2 X6).
-	if _, err := SweepBaseTars(dir); err != nil {
+	if _, err := SweepBaseTars(work); err != nil {
+		return err
+	}
+	if err := makeWork(work); err != nil {
 		return err
 	}
 	// On a new server Compose never ran (install --restore skips the stack), so the directory the data goes into, and the volume above it, do not exist
@@ -380,14 +405,18 @@ func (c Config) extract(p Plan) error {
 	if err := makeParent(filepath.Dir(dir)); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dir), ".base-*.tar")
+	// For the live database that level is inside the volume of the postgres container, which is stopped: a link it left is not followed.
+	if err := requireDir(filepath.Dir(dir)); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(work, ".base-*.tar")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close() // runs before the Remove above: a file still open cannot be removed on every system
-	// The plain tar is kept in a file beside the data directory, since seal pushes into a writer and a pipe would need a goroutine;
-	// the disk must hold the base twice for a moment.
+	// The plain tar is kept in a file of the work directory, since seal pushes into a writer and a pipe would need a goroutine; for a moment the
+	// base is on the disk twice, as this tar and as the tree extracted from it.
 	res, err := seal.Open(tmp, f, c.Identities, 1<<42)
 	if err == nil && res.CipherSHA256 != p.Base.SHA256 {
 		err = errors.New("the base object does not match its line")
@@ -443,21 +472,29 @@ func makeParent(dir string) error {
 }
 
 // chownTree gives the extracted data directory to the postgres user of the container. The host runs as root and extracts as root, and
-// the container has no capability to chown it itself, so the files would be unreadable to PostgreSQL. A negative id leaves them.
+// the container has no capability to chown it itself, so the files would be unreadable to PostgreSQL. A negative id leaves them. The walk and
+// every change stay below an os.Root on the directory and no link is followed, so a link in the tree cannot give a file of the host away.
 func (c Config) chownTree(dir string) error {
 	uid := c.pguid()
 	if uid < 0 {
 		return nil
 	}
-	chown := c.Chown
-	if chown == nil {
-		chown = os.Lchown
+	if err := requireDir(dir); err != nil {
+		return err
 	}
-	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		return chown(p, uid, uid)
+		if c.Chown != nil {
+			return c.Chown(filepath.Join(dir, filepath.FromSlash(p)), uid, uid)
+		}
+		return root.Lchown(p, uid, uid)
 	})
 }
 
@@ -468,31 +505,22 @@ const confMarker = "# ctrlz restore: recovery settings\n"
 func (c Config) writeRecovery(p Plan) error {
 	rec := Recovery{Target: p.Target, Timeline: p.Timeline}
 	dir := c.Host.DataDir()
-	path := filepath.Join(dir, "postgresql.auto.conf")
-	old, err := os.ReadFile(path)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	old, err := readDataFile(root, "postgresql.auto.conf")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if i := strings.Index(string(old), confMarker); i >= 0 {
 		old = old[:i]
 	}
-	tmp, err := os.CreateTemp(dir, ".auto.conf-*")
-	if err != nil {
+	if err := writeRooted(root, "postgresql.auto.conf", []byte(string(old)+confMarker+rec.AutoConf()), 0o600); err != nil {
 		return err
 	}
-	_, err = tmp.WriteString(string(old) + confMarker + rec.AutoConf())
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return touch(filepath.Join(dir, "recovery.signal"))
+	return touchIn(root, "recovery.signal")
 }
 
 func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *State) error {

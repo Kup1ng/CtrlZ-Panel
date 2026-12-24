@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
@@ -417,5 +419,85 @@ func TestAddRangeForAnAccountInErasureIsTenantState(t *testing.T) {
 	b.post(rangePath(bb.Tenant, bb.Endpoint), rangeBody("93.184.202.0/24")).want(201, "")
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND source = 'admin'`, a.Tenant); n != 0 {
 		t.Fatalf("A holds %d admin ranges", n)
+	}
+}
+
+// TestAddRangeTellsADeletingAccountWhatItReleased is the route half of migration 0205: the range passes the address of B, which is being
+// deleted, and B is told its own address and not A's network. Mutations: the notices not written (B's address is gone with no reason
+// if the deletion is undone), written for the tenant of the route (A gets one), the range's cidr put in the row.
+func TestAddRangeTellsADeletingAccountWhatItReleased(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a, bb := r.env.A, r.env.B
+	r.plantClaim(t, a.Tenant, a.Endpoint, "93.184.201.9/32", "link")
+	r.plantClaim(t, bb.Tenant, bb.Endpoint, "93.184.201.77/32", "link")
+	r.refused(t, b, "a living account's address", rangePath(a.Tenant, a.Endpoint), rangeBody("93.184.201.0/24"), 409, "ip_unavailable", "")
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, bb.Tenant)
+
+	b.post(rangePath(a.Tenant, a.Endpoint), rangeBody("93.184.201.0/24")).want(201, "")
+	count := func(tenant any, cond string) int {
+		return r.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND `+cond, tenant)
+	}
+	if n := count(bb.Tenant, `kind = 'claim_range_released' AND params ->> 'cidr' = '93.184.201.77'`); n != 1 {
+		t.Errorf("%d notices of B's released address, want one", n)
+	}
+	if n := count(bb.Tenant, `(params::text LIKE '%93.184.201.0/24%' OR params::text LIKE '%93.184.201.9%')`); n != 0 {
+		t.Errorf("%d notices of B name A's address or range, want none", n)
+	}
+	if n := count(a.Tenant, `kind = 'claim_range_released'`); n != 0 {
+		t.Errorf("%d notices of a released address for A, want none", n)
+	}
+}
+
+// TestAddRangeAuditsWhatItReleased is the record of support's act on other accounts (review S42-1-2). The released claim rows go at B's
+// purge and the notice to B is written after the commit and not retried, so the audit row has to name B's claim by itself. The notice is
+// made to fail here: the row is written in the transaction of the range and stays. It holds ids only, never an address. Mutations: the
+// released claims left off the event, or the row written after the notices.
+func TestAddRangeAuditsWhatItReleased(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a, bb := r.env.A, r.env.B
+	r.plantClaim(t, a.Tenant, a.Endpoint, "93.184.201.9/32", "link")
+	released := r.plantClaim(t, bb.Tenant, bb.Endpoint, "93.184.201.77/32", "link")
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, bb.Tenant)
+	r.env.Exec(t, `ALTER TABLE ctrlz.notifications ADD CONSTRAINT test_no_release_notice CHECK (kind <> 'claim_range_released')`)
+
+	b.post(rangePath(a.Tenant, a.Endpoint), rangeBody("93.184.201.0/24")).want(201, "")
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE kind = 'claim_range_released'`); n != 0 {
+		t.Fatalf("%d notices were written, so this does not test a failed one", n)
+	}
+	var claims, tenants, params string
+	r.env.Scan(t, `SELECT coalesce(params ->> 'released_claim_ids', ''), coalesce(params ->> 'released_tenant_ids', ''), params::text FROM ctrlz.audit_log WHERE action = 'claim.admin_add'`,
+		nil, &claims, &tenants, &params)
+	if claims != fmt.Sprintf(`["%s"]`, released) || tenants != fmt.Sprintf(`["%v"]`, bb.Tenant) {
+		t.Fatalf("released claims %s of %s, want %s of %v", claims, tenants, released, bb.Tenant)
+	}
+	if strings.Contains(params, "93.184.") {
+		t.Fatalf("the audit row holds an address: %s", params)
+	}
+}
+
+// The event without a database: every displaced claim beside its account, nothing when nothing was displaced, and no address either way.
+func TestRangeAuditNamesWhatItDisplaced(t *testing.T) {
+	tenant, endpoint, claim := uuid.New(), uuid.New(), uuid.New()
+	released := []store.ReleasedClaim{
+		{Tenant: uuid.New(), Claim: uuid.New(), Endpoint: uuid.New(), CIDR: netip.MustParsePrefix("93.184.201.77/32")},
+		{Tenant: uuid.New(), Claim: uuid.New(), Endpoint: uuid.New(), CIDR: netip.MustParsePrefix("93.184.201.78/32")},
+	}
+	got, err := closed.Marshal(rangeAudit(store.IPAdminAddResult{ClaimID: claim, Released: released}, tenant, endpoint, 24, audit.AdminReason("support")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`{"tenant_id":"%s","endpoint_id":"%s","prefix_len":24,"reason":"support","released_claim_ids":["%s","%s"],"released_tenant_ids":["%s","%s"]}`,
+		tenant, endpoint, released[0].Claim, released[1].Claim, released[0].Tenant, released[1].Tenant)
+	if string(got) != want {
+		t.Errorf("params %s, want %s", got, want)
+	}
+	got, err = closed.Marshal(rangeAudit(store.IPAdminAddResult{ClaimID: claim}, tenant, endpoint, 32, audit.AdminReason("support")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "released") {
+		t.Errorf("a range that displaced nothing names releases: %s", got)
 	}
 }

@@ -14,6 +14,66 @@ set -eu
 # cancelled and not reported stay red. The lane that closes T-367 empties distro_open in the commit that lands its fix, and T-367
 # is not done while this line names it.
 distro_open="T-367"
+# Whether this run is a lane's: the one kind of run that the plan scripts ever leave a job out of (the rule is told in full at the
+# verdict below; a run started by hand is never a lane, CJ2-r3-s-3).
+lane=0
+if [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ]; then
+  case "${GITHUB_REF_NAME:-}" in
+    ci/full-*) ;;
+    ci/*) lane=1 ;;
+  esac
+fi
+# The browser tests (step 9 of scripts/ci-web.sh), which for a tree whose ci-web.sh takes a part run in the four cells of the
+# job web-tests and not in the job web. Whether they were due is judged here, in this job's own checkout (web.sh parts), never
+# by a word of the plan; only two things a lane may do leave them out: web=0 (nothing the web jobs read changed) and the label
+# ci/webfast-<label>, which asks for steps 1 to 8 alone.
+web_parts=4
+parts=0
+if sh "$(dirname "$0")/web.sh" parts; then parts=1; fi
+fast=0
+if [ "$lane" = 1 ]; then
+  case "${GITHUB_REF_NAME:-}" in ci/webfast-*) fast=1 ;; esac
+fi
+tests_due=0
+if [ "$parts" = 1 ] && [ "$fast" = 0 ]; then
+  [ "${WEB_PLAN:-}" = 0 ] && [ "$lane" = 1 ] || tests_due=1
+fi
+# The four parts together: each reported its own line, all listed the same suite of each app (count and hash), each ran at least
+# one case of each, the shard sizes add up to the suite, and only part 1 made the four runs with CTRLZ_VERIFY_ORIGIN. Each part
+# proved by itself that the four shards of the list it took share no case and lose none (scripts/ci-web-parts.mjs), so the same
+# list in all four and sizes that add up mean every case of the suite was in exactly one part.
+web_judge() {
+  printf '%s\n' "${WEB_PART_1:-}" "${WEB_PART_2:-}" "${WEB_PART_3:-}" "${WEB_PART_4:-}" | awk -v n="$web_parts" '
+    function no(m) { print m; failed = 1; exit 1 }
+    {
+      if (NR > n) no("a line more than there are parts")
+      if (NF != 4 || $1 != "part=" NR "/" n) no("part " NR " of " n " reported nothing of its own")
+      for (f = 2; f <= 3; f++) {
+        app = (f == 2 ? "panel" : "admin")
+        if (split($f, v, /[=:]/) != 5 || v[1] != app || v[2] !~ /^[0-9]+$/ || v[3] !~ /^[0-9]+$/ || v[4] !~ /^[0-9]+$/ || v[5] !~ /^[0-9a-f]+$/ || length(v[5]) != 64) no("part " NR ": what it says of apps/" app " is not a count of cases")
+        if (NR == 1) { total[app] = v[2] + 0; hash[app] = v[5] }
+        else if (v[2] + 0 != total[app] || v[5] != hash[app]) no("part " NR " listed another suite of apps/" app " than part 1")
+        if (v[4] + 0 < 1) no("part " NR " ran no case of apps/" app)
+        if (v[4] + 0 > v[3] + 0) no("part " NR " ran more cases of apps/" app " than its shard holds")
+        sum[app] += v[3]; ran[app] += v[4]; sizes[app] = sizes[app] (NR > 1 ? "+" : "") v[3]
+      }
+      # What the part said is not repeated: nothing a job handed over goes to the run page as text.
+      if ($4 != "reruns=" (NR == 1 ? 4 : 0)) no("part " NR " reported the wrong number of runs with CTRLZ_VERIFY_ORIGIN (part 1 makes four, the others none)")
+      seen = NR
+    }
+    END {
+      if (failed) exit 1
+      if (seen != n) { print "only " seen + 0 " of " n " parts reported"; exit 1 }
+      if (sum["panel"] != total["panel"]) { print "the shards of apps/panel hold " sum["panel"] " cases and its suite " total["panel"]; exit 1 }
+      if (sum["admin"] != total["admin"]) { print "the shards of apps/admin hold " sum["admin"] " cases and its suite " total["admin"]; exit 1 }
+      print "panel " total["panel"] " cases (" sizes["panel"] ", " ran["panel"] " ran), admin " total["admin"] " cases (" sizes["admin"] ", " ran["admin"] " ran), and the four runs with CTRLZ_VERIFY_ORIGIN"
+    }'
+}
+parts_said=""
+parts_ok=1
+if [ "$tests_due" = 1 ]; then
+  if ! parts_said=$(web_judge); then parts_ok=0; fi
+fi
 out="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 rows=$(mktemp)
 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
@@ -30,9 +90,20 @@ tab=$(printf '\t')
     { sum += $3; if ($4 > 0 && (lo == 0 || $4 < lo)) lo = $4; if ($5 > hi) hi = $5 }
     END { printf "Wall time (first start to last end): %.1f min. Sum of all jobs: %.1f min.\n", (hi - lo)/60, sum/60 }' "$rows"
   echo
+  if [ "$parts" = 1 ] && [ "$fast" = 1 ]; then
+    echo "**The browser tests were NOT run.** $GITHUB_REF_NAME asks for steps 1 to 8 of scripts/ci-web.sh alone (ci/webfast-<label>), so this run is no verdict on step 9; ci/<label>, ci/full-<label> and main run it."
+    echo
+  elif [ "$tests_due" = 1 ]; then
+    if [ "$parts_ok" = 1 ] && [ "${WEB_TESTS_RESULT:-}" = success ]; then
+      echo "Browser tests (step 9 of scripts/ci-web.sh) in $web_parts parts, every case in exactly one: $parts_said."
+    else
+      echo "**The browser tests have no whole verdict in this run** (the job web-tests: ${WEB_TESTS_RESULT:-unknown}${parts_said:+; $parts_said})."
+    fi
+    echo
+  fi
   echo "Still owed by the local run (ci/local-only.sh in the workspace runs all of them; the IPv6 one is OPEN until a host with real IPv6 runs it):"
   echo
-  echo "- step 10 of scripts/ci-web.sh, the web stack in Docker (images, Caddy, the offline run): the web job here runs steps 1 to 9 only, and builds with stand-ins for the Dana font and the carried-over Glass rules, which the snapshot does not hold (the web job's own summary names what that leaves unproved);"
+  echo "- step 10 of scripts/ci-web.sh, the web stack in Docker (images, Caddy, the offline run): the web jobs here run steps 1 to 9 only, and build with stand-ins for the Dana font and the carried-over Glass rules, which the snapshot does not hold (their own summaries name what that leaves unproved);"
   echo "- the workspace mutants and the tests that read the workspace documents (the expected skips listed in the shard summaries);"
   echo "- the equality of the two shared copies (it needs both repositories);"
   echo "- gitleaks over the real history (GitHub holds snapshots only);"
@@ -44,7 +115,7 @@ tab=$(printf '\t')
     ci/*) echo "- **the mutants**: $GITHUB_REF_NAME is a lane branch, which does not run them (plan.sh); ci/full-<label> and main do;" ;;
   esac
   if [ "${WEB_PLAN:-}" = "0" ]; then
-    echo "- **the web job**: it did not run, because no path it reads differs from the snapshot of main on GitHub (the plan job's log names the count); main's run carries the web verdict for this web tree, and ci/full-<label> runs it again;"
+    echo "- **the web job**: it did not run, and neither did the browser tests (web-tests), because no path they read differs from the snapshot of main on GitHub (the plan job's log names the count); main's run carries the web verdict for this web tree, and ci/full-<label> runs it again;"
   fi
   if [ "${DISTRO_RESULT:-}" = failure ] && [ -n "$distro_open" ]; then
     echo "- **the distro job** (the Linux client script on six distributions): FAILED, and not gating while $distro_open is open (Plan.md D161). This run has no pass of the client script; read the failed cells, and $distro_open is not done while they fail;"
@@ -70,7 +141,8 @@ rm -f "$rows"
 # that changes nothing the web job reads, web.sh plan), the distro job when the plan said distro=0
 # (a lane that changes nothing the distribution test reads, distro.sh plan), the install cells when the plan said distro_install=0, lost or
 # absent (distro.sh plan: a lane that changes nothing they read, a lane without their test, or a tree without it that main lacks too), and the helpers job when the plan said
-# helpers=0 (a lane that changes nothing they read, helpers.sh plan). Every other job must have succeeded.
+# helpers=0 (a lane that changes nothing they read, helpers.sh plan). The jobs web-tests are skipped, legitimately, only when
+# no browser test was due (tests_due above). Every other job must have succeeded.
 #
 # Why the plan's word is not enough for the four skips that are not about the mutants (CIJ2-S1). The plan job runs the tree's own tests
 # (`go test -list` of the planner starts every TestMain and init of the tree) before and between the overlay scripts that write the
@@ -87,13 +159,6 @@ rm -f "$rows"
 # A run started by hand is never a lane, even on ci/<label>: the plan scripts (distro.sh is_lane, helpers.sh, web.sh) give 1 to every
 # job of such a run, so a 0, absent or lost word on one was written by the tree and is not excused (CJ2-r3-s-3). Same rule as
 # distro.sh is_lane: if you change one, change the other.
-lane=0
-if [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ]; then
-  case "${GITHUB_REF_NAME:-}" in
-    ci/full-*) ;;
-    ci/*) lane=1 ;;
-  esac
-fi
 absent_ok=0
 if [ "${DISTRO_INSTALL_PLAN:-}" = absent ] && [ "${DISTRO_INSTALL_RESULT:-}" = skipped ]; then
   if absent_say=$(sh "$(dirname "$0")/distro.sh" absent 2>&1); then
@@ -114,7 +179,7 @@ if [ "${DISTRO_INSTALL_PLAN:-}" = lost ] && [ "${DISTRO_INSTALL_RESULT:-}" = ski
   echo "summary: install check, plan word lost: $lost_say"
 fi
 bad=""
-for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" compose-upgrade:"${COMPOSE_UPGRADE_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" catalog-scale:"${CATALOG_SCALE_RESULT:-}" distro:"${DISTRO_RESULT:-}" distro-install:"${DISTRO_INSTALL_RESULT:-}" helpers:"${HELPERS_RESULT:-}" web:"${WEB_RESULT:-}"; do
+for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" compose-upgrade:"${COMPOSE_UPGRADE_RESULT:-}" compose-restore:"${COMPOSE_RESTORE_RESULT:-}" adopt-old:"${ADOPT_OLD_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" catalog-scale:"${CATALOG_SCALE_RESULT:-}" distro:"${DISTRO_RESULT:-}" distro-install:"${DISTRO_INSTALL_RESULT:-}" helpers:"${HELPERS_RESULT:-}" web:"${WEB_RESULT:-}" web-tests:"${WEB_TESTS_RESULT:-}"; do
   job=${pair%%:*}
   result=${pair#*:}
   [ "$result" = success ] && continue
@@ -124,6 +189,7 @@ for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_R
   fi
   [ "$job" = mutants ] && [ "$result" = skipped ] && [ "${MUTANT_SHARDS:-}" = "0" ] && continue
   [ "$job" = web ] && [ "$result" = skipped ] && [ "${WEB_PLAN:-}" = "0" ] && [ "$lane" = 1 ] && continue
+  [ "$job" = web-tests ] && [ "$result" = skipped ] && [ "$tests_due" = 0 ] && continue
   [ "$job" = distro ] && [ "$result" = skipped ] && [ "${DISTRO_PLAN:-}" = "0" ] && [ "$lane" = 1 ] && continue
   [ "$job" = distro-install ] && [ "$result" = skipped ] && [ "${DISTRO_INSTALL_PLAN:-}" = "0" ] && [ "$lane" = 1 ] && continue
   [ "$job" = distro-install ] && [ "$result" = skipped ] && [ "${DISTRO_INSTALL_PLAN:-}" = "absent" ] && [ "$absent_ok" = 1 ] && continue
@@ -138,6 +204,7 @@ for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_R
       distro-install) word="${DISTRO_INSTALL_PLAN:-}" ;;
       helpers) word="${HELPERS_PLAN:-}" ;;
     esac
+    [ "$job" != web-tests ] || note=" (this tree's ci-web.sh takes parts and this ref asks for them, so the browser tests were due, whatever the plan said)"
     case "$word" in
       0 | absent | lost) note=" (the plan said $word, which is excused on a lane branch only, absent only when distro.sh agrees in this checkout, and lost only when this checkout holds no test either; ref ${GITHUB_REF_NAME:-unknown})" ;;
     esac
@@ -145,9 +212,18 @@ for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_R
   bad="$bad$job: ${result:-unknown}$note
 "
 done
+if [ "$parts_ok" = 0 ]; then
+  bad="${bad}web-tests: the parts do not add up: $parts_said
+"
+fi
 if [ -n "$bad" ]; then
   echo "summary: jobs that did not succeed:"
   echo "$bad"
   exit 1
+fi
+if [ "$parts" = 1 ] && [ "$fast" = 1 ]; then
+  echo "::notice title=browser tests NOT run::ci/webfast-<label> asks for steps 1 to 8 of scripts/ci-web.sh alone: this run is no verdict on the browser tests"
+  echo "summary: every job succeeded; the browser tests were NOT run"
+  exit 0
 fi
 echo "summary: every job succeeded"

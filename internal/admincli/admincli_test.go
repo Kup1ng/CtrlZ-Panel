@@ -409,8 +409,12 @@ func TestUnlock(t *testing.T) {
 	// Every registered admin scope is clear, among them admin_login_net, which does
 	// not reset on success and which only the console clears (review round 1).
 	r.assertUnlocked(svc, "root")
-	if r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'admin.unlock_cli'`) != 1 {
-		t.Fatal("no admin.unlock_cli row")
+	// The row before the clear and the row of its result.
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'admin.unlock_cli' AND params = '{"via":"cli","database_cleared":false,"valkey_cleared":false,"before_clear":true}'::jsonb`); n != 1 {
+		t.Fatalf("%d before_clear rows", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'admin.unlock_cli'`); n != 2 {
+		t.Fatalf("%d admin.unlock_cli rows, want the before_clear one and the result", n)
 	}
 	// It changed nothing else.
 	if r.count(`SELECT count(*) FROM ctrlz.admin_sessions WHERE revoked_at IS NOT NULL`) != 0 {

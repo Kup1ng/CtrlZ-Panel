@@ -324,15 +324,17 @@ func (t Tx) AssetSweep(cutoff time.Time, limit int) (int, error) {
 // ---------------------------------------------------------------------------
 // The alerts of a node that is revoked or removed.
 
+// A cut Endpoint's alert is keyed by node and Endpoint, so it is found by the node in its params and not by its key.
 const qAlertsCloseForNode = `UPDATE ctrlz.alerts SET resolved_at = now() WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.alerts WHERE resolved_at IS NULL
-  AND (params ->> 'key') = $1::text AND kind = ANY ($2::text[])` + orderedUpdate + `))`
+  AND (((params ->> 'key') = $1::text AND kind = ANY ($2::text[])) OR (kind = 'endpoint_dns_cut' AND (params ->> 'node_id') = $1::text))` + orderedUpdate + `))`
 
-// AlertsCloseForNode closes the open alerts of P4b's kinds (11) that belong to a node, as the admin whose route revokes or removes it:
+// AlertsCloseForNode closes the open alerts of P4b's kinds (11) and of its cut Endpoints (p4-nodes 7.6a) that belong to a node, as the admin
+// whose route revokes or removes it:
 // a node that is not a member any more has no condition to hold them open, and an alert about it would wait for an acknowledgement
 // that nothing could cause. It says how many rows it closed.
 func (g GlobalTx) AlertsCloseForNode(node uuid.UUID) (int, error) {
 	kinds := []string{string(HubAlertNFTFailed), string(HubAlertXrayDown), string(HubAlertBlockKeyMissing), string(HubAlertGrantsFull), string(HubAlertXrayStuck),
-		string(HubAlertLocationDown), string(HubAlertXrayUpgradeBlocked), string(HubAlertProxyUnreachable)}
+		string(HubAlertLocationDown), string(HubAlertXrayUpgradeBlocked), string(HubAlertProxyUnreachable), string(HubAlertEndpointDNSCutMany)}
 	tag, err := g.tx.Exec(g.ctx, qAlertsCloseForNode, node.String(), kinds)
 	if err != nil {
 		return 0, sanitize(err)

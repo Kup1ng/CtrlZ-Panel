@@ -4,6 +4,7 @@ import {fileURLToPath} from "node:url";
 import {describe, expect, it} from "vitest";
 
 import {permissionsPolicy} from "./headers.ts";
+import {staticPaths} from "./matcher.ts";
 
 // Merge item A1 (web-merge-items.md). The Caddyfile repeats the Permissions-Policy of each app as a literal,
 // because Caddy cannot import a TypeScript function. `permissionsPolicy('panel')` and `permissionsPolicy('admin')`
@@ -120,7 +121,7 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     const sites = [...blocks()].filter(([name]) => name.startsWith("{$CTRLZ_PANEL_HOST:") || name.startsWith("{$CTRLZ_ADMIN_HOST:"));
     expect(sites).toHaveLength(2);
     for (const [name, body] of sites) {
-      const web = /reverse_proxy web-(?:panel|admin):3000 \{\n\t\t\trequest_buffers (\d+)KB\n\t\t\}/.exec(body.join("\n"));
+      const web = /reverse_proxy web-(?:panel|admin):3000 \{\n\t\t\trequest_buffers (\d+)KB\n\t\t\tunhealthy_request_count \d+\n\t\t\}/.exec(body.join("\n"));
       expect(web, `${name}: the web reverse_proxy sets request_buffers`).not.toBeNull();
       // KB is 1000 bytes in Caddy. Every open POST holds this much of Caddy's memory until the read deadline, so it is small (merge-r3-5): a sign-in form is a few hundred bytes.
       expect(Number(web![1]) * 1000, `${name}: request_buffers is more than max_size, or a body of exactly the buffer size is cut in the middle at Next`).toBeGreaterThan(9999);
@@ -138,7 +139,7 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     expect(rules()).toContain('respond @body_too_large "Payload Too Large" 413');
   });
 
-  // O13-r2-3, r3-3. A bundle chunk of 1 MiB cannot arrive in a flat 15 s over a throttled link, and Caddy 2.11.9 has no read window per route (request_body knows
+  // O13-r2-3, r3-3. A bundle chunk of 1 MiB cannot arrive in a flat 15 s over a throttled link, and request_body of Caddy 2.11.9 has no read window (it knows
   // max_size and set only; a read_timeout line there stops the whole server from starting, which is what the first run of this change did). So no site or
   // handle block carries a read window, and the one pace of the listener is the one the admin's chunk route also uses.
   it("no site block moves a read deadline: request_body has no read_timeout, and the listener has one pace", () => {
@@ -154,7 +155,105 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     // The first block of the file has no name, so blocks() does not read it: it ends at the first closing brace in column 0.
     const global = text.slice(0, text.indexOf("\n}\n"));
     // HTTP/1.1 and HTTP/2 only (D82): no HTTP/3 listener and no Alt-Svc, because only a completed TCP handshake proves the address a claim press names.
-    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 60s\n\t\t\tread_body_idle 15s 32768\n\t\t\}\n\t\}/);
+    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 48KB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 60s\n\t\t\tread_body_idle 15s 32768\n\t\t\}\n\t\}/);
+  });
+
+  // CONTAINERS-1, DOS-1. The header limit is what one anonymous request can send, so it is about as small as the web rules allow: just
+  // above the longest router state tree they let through. It does not bound the memory of a connection, which follows the number of fields
+  // and Trailer names: deploy/caddy_renders_test.go asks the real Caddy for that. Mutation caught: 32KB.
+  it("the header limit holds the longest router state tree the web rules let through", () => {
+    const limit = /^\t\tmax_header_size (\d+)KB$/m.exec(text);
+    expect(limit, "max_header_size is written in KB, which is 1000 bytes").not.toBeNull();
+    const tree = /@tree_long expression \{header\.Next-Router-State-Tree\}\.size\(\) > (\d+)/.exec(rules());
+    expect(tree, "the length rule of the router state tree").not.toBeNull();
+    // 4 KiB of room for the request line, the cookies and the other headers of a navigation.
+    expect(Number(limit![1]) * 1000).toBeGreaterThanOrEqual(Number(tree![1]) + 4096);
+  });
+
+  // PEDGE review 2 (S2-1). One connection with the most fields Go accepts held about 150 MiB of Caddy. The container test holds that shape
+  // against the small profile's limit; this one catches the limit lowered without Docker.
+  it("every profile gives Caddy at least 256 MiB, which one worst-case connection fits", () => {
+    for (const profile of ["small", "standard"]) {
+      const settings = readFileSync(fileURLToPath(new URL(`../../../../deploy/compose/profiles/${profile}.env`, import.meta.url)), "utf8");
+      const found = /^MEM_EDGE=(\d+)m$/m.exec(settings);
+      expect(found, `MEM_EDGE of the ${profile} profile`).not.toBeNull();
+      expect(Number(found![1]), `MEM_EDGE of the ${profile} profile`).toBeGreaterThanOrEqual(256);
+    }
+  });
+
+  // PEDGE review 1. Caddy holds an encoder, about 2 MiB of zstd, for every compressed answer a client does not read, so one connection
+  // passes its memory. deploy/caddy_renders_test.go asks the real Caddy. Mutation caught: an `encode` line anywhere.
+  it("Caddy compresses nothing", () => {
+    expect(lines.filter((line) => /^\s*encode\b/.test(line))).toEqual([]);
+  });
+
+  // CONTAINERS-1. The Cookie field is the one Go copies for each request, so it has a limit of its own with an empty answer, which nothing
+  // holds. Mutations caught: the limit changed, counted in characters and not bytes, or given a body, and a handle that proxies, serves or
+  // writes text without it, or with it where Caddy would not run it first.
+  it("every handle that waits for a body or writes one refuses a cookie over 16000 bytes first", () => {
+    expect(blocks().get("(cookie_cap)")).toEqual(["\t@huge_cookie expression bytes({header.Cookie}).size() > 16000", "\trespond @huge_cookie 431"]);
+    expect(rules()).toMatch(/^\timport cookie_cap$/m);
+    let checked = 0;
+    for (const [name, body] of blocks()) {
+      if (!name.startsWith("{$CTRLZ_")) continue;
+      let handle: string[] | undefined;
+      for (const line of body) {
+        if (/^\thandle(_path)?( \S+)? \{$/.test(line)) handle = [line];
+        else if (handle && line === "\t}") {
+          const text = handle.join("\n");
+          if (/reverse_proxy|file_server|respond "[^"]/.test(text)) {
+            expect(text, `${name}: ${handle[0]!.trim()}`).toMatch(/^\t\timport (cookie_cap|web_rules)$/m);
+            // The cap is a `respond`, and Caddy runs each of these before a `respond` written beside it, wherever the lines stand.
+            expect(text, `${name}: ${handle[0]!.trim()}: the cap comes first`).not.toMatch(/^\t\t(redir|handle|handle_path|route|abort|error)\b/m);
+            checked++;
+          }
+          handle = undefined;
+        } else handle?.push(line);
+      }
+    }
+    // The API and the pages of both apps, the profile link, the address question of a new node, and the claim host's text, page and press.
+    expect(checked).toBe(9);
+  });
+
+  // DOS-4. These read the file; deploy/caddy_renders_test.go asks the real Caddy what the counts do.
+  // Mutations caught: a count removed or changed, the files dialled under the name the pages use (one count for both), a count on an
+  // API proxy, max_conns_per_host (which queues inside Caddy), and fail_duration (which would turn one failed request into a minute
+  // of 503 for everyone).
+  it("each web site proxies its files and its pages under two names with a count each, and no API proxy has one (DOS-4)", () => {
+    for (const app of ["panel", "admin"]) {
+      const body = [...blocks()].find(([name]) => name.startsWith(`{$CTRLZ_${app.toUpperCase()}_HOST:`))![1].join("\n");
+      expect(body, `${app}: the files`).toContain(`\t\treverse_proxy @next_file web-${app}.:3000 {\n\t\t\trequest_buffers 16KB\n\t\t\tunhealthy_request_count 128\n\t\t}`);
+      expect(body, `${app}: the pages`).toContain(`\t\treverse_proxy web-${app}:3000 {\n\t\t\trequest_buffers 16KB\n\t\t\tunhealthy_request_count 20\n\t\t}`);
+      expect(body.match(/unhealthy_request_count/g), `${app}: two counts in the site`).toHaveLength(2);
+      // GET / from this machine has a line of its own with no count, so a full one never fails the host tool's end test. Without the source
+      // rule the line would be a way to the renderer with no bound.
+      expect(body, `${app}: the host's GET /`).toContain(`\t\t@host_root {\n\t\t\tmethod GET HEAD\n\t\t\tremote_ip private_ranges\n\t\t\texpression {http.request.uri}.matches('^/([?]|$)')\n\t\t}\n\t\treverse_proxy @host_root web-${app}:3000 {\n\t\t\trequest_buffers 16KB\n\t\t}\n`);
+      expect(body, `${app}: the error route says when to come back`).toMatch(/handle_errors \{\n\t\timport hardening "[^"]*"\n\t\timport web_busy\n\t\trespond "" \{err\.status_code\}/);
+    }
+    expect(lines.join("\n")).not.toMatch(/^\s*(max_conns_per_host|fail_duration|unhealthy_status|unhealthy_latency)\b/m);
+  });
+
+  // The line with no count must take nothing that renders. Mutations caught: a prefix (`^/`, every page), and a query that is read as part
+  // of the path.
+  it("only / as written, with or without a query, is on the line with no count", () => {
+    const sources = [...text.matchAll(/^\t\t\texpression \{http\.request\.uri\}\.matches\('([^']*)'\)$/gm)].map((m) => m[1]!);
+    expect(sources, "one matcher for each web site").toHaveLength(2);
+    expect(sources[1]).toBe(sources[0]);
+    const root = new RegExp(sources[0]!);
+    for (const uri of ["/", "/?", "/?x=1", "/?next=%2Ffa"]) expect(root.test(uri), uri).toBe(true);
+    for (const uri of ["//", "/fa", "/fa/login", "/%2F", "/.", "/fa?/", "/_next/static/a.js"]) expect(root.test(uri), uri).toBe(false);
+  });
+
+  // The files have the far larger count, so whatever matches as a file must be something Next renders no page for. Mutations caught: the
+  // path matcher (which ignores case and reads the decoded path), a prefix with no anchor, and a file name with no end.
+  it("only a build file or a file of public/, as written, is counted as a file (DOS-4)", () => {
+    const sources = [...text.matchAll(/^\t\t@next_file expression \{http\.request\.uri\}\.matches\('([^']*)'\)$/gm)].map((m) => m[1]!);
+    expect(sources, "one matcher for each web site").toHaveLength(2);
+    expect(sources[1]).toBe(sources[0]);
+    const file = new RegExp(sources[0]!);
+    for (const uri of ["/_next/static/chunks/a.js", "/_next/static/media/x.woff2?v=1", "/_next/static/x", "/logo.png", "/icon.png?abc"]) expect(file.test(uri), uri).toBe(true);
+    for (const uri of ["/", "/fa/login", "/_NEXT/static/a.js", "/_next/Static/a.js", "/%5Fnext/static/a.js", "//_next/static/a.js", "/fa/_next/static/a.js",
+      "/fa/login?/_next/static/a.js", "/fa/logo.png", "/logo.png/x", "/logo.pngx", "/icon.png.rsc", "/_next/data/x.json"]) expect(file.test(uri), uri).toBe(false);
   });
 
   // merge-r3-4. A target that is not origin-form never reaches Next. It is the first respond of the rules, so nothing is judged on it first.
@@ -196,6 +295,19 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     const file = body.indexOf('header @file_not_read Allow "GET, HEAD"');
     expect(page).toBeGreaterThan(-1);
     expect(file).toBeGreaterThan(page);
+  });
+
+  // The files of public/ and the root metadata skip the proxy, so only this rule keeps Next's bare 500 away from a POST on them. Catches: a
+  // new file there (such as the panel's /ctrlz-linux.sh) with no line in the rule.
+  it("the file rule names every static file of both apps", () => {
+    const rule = /@file_not_read \{\s*path ([^\n]*)/.exec(rules());
+    expect(rule, "the @file_not_read matcher").not.toBeNull();
+    const named = rule![1]!.trim().split(/\s+/);
+    for (const app of ["panel", "admin"]) {
+      const paths = staticPaths(fileURLToPath(new URL(`../../../../apps/${app}`, import.meta.url)));
+      expect(paths.length, app).toBeGreaterThan(0);
+      for (const path of paths) expect(named, `${app} ${path}`).toContain(path);
+    }
   });
 
   it("the length expression refuses 10000 bytes and more, and leaves a real form and the cap alone", () => {

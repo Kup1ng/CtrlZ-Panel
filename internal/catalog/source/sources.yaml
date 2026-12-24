@@ -2,9 +2,10 @@
 #
 # Everything here is provisional until the real-data run (17.7):
 #  - expect and max_bytes are estimates with wide bounds. A first revision outside expect is held for a person, never
-#    accepted, so a wrong guess costs a look and nothing else. The run replaces them with measured values (max about four
-#    times the count).
-#  - licence_url paths and licence_sha256 are not read yet. A source with an empty "announced" is never fetched (5.1), and the
+#    accepted, so a wrong guess costs a look and nothing else. The run only measures and writes nothing here: the measured
+#    values (max about four times the count) are put in by hand once the owner allows servers to fetch.
+#  - licence_url paths are not checked yet and no licence_sha256 is written here: the pins of the run are in
+#    scripts/catalog-r1-pins.yaml (17.7.1). A source with an empty "announced" is never fetched (5.1), and the
 #    loader requires licence_sha256 from the day a source is announced, so a hash that was never read cannot reach a run.
 #  - the date forms (hagezi, rfc3339) are those the spec names; the run checks them against a real header.
 #

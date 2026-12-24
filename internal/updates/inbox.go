@@ -245,7 +245,7 @@ func (e *Engine) importInboxFile(ctx context.Context, root *os.Root, name string
 		e.log.Warn("inbox file does not fit", logattr.Enum("code", CodeNoSpace))
 		return CodeNoSpace, nil
 	}
-	final, done, err := e.afterImport(ctx, res, origin)
+	final, done, err := e.afterImport(ctx, res, sha, origin)
 	lost := errors.Is(err, errLeaseLost)
 	if err != nil && !(lost && done) {
 		return "", err

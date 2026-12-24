@@ -51,7 +51,7 @@ var composeCommandTable = map[string]composeCommandRow{
 	"clickhouse.healthcheck":    {"11c236931b15870fdea63f710bea773fdca339ddec68eda8b66485966aae3f5e", "a ping of the server"},
 	"domain-apply.command":      {"7feaf52df99945b2fc6c526de52d0a1db0580eaf7df30525ae59f68bf494c836", `the role name "domain-apply"`},
 	"hub.command":               {"c83a78b2c174a7e283eca6d6714be591ff779bb2bc0c56bcea8f666dd7e71a2f", `the role name "hub"`},
-	"hub.healthcheck":           {"e5ff5051a2dc7917567528ea3e6703ea82ce1c3705e25bd3ba22022564b589ed", "the Go binary asks its own listener"},
+	"hub.healthcheck":           {"3cb1012122ee8770b2acb92a3c61054722f8f4eba5f88330ecb65a75a3914860", "the Go binary asks its own listener; ten minutes of start period for the log restart of a restore"},
 	"migrate.command":           {"7ebb53c1c877f87b553b96d49dea280b69b49701ae464a9da2eff7cfd6bb61cc", `the role name "migrate"`},
 	"postgres.command":          {"a8a8c2fbea32b2214ad667f889df7f70705a2a088e97534d4ec6347603d99bb6", "the server's configuration flags (no password among them)"},
 	"postgres.entrypoint":       {"b9d1f0f67732c7d25fd937d7038e7df2e9db915f7e0f79024ba46518b3363915", "the start script of the image"},

@@ -3053,7 +3053,9 @@ paths:
       # The generator registry is P3 8.2; client labels are SC 3.1.
       description: |
         The output of one generator as `text/plain`: Windows commands, a Firefox or a Chromium policy, the Android Private DNS host,
-        the addresses for a router or a TV. The text carries the DoH token. Errors: `not_found` for a generator that does not exist,
+        the addresses for a router or a TV, and the two setup codes of the Linux script (`linux-dot` and `linux-doh`). The Windows,
+        Firefox and Chromium texts carry the DoH token. So does the `linux-doh` code, encoded as base64url, where it cannot be
+        recognised by eye: treat that code as the token itself. Errors: `not_found` for a generator that does not exist,
         `setup_unavailable` while the service has no domain or no addresses yet.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
@@ -3065,7 +3067,7 @@ paths:
         - name: generator
           in: query
           required: true
-          description: The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns` or `address-list`.
+          description: The id of a generator of the registry, such as `windows-doh`, `firefox-policy`, `chromium-policy`, `android-private-dns`, `address-list`, `linux-dot` or `linux-doh`.
           schema: {type: string, minLength: 1, maxLength: 32, pattern: '^[a-z][a-z0-9-]*$', x-ctrlz-rowref: false}
         - {$ref: "#/components/parameters/ClientLabel"}
       responses:
@@ -3870,8 +3872,9 @@ paths:
       summary: The account's block page root certificate
       # The hub issues the certificate.
       description: |
-        The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
-        branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the certificate is not issued yet).
+        The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs so that a device
+        shows the account's block page, and the temporary page of a location that is down, over HTTPS. Errors: `not_ready`
+        (the account has no block page and no Redirect through a location yet, or the certificate is not issued yet).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -3883,6 +3886,23 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BlockRoot"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [block-page]
+      operationId: ensureBlockCertificate
+      summary: Ask for the account's root certificate to be made
+      description: |
+        Called when the certificate section is opened and `GET` answers `not_ready`: it makes the account's empty root, which
+        the hub then gives a certificate, so `GET` answers it shortly after. Once the root is there it changes nothing.
+        A session only: an API token has no use for it.
+      x-ctrlz-auth: session
+      x-ctrlz-rate: user-write
+      x-ctrlz-token: none
+      x-ctrlz-lock: none
+      x-ctrlz-outbox: none
+      responses:
+        "204":
+          description: The root is there, issued or waiting to be.
         default: {$ref: "#/components/responses/Problem"}
   /block-page/certificate/{format}:
     get:
@@ -5258,7 +5278,8 @@ components:
         refused: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991}
     AnalyticsSummary:
       type: object
-      required: [range, current, previous, encrypted, benign_blocks, home_country, coverage]
+      description: "The counters of the range. `previous` is the equal period before, and is absent when that period is not all there to compare with, because part of it is past the retention, hidden by a Clear or lost."
+      required: [range, current, encrypted, benign_blocks, home_country, coverage]
       properties:
         range: {$ref: "#/components/schemas/AnalyticsRange"}
         current: {$ref: "#/components/schemas/AnalyticsCounts"}
@@ -5322,6 +5343,7 @@ components:
       type: object
       required: [range, items, rest, total, coverage]
       properties:
+        comparable: {type: boolean, description: "With the sort `trending` only. False when the period before is not all there to compare with; `items` is then empty."}
         range: {$ref: "#/components/schemas/AnalyticsRange"}
         items:
           type: array
@@ -5581,6 +5603,17 @@ components:
         default_redirect: {$ref: "#/components/schemas/DefaultRedirect"}
         lock_message: {type: string, maxLength: 256, pattern: *prose}
         locked_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        not_applied: {$ref: "#/components/schemas/ProfileNotApplied"}
+    ProfileNotApplied:
+      type: object
+      description: >-
+        This profile could not be compiled, so its last change has not reached the DNS nodes, which go on with the last version
+        that compiled. It goes away by itself once a change compiles.
+      required: [since, reason]
+      properties:
+        since: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        reason: {type: string, maxLength: 16, enum: [wildcard_suffix, rule, target, service, filter, options, internal]}
+        suffix: {type: string, maxLength: 253, pattern: *text, description: "For wildcard_suffix, the domain that has more wildcard rules than one domain can have."}
     ProfileList:
       type: object
       required: [items]
@@ -6768,6 +6801,9 @@ components:
           type: array
           maxItems: 5
           items: {type: string, maxLength: 8, enum: [plain, doh, doh3, dot, doq]}
+        # True while the zone is served under the private CA (p3 7.3): an Apple profile made now installs that CA as a root certificate on the
+        # device, which the screen says before the profile is made (T-402). Left out when a public certificate covers the zone.
+        private_root: {type: boolean}
     ShareLink:
       type: object
       required: [id, expires_at, uses, max_uses, revoked, created_at]

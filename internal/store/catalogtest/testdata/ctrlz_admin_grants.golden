@@ -69,6 +69,7 @@ policy job_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.curre
 policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_compile_problems tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_options admin_location_use SELECT PERMISSIVE using=true check=-
@@ -210,7 +211,7 @@ table node_dns_requests SELECT
 table node_dns_state SELECT
 table node_enrollments INSERT (bound_ip, expires_at, token_hash)
 table node_enrollments SELECT
-table node_enrollments UPDATE (approved_at, approved_by, node_id, rejected_at, state)
+table node_enrollments UPDATE (approved_at, approved_by, bound_ip, node_id, rejected_at, state)
 table node_location_config_state SELECT
 table node_location_configs DELETE
 table node_location_configs INSERT

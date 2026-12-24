@@ -31,6 +31,9 @@ const (
 	// CodeTreeMissing is the engine's own word, never an importer's: the bundles directory is not the tree the store names, so no class
 	// can import or fetch, and the operator's hand step (create .tree, p6-ops 6.2 item 7) is the way out.
 	CodeTreeMissing Code = "tree_missing"
+	// CodeNoSource is the engine's own word too: every announced source of the class is switched off, so a run had nothing to ask
+	// (p6-ops 6.7). It is no failure and counts none; the class ages from its last good content, and update_stale names it.
+	CodeNoSource Code = "no_source"
 )
 
 // maxHeldReasonBytes bounds a held reason: it is shown in a status row.
@@ -42,7 +45,7 @@ func (c Code) Valid() bool {
 	case CodeUnreachable, CodeRefused, CodeTooLarge, CodeSignature, CodeNotFresh, CodeBadFile,
 		CodeImportFailed, CodeHeld, CodeNoSpace, CodeVersionClash, CodeKindRefused,
 		CodeFilesMissing, CodeRootExpired, CodeGrantExpired, CodeZoneInvalid, CodeClockWrong,
-		CodeNodeRefused, CodeTreeMissing:
+		CodeNodeRefused, CodeTreeMissing, CodeNoSource:
 		return true
 	}
 	return false

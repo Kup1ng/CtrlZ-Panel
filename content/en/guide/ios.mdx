@@ -6,6 +6,7 @@ On iOS and iPadOS, DNS is set with a profile that you install. The profile cover
 
 - You have an Endpoint, and you are reading this on the iPhone or iPad, or you can scan a QR code with its camera.
 - The profile is not signed, so iOS says it is not verified. That is expected and has nothing to do with the safety of the DNS.
+- While the service uses its own certificate authority, the profile also installs it as a root certificate, and the screen that builds the profile says so. iOS does not trust it until you switch full trust on after installing: Settings, General, About, Certificate Trust Settings, then the certificate whose name starts with “Ctrl Z zone CA”.
 - The Advanced settings of the profile can leave out Wi-Fi networks and domains, for a network where the filter should not apply.
 
 ## Steps \{#steps\}

@@ -30,6 +30,7 @@ export const KNOWN_CAPS = [
   "max_profiles",
   "max_rules_per_profile",
   "max_wildcards_per_profile",
+  "max_wildcards_per_suffix",
   "max_folders_per_profile",
   "max_rules_per_request",
   "max_endpoints",

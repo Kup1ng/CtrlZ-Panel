@@ -308,7 +308,7 @@ export function watchActivity(
     void queryClient.cancelQueries();
     queryClient.clear();
     // What lives outside the cache goes with it: the page is unmounted, and whoever presses Continue may be another person (S1-r2-4).
-    runSessionEnd();
+    runSessionEnd("cover");
     setIdleState({covered: true, ending: !sessionLive, epoch: idleState.epoch + 1});
     clearTimeout(recheckTimer);
     recheckTimer = sessionLive ? setTimeout(recheck, left) : undefined;

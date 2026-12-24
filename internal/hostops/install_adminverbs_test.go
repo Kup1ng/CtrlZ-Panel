@@ -115,6 +115,41 @@ func TestStep7ReapFailureIsAWarningAndTheVerbStillRuns(t *testing.T) {
 	}
 }
 
+// A Ctrl-C while the reap runs comes before the verb: step 7 runs none, moves no file, and does not say that an admin may exist.
+// Mutation caught: step 7 goes on after CleanRun without looking at the context.
+func TestStep7StoppedDuringTheReapRunsNoVerbAndMovesNothing(t *testing.T) {
+	k := newInstallKit(t)
+	env, _, comp := k.env(t, goodFacts())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	comp.onDo = func(verb string) {
+		if verb == "admin-reap" {
+			cancel()
+		}
+	}
+	// The file an interrupted earlier run left: it is the only copy of a password and stays under its name.
+	left := filepath.Join(env.Paths.Etc, "bootstrap-password.new")
+	if err := os.MkdirAll(env.Paths.Etc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, []byte("not-a-real-password"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := (&installRun{env: env, cfg: InstallConfig{AdminUsername: "labadmin"}}).step7(ctx)
+	if err == nil || !strings.Contains(err.Error(), "stopped before anything ran; no admin was created by this run") {
+		t.Fatalf("error %v", err)
+	}
+	if strings.Contains(err.Error(), "may have been created") || strings.Contains(err.Error(), "reset-password") {
+		t.Errorf("the text of a verb that ran: %v", err)
+	}
+	if len(comp.calls) != 1 || comp.calls[0][0] != "admin-reap" {
+		t.Errorf("calls %v, want the reap alone", comp.calls)
+	}
+	if !exists(left) || exists(filepath.Join(env.Paths.Etc, "bootstrap-password.interrupted")) {
+		t.Error("a password file was moved by a run that did nothing")
+	}
+}
+
 // The codes of the verb as step 7 reads them (10.10.1 item 3), and the texts of item 4.
 func TestStep7TextsFollowTheCodeOfTheVerb(t *testing.T) {
 	exit := func(c int) map[string]error { return map[string]error{"admin-otp": &ExitError{Name: "sh", Code: c}} }

@@ -122,8 +122,9 @@ func Run(ctx context.Context, role Role, opts Options) error {
 	}
 
 	var hubErr <-chan error
+	var unwell func() string
 	if hubPools != nil {
-		if hubErr, err = startHub(ctx, cfg, hubPools, log); err != nil {
+		if hubErr, unwell, err = startHub(ctx, cfg, hubPools, log); err != nil {
 			return err
 		}
 	}
@@ -132,7 +133,7 @@ func Run(ctx context.Context, role Role, opts Options) error {
 	// spec 2.3; every other role serves the health mux alone.
 	// draining closes when Shutdown starts, which is what lets an open Real-Time stream end at once and not hold the shutdown.
 	draining := make(chan struct{})
-	handler, closeHTTP, err := serviceHandler(cfg, rt, st, log, draining, healthMux(role, st))
+	handler, closeHTTP, err := serviceHandler(cfg, rt, st, log, draining, healthMux(role, st, unwell))
 	if err != nil {
 		return fmt.Errorf("http: %w", err)
 	}

@@ -74,7 +74,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.SMSTestSend{Gateway: id}, audit.KeyRotated{Domain: "sms_cred", KeyNumber: 2}, audit.KeyDeclaredLost{Domain: "user_totp", KeyNumber: 1},
 		audit.KeyRekeyed{Domain: "admin_totp", KeyNumber: 2, Rewritten: 1, Changed: 0, Failed: 1},
 		audit.AlertAck{Alert: id, Kind: audit.AlertSMSGateway},
-		audit.NodeEnrollmentCreate{Enrollment: id, Bound: true}, audit.NodeEnrollmentConfirm{Enrollment: id, Node: id, Slot: 1}, audit.NodeEnrollmentReject{Enrollment: id},
+		audit.NodeEnrollmentCreate{Enrollment: id, BoundIP: "192.0.2.1"}, audit.NodeEnrollmentConfirm{Enrollment: id, Node: id, Slot: 1}, audit.NodeEnrollmentReject{Enrollment: id}, audit.NodeEnrollmentSource{Enrollment: id, OldIP: "192.0.2.1", NewIP: "2001:db8::1"},
 		audit.NodeApprove{Node: id}, audit.NodeRevoke{Node: id},
 		audit.NodeRemove{Node: id, OldDNSIP: "192.0.2.1", OldProxyIP: "192.0.2.2", Name: audit.NodeNameOf("node-1")},
 		audit.NodeAddressesChange{Node: id, OldDNSIP: "192.0.2.1", OldProxyIP: "192.0.2.2", Name: audit.NodeNameOf("node-1")},
@@ -97,6 +97,8 @@ func adminEvents() []audit.AdminEvent {
 		audit.CatalogOverrideAdd{Override: id, Kind: audit.CatalogTargetService, Op: audit.CatalogOpAdd}, audit.CatalogOverrideDelete{Override: id, Kind: audit.CatalogTargetNoRedirect, Op: audit.CatalogOpRemove},
 		audit.ClaimSuspend{Claim: id, Tenant: id, Reason: audit.ReasonSupport}, audit.ClaimLift{Claim: id, Tenant: id, Reason: audit.ReasonSupport},
 		audit.ClaimAdminAdd{Claim: id, Tenant: id, Endpoint: id, PrefixLen: 24, Reason: audit.ReasonSupport},
+		audit.ClaimAdminDelete{Claim: id, Tenant: id, Reason: audit.ReasonSupport},
+
 		audit.PlanCreate{Plan: id, MaxProfiles: 5}, audit.PlanUpdate{Plan: id, Fields: []audit.PlanField{audit.PlanFieldName, audit.PlanFieldEndpoints}, MaxEndpoints: 10}, audit.PlanDefault{Plan: id, Previous: id},
 		audit.PlanDelete{Plan: id}, audit.TenantPlanChange{Tenant: id, From: id, To: id, Reason: audit.ReasonSupport}, audit.TenantCapsChange{Tenant: id, Fields: []audit.PlanField{audit.PlanFieldProfiles}, Reason: audit.ReasonPayment},
 		audit.AnnouncementCreate{Announcement: id, Audience: audit.AudiencePlan, Severity: audit.SeverityWarning, Banner: true}, audit.AnnouncementUpdate{Announcement: id, Started: true},

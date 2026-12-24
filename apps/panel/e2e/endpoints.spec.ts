@@ -3,8 +3,9 @@ import {screenHandlers} from "@ctrlz/api-client/testing/screenMock.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {endpointsMessage, callsTo, endpointRow, menuItem, message, nf, selectOf, tick, untick, openList} from "./endpoint-screens-support.ts";
-import {ENDPOINT, GROUP, endpointsPath} from "./endpoints-support.ts";
+import {ENDPOINT, GROUP, endpointActions, endpointPath, endpointsPath} from "./endpoints-support.ts";
 import {LANGS, PROFILE} from "./profiles-support.ts";
+import {setupText} from "./setup-support.ts";
 
 // The Endpoint list, spec p3 10 and WF "Endpoints", in mock mode, in both languages (the specs loop over language themselves; the 12-project
 // cases are endpoints.matrix.spec.ts). Each case names the row of Plan.md it covers.
@@ -94,6 +95,28 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await endpointRow(page, "Laptop").getByRole("link", {name: "Laptop", exact: true}).click();
       await expect(page).toHaveURL(new RegExp(`/endpoints/${ENDPOINT.laptop}/clients$`));
+    });
+
+    // T-248, T-402: a person who only uses the Apple profile learns from the list and the Endpoint page that it must be downloaded again.
+    // Catches: the flag drawn only inside Help Me Configure; a mark that names no Endpoint or leads nowhere; and a mark on an Endpoint that is not stale.
+    test("T-248: a row and the Endpoint page say Download needed again, and the mark opens Help Me Configure, which says what to do", async ({page, context, baseURL}) => {
+      const mock = await openList(context, baseURL);
+      mock.screens.endpoints = mock.screens.endpoints.map((e) => (e.id === ENDPOINT.laptop ? {...e, apple_profile_stale: true} : e));
+      await page.goto(endpointsPath(lang));
+      const mark = endpointRow(page, "Laptop").getByRole("button", {name: text("appleStale.aria", {name: "Laptop"})});
+      await expect(mark).toHaveText(text("appleStale.label"));
+      await expect(page.getByTestId("apple-stale-mark")).toHaveCount(1);
+      await mark.click();
+      await expect(page).toHaveURL(new RegExp(`deviceDialog=configure&deviceId=${ENDPOINT.laptop}`));
+      await expect(page.getByRole("dialog").getByTestId("configure-apple-stale")).toContainText(setupText(lang, "apple.staleTitle"));
+
+      await page.goto(endpointPath(lang, ENDPOINT.laptop));
+      await endpointActions(page).getByRole("button", {name: text("appleStale.aria", {name: "Laptop"})}).click();
+      await expect(page.getByRole("dialog").getByTestId("configure-apple-stale")).toBeVisible();
+
+      await page.goto(endpointPath(lang, ENDPOINT.home));
+      await expect(endpointActions(page)).toBeVisible();
+      await expect(page.getByTestId("apple-stale-mark")).toHaveCount(0);
     });
 
     test("T-218: a new Endpoint says Not Configured and offers Configure in place of Resolvers", async ({page, context, baseURL}) => {

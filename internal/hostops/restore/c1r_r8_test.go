@@ -87,7 +87,7 @@ func TestRunOverARealHostInTheStateInstallRestoreLeaves(t *testing.T) {
 			t.Errorf("the directory above the data directory: %v %v", fi, err)
 		}
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(h.PGData), ".base-*.tar")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(WorkDir(h.Ops), ".base-*.tar")); len(left) != 0 {
 		t.Errorf("a plain tar was left: %v", left)
 	}
 	if !run.did("svc-stop") || !run.did("pg-stop") {

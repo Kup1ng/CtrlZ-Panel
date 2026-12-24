@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -107,14 +108,66 @@ type Output struct {
 	// Imports are the import rows this build read from the two sources of 9.1 item 2, before the ranks: the importer counts the rows of the previous
 	// version that are not among them as one more run missing (item 4).
 	Imports []check.Row
+	// Registered are all the names of this build found among last month's New Domains (7 item 6).
+	Registered Registered
 
 	Report Report
+}
+
+// Registered splits the New Domains hits by what each is for a person: a service domain (8.5) or a row of the never-proxied list (9.1 item 5).
+// A pattern is a hit when the list holds it or its registrable name; what is listed here is always the pattern, never the name the list held.
+// Both are sorted and unique, and a name may be in both.
+type Registered struct {
+	// Services are service domain patterns: the release records each on its domain check, which is what the admin's flag reads.
+	Services []string
+	// Rows are never-proxied rows. Nothing stores them yet.
+	Rows []string
 }
 
 // RefusedError says why a release must not happen (6.4, last paragraph). The Output that comes with it holds the report.
 type RefusedError struct{ Reasons []string }
 
 func (e *RefusedError) Error() string { return "build refused: " + strings.Join(e.Reasons, "; ") }
+
+// watchPattern puts a pattern on the watch with its registrable name. A change of owner happens there, and that is the name a list of new
+// registrations carries: a host of a lapsed brand.example is taken over by whoever registers brand.example, and the list never names the host.
+// A bare public suffix is never watched: RegistrableName has none for it.
+func watchPattern(watch *check.Set, pattern string) {
+	watch.Add(pattern)
+	if reg, ok := check.RegistrableName(pattern); ok {
+		watch.Add(reg)
+	}
+}
+
+// splitRegistered sorts the hits of the watch list back into the two things the watch was made of.
+func splitRegistered(found []string, services []Service, rows []check.Row) Registered {
+	hit := check.NewSet(found...)
+	hitFor := func(pattern string) bool {
+		if hit.Has(pattern) {
+			return true
+		}
+		reg, ok := check.RegistrableName(pattern)
+		return ok && hit.Has(reg)
+	}
+	var out Registered
+	for _, s := range services {
+		for _, d := range s.Domains {
+			if hitFor(d.Pattern) {
+				out.Services = append(out.Services, d.Pattern)
+			}
+		}
+	}
+	for _, r := range rows {
+		if hitFor(r.Pattern) {
+			out.Rows = append(out.Rows, r.Pattern)
+		}
+	}
+	slices.Sort(out.Services)
+	out.Services = slices.Compact(out.Services)
+	slices.Sort(out.Rows)
+	out.Rows = slices.Compact(out.Rows)
+	return out
+}
 
 // Run builds a version. It returns the Output, with its report, also when the build is refused, so the importer can store the report
 // with the `failed` version.
@@ -158,11 +211,11 @@ func Run(ctx context.Context, in Input) (*Output, error) {
 	watch := check.NewSet()
 	for _, s := range svc.Services {
 		for _, d := range s.Domains {
-			watch.Add(d.Pattern)
+			watchPattern(watch, d.Pattern)
 		}
 	}
 	for _, r := range rows {
-		watch.Add(r.Pattern)
+		watchPattern(watch, r.Pattern)
 	}
 	common, _ := base.CanonicalSet(in.Base.Common)
 	fo, err := BuildFilters(ctx, FilterInput{
@@ -185,7 +238,7 @@ func Run(ctx context.Context, in Input) (*Output, error) {
 	}
 	out := &Output{Version: in.Version, Key: in.Key, Filters: fo.Tables, Services: svc.Services, Rows: rows, Imported: svc.Imported,
 		Protected: sortedNames(lists.Protected), Denylist: sortedNames(lists.Denylist), Common: sortedNames(common), Rewrites: in.Base.Rewrites,
-		Imports: imports}
+		Imports: imports, Registered: splitRegistered(fo.Registered, svc.Services, rows)}
 	if out.Service, err = writeServiceTable(in, svc.Services); tableErr(err) != nil {
 		return nil, err
 	}
@@ -514,6 +567,11 @@ func writeCategories(in Input, fo *FiltersOutput, services []Service) (TableRef,
 	if err != nil {
 		return TableRef{}, err
 	}
+	// The filter tables were the input of the merge and nothing reads them again. They go, and their memory with them, before the category table is
+	// read back: at the size of D31 that is a quarter of a GiB in one piece beside 150 MiB of filter tables, and tables that are dead but not yet
+	// collected would count against the worker's container while it is read (T-158).
+	clear(inputs)
+	debug.FreeOSMemory()
 	data, err := in.Store.Open(h)
 	if err != nil {
 		return TableRef{}, err

@@ -101,6 +101,11 @@ func pgxAllowed(f file) bool {
 		// The no-trace test (T-314) walks pg_catalog and counts rows as the superuser, which only the driver's own types can do; it is a
 		// declared harness (harnessPackages), so no production file imports it.
 		return true
+	case strings.HasPrefix(f.path, "internal/skew/"):
+		// The skew test (T-354) hands PostgreSQL every statement release N-1 holds and reads what each service role may do from the
+		// catalogs, on two schemas, as the superuser: statements no store method has. The directory holds test files only, and a file
+		// there that is not one is refused like anywhere else.
+		return strings.HasSuffix(f.path, "_test.go")
 	}
 	return false
 }

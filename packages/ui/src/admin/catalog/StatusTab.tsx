@@ -8,6 +8,7 @@ import {Alert, Button, buttonVariants, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
+import {WRAPPING_BUTTON} from "../../controls/wrappingButton.ts";
 import {Tech} from "../../data/Tech.tsx";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {behindCount, isPersonOnly, nodeLag, type CatalogTab} from "./catalogParts.ts";
@@ -164,7 +165,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
             </Block>
           ) : null}
 
-          <Link href="/updates" className={buttonVariants({variant: "ghost", size: "sm", className: "self-start"})} data-testid="status-updates-link">
+          <Link href="/updates" className={buttonVariants({variant: "ghost", size: "sm", className: `${WRAPPING_BUTTON} self-start`})} data-testid="status-updates-link">
             <Icon name="inbox" className="size-4" />
             {t("status.updatesLink")}
           </Link>
