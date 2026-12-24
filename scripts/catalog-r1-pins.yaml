@@ -1,0 +1,3 @@
+# The licence hashes of the real data run (p6-catalog 17.7), written by `ctrlz-release catalog r1-pin`. Only `catalog r1`
+# reads them: they announce nothing to a panel. A person has read each text in the log of the run.
+pins: {}

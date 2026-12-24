@@ -1,0 +1,1722 @@
+# Where every column of every table of tables.yaml stands after a restore (p7-admin-ops 9.7 and 13.2 X8).
+#
+# A column has exactly one of four places:
+#   fact:NAME   the facts of 9.7 carry it: NAME is a Source of internal/hostops/restore/facts/sources.go, which reads it from the newest database
+#               and which replay.sql puts back (both columns of the 9.7 table).
+#   ended:ROW   a row of the 9.7 table closes what is open in it: ROW is a key of `rows` below.
+#   rebuilt     made again from other rows after the restore (the log of 9.8, the compiled artifacts, a measurement a service writes again).
+#   point       the value of the restored moment is kept. `why` of its table says why an older value opens nothing, exposes nothing and repeats
+#               no act. A credential, an identity, the address of a machine, a hold, a revocation, a certificate in force or an access or
+#               privacy switch may not be `point`: restoreyaml_test.go refuses the names that say so.
+#
+# The test (internal/hostops/restore/facts/restoreyaml_test.go) holds this file to tables.yaml and to sources.go, and
+# internal/store/catalogtest/restore_yaml_test.go holds it to the columns of the migrated database in both directions: an absent table or
+# column fails, so a new one fails until it is placed here. The file is written by hand from the schema; do not sort it.
+rows:
+  audit_append: "audit_log rows above the restored head are appended"
+  erasure: "a tenant whose newest account_erasures row is not undone is deleted or deleting"
+  tenant_status: "status, hold and retention of a tenant"
+  endpoint_unknown: "an Endpoint the facts do not have is hard_disabled with a random identity"
+  access_rows_unknown: "an authorized address or DDNS host the facts do not have is deleted"
+  claims_unlisted: "a claim the facts do not list becomes released"
+  claim_links: "the claim link of an Endpoint is the facts' (normal) or voided (closing-only)"
+  invite_announcement: "a used or revoked invite and a cancelled announcement become so"
+  counters: "user_resets, admin_action_days and sms_counters take the greater count"
+  machines: "nodes, pairs, upstreams, rules, retired SPKIs and addresses as the facts have them"
+  node_certificates: "step 8 clears cert_serial and prev_cert_serial; the hub writes the first serial of the next renewal (P4 4.4)"
+  certificates: "every certificate is first retired, then written as the facts have them; revocations are added"
+  domain: "domain_settings and webauthn_config as the facts say"
+  bundles: "bundles and node_bundle_wants as the facts have them"
+  acme_accounts: "acme_accounts as the facts have them"
+  switches: "the more closed value of a switch of ACME, a catalogue source or an update class"
+  catalog_revision: "a rejected catalogue revision stays rejected"
+  sms: "SMS gateways, templates and caps as the facts say"
+  xray: "a node location config is disabled or takes the facts' fragment"
+  catalog_lists: "the never-proxied, protected and infrastructure lists and the add overrides come back"
+  free_dns: "the free DNS switch and cap and registration_mode as the facts say"
+  user_differs: "a user that differs takes the facts' credentials"
+  admin_differs: "an admin that differs, or that the facts do not have, takes the facts' values or is disabled"
+  links_not_live: "an API token, share link or download link that is not live in the facts is revoked or deleted"
+  open_work: "work open at the point (SMS, jobs, orders, requests, enrolments) ends in the table's own word"
+  floors_purges: "analytics floors and purges as the facts have them"
+  sessions_ended: "every session, refresh token, ticket and OTP of users and admins ends"
+tables:
+  tenants:
+    why: "the name, plan, country list, account code and times are what the restored database holds; a plan changed after the point is set again by an admin, and the account code only names an account"
+    columns:
+      id: fact:tenants
+      status: fact:tenants
+      admin_hold: fact:tenants
+      home_countries: point
+      raw_retention_days: fact:tenants
+      aggregate_retention_months: fact:tenants
+      deleted_at: fact:tenants
+      created_at: point
+      updated_at: point
+      plan_id: point
+      account_code: point
+      delete_analytics: fact:tenants
+      purge_seq: fact:tenants
+      client_cleanup_days: fact:tenants
+      ip_cleanup_days: fact:tenants
+  analytics_purges:
+    why: "the whole row is the facts'"
+    columns:
+      tenant_id: fact:analytics_purges
+      id: fact:analytics_purges
+      endpoint_id: fact:analytics_purges
+      scope: fact:analytics_purges
+      before_ts: fact:analytics_purges
+      reason: fact:analytics_purges
+      redo_until: fact:analytics_purges
+      raised_at: fact:analytics_purges
+      applied_ts: fact:analytics_purges
+      masked_at: fact:analytics_purges
+      done_at: fact:analytics_purges
+  analytics_read_floors:
+    why: "the whole row is the facts'"
+    columns:
+      tenant_id: fact:analytics_read_floors
+      id: fact:analytics_read_floors
+      endpoint_id: fact:analytics_read_floors
+      cleared_at: fact:analytics_read_floors
+      scope: fact:analytics_read_floors
+      set_at: fact:analytics_read_floors
+  announcement_reads:
+    why: "an older read mark shows an announcement again, nothing more"
+    columns:
+      tenant_id: point
+      announcement_id: point
+      user_id: point
+      read_at: point
+  api_tokens:
+    why: "the name, kind, owner, prefix and times of a token are labels; the token itself is closed or kept by the facts"
+    columns:
+      tenant_id: fact:api_tokens
+      id: fact:api_tokens
+      user_id: point
+      name: point
+      kind: point
+      token_hash: ended:links_not_live
+      token_prefix: point
+      allowed_ips: fact:api_tokens
+      last_used_at: point
+      revoked_at: fact:api_tokens
+      created_at: point
+      updated_at: point
+      expires_at: fact:api_tokens
+  authorized_ips:
+    why: "the source, place, provider and times of an address are labels"
+    columns:
+      tenant_id: fact:authorized_ips
+      id: fact:authorized_ips
+      endpoint_id: fact:authorized_ips
+      cidr: ended:access_rows_unknown
+      source: point
+      ddns_host_id: ended:access_rows_unknown
+      cleanup_opt_in: point
+      city: point
+      isp: point
+      last_seen_at: point
+      created_at: point
+      updated_at: point
+      learned_by_node_id: ended:access_rows_unknown
+  batch_jobs:
+    why: "the input, kind and times of a closed job are history"
+    columns:
+      tenant_id: point
+      id: point
+      kind: point
+      profile_id: point
+      state: ended:open_work
+      progress: ended:open_work
+      total: point
+      result: ended:open_work
+      created_at: point
+      updated_at: point
+      input: point
+      error: ended:open_work
+  block_pages:
+    why: "the title, message and unblock settings of a block page are what the tenant had; they open nothing"
+    columns:
+      tenant_id: point
+      profile_id: point
+      logo_asset_id: point
+      title: point
+      message: point
+      unblock_mode: point
+      unblock_url: point
+      created_at: point
+      updated_at: point
+  block_roots:
+    why: "the public certificate of the tenant's block page root, with no private key in the row (the key is sealed in the hub's own files); an older root is a certificate no device is asked to trust any more"
+    columns:
+      tenant_id: point
+      cert_der: point
+      spki_sha256: point
+      not_before: point
+      not_after: point
+      created_at: point
+  clients:
+    why: "a client row is a device label and its first and last sight; only its analytics level is a switch, and the facts carry that"
+    columns:
+      tenant_id: fact:clients
+      id: fact:clients
+      endpoint_id: point
+      label: point
+      alias: point
+      profile_id: point
+      profile2_id: point
+      analytics_level: fact:clients
+      group_name: point
+      hostname: point
+      mac: point
+      ip: point
+      source: point
+      is_custom: point
+      first_seen_at: point
+      last_seen_at: point
+      created_at: point
+      updated_at: point
+      created_by_node_id: point
+      label_hash: point
+  endpoint_ddns_hosts:
+    why: "the last resolved addresses and errors of a DDNS host are measurements"
+    columns:
+      tenant_id: fact:endpoint_ddns_hosts
+      id: fact:endpoint_ddns_hosts
+      endpoint_id: fact:endpoint_ddns_hosts
+      hostname: ended:access_rows_unknown
+      last_resolved_at: point
+      last_ips: point
+      last_error: point
+      created_at: point
+      updated_at: point
+  endpoint_groups:
+    why: "a group name is a label"
+    columns:
+      tenant_id: point
+      id: point
+      name: point
+      created_at: point
+      updated_at: point
+  endpoints:
+    why: "the name, type, group, comment, schedule zone, pair override and times of an Endpoint are what the owner set; the identity, the access columns and the claim link are the facts'"
+    columns:
+      tenant_id: fact:endpoints
+      id: fact:endpoints
+      name: point
+      type: point
+      group_id: point
+      comment: point
+      resolver_id: fact:endpoints
+      doh_token_ct: fact:endpoints
+      doh_token_hash: fact:endpoints
+      profile_id: point
+      profile2_id: point
+      analytics_level: fact:endpoints
+      admin_state: fact:endpoints
+      admin_hold: fact:endpoints
+      legacy_dns: fact:endpoints
+      authorize_secure_dns: fact:endpoints
+      authorize_ddns: fact:endpoints
+      expose_ip: fact:endpoints
+      prevent_deactivation: point
+      require_authorized_ips: fact:endpoints
+      schedule_timezone: point
+      pair_override_node_a: point
+      pair_override_node_b: point
+      pair_version: point
+      first_query_at: point
+      last_query_at: point
+      apple_profile_generated_at: rebuilt
+      created_at: point
+      updated_at: point
+      apple_profile_pair_version: rebuilt
+      apple_profile_resolver_id: rebuilt
+      claim_link_hash: fact:endpoints
+      claim_link_ct: fact:endpoints
+      claim_link_key: fact:endpoints
+      claim_link_at: fact:endpoints
+      activity_lossy_at: point
+      apple_profile_root: rebuilt
+  feedback_items:
+    why: "a message of the tenant to the admins and its answer"
+    columns:
+      tenant_id: point
+      id: point
+      kind: point
+      body: point
+      context: point
+      status: point
+      admin_reply: point
+      replied_at: point
+      created_at: point
+      updated_at: point
+  domain_tests:
+    why: "the test of a domain is a short-lived check of the tenant"
+    columns:
+      tenant_id: point
+      id: point
+      endpoint_id: point
+      client_label: point
+      qname: point
+      qtype: point
+      source_ip: point
+      state: ended:open_work
+      node_id: point
+      result: ended:open_work
+      error: ended:open_work
+      created_at: point
+  filter_preview_jobs:
+    why: "a preview names a filter and a window; its result is recomputed"
+    columns:
+      tenant_id: point
+      id: point
+      profile_id: point
+      filter_id: point
+      from_mode: point
+      to_mode: point
+      window_days: point
+      catalog_version: point
+      profile_version: point
+      status: ended:open_work
+      covered_share: ended:open_work
+      created_at: point
+      updated_at: point
+      error: ended:open_work
+  filter_preview_results:
+    why: "the result of a preview is swept within the hour and recomputed on request"
+    columns:
+      tenant_id: point
+      job_id: point
+      result: point
+      created_at: point
+  idempotency_keys:
+    why: "a key makes a repeated request answer as before; a key of the restored database expires on its own clock"
+    columns:
+      tenant_id: point
+      key: point
+      route: point
+      request_hash: point
+      status_code: point
+      response: point
+      expires_at: point
+      created_at: point
+  ip_claims:
+    why: "the address, the source and the times of a claim are the restored database's; the state columns are the facts'"
+    columns:
+      tenant_id: fact:ip_claims
+      id: fact:ip_claims
+      endpoint_id: point
+      cidr: point
+      state: fact:ip_claims
+      proof_method: fact:ip_claims
+      proven_at: fact:ip_claims
+      grace_until: fact:ip_claims
+      first_grace_at: fact:ip_claims
+      source: point
+      last_seen_at: point
+      approved_by_admin: fact:ip_claims
+      displaced_at: fact:ip_claims
+      created_at: point
+      updated_at: point
+      auto_delete: point
+  job_outbox:
+    why: "the queue of River jobs"
+    columns:
+      tenant_id: ended:open_work
+      id: ended:open_work
+      kind: ended:open_work
+      args: ended:open_work
+      created_at: ended:open_work
+  notifications:
+    why: "a notice of the restored database; a notice written after the point is lost, and none opens anything"
+    columns:
+      tenant_id: point
+      id: point
+      kind: point
+      severity: point
+      params: point
+      link: point
+      read_at: point
+      created_at: point
+      updated_at: point
+  phone_change_requests:
+    why: "a pending change of a phone number"
+    columns:
+      tenant_id: point
+      id: point
+      user_id: point
+      new_phone_e164: ended:user_differs
+      old_otp_id: ended:user_differs
+      new_otp_id: ended:user_differs
+      expires_at: point
+      completed_at: ended:user_differs
+      created_at: point
+      updated_at: point
+  policy_outbox:
+    why: "the queue of compile marks follows the state: the compiler builds the tenant again after a restore (9.8)"
+    columns:
+      tenant_id: rebuilt
+      id: rebuilt
+      aggregate_type: rebuilt
+      aggregate_id: rebuilt
+      batch_id: rebuilt
+      created_at: rebuilt
+  profile_compile_problems:
+    why: "what the compiler could not compile: its next full pass finds it again (9.8)"
+    columns:
+      tenant_id: rebuilt
+      profile_id: rebuilt
+      reason: rebuilt
+      suffix: rebuilt
+      since: rebuilt
+  profile_download_tokens:
+    why: "the parameters and use counts of a profile download link"
+    columns:
+      tenant_id: fact:profile_download_tokens
+      id: fact:profile_download_tokens
+      endpoint_id: point
+      params_hash: ended:links_not_live
+      token_hash: ended:links_not_live
+      expires_at: ended:links_not_live
+      max_uses: ended:links_not_live
+      uses: ended:links_not_live
+      created_at: point
+      params: point
+      via_share_id: ended:links_not_live
+  profile_filters:
+    why: "the filter settings of a profile are the tenant's own choices"
+    columns:
+      tenant_id: point
+      profile_id: point
+      filter_id: point
+      mode: point
+      enabled: point
+      created_at: point
+      updated_at: point
+  profile_options:
+    why: "the options of a profile are the tenant's own choices"
+    columns:
+      tenant_id: point
+      profile_id: point
+      default_action: point
+      default_target_kind: point
+      default_target_location_id: point
+      default_target_ipv4: point
+      default_target_ipv6: point
+      default_target_host: point
+      default_location_unavailable: point
+      block_exfiltration: point
+      rebind_protection: point
+      disable_dnssec: point
+      block_ttl: point
+      redirect_ttl: point
+      bypass_ttl: point
+      block_response: point
+      block_custom_v4: point
+      block_custom_v6: point
+      ecs_mode: point
+      ecs_v4: point
+      ecs_v6: point
+      dns64: point
+      cname_flattening: point
+      safe_search: point
+      restricted_youtube: point
+      compatibility_mode: point
+      created_at: point
+      updated_at: point
+  profile_services:
+    why: "the service settings of a profile are the tenant's own choices"
+    columns:
+      tenant_id: point
+      profile_id: point
+      service_slug: point
+      enabled: point
+      action: point
+      target_kind: point
+      target_location_id: point
+      target_ipv4: point
+      target_ipv6: point
+      target_host: point
+      location_unavailable: point
+      created_at: point
+      updated_at: point
+  profiles:
+    why: "the name, kind, version, hash and times of a profile; the five lock columns are the facts'"
+    columns:
+      tenant_id: fact:profiles_locks
+      id: fact:profiles_locks
+      name: point
+      kind: point
+      version: point
+      disabled_until: point
+      lock_state: fact:profiles_locks
+      lock_message: fact:profiles_locks
+      lock_password_hash: fact:profiles_locks
+      locked_by: fact:profiles_locks
+      locked_at: fact:profiles_locks
+      compiled_hash: rebuilt
+      created_at: point
+      updated_at: point
+  recovery_codes:
+    why: "the whole row is the facts'"
+    columns:
+      tenant_id: fact:recovery_codes
+      id: fact:recovery_codes
+      user_id: fact:recovery_codes
+      code_hash: fact:recovery_codes
+      used_at: fact:recovery_codes
+      created_at: fact:recovery_codes
+  refresh_tokens:
+    why: "the family, owner and times of a refresh token; the token ends with the session"
+    columns:
+      tenant_id: point
+      id: point
+      user_id: point
+      session_id: ended:sessions_ended
+      family_id: ended:sessions_ended
+      token_hash: ended:sessions_ended
+      rotated_at: ended:sessions_ended
+      reuse_grace_until: ended:sessions_ended
+      expires_at: ended:sessions_ended
+      revoked_at: ended:sessions_ended
+      created_at: point
+      updated_at: point
+  restore_phones:
+    why: "the whole row is the facts'"
+    columns:
+      tenant_id: fact:restore_phones
+      user_id: fact:restore_phones
+      phone_e164: fact:restore_phones
+  rule_folders:
+    why: "the folders of a profile are the tenant's own choices"
+    columns:
+      tenant_id: point
+      id: point
+      profile_id: point
+      name: point
+      kind: point
+      action: point
+      target_kind: point
+      target_location_id: point
+      target_ipv4: point
+      target_ipv6: point
+      target_host: point
+      position: point
+      created_at: point
+      updated_at: point
+      location_unavailable: point
+  rules:
+    why: "the rules of a profile are the tenant's own choices"
+    columns:
+      tenant_id: point
+      id: point
+      profile_id: point
+      folder_id: point
+      rule_key: point
+      match_kind: point
+      negated: point
+      action: point
+      target_kind: point
+      target_location_id: point
+      target_ipv4: point
+      target_ipv6: point
+      target_host: point
+      enabled: point
+      expires_at: point
+      comment: point
+      location_unavailable: point
+      created_at: point
+      updated_at: point
+  schedule_windows:
+    why: "the schedule of an Endpoint is the tenant's own choice"
+    columns:
+      tenant_id: point
+      id: point
+      endpoint_id: point
+      minutes: point
+      profile_id: point
+      profile2_id: point
+      created_at: point
+      updated_at: point
+  sessions:
+    why: "the owner, address and times of a session"
+    columns:
+      tenant_id: point
+      id: point
+      user_id: point
+      token_hash: ended:sessions_ended
+      remember_me: point
+      idle_expires_at: ended:sessions_ended
+      absolute_expires_at: ended:sessions_ended
+      revoked_at: ended:sessions_ended
+      last_seen_at: point
+      created_at: point
+      updated_at: point
+      restricted: ended:sessions_ended
+      reauth_at: ended:sessions_ended
+      auth_method: ended:sessions_ended
+      ip: point
+      user_agent: point
+      step_up_hash: ended:sessions_ended
+      step_up_target: ended:sessions_ended
+      step_up_until: ended:sessions_ended
+  setup_share_tokens:
+    why: "the client name and use counts of a share link"
+    columns:
+      tenant_id: fact:setup_share_tokens
+      id: fact:setup_share_tokens
+      endpoint_id: point
+      client: ended:links_not_live
+      token_hash: ended:links_not_live
+      expires_at: ended:links_not_live
+      max_uses: ended:links_not_live
+      uses: ended:links_not_live
+      revoked_at: ended:links_not_live
+      created_at: point
+  tenant_assets:
+    why: "a logo of the tenant, swept when no block page names it"
+    columns:
+      tenant_id: point
+      id: point
+      kind: point
+      sha256: point
+      mime: point
+      size: point
+      bytes: point
+      created_at: point
+  tenant_admin_events:
+    why: "the record of what an admin did to a tenant; one written after the point is kept by the audit rows the facts bring back"
+    columns:
+      tenant_id: point
+      id: point
+      action: point
+      reason: point
+      note: point
+      admin_id: point
+      at: point
+  tenant_audit_log:
+    why: "the tenant's own record of its acts; an act after the point is lost with the rows, and nothing here opens anything"
+    columns:
+      tenant_id: point
+      id: point
+      user_id: point
+      action: point
+      target: point
+      params: point
+      ip: point
+      at: point
+  tenant_entitlements:
+    why: "the tenant's limits are counts; a limit changed after the point is set again by an admin"
+    columns:
+      tenant_id: point
+      max_profiles: point
+      max_endpoints: point
+      max_clients_per_endpoint: point
+      max_authorized_ips: point
+      max_api_tokens: point
+      max_rules_per_request: point
+      max_rules_per_profile: point
+      max_wildcards_per_profile: point
+      max_realtime_sessions: point
+      max_publishes_per_hour: point
+      created_at: point
+      updated_at: point
+      max_ip_claims: point
+  unblock_requests:
+    why: "a request of a person behind a block page, swept at 90 days"
+    columns:
+      tenant_id: point
+      id: point
+      profile_id: point
+      endpoint_id: point
+      qname: point
+      message: point
+      status: point
+      created_at: point
+      updated_at: point
+  user_resets:
+    why: "the whole row is the facts'"
+    columns:
+      tenant_id: fact:user_resets
+      id: fact:user_resets
+      user_id: fact:user_resets
+      kind: fact:user_resets
+      at: fact:user_resets
+  users:
+    why: "the locale, theme, onboarding state, role and times of a user are what the person chose; the credential columns are the facts'"
+    columns:
+      tenant_id: fact:users
+      id: fact:users
+      phone_e164: fact:users
+      phone_verified_at: fact:users
+      password_hash: fact:users
+      totp_secret_ct: fact:users
+      totp_enabled_at: fact:users
+      totp_last_step: fact:users
+      enforce_passkey: fact:users
+      role: point
+      locale: point
+      theme: point
+      onboarding_hints: point
+      onboarding_state: point
+      must_reset: fact:users
+      last_login_at: point
+      created_at: point
+      updated_at: point
+      password_changed_at: fact:users
+      password_expires_at: fact:users
+      totp_pending_at: fact:users
+      enforce_lift_at: fact:users
+      passkey_review_at: fact:users
+      credential_gen: fact:users
+  webauthn_credentials:
+    why: "the whole row is the facts'"
+    columns:
+      tenant_id: fact:webauthn_credentials
+      id: fact:webauthn_credentials
+      user_id: fact:webauthn_credentials
+      credential_id: fact:webauthn_credentials
+      public_key: fact:webauthn_credentials
+      sign_count: fact:webauthn_credentials
+      transports: fact:webauthn_credentials
+      name: fact:webauthn_credentials
+      rp_id: fact:webauthn_credentials
+      stale_at: fact:webauthn_credentials
+      last_used_at: fact:webauthn_credentials
+      created_at: fact:webauthn_credentials
+      updated_at: fact:webauthn_credentials
+      aaguid: fact:webauthn_credentials
+      attestation_type: fact:webauthn_credentials
+      backup_eligible: fact:webauthn_credentials
+      backup_state: fact:webauthn_credentials
+  account_erasures:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:account_erasures
+      tenant_id: fact:account_erasures
+      requested_at: fact:account_erasures
+      requested_by: fact:account_erasures
+      keep_analytics: fact:account_erasures
+      nodes_cleared_at: fact:account_erasures
+      purged_at: fact:account_erasures
+      analytics_masked_at: fact:account_erasures
+      done_at: fact:account_erasures
+      undone_at: fact:account_erasures
+      overdue_alerted_at: fact:account_erasures
+  admin_action_days:
+    why: "today's counts are the facts'"
+    columns:
+      day: fact:admin_action_days
+      kind: fact:admin_action_days
+      n: fact:admin_action_days
+  maintenance_settings:
+    why: "the maintenance text and its end are shown to tenants; an older text is shown until an admin sets it again"
+    columns:
+      singleton: point
+      analytics: point
+      text_fa: point
+      text_en: point
+      until_at: point
+      updated_at: point
+  ops_runs:
+    why: "the record of host runs; the restore line of the catalog and the audit chain are the proof, not this table"
+    columns:
+      id: point
+      kind: point
+      state: point
+      started_at: point
+      finished_at: point
+      version: point
+      detail: point
+  ops_status:
+    why: "the host writes the row again within five minutes"
+    columns:
+      singleton: rebuilt
+      at: rebuilt
+      detail: rebuilt
+  schema_compat:
+    why: "only migrations write it; step 7 of 9.6 migrates the restored schema, which brings the floor of the restored release back"
+    columns:
+      singleton: rebuilt
+      min_code: rebuilt
+  restore_state:
+    why: "written by the restore itself (9.8)"
+    columns:
+      singleton: rebuilt
+      log_restart_wanted: rebuilt
+      head_floor: rebuilt
+      restored_to: rebuilt
+  activity_coverage:
+    why: "which hours had a node report; a count of the restored database"
+    columns:
+      hour: point
+      checks: point
+  admin_jobs:
+    why: "an admin job follows the state: it runs again against what the restore left, and a job that was running ends in its own word"
+    columns:
+      id: point
+      kind: point
+      params: point
+      state: point
+      progress: point
+      created_by: point
+      created_at: point
+      started_at: point
+      finished_at: point
+  admin_sessions:
+    why: "the admin, address and times of a session"
+    columns:
+      id: point
+      admin_id: point
+      token_hash: ended:sessions_ended
+      idle_expires_at: ended:sessions_ended
+      absolute_expires_at: ended:sessions_ended
+      totp_verified_at: ended:sessions_ended
+      revoked_at: ended:sessions_ended
+      created_at: point
+      ip: point
+      user_agent: point
+      step_up_hash: ended:sessions_ended
+      step_up_target: ended:sessions_ended
+      step_up_until: ended:sessions_ended
+  admin_users:
+    why: "the creation, login and notice columns of an admin; the credential columns are the facts'"
+    columns:
+      id: fact:admin_users
+      username: fact:admin_users
+      password_hash: fact:admin_users
+      totp_secret_ct: fact:admin_users
+      totp_last_step: fact:admin_users
+      must_change_password: fact:admin_users
+      disabled_at: fact:admin_users
+      created_at: point
+      updated_at: point
+      totp_enabled_at: fact:admin_users
+      password_changed_at: fact:admin_users
+      password_expires_at: fact:admin_users
+      last_login_at: point
+      pending_notice: point
+      credential_gen: fact:admin_users
+  alerts:
+    why: "an alert is raised again by the watch that owns it within minutes, and closed by the same watch"
+    columns:
+      id: rebuilt
+      severity: rebuilt
+      kind: rebuilt
+      params: rebuilt
+      resolved_at: rebuilt
+      created_at: rebuilt
+      updated_at: rebuilt
+  analytics_gaps:
+    why: "which hours a node did not report; a count of the restored database"
+    columns:
+      node_id: point
+      bucket: point
+  analytics_ingest_state:
+    why: "the intake of analytics measures itself again from ClickHouse and the nodes"
+    columns:
+      stream: rebuilt
+      newest_ts: rebuilt
+      last_insert_at: rebuilt
+      backlog_bytes: rebuilt
+      state: rebuilt
+      judged_from: rebuilt
+      disk_free_pct: rebuilt
+      updated_at: rebuilt
+  announcements:
+    why: "the text, audience and times of an announcement; the cancel is the facts'"
+    columns:
+      id: fact:announcements
+      audience: point
+      tenant_id: point
+      body: point
+      starts_at: point
+      ends_at: point
+      created_at: point
+      updated_at: point
+      plan_id: point
+      title: point
+      title_en: point
+      body_en: point
+      severity: point
+      banner: point
+      cancelled_at: fact:announcements
+  audit_log:
+    why: "the chain is the restored one, with the rows above its head appended"
+    columns:
+      id: fact:audit_log
+      at: fact:audit_log
+      admin_id: fact:audit_log
+      action: fact:audit_log
+      target: fact:audit_log
+      params: fact:audit_log
+      prev_hash: fact:audit_log
+      entry_hash: fact:audit_log
+      ip: fact:audit_log
+  auth_throttle:
+    why: "a counter of failed attempts; an older count only lets one more try through, and a lock after the point comes back as a shorter wait"
+    columns:
+      scope: point
+      key: point
+      window_start: point
+      count: point
+      epoch: point
+  auth_tickets:
+    why: "a ticket is short-lived and ends with the restore"
+    columns:
+      id: ended:sessions_ended
+      token_hash: ended:sessions_ended
+      kind: ended:sessions_ended
+      subject_tenant: ended:sessions_ended
+      subject_user: ended:sessions_ended
+      remember_me: ended:sessions_ended
+      first_factor: ended:sessions_ended
+      payload: ended:sessions_ended
+      attempts: ended:sessions_ended
+      expires_at: ended:sessions_ended
+      consumed_at: ended:sessions_ended
+      created_at: ended:sessions_ended
+      subject_gen: ended:sessions_ended
+  bundles:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:bundles
+      kind: fact:bundles
+      version: fact:bundles
+      sha256: fact:bundles
+      store_ref: fact:bundles
+      state: fact:bundles
+      created_at: fact:bundles
+      updated_at: fact:bundles
+      manifest_sha256: fact:bundles
+      min_version: fact:bundles
+      tag: fact:bundles
+      origin: fact:bundles
+      signer: fact:bundles
+      size_bytes: fact:bundles
+      built_at: fact:bundles
+      expires_at: fact:bundles
+      activated_at: fact:bundles
+      error_code: fact:bundles
+  catalog_common_domains:
+    why: "a list of the catalogue release the restored database holds; the next import brings the newest"
+    columns:
+      version: point
+      pattern: point
+  catalog_filter:
+    why: "the filters of the catalogue release the restored database holds"
+    columns:
+      id: point
+      wire_id: point
+      kind: point
+      category_id: point
+      name_en: point
+      name_fa: point
+      state: point
+      created_at: point
+      updated_at: point
+  catalog_filter_mode:
+    why: "the filter modes of the catalogue release the restored database holds"
+    columns:
+      filter_id: point
+      mode: point
+      wire_id: point
+      version: point
+      sources: point
+      created_at: point
+      updated_at: point
+  catalog_filter_table:
+    why: "the filter tables of the catalogue release the restored database holds"
+    columns:
+      filter_id: point
+      mode: point
+      version: point
+      hash: point
+      created_at: point
+      updated_at: point
+      size: point
+      entries: point
+  catalog_infra_denylist:
+    why: "a list the facts carry as base rows of the newest version"
+    columns:
+      pattern: fact:base_infra_denylist
+      origin: point
+  catalog_no_redirect_domain:
+    why: "a list the facts carry as base rows"
+    columns:
+      pattern: fact:base_no_redirect
+      scope: point
+      origin: point
+      flags: point
+      missing_runs: point
+  catalog_protected_domains:
+    why: "a list the facts carry as base rows of the newest version"
+    columns:
+      pattern: fact:base_protected
+      origin: point
+  catalog_rewrites:
+    why: "the rewrites of the catalogue release the restored database holds"
+    columns:
+      version: point
+      name: point
+      target: point
+      kind: point
+  catalog_service:
+    why: "the services of the catalogue release the restored database holds"
+    columns:
+      slug: point
+      wire_id: point
+      category_id: point
+      name_en: point
+      name_fa: point
+      source: point
+      license: point
+      logo_ref: point
+      risk_flag: point
+      allowed_regions: point
+      state: point
+      version: point
+      created_at: point
+      updated_at: point
+      redirect_allowed: point
+      origin: point
+      name_fa_reviewed: point
+  catalog_service_alias:
+    why: "the aliases of the catalogue release the restored database holds"
+    columns:
+      alias: point
+      slug: point
+  catalog_service_category:
+    why: "the categories of the catalogue release the restored database holds"
+    columns:
+      id: point
+      name_en: point
+      name_fa: point
+      wire: point
+  catalog_service_domain:
+    why: "the domains of the catalogue release the restored database holds; the add rows of an iranian service are the facts'"
+    columns:
+      slug: point
+      pattern: point
+      kind: point
+      origin: point
+      source: point
+      license: point
+  catalog_versions:
+    why: "the catalogue releases the restored database holds"
+    columns:
+      version: point
+      key: point
+      sysnames_version: point
+      state: point
+      created_at: point
+      updated_at: point
+      trigger: point
+      inputs: point
+      report: point
+      built_at: point
+      released_at: point
+      retired_at: point
+      build_ms: point
+  certificates:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:certificates
+      kind: fact:certificates
+      chain_pem: fact:certificates
+      wrapped_key_ct: fact:certificates
+      not_before: fact:certificates
+      not_after: fact:certificates
+      state: fact:certificates
+      created_at: fact:certificates
+      updated_at: fact:certificates
+      names: fact:certificates
+      source: fact:certificates
+      acme_ca: fact:certificates
+      ari_start: fact:certificates
+      issue_slot: fact:certificates
+      web_key_ct: fact:certificates
+  config_log:
+    why: "the log is written again by the compiler from the state, above every sequence a node holds (9.8)"
+    columns:
+      seq: fact:log_head
+      class: rebuilt
+      prev_hash: rebuilt
+      entry_hash: rebuilt
+      payload: rebuilt
+      created_at: rebuilt
+  config_snapshot:
+    why: "the snapshot is written again with the log (9.8)"
+    columns:
+      seq: rebuilt
+      entry_hash: rebuilt
+      store_ref: rebuilt
+      created_at: rebuilt
+  domain_settings:
+    why: "the whole row is the facts'"
+    columns:
+      singleton: fact:domain_settings
+      dns_zone: fact:domain_settings
+      panel_host: fact:domain_settings
+      admin_host: fact:domain_settings
+      prev_dns_zone: fact:domain_settings
+      transition_until: fact:domain_settings
+      updated_at: fact:domain_settings
+      changed_at: fact:domain_settings
+      applied_panel_host: fact:domain_settings
+      applied_admin_host: fact:domain_settings
+      applied_panel_cert_id: fact:domain_settings
+      applied_admin_cert_id: fact:domain_settings
+      applied_at: fact:domain_settings
+      applied_verify_origin: fact:domain_settings
+      applied_claim_cert_id: fact:domain_settings
+  endpoint_types:
+    why: "a fixed list of Endpoint types"
+    columns:
+      key: point
+      name_en: point
+      name_fa: point
+      position: point
+      icon: point
+  free_dns_counter_batches:
+    why: "the dedupe rows of counter batches, swept at 30 days"
+    columns:
+      node_id: point
+      batch_id: point
+      bucket_start: point
+      received_at: point
+  free_dns_counters:
+    why: "counts of the free resolver, swept at 30 days"
+    columns:
+      node_id: point
+      bucket_start: point
+      protocol: point
+      outcome: point
+      rcode: point
+      count: point
+  free_dns_settings:
+    why: "the switch and the cap are the facts'"
+    columns:
+      singleton: fact:free_dns_settings
+      enabled: fact:free_dns_settings
+      qps: fact:free_dns_settings
+      version: point
+      updated_at: point
+  geoip_versions:
+    why: "the geoip releases the restored database holds; the next import brings the newest"
+    columns:
+      id: point
+      kind: point
+      version: point
+      sha256: point
+      active: point
+      created_at: point
+      updated_at: point
+      revision_id: point
+      build_epoch: point
+  invites:
+    why: "the phone, creator and times of an invite; used and revoked are the facts'"
+    columns:
+      id: fact:invites
+      token_hash: ended:invite_announcement
+      phone_e164: point
+      created_by: point
+      expires_at: point
+      accepted_tenant_id: point
+      used_at: fact:invites
+      revoked_at: fact:invites
+      created_at: point
+      locale: point
+  leases:
+    why: "a lease is taken again by the service that holds it"
+    columns:
+      name: rebuilt
+      holder: rebuilt
+      expires_at: rebuilt
+  location_availability:
+    why: "the availability of a location is reported again by the nodes"
+    columns:
+      node_id: rebuilt
+      location_id: rebuilt
+      updated_at: rebuilt
+  locations:
+    why: "the locations of the catalogue"
+    columns:
+      id: point
+      wire_id: point
+      country_code: point
+      city: point
+      label: point
+      created_at: point
+      updated_at: point
+  node_certs:
+    why: "the serials of the restored moment are not trusted: step 8 clears the serial of every active node and the hub writes the next one"
+    columns:
+      serial: rebuilt
+      node_id: rebuilt
+      not_before: rebuilt
+      not_after: rebuilt
+      revoked_at: rebuilt
+      created_at: rebuilt
+  node_dns_requests:
+    why: "a request of a node to change its DNS name"
+    columns:
+      id: point
+      node_id: point
+      kind: point
+      requested_by: point
+      requested_at: point
+      state: ended:open_work
+      reason: point
+      decided_at: ended:open_work
+  node_dns_state:
+    why: "the hub measures it again from the nodes"
+    columns:
+      node_id: rebuilt
+      f3_unmet: rebuilt
+      f3_due_at: rebuilt
+      drain_state: rebuilt
+      drain_since: rebuilt
+      updated_at: rebuilt
+  node_enrollments:
+    why: "the enrolments of nodes; a waiting one is ended and its token with it"
+    columns:
+      id: point
+      token_hash: ended:open_work
+      expires_at: ended:open_work
+      bound_ip: point
+      node_id: point
+      key_fingerprint: point
+      state: ended:open_work
+      approved_by: ended:open_work
+      approved_at: ended:open_work
+      created_at: point
+      updated_at: point
+      csr_der: ended:open_work
+      spki_sha256: ended:open_work
+      dns_bind_ip: ended:open_work
+      dns_advertised_ip: ended:open_work
+      proxy_bind_ip: ended:open_work
+      proxy_advertised_ip: ended:open_work
+      hostname: point
+      os_release: point
+      node_version: point
+      enrolled_at: point
+      enrolled_from: point
+      rejected_at: ended:open_work
+      cert_der: ended:open_work
+      free_bind_ip: ended:open_work
+      free_advertised_ip: ended:open_work
+      refused_from: point
+      refused_at: point
+  node_location_config_state:
+    why: "the node reports it again"
+    columns:
+      config_id: rebuilt
+      node_id: rebuilt
+      fragment_sha256: rebuilt
+      state: rebuilt
+      error: rebuilt
+      healthy: rebuilt
+      latency_ms: rebuilt
+      reported_at: rebuilt
+  node_location_configs:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:node_location_configs
+      node_id: fact:node_location_configs
+      location_id: point
+      tag: point
+      priority: point
+      enabled: fact:node_location_configs
+      fragment: fact:node_location_configs
+      note: point
+      schema_version: point
+      created_at: point
+      updated_at: point
+      accepted_unknown: point
+  node_pairs:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:node_pairs
+      primary_node_id: fact:node_pairs
+      fallback_node_id: fact:node_pairs
+      created_at: fact:node_pairs
+      updated_at: fact:node_pairs
+  node_quarantine:
+    why: "a node reports it again; the log restart clears it (9.8)"
+    columns:
+      id: rebuilt
+      node_id: rebuilt
+      seq: rebuilt
+      item: rebuilt
+      reason: rebuilt
+      reported_at: rebuilt
+      cleared_at: rebuilt
+      section: rebuilt
+      last_reported_at: rebuilt
+      cut_alerted: rebuilt
+  node_resolver_rules:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:node_resolver_rules
+      node_id: fact:node_resolver_rules
+      position: fact:node_resolver_rules
+      match_type: fact:node_resolver_rules
+      match_value: fact:node_resolver_rules
+      target_group: fact:node_resolver_rules
+      final_default: fact:node_resolver_rules
+      created_at: fact:node_resolver_rules
+      updated_at: fact:node_resolver_rules
+  node_addresses_retired:
+    why: "the addresses a node gave up, kept so no tenant is shown a given-up address again; the facts' nodes decide which ones are given up"
+    columns:
+      id: point
+      address: point
+      role: point
+      node_id: point
+      given_up_at: point
+  node_spki_retired:
+    why: "the whole row is the facts'"
+    columns:
+      spki_sha256: fact:node_spki_retired
+      retired_at: fact:node_spki_retired
+  node_upstreams:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:node_upstreams
+      node_id: fact:node_upstreams
+      group_name: fact:node_upstreams
+      position: fact:node_upstreams
+      kind: fact:node_upstreams
+      address: fact:node_upstreams
+      bootstrap_ip: fact:node_upstreams
+      tls_name: fact:node_upstreams
+      timeout_ms: fact:node_upstreams
+      health_interval_s: fact:node_upstreams
+      trusted: fact:node_upstreams
+      via_location_id: fact:node_upstreams
+      created_at: fact:node_upstreams
+      updated_at: fact:node_upstreams
+  nodes:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:nodes
+      slot: fact:nodes
+      name: fact:nodes
+      status: fact:nodes
+      dns_bind_ip: fact:nodes
+      dns_advertised_ip: fact:nodes
+      proxy_bind_ip: fact:nodes
+      proxy_advertised_ip: fact:nodes
+      cert_serial: fact:nodes
+      spki_sha256: fact:nodes
+      resolve_mode: fact:nodes
+      last_heartbeat_at: fact:nodes
+      version_info: fact:nodes
+      applied_seq: fact:nodes
+      proxy_blocked: fact:nodes
+      created_at: fact:nodes
+      updated_at: fact:nodes
+      prev_cert_serial: fact:nodes
+      dns_withdrawn: fact:nodes
+      dns_hold: fact:nodes
+      dns_last_failback_at: fact:nodes
+      dns_flap_until: fact:nodes
+      xray_rev: fact:nodes
+      free_bind_ip: fact:nodes
+      free_advertised_ip: fact:nodes
+      role_held: fact:nodes
+      target_version: fact:nodes
+      target_set_at: fact:nodes
+      panel_source_ip: fact:nodes
+  pair_event_state:
+    why: "the hub writes the version of its last pair table again"
+    columns:
+      singleton: rebuilt
+      version: rebuilt
+      last_table: rebuilt
+      updated_at: rebuilt
+  otp_challenges:
+    why: "a challenge is short-lived and ends with the restore"
+    columns:
+      id: ended:sessions_ended
+      phone_e164: ended:sessions_ended
+      purpose: ended:sessions_ended
+      code_hash: ended:sessions_ended
+      delivery_ct: ended:sessions_ended
+      attempts: ended:sessions_ended
+      expires_at: ended:sessions_ended
+      consumed_at: ended:sessions_ended
+      ip: ended:sessions_ended
+      created_at: ended:sessions_ended
+      delivery_claimed_until: ended:sessions_ended
+      delivery_attempts: ended:sessions_ended
+      trusted: ended:sessions_ended
+      deliverable: ended:sessions_ended
+      tenant_id: ended:sessions_ended
+  plans:
+    why: "the plans and their limits; a plan changed after the point is set again by an admin"
+    columns:
+      id: point
+      name: point
+      is_default: point
+      max_profiles: point
+      max_endpoints: point
+      max_clients_per_endpoint: point
+      max_authorized_ips: point
+      max_api_tokens: point
+      max_rules_per_request: point
+      max_rules_per_profile: point
+      max_wildcards_per_profile: point
+      max_realtime_sessions: point
+      max_publishes_per_hour: point
+      max_ip_claims: point
+      created_at: point
+      updated_at: point
+      description: point
+  policy_artifacts:
+    why: "the compiler writes every artifact again from the state; the log restart marks the old ones"
+    columns:
+      hash: rebuilt
+      kind: rebuilt
+      size: rebuilt
+      store_ref: rebuilt
+      first_seq: rebuilt
+      gc_after_seq: rebuilt
+      created_at: rebuilt
+      page_hash: rebuilt
+  profile_presets:
+    why: "the presets of the release"
+    columns:
+      kind: point
+      content: point
+      schema_version: point
+      created_at: point
+      updated_at: point
+  proxy_settings:
+    why: "the width of a proxy grant and its probe URLs; an older value opens nothing"
+    columns:
+      singleton: point
+      grant_width: point
+      probe_urls: point
+      updated_at: point
+  public_settings:
+    why: "the pair is the facts', the time is the restored database's"
+    columns:
+      singleton: fact:public_settings
+      global_pair_id: fact:public_settings
+      updated_at: point
+  sms_counters:
+    why: "the whole row is the facts'"
+    columns:
+      day: fact:sms_counters
+      scope: fact:sms_counters
+      key: fact:sms_counters
+      count: fact:sms_counters
+      cost: fact:sms_counters
+  sms_deliveries:
+    why: "the record of a message that was sent; not a message to send"
+    columns:
+      id: point
+      source: point
+      source_id: point
+      gateway_id: point
+      provider: point
+      template_key: point
+      outcome: point
+      provider_status: point
+      provider_msg_id: point
+      cost_raw: point
+      latency_ms: point
+      created_at: point
+  sms_gateways:
+    why: "the whole row is the facts'"
+    columns:
+      id: fact:sms_gateways
+      provider: fact:sms_gateways
+      role: fact:sms_gateways
+      credentials_ct: fact:sms_gateways
+      sender: fact:sms_gateways
+      created_at: fact:sms_gateways
+      updated_at: fact:sms_gateways
+      cost_per_message: fact:sms_gateways
+      hint: fact:sms_gateways
+      last_ok_at: fact:sms_gateways
+      last_error_at: fact:sms_gateways
+      last_error_code: fact:sms_gateways
+      consecutive_failures: fact:sms_gateways
+      breaker_open_until: fact:sms_gateways
+      held_ct_sum: fact:sms_gateways
+      held_code: fact:sms_gateways
+      unusable_ct_sum: fact:sms_gateways
+      blocked_now: fact:sms_gateways
+      unusable_now: fact:sms_gateways
+      credentials_pending_ct: fact:sms_gateways
+      pending_hint: fact:sms_gateways
+  sms_outbox:
+    why: "the queue of SMS ends with the restore: no old message is sent"
+    columns:
+      id: point
+      kind: point
+      gateway_id: point
+      phone_e164: point
+      template_key: point
+      locale: point
+      params_ct: ended:open_work
+      state: ended:open_work
+      attempts: ended:open_work
+      claimed_until: ended:open_work
+      last_error: ended:open_work
+      created_by: point
+      created_at: point
+      sent_at: point
+  sms_provider_templates:
+    why: "the whole row is the facts'"
+    columns:
+      gateway_id: fact:sms_provider_templates
+      key: fact:sms_provider_templates
+      locale: fact:sms_provider_templates
+      provider_template_id: fact:sms_provider_templates
+      param_names: fact:sms_provider_templates
+      updated_at: fact:sms_provider_templates
+  sms_templates:
+    why: "the texts of the SMS the release holds"
+    columns:
+      key: point
+      locale: point
+      body: point
+      created_at: point
+      updated_at: point
+  system_settings:
+    why: "the registration mode and the SMS caps are the facts'; the grace and idle days are counts of days"
+    columns:
+      singleton: fact:system_settings
+      registration_mode: fact:system_settings
+      open_grace_days: point
+      takeover_idle_days: point
+      updated_at: point
+      otp_cap_phone: fact:system_settings
+      otp_cap_phone_net: fact:system_settings
+      otp_cap_ip: fact:system_settings
+      otp_cap_net24: fact:system_settings
+      otp_cap_phone_trusted: fact:system_settings
+      otp_cap_net48: fact:system_settings
+      otp_cap_global: fact:system_settings
+      otp_cooldown_s: fact:system_settings
+      otp_soft_pct: fact:system_settings
+      sms_cost_cap_daily: fact:system_settings
+      sms_outbox_cap_daily: fact:system_settings
+  update_status:
+    why: "the state and the times of an update class are measurements; the switch is the facts'"
+    columns:
+      class: fact:update_status
+      version: point
+      last_error: point
+      checked_at: point
+      state: point
+      enabled: fact:update_status
+      online: point
+      active_version: point
+      available_version: point
+      available_note: point
+      last_try_at: point
+      last_ok_at: point
+      next_try_at: point
+      failures: point
+  webauthn_config:
+    why: "the whole row is the facts'"
+    columns:
+      singleton: fact:webauthn_config
+      rp_id: fact:webauthn_config
+      allowed_origins: fact:webauthn_config
+      enabled: fact:webauthn_config
+      updated_at: fact:webauthn_config
+  catalog_domain_check:
+    why: "a measurement of the catalogue build"
+    columns:
+      pattern: point
+      state: point
+      first_seen_at: point
+      checked_at: point
+      dead_since: point
+      reregistered_at: point
+  catalog_file:
+    why: "a file of the catalogue release the restored database holds"
+    columns:
+      version: point
+      kind: point
+      hash: point
+      size: point
+      entries: point
+  catalog_overrides:
+    why: "the other overrides are the owner's choices of a service or a category; the lists the facts carry are theirs"
+    columns:
+      id: fact:catalog_overrides_lists
+      target: fact:catalog_overrides_lists
+      key: fact:catalog_overrides_lists
+      op: fact:catalog_overrides_lists
+      value: fact:catalog_overrides_lists
+      note: fact:catalog_overrides_lists
+      created_by: fact:catalog_overrides_lists
+      created_at: fact:catalog_overrides_lists
+  catalog_public_sources:
+    why: "a public list of sources of the catalogue release"
+    columns:
+      id: point
+      version: point
+      updated_at: point
+  catalog_requests:
+    why: "the parameters and times of a catalogue request"
+    columns:
+      id: point
+      kind: point
+      params: point
+      params_sha256: point
+      state: ended:open_work
+      error: ended:open_work
+      requested_by: point
+      created_at: point
+      started_at: point
+      finished_at: ended:open_work
+  catalog_revisions:
+    why: "the revisions of a catalogue source; a revision that was rejected stays rejected"
+    columns:
+      id: fact:catalog_revisions_rejected
+      source_id: fact:catalog_revisions_rejected
+      sha256: fact:catalog_revisions_rejected
+      upstream_version: fact:catalog_revisions_rejected
+      upstream_time: fact:catalog_revisions_rejected
+      bytes: fact:catalog_revisions_rejected
+      counts: fact:catalog_revisions_rejected
+      origin: fact:catalog_revisions_rejected
+      state: fact:catalog_revisions_rejected
+      reasons: fact:catalog_revisions_rejected
+      sample: fact:catalog_revisions_rejected
+      licence_text: fact:catalog_revisions_rejected
+      body: fact:catalog_revisions_rejected
+      fetched_at: fact:catalog_revisions_rejected
+      decided_by: fact:catalog_revisions_rejected
+      decided_at: fact:catalog_revisions_rejected
+  catalog_sources:
+    why: "the state, failures and etag of a source are measurements; the switch is the facts'"
+    columns:
+      id: fact:catalog_sources
+      class: point
+      enabled: fact:catalog_sources
+      state: point
+      failures: point
+      last_checked_at: point
+      last_success_at: point
+      last_error: point
+      etag: point
+      parsing: point
+      parsing_tries: point
+  acme_accounts:
+    why: "the whole row is the facts'"
+    columns:
+      ca: fact:acme_accounts
+      key_ct: fact:acme_accounts
+      kid_url: fact:acme_accounts
+      eab_kid: fact:acme_accounts
+      eab_hmac_ct: fact:acme_accounts
+      terms_url: fact:acme_accounts
+      accepted_terms_url: fact:acme_accounts
+      accepted_by: fact:acme_accounts
+      accepted_at: fact:acme_accounts
+      state: fact:acme_accounts
+      deactivate_requested_at: fact:acme_accounts
+      error_code: fact:acme_accounts
+      updated_at: fact:acme_accounts
+  acme_challenge_acks:
+    why: "a challenge ends with its order and is made again by the next one"
+    columns:
+      challenge_id: rebuilt
+      node_id: rebuilt
+      acked_at: rebuilt
+      seen_at: rebuilt
+  acme_challenges:
+    why: "a challenge ends with its order"
+    columns:
+      id: ended:open_work
+      order_id: ended:open_work
+      fqdn: ended:open_work
+      value: ended:open_work
+      created_at: ended:open_work
+      expires_at: ended:open_work
+      needed: ended:open_work
+      ready_at: ended:open_work
+  acme_orders:
+    why: "an order that was open at the point ends; a finished one is history"
+    columns:
+      id: point
+      ca: point
+      kind: point
+      purpose: point
+      names: point
+      state: ended:open_work
+      error_code: ended:open_work
+      error_detail: ended:open_work
+      missing_nodes: ended:open_work
+      certificate_id: point
+      requested_by: point
+      created_at: point
+      finished_at: ended:open_work
+      next_try_at: ended:open_work
+  acme_settings:
+    why: "the switches are the facts'; a CAA mark is a time and what it was made for, which the admin judges against the restored host and account"
+    columns:
+      singleton: fact:acme_settings
+      enabled: fact:acme_settings
+      ca: fact:acme_settings
+      auto_panel: fact:acme_settings
+      auto_admin: fact:acme_settings
+      caa_panel_seen_at: fact:acme_settings
+      caa_admin_seen_at: fact:acme_settings
+      caa_panel_seen_for: fact:acme_settings
+      caa_admin_seen_for: fact:acme_settings
+      updated_at: fact:acme_settings
+  bundle_requests:
+    why: "a request that was open at the point ends"
+    columns:
+      id: point
+      action: point
+      class: point
+      kind: point
+      version: point
+      created_by: point
+      created_at: point
+      done_at: ended:open_work
+      result_code: ended:open_work
+  bundle_uploads:
+    why: "an upload that was open at the point ends"
+    columns:
+      id: point
+      admin_id: point
+      size_bytes: point
+      sha256: point
+      next_chunk: ended:open_work
+      state: ended:open_work
+      error_code: ended:open_work
+      created_at: point
+  certificate_revocations:
+    why: "the whole row is the facts'"
+    columns:
+      certificate_id: fact:certificate_revocations
+      reason: fact:certificate_revocations
+      requested_by: fact:certificate_revocations
+      created_at: fact:certificate_revocations
+      next_try_at: fact:certificate_revocations
+      done_at: fact:certificate_revocations
+      error_code: fact:certificate_revocations
+  node_bundle_wants:
+    why: "the whole row is the facts'"
+    columns:
+      node_id: fact:node_bundle_wants
+      kind: fact:node_bundle_wants
+      version: fact:node_bundle_wants
+      created_by: fact:node_bundle_wants
+      created_at: fact:node_bundle_wants
