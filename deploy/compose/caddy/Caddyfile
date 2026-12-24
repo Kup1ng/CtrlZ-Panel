@@ -289,8 +289,9 @@
 	@dot_segment expression {http.request.uri.path}.matches('(^|/)[.][.]?(/|$)')
 	respond @dot_segment 404
 
-	# A name under /_next/static/ that ends in .rsc is served by Next's catch-all as a flight payload.
-	# The redirects() of next.config.ts cannot cut this spelling. The s flag lets the dot match a decoded newline too:
+	# A name under /_next/static/ that ends in .rsc: the app answers it with a plain 404 (the rewrite of next.config.ts), and this
+	# rule keeps it from the app at all. Without the rewrite Next's catch-all served it as a flight payload, and the redirects()
+	# of next.config.ts cannot cut this spelling. The s flag lets the dot match a decoded newline too:
 	# `no%0Athing.rsc` is one name to Next (merge-r2-2).
 	@rsc_static path_regexp (?is)^/_next/static/.*\.rsc$
 	respond @rsc_static 404

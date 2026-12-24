@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0198_p8_location_flags_repair.sql
+# newest: 0205_p8_deleting_claims_yield_to_range.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -135,3 +135,7 @@ a6912f6a441317bb0807b3a73c5f0d55efb417d3f100beea9c77aa000f85fbef  0175_p7_c1_nod
 20975425b68b9572391d5a6a9965092108add851d7800e60d02bc44b147e2479  0187_p8_applied_verify_origin.sql
 1ed44fb2a4d207e4d2b47899fb9d6db6f6c445ef3c483a20fdf0c9ed6c66838a  0191_p8_erasure_leftovers.sql
 cba88dbea04480468c37409cdf5c69ef0419742981d99a380e5b6ef2957e8990  0198_p8_location_flags_repair.sql
+e067278063183d26f388c1e8489a23dbb135f009fdac878eb6e1993d6943524b  0202_p8_worker_reads_apple_download.sql
+18256772fbea983c42a6096be177831e8cc6e62a2ccdd3fbe21b3f70be3496f0  0203_p8_deleting_range_yields.sql
+120722fde49f8c443200f39f0e5bbd275df89bd4e851d5b7a9f2921f2a0150c2  0204_p8_ddns_hand_over.sql
+060a5856e46cecf2de822c5ada562203247fcee1b804e3eeec9d48b1d6efd19b  0205_p8_deleting_claims_yield_to_range.sql

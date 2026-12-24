@@ -157,9 +157,9 @@ export function createProxy(cfg: ProxyConfig) {
     };
 
     // Next's build output is not a page: language rules and the gate must not touch it, or next-intl would redirect
-    // every chunk to /fa/_next/... The request still passes through, because a name under it that is not a file
-    // gets Next's HTML 404, which has to carry the CSP, and the nonce of the request header that we set above and
-    // not one that the client sent (wp5-r1-9).
+    // every chunk to /fa/_next/... The request still passes through, because every answer under it has to carry
+    // the CSP, and the nonce of the request header that we set above and not one that the client sent (wp5-r1-9).
+    // A name under it that is not a file never reaches a page: next.config.ts rewrites it to a plain 404.
     const pathname = request.nextUrl.pathname;
     // A data URL of the Pages Router (`/_next/data/<id>/<path>.json`, whatever the id): Next removes the prefix and the suffix before the
     // proxy sees the request, so it looks like the page `<path>`, and Next then serves its prerendered default 404 for it, a document built

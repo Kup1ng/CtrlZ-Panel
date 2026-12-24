@@ -58,6 +58,10 @@ deny() { ! dial "$1" "$2" "$3" || fail "$4 gets through"; }
 for n in "$g" "$o" "$i" "$e"; do
 	ip netns add "$n"
 	ip -n "$n" link set lo up
+	# No check for duplicate addresses, set before a link is made so that each is born with it. The nodad below is not enough:
+	# for a packet it forwards, the host asks for the neighbour from its link-local address, and while that one is still being
+	# checked it sends nothing (Linux ndisc_send_ns), so a dial through the host over IPv6 ends before any rule is asked.
+	in_ns "$n" sysctl -qw net.ipv6.conf.all.accept_dad=0 net.ipv6.conf.default.accept_dad=0
 done
 ip link add eth0 netns "$g" type veth peer name eth0 netns "$o"
 ip link add br-cz-hubin netns "$g" type veth peer name eth0 netns "$i"
@@ -88,6 +92,15 @@ ip -n "$e" route add default via 203.0.113.1
 ip -n "$e" -6 route add default via fd00:3::1
 in_ns "$g" sysctl -qw net.ipv4.ip_forward=1
 in_ns "$g" sysctl -qw net.ipv6.conf.all.forwarding=1
+# The kernel adds a link-local address a moment after its link is up, so the first dial waits for the three of the host.
+for dev in eth0 br-cz-hubin br-cz-egress; do
+	n=0
+	until ip -n "$g" -6 addr show dev "$dev" scope link -tentative | grep -q inet6; do
+		n=$((n + 1))
+		[ "$n" -lt 100 ] || fail "the host has no link-local address on $dev"
+		sleep 0.1
+	done
+done
 
 for s in "192.0.2.1 22" "192.0.2.1 80" "192.0.2.1 443" "192.0.2.1 9443" "127.0.0.1 443" "fd00:1::1 443" "198.51.100.1 8000"; do
 	listen "$g" $s

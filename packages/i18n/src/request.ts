@@ -16,9 +16,9 @@ import {routing} from "./routing.ts";
  * and cannot be imported from here, so each app passes its own in.
  *
  * `setRequestLocale` is the legacy route and is not used. An invalid locale
- * is a 404: the proxy already redirects unprefixed paths, so a bad first segment
- * reaches this only under `/_next/static/`, which the proxy lets through for asset loads (a browser navigation there gets the proxy's own 404,
- * gate-r9-2). A `notFound()` here and in the root layout cannot be caught by [locale]/not-found.tsx, so Next's built-in 404 is what such a request gets.
+ * is a 404: the proxy already redirects unprefixed paths, and a missing name under `/_next/static/`, which it lets through for asset loads, is
+ * rewritten by next.config.ts before any route matches. A `notFound()` here and in the root layout cannot be caught by [locale]/not-found.tsx, so
+ * Next's built-in 404 is what a bad first segment would get.
  */
 export function createRequest(app: AppId, readLocale: () => Promise<string | undefined>) {
   return getRequestConfig(async () => {

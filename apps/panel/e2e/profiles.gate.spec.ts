@@ -117,11 +117,15 @@ for (const {lang, dir} of LANGS) {
           const said = place === "list" ? profileRow(page, lang, "Home") : profileHeader(page);
           const word = place === "list" ? P(lang, "list.disabled") : opening(lang, "frame.disabledUntil", "when");
           await expect(said).toContainText(word);
-          const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/profiles")).length;
+          const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/profiles")).map((c) => c.path);
+          // Every first read is waited for by name before any is counted. The header says the word as soon as the one profile is here, while the list
+          // (for the switcher) and the filters of the tab are only being sent then; at a phone width no sidebar has asked for the list before.
+          const first = place === "list" ? ["/profiles"] : ["/profiles", `/profiles/${PROFILE.home}`, `/profiles/${PROFILE.home}/filters`];
+          await expect.poll(reads).toEqual(expect.arrayContaining(first));
           const before = reads();
           await page.clock.runFor(6 * 60_000);
           await expect(said).not.toContainText(word);
-          expect(reads()).toBe(before);
+          expect(reads()).toEqual(before);
         });
       }
 

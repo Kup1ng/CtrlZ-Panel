@@ -469,8 +469,7 @@ export function declareHeadersSpec({app, appDir}: Options): void {
     });
 
     // The proxy lets `_next/static/` through without the language rules, and with the headers (createProxy). A name
-    // there that is not a file is Next's own 404, which echoed the path and query into its payload when the proxy did not
-    // run on it, and still has to carry the CSP.
+    // there that is not a file is the app's plain 404 (next.config.ts), and still has to carry the CSP.
     test("a name under _next/static that is not a file has the CSP and the proxy's headers, and no forged nonce", async ({request}) => {
       const response = await request.get("/_next/static/chunks/nothing-here.js?x=reflected", {headers: {"x-nonce": "attackerchosen", "content-security-policy": "default-src *"}, maxRedirects: 0});
       expect(response.status()).toBe(404);
@@ -528,10 +527,10 @@ export function declareHeadersSpec({app, appDir}: Options): void {
       }
       for (const accept of ["*/*", "text/css,*/*;q=0.1", "image/*,*/*;q=0.8"]) {
         const response = await request.get(path, {headers: {accept}, maxRedirects: 0});
-        // The file does not exist, so Next answers its own 404 with the CSP: the point is that the proxy's plain text answer was not given.
+        // The file does not exist, so the answer is the app's plain 404 with the CSP: the point is that the proxy's own answer (no-store) was not given.
         expect(response.status(), accept).toBe(404);
         // And it is a few words, not a rendered page. The edge lets far more requests through under /_next/static/ than it lets pages
-        // (the Caddyfile's limits, DOS-4), so a Next that rendered its not-found page here would be a way round the page limit.
+        // (the Caddyfile's limits, DOS-4), so a not-found page rendered here would be a way round the page limit (the rewrite in next.config.ts).
         expect(response.headers()["content-type"], accept).toContain("text/plain");
         expect(await response.text(), accept).toBe("Not Found");
         expect(response.headers()["content-security-policy"], accept).toBeTruthy();
@@ -1003,15 +1002,11 @@ export function declareHeadersSpec({app, appDir}: Options): void {
     });
 
     // gate-r8-1. A name under /_next/static/ that ends in `.rsc` is the one `.rsc` spelling that the redirect of next.config.ts (gate-r7-2)
-    // cannot cut: Next compiles every redirect with a lookahead that skips /_next, and a rewrite does not help either, because Next has already
-    // cut the suffix when it matches rewrites (a beforeFiles rewrite for it was tried and left the lowercase suffix at 200). The proxy passes
-    // `/_next/static/` on, sees the stripped name and hands it to the catch-all, which answers a 4.7 KB `text/x-component` 200 with the path
-    // and query echoed in it. It is not script (the body starts `1:"$Sreact.fragment"`, a syntax error), it has the full CSP, and 15.5's
-    // nosniff from Caddy stops a sniffed run, so there is no exploit here; but 15.5 rests on that condition and this is same-origin text
-    // with an attacker-chosen path. So, like gate-r3-4: plain `next start` is pinned at the known gap (and the case fails the day Next closes
-    // it, so the Caddy rule can go), and through Caddy the answer must be a 404: the rule is `/_next/static/*` ending in `.rsc`, case-insensitive,
-    // inside the web handle only.
-    test("a name under _next/static that ends in .rsc: pinned here, closed by Caddy (gate-r8-1)", async ({request, baseURL}) => {
+    // cannot cut: Next compiles every redirect with a lookahead that skips /_next. The catch-all used to answer it with a `text/x-component` 200 that
+    // echoed the path and query. The rewrite of a missing file (DOS-4, next.config.ts) now takes it to a route handler, which renders no flight
+    // payload; Caddy still refuses the spelling itself (`/_next/static/*` ending in `.rsc`, case-insensitive, inside the web handle only). A real
+    // chunk's name with the suffix is no file either.
+    test("a name under _next/static that ends in .rsc is a 404 and never a flight payload (gate-r8-1)", async ({request, baseURL}) => {
       test.skip(!htmlBuilt, "apps/admin has no page that renders the root document yet (login is WP10's), so there is no chunk name to take");
       const throughCaddy = servedThroughCaddy(baseURL);
       const html = await (await request.get(page.path, {headers: headers(page.cookie), maxRedirects: 0})).text();
@@ -1023,21 +1018,12 @@ export function declareHeadersSpec({app, appDir}: Options): void {
           const label = `${name} ${cookie ?? "without a cookie"}`;
           const response = await request.get(`${name}?x=reflected`, {headers: headers(cookie), maxRedirects: 0});
           const h = response.headers();
-          const flight = (h["content-type"] ?? "").includes("text/x-component");
-          if (throughCaddy) {
-            expect(response.status(), `${label} is a 404 from Caddy`).toBe(404);
-            expect(flight, `${label} is not a flight payload`).toBe(false);
-            continue;
-          }
-          // The known gap, and what keeps it harmless: the full CSP, no nonce-less script, and a body that a script tag could not run.
-          if (name.endsWith(".RSC")) {
-            expect(flight, `${label}: the suffix in capitals is not cut by Next`).toBe(false);
-            continue;
-          }
-          expect(flight && response.status() === 200, `${label}: Next now answers this itself, so the gap and the Caddy rule can go`).toBe(true);
+          expect(response.status(), label).toBe(404);
+          expect(h["content-type"] ?? "", `${label} is not a flight payload`).not.toContain("text/x-component");
+          if (throughCaddy) continue;
+          expect(h["content-type"], label).toContain("text/plain");
+          expect(await response.text(), label).toBe("Not Found");
           expect(h["content-security-policy"], label).toBe(expectedCsp(app, NONCE_IN_CSP.exec(h["content-security-policy"] ?? "")?.[1] ?? "x"));
-          expect(h["cache-control"] ?? "", label).toContain("no-store");
-          expect(await response.text(), `${label} starts as a flight payload, which is a syntax error as a script`).toMatch(/^1:"\$Sreact\.fragment"/);
         }
       }
     });
@@ -1048,7 +1034,7 @@ export function declareHeadersSpec({app, appDir}: Options): void {
     // the .rsc rule. Each is sent as written (rawGet) and must be Caddy's 404 with no document and no flight payload. In plain `next start`
     // these answers are Next's own and have no CSP (the gap that the two cases above pin), so this runs through Caddy only.
     test("spellings that Caddy's matchers read as another name than Next does are Caddy's 404 (merge-r2-1, merge-r2-2, merge-r2-6, merge-r2-17)", async ({request, baseURL}) => {
-      test.skip(!servedThroughCaddy(baseURL), "needs the Caddy run: next start answers these itself, which the gate-r3-4 and gate-r8-1 cases pin");
+      test.skip(!servedThroughCaddy(baseURL), "needs the Caddy run: next start answers these itself (the gate-r3-4 case pins one, the gate-r8-1 case asks for the other)");
       test.skip(!htmlBuilt, "apps/admin has no page that renders the root document yet (login is WP10's), so the server shows no build id");
       const origin = (baseURL ?? "").replace(/\/$/, "");
       const id = await serverBuildId(request);
