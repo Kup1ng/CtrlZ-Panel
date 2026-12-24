@@ -1,0 +1,110 @@
+# Backups \{#backup\}
+
+The host tool keeps encrypted, signed backups of the panel on the server's own disk. The keys that open them stay with you, offline. The commands below run as root on the panel server, as `sudo ctrlz ...`, except `backup keygen`.
+
+## What is saved \{#what\}
+
+| Set | Content |
+|---|---|
+| `base` | The whole PostgreSQL cluster. |
+| `wal` | The WAL segments and history files, so any moment of the kept window can be restored. |
+| `clickhouse` | The count and aggregate tables of the analytics, not the raw query log. |
+| `secrets` | The files of the secrets folder except `kek_root`, plus `compose.env`, the trust folder, the backup settings (the recipients and the catalog signing key) and the name of the release. |
+
+Not saved: Valkey, the telemetry spool of the hub, the compiled artifacts, the Caddy volume, and the images and bundles, which are in the signed release file. `kek_root` is in no backup. It stays on your offline media.
+
+## How it is kept \{#how\}
+
+- The repository is `/var/backups/ctrlz/repo`. Its settings are in `/etc/ctrlz/backup` and its state in `/var/lib/ctrlz-ops`.
+- Every object is encrypted to two age identities, so either one can restore it. The server holds neither identity. A stolen server or a stolen copy of the repository opens no backup.
+- The catalog is a signed chain of lines, one for each object. A line that is cut or changed, or an object without a line, is refused by every check and by every restore.
+
+## Make the identities offline \{#keygen\}
+
+Run this on your offline machine, with the `ctrlz-host` file of the release. It refuses a machine that has `/etc/ctrlz/compose.env` or a Docker socket.
+
+```
+ctrlz-host backup keygen --out-dir DIR
+```
+
+It writes two identity files, `identity-1.txt` and `identity-2.txt` (mode 0600, never replaced), and `recipients.txt`. Keep the two identity files on two media, apart from each other. Only `recipients.txt` goes to the server.
+
+## Start the backups \{#init\}
+
+<Steps>
+
+1. Copy `recipients.txt` to the server.
+2. Run `backup init` as below. It makes the repository, the signing key of the catalog and `/etc/ctrlz/backup/recipients.txt`.
+3. It prints a verify key. Keep it with the identities, off the server. It is how you check the catalog later when the server cannot be trusted.
+
+</Steps>
+
+```
+sudo ctrlz backup init --recipients recipients.txt
+sudo ctrlz backup recipients FILE
+```
+
+The second command replaces the recipients later. A change of recipients raises an alert, so it is noticed.
+
+At this version `backup init` ends with exit code 4 and says that the account `ctrlz-pull` is not made. The repository and the key are made and the backups work. The off-site copy that account is for is not described here yet.
+
+## The runs \{#runs\}
+
+```
+sudo ctrlz backup run wal
+sudo ctrlz backup run base
+sudo ctrlz backup run clickhouse
+sudo ctrlz backup run nightly
+```
+
+| Run | What it does | Meant to run |
+|---|---|---|
+| `wal` | Archives the waiting segments. Before `backup init` it only records its state. | Every minute |
+| `base` | A base backup of PostgreSQL. | 01:30 |
+| `nightly` | Verifies the chain, applies the retention, writes the weekly secrets set, removes the old data volume of a finished restore after seven days. | 03:00 |
+| `clickhouse` | A backup of the analytics tables. | 04:30 |
+
+The times are Tehran time. The release does not install the timers that call these commands yet. Until it does, something of yours has to run them, and `backup status` and the [Backup page](/backup) show whether it does.
+
+## Check the backups \{#check\}
+
+```
+sudo ctrlz backup status
+sudo ctrlz backup verify [--verify-key FILE] [--last LINE:HASH] [--all]
+```
+
+- `status` prints the recovery window of each timeline, as `timeline N: FROM to TO`. It says `no recovery window` when there is none, and names a gap that has no base after it.
+- `verify` checks the chain, that each line has its object, and a part of the objects again. `--all` rehashes every object. It then checks the audit chain of the database against the heads in the catalog.
+- `--verify-key FILE` judges the chain by your offline verify key instead of the one on the server.
+- `--last LINE:HASH` is the last line you know to be good. Nothing after it is trusted.
+
+## The Backup page and its alerts \{#page\}
+
+The [Backup page](/backup) is read-only. It shows the window, the newest object of each kind, the free space, when the recipients last changed and the result of the last check. The panel raises an alert for these. On a host of this release you will see `backup_no_offsite` from the first day, and `rehearsal_late` after 32 days. Both are expected until the off-site copy exists and the rehearsal can record a good run.
+
+| Alert | When |
+|---|---|
+| `backup_status_stale` | No status for 15 minutes. |
+| `backup_wal_late` | A segment waits, or the window ended, more than 15 minutes ago. |
+| `backup_base_late` | No good base for 26 hours. |
+| `backup_clickhouse_late` | No good analytics backup for 26 hours. |
+| `backup_gap` | A gap with no base after it. |
+| `backup_no_recipient`, `backup_recipients_changed` | No recipients, or they changed in the last 24 hours. |
+| `backup_verify_failed`, `audit_chain_broken` | The last check failed, or the audit chain does not match the catalog. |
+| `backup_disk` | Under 20 percent free on the repository disk. |
+| `backup_no_offsite` | No off-site copy has ever been acknowledged. This release cannot set up the off-site pull, so this alert stays on until it can. |
+| `backup_offsite_late` | An off-site pull was set up, but its last acknowledgement is over 24 hours old, or its last complete set is over 50 hours old. |
+| `rehearsal_late` | 32 days with no good restore rehearsal. The command `ctrlz-host restore rehearse` exists and writes a record, and only the installed release can be rehearsed. Several of its ten checks are not built, so every record is "not good" and this alert cannot clear in this release. |
+| `old_data_volume` | The old data volume left by a restore is due for removal within 48 hours. |
+| `upgrade_failed` | The newest upgrade or rollback failed. |
+
+## How long it is kept \{#retention\}
+
+| What | Kept |
+|---|---|
+| Bases and all WAL | 14 days. |
+| Friday bases, with the WAL they need | 5 weeks. |
+| Analytics backups | The newest 7. |
+| Secrets sets | The newest 12, at most 35 days, but always one. |
+
+Nothing inside the retention is deleted to make room. To use a backup, see [Restore](/docs/tech/restore). To change the identities, see [Rotating keys](/docs/tech/key-rotation).
