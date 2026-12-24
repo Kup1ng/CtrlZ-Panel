@@ -1,0 +1,85 @@
+# If a key or a server is lost \{#compromise\}
+
+This page says what to do first when a key has leaked, a key is lost, or a server may be in someone else's hands. It points to the page that holds the steps. Act on the first rows of the table before you look for the cause.
+
+## Find your case \{#cases\}
+
+| What happened | Do this | Page |
+|---|---|---|
+| A node may be stolen | Revoke it on its page, with a fresh code, then replace its keys | [Add a node](/docs/tech/add-a-node), [node runbook](/runbook) |
+| The policy key leaked | Rotate it with a new root | [Rotating keys](/docs/tech/key-rotation) |
+| A domain key file is lost | Declare it lost, make a new key, enter the data again | below |
+| `kek_root` is lost | Make a new root and move each domain to it | below |
+| The password or the authenticator of an admin is lost | A reset from the console | [First sign-in](/docs/tech/first-login) |
+| The panel server is lost or stolen | A new server, then `install --restore` and `restore full` | below |
+
+## A stolen node \{#node\}
+
+The steps that happen outside the panel are in the [node runbook](/runbook) of the admin app. They are not copied here, so the two cannot differ. In short, revoke the node first, then replace it in its pair, then replace the keys the zone shares, and look in the Certificate Transparency logs for certificates you did not order. If the panel issues the certificates of its own hosts, the runbook also has you remove their three CNAME records at your registrar until the node is out of the delegation. Until a node has applied the revocation, it still trusts the revoked one.
+
+## A leaked policy key \{#policy-key\}
+
+The policy key signs what nodes follow. If it leaked, a thief who can reach a node's network could sign false heads until the key is out of the root. Rotate it at once as [Rotating keys](/docs/tech/key-rotation) says, and revoke any node you cannot trust. A leaked key that the root still names stays valid for nodes until the next root drops it, so do not wait to make that root.
+
+## A lost domain key \{#domain-key\}
+
+A domain key is one of the per-purpose keys. Losing the file while you still have `kek_root` costs nothing: derive it again. If you lost both, the data sealed under it cannot be opened. Run the command for the domain, which records the loss and then clears or drops only what cannot be opened.
+
+The tool `ctrlz-admin` is in the admin container, not on the host. In a bash shell on the panel server, this makes a `ctrlz-admin` command that runs it there:
+
+```
+cd /opt/ctrlz/current/deploy/compose
+ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
+```
+
+Then:
+
+```
+ctrlz-admin keys declare-lost DOMAIN --key-number N --yes
+```
+
+- For `sms_cred`, save the gateway credentials again and confirm them with `sudo ctrlz admin sms confirm`. See [SMS gateways](/docs/tech/sms-gateways).
+- For `admin_totp`, reset the authenticator of each admin. See [First sign-in](/docs/tech/first-login).
+- For `user_totp`, record the loss with `ctrlz-admin keys declare-lost user_totp --key-number N --yes`, then, in the compose folder above, run `sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey declare-lost user_totp --key-number N --yes`. Users enrol their authenticator again.
+- For `otp_delivery` and `auth_mac`, make a new key. Live codes fail, and users ask for a new one.
+
+Losing a key never stops a password login, because no key touches the password.
+
+## A lost kek_root \{#kek-root\}
+
+Losing `kek_root` alone changes nothing while the server runs. The containers keep their key files. It only stops further rotation. Make a new root, and put each domain on it.
+
+Run these as root on the panel server. `<version>` is the release that `sudo ctrlz status` prints. The first line makes the new `kek_root` in `/srv/ctrlz/secrets` and keeps the key files that are there. The second moves one domain onto it.
+
+```
+sudo env CTRLZ_NEW_KEK_ROOT=1 sh /opt/ctrlz/current/scripts/host-compose.sh gen-secrets <version>
+sudo docker run --pull never --rm --network none --read-only --cap-drop ALL --user 0:0 \
+  -v /srv/ctrlz/secrets:/secrets ctrlz/panel:<version> keys derive --rotate DOMAIN --new-root
+```
+
+The older key lines stay readable until you have re-encrypted the data and removed them, as [Rotating keys](/docs/tech/key-rotation) says. Keep the new `kek_root` offline.
+
+## A lost admin password or authenticator \{#admin\}
+
+The reset runs at the server console and gives a one-time password. See [First sign-in](/docs/tech/first-login). If a stranger spent the login limit of an admin meanwhile, `sudo ctrlz admin unlock --user X` clears it. The commands are quoted in full on that page.
+
+## A lost or stolen panel server \{#server\}
+
+Treat every secret that was on it as known to the thief. DNS on the nodes goes on, because a node serves its last image.
+
+<Steps>
+
+1. Revoke every node, from a panel you still control, if you have one. A node that trusts a stolen hub follows it. If there is none, tell the node operators to stop the node agents.
+2. Prepare a new server with `install --restore`, as [Install the panel server](/docs/tech/install) says.
+3. Restore the backups with `restore full`, using an identity and the verify key from your offline media. See [Restore](/docs/tech/restore).
+4. Make a new root offline, with new keys, and install it. Rotate the other keys that were on the old server.
+5. Enrol the nodes again, as [Add a node](/docs/tech/add-a-node) says.
+
+</Steps>
+
+A thief of the server holds the signing key of the backup catalog too. Judge the old chain by your offline `verify.pub` and, if you have one, by the last line the off-site copy held before the theft. `backup verify --last LINE:HASH` takes that line. The commands that start a new chain from it, and the `--last` option of the restore commands, are not available yet.
+
+## Not yet available \{#not-yet\}
+
+- The whole chain of steps for a compromised server, with the off-site copy.
+- Rotations of the node CA key, the zone CA key, the hub TLS key, the proof key and the block page root key. See [Rotating keys](/docs/tech/key-rotation).
