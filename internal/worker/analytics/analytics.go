@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	reader "github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
@@ -93,6 +94,8 @@ type Config struct {
 	Now func() time.Time
 	// Poll is how often a running mutation is looked at; default 5 s. Tick is the period of both jobs; default 10 minutes.
 	Poll, Tick time.Duration
+	// StuckAfter is how long one wait for a table's mutations lasts before the night gives that table up; default mutationWait.
+	StuckAfter time.Duration
 }
 
 // Janitor runs the two jobs.
@@ -104,6 +107,8 @@ type Janitor struct {
 	now    func() time.Time
 	poll   time.Duration
 	tick   time.Duration
+	// stuckAfter bounds one wait in waitFree.
+	stuckAfter time.Duration
 
 	mu  sync.Mutex
 	mem memory
@@ -119,6 +124,15 @@ type memory struct {
 	// leaseTo is the instant to which this process holds a job's lease after a clean night. The lease take of the next tick would set
 	// the expiry to twenty minutes from now and shorten that hold, so while it lasts the tick does not take the lease at all (C3-r2-1).
 	leaseTo map[jobName]time.Time
+	// rewrites is the bytes of the mask rewrites this process asked for, was not refused and has not seen end, by table. A night
+	// that gives a table up leaves its rewrite queued on the server, and the next partition of another table, tonight or later,
+	// must be judged with that copy taken out of the free space (7.3). A restart forgets it: the database holds no record of one.
+	rewrites map[reader.Table]uint64
+	// maskDate is the Tehran date that maskSpent belongs to, and maskSpent the bytes of the mask rewrites asked for in that night. A
+	// night that failed is tried again within its window (retryAfterFailure), and the 20 GiB of 7.3 are for all of those tries: each
+	// starting at zero would rewrite that much again for every try. A restart forgets them, as it forgets rewrites.
+	maskDate  string
+	maskSpent uint64
 	// seqSeen is when this process first saw each purge_seq set. The database holds no time of it, so a restart starts the wait of
 	// 7.4 (b) again, which can only make it longer.
 	seqSeen map[uuid.UUID]time.Time
@@ -129,7 +143,7 @@ func New(c Config) (*Janitor, error) {
 	if c.Store == nil || c.Log == nil {
 		return nil, errors.New("worker analytics: store and log are required")
 	}
-	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, mem: memory{seqSeen: map[uuid.UUID]time.Time{}}}
+	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, stuckAfter: c.StuckAfter, mem: memory{seqSeen: map[uuid.UUID]time.Time{}, rewrites: map[reader.Table]uint64{}}}
 	if j.holder == "" {
 		j.holder = uuid.NewString()
 	}
@@ -138,6 +152,9 @@ func New(c Config) (*Janitor, error) {
 	}
 	if j.tick <= 0 {
 		j.tick = 10 * time.Minute
+	}
+	if j.stuckAfter <= 0 {
+		j.stuckAfter = mutationWait
 	}
 	return j, nil
 }

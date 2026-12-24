@@ -300,6 +300,35 @@ dc run -T --name "${project}-unlock" admin ctrlz-admin unlock --user smoke-admin
 [ "$(tr -d '\r' < "$work/unlock.stdout")" = "unlocked" ] || fail "unlock did not report both stores cleared"
 grep -q '^warning: ' "$work/unlock.stderr" && fail "unlock warned against the real Valkey and database"
 
+# The stack with ClickHouse stopped (p5-analytics 11.6). No Go service depends on it, so a restart of the Panel while it is down
+# comes up healthy, sign-in works, and the hub opens its gate by itself once the server is back. The stage runs before the grep
+# below, so what the services say with no ClickHouse is searched for secrets too. The password goes to curl in a 0600 file.
+dc stop -t 60 clickhouse >/dev/null 2>&1 || fail "clickhouse did not stop"
+mark=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+dc restart api admin hub worker >/dev/null 2>&1 || fail "the services did not restart with clickhouse stopped"
+for s in api admin worker hub; do wait_healthy "$s"; done
+(umask 077; printf '{"username":"smoke-admin","password":"%s"}' "$pw2" > "$work/login.json")
+code=""
+i=0
+while [ $i -lt 30 ]; do
+  code=$(curl -sk -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "@$(host_path "$work/login.json")" \
+    --resolve "admin.localhost:$https_port:127.0.0.1" "https://admin.localhost:$https_port/api/v1/auth/login" || true)
+  case "$code" in 502|000) i=$((i + 1)); sleep 2 ;; *) break ;; esac # Caddy has not found the restarted admin yet
+done
+rm -f "$work/login.json"
+[ "$code" = "200" ] || fail "an admin could not sign in with clickhouse stopped: $code"
+cfg=$(curl -sk --resolve "panel.localhost:$https_port:127.0.0.1" "https://panel.localhost:$https_port/api/v1/auth/config" || true)
+echo "$cfg" | grep -q 'registration_mode' || fail "the panel's api does not answer with clickhouse stopped: $cfg"
+dc logs --no-color --since "$mark" hub 2>&1 | grep -q 'ClickHouse accepted the hub' && fail "the hub's gate is open with clickhouse stopped: the check after its start would prove nothing"
+dc start clickhouse >/dev/null 2>&1 || fail "clickhouse did not start again"
+wait_healthy clickhouse
+i=0
+while [ $i -lt 90 ]; do
+  dc logs --no-color --since "$mark" hub 2>&1 | grep -q 'ClickHouse accepted the hub' && break
+  i=$((i + 1)); sleep 2
+done
+dc logs --no-color --since "$mark" hub 2>&1 | grep -q 'ClickHouse accepted the hub' || fail "the hub did not open its gate by itself after clickhouse came back"
+
 # The grep: docker logs of every container (the one-off ones too), the audit
 # rows and the admin sessions. A match is a failure; the value is not printed.
 logs="$work/logs"

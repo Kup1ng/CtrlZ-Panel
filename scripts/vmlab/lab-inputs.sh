@@ -122,6 +122,13 @@ do_build() {
   do_gate
   [ -n "$node" ] && [ -f "$node/packaging/install/node.sh" ] || die "--node-repo (or VMLAB_NODE_REPO) must be a checkout of the Node repository"
   node=$(cd "$node" && pwd)
+  # The commit of the Node checkout is what a run proves things about, so it goes into the log directory and the judge refuses
+  # a run without one. No script names a commit. `.git` is asked for first: in a directory that is no checkout, git would
+  # answer with the commit of whatever repository stands above it.
+  local node_commit
+  rm -f "$REL/NODE_COMMIT"
+  [ -e "$node/.git" ] && node_commit=$(git -C "$node" rev-parse --verify HEAD) || die "--node-repo is not a git checkout with a commit, so the run could not say which Node it judged"
+  printf '%s\n' "$node_commit" >"$REL/NODE_COMMIT"
   local version; version=$(cat "$REL/VERSION")
   # The release the upgrade step goes to: the last part of the name one higher.
   local version_next="${version%.*}.$(( 10#${version##*.} + 1 ))"
@@ -129,13 +136,15 @@ do_build() {
   local now created expires v
   now=$(date -u +%Y%m%d%H%M); created=$(date +%s); expires=$((created + 31536000)); v=$now
 
-  say "Node tools from $(git -C "$node" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+  say "Node tools from ${node_commit:0:12}"
   local nb=$IN/tools
   build_go "$node" "$nb/ctrlz-node" ./cmd/ctrlz-node ctrlz_lab
   build_go "$node" "$nb/ctrlz-verify" ./cmd/ctrlz-verify
   build_go "$node" "$nb/ctrlz-bundle" ./cmd/ctrlz-bundle
   # The traffic of the L13 step: it runs on the client machine and, for the spoofed packets, on this host.
   build_go "$REPO" "$REL/l13tool" ./internal/vmlab/l13tool "" "-s -w"
+  # The authority and the clients of the scenario faults (p6-ops 11.6.1), for the client machine.
+  build_go "$REPO" "$REL/faulttool" ./internal/vmlab/faulttool "" "-s -w"
   # The probe is an ordinary QUIC client: no ctrlz_lab tag, stripped, in the release directory where steps.sh (put_client_tools) reads it.
   build_go "$node" "$REL/ctrlz-probe" ./cmd/ctrlz-probe "" "-s -w"
 

@@ -302,7 +302,10 @@ UPDATE ctrlz.profiles p SET lock_state = x.r->>'lock_state', lock_message = x.r-
 UPDATE ctrlz.ip_claims c SET state = 'released'
  WHERE c.state <> 'released'
    AND (NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id)
-        OR ((pg_temp.flag('stale') OR pg_temp.flag('closing_only')) AND c.state = 'active'));
+        OR ((pg_temp.flag('stale') OR pg_temp.flag('closing_only')) AND c.state = 'active'
+            -- One that the facts hold as suspended is left for the update below to suspend: a released claim is proven again by its holder, which would
+            -- end the suspension.
+            AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id AND x.r->>'state' = 'suspended')));
 SELECT pg_temp.note('claims_released', (SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'released'));
 -- Listed as active or suspended: the state columns as the facts say, with --closing-only only a suspension is set. The approval:
 -- the facts' / cleared unless both have it.
@@ -326,8 +329,12 @@ SELECT pg_temp.note('user_resets', pg_temp.put('user_resets', 'user_resets', ARR
   $w$EXISTS (SELECT 1 FROM ctrlz.users u WHERE u.tenant_id = (x.r->>'tenant_id')::uuid AND u.id = (x.r->>'user_id')::uuid)$w$));
 INSERT INTO ctrlz.admin_action_days (day, kind, n) SELECT (x.r->>'day')::date, x.r->>'kind', (x.r->>'n')::int FROM pg_temp.facts x WHERE x.t = 'admin_action_days'
   ON CONFLICT (day, kind) DO UPDATE SET n = greatest(ctrlz.admin_action_days.n, EXCLUDED.n);
-INSERT INTO ctrlz.sms_counters (day, scope, key, count, cost) SELECT (x.r->>'day')::date, x.r->>'scope', x.r->>'key', (x.r->>'count')::int, (x.r->>'cost')::numeric FROM pg_temp.facts x WHERE x.t = 'sms_counters'
-  ON CONFLICT (day, scope, key) DO UPDATE SET count = greatest(ctrlz.sms_counters.count, EXCLUDED.count), cost = greatest(ctrlz.sms_counters.cost, EXCLUDED.cost);
+-- sms_counters_guard judges a new row before ON CONFLICT is looked at: it starts today, at zero or one. So the missing rows of today are made
+-- first and every row is then raised. A row of yesterday that the restored database lacks stays out: its day is over and caps nothing.
+INSERT INTO ctrlz.sms_counters (day, scope, key, count, cost) SELECT (x.r->>'day')::date, x.r->>'scope', x.r->>'key', 0, 0 FROM pg_temp.facts x
+  WHERE x.t = 'sms_counters' AND (x.r->>'day')::date = (now() AT TIME ZONE 'Asia/Tehran')::date ON CONFLICT (day, scope, key) DO NOTHING;
+UPDATE ctrlz.sms_counters c SET count = greatest(c.count, (x.r->>'count')::int), cost = greatest(c.cost, (x.r->>'cost')::numeric)
+  FROM pg_temp.facts x WHERE x.t = 'sms_counters' AND c.day = (x.r->>'day')::date AND c.scope = x.r->>'scope' AND c.key = x.r->>'key';
 
 -- 6. Users --------------------------------------------------------------------------------------------------------------------------
 -- A user DIFFERS when credential_gen differs, or the facts hold a passkey or recovery code that the restored database lacks. A TOTP login
@@ -342,14 +349,19 @@ CREATE TEMP TABLE u_diff ON COMMIT DROP AS
                  AND NOT EXISTS (SELECT 1 FROM ctrlz.recovery_codes c WHERE c.tenant_id = u.tenant_id AND c.id = (w.r->>'id')::uuid));
 SELECT pg_temp.note('users_differ', count(*)) FROM pg_temp.u_diff;
 
--- 6a. Passkeys and recovery codes. Normal: the facts' rows come back, a passkey that is gone and a code that was used stay so, sign_count
--- takes the greater value. Closing-only: those that the facts do not have are deleted, none is added.
-DELETE FROM ctrlz.webauthn_credentials c USING pg_temp.u_diff d
- WHERE d.tenant_id = c.tenant_id AND d.id = c.user_id AND pg_temp.flag('closing_only')
-   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts w WHERE w.t = 'webauthn_credentials' AND (w.r->>'tenant_id')::uuid = c.tenant_id AND (w.r->>'id')::uuid = c.id);
-DELETE FROM ctrlz.recovery_codes c USING pg_temp.u_diff d
- WHERE d.tenant_id = c.tenant_id AND d.id = c.user_id AND pg_temp.flag('closing_only')
-   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts w WHERE w.t = 'recovery_codes' AND (w.r->>'tenant_id')::uuid = c.tenant_id AND (w.r->>'id')::uuid = c.id);
+-- 6a. Passkeys and recovery codes. A row that the newest database does not have was removed or replaced after the point and does not come back,
+-- in either mode and whether the account differs or not: removing one passkey of several moves no credential generation. Normal: the facts' rows
+-- come back, a code that was used stays so, sign_count takes the greater value. Closing-only: none is added.
+WITH d AS (DELETE FROM ctrlz.webauthn_credentials c USING pg_temp.facts u
+ WHERE u.t = 'users' AND (u.r->>'tenant_id')::uuid = c.tenant_id AND (u.r->>'id')::uuid = c.user_id
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts w WHERE w.t = 'webauthn_credentials' AND (w.r->>'tenant_id')::uuid = c.tenant_id AND (w.r->>'id')::uuid = c.id)
+  RETURNING 1)
+SELECT pg_temp.note('passkeys_removed', count(*)) FROM d;
+WITH d AS (DELETE FROM ctrlz.recovery_codes c USING pg_temp.facts u
+ WHERE u.t = 'users' AND (u.r->>'tenant_id')::uuid = c.tenant_id AND (u.r->>'id')::uuid = c.user_id
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts w WHERE w.t = 'recovery_codes' AND (w.r->>'tenant_id')::uuid = c.tenant_id AND (w.r->>'id')::uuid = c.id)
+  RETURNING 1)
+SELECT pg_temp.note('recovery_codes_removed', count(*)) FROM d;
 SELECT pg_temp.note('passkeys', CASE WHEN pg_temp.flag('closing_only') THEN 0 ELSE pg_temp.put('webauthn_credentials', 'webauthn_credentials', ARRAY['tenant_id', 'id'], false,
   $w$EXISTS (SELECT 1 FROM pg_temp.u_diff d WHERE d.tenant_id = (x.r->>'tenant_id')::uuid AND d.id = (x.r->>'user_id')::uuid)$w$) END);
 SELECT pg_temp.note('recovery_codes', CASE WHEN pg_temp.flag('closing_only') THEN 0 ELSE pg_temp.put('recovery_codes', 'recovery_codes', ARRAY['tenant_id', 'id'], false,
@@ -445,6 +457,13 @@ SELECT pg_temp.note('erasure_unmarked', 1, 'tenant ' || tid || ': this release d
 -- restore_phones: rows as the facts have them / rows are only added (a tenant with one stays suspended; migration 0139 refuses `active`).
 SELECT pg_temp.note('restore_phones', pg_temp.put('restore_phones', 'restore_phones', ARRAY['tenant_id', 'user_id', 'phone_e164'], false,
   $w$EXISTS (SELECT 1 FROM ctrlz.users u WHERE u.tenant_id = (x.r->>'tenant_id')::uuid AND u.id = (x.r->>'user_id')::uuid)$w$));
+-- A kept number that the facts no longer have was settled after the point. In a normal replay it goes, or an account the newest database holds as
+-- active would have a number that still waits to be settled.
+WITH d AS (DELETE FROM ctrlz.restore_phones r WHERE NOT pg_temp.flag('closing_only') AND r.tenant_id IN (SELECT id FROM pg_temp.ft)
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'restore_phones' AND (x.r->>'tenant_id')::uuid = r.tenant_id
+                     AND (x.r->>'user_id')::uuid = r.user_id AND x.r->>'phone_e164' = r.phone_e164)
+  RETURNING 1)
+SELECT pg_temp.note('restore_phones_settled', count(*)) FROM d;
 
 -- 7. Admins -------------------------------------------------------------------------------------------------------------------------
 -- An admin that differs or that the facts do not have. Normal: the facts' values; an admin they show disabled, or do not have, is disabled.
@@ -509,6 +528,20 @@ CREATE FUNCTION pg_temp.machines_all() RETURNS boolean LANGUAGE sql STABLE AS $$
 -- A node `pending` here and `revoked` in the facts goes through `active` in two updates: nodes_revoked_terminal allows no other way.
 UPDATE ctrlz.nodes n SET status = 'active' FROM pg_temp.facts x
  WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = n.id AND n.status = 'pending' AND x.r->>'status' = 'revoked';
+-- Rows that the facts do not have go before any row is written. There are four node slots, and a node enrolled after the point may hold the one of
+-- a node removed after it, so writing it first would meet nodes.slot and fail the whole replay. A pair that names a node that goes, goes with it
+-- (and is written again below when the facts have it under the same id), and the global pair lets go of it first.
+CREATE TEMP TABLE pair_gone ON COMMIT DROP AS
+  SELECT p.id FROM ctrlz.node_pairs p WHERE pg_temp.machines_all()
+     AND (NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_pairs' AND (x.r->>'id')::uuid = p.id)
+       OR NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = p.primary_node_id)
+       OR NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = p.fallback_node_id));
+UPDATE ctrlz.public_settings SET global_pair_id = NULL WHERE global_pair_id IN (SELECT id FROM pg_temp.pair_gone);
+DELETE FROM ctrlz.node_pairs WHERE id IN (SELECT id FROM pg_temp.pair_gone);
+DELETE FROM ctrlz.node_upstreams u WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_upstreams' AND (x.r->>'id')::uuid = u.id);
+DELETE FROM ctrlz.node_resolver_rules u WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_resolver_rules' AND (x.r->>'id')::uuid = u.id);
+-- A node that the facts lack is removed; its SPKI goes into node_spki_retired by the trigger node_spki_retire_on_delete.
+DELETE FROM ctrlz.nodes n WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = n.id);
 SELECT pg_temp.note('nodes', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('nodes', 'nodes', ARRAY['id'], true) ELSE 0 END);
 -- Closing-only without `facts`: a revoked node, a hold and proxy_blocked.
 UPDATE ctrlz.nodes n SET status = CASE WHEN x.r->>'status' = 'revoked' AND n.status <> 'revoked' THEN 'revoked' ELSE n.status END,
@@ -528,17 +561,33 @@ SELECT pg_temp.note('node_removed_stays_revoked', count(*)) FROM r;
 SELECT pg_temp.note('pairs', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('node_pairs', 'node_pairs', ARRAY['id'], true) ELSE 0 END);
 UPDATE ctrlz.public_settings s SET global_pair_id = (x.r->>'global_pair_id')::uuid
   FROM pg_temp.facts x WHERE pg_temp.machines_all() AND x.t = 'public_settings' AND s.global_pair_id IS DISTINCT FROM (x.r->>'global_pair_id')::uuid;
--- Rows of the node tables that the facts do not have go, for the nodes the facts know.
-DELETE FROM ctrlz.node_pairs p WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_pairs' AND (x.r->>'id')::uuid = p.id);
-DELETE FROM ctrlz.node_upstreams u WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_upstreams' AND (x.r->>'id')::uuid = u.id);
-DELETE FROM ctrlz.node_resolver_rules u WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_resolver_rules' AND (x.r->>'id')::uuid = u.id);
+-- A location made after the point is not in this database and is no fact. Its upstream is written without it, which is what the schema does with a
+-- location that is deleted (ON DELETE SET NULL): the node then asks that resolver directly.
+WITH u AS (UPDATE pg_temp.facts x SET r = jsonb_set(x.r, '{via_location_id}', 'null')
+   WHERE pg_temp.machines_all() AND x.t = 'node_upstreams' AND x.r->>'via_location_id' IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM ctrlz.locations l WHERE l.id = (x.r->>'via_location_id')::uuid)
+  RETURNING 1)
+SELECT pg_temp.note('upstream_without_location', count(*), 'a resolver went through a location that this database does not have: it is asked directly until the location is made and chosen again')
+  FROM u HAVING count(*) > 0;
+-- One upstream holds a place (UNIQUE node_id, group_name, position) and the rows are written one at a time, so two that changed places after the point
+-- would meet. The rows leave their places first, as the application's own write does.
+UPDATE ctrlz.node_upstreams SET position = position + 100000 WHERE pg_temp.machines_all();
 SELECT pg_temp.note('upstreams', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('node_upstreams', 'node_upstreams', ARRAY['id'], true) ELSE 0 END);
 SELECT pg_temp.note('resolver_rules', CASE WHEN pg_temp.machines_all() THEN pg_temp.put('node_resolver_rules', 'node_resolver_rules', ARRAY['id'], true) ELSE 0 END);
--- A node that the facts lack is removed; its SPKI goes into node_spki_retired by the trigger node_spki_retire_on_delete.
-DELETE FROM ctrlz.nodes n WHERE pg_temp.machines_all() AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'nodes' AND (x.r->>'id')::uuid = n.id);
 SELECT pg_temp.note('spki_retired', pg_temp.put('node_spki_retired', 'node_spki_retired', ARRAY['spki_sha256'], false));
+-- A kind has one active and one previous version, and a version one row (two unique indexes and a constraint), so a bundle activated or uploaded
+-- again after the point would meet the restored rows. A restored row of a version that the facts hold under another id goes, and the others leave
+-- `active` and `previous` before the facts' rows are written.
+DELETE FROM ctrlz.bundles b WHERE EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'bundles' AND x.r->>'kind' = b.kind
+    AND x.r->>'version' = b.version::text AND (x.r->>'id')::uuid <> b.id);
+UPDATE ctrlz.bundles SET state = 'staged' WHERE state IN ('active', 'previous') AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'bundles');
 SELECT pg_temp.note('bundles', pg_temp.put('bundles', 'bundles', ARRAY['id'], true));
-SELECT pg_temp.note('bundle_wants', pg_temp.put('node_bundle_wants', 'node_bundle_wants', ARRAY['node_id', 'kind'], true));
+-- A pin that was cleared after the point goes. One of a node that this database does not have (enrolled after the point, in a closing-only run
+-- that was not told `facts`) has no node to hold it.
+DELETE FROM ctrlz.node_bundle_wants w WHERE NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'node_bundle_wants'
+    AND (x.r->>'node_id')::uuid = w.node_id AND x.r->>'kind' = w.kind);
+SELECT pg_temp.note('bundle_wants', pg_temp.put('node_bundle_wants', 'node_bundle_wants', ARRAY['node_id', 'kind'], true,
+  $w$EXISTS (SELECT 1 FROM ctrlz.nodes n WHERE n.id = (x.r->>'node_id')::uuid)$w$));
 -- A pair or an address that differed is queued for the compiler; so is a change of the set of nodes (P4b 6.3). The log restart of 9.8 rebuilds
 -- every tenant anyway; these keep the jobs of the pair and location machinery in step.
 INSERT INTO ctrlz.admin_jobs (kind, params, state) SELECT 'pair_change', '{}', 'queued' WHERE EXISTS (SELECT 1 FROM pg_temp.m_diff) ON CONFLICT DO NOTHING;
@@ -563,11 +612,13 @@ SELECT pg_temp.note('webauthn_config', CASE WHEN pg_temp.flag('closing_only') AN
                                            ELSE pg_temp.put('webauthn_config', 'webauthn_config', ARRAY['singleton'], true) END);
 INSERT INTO ctrlz.admin_jobs (kind, params, state) SELECT 'domain_change', '{}', 'queued' WHERE EXISTS (SELECT 1 FROM pg_temp.dom_diff) ON CONFLICT DO NOTHING;
 -- ACME accounts as the facts have them (a deactivation asked for or done holds); closing-only: a `ready` row that differs gets
--- deactivate_requested_at.
-UPDATE ctrlz.acme_accounts a SET deactivate_requested_at = coalesce(a.deactivate_requested_at, now())
-  FROM pg_temp.facts x WHERE pg_temp.flag('closing_only') AND x.t = 'acme_accounts' AND x.r->>'ca' = a.ca AND a.state = 'ready'
-   AND (x.r->>'kid_url' IS DISTINCT FROM a.kid_url OR x.r->>'state' IS DISTINCT FROM a.state);
+-- deactivate_requested_at. Which rows differed is read before the facts' rows are written, and the request is written after them: the facts' row
+-- has none, and writing it would take the request away again.
+CREATE TEMP TABLE acme_diff ON COMMIT DROP AS
+  SELECT a.ca FROM ctrlz.acme_accounts a JOIN pg_temp.facts x ON x.t = 'acme_accounts' AND x.r->>'ca' = a.ca
+   WHERE pg_temp.flag('closing_only') AND a.state = 'ready' AND (x.r->>'kid_url' IS DISTINCT FROM a.kid_url OR x.r->>'state' IS DISTINCT FROM a.state);
 SELECT pg_temp.note('acme_accounts', pg_temp.put('acme_accounts', 'acme_accounts', ARRAY['ca'], true));
+UPDATE ctrlz.acme_accounts SET deactivate_requested_at = coalesce(deactivate_requested_at, now()) WHERE ca IN (SELECT ca FROM pg_temp.acme_diff);
 -- Switches: the more closed of the two values (both modes).
 UPDATE ctrlz.acme_settings s SET enabled = s.enabled AND (x.r->>'enabled')::boolean, auto_panel = s.auto_panel AND (x.r->>'auto_panel')::boolean, auto_admin = s.auto_admin AND (x.r->>'auto_admin')::boolean
   FROM pg_temp.facts x WHERE x.t = 'acme_settings';
@@ -590,7 +641,11 @@ UPDATE ctrlz.system_settings s SET
     otp_cap_phone_trusted = CASE WHEN pg_temp.flag('closing_only') THEN least(s.otp_cap_phone_trusted, (x.r->>'otp_cap_phone_trusted')::int) ELSE (x.r->>'otp_cap_phone_trusted')::int END,
     otp_cap_net48 = CASE WHEN pg_temp.flag('closing_only') THEN least(s.otp_cap_net48, (x.r->>'otp_cap_net48')::int) ELSE (x.r->>'otp_cap_net48')::int END,
     otp_cap_global = CASE WHEN pg_temp.flag('closing_only') THEN least(s.otp_cap_global, (x.r->>'otp_cap_global')::int) ELSE (x.r->>'otp_cap_global')::int END,
-    sms_outbox_cap_daily = CASE WHEN pg_temp.flag('closing_only') THEN least(s.sms_outbox_cap_daily, (x.r->>'sms_outbox_cap_daily')::int) ELSE (x.r->>'sms_outbox_cap_daily')::int END
+    sms_outbox_cap_daily = CASE WHEN pg_temp.flag('closing_only') THEN least(s.sms_outbox_cap_daily, (x.r->>'sms_outbox_cap_daily')::int) ELSE (x.r->>'sms_outbox_cap_daily')::int END,
+    -- the stricter of a wait is the longer one, of the soft limit the lower one; a cost cap that is off is NULL, which least() passes over
+    otp_cooldown_s = CASE WHEN pg_temp.flag('closing_only') THEN greatest(s.otp_cooldown_s, (x.r->>'otp_cooldown_s')::int) ELSE (x.r->>'otp_cooldown_s')::int END,
+    otp_soft_pct = CASE WHEN pg_temp.flag('closing_only') THEN least(s.otp_soft_pct, (x.r->>'otp_soft_pct')::int) ELSE (x.r->>'otp_soft_pct')::int END,
+    sms_cost_cap_daily = CASE WHEN pg_temp.flag('closing_only') THEN least(s.sms_cost_cap_daily, (x.r->>'sms_cost_cap_daily')::numeric) ELSE (x.r->>'sms_cost_cap_daily')::numeric END
   FROM pg_temp.facts x WHERE x.t = 'system_settings';
 
 -- 11. SMS gateways and templates -------------------------------------------------------------------------------------------------------
@@ -600,43 +655,65 @@ CREATE TEMP TABLE gw_diff ON COMMIT DROP AS
   SELECT g.id FROM ctrlz.sms_gateways g JOIN pg_temp.facts x ON x.t = 'sms_gateways' AND (x.r->>'id')::uuid = g.id
    WHERE g.credentials_ct IS DISTINCT FROM (CASE WHEN x.r->>'credentials_ct' IS NULL THEN NULL ELSE decode(substr(x.r->>'credentials_ct', 3), 'hex') END) OR g.role IS DISTINCT FROM x.r->>'role';
 SELECT pg_temp.note('gateways_differ', count(*)) FROM pg_temp.gw_diff;
+-- One gateway holds a role (sms_gateways_role_uq) and the rows are written one at a time, so two that changed roles after the point would meet.
+UPDATE ctrlz.sms_gateways SET role = 'disabled' WHERE NOT pg_temp.flag('closing_only') AND role <> 'disabled'
+  AND EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'sms_gateways');
 SELECT pg_temp.note('sms_gateways', CASE WHEN pg_temp.flag('closing_only') THEN 0 ELSE pg_temp.put('sms_gateways', 'sms_gateways', ARRAY['id'], true) END);
 UPDATE ctrlz.sms_gateways g SET role = 'disabled', credentials_pending_ct = NULL, pending_hint = NULL FROM pg_temp.gw_diff d WHERE pg_temp.flag('closing_only') AND d.id = g.id;
 SELECT pg_temp.note('sms_templates', pg_temp.put('sms_provider_templates', 'sms_provider_templates', ARRAY['gateway_id', 'key', 'locale'], true,
   $w$EXISTS (SELECT 1 FROM ctrlz.sms_gateways g WHERE g.id = (x.r->>'gateway_id')::uuid)$w$));
 
 -- 12. Catalogue: rejected revisions, lists ----------------------------------------------------------------------------------------------
--- A rejected revision: the restored row of that source and hash becomes rejected, or the row is inserted.
+-- A rejected revision: the restored row of that source and hash becomes rejected, or the row is inserted. The sources whose accepted revision is
+-- rejected so are noted first.
+CREATE TEMP TABLE rev_lost ON COMMIT DROP AS
+  SELECT c.source_id FROM ctrlz.catalog_revisions c JOIN pg_temp.facts x ON x.t = 'catalog_revisions_rejected'
+     AND c.source_id = x.r->>'source_id' AND c.sha256 = decode(substr(x.r->>'sha256', 3), 'hex')
+   WHERE c.state = 'accepted';
 UPDATE ctrlz.catalog_revisions c SET state = 'rejected' FROM pg_temp.facts x
  WHERE x.t = 'catalog_revisions_rejected' AND c.source_id = x.r->>'source_id' AND c.sha256 = decode(substr(x.r->>'sha256', 3), 'hex') AND c.state <> 'rejected';
 INSERT INTO ctrlz.catalog_revisions (id, source_id, sha256, upstream_version, upstream_time, bytes, counts, origin, state, reasons, sample, licence_text, body, fetched_at, decided_by, decided_at)
   SELECT (r).* FROM (SELECT jsonb_populate_record(NULL::ctrlz.catalog_revisions, x.r) AS r FROM pg_temp.facts x WHERE x.t = 'catalog_revisions_rejected') s
    WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_revisions c WHERE c.source_id = (s.r).source_id AND c.sha256 = (s.r).sha256)
      AND EXISTS (SELECT 1 FROM ctrlz.catalog_sources o WHERE o.id = (s.r).source_id);
+-- Where the rejected one was the accepted one, the source's newest `previous` revision takes its place, as a restore of the catalogue does it
+-- (P6 6.5; 10.1 for geoip, whose three rows are made active with it, so only a revision that still has them counts). Without one the source goes
+-- off. The base cannot go off (catalog_sources_base_enabled): it has no accepted revision until an import or a person gives it one.
+CREATE TEMP TABLE rev_back ON COMMIT DROP AS
+  SELECT DISTINCT ON (c.source_id) c.source_id, c.id FROM ctrlz.catalog_revisions c
+   WHERE c.source_id IN (SELECT source_id FROM pg_temp.rev_lost) AND c.state = 'previous'
+     AND (c.source_id <> 'dbip' OR (SELECT count(DISTINCT g.kind) FROM ctrlz.geoip_versions g WHERE g.revision_id = c.id) = 3)
+   ORDER BY c.source_id, c.fetched_at DESC, c.id DESC;
+UPDATE ctrlz.catalog_revisions c SET state = 'accepted' FROM pg_temp.rev_back b WHERE b.id = c.id;
+UPDATE ctrlz.geoip_versions SET active = false WHERE active AND EXISTS (SELECT 1 FROM pg_temp.rev_back WHERE source_id = 'dbip');
+UPDATE ctrlz.geoip_versions g SET active = true WHERE g.id IN (
+  SELECT DISTINCT ON (v.kind) v.id FROM ctrlz.geoip_versions v JOIN pg_temp.rev_back b ON b.source_id = 'dbip' AND v.revision_id = b.id
+   ORDER BY v.kind, v.created_at DESC, v.id DESC);
+UPDATE ctrlz.catalog_sources s SET enabled = false
+ WHERE s.id IN (SELECT source_id FROM pg_temp.rev_lost) AND s.id <> 'base' AND s.id NOT IN (SELECT source_id FROM pg_temp.rev_back);
+SELECT pg_temp.note('revisions_back', count(*)) FROM pg_temp.rev_back;
 -- The overrides of the three lists and of the Iranian services: inserted when lacking; a `remove` override of a list target that the facts
 -- lack is deleted. A base row that the restored database lacks comes back as an `add` override with the note `restore`.
+-- The `remove` goes before the inserts: an `add` of the same name that the facts have would meet it under (target, key) and be lost with it.
+DELETE FROM ctrlz.catalog_overrides o WHERE o.target IN ('no_redirect', 'protected', 'infra_denylist') AND o.op = 'remove'
+  AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'catalog_overrides_lists' AND x.r->>'target' = o.target AND x.r->>'key' = o.key AND x.r->>'op' = 'remove');
 INSERT INTO ctrlz.catalog_overrides (id, target, key, op, value, note, created_by, created_at)
   SELECT (r).id, (r).target, (r).key, (r).op, (r).value, (r).note, (r).created_by, (r).created_at
     FROM (SELECT jsonb_populate_record(NULL::ctrlz.catalog_overrides, x.r) AS r FROM pg_temp.facts x WHERE x.t IN ('catalog_overrides_lists', 'catalog_overrides_service', 'catalog_overrides_domains')) s
-  ON CONFLICT (target, key) DO UPDATE SET op = EXCLUDED.op, value = EXCLUDED.value WHERE ctrlz.catalog_overrides.target = 'service';
-DELETE FROM ctrlz.catalog_overrides o WHERE o.target IN ('no_redirect', 'protected', 'infra_denylist') AND o.op = 'remove'
-  AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'catalog_overrides_lists' AND x.r->>'target' = o.target AND x.r->>'key' = o.key AND x.r->>'op' = 'remove');
+  ON CONFLICT (target, key) DO UPDATE SET op = EXCLUDED.op, value = EXCLUDED.value WHERE ctrlz.catalog_overrides.target IN ('service', 'service_domain');
 INSERT INTO ctrlz.catalog_overrides (target, key, op, note)
   SELECT m.target, x.r->>'pattern', 'add', 'restore' FROM pg_temp.facts x JOIN (VALUES ('base_protected', 'protected'), ('base_infra_denylist', 'infra_denylist'), ('base_no_redirect', 'no_redirect')) m(f, target) ON m.f = x.t
   ON CONFLICT (target, key) DO NOTHING;
-INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256, state)
-  SELECT 'rebuild', '{}', sha256('{}'::bytea), 'queued' WHERE EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t LIKE 'catalog_overrides%' OR x.t LIKE 'base_%')
-   AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_requests WHERE kind = 'rebuild' AND state IN ('queued', 'running'));
 
 -- 13. Xray configs ----------------------------------------------------------------------------------------------------------------------
 -- A config that is disabled in the facts or not in them, or whose fragment differs: enabled = false; normal also takes the facts' fragment.
--- Closing-only: enabled = false in both cases. locations_changed is queued when an `enabled` changed.
+-- Closing-only: enabled = false in both cases. One that the facts do not have was deleted after the point. locations_changed is queued.
 CREATE TEMP TABLE xr_diff ON COMMIT DROP AS
-  SELECT c.id, x.r FROM ctrlz.node_location_configs c JOIN pg_temp.facts x ON x.t = 'node_location_configs' AND (x.r->>'id')::uuid = c.id
-   WHERE c.enabled IS DISTINCT FROM (x.r->>'enabled')::boolean OR c.fragment IS DISTINCT FROM (x.r->'fragment');
+  SELECT c.id, x.r FROM ctrlz.node_location_configs c LEFT JOIN pg_temp.facts x ON x.t = 'node_location_configs' AND (x.r->>'id')::uuid = c.id
+   WHERE x.r IS NULL OR c.enabled IS DISTINCT FROM (x.r->>'enabled')::boolean OR c.fragment IS DISTINCT FROM (x.r->'fragment');
 UPDATE ctrlz.node_location_configs c SET enabled = false,
-    fragment = CASE WHEN pg_temp.flag('closing_only') THEN c.fragment ELSE d.r->'fragment' END
-  FROM pg_temp.xr_diff d WHERE d.id = c.id AND (c.enabled OR NOT pg_temp.flag('closing_only'));
+    fragment = CASE WHEN pg_temp.flag('closing_only') OR d.r IS NULL THEN c.fragment ELSE d.r->'fragment' END
+  FROM pg_temp.xr_diff d WHERE d.id = c.id AND (c.enabled OR (NOT pg_temp.flag('closing_only') AND d.r IS NOT NULL));
 INSERT INTO ctrlz.admin_jobs (kind, params, state) SELECT 'locations_changed', '{}', 'queued' WHERE EXISTS (SELECT 1 FROM pg_temp.xr_diff) ON CONFLICT DO NOTHING;
 
 -- 14. Open work ends; floors and purges; sessions ---------------------------------------------------------------------------------------------
@@ -652,6 +729,10 @@ UPDATE ctrlz.bundle_uploads SET state = 'failed', error_code = 'restore' WHERE s
 UPDATE ctrlz.catalog_requests SET state = 'failed', error = 'restore', finished_at = now() WHERE state IN ('queued', 'running');
 UPDATE ctrlz.node_dns_requests SET state = 'expired', decided_at = now() WHERE state = 'pending';
 UPDATE ctrlz.node_enrollments SET state = 'expired' WHERE state IN ('issued', 'pending_approval');
+-- The rebuild of section 12 is the replay's own work and is queued after the open requests of the point have ended.
+INSERT INTO ctrlz.catalog_requests (kind, params, params_sha256, state)
+  SELECT 'rebuild', '{}', sha256('{}'::bytea), 'queued' WHERE (EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t LIKE 'catalog_overrides%' OR x.t LIKE 'base_%') OR EXISTS (SELECT 1 FROM pg_temp.rev_lost))
+   AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_requests WHERE kind = 'rebuild' AND state IN ('queued', 'running'));
 -- Floors: a later floor is written; purges as the facts have them (same in both modes).
 -- An open purge of the restored database that the facts do not have by id but do have as an open one of the same key (tenant, Endpoint, scope,
 -- reason) is the same request in an older form: the newest database finished and deleted it, and a later request raised a new one. Only one

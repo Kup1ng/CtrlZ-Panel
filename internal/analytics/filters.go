@@ -26,12 +26,17 @@ type Filters struct {
 	SourceASN, DestinationASN         uint32
 }
 
+// maxNameText is the longest name a filter or a search takes, the bound the answers give a name. It is not the 253 of the DNS: a
+// stored name is the escaped form, where every byte outside [a-z0-9_-] is four characters, so a name of 255 wire octets can be
+// about a thousand characters long, and a name the page shows has to be a name the page can search.
+const maxNameText = 1024
+
 var (
 	reCountry = regexp.MustCompile(`^[A-Z]{2}$`)
 	reRuleHex = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	// reName is the form of qname_norm (5.4): bytes outside [a-z0-9_-] are written \DDD, so no control or bidi character ever
 	// reaches a page or a statement. A dot and a star (a wildcard is not a name, but a domain chip shows one) are allowed.
-	reName = regexp.MustCompile(`^[a-z0-9_.\\-]{1,253}$`)
+	reName = regexp.MustCompile(`^[a-z0-9_.\\-]+$`)
 )
 
 func isProtocol(s string) bool {
@@ -57,7 +62,7 @@ func (f Filters) Validate() error {
 	case f.Protocol != "" && !isProtocol(f.Protocol),
 		f.Action != "" && !isAction(f.Action),
 		f.Rule != "" && !reRuleHex.MatchString(f.Rule),
-		f.Domain != "" && !reName.MatchString(f.Domain),
+		f.Domain != "" && (len(f.Domain) > maxNameText || !reName.MatchString(f.Domain)),
 		f.SourceCountry != "" && !reCountry.MatchString(f.SourceCountry),
 		f.DestinationCountry != "" && !reCountry.MatchString(f.DestinationCountry),
 		f.ClientID != uuid.Nil && f.EndpointID == uuid.Nil:

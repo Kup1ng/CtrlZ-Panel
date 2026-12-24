@@ -151,7 +151,8 @@ loginctl terminate-user ctrlz-pull 2>/dev/null; userdel --force ctrlz-pull; grou
 		t.Fatal(err)
 	}
 	stub := "#!/bin/sh\ncase \"$1\" in\n  psql) grep -q system_identifier && echo 7000000000000000001 ;;\n  pull-account) exec sh '" +
-		filepath.Join(root, "scripts", "host-backup.sh") + "' pull-account ;;\n  *) exit 1 ;;\nesac\n"
+		filepath.Join(root, "scripts", "host-backup.sh") + "' pull-account ;;\n  pull-gid) exec sh '" +
+		filepath.Join(root, "scripts", "host-backup.sh") + "' pull-gid ;;\n  *) exit 1 ;;\nesac\n"
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)

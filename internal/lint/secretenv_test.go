@@ -397,6 +397,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export LC_ALL=C`: "the locale of the host script, so that grep, sort and date read bytes the same way on every host; no credential",
 	},
 	"internal/hub/hubingest/serverlab/lab.sh": {
+		`IFS=: read -r kind span max <<<"$want"`: "IFS is a colon for one read, to cut a word of the script's own list into a page, a range and a limit",
 		`( cd "$SRC" && GOPROXY=off GOFLAGS=-mod=mod GOTOOLCHAIN=go$GOV GOMAXPROCS=4 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -p 4 -c -trimpath -gcflags="github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest=-trimpath \"$SRCW=>$LABSRC\"" -o "$BIN" ./internal/hub/hubingest ) >"$BUILD/build.log" 2>&1`: "the offline cross build of the test binary of the server lab, on the developer machine: the module proxy off, the toolchain and the target; no credential",
 	},
 	// The host layer of the live panel, kept byte for byte (scripts/adoptlab/old-host): the lines are the server's own.
@@ -542,6 +543,19 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	},
 	"scripts/web-deps-stamp.sh":    {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
 	"scripts/vmlab/lab-release.sh": {`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the three Go tools of the lab release, built on the test machine; no credential, and the subshell that holds them ends with the builds"},
+	"scripts/vmlab/lib.sh":         {`while IFS= read -r v; do`: "the field separator of one read, over the lab's own values; it sets no environment of a later command"},
+	"scripts/vmlab/steps-secrecy.sh": {
+		`while IFS=$'\t' read -r _t client proto _s question outcome answer _f; do`:                                      "the field separator of one read, over the rows of the lab's clients",
+		`IFS=, read -ra list <<<"$files"`:                                                                                "the field separator of one read, over the Compose files of the lab's panel; no credential",
+		`COMPOSE_FILE=${files//,/:} COMPOSE_ENV_FILES=$envs docker compose -p ctrlz up -d --no-deps worker >&2`:          "the paths of the Compose files and of the substitution file that the running worker of the lab's panel was made from, as its labels name them; no credential",
+		"printf 'journal-cores\\t%s\\n' \"$(journalctl -o export --no-pager | grep -a -c -E '^COREDUMP(_FILENAME)?=')\"": "journalctl's output format is named export; it sets nothing",
+		`journalctl -o export --no-pager >"$c/journal" || bad="$bad journal"`:                                            "journalctl's output format is named export; it sets nothing",
+		`while IFS=$'\t' read -r name how back limit; do`:                                                                "the field separator of one read, over counts and unit names; no credential",
+		`elif [ "$(LC_ALL=C tr -d '[:print:][:space:]' <"$1" | wc -c)" -eq 0 ]; then`:                                    "the byte rules of one tr; no credential",
+		`while IFS= read -r -d '' f; do add_patterns key "$f"; done < <(find "$fsroot$dir" -type f -print0)`:             "the field separator of one read, over file names",
+		`while IFS= read -r -d '' f; do`:                                                                                 "the field separator of one read, over file names",
+		`while IFS=$'\t' read -r source lines n a c s k; do`:                                                             "the field separator of one read, over the counts of the search, never a line of it",
+	},
 	"scripts/vmlab/lab-inputs.sh": {
 		`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the four Go tools built from the Node checkout (static linux/amd64, as the node ships them), set in a subshell that ends with the build; no credential",
 		`export RELEASE_APT_IMAGE=${RELEASE_APT_IMAGE:-ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18}`: "the public image reference, by digest, that release-debs.sh runs apt in",
@@ -564,6 +578,9 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 			"stage, no credential, and the stage is not in the image that ships",
 	},
 	// The upgrade and rollback run on a real Compose stack (T-354), for the length of one CI job on a throw-away project.
+	"scripts/compose-domainapply-e2e.sh": {
+		`da_dc() { timeout 300 docker compose -f "$rdir/deploy/compose/docker-compose.yml" -f "$rdir/deploy/compose/release.yml" --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file of the throw-away project of compose-upgrade-smoke.sh, which sources this file; the dc of that script with a bound of 300 s",
+	},
 	"scripts/compose-upgrade-smoke.sh": {
 		`dc() { docker compose -f "$rdir/deploy/compose/docker-compose.yml" -f "$rdir/deploy/compose/release.yml" --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file of the throw-away project, made by this script from names, ports and a directory path",
 		`export COMPOSE_PROJECT_NAME="$project"`: "the name of the throw-away project, which host-upgrade.sh takes no flag for",

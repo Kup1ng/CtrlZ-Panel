@@ -454,6 +454,10 @@ services:
       # The names and addresses of the hub's leaf, which the install command and every node pin by key (3.3).
       CTRLZ_HUB_HOST: ${CTRLZ_HUB_HOST:-localhost}
       CTRLZ_HUB_LISTEN: ":9443"
+      # The hosts of the panel and the admin as installed. A host that came from `ctrlz install` is here and in no database row, and no block page
+      # intermediate may sign for it or for its claim host (p4b-proxy 10.3).
+      CTRLZ_PANEL_HOST: ${CTRLZ_PANEL_HOST:-panel.localhost}
+      CTRLZ_ADMIN_HOST: ${CTRLZ_ADMIN_HOST:-admin.localhost}
       CTRLZ_NODE_CA_KEY_FILE: /run/secrets/node_ca_key
       CTRLZ_NODE_CA_PEM_FILE: /run/secrets/node_ca_pem
       CTRLZ_HUB_TLS_KEY_FILE: /run/secrets/hub_tls_key

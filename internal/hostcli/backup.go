@@ -125,6 +125,7 @@ func runBackup(ctx context.Context, e Env, args []string) int {
 func backupUsage(e Env) int {
 	fmt.Fprintln(e.Stderr, "usage: ctrlz-host backup run wal|base|clickhouse|nightly [--timer] | status | verify [--verify-key FILE] [--last N:HASH] [--all]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --recipients FILE | recipients FILE | keygen --out-dir DIR | allow-pull --from ADDRESS --key FILE")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --new --verify-key FILE [--last N:HASH] [--repo DIR] | --new --no-chain")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup pull --from HOST --dir DIR --verify-key FILE [--key FILE] [--known-hosts FILE] [--install | --accept recipients|chain]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup rehearsed FILE")
 	return ExitUsage
@@ -309,19 +310,45 @@ func backupNightly(ctx context.Context, e Env) int {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: retention: %v\n", err)
 		return ExitFailed
 	}
+	// The repositories that `backup init --new` moved aside only age (9.4), by the rule of a moved off-site copy: an object goes when its keep
+	// time has passed and two newer complete sets of its kind remain, so the last backups of the old chain are not aged away.
+	// A failure from here on does not end the run: an earlier repository that does not read would otherwise hold back the weekly secrets set
+	// and the removal of the old data volume every night, while the live repository is healthy.
+	failed := false
+	n, aerr := pull.AgeRetired(be.Paths.Repo, e.Now())
+	if aerr != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: aging the earlier repositories: %v\n", aerr)
+		failed = true
+	}
+	if n > 0 {
+		fmt.Fprintf(e.Stdout, "aged %d objects of earlier repositories\n", n)
+	}
+	sayOverdue(e, be.Paths.Repo)
 	fmt.Fprintf(e.Stdout, "verified %d lines, %d objects, rehashed %d; deleted %d objects, %d catalog files\n", rep.Lines, rep.Objects, rep.Rehashed, r.Objects, r.Files)
 	if xerr := be.NightlyExtras(ctx); xerr != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: %v\n", xerr)
-		return ExitFailed
+		failed = true
 	}
 	// The old data volume of a finished restore goes seven days after the services stopped (9.6 step 3, D148).
 	if code := restoreCleanup(ctx, e, RestoreDeps{}, false); code != ExitOK {
 		return code
 	}
-	if !auditOK {
+	if !auditOK || failed {
 		return ExitFailed
 	}
 	return ExitOK
+}
+
+// sayOverdue names the earlier repositories, or earlier off-site copies, that nothing but a person ends.
+func sayOverdue(e Env, dir string) {
+	olds, err := pull.Overdue(dir, e.Now())
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host: the earlier copies beside %s were not looked at: %v\n", dir, err)
+		return
+	}
+	for _, old := range olds {
+		fmt.Fprintf(e.Stdout, "%s is an earlier copy from more than 35 days ago, or one whose age cannot be told, and may hold data that users erased since: delete it once you no longer need it\n", old)
+	}
 }
 
 func runBackupStatus(ctx context.Context, e Env, args []string) int {
@@ -358,6 +385,7 @@ func runBackupStatus(ctx context.Context, e Env, args []string) int {
 	if g, ok := backup.LastGapWithoutBase(chain.Lines); ok {
 		fmt.Fprintf(e.Stdout, "a gap since %s has no base after it\n", g.Time)
 	}
+	sayOverdue(e, d.Paths.Repo)
 	return ExitOK
 }
 
@@ -425,7 +453,24 @@ func runBackupInit(ctx context.Context, e Env, args []string) int {
 	fs := flag.NewFlagSet("backup init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	rfile := fs.String("recipients", "", "recipients.txt of the offline machine")
-	if fs.Parse(args) != nil || fs.NArg() != 0 || *rfile == "" {
+	fresh := fs.Bool("new", false, "move the repository aside and start a new one under a new key")
+	var nf initNewFlags
+	fs.BoolVar(&nf.noChain, "no-chain", false, "with --new, where no chain is left: sign the restores the database records")
+	fs.StringVar(&nf.verifyKey, "verify-key", "", "with --new: the owner's verify.pub")
+	fs.StringVar(&nf.last, "last", "", "with --new: LINE:HASH the owner holds")
+	fs.StringVar(&nf.at, "repo", "", "with --new: read the old chain in this copy")
+	if fs.Parse(args) != nil || fs.NArg() != 0 {
+		return backupUsage(e)
+	}
+	if *fresh {
+		// The recipients are the ones on the server. --no-chain has no old chain, so nothing that names one goes with it.
+		old := nf.verifyKey != "" || nf.last != "" || nf.at != ""
+		if *rfile != "" || (nf.noChain && old) || (!nf.noChain && nf.verifyKey == "") {
+			return backupUsage(e)
+		}
+		return runBackupInitNew(ctx, e, nf)
+	}
+	if *rfile == "" || nf != (initNewFlags{}) {
 		return backupUsage(e)
 	}
 	text, err := os.ReadFile(*rfile)
@@ -435,8 +480,9 @@ func runBackupInit(ctx context.Context, e Env, args []string) int {
 	}
 	return guarded(ctx, e, "backup init", true, func() int {
 		be, d := e.backupEnv("backup init")
-		// The account first: a failure here leaves no key behind, so the same command can be run again.
-		gid, err := d.CreatePullAccount(ctx)
+		// The account first: a failure here leaves no key behind, so the same command can be run again. One that is there is left as it is, also
+		// because this run may yet be refused (a repository that has a chain).
+		gid, err := pullGroupKept(ctx, d)
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host backup init: the pull account: %v\n", err)
 			return ExitFailed
@@ -598,6 +644,9 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 		to, err := pull.AcceptChain(ctx, cfg)
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+			if to != "" {
+				fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: the earlier copy was already moved to %s; the next pull finishes the new one\n", to)
+			}
 			return ExitFailed
 		}
 		fmt.Fprintf(e.Stdout, "the earlier copy is now %s; the next pull starts a new one\n", to)
@@ -613,8 +662,13 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 	rep, err := pull.Run(ctx, cfg)
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+		// Both are what a new chain looks like from here, and both are what a rewritten one looks like, so the way out is named with its condition.
+		if errors.Is(err, pull.ErrNotPrefix) || errors.Is(err, catalog.ErrSignature) {
+			fmt.Fprintln(e.Stderr, "ctrlz-host backup pull: nothing was fetched or deleted. If you ran `backup init --new` on the server, put the verify key it printed, alone, in the --verify-key file and run this once with --accept chain. If you did not, treat the server as broken into")
+		}
 		return ExitFailed
 	}
 	fmt.Fprintf(e.Stdout, "%d new lines, %d objects fetched, line %d acknowledged, %d aged out\n", rep.NewLines, rep.Fetched, rep.AckedLine, rep.Deleted)
+	sayOverdue(e, *dir)
 	return ExitOK
 }

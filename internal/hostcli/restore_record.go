@@ -92,6 +92,11 @@ func resumeFinished(ctx context.Context, e Env, cfg restore.Config, be *backup.E
 func printRestoreSummary(e Env, st restore.State) {
 	fmt.Fprintln(e.Stdout, "what the restore revoked or left out is printed above, in the lines that begin with replay:, difference: and restore_phones:")
 	var todo []string
+	// First, because it has to be done before the first node enrols: the set this restore placed, or a chain the owner doubted, carries
+	// the hub's keys of the old server, and a node that enrols now pins them.
+	if st.Secrets || st.Last != "" {
+		todo = append(todo, "if the old server was stolen or broken into, run `sudo ctrlz rotate hub-identity` before any node enrols: the hub's TLS key, the node CA, the zone CA and the block page root key in use are the old server's, and a thief who read them can pose as the panel. A server that was only lost to a fault keeps them, and its nodes carry on")
+	}
 	if n := len(st.Rotate); n > 0 {
 		todo = append(todo, fmt.Sprintf("%d Endpoints came back with a random identity and were not all rotated: run `ctrlz restore rotate-endpoint`", n))
 	}
@@ -101,9 +106,9 @@ func printRestoreSummary(e Env, st restore.State) {
 	if st.Last != "" {
 		// The anchor says the owner doubted the chain after it. The restore line and the new base are signed with the sign.key that was on the server, and a new
 		// server got the same key from the secrets set (C1R-SEC-r1-3).
-		// The replacement of the key and its chain (spec 9.4, `backup init --new --verify-key --last --repo`) is not built, and `rotate backup-sign` cannot do it: it
-		// introduces the new key by a line the old key signs, so a thief who holds the old key stays inside the chain (C1R-R2-5). Say so and name only what is true.
-		todo = append(todo, "the restore ran with --last, so the catalog key may be in a thief's hands, and it still signs this chain. The command that replaces the key and the chain it signs (`backup init --new`, p7-admin-ops 9.4) is not built, and `rotate backup-sign` does not shut the old key out. Until it exists: do not trust a line this server signs without comparing it with the off-site copy, and keep the owner's own copy of the chain up to the --last line as the anchor of any later restore")
+		// `rotate backup-sign` cannot shut the old key out: it introduces the new one by a line the old key signs (C1R-R2-5). `backup init --new`
+		// starts a chain the old key never signs (9.4). It reads this server's own repository, which holds the --last line and this restore.
+		todo = append(todo, "the restore ran with --last, so the catalog key may be in a thief's hands, and it still signs this chain; `rotate backup-sign` does not shut it out. Start a new repository under a new key now, on this server: `ctrlz backup init --new --verify-key FILE` with your verify.pub, without --last and --repo, since this server's repository holds your line and this restore. Then move the off-site machine to the new chain as that command says")
 	}
 	todo = append(todo,
 		"settle each phone the restore listed under restore_phones with `ctrlz restore phone TENANT`",

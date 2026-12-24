@@ -141,9 +141,10 @@ need_inputs() {
 cmd_check() {
   need_inputs
   local f
-  for f in ctrlz-host l13tool ctrlz-probe; do
+  for f in ctrlz-host l13tool ctrlz-probe faulttool; do
     [ -f "$REL/$f" ] || seam "$f in the release directory"
   done
+  grep -qsx '[0-9a-f]\{40\}' "$REL/NODE_COMMIT" || seam "NODE_COMMIT in the release directory (lab-inputs.sh build writes it from the Node checkout)"
 }
 
 cmd_build() {

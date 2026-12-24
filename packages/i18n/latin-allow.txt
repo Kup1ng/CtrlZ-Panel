@@ -136,6 +136,9 @@ ca # a key, a file or a command typed as written in the certificate guide
 ctrlz # a key, a file or a command typed as written in the certificate guide
 restore # a word of the command sudo ctrlz restore full, typed as written, in the two alerts about a log restored by hand
 full # the other word of that command
+rotate # a word of the command sudo ctrlz rotate hub-identity, typed as written, in the node runbook
+hub # another word of that command
+identity # the last word of that command
 block # a key, a file or a command typed as written in the certificate guide
 update # a key, a file or a command typed as written in the certificate guide
 etc # a key, a file or a command typed as written in the certificate guide

@@ -8,7 +8,7 @@
 //   node scripts/restore-e2e-api.mjs verify --dir D --ca F           after `restore full --to`: who can still sign in
 //   node scripts/restore-e2e-api.mjs id     --dir D --name N         one id of the state file, for the shell's SQL
 //
-//   node scripts/restore-e2e-api.mjs more   --dir D --ca F           before the database is damaged: one more endpoint
+//   node scripts/restore-e2e-api.mjs more   --dir D --ca F [--name N]  one more endpoint ("damaged" unless N is given)
 //
 // State between the calls is in D/state.json (0600). Nothing secret is printed (fixed rule 8): messages name a step and a status.
 import {randomUUID} from "node:crypto";
@@ -127,12 +127,14 @@ async function after(ca) {
   save(state);
 }
 
-// Made on the timeline of the first restore and before the database is damaged: the restore to the end of the WAL must have it,
-// and the restore to the target must not.
+// One more endpoint between two steps of the script. "damaged" is made on the timeline of the first restore and before the database
+// is damaged: the restore to the end of the WAL must have it, and the restore to the target must not. "stolen" is made after the
+// --last line of the theft case, so no restore from that line may have it.
 async function more(ca) {
   const state = load();
+  const name = flag("--name") ?? "damaged";
   const a = await panelSession(state.users.a.phone, state.users.a.password, ca);
-  state.endpoints.damaged = await createEndpoint(a, "damaged");
+  state.endpoints[name] = await createEndpoint(a, name);
   save(state);
 }
 

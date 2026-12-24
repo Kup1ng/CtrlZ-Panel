@@ -34,7 +34,7 @@ const statusSlack = 30 * time.Second
 func (e *Env) Tick(ctx context.Context, wal *WALReport) error {
 	var errs []error
 	// Before `backup init`, or with a recipient file that went bad, the steps have nothing to write to: the status row says so (9.5).
-	if _, rerr := e.loadRecipients(); rerr == nil && (wal == nil || !wal.NoRecipient) && !e.restoreOpen() && !e.NeverInitialised() {
+	if _, rerr := e.loadRecipients(); rerr == nil && (wal == nil || !wal.NoRecipient) && !e.restoreOpen() && !e.ReinitOpen() && !e.NeverInitialised() {
 		if e.Paths.SecretsDir != "" {
 			errs = append(errs, e.secretsStep(ctx))
 		}
@@ -73,6 +73,21 @@ func (e *Env) headStep(ctx context.Context) error {
 		return nil
 	}
 	return e.UpdateChecks(ctx, func(c *Checks) { c.HeadUnsigned = rep.Unsigned })
+}
+
+// SecretsNow is the secrets step of the minute run, for a command that has just replaced a secret and must not leave the newest set
+// with the old one until the timer comes. Its error says one thing, that the set was not written: the record of the run that cannot be
+// sent waits in pending/ and must not read as a set that still holds the old keys.
+func (e *Env) SecretsNow(ctx context.Context) error {
+	start := e.Now().UTC()
+	rep, err := e.SecretsRun(ctx, false)
+	switch {
+	case err != nil:
+		_ = e.RecordRun(ctx, opsrec.KindSecrets, start, err, nil)
+	case rep.Reason != "":
+		_ = e.RecordRun(ctx, opsrec.KindSecrets, start, nil, RunDetail{"files": rep.Files, "skipped": rep.Skipped, "reason": rep.Reason})
+	}
+	return err
 }
 
 // secretsStep writes the set when it changed (or a week passed) and records the run when it wrote one.

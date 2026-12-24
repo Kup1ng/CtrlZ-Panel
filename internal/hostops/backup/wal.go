@@ -83,6 +83,12 @@ var queueNameRe = regexp.MustCompile(`^([0-9A-F]{24}(\.partial|\.[0-9A-F]{8}\.ba
 func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
 	var rep WALReport
 	w, err := e.writer()
+	if errors.Is(err, ErrReinitOpen) {
+		// Nothing is archived until `backup init --new` is finished, so the queue must still not fill the database's disk.
+		gapPath := filepath.Join(e.Paths.WALArchive, ".gap")
+		_, gapErr := os.Stat(gapPath)
+		e.guardQueue(&rep, gapPath, gapErr == nil)
+	}
 	if err != nil {
 		return rep, err
 	}

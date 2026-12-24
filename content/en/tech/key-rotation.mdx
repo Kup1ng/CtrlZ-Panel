@@ -13,6 +13,7 @@ Each key has its own way to be replaced. This page gives the command, who runs i
 | Domain keys | `keys derive --rotate DOMAIN`, run from the panel image | Server console | `ctrlz-admin keys status DOMAIN` |
 | TOTP seeds of users | `rekey user_totp`, run in the tools container | Server console | The counts it prints |
 | Hub spool key | `rotate-spool-key.sh --no-restart`, then a hub recreate | Server | The hub is recreated |
+| Hub TLS key, node CA, zone CA, block page root key | `ctrlz rotate hub-identity`, after a compromise only ([how](/docs/tech/compromise#hub-identity)) | Server | The command ends well only when the hub shows its new key |
 
 ## The policy key \{#policy\}
 
@@ -68,6 +69,8 @@ sudo ctrlz rotate backup-sign
 ```
 
 It makes a new key and writes a line, signed by the old key, that names it. It prints the public halves. Add every line to your offline `verify.pub`, oldest first.
+
+This is for a planned change. If the key may be in someone else's hands, or is lost, do not use it: start the backups again with `backup init --new`, as [Backups](/docs/tech/backup#new-chain) says.
 
 The identities that open the backups are replaced by a new pair made offline with `backup keygen`, and `backup recipients FILE` on the server. Keep the old identities for 45 days, until no kept backup needs them. See [Backups](/docs/tech/backup).
 
@@ -151,4 +154,4 @@ The script can restart the hub itself, but on a release host its own restart doe
 ## Not yet available \{#not-yet\}
 
 - `ctrlz keys --new acme` answers "not built" with exit code 3.
-- There is no command yet for the node CA key, the zone CA key, the hub TLS key, the proof key and the block page root key.
+- The hub TLS key, the node CA, the zone CA and the block page root key cannot be replaced while the nodes stay enrolled.

@@ -3,6 +3,7 @@ package hubctl
 import (
 	"bytes"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,8 +97,8 @@ func TestBuildHybridConfigOverEveryModeKindAndRuleType(t *testing.T) {
 	if len(c.Groups) != 2 || c.Groups[0].Name != "ir" || len(c.Groups[1].UpstreamIds) != 3 {
 		t.Fatalf("groups %v", c.Groups)
 	}
-	if len(c.PanelHostnames) != 2 || c.PanelHostnames[0] != "panel.example" {
-		t.Errorf("panel hostnames %v (lower case, both hosts)", c.PanelHostnames)
+	if want := []string{"panel.example", "verify.example", "admin.example"}; !slices.Equal(c.PanelHostnames, want) {
+		t.Errorf("panel hostnames %v, want %v (lower case, both hosts and the claim host)", c.PanelHostnames, want)
 	}
 
 	var rules []route.Rule

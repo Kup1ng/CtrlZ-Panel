@@ -208,11 +208,15 @@ type HubConfigRead struct {
 	ResolveMode string
 	Upstreams   []HubUpstream
 	Rules       []HubRule
-	PanelHost   string
-	AdminHost   string
-	DNSZone     string
-	PrevZone    string
-	PrevUntil   time.Time
+	// PanelHost and AdminHost are the requested hosts, AppliedPanelHost and AppliedAdminHost the ones `ctrlz domain-apply` put in force. They differ
+	// between a change in the panel and the run of the apply step, and both names are ours in that time.
+	PanelHost        string
+	AdminHost        string
+	AppliedPanelHost string
+	AppliedAdminHost string
+	DNSZone          string
+	PrevZone         string
+	PrevUntil        time.Time
 	// ConfigSent is the highest NodeConfig version the hub ever sent this node (version_info.config_version_sent, p4-nodes 3.2 item 8),
 	// 0 for a node that was never sent one. It is the floor a restarted hub starts from, since the version the node reports is the one
 	// dns runs on and trails what the node applied while a dns restart is owed (4.4 L1).
@@ -310,7 +314,8 @@ FROM ctrlz.node_resolver_rules r
 LEFT JOIN ctrlz.catalog_service s ON r.match_type = 'geosite' AND r.match_value = 'geosite:' || s.slug AND s.slug <> 'ir'
 WHERE r.node_id = $1 ORDER BY r.position`
 
-const qHubConfigDomain = `SELECT COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(dns_zone, ''), COALESCE(prev_dns_zone, ''), transition_until FROM ctrlz.domain_settings`
+const qHubConfigDomain = `SELECT COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(applied_panel_host, ''), COALESCE(applied_admin_host, ''),
+  COALESCE(dns_zone, ''), COALESCE(prev_dns_zone, ''), transition_until FROM ctrlz.domain_settings`
 
 func addrOf(s string) netip.Addr {
 	a, err := netip.ParseAddr(s)
@@ -379,7 +384,7 @@ func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRea
 			return sanitize(err)
 		}
 		var until *time.Time
-		if err := g.tx.QueryRow(g.ctx, qHubConfigDomain).Scan(&r.PanelHost, &r.AdminHost, &r.DNSZone, &r.PrevZone, &until); err != nil {
+		if err := g.tx.QueryRow(g.ctx, qHubConfigDomain).Scan(&r.PanelHost, &r.AdminHost, &r.AppliedPanelHost, &r.AppliedAdminHost, &r.DNSZone, &r.PrevZone, &until); err != nil {
 			return sanitize(err)
 		}
 		if until != nil {

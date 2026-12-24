@@ -267,8 +267,18 @@ func TestLoadWritesOneRowPerQuery(t *testing.T) {
 func TestRunRefusesAnIncompleteCommandLine(t *testing.T) {
 	for _, args := range [][]string{nil, {"x"}, {"load"}, {"spoof", "--mode", "syn"}, {"capture"}} {
 		var stderr bytes.Buffer
-		if code := run(args, io.Discard, &stderr); code != 2 {
+		if code := run(args, strings.NewReader(""), io.Discard, &stderr); code != 2 {
 			t.Errorf("%v: exit %d, want 2 (%s)", args, code, stderr.String())
+		}
+	}
+}
+
+// Catches: "-" taken as a name itself, standard input kept with its line end, and a value that is not "-" read from it.
+func TestAFlagReadsStandardInputForADash(t *testing.T) {
+	for flag, want := range map[string]string{"-": "rid.zone.test", "other.zone.test": "other.zone.test"} {
+		got, err := fromStdin(flag, strings.NewReader("rid.zone.test\n"))
+		if err != nil || got != want {
+			t.Errorf("%q read %q (%v), want %q", flag, got, err, want)
 		}
 	}
 }

@@ -43,15 +43,21 @@ var healthStdlib = []string{"net", "net/http", "crypto/tls"}
 // healthListenerFiles may open a listener or an http.Server. The two test helpers pick a free port
 // for a container and serve nothing.
 var healthListenerFiles = map[string]string{
-	"internal/app/app.go":               "the one listener of a role: the API pipeline, or the health mux alone, always behind Health.Handler",
-	"internal/app/hub.go":               "the hub role's node port (9443), the listener the rule above expects P4 to add: it serves no health path, only the two gRPC services and /install/*, and the role's health mux is still the one app.go serves behind Health.Handler",
-	"internal/hub/hub.go":               "Hub.Serve builds the http.Server of the node port and serves the listener it was given; every request goes through hubnet.Root, which routes nothing to a health or admin path",
-	"internal/hub/hubnet/root.go":       "hubnet.NewServer is the http.Server of the node port: its limits, deadlines and HTTP/2 windows (5.1)",
-	"internal/testpg/testpg.go":         "finds a free port for the test Postgres",
-	"internal/testtls/testtls.go":       "serves nothing: starts an httptest TLS server for an instant to read the one throw-away certificate every such server presents, so driver tests can trust it (sms-r15-3)",
-	"internal/testvalkey/testvalkey.go": "finds a free port for the test Valkey",
-	"internal/vmlab/l13tool/capture.go": "the UDP sink of the lab's L13 case: it records the QUIC datagrams a lab client sends, on a lab machine, and serves nothing. The tool is a main package that no product code may import or build (harnessPackages of testonly_test.go), so no release holds it",
+	"internal/app/app.go":                   "the one listener of a role: the API pipeline, or the health mux alone, always behind Health.Handler",
+	"internal/app/hub.go":                   "the hub role's node port (9443), the listener the rule above expects P4 to add: it serves no health path, only the two gRPC services and /install/*, and the role's health mux is still the one app.go serves behind Health.Handler",
+	"internal/hub/hub.go":                   "Hub.Serve builds the http.Server of the node port and serves the listener it was given; every request goes through hubnet.Root, which routes nothing to a health or admin path",
+	"internal/hub/hubnet/root.go":           "hubnet.NewServer is the http.Server of the node port: its limits, deadlines and HTTP/2 windows (5.1)",
+	"internal/testpg/testpg.go":             "finds a free port for the test Postgres",
+	"internal/testtls/testtls.go":           "serves nothing: starts an httptest TLS server for an instant to read the one throw-away certificate every such server presents, so driver tests can trust it (sms-r15-3)",
+	"internal/testvalkey/testvalkey.go":     "finds a free port for the test Valkey",
+	"internal/vmlab/faulttool/authority.go": labListener + "the name server of the root zone and of the lab's test zones, on the lab's client machine",
+	"internal/vmlab/faulttool/clients.go":   labListener + "the local QUIC endpoints its DoQ and DoH3 clients dial from",
+	"internal/vmlab/faulttool/relay.go":     labListener + "the TCP relay that delays one node's Control stream",
+	"internal/vmlab/faulttool/secrecy.go":   labListener + "the name servers that never answer, which make a node's limits show",
+	"internal/vmlab/l13tool/capture.go":     "the UDP sink of the lab's L13 case: it records the QUIC datagrams a lab client sends, on a lab machine, and serves nothing. The tool is a main package that no product code may import or build (harnessPackages of testonly_test.go), so no release holds it",
 }
+
+const labListener = "a part of the fault tool of the virtual lab (a main package that no product code may import or build, harnessPackages of testonly_test.go, and in no release), which serves no health path: "
 
 // healthProblems judges a set of parsed files against the four facts. info is the type information
 // of those files with net, net/http and crypto/tls resolved from source (healthStdlib).

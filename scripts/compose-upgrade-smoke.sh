@@ -13,14 +13,18 @@
 # It also runs the verbs of host-backup.sh by which a backup reaches PostgreSQL and ClickHouse (psql, basebackup, verifybackup, chclient),
 # since every upgrade needs a base backup and that script's docker calls meet a real Docker nowhere else.
 #
+# Last, on the old release that runs after the rollback, it runs the domain-apply step of the release for real (T-344, T-346):
+# scripts/compose-domainapply-e2e.sh says what it shows. It is here because this is the job that has a panel in the release layout.
+#
 # What it does not do: the host tool itself (upgrade.json, the backup objects, the node phase, `docker load`, ApplyHost, gen-secrets of the
 # new release). Those belong to the tests of internal/hostops and to the VM lab. The verb lists below are held to what the tool calls by
 # internal/hostops TestComposeUpgradeSmokeRunsTheToolsVerbs.
 #
-# Needs Linux, root (host-upgrade.sh is a root script and reads the pin from the volume's directory), Docker with Compose, openssl, curl, the
-# image ctrlz/panel:dev (docker build -f deploy/docker/Dockerfile -t ctrlz/panel:dev .), and Go or a built ./cmd/ctrlz-release named by
-# CTRLZ_RELEASE_BIN. It uses /srv/ctrlz, /etc/ctrlz/trust, the node port and the bridges of the Compose file, so it refuses to run where a panel
-# is installed, and it runs after compose-smoke.sh has removed its stack, not beside it.
+# Needs Linux, root (host-upgrade.sh is a root script and reads the pin from the volume's directory), Docker with Compose, openssl, curl,
+# node (for the admin's steps of the domain-apply run), the image ctrlz/panel:dev (docker build -f deploy/docker/Dockerfile -t
+# ctrlz/panel:dev .), and Go or a built ./cmd/ctrlz-release named by CTRLZ_RELEASE_BIN. It uses /srv/ctrlz, /etc/ctrlz/trust, the node
+# port and the bridges of the Compose file, so it refuses to run where a panel is installed, and it runs after compose-smoke.sh has
+# removed its stack, not beside it.
 #
 #   sudo sh scripts/compose-upgrade-smoke.sh
 set -eu
@@ -97,7 +101,7 @@ for v in "$old" "$new"; do
   rm -f "$d/deploy/compose/.env" "$d"/deploy/compose/.env.*
   cp -R migrations/postgres/bootstrap "$d/migrations/postgres/bootstrap"
   cp -R internal/ratelimit/lua "$d/internal/ratelimit/lua"
-  cp scripts/gen-secrets.sh scripts/host-compose.sh scripts/host-backup.sh "$d/scripts/"
+  cp scripts/gen-secrets.sh scripts/host-compose.sh scripts/host-backup.sh scripts/domain-apply.sh "$d/scripts/"
   "$tool" compose --compose "$d/deploy/compose/docker-compose.yml" --version "$v" --out "$d/deploy/compose/release.yml" || fail "no release.yml for $v"
 done
 cp internal/hostops/upgradescript/host-upgrade.sh "$script"
@@ -152,6 +156,8 @@ sh "$releases/$old/scripts/gen-secrets.sh" "$secrets" >/dev/null || fail "gen-se
   echo "CTRLZ_HTTP_PORT=$http_port"
   echo "CTRLZ_HTTPS_PORT=$https_port"
   echo "CTRLZ_SECRETS_DIR=$secrets"
+  # As install writes it: the one-shot of domain-apply mounts this file, not a .env of the release.
+  echo "CTRLZ_ENV_FILE=$envfile"
   # The worker's pinned resolver: TEST-NET-1, which answers nothing. This run resolves no outside name.
   echo "CTRLZ_WORKER_DNS1=192.0.2.53"
 } >"$envfile"
@@ -399,4 +405,8 @@ run_step migrate-analytics:old
 analytics_removed
 sh "$script" image-rm "$rdir" "ctrlz/panel:$new" || fail "image-rm failed"
 if docker image inspect "ctrlz/panel:$new" >/dev/null 2>&1; then fail "image-rm left ctrlz/panel:$new"; fi
+
+# --- the domain-apply step of this release on this stack. Last: it changes compose.env and release.yml.
+. "$here/scripts/compose-domainapply-e2e.sh"
+domainapply_e2e
 say "ok"

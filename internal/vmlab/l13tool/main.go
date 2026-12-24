@@ -24,9 +24,9 @@ import (
 
 const usage = "usage: l13tool load|spoof|capture [options]"
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -34,9 +34,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch args[0] {
 	case "load":
-		err = cmdLoad(args[1:], stdout, stderr)
+		err = cmdLoad(args[1:], stdin, stdout, stderr)
 	case "spoof":
-		err = cmdSpoof(args[1:], stdout)
+		err = cmdSpoof(args[1:], stdin, stdout)
 	case "capture":
 		err = cmdCapture(args[1:], stdout)
 	default:
@@ -55,6 +55,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 var errUsage = errors.New("bad command line")
+
+// fromStdin is the value of a flag, or for "-" what standard input holds: the name of the test Endpoint carries its resolver
+// ID, and a command line is read by every process of the machine and logged by sudo.
+func fromStdin(v string, stdin io.Reader) (string, error) {
+	if v != "-" {
+		return v, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, 64<<10))
+	if err != nil {
+		return "", fmt.Errorf("standard input: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
 
 // addrList reads "a,b,c" where an item is an address or a range of the last byte ("11.77.0.100-199").
 func addrList(s string) ([]netip.Addr, error) {

@@ -219,23 +219,28 @@ async function caddyRoot(dir, envFile) {
   throw new Error("Caddy's root certificate never appeared");
 }
 
-/** One HTTPS client per origin, with its own cookie jar. `*.localhost` is 127.0.0.1 (RFC 6761), whatever the resolver says. */
-export function client(origin, ca) {
-  const jar = new Map();
-  const host = new URL(origin).hostname;
+/**
+ * One HTTPS client per origin, with its own cookie jar (a caller that carries a session from one process to the next gives `jar`). It
+ * always dials 127.0.0.1, whatever the resolver says: `*.localhost` is that by RFC 6761, and the `.test` names of
+ * scripts/domainapply-e2e-api.mjs resolve nowhere. A stack that publishes 443 elsewhere puts the port in the origin, as a browser
+ * does: the admin's cross-origin check compares it with the Host header.
+ */
+export function client(origin, ca, {jar = new Map()} = {}) {
+  const url = new URL(origin);
+  const host = url.hostname;
   async function call(method, path, body, extraHeaders = {}) {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     return new Promise((resolveCall, reject) => {
       const req = request(
         {
           host,
-          port: 443,
+          port: url.port || 443,
           method,
           path: `/api/v1${path}`,
           ca,
-          lookup: (_h, _o, cb) => cb(null, [{address: "127.0.0.1", family: 4}]),
+          lookup: (_h, o, cb) => (o?.all ? cb(null, [{address: "127.0.0.1", family: 4}]) : cb(null, "127.0.0.1", 4)),
           headers: {
-            Origin: origin,
+            Origin: url.origin,
             Accept: "application/json",
             ...(payload ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload)} : {}),
             ...(jar.size ? {Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ")} : {}),

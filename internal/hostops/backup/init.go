@@ -89,6 +89,9 @@ func (e *Env) Init(ctx context.Context, recipients []byte, gid int) (InitResult,
 	if _, err := seal.ParseRecipients(recipients); err != nil {
 		return res, err
 	}
+	if e.ReinitOpen() {
+		return res, ErrReinitOpen
+	}
 	for _, d := range []struct {
 		p string
 		m os.FileMode
@@ -153,6 +156,13 @@ type initKey struct {
 func (e *Env) initSigner() (initKey, error) {
 	text, err := os.ReadFile(e.Paths.signKey())
 	if errors.Is(err, os.ErrNotExist) {
+		// A repository that lost its key cannot be added to: a line signed by a new key is one that no verify.pub leads to, and the chain would
+		// stop verifying there.
+		if held, herr := e.hasCatalog(); herr != nil {
+			return initKey{}, herr
+		} else if held {
+			return initKey{}, errors.New("backup: the repository holds a catalog and this server has no key for it; `backup init --new` starts a repository again")
+		}
 		s, err := catalog.GenerateKey(randReader{})
 		if err != nil {
 			return initKey{}, err
@@ -165,20 +175,33 @@ func (e *Env) initSigner() (initKey, error) {
 	if err != nil {
 		return initKey{}, err
 	}
-	files, err := catalog.ReadFiles(e.Paths.Repo)
-	if err != nil {
+	if held, err := e.hasCatalog(); err != nil {
 		return initKey{}, err
-	}
-	for _, f := range files {
-		if len(f) > 0 {
-			return initKey{}, errors.New("backup: the repository has a catalog key and a catalog already; `backup init --new` starts a repository again")
-		}
+	} else if held {
+		return initKey{}, errors.New("backup: the repository has a catalog key and a catalog already; `backup init --new` starts a repository again")
 	}
 	s, err := catalog.ParseSigner(text)
 	if err != nil {
 		return initKey{}, err
 	}
 	return initKey{Signer: s}, nil
+}
+
+// hasCatalog reports a repository that holds at least one line.
+func (e *Env) hasCatalog() (bool, error) {
+	files, err := catalog.ReadFiles(e.Paths.Repo)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		if len(f) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // SetRecipients is `ctrlz backup recipients FILE`: the new file replaces recipients.txt after it parses. The next wal run notes the

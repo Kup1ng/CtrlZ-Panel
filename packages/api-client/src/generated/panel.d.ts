@@ -2639,7 +2639,7 @@ export interface paths {
         /**
          * One page of the Activity Log, newest first
          * @description Rows of the raw log in the order `ts` then `row_id` descending. The range must start inside the raw retention. Each log filter takes
-         *     up to 20 values (repeat the parameter). `q` is 1 to 253 characters in the form of the normalised name: a substring, a suffix when it
+         *     up to 20 values (repeat the parameter). `q` is 1 to 1024 characters in the form of the normalised name: a substring, a suffix when it
          *     starts with a dot, the exact name in quotes. A cursor that does not decode is `bad_request`. A name in a query string is never
          *     logged. Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`.
          */
@@ -5130,7 +5130,7 @@ export interface components {
         AnLogFilters: number[];
         AnLogServices: number[];
         AnLogLocations: number[];
-        /** @description 1 to 253 characters in the form of the normalised name. A name in a query string is never logged. */
+        /** @description 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged. */
         AnLogQ: string;
         /** @description The `id` of the last event the client saw; the stream resumes after it. */
         LastEventId: string;
@@ -8767,7 +8767,7 @@ export interface operations {
                 filter?: components["parameters"]["AnLogFilters"];
                 service?: components["parameters"]["AnLogServices"];
                 location?: components["parameters"]["AnLogLocations"];
-                /** @description 1 to 253 characters in the form of the normalised name. A name in a query string is never logged. */
+                /** @description 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged. */
                 q?: components["parameters"]["AnLogQ"];
                 limit?: components["parameters"]["AnPageLimit"];
                 /** @description Opaque, from `next_cursor`. A value that does not decode is `bad_request`. */
@@ -8812,7 +8812,7 @@ export interface operations {
                 filter?: components["parameters"]["AnLogFilters"];
                 service?: components["parameters"]["AnLogServices"];
                 location?: components["parameters"]["AnLogLocations"];
-                /** @description 1 to 253 characters in the form of the normalised name. A name in a query string is never logged. */
+                /** @description 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged. */
                 q?: components["parameters"]["AnLogQ"];
             };
             header?: never;
@@ -8848,7 +8848,7 @@ export interface operations {
                 filter?: components["parameters"]["AnLogFilters"];
                 service?: components["parameters"]["AnLogServices"];
                 location?: components["parameters"]["AnLogLocations"];
-                /** @description 1 to 253 characters in the form of the normalised name. A name in a query string is never logged. */
+                /** @description 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged. */
                 q?: components["parameters"]["AnLogQ"];
             };
             header?: {

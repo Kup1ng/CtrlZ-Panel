@@ -25,10 +25,24 @@ func Aggregates() []Table {
 	return []Table{TableCounts, TableCategory, TableReason, TableGeo, TableDomain}
 }
 
+// RemovalBound is the instant below which the nightly removal deletes the table's rows of the account for a retention purge (7.3), and
+// whether that instant is a stored floor. The retention's own start moves with the clock, so the rows of a partition leave it once,
+// when the last of them is past that start: the bound is the start of the partition. A stored floor (what a decrease hid and a later
+// increase keeps hidden, or a Clear) does not move, so no later night would ever remove the rows between the partition's start and the
+// floor, and they would stay on the disk until their TTL, which may be months (T-405-read-3): the bound is the floor itself, as a
+// Clear's is.
+func (a Access) RemovalBound(t Table) (bound time.Time, stored bool) {
+	floor := a.AccountFloor(t)
+	if floor.After(Floor(t, a.retentionStart(t))) {
+		return floor, true
+	}
+	return PartitionStart(t, floor), false
+}
+
 // PartitionStart is the start of the partition of the table that holds the instant t, as an instant: the UTC day on the two day
 // tables, the UTC month on agg_counts and agg_category, the UTC Monday on agg_reason and agg_geo, and the Tehran Monday on agg_domain
 // whose bucket is a Tehran day (3.5). A tenant's rows leave a partition once, when the last of them is past the floor (7.3), so the
-// janitor deletes below the start of the floor's partition and not below the floor.
+// janitor deletes below the start of the floor's partition and not below the floor, unless the floor is a stored one (RemovalBound).
 func PartitionStart(t Table, at time.Time) time.Time {
 	u := at.UTC()
 	switch t {

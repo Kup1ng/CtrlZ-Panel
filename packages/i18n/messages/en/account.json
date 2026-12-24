@@ -239,9 +239,9 @@
     "open": "Clear",
     "openAria": "Clear analytics of the whole account",
     "title": "Clear analytics",
-    "text": "The statistics and the Activity Log of every Endpoint are hidden at once and removed from our disks within 35 days. This cannot be undone. Your Endpoints, profiles and rules are not affected.",
+    "text": "The statistics and the Activity Log of every Endpoint are hidden at once and removed from our disks within 35 days. As a rule they leave the backups within 45 days. The Activity Log is in no backup. This cannot be undone. Your Endpoints, profiles and rules are not affected.",
     "endpointTitle": "Clear analytics of {name}",
-    "endpointText": "The statistics and the Activity Log of {name} are hidden at once and removed from our disks within 35 days. This cannot be undone. The Endpoint itself is not affected.",
+    "endpointText": "The statistics and the Activity Log of {name} are hidden at once and removed from our disks within 35 days. As a rule they leave the backups within 45 days. The Activity Log is in no backup. This cannot be undone. The Endpoint itself is not affected.",
     "confirm": "I understand that this data will be deleted",
     "submit": "Clear"
   },
@@ -251,7 +251,7 @@
     "open": "Delete account",
     "openAria": "Delete account",
     "title": "Delete account",
-    "text": "Your account ends now: every session, API token and link is revoked and you are signed out. DNS stops working on your Endpoints within a day, once our servers have dropped them. Until {date} an administrator can bring the account back; after that it is erased for good. Your number cannot open a new account before then.",
+    "text": "Your account ends now: every session, API token and link is revoked and you are signed out. DNS stops working on your Endpoints within a day, once our servers have dropped them. Until {date} an administrator can bring the account back; after that it is erased for good. Your number cannot open a new account before then. As a rule, deleted data leaves the backups within 45 days after {date}. The Activity Log is in no backup.",
     "phoneLabel": "Your mobile number",
     "phoneHint": "Type the number of this account to confirm.",
     "choice": {

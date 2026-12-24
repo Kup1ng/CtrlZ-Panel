@@ -106,7 +106,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.AnnouncementCreate{Announcement: id, Audience: audit.AudiencePlan, Severity: audit.SeverityWarning, Banner: true}, audit.AnnouncementUpdate{Announcement: id, Started: true},
 		audit.AnnouncementCancel{Announcement: id}, audit.MaintenanceChange{FromAnalytics: false, ToAnalytics: true},
 		audit.FeedbackStatus{Feedback: id, Tenant: id}, audit.FeedbackReply{Feedback: id, Tenant: id},
-		audit.BackupRecipients{Old: "01234567", New: "89abcdef"}, audit.UserUnlock{Tenant: id}, audit.PolicyKeyRotated{}, audit.BackupSignRotated{},
+		audit.BackupRecipients{Old: "01234567", New: "89abcdef"}, audit.UserUnlock{Tenant: id}, audit.PolicyKeyRotated{}, audit.BackupSignRotated{}, audit.HubIdentityRotated{},
 		audit.TenantRestore{Tenant: id, Only: []audit.RestoreScope{audit.RestoreScopeProfile}, OnlyIDs: []uuid.UUID{id}, Inserted: 5, Refused: 1, Reason: audit.RestoreReasonNone},
 		audit.SystemRestore{To: 1, StaleFacts: audit.RestoreReasonMistake, ClosingOnly: audit.RestoreReasonNone, Undelete: audit.RestoreReasonNone, Timeline: 2, Parent: 1, ForkLSNHi: 0, ForkLSNLo: 3, StoppedAt: 1, PromotedAt: 2, HeadID: 3, CutHead: audit.HashPrintNone},
 		audit.UserPhoneSettled{Tenant: id, Choice: audit.PhoneKept},

@@ -73,6 +73,7 @@ func AuditHostSide() map[string]string {
 		"key.rekeyed":              "ctrlz-admin key rekey",
 		"key.policy_rotated":       "ctrlz-admin policy-key rotation (p7-admin-ops 10.6)",
 		"key.backup_rotated":       "ctrlz-admin backup-signing key rotation (p7-admin-ops 9.3)",
+		"key.hub_identity_rotated": "ctrlz rotate hub-identity (p7-admin-ops 9.4)",
 		"backup.recipients":        "ctrlz backup recipients (p7-admin-ops 9.3)",
 		"node.target":              "ctrlz-admin nodes target (p7-admin-ops 10.3)",
 		// The three restore events are noted by `ctrlz-host restore` through `ctrlz-admin audit-note` (internal/admincli/restorenote.go), in

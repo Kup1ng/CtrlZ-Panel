@@ -239,7 +239,7 @@
  "SELECT COALESCE(host(dns_bind_ip), ''), COALESCE(host(dns_advertised_ip), ''), COALESCE(host(free_bind_ip), ''),\n  COALESCE(host(free_advertised_ip), ''), role_held FROM ctrlz.nodes WHERE id = $1 AND status = 'active'",
  "SELECT COALESCE(max(seq), 0) FROM ctrlz.config_log",
  "SELECT COALESCE(octet_length(result::text), 0)::bigint FROM ctrlz.batch_jobs WHERE tenant_id = $1 AND id = $2",
- "SELECT COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(dns_zone, ''), COALESCE(prev_dns_zone, ''), transition_until FROM ctrlz.domain_settings",
+ "SELECT COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(applied_panel_host, ''), COALESCE(applied_admin_host, ''),\n  COALESCE(dns_zone, ''), COALESCE(prev_dns_zone, ''), transition_until FROM ctrlz.domain_settings",
  "SELECT COALESCE(rp_id, ''), allowed_origins, enabled FROM ctrlz.webauthn_config",
  "SELECT COALESCE(rp_id, ''), allowed_origins, enabled FROM ctrlz.webauthn_config FOR UPDATE",
  "SELECT DISTINCT ON (COALESCE(detail->>'class', 'panel')) COALESCE(detail->>'class', 'panel'), (detail->>'manifest_version')::bigint, COALESCE(finished_at, started_at)\nFROM ctrlz.ops_runs\nWHERE kind IN ('upgrade', 'rollback') AND state = 'ok' AND COALESCE(detail->>'class', 'panel') IN ('panel', 'os')\n  AND detail->>'manifest_version' ~ '^[0-9]{1,18}$' AND (detail->>'nodes_only') IS DISTINCT FROM 'true'\nORDER BY COALESCE(detail->>'class', 'panel'), started_at DESC, id DESC",

@@ -26,9 +26,16 @@ var HostApplyPass func(ctx context.Context, src *store.Store, envFile, tlsDir st
 // columns by hand proves neither side.
 func (r *intakeRig) hostApply(t *testing.T) func() {
 	t.Helper()
+	return r.hostApplyOn(t, "CTRLZ_ENV_FORMAT_3=1\n")
+}
+
+// hostApplyOn is hostApply over a compose file of variables the caller writes, for a server whose hosts came from
+// `ctrlz install`.
+func (r *intakeRig) hostApplyOn(t *testing.T, composeVars string) func() {
+	t.Helper()
 	src := r.env.DB.Store(r.env.Ctx, t, store.RoleDomainApply)
 	envFile, tlsDir := filepath.Join(t.TempDir(), ".env"), t.TempDir()
-	if err := os.WriteFile(envFile, []byte("CTRLZ_ENV_FORMAT_3=1\n"), 0o600); err != nil {
+	if err := os.WriteFile(envFile, []byte(composeVars), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return func() {

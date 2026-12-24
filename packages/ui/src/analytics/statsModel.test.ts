@@ -80,6 +80,10 @@ describe("Refine", () => {
     expect(refineOf("rule", item({key: "rule:zz"}))).toBeNull();
     expect(refineOf("client", item({key: CL}))).toBeNull();
     expect(refineOf("domain", item({key: "Bad Name.test"}))).toBeNull();
+    // An escaped name the log shows can be refined on, also when it is longer than a name of the DNS (P5 8.2).
+    const escaped = `${"\\200".repeat(200)}.test`;
+    expect(refineOf("domain", item({key: escaped}))?.value).toBe(escaped);
+    expect(refineOf("domain", item({key: "a".repeat(1025)}))).toBeNull();
   });
   // C12-r2-1: the id of a deleted Endpoint, client or rule is a 404 for every widget, so its row offers no Refine.
   it("makes none for a row of a deleted Endpoint, client or rule, and still for a deleted filter name or other kinds", () => {

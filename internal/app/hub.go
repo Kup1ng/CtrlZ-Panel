@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
@@ -233,7 +234,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 	deps := hub.Deps{
 		Stores: pools.Stores(), Now: appclock.Now, Log: log,
 		NodeCAKeyPEM: cfg.Hub.nodeCAKey, NodeCAPEM: caPEM, HubKeyPEM: cfg.Hub.tlsKey, ZoneKeyPEM: cfg.Hub.zoneCAKey,
-		HubHost: cfg.Hub.Host, PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, TrustDir: cfg.Hub.TrustDir, NTSDir: cfg.Hub.NTSDir,
+		HubHost: cfg.Hub.Host, PanelHost: httpx.HostName(cfg.PanelHost), AdminHost: httpx.HostName(cfg.AdminHost), PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, TrustDir: cfg.Hub.TrustDir, NTSDir: cfg.Hub.NTSDir,
 		PolicyKeyPEM: cfg.Hub.policyKey, WildcardKeyPEM: cfg.Hub.wildcardKey, BlockRootKey: cfg.Hub.blockRootKey, ArtifactsDir: cfg.Hub.ArtifactsDir, CatalogDir: cfg.Hub.CatalogDir,
 	}
 	if cfg.Env == EnvProduction {

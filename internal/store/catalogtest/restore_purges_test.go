@@ -45,14 +45,21 @@ func TestReopenPurgesOnTheRealSchema(t *testing.T) {
 		{name: "A masked before and not done", id: idOf(4), tenant: h.A.Tenant, scope: "all", reason: "retention", masked: before, done: nil, wantReopened: true},
 		{name: "A same key, higher id, masked after", id: idOf(5), tenant: h.A.Tenant, scope: "all", reason: "retention", masked: after, done: after, wantReopened: false},
 		{name: "A key with an open row already", id: idOf(6), tenant: h.A.Tenant, scope: "all", reason: "account", masked: after, done: after, wantReopened: false},
-		{name: "A the open row of that key", id: idOf(7), tenant: h.A.Tenant, scope: "all", reason: "account", masked: nil, done: nil, wantReopened: false, wantOpenAfter: true},
+		{name: "A the open row of that key", id: idOf(7), tenant: h.A.Tenant, scope: "all", reason: "account", masked: nil, done: nil, applied: after, wantReopened: false, wantOpenAfter: true},
+		// Open retention rows that the janitor has applied, after the cut and before it: a restored set may hold what either pass removed.
+		{name: "A an open retention purge applied after the cut", id: idOf(10), tenant: h.A.Tenant, endpoint: uuid.New(), scope: "raw", reason: "retention", applied: after, wantOpenAfter: true},
+		{name: "B an open retention purge applied before the cut", id: idOf(11), tenant: h.B.Tenant, scope: "all", reason: "retention", applied: before, wantOpenAfter: true},
 		// Tenant B holds the same key as A's row 2: the tenants are judged alone, so B's row reopens as well, and B's row before the cut stays.
 		{name: "B same key as A row 2, masked after", id: idOf(8), tenant: h.B.Tenant, endpoint: ep, scope: "raw", reason: "clear", masked: after, done: after, wantReopened: true},
 		{name: "B masked before the cut", id: idOf(9), tenant: h.B.Tenant, scope: "all", reason: "clear", masked: before, done: before, wantReopened: false},
 	}
 	for _, r := range rows {
+		applied := r.applied
+		if applied == nil {
+			applied = r.masked // a masked row was applied when it was masked
+		}
 		h.exec(`INSERT INTO ctrlz.analytics_purges (tenant_id, id, endpoint_id, scope, before_ts, reason, masked_at, done_at, applied_ts)
-		            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, r.tenant, r.id, r.endpoint, r.scope, before, r.reason, r.masked, r.done, r.masked)
+		            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, r.tenant, r.id, r.endpoint, r.scope, before, r.reason, r.masked, r.done, applied)
 	}
 	// Erased accounts: no keep_analytics and never masked, no keep and masked after the cut, no keep and masked before, keep_analytics, and an undone one.
 	gone := map[string]uuid.UUID{"never masked": uuid.New(), "masked after": uuid.New(), "masked before": uuid.New(), "kept": uuid.New(), "undone": uuid.New()}
@@ -76,6 +83,9 @@ func TestReopenPurgesOnTheRealSchema(t *testing.T) {
 		case r.wantOpenAfter:
 			if masked != nil {
 				t.Errorf("%s: an open row was changed", r.name)
+			}
+			if applied != nil {
+				t.Errorf("%s: an open row keeps applied_ts, so the janitor would not remove again what the restored set holds", r.name)
 			}
 		case reopened != r.wantReopened:
 			t.Errorf("%s: reopened=%v, want %v", r.name, reopened, r.wantReopened)

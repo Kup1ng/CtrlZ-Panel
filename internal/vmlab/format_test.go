@@ -64,14 +64,19 @@ const (
 	fileFailover    = "power/primary.f1"
 )
 
-// The four machines of 11.6. The roles are the words of the files.
+// The machines of the lab. The roles are the words of the files; a further scenario may have a third node (p6-ops 11.6.1).
 const (
 	rolePanel  = "panel"
 	roleNode1  = "node1"
 	roleNode2  = "node2"
+	roleNode3  = "node3"
 	roleClient = "client"
 )
 
+// isNodeRole says whether a role is one of the nodes, which have the allowances of 11.5 the panel and the client have not.
+func isNodeRole(r string) bool { return r == roleNode1 || r == roleNode2 || r == roleNode3 }
+
+// allRoles are the four machines of the run of 11.6, the scenario `base`.
 var allRoles = []string{rolePanel, roleNode1, roleNode2, roleClient}
 
 // stepOrder is the order of the script of 11.6. Steps the script runs in between (setup, teardown) may carry other names;
@@ -147,10 +152,10 @@ func (m meta) addrs(key string) ([]netip.Addr, error) {
 }
 
 // roleAddrs maps every address of a machine (ADDR_<role>) to its role; an address two roles share is refused.
-func (m meta) roleAddrs() (map[netip.Addr]string, []string) {
+func (m meta) roleAddrs(roles []string) (map[netip.Addr]string, []string) {
 	out := map[netip.Addr]string{}
 	var p []string
-	for _, r := range allRoles {
+	for _, r := range roles {
 		as, err := m.addrs("ADDR_" + r)
 		if err != nil {
 			p = append(p, "meta: "+err.Error())

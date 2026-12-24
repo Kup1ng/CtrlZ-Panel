@@ -27,6 +27,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/mounts"
 )
 
 // MinFreePercent is the free space under which a pull stops (9.5 step 5).
@@ -62,6 +63,10 @@ type Config struct {
 	// Disk reports the free and the total bytes of the disk Dir is on. A nil one means the check is not made (a test). It is read at the
 	// start of a pull, and again before the objects are fetched, so a hostile line cannot name a size the disk cannot hold.
 	Disk func(dir string) (free, total uint64, err error)
+	// Mounts reads the mount table that AcceptChain judges Dir by; nil is the kernel's own. A test seam.
+	Mounts func() ([]byte, error)
+	// save writes the state of the copy that AcceptChain starts; nil is saveState. A test seam.
+	save func(dir string, st state) error
 }
 
 // freePercent is the free share of a disk, in percent.
@@ -106,6 +111,9 @@ var catalogNameRe = regexp.MustCompile(`^catalog-[0-9]{6}\.jsonl$`)
 // Run is one pull (9.5 steps 1 to 4, and the aging of step 3).
 func Run(ctx context.Context, c Config) (Report, error) {
 	var rep Report
+	if err := finishMove(c.Dir); err != nil {
+		return rep, err
+	}
 	if err := os.MkdirAll(c.Dir, 0o750); err != nil {
 		return rep, err
 	}
@@ -569,6 +577,9 @@ func saveState(dir string, st state) error {
 // object line and vouches for every line up to the newest one, so the lines archived under the old hash before the change (they are
 // in the part not pulled yet) no longer stop the pull. It touches no stored object and stores no catalog.
 func AcceptRecipients(ctx context.Context, c Config) error {
+	if err := finishMove(c.Dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(c.Dir, 0o750); err != nil {
 		return err
 	}
@@ -606,10 +617,27 @@ func AcceptRecipients(ctx context.Context, c Config) error {
 }
 
 // AcceptChain is `pull --accept chain --verify-key FILE`: the server's catalog is fetched and must verify under the owner's keys, then
-// the copy moves to Dir.<n>, where objects only age (retired.go), and an empty one starts. It touches no stored object, and the next
-// pull pins what the new chain says. It returns the name the old copy now has.
+// the copy moves to Dir.<n>, where objects only age (retired.go), and an empty one starts. It touches no stored object. The recipients pinned
+// in the old copy stay pinned in the new one: a new chain is what follows a break-in, and this pin is the one check of recipients.txt that the
+// server cannot write, so the next pull stops if the new backups are encrypted to others (`--accept recipients` takes them). It returns the
+// name the old copy now has, also with an error that came after the move.
+//
+// The new copy is made whole beside the old one, state and all, before the old one moves. Dir therefore never exists without its pin: a full
+// disk fails while nothing has moved, and a stop between the two renames leaves no Dir, which the next run completes (finishMove).
 func AcceptChain(ctx context.Context, c Config) (string, error) {
+	// A trailing slash would make Dir.<n> a directory inside Dir.
+	c.Dir = filepath.Clean(c.Dir)
+	if err := finishMove(c.Dir); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(c.Dir, 0o750); err != nil {
+		return "", err
+	}
+	if err := c.movable(); err != nil {
+		return "", err
+	}
+	old, err := loadState(c.Dir)
+	if err != nil {
 		return "", err
 	}
 	tmp, err := os.MkdirTemp(c.Dir, ".incoming-")
@@ -641,11 +669,87 @@ func AcceptChain(ctx context.Context, c Config) (string, error) {
 	for n := 1; n < 1000; n++ {
 		to := fmt.Sprintf("%s.%d", c.Dir, n)
 		if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
-			if err := os.Rename(c.Dir, to); err != nil {
-				return "", err
-			}
-			return to, os.MkdirAll(c.Dir, 0o750)
+			return c.moveAside(to, state{Rcpt: old.Rcpt})
 		}
 	}
 	return "", errors.New("pull: too many earlier copies")
+}
+
+// nextCopy is where the copy that takes Dir's place is made.
+func nextCopy(dir string) string { return dir + ".accept-new" }
+
+// moveAside puts a new copy that holds st in the place of Dir, which becomes to. It returns to once Dir has moved.
+func (c Config) moveAside(to string, st state) (string, error) {
+	next := nextCopy(c.Dir)
+	// Whatever an earlier run that failed left there was never in use.
+	if err := os.RemoveAll(next); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(next, 0o750); err != nil {
+		return "", err
+	}
+	save := c.save
+	if save == nil {
+		save = saveState
+	}
+	if err := save(next, st); err != nil {
+		return "", err
+	}
+	syncDir(next)
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	if err := backup.MarkSetAside(c.Dir, now()); err != nil {
+		return "", err
+	}
+	if err := os.Rename(c.Dir, to); err != nil {
+		return "", err
+	}
+	syncDir(filepath.Dir(c.Dir))
+	if err := os.Rename(next, c.Dir); err != nil {
+		return to, err
+	}
+	syncDir(filepath.Dir(c.Dir))
+	return to, nil
+}
+
+// finishMove completes a moveAside that stopped between its renames. It runs before anything makes Dir: an empty one would pin the recipients of
+// whatever the server names next.
+func finishMove(dir string) error {
+	dir = filepath.Clean(dir)
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(nextCopy(dir), dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// movable refuses a copy that cannot be renamed as a whole, before anything is fetched.
+func (c Config) movable() error {
+	info, err := os.Lstat(c.Dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		// Renaming a link would move the link: the old copy would not age, and the new one would start on whatever disk holds the link.
+		return fmt.Errorf("pull: %s is not a directory; give --dir the directory itself", c.Dir)
+	}
+	at, err := mounts.Point(c.Mounts, c.Dir)
+	if err != nil {
+		return fmt.Errorf("pull: %w, so nothing changed", err)
+	}
+	if at != "" {
+		return fmt.Errorf("pull: %s is a mount point, so the copy cannot be moved aside, and nothing changed. Mount that disk one level up and give --dir a directory inside it", at)
+	}
+	return nil
 }

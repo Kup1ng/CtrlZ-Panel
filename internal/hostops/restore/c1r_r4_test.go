@@ -115,12 +115,17 @@ func TestSkippedAfterASwapStillReopensPurgesSinceTheSet(t *testing.T) {
 	h.ClickHouse = func(context.Context, catalog.Line) error { t.Error("a skipped step restored a set"); return nil }
 	var script string
 	r.psql = func(s string) (string, error) { script = s; return "", nil }
-	st := State{BaseLine: 1, CHLine: 2, CHSwapBegun: true, Flags: []string{"skip-clickhouse:mistake"}}
+	st := State{BaseLine: 1, CHLine: 2, CHSwapBegun: true, StoppedAt: "2026-12-01T12:00:00Z", Flags: []string{"skip-clickhouse:mistake"}}
 	if err := h.RestoreOthers(context.Background(), st); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(script, "2026-11-28 02:00:00+00") {
 		t.Fatalf("the cutoff does not reach back to the set: %s", script)
+	}
+	// Tables that attached hold the set and no later hour, so the hours after it are marked here too. Mutation: marking only when --clickhouse ran to
+	// its end leaves them unmarked.
+	if !strings.Contains(script, "ctrlz.analytics_gaps") {
+		t.Fatalf("a part restored set marks no gap: %s", script)
 	}
 	// a skip before the swap began is judged by the base alone
 	script = ""
@@ -130,6 +135,10 @@ func TestSkippedAfterASwapStillReopensPurgesSinceTheSet(t *testing.T) {
 	}
 	if !strings.Contains(script, "2026-12-01 09:00:00+00") {
 		t.Fatalf("the cutoff of a skip before the swap: %s", script)
+	}
+	// No set came back: the live analytics are as they were. Mutation: marking the hours since the base all the same calls present figures lost.
+	if strings.Contains(script, "analytics_gaps") {
+		t.Fatalf("a gap is marked with no set restored: %s", script)
 	}
 	// a line that restore.json names and the catalog lacks refuses, never guesses
 	st = State{BaseLine: 1, CHLine: 99, CHSwapBegun: true, Flags: []string{"skip-clickhouse:mistake"}}

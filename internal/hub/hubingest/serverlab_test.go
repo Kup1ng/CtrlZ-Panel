@@ -79,7 +79,7 @@ func runLab(t *testing.T, dir string, rate int, env []string, args ...string) la
 	output := filepath.Join(fake, "output")
 	name := "TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseOnce"
 	printed := fmt.Sprintf(`=== RUN   %s
-    load_test.go:1: LOAD rows=5000000 tenants=20 nodes=2 names=200000 mode=backlog send_s=50.0 drain_s=45.0 send_rows_per_s=100000 rows_per_s=%d rate_answers=0 counter_batches=100 counter_rows=725000 counted_s=46.0 go_sys_mib=400
+    load_test.go:1: LOAD rows=5000000 tenants=20 nodes=2 names=200000 mode=backlog send_s=50.0 drain_s=45.0 send_rows_per_s=100000 rows_per_s=%d rate_answers=0 counter_batches=100 counter_rows=725000 counted_s=46.0 go_sys_mib=400 split=true hub_rss_peak_mib=210
     load_test.go:2: STAGES stream=logs pieces=50 ahead=49 dropped=0 read_ms=1.0
     load_test.go:3: PARTS when=load table=dns_raw rows=5000000 bytes=100000000 bytes_per_row=20.0
 --- PASS: %s (99.00s)
@@ -152,7 +152,7 @@ func TestTheServerLabLimitsItsClickHouseBeforeTheLoadAndLeavesNothing(t *testing
 		run.want(t, "LAB_RUN_OK")
 		_, start, _ := strings.Cut(run.call, "STARTLINE ")
 		for _, s := range []string{
-			"CTRLZ_LOAD_ROWS=5000000 ", "CTRLZ_LOAD_BACKLOG=1 ", "CTRLZ_CH_LAB_NETWORK=ctrlz-ch-test-net ", "CTRLZ_CH_LAB_GATE=/srv/fake/ingest-lab/go ",
+			"CTRLZ_LOAD_ROWS=5000000 ", "CTRLZ_LOAD_BACKLOG=1 ", "CTRLZ_LOAD_SPLIT=1 ", "CTRLZ_CH_LAB_NETWORK=ctrlz-ch-test-net ", "CTRLZ_CH_LAB_GATE=/srv/fake/ingest-lab/go ",
 			"GOMAXPROCS=2 ", "GOMEMLIMIT=540MiB ", "CPUQuota=200% ", "CPUWeight=10 ", "CH_MAX_SERVER_MEMORY_USAGE=2000000000 ", "CH_INGEST_MAX_MEMORY=209715200 ",
 		} {
 			if !strings.Contains(start, s) {
@@ -215,4 +215,85 @@ func TestTheServerLabRefusesAndStops(t *testing.T) {
 		t.Errorf("99,000 rows a second passed ch2:\n%s", low.out)
 	}
 	runLab(t, dir, 99000, nil, "run", "ch1").want(t, "LAB_RUN_OK")
+}
+
+// readOutput is what a passing read run prints, with the figures a case sets.
+func readOutput(yearP95, rareErrors, withStreams, refused, purges string) string {
+	name := "TestReadersOverLoadedTables"
+	b := "=== RUN   " + name + "\n"
+	page := func(kind, span, p95, errs string) {
+		b += "    read_load_test.go:1: LOAD pages kind=" + kind + " range=" + span + " pages=50 requests=450 errors=" + errs +
+			" busy=0 turns=6 p50_ms=200.0 p95_ms=" + p95 + " max_ms=" + p95 + "\n"
+	}
+	page("statistics", "24h", "900.0", "0")
+	page("statistics", "7d", "950.5", "0")
+	page("statistics", "30d", "1900.0", "0")
+	page("statistics", "12mo", yearP95, "0")
+	page("log_newest", "7d", "9000.0", "0")
+	page("log_substring", "7d", "1500.0", "0")
+	page("log_rare", "7d", "400.0", rareErrors)
+	b += "    read_streams_test.go:1: LOAD streams n=100 seconds=60 polls=3000 rows=500 skipped=" + refused +
+		" tail_read_rows_max=9000 ch_cpu_percent=" + withStreams + " ch_idle_percent=8.0 p50_ms=3.0 p95_ms=9.0 max_ms=20.0\n"
+	b += "    read_streams_test.go:1: LOAD streams n=200 seconds=60 polls=6000 rows=500 skipped=2000 tail_read_rows_max=9000 ch_cpu_percent=60.0 ch_idle_percent=8.0 p50_ms=3.0 p95_ms=9.0 max_ms=20.0\n"
+	b += "    read_janitor_test.go:1: LOAD janitor purges=" + purges + " with_every_table=250 deletes=70 mask_rewrites=7 masked=1000 alerts=0 seconds=300.0\n"
+	b += "    load_test.go:1: PARTS when=readers table=counts_5m rows=1000 bytes=9000 bytes_per_row=9.0\n"
+	return b + "--- PASS: " + name + " (1500.00s)\nPASS\n"
+}
+
+// TestTheServerLabJudgesTheReads runs the read side of the lab: what it starts, and each target of 11.6 it holds the run to.
+//
+// Mutations: the read side starts the load harness, or without the full size; a p95 past its target, a failed page, streams that cost
+// more than 15 percent of a core, streams mostly refused, or fewer purges pass; a side with no target of its own is judged; the
+// evidence of the run is written over the drain's or left out of SHA256SUMS.
+func TestTheServerLabJudgesTheReads(t *testing.T) {
+	dir := labStage(t)
+	runLab(t, dir, 0, nil, "preflight").want(t, "LAB_PREFLIGHT_OK")
+	read := func(output string) labRun {
+		path := filepath.Join(t.TempDir(), "read-output")
+		if err := os.WriteFile(path, []byte(output), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return runLab(t, dir, 0, []string{"FAKE_OUTPUT=" + filepath.ToSlash(path)}, "run", "read")
+	}
+
+	good := read(readOutput("2900.0", "0", "22.9", "10", "1000"))
+	good.want(t, "LAB_RUN_OK")
+	_, start, _ := strings.Cut(good.call, "STARTLINE ")
+	for _, s := range []string{
+		"CTRLZ_READ_FULL=1 ", "CTRLZ_CH_LAB_GATE=/srv/fake/ingest-lab/go ", "timeout 2580 ",
+		"-test.run '^TestReadersOverLoadedTables$' ", "-test.timeout 42m",
+	} {
+		if !strings.Contains(start, s) {
+			t.Errorf("the read run was started without %q:\n%s", s, start)
+		}
+	}
+	if strings.Contains(start, "CTRLZ_LOAD_") || !strings.Contains(good.call, "--cpus 2 ") {
+		t.Errorf("the read run is not the readers' with ClickHouse at 2 cores:\n%s", good.call)
+	}
+	if !strings.Contains(good.out, "table=counts_5m") {
+		t.Errorf("the bytes a row are not in the evidence:\n%s", good.out)
+	}
+	sums, err := os.ReadFile(filepath.Join(dir, "out", "SHA256SUMS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"run-read.txt", "poll-read.txt"} {
+		if !strings.Contains(string(sums), f) {
+			t.Errorf("SHA256SUMS does not list %s:\n%s", f, sums)
+		}
+	}
+
+	for _, c := range []struct{ name, output, bad string }{
+		{"a slow 12 months", readOutput("3000.1", "0", "22.9", "10", "1000"), "BAD  statistics 12mo"},
+		{"a failed page", readOutput("2900.0", "1", "22.9", "10", "1000"), "BAD  log_rare 7d"},
+		{"dear streams", readOutput("2900.0", "0", "23.1", "10", "1000"), "BAD  100 streams"},
+		{"refused streams", readOutput("2900.0", "0", "9.0", "301", "1000"), "BAD  100 streams"},
+		{"a short night", readOutput("2900.0", "0", "22.9", "10", "999"), "BAD  the janitor ran 1,000 purges"},
+	} {
+		r := read(c.output)
+		r.want(t, "LAB_RUN_FAIL")
+		if strings.Count(r.out, "  BAD  ") != 1 || !strings.Contains(r.out, c.bad) {
+			t.Errorf("%s: want exactly %q to fail:\n%s", c.name, c.bad, r.out)
+		}
+	}
 }

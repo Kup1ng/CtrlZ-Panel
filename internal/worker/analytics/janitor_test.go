@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
 	reader "github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
@@ -82,7 +83,12 @@ func (f *fakeStore) Lease(_ context.Context, name, _ string, secs int) (bool, er
 	}
 	return true, nil
 }
-func (f *fakeStore) StalePurges(_ context.Context, before time.Time, _ int) ([]store.PurgeRow, error) {
+
+// StalePurges and Alert refuse an ended context as the real store does, so a night that asks under its own ended window raises nothing.
+func (f *fakeStore) StalePurges(ctx context.Context, before time.Time, _ int) ([]store.PurgeRow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.staleBefore = before
 	return f.stale, nil
 }
@@ -114,7 +120,10 @@ func (f *fakeStore) Done(_ context.Context, _ uuid.UUID, id uuid.UUID, _ time.Ti
 	return nil
 }
 func (f *fakeStore) DeleteDone(context.Context, time.Time) (int, error) { return 0, nil }
-func (f *fakeStore) Alert(_ context.Context, k AlertKind, id uuid.UUID) error {
+func (f *fakeStore) Alert(ctx context.Context, k AlertKind, id uuid.UUID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.alerts = append(f.alerts, alertCall{k, id})
 	return nil
 }
@@ -177,10 +186,16 @@ type fakeCH struct {
 	execs    []string
 	args     [][]any
 	failing  map[string]bool // table -> a mutation that keeps failing
+	stuck    map[string]bool // table -> a mutation that neither ends nor fails
 	pending  map[string]int
+	asked    []string // the tables whose mutations were looked at, in order
 	parts    []Part
 	disk     Disk
 	execFail map[string]bool
+	// lost are the tables whose statement the server takes while its answer never arrives.
+	lost map[string]bool
+	// hangs are the tables whose mutation stays unfinished once a statement of theirs was taken.
+	hangs map[string]bool
 }
 
 func (c *fakeCH) Exec(_ context.Context, q string, a ...any) error {
@@ -188,14 +203,28 @@ func (c *fakeCH) Exec(_ context.Context, q string, a ...any) error {
 	c.args = append(c.args, a)
 	for t := range c.execFail {
 		if strings.Contains(q, "ctrlz."+t+" ") {
-			return errors.New("refused")
+			return ErrRefused
+		}
+	}
+	for t := range c.hangs {
+		if strings.Contains(q, "ctrlz."+t+" ") {
+			c.stuck[t] = true
+		}
+	}
+	for t := range c.lost {
+		if strings.Contains(q, "ctrlz."+t+" ") {
+			return errors.New("worker analytics: ClickHouse is unavailable")
 		}
 	}
 	return nil
 }
 func (c *fakeCH) Mutations(_ context.Context, table string) (int, bool, error) {
+	c.asked = append(c.asked, table)
 	if c.failing[table] {
 		return 1, true, nil
+	}
+	if c.stuck[table] {
+		return 1, false, nil
 	}
 	return c.pending[table], false, nil
 }
@@ -384,6 +413,96 @@ func TestARetentionPurgeRunsAPartitionOnceWhenItsStartMoved(t *testing.T) {
 	}
 }
 
+// boundsOn reads the bound of every condition of the DELETEs on one table, by tenant.
+func boundsOn(t *testing.T, ch *fakeCH, table string) map[string]uint32 {
+	t.Helper()
+	out := map[string]uint32{}
+	for i, q := range ch.execs {
+		if !strings.HasPrefix(q, "DELETE FROM ctrlz."+table+" ") {
+			continue
+		}
+		byName := map[string]any{}
+		for _, a := range ch.args[i] {
+			n, ok := a.(driver.NamedValue)
+			if !ok {
+				t.Fatalf("argument %T is not a named value", a)
+			}
+			byName[n.Name] = n.Value
+		}
+		for k := 0; ; k++ {
+			tn, ok := byName[fmt.Sprintf("t%d", k)].(string)
+			if !ok {
+				break
+			}
+			out[tn] = byName[fmt.Sprintf("b%d", k)].(uint32)
+		}
+	}
+	return out
+}
+
+// T-405-read-3: retention is lowered and then raised again. The increase keeps the time the lower value hid up to as a stored floor, which
+// no longer moves, so the removal goes up to that floor itself and not to the start of its partition, on the first night after the write and
+// not again on the second. A pass that ran before the write does not count, since it never saw this floor. B, which changed nothing, keeps
+// the partition bound in the same statement.
+//
+// Mutations: the bound of a stored floor is its partition's start (A's first night); the last pass is worked out from tonight's floors
+// whenever it ran (the pass before the increase removes nothing); a stored floor is deleted up to every night (the second night); the
+// stored bound given to every tenant (B).
+func TestARetentionRaisedAgainIsRemovedUpToTheStoredFloorOnce(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	floor := night.Add(-36 * time.Hour) // 11:00 UTC: inside a day, so the partition's start differs
+	written := night.Add(-12 * time.Hour)
+	access := map[uuid.UUID]store.PurgeAccess{
+		a: {Retention: store.Retention{RawDays: 30, AggMonths: 12}, Floors: []store.ReadFloorRow{{Scope: store.FloorScopeRaw, ClearedAt: floor, SetAt: written}}},
+		b: {Retention: store.Retention{RawDays: 7, AggMonths: 12}},
+	}
+	mk := func(tenant uuid.UUID, applied time.Time) store.PurgeRow {
+		return store.PurgeRow{Tenant: tenant, ID: uuid.New(), Scope: "raw", Reason: store.PurgeReasonRetention,
+			BeforeTS: night.Add(-10 * 24 * time.Hour), RaisedAt: night.Add(-10 * 24 * time.Hour), RedoUntil: night.Add(20 * 24 * time.Hour), AppliedTS: applied}
+	}
+	run := func(at time.Time, open ...store.PurgeRow) (*fakeCH, *fakeStore) {
+		st := &fakeStore{open: open, access: access, maskOK: true}
+		ch := &fakeCH{}
+		j, err := New(Config{Store: st, CH: ch, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return at }, Poll: time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Night(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return ch, st
+	}
+	weekAgo := night.Add(-7 * 24 * time.Hour)
+	bDay := uint32(time.Date(weekAgo.Year(), weekAgo.Month(), weekAgo.Day(), 0, 0, 0, 0, time.UTC).Unix())
+
+	for _, tc := range []struct {
+		name    string
+		applied time.Time
+	}{{"no pass yet", time.Time{}}, {"the last pass ran before the increase", night.Add(-24 * time.Hour)}} {
+		ch, st := run(night, mk(a, tc.applied), mk(b, time.Time{}))
+		got := boundsOn(t, ch, "dns_raw")
+		if got[a.String()] != uint32(floor.Unix()) {
+			t.Errorf("%s: A is removed below %d, want the stored floor %d", tc.name, got[a.String()], floor.Unix())
+		}
+		if got[b.String()] != bDay {
+			t.Errorf("%s: B is removed below %d, want the start of the day of its own floor %d", tc.name, got[b.String()], bDay)
+		}
+		if len(st.applied) != 2 {
+			t.Errorf("%s: %d passes recorded, want 2", tc.name, len(st.applied))
+		}
+	}
+	// The second night: the pass of the first is recorded after the floor was written.
+	ch, _ := run(night.Add(24*time.Hour), mk(a, night))
+	if len(ch.execs) != 0 {
+		t.Fatalf("the second night removed the stored floor again: %v", ch.execs)
+	}
+	// Once the retention's own start has passed the floor's partition, it moves the bound again.
+	ch, _ = run(night.Add(40*24*time.Hour), mk(a, night.Add(24*time.Hour)))
+	if len(deletesOn(ch, "dns_raw")) != 1 {
+		t.Fatalf("the retention's own start no longer removes anything after a stored floor: %v", ch.execs)
+	}
+}
+
 func TestAPurgeOfATenantThatIsGoneRunsAtItsStoredFloor(t *testing.T) {
 	p := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Scope: "all", Reason: store.PurgeReasonRetention, BeforeTS: night.Add(-24 * time.Hour), RaisedAt: night.Add(-48 * time.Hour)}
 	st := &fakeStore{open: []store.PurgeRow{p}, maskOK: true} // no access row: the tenant is gone
@@ -421,6 +540,85 @@ func TestAFailingMutationLeavesItsPurgesOpenAndTheOthersGoOn(t *testing.T) {
 	}
 	if len(st.applied) != 1 || st.applied[0].id != rawOnly.ID {
 		t.Fatalf("the unaffected purge was not worked: %+v", st.applied)
+	}
+}
+
+// visits is how many separate runs of looks a table got: a second run is a second wait on it.
+func visits(asked []string, table string) (n int) {
+	prev := ""
+	for _, a := range asked {
+		if a == table && prev != table {
+			n++
+		}
+		prev = a
+	}
+	return n
+}
+
+// A mutation that is not done and gives no reason (merges stopped, a disk with no room for the rewrite) used to hold the whole window:
+// no later table was deleted from, no purge of any tenant was closed, and purge_backlog itself was never raised, on every night (P5
+// 11.5 item 10, T-405). Tenant A's Clear has work on every table, tenant B's retention on the raw log only.
+//
+// Mutations it catches: waitFree with no bound of its own (Night ends with the test's deadline and the later tables get no DELETE); the
+// mask pass waiting again on a table already given up; a purge with a stuck table closed as removed.
+func TestAMutationThatNeverEndsCostsItsTableAndNotTheNight(t *testing.T) {
+	for _, stuck := range []string{"dns_raw", "agg_category"} {
+		t.Run(stuck, func(t *testing.T) {
+			cleared := clearPurge(uuid.New(), night.Add(-time.Hour))
+			other := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Scope: "raw", Reason: store.PurgeReasonRetention, BeforeTS: night.Add(-7 * 24 * time.Hour), RaisedAt: night.Add(-time.Hour), RedoUntil: night.Add(time.Hour)}
+			late := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonClear, RaisedAt: night.AddDate(0, 0, -36)}
+			st := &fakeStore{open: []store.PurgeRow{cleared, other}, maskOK: true, stale: []store.PurgeRow{late},
+				access: map[uuid.UUID]store.PurgeAccess{other.Tenant: {Retention: store.Retention{RawDays: 7, AggMonths: 12}}}}
+			ch := &fakeCH{stuck: map[string]bool{stuck: true}, disk: Disk{Free: 100 << 30, Total: 200 << 30},
+				parts: []Part{{Table: "agg_category", PartitionID: "12-202601", Bytes: 1 << 30, MinTime: night.AddDate(0, -11, 0), TTLEnd: night.AddDate(0, 0, 90)}}}
+			j := newJanitor(t, st, ch)
+			j.stuckAfter = 20 * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := j.Night(ctx); !errors.Is(err, errMutationStuck) || ctx.Err() != nil {
+				t.Fatalf("the night ended with %v (window: %v), want the stuck table named and the window still open", err, ctx.Err())
+			}
+			for _, tb := range reader.Tables(store.FloorScopeAll) {
+				want := 1
+				if string(tb) == stuck {
+					want = 0
+				}
+				if n := len(deletesOn(ch, string(tb))); n != want {
+					t.Errorf("%s got %d DELETEs, want %d", tb, n, want)
+				}
+			}
+			for _, m := range st.masks {
+				if m.id == cleared.ID {
+					t.Error("a purge with a stuck table was closed: the erasure it belongs to would say the data is removed")
+				}
+			}
+			if stuck != "dns_raw" && (len(st.applied) != 1 || st.applied[0].id != other.ID) {
+				t.Errorf("the other tenant's purge, which has no work on the stuck table, was not recorded: %+v", st.applied)
+			}
+			if len(st.alerts) != 1 || st.alerts[0] != (alertCall{AlertPurgeBacklog, late.ID}) {
+				t.Errorf("alerts = %+v, want purge_backlog of the purge that is 36 days old", st.alerts)
+			}
+			if n := visits(ch.asked, stuck); n != 1 {
+				t.Errorf("the stuck table was waited for %d times in one night, want 1", n)
+			}
+		})
+	}
+}
+
+// The window can end in the middle of a wait. A night that never finishes is the night that has to say a purge is late.
+//
+// Mutation it catches: backlog asked under the night's ended context (the store refuses it and nothing is raised, every night).
+func TestTheBacklogIsRaisedWhenTheWindowEndsInAWait(t *testing.T) {
+	late := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonClear, RaisedAt: night.AddDate(0, 0, -36)}
+	st := &fakeStore{open: []store.PurgeRow{clearPurge(uuid.New(), night.Add(-time.Hour))}, stale: []store.PurgeRow{late}}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := newJanitor(t, st, &fakeCH{stuck: map[string]bool{"dns_raw": true}}).Night(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the night ended with %v, want the window's end", err)
+	}
+	if len(st.alerts) != 1 || st.alerts[0] != (alertCall{AlertPurgeBacklog, late.ID}) {
+		t.Fatalf("alerts = %+v, want purge_backlog", st.alerts)
 	}
 }
 
@@ -466,7 +664,7 @@ func TestTheMaskPassRespectsTTLDiskAndBudget(t *testing.T) {
 	st := &fakeStore{masked: []store.PurgeRow{{Tenant: clr.Tenant, ID: clr.ID, Reason: clr.Reason, BeforeTS: clr.BeforeTS, MaskedAt: clr.BeforeTS}}}
 	ch := &fakeCH{parts: parts, disk: Disk{Free: 100 * gib, Total: 200 * gib}}
 	j := newJanitor(t, st, ch)
-	if err := j.maskPass(context.Background(), now, nil, st.masked); err != nil {
+	if err := j.maskPass(context.Background(), now, nil, st.masked, givenUp{}); err != nil {
 		t.Fatal(err)
 	}
 	var alters []string
@@ -487,11 +685,124 @@ func TestTheMaskPassRespectsTTLDiskAndBudget(t *testing.T) {
 
 	// A disk that would be under 20 percent free with the copy takes none.
 	ch = &fakeCH{parts: parts, disk: Disk{Free: 41 * gib, Total: 200 * gib}}
-	if err := newJanitor(t, st, ch).maskPass(context.Background(), now, nil, nil); err != nil {
+	if err := newJanitor(t, st, ch).maskPass(context.Background(), now, nil, nil, givenUp{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(ch.execs) != 0 {
 		t.Fatalf("a disk with 41 of 200 GiB free took a copy of 2 GiB: %v", ch.execs)
+	}
+}
+
+// A rewrite that is given up on is still on the server: its copy counts in the night's budget, over every try of that night, and is
+// kept out of the free space until the table has nothing running.
+//
+// Mutations it catches: the budget counted only after the wait for the rewrite succeeded (the second table is rewritten in the first
+// case); the bytes spent held by one pass only (the second try of the night rewrites the second table in the first case); the bytes
+// spent never started again (the next night rewrites nothing in the first case); the free space judged without the copies still owed
+// (the second table is rewritten in the second case); what is owed forgotten with the pass (it is rewritten by the second one); what
+// is owed never forgotten (the last pass rewrites one table only).
+func TestARewriteThatIsGivenUpStillCountsAgainstTheBudgetAndTheDisk(t *testing.T) {
+	gib := uint64(1 << 30)
+	two := func(bytes uint64) []Part {
+		return []Part{
+			{Table: "agg_counts", PartitionID: "12-202601", Bytes: bytes, MinTime: night.AddDate(0, -11, 0), TTLEnd: night.AddDate(0, 0, 90)},
+			{Table: "agg_category", PartitionID: "12-202602", Bytes: bytes, MinTime: night.AddDate(0, -10, 0), TTLEnd: night.AddDate(0, 0, 90)},
+		}
+	}
+	alters := func(ch *fakeCH) (n int) {
+		for _, q := range ch.execs {
+			if strings.HasPrefix(q, "ALTER TABLE") {
+				n++
+			}
+		}
+		return n
+	}
+	pass := func(j *Janitor, at time.Time) error {
+		j.stuckAfter = 20 * time.Millisecond
+		return j.maskPass(context.Background(), at, nil, nil, givenUp{})
+	}
+	for _, c := range []struct {
+		name        string
+		bytes, free uint64
+	}{
+		{"budget", 14 * gib, 180 * gib},
+		// 40 GiB must stay free: one copy of 5 GiB fits into 49, two do not.
+		{"disk", 5 * gib, 49 * gib},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ch := &fakeCH{parts: two(c.bytes), disk: Disk{Free: c.free, Total: 200 * gib}, stuck: map[string]bool{}, hangs: map[string]bool{"agg_counts": true}}
+			j := newJanitor(t, &fakeStore{}, ch)
+			if err := pass(j, night); !errors.Is(err, errMutationStuck) {
+				t.Fatalf("the pass ended with %v, want the stuck rewrite", err)
+			}
+			if n := alters(ch); n != 1 {
+				t.Fatalf("%d rewrites were asked for, want the first only: %v", n, ch.execs)
+			}
+			// An hour later, the same night tried again: the first is still running, so neither partition fits and nothing is waited for.
+			again := night.Add(retryAfterFailure)
+			if err := pass(j, again); err != nil {
+				t.Fatalf("the second try ended with %v", err)
+			}
+			if n := alters(ch); n != 1 {
+				t.Fatalf("%d rewrites after the second try of the night, want 1: %v", n, ch.execs)
+			}
+			if c.name == "budget" {
+				// The next night has 20 GiB of its own: the table that is free is rewritten, the stuck one is given up again.
+				if err := pass(j, night.AddDate(0, 0, 1)); !errors.Is(err, errMutationStuck) {
+					t.Fatalf("the next night ended with %v, want the stuck table", err)
+				}
+				if n := alters(ch); n != 2 || !strings.HasPrefix(ch.execs[len(ch.execs)-1], "ALTER TABLE ctrlz.agg_category ") {
+					t.Fatalf("%d rewrites after the next night, want the free table's as the second: %v", n, ch.execs)
+				}
+				return
+			}
+			// It ends: nothing is owed, and both partitions the parts still show are rewritten.
+			ch.stuck, ch.hangs = map[string]bool{}, nil
+			if err := pass(j, again); err != nil {
+				t.Fatal(err)
+			}
+			if n := alters(ch); n != 3 {
+				t.Fatalf("%d rewrites after the first ended, want 3 in all: %v", n, ch.execs)
+			}
+		})
+	}
+}
+
+// A rewrite counts against the night and the disk unless the server said it did not take it. An answer lost after the server stored
+// the mutation leaves a copy that is still going to be written.
+//
+// Mutations it catches: a rewrite counted only when Exec returns no error (the second partition is rewritten after the lost answer);
+// a refused rewrite kept counted (the second partition is left after the refusal).
+func TestARewriteWhoseAnswerIsLostStillCounts(t *testing.T) {
+	gib := uint64(1 << 30)
+	for _, c := range []struct {
+		name        string
+		bytes, free uint64
+	}{
+		{"budget", 14 * gib, 180 * gib},
+		{"disk", 5 * gib, 49 * gib},
+	} {
+		for _, refused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s refused=%v", c.name, refused), func(t *testing.T) {
+				parts := []Part{
+					{Table: "agg_counts", PartitionID: "12-202601", Bytes: c.bytes, MinTime: night.AddDate(0, -11, 0), TTLEnd: night.AddDate(0, 0, 90)},
+					{Table: "agg_category", PartitionID: "12-202602", Bytes: c.bytes, MinTime: night.AddDate(0, -10, 0), TTLEnd: night.AddDate(0, 0, 90)},
+				}
+				ch := &fakeCH{parts: parts, disk: Disk{Free: c.free, Total: 200 * gib}, stuck: map[string]bool{}}
+				want := 1
+				if refused {
+					ch.execFail, want = map[string]bool{"agg_counts": true}, 2
+				} else {
+					ch.lost, ch.hangs = map[string]bool{"agg_counts": true}, map[string]bool{"agg_counts": true}
+				}
+				if err := newJanitor(t, &fakeStore{}, ch).maskPass(context.Background(), night, nil, nil, givenUp{}); err == nil {
+					t.Fatal("the pass ended without the failed statement")
+				}
+				if len(ch.execs) != want {
+					t.Fatalf("%d rewrites were asked for, want %d: %v", len(ch.execs), want, ch.execs)
+				}
+			})
+		}
 	}
 }
 

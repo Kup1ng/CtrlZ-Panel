@@ -124,6 +124,7 @@ func wallClockAllowed() map[string]wallUse {
 		"internal/hostops/install.go::Install":                         {1, injected + " (InstallEnv.Now: the clock check of step 1 and the wait of step 6; a test replaces it)"},
 		"internal/hostops/health.go::LocalHTTPSGet":                    {1, "a length: the fallback deadline of one local HTTPS read when the context has none, counted from now and compared with no stored stamp"},
 		"internal/hostops/install.go::BundleStep.withDefaults":         {1, injected + " (BundleStep.Now: the bundle step's own poll windows; a test replaces it)"},
+		"internal/hostops/pull/pull.go::Config.moveAside":              {1, injected + " (Config.Now: the day an off-site copy was set aside, written beside it; the 35 days after it are the off-site machine's own and no window of the database)"},
 		"internal/hostops/releasetree.go::RestoreSwitch.recordRelease": {1, injected + " (RestoreSwitch.Now: the time stamped on the restore's in-use row; a test replaces it)"},
 		"internal/afterwork/afterwork.go::New":                         {1, injected},
 		"internal/cachex/loader.go::New":                               {1, injected + " (the TTL and pause of a cache)"},
@@ -145,9 +146,19 @@ func wallClockAllowed() map[string]wallUse {
 		"internal/testvalkey/testvalkey.go::Server.Resume":             {2, "a length: the wait for a container to accept connections (a test harness)"},
 		// The traffic tool of the VM lab (SC 8a.11 L13): it has no database and no stamp, only a rate and a socket.
 		"internal/vmlab/l13tool/capture.go::cmdCapture": {1, "a length: the read deadline of the lab tool's UDP sink, counted from now"},
-		"internal/vmlab/l13tool/load.go::pace":          {2, "a length: how many sends are due by now, from the start of the lab tool's own run; a lab tool, never in a release"},
-		"internal/vmlab/l13tool/load.go::overTCP":       {2, "a length: the deadlines of one connection of the lab tool, counted from now"},
-		"internal/vmlab/l13tool/spoof.go::flood":        {3, "a length: the rate and the end of the lab tool's flood, from its own start; a lab tool, never in a release"},
+		// The fault tool of the VM lab (p6-ops 11.6.1), in no release: times of its rows, socket deadlines and the lives of its own
+		// answers and certificate. It has no database and no stored stamp.
+		"internal/vmlab/faulttool/clients.go::newStream.ask":   {3, "a label: the time a question of the lab tool was sent or answered, written into its row"},
+		"internal/vmlab/faulttool/hostname.go::newResolver":    {1, "a length: the clock the tool's resolver ages its own cached answers by"},
+		"internal/vmlab/faulttool/hostname.go::heldStream.ask": {1, "a label: the time a question on a held connection was answered, written into its row"},
+		"internal/vmlab/faulttool/relay.go::relay.pipe":        {4, "a length: the read deadline of one relayed connection and the delay a byte is held"},
+		"internal/vmlab/faulttool/relay.go::relay.control":     {1, "a length: the start of a growing delay, from when the tool read its mode"},
+		"internal/vmlab/faulttool/secrecy.go::burstFrom":       {2, "a length: the read deadline and the pace of the tool's own burst"},
+		"internal/vmlab/faulttool/secrecy.go::serveExit":       {1, "a length: the deadline of one connection the exit server accepted"},
+		"internal/vmlab/faulttool/secrecy.go::selfSigned":      {2, "a label: the validity of the exit server's own certificate, which no client checks by a chain"},
+		"internal/vmlab/l13tool/load.go::pace":                 {2, "a length: how many sends are due by now, from the start of the lab tool's own run; a lab tool, never in a release"},
+		"internal/vmlab/l13tool/load.go::overTCP":              {2, "a length: the deadlines of one connection of the lab tool, counted from now"},
+		"internal/vmlab/l13tool/spoof.go::flood":               {3, "a length: the rate and the end of the lab tool's flood, from its own start; a lab tool, never in a release"},
 	}
 }
 

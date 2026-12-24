@@ -37,6 +37,10 @@ func (c chConn) Exec(ctx context.Context, query string, args ...any) error {
 	return classify(c.conn.Exec(ctx, query, args...))
 }
 
+// ErrRefused is the server's own answer that it did not take a statement. Every other failure of Exec leaves that open: the
+// connection can drop after the server has stored a mutation.
+var ErrRefused = errors.New("worker analytics: ClickHouse refused the statement")
+
 // classify keeps the fact of a failure and not the driver's text, which can hold a statement with a tenant id in it.
 func classify(err error) error {
 	switch {
@@ -49,7 +53,7 @@ func classify(err error) error {
 	}
 	var ex *clickhouse.Exception
 	if errors.As(err, &ex) {
-		return errors.New("worker analytics: ClickHouse refused the statement")
+		return ErrRefused
 	}
 	return errors.New("worker analytics: ClickHouse is unavailable")
 }

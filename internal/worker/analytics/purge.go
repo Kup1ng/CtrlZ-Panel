@@ -33,7 +33,41 @@ const (
 	backlogAfter = 35 * 24 * time.Hour
 	// keepDone is how long a done row stays.
 	keepDone = 30 * 24 * time.Hour
+	// mutationWait is how long one wait for a table's mutations lasts before the night gives the table up. A mutation that neither
+	// ends nor fails (merges stopped, a disk with no room for the rewrite) would otherwise hold the whole window: the tables after
+	// it, every tenant's purges on them and the mask and done passes would not run, on this night or any later one. Thirty minutes is
+	// far past a lightweight delete or the rewrite of one partition, and the seven tables still fit in the four hours of the window.
+	// A wait given up on costs nothing: the purge stays open and the next night issues its DELETE again.
+	mutationWait = 30 * time.Minute
+	// backlogRead is how long the backlog of 7.3 is given after the night, whatever ended the night.
+	backlogRead = 30 * time.Second
 )
+
+// givenUp is the tables one try of a night waits for no more. A night that is tried again waits for them once more.
+type givenUp map[reader.Table]bool
+
+// logTable is a table of the reader as a member of a closed set, for the log.
+type logTable string
+
+// Valid reports membership.
+func (t logTable) Valid() bool {
+	// A switch and not a search of reader.Tables: what a log may hold is read from this list alone.
+	switch string(t) {
+	case string(reader.TableRaw), string(reader.TableCounts5m), string(reader.TableCounts), string(reader.TableCategory),
+		string(reader.TableReason), string(reader.TableGeo), string(reader.TableDomain):
+		return true
+	}
+	return false
+}
+
+// giveUp marks a table whose wait ran out, so that nothing later in the night waits for it again.
+func (j *Janitor) giveUp(stuck givenUp, t reader.Table, err error) {
+	if !errors.Is(err, errMutationStuck) || stuck[t] {
+		return
+	}
+	stuck[t] = true
+	j.log.Warn("analytics mutation does not end", logattr.Enum("table", logTable(t)))
+}
 
 // work is one table's share of a purge: the conditions of the DELETE and the tenant and time they name.
 type cond struct {
@@ -71,7 +105,8 @@ func (j *Janitor) Night(ctx context.Context) error {
 	plans, err := j.plan(ctx, now, open, judged)
 	errs = append(errs, err)
 
-	failed := j.run(ctx, plans, &errs)
+	stuck := givenUp{}
+	failed := j.run(ctx, plans, stuck, &errs)
 
 	// Close what was removed. A purge that a Clear raised while it ran keeps its row (Mask compares before_ts).
 	for _, pl := range plans {
@@ -87,7 +122,7 @@ func (j *Janitor) Night(ctx context.Context) error {
 	if err != nil {
 		errs = append(errs, fmt.Errorf("read masked purges: %w", err))
 	}
-	if err := j.maskPass(ctx, now, open, masked); err != nil {
+	if err := j.maskPass(ctx, now, open, masked, stuck); err != nil {
 		errs = append(errs, err)
 	}
 	if err := j.donePass(ctx, now, masked); err != nil {
@@ -96,7 +131,11 @@ func (j *Janitor) Night(ctx context.Context) error {
 	if _, err := j.st.DeleteDone(ctx, now.Add(-keepDone)); err != nil {
 		errs = append(errs, fmt.Errorf("delete done purges: %w", err))
 	}
-	j.backlog(ctx, now)
+	// Under a context of its own: the window can end inside one of the waits above, and the night that did not finish is the one that
+	// has to say a purge is late.
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backlogRead)
+	defer cancel()
+	j.backlog(bctx, now)
 	return errors.Join(errs...)
 }
 
@@ -184,24 +223,39 @@ func (m *accessMemo) at(now time.Time) reader.Access {
 	return a
 }
 
-// planRetention fills the tables of a retention purge: for each table the start of the partition that holds the reader's floor, and
-// only when that start moved since the last pass, so a tenant's rows leave a partition once (7.3). A tenant that is gone has no
-// retention to read: its purge runs once at the floor it stored.
+// floorWritten says whether a floor of the account that the table honours was written at or after since. A change of the retention
+// writes one, so a false answer means that what the reader hid of the table then follows from what is read now.
+func (m *accessMemo) floorWritten(t reader.Table, since time.Time) bool {
+	for _, f := range m.a.Floors {
+		if f.EndpointID == uuid.Nil && (f.Scope == store.FloorScopeAll || t == reader.TableRaw) && !f.SetAt.Before(since) {
+			return true
+		}
+	}
+	return false
+}
+
+// planRetention fills the tables of a retention purge: for each table the bound of reader.Access.RemovalBound, and only when it moved
+// since the last pass, so a tenant's rows leave a partition once (7.3) and a stored floor is removed up to once. A tenant that is gone
+// has no retention to read: its purge runs once at the floor it stored, which no longer moves.
 func (j *Janitor) planRetention(pl *plan, m *accessMemo, now time.Time) {
 	if !m.found {
 		pl.gone = true
 		for _, t := range reader.Tables(pl.p.Scope) {
 			pl.tables = append(pl.tables, t)
-			pl.bounds[t] = reader.PartitionStart(t, reader.Floor(t, pl.p.BeforeTS))
+			pl.bounds[t] = reader.Floor(t, pl.p.BeforeTS)
 		}
 		pl.floor = pl.p.BeforeTS
 		return
 	}
 	cur := m.at(now)
 	for _, t := range reader.Tables(pl.p.Scope) {
-		b := reader.PartitionStart(t, cur.AccountFloor(t))
-		if !pl.p.AppliedTS.IsZero() {
-			if prev := reader.PartitionStart(t, m.at(pl.p.AppliedTS).AccountFloor(t)); !b.After(prev) {
+		b, _ := cur.RemovalBound(t)
+		// What the last pass removed is worked out from the floors of tonight, which is right only when none was written since: a floor
+		// written after the pass (an increase of retention keeps the decrease's time) was never removed up to. The margin is the settle
+		// time of a Clear, for a row the hub judged just before the write, and for the clocks of the database, which stamps set_at, and
+		// of the application, which stamps applied_ts.
+		if !pl.p.AppliedTS.IsZero() && !m.floorWritten(t, pl.p.AppliedTS.Add(-clearSettle)) {
+			if prev, _ := m.at(pl.p.AppliedTS).RemovalBound(t); !b.After(prev) {
 				continue
 			}
 		}
@@ -216,7 +270,7 @@ func (j *Janitor) planRetention(pl *plan, m *accessMemo, now time.Time) {
 }
 
 // run issues the DELETEs, a table at a time, and returns the purges that had a table fail.
-func (j *Janitor) run(ctx context.Context, plans []plan, errs *[]error) map[uuid.UUID]bool {
+func (j *Janitor) run(ctx context.Context, plans []plan, stuck givenUp, errs *[]error) map[uuid.UUID]bool {
 	failed := map[uuid.UUID]bool{}
 	for _, t := range reader.Tables(store.FloorScopeAll) {
 		var conds []cond
@@ -233,6 +287,14 @@ func (j *Janitor) run(ctx context.Context, plans []plan, errs *[]error) map[uuid
 				*errs = append(*errs, fmt.Errorf("delete from %s: %w", t, err))
 				for _, c := range batch {
 					failed[c.purge] = true
+				}
+				j.giveUp(stuck, t, err)
+				if stuck[t] {
+					// The rest of the table's purges wait for the next night: each batch would wait as long again.
+					for _, c := range conds {
+						failed[c.purge] = true
+					}
+					conds = nil
 				}
 			}
 		}
@@ -251,6 +313,9 @@ func (j *Janitor) run(ctx context.Context, plans []plan, errs *[]error) map[uuid
 // errMutationFailing is a mutation of the table that the server keeps failing; waiting for it would be waiting for ever.
 var errMutationFailing = errors.New("a mutation of the table is failing")
 
+// errMutationStuck is a mutation of the table that is not done after stuckAfter and gives no reason.
+var errMutationStuck = errors.New("a mutation of the table does not end")
+
 // deleteBatch issues one lightweight DELETE for up to 100 conditions and waits for its mutation. One mutation runs on a table at a
 // time: it waits for the table to be free first, and a mutation that is failing there is an error and not a wait (7.3).
 func (j *Janitor) deleteBatch(ctx context.Context, t reader.Table, conds []cond) error {
@@ -264,8 +329,10 @@ func (j *Janitor) deleteBatch(ctx context.Context, t reader.Table, conds []cond)
 	return j.waitFree(ctx, t)
 }
 
-// waitFree polls system.mutations until the table has none running.
+// waitFree polls system.mutations until the table has none running, for at most stuckAfter.
 func (j *Janitor) waitFree(ctx context.Context, t reader.Table) error {
+	limit := time.NewTimer(j.stuckAfter)
+	defer limit.Stop()
 	for {
 		pending, failing, err := j.ch.Mutations(ctx, string(t))
 		if err != nil {
@@ -280,6 +347,8 @@ func (j *Janitor) waitFree(ctx context.Context, t reader.Table) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-limit.C:
+			return errMutationStuck
 		case <-time.After(j.poll):
 		}
 	}

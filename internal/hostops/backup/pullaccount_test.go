@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 )
 
 type accountRun struct {
@@ -51,6 +53,17 @@ func TestPullAccountRunsTheVerbAndWantsAGroup(t *testing.T) {
 
 // A restore asks with the verb that changes nothing, and believes its answer no more than the other's.
 //
+// Only exit 3 of pull-gid says that there is no account. Mutation: another failure is taken for it, and `backup init` then runs pull-account on
+// an account that is there; or exit 3 is not, and a new server never gets one.
+func TestPullGroupSaysThatThereIsNoAccount(t *testing.T) {
+	for code, want := range map[int]bool{3: true, 1: false, 2: false} {
+		r := &accountRun{err: &hostops.ExitError{Name: "sh", Code: code}}
+		if _, err := PullGroup(context.Background(), r, "/x.sh"); err == nil || errors.Is(err, ErrNoPullAccount) != want {
+			t.Errorf("exit %d: %v", code, err)
+		}
+	}
+}
+
 // Mutation: PullGroup running pull-account, which gives a disabled account its shell back.
 func TestPullGroupRunsTheVerbThatOnlyLooks(t *testing.T) {
 	r := &accountRun{out: "997\n"}

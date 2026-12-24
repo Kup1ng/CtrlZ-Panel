@@ -86,6 +86,7 @@ internal/hostops
 internal/hostops/adoptscript
 internal/hostops/backup
 internal/hostops/catalog
+internal/hostops/mounts
 internal/hostops/pull
 internal/hostops/restore
 internal/hostops/restore/facts

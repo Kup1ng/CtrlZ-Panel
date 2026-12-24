@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -68,9 +69,16 @@ func TestRotateSignChainsTheNewKeyUnderTheOldOne(t *testing.T) {
 
 func TestRotateSignNeedsAChainAndDropsAStalePendingKey(t *testing.T) {
 	r := secretsRig(t)
+	var noted int
+	r.env.Note = func(context.Context, string, map[string]string) error { noted++; return nil }
 	if _, err := r.env.RotateSign(testCtx()); err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Fatalf("an empty catalog: %v", err)
 	}
+	// Mutation: the audit note is written before the refusal.
+	if noted != 0 {
+		t.Fatalf("a refused rotation wrote %d audit notes", noted)
+	}
+	r.env.Note = nil
 	if _, err := r.env.SecretsRun(testCtx(), false); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 "use client";
 
 import type {DomainSettings} from "@ctrlz/api-client/admin/hooks/domain.ts";
+import {useWebauthn} from "@ctrlz/api-client/admin/hooks/settings.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -10,20 +11,25 @@ import {useTranslations} from "next-intl";
 import {Tech} from "../../data/Tech.tsx";
 import {Facts, NotReported} from "../nodes/NodeCard.tsx";
 import {PlainCopyButton} from "../nodes/PlainCopyButton.tsx";
-import {transitionRunning} from "./domainParts.ts";
+import {passkeyLeftBehind, transitionRunning} from "./domainParts.ts";
 
 // T-344, p4-nodes 10.4. What the domain is now and whether it is in force. The zone, the panel host and the admin host are what the panel
 // asks for; the web tier and Caddy change only when the apply step is run on the server (`apply_pending` says it has not been, and the old
 // hosts serve until then). The step is one command, and it is shown with a copy button: it holds no secret, so the plain copy is the one
 // used. While a transition runs, the nodes serve both zones and the page says until when.
 
-/** The one host step of 10.4, run from the deploy folder on the server that runs the compose project. */
-export const APPLY_COMMAND = "scripts/domain-apply.sh";
+/**
+ * The one host step of 10.4, on the server that runs the compose project. A release is unpacked without the execute bit, so `sh` runs the
+ * script, and the path is absolute so that the line works from any folder (p6-ops 9.5).
+ */
+export const APPLY_COMMAND = "sudo sh /opt/ctrlz/current/scripts/domain-apply.sh";
 
 export function DomainStatus({settings}: {settings: DomainSettings}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const running = transitionRunning(settings);
+  // The move is made from this page, so it is said here and not only on the Settings card. A read that fails says nothing.
+  const passkey = useWebauthn().data;
   const hostRow = (requested: string | undefined, applied: string | undefined) => {
     if (!requested && !applied) return <NotReported text={t("domain.status.notSet")} />;
     return (
@@ -90,6 +96,17 @@ export function DomainStatus({settings}: {settings: DomainSettings}) {
           </div>
           <span className="text-muted text-xs">{t("domain.apply.command.again")}</span>
         </div>
+
+        {passkeyLeftBehind(passkey, settings.panel_host) ? (
+          <Alert status="warning" data-testid="domain-passkey-uncovered">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>
+                {t.rich("domain.status.passkeyUncovered", {host: settings.panel_host ?? "", rp: passkey?.rp_id ?? "", tech: (chunks) => <Tech>{chunks}</Tech>})}
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
 
         <p className="text-muted flex items-start gap-2 text-sm">
           <Icon name="info" className="mt-0.5 size-4 shrink-0" />

@@ -558,6 +558,11 @@ var netCutAllowed = map[string]string{
 	"internal/vmlab/l13tool/packet.go#pseudoHeader":        "puts the four bytes of both addresses into the checksum pseudo-header of a packet the lab builds; keys no bucket and keeps nothing",
 	"internal/vmlab/l13tool/packet.go#ipv4Packet":          "writes both addresses into the IPv4 header of a packet the lab builds, one that claims another lab machine's address; keys no bucket and keeps nothing",
 	"internal/vmlab/l13tool/raw_linux.go#(rawSocket).send": "hands the destination, a lab machine, to the raw socket of the lab's host; keys no bucket and keeps nothing",
+	// The authority of the lab's scenario faults (p6-ops 11.6.1): the addresses are those of the root servers, from the node's own hints.
+	"internal/vmlab/faulttool/authority.go#readHints":             "collects the root servers' addresses out of the node's root hints; public addresses of no client, and no bucket",
+	"internal/vmlab/faulttool/authority.go#(rootHints).addresses": "prints those addresses for the lab's client machine to take; no client's, no bucket",
+	"internal/vmlab/faulttool/secrecy.go#newDeadZone":             "counts up from --dead-base to the addresses the dead zone's servers listen on: the lab's own, no client's, no bucket",
+	"internal/vmlab/faulttool/authority.go#(authority).serve":     "names its own listening socket to bind TCP beside UDP; no peer and no bucket",
 
 	// adopt check (p7-panel-convert). A blank line above, so that these keys realign nothing.
 	"internal/hostops/adoptcheck.go#(adoptRun).archive":          "hands the reader of the release archive the sinks of its files (buffers and a hash), which hold no address; the lint cannot resolve their types; it keys no bucket",

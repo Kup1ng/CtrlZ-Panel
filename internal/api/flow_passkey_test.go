@@ -14,9 +14,11 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
+// The RP ID and origin of the virtual authenticators are the rig's served host: the api takes the origin from the host it
+// serves and not from the stored column (T-105), and a browser would refuse an RP ID that does not cover it.
 const (
-	pkOrigin = "https://panel.localhost"
-	pkRP     = "panel.localhost"
+	pkOrigin = "https://" + host
+	pkRP     = host
 )
 
 type ceremonyBody struct {
@@ -90,7 +92,7 @@ func (f *frig) makeSession(tenant, user uuid.UUID) *client {
 }
 
 // TestPasskey covers section 7 (T-103, T-104, T-106) with a virtual authenticator
-// at panel.localhost.
+// on the rig's panel host.
 func TestPasskey(t *testing.T) {
 	f := newFrig(t, frigOpts{passkey: true})
 	A, B := f.env.A, f.env.B

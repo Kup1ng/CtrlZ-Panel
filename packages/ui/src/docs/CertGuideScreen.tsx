@@ -11,10 +11,38 @@ import {buttonVariants, Tabs} from "@heroui/react";
 import {useMessages, useTranslations} from "next-intl";
 import {useState} from "react";
 
+import {Tech} from "../data/Tech.tsx";
 import {PageHeader} from "../shell/PageHeader.tsx";
 
 export const CERT_SYSTEMS = ["windows", "android", "ios", "macos", "linux", "firefox"] as const;
 export type CertSystem = (typeof CERT_SYSTEMS)[number];
+
+// The commands a system needs beside its steps. They are the same in every language, and they stand in left-to-right blocks of their own: inside
+// a Persian sentence the direction of the text would reorder their flags. The steps name them by their order.
+//
+// Chrome and Chromium on Linux read an NSS database of the user. Since version 146 a new one is made under .local/share, and an older one at
+// .pki/nssdb stays in use, so the command takes that one when it is there. `-a` reads the text form, the file named here.
+// An entry of the same name goes first: a new root (another block_root_key, or another account) has another subject, NSS keeps one subject
+// under a name, and the root being replaced must not stay trusted. With no old entry the delete fails quietly.
+const NSS_DB = 'D="$HOME/.pki/nssdb"; [ -d "$D" ] || D="$HOME/.local/share/pki/nssdb"; certutil -d "sql:$D"';
+export const CERT_COMMANDS: Partial<Record<CertSystem, {steps: readonly string[]; remove: readonly string[]}>> = {
+  linux: {
+    steps: ["sudo apt install libnss3-tools", "sudo dnf install nss-tools", `${NSS_DB} -D -n ctrlz-block 2>/dev/null; certutil -d "sql:$D" -A -a -t C,, -n ctrlz-block -i ctrlz-block-root.pem`],
+    remove: [`${NSS_DB} -D -n ctrlz-block`],
+  },
+};
+
+function Commands({id, commands}: {id: string; commands: readonly string[]}) {
+  return (
+    <ul className="flex flex-col gap-1.5" data-testid={id}>
+      {commands.map((command) => (
+        <li key={command}>
+          <Tech className="bg-default block max-w-full select-all rounded-(--radius-box) px-2 py-1.5 text-xs [overflow-wrap:anywhere]">{command}</Tech>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function CertGuideScreen() {
   const t = useTranslations("rules");
@@ -50,12 +78,14 @@ export function CertGuideScreen() {
                       <li key={key}>{text}</li>
                     ))}
                   </ol>
+                  {CERT_COMMANDS[id] ? <Commands id={`cert-guide-commands-${id}`} commands={CERT_COMMANDS[id].steps} /> : null}
                 </section>
                 <section aria-labelledby={`cert-${id}-remove`} className="flex flex-col gap-1">
                   <h2 id={`cert-${id}-remove`} className="text-foreground text-sm font-medium">
                     {t("certGuide.removeTitle")}
                   </h2>
                   <p className="text-muted text-sm">{t(`certGuide.os.${id}.remove`)}</p>
+                  {CERT_COMMANDS[id] ? <Commands id={`cert-guide-remove-commands-${id}`} commands={CERT_COMMANDS[id].remove} /> : null}
                 </section>
                 <section aria-labelledby={`cert-${id}-ignore`} className="flex flex-col gap-1">
                   <h2 id={`cert-${id}-ignore`} className="text-foreground text-sm font-medium">

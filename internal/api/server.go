@@ -271,7 +271,7 @@ func build(d Deps, health httpx.Health) (http.Handler, *Server, error) {
 			DB: d.Store, Auth: auth, OTP: otpSvc, Sessions: d.Sessions, Tickets: tickets, Markers: markers, Config: cfg.Get, Now: d.Now,
 		},
 		phoneChange: &phonechange.Service{DB: d.Store, OTP: otpSvc, Markers: markers, Sessions: d.Sessions, Config: cfg.Get, Now: d.Now},
-		passkeys:    passkey.NewProvider(cfg.Get),
+		passkeys:    passkey.NewProvider(ceremonyConfig(cfg, d.PanelHost)),
 		stepOps:     ops,
 	}
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/passkey"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -159,13 +160,16 @@ func (s *Server) PutRegistration(ctx context.Context, req gen.PutRegistrationReq
 // ---------------------------------------------------------------------------
 // Passkey configuration (spec 7.2, 7.4)
 
-func webauthnConfig(c store.WebauthnConfig) gen.WebauthnConfig {
-	out := gen.WebauthnConfig{AllowedOrigins: c.AllowedOrigins, Enabled: c.Enabled}
-	if out.AllowedOrigins == nil {
-		out.AllowedOrigins = []string{}
-	}
+// webauthnConfig is the settings card's view. allowed_origins is what a ceremony accepts now, worked out from the served host
+// as the api does (passkey.Origin), not the stored column, which keeps the host of the last save. It is empty while the RP ID
+// does not cover that host: then no passkey works however the switch stands, and the card says so (T-105).
+func webauthnConfig(c store.WebauthnConfig, host string) gen.WebauthnConfig {
+	out := gen.WebauthnConfig{AllowedOrigins: []string{}, Enabled: c.Enabled}
 	if c.RPID != "" {
 		out.RpId = ptr(c.RPID)
+		if passkey.Covers(c.RPID, host) {
+			out.AllowedOrigins = []string{passkey.Origin(host)}
+		}
 	}
 	return out
 }
@@ -184,7 +188,7 @@ func checkRPID(rp, host string) *httpx.Error {
 	switch {
 	case len(rp) == 0 || len(rp) > 253 || !hostnameRE.MatchString(rp):
 		return errValidation("rp_id", "invalid")
-	case rp != host && !strings.HasSuffix(host, "."+rp):
+	case !passkey.Covers(rp, host):
 		return errValidation("rp_id", "not_panel_host")
 	}
 	if suffix, _ := publicsuffix.PublicSuffix(rp); suffix == rp {
@@ -196,14 +200,18 @@ func checkRPID(rp, host string) *httpx.Error {
 // GetWebauthn is GET /settings/webauthn.
 func (s *Server) GetWebauthn(ctx context.Context, _ gen.GetWebauthnRequestObject) (gen.GetWebauthnResponseObject, error) {
 	var c store.WebauthnConfig
+	var host string
 	err := s.readGlobal(ctx, func(g store.GlobalTx) (err error) {
-		c, err = g.WebauthnConfigGet()
+		if c, err = g.WebauthnConfigGet(); err != nil {
+			return err
+		}
+		host, err = s.panelHost(g)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetWebauthn200JSONResponse(webauthnConfig(c)), nil
+	return gen.GetWebauthn200JSONResponse(webauthnConfig(c, host)), nil
 }
 
 // GetWebauthnImpact is GET /settings/webauthn/impact (spec 7.4 step 1).
@@ -225,7 +233,8 @@ func (s *Server) GetWebauthnImpact(ctx context.Context, req gen.GetWebauthnImpac
 
 // PutWebauthn is PUT /settings/webauthn (spec 7.2, 7.4 step 2). The body carries
 // no origins: the server writes https://<effective panel host>, so a caller
-// cannot widen the origin check.
+// cannot widen the origin check. The stored value is a record of the save; ceremonies work the origin out again from the
+// served host (passkey.Origin), so it cannot go stale under them.
 func (s *Server) PutWebauthn(ctx context.Context, req gen.PutWebauthnRequestObject) (gen.PutWebauthnResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()
@@ -237,8 +246,9 @@ func (s *Server) PutWebauthn(ctx context.Context, req gen.PutWebauthnRequestObje
 	rp := strings.ToLower(strings.TrimSpace(req.Body.RpId))
 	enabled := req.Body.Enabled
 	var out store.WebauthnConfig
-	err = s.global(ctx, func(g store.GlobalTx) error {
-		host, err := s.panelHost(g)
+	var host string
+	err = s.global(ctx, func(g store.GlobalTx) (err error) {
+		host, err = s.panelHost(g)
 		if err != nil {
 			return err
 		}
@@ -279,7 +289,7 @@ func (s *Server) PutWebauthn(ctx context.Context, req gen.PutWebauthnRequestObje
 		if err != nil {
 			return err
 		}
-		out = store.WebauthnConfig{RPID: rp, AllowedOrigins: []string{"https://" + host}, Enabled: enabled}
+		out = store.WebauthnConfig{RPID: rp, AllowedOrigins: []string{passkey.Origin(host)}, Enabled: enabled}
 		if err := g.WebauthnConfigSet(out); err != nil {
 			return err
 		}
@@ -303,23 +313,29 @@ func (s *Server) PutWebauthn(ctx context.Context, req gen.PutWebauthnRequestObje
 	if err != nil {
 		return nil, err
 	}
-	return gen.PutWebauthn200JSONResponse(webauthnConfig(out)), nil
+	return gen.PutWebauthn200JSONResponse(webauthnConfig(out, host)), nil
 }
 
-// requirePublicPanelCert is the production guard of Passkey (p4-nodes 10.5, AUTH 7.2): enabled=true is accepted when no domain
-// change waits to be applied and the panel certificate in force is an active uploaded row whose chain verified to the public
-// roots and covers the host the panel is served on, else cert_not_public. "Nothing waits" is domainView's apply_pending, which
-// already says that the row the choice rule picks now (it re-checks chain, names, dates and roots on each call) is the row the
-// last apply served and that no requested host differs from the served one. What is left to test is that an apply happened at
-// all: a panel with no applied host or no applied certificate is served by the private CA of a first install, and a Passkey
-// bound to its name would not survive the move to the real domain.
+// requirePublicPanelCert is the production guard of Passkey (p4-nodes 10.5, AUTH 7.2): enabled=true is accepted when an apply
+// run has installed a panel certificate row, uploaded or issued (both were verified to the public roots), and no domain or
+// certificate change waits for the next run, else cert_not_public.
+//
+// "Nothing waits" is domainView's apply_pending, and it carries the rest of the rule: the row the choice rule picks now for the
+// panel host (it re-checks chain, names, dates and roots on each call) is the row the last apply installed, and no requested
+// host differs from the served one, so the installed row covers the served host. That host is the applied one, else
+// CTRLZ_PANEL_HOST (servedHost). A server whose host came from `ctrlz install` keeps no applied host, because domain-apply
+// records none for a host nobody requested, and it serves a public certificate all the same.
+//
+// What is left to test is that a row was installed at all. With none the panel is served by the private CA of a first install,
+// or by a pair another tool put there which the panel cannot judge, and a passkey bound to that name may not survive the move
+// to the real domain.
 func (s *Server) requirePublicPanelCert(g store.GlobalTx) error {
 	refused := httpx.New(http.StatusUnprocessableEntity, httpx.CodeCertNotPublic).WithFields(httpx.FieldError{Name: "enabled", Code: "refused"})
 	d, err := g.DomainGet()
 	if err != nil {
 		return err
 	}
-	if d.AppliedPanelHost == "" || d.AppliedPanelCertID == nil {
+	if d.AppliedPanelCertID == nil {
 		return refused
 	}
 	v, err := s.domainView(g, d, s.now())

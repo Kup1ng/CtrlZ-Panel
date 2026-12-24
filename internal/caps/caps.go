@@ -546,6 +546,8 @@ func Bounds() []Bound {
 		{"maxRotateArgs", "Endpoint ids on one command line of `ctrlz rotate-endpoint` that the host tool sends (internal/hostops/restore host_audit.go), cut on the list in hand so the line stays short; nothing shared that racing actors could spend"},
 		{"maxRotate", "Endpoint ids one `ctrlz rotate-endpoint` call accepts (internal/admincli rotateendpoint.go), checked on the arguments in hand; nothing shared that racing actors could spend"},
 		{"maxHeads", "newest head lines of the catalog that check 5 of a rehearsal lists in one scratch statement (internal/hostops/restore/rehearse rig.go), cut on the list in hand; a read of a scratch database, nothing shared that racing actors could spend"},
+		{"maxPlan", "size of the plan the lab's client tool reads from its own standard input (internal/vmlab/faulttool main.go), a test tool in no release"},
+		{"maxNameText", "characters of one name in a filter or a search of the statistics and the log (internal/analytics filters.go), checked on the value in hand; nothing shared that racing actors could spend"},
 		{"maxRestartFirst", "the highest first sequence a restarted log may start at (internal/compiler restart.go), a bound on the head floor in hand so the log has room above it; a number checked on one restart pass, nothing shared that racing actors could spend"},
 	}
 }

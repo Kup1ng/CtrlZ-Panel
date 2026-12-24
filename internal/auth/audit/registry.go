@@ -56,7 +56,7 @@ func AdminEvents() []AdminEvent {
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
 		ClaimSuspend{}, ClaimLift{}, ClaimAdminAdd{}, ClaimAdminDelete{},
 
-		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
+		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{}, HubIdentityRotated{},
 		TenantRestore{}, SystemRestore{}, UserPhoneSettled{},
 		ReleaseUpgraded{}, ReleaseRolledBack{}, OSUpgraded{},
 		UserPhoneChangeRequest{}, UserPhoneChangeCancel{},

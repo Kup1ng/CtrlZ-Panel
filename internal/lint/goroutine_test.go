@@ -51,8 +51,16 @@ var goroutineTopLevel = map[string]topLoop{
 	"internal/app/http.go#serviceHandler": {1, "the admin role's session sweep, a loop of fixed store statements in a process that serves one operator: kept after a panic it would end for good while the process looks healthy, so it crashes and Compose restarts it"},
 	"internal/mutant/run.go#Run":          {1, "the mutant runner is a test tool and never ships in a service"},
 	// The traffic tool of the VM lab (SC 8a.11 L13), a `package main` that no release holds.
-	"internal/vmlab/l13tool/load.go#spawn":        {1, "the lab tool's queries: a panic ends the tool and fails the lab step, where a kept one would lose result rows without a word; it never ships in a service"},
-	"internal/vmlab/l13tool/load.go#newUDPClient": {1, "the reader of one test source's socket in the lab tool, which never ships in a service; a panic of it must end the run"},
+	"internal/vmlab/l13tool/load.go#spawn":                    {1, "the lab tool's queries: a panic ends the tool and fails the lab step, where a kept one would lose result rows without a word; it never ships in a service"},
+	"internal/vmlab/l13tool/load.go#newUDPClient":             {1, "the reader of one test source's socket in the lab tool, which never ships in a service; a panic of it must end the run"},
+	"internal/vmlab/faulttool/authority.go#(authority).serve": {1, "the lab's DNS servers, one a socket: a panic ends the tool, and the run is red for the answers it no longer gives"},
+	"internal/vmlab/faulttool/clients.go#(asker).loop":        {1, "the lab tool's streams: a panic ends the tool, where a kept one would lose the rows of a listener without a word"},
+	"internal/vmlab/faulttool/relay.go#(relay).pipe":          {1, "the lab relay's reader of one direction: a panic ends the tool, and the scenario is red for the path it no longer passes"},
+	"internal/vmlab/faulttool/relay.go#(relay).serve":         {3, "the lab relay's connections and their two directions: a panic ends the tool, and the run is red"},
+	"internal/vmlab/faulttool/relay.go#cmdRelay":              {1, "the lab relay's reader of its mode: a panic ends the tool, where a kept one would leave the last mode in force unseen"},
+	"internal/vmlab/faulttool/secrecy.go#burst":               {1, "one sender of the lab's burst for each source: a panic ends the tool, and the burst's counts are never read"},
+	"internal/vmlab/faulttool/secrecy.go#burstFrom":           {1, "the reader of one sender's answers in the lab's burst: a panic ends the tool"},
+	"internal/vmlab/faulttool/secrecy.go#serveExit":           {2, "the lab's exit server, which closes its listener and serves each connection: a panic ends the tool, and the run is red"},
 }
 
 // callbackSync lists the callees outside the module that are handed a function of no arguments and

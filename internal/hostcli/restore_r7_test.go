@@ -399,13 +399,15 @@ func TestARestoreUnderAnOlderReleaseTellsOfACutClickHouseMigration(t *testing.T)
 	}
 }
 
-// TestTheSummaryOfAnAnchoredRunNamesNoCommandThatCannotReplaceTheKey (C1R-R2-5): `backup init` makes a fresh repository and `rotate backup-sign` introduces a key by a
-// line the old key signs, so neither shuts a thief out of the chain; the summary must say that the replacement is not built.
+// TestTheSummaryOfAnAnchoredRunNamesNoCommandThatCannotReplaceTheKey (C1R-R2-5): `rotate backup-sign` introduces a key by a line the old key signs and a plain
+// `backup init` refuses a repository with a chain, so neither shuts a thief out. The summary names the one command that does, `backup init --new` with the
+// owner's verify key, and says that the rotation does not.
 func TestTheSummaryOfAnAnchoredRunNamesNoCommandThatCannotReplaceTheKey(t *testing.T) {
 	var out bytes.Buffer
 	printRestoreSummary(Env{Stdout: &out}, restore.State{Last: "2:" + strings.Repeat("a", 64)})
 	s := out.String()
-	if !strings.Contains(s, "is not built") || strings.Contains(s, "ctrlz-host backup init") || strings.Contains(s, "ctrlz-host rotate backup-sign") {
+	if !strings.Contains(s, "`rotate backup-sign` does not shut it out") || !strings.Contains(s, "`ctrlz backup init --new --verify-key FILE`") ||
+		strings.Contains(s, "`ctrlz backup init`") || strings.Contains(s, "is not built") {
 		t.Fatalf("summary: %s", s)
 	}
 }

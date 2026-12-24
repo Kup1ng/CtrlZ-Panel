@@ -14,9 +14,9 @@ import (
 
 // ---- steps ----------------------------------------------------------------------------------------------------------
 
-// judgeSteps requires every step of 11.6 once, ok, in the order of the script, and the run inside its budget of four
-// hours. A step that the script skipped is a failure here: the harness never turns a part it could not run into a green.
-func judgeSteps(steps []stepRow, budgetSeconds int64) []string {
+// judgeSteps requires every step of the scenario once, ok, in the order of the script, and the run inside the scenario's
+// budget. A step that the script skipped is a failure here: the harness never turns a part it could not run into a green.
+func judgeSteps(steps []stepRow, order []string, budgetSeconds int64) []string {
 	var p problems
 	pos := map[string]int{}
 	for i, s := range steps {
@@ -32,7 +32,7 @@ func judgeSteps(steps []stepRow, budgetSeconds int64) []string {
 		}
 	}
 	last := -1
-	for _, name := range stepOrder {
+	for _, name := range order {
 		i, ok := pos[name]
 		if !ok {
 			p.add("steps", "the step %s was never run", name)
@@ -85,7 +85,7 @@ func parseAllow(text string) ([]egressRule, []string) {
 		port, err := strconv.Atoi(r[2])
 		a, aerr := netip.ParseAddr(r[3])
 		switch {
-		case role != "node1" && role != "node2":
+		case !isNodeRole(role):
 			p.add("allow", "a destination is allowed for %q, and only a node may have one", role)
 		case proto != "tcp" && proto != "udp":
 			p.add("allow", "protocol %q is not tcp or udp", proto)
@@ -136,7 +136,7 @@ func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRu
 			p.add("egress", "a packet from %s, which is no machine of the lab, left: %s", d.Src, d)
 			continue
 		}
-		if (role == roleNode1 || role == roleNode2) && nodeMayReach(role, d, rootSet, allow) {
+		if isNodeRole(role) && nodeMayReach(role, d, rootSet, allow) {
 			continue
 		}
 		p.add("egress", "the %s sent a packet outside the table of 11.5: %s", role, d)
@@ -899,6 +899,27 @@ func allowedAlertKind(kind string) bool {
 		}
 	}
 	return kind == "caa_missing" || kind == "backup_no_offsite"
+}
+
+// judgeBaseAlerts is judgeAlerts for the scenario `base`. No node there has a path to an authority: the resolve check of a node
+// asks random names under com, net and org (SC 11), so every node reports no healthy path all the time, and the hub rightly holds
+// node_cannot_resolve open for it (8a.4 Admin, one row for each node). It is wanted for every node: a missing one means the
+// check is dead. A scenario with the lab's authority accepts none outside the cases that cause it.
+func judgeBaseAlerts(rows [][]string, nodes int) []string {
+	var rest [][]string
+	got := "0"
+	for _, r := range rows {
+		if len(r) == 2 && r[0] == "node_cannot_resolve" {
+			got = r[1]
+			continue
+		}
+		rest = append(rest, r)
+	}
+	p := problems(judgeAlerts(rest))
+	if got != strconv.Itoa(nodes) {
+		p.add("alerts", "%s alert(s) of the kind node_cannot_resolve are open, want one for each of the %d nodes: none has a path to an authority", got, nodes)
+	}
+	return p
 }
 
 // judgeAlerts reads alerts.tsv (kind, count of the alerts open at the end of the soak).

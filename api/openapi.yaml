@@ -3600,7 +3600,7 @@ paths:
       summary: One page of the Activity Log, newest first
       description: |
         Rows of the raw log in the order `ts` then `row_id` descending. The range must start inside the raw retention. Each log filter takes
-        up to 20 values (repeat the parameter). `q` is 1 to 253 characters in the form of the normalised name: a substring, a suffix when it
+        up to 20 values (repeat the parameter). `q` is 1 to 1024 characters in the form of the normalised name: a substring, a suffix when it
         starts with a dot, the exact name in quotes. A cursor that does not decode is `bad_request`. A name in a query string is never
         logged. Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`.
       x-ctrlz-auth: session
@@ -4168,7 +4168,7 @@ components:
       in: query
       required: false
       description: A normalised name, exactly. A name in a query string is never logged.
-      schema: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9_.\\-]{1,253}$', x-ctrlz-rowref: false}
+      schema: {type: string, minLength: 1, maxLength: 1024, pattern: '^[a-z0-9_.\\-]+$', x-ctrlz-rowref: false}
     AnSourceCountry:
       name: source_country
       in: query
@@ -4271,8 +4271,8 @@ components:
       name: q
       in: query
       required: false
-      description: 1 to 253 characters in the form of the normalised name. A name in a query string is never logged.
-      schema: {type: string, maxLength: 253, pattern: *pasted, x-ctrlz-rowref: false}
+      description: 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.
+      schema: {type: string, maxLength: 1024, pattern: *pasted, x-ctrlz-rowref: false}
     LastEventId:
       name: Last-Event-ID
       in: header

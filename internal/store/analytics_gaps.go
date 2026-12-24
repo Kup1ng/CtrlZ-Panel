@@ -8,7 +8,8 @@ import (
 
 // The node_revoked job's delete of analytics_gaps (p5-analytics 11.5 item 5). The table is global and a row names a node and a
 // five-minute bucket, so what a revoked node reported as lost would otherwise mark every tenant's Statistics as partial until the
-// bucket left the 35 days the reader looks back over.
+// bucket left the 35 days the reader looks back over. The marks a restore writes for the hours its ClickHouse set lacks carry the nil
+// uuid (hostops/restore/chgap.go), so neither this delete nor the sweep of revoked nodes takes them; the 400-day sweep does.
 
 const qNodeGapsDelete = `DELETE FROM ctrlz.analytics_gaps WHERE (node_id, bucket) IN (SELECT node_id, bucket FROM ctrlz.analytics_gaps WHERE node_id = ANY($1::uuid[]) LIMIT $2) AND node_id = ANY($1::uuid[])`
 

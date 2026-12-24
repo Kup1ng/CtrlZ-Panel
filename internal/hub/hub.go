@@ -152,6 +152,9 @@ type Deps struct {
 	ZoneKeyPEM   secret.Bytes
 	// HubHost is CTRLZ_HUB_HOST: the names and addresses of the hub leaf, comma separated.
 	HubHost string
+	// PanelHost and AdminHost are CTRLZ_PANEL_HOST and CTRLZ_ADMIN_HOST without a port. The hub serves neither; it names them to the nodes and
+	// keeps every block page intermediate from signing for them (hubctl.ConfigBuilder.WebHosts).
+	PanelHost, AdminHost string
 	// PublicDir is the volume hub_tls.spki is written to; empty writes nothing (tests).
 	PublicDir string
 	// NTSDir is the directory the panel host's chrony reads its NTS leaf from (/etc/chrony/ctrlz-nts on the panel host, p6-ops 3.3; 7.10); empty writes nothing. The host's start

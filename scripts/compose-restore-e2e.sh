@@ -3,7 +3,8 @@
 # ClickHouse runs, `restore rehearse --here` with all ten checks ok, and `restore full --to`, with the rows and facts checked
 # afterwards. It then damages the database and takes the documented way back (content/*/tech/restore.mdx): the end of the WAL,
 # then the time. Last it plays a new server that has nothing of the old one but a copy of the repository, and takes the same way
-# there. The fake runners of the Go tests cannot prove what this does: the verbs of host-backup.sh and
+# there, once as the restore guide says and once as the compromise guide says for a stolen server (--last), and ends by starting
+# the repository again with `backup init --new` and restoring from the new one. The fake runners of the Go tests cannot prove what this does: the verbs of host-backup.sh and
 # host-rehearsal.sh, a recovery PostgreSQL that starts, the WAL feeder through its bind mount, the promotion at a point in time,
 # the replay of the facts and the end test of the stack.
 #
@@ -54,6 +55,7 @@ cleanup() {
     dc ps -a 2>&1 | mask >&2 || true
     dc logs --no-color --tail 40 api admin worker hub postgres 2>&1 | mask >&2 || true
   fi
+  umount /var/backups/ctrlz/repo >/dev/null 2>&1 || true
   if [ -e "$cur" ]; then
     docker rm -f ctrlz-restore ctrlz-scratch ctrlz-rehearsal >/dev/null 2>&1 || true
     dc down -v --remove-orphans >/dev/null 2>&1 || true
@@ -82,10 +84,13 @@ chmod -R go-w /opt/ctrlz
 ln -s "releases/$tag" "$cur"
 install -m 0755 "$bin/ctrlz-host" "$h"
 
-# The ports stay 80 and 443: the end test of a restore asks https on 127.0.0.1:443.
+# The ports stay 80 and 443: the end test of a restore asks https on 127.0.0.1:443. They are published on that address alone, because the
+# hosted runner has a process of its own (outbound-proxy) on 127.0.0.2:443 on some machines, and a bind of 0.0.0.0:443 is then refused.
 {
-  grep -v '^#' deploy/compose/.env.example | grep -v '^$' | grep -v '^CTRLZ_IMAGE\|^CTRLZ_SECRETS_DIR'
+  grep -v '^#' deploy/compose/.env.example | grep -v '^$' | grep -v '^CTRLZ_HTTP_PORT\|^CTRLZ_HTTPS_PORT\|^CTRLZ_IMAGE\|^CTRLZ_SECRETS_DIR'
   grep -v '^#' deploy/compose/profiles/small.env | grep -v '^$'
+  echo "CTRLZ_HTTP_PORT=127.0.0.1:80"
+  echo "CTRLZ_HTTPS_PORT=127.0.0.1:443"
   echo "CTRLZ_IMAGE=$image"
   echo "CTRLZ_WEB_PANEL_IMAGE=$bb"
   echo "CTRLZ_WEB_ADMIN_IMAGE=$bb"
@@ -97,8 +102,12 @@ install -d -m 0755 /srv/ctrlz
 for d in bundles catalog geoip inbox hostfw; do install -d -o 65532 -g 65532 "/srv/ctrlz/$d"; done
 CTRLZ_IMAGE="$image" sh "$cur/scripts/gen-secrets.sh" /srv/ctrlz/secrets >/dev/null || fail "gen-secrets failed"
 
+# Who holds the ports of the stack, in any TCP state. Run 51585181739 failed once because 443 was in use before Caddy asked for it, and
+# nothing in its log named the holder.
+port_holders() { ss -Htanp "( sport = :80 or sport = :443 or sport = :9443 )" 2>&1 | sed "s/^/restore-e2e: port in use: /" >&2; }
+port_holders
 echo "restore-e2e: starting the stack"
-sh "$cur/scripts/host-compose.sh" up 600 >"$work/up.log" 2>&1 || { tail -n 30 "$work/up.log" | mask >&2; fail "the stack did not come up"; }
+sh "$cur/scripts/host-compose.sh" up 600 >"$work/up.log" 2>&1 || { tail -n 30 "$work/up.log" | mask >&2; port_holders; fail "the stack did not come up"; }
 
 # The first admin, then data made through the APIs.
 install -d -m 0777 "$work/out"
@@ -241,15 +250,30 @@ echo "restore-e2e: a new server from a copy"
 "$h" backup run base
 archive
 cp -a /var/backups/ctrlz/repo "$work/offsite"
-docker rm -f ctrlz-restore ctrlz-scratch ctrlz-rehearsal >/dev/null 2>&1 || true
-dc down -v --remove-orphans >/dev/null
-rm -rf /var/backups/ctrlz /var/lib/ctrlz-ops /etc/ctrlz/backup /srv/ctrlz/secrets
-if docker volume ls -q | grep -q '^ctrlz_'; then fail "the new server still has a volume of the old one"; fi
-install -d -m 0700 /var/lib/ctrlz-ops
+# Nothing of the server is left but the release tree, compose.env and the trust directory.
+new_server() {
+  docker rm -f ctrlz-restore ctrlz-scratch ctrlz-rehearsal >/dev/null 2>&1 || true
+  dc down -v --remove-orphans >/dev/null
+  rm -rf /var/backups/ctrlz /var/lib/ctrlz-ops /etc/ctrlz/backup /srv/ctrlz/secrets
+  if docker volume ls -q | grep -q '^ctrlz_'; then fail "the new server still has a volume of the old one"; fi
+  install -d -m 0700 /var/lib/ctrlz-ops
+}
+# A new server's Caddy has a new local authority.
+new_ca() {
+  i=0
+  until dc cp caddy:/data/caddy/pki/authorities/local/root.crt "$work/ca.crt" >/dev/null 2>&1; do
+    i=$((i + 1)); [ "$i" -lt 60 ] || fail "Caddy's root certificate never appeared on the new server"; sleep 1
+  done
+}
+new_server
 # The two commands of the guide.
 mkdir -p -m 0750 /var/backups/ctrlz/repo
 cp -r --update=none "$work/offsite/." /var/backups/ctrlz/repo/
 restore_full new-end --verify-key "$work/verify.pub"
+# The secrets set went in, the hub's keys with it, so the restore says to make them again if the old server was stolen; a restore that
+# kept the live keys does not.
+grep -q 'ctrlz rotate hub-identity' "$work/new-end.log" || fail "the restore on a new server does not name ctrlz rotate hub-identity"
+if grep -q 'ctrlz rotate hub-identity' "$work/to-target.log"; then fail "a restore that kept the live keys asks for new hub keys"; fi
 first=$(new_timeline)
 has_history "$first" "the first restore on the new server"
 "$h" backup run wal
@@ -257,11 +281,7 @@ restore_full new-again --to "$target"
 second=$(new_timeline)
 [ "$second" -gt "$first" ] || fail "the second restore on the new server made timeline $second, and the first had made $first"
 has_history "$second" "the second restore on the new server"
-# The new server's Caddy has a new local authority.
-i=0
-until dc cp caddy:/data/caddy/pki/authorities/local/root.crt "$work/ca.crt" >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -lt 60 ] || fail "Caddy's root certificate never appeared on the new server"; sleep 1
-done
+new_ca
 want 0 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE id = '$damaged';")" "an endpoint made after the target, on the new server"
 check_rows
 # The WAL of the newest timeline is archived beside everything before it and the chain verifies: two histories under one timeline number
@@ -272,4 +292,98 @@ archive
 # home is what is left of the old server, so this is the server whose repository was moved aside: the restores gave it back.
 runuser -u ctrlz-pull -- sh -c 'cat /var/backups/ctrlz/repo/catalog-*.jsonl >/dev/null' \
   || fail "the pull account cannot read the repository after the restores"
+
+# The compromise guide takes LINE:HASH of `--last` from the catalog text of the off-site copy, which has the form of this repository. Its two
+# commands, run here, must give the hash the tool knows the line by: a guide that hashed the newline too would be refused.
+n=$(cat /var/backups/ctrlz/repo/catalog-*.jsonl | tail -n 1 | sed 's/^{"n":\([0-9]*\),.*/\1/')
+line=$(cat /var/backups/ctrlz/repo/catalog-*.jsonl | grep "^{\"n\":$n,")
+anchor="$n:$(printf '%s' "$line" | sha256sum | cut -d' ' -f1)"
+"$h" backup verify --verify-key "$work/verify.pub" --last "$anchor" >"$work/verify-last.log" 2>&1 \
+  || { cat "$work/verify-last.log" >&2; fail "backup verify refuses the --last value made as the compromise guide says"; }
+
+# A stolen server (content/*/tech/compromise.mdx): a new server restores from the copy up to the last line the owner trusts, and
+# then to a time. The second restore cannot be given the copy again: the database records the first one, the copy has no line of
+# it, and the audit check of step 8 would stop the run after the data moved. So the guide adds the copy's backups to the server's
+# repository, removes what only lines after --last name, and runs without --repo. The commands below are the guide's.
+echo "restore-e2e: a stolen server, restored up to a trusted line"
+n=$(cat /var/backups/ctrlz/repo/catalog-*.jsonl | tail -n 1 | sed 's/^{"n":\([0-9]*\),.*/\1/')
+line=$(cat /var/backups/ctrlz/repo/catalog-*.jsonl | grep "^{\"n\":$n,")
+anchor="$n:$(printf '%s' "$line" | sha256sum | cut -d' ' -f1)"
+api more --name stolen
+stolen=$(api id --name stolen)
+archive
+"$h" backup run base
+cp -a /var/backups/ctrlz/repo "$work/stolen-copy"
+new_server
+restore_full theft-end --repo "$work/stolen-copy" --last "$anchor" --verify-key "$work/verify.pub"
+want 0 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE id = '$stolen';")" "an endpoint made after --last"
+"$h" backup run wal
+"$h" backup run base
+# The guide stops the WAL and base timers around the copy and the removal. The installer, which lays the units, is not part of this run, so
+# there may be none to stop.
+systemctl stop ctrlz-backup-wal.timer ctrlz-backup-base.timer 2>/dev/null || true
+for d in base wal clickhouse secrets; do
+  if [ -d "$work/stolen-copy/$d" ]; then
+    mkdir -p "/var/backups/ctrlz/repo/$d"
+    cp -r --update=none "$work/stolen-copy/$d/." "/var/backups/ctrlz/repo/$d/"
+  fi
+done
+"$h" backup verify 2>&1 | sed -n 's/^problem: an object has no line: //p' | while read -r o; do rm -- "/var/backups/ctrlz/repo/$o"; done
+"$h" backup verify --all >"$work/verify-theft.log" 2>&1 \
+  || { cat "$work/verify-theft.log" >&2; fail "the repository does not verify once the copy's backups are in it"; }
+systemctl start ctrlz-backup-wal.timer ctrlz-backup-base.timer 2>/dev/null || true
+restore_full theft-again --to "$target"
+new_ca
+want 0 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE id = '$stolen';")" "an endpoint made after --last, after the second restore"
+check_rows
+second=$(new_timeline)
+archive
+
+# A repository that is a mount point cannot be renamed (the kernel answers EBUSY), so `init --new` refuses before it writes
+# anything. A bind mount of the same disk is the case that a comparison of device numbers would miss.
+echo "restore-e2e: backup init --new refuses a mount point"
+mount --bind /var/backups/ctrlz/repo /var/backups/ctrlz/repo
+rc=0
+"$h" backup init --new --verify-key "$work/verify.pub" >"$work/mounted.log" 2>&1 || rc=$?
+umount /var/backups/ctrlz/repo
+want 1 "$rc" "backup init --new on a mount point"
+grep -q 'is a mount point' "$work/mounted.log" || { cat "$work/mounted.log" >&2; fail "the refusal names no mount point"; }
+[ ! -e /var/backups/ctrlz/repo.1 ] && [ ! -e /var/lib/ctrlz-ops/reinit.json ] || fail "the refused run left a plan or a moved repository"
+
+# A server that was broken into (p7-admin-ops 9.4): the repository starts again under a new key, and a restore works from the new one. The
+# database is past timeline 1 here, so recovery needs the timeline's history file, which the new repository has only inside its base.
+echo "restore-e2e: backup init --new"
+"$h" backup init --new --verify-key "$work/verify.pub" >"$work/new.log" 2>&1 || { cat "$work/new.log" >&2; fail "backup init --new failed"; }
+cat "$work/new.log"
+grep '^ctrlz-catalog-pub1 ' "$work/new.log" >"$work/verify-new.pub" || fail "backup init --new printed no verify key"
+[ -d /var/backups/ctrlz/repo.1 ] || fail "the old repository was not moved aside"
+"$h" backup verify --verify-key "$work/verify-new.pub" --all >"$work/verify-new.log" 2>&1 \
+  || { cat "$work/verify-new.log" >&2; fail "the new repository does not verify under the new key"; }
+if "$h" backup verify --verify-key "$work/verify.pub" >/dev/null 2>&1; then fail "the old key still opens the chain"; fi
+runuser -u ctrlz-pull -- sh -c 'cat /var/backups/ctrlz/repo/catalog-*.jsonl >/dev/null' \
+  || fail "the pull account cannot read the new repository"
+archive
+restore_full from-new-chain --verify-key "$work/verify-new.pub"
+[ "$(new_timeline)" -gt "$second" ] || fail "the restore from the new repository made no new timeline"
+check_rows
+archive
+"$h" backup verify --all >"$work/verify.log" 2>&1 || { cat "$work/verify.log" >&2; fail "the new repository does not verify after a restore from it"; }
+
+# After a stolen server (p7-admin-ops 9.13 item 26): the hub's keys are made again. The command ends well only when the recreated hub
+# shows the new key, so this proves that the new container loads the replaced secret files and that the hub starts over the restored
+# database with them, which a fake cannot.
+echo "restore-e2e: rotate hub-identity"
+pinfile=/var/lib/docker/volumes/ctrlz_hub_public/_data/hub_tls.spki
+old_pin=$(cat "$pinfile")
+zone_ca() { q "SELECT md5(chain_pem) FROM ctrlz.certificates WHERE kind = 'zone_ca' AND state = 'active' AND source = 'issued' ORDER BY not_before DESC, id DESC LIMIT 1;"; }
+old_zone=$(zone_ca)
+[ -n "$old_pin" ] && [ -n "$old_zone" ] || fail "the hub has no pin or no zone CA before the rotation"
+"$h" rotate hub-identity --yes >"$work/identity.log" 2>&1 || { cat "$work/identity.log" >&2; fail "rotate hub-identity failed"; }
+cat "$work/identity.log"
+new_pin=$(cat "$pinfile")
+[ "$new_pin" != "$old_pin" ] || fail "the hub's pin did not change"
+grep -qF "(pin $new_pin)" "$work/identity.log" || fail "the pin file and the command disagree"
+want 1 "$(q "SELECT count(*) FROM ctrlz.certificates WHERE kind = 'node_ca' AND state = 'active' AND rtrim(chain_pem, chr(10)) = '$(cat /srv/ctrlz/secrets/node_ca_pem)';")" "the node_ca row of the new node CA"
+[ "$(zone_ca)" != "$old_zone" ] || fail "the zone CA of the old key is still active"
+want 1 "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.hub_identity_rotated';")" "the audit row of the new hub keys"
 echo "restore-e2e: ok"

@@ -77,22 +77,28 @@ func (e UserUnlock) Target() string     { return idTarget("tenant", e.Tenant) }
 func (BackupRecipients) adminEvent() {}
 func (UserUnlock) adminEvent()       {}
 
-// The two key rotations of the host that have no key domain of the key ring (p7-admin-ops 9.12, 10.6 item 7): the policy key every node trusts
-// and the key that signs the backup catalog. Both are written by the console, so like the notes above they carry no admin id; the row says
-// that a rotation was begun on the host and when, and the key ids stay on the host. They hold no fields: a closed event with nothing to vary
-// cannot carry anything it should not.
+// The key rotations of the host that have no key domain of the key ring (p7-admin-ops 9.12, 10.6 item 7): the policy key every node
+// trusts, the key that signs the backup catalog, and the keys by which the hub is the panel to its nodes. All are written by the console,
+// so like the notes above they carry no admin id; the row says that a rotation was begun on the host and when, and the key ids stay on
+// the host. They hold no fields: a closed event with nothing to vary cannot carry anything it should not.
 type (
 	// PolicyKeyRotated is written by `ctrlz rotate policy --cutover` before it changes the key the hub signs with.
 	PolicyKeyRotated struct{}
 	// BackupSignRotated is written by `ctrlz rotate backup-sign` before it writes the `key` line.
 	BackupSignRotated struct{}
+	// HubIdentityRotated is written by `ctrlz rotate hub-identity` before it replaces the hub's TLS key, the node CA, the zone CA and
+	// the block page root key.
+	HubIdentityRotated struct{}
 )
 
-func (PolicyKeyRotated) Action() string  { return "key.policy_rotated" }
-func (BackupSignRotated) Action() string { return "key.backup_rotated" }
+func (PolicyKeyRotated) Action() string   { return "key.policy_rotated" }
+func (BackupSignRotated) Action() string  { return "key.backup_rotated" }
+func (HubIdentityRotated) Action() string { return "key.hub_identity_rotated" }
 
-func (PolicyKeyRotated) Target() string  { return "" }
-func (BackupSignRotated) Target() string { return "" }
+func (PolicyKeyRotated) Target() string   { return "" }
+func (BackupSignRotated) Target() string  { return "" }
+func (HubIdentityRotated) Target() string { return "" }
 
-func (PolicyKeyRotated) adminEvent()  {}
-func (BackupSignRotated) adminEvent() {}
+func (PolicyKeyRotated) adminEvent()   {}
+func (BackupSignRotated) adminEvent()  {}
+func (HubIdentityRotated) adminEvent() {}

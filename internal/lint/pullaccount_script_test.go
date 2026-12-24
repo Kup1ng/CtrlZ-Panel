@@ -383,6 +383,11 @@ func TestThePullAccountNeverTakesANumberOfTheStack(t *testing.T) {
 	if out, errs, ok := run(newHost("", ""), "pull-gid"); ok || out != "" || !strings.Contains(errs, "no group") {
 		t.Errorf("pull-gid with no group: ok=%v, %q, %q", ok, out, errs)
 	}
+	// A group with no account is what a pull-account that failed at useradd leaves, and `backup init` has to make the account then. Mutation:
+	// pull-gid looks at the group alone, and the account is never made.
+	if out, errs, ok := run(newHost("", "ctrlz-pull:x:899:\n"), "pull-gid"); ok || out != "" || !strings.Contains(errs, "no account") {
+		t.Errorf("pull-gid with a group and no account: ok=%v, %q, %q", ok, out, errs)
+	}
 }
 
 // killByUserRe is a command that ends every process of a user: pkill with -u, -U, -G or their long forms among its options, or killall -u.

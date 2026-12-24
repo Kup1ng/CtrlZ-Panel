@@ -13,16 +13,22 @@ GW6=fd77:7a62:1::1
 # source (netclass.IsPublic), so a resolver in LAB4_NET can never be linked. Only the lab's bridge ever carries them.
 L13_NET=11.77.0.0/24
 BRIDGE=vmlab0
+# The nodes of the run and whether each has a FREE_IP: the two lines a scenario's step file may set (p6-ops 11.6.1). They are
+# assigned here, without a default from the environment, so nothing outside the scenario decides what machines it has.
+SC_NODES="node1 node2"
+SC_FREE=0
 ROLES="panel node1 node2 client"
-declare -gA IP4=([panel]=10.77.0.10 [node1]=10.77.0.11 [node2]=10.77.0.12 [client]=10.77.0.20)
-declare -gA IP6=([panel]=fd77:7a62:1::10 [node1]=fd77:7a62:1::11 [node2]=fd77:7a62:1::12 [client]=fd77:7a62:1::20)
-declare -gA MAC=([panel]=52:54:00:77:00:10 [node1]=52:54:00:77:00:11 [node2]=52:54:00:77:00:12 [client]=52:54:00:77:00:20)
-declare -gA MEM=([panel]=8192 [node1]=1536 [node2]=1536 [client]=1024)
-declare -gA CPUS=([panel]=2 [node1]=1 [node2]=1 [client]=1)
-declare -gA DISK=([panel]=60G [node1]=12G [node2]=12G [client]=8G)
-# The node's own service addresses (DNS_IP and PROXY_IP, p4-nodes 4.2). They are extra addresses on the node's interface.
-declare -gA DNS_IP=([node1]=10.77.0.111 [node2]=10.77.0.112)
-declare -gA PROXY_IP=([node1]=10.77.0.211 [node2]=10.77.0.212)
+declare -gA IP4=([panel]=10.77.0.10 [node1]=10.77.0.11 [node2]=10.77.0.12 [node3]=10.77.0.13 [client]=10.77.0.20)
+declare -gA IP6=([panel]=fd77:7a62:1::10 [node1]=fd77:7a62:1::11 [node2]=fd77:7a62:1::12 [node3]=fd77:7a62:1::13 [client]=fd77:7a62:1::20)
+declare -gA MAC=([panel]=52:54:00:77:00:10 [node1]=52:54:00:77:00:11 [node2]=52:54:00:77:00:12 [node3]=52:54:00:77:00:13 [client]=52:54:00:77:00:20)
+declare -gA MEM=([panel]=8192 [node1]=1536 [node2]=1536 [node3]=1536 [client]=1024)
+declare -gA CPUS=([panel]=2 [node1]=1 [node2]=1 [node3]=1 [client]=1)
+declare -gA DISK=([panel]=60G [node1]=12G [node2]=12G [node3]=12G [client]=8G)
+# The node's own service addresses (DNS_IP and PROXY_IP, p4-nodes 4.2, and FREE_IP, SC 5.2b, when the scenario has one). They
+# are extra addresses on the node's interface.
+declare -gA DNS_IP=([node1]=10.77.0.111 [node2]=10.77.0.112 [node3]=10.77.0.113)
+declare -gA PROXY_IP=([node1]=10.77.0.211 [node2]=10.77.0.212 [node3]=10.77.0.213)
+declare -gA FREE_IP=([node1]=10.77.0.221 [node2]=10.77.0.222 [node3]=10.77.0.223)
 ZONE=dns.lab.test
 PANEL_HOST=panel.lab.test
 ADMIN_HOST=admin.lab.test
@@ -47,9 +53,84 @@ state_get() { cat "$WORK/state/$1" 2>/dev/null || true; }
 # secret_add records a value the judge must never find in $OUT. Only the work directory holds the list.
 secret_add() { [ -n "$1" ] && printf '%s\n' "$1" >>"$WORK/secrets.list"; }
 
+# jar_secrets JAR: every cookie of a jar is a secret of the run: a session or refresh token opens the account, and T-392
+# searches the machines for it. A login, a reauthentication and a password change each give new values, so `api` reads the
+# jar after every request. A value goes to grep as a pattern file, never as an argument.
+jar_secrets() {
+  local v
+  [ -f "$1" ] || return 0
+  while IFS= read -r v; do
+    grep -qxF -f <(printf '%s\n' "$v") "$WORK/secrets.list" 2>/dev/null || secret_add "$v"
+  done < <(awk -F'\t' 'NF >= 7 && length($7) >= 16 { print $7 }' "$1")
+}
+
+# jq_secret FILTER VALUE...: jq -n, where each VALUE is one `input` of FILTER, in order. The values go in on standard input
+# (printf is a builtin): an --arg is on jq's command line, which any process of the lab's host reads in /proc.
+jq_secret() {
+  local f=$1
+  shift
+  printf '%s\n' "$@" | jq -cnR "$f"
+}
+
 # out_put writes a file of the log directory, creating its directory.
 out_put() { mkdir -p "$(dirname "$OUT/$1")"; cat >"$OUT/$1"; }
 out_append() { mkdir -p "$(dirname "$OUT/$1")"; cat >>"$OUT/$1"; }
+
+# lab_roles: the machines of this run. The judge of a scenario registers the same node list, so only these two exist.
+lab_roles() {
+  case $SC_NODES in
+    "node1 node2" | "node1 node2 node3") ROLES="panel $SC_NODES client" ;;
+    *) fail "SC_NODES of the scenario is '$SC_NODES', not 'node1 node2' or 'node1 node2 node3'" ;;
+  esac
+}
+
+# ---- the evidence of the further scenarios (p6-ops 11.6.1; internal/vmlab/evidence_test.go reads it) --------------------
+# The script writes what it did and what it read; the judge does all the arithmetic. A mark is an act of the script, written
+# after the act took effect. A fact is one reading; a reading that failed is the word `unread`, which no clause accepts, so a
+# broken session or a dead machine can never read as "nothing happened". Times are the host's clock.
+ev_mark() { # CASE RUN MARK
+  mkdir -p "$OUT/fault"
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(date +%s.%N)" >>"$OUT/fault/marks.tsv"
+}
+# ev_mark_at CASE RUN MARK TIME: a mark of an act whose time a machine recorded itself (the start of a unit in its journal), on
+# a machine whose clock offset the case records. No time is no mark: the step fails, and the judge misses the mark.
+ev_mark_at() {
+  [[ $4 =~ ^[0-9]+(\.[0-9]+)?$ ]] || { log "no time was read for the mark $3 of $1"; return 1; }
+  mkdir -p "$OUT/fault"
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$OUT/fault/marks.tsv"
+}
+ev_fact() { # CASE RUN FACT VALUE
+  local v=${4-}
+  v=${v//[$'\t\r\n']/ }
+  [ -n "$v" ] || v=unread
+  mkdir -p "$OUT/fault"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$v" "$(date +%s.%N)" >>"$OUT/fault/facts.tsv"
+}
+# ev_offset CASE RUN ROLE: how far a machine's clock is from the host's, in seconds, as the fact offset_ROLE. The times of a
+# series are stamped on the machine that asked, so a case that cannot show the offset proves no time. The connection is opened
+# first and only the question is timed: the handshake of ssh is most of a second and would be read as a skew. A round trip
+# over one second says too little, and is unread.
+ev_offset() {
+  local line pid from to a="" b="" r="" v=""
+  coproc EV_PEER { vm "$3" 'echo go; read -r _; date +%s.%N'; } 2>/dev/null
+  # bash unsets these when the coprocess ends, so a machine that refuses at once must not end the step here.
+  pid=${EV_PEER_PID:-} from=${EV_PEER[0]:-} to=${EV_PEER[1]:-}
+  if [ -n "$from" ] && read -r -t 20 line <&"$from" 2>/dev/null && [ "$line" = go ]; then
+    a=$(date +%s.%N)
+    echo >&"$to" || true
+    read -r -t 5 r <&"$from" || r=
+    b=$(date +%s.%N)
+  fi
+  # A machine that stopped answering would hold the wait for as long as ssh keeps the connection.
+  if [ -n "$pid" ]; then
+    [ -n "$r" ] || kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  if [[ $r =~ ^[0-9]+\.[0-9]+$ ]]; then
+    v=$(awk -v a="$a" -v r="$r" -v b="$b" 'BEGIN { if (b - a <= 1) printf "%.3f", r - (a + b) / 2 }')
+  fi
+  ev_fact "$1" "$2" "offset_$3" "$v"
+}
 
 # ---- ssh -------------------------------------------------------------------------------------------------------------
 SSH_OPTS=(-i "$WORK/id_lab" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
@@ -111,6 +192,22 @@ run_step() { # NAME crit|soft FUNCTION
 # ---- TOTP (RFC 6238, SHA-1, 30 s, 6 digits) ---------------------------------------------------------------------
 # The admin's authenticator is the script itself. A code is spent when used (`totp_step_reused`), so totp_code waits for a
 # step later than the last one it handed out.
+# hmac_sha1 HEXKEY HEXMESSAGE (RFC 2104), with openssl's plain digest alone: openssl takes a MAC key only on its command
+# line, where any process of the host reads it. The padded keys are written by the builtin printf into a pipe.
+hmac_sha1() {
+  local inner i b key=$1 msg=$2 ipad="" opad=""
+  while [ ${#key} -lt 128 ]; do key+=00; done # a key of ours is 20 bytes, the block of SHA-1 is 64
+  for ((i = 0; i < 128; i += 2)); do
+    b=$((16#${key:i:2}))
+    printf -v ipad '%s\\x%02x' "$ipad" $((b ^ 0x36))
+    printf -v opad '%s\\x%02x' "$opad" $((b ^ 0x5c))
+  done
+  # The formats are \xNN escapes and nothing else.
+  # shellcheck disable=SC2059
+  inner=$({ printf "$ipad"; printf '%s' "$msg" | xxd -r -p; } | openssl dgst -sha1 -r | cut -c1-40)
+  # shellcheck disable=SC2059
+  { printf "$opad"; printf '%s' "$inner" | xxd -r -p; } | openssl dgst -sha1 -r | cut -c1-40
+}
 totp_code() { # BASE32SECRET
   local sec key ctr step last mac off bin
   sec=$(printf '%s' "$1" | tr -d ' =' | tr 'a-z' 'A-Z')
@@ -121,7 +218,7 @@ totp_code() { # BASE32SECRET
   while [ "$step" -le "$last" ]; do sleep 1; step=$(( $(date +%s) / 30 )); done
   state_set totp_last "$step"
   ctr=$(printf '%016x' "$step")
-  mac=$(printf '%s' "$ctr" | xxd -r -p | openssl dgst -sha1 -mac HMAC -macopt "hexkey:$key" -binary | xxd -p -c 64)
+  mac=$(hmac_sha1 "$key" "$ctr")
   off=$(( 0x${mac:39:1} ))
   bin=$(( 0x${mac:$((off * 2)):8} & 0x7fffffff ))
   printf '%06d' $(( bin % 1000000 ))
@@ -129,11 +226,11 @@ totp_code() { # BASE32SECRET
 
 # ---- the admin API -----------------------------------------------------------------------------------------------------
 # api METHOD PATH [JSON]: one request to the admin host through its Caddy, with the cookie jar of the lab. The body is read from
-# standard input of curl (never an argument), the answer body goes to stdout and its status code to $API_CODE through a file,
-# because a command substitution would lose a variable. A caller that wants a failure on a non-2xx uses api_ok. A step that
-# acts as a customer sets API_HOST and API_JAR for its calls, so the admin's session is left as it was.
+# standard input of curl (never an argument), the answer body goes to stdout and its status code to $WORK/api.code, because a
+# command substitution would lose a variable. A caller that wants a failure on a non-2xx uses api_ok. A step that acts as a
+# customer sets API_HOST and API_JAR for its calls, so the admin's session is left as it was.
 API_EXTRA=()
-api() {
+api_send() {
   local code
   local m=$1 p=$2 body=${3-}
   local host=${API_HOST:-$ADMIN_HOST} jar=${API_JAR:-$WORK/jar}
@@ -141,6 +238,20 @@ api() {
     -b "$jar" -c "$jar" -X "$m" -H 'Content-Type: application/json' -H "Origin: https://$host" \
     "${API_EXTRA[@]}" --data-binary @- -o "$WORK/api.body" -w '%{http_code}' "https://$host/api/v1$p") || code=000
   printf '%s' "$code" >"$WORK/api.code"
+}
+# The admin's session ends after 15 idle minutes (session.AdminIdle), and the scenarios wait longer than that without a
+# request. So a 401 of the admin's own jar logs in once more and asks again; otherwise every reading after such a wait is
+# `unread` and a healthy run is red.
+api() {
+  api_send "$@"
+  if [ "$(cat "$WORK/api.code")" = 401 ] && [ -z "${API_JAR-}" ] && [ "${API_RELOGIN-}" != 1 ] && [[ $2 != /auth/* ]] &&
+    [ -n "$(state_get admin_ready)" ]; then
+    local API_RELOGIN=1
+    log "the admin's session is over: logging in again"
+    admin_relogin >/dev/null || log "the admin could not log in again"
+    api_send "$@"
+  fi
+  jar_secrets "${API_JAR:-$WORK/jar}"
   cat "$WORK/api.body"
 }
 api_ok() { # METHOD PATH [JSON]: fail unless 2xx; log method, path and code only (bodies hold install commands and secrets)
@@ -148,6 +259,13 @@ api_ok() { # METHOD PATH [JSON]: fail unless 2xx; log method, path and code only
   local code; code=$(cat "$WORK/api.code")
   log "api $1 $2 -> $code"
   [[ $code =~ ^2 ]] || { log "the answer was not 2xx"; return 1; }
+}
+
+# api_stepup TOKEN: the next api calls carry the step-up token. The header comes from a file of the work directory: the
+# value of -H is on curl's command line. The caller empties API_EXTRA after the request.
+api_stepup() {
+  (umask 077; printf 'X-Ctrlz-Step-Up: %s\n' "$1" >"$WORK/stepup.hdr")
+  API_EXTRA=(-H "@$WORK/stepup.hdr")
 }
 
 # admin_session: first login, forced password change, TOTP enrolment, second login. Idempotent through the state files.
@@ -164,14 +282,14 @@ EOF
   secret_add "$pw"
   state_set admin_password "$pw"
   rm -f "$WORK/jar"
-  api_ok POST /auth/login "$(jq -cn --arg u "$ADMIN_USER" --arg p "$otp" '{username:$u,password:$p}')" >/dev/null
-  api_ok POST /me/password "$(jq -cn --arg c "$otp" --arg n "$pw" '{current_password:$c,new_password:$n}')" >/dev/null
+  api_ok POST /auth/login "$(jq_secret '{username: input, password: input}' "$ADMIN_USER" "$otp")" >/dev/null
+  api_ok POST /me/password "$(jq_secret '{current_password: input, new_password: input}' "$otp" "$pw")" >/dev/null
   secret=$(api_ok POST /me/totp/setup '{}' | jq -r .secret)
   [ -n "$secret" ] && [ "$secret" != null ] || return 1
   secret_add "$secret"
   state_set totp_secret "$secret"
   code=$(totp_code "$secret")
-  api_ok POST /me/totp/confirm "$(jq -cn --arg c "$code" '{code:$c}')" >/dev/null
+  api_ok POST /me/totp/confirm "$(jq_secret '{code: input}' "$code")" >/dev/null
   state_set admin_ready 1
   admin_relogin
 }
@@ -180,17 +298,23 @@ admin_relogin() {
   pw=$(state_get admin_password); secret=$(state_get totp_secret)
   rm -f "$WORK/jar"
   code=$(totp_code "$secret")
-  api_ok POST /auth/login "$(jq -cn --arg u "$ADMIN_USER" --arg p "$pw" --arg c "$code" '{username:$u,password:$p,totp_code:$c}')" >/dev/null
+  api_ok POST /auth/login "$(jq_secret '{username: input, password: input, totp_code: input}' "$ADMIN_USER" "$pw" "$code")" >/dev/null
   admin_fresh
 }
-# admin_fresh opens the two hour window of `admin-fresh` routes.
+# admin_fresh opens the two hour window of `admin-fresh` routes. It can be the first request after a long wait, and `api`
+# logs in again for no /auth/ path (a code asked before the login is older than the one the login spends), so a request that
+# may be repeated goes first.
 admin_fresh() {
+  [ "${API_RELOGIN-}" = 1 ] || api GET /me >/dev/null
   local code; code=$(totp_code "$(state_get totp_secret)")
-  api_ok POST /auth/totp/fresh "$(jq -cn --arg c "$code" '{code:$c}')" >/dev/null
+  api_ok POST /auth/totp/fresh "$(jq_secret '{code: input}' "$code")" >/dev/null
 }
 # admin_stepup METHOD PATH: a token for one request that asks every time (D88). Prints the token on stdout, which the caller
 # keeps in a variable.
 admin_stepup() {
-  local code; code=$(totp_code "$(state_get totp_secret)")
-  api_ok POST /auth/totp/fresh "$(jq -cn --arg c "$code" --arg m "$1" --arg p "$2" '{code:$c,for:{method:$m,path:$p}}')" | jq -r .token
+  local code tok
+  code=$(totp_code "$(state_get totp_secret)")
+  tok=$(api_ok POST /auth/totp/fresh "$(jq_secret '{code: input, for: {method: input, path: input}}' "$code" "$1" "$2")" | jq -r .token)
+  [ -z "$tok" ] || [ "$tok" = null ] || secret_add "$tok"
+  printf '%s' "$tok"
 }

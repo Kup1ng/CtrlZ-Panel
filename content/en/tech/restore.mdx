@@ -26,7 +26,7 @@ sudo ctrlz restore full --last-worked TIME [--to TIME] [--release N] [--clickhou
 | `--last-worked TIME` | Needed for a new run: when the server last worked, in UTC. The tool compares it with the newest state it can recover. |
 | `--to TIME` | The point in time, in UTC, as `2026-12-01T10:00:00Z`. Without it the restore goes to the end of the WAL. |
 | `--release N` | Runs the restore under release N, which is still kept on the server, and moves the server to it. N must not be older than the release of the base, nor older than the lowest release the panel allows. |
-| `--clickhouse` | Restores the analytics from a ClickHouse backup too. Without it the analytics stay as they are. |
+| `--clickhouse` | Restores the analytics from a ClickHouse backup too. Without it the analytics stay as they are. The hours between that backup and the restore show in the statistics as not reported. |
 | `--secrets` | Puts the newest `secrets` set in place of the secret files of the server, for files that are lost or damaged. A new server takes them without it. A live server with a missing or empty secret file is refused without it. |
 | `--repo DIR` | Reads the backups from DIR, such as a copy made off the server, and writes nothing there. |
 | `--last LINE:HASH` | The newest catalog line you trust. Nothing after it is read. |
@@ -71,7 +71,7 @@ sudo cp -r --update=none COPY/. /var/backups/ctrlz/repo/
 Then run both restores without `--repo`, and give `--verify-key FILE` to the first one, since a new server has no key of yours yet. A second restore with `--repo` after a restore of this server is refused, with nothing changed. What to do then depends on whether you trust the server:
 
 - The repository was written by this server's own earlier restore and you trust the server: add what it lacks from the copy with the `cp` line above, then run the restore without `--repo`.
-- The server or its repository is not trusted, for example after a break-in, or it is damaged: do not merge. The `cp` line keeps every file the server already has, so the restore would read the doubtful or damaged ones. Move the whole repository directory aside, so that nothing is left at its path, and run again with `--repo COPY`. Add `--last LINE:HASH` when a break-in is possible. The restore then builds a new repository from the copy:
+- The server or its repository is not trusted, for example after a break-in, or it is damaged: do not merge. The `cp` line keeps every file the server already has, so the restore would read the doubtful or damaged ones. Move the whole repository directory aside, so that nothing is left at its path, and run again with `--repo COPY`. Add `--last LINE:HASH` when a break-in is possible. The restore then builds a new repository from the copy. This works only with a database that does not record the earlier restore, for example one whose data directory you have moved aside too. With a database that records it, the run stops at step 8, after the data moved. After a restore with `--last`, follow [Restore without trusting the thief](/docs/tech/compromise#anchor) instead. Delete `repo.aside` once you no longer need it, at the latest 35 days later, because it holds data that users may have erased since:
 
 ```
 sudo mv /var/backups/ctrlz/repo /var/backups/ctrlz/repo.aside
@@ -132,6 +132,7 @@ Users and admins created after the point are lost, and nodes enrolled after it a
 - An Endpoint that the restore gave a new identity must be set up again on its devices, and its owner turns it on.
 - An account whose phone number differs stays suspended until you know which number is the owner's. See `restore phone` below. Then an admin activates the account.
 - If the root does not name a restored `policy` or `catalog` key, the run says so. Make a new root as [The offline root](/docs/tech/root-ceremony) says.
+- If the old server was stolen or broken into, run `sudo ctrlz rotate hub-identity` before any node enrols. The restore put the hub's keys of the old server back. See [Replace the keys of the hub](/docs/tech/compromise#hub-identity).
 - The old data volume is kept for seven days, then removed by the nightly backup run. `restore cleanup` removes it at once.
 - On a new server the web server shows a certificate of its own until the hourly certificate run, which can take a little over an hour, and a browser that used the panel before refuses it. Once the panel and admin names point at this server, serve the issued or uploaded certificate at once:
 

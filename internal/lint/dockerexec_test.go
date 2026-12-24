@@ -102,6 +102,7 @@ var execFromVariable = map[string]string{
 	"internal/nodeadmin/nodeadmin_test.go":        "runs the enrolment command that the admin copies, with each host shell found by LookPath, against stand-ins for curl, sha256sum and sudo on the PATH",
 	"internal/lint/sharedverify_test.go":          "runs scripts/shared-verify.sh and shared-verify.ps1 with the host shell (sh, pwsh or Windows PowerShell) against a stand-in go on the PATH",
 	"internal/clientdistro/host_test.go":          "runs scripts/client/distro/up.sh with the host shell, which starts the systemd container of a distribution from CTRLZ_DISTRO_IMAGE (pinned by digest, never pulled by the script), and parses the three scripts of the harness with sh -n",
+	"internal/lint/blockrootnss_test.go":          "runs the certutil lines of the certificate guide with the host shell, on an NSS database in a scratch home",
 	"internal/lint/hostdebs_script_test.go":       "runs scripts/host-debs.sh with the host shell against stand-ins for dpkg and apt-get",
 	"internal/lint/serverscript_test.go":          "runs scripts/install/server.sh with the host shell, against a scratch tree and stand-in commands",
 	"internal/lint/hostcompose_admin_test.go":     "runs scripts/host-compose.sh admin against a stub docker on the PATH, with the host shell",
@@ -131,6 +132,8 @@ var execFromVariable = map[string]string{
 	"internal/hostcli/pull_real_linux_test.go":       "re-runs its own test binary under sudo with the host shell, on a CTRLZ_CI runner only, and there drives the off-site pull on the real host: the pull account, sshd, ssh, rsync and systemd",
 
 	"internal/lint/hostadoptprepare_script_test.go": "runs the verbs that `adopt prepare` adds to internal/hostops/adoptscript/host-adopt.sh against a stub docker, timeout and chown on the PATH, with the host shell",
+
+	"internal/hub/hubingest/diskfull_linux_test.go": "mounts and unmounts a tmpfs for the hub's write-ahead logs with sudo, on a CTRLZ_CI runner only, with the host shell",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what
@@ -138,7 +141,8 @@ var execFromVariable = map[string]string{
 // cannot be a container runtime; any other expression still needs execFromVariable. (Merge of the round 17
 // fixes of the primitives and admin areas: primitives-r17-9 needed this form, which admin-r17-10 refused.)
 var execSelf = map[string]string{
-	"internal/logattr/crash_test.go": "re-runs the test binary in a child that dies of an unrecovered panic, to show that GOTRACEBACK=none keeps frames out of the crash output",
+	"internal/hub/hubingest/load_split_test.go": "re-runs the test binary as the generator of the load harness, so the peak memory of the test process is the hub's own",
+	"internal/logattr/crash_test.go":            "re-runs the test binary in a child that dies of an unrecovered panic, to show that GOTRACEBACK=none keeps frames out of the crash output",
 }
 
 // execFromEnv are the files that start one program whose path a CI step puts in an environment variable: the file reads it into a

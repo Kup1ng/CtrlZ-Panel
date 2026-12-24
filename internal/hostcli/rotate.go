@@ -40,12 +40,16 @@ func rotateUsage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy --status                what is pending, and which nodes still lack the root that names it")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy --cutover [--yes]       sign with the new key (every node must hold the root that names it)")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate backup-sign                    a new catalog key, introduced by a key line the old key signs (P7 9.4)")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate hub-identity [--yes]           new hub TLS key, node CA, zone CA and block page root key; every node enrols again")
 	return ExitUsage
 }
 
 func runRotate(ctx context.Context, env Env, args []string) int {
 	if len(args) == 1 && args[0] == "backup-sign" {
 		return runRotateBackupSign(ctx, env)
+	}
+	if len(args) > 0 && args[0] == "hub-identity" {
+		return runRotateHubIdentity(ctx, env, args[1:])
 	}
 	if len(args) == 0 || args[0] != "policy" {
 		return rotateUsage(env)

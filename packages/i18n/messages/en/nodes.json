@@ -288,10 +288,10 @@
         "revoke": "Revoke the node on its page, with a fresh code. If the panel issues the certificates of its own hosts, then remove at your registrar the three _acme-challenge CNAME records of the panel, claim page and admin hosts, and keep their CAA records.",
         "replace": "Replace it in its pair with a node that already exists. When no slot is free, follow the replacement order on the Nodes page. If it is the primary of a pair, you may swap the roles first so that the other node becomes DNS1 for Plain DNS devices, but the revoked node stays in the pair until it is replaced.",
         "stop": "Stop its host, or ask the provider to cut its address. Do not wait for the revocation to roll out.",
-        "keys": "After the revocation, replace the hub's proof key secret and restart the hub. The restart ends every open stream, and a proof that is in flight fails and the user starts it again. Then rotate the zone's wildcard key and certificate on the remaining nodes. With a public CA, revoke the old certificate with its own key, reason key compromise. With a private CA, rotate its root and have clients install it again if the old certificate lives too long.",
+        "keys": "After the revocation, rotate the zone's wildcard key and certificate on the remaining nodes. With a public CA, revoke the old certificate with its own key, reason key compromise. With a private CA, if the old certificate lives too long, its root has to be replaced and installed again by clients. That root cannot be replaced alone: sudo ctrlz rotate hub-identity on the panel server replaces it together with the hub's keys, and every node is then enrolled again. The node also held the id, password or key of each of its exits: change them on the exit servers, and save the new values on the nodes that use the same exit.",
         "transparency": "Look in the Certificate Transparency logs for certificates that neither you nor the panel ordered, for the zone's names and for the panel, claim page and admin hosts, and have each one revoked.",
         "caa": "Check again the CAA records that apply to the zone's names, and the two CAA records of each of the panel, claim page and admin hosts.",
-        "registrar": "Remove the node's name server from the parent zone's NS and glue at the registrar, or change the delegation if needed. If a step at a CA or the registrar fails while resolvers still ask the node, try it again later. Once the delegation no longer names the node and the time to live of the old records has passed, put back the CNAME records you removed in step 1.",
+        "registrar": "Remove the node's name server from the parent zone's NS and glue at the registrar, or change the delegation if needed. If a step at a CA or the registrar fails while resolvers still ask the node, try it again later. Once the delegation no longer names the node and the time to live of the old records has passed, put back the CNAME records you removed in step 1. Then look in the Certificate Transparency logs once more, as in step 5: until then the node could pass a CA's check.",
         "remove": "Remove the node here once no pair holds it, in the last table the log carried or in the hub's own. Keep its addresses until the date in the list on the Nodes page. A host that comes back is rebuilt from a clean install, enrols as a new node and is approved like any other."
       },
       "hold": "A hold does not isolate a node, so it is no step here. A revocation reaches the other nodes through the configuration log: until a node has applied it, that node still trusts the revoked one."
@@ -977,7 +977,8 @@
       "transition": "Transition",
       "both": "The nodes answer for <tech>{old}</tech> and <tech>{current}</tech>",
       "until": "until {when}",
-      "passkey": "The passkey RP ID is not changed here. Change it on the <link>Settings page</link>."
+      "passkey": "The passkey RP ID is not changed here. Change it on the <link>Settings page</link>.",
+      "passkeyUncovered": "The passkey RP ID <tech>{rp}</tech> does not cover the panel host <tech>{host}</tech>. While the panel is served there no passkey works, and a user who signs in only with a passkey cannot sign in until you save an RP ID that covers it."
     },
     "apply": {
       "pending": {
@@ -987,7 +988,7 @@
       "done": "What the panel asks for is what is serving.",
       "command": {
         "title": "Apply on the server",
-        "text": "Run this in the deploy folder of the server that runs the panel. It checks each value again, puts the certificate of each host in place and restarts the web parts together.",
+        "text": "Run this on the server that runs the panel. It checks each value again, puts the certificate of each host in place and restarts the web parts together.",
         "copy": "Copy the apply command",
         "again": "If it says the run did not finish, run it again: repeating it is safe."
       }

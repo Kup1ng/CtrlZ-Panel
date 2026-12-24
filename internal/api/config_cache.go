@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/passkey"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/cachex"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -67,5 +68,25 @@ func panelHost(cfg *cachex.Loader[store.PublicConfig], fallback string) httpx.Ho
 			// decides. The cause stays in the error chain (errors.Is still sees ErrStale) and the answer carries none of it.
 			return "", fmt.Errorf("the panel host is not known: %w: %w", err, httpx.Unavailable())
 		}
+	}
+}
+
+// ceremonyConfig is the configuration the Passkey relying party is built from: the cached one with its origin replaced by
+// https on the host that is served, by the precedence of panelHost. The stored allowed_origins is the host of the last PUT
+// /settings/webauthn; after domain-apply moved the panel it names a host that no longer serves (T-105). The change reaches a
+// running api with the cache, within configTTL of the apply.
+func ceremonyConfig(cfg *cachex.Loader[store.PublicConfig], fallback string) func(context.Context) (store.PublicConfig, error) {
+	return func(ctx context.Context) (store.PublicConfig, error) {
+		c, err := cfg.Get(ctx)
+		if err != nil {
+			return c, err
+		}
+		host := c.PanelHost
+		if host == "" {
+			host = fallback
+		}
+		// c is this request's copy of the cached value, and the slice is replaced rather than written into.
+		c.AllowedOrigins = []string{passkey.Origin(host)}
+		return c, nil
 	}
 }

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import {describe, expect, it} from "vitest";
 
-import {CERT_SYSTEMS} from "../../docs/CertGuideScreen.tsx";
+import {CERT_COMMANDS, CERT_SYSTEMS} from "../../docs/CertGuideScreen.tsx";
 import {groupedFingerprint} from "./BlockRootCard.tsx";
 
 const rules = (lang: "fa" | "en") =>
@@ -30,6 +30,15 @@ describe("the certificate guide (T-459)", () => {
         expect(os[id]!.ignore.length, `${lang} ${id}`).toBeGreaterThan(10);
       }
     }
+  });
+
+  // Mutations: the hint back in place of the command; a removal that names another nickname than the one added leaves the root trusted.
+  it("gives Chrome on Linux the command that adds the root to its NSS database, and the one that takes the same entry out", () => {
+    const linux = CERT_COMMANDS.linux!;
+    expect(linux.steps.join("\n")).toMatch(/certutil -d "sql:\$D" -A -a -t C,, -n ctrlz-block -i ctrlz-block-root\.pem$/);
+    // Mutation: the delete gone from the add line, so a replaced root stays trusted.
+    expect(linux.steps.at(-1)).toMatch(/certutil -d "sql:\$D" -D -n ctrlz-block 2>\/dev\/null; certutil -d "sql:\$D" -A /);
+    expect(linux.remove.join("\n")).toMatch(/certutil -d "sql:\$D" -D -n ctrlz-block$/);
   });
 
   it("never links outside the panel: no address in a step", () => {

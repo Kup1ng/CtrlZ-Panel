@@ -79,9 +79,9 @@ func (b *BlockKeySender) Send(ctx context.Context, node, tenant uuid.UUID, rootD
 	if !r.Found || r.Status != "active" || string(r.SPKI) != string(ss.spki) {
 		return errNoStream
 	}
-	// What the intermediate must not be able to sign: the live zones, the applied panel and admin hosts, and (by the authority) every
-	// IP range.
-	excluded := append(s.cfg.Config.Zones(r), r.PanelHost, r.AdminHost)
+	// What the intermediate must not be able to sign: the live zones, every name of our own web hosts, the claim host among them, and (by the
+	// authority) every IP range. It is the list the node is told in NodeConfig.panel_hostnames and requires excluded.
+	excluded := append(s.cfg.Config.Zones(r), s.cfg.Config.WebHosts(r)...)
 	im, err := b.Auth.IssueIntermediate(tenant, rootDER, excluded, now)
 	if err != nil {
 		return err

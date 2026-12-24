@@ -335,6 +335,30 @@ func TestDomainApplyScriptIgnoresAStopDuringTheCommit(t *testing.T) {
 	}
 }
 
+// The hub (which excludes the panel and admin hosts from every block page intermediate, p4b-proxy 10.3) and the worker (which issues their
+// certificates) read the configured hosts from their environment, so a run that changed the file must bring both to it too. It is not
+// forced: an unchanged hub keeps its node streams.
+//
+// Mutations: the line dropped or one of the two left out of it; either added to the forced recreate; the line moved before the commit.
+func TestDomainApplyScriptBringsHubAndWorkerToTheNewEnv(t *testing.T) {
+	r := runApplyScript(t, "CTRLZ_ENV_FORMAT_3=1\nCTRLZ_PANEL_HOST=panel.example.ir\n", "0")
+	if r.code != 0 {
+		t.Fatalf("exit code %d\n%s", r.code, r.out)
+	}
+	var hub []string
+	for _, l := range strings.Split(strings.TrimSpace(r.dockerL), "\n") {
+		if strings.Contains(l+" ", " hub ") {
+			hub = append(hub, strings.TrimSpace(l))
+		}
+	}
+	if len(hub) != 1 || !strings.HasSuffix(hub[0], " up -d --no-deps hub worker") {
+		t.Fatalf("want one unforced up of hub and worker, got %q:\n%s", hub, r.dockerL)
+	}
+	if strings.Index(r.dockerL, hub[0]) < strings.Index(r.dockerL, "--commit") {
+		t.Errorf("hub and worker are brought up before the hosts are recorded:\n%s", r.dockerL)
+	}
+}
+
 // A link that drops hangs up the terminal: the diagnostics then fail to write. Under set -e that must not end the script
 // with the old .env put back over columns the container may have moved (R34-r4-3).
 func TestDomainApplyScriptKeepsTheNewEnvWhenStderrIsDead(t *testing.T) {
@@ -366,8 +390,8 @@ func TestDomainApplyScriptOnAReleaseInstall(t *testing.T) {
 		t.Errorf("env %q, prev %q: want the printed file in place and the old one beside it", r.env, r.prev)
 	}
 	lines := strings.Split(strings.TrimSpace(r.dockerL), "\n")
-	if len(lines) != 4 {
-		t.Errorf("want the one-shot, the commit, the recreate and the prune:\n%s", r.dockerL)
+	if len(lines) != 5 {
+		t.Errorf("want the one-shot, the commit, the recreate, hub with worker, and the prune:\n%s", r.dockerL)
 	}
 	prefix := "compose -f docker-compose.yml -f release.yml --env-file " + r.envFile + " "
 	for _, l := range lines {

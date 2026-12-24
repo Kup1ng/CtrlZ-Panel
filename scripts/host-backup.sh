@@ -46,7 +46,7 @@
 #   pull-account              make the account ctrlz-pull of the off-site copy and its home, or set an existing one right, and print the
 #                             id of its group (9.5); no docker call. The account and the group never have a number that a container of
 #                             the stack uses: one that has such a number is moved
-#   pull-gid                  print the id of that group and change nothing: what a restore asks (9.5); no docker call. It fails for a
+#   pull-gid                  (exit 3: no such account) print the id of that group and change nothing: what a restore asks (9.5); no docker call. It fails for a
 #                             group with a number of the stack, which pull-account moves
 #
 # The postgres container is the compose service `postgres`; the staging directory is mounted in it at /backup-staging (package B0).
@@ -284,13 +284,16 @@ case "$verb" in
     # A restore gives the repository to the group and leaves the account alone: pull-account would give the shell and the login back to
     # one the operator disabled, say after the off-site machine was stolen.
     [ $# -eq 0 ] || { echo "host-backup: pull-gid takes no argument" >&2; exit 2; }
-    entry=$(getent group ctrlz-pull) || { echo "host-backup: there is no group ctrlz-pull" >&2; exit 1; }
+    # 3 says that there is no account, so that `backup init` makes one. A group alone counts as none: it is what a pull-account that failed at
+    # useradd leaves behind.
+    entry=$(getent group ctrlz-pull) || { echo "host-backup: there is no group ctrlz-pull" >&2; exit 3; }
     gid=$(printf '%s\n' "$entry" | cut -d: -f3)
     # A group with a number of the stack is not one to give the repository to; `backup allow-pull` moves it (pull-account).
     if is_stack_id "$gid"; then
       echo 'host-backup: the group ctrlz-pull has the number of a container of the stack; `backup allow-pull` moves it' >&2
       exit 1
     fi
+    getent passwd ctrlz-pull >/dev/null || { echo "host-backup: there is no account ctrlz-pull" >&2; exit 3; }
     printf '%s\n' "$gid"
     ;;
   *)

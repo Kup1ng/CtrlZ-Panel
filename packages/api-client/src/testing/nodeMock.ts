@@ -418,6 +418,8 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       return ok(state.freeDns);
     }),
 
+    // The Domain page reads Passkey to warn about a host its RP ID does not cover; off here, a spec that wants it on gives its own.
+    "GET /settings/webauthn": () => ok({rp_id: "example.ir", allowed_origins: [], enabled: false}),
     "GET /settings/domain": () => ok(state.domain),
     "GET /settings/domain/impact": () => ok({endpoints: 12, apple_profiles: 3}),
     "PUT /settings/domain": write("PUT /settings/domain", (call) => {

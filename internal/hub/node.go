@@ -223,7 +223,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		Roll: h.Roll, Store: d.Stores.Stream, Decider: decider, Trackers: tr, Free: h.feed, Intake: intake, Now: d.Now, Log: d.Log,
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
 		Role:      h.role,
-		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch, SpoolPublicKey: spoolPub, RootChain: chain},
+		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch, SpoolPublicKey: spoolPub, RootChain: chain, PanelHost: d.PanelHost, AdminHost: d.AdminHost},
 		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent, WriterHook: d.WriterHook,
 	}
 	if g, ok := gateOf(d.Stores.L3); ok {

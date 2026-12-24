@@ -209,8 +209,8 @@
      "in": "query",
      "required": false,
      "type": "string",
-     "description": "1 to 253 characters in the form of the normalised name. A name in a query string is never logged.",
-     "limits": "0 to 253 characters"
+     "description": "1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.",
+     "limits": "0 to 1024 characters"
     },
     {
      "name": "limit",
@@ -242,7 +242,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "Rows of the raw log in the order `ts` then `row_id` descending. The range must start inside the raw retention. Each log filter takes\nup to 20 values (repeat the parameter). `q` is 1 to 253 characters in the form of the normalised name: a substring, a suffix when it\nstarts with a dot, the exact name in quotes. A cursor that does not decode is `bad_request`. A name in a query string is never\nlogged. Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`."
+   "description": "Rows of the raw log in the order `ts` then `row_id` descending. The range must start inside the raw retention. Each log filter takes\nup to 20 values (repeat the parameter). `q` is 1 to 1024 characters in the form of the normalised name: a substring, a suffix when it\nstarts with a dot, the exact name in quotes. A cursor that does not decode is `bad_request`. A name in a query string is never\nlogged. Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`."
   },
   {
    "id": "exportAnalyticsLogs",
@@ -353,8 +353,8 @@
      "in": "query",
      "required": false,
      "type": "string",
-     "description": "1 to 253 characters in the form of the normalised name. A name in a query string is never logged.",
-     "limits": "0 to 253 characters"
+     "description": "1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.",
+     "limits": "0 to 1024 characters"
     }
    ],
    "responses": [
@@ -476,7 +476,7 @@
      "required": false,
      "type": "string",
      "description": "A normalised name, exactly. A name in a query string is never logged.",
-     "limits": "1 to 253 characters"
+     "limits": "1 to 1024 characters"
     },
     {
      "name": "source_country",
@@ -654,7 +654,7 @@
      "required": false,
      "type": "string",
      "description": "A normalised name, exactly. A name in a query string is never logged.",
-     "limits": "1 to 253 characters"
+     "limits": "1 to 1024 characters"
     },
     {
      "name": "source_country",
@@ -829,7 +829,7 @@
      "required": false,
      "type": "string",
      "description": "A normalised name, exactly. A name in a query string is never logged.",
-     "limits": "1 to 253 characters"
+     "limits": "1 to 1024 characters"
     },
     {
      "name": "source_country",

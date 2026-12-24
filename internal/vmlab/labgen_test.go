@@ -29,7 +29,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	const want = "192.0.2.80"
 
 	put(fileMeta, strings.Join([]string{
-		"FORMAT=1", "RUNNER_KVM=1", "RELEASE=lab-1", "SOAK_MINUTES=60", "FAILOVER_MAX_SECONDS=90", "EXPECT_ANSWER=" + want,
+		"FORMAT=1", "RUNNER_KVM=1", "SCENARIO=base", "NODE_COMMIT=" + strings.Repeat("9c", 20), "RELEASE=lab-1", "SOAK_MINUTES=60", "FAILOVER_MAX_SECONDS=90", "EXPECT_ANSWER=" + want,
 		"ADDR_panel=10.77.0.10,fd77:7a62:1::10", "ADDR_node1=10.77.0.11,fd77:7a62:1::11",
 		"ADDR_node2=10.77.0.12,fd77:7a62:1::12", "ADDR_client=10.77.0.20,fd77:7a62:1::20",
 		"DNS_IP_node1=10.77.0.111", "DNS_IP_node2=10.77.0.112", "",
@@ -178,7 +178,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	}
 	put(fileUpProbes, up.String())
 	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
-	put(fileAlerts, "update_failed\t2\nupdate_stale\t1\n")
+	put(fileAlerts, "node_cannot_resolve\t2\nupdate_failed\t2\nupdate_stale\t1\n")
 
 	// Power: probes every 10 s from the start of the step to 100 s after the power-on.
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {

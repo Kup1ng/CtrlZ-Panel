@@ -240,6 +240,51 @@ func TestLabInputsGateStopsWithSeventyUntilEverythingIsAnnounced(t *testing.T) {
 	}
 }
 
+// `build` writes the commit of the Node checkout it was given into the release directory, where vmlab.sh reads it for
+// meta.env; a directory that is no checkout stops it before anything is fetched. The build then stops at the next thing it
+// lacks, the release's name, which is past the point under test. Mutations caught: no NODE_COMMIT written, a commit written
+// for a directory with no .git (git would answer with that of a repository above it), and one left over from an earlier build.
+func TestLabInputsBuildRecordsTheNodeCommit(t *testing.T) {
+	tmp := t.TempDir()
+	fake := filepath.ToSlash(filepath.Join(tmp, "ctrlz-release"))
+	writeExec(t, fake, sourcesFake)
+	af := filepath.ToSlash(filepath.Join(tmp, "announced.tsv"))
+	var rows strings.Builder
+	for _, n := range []string{"cloud-image", "apt-image", "apt-debs", "server-manifest", "root-zone"} {
+		rows.WriteString(n + "\twhat\tsource\t1 MB\t2026-12-01\n")
+	}
+	if err := os.WriteFile(af, []byte(rows.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	node := filepath.ToSlash(filepath.Join(tmp, "node"))
+	writeExec(t, node+"/packaging/install/node.sh", "#!/bin/sh\n")
+	rel := filepath.ToSlash(filepath.Join(tmp, "rel"))
+	build := func() bashRun {
+		env := []string{"RELEASE_ANNOUNCED=" + af, "VMLAB_RELEASE_BIN=" + fake, "FAKE_SOURCES=xray\tfile\tannounced\tpinned"}
+		return runBashFile(t, env, repoPath(t, "scripts", "vmlab", "lab-inputs.sh"), "build", "--out", rel, "--node-repo", node)
+	}
+	writeExec(t, rel+"/NODE_COMMIT", strings.Repeat("1", 40)+"\n") // an earlier build's
+	if r := build(); r.code == 0 || !strings.Contains(r.stderr, "not a git checkout") {
+		t.Errorf("a directory that is no checkout: exit %d, stderr %q", r.code, r.stderr)
+	}
+	if _, err := os.Stat(rel + "/NODE_COMMIT"); err == nil {
+		t.Error("the commit of an earlier build stayed in the release directory")
+	}
+	head, _, _ := runBash(t, `set -Eeuo pipefail
+git init -q "$NODE"
+git -C "$NODE" add -A
+git -C "$NODE" -c user.email=lab@example.invalid -c user.name=lab -c commit.gpgsign=false commit -qm one
+git -C "$NODE" rev-parse HEAD
+`, "NODE="+node)
+	lines := strings.Fields(head)
+	want := lines[len(lines)-1]
+	build()
+	b, err := os.ReadFile(rel + "/NODE_COMMIT")
+	if err != nil || strings.TrimSpace(string(b)) != want || !reCommit.MatchString(want) {
+		t.Errorf("NODE_COMMIT is %q (%v), the checkout is at %q", b, err, want)
+	}
+}
+
 // release-debs.sh gathers nothing without the announcement, and refuses an image that is not pinned by digest before it starts a
 // container. No container runtime is needed for either: both refusals come first.
 func TestReleaseDebsRefusesWithoutAnAnnouncementOrADigest(t *testing.T) {
@@ -766,16 +811,23 @@ func TestLabReleaseMakesTheSecondReleaseForTheUpgradeStep(t *testing.T) {
 // Catches: a check that passes a release directory with a missing piece, so that four machines boot before the lab says so.
 func TestLabReleaseCheckNamesTheMissingPiece(t *testing.T) {
 	l := newLabRelease(t)
-	for _, f := range []string{"ctrlz-host", "l13tool", "ctrlz-probe"} {
+	for _, f := range []string{"ctrlz-host", "l13tool", "ctrlz-probe", "faulttool"} {
 		writeExec(t, l.rel+"/"+f, "x")
 	}
+	writeExec(t, l.rel+"/NODE_COMMIT", strings.Repeat("9c", 20)+"\n")
 	check := func() bashRun {
 		return runBashFile(t, []string{"VMLAB_INPUTS=" + l.inputs}, repoPath(t, "scripts", "vmlab", "lab-release.sh"), "check", "--out", l.rel)
 	}
 	if r := check(); r.code != 0 {
 		t.Fatalf("a complete directory: exit %d, stderr %q", r.code, r.stderr)
 	}
-	for _, gone := range []string{l.rel + "/l13tool", l.inputs + "/prebuilt/node-up.version"} {
+	// A commit that is not 40 hex digits is as good as none: the judge would refuse the run hours later.
+	writeExec(t, l.rel+"/NODE_COMMIT", "9c9c9c9c9c9c\n")
+	if r := check(); r.code != 70 || !strings.Contains(r.stderr, "NODE_COMMIT") {
+		t.Errorf("a short NODE_COMMIT: exit %d, stderr %q", r.code, r.stderr)
+	}
+	writeExec(t, l.rel+"/NODE_COMMIT", strings.Repeat("9c", 20)+"\n")
+	for _, gone := range []string{l.rel + "/l13tool", l.rel + "/faulttool", l.rel + "/NODE_COMMIT", l.inputs + "/prebuilt/node-up.version"} {
 		b, err := os.ReadFile(gone)
 		if err != nil {
 			t.Fatal(err)

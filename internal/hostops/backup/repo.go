@@ -46,6 +46,10 @@ func (e *Env) loadSigner() (*catalog.Signer, error) {
 
 // Writer is the catalog writer of this host.
 func (e *Env) writer() (*catalog.Writer, error) {
+	// A `backup init --new` that was stopped in the middle owns the repository and the key until it is run again (reinit.go).
+	if e.ReinitOpen() {
+		return nil, ErrReinitOpen
+	}
 	s, err := e.loadSigner()
 	if err != nil {
 		return nil, err

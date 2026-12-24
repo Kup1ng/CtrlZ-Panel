@@ -836,7 +836,8 @@ func (h *RealHost) ChooseCH(st State) (int64, error) {
 
 // RestoreOthers is step 9: ClickHouse is kept as it is, or with `--clickhouse` restored; then the purges that the restored database may have
 // lost are opened again (9.6 step 9). The cutoff is one hour before the earlier of the base start and the time of the restored ClickHouse set:
-// a purge that was masked between an older set and the base is not in the restored counts. The secrets set is placed in step 4, not here.
+// a purge that was masked between an older set and the base is not in the restored counts. The hours between the set and the stop are marked as gaps
+// (chgap.go). The secrets set is placed in step 4, not here.
 func (h *RealHost) RestoreOthers(ctx context.Context, st State) error {
 	start, err := time.Parse(catalog.TimeLayout, baseStart(h.Lines, st.BaseLine))
 	if err != nil {
@@ -892,8 +893,21 @@ func (h *RealHost) RestoreOthers(ctx context.Context, st State) error {
 	if err != nil {
 		return err
 	}
-	_, err = h.psql().RunScript(ctx, reopenPurgesSQL(cut))
-	return err
+	script := reopenPurgesSQL(cut)
+	if chLine != nil {
+		gaps, err := analyticsGapSQL(*chLine, st.StoppedAt)
+		if err != nil {
+			return err
+		}
+		script += gaps
+	}
+	if _, err := h.psql().RunScript(ctx, script); err != nil {
+		return err
+	}
+	if chLine != nil {
+		h.say("analytics: the hours from about %s to %s are marked as not reported: the restored set does not hold them", chLine.Time, st.StoppedAt)
+	}
+	return nil
 }
 
 func baseStart(lines []catalog.Line, n int64) string {
@@ -909,6 +923,10 @@ func baseStart(lines []catalog.Line, n int64) string {
 // layout reach the text). Every analytics_purges row whose masked_at or done_at is NULL or later than t loses masked_at, done_at and
 // applied_ts, unless another row of the same key is open or is reopened first (the unique index admits one open row a key), and each erased
 // tenant without keep_analytics whose masking is NULL or later than t gets a new `account` purge. Floors are not touched.
+//
+// An open row loses applied_ts too, whatever its time. applied_ts tells the janitor which DELETEs it has made (7.3), and a restored
+// ClickHouse set may not hold their effect: a retention purge stays open for months and a stored floor does not move, so the janitor
+// would find nothing to do and record as removed the rows that the set brought back. Deleting them once more costs a mutation a table.
 func reopenPurgesSQL(t time.Time) string {
 	ts := "'" + t.UTC().Format("2006-01-02 15:04:05+00") + "'::timestamptz"
 	return `BEGIN;
@@ -917,6 +935,7 @@ UPDATE ctrlz.analytics_purges p SET masked_at = NULL, done_at = NULL, applied_ts
    AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges q
                     WHERE q.tenant_id = p.tenant_id AND q.endpoint_id IS NOT DISTINCT FROM p.endpoint_id AND q.scope = p.scope AND q.reason = p.reason AND q.id <> p.id
                       AND (q.masked_at IS NULL OR (q.id < p.id AND q.masked_at IS NOT NULL AND (q.done_at IS NULL OR q.masked_at > ` + ts + ` OR q.done_at > ` + ts + `))));
+UPDATE ctrlz.analytics_purges SET applied_ts = NULL WHERE masked_at IS NULL AND applied_ts IS NOT NULL;
 INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason)
   SELECT e.tenant_id, NULL, 'all', now(), 'account' FROM ctrlz.account_erasures e
    WHERE e.undone_at IS NULL AND NOT e.keep_analytics AND (e.analytics_masked_at IS NULL OR e.analytics_masked_at > ` + ts + `)

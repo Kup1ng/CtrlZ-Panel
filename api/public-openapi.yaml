@@ -88,7 +88,7 @@ paths:
     get:
       description: |
         Rows of the raw log in the order `ts` then `row_id` descending. The range must start inside the raw retention. Each log filter takes
-        up to 20 values (repeat the parameter). `q` is 1 to 253 characters in the form of the normalised name: a substring, a suffix when it
+        up to 20 values (repeat the parameter). `q` is 1 to 1024 characters in the form of the normalised name: a substring, a suffix when it
         starts with a dot, the exact name in quotes. A cursor that does not decode is `bad_request`. A name in a query string is never
         logged. Errors: `analytics_unavailable`, `analytics_too_heavy`, `range_outside_retention`, `not_found`, `rate_limited`, `server_busy`.
       operationId: listAnalyticsLogs
@@ -2344,9 +2344,9 @@ components:
       name: domain
       required: false
       schema:
-        maxLength: 253
+        maxLength: 1024
         minLength: 1
-        pattern: ^[a-z0-9_.\\-]{1,253}$
+        pattern: ^[a-z0-9_.\\-]+$
         type: string
     AnEndpointId:
       in: query
@@ -2478,12 +2478,12 @@ components:
         maxItems: 20
         type: array
     AnLogQ:
-      description: 1 to 253 characters in the form of the normalised name. A name in a query string is never logged.
+      description: 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.
       in: query
       name: q
       required: false
       schema:
-        maxLength: 253
+        maxLength: 1024
         pattern: ^(?:[^\p{C}]|\p{Cf}|[\t\n\r])*$
         type: string
     AnLogQtypes:

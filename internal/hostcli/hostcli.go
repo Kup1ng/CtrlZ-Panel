@@ -67,6 +67,11 @@ type Env struct {
 	// part on disk and ends with ExitPartial.
 	Recreate func(ctx context.Context, services []string) error
 
+	// HubSPKI reads the hash of the key the hub shows on this host (`rotate hub-identity`); nil is the real dial of 127.0.0.1:9443.
+	// Sleep is the pause between its tries; nil is time.Sleep. A test replaces both.
+	HubSPKI func(ctx context.Context) ([]byte, error)
+	Sleep   func(time.Duration)
+
 	// NodeRoots reads the root version each node reports (`rotate policy`, p7 10.6). Nil is `ctrlz-admin trust --json` in the admin
 	// container; a test replaces it.
 	NodeRoots func(ctx context.Context) ([]trust.NodeRoot, error)
@@ -192,6 +197,7 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "usage: ctrlz-host keys --out DIR | keys --new catalog [--out DIR]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host root install [--yes] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate policy [--out DIR] | --status | --cutover [--yes]")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate backup-sign | rotate hub-identity [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile small|standard] [--ntp a,b] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host admin reset-password|reset-totp|unlock --user NAME | admin sms pending|confirm PROVIDER --hint H --fingerprint F|discard PROVIDER")

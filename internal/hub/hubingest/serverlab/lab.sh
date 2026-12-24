@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
-# lab.sh build | preflight | run ch1|ch2 [ROWS] | cleanup
+# lab.sh build | preflight | run ch1|ch2 [ROWS] | run read | cleanup
 #
-# The server run of the hub's backlog drain (p5-analytics 11.6, T-292 and T-375): the load harness of hubingest
-# (TestLoadHarnessSendsAGeneratedStream...) in backlog mode on the test panel, against a scratch ClickHouse that the test starts
-# itself. The live stack is not touched. It is an amended copy of the lab of Plan.md D132 and D137, which measured the hub with 1
-# core; here the hub has the 2 cores of the target and ClickHouse runs at 1 core (ch1) and then at 2 (ch2). The rate target is
-# read from ch2, because the small profile gives ClickHouse no CPU limit.
+# The server run of the analytics budget (p5-analytics 11.6, T-292 and T-375) on the test panel, against a scratch ClickHouse that
+# the test starts itself. The live stack is not touched. Two kinds of run:
+#   run ch1|ch2  the hub's backlog drain: the load harness of hubingest (TestLoadHarnessSendsAGeneratedStream...) in backlog mode,
+#                 the generator in a process of its own, so hub_rss_peak_mib is the hub's. It is an amended copy of the lab of
+#                 Plan.md D132 and D137, which measured the hub with 1 core; here the hub has the 2 cores of the target and
+#                 ClickHouse runs at 1 core (ch1) and then at 2 (ch2). The rate target is read from ch2, because the small profile
+#                 gives ClickHouse no CPU limit.
+#   run read      the reads and the nightly work over loaded tables (TestReadersOverLoadedTables with CTRLZ_READ_FULL=1, an account
+#                 of 1,000,000 rows a day for 30 days): 50 Statistics and Activity Log pages at once, 100 and 200 live streams with
+#                 ClickHouse's CPU, a janitor run with 1,000 purges, and the bytes a row of every table; ClickHouse at 2 cores.
 #
-# Order: build (on this machine, offline), preflight (read only), run ch1, run ch2; cleanup at any time. Run it in the nightly
-# window of D167 item 13. Everything it writes is a .txt file under LAB_OUT with a SHA256SUMS over them.
+# The night plan, at most 90 minutes in the window of D167 item 13 (the worst case of each step, from the bounds below):
+#   build            on this machine, before the night
+#   preflight        1 min    read only
+#   run ch2          33 min   settle at most 7, the run at most 26 (RUN_MAX)
+#   run read         52 min   settle at most 7, the run at most 45 (READ_MAX)
+#   cleanup          1 min    every run already cleans after itself; this is for a night that was cut short
+# ch1 is not in the night: D137 has its figure. A step that fails ends the night's use of that step only; the next one starts from
+# the same checks. Everything it writes is a .txt file under LAB_OUT with a SHA256SUMS over them.
 #
 # From the environment:
 #   LAB_LIB   required: the library of the server test kit (rx, chk, gate_begin, the host names behind panel, n1 and n2)
@@ -54,9 +65,9 @@ AVAIL_FLOOR=1200                                  # MemAvailable never goes unde
 TARGET="${LAB_MIN_BACKLOG:-100000}"               # rows a second, 11.6
 PSI_START_MAX=25; HUB_MARGIN=20; HUB_CAP=30; HUB_FAST_ABORT=60; SYS_PSI_CAP=85; LOAD_FLOOR=8; LOAD_MARGIN=4; STEAL_START_MAX=5
 IDLE_N="${LAB_IDLE_N:-4}"; IDLE_STEP="${LAB_IDLE_STEP:-5}"
-SETTLE_MAX="${LAB_SETTLE_MAX:-900}"; SETTLE_STEP="${LAB_SETTLE_STEP:-15}"
+SETTLE_MAX="${LAB_SETTLE_MAX:-420}"; SETTLE_STEP="${LAB_SETTLE_STEP:-15}"
 POLL_FAST="${LAB_POLL_FAST:-2}"; POLL_STEP="${LAB_POLL_STEP:-5}"
-RUN_MAX=1560; LIMIT_MAX=240                       # the whole rung, and the limits read back (the test's gate waits 300 s)
+RUN_MAX=1560; READ_MAX=2700; LIMIT_MAX=240        # a whole ch run, a whole read run, and the limits read back (the test's gate waits 300 s)
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 
 case "$REMOTE_DIR" in /?*) ;; *) fail_now BAD_REMOTE_DIR ;; esac
@@ -105,6 +116,51 @@ nothing_left() {
     [ "$(rx panel "test -e $W && echo y || echo n")" = n ] && [ "$(rx panel "pgrep -x hubingest.test | wc -l")" = 0 ]
 }
 lab_back() { nothing_left && docker_back; }
+
+# within VALUE MAX: VALUE is a number and at most MAX.
+within() { awk -v v="${1:-x}" -v m="$2" 'BEGIN{exit !(v ~ /^[0-9.]+$/ && v + 0 <= m + 0)}'; }
+
+# judge_drain: the LOAD line of a backlog run.
+judge_drain() {
+  LL=$(grep ' LOAD rows=' "$OUT" | tail -1); SL=$(grep ' STAGES stream=logs ' "$OUT" | tail -1); LRPS=$(kv "$LL" rows_per_s)
+  chk "the LOAD line is there, of a backlog of $ROWS rows" eq "$(kv "$LL" mode) $(kv "$LL" rows)" "backlog $ROWS"
+  chk "the LOAD line holds a rows_per_s number (got ${LRPS:-none})" num "${LRPS:-x}"
+  chk "the counter and category rows were sent and stored" gt "$(kv "$LL" counter_rows)" 0
+  chk "the writer made pieces ahead: the run measured the overlapped drain" gt "$(kv "$SL" ahead)" 0
+  chk "the generator ran apart from the hub, so hub_rss_peak_mib is the hub's" eq "$(kv "$LL" split)" true
+  chk "the hub's peak resident memory was read ($(kv "$LL" hub_rss_peak_mib) MiB)" gt "$(kv "$LL" hub_rss_peak_mib)" 0
+  if [ "$SIDE" = ch2 ]; then
+    chk "RATE_BELOW_TARGET if not: backlog drain ${LRPS:-0} >= $TARGET rows/s (hub $HUB_CPUS cores, ClickHouse $CH_CPUS, both at a low CPU weight)" ge "${LRPS:-0}" "$TARGET"
+  else
+    note "ch1 rate (not judged, the target is read from ch2): ${LRPS:-none} rows/s"
+  fi
+  note "LOAD: $(printf '%s' "$LL" | cut -c1-600)"
+  grep ' STAGES stream=' "$OUT" | while read -r line; do note "$(printf '%s' "$line" | cut -c1-600)"; done
+}
+
+# pages_ok LINE MAX_MS: 50 pages, no request refused or failed, p95 within the target.
+pages_ok() { [ "$(kv "$1" pages)" = 50 ] && [ "$(kv "$1" errors)" = 0 ] && within "$(kv "$1" p95_ms)" "$2"; }
+# streams_ok LINE: what the streams add to ClickHouse, over the inserts alone, is at most 15 percent of one core. A stream whose
+# polls are refused costs nothing, so more than a tenth of them refused is no measure.
+streams_ok() {
+  awk -v with="$(kv "$1" ch_cpu_percent)" -v without="$(kv "$1" ch_idle_percent)" -v polls="$(kv "$1" polls)" -v skipped="$(kv "$1" skipped)" \
+    'BEGIN{n = "^[0-9.]+$"; exit !(with ~ n && without ~ n && polls ~ n && skipped ~ n && polls > 0 && skipped * 10 <= polls && with - without <= 15)}'
+}
+
+# judge_read: the LOAD lines of the reads against the targets of 11.6. log_newest and the 200 streams have no target of their own
+# (200 is past the api's limit of 100 live streams), and the janitor's has none in time: they are recorded.
+judge_read() {
+  local want kind span max line
+  for want in statistics:24h:1000 statistics:7d:1000 statistics:30d:2000 statistics:12mo:3000 log_substring:7d:2000 log_rare:7d:2000; do
+    IFS=: read -r kind span max <<<"$want"
+    line=$(grep -F " LOAD pages kind=$kind range=$span " "$OUT" | tail -1)
+    chk "$kind $span: 50 pages at once, none failed (errors=$(kv "$line" errors)), p95 $(kv "$line" p95_ms) ms <= $max" pages_ok "$line" "$max"
+  done
+  line=$(grep -F ' LOAD streams n=100 ' "$OUT" | tail -1)
+  chk "100 streams add at most 15 percent of one ClickHouse core (with them $(kv "$line" ch_cpu_percent), the inserts alone $(kv "$line" ch_idle_percent), polls $(kv "$line" polls), refused $(kv "$line" skipped))" streams_ok "$line"
+  chk "the janitor ran 1,000 purges" eq "$(kv "$(grep -F ' LOAD janitor ' "$OUT" | tail -1)" purges)" 1000
+  grep ' LOAD ' "$OUT" | while read -r line; do note "$(printf '%s' "$line" | cut -c1-600)"; done
+}
 
 case "$MODE" in
 build)
@@ -155,8 +211,17 @@ preflight)
   if [ "$FAILS" = 0 ]; then printf '%s\n' "$CUR" >"$BASE"; printf '%s\n' "$CUR" >"$OUT_DIR/docker-baseline-$STAMP.txt"; fi
   note "docker picture: $CUR; ClickHouse memory of the small profile: $CHM; target of run ch2: backlog drain >= $TARGET rows/s" ;;
 run)
-  case "$SIDE" in ch1) CH_CPUS=1 ;; ch2) CH_CPUS=$CH_CPUS_MAX ;; *) fail_now BAD_SIDE ;; esac
-  [[ "$ROWS" =~ ^[0-9]+$ ]] && [ "$ROWS" -ge 200000 ] && [ "$ROWS" -le 20000000 ] || fail_now BAD_ROWS
+  case "$SIDE" in ch1) CH_CPUS=1 ;; ch2|read) CH_CPUS=$CH_CPUS_MAX ;; *) fail_now BAD_SIDE ;; esac
+  # What one side starts: its environment, its test, the test's own time limit and the one the panel holds it to, and its files.
+  if [ "$SIDE" = read ]; then
+    TAG=read; WHAT="the reads of 11.6"; SIDE_MAX=$READ_MAX
+    LOAD_ENV="CTRLZ_READ_FULL=1"; TEST_RUN='^TestReadersOverLoadedTables$'; TEST_TIMEOUT=42m; HARD=2580
+  else
+    [[ "$ROWS" =~ ^[0-9]+$ ]] && [ "$ROWS" -ge 200000 ] && [ "$ROWS" -le 20000000 ] || fail_now BAD_ROWS
+    TAG="$SIDE-$ROWS"; WHAT="$ROWS rows"; SIDE_MAX=$RUN_MAX
+    LOAD_ENV="CTRLZ_LOAD_ROWS=$ROWS CTRLZ_LOAD_TENANTS=20 CTRLZ_LOAD_NODES=2 CTRLZ_LOAD_NAMES=200000 CTRLZ_LOAD_BACKLOG=1 CTRLZ_LOAD_SPLIT=1"
+    TEST_RUN='^TestLoadHarnessSendsAGeneratedStreamThroughTheHub'; TEST_TIMEOUT=24m; HARD=1500
+  fi
   built || fail_now NO_BUILD
   [ -s "$BASE" ] || fail_now NO_PREFLIGHT
   CHM=$(small MEM_CLICKHOUSE); GML=$(small GOMEMLIMIT_HUB); CHB=$(( $(mb_of "$CHM") * 1048576 ))
@@ -210,11 +275,11 @@ run)
   chk "the scratch network exists" eq "$(rx panel "docker network ls -q --filter name=$NET | wc -l")" 1
   [ "$FAILS" = 0 ] || { verdict; exit 1; }
 
-  START="cd $W && chmod 755 hubingest.test && env TMPDIR=$W/tmp CTRLZ_LOAD_ROWS=$ROWS CTRLZ_LOAD_TENANTS=20 CTRLZ_LOAD_NODES=2 CTRLZ_LOAD_NAMES=200000 CTRLZ_LOAD_BACKLOG=1 CTRLZ_CH_LAB_NETWORK=$NET CTRLZ_CH_LAB_GATE=$W/go $CH_WORDS GOMAXPROCS=$HUB_CPUS GOMEMLIMIT=$GML timeout 1500 systemd-run --scope -q -p MemoryMax=${TEST_MEM_MB}M -p CPUQuota=$((HUB_CPUS * 100))% -p CPUWeight=$LAB_WEIGHT ./hubingest.test -test.run '^TestLoadHarnessSendsAGeneratedStreamThroughTheHub' -test.v -test.timeout 24m"
-  OUT="$OUT_DIR/run-$SIDE-$ROWS.txt"; POLLF="$OUT_DIR/poll-$SIDE-$ROWS.txt"; RAW="$BUILD/run.raw"
+  START="cd $W && chmod 755 hubingest.test && env TMPDIR=$W/tmp $LOAD_ENV CTRLZ_CH_LAB_NETWORK=$NET CTRLZ_CH_LAB_GATE=$W/go $CH_WORDS GOMAXPROCS=$HUB_CPUS GOMEMLIMIT=$GML timeout $HARD systemd-run --scope -q -p MemoryMax=${TEST_MEM_MB}M -p CPUQuota=$((HUB_CPUS * 100))% -p CPUWeight=$LAB_WEIGHT ./hubingest.test -test.run '$TEST_RUN' -test.v -test.timeout $TEST_TIMEOUT"
+  OUT="$OUT_DIR/run-$TAG.txt"; POLLF="$OUT_DIR/poll-$TAG.txt"; RAW="$BUILD/run.raw"
   keep "$OUT"; keep "$POLLF"
-  echo "# t_s load1 mem_avail_mb sys_avg10 sys_avg60 hub_avg10 hub_avg60 probe_n1_ms probe_n2_ms ch_usage_usec ch_peak_bytes test_usage_usec test_peak_bytes (one line per poll of $SIDE, $ROWS rows; probe = plain TCP A query, 9999 = no answer, na = not read)" >"$POLLF"
-  note "$SIDE, $ROWS rows: test scope CPUQuota $((HUB_CPUS * 100)) percent, GOMAXPROCS $HUB_CPUS, GOMEMLIMIT $GML, MemoryMax ${TEST_MEM_MB}M; scratch ClickHouse $CH_CPUS CPUs and $CHM; both at CPU weight $LAB_WEIGHT; commit $(sed -n 's/^rev=//p' "$BUILD/built.env" | cut -c1-12)"
+  echo "# t_s load1 mem_avail_mb sys_avg10 sys_avg60 hub_avg10 hub_avg60 probe_n1_ms probe_n2_ms ch_usage_usec ch_peak_bytes test_usage_usec test_peak_bytes (one line per poll of $SIDE, $WHAT; probe = plain TCP A query, 9999 = no answer, na = not read)" >"$POLLF"
+  note "$SIDE, $WHAT: test scope CPUQuota $((HUB_CPUS * 100)) percent, GOMAXPROCS $HUB_CPUS, GOMEMLIMIT $GML, MemoryMax ${TEST_MEM_MB}M; scratch ClickHouse $CH_CPUS CPUs and $CHM; both at CPU weight $LAB_WEIGHT; commit $(sed -n 's/^rev=//p' "$BUILD/built.env" | cut -c1-12)"
   # The ssh itself is the background job, so killing $RP ends the session.
   "$SSH_BIN" -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$(alias_of panel)" "$START" >"$RAW" 2>&1 &
   RP=$!; t0=$SECONDS; abort=""; limited=0; SLOW1=0; SLOW2=0; HUBBLIND=0
@@ -295,7 +360,7 @@ run)
       [ "$(live_bad "$LV")" != 0 ] && abort="a live container is not healthy"
       [ "$(live_restarts "$LV")" != "$LIVE_R0" ] && abort="a live container restarted"
     fi
-    [ "$T" -gt "$RUN_MAX" ] && abort="the run passed $RUN_MAX s"
+    [ "$T" -gt "$SIDE_MAX" ] && abort="the run passed $SIDE_MAX s"
     if [ -n "$abort" ]; then say "  ABORT $abort"; lab_stop; lab_clean; break; fi
   done
   wait $RP 2>/dev/null
@@ -305,19 +370,8 @@ run)
   chk "both nodes are advertised as at the start" eq "$(srv n1)$(srv n2)" "$S1$S2"
   chk "the limits of the lab were read back before the load" eq "$limited" 1
   chk "the test passed (a --- PASS line, a final PASS, no --- FAIL)" eq "$(grep -c -E '^--- PASS: ' "$OUT")/$(grep -c -E '^--- FAIL' "$OUT")/$(grep -c -x PASS "$OUT")" 1/0/1
-  LL=$(grep ' LOAD rows=' "$OUT" | tail -1); SL=$(grep ' STAGES stream=logs ' "$OUT" | tail -1); LRPS=$(kv "$LL" rows_per_s)
-  chk "the LOAD line is there, of a backlog of $ROWS rows" eq "$(kv "$LL" mode) $(kv "$LL" rows)" "backlog $ROWS"
-  chk "the LOAD line holds a rows_per_s number (got ${LRPS:-none})" num "${LRPS:-x}"
-  chk "the counter and category rows were sent and stored" gt "$(kv "$LL" counter_rows)" 0
-  chk "the writer made pieces ahead: the run measured the overlapped drain" gt "$(kv "$SL" ahead)" 0
-  if [ "$SIDE" = ch2 ]; then
-    chk "RATE_BELOW_TARGET if not: backlog drain ${LRPS:-0} >= $TARGET rows/s (hub $HUB_CPUS cores, ClickHouse $CH_CPUS, both at a low CPU weight, the generator in the hub's process)" ge "${LRPS:-0}" "$TARGET"
-  else
-    note "ch1 rate (not judged, the target is read from ch2): ${LRPS:-none} rows/s"
-  fi
-  note "LOAD: $(printf '%s' "$LL" | cut -c1-600)"
-  grep ' STAGES stream=' "$OUT" | while read -r line; do note "$(printf '%s' "$line" | cut -c1-600)"; done
-  note "PARTS lines (sizes by table, T-375): $(grep -c ' PARTS ' "$OUT")"
+  if [ "$SIDE" = read ]; then judge_read; else judge_drain; fi
+  grep ' PARTS ' "$OUT" | while read -r line; do note "$(printf '%s' "$line" | cut -c1-600)"; done
   note "RESOURCES (last readings, so lower bounds): scratch ClickHouse memory.peak $(mib "$CH_PEAK") MiB of $(mb_of "$CHM"), cpu $(secs "$CH_USAGE") s; test scope memory.peak $(mib "$TS_PEAK") MiB of $TEST_MEM_MB, cpu $(secs "$TS_USAGE") s"
   note "PEAKS over $POLLS polls: load1 $LOAD_MAX, system avg10 $P10_MAX avg60 $P60_MAX, hub cgroup avg10 $H10_MAX avg60 $H60_MAX, worker avg60 $W60_MAX, live ClickHouse avg60 $C60_MAX, Postgres avg60 $G60_MAX, largest probe_ms $PROBE_MAX"
 

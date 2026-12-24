@@ -111,6 +111,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_DB_MAX_CONNS": "${CTRLZ_HUB_DB_MAX_CONNS:-16}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
 		"CTRLZ_LISTEN":   "127.0.0.1:7443",
 		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_LISTEN": ":9443",
+		"CTRLZ_PANEL_HOST": "${CTRLZ_PANEL_HOST:-panel.localhost}", "CTRLZ_ADMIN_HOST": "${CTRLZ_ADMIN_HOST:-admin.localhost}",
 		"CTRLZ_NODE_CA_KEY_FILE": composeEnvFile, "CTRLZ_NODE_CA_PEM_FILE": composeEnvFile, "CTRLZ_HUB_TLS_KEY_FILE": composeEnvFile,
 		"CTRLZ_ZONE_CA_KEY_FILE": composeEnvFile, "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
 		"CTRLZ_POLICY_KEY_FILE": composeEnvFile, "CTRLZ_HUB_ARTIFACTS_DIR": "/var/lib/ctrlz/artifacts",

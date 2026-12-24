@@ -79,6 +79,13 @@ export function formProblems(values: DomainValues, liveZones: readonly string[])
   return out;
 }
 
+/**
+ * Whether serving `panelHost` leaves the passkeys behind: Passkey is on and its RP ID is neither that host nor a suffix of it, so no browser
+ * will run a ceremony there and a user who signs in only with a passkey is locked out until a new RP ID is saved (AUTH 7.2, T-105).
+ */
+export const passkeyLeftBehind = (passkey: {enabled: boolean; rp_id?: string | undefined} | undefined, panelHost: string | undefined): boolean =>
+  passkey !== undefined && passkey.enabled && !!passkey.rp_id && !!panelHost && !isUnder(normaliseName(panelHost), normaliseName(passkey.rp_id));
+
 /** The zones that serve now: the one set, and the one being replaced while its transition runs. */
 export function liveZones(settings: {dns_zone?: string | undefined; prev_dns_zone?: string | undefined; transition_until?: string | undefined}, now: number = Date.now()): string[] {
   const zones: string[] = [];

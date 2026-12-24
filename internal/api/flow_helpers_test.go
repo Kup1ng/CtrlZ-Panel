@@ -98,7 +98,7 @@ type frig struct {
 }
 
 type frigOpts struct {
-	passkey bool   // switch Passkey on for the RP ID panel.localhost
+	passkey bool   // switch Passkey on for the RP ID of the rig's panel host (pkRP)
 	mode    string // registration mode; empty keeps the default (closed)
 }
 
@@ -116,7 +116,7 @@ func newFrig(t *testing.T, o frigOpts) *frig {
 		t.Fatal(err)
 	}
 	if o.passkey {
-		env.Exec(t, `UPDATE ctrlz.webauthn_config SET rp_id = 'panel.localhost', allowed_origins = ARRAY['https://panel.localhost'], enabled = true`)
+		env.Exec(t, `UPDATE ctrlz.webauthn_config SET rp_id = $1, allowed_origins = ARRAY[$2], enabled = true`, pkRP, pkOrigin)
 	}
 	if o.mode != "" {
 		env.Exec(t, `UPDATE ctrlz.system_settings SET registration_mode = $1`, o.mode)
@@ -201,6 +201,8 @@ type client struct {
 	// noStepUp stops the client from making the step-up token of an every-time route by itself (autoStepUp): the tests of
 	// p1-auth 3.5a set it and make the token the way a user does.
 	noStepUp bool
+	// onHost is the name the browser opens the panel under, when a test has moved it; empty is the rig's panel host.
+	onHost string
 }
 
 func (f *frig) client() *client {
@@ -273,6 +275,9 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 	}
 	req := httptest.NewRequest(method, "/api/v1"+path, rd)
 	req.Host = host
+	if c.onHost != "" {
+		req.Host = c.onHost
+	}
 	if path == "/public/claim-link" {
 		// The one route of the claim host (P3 7.5): the gate answers the one 404 on any other host and without the transport header Caddy sets.
 		req.Host = claimHostName

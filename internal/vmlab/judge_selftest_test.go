@@ -233,6 +233,8 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the hub withdrew the dead primary too late", []mutation{{fileFailover, "withdrawn\t28", "withdrawn\t95"}}, "withdrew the powered-off primary after 95 seconds"},
 		{"an alert nothing explains", []mutation{{fileAlerts, "", "host_filter\t1\n"}}, "of the kind host_filter are open"},
 		{"a node alert at the end of the run", []mutation{{fileAlerts, "", "proxy_unreachable\t1\n"}}, "of the kind proxy_unreachable are open"},
+		{"no node reports that it cannot resolve", []mutation{{fileAlerts, "node_cannot_resolve\t2\n", ""}}, "0 alert(s) of the kind node_cannot_resolve"},
+		{"only one node reports that it cannot resolve", []mutation{{fileAlerts, "node_cannot_resolve\t2", "node_cannot_resolve\t1"}}, "1 alert(s) of the kind node_cannot_resolve"},
 
 		// power, reboot, doctor, soak
 		{"a probe failed while the panel was off", []mutation{{"power/panel.series", "1800001510\tdot\tNOERROR\t192.0.2.80", "1800001510\tdot\tSERVFAIL\t-"}}, "power-panel: 1 probes failed"},
@@ -328,7 +330,7 @@ func TestEgressTableAllowsExactlyWhatItNames(t *testing.T) {
 	d, _ := writeGoodLab(t)
 	b, _ := os.ReadFile(filepath.Join(d, fileMeta))
 	m, _ := parseMeta(string(b))
-	rl, _ := m.roleAddrs()
+	rl, _ := m.roleAddrs(allRoles)
 	hints, _ := os.ReadFile(filepath.Join(d, fileRootHints))
 	roots, _ := parseRootHints(string(hints))
 	allow, _ := parseAllow("node1\ttcp\t853\t203.0.113.53\n")

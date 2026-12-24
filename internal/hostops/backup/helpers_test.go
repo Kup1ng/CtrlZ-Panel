@@ -41,6 +41,9 @@ type fakePG struct {
 	audit map[int64]string
 	head  []string
 	calls int
+	// timeline is what pg_control_checkpoint answers ("" is 1) and restoreRows the params of the system.restore rows, for `backup init --new`.
+	timeline    string
+	restoreRows []string
 }
 
 func (f *fakePG) Query(_ context.Context, sql string) ([][]string, error) {
@@ -51,6 +54,17 @@ func (f *fakePG) Query(_ context.Context, sql string) ([][]string, error) {
 	switch {
 	case strings.Contains(sql, "system_identifier"):
 		return [][]string{{f.sys}}, nil
+	case strings.Contains(sql, "pg_control_checkpoint"):
+		if f.timeline == "" {
+			return [][]string{{"1"}}, nil
+		}
+		return [][]string{{f.timeline}}, nil
+	case strings.Contains(sql, "system.restore"):
+		var rows [][]string
+		for _, r := range f.restoreRows {
+			rows = append(rows, []string{r})
+		}
+		return rows, nil
 	case strings.Contains(sql, "max(seq)"):
 		if f.head == nil {
 			return [][]string{{"7", "0", ""}}, nil

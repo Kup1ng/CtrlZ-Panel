@@ -71,7 +71,7 @@ func flood(p spoofPlan, s sender) (sent, failed int) {
 	return sent, failed
 }
 
-func cmdSpoof(args []string, stdout io.Writer) error {
+func cmdSpoof(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("spoof", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	mode := fs.String("mode", "", "")
@@ -98,7 +98,11 @@ func cmdSpoof(args []string, stdout io.Writer) error {
 	}
 	switch *mode {
 	case "dns":
-		if p.payloads, err = dnsPayloads(*names); err != nil {
+		list, err := fromStdin(*names, stdin)
+		if err != nil {
+			return err
+		}
+		if p.payloads, err = dnsPayloads(list); err != nil {
 			return err
 		}
 	case "syn":

@@ -16,6 +16,7 @@ import (
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/spool"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
@@ -253,6 +254,8 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 		// hub's rate to ClickHouse with nothing else in the way, which is the "backlog drained at 100,000 rows a second" line of 11.6.
 		// Without it the writer runs while the nodes send and the rate is the lower of the two paces.
 		backlog: os.Getenv("CTRLZ_LOAD_BACKLOG") == "1",
+		// CTRLZ_LOAD_SPLIT=1 makes the rows in a child process, so the peak memory of this one is the hub's (load_split_test.go).
+		split: os.Getenv("CTRLZ_LOAD_SPLIT") == "1",
 	})
 }
 
@@ -265,7 +268,8 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 // Mutations: no piece is made ahead, or only the one after a piece built by the writer itself; a piece made ahead is inserted twice, or
 // its positions step over records; the sink's two halves are not timed.
 func TestABacklogIsDrainedWithPiecesMadeAheadAndEveryRowIsInClickHouseOnce(t *testing.T) {
-	stages := loadRun(t, loadShape{rows: 200_000, tenants: 20, nodes: 2, names: 20_000, backlog: true, pieceRows: 25_000, windowRows: 25_000})
+	// The generator runs in a child here, so that CI runs the split the server run measures with.
+	stages := loadRun(t, loadShape{rows: 200_000, tenants: 20, nodes: 2, names: 20_000, backlog: true, pieceRows: 25_000, windowRows: 25_000, split: true})
 	logs := stages.of(streamLogs)
 	// Every piece but the first is made ahead: the writer cuts its first one only once the whole backlog is in the WAL, and the world's
 	// clock stands still through the drain, so none ages out. The bound leaves one spare for a piece that is judged again; an overlap that
@@ -285,6 +289,8 @@ type loadShape struct {
 	pieceRows int
 	// windowRows is the log rows of one counter window; zero takes CTRLZ_LOAD_WINDOW_ROWS or loadWindowRows.
 	windowRows int
+	// split makes the rows in a child process.
+	split bool
 }
 
 // loadRun sends one generated stream through a hub and a real ClickHouse, checks the stored rows and returns what the writer timed.
@@ -321,13 +327,16 @@ func loadRun(t *testing.T, shape loadShape) *stageTimes {
 		nodes[i] = id(byte(0x40 + i))
 	}
 	eps := loadEndpoints(w, tenants, nodes)
-	gen := newLoadGen(42, names, eps, 50, 30)
-	tally := newLoadTally(nodeCount, time.Now())
 	asked := shape.windowRows
 	if asked == 0 {
 		asked = envInt("CTRLZ_LOAD_WINDOW_ROWS", loadWindowRows)
 	}
-	window := windowRowsFor(rows, asked)
+	pub, err := spool.PublicKey(w.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := loadPlan{Seed: 42, Rows: rows, Names: names, Nodes: nodeCount, Window: asked, BatchRows: batchRows, Clients: 50, BlockPct: 30,
+		Endpoints: eps, PublicKey: pub}
 	conn := lab.reader()
 	runIngest(t, w)
 	if !backlog {
@@ -340,47 +349,42 @@ func loadRun(t *testing.T, shape loadShape) *stageTimes {
 		w.clk.mu.Unlock()
 	}
 	started := time.Now()
-	sent, rated, counted, counterBatches := 0, 0, 0, uint64(0)
-	// sendWindow ends the open window of counters: every node sends what it counted, under the window's bucket.
-	sendWindow := func() {
-		bucket, perNode := tally.flush()
-		for i, batches := range perNode {
-			for _, cr := range batches {
-				counterBatches++
-				setClock()
-				b := w.counterBatch(counterBatches, bucket, wire.CounterWindowShort, cr)
-				if a := w.in.Counters(context.Background(), nodes[i], b); a == nil || !a.Durable {
-					t.Fatalf("counter batch %d refused: %+v", counterBatches, a)
-				}
-			}
-		}
-	}
-	for batchID := uint64(1); sent < rows; batchID++ {
-		n := min(batchRows, rows-sent)
+	sent, rated := 0, 0
+	send := func(f loadFrame) error {
 		setClock()
-		batch := gen.rows(w.clk.now().Unix()-1, n)
-		b := w.logBatch(batchID, batch...)
-		at := int(batchID) % len(nodes)
-		node := nodes[at]
+		node := nodes[f.Node]
+		if f.Counter != nil {
+			if a := w.in.Counters(context.Background(), node, f.Counter); a == nil || !a.Durable {
+				t.Fatalf("counter batch %d refused: %+v", f.Counter.BatchId, a)
+			}
+			return nil
+		}
 		// A node that is answered RATE keeps its batch and sends it again a moment later.
-		testwait.UntilEvery(t, 10*time.Minute, 50*time.Millisecond, fmt.Sprintf("batch %d to be answered durable", batchID), func() bool {
+		testwait.UntilEvery(t, 10*time.Minute, 50*time.Millisecond, fmt.Sprintf("batch %d to be answered durable", f.Log.BatchId), func() bool {
 			setClock()
-			a := w.in.Logs(context.Background(), node, b)
+			a := w.in.Logs(context.Background(), node, f.Log)
 			if a.Refused == telemetryv1.AckRefusal_ACK_REFUSAL_RATE {
 				rated++
 				return false
 			}
 			if !a.Durable {
-				t.Fatalf("batch %d refused: %+v", batchID, a)
+				t.Fatalf("batch %d refused: %+v", f.Log.BatchId, a)
 			}
 			return true
 		})
-		sent += n
-		tally.add(at, batch)
-		if sent-counted >= window || sent == rows {
-			counted = sent
-			sendWindow()
-		}
+		sent += f.Rows
+		return nil
+	}
+	produce := produceLoad
+	if shape.split {
+		produce = func(p loadPlan, emit func(loadFrame) error) (loadSummary, error) { return produceInChild(t, p, emit) }
+	}
+	tally, err := produce(plan, send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent != rows {
+		t.Fatalf("%d of %d rows were sent", sent, rows)
 	}
 	sentIn := time.Since(started)
 	// In backlog mode the writer was held while the nodes sent; letting it go starts the drain, timed alone. It is woken, so the time does
@@ -465,7 +469,7 @@ func loadRun(t *testing.T, shape loadShape) *stageTimes {
 	for _, c := range []struct {
 		table string
 		want  uint64
-	}{{"counts_5m", tally.countKeys}, {"agg_counts", tally.halfHourKeys()}, {"agg_category", tally.catKeys}} {
+	}{{"counts_5m", tally.CountKeys}, {"agg_counts", tally.HalfHourKeys}, {"agg_category", tally.CatKeys}} {
 		if got := lab.count(conn, "SELECT count() FROM ctrlz."+c.table); got != c.want {
 			t.Errorf("%s holds %d rows after the merge, the generator counted %d distinct keys", c.table, got, c.want)
 		}
@@ -474,17 +478,17 @@ func loadRun(t *testing.T, shape loadShape) *stageTimes {
 	for _, ep := range eps {
 		for _, table := range []string{"counts_5m", "agg_category"} {
 			got := lab.count(conn, "SELECT sum(queries) FROM ctrlz."+table+" WHERE tenant_id = ? AND endpoint_id = ?", loadTenant(ep), ep)
-			if got != tally.perEndpoint[ep] {
-				t.Fatalf("%s: the tenant of Endpoint %v has %d queries, the generator made %d", table, ep, got, tally.perEndpoint[ep])
+			if got != tally.PerEndpoint[ep] {
+				t.Fatalf("%s: the tenant of Endpoint %v has %d queries, the generator made %d", table, ep, got, tally.PerEndpoint[ep])
 			}
 		}
 	}
 	if backlog {
-		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=backlog send_s=%.1f drain_s=%.1f send_rows_per_s=%.0f rows_per_s=%.0f rate_answers=%d counter_batches=%d counter_rows=%d counted_s=%.1f go_sys_mib=%d",
-			rows, tenants, nodeCount, names, sentIn.Seconds(), drained.Seconds(), float64(rows)/sentIn.Seconds(), float64(rows)/drained.Seconds(), rated, counterBatches, tally.items, countedIn.Seconds(), goSysMiB())
+		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=backlog send_s=%.1f drain_s=%.1f send_rows_per_s=%.0f rows_per_s=%.0f rate_answers=%d counter_batches=%d counter_rows=%d counted_s=%.1f go_sys_mib=%d split=%t hub_rss_peak_mib=%d",
+			rows, tenants, nodeCount, names, sentIn.Seconds(), drained.Seconds(), float64(rows)/sentIn.Seconds(), float64(rows)/drained.Seconds(), rated, tally.CounterBatches, tally.Items, countedIn.Seconds(), goSysMiB(), shape.split, peakResidentMiB())
 	} else {
-		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=live sent_s=%.1f stored_s=%.1f rows_per_s=%.0f rate_answers=%d counter_batches=%d counter_rows=%d go_sys_mib=%d",
-			rows, tenants, nodeCount, names, sentIn.Seconds(), storedIn.Seconds(), float64(rows)/storedIn.Seconds(), rated, counterBatches, tally.items, goSysMiB())
+		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=live sent_s=%.1f stored_s=%.1f rows_per_s=%.0f rate_answers=%d counter_batches=%d counter_rows=%d go_sys_mib=%d split=%t hub_rss_peak_mib=%d",
+			rows, tenants, nodeCount, names, sentIn.Seconds(), storedIn.Seconds(), float64(rows)/storedIn.Seconds(), rated, tally.CounterBatches, tally.Items, goSysMiB(), shape.split, peakResidentMiB())
 	}
 	// The counts of a piece are written after its last insert, which the rows in ClickHouse do not wait for.
 	testwait.UntilEvery(t, time.Minute, 50*time.Millisecond, "the last pieces to be finished", func() bool {

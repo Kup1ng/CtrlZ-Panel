@@ -36,7 +36,27 @@ type chLab struct {
 	// ping asks the migrator's connection whether the server answers. The *sql.DB itself stays inside startCHLab: database/sql is imported only
 	// by the store and the migration runner (TestPgxOnlyWhereItBelongs), and nothing else here needs the type.
 	ping func(context.Context) error
+	// migrate applies the migrations that are not applied yet, through the same connection and for the same reason.
+	migrate func(context.Context) error
 }
+
+// labSetup is what a test changes of the lab before the server starts.
+type labSetup struct {
+	// flags are more flags of docker run.
+	flags []string
+	// upTo is the last migration applied; zero applies them all.
+	upTo int64
+}
+
+type labOption func(*labSetup)
+
+// withTmpfs puts a volume of the container on a small file system of its own, which a test can fill without touching the host's.
+func withTmpfs(path, size string) labOption {
+	return func(s *labSetup) { s.flags = append(s.flags, "--tmpfs", path+":rw,size="+size) }
+}
+
+// withSchemaUpTo leaves the server as a migration that failed after that version leaves it.
+func withSchemaUpTo(version int64) labOption { return func(s *labSetup) { s.upTo = version } }
 
 func chUserList() []string {
 	return []string{"migrator", "ingest", "api", "preview", "janitor", "backup"}
@@ -52,8 +72,12 @@ func repoRootOf(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 }
 
-func startCHLab(t *testing.T) *chLab {
+func startCHLab(t *testing.T, opts ...labOption) *chLab {
 	t.Helper()
+	var setup labSetup
+	for _, o := range opts {
+		o(&setup)
+	}
 	if testing.Short() {
 		t.Skip("-short: container tests skipped")
 	}
@@ -135,6 +159,7 @@ func startCHLab(t *testing.T) *chLab {
 		t.Fatal(err)
 	}
 	args = append(args, network...)
+	args = append(args, setup.flags...)
 	script := strings.ReplaceAll(svc.Entrypoint[2], "$$", "$")
 	if out, err := deploy.DockerRun(context.Background(), deploy.Image("CLICKHOUSE_IMAGE"), args, "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
@@ -148,12 +173,33 @@ func startCHLab(t *testing.T) *chLab {
 	if err := awaitGate(os.Getenv(envLabGate), labGateWait, 200*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
+	lab.migrate = func(ctx context.Context) error {
+		_, err := migrate.UpAnalytics(ctx, mig)
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	if _, err := migrate.UpAnalytics(ctx, mig); err != nil {
+	if setup.upTo > 0 {
+		_, err = migrate.UpAnalyticsTo(ctx, mig, setup.upTo)
+	} else {
+		err = lab.migrate(ctx)
+	}
+	if err != nil {
 		t.Fatalf("the ClickHouse migrations: %v", err)
 	}
 	return lab
+}
+
+// shell runs a script in the server's container as root and returns what it printed.
+func (l *chLab) shell(script string) string {
+	l.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := deploy.Docker(ctx, "exec", l.name, "sh", "-c", script).CombinedOutput()
+	if err != nil {
+		l.t.Fatalf("docker exec %q: %v\n%s", script, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // waitReady waits until the migrator can run a statement.

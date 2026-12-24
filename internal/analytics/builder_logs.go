@@ -26,7 +26,7 @@ type LogQuery struct {
 	Filters   []uint16
 	Services  []uint32
 	Locations []uint16
-	// Q is 1 to 253 characters in the form of qname_norm: a substring, a suffix when it starts with a dot, the exact name in
+	// Q is 1 to maxNameText characters in the form of qname_norm: a substring, a suffix when it starts with a dot, the exact name in
 	// quotes.
 	Q string
 	// Limit is 25, 50 or 100 and Cursor the one a previous page returned. Neither is read by Export or Tail.
@@ -101,7 +101,7 @@ const (
 // searchOf reads the three forms of 8.2: "name" exact, .suffix, and anything else a substring. The text is lower-cased and
 // must be in the form of qname_norm, which is also what keeps a control or bidi character out of a statement.
 func searchOf(raw string) (searchKind, string, error) {
-	if l := len(raw); l < 1 || l > 253 {
+	if l := len(raw); l < 1 || l > maxNameText {
 		return 0, "", ErrBadRequest
 	}
 	kind, text := searchSubstring, normQ(raw)
@@ -208,9 +208,17 @@ func (q *qb) logWhere(f LogQuery, clients []clientSel) {
 		case searchSuffix:
 			q.w(" AND endsWith(qname_norm, " + q.p("String", text) + ")")
 		default:
-			q.w(" AND position(qname_norm, " + q.p("String", text) + ") > 0")
+			// LIKE and not position(): i_qname (ngrambf_v1) is asked only by the functions it knows, and position is not one
+			// of them, so a search with it read every granule of the account in the range.
+			q.w(" AND qname_norm LIKE " + q.p("String", containsPattern(text)))
 		}
 	}
+}
+
+// containsPattern is the LIKE pattern of a substring search. The characters LIKE reads as more than themselves are escaped so
+// that they match as written: a search has `_` in ordinary names (_dmarc) and `\` in the names the log shows escaped.
+func containsPattern(text string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `_`, `\_`, `%`, `\%`).Replace(text) + "%"
 }
 
 // enumList writes the values of a fixed set as literals, skipping any that is not in it (validate refused those).

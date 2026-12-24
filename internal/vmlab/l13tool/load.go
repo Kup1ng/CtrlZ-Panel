@@ -56,7 +56,7 @@ func (r *rows) add(run, class string, src netip.Addr, udp string, records int, t
 	fmt.Fprintf(r.w, "%s\t%s\t%s\t%s\t%d\t%s\n", run, class, src, udp, records, tcp)
 }
 
-func cmdLoad(args []string, stdout, stderr io.Writer) error {
+func cmdLoad(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("load", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	server := fs.String("server", "", "")
@@ -76,6 +76,10 @@ func cmdLoad(args []string, stdout, stderr io.Writer) error {
 	fs.DurationVar(&c.holdWait, "hold-wait", 30*time.Second, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || c.zone == "" || c.run == "" || c.udpRate < 1 || c.duration <= 0 ||
 		c.endpoint == "" || c.unknown == "" || (*direct == "") != (c.directRate == 0) {
+		return errUsage
+	}
+	var err error
+	if c.endpoint, err = fromStdin(c.endpoint, stdin); err != nil || c.endpoint == "" {
 		return errUsage
 	}
 	addr, err := netip.ParseAddr(*server)

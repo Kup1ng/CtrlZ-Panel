@@ -18,7 +18,8 @@
 #      answer either the NEW .env stays, since the columns may name it, and the script says to run it again. INT, TERM and
 #      HUP are ignored from the rename until the outcome is known, so a stop cannot put the old .env back over columns that
 #      moved;
-#   4. recreates caddy, web-panel, api and admin together, so the Host gates, Caddy and the web tier change at one moment;
+#   4. recreates caddy, web-panel, api and admin together, so the Host gates, Caddy and the web tier change at one moment,
+#      then brings hub and worker to the new .env (each replaced only when its variables changed);
 #   5. runs `domain-apply --prune`: only now, with the old containers gone, are the files nothing reads any more removed,
 #      the old host's private key among them. A failure here is only reported: the next run removes them. Once it answers
 #      that all three hosts are on the panel's own snippets, the stopgap ctrlz-acme-renew.timer is turned off (p6-ops 5.11).
@@ -283,6 +284,11 @@ trap stopped INT TERM HUP
 
 dc up -d --force-recreate --no-deps caddy web-panel api admin \
   || die "the hosts are recorded but the services were not recreated; run this script again"
+# The hub and the worker also read the two hosts from their environment, which is all that names a host no column does (one changed
+# by hand in the .env): the hub keeps every block page intermediate from signing for them, the worker issues their certificates.
+# Without --force-recreate each is replaced only when its variables changed, so the node streams are not cut for nothing.
+dc up -d --no-deps hub worker \
+  || die "the hosts are recorded but the hub and worker were not brought to the new environment; run this script again"
 # The old containers are gone: what only they read can go now. Nothing depends on it, so a failure is a warning.
 pruned=$(dc --profile tools run --rm -T --no-deps domain-apply domain-apply --prune) \
   || echo "domain-apply: warning: stale certificate files were not removed; the next run removes them" >&2

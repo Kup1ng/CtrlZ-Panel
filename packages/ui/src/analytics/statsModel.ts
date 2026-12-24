@@ -61,7 +61,9 @@ export type Chip = {kind: ChipKind; value: string; label?: string; /** A client 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RULE = /^[0-9a-f]{32}$/;
 const COUNTRY = /^[A-Z]{2}$/;
-const DOMAIN = /^[a-z0-9_.-]{1,253}$/;
+/** A stored name is the escaped form (every byte outside a-z, 0-9, _ and - as a backslash and three digits), so it is longer than the DNS's 253
+ * and holds backslashes; the pattern and the bound are the ones of the `domain` parameter of the API. */
+const DOMAIN = /^[a-z0-9_.\\-]{1,1024}$/;
 const digits = (max: number) => (value: string): boolean => /^\d{1,10}$/.test(value) && Number(value) <= max;
 
 const VALID: Record<ChipKind, (value: string) => boolean> = {

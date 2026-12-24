@@ -89,6 +89,8 @@ type Env struct {
 	// Disk reads the free and the total bytes of the file system a path is on, for the guards of guard.go. Nil switches the guards off:
 	// only a test leaves it nil, the host tool always sets it.
 	Disk func(path string) (free, total uint64, err error)
+	// Mounts reads the mount table that `backup init --new` judges the repository by; nil is the kernel's own. A test seam.
+	Mounts func() ([]byte, error)
 
 	// AfterCatalogRead, when set, runs in Verify after its first read of the catalog and before it looks at the objects. A test seam:
 	// it is where a `wal` run beside a long verify has to be.

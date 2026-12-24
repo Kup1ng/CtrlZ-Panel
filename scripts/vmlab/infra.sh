@@ -87,6 +87,8 @@ EOF
 net_down() {
   local r
   $SUDO nft delete table inet vmlab 2>/dev/null || true
+  # The table between the machines of `secrecy`: a run that aborts leaves it, and it would log the next run's packets.
+  $SUDO nft delete table bridge vmlab_lan 2>/dev/null || true
   for r in $ROLES; do $SUDO ip link del "vmlab-$r" 2>/dev/null || true; done
   $SUDO ip link del "$BRIDGE" 2>/dev/null || true
   host_sysctls_restore
@@ -112,19 +114,30 @@ make_ssh_key() {
   [ -f "$WORK/id_lab" ] || ssh-keygen -q -t ed25519 -N '' -C vmlab -f "$WORK/id_lab"
 }
 
-# node_addrs ROLE: the addresses a role sends from. A node also owns its DNS_IP and PROXY_IP, which an upstream query may bind.
+# node_addrs ROLE: the addresses a role sends from. A node also owns its DNS_IP and PROXY_IP (and its FREE_IP when the
+# scenario has one), which an upstream query may bind.
 role_addrs4() {
+  local a=${IP4[$1]}
   case $1 in
-    node1|node2) echo "${IP4[$1]},${DNS_IP[$1]},${PROXY_IP[$1]}" ;;
-    *) echo "${IP4[$1]}" ;;
+    node*)
+      a="$a,${DNS_IP[$1]},${PROXY_IP[$1]}"
+      [ "$SC_FREE" != 1 ] || a="$a,${FREE_IP[$1]}"
+      ;;
   esac
+  echo "$a"
 }
 
 make_seed() { # ROLE
   local r=$1 d="$WORK/seed-$1" extra=""
   mkdir -p "$d"
-  case $r in node1|node2) extra="      - ${DNS_IP[$r]}/24
-      - ${PROXY_IP[$r]}/24" ;; esac
+  case $r in
+    node*)
+      extra="      - ${DNS_IP[$r]}/24
+      - ${PROXY_IP[$r]}/24"
+      [ "$SC_FREE" != 1 ] || extra="$extra
+      - ${FREE_IP[$r]}/24"
+      ;;
+  esac
   printf 'instance-id: vmlab-%s-%s\nlocal-hostname: lab-%s\n' "$r" "$(state_get run_id)" "$r" >"$d/meta-data"
   cat >"$d/user-data" <<EOF
 #cloud-config
@@ -210,14 +223,20 @@ write_meta() {
   {
     echo "FORMAT=1"
     echo "RUNNER_KVM=1"
+    # Which scenario these logs are of, so that the judge of another one refuses them, and the Node commit the release was
+    # built from, as lab-inputs.sh read it from its checkout. No script names a commit: the workflow's checkout does.
+    echo "SCENARIO=$SCENARIO"
+    echo "NODE_COMMIT=$(cat "$REL/NODE_COMMIT" 2>/dev/null || echo unknown)"
     echo "RELEASE=$(cat "$REL/VERSION" 2>/dev/null || echo unknown)"
     echo "SOAK_MINUTES=$SOAK_MINUTES"
     echo "FAILOVER_MAX_SECONDS=90"
     echo "ZONE=$ZONE"
     echo "EXPECT_ANSWER=${DNS_IP[node1]}"
     for r in $ROLES; do echo "ADDR_$r=$(role_addrs4 "$r"),${IP6[$r]}"; done
-    echo "DNS_IP_node1=${DNS_IP[node1]}"
-    echo "DNS_IP_node2=${DNS_IP[node2]}"
+    for r in $SC_NODES; do
+      echo "DNS_IP_$r=${DNS_IP[$r]}"
+      [ "$SC_FREE" != 1 ] || echo "FREE_IP_$r=${FREE_IP[$r]}"
+    done
     echo "GATEWAY=$GW4,$GW6"
   } | out_put meta.env
 }
@@ -251,16 +270,35 @@ lab_cleanup() {
 # are removed, by name, so a directory given by mistake loses nothing else (P6O15-r1-8).
 reset_run_state() {
   local d
-  rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code"
+  rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/tjar1" "$WORK/tjar2" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code" "$WORK/node.json" "$WORK/stepup.hdr"
   mkdir -p "$WORK/state"
-  for d in steps outside check install listeners power soak upgrade l13; do rm -rf "${OUT:?}/$d"; done
+  # fault/ is where every further scenario writes its evidence: an earlier run's marks would be judged as this run's.
+  for d in steps outside check install listeners power soak upgrade l13 fault; do rm -rf "${OUT:?}/$d"; done
   rm -f "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.rc "$OUT"/*.env "$OUT"/console-*.log
   mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
 }
 
 # ---- the whole run ---------------------------------------------------------------------------------------------------------
+# The machines of the run and 1 GiB for the host. A host that swaps measures nothing, and every timed claim of a run would be
+# about the swap, so a run that does not fit stops before its first machine starts.
+check_host_memory() {
+  local r have want=1024
+  for r in $ROLES; do want=$(( want + MEM[$r] )); done
+  have=$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "${VMLAB_MEMINFO:-/proc/meminfo}" 2>/dev/null) || have=
+  if [ -z "$have" ] || [ "$have" -lt "$want" ]; then
+    fail "the host has ${have:-no reading of its} MiB of memory available and the machines of this scenario need $want MiB (their sum and 1 GiB): no machine was started"
+  fi
+}
+
+# lab_main: what every scenario needs (host, keys, network, capture, machines, cleanup, collection) around the one function
+# that holds its steps.
 lab_main() {
   reset_run_state
+  # Each refusal returns by itself and does not lean on errexit, which bash drops when a caller asks for the status.
+  lab_roles || return 1
+  # Asked before a machine boots: a step file with no scenario function would otherwise be found out after the boot.
+  declare -F "scenario_$SCENARIO" >/dev/null || { fail "the step file of $SCENARIO defines no scenario_$SCENARIO"; return 1; }
+  check_host_memory || return 1
   : >"$OUT/steps.tsv"
   : >"$WORK/secrets.list"
   chmod 600 "$WORK/secrets.list"
@@ -272,33 +310,10 @@ lab_main() {
   capture_start
   vms_start_all
 
-  run_step boot crit step_boot
-  run_step canary-start soft step_canary_start
-  run_step check-fake-os soft step_check_fake_os
-  run_step install-panel crit step_install_panel
-  run_step install-nodes crit step_install_nodes
-  run_step install-repeat soft step_install_repeat
-  run_step ipv6-fetch soft step_ipv6_fetch
-  run_step l13 soft step_l13
-  run_step protocols soft step_protocols
-  run_step listeners soft step_listeners
-  run_step host-filter soft step_host_filter
-  run_step linux-dot soft step_linux_dot
-  run_step import-kinds soft step_import_kinds
-  run_step root-rotation soft step_root_rotation
-  run_step upgrade-unbound soft step_upgrade_unbound
-  run_step power-off-panel soft step_power_off_panel
-  run_step power-off-primary soft step_power_off_primary
-  run_step reboot soft step_reboot
-  run_step doctor soft step_doctor
-  run_step panel-upgrade soft step_panel_upgrade
-  run_step cert-renew soft step_cert_renew
-  run_step soak soft step_soak
-  run_step admin-term soft step_admin_term
-  run_step canary-end soft step_canary_end
+  "scenario_$SCENARIO"
 
   collect_finish
   # The verdict is the judge's. The script's own exit says only whether the lab ran to its end.
   if [ "$ABORT" = 1 ]; then die "an install step failed, so the later steps were skipped (see steps.tsv)"; fi
-  say "the lab ran to its end; judge it with CTRLZ_VMLAB=1 CTRLZ_VMLAB_LOGS=$OUT CTRLZ_VMLAB_SECRETS=$WORK/secrets.list go test ./internal/vmlab -run TestVMLab"
+  say "the lab ran to its end; judge it with CTRLZ_VMLAB=1 CTRLZ_VMLAB_SCENARIO=$SCENARIO CTRLZ_VMLAB_LOGS=$OUT CTRLZ_VMLAB_SECRETS=$WORK/secrets.list go test ./internal/vmlab -run TestVMLab"
 }

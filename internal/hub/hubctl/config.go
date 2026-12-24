@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,10 +13,13 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/names"
 	"github.com/Kup1ng/CtrlZ-Shared/route"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtrust"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -32,6 +36,36 @@ type ConfigBuilder struct {
 	// RootChain is NodeConfig.root_chain (p6-ops 4.2 step 3): the marshalled envelopes of the newest root versions, read once from the trust
 	// directory at the hub's start (a root install recreates the hub). Empty for a hub whose root was never rotated.
 	RootChain [][]byte
+	// PanelHost and AdminHost are CTRLZ_PANEL_HOST and CTRLZ_ADMIN_HOST without a port: the host a service answers on while the rows name none,
+	// which is how a release install stands after `ctrlz install` (WebHosts).
+	PanelHost, AdminHost string
+}
+
+// WebHosts are the names our own web hosts are on for one read, in lower case, each once. They are what a node answers truly for
+// (NodeConfig.panel_hostnames) and what no block page intermediate may sign (10.3), and both ask here: a name the intermediate left open and
+// the node did not require would be a page of ours that a stolen node can forge, and one the node required and the intermediate left open
+// would make every node refuse its key.
+//
+// For the panel and for the admin it is the requested host and the one served now (the applied one, else the configured one). Beside each
+// panel host goes its claim host, verify.<domain> (certcheck.ClaimHost): a sibling of the panel host, so under none of the other names. A value
+// that is no hostname is left out, since the node's validator would refuse the whole config for it.
+func (b *ConfigBuilder) WebHosts(r store.HubConfigRead) []string {
+	var out []string
+	add := func(h string) {
+		if _, err := names.ParseUser(h); err == nil && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	for _, h := range []string{strings.ToLower(r.PanelHost), nodeadmin.ServedHost(r.AppliedPanelHost, b.PanelHost)} {
+		if h != "" {
+			add(h)
+			add(certcheck.ClaimHost(h))
+		}
+	}
+	for _, h := range []string{strings.ToLower(r.AdminHost), nodeadmin.ServedHost(r.AppliedAdminHost, b.AdminHost)} {
+		add(h)
+	}
+	return out
 }
 
 // MaxNodeConfig is the largest NodeConfig the hub sends (p4b-proxy 11). The 64 fragments of the database's own bound are 2 MiB, and
@@ -130,11 +164,7 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 	if r.FreeBind.IsValid() && r.FreeAdv.IsValid() {
 		c.FreeBindIp, c.FreeAdvertisedIp = ipBytes(r.FreeBind), ipBytes(r.FreeAdv)
 	}
-	for _, h := range []string{r.PanelHost, r.AdminHost} {
-		if h = strings.ToLower(h); h != "" {
-			c.PanelHostnames = append(c.PanelHostnames, h)
-		}
-	}
+	c.PanelHostnames = b.WebHosts(r)
 	groups := map[string]*hubv1.UpstreamGroup{}
 	for _, u := range r.Upstreams { // ordered by group and position
 		c.Upstreams = append(c.Upstreams, &hubv1.Upstream{

@@ -6482,7 +6482,7 @@ type ListAnalyticsLogsParams struct {
 	Service   *AnLogServices   `form:"service,omitempty" json:"service,omitempty"`
 	Location  *AnLogLocations  `form:"location,omitempty" json:"location,omitempty"`
 
-	// Q 1 to 253 characters in the form of the normalised name. A name in a query string is never logged.
+	// Q 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.
 	Q     *AnLogQ                       `form:"q,omitempty" json:"q,omitempty"`
 	Limit *ListAnalyticsLogsParamsLimit `form:"limit,omitempty" json:"limit,omitempty"`
 
@@ -6527,7 +6527,7 @@ type ExportAnalyticsLogsParams struct {
 	Service   *AnLogServices   `form:"service,omitempty" json:"service,omitempty"`
 	Location  *AnLogLocations  `form:"location,omitempty" json:"location,omitempty"`
 
-	// Q 1 to 253 characters in the form of the normalised name. A name in a query string is never logged.
+	// Q 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.
 	Q *AnLogQ `form:"q,omitempty" json:"q,omitempty"`
 }
 
@@ -6556,7 +6556,7 @@ type StreamAnalyticsLogsParams struct {
 	Service   *AnLogServices   `form:"service,omitempty" json:"service,omitempty"`
 	Location  *AnLogLocations  `form:"location,omitempty" json:"location,omitempty"`
 
-	// Q 1 to 253 characters in the form of the normalised name. A name in a query string is never logged.
+	// Q 1 to 1024 characters in the form of the normalised name. A name in a query string is never logged.
 	Q *AnLogQ `form:"q,omitempty" json:"q,omitempty"`
 
 	// LastEventID The `id` of the last event the client saw; the stream resumes after it.

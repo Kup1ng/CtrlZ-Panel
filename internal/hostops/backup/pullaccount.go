@@ -13,6 +13,12 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 )
 
+// ErrNoPullAccount is what PullGroup answers on a server that has no account ctrlz-pull, or no group of it.
+var ErrNoPullAccount = errors.New("backup: this server has no account ctrlz-pull")
+
+// noPullAccount is the exit code by which pull-gid says so.
+const noPullAccount = 3
+
 // PullAccount makes the system account ctrlz-pull of 9.5 and its home, or sets an existing one right, and returns the id of its group.
 // It is the verb pull-account of host-backup.sh: useradd is not on the closed list of programs of the host tool, and the release's
 // scripts are where such commands are kept. An empty script is the one of the current release.
@@ -20,9 +26,10 @@ func PullAccount(ctx context.Context, run hostops.Runner, script string) (int, e
 	return groupVerb(ctx, run, script, "pull-account")
 }
 
-// PullGroup returns the id of that group and changes nothing (the verb pull-gid). It is what a restore uses: pull-account sets an
-// existing account right, which gives the shell and the login back to one the operator had disabled, say after the off-site machine
-// was stolen (BACKUPFIX-S4-1). Only a command typed for the account (`backup init`, `backup allow-pull`) may do that.
+// PullGroup returns the id of that group and changes nothing (the verb pull-gid). It is what a restore and `backup init` use: pull-account
+// sets an existing account right, which gives the shell and the login back to one the operator had disabled, say after the off-site machine
+// was stolen (BACKUPFIX-S4-1). Only `backup allow-pull`, the command typed for the account, may do that; `backup init` makes the account
+// only where PullGroup answers ErrNoPullAccount.
 func PullGroup(ctx context.Context, run hostops.Runner, script string) (int, error) {
 	return groupVerb(ctx, run, script, "pull-gid")
 }
@@ -31,6 +38,9 @@ func PullGroup(ctx context.Context, run hostops.Runner, script string) (int, err
 func groupVerb(ctx context.Context, run hostops.Runner, script, verb string) (int, error) {
 	out, err := run.Run(ctx, "sh", ScriptPG{Script: script}.script(), verb)
 	if err != nil {
+		if verb == "pull-gid" && hostops.ExitCode(err) == noPullAccount {
+			return -1, ErrNoPullAccount
+		}
 		return -1, fmt.Errorf("backup: %s failed (%d)", verb, hostops.ExitCode(err))
 	}
 	gid, err := strconv.Atoi(strings.TrimSpace(string(out)))

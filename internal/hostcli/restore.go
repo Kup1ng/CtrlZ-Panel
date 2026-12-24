@@ -290,6 +290,12 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	target, flags := rf.target, rf.flags
 
 	be, bd := e.backupEnv("restore full")
+	// A `backup init --new` that was stopped in the middle keeps every catalog writer shut, and step 3 writes the catalog: refused before
+	// anything stops.
+	if be.ReinitOpen() {
+		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", backup.ErrReinitOpen)
+		return ExitFailed
+	}
 	// --repo reads the catalog and the objects from DIR; the catalog writer of step 10 still writes the repository of this server (9.6 step 4).
 	serverRepo := bd.Paths.Repo
 	if rf.repo != "" {
@@ -377,6 +383,19 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 			fmt.Fprintln(e.Stderr, "problem: "+p)
 		}
 		return ExitFailed
+	}
+	// Before anything stops: with --repo the restore copies that chain here and signs its own lines on it. A resume is not asked again, since the data
+	// has moved by then and the first run was.
+	if rf.repo != "" && !rf.resume {
+		other, err := be.SignsOtherThan(rep.Chain.Key)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: the signing key of this server does not read: %v; nothing was changed\n", err)
+			return ExitFailed
+		}
+		if other {
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: the chain of --repo ends under another signing key than this server holds, so the lines of this restore would not verify on it: it is the repository that `backup init --new` moved aside, or a copy older than a `rotate backup-sign`. Nothing was changed. Restore from it on a rebuilt server, which takes the key of that chain from its secrets set")
+			return ExitFailed
+		}
 	}
 	sayAnchor(e.Stdout, last, rep)
 	lines := rep.Chain.Lines

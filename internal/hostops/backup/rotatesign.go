@@ -137,6 +137,11 @@ func (e *Env) RotateSign(ctx context.Context) (RotateResult, error) {
 	if err != nil {
 		return res, err
 	}
+	// An empty catalog is refused before the audit note, so that a run that rotates nothing leaves no row that says a key was replaced.
+	empty := errors.New("backup: the catalog is empty; nothing has been signed, so there is nothing to rotate (`backup init` makes the first key)")
+	if lines, err := e.recentLines(); err == nil && len(lines) == 0 {
+		return res, empty
+	}
 	// The chained log first, and nothing changes when it cannot be written (rule console-state-change-is-audited, P7B6-r1-6): a key that
 	// signs the backup catalog is replaced only with a row that says so. A run that resumes a half-done rotation writes the row again, which
 	// only says the command was run.
@@ -154,7 +159,7 @@ func (e *Env) RotateSign(ctx context.Context) (RotateResult, error) {
 	err = w.Update(ctx, func(tx *catalog.Tx) error {
 		last, _, have := tx.Last()
 		if !have {
-			return errors.New("backup: the catalog is empty; nothing has been signed, so there is nothing to rotate (`backup init` makes the first key)")
+			return empty
 		}
 		if st.done {
 			// A run that died after its key line: the writer's own step finished it, and a second key line would only make a second rotation.

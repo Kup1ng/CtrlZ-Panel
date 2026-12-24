@@ -2222,6 +2222,16 @@ for (const {lang, dir} of LANGS) {
         expect(mock.calls.some((c) => c.path === "/settings/registration/impact" && c.query.get("to") === "open")).toBe(true);
       });
 
+      // T-105: the panel moved to a name the stored RP ID does not cover, so the server accepts no origin. The switch still reads
+      // on; the card has to say that no passkey works, not that there is no origin yet.
+      test("passkey: a panel moved outside the RP ID is said beside the switch that is still on", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {...rest, "GET /settings/registration": reg("invite"), "GET /settings/webauthn": {body: {rp_id: "example.ir", allowed_origins: [], enabled: true}}}});
+        await goto(page, "/settings", A("pages.settings.title"));
+        const card = page.getByTestId("settings-webauthn");
+        await expect(card.getByTestId("webauthn-uncovered")).toContainText(A("settings.webauthn.rpUncovered"));
+        await expect(card.getByText(A("settings.webauthn.originsNone"))).toHaveCount(0);
+      });
+
       // wp10-r20-2. The impact is what the admin must read before confirming. A polite live region inserted already holding its text is
       // often not spoken, so each panel's status container must be in the page empty, and its text must arrive as a change.
       test("the impact panels are status regions that are inserted empty and filled after (wp10-r20-2)", async ({page, context, baseURL}) => {
@@ -2445,6 +2455,9 @@ for (const {lang, dir} of LANGS) {
         const card = page.getByTestId("settings-webauthn");
         const field = card.locator('input[name="rp_id"]');
         const save = card.getByRole("button", {name: A("settings.webauthn.submit")});
+        // With an accepted origin there is nothing to warn of.
+        await expect(card.getByTestId("webauthn-origins")).toBeVisible();
+        await expect(card.getByTestId("webauthn-uncovered")).toHaveCount(0);
         await field.fill("");
         await expect(card.getByText(A("settings.webauthn.rpRequired"))).toBeVisible();
         await expect(field).toHaveAttribute("aria-invalid", "true");

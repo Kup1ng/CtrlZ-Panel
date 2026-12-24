@@ -68,10 +68,23 @@ for (const {lang, dir} of LANGS) {
       await expect(pending).toContainText(N("domain.apply.pending.title"));
       await expect(page.getByTestId("domain-apply-done")).toHaveCount(0);
       const command = page.getByTestId("domain-apply-command");
-      await expect(command.locator('bdi[dir="ltr"]')).toHaveText("scripts/domain-apply.sh");
+      await expect(command.locator('bdi[dir="ltr"]')).toHaveText("sudo sh /opt/ctrlz/current/scripts/domain-apply.sh");
       await expect(command).toContainText(N("domain.apply.command.again"));
       await command.getByRole("button", {name: N("domain.apply.command.copy")}).click();
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("scripts/domain-apply.sh");
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("sudo sh /opt/ctrlz/current/scripts/domain-apply.sh");
+    });
+
+    // Mutations: the warning gone from the page where the move is made; shown for a host the RP ID covers.
+    test("T-105: a panel host the passkey RP ID does not cover is warned about while Passkey is on", async ({page, context, baseURL}) => {
+      const w = world({domain: domainFixture({panel_host: "panel.other.ir", apply_pending: true})});
+      const passkey = {"GET /settings/webauthn": {body: {rp_id: "example.ir", allowed_origins: ["https://panel.example.ir"], enabled: true}}};
+      await openAdmin(context, baseURL, {handlers: {...w.handlers, ...passkey}});
+      await goto(page);
+      await expect(page.getByTestId("domain-passkey-uncovered")).toContainText("panel.other.ir");
+      w.state.domain = domainFixture();
+      await page.reload();
+      await expect(page.getByTestId("domain-passkey-link")).toBeVisible();
+      await expect(page.getByTestId("domain-passkey-uncovered")).toHaveCount(0);
     });
 
     test("T-344: when nothing is pending it says what the panel asks for is what serves, and the passkey RP ID points to Settings", async ({page, context, baseURL}) => {

@@ -29,7 +29,7 @@ const (
 // own, but it goes into a statement that takes no parameter, so it is checked.
 var partitionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []store.PurgeRow) error {
+func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []store.PurgeRow, stuck givenUp) error {
 	parts, err := j.ch.MaskedParts(ctx)
 	if err != nil {
 		return fmt.Errorf("read parts: %w", err)
@@ -60,13 +60,19 @@ func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []st
 		}
 		return todo[a].MinTime.Before(todo[b].MinTime)
 	})
-	var spent uint64
+	owed, err := j.owedRewrites(ctx)
+	if err != nil {
+		return err
+	}
+	date, _, _ := nightWindow(now)
+	spent := j.spentIn(date)
 	var errs []error
 	for _, p := range todo {
 		if ctx.Err() != nil {
 			break
 		}
-		if spent+p.Bytes > maskBytesPerNight {
+		t := reader.Table(p.Table)
+		if stuck[t] || spent+p.Bytes > maskBytesPerNight {
 			continue
 		}
 		// The rewrite is a copy: the disk must keep a fifth free with the copy on it, looked at again for each partition.
@@ -74,28 +80,101 @@ func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []st
 		if err != nil {
 			return fmt.Errorf("read disk: %w", err)
 		}
-		if d.Total == 0 || float64(d.Free)-float64(p.Bytes) < maskMinFree*float64(d.Total) {
+		if d.Total == 0 || float64(d.Free)-float64(owed)-float64(p.Bytes) < maskMinFree*float64(d.Total) {
 			continue
 		}
-		if err := j.waitFreeName(ctx, p.Table); err != nil {
+		if err := j.waitFree(ctx, t); err != nil {
 			errs = append(errs, err)
+			j.giveUp(stuck, t, err)
 			continue
 		}
+		// Nothing runs on the table now, so what was owed for it has been written and is in free_space.
+		owed -= j.rewriteEnded(t)
+		// Counted before it is sent, not when it ends or is answered: a rewrite that the night gives up on, or whose answer is lost
+		// after the server stored it, is still queued or running there and will take its place in the budget and on the disk. Only a
+		// refusal takes it back. What was in truth never stored is dropped from owed once the table shows no mutation; the night's
+		// budget keeps it, which errs on the side of rewriting less.
+		owed += p.Bytes
+		spent = j.rewriteAsked(t, p.Bytes)
 		if err := j.ch.Exec(ctx, "ALTER TABLE ctrlz."+p.Table+" APPLY DELETED MASK IN PARTITION ID '"+p.PartitionID+"'"); err != nil {
 			errs = append(errs, fmt.Errorf("mask %s: %w", p.Table, err))
+			if errors.Is(err, ErrRefused) {
+				owed -= p.Bytes
+				spent = j.rewriteRefused(t, p.Bytes)
+			}
 			continue
 		}
-		if err := j.waitFreeName(ctx, p.Table); err != nil {
+		if err := j.waitFree(ctx, t); err != nil {
 			errs = append(errs, err)
+			j.giveUp(stuck, t, err)
 			continue
 		}
-		spent += p.Bytes
+		owed -= j.rewriteEnded(t)
 	}
 	return errors.Join(errs...)
 }
 
-func (j *Janitor) waitFreeName(ctx context.Context, table string) error {
-	return j.waitFree(ctx, reader.Table(table))
+// owedRewrites forgets the rewrites of the tables that have nothing running any more and returns the bytes of the others: copies the
+// server has not written yet, so free_space still counts their room as free.
+func (j *Janitor) owedRewrites(ctx context.Context) (uint64, error) {
+	var owed uint64
+	for _, t := range reader.Aggregates() {
+		j.mu.Lock()
+		b := j.mem.rewrites[t]
+		j.mu.Unlock()
+		if b == 0 {
+			continue
+		}
+		pending, _, err := j.ch.Mutations(ctx, string(t))
+		if err != nil {
+			return 0, fmt.Errorf("read mutations: %w", err)
+		}
+		if pending == 0 {
+			j.rewriteEnded(t)
+			continue
+		}
+		owed += b
+	}
+	return owed, nil
+}
+
+// spentIn returns the bytes of the rewrites already asked for in the night of date, and starts the count again for a new night.
+func (j *Janitor) spentIn(date string) uint64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.mem.maskDate != date {
+		j.mem.maskDate, j.mem.maskSpent = date, 0
+	}
+	return j.mem.maskSpent
+}
+
+// rewriteAsked remembers a rewrite of t that is asked for and returns what the night has now spent.
+func (j *Janitor) rewriteAsked(t reader.Table, bytes uint64) uint64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.mem.rewrites[t] += bytes
+	j.mem.maskSpent += bytes
+	return j.mem.maskSpent
+}
+
+// rewriteRefused takes back a rewrite of t that the server did not take and returns what the night has now spent.
+func (j *Janitor) rewriteRefused(t reader.Table, bytes uint64) uint64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.mem.rewrites[t] -= bytes; j.mem.rewrites[t] == 0 {
+		delete(j.mem.rewrites, t)
+	}
+	j.mem.maskSpent -= bytes
+	return j.mem.maskSpent
+}
+
+// rewriteEnded forgets the rewrites of t and returns their bytes.
+func (j *Janitor) rewriteEnded(t reader.Table) uint64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	b := j.mem.rewrites[t]
+	delete(j.mem.rewrites, t)
+	return b
 }
 
 func isAggregate(table string) bool {

@@ -3,20 +3,27 @@
 #
 #   vmlab.sh probe     print kvm=yes or kvm=no (O0's first check) and exit 0 either way
 #   vmlab.sh image     fetch the Ubuntu 24.04 cloud image and check it against the sha256 given, then stop
-#   vmlab.sh run       the whole lab: four KVM machines on a network with no route out, the steps of 11.6, one log directory
+#   vmlab.sh run [WORD]  one scenario from empty disks (p6-ops 11.6.1): KVM machines on a network with no route out, the
+#                        scenario's steps, one log directory
 #
-# Four machines (1.1 of the spec's 11.6): one panel (8 GiB), two nodes (1.5 GB each), one client (1 GB). They sit on a bridge
-# whose only exit is the host, and the host logs and drops every packet that is not for the lab itself (net.sh). The steps
-# run in the order of 11.6 (steps.sh). Everything the judge needs ends in $VMLAB_OUT as plain text files whose names and
-# shapes internal/vmlab/format_test.go lists; `go test ./internal/vmlab -run TestVMLab` with CTRLZ_VMLAB=1 and
-# CTRLZ_VMLAB_LOGS=$VMLAB_OUT then judges them. This script decides nothing itself.
+# Scenarios. One run cannot hold every fault, because the timers of the product are real minutes and a job ends. So the word
+# names one scenario; with no word it is `base`, the run of 11.6 (steps.sh). Any other word needs steps-WORD.sh beside this
+# file, which says how many nodes it has (SC_NODES, SC_FREE) and holds its run_step lines in scenario_WORD; and a judge file
+# that registers the same word (internal/vmlab/scenario_test.go). A word with no step file stops with exit 2.
+#
+# The machines: one panel (8 GiB), two or three nodes (1.5 GB each), one client (1 GB). They sit on a bridge whose only exit
+# is the host, and the host logs and drops every packet that is not for the lab itself (infra.sh). Everything the judge needs
+# ends in $VMLAB_OUT as plain text files whose names and shapes internal/vmlab/format_test.go and evidence_test.go list;
+# `go test ./internal/vmlab -run TestVMLab` with CTRLZ_VMLAB=1, CTRLZ_VMLAB_SCENARIO=WORD and CTRLZ_VMLAB_LOGS=$VMLAB_OUT
+# then judges them. This script decides nothing itself.
 #
 # Where it runs: a GitHub-hosted Ubuntu runner with /dev/kvm (the vmlab job), or the owner's servers (O18). On a runner without
 # /dev/kvm it says so and does nothing else, because TCG would be too slow for the soak and the budget (11.6).
 #
 # Settings (environment):
 #   VMLAB_OUT            the log directory (default ./vmlab-logs)
-#   VMLAB_WORK           disks, seeds, keys, state: never uploaded, holds secrets (default ./vmlab-work)
+#   VMLAB_WORK           disks, seeds, keys, state: never uploaded, holds secrets (default ./vmlab-work). A directory of the
+#                        lab's own: a run makes it 0700
 #   VMLAB_RELEASE_DIR    the lab release (scripts/vmlab/lab-release.sh): ctrlz-host, server.sh, ctrlz-linux.sh, ctrlz-probe ...
 #   VMLAB_IMAGE_URL      https://cloud-images.ubuntu.com/releases/noble/release-YYYYMMDD/ubuntu-24.04-server-cloudimg-amd64.img
 #                        (a dated release path; "current" is refused, so the bytes a hash names cannot move under it)
@@ -109,7 +116,28 @@ fetch_image() {
 
 cmd_image() { fetch_image; say "image ok (sha256 matches)"; }
 
+# The scenario words this tree can run, for the refusal of any other.
+scenario_words() {
+  local f words=base
+  for f in "$HERE"/steps-*.sh; do
+    [ -f "$f" ] || continue
+    f=${f##*/steps-}
+    words="$words ${f%.sh}"
+  done
+  printf '%s' "$words"
+}
+
 cmd_run() {
+  # The word is judged first, before KVM, the image and anything the host would be changed for: a mistyped word must cost
+  # nothing. `${1-base}` and not `${1:-base}`: an empty word is a caller whose variable was empty, not a request for base.
+  [ "$#" -le 1 ] || usage
+  SCENARIO=${1-base}
+  local steps=$HERE/steps.sh
+  [ "$SCENARIO" = base ] || steps=$HERE/steps-$SCENARIO.sh
+  if ! [[ $SCENARIO =~ ^[a-z][a-z0-9]{2,15}$ ]] || [ ! -f "$steps" ]; then
+    printf 'vmlab: no scenario of that word; this tree has: %s\n' "$(scenario_words)" >&2
+    exit 2
+  fi
   if ! have_kvm; then
     no_kvm_message >&2
     exit 3
@@ -122,6 +150,9 @@ cmd_run() {
   bash "$HERE/lab-release.sh" check --out "$REL" || exit $?
   OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd)
   WORK=$(mkdir -p "$WORK" && cd "$WORK" && pwd)
+  # The admin's password and TOTP seed, the customers' passwords and the panel's answers are files in here, and the lab's host
+  # may have other users (O18). The disks stay open to qemu, which is started as root.
+  chmod 700 "$WORK"
   REL=$(cd "$REL" && pwd)
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
@@ -129,12 +160,17 @@ cmd_run() {
   . "$HERE/infra.sh"
   # shellcheck source=steps.sh
   . "$HERE/steps.sh"
+  # A further scenario uses the functions of steps.sh and adds its own.
+  # shellcheck disable=SC1090
+  [ "$SCENARIO" = base ] || . "$steps"
   lab_main
 }
+
+usage() { echo "usage: vmlab.sh probe|image|run [SCENARIO] (see the head of this file)" >&2; exit 2; }
 
 case "${1:-}" in
   probe) cmd_probe ;;
   image) cmd_image ;;
-  run) cmd_run ;;
-  *) echo "usage: vmlab.sh probe|image|run (see the head of this file)" >&2; exit 2 ;;
+  run) shift; cmd_run "$@" ;;
+  *) usage ;;
 esac

@@ -2,7 +2,7 @@
 
 import {useSaveWebauthn, useWebauthn, useWebauthnImpact, webauthnQueryOptions, type WebauthnConfig} from "@ctrlz/api-client/admin/hooks/settings.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
-import {Button, Card, Description, FieldError, Input, Label, Switch, TextField, toast} from "@heroui/react";
+import {Alert, Button, Card, Description, FieldError, Input, Label, Switch, TextField, toast} from "@heroui/react";
 import {Tech} from "../../data/Tech.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
@@ -23,8 +23,10 @@ import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
-// Spec 13.4, T-331. The Passkey configuration: `rp_id` and `enabled` are editable, `allowed_origins` is read-only (the
-// server writes it, AUTH 7.2). Changing the RP ID makes passkeys made under the old one stale, so
+// Spec 13.4, T-331. The Passkey configuration: `rp_id` and `enabled` are editable, `allowed_origins` is read-only. It is what
+// sign-ins are accepted from now (the server works it out from the served panel host, AUTH 7.2), so it follows a change of
+// domain by itself; it is empty while the RP ID no longer covers that host, and then the card says that no passkey works,
+// because the switch alone would still read as on (T-105). Changing the RP ID makes passkeys made under the old one stale, so
 // `GET /settings/webauthn/impact?rp_id=` says how many credentials, users and enforced users it touches before the Save
 // is possible. `PUT /settings/webauthn {rp_id, enabled}` needs the fresh TOTP window. In production the server refuses
 // `enabled = true` until a public certificate has been applied to the panel: that is 422 `cert_not_public`, shown plainly with
@@ -70,6 +72,8 @@ function Editor({current}: {current: WebauthnConfig}) {
   const {write, pending} = useCheckedWrite();
   const form = useAdminForm({focus: undefined});
   const currentRp = current.rp_id ?? "";
+  // A stored RP ID with no accepted origin: the panel moved to a name the RP ID does not cover.
+  const uncovered = currentRp !== "" && current.allowed_origins.length === 0;
   // The server compares the RP ID trimmed and lowercased, so two spellings of it are one value (wp10-r2-5). The draft follows
   // the server when the form is untouched and is clean at once after a save (wp10-r3-3).
   const {draft, edit, dirty: draftDirty, reset: resetDraft, saved, conflicts, serverValue, keepMine, takeServer} = useServerForm<Value>(valueOf(current), sameValue);
@@ -208,7 +212,14 @@ function Editor({current}: {current: WebauthnConfig}) {
 
       <div className="flex flex-col gap-1">
         <span className="text-sm font-medium">{t("settings.webauthn.origins")}</span>
-        {current.allowed_origins.length === 0 ? (
+        {uncovered ? (
+          <Alert status="warning" data-testid="webauthn-uncovered">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{t("settings.webauthn.rpUncovered")}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : current.allowed_origins.length === 0 ? (
           <span className="text-muted text-sm">{t("settings.webauthn.originsNone")}</span>
         ) : (
           <ul className="flex flex-col gap-0.5 text-sm" data-testid="webauthn-origins">

@@ -588,7 +588,7 @@ func runAuditNote(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, backup.recipients, user.unlock, system.restore, tenant.restore, user.phone_settled, release.upgraded, release.rolled_back or os.upgraded")
+		return usageErr("audit-note needs key.rotated, key.declared_lost, key.policy_rotated, key.backup_rotated, key.hub_identity_rotated, backup.recipients, user.unlock, system.restore, tenant.restore, user.phone_settled, release.upgraded, release.rolled_back or os.upgraded")
 	}
 	if pos[0] == "system.restore" || pos[0] == "tenant.restore" || pos[0] == "user.phone_settled" {
 		return runRestoreNote(ctx, env, pos[0], *tenant, rf)
@@ -596,7 +596,8 @@ func runAuditNote(ctx context.Context, env Env, args []string) error {
 	if isUpgradeNote(pos[0]) {
 		return runUpgradeNote(ctx, env, pos[0], un)
 	}
-	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" || pos[0] == "key.policy_rotated" || pos[0] == "key.backup_rotated" {
+	if pos[0] == "backup.recipients" || pos[0] == "user.unlock" || pos[0] == "key.policy_rotated" || pos[0] == "key.backup_rotated" ||
+		pos[0] == "key.hub_identity_rotated" {
 		return runHostNote(ctx, env, pos[0], *oldPrint, *newPrint, *tenant)
 	}
 	if !keyring.ValidDomain(*domain) {
@@ -632,6 +633,8 @@ func runHostNote(ctx context.Context, env Env, action, oldPrint, newPrint, tenan
 		ev = audit.PolicyKeyRotated{}
 	case "key.backup_rotated":
 		ev = audit.BackupSignRotated{}
+	case "key.hub_identity_rotated":
+		ev = audit.HubIdentityRotated{}
 	case "backup.recipients":
 		ev = audit.BackupRecipients{Old: audit.RecipientPrintOf(oldPrint), New: audit.RecipientPrintOf(newPrint)}
 	default:

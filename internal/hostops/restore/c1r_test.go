@@ -390,12 +390,17 @@ func TestRestoreOthersUsesThePinnedCHLine(t *testing.T) {
 	h.ClickHouse = func(_ context.Context, l catalog.Line) error { got = append(got, l.N); return nil }
 	var script string
 	r.psql = func(s string) (string, error) { script = s; return "", nil }
-	st := State{BaseLine: 1, Flags: []string{"clickhouse"}, CHLine: 2}
+	st := State{BaseLine: 1, Flags: []string{"clickhouse"}, CHLine: 2, StoppedAt: "2026-12-01T10:07:31Z"}
 	if err := h.RestoreOthers(context.Background(), st); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0] != 2 {
 		t.Fatalf("restored lines %v, want the pinned 2", got)
+	}
+	// The pinned set's hours, from the margin before it to the stop, in whole buckets. Mutation: marking from the base's start, or from the newest set,
+	// leaves the day between them reading as quiet.
+	if want := "generate_series('2026-11-30 02:00:00+00'::timestamptz, '2026-12-01 10:05:00+00'::timestamptz, interval '5 minutes')"; !strings.Contains(script, want) {
+		t.Errorf("the gap is not marked from the set to the stop: %s", script)
 	}
 	if !strings.Contains(script, "2026-11-30 02:00:00+00") {
 		t.Fatalf("the cutoff is not an hour before the older set: %s", script)

@@ -851,6 +851,7 @@
       "origins": "Allowed origins",
       "originsNone": "None yet.",
       "originsHint": "The server writes these from the panel's address. They cannot be edited here.",
+      "rpUncovered": "The panel's address is not under this RP ID, so no passkey can be used. Enter an RP ID that covers the address and save. Passkeys added under the old RP ID must be added again, and users who sign in only with a passkey cannot sign in until you save.",
       "impact": {
         "title": "Changing the RP ID",
         "rejected": "Nothing can be counted until the RP ID is valid.",
@@ -946,6 +947,7 @@
         "declared_lost": "Key declared lost",
         "policy_rotated": "Policy key rotation begun on the host",
         "backup_rotated": "Backup catalog key rotation begun on the host",
+        "hub_identity_rotated": "Replacement of the hub's keys begun on the host",
         "rekeyed": "Data encrypted again with a new key"
       },
       "alert": {

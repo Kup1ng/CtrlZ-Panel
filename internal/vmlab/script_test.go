@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -149,40 +150,199 @@ func readScript(t *testing.T, name string) string {
 	return string(b)
 }
 
-// The steps the script runs are the steps the judge requires, in the same order: a step renamed on one side would otherwise
-// show only in the first real run.
+var reRunStep = regexp.MustCompile(`(?m)^\s*run_step (\S+) (crit|soft) (\S+)$`)
+
+// code is a script without the lines that are only a comment: a file named in a comment is not a file written.
+func code(s string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// judgeStepFile holds the step file of a scenario to its registration: own is the file that defines scenario_WORD (steps.sh
+// for base), shared is what every run sources (lib.sh, infra.sh, steps.sh). A step renamed, dropped or moved on one side, or a
+// required file no line writes, would otherwise show only in a real run, hours in.
+func judgeStepFile(s scenario, own, shared string) []string {
+	var p problems
+	own, shared = code(own), code(shared)
+	body := regexp.MustCompile(`(?ms)^scenario_` + regexp.QuoteMeta(s.Word) + `\(\) \{$(.*?)^\}$`).FindStringSubmatch(own)
+	if body == nil {
+		p.add("steps", "%s: no function scenario_%s", s.Word, s.Word)
+		return p
+	}
+	defines := func(text, fn string) bool {
+		return regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(fn) + `\(\) \{`).MatchString(text)
+	}
+	var names, lines []string
+	for _, m := range reRunStep.FindAllStringSubmatch(body[1], -1) {
+		names = append(names, m[1])
+		lines = append(lines, m[1]+" "+m[2]+" "+m[3])
+		if !defines(own, m[3]) && !defines(shared, m[3]) {
+			p.add("steps", "%s: run_step names %s and no file defines it", s.Word, m[3])
+		}
+	}
+	if !slices.Equal(names, s.Steps) {
+		p.add("steps", "%s: the script runs %v and the judge requires %v", s.Word, names, s.Steps)
+	}
+	if n := len(reRunStep.FindAllString(own, -1)); n != len(names) {
+		p.add("steps", "%s: %d run_step lines stand outside scenario_%s", s.Word, n-len(names), s.Word)
+	}
+	for _, f := range s.files() {
+		text := f.Written
+		if text == "" {
+			text = f.Path
+		}
+		if !strings.Contains(own+"\n"+shared, text) {
+			p.add("steps", "%s: no script writes %s, which the judge requires", s.Word, f.Path)
+		}
+	}
+	if s.Word == scenarioBase {
+		return p
+	}
+	// A further scenario begins and ends as the run of 11.6 does: the canaries and the install are not its to leave out.
+	frame := []string{"boot crit step_boot", "canary-start soft step_canary_start", "install-panel crit step_install_panel", "install-nodes crit step_install_nodes"}
+	if len(lines) < len(frame)+1 || !slices.Equal(lines[:len(frame)], frame) || lines[len(lines)-1] != "canary-end soft step_canary_end" {
+		p.add("steps", "%s: it must begin with %v and end with the canary-end step, and runs %v", s.Word, frame, lines)
+	}
+	for _, m := range regexp.MustCompile(`(?m)^([a-z_0-9]+)\(\) \{`).FindAllStringSubmatch(own, -1) {
+		if defines(shared, m[1]) {
+			p.add("steps", "%s: its step file defines %s again, over the shared one", s.Word, m[1])
+		}
+	}
+	if m := regexp.MustCompile(`(?m)^SC_NODES="([^"]*)"$`).FindStringSubmatch(own); m == nil || m[1] != strings.Join(s.Nodes, " ") {
+		p.add("steps", "%s: the step file must set SC_NODES=%q", s.Word, strings.Join(s.Nodes, " "))
+	}
+	if free := regexp.MustCompile(`(?m)^SC_FREE=1$`).MatchString(own); free != s.Free {
+		p.add("steps", "%s: SC_FREE=1 in the step file is %v, the registration says %v", s.Word, free, s.Free)
+	}
+	return p
+}
+
+// sharedScripts is what every run sources.
+func sharedScripts(t *testing.T) string {
+	return readScript(t, "lib.sh") + "\n" + readScript(t, "infra.sh") + "\n" + readScript(t, "steps.sh")
+}
+
+// reSourced is how a step file sources the functions it shares with other scenarios: by the directory of the file itself, so
+// that the tests source the same file.
+var reSourced = regexp.MustCompile(`(?m)^\. "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/([a-z]+\.sh)"$`)
+
+// stepFile is a step file and the libraries of scripts/vmlab it sources: together they are what its scenario adds to the
+// shared scripts.
+func stepFile(t *testing.T, word string) string {
+	t.Helper()
+	own := readScript(t, stepFileOf(word))
+	for _, m := range reSourced.FindAllStringSubmatch(own, -1) {
+		own += "\n" + readScript(t, m[1])
+	}
+	return own
+}
+
+func stepFileOf(word string) string {
+	if word == scenarioBase {
+		return "steps.sh"
+	}
+	return "steps-" + word + ".sh"
+}
+
+// The steps the script runs are the steps the judge requires, in the same order, for every scenario: each step file has its
+// registration and each registration its step file.
 func TestScriptRunsExactlyTheStepsTheJudgeNames(t *testing.T) {
-	var got []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*run_step (\S+) (?:crit|soft) \S+$`).FindAllStringSubmatch(readScript(t, "infra.sh"), -1) {
-		got = append(got, m[1])
+	shared := sharedScripts(t)
+	for w, s := range scenarios {
+		for _, p := range judgeStepFile(s, stepFile(t, w), shared) {
+			t.Error(p)
+		}
 	}
-	if strings.Join(got, ",") != strings.Join(stepOrder, ",") {
-		t.Fatalf("the script runs\n  %v\nthe judge requires\n  %v", got, stepOrder)
+	files, _ := filepath.Glob(filepath.Join(scriptDir(t), "steps-*.sh"))
+	for _, f := range files {
+		word := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "steps-"), ".sh")
+		if _, ok := scenarios[word]; !ok || word == scenarioBase {
+			t.Errorf("%s has no registered scenario, so nothing would judge a run of it", filepath.Base(f))
+		}
 	}
-	// Every step function the script names exists.
-	steps := readScript(t, "steps.sh")
-	for _, m := range regexp.MustCompile(`(?m)^\s*run_step \S+ (?:crit|soft) (\S+)$`).FindAllStringSubmatch(readScript(t, "infra.sh"), -1) {
-		if !strings.Contains(steps, "\n"+m[1]+"() {") {
-			t.Errorf("run_step names %s and steps.sh does not define it", m[1])
+	if len(reRunStep.FindAllString(readScript(t, "infra.sh"), -1)) != 0 {
+		t.Error("infra.sh runs a step of its own: every step belongs to a scenario's function")
+	}
+}
+
+// The check of the step files can fail, on a made-up further scenario: the registered ones alone would not prove it.
+func TestStepFileCheckRefusesEachBreak(t *testing.T) {
+	s := demoScenario()
+	good := `SC_NODES="node1 node2 node3"
+SC_FREE=1
+# fault/rate.tsv is written below.
+scenario_demo() {
+  run_step boot crit step_boot
+  run_step canary-start soft step_canary_start
+  run_step install-panel crit step_install_panel
+  run_step install-nodes crit step_install_nodes
+  run_step kill-primary soft step_kill_primary
+  run_step canary-end soft step_canary_end
+}
+step_kill_primary() {
+  echo 1 | out_put fault/rate.tsv
+  faulttool --series "$OUT/fault/series/"
+}
+`
+	shared := sharedScripts(t)
+	if p := judgeStepFile(s, good, shared); len(p) != 0 {
+		t.Fatalf("a step file that matches was refused:\n%s", strings.Join(p, "\n"))
+	}
+	for name, edit := range map[string][2]string{
+		"no scenario function":      {"scenario_demo() {", "scenario_other() {"},
+		"a step left out":           {"  run_step kill-primary soft step_kill_primary\n", ""},
+		"steps out of order":        {"  run_step boot crit step_boot\n  run_step canary-start soft step_canary_start\n", "  run_step canary-start soft step_canary_start\n  run_step boot crit step_boot\n"},
+		"a function nobody defines": {"step_kill_primary() {", "step_kill() {"},
+		"a step outside":            {"SC_FREE=1\n", "SC_FREE=1\nrun_step extra soft step_boot\n"},
+		"two nodes":                 {"node2 node3", "node2"},
+		"no FREE_IP":                {"SC_FREE=1\n", ""},
+		"no canary at the end":      {"  run_step canary-end soft step_canary_end\n", ""},
+		"a soft install":            {"install-panel crit", "install-panel soft"},
+		"another canary function":   {"canary-end soft step_canary_end", "canary-end soft step_kill_primary"},
+		"a shared step replaced":    {"step_kill_primary() {", "step_canary_end() { :; }\nstep_kill_primary() {"},
+		"a file only a comment has": {"  echo 1 | out_put fault/rate.tsv\n", ""},
+		"no series written":         {"  faulttool --series \"$OUT/fault/series/\"\n", "  :\n"},
+	} {
+		if !strings.Contains(good, edit[0]) {
+			t.Fatalf("%s: the edit finds nothing", name)
+		}
+		if len(judgeStepFile(s, strings.Replace(good, edit[0], edit[1], 1), shared)) == 0 {
+			t.Errorf("%s passed", name)
 		}
 	}
 }
 
-// The files of the log directory that the judge reads are the files the script writes.
+// The files of the log directory that the judge reads are the files the script writes, and the drop rule carries the mark the
+// judge looks for.
 func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
-	text := readScript(t, "steps.sh") + readScript(t, "infra.sh")
-	for _, f := range []string{
-		fileMeta, fileSteps, fileDrops, fileAllow, fileRootHints, fileInstall, fileRepeat, fileImagesAPI, fileHeld, fileCertApply, fileCertRenew, fileTimers, fileIPv6, fileEnrolIP, fileL13, fileL13Spoof, fileL13Sources, fileL13Ruleset, fileL13Accept,
-		fileProtocols, fileExpectPorts, fileHostFilter, fileLinuxDoT, fileImport, fileRotation, fileRotRefusals, fileUnbound, fileUnboundRuns, fileUpReleases, fileUpPanel, fileUpProbes, fileAdminTerm,
-		fileReboot, fileRebootAfter, fileDoctorRC, fileDoctorOut, fileSoakProbes, fileSoakBeat, filePositive, fileAlerts, "power/$name.f1",
-		"check/$c.rc", "check/$c.out", "check/$c.before", "check/$c.after", "listeners/$n.ss", "listeners/scan-$n.tsv",
-		"power/$name.series", "power/$name.marks",
-	} {
-		if !strings.Contains(text+readScript(t, "lib.sh"), f) {
-			t.Errorf("no script writes %s, which the judge reads", f)
+	shared := sharedScripts(t)
+	for w, s := range scenarios {
+		own := ""
+		if w != scenarioBase {
+			own = stepFile(t, w)
+		}
+		for _, f := range s.files() {
+			want := f.Written
+			if want == "" {
+				want = f.Path
+			}
+			if !strings.Contains(code(shared+"\n"+own), want) {
+				t.Errorf("%s: no script writes %s, which the judge reads", w, f.Path)
+			}
 		}
 	}
-	if !regexp.MustCompile(`log prefix "` + reDropMark.String() + ` "`).MatchString(text) {
+	// The helpers that write the evidence of every further scenario.
+	for _, f := range []string{fileMarks, fileFacts} {
+		if !strings.Contains(code(readScript(t, "lib.sh")), f) {
+			t.Errorf("lib.sh writes no %s", f)
+		}
+	}
+	if !regexp.MustCompile(`log prefix "` + reDropMark.String() + ` "`).MatchString(shared) {
 		t.Error("the nft rule of the outside link does not carry the mark the judge looks for")
 	}
 }
@@ -222,7 +382,13 @@ func runBash(t *testing.T, script string, extra ...string) (out, work, outDir st
 		}
 	}
 	sh := bashPath(t)
-	cmd := exec.Command(sh, "-c", script)
+	// A file and not `-c`: a long argument from a Windows parent is cut short for bash, and a script cut inside a comment
+	// still ends with 0, so its last lines would never run.
+	file := filepath.ToSlash(filepath.Join(tmp, "test.sh"))
+	if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, file)
 	cmd.Env = append(os.Environ(), "WORK="+work, "OUT="+outDir, "LABDIR="+filepath.ToSlash(scriptDir(t)), "VMLAB_SUDO=")
 	cmd.Env = append(cmd.Env, extra...)
 	b, err := cmd.CombinedOutput()
@@ -316,7 +482,8 @@ func TestResetRunStateClearsTheFilesOfAnEarlierRun(t *testing.T) {
 	_, work, outDir := runBash(t, `set -Eeuo pipefail
 . "$LABDIR/lib.sh"
 . "$LABDIR/infra.sh"
-mkdir -p "$OUT/install" "$OUT/power"
+mkdir -p "$OUT/install" "$OUT/power" "$OUT/fault/series"
+echo old >"$OUT/fault/marks.tsv"; echo old >"$OUT/fault/series/kill.tsv"
 echo ready >"$WORK/state/admin_ready"; echo old >"$WORK/state/admin_password"
 echo "panel	0" >"$OUT/install/first.tsv"; echo old >"$OUT/ipv6.tsv"; echo old >"$OUT/steps.tsv"; echo old >"$OUT/power/primary.f1"
 echo image >"$WORK/base.img"; echo mine >"$OUT/notes.bin"
@@ -327,7 +494,7 @@ reset_run_state
 			t.Errorf("%s of the earlier run is still there", gone)
 		}
 	}
-	for _, gone := range []string{"install/first.tsv", "ipv6.tsv", "steps.tsv", "power/primary.f1"} {
+	for _, gone := range []string{"install/first.tsv", "ipv6.tsv", "steps.tsv", "power/primary.f1", "fault/marks.tsv", "fault/series/kill.tsv"} {
 		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(gone))); err == nil {
 			t.Errorf("%s of the earlier run is still there", gone)
 		}
@@ -1183,6 +1350,9 @@ vm() {
   case $2 in
     *'resolvectl query'*)
       { echo 'resolvectl() { [ -n "$ANSWER" ] || return 1; echo "$3: $ANSWER -- link: eth0"; }'; echo "$2"; } | ANSWER="$ANSWER" bash ;;
+    # The step pipes the setup code into this call. A stub that ends without reading it can kill the writer with SIGPIPE, which
+    # pipefail turns into status 141 of the whole step on a busy machine.
+    *'cat >'*) cat >/dev/null ;;
   esac
 }
 step_linux_dot
@@ -1196,5 +1366,266 @@ step_linux_dot
 		if got != c.want {
 			t.Errorf("%s: the verify row is %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// ---- the seam of the scenarios (p6-ops 11.6.1) -------------------------------------------------------------------------
+
+// A word with no step file, a word of the wrong shape and a second argument stop with 2 before anything is done: no image is
+// read and no directory made. Catches: a mistyped word that runs `base`, or that costs the image fetch first.
+func TestScriptRefusesAnUnknownScenario(t *testing.T) {
+	tmp := t.TempDir()
+	env := map[string]string{
+		"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": filepath.ToSlash(filepath.Join(tmp, "out")),
+		"VMLAB_WORK": filepath.ToSlash(filepath.Join(tmp, "work")), "VMLAB_IMAGE_SHA256": "nothing",
+	}
+	for _, args := range [][]string{
+		{"run", "nothing"}, {"run", ""}, {"run", "Base"}, {"run", "ab"}, {"run", "../steps"}, {"run", "base", "extra"},
+	} {
+		_, se, code := runScript(t, env, args...)
+		if code != 2 {
+			t.Errorf("%q: exit %d, stderr %q, want 2", args, code, se)
+		}
+	}
+	for _, d := range []string{"out", "work"} {
+		if _, err := os.Stat(filepath.Join(tmp, d)); err == nil {
+			t.Errorf("a refused word made %s", d)
+		}
+	}
+	// base, named or not, goes on to the next check.
+	for _, args := range [][]string{{"run"}, {"run", "base"}} {
+		if _, se, code := runScript(t, env, args...); code != 1 || !strings.Contains(se, "VMLAB_RELEASE_DIR") {
+			t.Errorf("%q: exit %d, stderr %q", args, code, se)
+		}
+	}
+}
+
+// labStubs replaces what would need root, KVM or a machine, so that lab_main runs on any host. vms_start_all leaves a file
+// behind, which tells whether a machine would have been started.
+const labStubs = `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+. "$LABDIR/steps.sh"
+die() { echo "die: $*"; exit 1; }
+say() { echo "$*"; }
+prepare_host() { :; }
+make_ssh_key() { :; }
+net_up() { :; }
+capture_start() { :; }
+vms_start_all() { : >"$WORK/started"; }
+collect_finish() { :; }
+lab_cleanup() { :; }
+SCENARIO=demo
+SOAK_MINUTES=60
+REL="$WORK/rel"; mkdir -p "$REL"
+printf '%040d\n' 7 >"$REL/NODE_COMMIT"
+printf 'MemTotal: 99 kB\nMemAvailable:   %s kB\n' "${AVAILABLE_KB:-32000000}" >"$WORK/meminfo"
+VMLAB_MEMINFO="$WORK/meminfo"
+`
+
+const demoStepFile = `
+SC_NODES="node1 node2 node3"
+SC_FREE=1
+scenario_demo() {
+  run_step boot crit step_demo
+}
+step_demo() { echo "roles: $ROLES"; }
+`
+
+// lab_main runs the function of the scenario's step file on its machines, and writes into meta.env what the judge holds the
+// run to. Mutations caught: the step list of base run for another word, the third node left out of the roles or the addresses,
+// no SCENARIO or NODE_COMMIT line.
+func TestLabMainRunsTheScenarioOnItsMachines(t *testing.T) {
+	_, _, outDir := runBash(t, labStubs+demoStepFile+"lab_main\n")
+	m, p := parseMeta(mustRead(t, filepath.Join(outDir, "meta.env")))
+	if len(p) != 0 {
+		t.Fatal(p)
+	}
+	for k, want := range map[string]string{
+		"SCENARIO": "demo", "NODE_COMMIT": strings.Repeat("0", 39) + "7",
+		"ADDR_node3":   "10.77.0.13,10.77.0.113,10.77.0.213,10.77.0.223,fd77:7a62:1::13",
+		"ADDR_panel":   "10.77.0.10,fd77:7a62:1::10",
+		"DNS_IP_node3": "10.77.0.113", "FREE_IP_node1": "10.77.0.221", "FREE_IP_node3": "10.77.0.223",
+		"EXPECT_ANSWER": "10.77.0.111",
+	} {
+		if m[k] != want {
+			t.Errorf("%s is %q, want %q", k, m[k], want)
+		}
+	}
+	// The judge of a scenario of these machines accepts exactly this meta.env.
+	s := demoScenario()
+	if p := judgeScenarioMeta(m, s); len(p) != 0 {
+		t.Errorf("the judge refuses what the script wrote: %v", p)
+	}
+	steps := tsvRows(mustRead(t, filepath.Join(outDir, "steps.tsv")))
+	if len(steps) != 1 || steps[0][0] != "boot" || steps[0][1] != "ok" {
+		t.Errorf("the steps of the run: %v", steps)
+	}
+	if got := mustRead(t, filepath.Join(outDir, "steps", "boot.log")); !strings.Contains(got, "roles: panel node1 node2 node3 client") {
+		t.Errorf("the machines of the run: %q", got)
+	}
+}
+
+// Two nodes by default, and no FREE_IP line when the scenario has none.
+func TestLabMainOfTwoNodesHasNoFreeIP(t *testing.T) {
+	_, _, outDir := runBash(t, labStubs+`
+scenario_demo() { :; }
+lab_main
+`)
+	got := mustRead(t, filepath.Join(outDir, "meta.env"))
+	if strings.Contains(got, "node3") || strings.Contains(got, "FREE_IP") || !strings.Contains(got, "ADDR_node2=10.77.0.12,10.77.0.112,10.77.0.212,fd77:7a62:1::12") {
+		t.Errorf("meta.env of two nodes:\n%s", got)
+	}
+}
+
+// A run that does not fit the host, one with no scenario function and one whose machines the lab does not know stop before a
+// machine starts. 13 GiB holds two nodes (8192 + 2*1536 + 1024, and 1 GiB) and not three.
+func TestLabMainStopsBeforeTheFirstMachine(t *testing.T) {
+	for _, tc := range []struct{ name, script, kb, want string }{
+		{"three nodes on a host of 13 GiB", demoStepFile, "13631488", "need 14848 MiB"},
+		{"a host that says nothing", demoStepFile + "\nVMLAB_MEMINFO=/nowhere", "32000000", "MiB of memory available"},
+		{"no scenario function", "", "32000000", "defines no scenario_demo"},
+		{"nodes the lab does not have", demoStepFile + "\nSC_NODES=\"node1\"", "32000000", "SC_NODES"},
+	} {
+		out, _, _ := runBash(t, `AVAILABLE_KB=`+tc.kb+"\n"+labStubs+tc.script+"\n(lab_main) || echo \"status $?\"\n"+`[ ! -e "$WORK/started" ] || echo STARTED`)
+		if !strings.Contains(out, "status 1") || !strings.Contains(out, tc.want) || strings.Contains(out, "STARTED") {
+			t.Errorf("%s: %q", tc.name, out)
+		}
+	}
+	// The same 13 GiB runs two nodes.
+	out, _, _ := runBash(t, "AVAILABLE_KB=13631488\n"+labStubs+"scenario_demo() { :; }\nlab_main\n[ ! -e \"$WORK/started\" ] || echo STARTED")
+	if !strings.Contains(out, "STARTED") {
+		t.Errorf("two nodes on a host of 13 GiB: %q", out)
+	}
+}
+
+// The install step enrols, waits for and records every node of the scenario; node1 and node2 alone are the pair. A node with a
+// FREE_IP is enrolled with both of its addresses (SC 5.2b), and its interface has it.
+func TestScriptInstallsEveryNodeOfTheScenario(t *testing.T) {
+	out, work, outDir := runBash(t, stepsPrelude+`
+. "$LABDIR/infra.sh"
+SC_NODES="node1 node2 node3"; SC_FREE=1; lab_roles
+admin_session() { :; }
+admin_fresh() { :; }
+sleep() { :; }
+enrol_node() { echo "enrol $1" >&2; state_set "node_id_$1" "id-$1"; }
+wait_heartbeat() { echo "beat $1" >&2; }
+api_ok() { [ "$2" != /pairs ] || echo "pair $3" >&2; }
+jq() { printf '%s ' "$@"; }
+wait_published() { echo ok; }
+dashboard_status() { echo 200; }
+step_install_nodes
+echo "body $(enrol_body node3 10.77.0.13)"
+SC_FREE=0; echo "plain $(enrol_body node3 10.77.0.13)"; SC_FREE=1
+mkdir -p "$WORK/seedlog"
+cloud-localds() { :; }
+echo key >"$WORK/id_lab.pub"
+state_set run_id 1
+make_seed node3
+cat "$WORK/seed-node3/network-config"
+`)
+	for _, want := range []string{"enrol node1", "enrol node2", "enrol node3", "beat node3", "id-node1", "id-node2", "10.77.0.113/24", "10.77.0.213/24", "10.77.0.223/24", "52:54:00:77:00:13"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "pair ") && strings.Contains(line, "id-node3"):
+			t.Errorf("node3 joined the pair: %q", line)
+		case strings.HasPrefix(line, "body ") && (!strings.Contains(line, "--arg f 10.77.0.223") || !strings.Contains(line, "free_bind_ip:$f")):
+			t.Errorf("the enrolment of a node with a FREE_IP: %q", line)
+		case strings.HasPrefix(line, "plain ") && !strings.Contains(line, "--arg f  "):
+			t.Errorf("the enrolment of a node without one passes an address: %q", line)
+		}
+	}
+	if got := mustRead(t, filepath.Join(outDir, "positive.tsv")); !strings.Contains(got, "publish-node3\tok") {
+		t.Errorf("the publish of node3 is not recorded: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(work, "seed-node3", "network-config")); err != nil {
+		t.Error(err)
+	}
+}
+
+// What the script writes as evidence is what the judge reads: a mark, a fact, a reading that failed and a clock offset.
+// Mutations caught: a column left out or moved, an empty reading written as empty, a value with a tab that splits its row, and
+// a machine that answers nothing recorded as a clock in step.
+func TestScriptWritesTheEvidenceTheJudgeReads(t *testing.T) {
+	_, _, outDir := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+ev_mark kill 2 kill
+ev_fact kill 2 pid "$(printf '41\t42\n43')"
+ev_fact kill 2 alert ""
+vm() { shift; bash -c "$1"; }
+ev_offset kill 2 node1
+vm() { return 255; }
+ev_offset kill 2 node2
+vm() { echo nonsense; }
+ev_offset kill 2 node3
+`)
+	marks, p := parseMarks(mustRead(t, filepath.Join(outDir, "fault", "marks.tsv")))
+	if len(p) != 0 || marks[evidenceKey{"kill", 2}]["kill"] == 0 {
+		t.Fatalf("the mark: %v %v", marks, p)
+	}
+	facts, p := parseFacts(mustRead(t, filepath.Join(outDir, "fault", "facts.tsv")))
+	if len(p) != 0 {
+		t.Fatal(p)
+	}
+	got := facts[evidenceKey{"kill", 2}]
+	value := func(f string) string {
+		if len(got[f]) != 1 {
+			t.Fatalf("%s: %d readings", f, len(got[f]))
+		}
+		return got[f][0].Value
+	}
+	if v := value("pid"); v != "41 42 43" {
+		t.Errorf("a value of several lines: %q", v)
+	}
+	for _, f := range []string{"alert", "offset_node2", "offset_node3"} {
+		if v := value(f); v != unread {
+			t.Errorf("%s: %q, want unread", f, v)
+		}
+	}
+	// The same host's clock: the offset is within what the judge allows.
+	c := evidenceCase{Name: "kill", Machines: []string{"node1"}}
+	if p := judgeOffsets("kill run 2", c, got); len(p) != 0 {
+		t.Errorf("the offset of the host from itself: %v", p)
+	}
+}
+
+// The work directory holds the admin's password and TOTP seed and the panel's answers, and the lab also runs on the owner's
+// servers, where other users may exist. The run here stops at the memory check, before anything of the host is changed.
+// Catches: a work directory left readable by every user, as mkdir makes it under the usual umask.
+func TestScriptKeepsTheWorkDirectoryToItsOwner(t *testing.T) {
+	l := newLabRelease(t)
+	for _, f := range []string{"ctrlz-host", "l13tool", "ctrlz-probe", "faulttool"} {
+		writeExec(t, l.rel+"/"+f, "x")
+	}
+	writeExec(t, l.rel+"/NODE_COMMIT", strings.Repeat("9c", 20)+"\n")
+	tmp := t.TempDir()
+	at := func(name string) string { return filepath.ToSlash(filepath.Join(tmp, name)) }
+	img := []byte("not really an image")
+	sum := sha256.Sum256(img)
+	writeExec(t, at("image.img"), string(img))
+	writeExec(t, at("meminfo"), "MemAvailable:   1000 kB\n")
+	// As an earlier run of an older script left it.
+	if err := os.Mkdir(at("work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, se, code := runScript(t, map[string]string{
+		"VMLAB_KVM_DEV": "/dev/null", "VMLAB_OUT": at("out"), "VMLAB_WORK": at("work"),
+		"VMLAB_IMAGE_FILE": at("image.img"), "VMLAB_IMAGE_SHA256": hex.EncodeToString(sum[:]), "VMLAB_IMAGE_URL": datedImage,
+		"VMLAB_RELEASE_DIR": l.rel, "VMLAB_INPUTS": l.inputs, "VMLAB_MEMINFO": at("meminfo"),
+	}, "run")
+	if code != 1 || !strings.Contains(se, "MiB of memory available") {
+		t.Fatalf("the run did not stop at the memory check: exit %d, stderr %q", code, se)
+	}
+	info, err := os.Stat(at("work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows keeps no such mode; the job that gives the verdict runs on Linux.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Errorf("the work directory is %v, want 0700", info.Mode().Perm())
 	}
 }

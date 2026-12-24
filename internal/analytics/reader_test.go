@@ -206,7 +206,7 @@ func TestNoValueInTheStatementText(t *testing.T) {
 			got["suffix"] = true
 		case strings.Contains(r.sql, "qname_norm = {"):
 			got["exact"] = true
-		case strings.Contains(r.sql, "position(qname_norm"):
+		case strings.Contains(r.sql, "qname_norm LIKE {"):
 			got["substring"] = true
 		}
 	}
@@ -662,7 +662,7 @@ func TestLogsPageCursorAndNames(t *testing.T) {
 		{From: day().From, To: day().To, Limit: 25, Cursor: "AAAA"},
 		{From: day().From, To: day().To, Limit: 25, Actions: []string{"nope"}},
 		{From: day().From, To: day().To, Limit: 25, RCodes: []string{"BOGUS"}},
-		{From: day().From, To: day().To, Limit: 25, Q: strings.Repeat("a", 254)},
+		{From: day().From, To: day().To, Limit: 25, Q: strings.Repeat("a", maxNameText+1)},
 		{From: day().From, To: day().To, Limit: 25, Q: "bad name"},
 		{From: day().From, To: day().To, Limit: 25, EndpointIDs: make([]uuid.UUID, 21)},
 	} {

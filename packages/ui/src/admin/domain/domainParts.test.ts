@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {CHAIN_MAX, canRetire, daysLeft, formProblems, isUnder, KEY_MAX, liveZones, nameProblem, normaliseName, pemProblem, sameDomainDraft, startsTransition, transitionRunning, withoutPrivateKey} from "./domainParts.ts";
+import {CHAIN_MAX, canRetire, daysLeft, formProblems, isUnder, KEY_MAX, liveZones, nameProblem, normaliseName, passkeyLeftBehind, pemProblem, sameDomainDraft, startsTransition, transitionRunning, withoutPrivateKey} from "./domainParts.ts";
 
 // T-344, p4-nodes 10.4. What the Domain page says before it sends: the names, the rules between them, the PEM text of an upload.
 
@@ -178,5 +178,20 @@ describe("sameDomainDraft (PG-r2-3)", () => {
     expect(sameDomainDraft({...values, dns_zone: " DNS.example.ir "}, values)).toBe(true);
     expect(sameDomainDraft({...values, dns_zone: "dns.example.com"}, values)).toBe(false);
     expect(sameDomainDraft({...values, admin_host: ""}, values)).toBe(false);
+  });
+});
+
+describe("the passkey warning of a panel host", () => {
+  // Mutations: warns while Passkey is off; a plain suffix ("notexample.ir") taken as covered; a subdomain of the RP ID warned about.
+  it("is given only when Passkey is on and the RP ID does not cover the host", () => {
+    const on = {enabled: true, rp_id: "example.ir"};
+    expect(passkeyLeftBehind(on, "panel.other.ir")).toBe(true);
+    expect(passkeyLeftBehind(on, "panel.notexample.ir")).toBe(true);
+    expect(passkeyLeftBehind(on, "Panel.Example.ir")).toBe(false);
+    expect(passkeyLeftBehind(on, "example.ir")).toBe(false);
+    expect(passkeyLeftBehind({...on, enabled: false}, "panel.other.ir")).toBe(false);
+    expect(passkeyLeftBehind({enabled: true}, "panel.other.ir")).toBe(false);
+    expect(passkeyLeftBehind(on, undefined)).toBe(false);
+    expect(passkeyLeftBehind(undefined, "panel.other.ir")).toBe(false);
   });
 });

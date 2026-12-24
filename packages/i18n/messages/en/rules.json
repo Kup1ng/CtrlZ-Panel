@@ -361,8 +361,8 @@
       "fingerprint": "SHA-256 fingerprint",
       "validUntil": "Valid until {date}",
       "downloads": "Download for",
-      "crt": "Android, Windows and Linux (.crt)",
-      "pem": "Text form (.pem)",
+      "crt": "Android and Windows (.crt)",
+      "pem": "Linux and text form (.pem)",
       "mobileconfig": "Apple devices (profile)",
       "guide": "How to install it",
       "warn": "Install it only from this page. A certificate from anywhere else may not be yours.",
@@ -609,7 +609,7 @@
           "s5": "Press Next, then Finish, and confirm the security warning. Restart the browser."
         },
         "remove": "Press Win+R, type certmgr.msc, open Trusted Root Certification Authorities, then Certificates, select Ctrl Z Block Page and delete it.",
-        "ignore": "Firefox keeps its own store (see the Firefox tab). Apps that pin their own certificates, and some programs that bring their own list of authorities, do not use it."
+        "ignore": "Apps that pin their own certificates, and some programs that bring their own list of authorities, do not use it. Firefox 120 and later does use it, unless that was turned off in its settings (see the Firefox tab)."
       },
       "android": {
         "name": "Android",
@@ -620,7 +620,7 @@
           "s4": "Confirm the warning with Install anyway, and pick the downloaded file."
         },
         "remove": "Open Settings, Security, Encryption and credentials, User credentials, choose Ctrl Z Block Page and remove it.",
-        "ignore": "Since Android 7 an app trusts a certificate you install only if it asks to. Chrome and the system browser use it. Most banking, video and chat apps ignore it, so their blocked pages stay as they are."
+        "ignore": "Since Android 7 an app trusts a certificate you install only if it asks to. Chrome, the system browser and Firefox 120 and later use it. Most banking, video and chat apps ignore it, so their blocked pages stay as they are."
       },
       "ios": {
         "name": "iOS and iPadOS",
@@ -642,7 +642,7 @@
           "s4": "Set When using this certificate to Always Trust, close the window and give your password again."
         },
         "remove": "Open Keychain Access, find Ctrl Z Block Page in System, and delete it. If you installed the Apple profile instead, remove it in System Settings, Privacy and Security, Profiles.",
-        "ignore": "Firefox keeps its own store (see the Firefox tab). Apps that pin their own certificates do not use it."
+        "ignore": "Apps that pin their own certificates do not use it. Firefox 120 and later does use it, unless that was turned off in its settings (see the Firefox tab)."
       },
       "linux": {
         "name": "Linux",
@@ -650,10 +650,11 @@
           "s1": "Download the .pem file.",
           "s2": "On Debian and Ubuntu, copy it to /usr/local/share/ca-certificates/ctrlz-block.crt and run sudo update-ca-certificates.",
           "s3": "On Fedora, copy it to /etc/pki/ca-trust/source/anchors/ctrlz-block.pem and run sudo update-ca-trust.",
-          "s4": "Restart the browser."
+          "s4": "Chrome and Chromium keep their own list. Install certutil with the first command below on Debian and Ubuntu, or the second on Fedora. Open the browser once, then run the third command in the folder of the downloaded file.",
+          "s5": "Restart the browser."
         },
-        "remove": "Delete the file you copied and run the same update command again.",
-        "ignore": "Firefox, and Chrome and Chromium on Linux, keep their own store (the Firefox tab, and certutil for the shared NSS database). Programs that bring their own list, such as Python with certifi, ignore the system's."
+        "remove": "Delete the file you copied and run the same update command again. For Chrome and Chromium, also run the command below.",
+        "ignore": "Firefox, and Chrome and Chromium on Linux, keep their own store (the Firefox tab, and the certutil step above). Programs that bring their own list, such as Python with certifi, ignore the system's."
       },
       "firefox": {
         "name": "Firefox",
@@ -664,7 +665,7 @@
           "s4": "Tick Trust this CA to identify websites, and press OK."
         },
         "remove": "Open the same list, select Ctrl Z Block Page and press Delete or Distrust.",
-        "ignore": "Firefox does not read the certificates of the system unless the setting security.enterprise_roots.enabled is on, and Firefox on Android does not read the store of the phone."
+        "ignore": "Firefox 120 and later trusts by itself a certificate you added to Windows, macOS or Android, so there these steps are needed only if that was turned off (Settings, Privacy & Security, Certificates). On Linux, and in older versions, import it with the steps above."
       }
     }
   },

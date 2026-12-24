@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/pull"
 )
 
@@ -29,6 +30,12 @@ func (r *pullRun) Run(ctx context.Context, name string, args ...string) ([]byte,
 }
 
 func (r *pullRun) RunStdin(ctx context.Context, in io.Reader, name string, args ...string) ([]byte, error) {
+	if len(args) == 2 && args[1] == "pull-gid" {
+		if !slices.Contains(r.calls, name+" "+args[0]+" pull-account") || r.fail {
+			return nil, &hostops.ExitError{Name: name, Code: 3}
+		}
+		return []byte(strconv.Itoa(os.Getgid()) + "\n"), nil
+	}
 	if len(args) == 2 && args[1] == "pull-account" {
 		r.calls = append(r.calls, name+" "+strings.Join(args, " "))
 		if r.fail {

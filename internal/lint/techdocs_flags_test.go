@@ -23,7 +23,7 @@ import (
 // and curl's --connect-to in the page that adds a node.
 func isOtherToolFlag(name string) bool {
 	switch name {
-	case "pull", "network", "read-only", "cap-drop", "connect-to", "update": // docker's, curl's, and `cp --update=none` of the restore guide
+	case "pull", "network", "read-only", "cap-drop", "connect-to", "update", "reference": // docker's, curl's, `cp --update=none` of the restore guide, `chown --reference` of the backups page
 		return true
 	}
 	return false

@@ -238,13 +238,22 @@ prove_bound() { # ROLE ENROLMENT
   printf 'after\tclient\t%s\n' "$(fetch9443 client)" | out_append enrolip.tsv
 }
 
+# enrol_body ROLE BOUND: the body of POST /node-enrollments, with the FREE_IP pair when the scenario has one (SC 5.2b: both
+# or neither).
+enrol_body() {
+  local r=$1 free=""
+  [ "$SC_FREE" != 1 ] || free=${FREE_IP[$r]}
+  jq -cn --arg s "$2" --arg d "${DNS_IP[$r]}" --arg p "${PROXY_IP[$r]}" --arg f "$free" \
+    '{bound_ip:$s,dns_bind_ip:$d,dns_advertised_ip:$d,proxy_bind_ip:$p,proxy_advertised_ip:$p} + (if $f == "" then {} else {free_bind_ip:$f,free_advertised_ip:$f} end)'
+}
+
 enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, approve. Prints the node id.
   local body resp id cmd hash token opts fp node tok
   local bound r=$1 rc=0
   # The node dials the panel from the first address of its interface. node1 is bound to its DNS address first (prove_bound).
   bound=${IP4[$r]}
   [ "$r" != node1 ] || bound=${DNS_IP[$r]}
-  body=$(jq -cn --arg s "$bound" --arg d "${DNS_IP[$r]}" --arg p "${PROXY_IP[$r]}" '{bound_ip:$s,dns_bind_ip:$d,dns_advertised_ip:$d,proxy_bind_ip:$p,proxy_advertised_ip:$p}')
+  body=$(enrol_body "$r" "$bound")
   resp=$(api_ok POST /node-enrollments "$body")
   id=$(jq -r .id <<<"$resp"); cmd=$(jq -r .install_command <<<"$resp")
   hash=$(sed -n "s/.*echo '\([0-9a-f]\{64\}\)  \/tmp\/ctrlz-node.sh'.*/\1/p" <<<"$cmd")
@@ -270,7 +279,7 @@ EOF
   admin_fresh # the install and the two waits above can outlast the step-up of the create
   node=$(api_ok POST "/node-enrollments/$id:confirm" "$(jq -cn --arg f "$fp" --arg n "lab-$r" '{fingerprint:$f,name:$n}')" | jq -r .node_id)
   tok=$(admin_stepup POST "/nodes/$node:approve")
-  API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
+  api_stepup "$tok"
   api_ok POST "/nodes/$node:approve" '{}' >/dev/null
   API_EXTRA=()
   state_set "node_id_$r" "$node"
@@ -309,7 +318,7 @@ wait_published() { # ROLE SECONDS: prints ok, or fail when the time is out
 record_positive() {
   local r h
   : >"$OUT/positive.tsv"
-  for r in node1 node2; do printf 'publish-%s\t%s\n' "$r" "$(wait_published "$r" 300)" | out_append positive.tsv; done
+  for r in $SC_NODES; do printf 'publish-%s\t%s\n' "$r" "$(wait_published "$r" 300)" | out_append positive.tsv; done
   for h in panel:$PANEL_HOST admin:$ADMIN_HOST; do
     printf 'dashboard-%s\t%s\n' "${h%%:*}" "$([ "$(dashboard_status "${h#*:}")" = 200 ] && echo ok || echo fail)" | out_append positive.tsv
   done
@@ -320,8 +329,9 @@ step_install_nodes() {
   admin_session
   api_ok PUT /settings/domain "$(jq -cn --arg z "$ZONE" --arg p "$PANEL_HOST" --arg a "$ADMIN_HOST" '{dns_zone:$z,panel_host:$p,admin_host:$a}')" >/dev/null
   # node1 first: it takes slot 1, and ns1.<zone> answers with its DNS_IP, which is EXPECT_ANSWER of meta.env.
-  for r in node1 node2; do admin_fresh; enrol_node "$r" >/dev/null; done
-  for r in node1 node2; do wait_heartbeat "$r" 600; done
+  for r in $SC_NODES; do admin_fresh; enrol_node "$r" >/dev/null; done
+  for r in $SC_NODES; do wait_heartbeat "$r" 600; done
+  # node1 and node2 are the global pair in every scenario. A third node joins no pair here: what it is for is its scenario's.
   a=$(state_get node_id_node1); b=$(state_get node_id_node2)
   admin_fresh
   api_ok POST /pairs "$(jq -cn --arg a "$a" --arg b "$b" '{primary_node_id:$a,fallback_node_id:$b,make_global:true}')" >/dev/null
@@ -447,7 +457,7 @@ EOF
 # l13_endpoint: a customer with one Endpoint, linked from every source. Prints nothing; the resolver id goes to the state
 # directory. Every password, code and link is recorded as a secret the log directory must never hold.
 l13_endpoint() {
-  local otp pw profile resp id link a code
+  local otp pw profile resp id link a code rid
   local phone=09120000013
   admin_fresh
   otp=$(api_ok POST /users "$(jq -cn --arg p "$phone" '{phone:$p}')" | jq -r .one_time_password)
@@ -456,14 +466,18 @@ l13_endpoint() {
   secret_add "$pw"
   rm -f "$WORK/tjar"
   local API_HOST=$PANEL_HOST API_JAR="$WORK/tjar"
-  api_ok POST /auth/login/password "$(jq -cn --arg u "$phone" --arg p "$otp" '{phone:$u,password:$p}')" >/dev/null
-  api_ok POST /account/password "$(jq -cn --arg n "$pw" '{new_password:$n}')" >/dev/null
+  api_ok POST /auth/login/password "$(jq_secret '{phone: input, password: input}' "$phone" "$otp")" >/dev/null
+  api_ok POST /account/password "$(jq_secret '{new_password: input}' "$pw")" >/dev/null
   profile=$(api_ok POST /profiles '{"name":"l13","kind":"custom"}' | jq -r .profile.id)
   API_EXTRA=(-H "Idempotency-Key: vmlab-l13")
   resp=$(api_ok POST /endpoints "$(jq -cn --arg p "$profile" '{type:"linux",names:["l13"],profile_id:$p,legacy_dns:true,expose_ip:true}')")
   API_EXTRA=()
   id=$(jq -r '.endpoints[0].id' <<<"$resp")
-  state_set l13_rid "$(jq -r '.endpoints[0].resolver_id' <<<"$resp")"
+  # The resolver ID names the Endpoint: it is on the list the judge searches the log directory for.
+  rid=$(jq -r '.endpoints[0].resolver_id' <<<"$resp")
+  [ -n "$rid" ] && [ "$rid" != null ] || { log "the Endpoint has no resolver ID"; return 1; }
+  secret_add "$rid"
+  state_set l13_rid "$rid"
   link=$(api_ok POST "/endpoints/$id/claim-link:rotate" '{}' | jq -r .url)
   link=${link##*/}
   secret_add "$link"
@@ -503,7 +517,8 @@ l13_flood() {
 
 l13_load() { # RUN SOURCES [OPTIONS]: the real resolvers, one row per query
   local run=$1 sources=$2 extra=${3-}
-  vm client "$RD/l13tool load --server ${DNS_IP[node1]} --zone $ZONE --run $run --sources $sources --udp-rate $L13_UDP_RATE --duration ${L13_SECONDS}s --endpoint $(state_get l13_rid).$ZONE --unknown aaaaaaaaaaaaaaaaaaaaaaaaaa.$ZONE $extra" | out_append l13.tsv
+  # The Endpoint's name holds its resolver ID, so it goes on standard input and not on the command line.
+  vm client "$RD/l13tool load --server ${DNS_IP[node1]} --zone $ZONE --run $run --sources $sources --udp-rate $L13_UDP_RATE --duration ${L13_SECONDS}s --endpoint - --unknown aaaaaaaaaaaaaaaaaaaaaaaaaa.$ZONE $extra" <<<"$(state_get l13_rid).$ZONE" | out_append l13.tsv
 }
 
 # l13_capture PROTO PORT: the Initials of 200 connections of the QUIC probe, caught by a sink on the client, so that the flood
@@ -548,7 +563,7 @@ EOF
   for i in $(seq 0 49); do names="$names,q$i.l13.invalid"; done
 
   # Run A: the flood carries the test resolver's own address. It starts before the load and ends after its last query.
-  l13_flood a "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.20 --names "$names" &
+  l13_flood a "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.20 --names - <<<"$names" &
   flood=$!
   sleep 3
   l13_load a 11.77.0.20
@@ -557,7 +572,7 @@ EOF
 
   # Run B: other addresses of the /24, ten real resolvers below the per-address rate and just below the prefix rate together,
   # and one more that uses TCP only.
-  l13_flood b "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.100-199 --names "$names" &
+  l13_flood b "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.100-199 --names - <<<"$names" &
   flood=$!
   sleep 3
   l13_load b 11.77.0.20-29 "--direct 11.77.0.30 --direct-rate $L13_DIRECT_RATE"
@@ -1194,7 +1209,7 @@ EOF
 
   admin_relogin
   tok=$(admin_stepup POST /certificates)
-  API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
+  api_stepup "$tok"
   api_ok POST /certificates "$(jq -cn --rawfile c "$d/leaf.pem" --rawfile k "$d/leaf.key" '{kind:"panel",chain_pem:$c,key_pem:$k}')" >/dev/null
   API_EXTRA=()
   before=$(cert_pending)
@@ -1272,4 +1287,34 @@ step_soak() {
     sleep 15
   done
   record_alerts
+}
+
+# ---- the scenario `base` -------------------------------------------------------------------------------------------------
+# The run of p6-ops 11.6, in its order; internal/vmlab registers the same names. A further scenario has its own function of
+# this kind in steps-WORD.sh, and begins and ends as this one does (p6-ops 11.6.1).
+scenario_base() {
+  run_step boot crit step_boot
+  run_step canary-start soft step_canary_start
+  run_step check-fake-os soft step_check_fake_os
+  run_step install-panel crit step_install_panel
+  run_step install-nodes crit step_install_nodes
+  run_step install-repeat soft step_install_repeat
+  run_step ipv6-fetch soft step_ipv6_fetch
+  run_step l13 soft step_l13
+  run_step protocols soft step_protocols
+  run_step listeners soft step_listeners
+  run_step host-filter soft step_host_filter
+  run_step linux-dot soft step_linux_dot
+  run_step import-kinds soft step_import_kinds
+  run_step root-rotation soft step_root_rotation
+  run_step upgrade-unbound soft step_upgrade_unbound
+  run_step power-off-panel soft step_power_off_panel
+  run_step power-off-primary soft step_power_off_primary
+  run_step reboot soft step_reboot
+  run_step doctor soft step_doctor
+  run_step panel-upgrade soft step_panel_upgrade
+  run_step cert-renew soft step_cert_renew
+  run_step soak soft step_soak
+  run_step admin-term soft step_admin_term
+  run_step canary-end soft step_canary_end
 }

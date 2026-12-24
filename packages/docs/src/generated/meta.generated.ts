@@ -2493,6 +2493,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "بکاپ‌ها",
+        "id": "backups"
+      },
+      {
+        "depth": 2,
         "text": "کشورهای خانگی و پاک‌سازی",
         "id": "home-and-cleanup"
       },
@@ -2525,6 +2530,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Clear analytics",
         "id": "clear"
+      },
+      {
+        "depth": 2,
+        "text": "Backups",
+        "id": "backups"
       },
       {
         "depth": 2,
@@ -4202,6 +4212,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "keygen"
       },
       {
+        "depth": 3,
+        "text": "دیسک را یک سطح بالاتر ببرید",
+        "id": "disk"
+      },
+      {
         "depth": 2,
         "text": "بکاپ‌گیری را شروع کنید",
         "id": "init"
@@ -4220,6 +4235,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "بکاپ‌ها را بسنجید",
         "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "شروع دوباره با کلید تازه",
+        "id": "new-chain"
+      },
+      {
+        "depth": 3,
+        "text": "وقتی زنجیرهٔ قدیمی نمانده",
+        "id": "no-chain"
       },
       {
         "depth": 2,
@@ -4257,6 +4282,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "keygen"
       },
       {
+        "depth": 3,
+        "text": "Move a disk one level up",
+        "id": "disk"
+      },
+      {
         "depth": 2,
         "text": "Start the backups",
         "id": "init"
@@ -4275,6 +4305,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Check the backups",
         "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "Start again under a new key",
+        "id": "new-chain"
+      },
+      {
+        "depth": 3,
+        "text": "When no old chain is left",
+        "id": "no-chain"
       },
       {
         "depth": 2,
@@ -4543,6 +4583,21 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "بازیابی بدون اعتماد به دزد",
+        "id": "anchor"
+      },
+      {
+        "depth": 2,
+        "text": "کلیدهای هاب را عوض کنید",
+        "id": "hub-identity"
+      },
+      {
+        "depth": 2,
+        "text": "رازهای دیگر",
+        "id": "other-secrets"
+      },
+      {
+        "depth": 2,
         "text": "هنوز در دسترس نیست",
         "id": "not-yet"
       }
@@ -4590,6 +4645,21 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "A lost or stolen panel server",
         "id": "server"
+      },
+      {
+        "depth": 2,
+        "text": "Restore without trusting the thief",
+        "id": "anchor"
+      },
+      {
+        "depth": 2,
+        "text": "Replace the keys of the hub",
+        "id": "hub-identity"
+      },
+      {
+        "depth": 2,
+        "text": "The other secrets",
+        "id": "other-secrets"
       },
       {
         "depth": 2,
