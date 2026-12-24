@@ -1,0 +1,28 @@
+# The main and the fallback address \{#main-and-fallback\}
+
+Plain DNS comes as two addresses, DNS 1 and DNS 2. They are a pair, and they are not two equal servers.
+
+## What each one is for \{#roles\}
+
+DNS 1 is the main address. DNS 2 is the fallback, for the day the main one does not answer. Put DNS 1 first wherever a device lets you order them.
+
+<Values keys="dns1 dns2" />
+
+Many devices, such as Android phones, iPhones and some routers, spread their questions over both addresses even when the main one is healthy. That is safe: both addresses give the same answers under the same Profile. So a fallback that sees part of your traffic is normal.
+
+## Encrypted DNS has no second address \{#encrypted\}
+
+DoH, DoT and DoQ use one host name. The service decides which server answers behind that name, and moves it by itself when one fails. You do not enter an address for them, so there is nothing to put in order.
+
+A few apps take a DNS stamp. If your app takes one stamp, use the first one on the Resolvers page, the host name stamp. If it takes a list, add both address stamps, main first.
+
+## Strict, never fallback to plain text \{#strict\}
+
+Every setting this guide gives you uses the strict encrypted mode of the device, so a client that cannot reach the encrypted server fails instead of quietly asking in plain text. A failover can leave an encrypted client without DNS for about a minute. That is the price of never sending your questions outside your Profile.
+
+None of the pages of this guide tells you to turn a certificate check off. If a device refuses the certificate, read [Certificate warning](/docs/guide/certificate-warning) before changing anything.
+
+## Related pages \{#related\}
+
+- [Protocols](/docs/guide/protocols)
+- [Choose a way to set up](/docs/guide/choose-a-setup)

@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "run": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "kind": "upgrade",
+    "state": "failed",
+    "started_at": "2026-12-04T12:00:00Z",
+    "finished_at": "2026-12-04T12:09:00Z",
+    "version": "26.12.0",
+    "detail": {
+      "class": "panel",
+      "code": 178,
+      "error": "unhealthy",
+      "from": "26.11.0",
+      "install": true,
+      "manifest_version": 202612041200,
+      "min_code": 170,
+      "nodes_only": true,
+      "reboot_required": true,
+      "releases": "26.10.0 26.11.0 26.12.0",
+      "restore_until": "2026-12-04T11:59:59Z",
+      "rollback": "min_code",
+      "rollback_to": "26.11.0",
+      "rolled_back": true,
+      "schema": 178,
+      "step_backup": "ok",
+      "step_finish": "ok",
+      "step_health": "ok",
+      "step_host": "ok",
+      "step_nodes": "ok",
+      "step_preflight": "ok",
+      "step_stack": "ok",
+      "stopped_node": "00000000-0000-4000-8000-0000000000a1",
+      "to": "26.12.0"
+    }
+  }
+}
