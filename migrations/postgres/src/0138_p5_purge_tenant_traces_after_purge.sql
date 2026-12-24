@@ -1,0 +1,78 @@
+-- P5, package T314 (docs/specs/p5-analytics.md 7.4, T-314 review C round 1): the purge of the traces of Delete Account runs once more
+-- after the purge has deleted the tenant, and then finds the rows that were written in the gap.
+--
+-- 0137 was published, and a published migration is never edited (applied-migrations-are-frozen), so the change is a new migration that
+-- replaces the function again.
+--
+-- The first run and the purge are two transactions, and a login code asked for the phone of the account in between is stamped with the
+-- tenant's id (no foreign key, so the cascade leaves it) together with the phone and the caller's address, for a day. For a tenant that
+-- no longer exists the function therefore deletes by id alone: the tickets, codes and invites that still name it. It still does nothing
+-- for a tenant that is present and not ready.
+--
+-- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0136 set; no grant or policy changes.
+
+-- +goose Up
+
+SET LOCAL search_path = pg_catalog;
+
+SET ROLE ctrlz_auth;
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION ctrlz_fn.worker_purge_tenant_traces(p_id uuid) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_phones pg_catalog.text[];
+  v_id uuid;
+  v_total integer := 0;
+  v_n integer;
+BEGIN
+  -- A tenant that is still there must be ready. A tenant that is gone (the worker runs this once more after the purge) has nothing
+  -- live to protect: the rows that still name its id were written in the moment between the first run and the purge's commit
+  -- (auth_otp_issue and the ticket writers read the users row, which is visible until then), and no phone is needed to find them.
+  -- ctrlz_auth sees every tenants row (auth_lookup), so "gone" is a fact and not the blind spot of a policy.
+  IF EXISTS (SELECT 1 FROM ctrlz.tenants g WHERE g.id = p_id)
+     AND NOT EXISTS (SELECT 1 FROM ctrlz.tenants t
+                  WHERE t.id = p_id AND t.status = 'deleting' AND t.purge_seq IS NOT NULL
+                    AND t.deleted_at < pg_catalog.now() - interval '24 hours'
+                    AND NOT t.admin_hold
+                    AND NOT EXISTS (SELECT 1 FROM ctrlz.endpoints e WHERE e.tenant_id = t.id AND e.admin_hold)
+                    AND NOT EXISTS (SELECT 1 FROM ctrlz.ip_claims c WHERE c.tenant_id = t.id AND c.state = 'suspended')) THEN
+    RETURN 0;
+  END IF;
+  SELECT COALESCE(pg_catalog.array_agg(u.phone_e164), ARRAY[]::pg_catalog.text[]) INTO v_phones
+    FROM ctrlz.users u WHERE u.tenant_id = p_id;
+  -- In rank order: auth_tickets, otp_challenges, invites, sms_outbox; inside a table, in id order.
+  FOR v_id IN SELECT s.id FROM ctrlz.auth_tickets s WHERE s.subject_tenant = p_id ORDER BY s.id
+  LOOP
+    DELETE FROM ctrlz.auth_tickets d WHERE d.id = v_id AND d.subject_tenant = p_id;
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    v_total := v_total + v_n;
+  END LOOP;
+  FOR v_id IN SELECT s.id FROM ctrlz.otp_challenges s WHERE s.tenant_id = p_id OR s.phone_e164 = ANY (v_phones) ORDER BY s.id
+  LOOP
+    DELETE FROM ctrlz.otp_challenges d WHERE d.id = v_id AND (d.tenant_id = p_id OR d.phone_e164 = ANY (v_phones));
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    v_total := v_total + v_n;
+  END LOOP;
+  FOR v_id IN SELECT s.id FROM ctrlz.invites s WHERE s.accepted_tenant_id = p_id ORDER BY s.id
+  LOOP
+    DELETE FROM ctrlz.invites d WHERE d.id = v_id AND d.accepted_tenant_id = p_id;
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    v_total := v_total + v_n;
+  END LOOP;
+  FOR v_id IN SELECT s.id FROM ctrlz.sms_outbox s
+               WHERE s.phone_e164 = ANY (v_phones)
+                  OR s.id IN (SELECT n.id FROM ctrlz.notifications n WHERE n.tenant_id = p_id)
+               ORDER BY s.id
+  LOOP
+    DELETE FROM ctrlz.sms_outbox d
+     WHERE d.id = v_id
+       AND (d.phone_e164 = ANY (v_phones) OR d.id IN (SELECT n.id FROM ctrlz.notifications n WHERE n.tenant_id = p_id));
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    v_total := v_total + v_n;
+  END LOOP;
+  RETURN v_total;
+END
+$$;
+-- +goose StatementEnd
+RESET ROLE;
