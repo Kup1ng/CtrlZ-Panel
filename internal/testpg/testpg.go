@@ -139,11 +139,19 @@ func Start(ctx context.Context) (*Cluster, error) { return StartWithArgs(ctx) }
 // cluster of its own: a server setting that only a restart changes (max_notify_queue_pages) cannot be
 // turned on in the shared cluster the other tests of the package are using.
 func StartWithArgs(ctx context.Context, extra ...string) (*Cluster, error) {
+	return startRetrying(ctx, false, extra)
+}
+
+// StartBare is Start with no role and no database made: a server as initdb leaves it, for the test that brings a whole
+// installation over from another cluster (the rehearsal of `ctrlz adopt prepare`).
+func StartBare(ctx context.Context) (*Cluster, error) { return startRetrying(ctx, true, nil) }
+
+func startRetrying(ctx context.Context, bare bool, extra []string) (*Cluster, error) {
 	var err error
 	ports, pulls := 0, 0
 	for {
 		var c *Cluster
-		if c, err = start(ctx, extra); err == nil {
+		if c, err = start(ctx, bare, extra); err == nil {
 			return c, nil
 		}
 		switch {
@@ -178,7 +186,7 @@ const (
 // token service failing), and which it cannot (a missing or forbidden image, the real pull rate limit).
 func RegistryTransient(err error) bool { return deploy.RegistryTransient(err) }
 
-func start(ctx context.Context, extra []string) (*Cluster, error) {
+func start(ctx context.Context, bare bool, extra []string) (*Cluster, error) {
 	// The reaper testcontainers starts beside this container holds the Docker socket and is named by tag alone:
 	// make the local copy of that tag the reviewed bytes first (admin-r17-2, -8).
 	deploy.RemoveStaleTestContainers()
@@ -252,6 +260,9 @@ func start(ctx context.Context, extra []string) (*Cluster, error) {
 	}
 	c.host, c.port = host, port.Num()
 
+	if bare {
+		return c, nil
+	}
 	if err := c.bootstrap(ctx); err != nil {
 		terminateFresh(ctx, ctr)
 		return nil, fmt.Errorf("bootstrap: %w", err)
@@ -267,6 +278,23 @@ func freePort() (int, error) {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// LetIn gives a login role that was restored without a password the one this cluster holds for it, so that MigratorDB and
+// DB.Conn can log in.
+func (c *Cluster) LetIn(ctx context.Context, role string) error {
+	pw, ok := c.passwords[role]
+	if !ok {
+		return errors.New("testpg: unknown role " + role)
+	}
+	conn, err := c.superConn(ctx, "postgres")
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	// The password is hex and the role is one of the fixed names, so neither needs quoting.
+	_, err = conn.Exec(ctx, "ALTER ROLE "+role+" PASSWORD '"+pw+"'")
+	return err
 }
 
 // StopPostgres stops the server the way `docker stop` does: SIGTERM, then a

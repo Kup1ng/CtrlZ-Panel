@@ -16979,3 +16979,369 @@ mutants:
     must_fail:
       - pkg: ./internal/hub/hubproxy
         tests: [TestRunSweepsOnItsTimerAndStopsWithItsContext]
+  # ---- the structural checks of P3 (spec 11.2 E2 to E9, gate T-402 condition 5) ------------
+  # The four token mutants of E1 are above, under the API token path.
+  - id: tests-that-cannot-fail-a-rename-marks-the-endpoint-set
+    rule: tests-that-cannot-fail
+    docker: true
+    why: A change of a name, which the compiler never reads, writes an endpoint_set row, so every rename recompiles the tenant on every node (E2).
+    edits:
+      - file: internal/endpoints/endpoints.go
+        old: |-
+          if compiledChanged(cols(old), cols(r)) {
+        new: |-
+          if compiledChanged(cols(old), cols(r)) || old.Name != r.Name {
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestE2NoColumnOutsideTheMapMarks]
+  - id: tests-that-cannot-fail-needed-over-the-plain-set-of-profiles
+    rule: tests-that-cannot-fail
+    docker: true
+    why: Needed compares the profiles of the Endpoint before and after as two sets, so a locked profile that is moved later or aside and still named somewhere needs no password (E3).
+    edits:
+      - file: internal/endpoints/needed.go
+        old: |-
+          func Needed(now time.Time, before, after *Input) []uuid.UUID {
+          	removed := map[uuid.UUID]bool{}
+        new: |-
+          func Needed(now time.Time, before, after *Input) []uuid.UUID {
+          	var kept []uuid.UUID
+          	if after != nil && after.Away == AwayNone {
+          		kept = after.Profiles()
+          	}
+          	return slices.DeleteFunc(before.Profiles(), func(p uuid.UUID) bool { return slices.Contains(kept, p) })
+          }
+
+          func neededByIdentity(now time.Time, before, after *Input) []uuid.UUID {
+          	removed := map[uuid.UUID]bool{}
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestNeededBaseStack]
+  - id: tests-that-cannot-fail-needed-ignores-the-clients
+    rule: tests-that-cannot-fail
+    docker: true
+    why: The stack is computed with no client identity, so a client that is given a stack of its own, or loses one, takes a locked profile away with no password (E3).
+    edits:
+      - file: internal/endpoints/needed.go
+        old: |-
+          for l := range before.Clients {
+          		labels[l] = true
+          	}
+        new: |-
+          for l := range before.Clients {
+          		_ = l
+          	}
+      - file: internal/endpoints/needed.go
+        old: |-
+          for l := range after.Clients {
+          			labels[l] = true
+        new: |-
+          for l := range after.Clients {
+          			_ = l
+      - file: internal/endpoints/needed.go
+        old: |-
+          for _, s := range before.Rest {
+        new: |-
+          for _, s := range before.Rest[:0] {
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestNeededClients]
+  - id: tests-that-cannot-fail-a-disabled-endpoint-has-no-stack
+    rule: tests-that-cannot-fail
+    docker: true
+    why: A disabled Endpoint is read as filtering nothing, so it is deleted, or its locked profile taken off, with no password, and enabled again without it (E3).
+    edits:
+      - file: internal/endpoints/guard.go
+        old: |-
+          out[c.Endpoint].Plain = append(out[c.Endpoint].Plain, c.ID)
+          		}
+          	}
+          	return out, nil
+        new: |-
+          out[c.Endpoint].Plain = append(out[c.Endpoint].Plain, c.ID)
+          		}
+          	}
+          	for _, r := range rows {
+          		if r.AdminState != "enabled" {
+          			out[r.ID] = &Input{Zone: r.ScheduleTimezone, Clients: map[string]Stack{}}
+          		}
+          	}
+          	return out, nil
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestE3NamedCases]
+  - id: tests-that-cannot-fail-a-move-between-disabled-states-needs-nothing
+    rule: tests-that-cannot-fail
+    docker: true
+    why: Only a switch away from Enabled turns identities away, so Hard Disabled becomes Soft Disabled, which answers unfiltered, with no password (E3).
+    edits:
+      - file: internal/endpoints/endpoints.go
+        old: |-
+          if now.AdminState != old.AdminState && now.AdminState != "enabled" {
+        new: |-
+          if now.AdminState != old.AdminState && now.AdminState != "enabled" && old.AdminState == "enabled" {
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestE3NamedCases]
+  - id: tests-that-cannot-fail-a-rotation-needs-no-password
+    rule: tests-that-cannot-fail
+    docker: true
+    why: A rotation is judged as turning nobody away, so whoever holds the session moves every device off a locked profile with no lock password (E3).
+    edits:
+      - file: internal/endpoints/endpoints.go
+        old: |-
+          after[id].Away = AwayEncrypted
+        new: |-
+          after[id].Away = AwayNone
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestLockPasswords]
+  - id: tests-that-cannot-fail-plain-dns-is-one-identity
+    rule: tests-that-cannot-fail
+    docker: true
+    why: The claims of an Endpoint are one Plain DNS identity that lasts while any claim does, so releasing one of two takes its network off a locked profile with no password (E3).
+    edits:
+      - file: internal/endpoints/needed.go
+        old: |-
+          if id.plain != uuid.Nil && !slices.Contains(s.in.Plain, id.plain) {
+        new: |-
+          if id.plain != uuid.Nil && len(s.in.Plain) == 0 {
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestNeededPlainIdentityEnds]
+  - id: lock-order-needed-is-read-before-the-endpoint-lock
+    rule: lock-order
+    docker: true
+    why: A schedule change reads the rows it judges before it holds the Endpoint, so what a writer committed while it waited is deleted without having been judged (E3).
+    edits:
+      - file: internal/endpoints/schedule.go
+        old: |-
+          found, err := tx.EndpointsLock([]uuid.UUID{id})
+          		if err != nil {
+          			return err
+          		}
+          		if len(found) != 1 {
+          			return notFound()
+          		}
+          		before, err := g.Inputs(tx, []uuid.UUID{id})
+          		if err != nil {
+          			return err
+          		}
+        new: |-
+          before, err := g.Inputs(tx, []uuid.UUID{id})
+          		if err != nil {
+          			return err
+          		}
+          		found, err := tx.EndpointsLock([]uuid.UUID{id})
+          		if err != nil {
+          			return err
+          		}
+          		if len(found) != 1 {
+          			return notFound()
+          		}
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestE3AScheduleIsJudgedOnTheRowsUnderTheEndpointLock]
+  - id: tests-that-cannot-fail-a-learn-flag-off-deletes-its-learned-rows
+    rule: tests-that-cannot-fail
+    docker: true
+    why: Switching Authorize by Secure DNS off removes the rows the switch had learned, so devices that need the list are refused with no lock password asked (E3).
+    edits:
+      - file: internal/endpoints/endpoints.go
+        old: |-
+          if err := tx.EndpointUpdate(r); err != nil {
+          				return err
+          			}
+          		}
+        new: |-
+          if err := tx.EndpointUpdate(r); err != nil {
+          				return err
+          			}
+          			if !r.AuthorizeSecureDNS {
+          				learned, err := tx.AuthorizedList(store.AuthorizedFilter{Endpoint: r.ID, Limit: 100})
+          				if err != nil {
+          					return err
+          				}
+          				for _, a := range learned {
+          					if a.Source == "secure_dns" {
+          						if _, err := tx.AuthorizedDelete(r.ID, []uuid.UUID{a.ID}); err != nil {
+          							return err
+          						}
+          					}
+          				}
+          			}
+          		}
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestE3AuthorizeSwitchesOffNeedNoPasswordAndKeepEveryRow]
+  - id: known-unknown-oracle-an-expired-share-link-answers-410
+    rule: known-unknown-oracle
+    docker: true
+    why: The share view answers an expired link with 410 and every other dead value with 404, so a stranger learns that a value was once a real link (E4).
+    edits:
+      - file: internal/endpoints/links.go
+        old: |-
+          if info.TenantStatus != "active" || info.UsesLeft <= 0 || !info.ExpiresAt.After(now) {
+          		return ShareView{}, false, notFound()
+          	}
+        new: |-
+          if info.TenantStatus != "active" || info.UsesLeft <= 0 {
+          		return ShareView{}, false, notFound()
+          	}
+          	if !info.ExpiresAt.After(now) {
+          		return ShareView{}, false, &Error{Kind: KindConflict}
+          	}
+      - file: internal/api/routes_endpoints.go
+        old: |-
+          e = httpx.New(http.StatusConflict, httpx.CodeConflict)
+        new: |-
+          e = httpx.New(http.StatusGone, httpx.CodeConflict)
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestPublicRoutesRefuseDeadValuesAlike]
+  - id: caps-and-endings-the-share-consume-ignores-the-expiry
+    rule: caps-and-endings
+    docker: true
+    why: The statement that spends a use of a share link stops comparing expires_at, so a link that runs out between the lookup and the spend still shows the DoH token (E4).
+    edits:
+      - file: internal/store/links.go
+        old: |-
+          WHERE tenant_id = $1 AND id = $2 AND endpoint_id = $3 AND uses < max_uses AND expires_at > $4::timestamptz AND revoked_at IS NULL
+          RETURNING client, expires_at
+        new: |-
+          WHERE tenant_id = $1 AND id = $2 AND endpoint_id = $3 AND uses < max_uses AND $4::timestamptz IS NOT NULL AND revoked_at IS NULL
+          RETURNING client, expires_at
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestPublicRoutesRefuseDeadValuesAlike]
+  - id: caps-and-endings-the-ddns-host-cap-is-not-compared
+    rule: caps-and-endings
+    docker: true
+    why: The statement that adds a DDNS host no longer stops at the five of an Endpoint, so its race driver lets every spender in (E5).
+    edits:
+      - file: internal/store/endpoint_access.go
+        old: |-
+          WHERE h.tenant_id = $1 AND h.endpoint_id = $2), $4::int)
+        new: |-
+          WHERE h.tenant_id = $1 AND h.endpoint_id = $2), $4::int + 1000)
+    must_fail:
+      - pkg: ./internal/store
+        tests: [TestCapsRaceHarness]
+  - id: caps-and-endings-the-last-authorized-row-is-deleted-under-require
+    rule: caps-and-endings
+    docker: true
+    why: The one delete of authorized rows drops rule 2, so two deletes of the last two rows both pass and an Endpoint that requires its list has none, which refuses every device (E6).
+    edits:
+      - file: internal/store/endpoint_access.go
+        old: |-
+          AND (NOT (SELECT e.require_authorized_ips FROM ctrlz.endpoints e WHERE e.tenant_id = $1 AND e.id = $2)
+              OR EXISTS (SELECT 1 FROM ctrlz.authorized_ips k WHERE k.tenant_id = $1 AND k.endpoint_id = $2 AND NOT (k.id = ANY($3::uuid[]))))
+          RETURNING id
+        new: |-
+          RETURNING id
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestE6ConcurrentPairsNeverLeaveARequiringEndpointWithNone]
+  - id: tests-that-cannot-fail-a-second-delete-of-authorized-ips
+    rule: tests-that-cannot-fail
+    why: A second statement deletes authorized rows, past the one method that keeps the last row of an Endpoint that requires them (E6).
+    edits:
+      - file: internal/store/endpoint_access.go
+        old: |-
+          const MaxDDNSHostsPerEndpoint = 5
+        new: |-
+          const MaxDDNSHostsPerEndpoint = 5
+
+          const qAuthorizedDeleteAll = "DELETE FROM ctrlz.authorized_ips WHERE tenant_id = $1"
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestAuthorizedIPsHaveOneDeleter]
+  - id: tests-that-cannot-fail-a-generator-puts-the-fallback-first
+    rule: tests-that-cannot-fail
+    why: The address list of routers and TVs names the fallback node as DNS1, so every device of that list sends its queries to the fallback first (E7).
+    edits:
+      - file: internal/setup/generators.go
+        old: |-
+          return "DNS1 " + v.Legacy.DNS1.String() + "\nDNS2 " + v.Legacy.DNS2.String() + "\n", nil
+        new: |-
+          return "DNS1 " + v.Legacy.DNS2.String() + "\nDNS2 " + v.Legacy.DNS1.String() + "\n", nil
+    must_fail:
+      - pkg: ./internal/setup
+        tests: [TestGeneratorsE7]
+  - id: tests-that-cannot-fail-a-sixth-resolver-protocol
+    rule: tests-that-cannot-fail
+    why: The one protocol list gains DNSCrypt, which no node serves, so the Resolvers page and the wizard offer a protocol that cannot answer (E8).
+    edits:
+      - file: internal/setup/view.go
+        old: |-
+          return []Protocol{PlainDNS, DoH, DoH3, DoT, DoQ}
+        new: |-
+          return []Protocol{PlainDNS, DoH, DoH3, DoT, DoQ, "dnscrypt"}
+    must_fail:
+      - pkg: ./internal/setup
+        tests: [TestProtocolsAreExactlyD24AndD51]
+  - id: tests-that-cannot-fail-the-endpoint-reads-select-the-sealed-doh-token
+    rule: tests-that-cannot-fail
+    why: Every read of an Endpoint selects doh_token_ct, so the sealed token leaves the one lookup that hands it to the key ring (E9).
+    edits:
+      - file: internal/store/endpoints.go
+        old: |-
+          e.comment, e.resolver_id, e.profile_id, e.profile2_id, e.analytics_level,
+        new: |-
+          e.comment, e.resolver_id, e.doh_token_ct, e.profile_id, e.profile2_id, e.analytics_level,
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestTheSealedDoHTokenHasOneReader]
+  - id: tests-that-cannot-fail-the-row-of-the-callers-address-is-deleted
+    rule: tests-that-cannot-fail
+    docker: true
+    why: Rule 1 is gone, so a person deletes the row that holds the address they are on and cuts themselves off (E6).
+    edits:
+      - file: internal/endpoints/access.go
+        old: |-
+          if r.IsCurrent {
+        new: |-
+          if r.IsCurrent && current == (netip.Addr{}) {
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestAuthorizedRules]
+  - id: tests-that-cannot-fail-require-turns-on-with-no-authorized-row
+    rule: tests-that-cannot-fail
+    docker: true
+    why: Rule 3 is gone, so Require Authorized IPs comes on for an Endpoint with no row, which then refuses every device (E6).
+    edits:
+      - file: internal/endpoints/endpoints.go
+        old: |-
+          if *p.RequireAuthorizedIPs && !r.RequireAuthorizedIPs && r.AuthorizedIPs == 0 {
+        new: |-
+          if *p.RequireAuthorizedIPs && !r.RequireAuthorizedIPs && r.AuthorizedIPs < 0 {
+    must_fail:
+      - pkg: ./internal/endpoints
+        tests: [TestPatchApply]
+  - id: tests-that-cannot-fail-a-ddns-host-delete-cascades-into-authorized-ips
+    rule: tests-that-cannot-fail
+    why: The declared key from an authorized row to its DDNS host becomes a cascade, so a host delete takes the rows past rule 2 (E6).
+    edits:
+      - file: migrations/catalog/foreign_keys.yaml
+        old: |-
+          authorized_ips(tenant_id,ddns_host_id) -> endpoint_ddns_hosts(tenant_id,id) no_action deferred
+        new: |-
+          authorized_ips(tenant_id,ddns_host_id) -> endpoint_ddns_hosts(tenant_id,id) cascade
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestAuthorizedIPsKeysDoNotCascadeFromTheHost]
+  - id: exposure-is-declared-the-status-view-shows-the-sealed-doh-token
+    rule: exposure-is-declared
+    docker: true
+    why: The status view of a tenant gains doh_token_ct, so every reader of the view holds the sealed token (E9).
+    edits:
+      - file: migrations/postgres/0075_p3_endpoints.sql
+        old: |-
+          SELECT e.tenant_id, e.id, e.name, e.type, e.group_id, e.comment, e.resolver_id,
+                 e.profile_id, e.profile2_id, e.analytics_level, e.admin_state,
+        new: |-
+          SELECT e.tenant_id, e.id, e.name, e.type, e.group_id, e.comment, e.resolver_id, e.doh_token_ct,
+                 e.profile_id, e.profile2_id, e.analytics_level, e.admin_state,
+    must_fail:
+      - pkg: ./internal/store/catalogtest
+        tests: [TestEndpointViews]

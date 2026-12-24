@@ -408,6 +408,132 @@ check seed-node "the node row is missing" node_row
 check seed-certificate "the certificate row is missing" certificate_row
 check seed-analytics "ClickHouse holds no rows of one of the two tenants" analytics_rows
 
+# The reads of `ctrlz adopt check` (internal/hostops/adoptscript) against the real old stack. A stub cannot say whether docker, the
+# database at the old schema, ClickHouse and the hub's namespace answer these words; each pattern is what the Go side parses.
+adopt_verb() { sh "$repo/internal/hostops/adoptscript/host-adopt.sh" "$1"; }
+adopt_stack() {
+  out=$(adopt_verb stack) && echo "$out" | grep -Eq '^postgres\|running\|healthy\|' &&
+    echo "$out" | grep -Eq '^clickhouse\|running\|healthy\|clickhouse/clickhouse-server:[^@]+@sha256:[0-9a-f]{64}$'
+}
+adopt_volumes() { [ "$(adopt_verb volumes | grep -Ec '^[a-z_]+\|[0-9]+\|/')" = 10 ]; }
+adopt_nodes() { adopt_verb db-nodes | awk -F'|' 'NF == 10 && $1 == "00000000-0000-7000-8000-0000000c0001" { n++ } END { exit n != 1 }'; }
+# A node's name is an admin's free text: the database sends one line a node, printable ASCII alone and no field separator in the name.
+adopt_node_name() {
+  printf '%s\n' "UPDATE ctrlz.nodes SET name = E'a\\nb|c\\x1b' WHERE slot = 4;" | pg || return 1
+  rc=0
+  out=$(adopt_verb db-nodes) || rc=$?
+  printf '%s\n' "UPDATE ctrlz.nodes SET name = 'adoptlab-seed' WHERE slot = 4;" | pg || return 1
+  [ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] &&
+    printf '%s\n' "$out" | awk -F'|' 'NF == 10 && $10 == "a?b?c?" { n++ } END { exit n != 1 }'
+}
+# Nothing on a fresh install, and what is planted is named: the database reads its own files and its own list here.
+adopt_db_foreign() {
+  [ "$(adopt_verb db-foreign)" = "" ] || return 1
+  printf '%s\n' "ALTER SYSTEM SET log_min_duration_statement = 5000;" "CREATE DATABASE adoptlab_other;" | pg || return 1
+  rc=0
+  out=$(adopt_verb db-foreign) || rc=$?
+  printf '%s\n' "ALTER SYSTEM RESET log_min_duration_statement;" "DROP DATABASE adoptlab_other;" | pg || return 1
+  [ "$rc" = 0 ] && [ "$out" = "$(printf '%s\n' 'database|adoptlab_other' 'setting|log_min_duration_statement')" ]
+}
+# The server's own files: nothing beside what access.sql made, and then two planted policies are named, one of them under the name of
+# the tenant's on a single table. The migrator of the old stack holds the grants to make them, as the one who took its password would.
+adopt_ch_access() {
+  [ "$(adopt_verb ch-access)" = "" ] || return 1
+  echo "CREATE ROW POLICY adoptlab_open ON ctrlz.* FOR SELECT USING 1 TO ctrlz_api;
+CREATE ROW POLICY tenant_only ON ctrlz.dns_raw FOR SELECT USING 1 TO ctrlz_api;" | ch || return 1
+  rc=0
+  out=$(adopt_verb ch-access) || rc=$?
+  echo "DROP ROW POLICY adoptlab_open ON ctrlz.*; DROP ROW POLICY tenant_only ON ctrlz.dns_raw;" | ch || return 1
+  [ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | sort)" = "$(printf '%s\n' 'ROW POLICY adoptlab_open ON ctrlz.*' 'ROW POLICY tenant_only ON ctrlz.dns_raw')" ]
+}
+adopt_hold() { adopt_verb db-hold | grep -Eq '^[tf]\|[tf]\|[tf]$'; }
+# The old tree's own count of ClickHouse migrations is the version its data is at.
+adopt_ch_version() { [ "$(adopt_verb ch-version)" = "$(ls "$tree"/migrations/clickhouse/[0-9]*.sql | wc -l)" ]; }
+# One connection to the node port from another container, held while the verb looks, so that a real `ss` in the hub's namespace gives a
+# line to read: ADDRESS:PORT last, as adoptPeers parses it. Both gateways of the hub's network must be named.
+adopt_hub_peers() {
+  docker compose exec -T postgres bash -c 'exec 3<>/dev/tcp/hub/9443 && sleep 20' >/dev/null 2>&1 &
+  dialer=$!
+  sleep 5
+  rc=0
+  out=$(adopt_verb hub-peers) || rc=$?
+  kill "$dialer" 2>/dev/null || true
+  wait "$dialer" 2>/dev/null || true
+  [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -Eq '^gateway [0-9.]+$' && printf '%s\n' "$out" | grep -Eq '^gateway [0-9a-f]*:[0-9a-f:]+$' &&
+    printf '%s\n' "$out" | awk '$1 != "gateway" && NF >= 4 && $NF ~ /^(\[[0-9a-f:.]+\]|[0-9.]+):[0-9]+$/ { n++ } END { exit n < 1 }'
+}
+adopt_hub_pin() {
+  [ "$(adopt_verb hub-pin)" = "$(openssl pkey -in "$tree/secrets/hub_tls_key" -pubout -outform der | openssl dgst -sha256 -binary | base64)" ]
+}
+check adopt-stack "the verb stack does not list the running services" adopt_stack
+check adopt-volumes "the verb volumes does not give the ten volumes with a size and a path" adopt_volumes
+check adopt-db-nodes "the verb db-nodes does not read the node row of the old schema" adopt_nodes
+check adopt-node-name "the verb db-nodes lets a line break, a separator or an escape of a node's name out" adopt_node_name
+check adopt-db-foreign "the verb db-foreign does not name a setting of ALTER SYSTEM and a database of another name" adopt_db_foreign
+check adopt-ch-access "the verb ch-access does not name exactly the planted row policies of ClickHouse" adopt_ch_access
+check adopt-db-enrolments "the verb db-enrolments fails on the old schema" adopt_verb db-enrolments
+check adopt-db-hold "the verb db-hold does not answer for the three rights" adopt_hold
+check adopt-ch-version "the verb ch-version does not give the version of the data" adopt_ch_version
+check adopt-hub-peers "the verb hub-peers does not reach the hub's namespace" adopt_hub_peers
+check adopt-time-clients "the verb time-clients fails" adopt_verb time-clients
+check adopt-hub-pin "the verb hub-pin does not give the pin of hub_tls_key" adopt_hub_pin
+
+# The verbs of `prepare` that change the host, against a real docker and this stack: the tags of the way back, and the scratch of a
+# rehearsal. Its database runs this repository's first-start hook and repair files, its one-off the old panel image, so the mounts,
+# the limits, the socket and the two pipes are proved; what the release's own migrate does is asked by the unit tests of the migrations.
+adopt_do() { sh "$repo/internal/hostops/adoptscript/host-adopt.sh" "$@"; }
+adopt_keep_images() { adopt_do keep-images | grep -q '^postgres|sha256:' && docker image inspect ctrlz/postgres:pre-adopt; }
+adopt_scratch() {
+  image=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q postgres)") &&
+    adopt_do scratch-db "$1" "$image" "$repo"
+}
+count_rows='SELECT (SELECT count(*) FROM ctrlz.tenants), (SELECT count(*) FROM ctrlz.users), (SELECT count(*) FROM ctrlz.endpoints),
+  (SELECT count(*) FROM ctrlz.profiles), (SELECT count(*) FROM ctrlz.nodes), (SELECT count(*) FROM ctrlz.sessions),
+  (SELECT count(*) FROM ctrlz.webauthn_credentials), (SELECT count(*) FROM ctrlz.api_tokens);'
+adopt_clean() {
+  adopt_do scratch-remove && adopt_do scratch-make && printf 'CTRLZ_DB_NAME=ctrlz\n' | adopt_do scratch-env && adopt_scratch clean &&
+    adopt_do scratch-migrate ctrlz/panel:dev "$repo" && [ "$(adopt_do scratch-counts)" = '0|0|0|0|0|0|0|0' ] &&
+    adopt_do scratch-db-remove
+}
+adopt_copy() {
+  live=$(printf '%s\n' "$count_rows" | pg) && adopt_scratch copy && adopt_do scratch-load && [ "$(adopt_do scratch-counts)" = "$live" ] &&
+    adopt_do scratch-repair && adopt_do scratch-migrate ctrlz/panel:dev "$repo" && [ "$(adopt_do scratch-counts)" = "$live" ] &&
+    adopt_do scratch-dump | grep -q '^CREATE TABLE ctrlz.tenants ' && adopt_do scratch-roles | grep -qx 'CREATE ROLE ctrlz_tenant;'
+}
+adopt_gone() {
+  adopt_do scratch-remove && [ ! -e /run/ctrlz-adopt-scratch ] && [ -z "$(docker ps -aq --filter name=ctrlz-adopt-scratch)" ] &&
+    ! docker volume inspect ctrlz-adopt-scratch && running postgres
+}
+check adopt-keep-images "the running images are not tagged pre-adopt" adopt_keep_images
+check adopt-scratch-clean "an empty scratch database is not made and migrated" adopt_clean
+check adopt-scratch-copy "the live database is not copied to the scratch with its counts, repaired, migrated and dumped" adopt_copy
+check adopt-scratch-remove "the scratch leaves a container, a volume or its directory, or the panel's database stopped" adopt_gone
+
+# What adoptCHExpand of `adopt check` promises, with the old panel's own programs: migration 4 of this repository over the live data,
+# then the old image's `migrate-analytics`, as a way back runs it, and a row as the old hub writes it, which the rollups must take.
+# Undone at the end, because this script runs twice and the data is the old tree's again; the rows stay, of a tenant of their own.
+adopt_ch_expand() {
+  m="$repo/migrations/clickhouse/0004_p8_split_rollups.sql"
+  id=00000000-0000-7000-8000-0000000c0009
+  sum="SELECT sum(queries) FROM ctrlz.agg_domain WHERE tenant_id = toUUID('$id');
+SELECT sum(queries) FROM ctrlz.agg_reason WHERE tenant_id = toUUID('$id');"
+  sed -n '/^-- +goose Up$/,/^-- +goose Down$/p' "$m" | ch || return 1
+  echo "INSERT INTO ctrlz_meta.schema_migrations (version_id, is_applied) VALUES (4, 1)" | ch || return 1
+  rc=0
+  docker compose run --rm -T --no-deps migrate-analytics || rc=1
+  before=$(printf '%s\n' "$sum" | ch) || rc=1
+  ch <<SQL || rc=1
+INSERT INTO ctrlz.dns_raw (tenant_id, ts, row_id, endpoint_id, profile_id, qname_norm, qtype, action, decision_stage, ref_kind, protocol, ttl_days, ttl_months)
+SELECT toUUID('$id'), now(), number, generateUUIDv4(), generateUUIDv4(), 'expand.example.test', 1, 'bypass', 'default', 'default', 'doh', 30, 1
+FROM numbers(7);
+SQL
+  after=$(printf '%s\n' "$sum" | ch) || rc=1
+  sed -n '/^-- +goose Down$/,$p' "$m" | ch || return 1
+  echo "ALTER TABLE ctrlz_meta.schema_migrations DELETE WHERE version_id = 4 SETTINGS mutations_sync = 2" | ch || return 1
+  [ "$rc" = 0 ] && [ "$(echo $before $after | awk '{ print ($3 - $1) " " ($4 - $2) }')" = "7 7" ] && adopt_ch_version
+}
+check adopt-ch-expand "the old panel does not go on over ClickHouse data with migration 4" adopt_ch_expand
+
 # The renew script against this real tree, with no CA. The stubs of deploy/host/test cannot say that this tree is read as the old
 # layout, that the helper container reads the real volume, that Compose's labels find this caddy, or that a start by its id
 # brings it back. The script's output holds outcomes only, so it is shown when a check fails.

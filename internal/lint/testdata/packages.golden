@@ -13,6 +13,7 @@ internal/adminapi/xraycore
 internal/admincli
 internal/adminname
 internal/admission
+internal/adoptschema
 internal/afterwork
 internal/analytics
 internal/api
@@ -82,6 +83,7 @@ internal/hostexec
 internal/hostfw
 internal/hostlock
 internal/hostops
+internal/hostops/adoptscript
 internal/hostops/backup
 internal/hostops/catalog
 internal/hostops/pull

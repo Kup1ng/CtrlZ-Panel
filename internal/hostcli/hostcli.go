@@ -91,6 +91,9 @@ type Env struct {
 
 	// Upgrade are the seams of `upgrade` and `rollback` (p7-admin-ops 10.9); the zero value is the real host.
 	Upgrade UpgradeDeps
+
+	// Adopt are the seams of `adopt` (p7-panel-convert); the zero value is the real host.
+	Adopt AdoptDeps
 }
 
 func (e Env) withDefaults() Env {
@@ -160,6 +163,8 @@ func commands() map[string]handler {
 		// C3: the release upgrade and its way back (p7-admin-ops 10.9 items 4 and 5; upgrade.go).
 		"upgrade":  runUpgrade,
 		"rollback": runRollback,
+		// The conversion of the hand-made panel (p7-panel-convert; adopt.go).
+		"adopt": runAdopt,
 	}
 }
 
@@ -195,6 +200,7 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | rollback [--yes]")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt check FILE | adopt prepare FILE [--accept-drift SHA256]")
 	return ExitUsage
 }
 
@@ -217,11 +223,15 @@ func guarded(ctx context.Context, env Env, name string, needRestoreClosed bool, 
 		return ExitFailed
 	}
 	defer lock.Release()
-	if needRestoreClosed {
-		if err := hostlock.CheckRestore(env.RestorePath); err != nil {
-			fmt.Fprintf(env.Stderr, "ctrlz-host %s: %v\n", name, err)
-			return ExitRestore
-		}
+	// An open adopt run refuses every command that takes the lock (p7-panel-convert 6.4), the ones that run over an open restore too:
+	// the host is half converted, and what they would read or write may be about to be moved. CheckRestore asks both files.
+	check := hostlock.CheckRestore
+	if !needRestoreClosed {
+		check = func(restore string) error { return hostlock.CheckAdopt(hostlock.AdoptPath(restore)) }
+	}
+	if err := check(env.RestorePath); err != nil {
+		fmt.Fprintf(env.Stderr, "ctrlz-host %s: %v\n", name, err)
+		return ExitRestore
 	}
 	return body()
 }

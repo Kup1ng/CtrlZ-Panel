@@ -95,6 +95,14 @@ func TestNeededPlainIdentityEnds(t *testing.T) {
 	if got := Needed(now0, before, after); !same(got, []uuid.UUID{pB}) {
 		t.Errorf("the devices of the claim lose the default client's profile: %v", got)
 	}
+
+	// Every claim is its own identity: one of two going takes its devices off the base while the other claim and the traffic with no
+	// client keep it. Mutant: Plain DNS is a single identity, which stays while any claim does.
+	two := &Input{Zone: "UTC", Base: Stack{pA, uuid.Nil}, Plain: []uuid.UUID{pC, pD}}
+	one := &Input{Zone: "UTC", Base: Stack{pA, uuid.Nil}, Plain: []uuid.UUID{pC}}
+	if got := Needed(now0, two, one); !same(got, []uuid.UUID{pA}) {
+		t.Errorf("the release of one of two claims: %v", got)
+	}
 }
 
 func TestNeededClients(t *testing.T) {

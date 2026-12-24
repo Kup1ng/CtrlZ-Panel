@@ -26,6 +26,9 @@ import (
 // sends its batches to the real hub intake (the WAL, the group fsync, the judging, the writer) and the real ClickHouse (the pinned image
 // with the real users, views and migrations), at the pace the nodes are held to, and compares what ClickHouse holds with what was sent.
 //
+// Beside the log each node of the generator sends the counts of the same rows as a real node does (load_counters_test.go), so
+// counts_5m, agg_counts and agg_category are loaded too and checked to the row.
+//
 // CI runs a few hundred thousand rows, which proves that the harness works and that the hub and the server agree to the row. The numbers
 // of the table in 11.6 are the server run: the same test with CTRLZ_LOAD_ROWS and the other CTRLZ_LOAD_* variables set to the scale of
 // the target, on the target server (the exact command is in the report of the package, and each target's measure with it).
@@ -50,6 +53,33 @@ type loadGen struct {
 	eps      []uuid.UUID
 	clients  [][]byte
 	blockPct int
+	// cdns are the targets of the names that answer with a CNAME.
+	cdns [][]byte
+}
+
+// loadCDNs is how many CDN names the CNAME chains of a run point into.
+const loadCDNs = 512
+
+// wireLabels is the canonical wire form of a name.
+func wireLabels(labels ...string) []byte {
+	var out []byte
+	for _, l := range labels {
+		out = append(append(out, byte(len(l))), l...)
+	}
+	return append(out, 0)
+}
+
+// chain is what a node puts into cname_chain of an answered query: the name asked and, for a part of the names, one to three CDN names
+// behind it, the same ones every time the name is asked. A node records none for a query it blocked without asking upstream. Without a
+// chain a run would leave out the column that costs the hub and ClickHouse the most.
+func (g *loadGen) chain(rank uint64) [][]byte {
+	out := [][]byte{g.names[rank]}
+	if rank%5 < 2 {
+		for i := uint64(0); i <= rank%3; i++ {
+			out = append(out, g.cdns[(rank*7+i)%uint64(len(g.cdns))])
+		}
+	}
+	return out
 }
 
 var loadTLDs = [...]string{"com", "net", "org", "io", "ir"}
@@ -62,6 +92,10 @@ func newLoadGen(seed int64, nameCount int, eps []uuid.UUID, clients, blockPct in
 	g.names = make([][]byte, nameCount)
 	for i := range g.names {
 		g.names[i] = wireName(fmt.Sprintf("h%x", i), loadTLDs[i%len(loadTLDs)])
+	}
+	g.cdns = make([][]byte, loadCDNs)
+	for i := range g.cdns {
+		g.cdns[i] = wireLabels(fmt.Sprintf("edge-%x", i), fmt.Sprintf("pop%d", i%17), "example-delivery", "net")
 	}
 	g.clients = make([][]byte, clients)
 	for i := range g.clients {
@@ -86,8 +120,10 @@ func (g *loadGen) pick(weights ...int) int {
 
 // row is one query at ts.
 func (g *loadGen) row(ts int64) *telemetryv1.LogRow {
+	ep := g.eps[g.rng.Intn(len(g.eps))]
+	rank := g.zipf.Uint64()
 	r := &telemetryv1.LogRow{
-		Ts: ts, EndpointId: g.eps[g.rng.Intn(len(g.eps))][:], QnameWire: g.names[g.zipf.Uint64()],
+		Ts: ts, EndpointId: ep[:], QnameWire: g.names[rank],
 		Qtype:    [...]uint32{1, 28, 65, 5}[g.pick(55, 30, 10, 5)],
 		Protocol: [...]commonv1.Protocol{commonv1.Protocol_PROTOCOL_DOH, commonv1.Protocol_PROTOCOL_UDP, commonv1.Protocol_PROTOCOL_DOT, commonv1.Protocol_PROTOCOL_TCP}[g.pick(50, 30, 15, 5)],
 		ClientId: g.clients[g.rng.Intn(len(g.clients))], SourceIp: []byte{192, 0, 2, byte(1 + g.rng.Intn(250))},
@@ -103,6 +139,7 @@ func (g *loadGen) row(ts int64) *telemetryv1.LogRow {
 		r.DecisionStage = commonv1.Stage_STAGE_DEFAULT
 		r.DecisionRef = []byte("default")
 		r.AnswerCountry, r.Asn = "us", 13335
+		r.CnameChain = g.chain(rank)
 	}
 	return r
 }
@@ -123,7 +160,7 @@ func TestTheLoadGeneratorMakesValidRowsWithTheShapeOfRealTraffic(t *testing.T) {
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC).Unix()
 	g := newLoadGen(7, distinctNames, eps, 200, 30)
 	byName := map[string]int{}
-	blocked := 0
+	blocked, aliased, chainBytes := 0, 0, 0
 	for i := 0; i < n; i++ {
 		r := g.row(now - 1)
 		if err := wire.ValidateLogRow(r, now); err != nil {
@@ -132,7 +169,25 @@ func TestTheLoadGeneratorMakesValidRowsWithTheShapeOfRealTraffic(t *testing.T) {
 		byName[string(r.QnameWire)]++
 		if r.Action == commonv1.Action_ACTION_BLOCK {
 			blocked++
+			if len(r.CnameChain) != 0 {
+				t.Fatalf("row %d is blocked and has a chain", i)
+			}
+			continue
 		}
+		// The chain of a node starts with the name asked.
+		if len(r.CnameChain) == 0 || string(r.CnameChain[0]) != string(r.QnameWire) {
+			t.Fatalf("row %d: a chain that does not start with the name asked", i)
+		}
+		if len(r.CnameChain) > 1 {
+			aliased++
+		}
+		for _, c := range r.CnameChain {
+			chainBytes += len(c)
+		}
+	}
+	// Enough of the answered queries follow a CNAME, to names of the length CDNs have.
+	if share := aliased * 100 / (n - blocked); share < 20 || share > 80 || chainBytes/(n-blocked) < 30 {
+		t.Errorf("%d percent of the answered rows follow a CNAME and their chains are %d bytes, want the shape of a node's", share, chainBytes/(n-blocked))
 	}
 	if share := blocked * 100 / n; share < 29 || share > 31 {
 		t.Errorf("%d percent blocked, want 30", share)
@@ -186,34 +241,93 @@ func loadEndpoints(w *world, tenants int, nodes []uuid.UUID) []uuid.UUID {
 }
 
 // TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseOnce (T-292): CI-sized by default (200,000 rows, 20
-// tenants, 2 nodes); the server run sets CTRLZ_LOAD_ROWS, CTRLZ_LOAD_TENANTS, CTRLZ_LOAD_NODES, CTRLZ_LOAD_NAMES and the CH_ numbers of the
-// profile under test. The check is exact: the rows ClickHouse holds are the rows the nodes were answered durable for, and each raw-fed
-// rollup counts the same rows. The line it logs is what the server run records.
+// tenants, 2 nodes); the server run sets CTRLZ_LOAD_ROWS, CTRLZ_LOAD_TENANTS, CTRLZ_LOAD_NODES, CTRLZ_LOAD_NAMES CTRLZ_LOAD_WINDOW_ROWS and the CH_
+// numbers of the profile under test. The check is exact: the rows ClickHouse holds are the rows the nodes were answered durable for,
+// each raw-fed rollup counts the same rows, and the tables fed by counters hold the counts of those rows. The LOAD and STAGES lines it
+// logs are what the server run records.
 func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseOnce(t *testing.T) {
-	rows := envInt("CTRLZ_LOAD_ROWS", 200_000)
-	tenants := envInt("CTRLZ_LOAD_TENANTS", 20)
-	nodeCount := envInt("CTRLZ_LOAD_NODES", 2)
-	names := envInt("CTRLZ_LOAD_NAMES", 20_000)
-	// CTRLZ_LOAD_BACKLOG=1 holds the writer until every batch is sent, so the WAL holds the whole run, and times only the drain: the hub's
-	// rate to ClickHouse with nothing else in the way, which is the "backlog drained at 100,000 rows a second" line of 11.6. Without it the
-	// writer runs while the nodes send and the rate is the lower of the two paces.
-	backlog := os.Getenv("CTRLZ_LOAD_BACKLOG") == "1"
+	loadRun(t, loadShape{
+		rows: envInt("CTRLZ_LOAD_ROWS", 200_000), tenants: envInt("CTRLZ_LOAD_TENANTS", 20),
+		nodes: envInt("CTRLZ_LOAD_NODES", 2), names: envInt("CTRLZ_LOAD_NAMES", 20_000),
+		// CTRLZ_LOAD_BACKLOG=1 holds the writer until every batch is sent, so the WAL holds the whole run, and times only the drain: the
+		// hub's rate to ClickHouse with nothing else in the way, which is the "backlog drained at 100,000 rows a second" line of 11.6.
+		// Without it the writer runs while the nodes send and the rate is the lower of the two paces.
+		backlog: os.Getenv("CTRLZ_LOAD_BACKLOG") == "1",
+	})
+}
+
+// TestABacklogIsDrainedWithPiecesMadeAheadAndEveryRowIsInClickHouseOnce (5.4 One piece ahead) is the backlog run that CI makes, with
+// pieces small enough that it is about seven of them (a piece takes whole batches, so one of 25,000 rows holds 30,000): the same exact check against the real server, of rows that were inserted from memory
+// and judged while the piece before inserted. Its counter windows are small enough that several share one 30-minute bucket of
+// agg_counts and that the run crosses into another, so the view's sum over windows is checked. It asserts no rate, which is the
+// server's to say.
+//
+// Mutations: no piece is made ahead, or only the one after a piece built by the writer itself; a piece made ahead is inserted twice, or
+// its positions step over records; the sink's two halves are not timed.
+func TestABacklogIsDrainedWithPiecesMadeAheadAndEveryRowIsInClickHouseOnce(t *testing.T) {
+	stages := loadRun(t, loadShape{rows: 200_000, tenants: 20, nodes: 2, names: 20_000, backlog: true, pieceRows: 25_000, windowRows: 25_000})
+	logs := stages.of(streamLogs)
+	// Every piece but the first is made ahead: the writer cuts its first one only once the whole backlog is in the WAL, and the world's
+	// clock stands still through the drain, so none ages out. The bound leaves one spare for a piece that is judged again; an overlap that
+	// runs for every second piece only makes about half of them and is under it.
+	if ahead, pieces := logs.ahead.Load(), logs.pieces.Load(); pieces < 6 || ahead+2 < pieces {
+		t.Errorf("%d of %d pieces were made ahead; want at least six pieces and all but two of them made ahead", ahead, pieces)
+	}
+	if logs.ns[stageAppend].Load() <= 0 || logs.ns[stageSend].Load() <= 0 {
+		t.Errorf("the real sink timed %d ns of appends and %d of sends", logs.ns[stageAppend].Load(), logs.ns[stageSend].Load())
+	}
+}
+
+type loadShape struct {
+	rows, tenants, nodes, names int
+	backlog                     bool
+	// pieceRows is the writer's piece size; zero takes the hub's own.
+	pieceRows int
+	// windowRows is the log rows of one counter window; zero takes CTRLZ_LOAD_WINDOW_ROWS or loadWindowRows.
+	windowRows int
+}
+
+// loadRun sends one generated stream through a hub and a real ClickHouse, checks the stored rows and returns what the writer timed.
+func loadRun(t *testing.T, shape loadShape) *stageTimes {
+	t.Helper()
+	rows, tenants, nodeCount, names, backlog := shape.rows, shape.tenants, shape.nodes, shape.names, shape.backlog
 	hold := make(chan struct{})
 	const batchRows = 10_000
 
 	lab := startCHLab(t)
+	sink := lab.sink()
 	w := newWorldAt(t, time.Now().UTC(), func(c *Config) {
-		c.Sink = &heldSink{Sink: lab.sink(), hold: hold}
+		c.Sink = sink
+		// The writer is held before it cuts anything, not in its first insert: a piece cut while the nodes still send is small and has
+		// nothing left behind it, so nothing is made ahead of it and the writer builds the next one itself too.
+		c.Ready = func() bool {
+			select {
+			case <-hold:
+				return true
+			default:
+				return false
+			}
+		}
+		c.PieceRows = shape.pieceRows
 		c.PieceIdle = 200 * time.Millisecond
 		c.RetryMin, c.RetryMax = 100*time.Millisecond, time.Second
 		c.DropAfterTries = DropAfter
 	})
+	// The stopwatch of the STAGES lines: the world's own clock stands still while nothing is sent.
+	w.in.stages.clock = time.Now
+	sink.stages = &w.in.stages
 	nodes := make([]uuid.UUID, nodeCount)
 	for i := range nodes {
 		nodes[i] = id(byte(0x40 + i))
 	}
 	eps := loadEndpoints(w, tenants, nodes)
 	gen := newLoadGen(42, names, eps, 50, 30)
+	tally := newLoadTally(nodeCount, time.Now())
+	asked := shape.windowRows
+	if asked == 0 {
+		asked = envInt("CTRLZ_LOAD_WINDOW_ROWS", loadWindowRows)
+	}
+	window := windowRowsFor(rows, asked)
 	conn := lab.reader()
 	runIngest(t, w)
 	if !backlog {
@@ -226,12 +340,28 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 		w.clk.mu.Unlock()
 	}
 	started := time.Now()
-	sent, rated := 0, 0
+	sent, rated, counted, counterBatches := 0, 0, 0, uint64(0)
+	// sendWindow ends the open window of counters: every node sends what it counted, under the window's bucket.
+	sendWindow := func() {
+		bucket, perNode := tally.flush()
+		for i, batches := range perNode {
+			for _, cr := range batches {
+				counterBatches++
+				setClock()
+				b := w.counterBatch(counterBatches, bucket, wire.CounterWindowShort, cr)
+				if a := w.in.Counters(context.Background(), nodes[i], b); a == nil || !a.Durable {
+					t.Fatalf("counter batch %d refused: %+v", counterBatches, a)
+				}
+			}
+		}
+	}
 	for batchID := uint64(1); sent < rows; batchID++ {
 		n := min(batchRows, rows-sent)
 		setClock()
-		b := w.logBatch(batchID, gen.rows(w.clk.now().Unix()-1, n)...)
-		node := nodes[int(batchID)%len(nodes)]
+		batch := gen.rows(w.clk.now().Unix()-1, n)
+		b := w.logBatch(batchID, batch...)
+		at := int(batchID) % len(nodes)
+		node := nodes[at]
 		// A node that is answered RATE keeps its batch and sends it again a moment later.
 		testwait.UntilEvery(t, 10*time.Minute, 50*time.Millisecond, fmt.Sprintf("batch %d to be answered durable", batchID), func() bool {
 			setClock()
@@ -246,12 +376,22 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 			return true
 		})
 		sent += n
+		tally.add(at, batch)
+		if sent-counted >= window || sent == rows {
+			counted = sent
+			sendWindow()
+		}
 	}
 	sentIn := time.Since(started)
-	// In backlog mode the writer was held in its first insert while the nodes sent; letting it go starts the drain, timed alone.
+	// In backlog mode the writer was held while the nodes sent; letting it go starts the drain, timed alone. It is woken, so the time does
+	// not include the wait for its next poll.
 	drainFrom := time.Now()
 	if backlog {
 		close(hold)
+		select {
+		case w.in.wakeLogs <- struct{}{}:
+		default:
+		}
 	}
 	testwait.UntilEvery(t, 30*time.Minute, time.Second, "every row in ClickHouse", func() bool {
 		var got uint64
@@ -259,6 +399,17 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 	})
 	storedIn := time.Since(started)
 	drained := time.Since(drainFrom)
+	// The counters drain beside the log, by their own writer. The rate of 11.6 is the log's, above; this is when the counts were in too.
+	for _, table := range []string{"counts_5m", "agg_category"} {
+		var got uint64
+		if !testwait.Holds(30*time.Minute, time.Second, func() bool {
+			got = lab.count(conn, "SELECT sum(queries) FROM ctrlz."+table)
+			return got >= uint64(rows)
+		}) {
+			t.Fatalf("%s counts %d of %d queries after 30 minutes", table, got, rows)
+		}
+	}
+	countedIn := time.Since(drainFrom)
 
 	// A rollup is fed by the view of the INSERT that wrote the raw block, and ClickHouse makes the raw part visible before the views of
 	// the same INSERT have written theirs (the first CI run counted 110,000 of 200,000 rows in the rollups at the moment dns_raw held all
@@ -269,6 +420,10 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 		{"agg_reason", "SELECT sum(queries) FROM ctrlz.agg_reason"},
 		{"agg_domain", "SELECT sum(queries) FROM ctrlz.agg_domain"},
 		{"agg_geo (src)", "SELECT sumIf(queries, dir = 'src') FROM ctrlz.agg_geo"},
+		// The counters count the same queries as the log rows do: two tables the hub inserts into and the one a view fills from the first.
+		{"counts_5m", "SELECT sum(queries) FROM ctrlz.counts_5m"},
+		{"agg_counts", "SELECT sum(queries) FROM ctrlz.agg_counts"},
+		{"agg_category", "SELECT sum(queries) FROM ctrlz.agg_category"},
 	}
 	sums := make([]uint64, len(rollups))
 	if !testwait.Holds(10*time.Minute, time.Second, func() bool {
@@ -305,13 +460,63 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 		}
 	}
 	logParts(t, lab.janitor(), "optimized")
-	if backlog {
-		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=backlog send_s=%.1f drain_s=%.1f send_rows_per_s=%.0f rows_per_s=%.0f rate_answers=%d go_sys_mib=%d",
-			rows, tenants, nodeCount, names, sentIn.Seconds(), drained.Seconds(), float64(rows)/sentIn.Seconds(), float64(rows)/drained.Seconds(), rated, goSysMiB())
-		return
+	// After the merge every key is one row, so a table holds exactly the distinct keys the generator counted: a window lost, two windows
+	// under one bucket or a block stored twice each shows here or in the sums above.
+	for _, c := range []struct {
+		table string
+		want  uint64
+	}{{"counts_5m", tally.countKeys}, {"agg_counts", tally.halfHourKeys()}, {"agg_category", tally.catKeys}} {
+		if got := lab.count(conn, "SELECT count() FROM ctrlz."+c.table); got != c.want {
+			t.Errorf("%s holds %d rows after the merge, the generator counted %d distinct keys", c.table, got, c.want)
+		}
 	}
-	t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=live sent_s=%.1f stored_s=%.1f rows_per_s=%.0f rate_answers=%d go_sys_mib=%d",
-		rows, tenants, nodeCount, names, sentIn.Seconds(), storedIn.Seconds(), float64(rows)/storedIn.Seconds(), rated, goSysMiB())
+	// Tenant by tenant, because a count stored under the wrong account leaves every sum above as it was.
+	for _, ep := range eps {
+		for _, table := range []string{"counts_5m", "agg_category"} {
+			got := lab.count(conn, "SELECT sum(queries) FROM ctrlz."+table+" WHERE tenant_id = ? AND endpoint_id = ?", loadTenant(ep), ep)
+			if got != tally.perEndpoint[ep] {
+				t.Fatalf("%s: the tenant of Endpoint %v has %d queries, the generator made %d", table, ep, got, tally.perEndpoint[ep])
+			}
+		}
+	}
+	if backlog {
+		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=backlog send_s=%.1f drain_s=%.1f send_rows_per_s=%.0f rows_per_s=%.0f rate_answers=%d counter_batches=%d counter_rows=%d counted_s=%.1f go_sys_mib=%d",
+			rows, tenants, nodeCount, names, sentIn.Seconds(), drained.Seconds(), float64(rows)/sentIn.Seconds(), float64(rows)/drained.Seconds(), rated, counterBatches, tally.items, countedIn.Seconds(), goSysMiB())
+	} else {
+		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=live sent_s=%.1f stored_s=%.1f rows_per_s=%.0f rate_answers=%d counter_batches=%d counter_rows=%d go_sys_mib=%d",
+			rows, tenants, nodeCount, names, sentIn.Seconds(), storedIn.Seconds(), float64(rows)/storedIn.Seconds(), rated, counterBatches, tally.items, goSysMiB())
+	}
+	// The counts of a piece are written after its last insert, which the rows in ClickHouse do not wait for.
+	testwait.UntilEvery(t, time.Minute, 50*time.Millisecond, "the last pieces to be finished", func() bool {
+		var named bool
+		w.in.cp.read(func(d *cpFile) {
+			named = d.stream(streamLogs.name()).Piece != nil || d.stream(streamCounters.name()).Piece != nil
+		})
+		return !named
+	})
+	logStages(t, &w.in.stages)
+	return &w.in.stages
+}
+
+// logStages logs one STAGES line for each stream: the pieces it inserted, how many of them were made ahead, how many made ahead were
+// dropped, and where the time of a piece went, in milliseconds. read is the WAL, open the envelope and the batch, judge the rows; encode
+// and write make the piece file; wait is the writer waiting for the piece made ahead after its own inserts, and check asking it again;
+// append is the rows into the driver's columns and send the server's answer; checkpoint is both saves.
+func logStages(t *testing.T, s *stageTimes) {
+	t.Helper()
+	names := [stageCount]string{
+		stageRead: "read", stageOpen: "open", stageJudge: "judge", stageEncode: "encode", stageWrite: "write", stageWait: "wait",
+		stageCheck: "check", stageCheckpoint: "checkpoint", stageAppend: "append", stageSend: "send",
+	}
+	for _, k := range []streamKind{streamLogs, streamCounters} {
+		st := s.of(k)
+		pieces := st.pieces.Load()
+		line := fmt.Sprintf("STAGES stream=%s pieces=%d ahead=%d dropped=%d", k.name(), pieces, st.ahead.Load(), st.dropped.Load())
+		for i := range names {
+			line += fmt.Sprintf(" %s_ms=%.1f", names[i], float64(st.ns[i].Load())/float64(max(pieces, 1))/float64(time.Millisecond))
+		}
+		t.Log(line)
+	}
 }
 
 // logParts logs one PARTS line for each table that holds rows. It fails the test when the server will not answer, which is the case the
@@ -351,20 +556,4 @@ func goSysMiB() uint64 {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return m.Sys >> 20
-}
-
-// heldSink makes a writer wait before its first insert until hold is closed (or the run ends). It is how the harness has the WAL fill with
-// the whole run while the intake still works: the intake's group fsync is a loop of Run, so the loops cannot simply be started late.
-type heldSink struct {
-	Sink
-	hold chan struct{}
-}
-
-func (s *heldSink) Insert(ctx context.Context, b *block, token string) error {
-	select {
-	case <-s.hold:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return s.Sink.Insert(ctx, b, token)
 }

@@ -282,6 +282,139 @@ func TestAServerKilledInTheMiddleOfAnInsertHasEveryRowOnceAfterTheRetry(t *testi
 	}
 }
 
+// hookTap forwards to the real sink and runs a function on each side of an insert. after may turn a stored block into a failed insert,
+// which is a hub that did not hear the answer.
+type hookTap struct {
+	Sink
+	calls  int
+	before func(call int)
+	after  func(call int) error
+}
+
+func (s *hookTap) Insert(ctx context.Context, b *block, token string) error {
+	s.calls++
+	call := s.calls
+	if s.before != nil {
+		s.before(call)
+	}
+	if err := s.Sink.Insert(ctx, b, token); err != nil {
+		return err
+	}
+	if s.after != nil {
+		return s.after(call)
+	}
+	return nil
+}
+
+// drainWorld is a hub with a backlog of twelve batches of 500 rows in its WAL, every third one of tenant B: six pieces of two batches.
+// want is the rows of tenant A and of tenant B.
+func drainWorld(t *testing.T, tune func(*Config)) (w *world, want [2]uint64) {
+	t.Helper()
+	w = newWorldAt(t, time.Now().UTC(), tune)
+	const batches, per = 12, 500
+	for i := uint64(1); i <= batches; i++ {
+		ep, n := epA, 0
+		if i%3 == 0 {
+			ep, n = epB, 1
+		}
+		rows := make([]*telemetryv1.LogRow, per)
+		for j := range rows {
+			rows[j] = w.row(ep, ago(w, time.Minute), func(r *telemetryv1.LogRow) { r.QnameWire = wireName(fmt.Sprintf("h%d", j%11), "example") })
+		}
+		if a := w.sendLogs(node1, w.logBatch(i, rows...)); !a.Durable {
+			t.Fatalf("batch %d: %+v", i, a)
+		}
+		want[n] += per
+	}
+	return w, want
+}
+
+func wantBoth(t *testing.T, l *chLab, conn clickhouse.Conn, want [2]uint64) {
+	t.Helper()
+	for i, tenant := range []uuid.UUID{tenA, tenB} {
+		raw, reason, domain, geo := chTotals(l, conn, tenant)
+		if raw != want[i] || reason != want[i] || domain != want[i] || geo != want[i] {
+			t.Errorf("tenant %d: dns_raw %d, agg_reason %d, agg_domain %d, agg_geo(src) %d; each must be %d", i, raw, reason, domain, geo, want[i])
+		}
+	}
+}
+
+// TestAHubStoppedInTheMiddleOfADrainStoresEveryRowOnce (11.5 item 12): a backlog drained with pieces made ahead, and the hub stopped
+// after the server stored the last block of a piece and before the answer, with the next piece made. The new hub sends the named piece
+// again from its file, under tokens that were made of the bytes in memory the first time, and judges the other piece's records again: the
+// server holds every row once, in the table and in the rollups, for both tenants.
+//
+// Mutations: the tokens in memory differ from those of the file; the piece made ahead is stored under the first hub's positions, or its
+// records are stepped over.
+func TestAHubStoppedInTheMiddleOfADrainStoresEveryRowOnce(t *testing.T) {
+	lab := startCHLab(t)
+	sink := lab.sink()
+	conn := lab.reader()
+	tap := &hookTap{Sink: sink}
+	tune := func(c *Config) { c.Sink, c.PieceRows = tap, 1000 }
+	w, want := drainWorld(t, tune)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The first piece is one block and the second two, one for each tenant's retention: the third insert ends the second piece.
+	tap.after = func(call int) error {
+		if call != 3 {
+			return nil
+		}
+		w.waitAhead()
+		cancel()
+		return errServer
+	}
+	wr := newWriter(w, streamLogs)
+	for {
+		did, err := wr.step(ctx)
+		if err != nil {
+			break
+		}
+		if !did {
+			t.Fatalf("the drain ended after %d inserts, before the hub was stopped", tap.calls)
+		}
+	}
+	w.in.Close()
+	tap.after = nil
+	w.start(tune)
+	w.in.sweepPieces(streamLogs)
+	w.step(streamLogs)
+	wantBoth(t, lab, conn, want)
+}
+
+// TestAServerKilledInTheMiddleOfADrainStoresEveryRowOnce (11.5 item 12): the server stores a block of a piece and gets a kill -9 before
+// the hub has its answer, with the next piece made, and is away for longer than that piece stays good. The writer retries the block it
+// holds in memory, which the server that started again drops by its token, and judges the records of the other piece again.
+//
+// Mutations: a retry from memory under another token; a piece made ahead that is older than a refresh of the maps is stored as it is; the
+// records of the dropped one are stepped over.
+func TestAServerKilledInTheMiddleOfADrainStoresEveryRowOnce(t *testing.T) {
+	lab := startCHLab(t)
+	conn := lab.reader()
+	tap := &hookTap{Sink: lab.sink()}
+	w, want := drainWorld(t, func(c *Config) { c.Sink, c.PieceRows = tap, 1000 })
+	// The third insert is the second block of the second piece: the server has stored it, and the hub does not hear so.
+	tap.after = func(call int) error {
+		if call != 3 {
+			return nil
+		}
+		w.waitAhead()
+		lab.kill()
+		return errServer
+	}
+	tap.before = func(call int) {
+		if call == 4 { // its retry, after the server is back
+			lab.start()
+			w.clk.add(MapsEvery + time.Second)
+		}
+	}
+	w.step(streamLogs)
+	if tap.calls < 4 || w.in.Stats()["piece_rejudged"] != 1 {
+		t.Errorf("%d inserts and piece_rejudged %d: the outage did not fall in an insert with a piece made ahead", tap.calls, w.in.Stats()["piece_rejudged"])
+	}
+	wantBoth(t, lab, conn, want)
+}
+
 // bigRawBlock is a block of n raw rows of one tenant, all of one partition, with 5,000 distinct names.
 func bigRawBlock(tenant, endpoint uuid.UUID, ts int64, n int, seq uint64) *block {
 	b := &block{tbl: tableRaw, part: partitionOf(tableRaw, ts, 7), seq: seq, raw: make([]rawRow, n)}

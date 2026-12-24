@@ -20,10 +20,24 @@ type gapReq struct {
 	buckets []time.Time
 }
 
+// nodeUse is what one node's records have put into a piece: the rows they stand for, the bytes of names and the memory of the stored ones,
+// and the partitions they touch.
 type nodeUse struct {
-	rows  int
-	parts map[string]struct{}
+	rows, text, held int
+	parts            map[string]struct{}
 }
+
+// pieceSize is the three sizes a log piece is cut at (5.4 step 1): rows, bytes of names and memory.
+type pieceSize struct{ rows, text, held int }
+
+const (
+	// wholePiece is one whole piece in the unit a node's part of one is counted in.
+	wholePiece = 1 << 30
+	// mostTaken is how far behind the node that has taken the most another one may be counted. One record takes less than a piece and a
+	// half, so this cuts off no turn that a record earned; it stops a node that is held back by NodePartitions, piece after piece, from
+	// pushing all the others to one far number, where they would be level with each other and the lowest id would always go first.
+	mostTaken = 2 * wholePiece
+)
 
 type foldKey struct {
 	tenant, endpoint uuid.UUID
@@ -41,7 +55,11 @@ type pieceBuilder struct {
 	blocks map[blockKey]*block
 	keys   []blockKey
 	rows   int
-	text   int
+	// text is the bytes of the names of the log rows, and held what those rows take of the hub's memory (heldBytes). A log piece is cut by
+	// both (5.4 step 1): a row of many short names has little text and takes much memory. full says the piece was cut by a limit.
+	text int
+	held int
+	full bool
 	// read is the rows the records read stand for, judged or not (a log batch counts its rows, a counters batch its items or buckets, a record
 	// that costs nothing counts one). The piece is cut on it, so refused records fill a piece as stored ones do.
 	read    int
@@ -60,13 +78,23 @@ type pieceBuilder struct {
 	// the piece, so a piece that is thrown away and judged again is counted once (B2-r2-1).
 	caps    *capsDelta
 	refused map[string]uint64
+	// whole is what a node's part of the piece is measured against. taken is what each node had taken beyond the others when the piece
+	// began (nil for none), which the writer keeps and the builder only reads, and after what the next piece starts from (takenAfter).
+	whole        pieceSize
+	taken, after map[uuid.UUID]int64
+	// What the judging saw, for the writer to decide with: more is set when a node had records left as the piece was cut, low is whether
+	// the ClickHouse disk was low, and wals holds the WAL of each node the piece read from (ahead.go).
+	more, low bool
+	wals      map[uuid.UUID]*nodeStream
 }
 
-func newPiece(stream streamKind, mapsAt time.Time) *pieceBuilder {
+func newPiece(stream streamKind, mapsAt time.Time, whole pieceSize, taken map[uuid.UUID]int64) *pieceBuilder {
 	return &pieceBuilder{
+		whole: whole, taken: taken,
 		stream: stream, blocks: map[blockKey]*block{}, nodes: map[uuid.UUID]*nodeUse{}, ends: map[uuid.UUID]hubwal.Pos{},
 		foldCnt: map[foldKey]*countRow{}, foldCat: map[foldKey]*catRow{}, mapsAt: mapsAt,
 		pending: map[uuid.UUID]*hubwal.Record{}, done: map[uuid.UUID]bool{}, caps: newCapsDelta(), refused: map[string]uint64{},
+		wals: map[uuid.UUID]*nodeStream{},
 	}
 }
 
@@ -119,6 +147,44 @@ func (p *pieceBuilder) touch(node uuid.UUID, t table, part string) {
 	p.use(node).parts[string(rune('0'+t))+part] = struct{}{}
 }
 
+// What a judged log row takes of the hub's memory, so that the two log pieces of a backlog stay within LogPiecesBytes (memory.go).
+const (
+	// rowHeld is the struct of the row (304 bytes) with the growth slack of the block's slice, and its two country codes.
+	rowHeld = 384
+	// chainNameHeld is the string header of one name of the chain, beside its bytes.
+	chainNameHeld = 16
+)
+
+// strHeld is the allocation of a string of n bytes: at least what the size classes of Go round it up to.
+func strHeld(n int) int {
+	switch {
+	case n <= 8:
+		return 8
+	case n <= 256:
+		return (n + 15) &^ 15
+	}
+	return n + n/8 + 16
+}
+
+// heldBytes counts the allocations of a row and not its text alone: 33 one-letter names are 66 bytes of text and about a kilobyte of
+// memory. The driver's columns, which copy the row for its insert, take no more than this either.
+func heldBytes(r *rawRow) int {
+	n := rowHeld + strHeld(len(r.qname)) + strHeld(len(r.decisionRef))
+	for _, c := range r.chain {
+		n += chainNameHeld + strHeld(len(c))
+	}
+	return n
+}
+
+// textBytes is the bytes of the names of a row: what its text columns send to ClickHouse and its piece file holds.
+func textBytes(r *rawRow) int {
+	n := len(r.qname) + len(r.decisionRef)
+	for _, c := range r.chain {
+		n += len(c)
+	}
+	return n
+}
+
 // addRaw takes the row by pointer: a source address is an array in the row, and no function of the repository takes one by value.
 func (p *pieceBuilder) addRaw(node uuid.UUID, r *rawRow) {
 	part := partitionOf(tableRaw, r.ts, r.ttlDays)
@@ -126,10 +192,12 @@ func (p *pieceBuilder) addRaw(node uuid.UUID, r *rawRow) {
 	b.raw = append(b.raw, *r)
 	p.touch(node, tableRaw, part)
 	p.rows++
-	p.text += len(r.qname) + len(r.decisionRef)
-	for _, c := range r.chain {
-		p.text += len(c)
-	}
+	text, held := textBytes(r), heldBytes(r)
+	p.text += text
+	p.held += held
+	u := p.use(node)
+	u.text += text
+	u.held += held
 }
 
 func (p *pieceBuilder) addCount(node uuid.UUID, r countRow, fold bool) {
@@ -174,26 +242,55 @@ func (p *pieceBuilder) addCat(node uuid.UUID, r catRow, fold bool) {
 	p.rows++
 }
 
+// share is what a node has taken of this piece: the largest part its records take of any of the three sizes a piece is cut at. Rows alone
+// would count a node of long names as taking little while it fills every piece.
+func (p *pieceBuilder) share(node uuid.UUID) int64 {
+	u := p.use(node)
+	part := func(used, whole int) int64 { return int64(used) * wholePiece / int64(max(whole, 1)) }
+	return max(part(u.rows, p.whole.rows), part(u.text, p.whole.text), part(u.held, p.whole.held))
+}
+
 // nextNode is the node that gets the next record (5.4 step 1): of the nodes that have something left and may still give this piece
-// records, the one with the fewest rows in the piece, counted before judging. A node whose records touch NodePartitions partitions gives
-// no more, so one node's rows cannot make a piece slow, and each node with a backlog has its equal share of every piece.
+// records, the one that has taken the least, over this piece and what it carries from the pieces before (takenAfter), counted before the
+// record is read. A node whose records touch NodePartitions partitions gives no more, so one node's rows cannot make a piece slow.
 func (p *pieceBuilder) nextNode(live []uuid.UUID) (uuid.UUID, bool) {
 	var best uuid.UUID
 	found := false
-	least := 0
+	var least int64
+	for _, n := range live {
+		if p.done[n] || len(p.use(n).parts) >= NodePartitions {
+			continue
+		}
+		if took := p.taken[n] + p.share(n); !found || took < least || took == least && string(n[:]) < string(best[:]) {
+			best, least, found = n, took, true
+		}
+	}
+	return best, found
+}
+
+// takenAfter is where the next piece starts: what each node that still has records has taken beyond the one of them that has taken the
+// least. One record can fill a whole piece, and if every piece began level the same node would go first each time, so that a node with
+// such records and the lowest id would be the only one stored (review round 2, INGEST-S2-1). A node read to its end owes nothing and is
+// owed nothing.
+func (p *pieceBuilder) takenAfter(live []uuid.UUID) map[uuid.UUID]int64 {
+	out := map[uuid.UUID]int64{}
+	var least, most int64
 	for _, n := range live {
 		if p.done[n] {
 			continue
 		}
-		u := p.use(n)
-		if len(u.parts) >= NodePartitions {
-			continue
+		v := p.taken[n] + p.share(n)
+		if len(out) == 0 {
+			least, most = v, v
 		}
-		if !found || u.rows < least || u.rows == least && string(n[:]) < string(best[:]) {
-			best, least, found = n, u.rows, true
-		}
+		least, most = min(least, v), max(most, v)
+		out[n] = v
 	}
-	return best, found
+	floor := max(least, most-mostTaken)
+	for n, v := range out {
+		out[n] = max(v-floor, 0)
+	}
+	return out
 }
 
 // mergeGaps joins the gap requests of a piece into one for each node, with each bucket once and in time order.

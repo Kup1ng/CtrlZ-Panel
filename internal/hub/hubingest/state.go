@@ -119,18 +119,22 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		if v := in.lastInsert[i].Load(); v > 0 {
 			st.LastInsertAt = time.Unix(v, 0).UTC()
 		}
-		// judged_from is the maps_at of the piece being judged, else of the piece in flight, and the maps in use only when there is none (5.5).
-		// The maps in use are newer whenever a refresh lands during a build, and the purge of a Clear Analytics waits on this value.
-		at := in.judging[i].Load()
-		if at == 0 {
-			in.cp.read(func(d *cpFile) {
-				if p := d.stream(s.name()).Piece; p != nil {
-					at = p.MapsAt
-				}
-			})
+		// judged_from is the oldest maps_at of the pieces that can still be stored, the one in the checkpoint and the one being built or made
+		// ahead of it, and that of the maps in use only when there is neither (5.5): the maps in use are newer whenever a refresh lands
+		// during a build, and the purge of a Clear Analytics waits on this value. The maps are read before the other two, and a build says
+		// its maps_at before it takes the maps, so the value is never newer than a piece that starts while this look is taken.
+		var inUse int64
+		if m := in.cfg.Maps.Current(); m != nil {
+			inUse = m.At.Unix()
 		}
-		if m := in.cfg.Maps.Current(); at == 0 && m != nil {
-			at = m.At.Unix()
+		at := in.judging[i].Load()
+		in.cp.read(func(d *cpFile) {
+			if p := d.stream(s.name()).Piece; p != nil && (at == 0 || p.MapsAt < at) {
+				at = p.MapsAt
+			}
+		})
+		if at == 0 {
+			at = inUse
 		}
 		if at > 0 {
 			st.JudgedFrom = time.Unix(at, 0).UTC()

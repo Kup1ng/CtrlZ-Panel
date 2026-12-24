@@ -396,7 +396,9 @@ func (f *fx) walk(t *testing.T, c e3Case) {
 }
 
 // The two switches that stop the hub from adding rows leave every row alone: with Require on and a locked base, turning
-// Authorize by Secure DNS or by Dynamic DNS off needs no password and deletes nothing (spec 3.3, 5; p3-D6-r1-13).
+// Authorize by Secure DNS or by Dynamic DNS off needs no password and deletes nothing (spec 3.3, 5; p3-D6-r1-13). The rows that
+// count are the ones those switches made, so the Endpoint holds a learned row of each kind beside the two added by hand.
+// Mutant: a learn flag off deletes or expires its learned rows with no password.
 func TestE3AuthorizeSwitchesOffNeedNoPasswordAndKeepEveryRow(t *testing.T) {
 	f := newFx(t)
 	A := f.A.Tenant
@@ -406,8 +408,20 @@ func TestE3AuthorizeSwitchesOffNeedNoPasswordAndKeepEveryRow(t *testing.T) {
 	if _, err := f.env.Patch(f.ctx, f.st, A, opts, f.auth(A, &fakeVerifier{}), ep, endpoints.Patch{AuthorizeSecureDNS: &on, AuthorizeDDNS: &on}); err != nil {
 		t.Fatal(err)
 	}
+	host, err := f.env.CreateDDNSHost(f.ctx, f.st, A, opts, ep, "switches.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr, source, ddns_host_id) VALUES ($1, $2, '203.0.113.122/32', 'ddns', $3)`, A, ep, host.ID)
+	f.exec(t, `INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr, source) VALUES ($1, $2, '203.0.113.123/32', 'secure_dns')`, A, ep)
 	f.lock(t, L)
-	rows := f.count(t, `SELECT count(*) FROM ctrlz.authorized_ips WHERE endpoint_id = $1`, ep)
+	// The whole rows, not their count: a row that was aged or marked for the cleanup is a row the switch changed.
+	state := func() (h string) {
+		t.Helper()
+		f.scan(t, `SELECT md5(string_agg(row_to_json(a)::text, '|' ORDER BY a.id)) FROM ctrlz.authorized_ips a WHERE a.endpoint_id = $1`, []any{ep}, &h)
+		return h
+	}
+	rows := state()
 	for name, p := range map[string]endpoints.Patch{
 		"Authorize by Secure DNS off":      {AuthorizeSecureDNS: &off},
 		"Authorize by Dynamic DNS off":     {AuthorizeDDNS: &off},
@@ -421,8 +435,8 @@ func TestE3AuthorizeSwitchesOffNeedNoPasswordAndKeepEveryRow(t *testing.T) {
 		if len(v.calls) != 0 {
 			t.Errorf("%s: a password was verified", name)
 		}
-		if n := f.count(t, `SELECT count(*) FROM ctrlz.authorized_ips WHERE endpoint_id = $1`, ep); n != rows {
-			t.Errorf("%s: %d rows, want the %d it had", name, n, rows)
+		if state() != rows {
+			t.Errorf("%s: the authorized rows changed", name)
 		}
 	}
 }

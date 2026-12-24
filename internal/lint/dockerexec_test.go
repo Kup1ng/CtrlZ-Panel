@@ -94,9 +94,11 @@ var execFromVariable = map[string]string{
 	"internal/admincli/keyidentity_test.go":       "runs scripts/gen-secrets.sh with the host shell",
 	"internal/admincli/review_r5_admin_test.go":   "runs scripts/gen-secrets.sh with the host shell",
 	"internal/lint/adoptlab_test.go":              "runs scripts/adoptlab/old-layout.sh on its refusing path, with the host shell and stand-in commands that must not be started, and its loop of leftover secrets on an empty directory",
+	"internal/lint/hostadopt_script_test.go":      "runs the verbs of internal/hostops/adoptscript/host-adopt.sh against stand-ins for docker, nsenter and chronyc on the PATH, with the host shell",
 	"internal/lint/acmescript_test.go":            "runs the container-free checks of deploy/host/ctrlz-acme-renew (deploy/host/test) with the host shell, against a scratch tree and stand-in commands",
 	"internal/lint/clientscript_test.go":          "runs scripts/client/ctrlz-linux.sh with the host shell, against a scratch tree and stand-in commands",
 	"internal/lint/clientscript_ca_test.go":       "runs the file that scripts/client/ctrlz-linux.sh writes for the start of its DNS client, with the host shell",
+	"internal/hub/hubingest/serverlab_test.go":    "runs internal/hub/hubingest/serverlab/lab.sh with the host shell, against the stand-in server of testdata/serverlab/lib.sh",
 	"internal/nodeadmin/nodeadmin_test.go":        "runs the enrolment command that the admin copies, with each host shell found by LookPath, against stand-ins for curl, sha256sum and sudo on the PATH",
 	"internal/lint/sharedverify_test.go":          "runs scripts/shared-verify.sh and shared-verify.ps1 with the host shell (sh, pwsh or Windows PowerShell) against a stand-in go on the PATH",
 	"internal/clientdistro/host_test.go":          "runs scripts/client/distro/up.sh with the host shell, which starts the systemd container of a distribution from CTRLZ_DISTRO_IMAGE (pinned by digest, never pulled by the script), and parses the three scripts of the harness with sh -n",
@@ -127,6 +129,8 @@ var execFromVariable = map[string]string{
 	// A blank line above: the long name would otherwise realign every entry.
 	"internal/hostops/restore/startpg_linux_test.go": "re-runs its own test binary under sudo with the host shell, on a CTRLZ_CI runner only: the restore databases it starts need root (tmpfs mounts, chown to uid 999)",
 	"internal/hostcli/pull_real_linux_test.go":       "re-runs its own test binary under sudo with the host shell, on a CTRLZ_CI runner only, and there drives the off-site pull on the real host: the pull account, sshd, ssh, rsync and systemd",
+
+	"internal/lint/hostadoptprepare_script_test.go": "runs the verbs that `adopt prepare` adds to internal/hostops/adoptscript/host-adopt.sh against a stub docker, timeout and chown on the PATH, with the host shell",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what

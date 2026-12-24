@@ -28,6 +28,7 @@ const (
 	statLogNodeBudget       statName = "log_node_budget"
 	statOpeningKilled       statName = "opening_killed"
 	statPieceLost           statName = "piece_lost"
+	statPieceRejudged       statName = "piece_rejudged"
 	statSchemaWaiting       statName = "schema_waiting"
 	statStateWriteFailed    statName = "state_write_failed"
 	statWalAppendFailed     statName = "wal_append_failed"
@@ -59,7 +60,7 @@ func (n statName) Valid() bool {
 	switch n {
 	case statBlockDropped, statCapsSaveFailed, statCheckpointLost, statCutsSweepFailed, statCutsWriteFailed,
 		statLogBatchInvalid, statLogBatchRate, statLogNodeBudget,
-		statOpeningKilled, statPieceLost, statSchemaWaiting,
+		statOpeningKilled, statPieceLost, statPieceRejudged, statSchemaWaiting,
 		statStateWriteFailed, statWalAppendFailed, statWalDamagedBytes,
 		statWalDropFailed, statWalDroppedRecords, statWalFull,
 		statWalReadFailed, statWalRecordCorrupt, statWalSyncFailed,

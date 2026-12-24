@@ -101,10 +101,15 @@ type judge struct {
 	restored   bool
 	// tried is set once a miss has asked for a refresh in this pass.
 	tried bool
+	// low is whether the ClickHouse disk was low when the pass began. The log ceilings of the whole piece are asked with it, so a piece made
+	// ahead can be asked whether it was judged under the state of now (5.4 One piece ahead item 4).
+	low bool
+	// opened is the time spent decoding envelopes and opening batches, for the STAGES lines (stages.go).
+	opened time.Duration
 }
 
 func (in *Ingest) newJudge() *judge {
-	j := &judge{in: in, now: in.cfg.Now(), maps: in.cfg.Maps.Current()}
+	j := &judge{in: in, now: in.cfg.Now(), maps: in.cfg.Maps.Current(), low: in.diskLow.Load()}
 	j.restoredAt, j.restored = in.cfg.View.Restarted(j.now)
 	return j
 }
@@ -245,7 +250,13 @@ func (in *Ingest) attempts(stream streamKind, node uuid.UUID, at hubwal.Pos) (n 
 func (j *judge) logBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec *hubwal.Record, p *pieceBuilder) error {
 	in := j.in
 	var b telemetryv1.LogBatch
-	if err := proto.Unmarshal(rec.Batch, &b); err != nil || wire.ValidateLogBatch(&b) != nil {
+	from := in.stages.now()
+	err := proto.Unmarshal(rec.Batch, &b)
+	if err == nil {
+		err = wire.ValidateLogBatch(&b)
+	}
+	j.opened += in.stages.since(from)
+	if err != nil {
 		p.refuse(rNoOpen, int(b.GetCount()))
 		return nil
 	}
@@ -255,10 +266,12 @@ func (j *judge) logBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec
 	}
 	p.charge(node, int(b.Count))
 	var logs *spool.Logs
-	err := in.opening(streamLogs, node, at, func(o *openers) (err error) {
+	from = in.stages.now()
+	err = in.opening(streamLogs, node, at, func(o *openers) (err error) {
 		logs, err = openWith(o, func(op *spool.Opener) (*spool.Logs, error) { return op.OpenLogs(&b) })
 		return err
 	})
+	j.opened += in.stages.since(from)
 	if err != nil {
 		p.refuse(rNoOpen, int(b.Count))
 		in.alert.fire("warning", store.HubAlertLogBatchRefused, node.String())
@@ -327,7 +340,11 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 	qname := qn.String()
 	// The names are decoded before the ceilings are asked, because a row past the split budget pays for them as they are stored.
 	stored := len(qname)
+	// Made to its length at once: grown by append, a chain of 33 names would hold the headers of 64 (heldBytes counts 33).
 	var chain []string
+	if len(row.CnameChain) > 0 {
+		chain = make([]string, 0, len(row.CnameChain))
+	}
 	for _, c := range row.CnameChain {
 		cn, err := names.FromCanonicalWire(c)
 		if err != nil {
@@ -340,7 +357,7 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 	udp := row.Protocol == commonv1.Protocol_PROTOCOL_UDP
 	v := in.caps.logCharge(p.caps, logAsk{
 		node: node, tenant: tenant, endpoint: ep, day: day, ceiling: ti.LogRowsPerDay, cost: uint32(wire.LogRowCost(row)), names: stored,
-		udp: udp, low: in.diskLow.Load(),
+		udp: udp, low: j.low,
 	})
 	if v.refused {
 		p.refuse(rCeiling, 1)
@@ -379,7 +396,13 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec *hubwal.Record, p *pieceBuilder) error {
 	in := j.in
 	var b telemetryv1.CountersBatch
-	if err := proto.Unmarshal(rec.Batch, &b); err != nil || wire.ValidateCountersBatch(&b, j.now.Unix()) != nil || b.Lost == (len(b.Sealed) != 0) {
+	from := in.stages.now()
+	err := proto.Unmarshal(rec.Batch, &b)
+	if err == nil {
+		err = wire.ValidateCountersBatch(&b, j.now.Unix())
+	}
+	j.opened += in.stages.since(from)
+	if err != nil || b.Lost == (len(b.Sealed) != 0) {
 		p.refuse(rNoOpen, 1)
 		return nil
 	}
@@ -412,10 +435,12 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 		return nil
 	}
 	var cs *spool.Counters
-	err := in.opening(streamCounters, node, at, func(o *openers) (err error) {
+	from = in.stages.now()
+	err = in.opening(streamCounters, node, at, func(o *openers) (err error) {
 		cs, err = openWith(o, func(op *spool.Opener) (*spool.Counters, error) { return op.OpenCounters(&b) })
 		return err
 	})
+	j.opened += in.stages.since(from)
 	if err != nil {
 		lostWindow(rNoOpen)
 		in.alert.fire("warning", store.HubAlertLogBatchRefused, node.String())

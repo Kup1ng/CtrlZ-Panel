@@ -125,6 +125,19 @@ describe("the trust of the root certificate on iOS", () => {
   });
 });
 
+// T-402: macOS only stores an opened profile, and encrypted DNS is not on until the person installs it under Profiles. Catches: the step dropped
+// from a version or a language, or one that stops at opening the file.
+describe("the approval of the profile on macOS", () => {
+  it("is one step of every version in both languages, naming Profiles and Install", () => {
+    for (const lang of ["fa", "en"] as const) {
+      for (const version of read(lang, "mac").versions) {
+        const approval = version.steps.filter((s) => s.text.includes("Profiles") && s.text.includes("Install"));
+        expect(approval, `${lang} ${version.id}`).toHaveLength(1);
+      }
+    }
+  });
+});
+
 describe("mainFirst (SC 8a.8)", () => {
   it("refuses a step that shows the fallback before the main address, and lets through the main first and a single address", () => {
     expect(mainFirst(["dns2", "dns1"])).toBe(false);

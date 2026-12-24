@@ -17,7 +17,11 @@ import (
 
 // CH is the ClickHouse sink: the native protocol as ctrlz_ingest, which holds INSERT on three tables and SELECT on system.disks and on the
 // migration version table, and nothing else (3.4). It is the only code of the hub that talks to ClickHouse.
-type CH struct{ conn driver.Conn }
+type CH struct {
+	conn driver.Conn
+	// stages is set by the load harness, to time the two halves of each insert (stages.go). Nil times nothing.
+	stages *stageTimes
+}
 
 // OpenCH opens the connection. Nothing is dialled until the first statement, so a ClickHouse that is down stops no login, failover or
 // revocation: the writer retries and the batches wait in the WAL (3.4).
@@ -55,14 +59,16 @@ func (c *CH) Insert(ctx context.Context, b *block, token string) error {
 		"insert_deduplication_token":                         token,
 	}))
 	var q string
+	s := streamCounters
 	switch b.tbl {
 	case tableRaw:
-		q = insertRaw
+		q, s = insertRaw, streamLogs
 	case tableCounts:
 		q = insertCounts
 	default:
 		q = insertCats
 	}
+	from := c.stages.now()
 	batch, err := c.conn.PrepareBatch(ctx, q)
 	if err != nil {
 		return err
@@ -71,7 +77,11 @@ func (c *CH) Insert(ctx context.Context, b *block, token string) error {
 		_ = batch.Abort()
 		return &dataError{err}
 	}
-	return batch.Send()
+	c.stages.add(s, stageAppend, from)
+	from = c.stages.now()
+	err = batch.Send()
+	c.stages.add(s, stageSend, from)
+	return err
 }
 
 // dataError marks an error of the driver's encoder: the block holds something the column cannot take.

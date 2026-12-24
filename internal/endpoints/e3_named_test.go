@@ -5,11 +5,13 @@ import (
 	"net/netip"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // E3 (docs/specs/p3-endpoints.md 11.2) at the database: the named cases of the lock rule of 3.3, each against rows made by the
@@ -310,6 +312,65 @@ func TestE3ConcurrentPairNeverRemovesALockedProfile(t *testing.T) {
 		if base != L.String() && windows == 0 {
 			t.Fatalf("round %d: the locked profile was removed with no password (base %s, %d windows)", round, base, windows)
 		}
+	}
+}
+
+// Needed judges the rows as they are under the Endpoint's lock (spec 3.3, 3.7): a schedule change that waited for the row sees what
+// the holder committed. The holder gives the whole week to the locked profile while a request that empties the schedule waits for
+// the row, so the request removes a locked profile it did not see when it started, and must be refused as one that carries no
+// password. Mutant: recompute before the Endpoint lock, which reads the old rows, deletes the new window and answers as if the
+// rows had changed only between its check and its write (409), or, with no probe, not at all.
+func TestE3AScheduleIsJudgedOnTheRowsUnderTheEndpointLock(t *testing.T) {
+	f := newFx(t)
+	A := f.A.Tenant
+	L := f.newProfile(t, A, "locked")
+	U := f.newProfile(t, A, "plain")
+	ep := f.createWith(t, endpoints.CreateIn{ProfileID: U})
+	f.lock(t, L)
+
+	super, err := f.db.Super(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = super.Close(f.ctx) }()
+	holder, err := super.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A rollback after the commit is a no-op, and before it frees the request that waits.
+	defer func() { _ = holder.Rollback(f.ctx) }()
+	if _, err := holder.Exec(f.ctx, `SELECT id FROM ctrlz.endpoints WHERE id = $1 FOR NO KEY UPDATE`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(f.ctx, `INSERT INTO ctrlz.schedule_windows (tenant_id, id, endpoint_id, minutes, profile_id)
+VALUES ($1, $2, $3, int4range(0, 10080, '[)'), $4)`, A, uuid.New(), ep.ID, L); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	a := f.auth(A, &fakeVerifier{})
+	go func() {
+		_, err := f.env.SetSchedule(f.ctx, f.st, A, opts, a, ep.ID, endpoints.ScheduleIn{Timezone: "Asia/Tehran"})
+		done <- err
+	}()
+	testwait.Until(t, 20*time.Second, "the schedule change to wait for the Endpoint row", func() bool {
+		return f.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`,
+			"%FROM ctrlz.endpoints WHERE tenant_id = $1 AND id = ANY%") > 0
+	})
+	if err := holder.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var got error
+	select {
+	case got = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the schedule change did not end")
+	}
+	if e := refusal(t, got); e.Kind != endpoints.KindLocked || !hasField(e, "/lock_passwords", endpoints.CodeRequired) {
+		t.Errorf("want 423 profile_locked, got %v", got)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.schedule_windows WHERE endpoint_id = $1 AND profile_id = $2`, ep.ID, L); n != 1 {
+		t.Errorf("%d windows of the locked profile after the refusal, want 1", n)
 	}
 }
 

@@ -64,7 +64,9 @@ type codec struct {
 }
 
 func newCodec() (*codec, error) {
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	// The window is that of a chunk: with the default of 8 MiB the encoder keeps 18 MiB for as long as the hub runs, and no row of the
+	// memory table has them.
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(encodeChunkText))
 	if err != nil {
 		return nil, err
 	}
@@ -75,33 +77,60 @@ func newCodec() (*codec, error) {
 	return &codec{enc: enc, dec: dec}, nil
 }
 
+// encodeChunk is the rows compressed at a time, each chunk a zstd frame of its own after the one before. The bytes of a whole block at
+// once would be a third copy of the rows in memory, beside the rows and the driver's columns (11.6). A chunk of log rows ends at
+// encodeChunkText of names too, because 8,192 rows of the longest names would be tens of MiB.
+const (
+	encodeChunk     = 8192
+	encodeChunkText = 1 << 20
+)
+
+// rawChunkEnd is where the chunk of log rows that starts at lo ends.
+func rawChunkEnd(rows []rawRow, lo int) int {
+	text, hi := 0, lo
+	for hi < len(rows) && hi-lo < encodeChunk && text < encodeChunkText {
+		text += textBytes(&rows[hi])
+		hi++
+	}
+	return hi
+}
+
 // encode is the file form of the blocks of a piece: the magic, then for each block its table, seq, row count, partition and the zstd of
 // its rows. It also returns the token of each block, which is made of the bytes of that block as the file holds them.
 func (c *codec) encode(stream string, blocks []*block) (file []byte, tokens []string) {
 	file = append(file, pieceMagic...)
+	var body []byte
 	for _, b := range blocks {
-		var body []byte
-		switch b.tbl {
-		case tableRaw:
-			body = encodeRaw(b.raw)
-		case tableCounts:
-			body = encodeCounts(b.counts)
-		default:
-			body = encodeCats(b.cats)
-		}
-		z := c.enc.EncodeAll(body, nil)
 		start := len(file)
 		file = append(file, byte(b.tbl))
 		file = binary.BigEndian.AppendUint64(file, b.seq)
 		file = binary.BigEndian.AppendUint32(file, uint32(b.rows()))
 		file = binary.BigEndian.AppendUint16(file, uint16(len(b.part)))
 		file = append(file, b.part...)
-		file = binary.BigEndian.AppendUint32(file, uint32(len(z)))
-		file = append(file, z...)
+		file = binary.BigEndian.AppendUint32(file, 0) // the length of the frames, known when they are written
+		at := len(file)
+		for lo, hi, n := 0, 0, b.rows(); lo < n; lo = hi {
+			hi = min(lo+encodeChunk, n)
+			switch b.tbl {
+			case tableRaw:
+				hi = rawChunkEnd(b.raw, lo)
+				body = encodeRaw(body[:0], b.raw[lo:hi])
+			case tableCounts:
+				body = encodeCounts(body[:0], b.counts[lo:hi])
+			default:
+				body = encodeCats(body[:0], b.cats[lo:hi])
+			}
+			file = c.enc.EncodeAll(body, file)
+		}
+		binary.BigEndian.PutUint32(file[at-4:], uint32(len(file)-at))
 		tokens = append(tokens, token(stream, b.seq, file[start:]))
 	}
 	return file, tokens
 }
+
+// decodedRowHint is about what a row takes in a block before compression. The decoder is given the room of a block at once: without it,
+// each frame of a block would make it allocate anew and copy all the frames before.
+const decodedRowHint = 320
 
 // token is '<stream>-<seq>-<first 16 hex digits of the SHA-256 of the block's bytes in the piece file>' (5.4 step 3).
 func token(stream string, seq uint64, blockBytes []byte) string {
@@ -137,7 +166,7 @@ func (c *codec) decode(stream string, file []byte) (blocks []*block, tokens []st
 		}
 		z := rest[:zl]
 		rest = rest[zl:]
-		body, derr := c.dec.DecodeAll(z, nil)
+		body, derr := c.dec.DecodeAll(z, make([]byte, 0, min(n, PieceRows)*decodedRowHint))
 		if derr != nil {
 			return nil, nil, fmt.Errorf("%w: %v", errPiece, derr)
 		}

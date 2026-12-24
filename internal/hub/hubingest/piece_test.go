@@ -2,10 +2,12 @@ package hubingest
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -101,6 +103,31 @@ func TestTheInsertColumnListsAreTheColumnsOfTheTablesInTheMigrations(t *testing.
 		want, got := cols(c.file, c.table), list(c.stmt)
 		if strings.Join(want, ",") != strings.Join(got, ",") {
 			t.Errorf("%s:\n table  %v\n insert %v", c.table, want, got)
+		}
+	}
+}
+
+// What is carried to the next piece: what each node with records left has beyond the one that has the least, never more than mostTaken
+// apart, and nothing for a node that was read to its end.
+//
+// Mutations: a node read to its end keeps its place; what is taken is not measured from the least; the bound is put on each node alone,
+// which makes the ones far ahead level with each other.
+func TestWhatIsCarriedToTheNextPiece(t *testing.T) {
+	a, b, c, d := id(1), id(2), id(3), id(4)
+	live := []uuid.UUID{a, b, c, d}
+	for _, x := range []struct {
+		name        string
+		taken, want map[uuid.UUID]int64
+	}{
+		{"beyond the least", map[uuid.UUID]int64{a: 10, b: 30, c: 10}, map[uuid.UUID]int64{a: 0, b: 20, c: 0}},
+		{"no further apart than the bound", map[uuid.UUID]int64{a: 0, b: 5 * wholePiece, c: 4 * wholePiece},
+			map[uuid.UUID]int64{a: 0, b: mostTaken, c: mostTaken - wholePiece}},
+	} {
+		p := newPiece(streamLogs, time.Time{}, pieceSize{1000, 1000, 1000}, x.taken)
+		p.done[d] = true
+		p.taken[d] = 7 * wholePiece
+		if got := p.takenAfter(live); !maps.Equal(got, x.want) {
+			t.Errorf("%s: %v, want %v", x.name, got, x.want)
 		}
 	}
 }

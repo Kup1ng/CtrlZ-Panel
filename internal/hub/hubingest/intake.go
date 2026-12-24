@@ -363,6 +363,8 @@ type Ingest struct {
 	paused, stopped    [2]atomic.Bool
 	newest, lastInsert [2]atomic.Int64
 	judging            [2]atomic.Int64
+	// stages is where the time of the pieces goes (stages.go). It times nothing until the load harness gives it a clock.
+	stages stageTimes
 	// started is when this process built the Ingest: a stream that has inserted nothing since is as late as the time it has had a
 	// backlog (5.5 delayed), which the in-memory newest ts cannot say after a start.
 	started stamp

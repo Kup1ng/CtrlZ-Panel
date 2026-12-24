@@ -8,7 +8,9 @@
 //	judge.go      opens a stored batch and judges each row by the rules of 5.4
 //	caps.go       the ceilings and the domain arrays, with caps.bin
 //	piece.go      the piece the writer cuts, its file and its blocks
-//	writer.go     one goroutine for each stream: judge, write the piece, insert its blocks in order, move the positions
+//	writer.go     one writer for each stream: judge, write the piece, insert its blocks in order, move the positions
+//	ahead.go      in a backlog of logs, the next piece made while the current one inserts, and asked again before it is named
+//	stages.go     where the time of a piece goes, for the load harness
 //	sink.go       the ClickHouse insert (clickhouse-go, native protocol)
 //	state.go      analytics_ingest_state, the disk, the alerts
 //
@@ -49,11 +51,12 @@ const (
 	unitCaps       unit = "hub_ingest_caps"
 	unitOpen       unit = "hub_ingest_open"
 	unitWriterPass unit = "hub_ingest_pass"
+	unitAhead      unit = "hub_ingest_ahead"
 )
 
 func (u unit) Valid() bool {
 	switch u {
-	case unitSettle, unitLogs, unitCounter, unitSync, unitState, unitMaps, unitCaps, unitOpen, unitWriterPass:
+	case unitSettle, unitLogs, unitCounter, unitSync, unitState, unitMaps, unitCaps, unitOpen, unitWriterPass, unitAhead:
 		return true
 	}
 	return false
@@ -137,6 +140,7 @@ type Config struct {
 	SegmentBytes   int64
 	PieceRows      int
 	PieceText      int
+	PieceHeld      int
 	PieceIdle      time.Duration
 	RetryMin       time.Duration
 	RetryMax       time.Duration
@@ -149,9 +153,11 @@ type Config struct {
 const (
 	defLogsQuota     = 12 << 30
 	defCountersQuota = 512 << 20
-	// PieceRows and PieceText cut a piece (5.4 step 1): 100,000 rows or 24 MiB of escaped text, else PieceIdle after the last insert.
+	// PieceRows, PieceText and PieceHeld cut a piece (5.4 step 1): 100,000 rows, or for log rows 12 MiB of escaped text or 26 MiB of
+	// memory (heldBytes), else PieceIdle after the last insert. Two log pieces can be alive in a backlog (ahead.go).
 	PieceRows = 100_000
-	PieceText = 24 << 20
+	PieceText = 12 << 20
+	PieceHeld = 26 << 20
 	PieceIdle = 2 * time.Second
 	// NodePartitions is how many partitions the records of one node may touch in one piece.
 	NodePartitions = 8
@@ -175,6 +181,9 @@ func (c *Config) defaults() {
 	}
 	if c.PieceText <= 0 {
 		c.PieceText = PieceText
+	}
+	if c.PieceHeld <= 0 {
+		c.PieceHeld = PieceHeld
 	}
 	if c.PieceIdle <= 0 {
 		c.PieceIdle = PieceIdle

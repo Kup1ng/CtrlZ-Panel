@@ -396,6 +396,9 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`: "the search path of a host script that runs from a systemd unit, a list of directories",
 		`export LC_ALL=C`: "the locale of the host script, so that grep, sort and date read bytes the same way on every host; no credential",
 	},
+	"internal/hub/hubingest/serverlab/lab.sh": {
+		`( cd "$SRC" && GOPROXY=off GOFLAGS=-mod=mod GOTOOLCHAIN=go$GOV GOMAXPROCS=4 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -p 4 -c -trimpath -gcflags="github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest=-trimpath \"$SRCW=>$LABSRC\"" -o "$BIN" ./internal/hub/hubingest ) >"$BUILD/build.log" 2>&1`: "the offline cross build of the test binary of the server lab, on the developer machine: the module proxy off, the toolchain and the target; no credential",
+	},
 	// The host layer of the live panel, kept byte for byte (scripts/adoptlab/old-host): the lines are the server's own.
 	"scripts/adoptlab/old-host/fw-load": {
 		`CZFW_LOCKED=1 exec /usr/bin/flock -w 45 -E 75 -o "$LOCK" /usr/bin/timeout -k 5 30 "$0" "$@"`: "a mark that tells the second run of the loader that it holds the lock; no credential",
@@ -512,6 +515,15 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "Compose's own --env-file, as in scripts/host-backup.sh: the substitution file /etc/ctrlz/compose.env, which holds no secret and sets no container's environment; the script is the host tool's embedded copy, run as root for one command",
 		`docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T --name "$cname" migrate-analytics </dev/null &`: "the same line as compose(), for the one call of the verb migrate-analytics that must be a child the script can name and end: " +
 			"Compose's own --env-file, which holds no secret and sets no container's environment",
+	},
+	// The scratch of `adopt prepare` (p7-panel-convert 5.2). Both files are written by the script below /run/ctrlz-adopt-scratch and hold names,
+	// numbers, paths and tenant ids: every password reaches the containers as a file.
+	"internal/hostops/adoptscript/host-adopt.sh": {
+		`printf '%s\n' "$list" | while IFS='|' read -r service image; do`: "IFS is one bar for one read, to cut a line of `docker inspect` into a service and an image id",
+		`timeout 120 docker run -d --pull never --name "$scratch" --network none --memory 512m --log-driver none \`: "the names, connection " +
+			"limits and timeouts of the release's database service and the path of the superuser's password file; no password, no network, and the container is removed by the run or by its timer",
+		`if out=$(timeout 300 docker run --rm --pull never --name "$scratch_job" --network none --memory 128m --read-only --cap-drop ALL --log-driver none \`: "the socket directory, the database's name, the path of the password file and the tenant ids of D82_ACK_TENANTS; " +
+			"no value that is a secret, no network, and the one-off lives for one command",
 	},
 	// A line of the timer drop-in that the fixture writes by a heredoc: a setting of a systemd unit, not a command with an environment.
 	"scripts/adoptlab/old-layout.sh": {`OnCalendar=2099-01-01 00:00:00`: "a setting in the drop-in of ctrlz-acme-renew.timer, written by a heredoc; a date, no credential and no process"},

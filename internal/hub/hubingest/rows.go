@@ -182,8 +182,10 @@ func (r *r) str() string {
 	return string(r.take(int(n)))
 }
 
-func encodeRaw(rows []rawRow) []byte {
-	var o w
+// The three encoders append to dst. A row delimits itself, so the bytes of rows encoded in pieces and joined are those of the rows
+// encoded at once, which lets a block be compressed a chunk at a time (blocks.go).
+func encodeRaw(dst []byte, rows []rawRow) []byte {
+	o := w{b: dst}
 	for i := range rows {
 		x := &rows[i]
 		for _, u := range [...]uuid.UUID{x.tenant, x.endpoint, x.client, x.profile, x.profile2, x.window, x.node} {
@@ -242,6 +244,9 @@ func decodeRaw(b []byte, n int) ([]rawRow, error) {
 		if c := rd.u32(); c > 64 {
 			rd.err = errShort
 		} else {
+			if c > 0 {
+				x.chain = make([]string, 0, c) // to its length, as judging makes it (heldBytes)
+			}
 			for j := uint32(0); j < c && rd.err == nil; j++ {
 				x.chain = append(x.chain, rd.str())
 			}
@@ -257,8 +262,8 @@ func decodeRaw(b []byte, n int) ([]rawRow, error) {
 	return rows, nil
 }
 
-func encodeCounts(rows []countRow) []byte {
-	var o w
+func encodeCounts(dst []byte, rows []countRow) []byte {
+	o := w{b: dst}
 	for i := range rows {
 		x := &rows[i]
 		for _, u := range [...]uuid.UUID{x.tenant, x.endpoint, x.client, x.profile, x.profile2, x.node} {
@@ -293,8 +298,8 @@ func decodeCounts(b []byte, n int) ([]countRow, error) {
 	return rows, nil
 }
 
-func encodeCats(rows []catRow) []byte {
-	var o w
+func encodeCats(dst []byte, rows []catRow) []byte {
+	o := w{b: dst}
 	for i := range rows {
 		x := &rows[i]
 		for _, u := range [...]uuid.UUID{x.tenant, x.endpoint, x.profile, x.profile2, x.node} {

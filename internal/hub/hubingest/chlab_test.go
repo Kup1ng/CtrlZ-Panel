@@ -130,15 +130,24 @@ func startCHLab(t *testing.T) *chLab {
 		"--ulimit", "nofile=262144:262144",
 		"-p", fmt.Sprintf("127.0.0.1:%d:9000", port),
 		"--entrypoint", "/bin/sh")
+	network, err := labNetworkFlags(os.Getenv(envLabNetwork))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, network...)
 	script := strings.ReplaceAll(svc.Entrypoint[2], "$$", "$")
 	if out, err := deploy.DockerRun(context.Background(), deploy.Image("CLICKHOUSE_IMAGE"), args, "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
-	t.Cleanup(func() { _ = deploy.Docker(context.Background(), "rm", "-f", lab.name).Run() })
+	// -v takes the data volume the image declares with the container, so that a run leaves nothing behind.
+	t.Cleanup(func() { _ = deploy.Docker(context.Background(), "rm", "-f", "-v", lab.name).Run() })
 	mig := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: secret.New(lab.pw["migrator"])})
 	lab.ping = mig.PingContext
 	t.Cleanup(func() { _ = mig.Close() })
 	lab.waitReady()
+	if err := awaitGate(os.Getenv(envLabGate), labGateWait, 200*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	if _, err := migrate.UpAnalytics(ctx, mig); err != nil {
@@ -210,14 +219,20 @@ func (l *chLab) connAs(user string) clickhouse.Conn {
 	return conn
 }
 
-// count runs a statement that returns one number, retrying while the server is still restarting.
+// count runs a statement that returns one number, retrying while the server is still restarting. The number has to be a UInt64, as
+// count() and sum() of the lab's tables are: the driver converts no other type, and a bare literal such as 7 is a UInt8. A wait that
+// ends prints the last answer, so that a statement the lab can never scan does not read as a server that was not reached.
 func (l *chLab) count(conn clickhouse.Conn, query string, args ...any) uint64 {
 	l.t.Helper()
 	var n uint64
-	testwait.UntilEvery(l.t, time.Minute, 500*time.Millisecond, "the statement "+query, func() bool {
+	var last error
+	if !testwait.Holds(time.Minute, 500*time.Millisecond, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return conn.QueryRow(ctx, query, args...).Scan(&n) == nil
-	})
+		last = conn.QueryRow(ctx, query, args...).Scan(&n)
+		return last == nil
+	}) {
+		l.t.Fatalf("timed out after %v waiting for the statement %s: %v", time.Minute, query, last)
+	}
 	return n
 }

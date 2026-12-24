@@ -14,9 +14,10 @@ import (
 
 // TestTokenWalk is rule E1 of docs/specs/p3-endpoints.md 11.2 over every operation of the tenant document: what each credential gets
 // is read from x-ctrlz-token and 6.3, and every refusal is one that comes before the handler, so the walk changes nothing. The
-// expected answer is never taken from the code under test: an operation that takes no token refuses every bearer, an operation that
-// takes one refuses what 6.3 lists, and a token that passes every gate reaches the handler (anything but a token refusal; the
-// handler may say 404 or 422 for the baseline's made-up ids).
+// expected answer is never taken from the code under test: an operation that takes no token refuses every bearer, whatever the state
+// of the token, an operation that takes one refuses what 6.3 lists, and a token that passes every gate reaches the handler (anything
+// but a token refusal; the handler may say 404 or 422 for the baseline's made-up ids). That a success runs with the token's own tenant
+// is TestTokenCrossTenant.
 func TestTokenWalk(t *testing.T) {
 	r := newTokenRig(t)
 	f := r.f
@@ -41,9 +42,13 @@ func TestTokenWalk(t *testing.T) {
 		t.Fatalf("%d baselines for %d operations", len(baselines), len(ops))
 	}
 
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_api_tokens = 100 WHERE tenant_id = $1`, A.Tenant)
 	read, readRow := r.make(r.a, map[string]any{"name": "walk reader", "kind": "read", "allowed_ips": []string{"203.0.113.0/24"}})
 	write, writeRow := r.make(r.a, map[string]any{"name": "walk writer", "kind": "write", "allowed_ips": []string{"203.0.113.0/24"}})
 	alive, _ := r.make(r.a, map[string]any{"name": "walk alive", "kind": "write"})
+	// One of each kind for each of the two ends a row can have, so neither end is walked with one kind only.
+	endedRead, endedReadRow := r.make(r.a, map[string]any{"name": "walk ended reader", "kind": "read"})
+	goneWrite, goneWriteRow := r.make(r.a, map[string]any{"name": "walk gone writer", "kind": "write"})
 	inside := "203.0.113.50"
 	outside := "198.51.100.50"
 
@@ -102,6 +107,7 @@ func TestTokenWalk(t *testing.T) {
 	both := f.makeSession(A.Tenant, A.User)
 	cookie := both.jar[session.CookieSession]
 	takes := 0
+	var noToken []boundary.Case
 	for _, c := range baselines {
 		op, ok := byKey[c.Key]
 		if !ok {
@@ -112,8 +118,17 @@ func TestTokenWalk(t *testing.T) {
 
 		// An operation that takes no token refuses every bearer, a junk one and one with a session cookie included.
 		if op.Token == "none" {
+			noToken = append(noToken, c)
 			must(name+" with a write token", send(c, write, inside, nil), 403, "token_not_allowed")
+			must(name+" with a read token", send(c, read, inside, nil), 403, "token_not_allowed")
+			must(name+" with a write token from outside", send(c, write, outside, nil), 403, "token_not_allowed")
 			must(name+" with a junk token", send(c, "ctz_"+strings.Repeat("A", 64), inside, nil), 403, "token_not_allowed")
+			must(name+" with a bad tag", send(c, badTag(write), inside, nil), 403, "token_not_allowed")
+			must(name+" with a token and a cookie", send(c, write, inside, map[string]string{"Cookie": cookie.Name + "=" + cookie.Value}), 403, "token_not_allowed")
+			// The refusals above are the bearer's: with no credential an operation of a session asks for one.
+			if op.Auth.NeedsSession() {
+				must(name+" with no credential", send(c, "", inside, nil), 401, "session_expired")
+			}
 			continue
 		}
 
@@ -159,6 +174,10 @@ func TestTokenWalk(t *testing.T) {
 		for _, c := range tokenOps {
 			must(state+", "+byKey[c.Key].ID, send(c, value, inside, nil), status, code)
 		}
+		// The state of a token says nothing where no token is taken: the refusal comes before the value is read.
+		for _, c := range noToken {
+			must(state+", "+byKey[c.Key].ID, send(c, value, inside, nil), 403, "token_not_allowed")
+		}
 	}
 	for _, tc := range []struct {
 		name   string
@@ -172,6 +191,10 @@ func TestTokenWalk(t *testing.T) {
 			f.env.Exec(t, `UPDATE ctrlz.api_tokens SET revoked_at = $2 WHERE id = $1`, writeRow.Token.ID, f.ck.now())
 		}, nil, write, 401, "token_invalid"},
 		{"a deleted token", func() { f.env.Exec(t, `DELETE FROM ctrlz.api_tokens WHERE id = $1`, readRow.Token.ID) }, nil, read, 401, "token_invalid"},
+		{"a revoked read token", func() {
+			f.env.Exec(t, `UPDATE ctrlz.api_tokens SET revoked_at = $2 WHERE id = $1`, endedReadRow.Token.ID, f.ck.now())
+		}, nil, endedRead, 401, "token_invalid"},
+		{"a deleted write token", func() { f.env.Exec(t, `DELETE FROM ctrlz.api_tokens WHERE id = $1`, goneWriteRow.Token.ID) }, nil, goneWrite, 401, "token_invalid"},
 		{"a suspended tenant", func() { f.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, A.Tenant) },
 			func() { f.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, A.Tenant) }, alive, 403, "account_suspended"},
 	} {

@@ -558,6 +558,15 @@ var netCutAllowed = map[string]string{
 	"internal/vmlab/l13tool/packet.go#pseudoHeader":        "puts the four bytes of both addresses into the checksum pseudo-header of a packet the lab builds; keys no bucket and keeps nothing",
 	"internal/vmlab/l13tool/packet.go#ipv4Packet":          "writes both addresses into the IPv4 header of a packet the lab builds, one that claims another lab machine's address; keys no bucket and keeps nothing",
 	"internal/vmlab/l13tool/raw_linux.go#(rawSocket).send": "hands the destination, a lab machine, to the raw socket of the lab's host; keys no bucket and keeps nothing",
+
+	// adopt check (p7-panel-convert). A blank line above, so that these keys realign nothing.
+	"internal/hostops/adoptcheck.go#(adoptRun).archive":          "hands the reader of the release archive the sinks of its files (buffers and a hash), which hold no address; the lint cannot resolve their types; it keys no bucket",
+	"internal/hostops/adoptsources.go#(adoptRun).firewallInputs": "prints and judges the firewall.conf that FormatHostFile made from the live host for the adopt check; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+	"internal/hostops/adoptsources.go#(adoptRun).nodes":          "names, in the report on the operator's terminal, the node address that the new firewall would shut out; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+	"internal/hostops/adoptsources.go#adoptAllowPrefix":          "reads what an allow line of the live chrony configuration lets in, to hold the node addresses to it; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+	"internal/hostops/adoptsources.go#(adoptRun).chrony":         "names, in the report on the operator's terminal, the node address that chrony does not let in; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+
+	"internal/hostops/adoptprepare.go#(adoptPrepare).hostFile": "prints, and never applies, the netplan override that RenderNetplan makes from the firewall.conf derived from this host; the operator's own hosts (this host's interfaces, routes and pinned resolvers), never a client; it keys no bucket and keeps the derived file only",
 }
 
 type netCutResult struct {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 
@@ -89,5 +90,88 @@ func TestDDNSPassAgainstAClaimRequestAndAnAuthorizedDeleteOnTheSameEndpoint(t *t
 		if n := f.count(t, `SELECT count(*) FROM ctrlz.authorized_ips WHERE endpoint_id = $1 AND cidr = ANY ($2::text[]::cidr[])`, ep.ID, cidrs); n != 0 {
 			t.Fatalf("round %d: %d manual rows survived their delete", r, n)
 		}
+	}
+}
+
+// F6 (T-402), the worker's half: a router with two names keeps its address while the name that owns the row moves on. The other
+// name is older, so the pass has already judged it when the owner's row turns stale and nothing would write the address again
+// until the next round: the row is handed over and not removed. The second tenant's name answers the same address, and its row
+// is its own throughout. Mutant: the pass without DDNSHandOver.
+func TestDDNSPassHandsAnAddressToTheOtherNameOfTheEndpoint(t *testing.T) {
+	f := newFx(t)
+	A, B := f.A.Tenant, f.B.Tenant
+	var mu sync.Mutex
+	answers := map[string]netip.Addr{}
+	answer := func(host, addr string) {
+		mu.Lock()
+		defer mu.Unlock()
+		answers[host] = netip.MustParseAddr(addr)
+	}
+	// A name on an Endpoint of its tenant that has Authorize by Dynamic DNS on.
+	name := func(tenant, profile uuid.UUID, ep *uuid.UUID, hostname string) uuid.UUID {
+		t.Helper()
+		if *ep == uuid.Nil {
+			*ep = f.create(t, tenant, profile, "ddns-names")[0].ID
+			f.exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true WHERE id = $1`, *ep)
+		}
+		h, err := f.env.CreateDDNSHost(f.ctx, f.st, tenant, opts, *ep, hostname)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.ID
+	}
+	var epA, epB uuid.UUID
+	older := name(A, f.A.Profile, &epA, "older.example.org")
+	owner := name(A, f.A.Profile, &epA, "owner.example.org")
+	other := name(B, f.B.Profile, &epB, "neighbour.example.org")
+
+	runner, err := periodic.New(periodic.Config{
+		Store: f.db.Store(f.ctx, t, store.RoleWorker), Log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Resolver: answerFunc(func(host string) []netip.Addr {
+			mu.Lock()
+			defer mu.Unlock()
+			return []netip.Addr{answers[host]}
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := func() {
+		t.Helper()
+		if err := runner.RunJob(f.ctx, periodic.JobDDNS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// held is the row of the shared address on an Endpoint, as its id and the host that owns it.
+	held := func(ep uuid.UUID) (row string) {
+		t.Helper()
+		f.scan(t, `SELECT COALESCE(string_agg(id::text || ' ' || ddns_host_id::text, ','), 'none') FROM ctrlz.authorized_ips
+WHERE endpoint_id = $1 AND cidr = '8.8.4.1/32'`, []any{ep}, &row)
+		return row
+	}
+
+	answer("older.example.org", "8.8.4.9")
+	answer("owner.example.org", "8.8.4.1")
+	answer("neighbour.example.org", "8.8.4.1")
+	pass()
+	first, theirs := held(epA), held(epB)
+	id, got, _ := strings.Cut(first, " ")
+	if got != owner.String() || !strings.HasSuffix(theirs, " "+other.String()) {
+		t.Fatalf("after the first pass A's row is %q and B's %q", first, theirs)
+	}
+	// Both names of A answer the address, and it stays the row of the name that made it.
+	answer("older.example.org", "8.8.4.1")
+	pass()
+	if h := held(epA); h != first {
+		t.Fatalf("a second name with the address changed the row: %q, was %q", h, first)
+	}
+	// The owner moves on.
+	answer("owner.example.org", "8.8.4.2")
+	pass()
+	if h := held(epA); h != id+" "+older.String() {
+		t.Errorf("the owner moved away: the row is %q, want %s handed to the older name", h, id)
+	}
+	if h := held(epB); h != theirs {
+		t.Errorf("B's row moved with A's hand-over: %q, was %q", h, theirs)
 	}
 }
