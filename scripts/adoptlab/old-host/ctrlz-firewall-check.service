@@ -1,0 +1,10 @@
+[Unit]
+Description=CtrlZ panel host firewall drift check (reloads firewall.nft when a table differs from the last confirmed listing)
+Documentation=file:///etc/ctrlz/README-firewall
+
+[Service]
+Type=oneshot
+# 90 s = the 45 s lock wait + the 30 s limit the script puts on itself + slack, so this timeout is never the first bound (p6-ops 9.5).
+# The script wraps itself in flock and timeout; a hung run is killed, and its lock is released, by that wrapper long before this.
+TimeoutStartSec=90
+ExecStart=/usr/local/sbin/ctrlz-firewall-check
