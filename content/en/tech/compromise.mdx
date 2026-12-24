@@ -1,0 +1,184 @@
+# If a key or a server is lost \{#compromise\}
+
+This page says what to do first when a key has leaked, a key is lost, or a server may be in someone else's hands. It points to the page that holds the steps. Act on the first rows of the table before you look for the cause.
+
+## Find your case \{#cases\}
+
+| What happened | Do this | Page |
+|---|---|---|
+| A node may be stolen | Revoke it on its page, with a fresh code, then replace its keys | [Add a node](/docs/tech/add-a-node), [node runbook](/runbook) |
+| The policy key leaked | Rotate it with a new root | [Rotating keys](/docs/tech/key-rotation) |
+| The signing key of the backups leaked or is lost | Start the backups again under a new key | [Backups](/docs/tech/backup#new-chain) |
+| A domain key file is lost | Declare it lost, make a new key, enter the data again | below |
+| `kek_root` is lost | Make a new root and move each domain to it | below |
+| The password or the authenticator of an admin is lost | A reset from the console | [First sign-in](/docs/tech/first-login) |
+| The panel server is lost or stolen | A new server, then `install --restore` and `restore full`. If it was stolen, new hub keys | below |
+
+## A stolen node \{#node\}
+
+The steps that happen outside the panel are in the [node runbook](/runbook) of the admin app. They are not copied here, so the two cannot differ. In short, revoke the node first, then replace it in its pair, then replace the keys the zone shares, and look in the Certificate Transparency logs for certificates you did not order. A node also holds the id, password or key of each of its exits: change them on the exit servers. If the panel issues the certificates of its own hosts, the runbook also has you remove their three CNAME records at your registrar until the node is out of the delegation. Until a node has applied the revocation, it still trusts the revoked one.
+
+## A leaked policy key \{#policy-key\}
+
+The policy key signs what nodes follow. If it leaked, a thief who can reach a node's network could sign false heads until the key is out of the root. Rotate it at once as [Rotating keys](/docs/tech/key-rotation) says, and revoke any node you cannot trust. A leaked key that the root still names stays valid for nodes until the next root drops it, so do not wait to make that root.
+
+## A lost domain key \{#domain-key\}
+
+A domain key is one of the per-purpose keys. Losing the file while you still have `kek_root` costs nothing: derive it again. If you lost both, the data sealed under it cannot be opened. Run the command for the domain, which records the loss and then clears or drops only what cannot be opened.
+
+The tool `ctrlz-admin` is in the admin container, not on the host. In a bash shell on the panel server, this makes a `ctrlz-admin` command that runs it there:
+
+```
+cd /opt/ctrlz/current/deploy/compose
+ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
+```
+
+Then:
+
+```
+ctrlz-admin keys declare-lost DOMAIN --key-number N --yes
+```
+
+- For `sms_cred`, save the gateway credentials again and confirm them with `sudo ctrlz admin sms confirm`. See [SMS gateways](/docs/tech/sms-gateways).
+- For `admin_totp`, reset the authenticator of each admin. See [First sign-in](/docs/tech/first-login).
+- For `user_totp`, record the loss with `ctrlz-admin keys declare-lost user_totp --key-number N --yes`, then, in the compose folder above, run `sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey declare-lost user_totp --key-number N --yes`. Users enrol their authenticator again.
+- For `otp_delivery` and `auth_mac`, make a new key. Live codes fail, and users ask for a new one.
+
+Losing a key never stops a password login, because no key touches the password.
+
+## A lost kek_root \{#kek-root\}
+
+Losing `kek_root` alone changes nothing while the server runs. The containers keep their key files. It only stops further rotation. Make a new root, and put each domain on it.
+
+Run these as root on the panel server. `<version>` is the release that `sudo ctrlz status` prints. The first line makes the new `kek_root` in `/srv/ctrlz/secrets` and keeps the key files that are there. The second moves one domain onto it.
+
+```
+sudo env CTRLZ_NEW_KEK_ROOT=1 sh /opt/ctrlz/current/scripts/host-compose.sh gen-secrets <version>
+sudo docker run --pull never --rm --network none --read-only --cap-drop ALL --user 0:0 \
+  -v /srv/ctrlz/secrets:/secrets ctrlz/panel:<version> keys derive --rotate DOMAIN --new-root
+```
+
+The older key lines stay readable until you have re-encrypted the data and removed them, as [Rotating keys](/docs/tech/key-rotation) says. Keep the new `kek_root` offline.
+
+## A lost admin password or authenticator \{#admin\}
+
+The reset runs at the server console and gives a one-time password. See [First sign-in](/docs/tech/first-login). If a stranger spent the login limit of an admin meanwhile, `sudo ctrlz admin unlock --user X` clears it. The commands are quoted in full on that page.
+
+## A lost or stolen panel server \{#server\}
+
+Treat every secret that was on it as known to the thief. DNS on the nodes goes on, because a node serves its last image.
+
+<Steps>
+
+1. Revoke every node, from a panel you still control, if you have one. A node that trusts a stolen hub follows it. If there is none, tell the node operators to stop the node agents.
+2. Prepare a new server with `install --restore`, as [Install the panel server](/docs/tech/install) says.
+3. Restore the backups with `restore full`, using an identity and the verify key from your offline media. After a theft, read them from the off-site copy and stop at the last line you trust, as [Restore without trusting the thief](#anchor) says. See [Restore](/docs/tech/restore).
+4. Start the backups again under a new key, with `backup init --new --verify-key FILE`, and move the off-site copy to it, as [Backups](/docs/tech/backup#new-chain) says.
+5. Before any node enrols, make the hub's keys again with `sudo ctrlz rotate hub-identity`, as [Replace the keys of the hub](#hub-identity) says.
+6. On the new panel, revoke every old node, each with a fresh code. They no longer trust this panel, and the policy key can be replaced only once they are revoked.
+7. Make a new root offline, with new keys, and install it. Then replace the other secrets that were on the old server, as [The other secrets](#other-secrets) lists.
+8. Enrol the nodes again, as [Add a node](/docs/tech/add-a-node) says, once the certificates of the old server are revoked.
+
+</Steps>
+
+A thief of the server holds the signing key of the backup catalog too. Judge the old chain by your offline `verify.pub` and, if you have one, by the last line the off-site copy held before the theft. `backup verify --last LINE:HASH` and the restore commands take that line.
+
+## Restore without trusting the thief \{#anchor\}
+
+The catalog of the backups is a list of numbered lines. `--last LINE:HASH` tells a command to read nothing after one line. `LINE` is its number, and `HASH` is the SHA-256 of its text. Take both from the off-site machine, because the thief cannot change the lines it already holds.
+
+On the off-site machine, look at the newest lines. Each line starts with its number `n` and has a `time`:
+
+```
+sudo sh -c 'cat /var/lib/ctrlz-copy/catalog-*.jsonl' | tail -n 20
+```
+
+Choose a line from before the theft. Raise `tail -n 20` to see older ones. The server wrote the `time`, so a thief with the key can write any time there. If in doubt, go further back. Then print the value for `--last`, with your number in place of `123`:
+
+```
+N=123
+line=$(sudo sh -c 'cat /var/lib/ctrlz-copy/catalog-*.jsonl' | grep "^{\"n\":$N,")
+echo "$N:$(printf '%s' "$line" | sha256sum | cut -d' ' -f1)"
+```
+
+Copy the whole off-site directory to the new server, here to `/root/ctrlz-copy`, and give both to the restore:
+
+```
+sudo ctrlz restore full --last-worked TIME --repo /root/ctrlz-copy --last LINE:HASH --identity FILE --verify-key FILE
+```
+
+The first run changes nothing and prints what to confirm. What was written after your line is not restored.
+
+That restores to the end of what you trust. For a point in time, restore to the end first, as above, and do not give `--repo` to the second restore: the database now records the first one, the copy has no line of it, and the run would stop at step 8 with the data already moved. Do this instead:
+
+<Steps>
+
+1. Run the command above, without `--to`, and run it again with the value it asks you to confirm.
+2. Stop the timers of the WAL and base runs, so that no run adds a file while you remove files in the next step. Then add the backups of the copy to the repository of the server, but not its catalog. The repository already holds the catalog up to your line, and the lines of the first restore.
+
+   ```
+   sudo systemctl stop ctrlz-backup-wal.timer ctrlz-backup-base.timer
+   sudo sh -c 'for d in base wal clickhouse secrets; do if [ -d /root/ctrlz-copy/$d ]; then mkdir -p /var/backups/ctrlz/repo/$d && cp -r --update=none /root/ctrlz-copy/$d/. /var/backups/ctrlz/repo/$d/; fi; done'
+   ```
+
+3. Remove the files that only lines after yours name, then check the repository. The second command must end without a problem. Then the last command starts the timers again.
+
+   ```
+   sudo ctrlz backup verify 2>&1 | sed -n 's/^problem: an object has no line: //p' | while read -r o; do sudo rm -- "/var/backups/ctrlz/repo/$o"; done
+   sudo ctrlz backup verify
+   sudo systemctl start ctrlz-backup-wal.timer ctrlz-backup-base.timer
+   ```
+
+4. Restore to the time, without `--repo` and without `--last`. `NOW` is the current time, because the restored database works now:
+
+   ```
+   sudo ctrlz restore full --to TIME --last-worked NOW --identity FILE
+   ```
+
+</Steps>
+
+## Replace the keys of the hub \{#hub-identity\}
+
+A full restore puts the backed-up secrets back, and with them the keys by which the panel is the panel: the hub's TLS key, the node CA, the private zone CA and the key of the block page roots. Whoever holds them can pose as your panel to your nodes and sign certificates that the devices of your users accept. Make them again when the old server was stolen or broken into. A server that was only lost to a fault keeps them, and its nodes carry on; do not run the command then.
+
+```
+sudo ctrlz rotate hub-identity [--yes]
+```
+
+The command asks first and writes an audit note. It then makes the keys, restarts the hub and ends well only when the hub shows its new key, and it takes a new `secrets` backup. If it ends with an error, run it again before you enrol any node. It is refused while a restore is open.
+
+Then:
+
+- On every node, stop the agent at once with `sudo systemctl disable --now ctrlz-agent`. DNS keeps serving, and nobody who holds the old keys can steer the node. Install the host clean and enrol it with a new install command. An install command made before the change carries the old pin and does not work.
+- A node's old row holds its DNS address, so remove it before the new host can be approved, in the replacement order of the [node runbook](/runbook). With two nodes this takes a third host for a while.
+- On every device that installed the private root of the panel (the zone CA), remove it and install the new one.
+- On every device that installed the block page root of an account, remove it and install the new one from the Options of the Profile. The panel sends no notice about this one, so tell your users.
+- On the panel server, run `sudo systemctl restart chrony`, so that NTS presents a certificate of the new node CA.
+
+A backup taken before this still holds the old keys. After a later restore from one, run the command again.
+
+## The other secrets \{#other-secrets\}
+
+`rotate hub-identity` replaces the keys of the hub only. The restore put every other secret of the old server back, and a thief of that server holds them, together with its database. Do these on the new panel, in this order.
+
+<Steps>
+
+1. Admins. For every admin run `sudo ctrlz admin reset-totp --user X`: it gives a new one-time password, forgets the authenticator and ends the sessions. See [First sign-in](/docs/tech/first-login). Check the list of admins for one you do not know.
+2. Certificates. The thief has the private keys of your public certificates, because the keys that open them were on the server. On the [Certificates page](/certificates), revoke the certificates of the zone, the panel host and the admin host with the reason The key was stolen. For an uploaded certificate, revoke it at the authority that issued it, then retire its row. A certificate that the script `ctrlz-acme-renew` got is revoked at the authority too. A certificate renewed after the line you restored to is not on the page: look for your names in the Certificate Transparency logs. Enrol no node until no card says Being revoked: until then the hub can give a new node the stolen key.
+3. The account at the certificate authority. The thief can open its key as well. Once the revocations are done, and not before, because the panel revokes with that account, open "Automatic issuing settings", choose "Deactivate the account". If the authority uses external account binding keys, as ZeroSSL does, the panel keeps them over the new account and the thief can open them: revoke them at the authority, make new ones and save them under "External account binding keys". Only then accept the terms again. That makes a new account with a new key. Put its address in your CAA records, editing them in place, as [Certificates](/docs/tech/certificates#web-records) says. `ctrlz keys --new acme` is not built.
+4. The logs again. Until the account was deactivated, the thief could order certificates with it, and deactivating it revokes none of them. Once your CAA records name the new account, look in the Certificate Transparency logs again for the names of the zone and for the panel, claim page and admin hosts, and have the authority revoke every certificate that neither you nor the panel ordered. Then issue or upload new certificates. Until a new one is served, a device that does not trust the private CA cannot connect. A certificate can take a day to appear in the logs, so look once more the day after. A server that used the older script `ctrlz-acme-renew` had an account of that script on its disk too, and without its key nobody can deactivate it: put the CAA records of the panel's new account on the panel, claim page and admin hosts at once, and look in the logs again 30 days after the script's last certificate.
+5. SMS. Change the credentials of the gateway at the provider, save them in the panel and run `sudo ctrlz admin sms confirm`. See [SMS gateways](/docs/tech/sms-gateways). If the server used an outbound proxy with a password, change that password.
+6. The signing keys. Replace the policy key with `sudo ctrlz rotate policy` and the catalog key with `sudo ctrlz keys --new catalog`, with the new root, as [Rotating keys](/docs/tech/key-rotation#policy) says.
+7. The domain keys. Rotate each one as [The domain keys](/docs/tech/key-rotation#domain-keys) says, up to the step that removes the old line: until then the old key, which the thief has, is still accepted. If `kek_root` was on the server, make a new root first, as [A lost kek_root](#kek-root) says. `doh_token` has no rekey: remove its old line once every Endpoint has a new ID.
+8. Users. Encrypting the authenticator seeds again does not change them, and the thief has them, with the password hashes and the resolver IDs. Ask your users to turn two-step verification off and on again, to change their password, and to choose Get a new ID on each Endpoint and set up their devices with it.
+9. The spool key, as [The hub spool key](/docs/tech/key-rotation#spool) says.
+10. Exits. The configuration of each exit is stored in the database as you entered it, so the thief has the id, password or private key of every one, and the exit servers go on accepting them. Change them on every exit server as early as you can. Once the new nodes are enrolled, save the new values under Exits and locations on each node's page. Do not paste the old ones again, and do not copy them from an old node.
+
+</Steps>
+
+Some secrets cannot be replaced yet: `wildcard_intake_key`, `web_intake_key`, `acme_key` and the passwords of PostgreSQL, ClickHouse and Valkey. What stays at risk: whoever reads a later copy of the database can open the certificate keys, the account key and the external account binding keys stored in it, and whoever already reaches the internal network of the new server can use those passwords. None of these services publishes a port.
+
+## Not yet available \{#not-yet\}
+
+- A new hub TLS key, node CA, zone CA or block page root key while the nodes stay enrolled. `rotate hub-identity` is for a compromise only.
+- A way to enrol a node again into its own row. See [Rotating keys](/docs/tech/key-rotation).

@@ -1,0 +1,77 @@
+# The offline root \{#root-ceremony\}
+
+The root is the file `root.json`. Every node and the panel trust the keys it names, so whoever holds the root keys decides who may sign for Ctrl Z. The root keys live on your own machine that is never online. The panel server holds only the signed root and public keys.
+
+The root has three keys. Any two of them sign a change.
+
+## Where these commands run \{#where\}
+
+The `ctrlz root` commands run on the offline machine. They refuse to run where `deploy/compose/.env` or a Docker socket exists, because those are the marks of a panel server. The flag `--i-understand-online` turns the refusal off. Use it only in a lab.
+
+They are part of the main `ctrlz` program, the one in the panel images, and not of the host tool on the server. Not yet available: no file of the release holds that program. The release carries only the host tool `host/ctrlz`, and its `root init` only answers that the command runs on the offline machine with `ctrlz root init`. So there is no supported way yet to get the program to the offline machine, and the first install cannot be finished from the release alone. This needs a change to the release, such as a standalone build of `ctrlz` in the release set.
+
+## Make the first root \{#init\}
+
+<Steps>
+
+1. On the server, run `keys --out DIR` as [Install the panel server](/docs/tech/install) says, and carry `policy_key_pub` and `catalog_key_pub` to the offline machine.
+2. On the offline machine, run the command below.
+3. Write down the SHA-256 of `root.json` that it prints. The install asks for it as `--root-hash`.
+4. Put the three files `root-1.key`, `root-2.key` and `root-3.key` on offline media. Keep two of them apart from the third.
+5. Carry `root.json` to the server. Nothing else leaves the offline machine.
+
+</Steps>
+
+```
+ctrlz root init --out-dir DIR --policy-pub policy_key_pub --catalog-pub catalog_key_pub
+```
+
+`--policy-pub FILE` is required, at least once. `--catalog-pub FILE` can be given more than once. The command writes `root-1.key` to `root-3.key` (mode 0600, each with a `.pub` file) and `root.json`, never over a file that exists. It prints the key ids and the SHA-256 of `root.json`. It never prints a key.
+
+## Which files leave \{#files\}
+
+| File | Where it goes |
+|---|---|
+| `root.json` and the later `root-N.json` | To the panel server. It is public. |
+| `policy_key_pub`, `catalog_key_pub` | From the server to the offline machine. They are public. |
+| `policy_key_next_pub`, and the new `catalog_key_pub` | From the server to the offline machine, when you rotate a key (see [Rotating keys](/docs/tech/key-rotation)). They are public. |
+| `root-1.key`, `root-2.key`, `root-3.key` | Nowhere. Offline media only. |
+
+## Change the root later \{#rotate\}
+
+A change makes a new root file, signed by two of the root keys. Use it to add or drop a policy or catalog key, or to replace a root key.
+
+```
+ctrlz root rotate --root root.json --key FILE --key FILE [--policy-pub FILE]... [--catalog-pub FILE]... [--replace-root OLD_ID=NEW_PUB]... --out root-N.json
+```
+
+- `--policy-pub` and `--catalog-pub` give the complete list the new root will name for that role. Repeat the keys you keep as well as a new one. A role with no flag keeps its old list.
+- Give each signing `--key` once. A key that is a root key of neither the old nor the new root is refused.
+- To replace two root keys you also need the private key of one successor, because the new root has to verify by its own rule too.
+- The command checks its result the way a node would, before it writes the file.
+
+Install the file on the panel server:
+
+```
+sudo ctrlz root install [--yes] FILE
+```
+
+It checks the file against the installed root, refuses a root that lacks this server's `policy_key` or `catalog_key`, prints what each grant gains and loses, and asks `[y/N]`. `--yes` skips the question. Then it writes the files and restarts the hub, the worker and the admin so they read the new root. Exit code 4 means the files are written and the services were not restarted: restart them before you go on. Exit code 32 means you answered no.
+
+Rotating the policy key uses this command in the middle. See [Rotating keys](/docs/tech/key-rotation).
+
+## Sign a bundle \{#sign-manifest\}
+
+```
+ctrlz root sign-manifest --root root.json --key FILE [--key FILE]... --out FILE UNSIGNED
+```
+
+This signs the unsigned manifest of a bundle with the root keys, and checks the result against the root before it writes the file.
+
+## One extra key \{#keygen\}
+
+```
+ctrlz root keygen --out FILE
+```
+
+This makes one new key, with its public half in `FILE.pub`. Use it for a replacement root key.
