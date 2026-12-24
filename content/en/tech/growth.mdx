@@ -1,0 +1,60 @@
+# Growth path \{#growth\}
+
+Ctrl Z starts as Compose on one server. It is meant to grow in three stages without a rewrite of the database schema or its roles. This page says what moves at each stage, which settings move it, and what is proven and what is not. The source is the `docs/growth-path.md` file of the repository. The release does not carry it.
+
+## The three stages \{#stages\}
+
+| Stage | Layout | Why the schema allows it |
+|---|---|---|
+| 1 | Compose on one server, profile `small` or `standard` | This is the present state. |
+| 2 | Postgres and ClickHouse on a server of their own, with a streaming replica of Postgres | `api` and `admin` keep no state of their own, and each role has its own login and password. |
+| 3 | Sharded analytics and more than one `hub` | `tenant_id` leads the sorting key of every ClickHouse table, and nodes read one log by `seq` and are bound to no instance of the hub. |
+
+The primary key of every tenant table leads with `tenant_id` in every stage, so a later split by tenant needs no change of keys either.
+
+## Stage 1: one server \{#stage-1\}
+
+Nothing moves. The profile is chosen by `CTRLZ_PROFILE` and sets the memory of each container and the connection numbers. Postgres and ClickHouse are reached by name over a network that has no route out, with `CTRLZ_DB_SSLMODE` at `disable`.
+
+## Stage 2: the databases on another server \{#stage-2\}
+
+Postgres and ClickHouse leave the Compose host, and Postgres gets a streaming replica. The services stay where they are and are given the new addresses.
+
+| Setting | Use |
+|---|---|
+| `CTRLZ_DB_HOST`, `CTRLZ_DB_PORT`, `CTRLZ_DB_NAME` | Where Postgres is. |
+| `CTRLZ_DB_SSLMODE` | `verify-full` for a database on another host. |
+| `PGSSLROOTCERT` | The authority that signed the server's certificate. |
+| `CTRLZ_CH_ADDR` | Where ClickHouse is, for `api`, `hub`, `worker` and the analytics migration. |
+
+Know these before you plan it:
+
+- Everything that writes or takes a lock stays on the primary: the migrator, the compiler, the leases and the hub.
+- No service reads from the replica today. It is a standby for failover, backups and read-only reports.
+- Two tables do not exist on the replica, `domain_tests` and `filter_preview_results`. They are unlogged on purpose, so a standby cannot read them.
+- A second `api` doubles the connection need of its role, and a second `hub` adds 16 connections. Raise the role limits and the Postgres limit together.
+- A replica needs a replication login and `max_connections` at least that of the primary.
+
+What is proven: a test runs a primary and a replica over TLS with `verify-full`, and shows that a tenant reads only its own rows on both.
+
+What is not built: TLS to ClickHouse. Until a setting for it is added, a ClickHouse on another server must be reached over a network that only the panel can use, or a password and every tenant's queries cross the link in the clear. There is also no Compose file for the whole stage, and nothing proves the ClickHouse half or the whole layout on real hosts.
+
+## Stage 3: shards and more than one hub \{#stage-3\}
+
+### Analytics \{#analytics\}
+
+ClickHouse becomes several shards, and the rows of one tenant live on one shard. The tables change engine through a new migration, and `CTRLZ_CH_ADDR` becomes the address of a distributed entry point. A test confirms that `tenant_id` leads the sorting key of every table. No shard layout has been tested.
+
+### More than one hub \{#hubs\}
+
+A second `hub` runs on the same database. Both hold the same node CA, the same TLS key and the same policy key. Only the holder of the `hub-decider` lease signs heads. A node that moves from one hub to the other reads the log without a gap or a repeat. A test confirms this.
+
+Know these before you plan it:
+
+- Each hub has its own spool volume, with its own logs and its own `spool_key`. The batches a node left on hub A are written by hub A only, so do not remove it before its logs are drained. A node should stay on one hub.
+- The rollout state of a catalog update lives in the memory of each hub, so moving a node during a rollout is not neutral.
+- A node holds one hub address, taken from its install command. With two hubs that name must reach both. Nothing here balances them.
+
+The settings are `CTRLZ_HUB_HOST`, `CTRLZ_HUB_LISTEN`, `CTRLZ_HUB_SPOOL_DIR`, `CTRLZ_SPOOL_KEY_FILE` and `CTRLZ_DB_MAX_CONNS`.
+
+What is not proven: the node connection of two hubs, the reconnect of a node, the analytics log of two hubs and a catalog rollout across two hubs.
