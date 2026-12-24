@@ -1,0 +1,71 @@
+# Certificates \{#certificates\}
+
+The [Certificates page](/certificates) of the admin app shows which certificate serves which names, and lets you issue, test, upload, revoke and retire. This page says what its parts mean.
+
+## The four cards \{#cards\}
+
+| Card | What it is |
+|---|---|
+| Zone certificate | One certificate for the zone, its wildcard and the verify wildcard. The nodes serve it. |
+| Previous zone | The zone that is ending. Its certificate serves until the transition is over. |
+| Panel host | The certificate of the address of the panel. One issued by the panel names the address of the claim page too (`verify.` before your domain), which claim links open. |
+| Admin host | The certificate of the address of the admin app. |
+
+A host that is outside the zone the nodes serve cannot be issued automatically until the settings for automatic issuing are done. Upload a certificate for it meanwhile.
+
+## The states \{#states\}
+
+| State | Meaning |
+|---|---|
+| Valid | A valid certificate is served. |
+| Renewing | An order is in progress. The certificate in use serves meanwhile. |
+| Waiting for a node | A name-server node has not answered the challenge, so the authority was not asked. It is tried again in an hour. |
+| Failing | The last order failed. A new try starts on its own after six hours. Issue does not wait. |
+| Being revoked | The authority has not answered the revocation yet. It is asked again every six hours. |
+| Revoked | Every certificate here was revoked. The host works with its private CA until a new certificate is issued. |
+| Expired | The certificate has ended. The host works with its private CA. Devices that installed the zone CA keep working. |
+| Private CA | No public certificate covers the host. It works with its private CA. |
+
+## What you can do \{#actions\}
+
+- Issue orders a certificate. It can be blocked, and the page says why: automatic issuing is off, the account at the authority is not ready (accept its terms), an order for the same names is open, or the CAA records of the host were not seen in the last day.
+- Test with staging does the same against the authority's staging service.
+- Upload takes a certificate chain and its private key as PEM. The chain starts with the host's certificate and goes up to a public root. The server checks that the chain is public, that it covers the names the card needs, that the key belongs to the certificate, and that it is not about to expire.
+- Revoke asks the authority to revoke an issued certificate. It cannot be undone. The reasons are Replaced, No longer needed and The key was stolen. For an uploaded certificate no authority is asked: revoke it at the one that issued it, then retire the row here.
+- Retire stops serving a row. It does not revoke the certificate. Another valid certificate takes over, or the host goes back to its private CA.
+
+If a node was stolen, revoke the node first, because a new key is sealed to every node that is active at that moment. The steps are in the [node runbook](/runbook).
+
+## Automatic issuing \{#automatic\}
+
+The panel can issue the zone certificate and renew it by itself. Nothing is asked of a certificate authority until you turn this on.
+
+1. On the Certificates page open "Automatic issuing settings", turn on "Automatic issuing and renewal" and choose the authority.
+2. The page then shows a link to the terms of the authority. Read them and press "Accept the terms". The panel accepts no terms by itself.
+3. The account is made, and the first order follows within a minute. Every name-server node has to answer the authority's check. If a node does not, the order waits and is tried again in an hour.
+
+A certificate is renewed when half of its lifetime is over, or earlier if the authority asks for it.
+
+The panel host and the admin host are outside the zone, so each has its own switch under "Panel and admin hosts" in the same settings, and its own records at your DNS provider: the CAA records, then, once the panel has seen them, the CNAME. The certificate of the panel names the claim page's host as well, so add both kinds of record for the panel's address and for `verify.` before your domain. The panel offers the switch only when both carry the CAA records.
+
+On a server that renews with the script `ctrlz-acme-renew`, turn on both switches together. The script keeps one certificate for the three hosts and renews none of them once any one of them has moved to another certificate, so a host left to it would run out.
+
+After the first certificate issued for the zone, run `domain-apply.sh` once on the server, as [Change the domain](/docs/tech/change-the-domain) shows. Until then the setup page keeps its manual check.
+
+## The private CAs \{#private-ca\}
+
+The node CA, the zone CA and the block page root and intermediate are listed on the [Domain page](/domain). They cannot be changed there or on the Certificates page.
+
+## ACME accounts \{#acme\}
+
+The accounts that the panel holds at an authority are listed at the server console. The list shows no key and no EAB secret. The tool `ctrlz-admin` is in the admin container, and this host script runs it there:
+
+```
+sudo sh /opt/ctrlz/current/scripts/host-compose.sh admin acme [--json]
+```
+
+An EAB key id shows only as `has_eab`.
+
+## After an upload \{#after-upload\}
+
+A certificate you upload, or a renewed one, is meant to reach the web server when the apply step runs. That step is not yet available on a server installed from a release, so such a certificate is stored and not served. See [Change the domain](/docs/tech/change-the-domain).
