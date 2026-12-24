@@ -436,7 +436,7 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
     "GET /catalog/services": () => ok({categories: CATEGORIES, services: state.catalogServices}),
     "GET /catalog/timezones": () => ok({zones: TIMEZONES}),
     "GET /endpoint-types": () => ok({types: ENDPOINT_TYPES}),
-    "GET /account/limits": () => ok({max_profiles: 5, max_endpoints: 10, max_clients_per_endpoint: 1000, max_authorized_ips: 50, max_api_tokens: 10, max_rules_per_request: 10_000, max_rules_per_profile: 10_000, max_wildcards_per_profile: 1000, max_realtime_sessions: 5, max_publishes_per_hour: 10, max_ip_claims: 20, ...state.limits}),
+    "GET /account/limits": () => ok({max_profiles: 5, max_endpoints: 10, max_clients_per_endpoint: 1000, max_authorized_ips: 50, max_api_tokens: 10, max_rules_per_request: 10_000, max_rules_per_profile: 10_000, max_wildcards_per_profile: 1000, max_realtime_sessions: 5, max_publishes_per_hour: 10, max_ip_claims: 20, max_log_rows_per_day: 60_000_000, ...state.limits}),
 
     // ---- profiles ----
     "GET /profiles": () => ok({items: state.profiles.map((p) => ({...p, counts: counts(p.id, p)}))}),

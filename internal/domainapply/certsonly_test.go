@@ -11,17 +11,18 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // The certificates-only run of p6-ops 5.6: what the daily timer does for hosts that are already applied.
 
 func (w *world) certsOnly(src *fakeSource) (bool, error) {
-	return CertsOnly(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: w.webPEM, Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &bytes.Buffer{}})
+	return CertsOnly(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: secret.NewBytes(w.webPEM), Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &bytes.Buffer{}})
 }
 
 func (w *world) certsCommit(src *fakeSource) error {
-	return CertsCommit(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: w.webPEM, Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &bytes.Buffer{}})
+	return CertsCommit(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: secret.NewBytes(w.webPEM), Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &bytes.Buffer{}})
 }
 
 func (w *world) certsRestore() error {

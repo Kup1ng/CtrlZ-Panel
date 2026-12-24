@@ -115,13 +115,17 @@ func (s *String) UnmarshalText(b []byte) error {
 // token. It follows the same rules, on purpose, so that no call site has to
 // remember which of the two it is holding.
 //
-// Like String it keeps the content behind a pointer, so fmt's reflection over
-// an unexported field prints an address and not the bytes. A []byte inline
-// would print as a list of numbers on %v and as hex on %x.
+// The content sits behind two pointers, and one is not enough. fmt prints an
+// unexported field by reflection, where no method of its type is called, and for
+// a verb a pointer does not take (%s, %q, %c, %t, %f and more) it prints what
+// the pointer points at, when that is a slice, an array, a struct or a map: a
+// *[]byte in a private field of another struct printed its bytes. A pointer to a
+// pointer prints as an address under every verb. A String needs only one
+// pointer, because fmt does not follow a pointer to a string.
 //
 // The zero value is the empty secret.
 type Bytes struct {
-	p *[]byte
+	p **[]byte
 }
 
 // NewBytes copies b into a Bytes. It copies so that the caller can wipe its own
@@ -133,7 +137,17 @@ func NewBytes(b []byte) Bytes {
 	}
 	c := make([]byte, len(b))
 	copy(c, b)
-	return Bytes{p: &c}
+	pc := &c
+	return Bytes{p: &pc}
+}
+
+// TakeBytes is NewBytes for a buffer that only held the secret on its way here: it copies b and then zeroes it, so the plain
+// bytes live in one place and the Wipe of the result is the wipe of the secret. NewBytes alone would leave b behind, out of reach of
+// that Wipe.
+func TakeBytes(b []byte) Bytes {
+	s := NewBytes(b)
+	clear(b)
+	return s
 }
 
 // BytesFromFile reads a binary secret, such as a key file, exactly as it is on
@@ -144,9 +158,7 @@ func BytesFromFile(path string) (Bytes, error) {
 	if err != nil {
 		return Bytes{}, fmt.Errorf("secret: read %s: %w", path, pathErrOnly(err))
 	}
-	s := NewBytes(b)
-	clear(b)
-	return s, nil
+	return TakeBytes(b), nil
 }
 
 // Reveal returns the bytes themselves, not a copy. Read them, do not keep the
@@ -157,7 +169,7 @@ func (b Bytes) Reveal() []byte {
 	if b.p == nil {
 		return nil
 	}
-	return *b.p
+	return **b.p
 }
 
 // Len is the length of the content. A length is not a secret here: the
@@ -166,7 +178,7 @@ func (b Bytes) Len() int {
 	if b.p == nil {
 		return 0
 	}
-	return len(*b.p)
+	return len(**b.p)
 }
 
 // IsZero reports whether the secret is empty.
@@ -183,7 +195,7 @@ func (b Bytes) Equal(o Bytes) bool {
 // retired.
 func (b Bytes) Wipe() {
 	if b.p != nil {
-		clear(*b.p)
+		clear(**b.p)
 	}
 }
 

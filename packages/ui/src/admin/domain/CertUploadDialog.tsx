@@ -1,8 +1,8 @@
 "use client";
 
-import {domainKeys, useUploadCertificate} from "@ctrlz/api-client/admin/hooks/domain.ts";
+import {domainKeys, useDomain, useUploadCertificate} from "@ctrlz/api-client/admin/hooks/domain.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Alert, toast} from "@heroui/react";
+import {Alert, Checkbox, toast} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
 import {useRef, useState} from "react";
@@ -13,6 +13,8 @@ import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {EditorActions} from "../../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
+import {ServedList} from "../certificates/WebHost.tsx";
+import {servedHostsOf} from "../certificates/webParts.ts";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {keepFocus} from "../shared/restoreFocus.ts";
 import {useAdminForm} from "../shared/useAdminForm.ts";
@@ -28,32 +30,41 @@ import {PemField} from "./PemField.tsx";
 // and in the one request, and nowhere else: the mutation is reset when the call has ended, so the query cache's mutation record holds no
 // copy of the body, and the dialog unmounts on close, which drops the state. A failed upload keeps what was typed so that it can be fixed
 // and sent again; a successful one empties it.
+//
+// For the panel and admin hosts the dialog also says which certificate is served now and why, and offers to serve the uploaded one as the
+// owner's choice (p6-ops 5.11), which a renewal never replaces.
 
-export function CertUploadDialog({open, onClose}: {open: boolean; onClose: () => void}) {
+export function CertUploadDialog({open, onClose, initialKind}: {open: boolean; onClose: () => void; /** The card the upload was opened from. */ initialKind?: UploadKind}) {
   const t = useTranslations("nodes");
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   return (
     <DialogFrame isOpen={open} onClose={onClose} isLocked={busy} isDirty={dirty} title={t("domain.certs.upload.title")} className="sm:max-w-[560px]">
-      {open ? <Form onClose={onClose} onBusy={setBusy} onDirty={setDirty} /> : null}
+      {open ? <Form initialKind={initialKind} onClose={onClose} onBusy={setBusy} onDirty={setDirty} /> : null}
     </DialogFrame>
   );
 }
 
-function Form({onClose, onBusy, onDirty}: {onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void}) {
+function Form({initialKind, onClose, onBusy, onDirty}: {initialKind: UploadKind | undefined; onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("nodes");
+  const ops = useTranslations("ops");
+  const domain = useDomain();
   const format = useAppFormat();
   const upload = useUploadCertificate();
   const queryClient = useQueryClient();
   const {send, pending} = useCheckedWrite();
   const form = useAdminForm();
-  const [kind, setKind] = useState<UploadKind | null>(null);
+  const [kind, setKind] = useState<UploadKind | null>(initialKind ?? null);
+  const [serve, setServe] = useState(true);
   const [chain, setChain] = useState("");
   const [key, setKey] = useState("");
   const [lost, setLost] = useState(false);
   const busy = useRef(false);
   // The pasted chain and key are work that is gone with the dialog (the key is wiped on purpose), so Escape, the backdrop and the close button ask first.
-  useReportDirty(kind !== null || chain.trim() !== "" || key.trim() !== "", onDirty);
+  useReportDirty(kind !== (initialKind ?? null) || chain.trim() !== "" || key.trim() !== "", onDirty);
+
+  const webKind = kind === "panel" || kind === "admin" ? kind : null;
+  const views = webKind ? servedHostsOf(domain.data?.web_hosts, webKind) : [];
 
   const problem = (field: "chain" | "key", code: PemProblem | "unreadable" | "keyInChain") => form.setFieldError(field === "chain" ? "chain_pem" : "key_pem", t(`domain.certs.upload.problem.${code}`));
 
@@ -71,9 +82,12 @@ function Form({onClose, onBusy, onDirty}: {onClose: () => void; onBusy: (busy: b
     form.clear();
     let done = false;
     try {
-      const created = await send(() => upload.mutateAsync({kind, chain_pem: chain.trim(), key_pem: key.trim()}));
+      // A zone's certificate has no choice to make: the route refuses `serve` for it.
+      const created = await send(() => upload.mutateAsync({kind, chain_pem: chain.trim(), key_pem: key.trim(), ...(webKind ? {serve} : {})}));
       done = true;
-      toast.success(t("domain.certs.upload.done", {when: format.date(created.not_after)}));
+      toast.success(t(webKind && serve ? "domain.certs.upload.doneServe" : "domain.certs.upload.done", {when: format.date(created.not_after)}));
+      // An upload for the panel host alone leaves the claim page on another certificate, which the admin has to know.
+      if (created.claim_host_missing) toast.warning(t("domain.certs.upload.claimMissing"));
       // Nothing of the key outlives the call: the fields are emptied before the dialog closes, whatever the close does.
       setChain("");
       setKey("");
@@ -110,6 +124,25 @@ function Form({onClose, onBusy, onDirty}: {onClose: () => void; onBusy: (busy: b
         options={CERTIFICATE_KINDS.map((k) => ({id: k, textValue: t(`domain.certs.kinds.${k}`), label: t(`domain.certs.kinds.${k}`)}))}
       />
       {kind ? <p className="text-muted -mt-2 text-xs">{t(`domain.certs.upload.kindHint.${kind}`)}</p> : null}
+      {views.length > 0 ? (
+        <div className="bg-surface-secondary flex flex-col gap-2 rounded-(--radius-box) p-3" data-testid="upload-served">
+          <p className="text-sm font-medium">{ops("certs.web.servedTitle")}</p>
+          <ServedList views={views} />
+        </div>
+      ) : null}
+      {webKind ? (
+        <div className="flex flex-col gap-1">
+          <Checkbox name="serve" isSelected={serve} isDisabled={pending} onChange={setServe} data-testid="cert-serve-upload">
+            <Checkbox.Content>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              <span className="text-sm">{t("domain.certs.upload.serve")}</span>
+            </Checkbox.Content>
+          </Checkbox>
+          <p className="text-muted text-xs">{t(serve ? "domain.certs.upload.serveOn" : "domain.certs.upload.serveOff")}</p>
+        </div>
+      ) : null}
       <PemField
         name="pem_chain"
         label={t("domain.certs.upload.chain")}

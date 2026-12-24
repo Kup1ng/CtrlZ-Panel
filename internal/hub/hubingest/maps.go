@@ -23,6 +23,9 @@ type TenantInfo struct {
 	Status          string // active, suspended, deleting
 	RawRetentionDay int
 	AggMonths       int
+	// LogRowsPerDay is the effective ceiling of the account's log rows from one node in one UTC day, as LogRowCost counts them, and for
+	// rows past the split budget by the stored names where that is more (5.6). Zero keeps no log rows.
+	LogRowsPerDay uint32
 }
 
 // Floor is one row of analytics_read_floors: nothing before ClearedAt is to be stored. A zero Endpoint is the tenant-wide floor.

@@ -20,8 +20,10 @@ import (
 
 // Defines values for AnalyticsCoverageReasons.
 const (
+	AnalyticsCoverageReasonsCapped    AnalyticsCoverageReasons = "capped"
 	AnalyticsCoverageReasonsCleared   AnalyticsCoverageReasons = "cleared"
 	AnalyticsCoverageReasonsDelayed   AnalyticsCoverageReasons = "delayed"
+	AnalyticsCoverageReasonsDiskLow   AnalyticsCoverageReasons = "disk_low"
 	AnalyticsCoverageReasonsLevel     AnalyticsCoverageReasons = "level"
 	AnalyticsCoverageReasonsLost      AnalyticsCoverageReasons = "lost"
 	AnalyticsCoverageReasonsRawOnly   AnalyticsCoverageReasons = "raw_only"
@@ -32,9 +34,13 @@ const (
 // Valid indicates whether the value is a known member of the AnalyticsCoverageReasons enum.
 func (e AnalyticsCoverageReasons) Valid() bool {
 	switch e {
+	case AnalyticsCoverageReasonsCapped:
+		return true
 	case AnalyticsCoverageReasonsCleared:
 		return true
 	case AnalyticsCoverageReasonsDelayed:
+		return true
+	case AnalyticsCoverageReasonsDiskLow:
 		return true
 	case AnalyticsCoverageReasonsLevel:
 		return true
@@ -69,6 +75,24 @@ func (e AnalyticsRangeStep) Valid() bool {
 	case AnalyticsRangeStepN3h:
 		return true
 	case AnalyticsRangeStepN5m:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AnalyticsStatusLogRowsCutsReason.
+const (
+	Disk AnalyticsStatusLogRowsCutsReason = "disk"
+	Plan AnalyticsStatusLogRowsCutsReason = "plan"
+)
+
+// Valid indicates whether the value is a known member of the AnalyticsStatusLogRowsCutsReason enum.
+func (e AnalyticsStatusLogRowsCutsReason) Valid() bool {
+	switch e {
+	case Disk:
+		return true
+	case Plan:
 		return true
 	default:
 		return false
@@ -1780,6 +1804,7 @@ const (
 	MaxClientsPerEndpoint  PlanLimitKey = "max_clients_per_endpoint"
 	MaxEndpoints           PlanLimitKey = "max_endpoints"
 	MaxIpClaims            PlanLimitKey = "max_ip_claims"
+	MaxLogRowsPerDay       PlanLimitKey = "max_log_rows_per_day"
 	MaxProfiles            PlanLimitKey = "max_profiles"
 	MaxPublishesPerHour    PlanLimitKey = "max_publishes_per_hour"
 	MaxRealtimeSessions    PlanLimitKey = "max_realtime_sessions"
@@ -1800,6 +1825,8 @@ func (e PlanLimitKey) Valid() bool {
 	case MaxEndpoints:
 		return true
 	case MaxIpClaims:
+		return true
+	case MaxLogRowsPerDay:
 		return true
 	case MaxProfiles:
 		return true
@@ -3825,6 +3852,16 @@ type AnalyticsStatus struct {
 		Some int `json:"some"`
 	} `json:"levels"`
 
+	// LogRows The most query log rows kept for each node in one day, and the newest days, of the last 90, on which some rows were not kept (at most 70 entries).
+	LogRows *struct {
+		Cuts []struct {
+			// Day The Unix time the UTC day begins.
+			Day    int64                            `json:"day"`
+			Reason AnalyticsStatusLogRowsCutsReason `json:"reason"`
+		} `json:"cuts"`
+		Max int `json:"max"`
+	} `json:"log_rows,omitempty"`
+
 	// Maintenance A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed.
 	Maintenance *struct {
 		Text  string     `json:"text"`
@@ -3841,6 +3878,9 @@ type AnalyticsStatus struct {
 	} `json:"retention"`
 	State AnalyticsStatusState `json:"state"`
 }
+
+// AnalyticsStatusLogRowsCutsReason defines model for AnalyticsStatus.LogRows.Cuts.Reason.
+type AnalyticsStatusLogRowsCutsReason string
 
 // AnalyticsStatusState defines model for AnalyticsStatus.State.
 type AnalyticsStatusState string
@@ -5003,11 +5043,14 @@ type JobState string
 
 // Limits defines model for Limits.
 type Limits struct {
-	MaxApiTokens           int `json:"max_api_tokens"`
-	MaxAuthorizedIps       int `json:"max_authorized_ips"`
-	MaxClientsPerEndpoint  int `json:"max_clients_per_endpoint"`
-	MaxEndpoints           int `json:"max_endpoints"`
-	MaxIpClaims            int `json:"max_ip_claims"`
+	MaxApiTokens          int `json:"max_api_tokens"`
+	MaxAuthorizedIps      int `json:"max_authorized_ips"`
+	MaxClientsPerEndpoint int `json:"max_clients_per_endpoint"`
+	MaxEndpoints          int `json:"max_endpoints"`
+	MaxIpClaims           int `json:"max_ip_claims"`
+
+	// MaxLogRowsPerDay Query log rows kept for each node in one UTC day.
+	MaxLogRowsPerDay       int `json:"max_log_rows_per_day"`
 	MaxProfiles            int `json:"max_profiles"`
 	MaxPublishesPerHour    int `json:"max_publishes_per_hour"`
 	MaxRealtimeSessions    int `json:"max_realtime_sessions"`
@@ -5098,6 +5141,13 @@ type LoginTotpRequest struct {
 
 // Me defines model for Me.
 type Me struct {
+	// PhoneChange An administrator asked for another number for this account (p7-admin-ops 5.12). Present while it waits; every page shows it with a Cancel.
+	PhoneChange *struct {
+		// ApplyAfter When the number changes unless it is cancelled, on the server's clock.
+		ApplyAfter     time.Time `json:"apply_after"`
+		NewPhoneMasked string    `json:"new_phone_masked"`
+		RequestedAt    time.Time `json:"requested_at"`
+	} `json:"phone_change,omitempty"`
 	Security struct {
 		EnforceLiftAt         *time.Time `json:"enforce_lift_at,omitempty"`
 		EnforcePasskey        bool       `json:"enforce_passkey"`
@@ -5114,10 +5164,13 @@ type Me struct {
 		AccountCode string `json:"account_code"`
 
 		// Cleanup The two settings of the automatic cleanup. Null is off. The allowed days are 30, 60, 90, 180 and 365.
-		Cleanup       CleanupSettings    `json:"cleanup"`
-		HomeCountries []string           `json:"home_countries"`
-		Id            openapi_types.UUID `json:"id"`
-		Status        MeTenantStatus     `json:"status"`
+		Cleanup CleanupSettings `json:"cleanup"`
+
+		// DeleteUndoUntil The last moment an administrator could bring the account back if it were deleted now: 168 hours after this answer, on the server's clock. The delete dialog shows it.
+		DeleteUndoUntil time.Time          `json:"delete_undo_until"`
+		HomeCountries   []string           `json:"home_countries"`
+		Id              openapi_types.UUID `json:"id"`
+		Status          MeTenantStatus     `json:"status"`
 	} `json:"tenant"`
 	User struct {
 		HasPassword     bool               `json:"has_password"`
@@ -7138,6 +7191,9 @@ type ServerInterface interface {
 	// ChangePassword Set a new password
 	// (POST /account/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request, params ChangePasswordParams)
+	// CancelAdminPhoneChange Stop the change of your number that an administrator asked for (p7-admin-ops 5.12)
+	// (DELETE /account/phone/admin-change)
+	CancelAdminPhoneChange(w http.ResponseWriter, r *http.Request)
 	// StartPhoneChange Start a phone change; a code goes to both numbers
 	// (POST /account/phone/change)
 	StartPhoneChange(w http.ResponseWriter, r *http.Request)
@@ -7651,6 +7707,12 @@ func (_ Unimplemented) RenamePasskey(w http.ResponseWriter, r *http.Request, id 
 // ChangePassword Set a new password
 // (POST /account/password)
 func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request, params ChangePasswordParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelAdminPhoneChange Stop the change of your number that an administrator asked for (p7-admin-ops 5.12)
+// (DELETE /account/phone/admin-change)
+func (_ Unimplemented) CancelAdminPhoneChange(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8823,6 +8885,20 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelAdminPhoneChange operation middleware
+func (siw *ServerInterfaceWrapper) CancelAdminPhoneChange(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAdminPhoneChange(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14301,6 +14377,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/account/phone/change/{id}/confirm", wrapper.ConfirmPhoneChange)
 	})
 	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/account/phone/admin-change", wrapper.CancelAdminPhoneChange)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/account/totp/setup", wrapper.TotpSetup)
 	})
 	r.Group(func(r chi.Router) {
@@ -15194,6 +15273,42 @@ type ChangePassworddefaultJSONResponse struct {
 }
 
 func (response ChangePassworddefaultJSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelAdminPhoneChangeRequestObject struct {
+}
+
+type CancelAdminPhoneChangeResponseObject interface {
+	VisitCancelAdminPhoneChangeResponse(w http.ResponseWriter) error
+}
+
+type CancelAdminPhoneChange204Response struct {
+}
+
+func (response CancelAdminPhoneChange204Response) VisitCancelAdminPhoneChangeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type CancelAdminPhoneChangedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CancelAdminPhoneChangedefaultJSONResponse) VisitCancelAdminPhoneChangeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -21581,6 +21696,9 @@ type StrictServerInterface interface {
 	// ChangePassword Set a new password
 	// (POST /account/password)
 	ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error)
+	// CancelAdminPhoneChange Stop the change of your number that an administrator asked for (p7-admin-ops 5.12)
+	// (DELETE /account/phone/admin-change)
+	CancelAdminPhoneChange(ctx context.Context, request CancelAdminPhoneChangeRequestObject) (CancelAdminPhoneChangeResponseObject, error)
 	// StartPhoneChange Start a phone change; a code goes to both numbers
 	// (POST /account/phone/change)
 	StartPhoneChange(ctx context.Context, request StartPhoneChangeRequestObject) (StartPhoneChangeResponseObject, error)
@@ -22419,6 +22537,30 @@ func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ChangePasswordResponseObject); ok {
 		if err := validResponse.VisitChangePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelAdminPhoneChange operation middleware
+func (sh *strictHandler) CancelAdminPhoneChange(w http.ResponseWriter, r *http.Request) {
+	var request CancelAdminPhoneChangeRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelAdminPhoneChange(ctx, request.(CancelAdminPhoneChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelAdminPhoneChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelAdminPhoneChangeResponseObject); ok {
+		if err := validResponse.VisitCancelAdminPhoneChangeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -155,12 +155,18 @@ for (const {lang, dir} of LANGS) {
       });
     }
 
-    test("sms_available = false hides the SMS tab and the forgot link, and says so (T-099)", async ({page, context}) => {
+    test("sms_available = false: no SMS tab, no warning, no way in that needs a code, and Forgot Password stays (T-099, D167 item 16)", async ({page, context}) => {
       await openAnonymous(context, {}, {sms_available: false});
       await gotoForm(page, `/${lang}/login`);
-      await expect(page.getByText(T("login.smsDown"))).toBeVisible();
+      // The page it opens says whom to ask (no-gateway.spec.ts).
+      await expect(page.getByRole("link", {name: T("login.forgot")})).toBeVisible();
       await expect(page.getByRole("tab")).toHaveCount(0);
-      await expect(page.getByRole("link", {name: T("login.forgot")})).toHaveCount(0);
+      // The default mode is `invite`, and an invite is finished with a text message.
+      await expect(page.getByRole("link", {name: T("login.invite")})).toHaveCount(0);
+      // No warning: neither a box of the form (HeroUI's Alert has no role) nor an element that says itself an alert. Next's route announcer
+      // is one of those on every page and is not the form's.
+      await expect(formAlert(page)).toHaveCount(0);
+      await expect(page.locator("[role=alert]:not(#__next-route-announcer__)")).toHaveCount(0);
       await expect(field(page, "password")).toBeVisible();
     });
 

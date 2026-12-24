@@ -489,6 +489,10 @@ func (s *Server) ListSmsTemplates(ctx context.Context, _ gen.ListSmsTemplatesReq
 	if err != nil {
 		return nil, err
 	}
+	// The list is what is sent: the Persian row of each key, with its mappings (D167 item 16). The `en` rows stay stored and a PUT of
+	// one is still accepted and answered, but they are not listed, so the page asks for one mapping per key and an English mapping left
+	// from before is neither shown nor an error.
+	rows = slices.DeleteFunc(rows, func(r gen.SmsTemplateRow) bool { return r.Locale != sms.SendLocale })
 	return gen.ListSmsTemplates200JSONResponse(gen.SmsTemplateList{Items: rows}), nil
 }
 

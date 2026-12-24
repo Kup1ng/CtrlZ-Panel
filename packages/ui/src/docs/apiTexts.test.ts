@@ -64,9 +64,10 @@ describe("the Persian texts of the API reference", () => {
     }
     // Things the document does not list as members: a header the answer carries, a literal the description states, a name of a limit.
     for (const extra of ["X-Ctrlz-Truncated", ".ir", "root", "max_ddns_hosts", "max_endpoint_groups"]) names.add(extra);
-    // Values a description names and no member holds: a parameter of type string whose values are the registry ids. Each is allowed in the text of its
+    // Names a description gives and no listed member holds: a parameter of type string whose values are the registry ids, and the members of an inner
+    // object, since the document lists the members of a schema and not those of an object inside it. Each is allowed in the text of its
     // own operation alone, and only while that operation still names it between backticks, so a renamed generator fails here.
-    const stated: Record<string, string[]> = {getEndpointGenerator: ["linux-dot", "linux-doh"]};
+    const stated: Record<string, string[]> = {getEndpointGenerator: ["linux-dot", "linux-doh"], getAnalyticsStatus: ["max", "cuts", "plan", "disk"]};
     for (const [id, values] of Object.entries(stated)) {
       const op = api.operations.find((o) => o.id === id);
       const said = [op?.description, ...(op?.parameters ?? []).map((f) => f.description)].join(" ");

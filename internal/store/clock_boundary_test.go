@@ -409,7 +409,7 @@ func windowCases() []windowCase {
 			e.nearDB("tenants.deleted_at after tenant_begin_delete", at, 0)
 			_ = tx.Rollback(f.ctx)
 
-			// The purge waits a day of the database's clock: 23 hours is refused (CZ003), 25 hours is purged, whatever the application says.
+			// The purge waits the 168 hours of the database's clock: 167 hours is refused (CZ003), 169 is purged, whatever the application says.
 			deleting := func(ago string) []string {
 				return []string{
 					// Two statements: the trigger tenants_deleting_stamp stamps a status that moves into 'deleting' with now() and no sequence.
@@ -421,17 +421,118 @@ func windowCases() []windowCase {
 			}
 			purge := "SELECT ctrlz_fn.worker_purge_tenant('" + tenant + "')"
 			gone := "SELECT count(*)::text FROM ctrlz.tenants WHERE id = $1"
-			if _, code := call("ctrlz_worker", purge, gone, deleting("23 hours")...); code != "CZ003" {
-				e.t.Errorf("a purge 23 hours after the account began to end: SQLSTATE %q, want CZ003", code)
+			if _, code := call("ctrlz_worker", purge, gone, deleting("167 hours")...); code != "CZ003" {
+				e.t.Errorf("a purge 167 hours after the account began to end: SQLSTATE %q, want CZ003", code)
 			}
-			if n, code := call("ctrlz_worker", purge, gone, deleting("25 hours")...); code != "" || n != "0" {
-				e.t.Errorf("a purge 25 hours after the account began to end: %q rows left, SQLSTATE %q, want none and no error", n, code)
+			if n, code := call("ctrlz_worker", purge, gone, deleting("169 hours")...); code != "" || n != "0" {
+				e.t.Errorf("a purge 169 hours after the account began to end: %q rows left, SQLSTATE %q, want none and no error", n, code)
+			}
+		}},
+
+		// The change of a number (0212, p7-admin-ops 5.12) is stamped, waited for and swept on the database clock. The one application time it takes
+		// is read against users.enforce_lift_at alone: a skew of three hours either way moves neither the 72 hours, the day nor the 30 days, and a
+		// lift a minute ahead of the worker's clock still keeps the passkey review off while one a minute behind it does not.
+		{[]string{"admin_phone_changes.requested_at", "admin_phone_changes.apply_after", "admin_phone_changes.ended_at", "users.enforce_lift_at"}, func(e *windowEnv) {
+			f := e.f
+			admin, worker := f.db.Store(f.ctx, e.t, store.RoleAdmin), f.db.Store(f.ctx, e.t, store.RoleWorker)
+			e.exec("UPDATE ctrlz.webauthn_config SET rp_id = 'example.test'")
+			e.exec("UPDATE ctrlz.users SET enforce_passkey = true WHERE id = $1", f.A.User)
+			ask := func(phone string) (a store.AdminPhoneChangeAnswer) {
+				f.inTenant(e.t, admin, f.A.Tenant, func(tx store.Tx) {
+					var err error
+					if a, err = tx.AdminPhoneChangeRequest(f.A.User, phone); err != nil {
+						e.t.Fatal(err)
+					}
+				})
+				return a
+			}
+			apply := func(id uuid.UUID) (out string) {
+				f.inTenant(e.t, worker, f.A.Tenant, func(tx store.Tx) {
+					var err error
+					if out, err = tx.AdminPhoneChangeApply(id, e.app(0)); err != nil {
+						e.t.Fatal(err)
+					}
+				})
+				return out
+			}
+			review := func() (flagged bool) {
+				if err := e.super.QueryRow(f.ctx, "SELECT passkey_review_at IS NOT NULL FROM ctrlz.users WHERE id = $1", f.A.User).Scan(&flagged); err != nil {
+					e.t.Fatal(err)
+				}
+				return flagged
+			}
+			// due moves the waiting change to "in" from now on the database clock, keeping the 72 hours the row's check holds.
+			due := func(id uuid.UUID, in string) {
+				e.exec("UPDATE ctrlz.admin_phone_changes SET requested_at = pg_catalog.now() - interval '73 hours', apply_after = pg_catalog.now() + interval '"+in+"' WHERE id = $1", id)
+			}
+
+			first := ask("+989131118801")
+			if first.Outcome != "ok" {
+				e.t.Fatalf("a request: %q", first.Outcome)
+			}
+			id := first.Change.ID
+			e.nearDB("admin_phone_changes.requested_at", e.at("admin_phone_changes", "requested_at", "id = $1", id), 0)
+			e.nearDB("admin_phone_changes.apply_after", e.at("admin_phone_changes", "apply_after", "id = $1", id), 72*time.Hour)
+			due(id, "1 minute")
+			if out := apply(id); out != "not_due" {
+				e.t.Errorf("a change a minute short of its time: %q, want not_due", out)
+			}
+			due(id, "-1 minute")
+			e.exec("UPDATE ctrlz.users SET enforce_lift_at = $2 WHERE id = $1", f.A.User, e.app(time.Minute))
+			if out := apply(id); out != "applied" {
+				e.t.Fatalf("a change a minute past its time: %q, want applied", out)
+			}
+			e.nearDB("admin_phone_changes.ended_at", e.at("admin_phone_changes", "ended_at", "id = $1", id), 0)
+			if review() {
+				e.t.Error("the passkeys went to review while Enforce was in force for another minute of the application clock")
+			}
+
+			// The day after an applied change is the database's.
+			ended := func(ago string) {
+				e.exec("UPDATE ctrlz.admin_phone_changes SET ended_at = pg_catalog.now() - interval '"+ago+"' WHERE id = $1", id)
+			}
+			ended("23 hours")
+			if a := ask("+989131118802"); a.Outcome != "too_soon" {
+				e.t.Errorf("a request 23 hours after an applied change: %q, want too_soon", a.Outcome)
+			}
+			ended("25 hours")
+			second := ask("+989131118802")
+			if second.Outcome != "ok" {
+				e.t.Fatalf("a request 25 hours after an applied change: %q, want ok", second.Outcome)
+			}
+			due(second.Change.ID, "-1 minute")
+			e.exec("UPDATE ctrlz.users SET enforce_lift_at = $2 WHERE id = $1", f.A.User, e.app(-time.Minute))
+			if out := apply(second.Change.ID); out != "applied" {
+				e.t.Fatalf("the second change: %q, want applied", out)
+			}
+			if !review() {
+				e.t.Error("the passkeys did not go to review after Enforce was lifted a minute ago by the application clock")
+			}
+
+			// An ended change stays 30 days of the database clock, whatever time the sweep is handed.
+			sweep := func() {
+				f.inTenant(e.t, worker, f.A.Tenant, func(tx store.Tx) {
+					if _, err := tx.SweepTenantBatch(store.TenantSweepAdminPhone, 100, e.app(0)); err != nil {
+						e.t.Fatal(err)
+					}
+				})
+			}
+			const left = "SELECT count(*) FROM ctrlz.admin_phone_changes WHERE id = $1"
+			ended("29 days 23 hours")
+			sweep()
+			if n := f.count(e.t, left, id); n != 1 {
+				e.t.Error("a change that ended less than 30 days ago was swept")
+			}
+			ended("30 days 1 hour")
+			sweep()
+			if n := f.count(e.t, left, id); n != 0 {
+				e.t.Error("a change that ended more than 30 days ago was not swept")
 			}
 		}},
 
 		// user_resets.at and account_erasures.requested_at are stamped by the database and judged by it (P7 5.3 step 2: a reset of another kind inside
-		// a day; 5.5: an erasure of an administrator is undone inside a day). The application clock takes no part, so a skew of three hours either way
-		// changes neither the stamp nor the day: 23 hours is inside the window and 25 hours is outside it.
+		// a day; 5.11: a deletion is undone inside 168 hours of tenants.deleted_at). The application clock takes no part, so a skew of three hours
+		// either way changes neither the stamp nor the window: an hour short of it is inside and an hour past it is outside.
 		{[]string{"user_resets.at", "account_erasures.requested_at"}, func(e *windowEnv) {
 			f := e.f
 			tenant, user := f.A.Tenant.String(), f.A.User.String()
@@ -487,15 +588,16 @@ func windowCases() []windowCase {
 					// The seed's number to settle would refuse the move back to active (9.7).
 					"DELETE FROM ctrlz.restore_phones WHERE tenant_id = '" + tenant + "'",
 					"UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '" + tenant + "'",
+					"UPDATE ctrlz.tenants SET deleted_at = pg_catalog.now() - interval '" + ago + "' WHERE id = '" + tenant + "'",
 					"INSERT INTO ctrlz.account_erasures (tenant_id, requested_at, requested_by, keep_analytics) VALUES ('" + tenant + "', pg_catalog.now() - interval '" + ago + "', 'admin', true)",
 				}
 			}
 			undo := "SELECT ctrlz_fn.admin_undo_delete()"
-			if got, _ := as(deleting("23 hours"), undo, ""); got != "ok" {
-				e.t.Errorf("an undo of an erasure begun 23 hours ago: %q, want ok", got)
+			if got, _ := as(deleting("167 hours"), undo, ""); got != "ok" {
+				e.t.Errorf("an undo of a deletion 167 hours old: %q, want ok", got)
 			}
-			if got, _ := as(deleting("25 hours"), undo, ""); got != "not_undoable" {
-				e.t.Errorf("an undo of an erasure begun 25 hours ago: %q, want not_undoable", got)
+			if got, _ := as(deleting("169 hours"), undo, ""); got != "not_undoable" {
+				e.t.Errorf("an undo of a deletion 169 hours old: %q, want not_undoable", got)
 			}
 			got, stamped = as(nil, "SELECT ctrlz_fn.admin_begin_delete(true)", "SELECT (requested_at > pg_catalog.now() - interval '1 minute' AND requested_at <= pg_catalog.now())::text FROM ctrlz.account_erasures WHERE tenant_id = $1 AND undone_at IS NULL AND done_at IS NULL")
 			if got != "ok" || stamped != "true" {

@@ -107,6 +107,9 @@ func printRestoreSummary(e Env, st restore.State) {
 	}
 	todo = append(todo,
 		"settle each phone the restore listed under restore_phones with `ctrlz restore phone TENANT`",
+		// The web server's volume is not in a backup and no step of a restore runs domain-apply, so a new server serves Caddy's own
+		// authority until the hourly timer: an hour in which HSTS locks out a browser that knew the panel.
+		"on a new server the web server shows a certificate of its own until the hourly run: once the panel and admin names point here, `sudo sh /opt/ctrlz/current/scripts/domain-apply.sh --certs-only` serves the issued or uploaded one at once",
 		"the old data volume stays seven days: `ctrlz restore cleanup` removes it earlier",
 		"the nodes compile their state again; they serve their last image meanwhile")
 	fmt.Fprintln(e.Stdout, "what a person must do:")

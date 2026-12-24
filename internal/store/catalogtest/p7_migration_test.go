@@ -23,7 +23,7 @@ func TestP7StatusMoves(t *testing.T) {
 	a, b := h.A.Tenant.String(), h.B.Tenant.String()
 	// A tenant that is deleting from now (the trigger tenants_deleting_stamp stamps the clock), set by the superuser as a restore would.
 	deleting := []string{`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`}
-	old := append(append([]string{}, deleting...), `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days' WHERE id = '`+b+`'`)
+	old := append(append([]string{}, deleting...), `UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days' WHERE id = '`+b+`'`)
 	phones := fmt.Sprintf(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('%s', '%s', '+989129990001')`, b, h.B.User)
 	suspended := `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = '` + b + `'`
 	// The seed gives every tenant a row in restore_phones, which is what 'unsettled' means; a case that expects an activation settles B first.
@@ -91,7 +91,7 @@ func TestP7UserReset(t *testing.T) {
 		(SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = '%[2]s' AND kind = 'admin_totp_reset' AND severity = 'critical')::text || '/' ||
 		(SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = '%[2]s' AND action = 'admin.reset')::text || '/' ||
 		(SELECT count(*) FROM ctrlz.user_resets WHERE tenant_id = '%[2]s' AND user_id = '%[1]s' AND kind = 'totp')::text || '/' ||
-		(SELECT count(*) FROM ctrlz.alerts WHERE kind = 'user_reset_by_admin')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.alerts WHERE kind = 'user_reset_by_admin' AND params ->> 'tenant_id' = '%[2]s')::text || '/' ||
 		(SELECT n FROM ctrlz.admin_action_days WHERE kind = 'reset' AND day = (now() AT TIME ZONE 'UTC')::date)::text`, bu, b), totp)
 	wantVal(t, "a TOTP reset", got, code, "true/0/1/1/1/1/1", "")
 
@@ -211,6 +211,10 @@ func TestP7UserReset(t *testing.T) {
 	wantVal(t, "a re-issue after a totp reset for a user who never chose a password", got, code, "not_one_time", "")
 	got, code = h.p5Run("admin", &b, []string{oneTime, expired, gone, chose("20 hours")}, reissue)
 	wantVal(t, "a re-issue after a totp reset that the user's own password followed", got, code, "ok", "")
+	// Its alert names the account it acted on, as the reset's does above, so that the banner links to it (S46r4-3): B's, never A's.
+	got, code = h.p5Then("admin", &b, reissue, `SELECT string_agg(params ->> 'tenant_id', ',') FROM ctrlz.alerts WHERE kind = 'user_reset_by_admin'`,
+		oneTime, expired, `UPDATE ctrlz.users SET last_login_at = now() WHERE id = '`+bu+`'`)
+	wantVal(t, "the alert of a re-issue names the account", got, code, b, "")
 
 	// daily_limit: the 51st of the day, and the whole body is undone (the seed is still there).
 	full := `INSERT INTO ctrlz.admin_action_days (day, kind, n) VALUES ((now() AT TIME ZONE 'UTC')::date, 'reset', 50)`
@@ -257,10 +261,11 @@ func TestP7BeginAndUndoDelete(t *testing.T) {
 	got, code = h.p5Then("admin", &b, begin, `SELECT status FROM ctrlz.tenants WHERE id = '`+b+`'`, full)
 	wantVal(t, "the 21st deletion of a day (the account stays active)", got, code, "active", "")
 
-	// Undo: an erasure of an administrator under a day old goes back; a user's own, and an old one, do not.
+	// Undo: a deletion inside its seven days goes back, the administrator's and the user's own; an older one does not.
 	// The seed leaves B a row in restore_phones, which would refuse the activation (9.7): the arrange settles it.
 	deletingBy := func(by, ago string) []string {
 		return []string{`DELETE FROM ctrlz.restore_phones WHERE tenant_id = '` + b + `'`, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`,
+			`UPDATE ctrlz.tenants SET deleted_at = now() - interval '` + ago + `' WHERE id = '` + b + `'`,
 			`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at) VALUES ('` + b + `', '` + by + `', true, now() - interval '` + ago + `')`}
 	}
 	undo := `SELECT ctrlz_fn.admin_undo_delete()`
@@ -269,14 +274,16 @@ func TestP7BeginAndUndoDelete(t *testing.T) {
 		(SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = '%[1]s' AND action = 'account.undelete')::text FROM ctrlz.tenants WHERE id = '%[1]s'`, b), deletingBy("admin", "1 hour")...)
 	wantVal(t, "admin_undo_delete", got, code, "active/true/1/1", "")
 	got, code = h.p5Run("admin", &b, deletingBy("user", "1 hour"), undo)
-	wantVal(t, "undoing the user's own deletion", got, code, "not_undoable", "")
-	got, code = h.p5Run("admin", &b, deletingBy("admin", "30 hours"), undo)
-	wantVal(t, "undoing a deletion a day and more old", got, code, "not_undoable", "")
+	wantVal(t, "undoing the user's own deletion", got, code, "ok", "")
+	got, code = h.p5Run("admin", &b, deletingBy("admin", "144 hours"), undo)
+	wantVal(t, "undoing a deletion six days old", got, code, "ok", "")
+	got, code = h.p5Run("admin", &b, deletingBy("admin", "169 hours"), undo)
+	wantVal(t, "undoing a deletion past its seven days", got, code, "not_undoable", "")
 	got, code = h.p5Run("admin", &b, nil, undo)
 	wantVal(t, "undoing nothing", got, code, "not_undoable", "")
 
 	// The purge waits on an open erasure row.
-	ready := `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '` + b + `'`
+	ready := `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 7 WHERE id = '` + b + `'`
 	row := `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ('` + b + `', 'user', true)`
 	purge := `SELECT ctrlz_fn.worker_purge_tenant('` + b + `')`
 	got, code = h.p5Run("worker", nil, []string{ready}, purge)

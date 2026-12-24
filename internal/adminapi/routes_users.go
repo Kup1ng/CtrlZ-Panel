@@ -204,6 +204,8 @@ func (s *Server) ReissueOneTimePassword(ctx context.Context, req gen.ReissueOneT
 			return httpx.New(http.StatusConflict, httpx.CodeResetTooSoon)
 		case "daily_limit":
 			return httpx.New(http.StatusConflict, httpx.CodeResetDailyLimit)
+		case "sign_in_needed":
+			return httpx.New(http.StatusConflict, httpx.CodeUserSignInNeeded)
 		default:
 			return httpx.New(http.StatusConflict, httpx.CodePasswordNotOneTime)
 		}

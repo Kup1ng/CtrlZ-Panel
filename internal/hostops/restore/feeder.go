@@ -10,8 +10,6 @@ import (
 	"sort"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
@@ -40,7 +38,7 @@ type Feeder struct {
 	Repo       string
 	Dir        string // host path of the tmpfs: req/ and out/ below it
 	Lines      []catalog.Line
-	Identities []age.Identity
+	Identities seal.Identities
 	// Poll is the pause between looks at req/.
 	Poll time.Duration
 	// Owner is the user id the decrypted files are given to, the postgres user of the container, whose restore_command reads them. The

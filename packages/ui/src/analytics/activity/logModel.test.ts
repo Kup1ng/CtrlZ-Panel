@@ -13,6 +13,7 @@ import {
   isRuleName,
   isTestableType,
   logCustomProblem,
+  logCutNotice,
   logRangeDisabled,
   logUrlParams,
   mergeLive,
@@ -233,5 +234,36 @@ describe("Real-Time", () => {
     expect(second.map((r) => r.row_id)).toEqual(["3", "2", "1"]);
     expect(mergeLive(second, [], 2)).toBe(second);
     expect(mergeLive(second, [row({row_id: "4"})], 2).map((r) => r.row_id)).toEqual(["4", "3"]);
+  });
+});
+
+describe("the notice of a cut day", () => {
+  const DAY = 86_400;
+  const today = 20_000 * DAY;
+  const now = today + 10 * 3600;
+  const week = {from: now - 7 * DAY, to: now};
+  const rows = (...cuts: {day: number; reason: "plan" | "disk"}[]) => ({max: 60_000_000, cuts});
+
+  // Mutations: a notice without a cut; the newest day not chosen; a day outside the window named; Real-Time naming yesterday.
+  it("names the newest cut day the shown rows touch", () => {
+    expect(logCutNotice(rows(), week, now)).toBeNull();
+    expect(logCutNotice(rows({day: today - 2 * DAY, reason: "plan"}, {day: today - 3 * DAY, reason: "disk"}), week, now)).toEqual({kind: "plan", day: today - 2 * DAY, resumesAt: undefined});
+    expect(logCutNotice(rows({day: today - 10 * DAY, reason: "plan"}), week, now)).toBeNull();
+    expect(logCutNotice(rows({day: today - DAY, reason: "plan"}), "live", now)).toBeNull();
+    // A window that ends at midnight does not touch the day that starts there.
+    expect(logCutNotice(rows({day: today, reason: "plan"}), {from: today - DAY, to: today}, now)).toBeNull();
+    expect(logCutNotice(rows({day: today - DAY, reason: "disk"}), {from: today - 3600, to: now}, now)).toEqual({kind: "disk", day: today - DAY});
+  });
+
+  // Mutations: the time of the next midnight left out for today, given for a past day, or given for a cut of the disk.
+  it("says when the plan's limit starts over after a cut of today, and nothing for the disk", () => {
+    expect(logCutNotice(rows({day: today, reason: "disk"}, {day: today, reason: "plan"}), "live", now)).toEqual({kind: "plan", day: today, resumesAt: today + DAY});
+    expect(logCutNotice(rows({day: today, reason: "disk"}), "live", now)).toEqual({kind: "disk", day: today});
+  });
+
+  // Mutation: a plan of zero shown as silent, or a status that has not come yet shown as a plan of zero.
+  it("says that a plan of zero keeps no log, and nothing before the status is known", () => {
+    expect(logCutNotice({max: 0, cuts: []}, null, now)).toEqual({kind: "none"});
+    expect(logCutNotice(undefined, week, now)).toBeNull();
   });
 });

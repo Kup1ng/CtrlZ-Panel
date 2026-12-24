@@ -56,7 +56,7 @@ func TestPlaceRootPlacesAChainThatTheInstalledRootProves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := &SecretsSet{Entries: map[string][]byte{"trust/root.json": b2, "trust/roots/2.json": eb}}
+	set := &SecretsSet{Entries: entriesOf(map[string][]byte{"trust/root.json": b2, "trust/roots/2.json": eb})}
 	placed, note, err := placeRoot(dir, set)
 	if err != nil || !placed || !strings.Contains(note, "version 2") {
 		t.Fatalf("a proved chain: %v %q %v", placed, note, err)
@@ -78,7 +78,7 @@ func TestPlaceRootPlacesAChainThatTheInstalledRootProves(t *testing.T) {
 	_, fv2, fenv := rootChain(t)
 	fb2, _ := trust.EncodeRoot(fv2)
 	feb, _ := trust.EncodeEnvelope(fenv)
-	placed, note, err = placeRoot(dir2, &SecretsSet{Entries: map[string][]byte{"trust/root.json": fb2, "trust/roots/2.json": feb}})
+	placed, note, err = placeRoot(dir2, &SecretsSet{Entries: entriesOf(map[string][]byte{"trust/root.json": fb2, "trust/roots/2.json": feb})})
 	if err != nil || placed || !strings.Contains(note, "refused") {
 		t.Fatalf("a foreign chain: %v %q %v", placed, note, err)
 	}

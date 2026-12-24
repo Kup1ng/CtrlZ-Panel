@@ -724,8 +724,8 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	if !seqSet {
 		t.Fatal("the worker did not set purge_seq although no outbox row of the tenant is left")
 	}
-	// (b) is a wait of a day and of every active node; both are moved by the database and not waited for.
-	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days' WHERE id = $1`, gone.Tenant)
+	// (b) is a wait of the seven days of grace and of every active node; both are moved by the database and not waited for.
+	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days' WHERE id = $1`, gone.Tenant)
 	env.Exec(t, `UPDATE ctrlz.nodes SET applied_seq = (SELECT max(seq) FROM ctrlz.config_log) WHERE status = 'active'`)
 	// The gap of T314C-r1-2, made real: pgStore.TenantPurge runs the trace purge, then the purge of the tenant, and a login code or a ticket
 	// that a request writes for the account in between is stamped with its id and no foreign key removes it. The seeds above all exist

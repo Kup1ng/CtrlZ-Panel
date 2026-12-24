@@ -3,7 +3,25 @@ import {fileURLToPath} from "node:url";
 
 import {describe, expect, it} from "vitest";
 
-import {base32Decode, COMPOSE_FILES, composeArgs, describeRun, generatePassword, generatePhone, PROJECT, readContainerFile, readerImage, SMS_TEMPLATES, stepOf, totp} from "../../../scripts/e2e-seed.mjs";
+import {
+  base32Decode,
+  COMPOSE_FILES,
+  composeArgs,
+  describeRun,
+  DNS_ZONE,
+  fixtureArgs,
+  fixtureSql,
+  generatePassword,
+  generatePhone,
+  NODE_ADDRESSES,
+  PROJECT,
+  readContainerFile,
+  readerImage,
+  SMS_TEMPLATES,
+  stepOf,
+  totp,
+} from "../../../scripts/e2e-seed.mjs";
+import {STACK_DNS, STACK_ZONE} from "../../../packages/ui/src/testing/stack.ts";
 
 // The parts of scripts/e2e-seed.mjs that run without Docker. The rest of that script (the bootstrap
 // container, Caddy's CA, the HTTPS calls) has not been executed: it is listed in deferred_runs.
@@ -134,5 +152,34 @@ describe("the SMS templates of the seed", () => {
     const keys = [...go.matchAll(/^\s*Template\w+\s*=\s*"([a-z_]+)"/gm)].map((m) => m[1]!);
     expect(keys.length).toBeGreaterThanOrEqual(8);
     expect(SMS_TEMPLATES.map(([key]) => key).sort()).toEqual([...keys].sort());
+  });
+});
+
+// The pair and the zone are what makes a share link and the Resolvers values exist (internal/setup/view.go): without either the API answers
+// "not ready", and the specs that once skipped themselves on that now fail.
+describe("the location fixture of the seed", () => {
+  const base = readFileSync(fileURLToPath(new URL("../../../deploy/compose/dev-locations.sql", import.meta.url)), "utf8");
+
+  // Catches: a node id changed in the file and not in the seed, which leaves the UPDATE matching no row and the pair without an address.
+  it("gives an address to each node the file makes, primary first", () => {
+    const sql = fixtureSql(base);
+    expect(sql.startsWith(base.trimEnd())).toBe(true);
+    const pair = /INSERT INTO ctrlz\.node_pairs [^;]*?VALUES\s*\('[0-9a-f-]+', '([0-9a-f-]+)', '([0-9a-f-]+)'\)/.exec(base);
+    expect(pair?.slice(1, 3)).toEqual(NODE_ADDRESSES.map(([id]) => id));
+    for (const [id, ip] of NODE_ADDRESSES) expect(sql).toContain(`UPDATE ctrlz.nodes SET dns_advertised_ip = '${ip}' WHERE id = '${id}';`);
+  });
+  // Catches: a psql that goes on after a failed statement, and one that waits for a terminal.
+  it("runs psql without a terminal and stops at the first error", () => {
+    const args = fixtureArgs({envFile: "e"});
+    expect(args.slice(0, 5)).toEqual(["compose", "-p", "ctrlz-e2e", "--env-file", "e"]);
+    expect(args).toContain("-T");
+    expect(args).toContain("ON_ERROR_STOP=1");
+    expect(args).not.toContain("-c");
+  });
+  // Catches: the specs asserting a zone or an address that the seed no longer sets.
+  it("is what the stack specs assert", () => {
+    expect(STACK_ZONE).toBe(DNS_ZONE);
+    expect([...STACK_DNS]).toEqual(NODE_ADDRESSES.map(([, ip]) => ip));
+    expect(DNS_ZONE).toMatch(/^dns\.[a-z0-9-]+\.test$/);
   });
 });

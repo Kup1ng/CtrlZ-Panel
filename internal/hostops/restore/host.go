@@ -18,6 +18,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // DefaultBackupScript is scripts/host-backup.sh of the release in use: every docker call of a restore is a verb of it, run by `sh`
@@ -49,11 +50,12 @@ func (p Psql) script() string {
 	return DefaultBackupScript
 }
 
-// RunScript implements facts.Scripter. An error carries the exit code only: psql's own text may hold a row of the facts.
+// RunScript implements facts.Scripter. An error carries the exit code and the mark the script stopped at (ScriptError), never psql's own
+// text, which may hold a row of the facts.
 func (p Psql) RunScript(ctx context.Context, script string) (string, error) {
 	out, err := hostops.RunStdinFacts(ctx, p.Run, strings.NewReader(script), "sh", p.script(), "psql")
 	if err != nil {
-		return "", fmt.Errorf("the database script failed (%d)", hostops.ExitCode(err))
+		return "", scriptError("database", out, err)
 	}
 	return string(out), nil
 }
@@ -100,11 +102,11 @@ type RealHost struct {
 	RehearsalScript, RehearsalDir string
 
 	// rpw are the passwords of this rehearsal's database roles, random for the run and wiped by SweepRehearsal.
-	rpw map[string][]byte
+	rpw map[string]secret.Bytes
 
 	// chpw are the six ClickHouse passwords of the rehearsal's own ClickHouse (check 7 on a machine with no panel, rehearsalch.go), random for the run and wiped by
 	// RehearsalCHStop and SweepRehearsal.
-	chpw map[string][]byte
+	chpw map[string]secret.Bytes
 
 	// ImageOf, when set, answers the image of a Compose service from the staged release's own release.yml in place of the verbs that ask Compose (images.go, J4-D1).
 	ImageOf ImageOfFunc

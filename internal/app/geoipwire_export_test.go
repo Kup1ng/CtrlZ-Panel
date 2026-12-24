@@ -11,6 +11,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/geoipimport"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/importer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
@@ -26,7 +27,7 @@ func WireGeoIPForTest(ucfg *updates.Config, cat *importer.Catalog, dir string, r
 // WireCatalogGeoipForTest exposes wireCatalog on a configuration with no database, so a test can see what the worker registers for a set of
 // directories. It says whether the geoip class was given its engine link.
 func WireCatalogGeoipForTest(ucfg *updates.Config, cfg Config) (geoip bool, err error) {
-	_, seam, err := wireCatalog(ucfg, cfg, nil, nil, nil, "")
+	_, seam, err := wireCatalog(ucfg, cfg, nil, nil, nil, secret.String{})
 	return seam != nil, err
 }
 

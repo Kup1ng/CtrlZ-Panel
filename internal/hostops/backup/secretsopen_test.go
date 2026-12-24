@@ -3,7 +3,11 @@ package backup
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -131,10 +135,10 @@ func TestSecretsObjectOpensAndKeepsEmptyEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer set.Wipe()
-	if set.Release != "1.2.0" || string(set.Entries["secrets/pg_super"]) != markerValue {
+	if set.Release != "1.2.0" || string(set.Entries["secrets/pg_super"].Reveal()) != markerValue {
 		t.Fatalf("release %q entries %d", set.Release, len(set.Entries))
 	}
-	if b, ok := set.Entries["secrets/spool_key_prev"]; !ok || len(b) != 0 {
+	if b, ok := set.Entries["secrets/spool_key_prev"]; !ok || b.Len() != 0 {
 		t.Fatal("the empty file is not an empty entry")
 	}
 	if _, ok := set.Entries["RELEASE"]; ok {
@@ -177,7 +181,7 @@ func TestWipingBufferBoundsAndWipes(t *testing.T) {
 	if _, err := w.Write([]byte(strings.Repeat("a", 3000))); err != nil {
 		t.Fatal(err)
 	}
-	first := w.buf[:cap(w.buf)]
+	first := w.bytes()[:cap(w.bytes())]
 	if _, err := w.Write([]byte(strings.Repeat("b", 3000))); err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +193,51 @@ func TestWipingBufferBoundsAndWipes(t *testing.T) {
 	if _, err := w.Write([]byte(strings.Repeat("c", 5000))); err == nil {
 		t.Fatal("a write past the limit was accepted")
 	}
-	held := w.buf
+	held := w.bytes()
 	w.wipe()
 	for _, b := range held {
 		if b != 0 {
 			t.Fatal("wipe left bytes")
+		}
+	}
+}
+
+// The buffer holds the whole decrypted set, so no way of printing it may show a byte of it.
+//
+// Mutation: the buffer holding its slice as a plain []byte field again, or behind one pointer (%s then prints the text, %v the numbers).
+func TestWipingBufferDoesNotPrintWhatItHolds(t *testing.T) {
+	const canary = "CANARY-wiping-buffer-do-not-print"
+	w := &wipingBuffer{limit: 1 << 16}
+	// Two writes, the second past the first array, so what is judged is a buffer that has grown.
+	for _, part := range []string{canary, strings.Repeat(canary, 200)} {
+		if _, err := w.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := []byte(canary)
+	forms := []string{canary, hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)), strings.Trim(fmt.Sprint(b[:8]), "[]"), "0x43, 0x41, 0x4e"}
+	clean := func(sink, got string) {
+		t.Helper()
+		for _, f := range forms {
+			if strings.Contains(got, f) {
+				t.Errorf("%s printed the content of the buffer", sink)
+				return
+			}
+		}
+	}
+	for name, v := range map[string]any{"buffer": w, "value": *w, "held": struct{ w wipingBuffer }{*w}, "held pointer": struct{ w *wipingBuffer }{w}} {
+		for c := 'a'; c <= 'z'; c++ {
+			for _, verb := range []string{"%" + string(c), "%" + string(c-'a'+'A'), "%+" + string(c), "%#" + string(c)} {
+				clean(verb+" of the "+name, fmt.Sprintf(verb, v))
+			}
+		}
+		var j, x bytes.Buffer
+		slog.New(slog.NewJSONHandler(&j, nil)).Info("x", "v", v)
+		slog.New(slog.NewTextHandler(&x, nil)).Info("x", "v", v)
+		clean("slog json of the "+name, j.String())
+		clean("slog text of the "+name, x.String())
+		if out, err := json.Marshal(v); err == nil {
+			clean("json of the "+name, string(out))
 		}
 	}
 }
@@ -229,7 +273,7 @@ func TestAnchorKeepsAForgedSecretsLineOut(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer set.Wipe()
-		return string(set.Entries["secrets/pg_admin_password"]), rep.Chain.Ignored, line
+		return string(set.Entries["secrets/pg_admin_password"].Reveal()), rep.Chain.Ignored, line
 	}
 	if got, _, _ := read(nil); got != "forged" {
 		t.Fatalf("without the anchor the newest set holds %q", got)

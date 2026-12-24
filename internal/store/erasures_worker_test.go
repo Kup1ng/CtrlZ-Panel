@@ -112,7 +112,7 @@ func TestErasureStampsReachOneTenantAndOnlyOnce(t *testing.T) {
 	}
 }
 
-// An open erasure past 40 days is listed, one that is done or undone or younger is not, and the sweep removes only the ended rows older than
+// An open erasure past 47 days is listed, one that is done or undone or younger is not, and the sweep removes only the ended rows older than
 // its cutoff: an open one stays however old it is.
 func TestErasuresOverdueAndSweep(t *testing.T) {
 	f := newFixture(t)
@@ -130,8 +130,8 @@ func TestErasuresOverdueAndSweep(t *testing.T) {
 		}
 		return id
 	}
-	late := row("41 days", "", "")
-	row("39 days", "", "")         // young
+	late := row("48 days", "", "")
+	row("46 days", "", "")         // young
 	row("100 days", "50 days", "") // done
 	row("100 days", "", "50 days") // undone
 	var got []uuid.UUID
@@ -184,7 +184,12 @@ func TestAnAlertedErasureLeavesTheOverdueListForGood(t *testing.T) {
 	}
 	var late uuid.UUID
 	if err := f.db.Scan(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at)
-		VALUES (uuidv7(), 'user', true, now() - interval '41 days') RETURNING id`, nil, &late); err != nil {
+		VALUES (uuidv7(), 'user', true, now() - interval '48 days') RETURNING id`, nil, &late); err != nil {
+		t.Fatal(err)
+	}
+	// 46 days is inside the bound: seven days of grace and then the time the analytics may take to leave the disk (catches: 40 days left).
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at)
+		VALUES (uuidv7(), 'user', true, now() - interval '46 days')`); err != nil {
 		t.Fatal(err)
 	}
 	list := func() (got []uuid.UUID) {
@@ -305,6 +310,18 @@ func TestAccountPurgeOpensOncePerEndingAndAgainAfterTheSweep(t *testing.T) {
 	open(f.A.Tenant)
 	if rows(f.A.Tenant) != 2 {
 		t.Fatalf("a purge of an earlier ending stood in for this one: %d rows, want 2", rows(f.A.Tenant))
+	}
+	// An account brought back after the worker read its list gets no purge (catches: the condition on 'deleting' removed from the insert,
+	// which would erase the analytics of an account that is active again).
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges WHERE tenant_id = $1`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET status = 'active', deleted_at = NULL WHERE id = $1`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	open(f.A.Tenant)
+	if rows(f.A.Tenant) != 0 || rows(f.B.Tenant) != 1 {
+		t.Fatalf("after A was brought back: A has %d purge rows (want 0), B has %d (want 1)", rows(f.A.Tenant), rows(f.B.Tenant))
 	}
 }
 

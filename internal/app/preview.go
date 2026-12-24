@@ -20,7 +20,7 @@ const previewDeadline = 60 * time.Second
 // worker's own store, and the catalogue tables of the importer's tree. Nothing is dialled here: ClickHouse down at start stops
 // nothing, and the first preview ends analytics_unavailable (3.4).
 func newPreview(cfg Config, st *store.Store, log *slog.Logger) (batchjobs.PreviewRunner, error) {
-	conn, err := analytics.Connect(analytics.ConnConfig{Addr: cfg.CHAddr, User: "ctrlz_preview", Password: cfg.CHPreviewPassword.Reveal()})
+	conn, err := analytics.Connect(analytics.ConnConfig{Addr: cfg.CHAddr, User: "ctrlz_preview", Password: cfg.CHPreviewPassword})
 	if err != nil {
 		return nil, err
 	}

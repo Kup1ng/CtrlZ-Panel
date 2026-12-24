@@ -242,6 +242,8 @@ var stepUpIDs = map[string]bool{
 	"changePassword": true, "totpDisable": true, "regenerateRecoveryCodes": true, "passkeyFinish": true, "deletePasskey": true,
 	"createApiToken": true, "revealXrayConfig": true, "uploadCertificate": true, "reissueOneTimePassword": true,
 	"putDomainSettings": true, "putWebauthn": true, "approveNode": true, "revokeNode": true, "deleteTenant": true,
+	// P8 (p7-admin-ops 5.11 and 5.12): the move of an account to another number, and the taking back of a deletion.
+	"changeUserPhone": true, "undeleteTenant": true,
 }
 
 // TestTheEachTimeListIsD88s holds the marked operations of both documents equal to the owner's list: a route cannot ask for a

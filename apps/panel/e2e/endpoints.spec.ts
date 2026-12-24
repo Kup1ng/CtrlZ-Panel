@@ -112,6 +112,16 @@ for (const {lang, dir} of LANGS) {
 
       await page.goto(endpointPath(lang, ENDPOINT.laptop));
       await endpointActions(page).getByRole("button", {name: text("appleStale.aria", {name: "Laptop"})}).click();
+      // A red run says where the page was and what was open: the address is read inside the wait, not before it.
+      const dialog = page.getByRole("dialog");
+      await expect
+        .poll(async () => ({url: page.url(), dialogs: await dialog.allInnerTexts(), stale: await dialog.getByTestId("configure-apple-stale").isVisible()}))
+        .toEqual({url: expect.stringContaining("deviceDialog=configure"), dialogs: expect.anything(), stale: true});
+
+      // The bare address keeps its query on the way to Clients (next.config.ts). A redirect made in the browser dropped it, and with it a dialog
+      // that was pressed before that redirect had landed.
+      await page.goto(`${endpointPath(lang, ENDPOINT.laptop)}?deviceDialog=configure&deviceId=${ENDPOINT.laptop}`);
+      await expect(page).toHaveURL(new RegExp(`/endpoints/${ENDPOINT.laptop}/clients\\?deviceDialog=configure&deviceId=${ENDPOINT.laptop}$`));
       await expect(page.getByRole("dialog").getByTestId("configure-apple-stale")).toBeVisible();
 
       await page.goto(endpointPath(lang, ENDPOINT.home));

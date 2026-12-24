@@ -45,7 +45,7 @@ FROM ctrlz.plans, (VALUES ('Alpha plan', 'Alpha words'), ('Beta plan', 'Beta wor
 	b.mustLogin(B.Phone, pwB)
 
 	order := []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
-		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"}
 	read := func(c *client) (accountPlanDoc, string) {
 		t.Helper()
 		var doc accountPlanDoc
@@ -127,8 +127,9 @@ FROM ctrlz.plans, (VALUES ('Alpha plan', 'Alpha words'), ('Beta plan', 'Beta wor
 	if ka["max_profiles"].Used == nil || *ka["max_profiles"].Used != wantProfiles || ka["max_endpoints"].Used == nil || *ka["max_endpoints"].Used != wantEndpoints {
 		t.Fatalf("used: profiles %v endpoints %v, want %d and %d", ka["max_profiles"].Used, ka["max_endpoints"].Used, wantProfiles, wantEndpoints)
 	}
-	// A request is not stored and nothing enforces the publish limit, so neither has a count; Real-Time counts the process's open streams.
-	for _, k := range []string{"max_rules_per_request", "max_publishes_per_hour"} {
+	// A request is not stored, nothing enforces the publish limit and the hub counts log rows for each node, so none of the three has a
+	// count; Real-Time counts the process's open streams.
+	for _, k := range []string{"max_rules_per_request", "max_publishes_per_hour", "max_log_rows_per_day"} {
 		if ka[k].Used != nil {
 			t.Errorf("%s has a count", k)
 		}
@@ -258,7 +259,7 @@ func TestAccountPlanUsedIsEachLimitsOwnCount(t *testing.T) {
 }
 
 // TestAccountPlanOwnLimitAboveThePlanForEveryLimit is T-336 for the one property the below-the-plan and zero cases cannot tell apart: an own value
-// ABOVE the plan's decides, for each of the eleven limits. A and B sit on two copies of the default plan, so B's number is A's plan's number; A gets
+// ABOVE the plan's decides, for each of the twelve limits. A and B sit on two copies of the default plan, so B's number is A's plan's number; A gets
 // an own value of the plan's plus one, one limit at a time (so a crossed column shows too), and GET /account/plan answers for A that limit with the
 // own value and the custom mark, every other limit on the plan's number and not custom, and for B everything on the plan's number, not custom.
 //
@@ -272,14 +273,14 @@ func TestAccountPlanOwnLimitAboveThePlanForEveryLimit(t *testing.T) {
 	f.planFor(B.Tenant, "Beta plan", nil)
 
 	order := []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
-		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
-	// The column's CHECK maximum (0003 and 0139; max_rules_per_profile since 0070 and 0074): an own value above the plan has to fit under it too.
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"}
+	// The column's CHECK maximum (0003, 0139 and 0215; max_rules_per_profile since 0070 and 0074): an own value above the plan has to fit under it too.
 	maxima := map[string]int{"max_profiles": 1000, "max_endpoints": 10000, "max_clients_per_endpoint": 10000, "max_authorized_ips": 800,
 		"max_api_tokens": 100, "max_rules_per_request": 10000, "max_rules_per_profile": 10000, "max_wildcards_per_profile": 10000,
-		"max_realtime_sessions": 20, "max_publishes_per_hour": 3600, "max_ip_claims": 256}
+		"max_realtime_sessions": 20, "max_publishes_per_hour": 3600, "max_ip_claims": 256, "max_log_rows_per_day": 500_000_000}
 	planOf := map[string]int{}
 	for _, key := range order {
-		// The columns are the eleven above, never input.
+		// The columns are the twelve above, never input.
 		v := f.count(`SELECT ` + key + ` FROM ctrlz.plans WHERE name = 'Alpha plan'`)
 		if v+1 > maxima[key] {
 			// The plan already sits at the maximum: lower it on both copies, so plan+1 is the largest own value the column takes.

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// T-336 and T-563 over all eleven limits (p7-admin-ops 7.1 to 7.3). The tests of the plan and caps routes move two of the limits; a route that
+// T-336 and T-563 over all twelve limits (p7-admin-ops 7.1 to 7.3; the log ceiling of P5 5.6). The tests of the plan and caps routes move two of the limits; a route that
 // dropped, swapped or truncated a ninth column would pass them. Here every limit is written at its maximum and at zero, read back from the
 // plan, from the user's page and from the audit row, and refused one above its maximum, for a plan and for a user's own row, with a second
 // tenant that must see none of it.
@@ -15,10 +15,10 @@ import (
 // elevenMaxima is the table of 7.3 (D31), in the order the pages show the limits.
 func elevenMaxima() ([]string, map[string]int) {
 	keys := []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
-		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"}
 	max := map[string]int{"max_profiles": 1000, "max_endpoints": 10000, "max_clients_per_endpoint": 10000, "max_authorized_ips": 800, "max_api_tokens": 100,
 		"max_rules_per_request": 10000, "max_rules_per_profile": 10000, "max_wildcards_per_profile": 10000, "max_realtime_sessions": 20,
-		"max_publishes_per_hour": 3600, "max_ip_claims": 256}
+		"max_publishes_per_hour": 3600, "max_ip_claims": 256, "max_log_rows_per_day": 500_000_000}
 	return keys, max
 }
 
@@ -76,7 +76,7 @@ func TestElevenLimitsOfAPlanAndOfAUsersOwnRow(t *testing.T) {
 		t.Fatalf("%d refused plans were stored", n)
 	}
 
-	// A user's own row: every limit at the maximum is the user's limit, custom, in the support page; the audit row names all eleven.
+	// A user's own row: every limit at the maximum is the user's limit, custom, in the support page; the audit row names all of them.
 	type view struct {
 		HasOverrides bool `json:"has_overrides"`
 		Limits       []struct {
@@ -100,7 +100,7 @@ func TestElevenLimitsOfAPlanAndOfAUsersOwnRow(t *testing.T) {
 	var v view
 	b.put("/tenants/"+A.String()+"/entitlements", own(func(k string) any { return max[k] })).want(200, "").json(&v)
 	if !v.HasOverrides || len(v.Limits) != len(keys) {
-		t.Fatalf("after eleven overrides: %+v", v)
+		t.Fatalf("after overriding every limit: %+v", v)
 	}
 	for i, l := range v.Limits {
 		if l.Key != keys[i] || l.Limit != max[l.Key] || !l.Custom {
@@ -109,7 +109,7 @@ func TestElevenLimitsOfAPlanAndOfAUsersOwnRow(t *testing.T) {
 	}
 	names, _ := json.Marshal(keys)
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.caps_change' AND params->'fields' @> $1::jsonb`, string(names)); n != 1 {
-		t.Fatalf("%d caps audit rows name all eleven limits, want 1", n)
+		t.Fatalf("%d caps audit rows name every limit, want 1", n)
 	}
 	for _, k := range keys {
 		var held *int

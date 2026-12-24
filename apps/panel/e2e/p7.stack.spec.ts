@@ -158,6 +158,7 @@ const LIMITS = [
   "max_realtime_sessions",
   "max_publishes_per_hour",
   "max_ip_claims",
+  "max_log_rows_per_day",
 ] as const;
 
 async function setOwnLimit(api: APIRequestContext, made: MadeUser, key: (typeof LIMITS)[number], value: number) {

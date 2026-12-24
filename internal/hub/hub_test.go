@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -44,6 +45,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnet"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtoken"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
@@ -227,9 +229,12 @@ func newHarnessMod(t *testing.T, pre func(*fakeDB), mod func(*hub.Deps)) *harnes
 	stub := &ctrlStub{opened: make(chan struct{}, 8), logsOpen: make(chan struct{}, 8), logsEnded: make(chan error, 8)}
 	deps := hub.Deps{
 		Stores: hub.Stores{L3: db, Control: db, Telemetry: db, Enrollment: db},
-		Now:    clk.Now, NodeCAKeyPEM: pkcs8PEM(t, caKey), NodeCAPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		HubKeyPEM: pkcs8PEM(t, newKey(t)), ZoneKeyPEM: pkcs8PEM(t, newKey(t)), HubHost: "localhost,127.0.0.1",
+		Now:    clk.Now, NodeCAKeyPEM: secret.NewBytes(pkcs8PEM(t, caKey)), NodeCAPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		HubKeyPEM: secret.NewBytes(pkcs8PEM(t, newKey(t))), ZoneKeyPEM: secret.NewBytes(pkcs8PEM(t, newKey(t))), HubHost: "localhost,127.0.0.1",
 		PublicDir: pub, BundlesDir: dir, TrustDir: dir, Next: stub,
+		// The wire tests that run the whole hub give their nodes public addresses, which belong to somebody else: no probe of theirs
+		// may leave the machine.
+		ProbeDial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("test: no network") },
 	}
 	if mod != nil {
 		mod(&deps)

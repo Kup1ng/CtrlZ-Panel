@@ -44,6 +44,7 @@ export const LIMIT_KEYS = [
   "max_realtime_sessions",
   "max_publishes_per_hour",
   "max_ip_claims",
+  "max_log_rows_per_day",
 ] as const;
 
 const BASE_LIMITS = {
@@ -58,6 +59,7 @@ const BASE_LIMITS = {
   max_realtime_sessions: 3,
   max_publishes_per_hour: 120,
   max_ip_claims: 8,
+  max_log_rows_per_day: 60_000_000,
 };
 
 export function planFixture(over: Partial<Plan> = {}): Plan {
@@ -88,7 +90,7 @@ export function plusPlanFixture(over: Partial<Plan> = {}): Plan {
   });
 }
 
-/** `used` of each limit for a tenant with a few of everything; `max_rules_per_request` has none (7.4). `custom` is the override of a limit: the limit of a view is the effective one, so it is that value and not the plan's. */
+/** `used` of each limit for a tenant with a few of everything; `max_rules_per_request` and the log ceiling have none (7.4). `custom` is the override of a limit: the limit of a view is the effective one, so it is that value and not the plan's. */
 function usageFor(plan: Plan, over: Partial<Record<(typeof LIMIT_KEYS)[number], number>>, custom: Partial<Record<(typeof LIMIT_KEYS)[number], number>>): TenantView["limits"] {
   const used: Record<(typeof LIMIT_KEYS)[number], number | undefined> = {
     max_profiles: 2,
@@ -102,6 +104,7 @@ function usageFor(plan: Plan, over: Partial<Record<(typeof LIMIT_KEYS)[number], 
     max_realtime_sessions: 0,
     max_publishes_per_hour: 6,
     max_ip_claims: 1,
+    max_log_rows_per_day: undefined,
   };
   return LIMIT_KEYS.map((key) => {
     const u = over[key] ?? used[key];
@@ -134,6 +137,7 @@ export function tenantFixture(over: Partial<TenantView> = {}): TenantView {
     locked_profiles: [{id: "00000000-0000-4000-8000-0000000a3001", name: "Kids", kind: "kids", locked_at: "2026-12-01T10:00:00Z"}],
     open_feedback: 1,
     events: [{id: "00000000-0000-4000-8000-0000000a4001", action: "tenant.suspend", reason: "support", at: "2026-11-20T10:00:00Z"}],
+    delete_undo_until: "2026-12-19T10:00:00Z",
     ...over,
   };
 }
@@ -230,6 +234,7 @@ export function accountPlanFixture(over: Partial<AccountPlan> = {}): AccountPlan
       {key: "max_realtime_sessions", limit: 3, custom: false, used: 0},
       {key: "max_publishes_per_hour", limit: 120, custom: false},
       {key: "max_ip_claims", limit: 8, custom: false, used: 1},
+      {key: "max_log_rows_per_day", limit: 60_000_000, custom: false},
     ],
     ...over,
   };

@@ -133,8 +133,10 @@ func (s *Server) tenantView(tx store.Tx) (gen.TenantView, error) {
 	}
 
 	v := gen.TenantView{
+		// The page's acts are addressed by these two, so the answer names the account it is of.
+		TenantId: core.TenantID, UserId: core.UserID,
 		AdminHold: core.AdminHold, CreatedAt: core.CreatedAt.UTC(), LastLoginAt: utcPtr(core.LastLoginAt), Locale: gen.LocaleCode(core.Locale),
-		PhoneE164: core.Phone, PlanId: core.PlanID, PlanName: core.PlanName, Status: gen.TenantViewStatus(core.Status), OpenFeedback: feedback,
+		DeleteUndoUntil: core.DeleteUndoUntil.UTC(), PhoneE164: core.Phone, PlanId: core.PlanID, PlanName: core.PlanName, Status: gen.TenantViewStatus(core.Status), OpenFeedback: feedback,
 		Claims: []gen.AdminIpClaim{}, Endpoints: []gen.AdminEndpointRow{}, Events: []gen.TenantAdminEvent{}, LockedProfiles: []gen.LockedProfileRow{},
 		Limits: make([]gen.LimitUsage, 0, len(store.LimitKeys())),
 		Security: gen.TenantSecurityFacts{
@@ -147,7 +149,7 @@ func (s *Server) tenantView(tx store.Tx) (gen.TenantView, error) {
 		if o := limits.Overrides[i]; o != nil {
 			lu.Limit, lu.Custom, v.HasOverrides = *o, true, true
 		}
-		if n, ok := usage[key]; ok { // the three limits with nothing to count are absent from the usage
+		if n, ok := usage[key]; ok { // the limits with nothing to count are absent from the usage
 			lu.Used = &n
 		}
 		v.Limits = append(v.Limits, lu)
@@ -156,7 +158,7 @@ func (s *Server) tenantView(tx store.Tx) (gen.TenantView, error) {
 		MaxProfiles: limits.Overrides[0], MaxEndpoints: limits.Overrides[1], MaxClientsPerEndpoint: limits.Overrides[2],
 		MaxAuthorizedIps: limits.Overrides[3], MaxApiTokens: limits.Overrides[4], MaxRulesPerRequest: limits.Overrides[5],
 		MaxRulesPerProfile: limits.Overrides[6], MaxWildcardsPerProfile: limits.Overrides[7], MaxRealtimeSessions: limits.Overrides[8],
-		MaxPublishesPerHour: limits.Overrides[9], MaxIpClaims: limits.Overrides[10],
+		MaxPublishesPerHour: limits.Overrides[9], MaxIpClaims: limits.Overrides[10], MaxLogRowsPerDay: limits.Overrides[11],
 	}
 	for _, e := range eps {
 		v.Endpoints = append(v.Endpoints, endpointRow(e))
@@ -178,6 +180,12 @@ func (s *Server) tenantView(tx store.Tx) (gen.TenantView, error) {
 		}
 		v.Events = append(v.Events, ev)
 	}
+	// A change of number that waits (5.12): the page shows it with its date and Cancel, and turns the resets off.
+	if c, found, err := tx.AdminPhoneChangeOpen(core.UserID); err != nil {
+		return gen.TenantView{}, err
+	} else if found {
+		v.PhoneChange = ptr(phoneChangeView(c))
+	}
 	// The steps of an erasure are shown while the account is ending, whoever began it.
 	if core.Status == "deleting" {
 		if er, found, err := tx.AdminTenantErasure(); err != nil {
@@ -186,6 +194,12 @@ func (s *Server) tenantView(tx store.Tx) (gen.TenantView, error) {
 			v.Erasure = &gen.TenantErasureSteps{
 				AnalyticsMaskedAt: utcPtr(er.AnalyticsMaskedAt), DoneAt: utcPtr(er.DoneAt), KeepAnalytics: er.KeepAnalytics, NodesClearedAt: utcPtr(er.NodesClearedAt),
 				PurgedAt: utcPtr(er.PurgedAt), RequestedAt: er.RequestedAt.UTC(), RequestedBy: gen.TenantErasureStepsRequestedBy(er.RequestedBy), UndoUntil: utcPtr(er.UndoUntil),
+			}
+			if er.WasSuspended {
+				v.Erasure.ReturnsSuspended = ptr(true)
+			}
+			if er.HadSuspendedClaim {
+				v.Erasure.ClaimSuspensionsEnded = ptr(true)
 			}
 		}
 	}
@@ -439,6 +453,8 @@ func resetRefusal(r store.UserReset, now time.Time) error {
 		return httpx.New(http.StatusConflict, httpx.CodeUseForgotPassword)
 	case "nothing_to_reset":
 		return httpx.New(http.StatusConflict, httpx.CodeNothingToReset)
+	case "sign_in_needed":
+		return httpx.New(http.StatusConflict, httpx.CodeUserSignInNeeded)
 	}
 	// An outcome this code does not know is a deployment where the function moved ahead of the binary; refuse rather than guess.
 	return httpx.Unavailable()
@@ -573,13 +589,16 @@ func (s *Server) UndeleteTenant(ctx context.Context, req gen.UndeleteTenantReque
 	var view gen.TenantView
 	err = s.tenantTx(ctx, uuid.UUID(req.TenantId), func(tx store.Tx) error {
 		switch res, err := tx.AdminUndoDelete(); {
+		case errors.Is(err, store.ErrConstraint):
+			// The status trigger refused `active`: a restore left a number of this account unsettled, which :activate refuses the same way.
+			return httpx.New(http.StatusConflict, httpx.CodePhoneUnsettled)
 		case err != nil:
 			return err
 		case res == "ok":
 		case res == "not_found":
 			return httpx.NotFound()
 		case res == "not_undoable":
-			// A user's own deletion, one past its first day, or an account that is not ending: only 9.9 brings it back.
+			// Past its grace, an erasure that has begun, or an account that is not ending: only 9.9 brings it back.
 			return httpx.New(http.StatusConflict, httpx.CodeTenantState)
 		default:
 			return httpx.Unavailable()

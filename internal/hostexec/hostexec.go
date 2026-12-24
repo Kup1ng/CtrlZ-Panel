@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/upgradescript"
 )
 
 // maxOut is the most a program may write to standard output: `ip -j` on a host with a very long route table is the largest.
@@ -96,7 +97,7 @@ func (r Runner) RunStdinLimit(ctx context.Context, limit int, stdin io.Reader, n
 	cmd.WaitDelay = 5 * time.Second
 	if termVerb(name, args) {
 		// The verbs whose script waits for a docker client that it did not exec: the three that start a one-off admin container
-		// (p7-admin-ops 10.10.2 Signals) and `up`. exec.CommandContext would send SIGKILL to sh on a cancel (INT, TERM or HUP of the
+		// (p7-admin-ops 10.10.2 Signals), `up` and the migrate-analytics of host-upgrade.sh. exec.CommandContext would send SIGKILL to sh on a cancel (INT, TERM or HUP of the
 		// tool), and no trap would run: the container, the run directory and a password in it would stay, and the client of `up` would
 		// go on starting services after the host lock is gone. TERM lets the script's traps end what it started. The script is not
 		// given a process group of its own: under sudo in a terminal that would put it in a background group, where a read or a mode
@@ -132,8 +133,10 @@ func (r Runner) termDelay() time.Duration {
 	return defaultTermWaitDelay
 }
 
-// termVerb reports whether args are the script and one of the verbs that trap a TERM: admin-otp, admin-unlock, admin-sms and up.
-// admin-reap and every other verb keep the default kill. It is a switch so that no package-level table exists to be changed.
+// termVerb reports whether args are the script and one of the verbs that trap a TERM: admin-otp, admin-unlock, admin-sms, up and the
+// migrate-analytics of host-upgrade.sh, which a rollback bounds in time (a kill of sh would leave its container migrating beside the
+// hub). host-backup.sh's verb of that name execs its client and has no trap, so it is not one. admin-reap and every other verb keep the
+// default kill. It is a switch so that no package-level table exists to be changed.
 func termVerb(name string, args []string) bool {
 	if name != "sh" || len(args) < 2 {
 		return false
@@ -141,6 +144,8 @@ func termVerb(name string, args []string) bool {
 	switch args[1] {
 	case "admin-otp", "admin-unlock", "admin-sms", "up":
 		return true
+	case "migrate-analytics":
+		return filepath.Base(args[0]) == upgradescript.Name
 	}
 	return false
 }

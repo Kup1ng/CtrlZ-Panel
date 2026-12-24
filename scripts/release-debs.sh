@@ -8,7 +8,11 @@
 #       DIR/panel-debs     chrony and nftables with their closure (the panel host's debs/, next to the four Docker packages)
 #       DIR/node-debs      the five packages with their closure (ctrlz-bundle build --debs)
 #       DIR/unbound-debs   unbound, libunbound8 and dns-root-data (the `unbound` bundle), with packages.txt
-#       DIR/os-debs        the packages named by RELEASE_OS_PACKAGES (default tzdata), with packages.txt
+#       DIR/os-debs        every package of a clean 24.04 server image that was updated since 24.04, with what our bundles add
+#                          (release-os-debs.sh), with packages.txt and, for an update `os upgrade` cannot install, held.txt. The gather
+#                          fails on such a held update until RELEASE_OS_HELD_ACCEPTED names it (names separated by spaces, or `all`)
+#       Both containers stop unless every index of the archive arrived, and unless those of noble-updates and noble-security are
+#       dated within RELEASE_APT_MAX_AGE_DAYS days (14 when unset): an old, validly signed index would leave fixes out unseen.
 #   release-debs.sh docker    --out DIR --release-bin BIN --sources FILE --cache DIR
 #       the four Docker packages that sources.yaml pins, by `ctrlz-release fetch` (size and SHA-256 held to the pin), into DIR
 #   release-debs.sh repack    --from DIR --out DIR --revision N [--break]
@@ -16,8 +20,13 @@
 #       /usr/sbin/unbound exits 1, so the node must find that the resolver does not run and put the older set back (p6-ops 11.6).
 #       Lab only: nothing of a release uses it.
 #
-# The image is RELEASE_APT_IMAGE, `ubuntu:24.04@sha256:<digest>`; a tag without a digest is refused, because a tag moves. Both
-# downloads stop with exit 70, naming the row of tools/release/announced.tsv, until the orchestrator has written the day the owner
+# The image is RELEASE_APT_IMAGE, `ubuntu:24.04@sha256:<digest>`; a tag without a digest is refused, because a tag moves.
+#
+# The package list of the server image is the .manifest file Ubuntu publishes beside the cloud image: either RELEASE_OS_MANIFEST, a copy
+# already on disk, or RELEASE_OS_MANIFEST_URL with RELEASE_OS_MANIFEST_SHA256, fetched here and held to that hash. The container's own
+# list is not it: it lacks most of what a server runs. The list gives the names; its versions do not choose the set.
+#
+# Every download stops with exit 70, naming the row of tools/release/announced.tsv, until the orchestrator has written the day the owner
 # was told (fixed rule 4).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -77,21 +86,46 @@ run_in_image() {
 	fi
 }
 
+# server_manifest DEST: the package list of the clean server image, from the disk or from its dated release path, checked to be one.
+server_manifest() {
+	if [ -n "${RELEASE_OS_MANIFEST:-}" ]; then
+		cp "$RELEASE_OS_MANIFEST" "$1" || die "RELEASE_OS_MANIFEST cannot be read"
+	else
+		url=${RELEASE_OS_MANIFEST_URL:-}
+		want=${RELEASE_OS_MANIFEST_SHA256:-}
+		[ -n "$url" ] && [ -n "$want" ] || die "the os set needs the package list of the server image: set RELEASE_OS_MANIFEST, or RELEASE_OS_MANIFEST_URL and RELEASE_OS_MANIFEST_SHA256"
+		announced_require "$ANNOUNCED" server-manifest
+		curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 3 --retry 3 -o "$1" "$url"
+		[ "$(sha256sum "$1" | cut -d' ' -f1)" = "$want" ] || die "the package list does not have the SHA-256 of RELEASE_OS_MANIFEST_SHA256"
+	fi
+	# Two packages every server image has and a container list does not: a wrong or cut file would quietly make a set of a few packages.
+	for p in systemd openssh-server; do
+		grep -q "^$p$(printf '\t')" "$1" || die "the package list is not the one of an Ubuntu server image: it names no $p"
+	done
+}
+
 gather() {
 	announced_require "$ANNOUNCED" apt-image apt-debs
 	check_image
+	# The age limit of apt_index goes to each container as the first line of its script, not into its environment. Digits only, so the
+	# line can carry nothing else into a script that runs as root.
+	case ${RELEASE_APT_MAX_AGE_DAYS:-} in
+	*[!0-9]*) die "RELEASE_APT_MAX_AGE_DAYS is a number of days" ;;
+	esac
+	limit="RELEASE_APT_MAX_AGE_DAYS=${RELEASE_APT_MAX_AGE_DAYS:-}"
+	list=$(mktemp)
+	trap 'rm -f "$list"' EXIT
+	server_manifest "$list"
 	mkdir -p "$out"
 	out=$(cd "$out" && pwd)
+	cp "$list" "$out/os-manifest.txt"
 	docker pull "$image" >/dev/null
-	# The packages of os-debs follow the two ids as arguments of the inner script. The word split is the point: a list of names.
-	# shellcheck disable=SC2086
-	run_in_image ${RELEASE_OS_PACKAGES:-tzdata} <<'INNER'
+	{ echo "$limit"; cat "$HERE/release-apt-index.sh" -; } <<'INNER' | run_in_image
 set -eu
 uid=$1
 gid=$2
-shift 2
 cd /out
-apt-get update -qq
+apt_index release-debs
 # A second gather into the same --out must not keep the first one's files: after an archive update the set would hold two versions
 # of one package, `cp unbound_*.deb` would copy both, repack would name two files, and ctrlz-bundle would pack both.
 rm -rf panel-debs node-debs unbound-debs os-debs
@@ -103,6 +137,11 @@ fetch() {
 	mkdir -p "$d/partial"
 	apt-get install -y -qq --download-only --no-install-recommends -o APT::Sandbox::User=root -o Dir::Cache::archives="/out/$d" "$@" >/dev/null
 	rm -rf "$d/partial" "$d/lock"
+	# apt writes an epoch into the file name as %3a, which a node's layout check of a bundle refuses; dpkg reads the file, not its name.
+	for f in "$d"/*%3a*.deb; do
+		[ -f "$f" ] || continue
+		mv "$f" "$(printf '%s' "$f" | sed 's/%3a/./g')"
+	done
 }
 # list_set DIR: packages.txt of the set, one line per file: package, version, SHA-256 and file name, sorted. It is the record of what
 # went into the bundle (the .deb files are also in the signed manifest).
@@ -119,11 +158,11 @@ for p in unbound libunbound8 dns-root-data; do
 	cp node-debs/"$p"_*.deb unbound-debs/
 done
 list_set unbound-debs
-mkdir -p os-debs
-(cd os-debs && apt-get download -qq -o APT::Sandbox::User=root "$@")
-list_set os-debs
 chown -R "$uid:$gid" /out
 INNER
+	# The os set is chosen in a container of its own: the rule is long enough to be a file that a test runs on its own. Both containers
+	# start with apt_index of release-apt-index.sh: each has lists of its own, and each must hold every pocket.
+	{ echo "$limit"; cat "$HERE/release-apt-index.sh" "$HERE/release-os-debs.sh"; } | run_in_image /out "${RELEASE_OS_HELD_ACCEPTED:-}"
 }
 
 fetch_docker() {
@@ -132,7 +171,8 @@ fetch_docker() {
 	mkdir -p "$out" "$cache"
 	for n in docker-ce docker-ce-cli containerd-io docker-compose-plugin; do
 		p=$("$bin" fetch --sources "$sources" --cache "$cache" "$n") || die "the fetch of $n failed"
-		cp "$p" "$out/"
+		# The cache names a file by its SHA-256. The builder and host-debs.sh read *.deb, so the copy gets a name that ends so.
+		cp "$p" "$out/$n.deb"
 	done
 }
 

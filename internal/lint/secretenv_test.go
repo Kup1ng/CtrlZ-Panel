@@ -396,6 +396,17 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`: "the search path of a host script that runs from a systemd unit, a list of directories",
 		`export LC_ALL=C`: "the locale of the host script, so that grep, sort and date read bytes the same way on every host; no credential",
 	},
+	// The host layer of the live panel, kept byte for byte (scripts/adoptlab/old-host): the lines are the server's own.
+	"scripts/adoptlab/old-host/fw-load": {
+		`CZFW_LOCKED=1 exec /usr/bin/flock -w 45 -E 75 -o "$LOCK" /usr/bin/timeout -k 5 30 "$0" "$@"`: "a mark that tells the second run of the loader that it holds the lock; no credential",
+	},
+	"scripts/adoptlab/old-host/ctrlz-firewall-check": {
+		`CZFW_LOCKED=1 /usr/bin/flock -w 45 -E 75 -o /run/ctrlz-firewall.lock /usr/bin/timeout -k 5 30 "$0" "$@"`: "the same mark for the second run of the drift check; no credential",
+		`helper() { CZFW_LOCKED=1 CZFW_LIVE=$LIVE CZFW_GOOD=$GOOD "$HELPER" "$@"; }`:                              "the lock mark and two file paths given to one run of the loader; no credential",
+	},
+	"scripts/adoptlab/old-host/README-firewall": {
+		`every nft and systemctl call has its own limit (10 to 20 s); the units have TimeoutStartSec=90. fw-tools.sh limits its calls the same way.`: "prose of the server's notes file, not a script; it has no extension, so it is read as one",
+	},
 	// The off-site pull's transport (package A5): rsync's `-e` is the remote shell command, not a container's environment. The line holds
 	// no credential: the key is a file path, passed to ssh with -i.
 	"internal/hostops/pull/pull.sh": {
@@ -438,9 +449,11 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export MSYS_NO_PATHCONV=1`:        "a Git Bash path-conversion switch",
 		`export NEXT_TELEMETRY_DISABLED=1`: "a switch that turns Next's telemetry off, which the run must not send",
 		`export NODE_OPTIONS`:              "the heap size of the build, exported under a name set a few lines above; a number",
-		`(cd "apps/$app" && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail`:        "a flag for the test run: start `next start` on its own port",
-		`(cd apps/admin && E2E_START_SERVER=1 pnpm exec playwright test) >"$admin_log" 2>&1 &`: "the same flag, for the admin when the two run side by side",
-		`(cd apps/panel && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail`:         "the same flag, for the panel when the two run side by side",
+		`(cd "apps/$app" && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail`: "a flag for the test run: start `next start` on its own port",
+		`(cd apps/admin && E2E_PART_REPORT="$3" E2E_START_SERVER=1 pnpm exec playwright test ${1:+--shard="$1"}) >"$admin_log" 2>&1 &`: "the same flag, for the admin when the two run side by side, and the file (or nothing) " +
+			"that the part reporter of Playwright writes its case ids to",
+		`(cd apps/panel && E2E_PART_REPORT="$2" E2E_START_SERVER=1 pnpm exec playwright test ${1:+--shard="$1"}) || soft_fail`: "the same two, for the panel when the two run side by side",
+		`(cd "apps/$1" && E2E_PART_REPORT="$2" pnpm exec playwright test --list ${3:+--shard="$3"}) >"$2.log" 2>&1 ||`:         "the file that the part reporter writes the listed case ids to; a list starts no server and no browser",
 		`(cd "apps/$app" && CTRLZ_VERIFY_ORIGIN="$origin" E2E_START_SERVER=1 pnpm exec playwright test headers.spec.ts --project=functional) || soft_fail`: "an origin list " +
 			"(one or two host patterns on a reserved name, from the loop above it) for the header spec of the web proxy; no credential",
 		`CTRLZ_WEB_DEPS_IMAGE="$deps_image" sh scripts/web-deps-stamp.sh`: "the name of a local image",
@@ -451,7 +464,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 			"--env-file: the substitution file of the e2e project",
 		`docker compose -p "$project" $files --env-file "$work/env" "$@"`:                                                                             "Compose's own --env-file: the substitution file of the e2e project",
 		`(cd apps/panel && E2E_CTRLZ_VERSION="$web_version" E2E_BASE_URL=https://panel.localhost pnpm exec playwright test --project=w1280-fa-light)`: "the version the image was built with, and the address the browser test opens",
-		`(cd "apps/$app" && E2E_CTRLZ_VERSION="$web_version" E2E_BASE_URL="https://$app.localhost" pnpm exec playwright test $projects)`:              "the version the image was built with, and the address the browser test opens",
+		`(cd "apps/$app" && E2E_CTRLZ_VERSION="$web_version" E2E_BASE_URL="https://$app.localhost" pnpm exec playwright test "$@")`:                   "the version the image was built with, and the address the browser test opens",
 		`(cd "apps/$app" && E2E_STALLED_POST=1 E2E_BASE_URL="https://$app.localhost" pnpm exec playwright test headers.spec.ts --project=functional -g "never finished")`: "two switches " +
 			"of one spec, and the address",
 		`(cd "apps/$app" && E2E_UPSTREAM_STOPPED=1 E2E_BASE_URL="https://$app.localhost" pnpm exec playwright test headers.spec.ts --project=functional -g "own 502 or 504")`: "two switches " +
@@ -497,6 +510,15 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`c=$(timeout 10 docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps -q admin)`: "Compose's own --env-file, as on the line below: the substitution " +
 			"file /etc/ctrlz/compose.env, which holds no secret and sets no container's environment; the hub-pin verb reads the admin container's id with it, under `timeout 10` (C3-W22R3-2)",
 		`compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "Compose's own --env-file, as in scripts/host-backup.sh: the substitution file /etc/ctrlz/compose.env, which holds no secret and sets no container's environment; the script is the host tool's embedded copy, run as root for one command",
+		`docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T --name "$cname" migrate-analytics </dev/null &`: "the same line as compose(), for the one call of the verb migrate-analytics that must be a child the script can name and end: " +
+			"Compose's own --env-file, which holds no secret and sets no container's environment",
+	},
+	// A line of the timer drop-in that the fixture writes by a heredoc: a setting of a systemd unit, not a command with an environment.
+	"scripts/adoptlab/old-layout.sh": {`OnCalendar=2099-01-01 00:00:00`: "a setting in the drop-in of ctrlz-acme-renew.timer, written by a heredoc; a date, no credential and no process"},
+	// The substitution file of a release install, as in host-compose.sh: hosts, ports, profile and the resolver lines, which holds no secret and
+	// sets no container's environment. domain-apply.sh runs as root, typed or from the hourly certificate unit.
+	"scripts/domain-apply.sh": {
+		`dc() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env of a release install",
 	},
 	"scripts/host-debs.sh": {
 		`export PATH`:                           "the search path of an offline package install the host tool starts as root, a list of directories",
@@ -508,7 +530,12 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	},
 	"scripts/web-deps-stamp.sh":    {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
 	"scripts/vmlab/lab-release.sh": {`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the three Go tools of the lab release, built on the test machine; no credential, and the subshell that holds them ends with the builds"},
-	"scripts/vmlab/lab-inputs.sh":  {`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the four Go tools built from the Node checkout (static linux/amd64, as the node ships them), set in a subshell that ends with the build; no credential"},
+	"scripts/vmlab/lab-inputs.sh": {
+		`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the four Go tools built from the Node checkout (static linux/amd64, as the node ships them), set in a subshell that ends with the build; no credential",
+		`export RELEASE_APT_IMAGE=${RELEASE_APT_IMAGE:-ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18}`: "the public image reference, by digest, that release-debs.sh runs apt in",
+		`export RELEASE_OS_HELD_ACCEPTED=${RELEASE_OS_HELD_ACCEPTED:-all}`:                                                                    "package names that release-debs.sh may leave out of the lab's os set; no credential",
+		`export RELEASE_OS_MANIFEST_URL=${VMLAB_IMAGE_URL%.img}.manifest`:                                                                     "the public address of the package list beside the cloud image, read by release-debs.sh",
+	},
 	"scripts/compose-net-test.sh": {
 		`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch",
 		`if [ -n "$envfile" ]; then docker compose -p "$project" -f "$file" --env-file "$envfile" "$@"`: "Compose's own --env-file: the " +
@@ -549,8 +576,9 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub catalog_key_pub web_intake_key"`: "the names of secrets no container may hold, not their values",
 		`export CTRLZ_COMPOSE_ENV="$(host_path "$envfile")"`:                                                    "the path of the environment file of the run",
 	},
-	"scripts/gen-secrets.sh":  {`MSYS_NO_PATHCONV=1 docker run --pull never --rm --network none --read-only --cap-drop ALL \`: "a Git Bash path-conversion switch for one docker run"},
-	"scripts/go-pin-check.sh": {`have=$(GOTOOLCHAIN=local go env GOVERSION)`: "asks the host compiler, not a downloaded one"},
+	"scripts/compose-host-dirs.sh": {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
+	"scripts/gen-secrets.sh":       {`MSYS_NO_PATHCONV=1 docker run --pull never --rm --network none --read-only --cap-drop ALL \`: "a Git Bash path-conversion switch for one docker run"},
+	"scripts/go-pin-check.sh":      {`have=$(GOTOOLCHAIN=local go env GOVERSION)`: "asks the host compiler, not a downloaded one"},
 	"scripts/image-smoke.sh": {
 		`export MSYS_NO_PATHCONV=1   # Git Bash on Windows rewrites /usr/... arguments otherwise`: "a Git Bash path-conversion switch",
 		`built=$(GOTOOLCHAIN=local go version "$native" 2>/dev/null | awk '{print $2}')`:          "asks the host compiler, not a downloaded one",

@@ -288,8 +288,9 @@ func (im *Importer) again(ctx context.Context, snap snapshot, rev *store.Catalog
 // file is offered again, which finds the rows done and repeats this step.
 func (im *Importer) publishResult(err error) (updates.Result, error) {
 	if errors.Is(err, updates.ErrPublishRefused) || errors.Is(err, updates.ErrNoCatalogKey) {
-		im.log.Warn("geoip publish refused", logattr.Enum("code", updates.CodeImportFailed))
-		return updates.Failed(updates.CodeImportFailed), nil
+		code := updates.PublishCode(err)
+		im.log.Warn("geoip publish refused", logattr.Enum("code", code))
+		return updates.Failed(code), nil
 	}
 	return updates.Result{}, err
 }

@@ -12,9 +12,10 @@
 #                                  that is mounted can differ while the image does not, and Compose does not see that
 #   bootstrap-repair RELEASE_DIR   migrations/postgres/bootstrap/repair.sh in the new postgres
 #   migrate RELEASE_DIR            `migrate` and then `migrate-analytics` as one-off containers, after the service's own container of
-#                                  migrate-analytics is removed
+#                                  migrate-analytics is removed. Exit 10 says it ended before migrate-analytics was started
 #   migrate-analytics RELEASE_DIR  `migrate-analytics` alone: the restore of a kept release (`restore full --release N`) runs it from here, since the scripts of a
-#                                  release older than this verb do not have it
+#                                  release older than this verb do not have it; a rollback over a migrate that did not end runs the failed release's.
+#                                  A HUP, INT or TERM removes its container and ends the client (exit 128 plus the signal's number)
 #   apps RELEASE_DIR               up -d --wait --remove-orphans for everything else but migrate-analytics, which migrate has run
 #   ready RELEASE_DIR              /readyz of api and of admin, asked from inside their containers by the binary's own healthcheck
 #   hub-pin RELEASE_DIR            prints hub_tls.spki, the pin the hub wrote on the hub_public volume (admin mounts it), read from the host side of
@@ -42,6 +43,25 @@ compose() { docker compose -f docker-compose.yml -f release.yml --env-file "$env
 # waits or retries holds the address, so the one-off below would be refused it, and ClickHouse has no lock against two migration runners.
 # A release whose ClickHouse migration keeps failing would then refuse the upgrade that carries the fix.
 drop_analytics() { compose rm -sf migrate-analytics; }
+
+# The verb migrate-analytics is ended by a TERM of the host tool: the bound of the retry a rollback makes, or a cancel. A client in the
+# foreground would go on after that, and its container, on the one address ClickHouse lets the migrator in from, would still drop and make
+# views while the older release's hub inserts. So the client runs in the background (dash runs a trap only once a foreground command has
+# ended) and the container has a name, by which the trap removes it: `compose run` without a terminal passes no signal on to the
+# container (host-compose.sh, run_oneoff).
+end_analytics() {
+  trap '' HUP INT TERM
+  # `$!` is the client when the signal came between its start and `child=$!`; with no client yet it is empty.
+  child=${child:-${!:-}}
+  docker rm -f "$cname" >/dev/null 2>&1 || :
+  if [ -n "$child" ]; then
+    kill -TERM "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
+    # The signal can come while the client's create or start is still on its way: the first removal then found nothing.
+    docker rm -f "$cname" >/dev/null 2>&1 || :
+  fi
+  exit "$1"
+}
 case "$verb" in
   stop-apps)
     compose stop hub worker admin api migrate-analytics
@@ -54,15 +74,28 @@ case "$verb" in
     ;;
   migrate)
     # Here and not only in stop-apps: a rollback runs the failed release's migrate before it stops anything.
-    drop_analytics
-    compose run --rm migrate
+    # Code 10 tells the host tool that ClickHouse was not touched, so a rollback has no statistics view to make again
+    # (upgradescript.ExitBeforeAnalytics). migrate-analytics itself ends with 0, 1 or a signal's code.
+    drop_analytics || exit 10
+    compose run --rm migrate || exit 10
     compose run --rm migrate-analytics
     ;;
   migrate-analytics)
     # --no-deps, as host-backup.sh's verb of the same name: Compose would otherwise start the Postgres `migrate` service this one depends on, which a restore
     # under --release must not do before its own steps (JOIN-R2-4).
+    cname="ctrlz-migrate-analytics-run-$$"
+    child=
+    trap 'end_analytics 129' HUP
+    trap 'end_analytics 130' INT
+    trap 'end_analytics 143' TERM
     drop_analytics
-    compose run --rm --no-deps migrate-analytics
+    docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T --name "$cname" migrate-analytics </dev/null &
+    child=$!
+    rc=0
+    wait "$child" || rc=$?
+    # A client that fails by itself can leave its container running (its connection to dockerd broke).
+    [ "$rc" -eq 0 ] || docker rm -f "$cname" >/dev/null 2>&1 || :
+    exit "$rc"
     ;;
   apps)
     # migrate-analytics is left out: the migrate verb has just run it as a one-off. It is a one-shot that no service waits for, and `up --wait`

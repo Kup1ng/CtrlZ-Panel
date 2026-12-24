@@ -81,8 +81,8 @@ for (const {lang, dir} of LANGS) {
     test("sms_available = false: the page is blocked with a notice to contact the admin", async ({page, context}) => {
       await openAnonymous(context, {}, {sms_available: false});
       await page.goto(`/${lang}/forgot-password`);
-      await expect(page.getByRole("heading", {level: 1})).toHaveText(T("forgot.unavailableTitle"));
-      await expect(page.getByText(T("forgot.unavailableText"))).toBeVisible();
+      await expect(page.getByRole("heading", {level: 1})).toHaveText(T("forgot.title"));
+      await expect(page.getByText(T("forgot.noSmsText"))).toBeVisible();
       await expect(page.locator("form")).toHaveCount(0);
     });
 

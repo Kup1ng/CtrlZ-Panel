@@ -74,7 +74,7 @@ const (
 type Request struct {
 	To       string // E.164
 	Template string
-	Locale   string
+	Locale   string        // what the reader asked in; checked, not sent by (SendLocale)
 	Value    secret.String // the code; empty for account_exists
 	// Gateway pins the send to one gateway, whatever its role or breaker. The
 	// test send of the SMS page uses it: its purpose is to prove one gateway works.
@@ -439,16 +439,14 @@ func (r *Router) try(ctx context.Context, gw Gateway, snap Snapshot, req Request
 	if gw.Sender == nil {
 		return gw.ProblemAttempt(), tried
 	}
-	tpl, found := snap.Templates[TemplateRef{gw.ID, req.Template, req.Locale}]
-	if !found {
-		// A locale with no mapping falls back to the other locale (9.4).
-		tpl, found = snap.Templates[TemplateRef{gw.ID, req.Template, OtherLocale(req.Locale)}]
-	}
+	// The Persian mapping only, with no fallback: an English template sent to someone because Persian was not mapped would be a message
+	// in the language the product does not send (D167 item 16).
+	tpl, found := snap.Templates[TemplateRef{gw.ID, req.Template, SendLocale}]
 	if !found {
 		a.Err = NewError(ParseProvider(gw.Provider), Config, CodeNoTemplate)
 		return a, tried
 	}
-	msg, err := Build(req.To, req.Template, req.Locale, tpl, req.Value)
+	msg, err := Build(req.To, req.Template, SendLocale, tpl, req.Value)
 	if err != nil {
 		code := CodeBadMessage
 		if errors.Is(err, ErrParamCount) {

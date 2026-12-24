@@ -10,6 +10,7 @@ import {useState} from "react";
 
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {Facts, NodeCard} from "../nodes/NodeCard.tsx";
+import {logDiskGB} from "../plans/planParts.ts";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {IntegerField} from "../shared/IntegerField.tsx";
 import {ReasonAction} from "../shared/ReasonAction.tsx";
@@ -115,6 +116,7 @@ type Draft = Record<PlanLimitKey, number | null | undefined>;
 
 function CapsEditor({view, onClose}: {view: TenantView; onClose: () => void}) {
   const t = useTranslations("p7");
+  const format = useAppFormat();
   const [draft, setDraft] = useState<Draft>({...view.entitlements});
   const [asking, setAsking] = useState(false);
   const set = useSetTenantEntitlements(view.tenant_id);
@@ -148,6 +150,11 @@ function CapsEditor({view, onClose}: {view: TenantView; onClose: () => void}) {
                 <IntegerField
                   name={key}
                   label={t("tenant.caps.value")}
+                  description={
+                    key === "max_log_rows_per_day"
+                      ? t("plans.editor.logRows", {max: format.number(PLAN_LIMIT_MAX[key]), week: format.number(logDiskGB(draft[key] ?? 0, 7)), month: format.number(logDiskGB(draft[key] ?? 0, 30))})
+                      : undefined
+                  }
                   value={draft[key] ?? undefined}
                   onChange={(value) => setDraft((d) => ({...d, [key]: value}))}
                   min={0}

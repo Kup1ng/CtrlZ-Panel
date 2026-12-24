@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // TestReplaceKeepsALiveKeyLineTheObjectLacks (C1R-SEC-r2-2, R2-8): `--secrets` over a live server must not destroy a newer key line. The object holds 1 and 2, the
@@ -14,7 +16,7 @@ func TestReplaceKeepsALiveKeyLineTheObjectLacks(t *testing.T) {
 	r := newSecretsRig(t)
 	wf(t, filepath.Join(r.cfg.Dir, "kek_sms_cred"), keyText("sms_cred", 1, 2, 3), 0o644)
 	set := fullSet()
-	set.Entries["secrets/kek_sms_cred"] = []byte(keyText("sms_cred", 1, 2))
+	set.Entries["secrets/kek_sms_cred"] = secret.NewBytes([]byte(keyText("sms_cred", 1, 2)))
 	r.setOpen(set, 9)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 		t.Fatal(err)
@@ -35,7 +37,7 @@ func TestReplaceTakesTheObjectsNewerLineAndKeepsTheServersOlderOne(t *testing.T)
 	r := newSecretsRig(t)
 	wf(t, filepath.Join(r.cfg.Dir, "kek_sms_cred"), keyText("sms_cred", 1, 2), 0o644)
 	set := fullSet()
-	set.Entries["secrets/kek_sms_cred"] = []byte(keyText("sms_cred", 2, 3))
+	set.Entries["secrets/kek_sms_cred"] = secret.NewBytes([]byte(keyText("sms_cred", 2, 3)))
 	r.setOpen(set, 9)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 		t.Fatal(err)
@@ -55,7 +57,7 @@ func TestReplaceRefusesAKeyNumberWithOtherBytes(t *testing.T) {
 	wf(t, filepath.Join(r.cfg.Dir, "kek_sms_cred"), live, 0o644)
 	other := "# ctrlz keyring domain=sms_cred\n" + keyLineText(1) + "\n2" + keyLineText(5)[1:] + "\n"
 	set := fullSet()
-	set.Entries["secrets/kek_sms_cred"] = []byte(other)
+	set.Entries["secrets/kek_sms_cred"] = secret.NewBytes([]byte(other))
 	r.setOpen(set, 9)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err == nil {
 		t.Fatal("a conflicting key line was merged")

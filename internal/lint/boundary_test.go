@@ -100,6 +100,8 @@ var p7ProseSchemas = map[string]bool{
 	"SuspendIpClaimsRequest": true, "AnalyticsStatus": true,
 	// CLAIMROUTE (T-336): the admin range request carries the same free note of a support action as the claim suspension beside it.
 	"AddIpRangeRequest": true,
+	// The note of a change of number (5.12) is the same free note of a support action.
+	"ChangeUserPhoneRequest": true,
 }
 
 // p7ProseField says the path is one of those fields. The last name decides, inside a schema of the set.

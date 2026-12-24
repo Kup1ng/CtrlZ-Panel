@@ -81,19 +81,40 @@ type (
 	CertificateRetire struct {
 		Certificate uuid.UUID `json:"-"`
 	}
+	// CertificateServe records that the owner chose an uploaded certificate to be served on the web hosts of its kind (p6-ops 5.11).
+	CertificateServe struct {
+		Certificate uuid.UUID `json:"-"`
+		Kind        CertKind  `json:"kind"`
+	}
+	// CertificateAutomatic records the way back to the automatic choice: the kind, and as target the certificate that stopped being
+	// the choice.
+	CertificateAutomatic struct {
+		Certificate uuid.UUID `json:"-"`
+		Kind        CertKind  `json:"kind"`
+	}
 )
 
 func (FreeDNSChange) Action() string     { return "settings.free_dns" }
 func (DomainChange) Action() string      { return "settings.domain" }
 func (CertificateUpload) Action() string { return "certificate.upload" }
 func (CertificateRetire) Action() string { return "certificate.retire" }
+func (CertificateServe) Action() string  { return "certificate.serve" }
+func (CertificateAutomatic) Action() string {
+	return "certificate.automatic"
+}
 
 func (FreeDNSChange) Target() string       { return "free_dns_settings" }
 func (DomainChange) Target() string        { return "domain_settings" }
 func (e CertificateUpload) Target() string { return idTarget("certificate", e.Certificate) }
 func (e CertificateRetire) Target() string { return idTarget("certificate", e.Certificate) }
+func (e CertificateServe) Target() string  { return idTarget("certificate", e.Certificate) }
+func (e CertificateAutomatic) Target() string {
+	return idTarget("certificate", e.Certificate)
+}
 
-func (FreeDNSChange) adminEvent()     {}
-func (DomainChange) adminEvent()      {}
-func (CertificateUpload) adminEvent() {}
-func (CertificateRetire) adminEvent() {}
+func (FreeDNSChange) adminEvent()        {}
+func (DomainChange) adminEvent()         {}
+func (CertificateUpload) adminEvent()    {}
+func (CertificateRetire) adminEvent()    {}
+func (CertificateServe) adminEvent()     {}
+func (CertificateAutomatic) adminEvent() {}

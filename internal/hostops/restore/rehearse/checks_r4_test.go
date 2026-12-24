@@ -134,7 +134,7 @@ func check6Rig(t *testing.T, files map[string][]byte, answer func() string) *Rea
 		for d, b := range files {
 			cp["secrets/kek_"+d] = append([]byte(nil), b...)
 		}
-		return &restore.SecretsSet{Entries: cp}, catalog.Line{N: 1, Kind: catalog.KindSecrets}, nil
+		return &restore.SecretsSet{Entries: entriesOf(cp)}, catalog.Line{N: 1, Kind: catalog.KindSecrets}, nil
 	}}
 	return rig
 }

@@ -332,6 +332,7 @@ func InsertOrder() map[string]InsertKey {
 		"catalog_protected_domains":  {Cols: []string{"pattern"}, Why: "the primary key, which the base and the admin choose; a second writer collides on it (P6 S2)"},
 		"catalog_infra_denylist":     {Cols: []string{"pattern"}, Why: "the primary key, which the base and the admin choose; a second writer collides on it (P6 S2)"},
 		"catalog_no_redirect_domain": {Cols: []string{"pattern"}, Why: "the primary key, which the lists choose; a second writer collides on it (P6 S2)"},
+		"analytics_log_cuts":         {Cols: []string{"tenant_id", "day", "reason"}, Why: "the primary key, the account, day and reason a mark is of, which a second writer of the same mark collides on (P5 5.6)"},
 	}
 }
 

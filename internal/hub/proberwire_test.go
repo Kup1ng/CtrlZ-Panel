@@ -80,3 +80,33 @@ func TestTheProbersProxyResultsReachTheMonitorThatRaisesProxyUnreachable(t *test
 		t.Fatalf("proxy_unreachable raised %v after three failed connects, want one for %s", raised, node)
 	}
 }
+
+// The fault tests of SC 8a.10 serve a membership whose nodes have public addresses that are not ours, so both probers of the hub take
+// Deps.ProbeDial: the one of the failover rounds and the one of the role check.
+//
+// Mutations it catches: either prober built without the hook, which connects to the network from a test.
+func TestBothProbersDialThroughDepsProbeDial(t *testing.T) {
+	refused := errors.New("test: no network")
+	var dials atomic.Int32
+	now := func() time.Time { return time.Unix(1_800_000_000, 0) }
+	d := Deps{Now: now, ProbeDial: func(context.Context, string, string) (net.Conn, error) {
+		dials.Add(1)
+		return nil, refused
+	}}
+	h := &Hub{view: hubview.New(), trackers: hubctl.NewTrackers(now)}
+	addr := netip.MustParseAddr("192.0.2.1")
+
+	cfg := h.proberConfig(d, func(string, store.HubAlertKind, map[string]string, func()) bool { return true },
+		func(store.HubAlertKind, string, func()) bool { return true })
+	if cfg.Dial == nil {
+		t.Fatal("the prober of the failover rounds dials the network itself")
+	}
+	if _, err := cfg.Dial(context.Background(), "tcp", "192.0.2.1:853"); !errors.Is(err, refused) {
+		t.Errorf("the prober of the failover rounds does not dial through the hook: %v", err)
+	}
+	before := dials.Load()
+	h.roleConfig(d).Probe.Role(context.Background(), addr, "dns.example.ir", "dns", addr)
+	if got := dials.Load() - before; got != 1 {
+		t.Errorf("the role query dialled through the hook %d times, want 1", got)
+	}
+}

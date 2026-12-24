@@ -48,7 +48,7 @@ type Store interface {
 
 	// The erasure record of an ending account (p7-admin-ops 5.5): ErasureNodesCleared stamps step (b), the purge of the tenant stamps (d)
 	// itself in its own transaction, ErasureAnalytics stamps the analytics steps of the accounts that are purged, and ErasuresOverdue lists
-	// the open ones requested over 40 days ago, after the id given.
+	// the open ones requested over 47 days ago, after the id given.
 	ErasureNodesCleared(ctx context.Context, tenant uuid.UUID, at time.Time) error
 	ErasureAnalytics(ctx context.Context, at time.Time, limit int) (int, error)
 	ErasuresOverdue(ctx context.Context, after uuid.UUID, limit int) ([]uuid.UUID, error)

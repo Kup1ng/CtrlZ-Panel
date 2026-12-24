@@ -104,3 +104,45 @@ func TestTheEarlierPeriodMayBeginAtTheFirstKeptTime(t *testing.T) {
 		t.Error("a period that begins before the retention")
 	}
 }
+
+// A day on which the log was cut holds only part of the rows, so a figure read from them is not compared with it: it would call the
+// traffic new. A filter outside the counters' key is what sends the change figure and the Trending list to the raw log. The counters
+// are never cut, the mark of one account is not the other's, and a cut of the range itself is what Partial Data is for.
+func TestALogCutTakesTheComparisonOfRawFedFiguresFromItsOwnTenant(t *testing.T) {
+	midnight := func(at time.Time) time.Time { return at.UTC().Truncate(24 * time.Hour) }
+	before := midnight(testNow.Add(-48 * time.Hour)) // a day that touches the period before and not the range
+	raw := Filters{Domain: "ads.example.com"}
+	for name, x := range map[string]struct {
+		cut   LogCut
+		whole bool
+	}{
+		// Mutation: previousWhole does not look at the cuts.
+		"the plan, the day before": {cut: LogCut{Day: before, Reason: CutPlan}},
+		// Mutation: only the cuts of the plan count.
+		"the disk, the day before": {cut: LogCut{Day: before, Reason: CutDisk}},
+		// Mutation: any cut of the account takes the comparison, wherever it lies.
+		"the range itself": {cut: LogCut{Day: midnight(testNow), Reason: CutPlan}, whole: true},
+	} {
+		a, b := newDir(), newDir()
+		a.access.LogCuts = []LogCut{x.cut}
+		for tenant, y := range map[uuid.UUID]struct {
+			dir   *fakeDir
+			whole bool
+		}{tenA: {a, x.whole}, tenB: {b, true}} {
+			s := scopeFor(t, tenant, &fakeConn{}, y.dir)
+			top, err := s.Top(context.Background(), TopRequest{By: ByClient, Sort: SortTrending, Limit: 10, Range: day(), Filters: raw})
+			if err != nil || top.Comparable != y.whole {
+				t.Errorf("%s, tenant %v: trending clients of one name comparable %v, %v, want %v", name, tenant, top.Comparable, err, y.whole)
+			}
+			sum, err := s.Summary(context.Background(), day(), raw)
+			if err != nil || (sum.Previous != nil) != y.whole {
+				t.Errorf("%s, tenant %v: the earlier period of one name is %v, %v, want whole %v", name, tenant, sum.Previous, err, y.whole)
+			}
+			// Mutation: the cuts are asked of a counter table too, which the ceiling never touches.
+			sum, err = s.Summary(context.Background(), day(), Filters{})
+			if err != nil || sum.Previous == nil {
+				t.Errorf("%s, tenant %v: the counters lost their earlier period: %v", name, tenant, err)
+			}
+		}
+	}
+}

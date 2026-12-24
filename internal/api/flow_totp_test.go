@@ -197,7 +197,7 @@ func TestTOTP(t *testing.T) {
 		// Regenerating replaces all of them and rotates the session.
 		f.freeStep(A.Tenant)
 		cl.reauthTOTP(pwA, seed)
-		// The enable that made the first set told nobody: the notice is for a regeneration (tenant-r18-14).
+		// The enable that made the first set wrote no recovery notice: that one is for a regeneration (tenant-r18-14).
 		if n := f.count(`SELECT count(*) FROM ctrlz.notifications WHERE kind = 'recovery_codes_regenerated'`); n != 0 {
 			t.Fatalf("%d recovery_codes_regenerated notices before any regeneration, want 0", n)
 		}

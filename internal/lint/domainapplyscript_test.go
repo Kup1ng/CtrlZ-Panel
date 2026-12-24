@@ -21,6 +21,7 @@ type applyRun struct {
 	prev    string // .env.prev, "" if none
 	dockerL string // the docker calls, one a line
 	left    []string
+	envFile string // the path the script was given, as the docker calls spell it
 }
 
 func runApplyScript(t *testing.T, oneShotOut string, oneShotCode string) applyRun {
@@ -34,11 +35,12 @@ func runApplyScriptWith(t *testing.T, oneShotOut string, oneShotCode string, com
 
 // runApplyScriptFull also sets the exit codes of the `--prune` call and of `up`, the recreate.
 func runApplyScriptFull(t *testing.T, oneShotOut string, oneShotCode string, commitCode string, pruneCode string, upCode string) applyRun {
-	return runApplyScriptStderr(t, oneShotOut, oneShotCode, commitCode, pruneCode, upCode, false)
+	return runApplyScriptStderr(t, oneShotOut, oneShotCode, commitCode, pruneCode, upCode, false, false)
 }
 
-// runApplyScriptStderr with deadStderr gives the script a standard error that fails every write, as a hung-up tty does.
-func runApplyScriptStderr(t *testing.T, oneShotOut string, oneShotCode string, commitCode string, pruneCode string, upCode string, deadStderr bool) applyRun {
+// runApplyScriptStderr with deadStderr gives the script a standard error that fails every write, as a hung-up tty does. With release the
+// scratch tree is that of a release install: release.yml beside the Compose file, no .env, and the environment file outside the tree.
+func runApplyScriptStderr(t *testing.T, oneShotOut string, oneShotCode string, commitCode string, pruneCode string, upCode string, deadStderr bool, release bool) applyRun {
 	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -65,7 +67,8 @@ func runApplyScriptStderr(t *testing.T, oneShotOut string, oneShotCode string, c
 		t.Fatal(err)
 	}
 	const oldEnv = "CTRLZ_ENV_FORMAT_3=1\nCTRLZ_PANEL_HOST=old.example.ir\n"
-	if err := os.WriteFile(filepath.Join(comp, ".env"), []byte(oldEnv), 0o600); err != nil {
+	envFile := applyEnvFile(t, root, release)
+	if err := os.WriteFile(envFile, []byte(oldEnv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
@@ -80,7 +83,7 @@ func runApplyScriptStderr(t *testing.T, oneShotOut string, oneShotCode string, c
 		"[ \"$n\" -gt \"$#\" ] && n=$#; eval \"c=\\${$n}\"; " +
 		"if [ \"$c\" = hup ]; then kill -HUP $PPID; sleep 1; exit 0; fi; exit $c"
 	stub := "#!/bin/sh\necho \"$@\" >> '" + filepath.ToSlash(logf) + "'\n" +
-		"case \" $* \" in *\" --commit \"*) " + commitStub + " ;; *\" --prune \"*) exit " + pruneCode + " ;; *\" up \"*) exit " + upCode + " ;; *\" run \"*) cat '" + filepath.ToSlash(outf) + "'; exit " + oneShotCode + " ;; esac\n"
+		"case \" $* \" in *\" --commit \"*) " + commitStub + " ;; *\" --prune \"*) printf '%s' \"$STUB_PRUNE_OUT\"; exit " + pruneCode + " ;; *\" up \"*) exit " + upCode + " ;; *\" run \"*) cat '" + filepath.ToSlash(outf) + "'; exit " + oneShotCode + " ;; esac\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -92,29 +95,65 @@ func runApplyScriptStderr(t *testing.T, oneShotOut string, oneShotCode string, c
 		cmd = exec.Command(sh, "-c", `exec 2>/dev/full; exec sh "$0"`, filepath.ToSlash(script))
 	}
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"CTRLZ_HOST_LOCK="+filepath.ToSlash(filepath.Join(root, "host.lock")), "CTRLZ_RESTORE_JSON="+filepath.ToSlash(filepath.Join(root, "no-restore.json")))
+		"CTRLZ_HOST_LOCK="+filepath.ToSlash(filepath.Join(root, "host.lock")), "CTRLZ_RESTORE_JSON="+filepath.ToSlash(filepath.Join(root, "no-restore.json")),
+		"CTRLZ_COMPOSE_ENV="+filepath.ToSlash(envFile))
 	out, err := cmd.CombinedOutput()
-	r := applyRun{out: string(out)}
+	r := applyRun{out: string(out), envFile: filepath.ToSlash(envFile)}
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.code = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(filepath.Join(comp, ".env"))
+	b, _ := os.ReadFile(envFile)
 	r.env = string(b)
-	if b, err := os.ReadFile(filepath.Join(comp, ".env.prev")); err == nil {
+	if b, err := os.ReadFile(envFile + ".prev"); err == nil {
 		r.prev = string(b)
 	}
 	if b, err := os.ReadFile(logf); err == nil {
 		r.dockerL = string(b)
 	}
-	entries, _ := os.ReadDir(comp)
-	for _, e := range entries {
-		if e.Name() != ".env" && e.Name() != ".env.prev" && e.Name() != ".env.domain-apply.lock" {
-			r.left = append(r.left, e.Name())
+	r.left = applyLeft(comp, envFile, release)
+	return r
+}
+
+// applyEnvFile is the environment file of a scratch tree: deploy/compose/.env of a checkout, or with release the /etc/ctrlz/compose.env of
+// an install, here below root and outside the tree, with release.yml written beside the Compose file as the release builder does.
+func applyEnvFile(t *testing.T, root string, release bool) string {
+	t.Helper()
+	comp := filepath.Join(root, "deploy", "compose")
+	if !release {
+		return filepath.Join(comp, ".env")
+	}
+	etc := filepath.Join(root, "etc")
+	if err := os.MkdirAll(etc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(comp, "release.yml"), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(etc, "compose.env")
+}
+
+// applyLeft is what a run left behind that it should not have: in the Compose directory and, on a release, beside the environment file.
+func applyLeft(comp, envFile string, release bool) []string {
+	name := filepath.Base(envFile)
+	ours := map[string]bool{name: true, name + ".prev": true, name + ".domain-apply.lock": true}
+	var left []string
+	dirs := []string{comp}
+	if release {
+		dirs = append(dirs, filepath.Dir(envFile))
+	}
+	for _, d := range dirs {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			// release.yml is the release's own; nothing else of a release belongs in its Compose directory.
+			if (release && d == comp && e.Name() == "release.yml") || ((d != comp || !release) && ours[e.Name()]) {
+				continue
+			}
+			left = append(left, e.Name())
 		}
 	}
-	return r
+	return left
 }
 
 func TestDomainApplyScriptReplacesTheEnvThenRecreates(t *testing.T) {
@@ -301,13 +340,45 @@ func TestDomainApplyScriptIgnoresAStopDuringTheCommit(t *testing.T) {
 func TestDomainApplyScriptKeepsTheNewEnvWhenStderrIsDead(t *testing.T) {
 	const newEnv = "CTRLZ_ENV_FORMAT_3=1\nCTRLZ_PANEL_HOST=panel.example.ir\n"
 	// Unknown on the first ask, answered on the second: the run must go on as after a first success.
-	r := runApplyScriptStderr(t, newEnv, "0", "1 0", "0", "0", true)
+	r := runApplyScriptStderr(t, newEnv, "0", "1 0", "0", "0", true, false)
 	if r.env != newEnv || !strings.Contains(r.dockerL, " up ") {
 		t.Errorf("a dead stderr after an unknown first ask: code %d, env %q, calls:\n%s", r.code, r.env, r.dockerL)
 	}
 	// Unknown twice: the new .env stays.
-	r = runApplyScriptStderr(t, newEnv, "0", "1", "0", "0", true)
+	r = runApplyScriptStderr(t, newEnv, "0", "1", "0", "0", true, false)
 	if r.code == 0 || r.env != newEnv || strings.Contains(r.dockerL, " up ") {
 		t.Errorf("a dead stderr after two unknown asks: code %d, env %q, calls:\n%s", r.code, r.env, r.dockerL)
+	}
+}
+
+// An install from a release has no .env: the file is /etc/ctrlz/compose.env and every Compose command needs release.yml with it (p6-ops 9.2).
+// The script used to stop with "deploy/compose/.env is missing" on every such host, so no saved domain was ever applied.
+//
+// Mutations: require deploy/compose/.env again; give a Compose call no release.yml or no --env-file; write the new file, its .prev or the
+// commit's mount anywhere but beside the environment file.
+func TestDomainApplyScriptOnAReleaseInstall(t *testing.T) {
+	const newEnv = "CTRLZ_ENV_FORMAT_3=1\nCTRLZ_PANEL_HOST=panel.example.ir\n"
+	r := runApplyScriptStderr(t, newEnv, "0", "0", "0", "0", false, true)
+	if r.code != 0 {
+		t.Fatalf("exit code %d\n%s", r.code, r.out)
+	}
+	if r.env != newEnv || !strings.Contains(r.prev, "old.example.ir") {
+		t.Errorf("env %q, prev %q: want the printed file in place and the old one beside it", r.env, r.prev)
+	}
+	lines := strings.Split(strings.TrimSpace(r.dockerL), "\n")
+	if len(lines) != 4 {
+		t.Errorf("want the one-shot, the commit, the recreate and the prune:\n%s", r.dockerL)
+	}
+	prefix := "compose -f docker-compose.yml -f release.yml --env-file " + r.envFile + " "
+	for _, l := range lines {
+		if !strings.HasPrefix(l, prefix) {
+			t.Errorf("a Compose call without the release files or the environment file: %s", l)
+		}
+	}
+	if !strings.Contains(r.dockerL, "-v "+r.envFile+".prev:/compose/.env.prev:ro") {
+		t.Errorf("the commit does not mount the old environment file:\n%s", r.dockerL)
+	}
+	if len(r.left) != 0 {
+		t.Errorf("the run left %v", r.left)
 	}
 }

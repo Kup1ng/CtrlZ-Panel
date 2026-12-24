@@ -4,6 +4,7 @@ import type {Me} from "@ctrlz/api-client/session.ts";
 import {takeStepUp, type StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {ReauthPanel} from "../auth/ReauthPanel.tsx";
 import {useRecoverable} from "../auth/ReauthDialog.tsx";
+import {useAuthConfig} from "../auth/useAuthConfig.ts";
 import {PasswordMeter} from "../auth/PasswordMeter.tsx";
 import {AuthForm} from "../forms/AuthForm.tsx";
 import {EditorActions} from "../forms/EditorActions.tsx";
@@ -26,12 +27,14 @@ import {accountApi, refreshAccount} from "./accountApi.ts";
 export function PasswordRow({me}: {me: Me}) {
   const t = useTranslations("account");
   const has = me.user.has_password;
+  const config = useAuthConfig();
+  const noSms = config.status === "ready" && !config.smsAvailable;
   return (
     <InlineEditRow
       id="password"
       label={has ? t("password.label") : t("password.setLabel")}
       value={has ? t("password.valueSet") : t("password.valueNone")}
-      description={has ? undefined : t("password.noneHint")}
+      description={has ? undefined : noSms ? t("password.noneHintNoSms") : t("password.noneHint")}
       editLabel={has ? t("password.change") : t("password.set")}
       editAriaLabel={has ? t("password.changeAria") : t("password.setAria")}
       editor={({close}) => <PasswordEditor me={me} close={close} />}

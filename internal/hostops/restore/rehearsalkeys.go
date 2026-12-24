@@ -30,7 +30,7 @@ func (h *RealHost) RehearsalKeyFiles(ctx context.Context, keyNumbersOut string) 
 	}
 	for name, b := range set.Entries {
 		if base, ok := strings.CutPrefix(name, "secrets/"); ok && kekOK(base) {
-			files[strings.TrimPrefix(base, "kek_")] = append([]byte(nil), b...)
+			files[strings.TrimPrefix(base, "kek_")] = append([]byte(nil), b.Reveal()...)
 		}
 	}
 	uses, err := parseKeyNumbers(keyNumbersOut)

@@ -1,9 +1,10 @@
 "use client";
 
 import {INVITE_STATES, useInvites, useRenewInvite, useRevokeInvite, type InviteRow, type InviteState} from "@ctrlz/api-client/admin/hooks/invites.ts";
+import {useAdminSession} from "@ctrlz/api-client/admin/session.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
-import {Button, Chip} from "@heroui/react";
+import {Alert, Button, buttonVariants, Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Tech} from "../../data/Tech.tsx";
@@ -41,6 +42,11 @@ export function InvitesPage() {
   const [renewed, setRenewed] = useState<{link: string; phone: string} | null>(null);
   const grid = gridState(invites);
   const [revoking, setRevoking] = useState<InviteRow | null>(null);
+  // p1-auth 12.5: with no SMS gateway the person who opens a link cannot receive the code that finishes it, so no link is made or
+  // remade here and the page offers what does work. Links already made stay listed and can be revoked. While /me is not read yet the
+  // page is as usual.
+  const {me} = useAdminSession();
+  const noSms = me !== undefined && !me.sms_available;
 
   const columns = useMemo<DataGridColumn<InviteRow>[]>(
     () => [
@@ -79,7 +85,7 @@ export function InvitesPage() {
         align: "end",
         cell: (i) => (
           <span className="flex flex-wrap items-center justify-end gap-2">
-            {i.state === "pending" || i.state === "expired" ? (
+            {!noSms && (i.state === "pending" || i.state === "expired") ? (
               <Button size="sm" variant="secondary" aria-label={p("invites.renew.row", {phone: i.phone_e164})} onPress={() => setRenewing(i)} data-testid={`invite-renew-${i.id}`}>
                 <Icon name="link" className="size-4" />
                 {p("invites.renew.action")}
@@ -95,7 +101,7 @@ export function InvitesPage() {
         ),
       },
     ],
-    [t, p, format],
+    [t, p, format, noSms],
   );
 
   return (
@@ -104,9 +110,20 @@ export function InvitesPage() {
         icon="invite"
         title={t("pages.invites.title")}
         subtitle={t("pages.invites.subtitle")}
-        onCreate={() => dialog.open("createInvite")}
+        onCreate={noSms ? undefined : () => dialog.open("createInvite")}
         createLabel={t("invites.create.open")}
       />
+      {noSms ? (
+        <Alert status="warning" className="mb-4" data-testid="invites-no-sms">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{t("invites.noSms.text")}</Alert.Description>
+          </Alert.Content>
+          <Link href="/users?dialog=createUser" className={buttonVariants({variant: "secondary", size: "sm"})}>
+            {t("invites.noSms.createUser")}
+          </Link>
+        </Alert>
+      ) : null}
       <div className="mb-4 max-w-56" data-testid="invites-filter">
         <FieldSelect
           name="state"
@@ -125,11 +142,11 @@ export function InvitesPage() {
         empty={{
           icon: "invite",
           title: t("invites.empty.title"),
-          description: t("invites.empty.text"),
-          action: <PrimaryButton onPress={() => dialog.open("createInvite")}>{t("invites.create.open")}</PrimaryButton>,
+          description: noSms ? undefined : t("invites.empty.text"),
+          action: noSms ? undefined : <PrimaryButton onPress={() => dialog.open("createInvite")}>{t("invites.create.open")}</PrimaryButton>,
         }}
       />
-      <CreateInviteDialog dialog={dialog} />
+      <CreateInviteDialog dialog={dialog} blocked={noSms} />
       <RevokeDialog invite={revoking} onClose={() => setRevoking(null)} />
       {renewing ? <RenewDialog invite={renewing} onClose={() => setRenewing(null)} onRenewed={(link) => setRenewed({link, phone: renewing.phone_e164})} /> : null}
       {renewed ? (

@@ -122,7 +122,7 @@ export function SecurityTab({view, onAsk}: {view: TenantView; onAsk: (ask: Ask) 
           ]}
         />
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" isDisabled={!can.reset} onPress={() => onAsk({kind: "reset"})} data-testid="tenant-reset">
+          <Button variant="secondary" isDisabled={!can.resetSignIn} onPress={() => onAsk({kind: "reset"})} data-testid="tenant-reset">
             <Icon name="key" className="size-4" />
             {t("tenant.actions.reset")}
           </Button>
@@ -135,7 +135,12 @@ export function SecurityTab({view, onAsk}: {view: TenantView; onAsk: (ask: Ask) 
             <Icon name="logout" className="size-4" />
             {t("tenant.actions.logout")}
           </Button>
+          <Button variant="secondary" isDisabled={!can.changePhone} onPress={() => onAsk({kind: "changePhone"})} data-testid="tenant-change-phone">
+            <Icon name="edit" className="size-4" />
+            {t("tenant.actions.changePhone")}
+          </Button>
         </div>
+        {s.one_time_password_expires_at ? <p className="text-muted text-xs">{t("tenant.security.changeBlocked")}</p> : null}
       </NodeCard>
       <NodeCard title={t("tenant.locked.title")} description={t("tenant.locked.text")} testId="tenant-locked">
         {view.locked_profiles.length === 0 ? (

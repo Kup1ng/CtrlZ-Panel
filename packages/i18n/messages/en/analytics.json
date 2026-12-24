@@ -224,7 +224,9 @@
       "level": "some Endpoints are not at the Full level",
       "shed": "some queries were not recorded under load",
       "lost": "there is a gap in the data",
-      "delayed": "the latest data is still arriving"
+      "delayed": "the latest data is still arriving",
+      "capped": "a day in this range reached your plan's daily log limit",
+      "disk_low": "the service was short of storage on a day in this range"
     },
     "state": {
       "loading": "Loading",
@@ -270,6 +272,12 @@
     "unknown": "Category {id}"
   },
   "log": {
+    "cut": {
+      "plan": "The log of {day} reached your plan's daily limit. Some queries of that day are not in the log, but the query counts are complete.",
+      "disk": "The service was short of storage on {day}. Some queries of that day are not in the log, but the query counts are complete.",
+      "resumes": "The daily limit starts over at {time}. A higher limit can let logging go on sooner.",
+      "none": "Your plan keeps no query log. Query counts are still recorded."
+    },
     "search": {
       "label": "Search the activity log",
       "placeholder": "Search a domain name",

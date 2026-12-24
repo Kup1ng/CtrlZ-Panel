@@ -20,6 +20,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
@@ -134,7 +135,7 @@ func startCHLab(t *testing.T) *chLab {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { _ = deploy.Docker(context.Background(), "rm", "-f", lab.name).Run() })
-	mig := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: lab.pw["migrator"]})
+	mig := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: secret.New(lab.pw["migrator"])})
 	lab.ping = mig.PingContext
 	t.Cleanup(func() { _ = mig.Close() })
 	lab.waitReady()

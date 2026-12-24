@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 var epoch = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
@@ -493,7 +495,7 @@ func TestConfig(t *testing.T) {
 		{Class: ClassCatalog, Hosts: []string{".example"}},
 		{Class: ClassCatalog, Hosts: []string{"a..example"}},
 		{Class: ClassCatalog, Hosts: []string{"https://host.example"}},
-		{Class: ClassRelease, Proxy: "ftp://127.0.0.1:21"},
+		{Class: ClassRelease, Proxy: secret.New("ftp://127.0.0.1:21")},
 	}
 	for i, cfg := range bad {
 		if _, err := New(cfg); err == nil {
@@ -505,7 +507,7 @@ func TestConfig(t *testing.T) {
 	for _, cfg := range []Config{
 		{Class: ClassACME}, {Class: ClassRoot}, {Class: ClassRelease},
 		{Class: ClassCatalog}, {Class: ClassCatalog, Hosts: []string{"Feeds.Example.", "cdn-1.example.org"}},
-		{Class: ClassRelease, Hosts: []string{"mirror.example"}, Proxy: "socks5://user:pw@10.0.0.1:1080"},
+		{Class: ClassRelease, Hosts: []string{"mirror.example"}, Proxy: secret.New("socks5://user:pw@10.0.0.1:1080")},
 	} {
 		if _, err := New(cfg); err != nil {
 			t.Errorf("%+v: %v", cfg, err)

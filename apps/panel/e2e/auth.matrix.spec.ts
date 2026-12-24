@@ -205,7 +205,8 @@ const SCREENS: Screen[] = [
     path: (l) => `/${l}/login`,
     setup: async (context) => void (await openAnonymous(context, {}, {sms_available: false})),
     after: async (page, lang) => {
-      await expect(page.getByText(text(lang, "login.smsDown"))).toBeVisible();
+      await expect(page.getByRole("link", {name: text(lang, "login.forgot")})).toBeVisible();
+      await expect(page.getByRole("tab")).toHaveCount(0);
     },
   },
   {
@@ -341,7 +342,7 @@ const SCREENS: Screen[] = [
     path: (l) => `/${l}/invite#${INVITE_TOKEN}`,
     setup: async (context) => void (await openAnonymous(context, {"POST /auth/invites/lookup": {body: inviteInfoFixture()}}, {sms_available: false})),
     after: async (page, lang) => {
-      await expect(page.getByText(text(lang, "invite.smsDown"))).toBeVisible();
+      await expect(page.getByText(text(lang, "invite.noSms"))).toBeVisible();
       await expect(submit(page)).toBeDisabled();
     },
   },

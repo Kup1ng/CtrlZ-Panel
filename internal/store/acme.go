@@ -22,49 +22,71 @@ var ErrAcmeOrderOpen = errors.New("store: an acme order of this name set is open
 
 // AcmeSettings is the one settings row (5.4's gate and 5.6's switches).
 type AcmeSettings struct {
-	Enabled        bool
-	CA             string
-	AutoPanel      bool
-	AutoAdmin      bool
-	CAAPanelSeenAt *time.Time
-	CAAAdminSeenAt *time.Time
-	// What each sighting was made for (certcheck.CAASubject), empty when the row holds none: the time counts only while this
-	// matches the present host and account (5.6).
-	CAAPanelSeenFor string
-	CAAAdminSeenFor string
+	Enabled   bool
+	CA        string
+	AutoPanel bool
+	AutoAdmin bool
+	AcmeSightings
 }
 
-const qAcmeSettingsGet = `SELECT enabled, ca, auto_panel, auto_admin, caa_panel_seen_at, caa_admin_seen_at,
-COALESCE(caa_panel_seen_for, ''), COALESCE(caa_admin_seen_for, '') FROM ctrlz.acme_settings`
+// AcmeSightings are the worker's columns of acme_settings (p6-ops 5.6, 5.11 item 4): when it last saw the CAA set and the CNAME of each public host,
+// what it saw them for and the last look that got an answer.
+type AcmeSightings struct {
+	CAAPanelSeenAt   *time.Time
+	CAAClaimSeenAt   *time.Time
+	CAAAdminSeenAt   *time.Time
+	CNAMEPanelSeenAt *time.Time
+	CNAMEClaimSeenAt *time.Time
+	CNAMEAdminSeenAt *time.Time
+	// What the sightings of each web kind were made for, empty when the row holds none: the CAA times count only while their text equals
+	// certcheck.CAASubject of the present host and account, the CNAME times and marks while theirs equals certcheck.CNAMESubject of the present host
+	// and zone. The claim host is a name of the panel's certificate and goes with the panel's.
+	CAAPanelSeenFor   string
+	CAAAdminSeenFor   string
+	CNAMEPanelSeenFor string
+	CNAMEAdminSeenFor string
+	DNSCheckedAt      *time.Time
+	// A CNAME to another name stood at the challenge name at the last look (5.11 item 2). False is none seen.
+	CNAMEPanelOther bool
+	CNAMEClaimOther bool
+	CNAMEAdminOther bool
+}
+
+const qAcmeSettingsGet = `SELECT enabled, ca, auto_panel, auto_admin, caa_panel_seen_at, caa_claim_seen_at, caa_admin_seen_at,
+  cname_panel_seen_at, cname_claim_seen_at, cname_admin_seen_at, COALESCE(caa_panel_seen_for, ''), COALESCE(caa_admin_seen_for, ''),
+  COALESCE(cname_panel_seen_for, ''), COALESCE(cname_admin_seen_for, ''), dns_checked_at,
+  COALESCE(cname_panel_other, false), COALESCE(cname_claim_other, false), COALESCE(cname_admin_other, false)
+FROM ctrlz.acme_settings`
 
 // AcmeSettingsGet reads the settings row (admin and worker).
 func (g GlobalTx) AcmeSettingsGet() (AcmeSettings, error) {
 	var s AcmeSettings
-	err := g.tx.QueryRow(g.ctx, qAcmeSettingsGet).Scan(&s.Enabled, &s.CA, &s.AutoPanel, &s.AutoAdmin, &s.CAAPanelSeenAt, &s.CAAAdminSeenAt,
-		&s.CAAPanelSeenFor, &s.CAAAdminSeenFor)
+	err := g.tx.QueryRow(g.ctx, qAcmeSettingsGet).Scan(&s.Enabled, &s.CA, &s.AutoPanel, &s.AutoAdmin, &s.CAAPanelSeenAt, &s.CAAClaimSeenAt, &s.CAAAdminSeenAt,
+		&s.CNAMEPanelSeenAt, &s.CNAMEClaimSeenAt, &s.CNAMEAdminSeenAt, &s.CAAPanelSeenFor, &s.CAAAdminSeenFor, &s.CNAMEPanelSeenFor, &s.CNAMEAdminSeenFor,
+		&s.DNSCheckedAt, &s.CNAMEPanelOther, &s.CNAMEClaimOther, &s.CNAMEAdminOther)
 	return s, sanitize(err)
 }
 
 const qAcmeSettingsSet = `UPDATE ctrlz.acme_settings SET enabled = $1, ca = $2, auto_panel = $3, auto_admin = $4 WHERE singleton`
 
-// AcmeSettingsSet writes the four switches (admin). The two CAA times are the worker's and are not touched.
+// AcmeSettingsSet writes the four switches (admin). The sightings are the worker's and are not touched.
 func (g GlobalTx) AcmeSettingsSet(enabled bool, ca string, autoPanel, autoAdmin bool) error {
 	_, err := g.tx.Exec(g.ctx, qAcmeSettingsSet, enabled, ca, autoPanel, autoAdmin)
 	return sanitize(err)
 }
 
-// One host's two columns, set or cleared, and the other host's left as they are: a record that is gone must take its sighting away
-// (5.6), which a COALESCE of the old value could not do.
-const qAcmeCAASeen = `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = CASE WHEN $1::text = 'panel' THEN $2::timestamptz ELSE caa_panel_seen_at END,
-caa_panel_seen_for = CASE WHEN $1::text = 'panel' THEN NULLIF($3::text, '') ELSE caa_panel_seen_for END,
-caa_admin_seen_at = CASE WHEN $1::text = 'admin' THEN $2::timestamptz ELSE caa_admin_seen_at END,
-caa_admin_seen_for = CASE WHEN $1::text = 'admin' THEN NULLIF($3::text, '') ELSE caa_admin_seen_for END WHERE singleton`
+// Every sighting column at once and as given: a record that is gone must take its sighting away (5.6), which a COALESCE of the old value could not do.
+// The worker is the only writer of these columns and one worker holds the lease, so it loses no other write.
+const qAcmeSightingsSet = `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = $1, caa_claim_seen_at = $2, caa_admin_seen_at = $3,
+  cname_panel_seen_at = $4, cname_claim_seen_at = $5, cname_admin_seen_at = $6,
+  caa_panel_seen_for = NULLIF($7, ''), caa_admin_seen_for = NULLIF($8, ''), cname_panel_seen_for = NULLIF($9, ''), cname_admin_seen_for = NULLIF($10, ''),
+  dns_checked_at = $11, cname_panel_other = $12, cname_claim_other = $13, cname_admin_other = $14 WHERE singleton`
 
-// AcmeCAASeen records when the worker last saw the CAA record of the panel host or of the admin host and what it looked at
-// (seenFor, certcheck.CAASubject); a nil time and an empty seenFor clear both (worker). kind is 'panel' or 'admin'; any other value
-// writes nothing.
-func (g GlobalTx) AcmeCAASeen(kind string, at *time.Time, seenFor string) error {
-	_, err := g.tx.Exec(g.ctx, qAcmeCAASeen, kind, at, seenFor)
+// AcmeSightingsSet writes what the worker saw in DNS of the three public hosts (worker).
+func (g GlobalTx) AcmeSightingsSet(s AcmeSightings) error {
+	_, err := g.tx.Exec(g.ctx, qAcmeSightingsSet, s.CAAPanelSeenAt, s.CAAClaimSeenAt, s.CAAAdminSeenAt,
+		s.CNAMEPanelSeenAt, s.CNAMEClaimSeenAt, s.CNAMEAdminSeenAt, s.CAAPanelSeenFor, s.CAAAdminSeenFor, s.CNAMEPanelSeenFor, s.CNAMEAdminSeenFor,
+		s.DNSCheckedAt, s.CNAMEPanelOther, s.CNAMEClaimOther, s.CNAMEAdminOther)
 	return sanitize(err)
 }
 

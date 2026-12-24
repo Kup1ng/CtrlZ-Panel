@@ -20,10 +20,10 @@ import (
 // readers uses two tenants on two different plans, so a reader that reads the wrong tenant's plan,
 // or the default plan for everybody, fails.
 
-// planCols are the eleven limit columns of a plan, in the order of the migration.
+// planCols are the twelve limit columns of a plan, in the order of the migrations.
 var planCols = []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens",
 	"max_rules_per_request", "max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions",
-	"max_publishes_per_hour", "max_ip_claims"}
+	"max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"}
 
 // insertPlan adds a plan that copies the default plan's limits and returns its id.
 func (h *harness) insertPlan(name string) uuid.UUID {
@@ -82,7 +82,7 @@ func TestPlansModel(t *testing.T) {
 	// since P2), and every tenant is on it.
 	want := map[string]int{"max_profiles": 20, "max_endpoints": 50, "max_clients_per_endpoint": 1000, "max_authorized_ips": 50,
 		"max_api_tokens": 10, "max_rules_per_request": 10000, "max_rules_per_profile": 10000, "max_wildcards_per_profile": 1000,
-		"max_realtime_sessions": 3, "max_publishes_per_hour": 120, "max_ip_claims": 50}
+		"max_realtime_sessions": 3, "max_publishes_per_hour": 120, "max_ip_claims": 50, "max_log_rows_per_day": 60_000_000}
 	if len(want) != len(planCols) {
 		t.Fatalf("the test knows %d limits, the plans table %d", len(want), len(planCols))
 	}
@@ -172,13 +172,14 @@ func TestPlansReach(t *testing.T) {
 	h.exec(`UPDATE ctrlz.plans SET max_profiles = 3 WHERE id = $1`, small)
 	h.exec(`UPDATE ctrlz.tenants SET plan_id = $1 WHERE id = $2`, small, b)
 
-	// No role that serves a tenant reads the table, and none but the worker reads the column: since P7 the worker reads tenants.plan_id to
-	// page the tenants of a plan whose limits changed (3 item 1, 7.2), and only that.
+	// No role that serves a tenant reads the table, and none but the worker and the hub reads the column: since P7 the worker reads
+	// tenants.plan_id to page the tenants of a plan whose limits changed (3 item 1, 7.2), and the hub reads it for the log ceiling of
+	// its ingest maps (P5 5.6), with the two columns of plans it needs and no other.
 	for _, role := range []string{"tenant", "worker", "hub"} {
 		if !h.denied(role, &a, `SELECT name FROM ctrlz.plans`) {
 			t.Errorf("%s read plans", role)
 		}
-		if got, want := h.denied(role, &a, `SELECT plan_id FROM ctrlz.tenants`), role != "worker"; got != want {
+		if got, want := h.denied(role, &a, `SELECT plan_id FROM ctrlz.tenants`), role != "worker" && role != "hub"; got != want {
 			t.Errorf("%s: tenants.plan_id refused = %v, want %v", role, got, want)
 		}
 	}

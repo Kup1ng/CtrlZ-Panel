@@ -168,7 +168,10 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       await page.goto(apiDocsPath(lang));
       await expect(page.getByTestId("docs-count")).toBeVisible();
-      expect(mock.calls.filter((c) => !["/me", "/notifications", "/announcements", "/profiles", "/endpoints", "/unblock-requests", "/jobs/active"].some((p) => c.path.startsWith(p))).map((c) => `${c.method} ${c.path}`)).toEqual([]);
+      const ofItsOwn = () => mock.calls.filter((c) => !["/me", "/notifications", "/announcements", "/profiles", "/endpoints", "/unblock-requests", "/jobs/active"].some((p) => c.path.startsWith(p))).map((c) => `${c.method} ${c.path}`);
+      // One call besides the shell's own lists, and not the page's: this account has no authenticator, so the shell's banner asks the public
+      // configuration to know whether to offer one (p1-auth 12.5).
+      await expect.poll(ofItsOwn).toEqual(["GET /auth/config"]);
       for (const href of await page.evaluate(() => [...document.querySelectorAll("[href]")].map((el) => el.getAttribute("href") ?? ""))) expect(href.startsWith("/") && !href.startsWith("//") || href.startsWith("#"), href).toBe(true);
     });
   });
@@ -244,9 +247,12 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       await page.goto(statusPath(lang));
       await expect(page.getByRole("heading", {name: A("statusPage.summary.ok")})).toBeVisible();
-      expect(mock.count("GET /auth/config")).toBe(1);
-      await page.getByRole("button", {name: A("statusPage.checkNow")}).click();
+      // Two askers of one route: the probe, which measures and so takes no cached answer, and the shell's banner for an account with no
+      // authenticator (p1-auth 12.5), which keeps its own.
       await expect.poll(() => mock.count("GET /auth/config")).toBe(2);
+      await page.getByRole("button", {name: A("statusPage.checkNow")}).click();
+      // Only the probe asks again.
+      await expect.poll(() => mock.count("GET /auth/config")).toBe(3);
     });
 
     test("T-125: a panel that cannot reach its API is Unreachable, and one that answers with an error is Troubled", async ({page, context, baseURL}) => {

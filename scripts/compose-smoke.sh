@@ -90,10 +90,8 @@ for f in kek_root kek_user_totp kek_admin_totp kek_sms_cred kek_otp_delivery kek
   [ -s "$secrets/$f" ] || fail "gen-secrets did not make $f"
 done
 
-# The host directories the worker writes (README: install -d -o 65532). Docker creates a missing bind-mount source as root, and the worker (65532) then
-# cannot make raw/ and tables/ under /srv/ctrlz/catalog, so the worker exits at its first start. The directories are made the way an install makes them, by the
-# placeholder image as root with one capability (no sudo on the host, and the same on any Docker host).
-docker run --pull never --rm --user 0 --cap-drop ALL --cap-add CHOWN --network none -v /srv/ctrlz:/srv/ctrlz "$bb"   sh -c 'cd /srv/ctrlz && mkdir -p bundles catalog geoip inbox hostfw && chown 65532:65532 bundles catalog geoip inbox hostfw' >/dev/null 2>&1   || fail "could not make the host directories under /srv/ctrlz"
+# The host directories the worker writes, made as an install makes them (scripts/compose-host-dirs.sh says why).
+sh scripts/compose-host-dirs.sh >/dev/null 2>&1 || fail "could not make the host directories under /srv/ctrlz"
 
 echo "compose-smoke: starting the stack"
 # stderr goes to a file and its tail is shown on failure: compose reports a failed pull, a refused port or a
@@ -420,4 +418,51 @@ fi
 
 export CTRLZ_COMPOSE_ENV="$(host_path "$envfile")"
 sh scripts/compose-net-test.sh "$project" || fail "network checks failed"
+
+# The web certificate as Caddy reads it (p6-ops 5.11): a pair, and for each of the three hosts a snippet in the words of
+# `ctrlz domain-apply` (a test of internal/domainapply holds the two lines below to its own), go into Caddy's data volume, and
+# after a restart each host has to serve that certificate. Before it does, curl refuses the host, which runs on Caddy's private
+# CA: without that the check could not fail.
+command -v openssl >/dev/null 2>&1 || fail "openssl is needed for the web certificate check"
+web="$work/web"
+mkdir -p "$web"
+# Relative names inside the directory: openssl may be a native program that does not know the shell's paths.
+(
+  cd "$web" || exit 1
+  new_ec() { openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes "$@" 2>/dev/null; }
+  new_ec -x509 -keyout ca.key -out ca.pem -days 2 -subj "/CN=smoke web CA" || exit 1
+  echo 'subjectAltName = DNS:panel.localhost, DNS:verify.localhost' > panel.ext
+  echo 'subjectAltName = DNS:admin.localhost' > admin.ext
+  for k in panel admin; do
+    new_ec -keyout "$k.key" -out "$k.csr" -subj "/CN=smoke $k" || exit 1
+    openssl x509 -req -in "$k.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile "$k.ext" -out "$k.crt" 2>/dev/null || exit 1
+  done
+) || fail "could not make the test certificates"
+caddy_put() { docker run --pull never --rm -i --user 65532:65532 --cap-drop ALL --network none -v "${project}_caddy_data:/data" "$bb" sh -c "mkdir -p /data/ctrlz-tls && cat > '/data/ctrlz-tls/$1'"; }
+web_tls() { curl -s -o /dev/null --max-time 10 --cacert "$(host_path "$web/ca.pem")" --resolve "$1:$https_port:127.0.0.1" "https://$1:$https_port/"; }
+for host in panel.localhost admin.localhost verify.localhost; do
+  if web_tls "$host"; then fail "$host already passes against the test CA"; fi
+done
+sid=00000000-0000-7000-8000-000000000001
+for kind in panel admin; do
+  caddy_put "$kind.$sid.crt" < "$web/$kind.crt" || fail "could not put the $kind certificate in Caddy's volume"
+  caddy_put "$kind.$sid.key" < "$web/$kind.key" || fail "could not put the $kind key in Caddy's volume"
+done
+for pair in panel:panel.localhost admin:admin.localhost panel:verify.localhost; do
+  kind=${pair%%:*}
+  host=${pair#*:}
+  caddy_put "$host.caddy" <<EOF
+# Written by ctrlz domain-apply; the Caddyfile imports it. Do not edit.
+tls /data/ctrlz-tls/$kind.$sid.crt /data/ctrlz-tls/$kind.$sid.key
+EOF
+done
+dc restart caddy >/dev/null 2>&1 || fail "caddy did not restart with the web certificate"
+for host in panel.localhost admin.localhost verify.localhost; do
+  i=0
+  until web_tls "$host"; do
+    i=$((i + 1))
+    [ $i -lt 30 ] || { dc logs --no-color --tail 30 caddy 2>&1 | sed 's/^/  /' >&2; fail "caddy does not serve the snippet's certificate on $host"; }
+    sleep 1
+  done
+done
 echo "compose-smoke: ok"

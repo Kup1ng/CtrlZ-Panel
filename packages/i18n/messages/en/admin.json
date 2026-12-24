@@ -155,7 +155,7 @@
   "alerts": {
     "generic": {
       "title": "An alert needs attention",
-      "text": "Open the SMS page or the audit log for details."
+      "text": "There are no words here for this alert yet. Check the Nodes, Updates and Certificates pages, and the audit log."
     },
     "sms_gateway": {
       "title": "SMS gateway {provider} has a problem",
@@ -348,6 +348,101 @@
     "catalog_node_lag": {
       "title": "Node {node} is not on the released catalogue",
       "text": "This node has run a catalogue version other than the released one for more than 30 minutes. It may still be fetching the files, or it may be short of disk space or have failed to open them. Check the node, and the alert closes by itself once it agrees with the release."
+    },
+    "user_phone_change_by_admin": {
+      "title": "A change of a user's number was asked for",
+      "text": "It takes effect after 72 hours unless it is cancelled. If you did not ask for it, open the account and cancel it."
+    },
+    "user_phone_changed": {
+      "title": "A user's number change was settled",
+      "text": "The audit log of the account says whether the number changed or could not be used."
+    },
+    "user_account_undeleted": {
+      "title": "A deletion the user asked for was taken back",
+      "text": "If you did not expect this, open the audit log, find the account and see who took it back and why. Its number and sign-in cannot be changed until the user signs in."
+    },
+    "account_delete_by_admin": {
+      "title": "An administrator started deleting account {account}",
+      "text": "It can be taken back for 7 days. If you did not expect this, open the account and take the deletion back, then see in the audit log who started it."
+    },
+    "user_reset_by_admin": {
+      "title": "An administrator reset a user's sign-in",
+      "text": "A password, an authenticator or passkeys were reset. If you did not expect this, open the account, then see in the audit log who did it."
+    },
+    "acme_account_lost": {
+      "title": "{subject}: the certificate account is lost",
+      "text": "The authority says the key is not the account's, or the panel can no longer open it. Someone may have changed it. Write to the authority with the account address shown in the automatic issuing settings. Nothing more is asked of it until its terms are accepted there again, which makes a new account."
+    },
+    "acme_account_deactivating": {
+      "title": "{subject}: deactivating the certificate account is not finished",
+      "text": "The authority has not answered yet. It is asked again every 15 minutes, and the account takes no new order meanwhile."
+    },
+    "ca_names": {
+      "letsencrypt": "Let's Encrypt",
+      "letsencrypt_staging": "Let's Encrypt (staging)",
+      "zerossl": "ZeroSSL",
+      "other": "The certificate authority"
+    },
+    "openTrust": "Open the Trust page",
+    "openCertificates": "Open the Certificates page",
+    "cert_subjects": {
+      "wildcard": "Zone certificate",
+      "wildcard_prev": "Previous zone certificate",
+      "panel": "Panel host",
+      "claim": "Claim page host",
+      "admin": "Admin host",
+      "other": "A certificate"
+    },
+    "trust_subjects": {
+      "root": "The root of trust",
+      "bundle": "The grant for code and bundles",
+      "policy": "The policy grant",
+      "catalog": "The catalog data grant",
+      "other": "A part of the root of trust"
+    },
+    "trust_expiring": {
+      "title": "{subject} ends within 90 days",
+      "text": "Renew it before then. That is an offline step with two of the three root keys, and the Trust page has the steps."
+    },
+    "trust_critical": {
+      "title": "{subject} ends within 30 days, or has ended",
+      "text": "Renew it now. That is an offline step with two of the three root keys, and the Trust page has the steps."
+    },
+    "cert_renew_failed": {
+      "title": "{subject}: renewing the certificate keeps failing",
+      "text": "The certificate in use serves until it ends. The Certificates page shows the orders."
+    },
+    "cert_expiring": {
+      "title": "{subject}: the certificate ends soon",
+      "text": "A third of its life is left. Renew it, or upload a new one."
+    },
+    "cert_critical": {
+      "title": "{subject}: the certificate is about to end",
+      "text": "A sixth of its life is left, or no certificate covers the name. Without one it falls back to its private CA."
+    },
+    "cert_revoke_pending": {
+      "title": "{subject}: a revocation is not finished",
+      "text": "The authority has not answered yet. It is asked again every six hours."
+    },
+    "cert_row_refused": {
+      "title": "The hub refused a certificate row",
+      "text": "A row failed the hub’s check and is not served. Dismiss closes this alert."
+    },
+    "cert_apply_late": {
+      "title": "{subject}: the certificate is not applied on the host",
+      "text": "The hourly apply has not installed the chosen certificate for 26 hours. Check the timer on the host."
+    },
+    "caa_missing": {
+      "title": "{subject}: the CAA records are missing",
+      "text": "Put the CAA records in place, or remove the CNAME record of this host. While the CNAME stands without them, whoever answers for its target, such as a stolen node, can get a certificate of this host."
+    },
+    "acme_waiting_node": {
+      "title": "{subject}: a certificate order waits for a node",
+      "text": "A name-server node has not answered the challenge. Bring it back, or take it out of the table."
+    },
+    "acme_terms_changed": {
+      "title": "The certificate authority changed its terms",
+      "text": "Nothing stops. Open the automatic issuing settings on the Certificates page, read the new terms and accept them."
     }
   },
   "users": {
@@ -393,6 +488,10 @@
   },
   "invites": {
     "gridLabel": "Invites",
+    "noSms": {
+      "text": "This service does not send text messages, so a person who opens an invite link cannot receive the code that finishes it. Create the user yourself: they sign in with a one-time password.",
+      "createUser": "Create a user"
+    },
     "empty": {
       "title": "No invites yet",
       "text": "Create one with the plus button."
@@ -504,9 +603,13 @@
     "path_only_for_doh": "Only a DoH address has a path.",
     "loop": "This is an address of one of our nodes: the query would come back to it.",
     "unavailable": "This node does not have that location available.",
-    "kind": "Only a DoH upstream can go through a location."
+    "kind": "Only a DoH upstream can go through a location.",
+    "phone": {
+      "same_phone": "This is already the number of this account."
+    }
   },
   "sms": {
+    "notSetUp": "No gateway is set up, so this service sends no text messages. It works without them: users sign in with a password, and security notices stay in the panel.",
     "alerts": {
       "region": "SMS alerts",
       "ack": "Acknowledge"
@@ -570,7 +673,6 @@
       "template": "Template",
       "templatePlaceholder": "Choose a template",
       "noTemplate": "There is no template to send.",
-      "locale": "Language",
       "submit": "Send",
       "close": "Close",
       "waiting": "Waiting for the gateway…",
@@ -592,10 +694,7 @@
     },
     "templates": {
       "empty": "No template is listed.",
-      "locale": {
-        "fa": "Persian",
-        "en": "English"
-      },
+      "persianOnly": "Every message is sent in Persian, so each template has one text and each gateway one mapping for it.",
       "body": "Text",
       "bodyHint": "One line, with no link. '{code}' stands for the code.",
       "bodyRequired": "The text cannot be empty.",
@@ -722,6 +821,7 @@
         "invite": "By invite",
         "open": "Open"
       },
+      "noSms": "This service sends no text messages, so nobody can register, not even with an invite link. Create users yourself.",
       "modeText": {
         "closed": "Nobody can register. Only an admin can create a user.",
         "invite": "A person needs an invite link to register.",
@@ -806,7 +906,9 @@
         "reset": "Sign-in factors of an account reset",
         "logout": "Sessions and tokens of an account ended",
         "unlock": "Locked-out account cleared from the console",
-        "phone_settled": "Phone number of a restored account settled"
+        "phone_settled": "Phone number of a restored account settled",
+        "phone_change_request": "Change of a user's number asked for",
+        "phone_change_cancel": "Change of a user's number cancelled"
       },
       "backup": {
         "recipients": "Backup recipients changed"
@@ -882,6 +984,8 @@
       "certificate": {
         "upload": "Certificate uploaded",
         "retire": "Certificate retired",
+        "serve": "Uploaded certificate chosen to be served",
+        "automatic": "Certificate choice back to automatic",
         "revoke": "Certificate revocation requested"
       },
       "xray_config": {
@@ -1057,7 +1161,10 @@
       "max_wildcards_per_profile": "Wildcard rules in one profile",
       "max_realtime_sessions": "Real-time streams",
       "max_publishes_per_hour": "Publishes an hour",
-      "max_ip_claims": "Address claims"
+      "max_ip_claims": "Address claims",
+      "max_log_rows_per_day": "Query log rows a day",
+      "change_id": "Change",
+      "new_masked": "New number"
     }
   }
 }

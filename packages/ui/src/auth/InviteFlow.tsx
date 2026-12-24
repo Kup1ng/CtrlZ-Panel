@@ -414,12 +414,12 @@ function InfoStep({
       })}
     >
       <FormError error={notice} />
-      {/* SMS is down: the invite cannot be confirmed, and the admin can make the account without one (10.5). */}
+      {/* No SMS: the invite cannot be confirmed, and the admin can make the account without one (10.5, 12.5). */}
       {smsAvailable ? null : (
         <Alert status="warning">
           <Alert.Indicator />
           <Alert.Content>
-            <Alert.Description>{t("invite.smsDown")}</Alert.Description>
+            <Alert.Description>{t("invite.noSms")}</Alert.Description>
           </Alert.Content>
         </Alert>
       )}

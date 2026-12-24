@@ -11,7 +11,7 @@ import {useTranslations} from "next-intl";
 // `GET /account/limits` has the figure, how many ("5"). It is a warning, with an icon and words, in the place where the write was
 // asked; the form's own error line is not used for it, because nothing in the form is wrong.
 //
-// For one of the eleven limits of the plan it also links to "Plan and usage" in Account (p7-admin-ops 7.4), where the figure, what is used and whether the admin set it
+// For one of the twelve limits of the plan it also links to "Plan and usage" in Account (p7-admin-ops 7.4), where the figure, what is used and whether the admin set it
 // for this account are shown. The link is an ordinary link and not a button: it leaves the page, and a dialog that held the form goes with it.
 //
 // It renders nothing for an error that is not a limit, so a screen can put it beside `FormError` and let each take what is theirs.

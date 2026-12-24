@@ -8,9 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
+	"gopkg.in/yaml.v3"
 )
 
 // These tests hold the lab script to what the judge and the spec rely on. They run bash on the script's refusing paths, which
@@ -168,8 +172,8 @@ func TestScriptRunsExactlyTheStepsTheJudgeNames(t *testing.T) {
 func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
 	text := readScript(t, "steps.sh") + readScript(t, "infra.sh")
 	for _, f := range []string{
-		fileMeta, fileSteps, fileDrops, fileAllow, fileRootHints, fileInstall, fileRepeat, fileIPv6, fileEnrolIP, fileL13, fileL13Flood,
-		fileProtocols, fileExpectPorts, fileHostFilter, fileLinuxDoT, fileImport, fileRotation, fileRotRefusals, fileUnbound, fileAdminTerm,
+		fileMeta, fileSteps, fileDrops, fileAllow, fileRootHints, fileInstall, fileRepeat, fileImagesAPI, fileHeld, fileCertApply, fileCertRenew, fileTimers, fileIPv6, fileEnrolIP, fileL13, fileL13Spoof, fileL13Sources, fileL13Ruleset, fileL13Accept,
+		fileProtocols, fileExpectPorts, fileHostFilter, fileLinuxDoT, fileImport, fileRotation, fileRotRefusals, fileUnbound, fileUnboundRuns, fileUpReleases, fileUpPanel, fileUpProbes, fileAdminTerm,
 		fileReboot, fileRebootAfter, fileDoctorRC, fileDoctorOut, fileSoakProbes, fileSoakBeat, filePositive, fileAlerts, "power/$name.f1",
 		"check/$c.rc", "check/$c.out", "check/$c.before", "check/$c.after", "listeners/$n.ss", "listeners/scan-$n.tsv",
 		"power/$name.series", "power/$name.marks",
@@ -335,6 +339,43 @@ reset_run_state
 	}
 	if st, err := os.Stat(filepath.Join(work, "state")); err != nil || !st.IsDir() {
 		t.Error("the state directory is not there for the run")
+	}
+}
+
+// On a server that stays, a run that was killed leaves the host's forwarding and bridge settings at 0. The values of before must
+// outlive the reset of the next run, and that run must put them back.
+//
+// Mutations caught: keep the values in $WORK/state (the reset forgets them); record again over an older record (0 becomes the value
+// to go back to); leave the forwarding settings out; remove the record of a value that could not be written back.
+func TestScriptKeepsTheHostSettingsAcrossAKilledRun(t *testing.T) {
+	keys := []string{"net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding", "net/bridge/bridge-nf-call-iptables", "net/bridge/bridge-nf-call-ip6tables"}
+	proc := filepath.ToSlash(t.TempDir())
+	for _, k := range keys {
+		writeExec(t, proc+"/"+k, "1\n")
+	}
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+sysctl() { local kv=$2; local k=${kv%%=*}; [ -z "${REFUSE:-}" ] || return 1; printf '%s\n' "${kv#*=}" >"$VMLAB_PROC_SYS/${k//.//}"; }
+reset_run_state
+host_sysctls_off            # a run that is then killed
+reset_run_state
+host_sysctls_off            # the next one
+echo "during $(cat "$VMLAB_PROC_SYS/net/ipv4/ip_forward") $(cat "$VMLAB_PROC_SYS/net/bridge/bridge-nf-call-iptables")"
+REFUSE=1 host_sysctls_restore
+echo "refused $(ls "$WORK" | grep -c '^sysctl\.')"
+host_sysctls_restore
+echo "kept $(ls "$WORK" | grep -c '^sysctl\.' || true)"
+`, "VMLAB_PROC_SYS="+proc)
+	for _, want := range []string{"during 0 0", "refused 4", "kept 0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	for _, k := range keys {
+		if got := strings.TrimSpace(mustRead(t, proc+"/"+k)); got != "1" {
+			t.Errorf("%s is %q after the run, was 1 before the first", k, got)
+		}
 	}
 }
 
@@ -770,5 +811,390 @@ probe_one doq 10.77.0.111
 				}
 			}
 		})
+	}
+}
+
+// The record of image requests is the only evidence that nothing was pulled, so the script's own filter runs here over lines in the
+// text format of Docker 29's debug middleware. It reaches the panel the way the step sends it: the function travels with the
+// command, and only method and path come back.
+//
+// Mutations caught: match `Calling POST` again (nothing is recorded); require quotes, or refuse them; count the error line of a
+// request a second time; print the whole line (a body of another request reaches the runner); drop `declare -f` (the panel does
+// not know the function).
+func TestScriptRecordsTheImageRequestsOfDocker29(t *testing.T) {
+	journal := `time="2026-12-23T10:00:00.1Z" level=info msg="Daemon has completed initialization"
+time="2026-12-23T10:00:01.1Z" level=debug msg="handling POST request" method=POST module=api request-url=/v1.51/images/load vars="map[version:1.51]"
+time="2026-12-23T10:00:02.1Z" level=debug msg="handling POST request" method=POST module=api request-url="/v1.51/images/load?quiet=1" vars="map[version:1.51]"
+time="2026-12-23T10:00:03.1Z" level=debug msg="error response for POST request" error="x" method=POST module=api request-url=/v1.51/images/load status=500
+time="2026-12-23T10:00:04.1Z" level=debug msg="handling GET request" method=GET module=api request-url=/v1.51/images/json vars="map[version:1.51]"
+time="2026-12-23T10:00:05.1Z" level=debug msg="handling POST request" form-data="{\"Env\":[\"PASSWORD=not-for-the-runner\"]}" method=POST module=api request-url=/v1.51/containers/create vars="map[version:1.51]"
+time="2026-12-23T10:00:06.1Z" level=debug msg="handling POST request" method=POST module=api request-url="/v1.51/images/create?fromImage=alpine&tag=latest" vars="map[version:1.51]"
+time="2026-12-23T10:00:07.1Z" level=debug msg="handling POST request" method=POST module=api request-url="/images/create?fromImage=alpine"
+`
+	_, _, outDir := runBash(t, `set -euo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+journalctl() { printf '%s' "$JOURNAL"; }
+export JOURNAL
+vms() { { declare -f journalctl; cat; } | bash -s; }
+mkdir -p "$OUT/install"
+record_image_requests
+`, "JOURNAL="+journal)
+	got := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, filepath.FromSlash(fileImagesAPI))), "\r\n", "\n")
+	want := "POST /v1.51/images/load\nPOST /v1.51/images/load\nPOST /v1.51/images/create\nPOST /images/create\n"
+	if got != want {
+		t.Fatalf("the filter records\n%q\nwant\n%q", got, want)
+	}
+	// What the filter writes is what the judge reads.
+	held := [][]string{{"before", "1+vmlab1"}, {"after", "1+vmlab1"}}
+	certs := [][]string{{"ctrlz-cert-apply", "0", "0", "1"}}
+	if p := judgeReleaseHost(got, held, certs); len(p) != 2 {
+		t.Errorf("two images/create of the sample give %d findings: %v", len(p), p)
+	}
+}
+
+// The lab's certificate step gives its CA to the release.yml of the installed panel. The text is the one ctrlz-release writes, made
+// here from the real Compose file, so the step and the generator cannot drift apart.
+//
+// Mutations caught: leave domain-apply out (the unit's pick refuses the lab's certificate, and nothing changes); leave admin out
+// (the upload is refused); match the service or its environment at another indent; give the file to every service of the panel image.
+func TestScriptGivesTheLabRootToTheTwoServicesThatJudgeACertificate(t *testing.T) {
+	compose, err := os.ReadFile(filepath.Join(scriptDir(t), "..", "..", "deploy", "compose", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := release.ImagePlan(compose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yml, err := release.RenderReleaseYML(plan, "0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.ToSlash(filepath.Join(t.TempDir(), "release.yml"))
+	writeExec(t, in, string(yml))
+	_, _, outDir := runBash(t, `set -euo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+lab_roots_yml <"$YML" >"$OUT/release.yml"
+`, "YML="+in)
+	type service struct {
+		Image       string            `yaml:"image"`
+		Environment map[string]string `yaml:"environment"`
+		Volumes     []string          `yaml:"volumes"`
+	}
+	var before, after struct {
+		Services map[string]service `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(yml, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte(mustRead(t, filepath.Join(outDir, "release.yml"))), &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Services) != len(before.Services) || len(before.Services) == 0 {
+		t.Fatalf("%d services before, %d after", len(before.Services), len(after.Services))
+	}
+	for name, s := range after.Services {
+		judges := name == "admin" || name == "domain-apply"
+		if got := s.Environment["CTRLZ_LAB_ROOTS_FILE"]; (got == "/lab-roots.pem") != judges || !judges && got != "" {
+			t.Errorf("%s: CTRLZ_LAB_ROOTS_FILE is %q", name, got)
+		}
+		if mounted := slices.Contains(s.Volumes, "/etc/ctrlz/lab-roots.pem:/lab-roots.pem:ro"); mounted != judges {
+			t.Errorf("%s: volumes %v", name, s.Volumes)
+		}
+		if s.Image != before.Services[name].Image || s.Environment["CTRLZ_VERSION"] != before.Services[name].Environment["CTRLZ_VERSION"] {
+			t.Errorf("%s: the release's own lines changed", name)
+		}
+	}
+	for _, name := range []string{"admin", "domain-apply"} {
+		if _, ok := after.Services[name]; !ok {
+			t.Errorf("release.yml has no service %s", name)
+		}
+	}
+}
+
+// The certificate unit ends 0 both when it applies and when it finds the hosts not applied, so the step records which of the two
+// happened. The two journal lines are the script's own, read from it, so the step cannot look for words that are never printed.
+//
+// Mutations: look for other words than the script's (the applied run records 0); count the "not applied" line as an end (the idle run
+// records 1); record only the exit code and the Caddy line again (the row has three fields, and the judge says the unit was not run).
+func TestScriptRecordsWhetherTheCertificateUnitGotThrough(t *testing.T) {
+	apply, err := os.ReadFile(filepath.Join(scriptDir(t), "..", "domain-apply.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func(part string) string {
+		m := regexp.MustCompile(`echo "(domain-apply: [^"]*` + regexp.QuoteMeta(part) + `[^"]*)"`).FindSubmatch(apply)
+		if m == nil {
+			t.Fatalf("domain-apply.sh says nothing about %q", part)
+		}
+		return string(m[1])
+	}
+	for name, c := range map[string]struct{ journal, want string }{
+		"it applied":     {said("certificates applied"), "ctrlz-cert-apply\t0\t0\t1\n"},
+		"it did nothing": {said("not applied yet"), "ctrlz-cert-apply\t0\t0\t0\n"},
+	} {
+		_, _, outDir := runBash(t, stepsPrelude+`
+export JOURNAL
+systemctl() { :; }
+journalctl() { printf '%s\n' "$JOURNAL"; }
+vms() { { declare -f systemctl journalctl; cat; } | bash -s; }
+mkdir -p "$OUT/install"
+record_cert_apply
+`, "JOURNAL="+c.journal)
+		if got := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, filepath.FromSlash(fileCertApply))), "\r\n", "\n"); got != c.want {
+			t.Errorf("%s: the row is %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// The lab asks systemd about every backup timer the release must carry, and the judge reads what the step writes.
+//
+// Mutations: drop a run from the loop of the step; ask is-enabled alone (a timer enabled and never started passes); add a backup
+// timer to release.RequiredUnits and not to the lab.
+func TestScriptRecordsTheBackupTimersOfTheRelease(t *testing.T) {
+	_, _, outDir := runBash(t, stepsPrelude+`
+systemctl() { case $1 in is-enabled) echo enabled ;; is-active) echo active ;; esac; }
+vms() { { declare -f systemctl; cat; } | bash -s; }
+record_backup_timers
+`)
+	rows := tsvRows(mustRead(t, filepath.Join(outDir, filepath.FromSlash(fileTimers))))
+	var asked, want []string
+	for _, r := range rows {
+		asked = append(asked, r[0])
+	}
+	for _, u := range release.RequiredUnits() {
+		if strings.HasPrefix(u, "ctrlz-backup-") && strings.HasSuffix(u, ".timer") {
+			want = append(want, u)
+		}
+	}
+	slices.Sort(asked)
+	slices.Sort(want)
+	if len(want) == 0 || !slices.Equal(asked, want) {
+		t.Errorf("the step asks about %v, and the release carries the backup timers %v", asked, want)
+	}
+	if p := judgeBackupTimers(rows); len(p) != 0 {
+		t.Errorf("a panel with all four timers enabled and active: %v", p)
+	}
+}
+
+// The certificate timer may hold the host lock before `backup init` (5.6), and the first base after it is the timer's: the step
+// types `init` and its backup runs again while they end 31, the code of a busy lock, and at no other exit. The panel is a stand-in
+// that is busy a given number of times for `init` and for each kind of run.
+//
+// Mutations: type `init` or a run once; type it again on any failure; drop the limit; go on after a command that never got the lock.
+func TestScriptUpgradeBackupWaitsForTheHostLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		initBusy, busy   string // tries of `init` and of each kind of run that end 31
+		initOther, other string // the exit of the ones after them
+		rc               string // the exit of upgrade_backup
+		init, wal, base  int    // the commands typed
+	}{
+		"free at the third try": {initBusy: "2", busy: "2", initOther: "0", other: "0", rc: "0", init: 3, wal: 4, base: 3},
+		"init never free":       {initBusy: "1000", busy: "0", initOther: "0", other: "0", rc: "31", init: 31},
+		"runs never free":       {initBusy: "0", busy: "1000", initOther: "0", other: "0", rc: "31", init: 1, wal: 31},
+		"init fails":            {initBusy: "0", busy: "0", initOther: "1", other: "0", rc: "1", init: 1},
+		"a run fails":           {initBusy: "0", busy: "0", initOther: "0", other: "1", rc: "1", init: 1, wal: 1},
+	} {
+		_, _, outDir := runBash(t, stepsPrelude+`
+RD=/run/rd
+put_tools() { :; }; vm() { :; }; vm_get() { :; }; vm_put() { :; }
+panel_stubs() {
+  cat <<'STUB'
+sleep() { :; }
+ctrlz() {
+  echo "$*" >>"$CALLS"
+  if [ "$2" = init ]; then
+    [ "$(grep -c '^backup init ' "$CALLS")" -gt "$INIT_BUSY" ] || return 31
+    return "$INIT_OTHER"
+  fi
+  [ "$(grep -c "^backup run $3\$" "$CALLS")" -gt "$BUSY" ] || return 31
+  return "$OTHER"
+}
+STUB
+}
+vms() { shift; { panel_stubs; sed 's#/usr/local/sbin/ctrlz#ctrlz#g'; } | CALLS="$OUT/calls" bash -s -- "$@"; }
+rc=0
+upgrade_backup || rc=$?
+echo "$rc" >"$OUT/rc"
+`, "INIT_BUSY="+c.initBusy, "BUSY="+c.busy, "INIT_OTHER="+c.initOther, "OTHER="+c.other)
+		calls := mustRead(t, filepath.Join(outDir, "calls"))
+		inits := strings.Count(calls, "backup init")
+		wal, base := strings.Count(calls, "backup run wal"), strings.Count(calls, "backup run base")
+		if rc := strings.TrimSpace(mustRead(t, filepath.Join(outDir, "rc"))); rc != c.rc || inits != c.init || wal != c.wal || base != c.base {
+			t.Errorf("%s: exit %s with %d init, %d wal and %d base, want %s with %d, %d and %d", name, rc, inits, wal, base, c.rc, c.init, c.wal, c.base)
+		}
+	}
+}
+
+// The certificate timer may hold the host lock at any time after the install (5.6), so the installs repeated over a killed run
+// and over a stopped service, and both root installs of the rotation, are typed again at that exit. The panel here holds the lock
+// at the first try of every script it is sent.
+//
+// Mutations: type either repeated install or either `root install` without typed_run.
+func TestScriptInstallAndRootRunsWaitForTheHostLock(t *testing.T) {
+	rel := t.TempDir()
+	writeExec(t, filepath.Join(rel, "tools", "ctrlz"), "#!/bin/sh\necho 'at least one --key FILE are required'\nexit 2\n")
+	_, _, outDir := runBash(t, stepsPrelude+`
+RD=/run/rd
+panel_stubs() {
+  cat <<'STUB'
+n=0
+lock_free() { n=$((n + 1)); [ "$n" -gt 1 ]; }
+sleep() { wait; }
+kill() { :; }
+pkill() { :; }
+docker() { [ "$1" != ps ] || echo ctrlz-worker-1; }
+sh() { lock_free || return 31; }
+ctrlz_host() {
+  lock_free || return 31
+  case "$*" in *root-nohostkey*) echo "lacks the public half of this host's"; return 1 ;; esac
+  touch "$OUT/rotated"
+}
+STUB
+}
+vms() { shift; { panel_stubs; sed 's#/var/tmp/vmlab/ctrlz-host#ctrlz_host#g'; } | bash -s -- "$@"; }
+vm_put() { :; }; host_sha() { echo sha; }; state_get() { echo hash; }; admin_relogin() { :; }; panel_healthy() { echo 1; }
+hold_newer_package() { :; }; record_held_package() { :; }; record_cert_apply() { :; }; record_backup_timers() { :; }
+record_image_requests() { :; }; trust_hash() { echo same; }
+root_version_of() { if [ -e "$OUT/rotated" ]; then echo 2; else echo 1; fi; }
+mkdir -p "$OUT/install"
+step_install_repeat
+step_root_rotation
+`, "REL="+filepath.ToSlash(rel))
+	lf := func(f string) string {
+		return strings.ReplaceAll(mustRead(t, filepath.Join(outDir, filepath.FromSlash(f))), "\r\n", "\n")
+	}
+	if got, want := lf(fileRepeat), "killed-run\t0\t1\nstopped-service\t0\t1\n"; got != want {
+		t.Errorf("the repeated installs are recorded as %q, want %q", got, want)
+	}
+	if got, want := lf(fileRotRefusals), "rotate-missing-option\t2\t0\t1\ninstall-without-host-key\t1\t0\t1\n"; got != want {
+		t.Errorf("the refusals are recorded as %q, want %q", got, want)
+	}
+	if got, want := lf(fileRotation), "panel\t1\t2\nnode1\t1\t2\nnode2\t1\t2\n"; got != want {
+		t.Errorf("the rotation is recorded as %q, want %q", got, want)
+	}
+}
+
+// The upgrade and the rollback are host commands an operator types, so a backup timer that holds the host lock ends them 31
+// (p6-ops 9.7): they are typed again at that exit and at no other, like the backup runs of the step.
+//
+// Mutations: type the command once; type it again on any failure; drop the limit.
+func TestScriptUpgradeRunWaitsForTheHostLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		busy, other, rc string // the tries that end 31, the exit of the ones after them, and the exit of upgrade_run
+		typed           int
+	}{
+		"free at the third try": {busy: "2", other: "6", rc: "6", typed: 3},
+		"free at once":          {busy: "0", other: "8", rc: "8", typed: 1},
+		"never free":            {busy: "1000", other: "0", rc: "31", typed: 31},
+	} {
+		_, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+ctrlz_stub='ctrlz() { echo "$*" >>"$CALLS"; [ "$(grep -c . "$CALLS")" -gt "$BUSY" ] || return 31; return "$OTHER"; }'
+upgrade_run rollback --yes >"$OUT/rc"
+`, "BUSY="+c.busy, "OTHER="+c.other)
+		calls := mustRead(t, filepath.Join(outDir, "calls"))
+		typed := strings.Count(calls, "rollback --yes")
+		if rc := strings.TrimSpace(mustRead(t, filepath.Join(outDir, "rc"))); rc != c.rc || typed != c.typed {
+			t.Errorf("%s: exit %s after %d tries, want %s after %d", name, rc, typed, c.rc, c.typed)
+		}
+	}
+}
+
+// Every host command the upgrade step types itself waits out a busy lock: the panel here holds it at each first try.
+//
+// Mutations: type the `backup run wal` between the two upgrades, or an upgrade, without typed_run.
+func TestScriptPanelUpgradeTypesEveryHostCommandAgain(t *testing.T) {
+	rel := t.TempDir()
+	for _, f := range []string{"NODE.next", "VERSION", "VERSION.next"} {
+		if err := os.WriteFile(filepath.Join(rel, f), []byte("v\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+ctrlz_stub='ctrlz() { echo "$*" >>"$CALLS"; [ $(( $(grep -c . "$CALLS") % 2 )) = 0 ] || return 31; }'
+RD=/run/rd; mkdir -p "$OUT/upgrade"
+put_client_tools() { :; }; upgrade_backup() { :; }; vm_put() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }
+upgrade_row() { printf '%s\t%s\n' "$1" "$2" >>"$OUT/rows"; }
+step_panel_upgrade
+`, "REL="+filepath.ToSlash(rel))
+	calls := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, "calls")), "\r\n", "\n")
+	upgrade := "upgrade /run/rd/panel-next.ctrlz --yes\n"
+	want := strings.Repeat(upgrade, 2) + strings.Repeat("backup run wal\n", 2) + strings.Repeat(upgrade, 2) + strings.Repeat("rollback --yes\n", 2)
+	if calls != want {
+		t.Errorf("the step typed\n%swant\n%s", calls, want)
+	}
+	rows := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, "rows")), "\r\n", "\n")
+	if rows != "before\t-\nfail\t0\ngo\t0\nrollback\t0\n" {
+		t.Errorf("the exit codes recorded are %q", rows)
+	}
+}
+
+// panelStubs makes `vms panel` run the script it is given here, with $ctrlz_stub as the panel's host tool. The calls it records
+// are in $OUT/calls; a script for a node is read and dropped.
+const panelStubs = `
+vms() {
+  local role=$1; shift
+  if [ "$role" != panel ]; then cat >/dev/null; return 0; fi
+  { printf 'sleep() { :; }\n%s\n' "$ctrlz_stub"; sed 's#/usr/local/sbin/ctrlz#ctrlz#g'; } | CALLS="$OUT/calls" bash -s -- "$@"
+}
+`
+
+// The stopped reset runs after `backup init`, when a timer may hold the host lock. It runs in the background to be stopped and
+// so is not typed again: the lock is waited for first. The stand-in of flock is the wait for the holder to end.
+//
+// Mutations: start the reset without the wait; wait on another file than the host lock.
+func TestScriptStoppedResetWaitsForTheHostLock(t *testing.T) {
+	_, _, outDir := runBash(t, stepsPrelude+`
+ADMIN_USER=labadmin
+: >"$OUT/busy"
+panel_stubs() {
+  cat <<'STUB'
+docker() { :; }
+flock() { [ "$3" != /run/ctrlz-host.lock ] || rm -f "$BUSY"; }
+ctrlz() { [ ! -e "$BUSY" ] || return 31; return 1; }
+STUB
+}
+vms() { shift; { panel_stubs; sed 's#/usr/local/sbin/ctrlz#ctrlz#g'; } | BUSY="$OUT/busy" bash -s -- "$@"; }
+step_admin_term
+`)
+	rows := tsvRows(mustRead(t, filepath.Join(outDir, fileAdminTerm)))
+	if len(rows) != 1 || len(rows[0]) != 6 || rows[0][2] != "1" {
+		t.Errorf("the row is %q, want the exit 1 of a reset that got the lock", rows)
+	}
+}
+
+// The verify row of the DoT step is the answer to a fresh verify name, an address of one of the two nodes (p6-ops 9.9).
+// resolvectl ends 1 for a timeout, SERVFAIL, NXDOMAIN and a refusal alike, so no exit code of it stands for an answer.
+//
+// Mutations: pass on any exit code of the query; pass on any answer.
+func TestScriptVerifyRowWantsTheAnswerOfANode(t *testing.T) {
+	for name, c := range map[string]struct{ answer, want string }{
+		"the first node":  {"10.77.0.111", "ok"},
+		"the second node": {"10.77.0.112", "ok"},
+		"another address": {"10.77.0.10", "fail"},
+		"no answer":       {"", "fail"},
+	} {
+		_, _, outDir := runBash(t, stepsPrelude+`
+RD=/run/rd; REL=/run/rel
+vm_put() { :; }; fetch_zone_ca() { :; }; jq() { echo '{}'; }
+vm() {
+  case $2 in
+    *'resolvectl query'*)
+      { echo 'resolvectl() { [ -n "$ANSWER" ] || return 1; echo "$3: $ANSWER -- link: eth0"; }'; echo "$2"; } | ANSWER="$ANSWER" bash ;;
+  esac
+}
+step_linux_dot
+`, "ANSWER="+c.answer)
+		got := ""
+		for _, r := range tsvRows(mustRead(t, filepath.Join(outDir, fileLinuxDoT))) {
+			if len(r) == 2 && r[0] == "verify" {
+				got = r[1]
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: the verify row is %q, want %q", name, got, c.want)
+		}
 	}
 }

@@ -2,7 +2,10 @@ import {infiniteQueryOptions, queryOptions, useInfiniteQuery, useMutation, useQu
 
 import {pollEvery} from "../../activity.ts";
 import {required} from "../../core.ts";
+import type {components} from "../../generated/admin";
 import {shouldRetry} from "../../queryDefaults.ts";
+import {adminApi} from "../client.ts";
+import {domainKeys} from "./domain.ts";
 import {loose} from "./loose.ts";
 import type {
   AcmeAccountCa,
@@ -24,6 +27,8 @@ import type {
 } from "./opsTypes.ts";
 
 export * from "./opsTypes.ts";
+
+export type CertificateChoice = components["schemas"]["CertificateChoice"];
 
 // P6 operations, p6-ops 10.1 and 10.2: updates, bundles, the page upload, trust, certificates and ACME. O13 builds the routes, and the
 // generated `admin.d.ts` has none of them yet, so every call goes through `opsCalls` below: ONE seam, typed on both sides (the shapes of
@@ -106,6 +111,13 @@ export const opsCalls = {
   },
   async retire(id: string): Promise<void> {
     await loose.POST("/certificates/{id}:retire", {params: {path: {id}}});
+  },
+  /** The owner's choice of an uploaded `panel` or `admin` row (p6-ops 5.11). The answer names the row the next apply run puts in force. */
+  async serve(id: string): Promise<CertificateChoice> {
+    return required(await adminApi.POST("/certificates/{id}:serve", {params: {path: {id}}}));
+  },
+  async automatic(kind: CertificateChoice["kind"]): Promise<CertificateChoice> {
+    return required(await adminApi.POST("/certificates:automatic", {body: {kind}}));
   },
 };
 
@@ -261,7 +273,17 @@ export function useIssueCertificate() {
 
 export function useRevokeCertificate() {
   const refresh = useRefresh();
-  return useMutation({mutationFn: (v: {id: string; reason: RevokeReason}) => opsCalls.revoke(v.id, v.reason), onSettled: () => refresh(opsKeys.certificates, opsKeys.orders)});
+  return useMutation({mutationFn: (v: {id: string; reason: RevokeReason}) => opsCalls.revoke(v.id, v.reason), onSettled: () => refresh(opsKeys.certificates, opsKeys.orders, domainKeys.settings)});
+}
+
+export function useServeCertificate() {
+  const refresh = useRefresh();
+  return useMutation({mutationFn: (id: string) => opsCalls.serve(id), onSettled: () => refresh(opsKeys.certificates, domainKeys.settings)});
+}
+
+export function useAutomaticCertificate() {
+  const refresh = useRefresh();
+  return useMutation({mutationFn: (kind: CertificateChoice["kind"]) => opsCalls.automatic(kind), onSettled: () => refresh(opsKeys.certificates, domainKeys.settings)});
 }
 
 /** The P4 route, as the Certificates page calls it: it refreshes this page's list as well as the Domain page's. */
@@ -269,6 +291,7 @@ export function useRetireOpsCertificate() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => opsCalls.retire(id),
-    onSettled: () => Promise.all([queryClient.invalidateQueries({queryKey: opsKeys.certificates}), queryClient.invalidateQueries({queryKey: ["admin", "certificates"]})]),
+    onSettled: () =>
+      Promise.all([opsKeys.certificates, domainKeys.certificates, domainKeys.settings].map((queryKey) => queryClient.invalidateQueries({queryKey}))),
   });
 }

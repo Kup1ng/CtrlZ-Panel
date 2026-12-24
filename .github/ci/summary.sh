@@ -7,13 +7,11 @@
 # The workflow runs this job unless the run was cancelled (a newer push cancels the older
 # run through the concurrency group); a cancelled run has no verdict to give.
 set -eu
-# The six script cells of the distro job first ran on 2026-12-20 (run 50573918788, Plan.md D161) and failed on five of the six
-# distributions. They are the acceptance test of T-367 (the Linux client script), which is open; they gated nothing before that
-# run, and a red main stops every landing. So until the lane that closes T-367 lands, a distro job whose result is failure is said
-# on the run page and in the table and does not make the run red. Only failure: a skip (judged by the plan's rules below),
-# cancelled and not reported stay red. The lane that closes T-367 empties distro_open in the commit that lands its fix, and T-367
-# is not done while this line names it.
-distro_open="T-367"
+# The row of Plan.md, if any, whose open work keeps the six script cells of the distro job (the Linux client script) from gating
+# (Plan.md D161). While it names a row, a distro job whose result is failure is said on the run page and in the table and does not
+# make the run red; a skip (judged by the plan's rules below), cancelled and not reported stay red. Empty since T-367 closed with
+# all six cells green (run 51522405070, Plan.md D185): a failed cell is a red run.
+distro_open=""
 # Whether this run is a lane's: the one kind of run that the plan scripts ever leave a job out of (the rule is told in full at the
 # verdict below; a run started by hand is never a lane, CJ2-r3-s-3).
 lane=0

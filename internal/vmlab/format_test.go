@@ -28,10 +28,18 @@ const (
 	fileRootHints   = "outside/root.hints"
 	fileInstall     = "install/first.tsv"
 	fileRepeat      = "install/repeat.tsv"
+	fileImagesAPI   = "install/images-api.txt"
+	fileHeld        = "install/held.tsv"
+	fileCertApply   = "install/cert-apply.tsv"
+	fileCertRenew   = "install/cert-renew.tsv"
+	fileTimers      = "install/backup-timers.tsv"
 	fileIPv6        = "ipv6.tsv"
 	fileEnrolIP     = "enrolip.tsv"
 	fileL13         = "l13.tsv"
-	fileL13Flood    = "l13-flood.txt"
+	fileL13Spoof    = "l13/spoof.tsv"
+	fileL13Sources  = "l13/identified.tsv"
+	fileL13Ruleset  = "l13/ruleset.nft"
+	fileL13Accept   = "l13/accept.tsv"
 	fileProtocols   = "protocols.tsv"
 	fileExpectPorts = "listeners/expect.tsv"
 	fileHostFilter  = "hostfilter.tsv"
@@ -40,6 +48,10 @@ const (
 	fileRotation    = "rotation.tsv"
 	fileRotRefusals = "rotation-refusals.tsv"
 	fileUnbound     = "unbound.tsv"
+	fileUnboundRuns = "upgrade/unbound-procs.tsv"
+	fileUpReleases  = "upgrade/releases.tsv"
+	fileUpPanel     = "upgrade/panel.tsv"
+	fileUpProbes    = "upgrade/probes.tsv"
 	fileAdminTerm   = "admin-term.tsv"
 	fileReboot      = "reboot.tsv"
 	fileRebootAfter = "reboot-after.tsv"
@@ -67,7 +79,7 @@ var allRoles = []string{rolePanel, roleNode1, roleNode2, roleClient}
 var stepOrder = []string{
 	"boot", "canary-start", "check-fake-os", "install-panel", "install-nodes", "install-repeat", "ipv6-fetch", "l13",
 	"protocols", "listeners", "host-filter", "linux-dot", "import-kinds", "root-rotation", "upgrade-unbound",
-	"power-off-panel", "power-off-primary", "reboot", "doctor", "soak", "admin-term", "canary-end",
+	"power-off-panel", "power-off-primary", "reboot", "doctor", "panel-upgrade", "cert-renew", "soak", "admin-term", "canary-end",
 }
 
 // protocols are the five of "all five protocols from the client" (shared contract 5.1: plain DNS and the four encrypted

@@ -4,29 +4,53 @@ import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 // p7-admin-ops 5.1 to 5.5 and 7.3, as functions: which actions a user's page offers for the state it reads, how a limit sits against its use, and the
 // steps of an erasure. The API decides every one of them; these only keep the page from offering what it already knows will be refused, and say why.
 
-export type TenantAction = "suspend" | "activate" | "reset" | "logout" | "delete" | "undelete" | "plan" | "caps" | "reissue";
+export type TenantAction = "suspend" | "activate" | "reset" | "resetSignIn" | "logout" | "delete" | "undelete" | "plan" | "caps" | "reissue" | "changePhone" | "cancelPhone";
 
-type ActionView = Pick<TenantView, "status" | "security" | "erasure">;
+type ActionView = Pick<TenantView, "status" | "security" | "erasure" | "phone_change">;
 
 /**
- * What the page offers. A `deleting` account is read only (5.1): the one thing left is the undo, and only for an admin's own deletion that is under 24 hours
- * old (`undo_until` is present while it can still be taken back, 5.5). A suspended account may be activated and every other act still applies, because a
+ * What the page offers. A `deleting` account is read only (5.1): the one thing left is the undo, of an admin's deletion or the user's own, while the server
+ * still sends `undo_until` (inside the seven days and before the erasure began, 5.11). A suspended account may be activated and every other act still applies, because a
  * suspension is the moment an admin looks at the account. Re-issue is for a user who still holds an admin-issued password (5.6, AUTH 10.7).
+ * A change of number (5.12) is asked for an active account whose user chose their own password, one at a time, and while it waits the
+ * sign-in is not reset and no password is issued again: either would hand the account to whoever asked for the change and take from the
+ * person the session they cancel with. `reset` stays the key of the other writes on a live account (unlock, range, hold).
  */
 export function tenantActions(view: ActionView, now: number = Date.now()): Record<TenantAction, boolean> {
   const live = view.status !== "deleting";
-  const undo = view.erasure?.requested_by === "admin" && view.erasure.undo_until !== undefined && Date.parse(view.erasure.undo_until) > now;
+  const undo = view.erasure?.undo_until !== undefined && Date.parse(view.erasure.undo_until) > now;
+  const waiting = view.phone_change !== undefined;
   return {
     suspend: view.status === "active",
     activate: view.status === "suspended",
     reset: live,
+    resetSignIn: live && !waiting,
     logout: live,
     delete: live,
     undelete: view.status === "deleting" && undo,
     plan: live,
     caps: live,
-    reissue: live && view.security.one_time_password_expires_at !== undefined && !view.security.totp_enabled,
+    reissue: live && !waiting && view.security.one_time_password_expires_at !== undefined && !view.security.totp_enabled,
+    changePhone: view.status === "active" && !waiting && view.security.one_time_password_expires_at === undefined,
+    cancelPhone: live && waiting,
   };
+}
+
+/**
+ * Whether taking this deletion back holds the number and the way of signing in until the user has signed in once (p7-admin-ops 5.11, the
+ * `sign_in_needed` test of migration 0212). Only an account that an administrator deleted before anyone had signed in to it is not held,
+ * so the dialog must not warn of a dead end there.
+ */
+export function undeleteHolds(view: Pick<TenantView, "erasure" | "last_login_at">): boolean {
+  return view.last_login_at !== undefined || view.erasure?.requested_by === "user";
+}
+
+/**
+ * Whether the hold above cannot be ended before the account is activated: it comes back suspended, and a suspended account takes no sign-in.
+ * Until then the resets and the one-time password that a suspension allows before a deletion are refused (review ACCOUNT-C5-4).
+ */
+export function undeleteNeedsActivation(view: Pick<TenantView, "erasure" | "last_login_at">): boolean {
+  return view.erasure?.returns_suspended === true && undeleteHolds(view);
 }
 
 /** A canonical IPv4 prefix from /24 to /32: dotted decimals with no leading zero, and no host bits (p7-admin-ops 6.5). The server stays the judge. */
@@ -100,7 +124,7 @@ export function erasureOpen(row: {done_at?: string | undefined; undone_at?: stri
 }
 
 /**
- * Whether the user page still exists for this erasure: the tenant row is gone from the purge step on (24 hours after the request), and an undone erasure has an
+ * Whether the user page still exists for this erasure: the tenant row is gone from the purge step on (once the seven days of grace are over), and an undone erasure has an
  * active account again. `open` is not the same question: an erasure past its purge is open and has no page to open.
  */
 export function erasureHasUser(row: {purged_at?: string | undefined; done_at?: string | undefined; undone_at?: string | undefined}): boolean {
@@ -119,6 +143,8 @@ export const KNOWN_EVENTS = [
   "user.reset",
   "user.logout",
   "user.password_reissue",
+  "user.phone_change_request",
+  "user.phone_change_cancel",
   "profile.unlock_admin",
   "endpoint.hold",
   "claim.lift",
@@ -144,4 +170,18 @@ export function phoneMatches(typed: string, phone: string): boolean {
     return d.startsWith("0") ? d.slice(1) : d;
   };
   return norm(typed) !== "" && norm(typed) === norm(phone);
+}
+
+/**
+ * With no SMS gateway, a reset the server answers `use_forgot_password` leaves the admin nowhere, because that page can send nobody a
+ * code (p1-auth 12.5; the exception that would let an admin reset such an account is question 49 of section 19 and is not decided).
+ * This names the two resets that end so, for the dialog to say why instead of offering a press that fails.
+ */
+export function resetWithoutSms(kind: "password" | "totp" | "passkeys", security: TenantView["security"], now: number): "noSecondFactor" | "passwordInstead" | null {
+  const oneTime = security.one_time_password_expires_at;
+  // An admin's one-time password is answered `use_reissue`, which works without SMS, unless passkeys are enforced.
+  if (kind === "password" && !security.totp_enabled && (oneTime === undefined || security.enforce_passkey)) return "noSecondFactor";
+  // The one-time password of a password reset ran out unused: the authenticator is not reset then, the password is.
+  if (kind === "totp" && security.totp_enabled && oneTime !== undefined && Date.parse(oneTime) <= now) return "passwordInstead";
+  return null;
 }

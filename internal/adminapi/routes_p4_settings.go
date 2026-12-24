@@ -326,32 +326,6 @@ func (s *Server) hostForChoice(kind certcheck.Kind, d store.DomainSettings) stri
 	return nodeadmin.ChoiceHost(requested, "", s.servedHost(kind, d))
 }
 
-// chosenCert is the id of the row p4-nodes 4.3's choice rule picks now for a host served on a kind, or nil when it picks none.
-func (s *Server) chosenCert(g store.GlobalTx, kind certcheck.Kind, host string, now time.Time) (*uuid.UUID, error) {
-	rows, err := g.CertsActive(string(kind))
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]uuid.UUID, len(rows))
-	for i, r := range rows {
-		ids[i] = r.ID
-	}
-	// The same flag the apply step reads (p6-ops 5.5). Without it the two choose different rows and apply_pending never falls.
-	revoked, err := g.RevocationsOf(ids)
-	if err != nil {
-		return nil, err
-	}
-	in := make([]certcheck.Row, len(rows))
-	for i, r := range rows {
-		in[i] = certcheck.Row{ID: r.ID, State: r.State, ChainPEM: r.ChainPEM, Revoked: revoked[r.ID]}
-	}
-	row, _, ok := certcheck.Choose(in, kind, certcheck.Scope{Host: host}, now, certcheck.Options{Roots: s.d.certRoots})
-	if !ok {
-		return nil, nil
-	}
-	return &row.ID, nil
-}
-
 func sameID(a, b *uuid.UUID) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -366,25 +340,51 @@ func (s *Server) domainView(g store.GlobalTx, d store.DomainSettings, now time.T
 	// An empty requested host asks for nothing new: the host served stays (hostForChoice), so it is no pending change.
 	// Comparing it would keep the flag up for good once domain-apply has set an applied host (R34-r1-1, r1-9).
 	pending := (d.PanelHost != "" && d.PanelHost != d.AppliedPanelHost) || (d.AdminHost != "" && d.AdminHost != d.AppliedAdminHost)
-	// The claim host is a third site on a row of the panel kind (certcheck.ClaimHost), which can be another row than the panel
-	// host's: without it a stolen key would go on being served there with nothing shown as waiting.
-	panelHost := s.hostForChoice(certcheck.Panel, d)
-	for _, c := range []struct {
-		kind    certcheck.Kind
-		host    string
-		applied *uuid.UUID
-	}{
-		{certcheck.Panel, panelHost, d.AppliedPanelCertID},
-		{certcheck.Admin, s.hostForChoice(certcheck.Admin, d), d.AppliedAdminCertID},
-		{certcheck.Panel, certcheck.ClaimHost(panelHost), d.AppliedClaimCertID},
-	} {
-		id, err := s.chosenCert(g, c.kind, c.host, now)
+	// Each of the three hosts: what it serves, judged from the ids the apply step recorded, and what waits for its next run
+	// (p6-ops 5.11 item 5).
+	hosts := []gen.WebHostView{}
+	rows := map[certcheck.Kind][]store.CertRow{}
+	revoked := map[uuid.UUID]bool{}
+	for _, h := range s.webHosts(d) {
+		if _, read := rows[h.kind]; !read {
+			all, err := g.CertsActive(string(h.kind))
+			if err != nil {
+				return gen.DomainSettings{}, err
+			}
+			ids := make([]uuid.UUID, len(all))
+			for i, r := range all {
+				ids[i] = r.ID
+			}
+			in, err := g.RevocationsOf(ids)
+			if err != nil {
+				return gen.DomainSettings{}, err
+			}
+			for id := range in {
+				revoked[id] = true
+			}
+			rows[h.kind] = all
+		}
+		pin := pinnedCert(h.kind, d)
+		pick := s.pickFor(rows[h.kind], revoked, h.kind, h.host, pin, now)
+		differs := !sameID(pick, h.applied)
+		pending = pending || differs
+		if h.host == "" {
+			continue
+		}
+		view := gen.WebHostView{Kind: h.view, Host: h.host}
+		served, err := webCertificate(g, h.applied, pin)
 		if err != nil {
 			return gen.DomainSettings{}, err
 		}
-		if !sameID(id, c.applied) {
-			pending = true
+		view.Served = served
+		if differs {
+			waiting, err := webCertificate(g, pick, pin)
+			if err != nil {
+				return gen.DomainSettings{}, err
+			}
+			view.Waiting = &waiting
 		}
+		hosts = append(hosts, view)
 	}
 	if !pending {
 		var err error
@@ -393,7 +393,7 @@ func (s *Server) domainView(g store.GlobalTx, d store.DomainSettings, now time.T
 		}
 	}
 	v := gen.DomainSettings{DnsZone: nonEmpty(d.DNSZone), PanelHost: nonEmpty(d.PanelHost), AdminHost: nonEmpty(d.AdminHost), PrevDnsZone: nonEmpty(d.PrevDNSZone),
-		AppliedPanelHost: nonEmpty(d.AppliedPanelHost), AppliedAdminHost: nonEmpty(d.AppliedAdminHost), ApplyPending: pending}
+		AppliedPanelHost: nonEmpty(d.AppliedPanelHost), AppliedAdminHost: nonEmpty(d.AppliedAdminHost), ApplyPending: pending, WebHosts: &hosts}
 	// The previous zone and its end are shown only while they are live: after the transition they are history.
 	if d.TransitionUntil != nil && now.Before(*d.TransitionUntil) {
 		v.TransitionUntil = ptr(d.TransitionUntil.UTC())

@@ -50,6 +50,7 @@ var healthListenerFiles = map[string]string{
 	"internal/testpg/testpg.go":         "finds a free port for the test Postgres",
 	"internal/testtls/testtls.go":       "serves nothing: starts an httptest TLS server for an instant to read the one throw-away certificate every such server presents, so driver tests can trust it (sms-r15-3)",
 	"internal/testvalkey/testvalkey.go": "finds a free port for the test Valkey",
+	"internal/vmlab/l13tool/capture.go": "the UDP sink of the lab's L13 case: it records the QUIC datagrams a lab client sends, on a lab machine, and serves nothing. The tool is a main package that no product code may import or build (harnessPackages of testonly_test.go), so no release holds it",
 }
 
 // healthProblems judges a set of parsed files against the four facts. info is the type information
@@ -390,6 +391,16 @@ func f(m M) { _ = httpx.NewHealth(m) }`}, 1},
 		{"a second listener", map[string]string{healthTypeFile: typeOK, "internal/hub/s.go": `package hub
 import "net"
 func f() { _, _ = net.Listen("tcp", ":7443") }`}, 1},
+		// The lab's UDP sink is named by its file: the same call in another file of that tool, or in a product file, is still refused.
+		{"the UDP sink of the lab tool, in its file", map[string]string{healthTypeFile: typeOK, "internal/vmlab/l13tool/capture.go": `package main
+import "net"
+func f() { _, _ = net.ListenUDP("udp", nil) }`}, 0},
+		{"a UDP listener in another file of the lab tool", map[string]string{healthTypeFile: typeOK, "internal/vmlab/l13tool/sink.go": `package main
+import "net"
+func f() { _, _ = net.ListenUDP("udp", nil) }`}, 1},
+		{"a UDP listener in a product file", map[string]string{healthTypeFile: typeOK, "internal/hub/s.go": `package hub
+import "net"
+func f() { _, _ = net.ListenUDP("udp", nil) }`}, 1},
 		{"net.ListenTCP", map[string]string{healthTypeFile: typeOK, "internal/hub/s.go": `package hub
 import "net"
 func f() { _, _ = net.ListenTCP("tcp", nil) }`}, 1},

@@ -1,6 +1,6 @@
 import {readFileSync} from "node:fs";
 
-import type {BrowserContext, Page} from "@playwright/test";
+import type {Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {profileRow} from "./profiles-list-support.ts";
@@ -18,8 +18,8 @@ import {profilesPath, text} from "./profiles-support.ts";
 //
 //   E2E_MODE=stack E2E_SEED_FILE=<private dir>/seed.json pnpm exec playwright test e2e/profiles.stack.spec.ts
 //
-// The seeded user is shared with the other stack files, so a test removes the profile it made in a `finally` block, through the API, whatever
-// its page did. A profile it could not name (the page failed before the answer) is found by its unique name in the list.
+// The seeded user is shared with the other stack files, so the profiles a test made are removed in an `afterEach` hook, through the API, after a
+// failed step and after a timeout alike. They are found in the list by the prefix of their names, so one whose answer never came is found too.
 
 test.skip(process.env.E2E_MODE !== "stack", "needs the Compose stack and a seeded user");
 
@@ -45,13 +45,19 @@ async function signIn(page: Page, lang: "fa" | "en") {
 
 type ApiProfile = {id: string; name: string; kind: string};
 
-/** Deletes every profile of the seeded user whose name starts with `prefix`; each delete must answer 204 and none may be left. */
-async function removeProfiles(context: BrowserContext, prefix: string) {
+// Every name this file gives a profile starts with one of these.
+const PREFIXES = ["CTRLZ-STACK-kids-", "CTRLZ-STACK-custom-", "CTRLZ-STACK-max-"];
+
+/** Deletes every profile of this file's tests; each delete must answer 204 and none may be left. */
+test.afterEach(async ({context}) => {
   const request = context.request;
-  const list = async () => ((await (await request.get("/api/v1/profiles")).json()) as {items: ApiProfile[]}).items.filter((p) => p.name.startsWith(prefix));
+  // A test that never signed in made nothing.
+  if ((await request.get("/api/v1/profiles")).status() !== 200) return;
+  const list = async () =>
+    ((await (await request.get("/api/v1/profiles")).json()) as {items: ApiProfile[]}).items.filter((p) => PREFIXES.some((prefix) => p.name.startsWith(prefix)));
   for (const p of await list()) expect((await request.delete(`/api/v1/profiles/${p.id}`)).status(), "delete the profile the test made").toBe(204);
   expect(await list(), "no profile of the test is left on the seeded user").toEqual([]);
-}
+});
 
 test.describe("Add profile against the real API", () => {
   const lang = "en";
@@ -68,55 +74,47 @@ test.describe("Add profile against the real API", () => {
       page.on("request", (request) => {
         if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/profiles") body = request.postDataJSON() as typeof body;
       });
-      try {
-        await signIn(page, lang);
-        await page.goto(`${profilesPath(lang)}?profileDialog=add`);
-        const dialog = page.getByRole("dialog", {name: added("title"), exact: true});
-        await dialog.getByRole("textbox", {name: added("name")}).fill(`  ${name} `);
-        await dialog.getByRole("radio", {name: new RegExp(`^${text(lang, "profiles", `kinds.${kind}.name`)}`)}).check({force: true});
-        const answer = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/profiles");
-        await dialog.getByRole("button", {name: added("submit"), exact: true}).click();
-        // The API's own answer decides: 201 with the profile of that kind and the name, trimmed.
-        const response = await answer;
-        expect(response.status()).toBe(201);
-        const created = ((await response.json()) as {profile: ApiProfile}).profile;
-        expect(created).toMatchObject({name, kind});
-        expect(body).toEqual({name, kind});
-        // The dialog is gone, and the list the API gives back has it first with the highlight and the word "New".
-        await expect(dialog).toBeHidden();
-        // The new profile opens on its Filters tab; Back is the list, where it is first with the highlight and the word "New".
-        await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${created.id}/filters$`));
-        await page.goBack();
-        const row = profileRow(page, lang, name);
-        await expect(row).toBeVisible();
-        await expect(row).toHaveAttribute("data-highlighted", "true");
-        await expect(row).toContainText(text(lang, "profiles", "list.new"));
-        const listed = ((await (await context.request.get("/api/v1/profiles")).json()) as {items: ApiProfile[]}).items;
-        expect(listed.find((p) => p.id === created.id)).toMatchObject({name, kind});
-      } finally {
-        await removeProfiles(context, prefix);
-      }
+      await signIn(page, lang);
+      await page.goto(`${profilesPath(lang)}?profileDialog=add`);
+      const dialog = page.getByRole("dialog", {name: added("title"), exact: true});
+      await dialog.getByRole("textbox", {name: added("name")}).fill(`  ${name} `);
+      await dialog.getByRole("radio", {name: new RegExp(`^${text(lang, "profiles", `kinds.${kind}.name`)}`)}).check({force: true});
+      const answer = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/profiles");
+      await dialog.getByRole("button", {name: added("submit"), exact: true}).click();
+      // The API's own answer decides: 201 with the profile of that kind and the name, trimmed.
+      const response = await answer;
+      expect(response.status()).toBe(201);
+      const created = ((await response.json()) as {profile: ApiProfile}).profile;
+      expect(created).toMatchObject({name, kind});
+      expect(body).toEqual({name, kind});
+      // The dialog is gone, and the list the API gives back has it first with the highlight and the word "New".
+      await expect(dialog).toBeHidden();
+      // The new profile opens on its Filters tab; Back is the list, where it is first with the highlight and the word "New".
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${created.id}/filters$`));
+      await page.goBack();
+      const row = profileRow(page, lang, name);
+      await expect(row).toBeVisible();
+      await expect(row).toHaveAttribute("data-highlighted", "true");
+      await expect(row).toContainText(text(lang, "profiles", "list.new"));
+      const listed = ((await (await context.request.get("/api/v1/profiles")).json()) as {items: ApiProfile[]}).items;
+      expect(listed.find((p) => p.id === created.id)).toMatchObject({name, kind});
     });
   }
 
-  test("a name of 64 characters, the limit of the form, is accepted by the API too", async ({page, context}) => {
+  test("a name of 64 characters, the limit of the form, is accepted by the API too", async ({page}) => {
     test.setTimeout(90_000);
     // The form refuses 65 and sends nothing, so only the edge it lets through can show a disagreement with the API: if the backend's limit
     // were lower, this one would answer 422 and the dialog would stay open.
     const prefix = "CTRLZ-STACK-max-";
     const name = `${prefix}${"x".repeat(64 - prefix.length)}`;
     expect(name).toHaveLength(64);
-    try {
-      await signIn(page, lang);
-      await page.goto(`${profilesPath(lang)}?profileDialog=add`);
-      const dialog = page.getByRole("dialog", {name: added("title"), exact: true});
-      await dialog.getByRole("textbox", {name: added("name")}).fill(name);
-      const answer = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/profiles");
-      await dialog.getByRole("button", {name: added("submit"), exact: true}).click();
-      expect((await answer).status(), "the form's 64 and the API's limit agree").toBe(201);
-      await expect(dialog).toBeHidden();
-    } finally {
-      await removeProfiles(context, prefix);
-    }
+    await signIn(page, lang);
+    await page.goto(`${profilesPath(lang)}?profileDialog=add`);
+    const dialog = page.getByRole("dialog", {name: added("title"), exact: true});
+    await dialog.getByRole("textbox", {name: added("name")}).fill(name);
+    const answer = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/profiles");
+    await dialog.getByRole("button", {name: added("submit"), exact: true}).click();
+    expect((await answer).status(), "the form's 64 and the API's limit agree").toBe(201);
+    await expect(dialog).toBeHidden();
   });
 });

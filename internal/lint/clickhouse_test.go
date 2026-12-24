@@ -2,9 +2,13 @@ package lint_test
 
 import (
 	"encoding/xml"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -147,17 +151,19 @@ func (u chUsers) grantedTables(user, priv string) []string {
 	return out
 }
 
-// chSchema reads the migrations: the tables, the views and the target of each view, and the sorting key of
-// each table.
+// chSchema reads the migrations: the tables, the views with the target and the statement each has after the
+// last migration, and the Up text of each file.
 type chSchema struct {
-	tables  map[string]string // table -> the text of its CREATE statement
-	views   map[string]string // view -> its target table
-	files   map[string]string
-	all     string
-	ordered []string
+	tables map[string]string // table -> the text of its CREATE statement
+	views  map[string]string // view -> its target table
+	defs   map[string]string // view -> the statement that made it last: what a server has, and what is judged
+	files  map[string]string // file -> its Up part
 }
 
-func loadCHSchema(t *testing.T) chSchema {
+// chMigration is one numbered file of migrations/clickhouse.
+type chMigration struct{ name, up, down string }
+
+func readCHMigrations(t *testing.T) []chMigration {
 	t.Helper()
 	dir := filepath.Join(repoRoot(t), "migrations", "clickhouse")
 	files, err := filepath.Glob(filepath.Join(dir, "0*.sql"))
@@ -165,29 +171,75 @@ func loadCHSchema(t *testing.T) chSchema {
 		t.Fatalf("migrations/clickhouse: %d files (%v)", len(files), err)
 	}
 	sort.Strings(files)
-	s := chSchema{tables: map[string]string{}, views: map[string]string{}, files: map[string]string{}}
-	create := regexp.MustCompile(`(?s)CREATE TABLE IF NOT EXISTS ctrlz\.([a-z_0-9]+) \(.*?;`)
-	view := regexp.MustCompile(`CREATE MATERIALIZED VIEW IF NOT EXISTS ctrlz\.([a-z_0-9]+) TO ctrlz\.([a-z_0-9]+)\b`)
+	var out []chMigration
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		up := string(b)
-		if i := strings.Index(up, "-- +goose Down"); i >= 0 {
-			up = up[:i]
-		}
-		s.files[filepath.Base(f)] = up
-		s.ordered = append(s.ordered, filepath.Base(f))
-		s.all += up
-		for _, m := range create.FindAllStringSubmatch(up, -1) {
-			s.tables[m[1]] = m[0]
-		}
-		for _, m := range view.FindAllStringSubmatch(up, -1) {
-			s.views[m[1]] = m[2]
+		up, down, _ := strings.Cut(string(b), "-- +goose Down")
+		out = append(out, chMigration{name: filepath.Base(f), up: up, down: down})
+	}
+	return out
+}
+
+// chStatements cuts a part of a migration into its statements. The comments go first: one may hold a semicolon.
+func chStatements(sql string) []string {
+	var out []string
+	for _, stmt := range strings.Split(stripSQLComments(sql), ";") {
+		if stmt = strings.TrimSpace(stmt); stmt != "" {
+			out = append(out, stmt)
 		}
 	}
+	return out
+}
+
+var (
+	chViewMadeRe    = regexp.MustCompile(`(?is)^CREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?ctrlz\.([a-z_0-9]+)(?:\s+TO\s+ctrlz\.([a-z_0-9]+))?`)
+	chViewKeptRe    = regexp.MustCompile(`(?is)^CREATE\s+(?:MATERIALIZED\s+)?VIEW\s+IF\s+NOT\s+EXISTS\b`)
+	chViewDroppedRe = regexp.MustCompile(`(?is)^DROP\s+(?:VIEW|TABLE)\s+(?:IF\s+EXISTS\s+)?ctrlz\.([a-z_0-9]+)`)
+)
+
+// apply runs one part of a migration over the views, in the order of its statements, as a server does: a CREATE ... IF NOT EXISTS of a view
+// that is there changes nothing. It returns where the part does not change a view the way 3.5 says.
+func (s chSchema) apply(sql string) (problems []string) {
+	droppedAt := map[string]int{} // the views this part has dropped and not made again
+	for i, stmt := range chStatements(sql) {
+		if m := chViewMadeRe.FindStringSubmatch(stmt); m != nil {
+			if at, ok := droppedAt[m[1]]; ok && at != i-1 {
+				problems = append(problems, "the CREATE of "+m[1]+" is not the statement after its DROP, and a row inserted between them misses the view")
+			}
+			delete(droppedAt, m[1])
+			if _, there := s.defs[m[1]]; there && chViewKeptRe.MatchString(stmt) {
+				problems = append(problems, "the CREATE of "+m[1]+" does nothing, the view is still there: drop it first")
+				continue
+			}
+			s.views[m[1]], s.defs[m[1]] = m[2], stmt
+		} else if m := chViewDroppedRe.FindStringSubmatch(stmt); m != nil {
+			droppedAt[m[1]] = i
+			delete(s.views, m[1])
+			delete(s.defs, m[1])
+		}
+	}
+	return problems
+}
+
+func parseCHSchema(ms []chMigration) chSchema {
+	s := chSchema{tables: map[string]string{}, views: map[string]string{}, defs: map[string]string{}, files: map[string]string{}}
+	create := regexp.MustCompile(`(?s)CREATE TABLE IF NOT EXISTS ctrlz\.([a-z_0-9]+) \(.*?;`)
+	for _, m := range ms {
+		s.files[m.name] = m.up
+		for _, c := range create.FindAllStringSubmatch(m.up, -1) {
+			s.tables[c[1]] = c[0]
+		}
+		s.apply(m.up)
+	}
 	return s
+}
+
+func loadCHSchema(t *testing.T) chSchema {
+	t.Helper()
+	return parseCHSchema(readCHMigrations(t))
 }
 
 func (s chSchema) tableNames() []string {
@@ -208,9 +260,8 @@ func (s chSchema) viewTargets() map[string]bool {
 }
 
 // TestClickHouseMigrationsShape: every table of ctrlz has tenant_id as its first column and the first
-// element of its sorting key (11.2 A4), keeps the three table settings of 3.5, and every statement is
-// idempotent and runs outside a transaction, because a run that stopped half way is run again and
-// ClickHouse has no transaction to roll it back.
+// element of its sorting key (11.2 A4), keeps the three table settings of 3.5, and every file runs outside a
+// transaction, because ClickHouse has none. The statements themselves are judged by chStatementProblems.
 func TestClickHouseMigrationsShape(t *testing.T) {
 	s := loadCHSchema(t)
 	want := []string{"agg_category", "agg_counts", "agg_domain", "agg_geo", "agg_reason", "counts_5m", "dns_raw"}
@@ -240,20 +291,158 @@ func TestClickHouseMigrationsShape(t *testing.T) {
 		if !strings.HasPrefix(strings.TrimSpace(body), "-- +goose NO TRANSACTION") {
 			t.Errorf("%s does not start with -- +goose NO TRANSACTION", name)
 		}
-		for _, stmt := range strings.Split(body, ";") {
-			code := stripSQLComments(stmt)
-			if !regexp.MustCompile(`(?m)^\s*(CREATE|DROP)\b`).MatchString(code) {
-				continue
-			}
-			if !strings.Contains(code, "IF NOT EXISTS") {
-				t.Errorf("%s: a CREATE without IF NOT EXISTS: %.60s", name, strings.TrimSpace(code))
+	}
+	for _, p := range chViewProblems(s) {
+		t.Error(p)
+	}
+}
+
+// chViewProblems judges each view as the last migration leaves it: it runs as its definer (3.5).
+func chViewProblems(s chSchema) []string {
+	var out []string
+	for v, ddl := range s.defs {
+		if !regexp.MustCompile(`^CREATE MATERIALIZED VIEW IF NOT EXISTS ctrlz\.` + v + `\s+TO ctrlz\.[a-z_0-9]+\s+DEFINER = ctrlz_migrator SQL SECURITY DEFINER\s+AS\s`).MatchString(ddl) {
+			out = append(out, "the view "+v+" is not SQL SECURITY DEFINER with the definer ctrlz_migrator")
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// chViewAlterAllowed says whether the server of that image keeps a view's dedup id through an ALTER. Before 26.12 the id is the view's
+// name after a CREATE or a server start and its UUID after an ALTER, so a block stored after the ALTER and sent again after a restart is
+// counted twice in the view's target (ClickHouse PR 139503). The reference itself is never written here: it lives in the Compose file.
+func chViewAlterAllowed(image string) (bool, error) {
+	m := regexp.MustCompile(`^[a-z/-]+:([0-9]+)\.([0-9]+)[.0-9]*@sha256:`).FindStringSubmatch(image)
+	if m == nil {
+		return false, fmt.Errorf("the ClickHouse image %q names no version", image)
+	}
+	major, errMajor := strconv.Atoi(m[1])
+	minor, errMinor := strconv.Atoi(m[2])
+	if err := errors.Join(errMajor, errMinor); err != nil {
+		return false, err
+	}
+	return major > 26 || major == 26 && minor >= 12, nil
+}
+
+// chStatementProblems judges every statement of both directions: a run that stopped half way is run again, so each CREATE and DROP says
+// what to do when it has run already, and while the server is too old no view is altered.
+func chStatementProblems(ms []chMigration, alterAllowed bool) []string {
+	// Every view any migration ever makes: a later file may alter one that it does not make itself.
+	views := map[string]bool{}
+	for _, m := range ms {
+		for _, stmt := range chStatements(m.up + ";" + m.down) {
+			if v := chViewMadeRe.FindStringSubmatch(stmt); v != nil {
+				views[v[1]] = true
 			}
 		}
 	}
-	for v := range s.views {
-		if !regexp.MustCompile(`ctrlz\.` + v + `\s+TO ctrlz\.[a-z_0-9]+\s+DEFINER = ctrlz_migrator SQL SECURITY DEFINER`).MatchString(s.all) {
-			t.Errorf("the view %s is not SQL SECURITY DEFINER with the definer ctrlz_migrator", v)
+	var (
+		creates  = regexp.MustCompile(`(?im)^\s*CREATE\b`)
+		drops    = regexp.MustCompile(`(?im)^\s*DROP\b`)
+		absent   = regexp.MustCompile(`(?i)\bIF\s+NOT\s+EXISTS\b`)
+		present  = regexp.MustCompile(`(?i)\bIF\s+EXISTS\b`)
+		altered  = regexp.MustCompile(`(?is)^ALTER\s+(?:TABLE|VIEW)\s+(?:IF\s+EXISTS\s+)?(?:ctrlz\s*\.\s*)?([a-z_0-9]+)`)
+		newQuery = regexp.MustCompile(`(?i)\bMODIFY\s+QUERY\b`)
+		unquote  = strings.NewReplacer("`", "", `"`, "")
+	)
+	var out []string
+	for _, m := range ms {
+		for _, stmt := range chStatements(m.up + ";" + m.down) {
+			bad := func(what string) { out = append(out, fmt.Sprintf("%s: %s: %.60s", m.name, what, stmt)) }
+			if creates.MatchString(stmt) && !absent.MatchString(stmt) {
+				bad("a CREATE without IF NOT EXISTS")
+			}
+			if drops.MatchString(stmt) && !present.MatchString(stmt) {
+				bad("a DROP without IF EXISTS")
+			}
+			a := altered.FindStringSubmatch(unquote.Replace(stmt))
+			if !alterAllowed && (a != nil && views[a[1]] || newQuery.MatchString(stmt)) {
+				bad("alters a view, which counts a resent block twice before 26.12: drop it and create it again")
+			}
 		}
+	}
+	return out
+}
+
+// chDownProblems walks every file's Up and then its Down. It holds Down to Up: after both, every view has the statement it had before the
+// file, so going back leaves what the older release was tested on. And each part changes what it says it changes (apply).
+func chDownProblems(ms []chMigration) []string {
+	var out []string
+	s := chSchema{views: map[string]string{}, defs: map[string]string{}}
+	for _, m := range ms {
+		before := maps.Clone(s.defs)
+		up := s.apply(m.up)
+		back := chSchema{views: maps.Clone(s.views), defs: maps.Clone(s.defs)}
+		for _, p := range append(up, back.apply(m.down)...) {
+			out = append(out, m.name+": "+p)
+		}
+		if !maps.Equal(before, back.defs) {
+			out = append(out, m.name+": Down does not put back the views as they were before the file")
+		}
+	}
+	return out
+}
+
+// TestClickHouseViewsAreChangedByDropAndCreate holds the migrations to the rules above with the version the Compose file pins.
+func TestClickHouseViewsAreChangedByDropAndCreate(t *testing.T) {
+	allowed, err := chViewAlterAllowed(loadCompose(t).Services["clickhouse"].Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := readCHMigrations(t)
+	for _, p := range slices.Concat(chStatementProblems(ms, allowed), chViewProblems(parseCHSchema(ms)), chDownProblems(ms)) {
+		t.Error(p)
+	}
+}
+
+// Each mistake is planted as a further migration after the real ones, and must be named.
+func TestClickHouseMigrationRulesCanFail(t *testing.T) {
+	shipped := readCHMigrations(t)
+	planted := func(up, down string) []chMigration {
+		return append(slices.Clone(shipped), chMigration{name: "9999_planted.sql", up: up, down: down})
+	}
+	const made = "CREATE MATERIALIZED VIEW IF NOT EXISTS ctrlz.mv_reason TO ctrlz.agg_reason\n"
+	const drop = "DROP VIEW IF EXISTS ctrlz.mv_reason;\n"
+	const query = "DEFINER = ctrlz_migrator SQL SECURITY DEFINER\nAS SELECT 1;\n"
+	for name, c := range map[string]struct{ up, down, want string }{
+		"the form 0004 had":                 {up: "ALTER TABLE ctrlz.mv_reason MODIFY QUERY\nSELECT 1;", want: "alters a view"},
+		"another change of a view":          {up: "ALTER TABLE ctrlz.mv_domain MODIFY COMMENT 'x';", want: "alters a view"},
+		"quoted and in lower case":          {up: "alter table if exists `ctrlz`.`mv_geo_src` modify sql security invoker;", want: "alters a view"},
+		"after a comment with a semicolon":  {up: "-- one; two\nALTER VIEW ctrlz.mv_geo_dst MODIFY DEFINER = ctrlz_api;", want: "alters a view"},
+		"the query of an unknown view":      {up: "ALTER TABLE ctrlz.other MODIFY QUERY SELECT 1;", want: "alters a view"},
+		"an alter in Down":                  {down: "ALTER TABLE ctrlz.mv_reason MODIFY QUERY SELECT 1;", want: "alters a view"},
+		"a drop that fails the second time": {up: "DROP VIEW ctrlz.mv_reason;", want: "DROP without IF EXISTS"},
+		"a drop with the words of a create": {up: "DROP VIEW IF NOT EXISTS ctrlz.mv_reason;", want: "DROP without IF EXISTS"},
+		"a create that fails the second time": {up: "CREATE TABLE ctrlz.x (tenant_id UUID) ENGINE = Null;",
+			want: "CREATE without IF NOT EXISTS"},
+		"a later definition without the definer": {up: drop + made + "AS SELECT 1;", want: "not SQL SECURITY DEFINER"},
+		"a Down that writes another text":        {up: drop, down: made + query, want: "does not put back"},
+		"a CREATE with its DROP forgotten":       {up: made + query, want: "does nothing"},
+		"a Down with its DROP forgotten":         {up: drop + made + query, down: made + query, want: "does nothing"},
+		"a CREATE apart from its DROP":           {up: drop + "ALTER TABLE ctrlz.dns_raw ADD COLUMN IF NOT EXISTS x UInt8;\n" + made + query, want: "not the statement after its DROP"},
+	} {
+		ms := planted(c.up, c.down)
+		got := strings.Join(slices.Concat(chStatementProblems(ms, false), chViewProblems(parseCHSchema(ms)), chDownProblems(ms)), "\n")
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: no problem says %q; got %q", name, c.want, got)
+		}
+	}
+	// What must stay allowed: the change of a table, a view named in a comment, and an ALTER of a view once the server is new enough.
+	ok := planted("-- ALTER TABLE ctrlz.mv_reason MODIFY QUERY\nALTER TABLE ctrlz.dns_raw ADD COLUMN IF NOT EXISTS x UInt8;", "")
+	if p := chStatementProblems(ok, false); len(p) != 0 {
+		t.Errorf("refused: %v", p)
+	}
+	if p := chStatementProblems(planted("ALTER TABLE ctrlz.mv_reason MODIFY QUERY SELECT 1;", ""), true); len(p) != 0 {
+		t.Errorf("refused on a server with the fix: %v", p)
+	}
+	for image, want := range map[string]bool{"26.8": false, "26.11.2.3": false, "26.12": true, "27.1": true} {
+		if got, err := chViewAlterAllowed("server:" + image + "@sha256:0"); err != nil || got != want {
+			t.Errorf("an ALTER of a view on %s: allowed %v (%v), want %v", image, got, err, want)
+		}
+	}
+	if _, err := chViewAlterAllowed("server:latest"); err == nil {
+		t.Error("an image with no version is judged")
 	}
 }
 

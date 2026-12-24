@@ -9,6 +9,7 @@
 tenant_key_exceptions: [tenants]
 tenant:
   - tenants
+  - analytics_log_cuts
   - analytics_purges
   - analytics_read_floors
   - announcement_reads
@@ -53,6 +54,8 @@ tenant:
   - user_resets
   - users
   - webauthn_credentials
+  # P8 (migration 0212, p7-admin-ops 5.12).
+  - admin_phone_changes
 
 # Global tables: no tenant_id column and no RLS. Reach is by explicit grant.
 global:
@@ -234,6 +237,8 @@ named_constraints:
   - {table: webauthn_credentials, name: webauthn_credentials_name_len, contains: "char_length(name) <= 64"}
   - {table: sms_outbox, name: sms_outbox_notice_bare, contains: "(params_ct IS NULL) AND (gateway_id IS NULL)"}
   - {table: phone_change_requests, name: phone_change_requests_lifetime, contains: "00:15:00"}
+  # The wait of a change of number an administrator asked for (p7-admin-ops 5.12).
+  - {table: admin_phone_changes, name: admin_phone_changes_wait, contains: "72:00:00"}
   # A counter a cap compares with never starts below zero (db-r10-1, rule caps-and-endings).
   - {table: sms_counters, name: sms_counters_count_not_negative, contains: "CHECK ((count >= 0))"}
   - {table: sms_counters, name: sms_counters_cost_not_negative, contains: "CHECK ((cost >= (0)::numeric))"}

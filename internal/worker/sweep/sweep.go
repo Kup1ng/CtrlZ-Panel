@@ -10,7 +10,8 @@
 //   - Slow (10 minutes): expired tickets, throttle windows, OTP rows over a day
 //     old, delivery and outbox history, per-phone and per-network counters, old
 //     invites, and for each tenant its expired sessions, refresh tokens, phone
-//     change requests, old audit rows and unconfirmed TOTP secrets.
+//     change requests, ended changes of number an administrator asked for, old
+//     audit rows and unconfirmed TOTP secrets.
 //
 // The two run on their own goroutines, so a slow walk over the tenants never
 // holds back a refund. Every statement is idempotent and bounded: the global
@@ -280,6 +281,7 @@ func (s *Sweeper) Slow(ctx context.Context) (SlowResult, error) {
 			r.Tenant.DownloadLinks += c.DownloadLinks
 			r.Tenant.DomainTests += c.DomainTests
 			r.Tenant.PreviewResults += c.PreviewResults
+			r.Tenant.AdminPhoneChanges += c.AdminPhoneChanges
 		}
 		after = ids[len(ids)-1]
 		if len(ids) < s.page {
@@ -339,6 +341,8 @@ func (s *Sweeper) sweepTenant(ctx context.Context, tenant uuid.UUID) (store.Tena
 			c.DomainTests = total
 		case store.TenantSweepPreviewResults:
 			c.PreviewResults = total
+		case store.TenantSweepAdminPhone:
+			c.AdminPhoneChanges = total
 		}
 	}
 	return c, errors.Join(errs...)

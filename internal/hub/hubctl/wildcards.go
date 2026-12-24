@@ -14,6 +14,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubalert"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -38,7 +39,7 @@ const wildcardTTL = 5 * time.Second
 // certificate, so an operator who rotated the intake key hears of it before the private-CA leaves of other zones run out.
 type UploadedWildcards struct {
 	rows   WildcardRows
-	key    []byte
+	key    secret.Bytes
 	now    func() time.Time
 	roots  *x509.CertPool
 	alerts Alerter
@@ -83,7 +84,7 @@ type chosen struct {
 
 // NewUploadedWildcards builds it. keyPEM is the hub's wildcard_intake_key (PKCS #8 PEM, X25519); it is kept for the life of
 // the process, like the hub's other keys.
-func NewUploadedWildcards(rows WildcardRows, keyPEM []byte, now func() time.Time) *UploadedWildcards {
+func NewUploadedWildcards(rows WildcardRows, keyPEM secret.Bytes, now func() time.Time) *UploadedWildcards {
 	return &UploadedWildcards{rows: rows, key: keyPEM, now: now, roots: certcheck.EmbeddedRoots(), memo: make(map[string]chosen), alerted: make(map[uuid.UUID]bool), alertZone: make(map[uuid.UUID]string), refused: make(map[uuid.UUID]bool)}
 }
 
@@ -100,7 +101,7 @@ func (u *UploadedWildcards) Covering(ctx context.Context, zone string) (chainPEM
 	if err != nil || !c.found {
 		return nil, nil, time.Time{}, false, err
 	}
-	keyPEM, err := intakeseal.Open(u.key, intakeseal.Wildcard, c.sealed)
+	keyPEM, err := intakeseal.Open(u.key.Reveal(), intakeseal.Wildcard, c.sealed)
 	if err != nil {
 		return nil, nil, time.Time{}, false, u.unusable(ctx, c.id, zone, "key_does_not_open",
 			fmt.Errorf("the key of uploaded certificate %s does not open with the wildcard intake key", c.id))

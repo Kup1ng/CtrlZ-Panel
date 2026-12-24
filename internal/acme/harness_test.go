@@ -219,16 +219,31 @@ func (s *fakeSession) Deactivate(context.Context) error {
 	return s.f.deactErr
 }
 
-// fakeCAA answers CAA questions from a map.
+// fakeCAA answers CAA and CNAME questions from two maps.
 type fakeCAA struct {
 	mu   sync.Mutex
 	sets map[string][]CAARecord
-	err  error
+	// cnames maps the challenge name asked to its target.
+	cnames map[string]string
+	err    error
+	// asks counts the CAA queries.
 	asks int
 	// onAsk, when set, hears the host of every lookup.
 	onAsk func(string)
 	// panics makes every lookup panic.
 	panics bool
+}
+
+func (f *fakeCAA) LookupCNAME(_ context.Context, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.panics {
+		panic("an answer the parser cannot take")
+	}
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.cnames[name], nil
 }
 
 func (f *fakeCAA) LookupCAA(_ context.Context, host string) ([]CAARecord, error) {
@@ -274,7 +289,7 @@ func x25519Pair(t testing.TB) (privPEM, pubPEM []byte) {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, clk: &clock{}, ca: newTestCA(t), caa: &fakeCAA{sets: map[string][]CAARecord{}}}
+	h := &harness{t: t, clk: &clock{}, ca: newTestCA(t), caa: &fakeCAA{sets: map[string][]CAARecord{}, cnames: map[string]string{}}}
 	h.store = newMemStore(h.clk.now)
 	h.conn = newFakeConnector(t, h.ca, h.clk.now)
 	acmePriv, _ := x25519Pair(t)
@@ -378,6 +393,18 @@ func (h *harness) enable() {
 	h.readyAccount(LetsEncrypt)
 	h.readyAccount(LetsEncryptStaging)
 }
+
+// records puts both records of 5.6 at each host: the CAA set of the letsencrypt account and the CNAME into the zone.
+func (h *harness) records(hosts ...string) {
+	kid := h.store.accounts[LetsEncrypt].KidURL
+	for _, host := range hosts {
+		h.caa.sets[host] = []CAARecord{{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=" + kid}, {Tag: "issuewild", Value: ";"}}
+		h.caa.cnames["_acme-challenge."+host] = "_acme-challenge.dns.example.ir."
+	}
+}
+
+// adminSet are the names of the admin order for the harness's hosts; the panel's are panelNames.
+var adminSet = certcheck.HostNames(certcheck.Admin, "admin.example.ir")
 
 // queue creates an order and returns it.
 func (h *harness) queue(kind certcheck.Kind, p Purpose, names []string) uuid.UUID {

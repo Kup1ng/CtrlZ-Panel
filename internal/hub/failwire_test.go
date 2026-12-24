@@ -20,6 +20,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -66,7 +67,7 @@ func TestTheHubTakesControlOnlyAfterItsStartEventAndPushesTheSignedTable(t *test
 		d.Next = nil
 		d.Stores.Stream, d.Stores.Transfer, d.Stores.Lease = fdb, fdb, fdb
 		d.Stores.View, d.Stores.Eval = fdb, fail
-		d.PolicyKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		d.PolicyKeyPEM = secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 		d.ArtifactsDir = t.TempDir()
 	}
 	h := newHarnessMod(t, func(d *fakeDB) { fdb = d }, mod)

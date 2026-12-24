@@ -458,7 +458,6 @@ func TestAPanelRowWithoutTheClaimHostIsOrderedAgain(t *testing.T) {
 			h.enable()
 			h.store.settings.AutoPanel = true
 			now := h.clk.now()
-			h.store.caaSeen[certcheck.Panel] = &now
 			h.addRow(certcheck.Panel, SourceIssued, c.names, now, now.Add(90*day))
 			if err := h.plan(); err != nil {
 				t.Fatal(err)

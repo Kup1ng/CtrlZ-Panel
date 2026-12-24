@@ -165,7 +165,7 @@ security_definer:
     returns: "text"
     owner: scoped
     execute: [admin]
-    ranks: [tenants, "notifications:ins", "tenant_audit_log:ins", account_erasures, "policy_outbox:ins"]
+    ranks: [tenants, "notifications:ins", "tenant_audit_log:ins", "sms_gateways:ks", "sms_outbox:ins", "alerts:ins", endpoints, ip_claims, account_erasures, "policy_outbox:ins"]
     trail: [notifications, tenant_audit_log]
   - name: admin_set_node_target
     isolation: none
@@ -279,7 +279,7 @@ security_definer:
     returns: "TABLE(outcome text)"
     owner: scoped
     execute: [tenant]
-    ranks: [users, phone_change_requests]
+    ranks: [tenants, admin_phone_changes, users, phone_change_requests, "notifications:ins", "tenant_audit_log:ins"]
     no_trail: "the tenant route writes the audit row and the notice in the same transaction"
   - name: auth_phone_mark_verified
     isolation: tenant
@@ -521,7 +521,7 @@ security_definer:
   - name: tenant_plan
     isolation: tenant
     args: ""
-    returns: "TABLE(plan_id uuid, name text, max_profiles integer, max_endpoints integer, max_clients_per_endpoint integer, max_authorized_ips integer, max_api_tokens integer, max_rules_per_request integer, max_rules_per_profile integer, max_wildcards_per_profile integer, max_realtime_sessions integer, max_publishes_per_hour integer, max_ip_claims integer, description text)"
+    returns: "TABLE(plan_id uuid, name text, max_profiles integer, max_endpoints integer, max_clients_per_endpoint integer, max_authorized_ips integer, max_api_tokens integer, max_rules_per_request integer, max_rules_per_profile integer, max_wildcards_per_profile integer, max_realtime_sessions integer, max_publishes_per_hour integer, max_ip_claims integer, description text, max_log_rows_per_day integer)"
     owner: scoped
     execute: [tenant, worker]
     ranks: []
@@ -720,9 +720,9 @@ security_definer:
     args: "p_id uuid"
     returns: "boolean"
     owner: auth
-    auth_owner_reason: "deletes the one tenant row that the worker names, once it is deleting, a day old and not held; the worker holds no DELETE on tenants and ctrlz_auth holds it under the policy auth_purge alone (status = deleting)"
+    auth_owner_reason: "deletes the one tenant row that the worker names, once it is deleting, past the grace of ctrlz.account_grace() and not held; the worker holds no DELETE on tenants and ctrlz_auth holds it under the policy auth_purge alone (status = deleting)"
     execute: [worker]
-    ranks: [tenants, idempotency_keys, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_compile_problems, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, tenant_admin_events, user_resets, restore_phones, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
+    ranks: [tenants, idempotency_keys, admin_phone_changes, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_compile_problems, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, tenant_admin_events, user_resets, restore_phones, analytics_log_cuts, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
     inert_delete: "the purge of a deleting tenant (P5 7.4): a job of its own that runs when nothing inserts for that tenant any more, one statement whose WHERE holds every condition, and the cascade of the foreign keys, whose order lockrank reads from foreign_keys.yaml"
     no_trail: "the account is gone with its audit rows by design; what is kept is the analytics_purges row (a random id, no tenant row behind it) and the admin-side rows that hold random ids only (P5 7.4)"
   - name: worker_purge_tenant_traces
@@ -730,12 +730,59 @@ security_definer:
     args: "p_id uuid"
     returns: "integer"
     owner: auth
-    auth_owner_reason: "deletes the rows of four global tables that name an ending account's tenant or phone without a foreign key (P5 7.4, T-314), which the cascade of worker_purge_tenant cannot reach; ctrlz_auth holds the DELETE and the worker names the id, and the function does nothing, and answers -1, for a tenant that is present and not deleting, a day old and past its sequence or that is held; for a tenant that is gone (the worker runs it once more after the purge) it deletes by the tenant id alone"
+    auth_owner_reason: "deletes the rows of four global tables that name an ending account's tenant or phone without a foreign key (P5 7.4, T-314), which the cascade of worker_purge_tenant cannot reach; ctrlz_auth holds the DELETE and the worker names the id, and the function does nothing, and answers -1, for a tenant that is present and not deleting, past its grace and past its sequence or that is held; for a tenant that is gone (the worker runs it once more after the purge) it deletes by the tenant id alone"
     execute: [worker]
     ranks: [auth_tickets, otp_challenges, invites, sms_outbox]
     no_trail: "the account is ending and these rows exist only to sign it in, invite it or message it: a ticket, a login code, the invite it registered through, every unaccepted invite of the numbers its users hold, those of the number it registered with and gave up that open nothing or were made before the account, and the security notice SMS to its phone (kind notice, found by phone and by the id of the tenant's notification); the account's tenant audit rows go with the tenant"
 
+  # P8 (migration 0212, p7-admin-ops 5.12): the change of number an administrator asks for. These are the writers of admin_phone_changes.
+  - name: admin_phone_change_end_system
+    isolation: tenant
+    args: "p_user_id uuid"
+    returns: "integer"
+    owner: scoped
+    execute: [admin]
+    ranks: [admin_phone_changes, "notifications:ins", "tenant_audit_log:ins"]
+    trail: [notifications, tenant_audit_log]
+  - name: admin_phone_change_request
+    isolation: tenant
+    args: "p_user_id uuid, p_new_phone text"
+    returns: "TABLE(outcome text, change_id uuid, asked_at timestamp with time zone, due_at timestamp with time zone)"
+    owner: scoped
+    execute: [admin]
+    ranks: [tenants, "users:ks", "admin_phone_changes:ins", users, "notifications:ins", "tenant_audit_log:ins", "sms_gateways:ks", "sms_outbox:ins", admin_action_days, "alerts:ins"]
+    trail: [notifications, tenant_audit_log]
+  - name: admin_phone_change_cancel
+    isolation: tenant
+    args: "p_user_id uuid"
+    returns: "uuid"
+    owner: scoped
+    execute: [admin]
+    ranks: [admin_phone_changes, "notifications:ins", "tenant_audit_log:ins"]
+    trail: [notifications, tenant_audit_log]
+  - name: tenant_phone_change_cancel
+    isolation: tenant
+    args: "p_user_id uuid"
+    returns: "uuid"
+    owner: scoped
+    execute: [tenant]
+    ranks: [admin_phone_changes]
+    no_trail: "the tenant route writes the audit row, with the address it came from, and the notice in the same transaction"
+  - name: worker_phone_change_apply
+    isolation: tenant
+    args: "p_id uuid, p_now timestamp with time zone"
+    returns: "text"
+    owner: scoped
+    execute: [worker]
+    ranks: [tenants, admin_phone_changes, users, auth_tickets, sessions, refresh_tokens, api_tokens, "notifications:ins", "tenant_audit_log:ins", "alerts:ins"]
+    trail: [notifications, tenant_audit_log]
+
 helpers:
+  # P8 (0211): the one place the grace of a deleted account is written, and the two triggers that hold it against a writer that still counts a day.
+  - {name: account_grace, args: "", returns: interval, ranks: [], execute: [admin, auth, scoped, tenant, worker]}
+  - {name: account_purge_waits, args: "", returns: trigger, ranks: []}
+  - {name: account_erasure_waits, args: "", returns: trigger, ranks: []}
+  - {name: tenants_ends_phone_changes, args: "", returns: trigger, ranks: [admin_phone_changes, "notifications:ins", "tenant_audit_log:ins"]}
   - {name: analytics_read_floors_keep_greater, args: "", returns: trigger, ranks: []}
   - {name: cap_reached, args: "spent numeric, cap numeric", returns: boolean, ranks: [], execute: [auth, scoped, tenant, worker]}
   - {name: client_label_hash, args: "p_label text", returns: bytea, ranks: [], execute: [tenant, hub]}
@@ -803,6 +850,11 @@ triggers:
   - "CREATE TRIGGER tenants_deleting_stamp BEFORE UPDATE OF status ON ctrlz.tenants FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_deleting_stamp()"
   # P7 (migration 0139).
   - "CREATE TRIGGER tenants_status_moves BEFORE UPDATE OF status ON ctrlz.tenants FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_status_moves()"
+  # P8 (migration 0211).
+  - "CREATE TRIGGER account_purge_waits BEFORE INSERT ON ctrlz.analytics_purges FOR EACH ROW EXECUTE FUNCTION ctrlz.account_purge_waits()"
+  - "CREATE TRIGGER account_erasure_waits BEFORE UPDATE OF nodes_cleared_at ON ctrlz.account_erasures FOR EACH ROW EXECUTE FUNCTION ctrlz.account_erasure_waits()"
+  # P8 (migration 0212).
+  - "CREATE TRIGGER tenants_ends_phone_changes AFTER UPDATE OF status ON ctrlz.tenants FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_ends_phone_changes()"
   # P4b (migration 0105).
   - "CREATE TRIGGER node_location_configs_limit AFTER INSERT OR DELETE OR UPDATE ON ctrlz.node_location_configs FOR EACH ROW EXECUTE FUNCTION ctrlz.node_location_configs_limit()"
   - "CREATE TRIGGER location_availability_sync AFTER INSERT OR DELETE OR UPDATE OF node_id, location_id, enabled ON ctrlz.node_location_configs FOR EACH ROW EXECUTE FUNCTION ctrlz.location_availability_sync()"

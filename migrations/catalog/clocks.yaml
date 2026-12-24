@@ -132,14 +132,19 @@ tables:
   tenant_audit_log:
     at: db
   tenants:
-    # Compared with now() in SQL by worker_purge_tenant (a day since the account began to end) and written by tenant_begin_delete: the
-    # database clock decides, and Go never compares it (P5 7.4).
+    # Compared with now() in SQL against ctrlz.account_grace() (the purges, the undo, the status trigger) and written by tenant_begin_delete:
+    # the database clock decides, and Go never compares it (P5 7.4, P7 5.11).
     deleted_at: db
     created_at: stamp
     updated_at: stamp
-  # P7 (migration 0139): the 24 hours between two resets of one user and of an administrator's deletion are counted in SQL.
+  # P7 (migration 0139): the 24 hours between two resets of one user are counted in SQL, as are the 47 days of an overdue erasure.
   user_resets:
     at: db
+  # P8 (0212): the 72 hour wait, the day around an applied change and the point of a restore are all decided in SQL.
+  admin_phone_changes:
+    requested_at: db
+    apply_after: db
+    ended_at: db
   account_erasures:
     requested_at: db
     nodes_cleared_at: stamp
@@ -178,7 +183,9 @@ read:
   sms_counters.day: "the day the admin statistics chart is drawn for, and the day a refund returns to"
   otp_challenges.created_at: "handed back to the counter refund, which derives the Tehran day of the counted message; never compared with a clock"
   sms_outbox.created_at: "handed back to the counter refund, which derives the Tehran day of the counted message; never compared with a clock"
-  account_erasures.requested_at: "shown on the erasures page and the support page as the time the erasure began; the undo window and the 40 day overdue mark are decided in SQL (p7-admin-ops 5.5)"
+  admin_phone_changes.requested_at: "shown to the person and the administrator as the time the change was asked for"
+  admin_phone_changes.apply_after: "shown as the time the change takes effect; whether it is due is decided by ctrlz_fn.worker_phone_change_apply on now()"
+  account_erasures.requested_at: "shown on the erasures page and the support page as the time the erasure began; the 47 day overdue mark is decided in SQL, and the undo window in SQL on tenants.deleted_at (p7-admin-ops 5.11)"
 
 # db columns SQL may compare with, or write from, a value Go read from the database and
 # hands back unchanged. The value is never the application clock.
@@ -195,6 +202,9 @@ functions:
   # (retry_at, 5.3 step 2): both are users.password_expires_at.
   admin_user_reset.expires_at: users.password_expires_at
   admin_user_reset.retry_at: users.password_expires_at
+  # retry_at is also a day after a waiting or applied change of number (admin_phone_changes, 0212), on the same database clock.
+  admin_phone_change_request.asked_at: admin_phone_changes.requested_at
+  admin_phone_change_request.due_at: admin_phone_changes.apply_after
   admin_sms_stats.day: sms_counters.day
   announcements_for_tenant.starts_at: none
   announcements_for_tenant.ends_at: none
@@ -217,8 +227,9 @@ functions:
   auth_user_by_phone.password_changed_at: users.password_changed_at
 
 # A timestamp parameter of a SECURITY DEFINER function, "function.parameter", with the reason. None is allowed otherwise: a time handed in
-# by Go is the application clock deciding inside the database. The one case is a statement that counts rows by an application-clock
-# column and so may not read a database clock beside it (rule app-clock), which is told the application's time. Catalog check 24 refuses a
-# listed parameter that no function takes.
+# by Go is the application clock deciding inside the database. The one case is a statement that decides on an application-clock column and
+# so may not read a database clock beside it (rule app-clock), which is told the application's time. Catalog check 24 refuses a listed
+# parameter that no function takes.
 args:
+  worker_phone_change_apply.p_now: "whether the user's Enforce is still in force, which keeps the passkey review flag off, is read from users.enforce_lift_at, which is on the application clock (AUTH 7.7, as on the person's own change of number); the 72 hours and every stamp of the function stay the database's (p7-admin-ops 5.12)"
   admin_tenant_usage.p_now: "the live API tokens are counted by api_tokens.expires_at, which is on the application clock, so the instant they are live at is the caller's (P7 3 item 7), as for the store statements that count the same tokens"

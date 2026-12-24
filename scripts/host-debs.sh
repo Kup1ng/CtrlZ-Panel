@@ -3,6 +3,7 @@
 # of the node's apply.sh: apt reads no package source (the lists are switched off, so there is no index to download from), a dry run
 # first shows what apt would remove, and only systemd-timesyncd may go (chrony replaces it). No maintainer script starts or stops a
 # service while dpkg runs: the policy-rc.d below holds them, and the install command starts Docker itself, after the firewall loads.
+# A package the host already holds at a newer version than the release's stays as it is: nothing is ever downgraded.
 #
 # It runs as root from the host tool under /run/ctrlz-host.lock and is not a place for anything else: no curl, no apt update, no
 # remove, no purge.
@@ -25,11 +26,30 @@ dir=$1
 # packages the release never named.
 APT_OPTS="-o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null -o APT::Get::Purge=false -o APT::Get::AutomaticRemove=false -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold"
 
+# A server that a security update moved past the release's copy of a package is the normal state some weeks after a release, on an
+# install over a running image and on every repair. apt refuses a whole set that would take one package backwards, so such a file is
+# left out here and apt satisfies the rest of the set from what the host holds. dpkg compares the versions: its ordering has epochs
+# and tildes that a text comparison gets wrong.
 set --
 for f in "$dir"/*.deb; do
   [ -f "$f" ] || die "$dir holds no .deb file"
+  pkg=$(dpkg-deb --field "$f" Package) || die "$f is not a readable package"
+  new=$(dpkg-deb --field "$f" Version) || die "$f is not a readable package"
+  [ -n "$pkg" ] && [ -n "$new" ] || die "$f names no package or no version"
+  # A package that was never installed makes dpkg-query fail, which is the plain "not held" answer.
+  held=$(dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$pkg" 2>/dev/null | head -n 1) || held=
+  case "$held" in
+    "installed "*)
+      held=${held#installed }
+      if dpkg --compare-versions "$held" gt "$new"; then
+        printf 'ctrlz-install: %s %s is installed and newer than %s of the release: it stays\n' "$pkg" "$held" "$new" >&2
+        continue
+      fi
+      ;;
+  esac
   set -- "$@" "$f"
 done
+[ $# -gt 0 ] || { echo "ctrlz-install: every package of the release is already installed at a newer version" >&2; exit 0; }
 
 # The dry run. A package that apt would remove is a surprise unless it is systemd-timesyncd.
 # shellcheck disable=SC2086

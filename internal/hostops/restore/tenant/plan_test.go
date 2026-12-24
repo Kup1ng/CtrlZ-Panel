@@ -175,7 +175,7 @@ func TestOnlyBringsOnlyItsOwnRows(t *testing.T) {
 		t.Errorf("rules:PROFILE brings %v", got)
 	}
 	if len(tables(Spec{Tenant: tn, Mode: ModeUndoWindow, UndoErasure: true})) != 0 {
-		t.Error("a tenant inside its 24 hours has rows copied")
+		t.Error("a tenant inside its seven days has rows copied")
 	}
 }
 
@@ -257,18 +257,94 @@ func TestExpectedCountsAndDryRunEnds(t *testing.T) {
 	}
 }
 
+// TestARemadeAccountKeepsTheSanctions (ACCJ-C1-1, ACCJ-S1-2): the undo of a purged account puts the facts of its erasure's row on the
+// row the copy made, whatever status that was copied with, after the rows are in and before the erasure is marked undone. Inside the seven
+// days only a tenant still `deleting` is moved. The database test of the same is TestAPurgedAccountComesBackWithItsSanctions (tenantdb).
+func TestARemadeAccountKeepsTheSanctions(t *testing.T) {
+	tn := uuid.MustParse("00000000-0000-4000-8000-0000000000a1")
+	script := func(s Spec) string {
+		out, err := CopyScript(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const onlyDeleting = "status = 'deleting'"
+	made := script(Spec{Tenant: tn, Mode: ModeNew, UndoErasure: true})
+	rows, facts, undone := strings.LastIndex(made, "SELECT pg_temp.put("), strings.Index(made, "was_suspended"), strings.Index(made, "SET undone_at")
+	if rows < 0 || facts < rows || undone < facts {
+		t.Fatalf("the facts are not read between the copy and the end of the erasure (%d, %d, %d)", rows, facts, undone)
+	}
+	tail := made[facts:undone]
+	for _, want := range []string{"SET admin_hold = true", "THEN 'suspended' ELSE status END", "admin_hold = admin_hold OR", "held_endpoint_ids"} {
+		if !strings.Contains(tail, want) {
+			t.Errorf("a purged account: no %q", want)
+		}
+	}
+	if strings.Contains(tail, onlyDeleting) {
+		t.Error("a purged account: the facts wait for a status that the re-made row does not have")
+	}
+	window := script(Spec{Tenant: tn, Mode: ModeUndoWindow, UndoErasure: true})
+	for _, want := range []string{"THEN 'suspended' ELSE 'active' END", onlyDeleting} {
+		if !strings.Contains(window, want) {
+			t.Errorf("inside the window: no %q", want)
+		}
+	}
+	// A number left to settle keeps the account suspended in both ways back, and is said (J45-sec2-1). The statements name the tenant.
+	unsettled := "EXISTS (SELECT 1 FROM ctrlz.restore_phones r WHERE r.tenant_id = '" + tn.String() + "')"
+	for name, s := range map[string]string{"a purged account": made, "inside the window": window} {
+		for _, want := range []string{"SELECT 'unsettled|1' WHERE " + unsettled + ";", "false) OR " + unsettled + " THEN 'suspended'"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("%s: no %q", name, want)
+			}
+		}
+	}
+	if plain := script(Spec{Tenant: tn, Mode: ModeNew}); strings.Contains(plain, "was_suspended") || strings.Contains(plain, "undone_at") {
+		t.Error("a restore with no erasure to undo reads or ends one")
+	}
+}
+
 func TestParseReport(t *testing.T) {
-	out := "BEGIN\nrep|rules|10|3|5|2|ok\nrep|profiles|1|1|0|0|ok\nrep|rule_folders|0|0|0|0|absent\nplan_default|1\nrotate|00000000-0000-4000-8000-00000000e001\nCOMMIT\n"
+	out := "BEGIN\nrep|rules|10|3|5|2|ok\nrep|profiles|1|1|0|0|ok\nrep|rule_folders|0|0|0|0|absent\nplan_default|1\nkept|1\nunsettled|1\nrotate|00000000-0000-4000-8000-00000000e001\nCOMMIT\n"
 	r, err := ParseReport(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := r.Totals(); c.Inserted != 5 || c.Refused != 2 || len(r.Rotate) != 1 || !r.PlanDefault || !r.Tables[2].Absent {
+	if c := r.Totals(); c.Inserted != 5 || c.Refused != 2 || len(r.Rotate) != 1 || !r.PlanDefault || !r.Kept || !r.Unsettled || !r.Tables[2].Absent {
 		t.Fatalf("%+v %+v", r, c)
 	}
 	for _, bad := range []string{"rep|x|1|2", "rep|x|a|0|0|0|ok", "rotate|nope", "rep|x|-1|0|0|0|ok"} {
 		if _, err := ParseReport(bad + "\n"); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+// A restored user has no password, so no end of a one-time password either: the CHECK users_one_time_password holds a password for every expiry,
+// and a put that keeps the expiry refuses the whole dry run of a tenant with a user that an administrator made or gave a new password (int-45,
+// rehearsal check 8). Every put is also marked with its table, so a failure names it. Catches: either column not overridden; a put with no mark.
+func TestARestoredUserKeepsNoExpiryWithoutAPassword(t *testing.T) {
+	script, err := CopyScript(Spec{Tenant: uuid.MustParse("00000000-0000-4000-8000-0000000000a1"), Mode: ModeNew, UndoErasure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	puts := 0
+	lines := strings.Split(script, "\n")
+	for i, ln := range lines {
+		rest, ok := strings.CutPrefix(ln, "SELECT pg_temp.put('")
+		if !ok {
+			continue
+		}
+		puts++
+		table, _, _ := strings.Cut(rest, "'")
+		if i == 0 || lines[i-1] != "SELECT 'mark|"+table+"';" {
+			t.Errorf("the put of %s is not marked", table)
+		}
+		if table == "users" && (!strings.Contains(ln, `"password_hash":"NULL"`) || !strings.Contains(ln, `"password_expires_at":"NULL"`)) {
+			t.Errorf("a restored user keeps a password or the end of one: %s", ln)
+		}
+	}
+	if puts == 0 || !strings.Contains(script, `put('users'`) {
+		t.Fatalf("no put of users among %d", puts)
 	}
 }

@@ -57,6 +57,10 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 	if err != nil {
 		return m, err
 	}
+	undoUntil, err := tx.DeleteUndoUntil()
+	if err != nil {
+		return m, err
+	}
 
 	m.User.Id, m.User.PhoneMasked, m.User.PhoneVerified = u.ID, phone.Mask(u.Phone), u.PhoneVerifiedAt != nil
 	m.User.Locale, m.User.Theme = gen.MeUserLocale(u.Locale), gen.MeUserTheme(u.Theme)
@@ -80,6 +84,7 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 
 	m.Tenant.Id, m.Tenant.Status = tx.TenantID(), gen.MeTenantStatus(status)
 	m.Tenant.AccountCode = code
+	m.Tenant.DeleteUndoUntil = undoUntil.UTC()
 	m.Tenant.HomeCountries = home
 	if m.Tenant.HomeCountries == nil {
 		m.Tenant.HomeCountries = []string{}
@@ -89,6 +94,9 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 		return m, err
 	}
 	m.Tenant.Cleanup = cleanupOut(cleanup)
+	if err := meAdminPhoneChange(tx, user, &m); err != nil {
+		return m, err
+	}
 	return m, nil
 }
 
@@ -210,7 +218,7 @@ func (s *Server) GetLimits(ctx context.Context, _ gen.GetLimitsRequestObject) (g
 		MaxProfiles: l.MaxProfiles, MaxEndpoints: l.MaxEndpoints, MaxClientsPerEndpoint: l.MaxClientsPerEndpoint,
 		MaxAuthorizedIps: l.MaxAuthorizedIPs, MaxApiTokens: l.MaxAPITokens, MaxRulesPerRequest: l.MaxRulesPerRequest,
 		MaxRulesPerProfile: l.MaxRulesPerProfile, MaxWildcardsPerProfile: l.MaxWildcardsPerProfile,
-		MaxRealtimeSessions: l.MaxRealtimeSessions, MaxPublishesPerHour: l.MaxPublishesPerHour, MaxIpClaims: l.MaxIPClaims,
+		MaxRealtimeSessions: l.MaxRealtimeSessions, MaxPublishesPerHour: l.MaxPublishesPerHour, MaxIpClaims: l.MaxIPClaims, MaxLogRowsPerDay: l.MaxLogRowsPerDay,
 	}, nil
 }
 

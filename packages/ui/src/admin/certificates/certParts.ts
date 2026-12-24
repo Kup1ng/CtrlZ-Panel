@@ -38,23 +38,40 @@ export function cardTargets(domain: {dns_zone?: string; prev_dns_zone?: string; 
 /** The names a row of this card must carry: the zone's three, or the host. */
 export const namesOf = (target: CardTarget): string[] => (target.kind === "wildcard" ? zoneNames(target.name) : [target.name]);
 
-/** Whether a row belongs to a card: the kind is the card's and the row's names include every name of it. */
+/** Whether one of a certificate's names covers a host (RFC 6125): the name itself, or a wildcard in place of its first label. */
+export function covers(names: readonly string[], host: string): boolean {
+  const dot = host.indexOf(".");
+  return names.includes(host) || (dot > 0 && names.includes(`*${host.slice(dot)}`));
+}
+
+/**
+ * Whether a row belongs to a card: the kind is the card's, and the row's names include every name of the zone, or cover the host. An uploaded
+ * wildcard certificate of a web host's domain serves that host, so its card has to show it.
+ */
 export function rowBelongs(row: Pick<CertificateRow, "kind" | "names">, target: CardTarget): boolean {
-  return row.kind === target.kind && namesOf(target).every((n) => row.names.includes(n));
+  if (row.kind !== target.kind) return false;
+  return target.kind === "wildcard" ? zoneNames(target.name).every((n) => row.names.includes(n)) : covers(row.names, target.name);
 }
 
 const validNow = (row: CertificateRow, now: number): boolean => row.state === "active" && Date.parse(row.not_before) <= now && Date.parse(row.not_after) > now;
 const revoking = (row: CertificateRow): boolean => row.revocation !== undefined && row.revocation.done_at === undefined;
 
+/** From this long before its end the owner's choice gives way to a row that ends later (5.11 item 3). */
+export const CHOICE_ENDS_MS = 72 * 3_600_000;
+
 /**
  * 5.5 `Choose`: of the active rows valid now, the one with the latest `not_after`, a tie to the newest id. A row that has a revocation asked
- * for it is picked only when there is no other. The page has no key and no chain, so it cannot run the row check: it judges by the columns
- * and the server's `state`.
+ * for it is picked only when there is no other. The owner's choice (`chosen`, 5.11) wins over a row that ends later until its last 72 hours.
+ * The page has no key and no chain, so it cannot run the row check: it judges by the columns and the server's `state`.
  */
-export function chooseRow(rows: readonly CertificateRow[], now: number): CertificateRow | null {
+export function chooseRow(rows: readonly CertificateRow[], now: number, chosen?: string): CertificateRow | null {
   const live = rows.filter((r) => validNow(r, now));
   const best = (list: CertificateRow[]) => [...list].sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after) || (a.id < b.id ? 1 : -1))[0] ?? null;
-  return best(live.filter((r) => !revoking(r))) ?? best(live);
+  const fit = live.filter((r) => !revoking(r));
+  const latest = best(fit);
+  const pinned = fit.find((r) => r.id === chosen);
+  if (pinned && latest && (now < Date.parse(pinned.not_after) - CHOICE_ENDS_MS || Date.parse(latest.not_after) <= Date.parse(pinned.not_after))) return pinned;
+  return latest ?? best(live);
 }
 
 export const ORDER_OPEN_STATES = ["queued", "presenting", "validating", "waiting_node"] as const;
@@ -73,8 +90,8 @@ export type CardState = "valid" | "renewing" | "waiting_node" | "failing" | "rev
  * a latest order that failed; an order in progress; then, with no valid row, expired, revoked or the private CA (the zone's own CA serves,
  * 5.5); otherwise valid. `orders` are newest first, as `GET /acme/orders` gives them.
  */
-export function cardState(rows: readonly CertificateRow[], orders: readonly AcmeOrderRow[], now: number): CardState {
-  const chosen = chooseRow(rows, now);
+export function cardState(rows: readonly CertificateRow[], orders: readonly AcmeOrderRow[], now: number, choice?: string): CardState {
+  const chosen = chooseRow(rows, now, choice);
   if (chosen && revoking(chosen)) return "revoking";
   const open = orders.filter(orderIsOpen);
   if (open.some((o) => o.state === "waiting_node")) return "waiting_node";
@@ -112,8 +129,10 @@ export function issueBlock(args: {target: CardTarget; purpose: "issue" | "test";
   if (target.kind === "panel" || target.kind === "admin") {
     if (settings.ca !== "letsencrypt") return "caa_ca";
     if (!(target.kind === "panel" ? settings.auto_panel : settings.auto_admin)) return "auto_off";
-    const host = settings.hosts.find((h) => h.kind === target.kind);
-    if (!host?.caa_seen_at || now - Date.parse(host.caa_seen_at) > CAA_FRESH_MS) return "caa_not_seen";
+    // The panel's certificate names the claim host too, so the route asks for the proof of both (p6-ops 5.11).
+    const hosts = settings.hosts.filter((h) => h.kind === target.kind || (target.kind === "panel" && h.kind === "claim"));
+    const stale = (at: string | undefined) => at === undefined || now - Date.parse(at) > CAA_FRESH_MS;
+    if (!hosts.some((h) => h.kind === target.kind) || hosts.some((h) => stale(h.caa_seen_at))) return "caa_not_seen";
   }
   return null;
 }
@@ -153,8 +172,8 @@ export function revokeTakes(rows: readonly CertificateRow[], target: Certificate
 /** What a retire leaves behind: another valid row of the same names (nothing changes for the serving), or none. */
 export type RetireLeaves = "other_row" | "private_ca" | "host_without";
 export function retireLeaves(rows: readonly CertificateRow[], target: CertificateRow, now: number): RetireLeaves {
-  const covers = (r: CertificateRow) => r.id !== target.id && r.kind === target.kind && validNow(r, now) && target.names.every((n) => r.names.includes(n));
-  if (rows.some(covers)) return "other_row";
+  const alsoCovers = (r: CertificateRow) => r.id !== target.id && r.kind === target.kind && validNow(r, now) && target.names.every((n) => r.names.includes(n));
+  if (rows.some(alsoCovers)) return "other_row";
   return target.kind === "wildcard" ? "private_ca" : "host_without";
 }
 

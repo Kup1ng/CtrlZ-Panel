@@ -1,7 +1,7 @@
 import {spawnSync} from "node:child_process";
 import {createHmac, randomInt} from "node:crypto";
-import {readFileSync} from "node:fs";
-import {resolve} from "node:path";
+import {appendFileSync, readFileSync} from "node:fs";
+import {join, resolve} from "node:path";
 
 
 // The `playwright` fixture of the runner. @playwright/test exports no type of that name, so it is read from the fixture list.
@@ -23,6 +23,10 @@ function must(ok: boolean, what: string): void {
 export const ADMIN_ORIGIN = "https://admin.localhost";
 export const PANEL_ORIGIN = "https://panel.localhost";
 
+/** What scripts/e2e-seed.mjs gives the stack so that an Endpoint has Resolvers values: its DNS zone and the addresses of the pair, primary first. */
+export const STACK_ZONE = "dns.ctrlz.test";
+export const STACK_DNS = ["192.0.2.1", "192.0.2.2"] as const;
+
 export type StackSeed = {admin: {username: string; password: string; totp_secret: string}; user: {phone: string; password: string}};
 
 /** The seed that step 10f of scripts/ci-web.sh made (E2E_SEED_FILE). */
@@ -30,6 +34,46 @@ export function readSeed(): StackSeed {
   const file = process.env.E2E_SEED_FILE;
   if (!file) throw new Error("E2E_SEED_FILE names the seed written by scripts/e2e-seed.mjs");
   return JSON.parse(readFileSync(file, "utf8")) as StackSeed;
+}
+
+/**
+ * Writes a token that a stack spec sends through Caddy and Next (a share link's, in a path; an API token, as a bearer) beside the noop file, for
+ * the log scan of step 10f1 (scripts/ci-web-leak-patterns.mjs). The folder is private to the run and is removed with it (scripts/ci-web.sh).
+ */
+export function recordBearer(token: string, dir = process.env.E2E_NOOP_DIR ?? resolve("../../deploy/compose/e2e-out")): void {
+  appendFileSync(join(dir, "bearer-tokens.txt"), `${token}\n`, {mode: 0o600});
+}
+
+/** How much of a secret is enough to know a cut-off copy of it: Playwright shortens long addresses in its call logs. */
+const SECRET_HEAD = 8;
+
+/** `text` with every secret, and every cut-off start of one, replaced. */
+export function hideSecrets(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (!secret) continue;
+    out = out.split(secret).join("<secret>");
+    if (secret.length <= SECRET_HEAD) continue;
+    const head = secret.slice(0, SECRET_HEAD).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`${head}[A-Za-z0-9_-]*`, "g"), "<secret>");
+  }
+  return out;
+}
+
+/**
+ * Runs a part of a stack spec that holds a live secret in an address or a header. Playwright's own errors quote both (the URL of a failed
+ * navigation, the request headers of a failed API call), and the log of a webstack job is public, so what is thrown on has them cut out (rule 8).
+ */
+export async function withoutSecrets<T>(secrets: readonly string[], run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (caught) {
+    const error = caught instanceof Error ? caught : new Error(String(caught));
+    const hidden = new Error(hideSecrets(error.message, secrets));
+    // The stack keeps the line of the failure; it starts with the message, so it is cut the same way.
+    hidden.stack = hideSecrets(error.stack ?? error.message, secrets);
+    throw hidden;
+  }
 }
 
 /** RFC 6238, SHA-1, 6 digits, 30 seconds: what the authenticator app does. */

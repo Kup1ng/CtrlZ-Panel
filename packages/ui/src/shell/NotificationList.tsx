@@ -40,7 +40,7 @@ export function NotificationList({entries, security, onOpen, onMark, hasMore = f
   const t = useTranslations("shell");
   const format = useAppFormat();
   const router = useRouter();
-  const textOf = useNoticeText();
+  const textOf = useNoticeText(entries);
   const locale = useLocale();
   // Opening is what marks an entry read, and the set that comes back holds every
   // open item, so only keys that were not in the last set count as newly opened.
@@ -150,7 +150,7 @@ export function NotificationList({entries, security, onOpen, onMark, hasMore = f
 function SecurityBlock({security, onMark, moreUnread}: {security: BellEntry[]; onMark: (entry: BellEntry) => void; moreUnread: boolean}) {
   const t = useTranslations("shell");
   const format = useAppFormat();
-  const textOf = useNoticeText();
+  const textOf = useNoticeText(security);
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} data-testid="security-notices" className="flex flex-col gap-2">

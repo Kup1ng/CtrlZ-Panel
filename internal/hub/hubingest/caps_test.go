@@ -4,12 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/google/uuid"
 )
 
 func TestTheMemoryTableAddsUpUnderTheCeilingAndMatchesTheCode(t *testing.T) {
-	sum := BodiesBytes + PiecesBytes + OpenedBytes + DomainBytes + CeilingBytes + MapsBytes
+	sum := BodiesBytes + PiecesBytes + OpenedBytes + DomainBytes + CeilingBytes + MapsBytes + CutsBytes
 	if sum > HubIngestBytes {
 		t.Fatalf("the parts add up to %d MiB, over HubIngestBytes %d MiB", sum>>20, HubIngestBytes>>20)
 	}
@@ -17,12 +18,15 @@ func TestTheMemoryTableAddsUpUnderTheCeilingAndMatchesTheCode(t *testing.T) {
 	if got := DomainArrays * domainSlots * 8 * sizingDays * sizingNodes; got > DomainBytes {
 		t.Errorf("the domain arrays are %d MiB, DomainBytes says %d", got>>20, DomainBytes>>20)
 	}
-	if got := sizingTenants * sizingNodes * daySlots * 8; got > CeilingBytes {
-		t.Errorf("the ceiling slots are %d MiB, CeilingBytes says %d", got>>20, CeilingBytes>>20)
+	slots := sizingTenants * sizingNodes * daySlots * int(unsafe.Sizeof(slot{}))
+	shares := (MaxEndpointShares+MaxSharedShares)*int(unsafe.Sizeof(endKey{})+unsafe.Sizeof(uint32(0))) +
+		MaxEndpointShares*int(unsafe.Sizeof(slotKey{})+unsafe.Sizeof(uint16(0)))
+	if got := slots + shares; got > CeilingBytes {
+		t.Errorf("the ceiling slots and the Endpoints' shares are %d MiB, CeilingBytes says %d", got>>20, CeilingBytes>>20)
 	}
-	// A slot is two uint32 and a tenant has 32 of them: 256 bytes, which 5.4 names.
+	// A slot is three uint32 and a tenant has 32 of them: 384 bytes, which 5.4 names.
 	var s [daySlots]slot
-	if n := len(s) * 8; n != 256 {
+	if n := int(unsafe.Sizeof(s)); n != 384 {
 		t.Fatalf("a tenant's slots are %d bytes", n)
 	}
 }
@@ -31,7 +35,7 @@ func TestAKeyAtItsCeilingStaysThereAndUDPMeetsHalf(t *testing.T) {
 	c := newCaps(time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC))
 	day := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC).Unix() / dayLen
 	n, t1 := id(1), id(0xa)
-	for i := 0; i < TenantDayLogCost/1000; i++ {
+	for i := 0; i < testLogCeiling/1000; i++ {
 		if _, refused := logCharge(c, n, t1, day, 1000, false, false); refused {
 			t.Fatalf("refused at %d", i*1000)
 		}
@@ -47,7 +51,7 @@ func TestAKeyAtItsCeilingStaysThereAndUDPMeetsHalf(t *testing.T) {
 	}
 	// A udp row meets half of it, and a tenth while the disk is low.
 	udp := id(3)
-	for i := 0; i < TenantDayLogCost/2/1000; i++ {
+	for i := 0; i < testLogCeiling/2/1000; i++ {
 		logCharge(c, udp, t1, day, 1000, true, false)
 	}
 	if _, refused := logCharge(c, udp, t1, day, 1, true, false); !refused {
@@ -57,7 +61,7 @@ func TestAKeyAtItsCeilingStaysThereAndUDPMeetsHalf(t *testing.T) {
 		t.Fatal("the other transports keep the rest of the ceiling")
 	}
 	lowN := id(4)
-	for i := 0; i < TenantDayLogCost/10/1000; i++ {
+	for i := 0; i < testLogCeiling/10/1000; i++ {
 		logCharge(c, lowN, t1, day, 1000, false, true)
 	}
 	if _, refused := logCharge(c, lowN, t1, day, 1, false, true); !refused {
@@ -184,10 +188,14 @@ func TestCountersFoldPastTheCeilingsAndEveryRowFoldsWhenTheDiskIsAlmostFull(t *t
 // The three charging calls take the delta of a piece; these run one call as a piece of its own and apply it at once, so the tests above read
 // the ceilings of the caps alone.
 func logCharge(c *caps, node, tenant uuid.UUID, day int64, cost uint32, udp, low bool) (uint32, bool) {
+	return logChargeAt(c, node, tenant, day, testLogCeiling, cost, udp, low)
+}
+
+func logChargeAt(c *caps, node, tenant uuid.UUID, day int64, ceiling, cost uint32, udp, low bool) (uint32, bool) {
 	d := newCapsDelta()
-	before, refused := c.logCharge(d, node, tenant, day, cost, udp, low)
+	v := c.logCharge(d, logAsk{node: node, tenant: tenant, day: day, ceiling: ceiling, cost: cost, udp: udp, low: low})
 	c.apply(d)
-	return before, refused
+	return v.before, v.refused
 }
 
 func inDomains(c *caps, node, tenant uuid.UUID, day int64, before uint32, name string, udp bool) bool {

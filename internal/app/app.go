@@ -211,7 +211,7 @@ func recoverer(log *slog.Logger, next http.Handler) http.Handler {
 func runMigrate(ctx context.Context, cfg Config, log *slog.Logger) error {
 	db, err := migrate.Open(migrate.Config{
 		Host: cfg.DBHost, Port: cfg.DBPort, Database: cfg.DBName,
-		User: string(cfg.Role.dbRole()), Password: cfg.DBPassword.Reveal(), SSLMode: cfg.DBSSLMode, AckTenants: cfg.D82AckTenants,
+		User: string(cfg.Role.dbRole()), Password: cfg.DBPassword, SSLMode: cfg.DBSSLMode, AckTenants: cfg.D82AckTenants,
 	})
 	if err != nil {
 		return err

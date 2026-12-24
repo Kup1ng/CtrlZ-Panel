@@ -69,7 +69,10 @@ func contentTables() []string {
 		// the seed gives each tenant one.
 		"tenant_admin_events",
 		// P7 B3: a suspension moves the seed claim of B alone (the seed gives each tenant one ip_claims row).
-		"ip_claims"}
+		"ip_claims",
+		// P8: a change of number is asked for and stopped for B only (p7-admin-ops 5.12); the seed gives each tenant one ended row, and a
+		// row left waiting would refuse the next case's reset of that user.
+		"admin_phone_changes"}
 }
 
 // resetTables are emptied for the tenant between two cases: everything a route creates.

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // Connector is everything the issuer asks of an ACME client library, so that the order and account logic is tested
@@ -26,10 +28,11 @@ type DirInfo struct {
 	EABRequired bool
 }
 
-// EAB is an external account binding (5.2). HMAC is the base64url text the CA hands out.
+// EAB is an external account binding (5.2). HMAC is the base64url text the CA hands out. Whoever reads it can register an account under the
+// owner's binding, so it is held in a type that no verb and no log prints, and is revealed only to the library's call.
 type EAB struct {
 	Kid  string
-	HMAC string
+	HMAC secret.String
 }
 
 // Relay is the provider of the dns-01 challenge: lego's challenge.Provider and ProviderTimeout, spelled here so that this

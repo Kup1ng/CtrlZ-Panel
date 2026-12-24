@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
+	onetenant "github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/tenant"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
 
@@ -287,6 +288,358 @@ func TestRestoreReplayTenantStatus(t *testing.T) {
 	}
 }
 
+// A deletion ended the holds of the account, and the point of the restore is from before it (ACCJ-S3-1). The restored account is deleting with
+// the holds that the newest database has, which is none, so that it can be purged when its grace ends, and an undo still brings the sanction
+// back. With --closing-only the sanction of the point comes back with the undo even when it was lifted before the deletion. B, sanctioned in
+// both databases, stays as it is. Catches: the point's hold left on the account or on an Endpoint (one the facts do not have too), which
+// refuses every purge with account_held; a sanction lost; and a statement that reaches the other tenant.
+func TestRestoreReplayEndsTheHoldsOfADeletedAccount(t *testing.T) {
+	const extra = "cdefghijklmnopqrstuvwxyz23"
+	for _, c := range []struct {
+		name     string
+		closing  bool
+		recorded bool // the deletion itself ended the sanction, so its erasure row says so
+		undone   string
+	}{
+		{"normal", false, true, "suspended/true/true"},
+		{"closing only", true, true, "suspended/true/true"},
+		{"normal, lifted before the deletion", false, false, "active/false/false"},
+		{"closing only, lifted before the deletion", true, false, "suspended/true/true"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := newReplayLab(t)
+			a, b := l.old.A.Tenant.String(), l.old.B.Tenant.String()
+			sanction := func(exec func(string, ...any), tenant, endpoint any) {
+				exec("UPDATE ctrlz.tenants SET status = 'suspended', admin_hold = true WHERE id = $1", tenant)
+				exec("UPDATE ctrlz.endpoints SET admin_hold = true WHERE id = $1", endpoint)
+			}
+			sanction(l.execOld, l.old.A.Tenant, l.old.A.Endpoint)
+			sanction(l.execOld, l.old.B.Tenant, l.old.B.Endpoint)
+			sanction(l.execLive, l.live.B.Tenant, l.live.B.Endpoint)
+			// An Endpoint of A with a hold that the newest database no longer has at all.
+			l.execOld(`INSERT INTO ctrlz.endpoints (tenant_id, id, name, type, group_id, resolver_id, profile_id, profile2_id, admin_hold)
+ SELECT tenant_id, gen_random_uuid(), 'gone', 'doh_client', group_id, $1, profile_id, profile2_id, true FROM ctrlz.endpoints WHERE id = $2`, extra, l.old.A.Endpoint)
+			held := []uuid.UUID{}
+			if c.recorded {
+				held = append(held, l.live.A.Endpoint)
+			}
+			l.execLive("UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1", l.live.A.Tenant)
+			l.execLive(`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, was_suspended, was_held, held_endpoint_ids)
+ VALUES ($1, 'admin', false, $2, $2, $3)`, l.live.A.Tenant, c.recorded, held)
+
+			l.replay(facts.Options{ClosingOnly: c.closing})
+
+			state := func(tenant string) string {
+				return l.old.str(fmt.Sprintf(`SELECT status || '/' || admin_hold::text || '/' ||
+ (SELECT bool_or(e.admin_hold)::text FROM ctrlz.endpoints e WHERE e.tenant_id = t.id) FROM ctrlz.tenants t WHERE t.id = '%s'`, tenant))
+			}
+			if got := state(a); got != "deleting/false/false" {
+				t.Errorf("A after the replay: %s, want it deleting with no hold", got)
+			}
+			if got := state(b); got != "suspended/true/true" {
+				t.Errorf("B after the replay: %s, want it as it was", got)
+			}
+			after := fmt.Sprintf(`SELECT status || '/' || admin_hold::text || '/' ||
+ (SELECT admin_hold::text FROM ctrlz.endpoints WHERE id = '%s') FROM ctrlz.tenants WHERE id = '%s'`, l.old.A.Endpoint, a)
+			got, code := l.old.p5Then("admin", &a, `SELECT ctrlz_fn.admin_undo_delete()`, after, `DELETE FROM ctrlz.restore_phones WHERE tenant_id = '`+a+`'`)
+			wantVal(t, "A brought back", got, code, c.undone, "")
+			got, code = l.old.p5Run("worker", nil, []string{`UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 1 WHERE id = '` + a + `'`},
+				`SELECT ctrlz_fn.worker_purge_tenant('`+a+`')`)
+			wantVal(t, "the purge of A after its grace", got, code, "true", "")
+		})
+	}
+}
+
+// The worker opens the purge of a deleted account's statistics only when tenants.delete_analytics is set (P5 7.4), so an account that stays
+// deleting after the replay has the choice of its deletion and not the point's. A chose to keep its statistics, and the point has the column's
+// default, which would purge them; B chose to erase them, and the point has the choice of an earlier time, which would keep them for good.
+// Both modes, since the choice is part of the deletion that holds in both. Catches: the point's value left on either account.
+//
+// The retention and cleanup periods travel with it, since an undo brings the account back with them. A shortened its periods after the
+// point, so both modes take the newest ones; B lengthened them, so a normal replay takes the newest and --closing-only the point's.
+// Catches: a column left at the point's value, the two modes swapped, and one account given the other's values.
+func TestRestoreReplayKeepsTheStatisticsChoiceOfADeletedAccount(t *testing.T) {
+	for _, closing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closing only %v", closing), func(t *testing.T) {
+			l := newReplayLab(t)
+			l.execOld("UPDATE ctrlz.tenants SET delete_analytics = false WHERE id = $1", l.old.B.Tenant)
+			const long = "UPDATE ctrlz.tenants SET raw_retention_days = 30, aggregate_retention_months = 12, client_cleanup_days = NULL, ip_cleanup_days = 365 WHERE id = $1"
+			const short = "UPDATE ctrlz.tenants SET raw_retention_days = 1, aggregate_retention_months = 1, client_cleanup_days = 30, ip_cleanup_days = 30 WHERE id = $1"
+			l.execOld(long, l.old.A.Tenant)
+			l.execLive(short, l.live.A.Tenant)
+			l.execOld(short, l.old.B.Tenant)
+			l.execLive(long, l.live.B.Tenant)
+			for _, d := range []struct {
+				tenant uuid.UUID
+				erase  bool
+			}{{l.live.A.Tenant, false}, {l.live.B.Tenant, true}} {
+				l.execLive("UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now(), delete_analytics = $2 WHERE id = $1", d.tenant, d.erase)
+				l.execLive("INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', $2)", d.tenant, !d.erase)
+			}
+
+			l.replay(facts.Options{ClosingOnly: closing})
+
+			keptByB := "30/12/off/365"
+			if closing {
+				keptByB = "1/1/30/30"
+			}
+			for _, c := range []struct {
+				who    string
+				tenant uuid.UUID
+				want   string
+			}{{"A", l.old.A.Tenant, "deleting/false/1/1/30/30"}, {"B", l.old.B.Tenant, "deleting/true/" + keptByB}} {
+				if got := l.old.str(fmt.Sprintf(`SELECT concat_ws('/', status, delete_analytics::text, raw_retention_days, aggregate_retention_months,
+ coalesce(client_cleanup_days::text, 'off'), coalesce(ip_cleanup_days::text, 'off')) FROM ctrlz.tenants WHERE id = '%s'`, c.tenant)); got != c.want {
+					t.Errorf("%s after the replay: %s, want %s", c.who, got, c.want)
+				}
+			}
+		})
+	}
+}
+
+// An account whose erasure finished after the point is deleted by the replay, and with it the rows that name it or its people and hang on no
+// foreign key, which the DELETE of the tenant does not reach (p7-admin-ops 5.5). A's announcement, login codes, SMS and invitations go: the one
+// it registered through, the one to its number, and to the number it gave up those that are revoked, made before the account or revoked in the
+// newest database. The open invitation to that number made after the account stays, since it may be somebody else's by now. B, which lives on,
+// keeps every row. Catches: a row of the erased account left, and a statement that reaches the other tenant or a later invitation.
+func TestRestoreReplayRemovesTheTracesOfAnErasedAccount(t *testing.T) {
+	for _, closing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closing only %v", closing), func(t *testing.T) {
+			l := newReplayLab(t)
+			type account struct {
+				tenant               uuid.UUID
+				phone, given, notice string
+				later                uuid.UUID // the invitation that is open here and revoked in the newest database
+			}
+			a := account{l.old.A.Tenant, l.old.A.Phone, "+989141110001", "+989142220001", uuid.New()}
+			b := account{l.old.B.Tenant, l.old.B.Phone, "+989141110002", "+989142220002", uuid.New()}
+			for _, c := range []account{a, b} {
+				invite := func(id uuid.UUID, phone, values string) {
+					l.execOld(`INSERT INTO ctrlz.invites (id, token_hash, phone_e164, expires_at, accepted_tenant_id, used_at, revoked_at, created_at)
+ VALUES ($1, sha256(uuid_send($1)), $2, now() + interval '1 day', `+values+`)`, id, phone)
+				}
+				made := "(SELECT created_at FROM ctrlz.tenants WHERE id = '" + c.tenant.String() + "')"
+				invite(uuid.New(), c.given, "'"+c.tenant.String()+"', now(), NULL, "+made)
+				invite(uuid.New(), c.phone, "NULL, NULL, NULL, now()")
+				invite(uuid.New(), c.given, "NULL, NULL, now(), now()")
+				invite(uuid.New(), c.given, "NULL, NULL, NULL, "+made+" - interval '1 hour'")
+				invite(uuid.New(), c.given, "NULL, NULL, NULL, now()") // stays
+				invite(c.later, c.given, "NULL, NULL, NULL, now()")
+				l.execLive(`INSERT INTO ctrlz.invites (id, token_hash, phone_e164, expires_at, revoked_at)
+ VALUES ($1, sha256(uuid_send($1)), $2, now() + interval '1 day', now())`, c.later, c.given)
+
+				l.execOld("INSERT INTO ctrlz.announcements (audience, tenant_id, body) VALUES ('tenant', $1, 'to this account')", c.tenant)
+				l.execOld("INSERT INTO ctrlz.otp_challenges (phone_e164, purpose, code_hash, expires_at) VALUES ($1, 'login', '\\x01', now() + interval '5 minutes')", c.phone)
+				l.execOld("INSERT INTO ctrlz.otp_challenges (tenant_id, phone_e164, purpose, code_hash, expires_at) VALUES ($1, $2, 'login', '\\x01', now() + interval '5 minutes')", c.tenant, c.given)
+				l.execOld("INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale) VALUES ('test', $1, 'otp', 'fa')", c.phone)
+				// A notice has the id of its notification, which is how it is found when the number is not one the account holds.
+				l.execOld(`INSERT INTO ctrlz.sms_outbox (id, kind, phone_e164, template_key, locale)
+ SELECT id, 'notice', $2, 'notice_passkey', 'fa' FROM ctrlz.notifications WHERE tenant_id = $1`, c.tenant, c.notice)
+			}
+			traces := func(c account) string {
+				return l.old.str(fmt.Sprintf(`SELECT concat_ws('/',
+ (SELECT count(*) FROM ctrlz.announcements WHERE tenant_id = '%[1]s'),
+ (SELECT count(*) FROM ctrlz.invites WHERE accepted_tenant_id = '%[1]s' OR phone_e164 IN ('%[2]s', '%[3]s')),
+ (SELECT count(*) FROM ctrlz.otp_challenges WHERE tenant_id = '%[1]s' OR phone_e164 IN ('%[2]s', '%[3]s')),
+ (SELECT count(*) FROM ctrlz.sms_outbox WHERE phone_e164 IN ('%[2]s', '%[4]s')))`, c.tenant, c.phone, c.given, c.notice))
+			}
+			for _, c := range []account{a, b} {
+				if got := traces(c); got != "1/6/2/2" {
+					t.Fatalf("the rows of %s before the replay: %s", c.tenant, got)
+				}
+			}
+			l.execLive("INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, purged_at) VALUES ($1, 'user', false, now())", l.live.A.Tenant)
+			l.execLive("DELETE FROM ctrlz.tenants WHERE id = $1", l.live.A.Tenant)
+
+			l.replay(facts.Options{ClosingOnly: closing})
+
+			if got := traces(a); got != "0/1/0/0" {
+				t.Errorf("A's announcements/invitations/codes/SMS after the replay: %s, want only the later invitation", got)
+			}
+			if got := l.old.str("SELECT count(*)::text FROM ctrlz.tenants WHERE id = '" + a.tenant.String() + "'"); got != "0" {
+				t.Errorf("A is still there")
+			}
+			if got := traces(b); got != "1/6/2/2" {
+				t.Errorf("B's rows after the replay: %s, want them all", got)
+			}
+		})
+	}
+}
+
+// --closing-only suspends an account whose credentials differ. An account that is being deleted is not active, so what keeps it from coming
+// back usable is its erasure row (J45-sec2-1). A and B are both being deleted in the newest database and only A's user differs, by a moved
+// number or a new password. Both ways back, the panel's and the host's, then give A `suspended`, and B comes back as it was. Catches:
+// was_suspended not written, written for every ending account or in a normal replay, and a way back that gives `active` all the same.
+func TestRestoreReplayADeletedAccountThatDiffersComesBackSuspended(t *testing.T) {
+	const moved = "phone_e164 = '+989141110009'"
+	for _, c := range []struct {
+		name    string
+		change  string
+		closing bool
+		kept    int // numbers of A left to settle
+		want    string
+	}{
+		{"closing only, number moved", moved, true, 1, "suspended"},
+		{"closing only, new password", "password_hash = 'argon2id$later'", true, 0, "suspended"},
+		{"normal, number moved", moved, false, 0, "active"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := newReplayLab(t)
+			// Every seeded tenant has a number to settle. These start with none, so a row found below is the replay's.
+			l.execLive("DELETE FROM ctrlz.restore_phones")
+			l.execOld("DELETE FROM ctrlz.restore_phones")
+			a, b := l.old.A.Tenant.String(), l.old.B.Tenant.String()
+			l.execLive("UPDATE ctrlz.users SET "+c.change+" WHERE id = $1", l.live.A.User)
+			for _, id := range []uuid.UUID{l.live.A.Tenant, l.live.B.Tenant} {
+				l.execLive("UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id = $1", id)
+				l.execLive("INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)", id)
+			}
+
+			l.replay(facts.Options{ClosingOnly: c.closing})
+
+			written := func(id string) string {
+				return l.old.str(fmt.Sprintf(`SELECT was_suspended::text || '/' || (SELECT count(*) FROM ctrlz.restore_phones WHERE tenant_id = '%[1]s')
+ FROM ctrlz.account_erasures WHERE tenant_id = '%[1]s' AND done_at IS NULL`, id))
+			}
+			if got, want := written(a), fmt.Sprintf("%v/%d", c.want == "suspended", c.kept); got != want {
+				t.Errorf("A's erasure row and kept numbers: %s, want %s", got, want)
+			}
+			if got := written(b); got != "false/0" {
+				t.Errorf("B's erasure row and kept numbers: %s, want false/0", got)
+			}
+			status := func(id string) string { return "SELECT status FROM ctrlz.tenants WHERE id = '" + id + "'" }
+
+			// The panel's way back (rolled back, so the host's way starts from the same state).
+			got, code := l.old.p5Then("admin", &a, `SELECT ctrlz_fn.admin_undo_delete()`, status(a))
+			wantVal(t, "A brought back in the panel", got, code, c.want, "")
+			got, code = l.old.p5Then("admin", &b, `SELECT ctrlz_fn.admin_undo_delete()`, status(b))
+			wantVal(t, "B brought back in the panel", got, code, "active", "")
+
+			host := func(id uuid.UUID) onetenant.Report {
+				script, err := onetenant.CopyScript(onetenant.Spec{Tenant: id, Mode: onetenant.ModeUndoWindow, UndoErasure: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, err := psqlIn{db: l.old.db.Name}.RunScript(l.old.ctx, script)
+				if err != nil {
+					t.Fatalf("the host's undo: %v", err)
+				}
+				rep, err := onetenant.ParseReport(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rep
+			}
+			if rep := host(l.old.A.Tenant); rep.Unsettled != (c.kept > 0) {
+				t.Errorf("the host's report of A says unsettled %v with %d numbers kept", rep.Unsettled, c.kept)
+			}
+			if got := l.old.str(status(a)); got != c.want {
+				t.Errorf("A brought back on the host: %s, want %s", got, c.want)
+			}
+			if got := l.old.str(status(b)); got != "deleting" {
+				t.Errorf("the undo of A moved B to %s", got)
+			}
+			if rep := host(l.old.B.Tenant); rep.Unsettled {
+				t.Error("the host's report of B says unsettled")
+			}
+			if got := l.old.str(status(b)); got != "active" {
+				t.Errorf("B brought back on the host: %s", got)
+			}
+		})
+	}
+}
+
+// The trigger that ends a waiting change of number with a deletion does not run for the superuser of the replay, and a restore to the end of
+// the log sets no restored_to (J45-sec2-2). A is being deleted in the newest database and has an open change in the restored one; B, which
+// lives on, has one too. A's ends and B's still waits, in both modes.
+func TestRestoreReplayEndsTheWaitingNumberChangeOfADeletedAccount(t *testing.T) {
+	for _, closing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closing only %v", closing), func(t *testing.T) {
+			l := newReplayLab(t)
+			wait := func(tenant, user uuid.UUID, phone string) {
+				l.execOld(`INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+ VALUES ($1, gen_random_uuid(), $2, $3, now(), now() + interval '72 hours')`, tenant, user, phone)
+			}
+			wait(l.old.A.Tenant, l.old.A.User, "+989141110011")
+			wait(l.old.B.Tenant, l.old.B.User, "+989141110012")
+			l.execLive("UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id = $1", l.live.A.Tenant)
+			l.execLive("INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)", l.live.A.Tenant)
+
+			l.replay(facts.Options{ClosingOnly: closing})
+
+			// The seed's own change is two months old and applied.
+			of := func(tenant uuid.UUID) string {
+				return l.old.str("SELECT coalesce(max(outcome), 'waiting') FROM ctrlz.admin_phone_changes WHERE requested_at > now() - interval '1 day' AND tenant_id = '" + tenant.String() + "'")
+			}
+			if got := of(l.old.A.Tenant); got != "cancelled_system" {
+				t.Errorf("A's change after the replay: %s", got)
+			}
+			if got := of(l.old.B.Tenant); got != "waiting" {
+				t.Errorf("B's change after the replay: %s", got)
+			}
+		})
+	}
+}
+
+// A change of number that the newest database applied after the point comes back open, while the account takes the new number from the
+// facts (J46-data1-2). A normal replay ends it as applied, dated at its apply_after, so the worker does not later tell A that the change
+// was cancelled, and writes A the notice and the audit row the newest database had (J46-trust2-2). B, whose number in the facts is not the asked one, still waits, and --closing-only, which keeps
+// A's old number, leaves A's row to the worker.
+//
+// Mutations: no statement (A waits); the number not compared (B's row ends); the closing-only test dropped; no notice or no audit row for
+// A; either written for B, whose change was not applied.
+func TestRestoreReplayEndsANumberChangeThatWasApplied(t *testing.T) {
+	for _, closing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closing only %v", closing), func(t *testing.T) {
+			l := newReplayLab(t)
+			const phoneA, phoneB = "+989141110021", "+989141110022"
+			wait := func(tenant, user uuid.UUID, phone string) {
+				l.execOld(`INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+ VALUES ($1, gen_random_uuid(), $2, $3, now() - interval '4 days', now() - interval '1 day')`, tenant, user, phone)
+			}
+			wait(l.old.A.Tenant, l.old.A.User, phoneA)
+			wait(l.old.B.Tenant, l.old.B.User, phoneB)
+			// The worker applied A's change in the newest database. B's was not applied there.
+			l.execLive("UPDATE ctrlz.users SET phone_e164 = $1, phone_verified_at = NULL WHERE id = $2", phoneA, l.live.A.User)
+
+			l.replay(facts.Options{ClosingOnly: closing})
+
+			of := func(tenant uuid.UUID, column string) string {
+				return l.old.str("SELECT coalesce(max(" + column + "), 'waiting') FROM ctrlz.admin_phone_changes WHERE requested_at > now() - interval '7 days' AND tenant_id = '" + tenant.String() + "'")
+			}
+			want := "applied"
+			if closing {
+				want = "waiting"
+			}
+			if got := of(l.old.A.Tenant, "outcome"); got != want {
+				t.Errorf("A's change after the replay: %s, want %s", got, want)
+			}
+			if got := of(l.old.B.Tenant, "outcome"); got != "waiting" {
+				t.Errorf("B's change after the replay: %s, want waiting", got)
+			}
+			told := func(tenant uuid.UUID) string {
+				return l.old.str(fmt.Sprintf(`SELECT (SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = '%[1]s' AND kind = 'admin_phone_changed' AND severity = 'critical')::text
+ || '/' || (SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = '%[1]s' AND action = 'phone.admin_change')::text`, tenant))
+			}
+			wantTold := "1/1"
+			if closing {
+				wantTold = "0/0"
+			}
+			if got := told(l.old.A.Tenant); got != wantTold {
+				t.Errorf("A's notices and audit rows of the change: %s, want %s", got, wantTold)
+			}
+			if got := told(l.old.B.Tenant); got != "0/0" {
+				t.Errorf("B's notices and audit rows of a change that was not applied: %s", got)
+			}
+			if !closing {
+				if got := of(l.old.A.Tenant, "(ended_at = apply_after)::text"); got != "true" {
+					t.Errorf("A's change is not dated at its apply_after: %s", got)
+				}
+			}
+		})
+	}
+}
+
 // The claim link of an Endpoint is a credential of its own (D82, X8): a link renewed after the point does not come back as the older one (a
 // normal replay takes the newest database's, --closing-only voids it), and a link that exists only in the restored database is voided in both
 // modes, since the newest database no longer has it. A's and B's links are the two cases; nothing else of either Endpoint is looked at.
@@ -549,5 +902,31 @@ func TestRestoreReplayKeepsThePurgeOfATenantTheRestoredDatabaseDoesNotHave(t *te
 		if len(ids) != 1 || ids[0] != c.want {
 			t.Errorf("the open purges of %s after the replay: %v, want only %s", c.name, ids, c.want)
 		}
+	}
+}
+
+// --closing-only removes the password of a user who differs, and the end of a one-time password goes with it: the CHECK users_one_time_password holds a
+// password for every expiry, so a replay that kept the end failed as a whole. A had a one-time password at the point and chose their own after it; B
+// still has theirs, which is no difference and stays as restored.
+func TestRestoreReplayClosingOnlyTakesTheOneTimeExpiryWithThePassword(t *testing.T) {
+	l := newReplayLab(t)
+	const oneTime = "UPDATE ctrlz.users SET must_reset = true, password_expires_at = '2027-01-01T00:00:00Z' WHERE tenant_id IN ($1, $2)"
+	l.execLive(oneTime, l.live.A.Tenant, l.live.B.Tenant)
+	l.execOld(oneTime, l.old.A.Tenant, l.old.B.Tenant)
+	l.execLive("UPDATE ctrlz.users SET password_hash = 'argon2id$own', must_reset = false, password_expires_at = NULL WHERE tenant_id = $1", l.live.A.Tenant)
+	l.replay(facts.Options{ClosingOnly: true})
+	userOf := func(tenant any) string {
+		var s string
+		if err := l.old.super.QueryRow(l.old.ctx, `SELECT concat_ws('/', coalesce(password_hash, '-'), (password_expires_at IS NOT NULL)::text, must_reset::text)
+			FROM ctrlz.users WHERE tenant_id = $1`, tenant).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := userOf(l.old.A.Tenant); got != "-/false/true" {
+		t.Errorf("A after the replay: %s", got)
+	}
+	if got := userOf(l.old.B.Tenant); got != "argon2id$seed/true/true" {
+		t.Errorf("B after the replay: %s", got)
 	}
 }

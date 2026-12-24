@@ -61,13 +61,13 @@ func (in *Ingest) openers() (*openers, error) {
 	if in.ops != nil {
 		return in.ops, nil
 	}
-	cur, err := spool.NewOpener(in.cfg.SpoolKey)
+	cur, err := spool.NewOpener(in.cfg.SpoolKey.Reveal())
 	if err != nil {
 		return nil, err
 	}
 	o := &openers{cur: cur}
-	if len(in.cfg.SpoolKeyPrev) != 0 {
-		if o.prev, err = spool.NewOpener(in.cfg.SpoolKeyPrev); err != nil {
+	if !in.cfg.SpoolKeyPrev.IsZero() {
+		if o.prev, err = spool.NewOpener(in.cfg.SpoolKeyPrev.Reveal()); err != nil {
 			return nil, err
 		}
 	}
@@ -319,18 +319,33 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 		p.refuse(rFloor, 1)
 		return
 	}
-	udp := row.Protocol == commonv1.Protocol_PROTOCOL_UDP
-	before, refused := in.caps.logCharge(p.caps, node, tenant, day, uint32(wire.LogRowCost(row)), udp, in.diskLow.Load())
-	if refused {
-		p.refuse(rCeiling, 1)
-		return
-	}
 	qn, err := names.FromCanonicalWire(row.QnameWire)
 	if err != nil {
 		p.refuse(rInvalid, 1)
 		return
 	}
 	qname := qn.String()
+	// The names are decoded before the ceilings are asked, because a row past the split budget pays for them as they are stored.
+	stored := len(qname)
+	var chain []string
+	for _, c := range row.CnameChain {
+		cn, err := names.FromCanonicalWire(c)
+		if err != nil {
+			p.refuse(rInvalid, 1)
+			return
+		}
+		s := cn.String()
+		chain, stored = append(chain, s), stored+len(s)
+	}
+	udp := row.Protocol == commonv1.Protocol_PROTOCOL_UDP
+	v := in.caps.logCharge(p.caps, logAsk{
+		node: node, tenant: tenant, endpoint: ep, day: day, ceiling: ti.LogRowsPerDay, cost: uint32(wire.LogRowCost(row)), names: stored,
+		udp: udp, low: in.diskLow.Load(),
+	})
+	if v.refused {
+		p.refuse(rCeiling, 1)
+		return
+	}
 	ref, _ := wire.ParseDecisionRef(string(row.DecisionRef)) // validated above
 	ts := row.Ts
 	if ts > nowS {
@@ -340,7 +355,7 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 		tenant: tenant, endpoint: ep, client: idOf(row.ClientId), profile: idOf(row.ProfileId), profile2: idOf(row.Profile2Id),
 		window: idOf(row.ScheduleWindowId), node: node,
 		ts: ts, rowID: base | uint64(i), configSeq: row.ConfigSeq, catalogVer: row.CatalogVersion,
-		qname: qname, qtype: uint16(row.Qtype), rcode: uint16(row.Rcode),
+		qname: qname, chain: chain, qtype: uint16(row.Qtype), rcode: uint16(row.Rcode),
 		action: uint8(row.Action), stage: uint8(row.DecisionStage), refKind: uint8(ref.Kind), protocol: uint8(row.Protocol),
 		decisionRef: string(row.DecisionRef), location: uint16(row.Location),
 		sourceCountry: strings.ToUpper(row.SourceCountry), sourceASN: row.SourceAsn, answerCountry: strings.ToUpper(row.AnswerCountry), asn: row.Asn,
@@ -348,16 +363,13 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 		ttlDays: uint8(ti.RawRetentionDay), ttlMonths: uint8(ti.AggMonths),
 	}
 	setIPv6(&r.sourceIP, row.SourceIp)
-	for _, c := range row.CnameChain {
-		cn, err := names.FromCanonicalWire(c)
-		if err != nil {
-			p.refuse(rInvalid, 1)
-			return
-		}
-		r.chain = append(r.chain, cn.String())
-	}
-	if in.caps.inDomains(p.caps, node, tenant, day, before, qname, udp) {
-		r.inDomains = 1
+	switch {
+	case !v.split:
+		r.inDomains = rowNoSplit // no name is taken from the day's set for a row that is counted as "other" anyway
+	case in.caps.inDomains(p.caps, node, tenant, day, v.before, qname, udp):
+		r.inDomains = rowNamed
+	default:
+		r.inDomains = rowOtherName
 	}
 	p.addRaw(node, &r)
 }

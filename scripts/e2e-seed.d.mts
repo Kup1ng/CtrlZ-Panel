@@ -14,3 +14,7 @@ export function readContainerFile(
   options?: {read?: (path: string) => string; run?: (dir: string, name: string, image: string) => string; image?: string},
 ): string;
 export const SMS_TEMPLATES: [string, string[]][];
+export const DNS_ZONE: string;
+export const NODE_ADDRESSES: [string, string][];
+export function fixtureSql(base: string): string;
+export function fixtureArgs(options?: {envFile?: string}): string[];

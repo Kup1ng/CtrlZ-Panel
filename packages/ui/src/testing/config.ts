@@ -20,7 +20,8 @@ import {HEIGHTS, MATRIX, projectName} from "./matrix.ts";
 // E2E_BASE_URL overrides the base URL. E2E_CHANNEL overrides the browser (`chrome` by default:
 // `playwright install` downloads from a CDN, which this project forbids, so the installed browser is
 // the only one). E2E_START_SERVER=1 starts `next start` for the app, which is what `scripts/ci-web.sh`
-// does; otherwise a server must already be listening.
+// does; otherwise a server must already be listening. E2E_PART_REPORT=<file> also writes what the process was given and ran
+// (partReporter.ts), which scripts/ci-web.sh reads when the GitHub run is split into parts.
 //
 // File names pick the project a spec runs in:
 //
@@ -53,7 +54,7 @@ export function baseUrlFor(app: E2eApp, mode: E2eMode, override?: string): strin
   return `http://localhost:${MOCK_PORT[app]}`;
 }
 
-export function defineE2eConfig(app: E2eApp, env: NodeJS.ProcessEnv = process.env): PlaywrightTestConfig {
+export function defineE2eConfig(app: E2eApp, env: Readonly<Record<string, string | undefined>> = process.env): PlaywrightTestConfig {
   const mode = readMode(env.E2E_MODE);
   const baseURL = baseUrlFor(app, mode, env.E2E_BASE_URL);
   const base: PlaywrightTestConfig = {
@@ -62,7 +63,14 @@ export function defineE2eConfig(app: E2eApp, env: NodeJS.ProcessEnv = process.en
     // The second reporter prints the known axe failures and the undecided ones at the end (spec 17.5).
     // Playwright loads the app's config as CommonJS, so `import.meta` is not available here: the path is
     // from the app folder, which is where every run starts (`testDir` is relative to it too).
-    reporter: [["list"], [resolve(process.cwd(), "../../packages/ui/src/testing/axeReporter.ts")]],
+    // The third writes what this process was given and ran, for the split of the GitHub run (partReporter.ts).
+    reporter: [
+      ["list"],
+      [resolve(process.cwd(), "../../packages/ui/src/testing/axeReporter.ts")],
+      ...(env.E2E_PART_REPORT
+        ? [[resolve(process.cwd(), "../../packages/ui/src/testing/partReporter.ts"), {outputFile: env.E2E_PART_REPORT}] as [string, {outputFile: string}]]
+        : []),
+    ],
     timeout: 60_000,
     expect: {timeout: 10_000},
     // A failing test is a finding, so nothing is retried: a pass on the second try would hide a race.

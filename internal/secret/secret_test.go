@@ -58,11 +58,33 @@ func assertClean(t *testing.T, sink, got string) {
 	}
 }
 
+// everyVerb is every letter as a verb, known to fmt or not, and the flags that change what a verb prints. A leak hides in
+// the verb nobody listed: fmt treats a verb a value does not take in its own way.
+func everyVerb() []string {
+	verbs := []string{"%+v", "%#v", "%10s", "%-30v", "%08.3f", "% x", "%#x", "% X", "%#q", "%+q", "%#p", "%.3s", "%*d"}
+	for c := 'a'; c <= 'z'; c++ {
+		verbs = append(verbs, "%"+string(c), "%"+string(c-'a'+'A'))
+	}
+	return verbs
+}
+
+// TestCanaryDetectorCanFail shows that the check below sees the leak the two pointers of Bytes are there for. Without it
+// a check that looks for the wrong text passes on a leaking type, as the list of numbers once did here: it asked for the
+// closing bracket right after the eighth byte, which a longer value never has.
+func TestCanaryDetectorCanFail(t *testing.T) {
+	b := []byte(canary)
+	onePointer := struct{ s struct{ p *[]byte } }{struct{ p *[]byte }{&b}}
+	for _, verb := range []string{"%s", "%q", "%c", "%t"} {
+		if got := fmt.Sprintf(verb, onePointer); leakOf(got) == "" {
+			t.Errorf("%s of a slice behind one pointer is not seen as a leak: %q", verb, got)
+		}
+	}
+}
+
 func TestCanaryFormatVerbs(t *testing.T) {
 	s := secret.New(canary)
 	h := newHolder()
-	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%t", "%T", "%p", "%10s", "%-30v", "%08.3f", "%U", "%c", "%b", "%o", "%e"}
-	for _, verb := range verbs {
+	for _, verb := range everyVerb() {
 		for name, v := range map[string]any{
 			"value":   s,
 			"pointer": &s,
@@ -75,7 +97,7 @@ func TestCanaryFormatVerbs(t *testing.T) {
 			"unexp":   struct{ s secret.String }{s},
 			"nested":  struct{ In struct{ s secret.String } }{struct{ s secret.String }{s}},
 		} {
-			assertClean(t, fmt.Sprintf("Sprintf(%s) of %s", verb, name), fmt.Sprintf(verb, v))
+			assertCleanBytes(t, fmt.Sprintf("Sprintf(%s) of %s", verb, name), fmt.Sprintf(verb, v))
 		}
 	}
 	assertClean(t, "Sprint", fmt.Sprint(s, h, &h))
@@ -249,28 +271,37 @@ func newBytesHolder() bytesHolder {
 	return h
 }
 
-// assertCleanBytes also looks for the encodings a byte slice is printed in.
-func assertCleanBytes(t *testing.T, sink, got string) {
-	t.Helper()
-	assertClean(t, sink, got)
+// leakOf says in which form got holds the canary, or "". The forms are the text, the hex and base64 of the content, and the
+// start of the list of numbers fmt prints for a byte slice, in decimal and in Go syntax.
+func leakOf(got string) string {
 	for name, enc := range map[string]string{
-		"hex":    fmt.Sprintf("%x", canaryBytes),
-		"HEX":    fmt.Sprintf("%X", canaryBytes),
-		"base64": base64.StdEncoding.EncodeToString(canaryBytes),
-		"url64":  base64.RawURLEncoding.EncodeToString(canaryBytes),
-		"list":   fmt.Sprint(canaryBytes[:8]),
+		"text":    canary,
+		"part":    "7f3a9c1e",
+		"hex":     fmt.Sprintf("%x", canaryBytes),
+		"HEX":     fmt.Sprintf("%X", canaryBytes),
+		"base64":  base64.StdEncoding.EncodeToString(canaryBytes),
+		"url64":   base64.RawURLEncoding.EncodeToString(canaryBytes),
+		"list":    strings.Trim(fmt.Sprint(canaryBytes[:8]), "[]"),
+		"go list": strings.TrimSuffix(strings.TrimPrefix(fmt.Sprintf("%#v", canaryBytes[:8]), "[]byte{"), "}"),
 	} {
 		if strings.Contains(got, enc) {
-			t.Errorf("%s leaked the canary as %s: %q", sink, name, got)
+			return name
 		}
+	}
+	return ""
+}
+
+func assertCleanBytes(t *testing.T, sink, got string) {
+	t.Helper()
+	if form := leakOf(got); form != "" {
+		t.Errorf("%s leaked the canary as %s: %q", sink, form, got)
 	}
 }
 
 func TestCanaryBytesFormatVerbs(t *testing.T) {
 	s := secret.NewBytes(canaryBytes)
 	h := newBytesHolder()
-	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%t", "%T", "%p", "%10s", "%-30v", "%08.3f", "%U", "%c", "%b", "%o", "%e", "% x", "%#x"}
-	for _, verb := range verbs {
+	for _, verb := range everyVerb() {
 		for name, v := range map[string]any{
 			"value":   s,
 			"pointer": &s,
@@ -412,5 +443,22 @@ func TestBytesFromFile(t *testing.T) {
 		t.Error("missing file must be an error")
 	} else {
 		assertClean(t, "BytesFromFile error", err.Error())
+	}
+}
+
+// TakeBytes leaves no plain copy where it came from.
+//
+// Mutation: TakeBytes as NewBytes, without the clear.
+func TestTakeBytesZeroesItsSource(t *testing.T) {
+	src := []byte(canary)
+	got := secret.TakeBytes(src)
+	if string(got.Reveal()) != canary {
+		t.Fatalf("the secret is %d bytes, want the canary", got.Len())
+	}
+	if !bytes.Equal(src, make([]byte, len(src))) {
+		t.Error("the source still holds bytes")
+	}
+	if !secret.TakeBytes(nil).IsZero() {
+		t.Error("nothing taken is not the empty secret")
 	}
 }

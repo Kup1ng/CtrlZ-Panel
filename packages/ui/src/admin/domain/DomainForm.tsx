@@ -157,6 +157,13 @@ export function DomainForm({current}: {current: DomainSettings}) {
               <Impact enabled={askImpact} days={days} />
             </>
           ) : null}
+          {changesZone ? (
+            // The CNAME records of the web hosts name the zone (p6-ops 5.11 item 2); the CAA records name none and stay.
+            <p className="text-muted flex items-start gap-2 text-sm" data-testid="domain-cname-note">
+              <Icon name="info" className="mt-0.5 size-4 shrink-0" />
+              <span>{t("domain.form.cnames")}</span>
+            </p>
+          ) : null}
           <p className="text-muted flex items-start gap-2 text-sm" data-testid="domain-apply-note">
             <Icon name="info" className="mt-0.5 size-4 shrink-0" />
             <span>{t("domain.form.applyNote")}</span>

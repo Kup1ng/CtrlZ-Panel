@@ -410,6 +410,8 @@
         "level": "some Endpoints are not at the Full level",
         "shed": "some queries were not recorded under heavy load",
         "lost": "some queries were lost on the way",
+        "capped": "a day reached the plan's daily log limit",
+        "disk_low": "the service was short of storage on a day",
         "delayed": "recent data is still arriving",
         "other": "another reason"
       },

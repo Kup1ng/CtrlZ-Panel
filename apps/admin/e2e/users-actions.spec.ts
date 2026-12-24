@@ -159,6 +159,33 @@ for (const {lang, dir} of LANGS) {
       expect(w.p7.state.writes).toContain("POST /tenants/{tenant_id}:delete");
     });
 
+    // p7-admin-ops 5.11 (review ACCOUNT-C5-4): a suspended account takes no sign-in, so what the hold refuses stays refused until it is activated. Catches: the
+    // sentence left out of the dialog, or said of an account the hold is not on.
+    for (const {what, signedIn} of [
+      {what: "a used account", signedIn: true},
+      {what: "an account nobody had signed in to", signedIn: false},
+    ]) {
+      test(`Take the deletion back of a suspended account, ${what}`, async ({page, context, baseURL}) => {
+        const erasure = {
+          requested_at: new Date(Date.now() - 3_600_000).toISOString(),
+          requested_by: "admin" as const,
+          keep_analytics: false,
+          undo_until: new Date(Date.now() + 86_400_000).toISOString(),
+          returns_suspended: true,
+        };
+        const tenant = tenantFixture({status: "deleting", erasure});
+        if (!signedIn) delete tenant.last_login_at;
+        const w = p7World({tenants: [tenant]});
+        await openAdmin(context, baseURL, {handlers: w.handlers});
+        await open(page);
+        await headerAction(page, lang as Lang, P("tenant.actions.undelete"));
+        const dialog = dialogOf(page, P("tenant.undelete.title"));
+        await expect(dialog).toContainText(P("tenant.undelete.textSuspended"));
+        const sentence = dialog.getByText(P("tenant.undelete.activateFirst"));
+        await expect(sentence).toHaveCount(signedIn ? 1 : 0);
+      });
+    }
+
     test("two tenants: the page of A reads A only, and a write of A moves nothing of B", async ({page, context, baseURL}) => {
       const w = p7World();
       await openAdmin(context, baseURL, {handlers: w.handlers});

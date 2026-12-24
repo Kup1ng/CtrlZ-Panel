@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/upgradescript"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 )
@@ -124,6 +125,50 @@ func TestAutomaticRollbackAfterAHostFailureRunsNoMigrate(t *testing.T) {
 	}
 	if k.state0().Error != "host_failed" {
 		t.Errorf("state %+v", k.state0())
+	}
+}
+
+// A migrate of the failed release that did not end may have stopped between the DROP and the CREATE of a ClickHouse view (p5-analytics
+// 3.5), so the rollback runs that release's migrate-analytics once, between the old release's migrate and its apps. A migrate that never
+// began, or that ended, is not repeated that way. Mutation: no retry, the retry after the apps, or the retry whenever the upgrade failed.
+func TestRollbackOverACutMigrateFinishesTheClickHouseMigration(t *testing.T) {
+	const retry = "script migrate-analytics 26.12.0@"
+	k := newUpKit(t)
+	k.failScript = map[string]error{"migrate@26.12.0": errors.New("verb failed")}
+	if code := k.upgrade(UpgradeConfig{}); code != UpgradeRolledBack {
+		t.Fatalf("exit %d\n%s", code, k.out)
+	}
+	migrate, at, apps := k.index("script migrate 26.11.0@"), k.index(retry), k.index("script apps 26.11.0@")
+	if k.count(retry) != 1 || migrate < 0 || at < migrate || apps < at {
+		t.Errorf("want one retry between the migrate and the apps of 26.11.0:\n%s", strings.Join(k.log, "\n"))
+	}
+	if strings.Contains(k.out.String(), "statistics views may be missing") {
+		t.Errorf("a retry that ran well is told as a failure:\n%s", k.out)
+	}
+	// What a restore reads afterwards (J46-host2-1). Mutation: the retry's success is not written, and the restore tells of missing views.
+	if cut := k.state0().CutMigration(); cut != "" {
+		t.Errorf("after a retry that ran well upgrade.json still names %s as cut", cut)
+	}
+
+	// Best effort: the rollback ends well, and the operator is told what may be missing.
+	f := newUpKit(t)
+	f.failScript = map[string]error{"migrate@26.12.0": errors.New("verb failed"), "migrate-analytics@26.12.0": errors.New("verb failed")}
+	if code := f.upgrade(UpgradeConfig{}); code != UpgradeRolledBack || f.link() != "26.11.0" || f.index("script apps 26.11.0@") < 0 {
+		t.Fatalf("exit %d, link %s\n%s", code, f.link(), strings.Join(f.log, "\n"))
+	}
+	if !strings.Contains(f.out.String(), "statistics views may be missing") {
+		t.Errorf("the operator is not told:\n%s", f.out)
+	}
+	if cut := f.state0().CutMigration(); cut != "26.12.0" {
+		t.Errorf("after a retry that failed upgrade.json names %q as cut, want 26.12.0", cut)
+	}
+
+	for _, fail := range []string{"data@26.12.0", "apps@26.12.0"} {
+		n := newUpKit(t)
+		n.failScript = map[string]error{fail: errors.New("verb failed")}
+		if code := n.upgrade(UpgradeConfig{}); code != UpgradeRolledBack || n.count(retry) != 0 {
+			t.Errorf("%s: exit %d, %d retries", fail, code, n.count(retry))
+		}
 	}
 }
 
@@ -814,4 +859,42 @@ func restoreLineOf(out string) string {
 		}
 	}
 	return ""
+}
+
+// J46-host3-1: the ClickHouse half is retried only when it may have started. A failed bootstrap repair, or a migrate verb that says it
+// ended before migrate-analytics, leaves ClickHouse as it was: no retry, and no later warning of missing views. A run killed inside the
+// verb, and then run again with a migrate that stops early, still retries: the first attempt may have got there. Mutations: the mark
+// written with MigrateStarted; the exit code not read; the mark of an earlier attempt taken back.
+func TestAClickHouseMigrationThatNeverStartedIsNotRetried(t *testing.T) {
+	const retry = "script migrate-analytics 26.12.0@"
+	early := &ExitError{Name: "sh", Code: upgradescript.ExitBeforeAnalytics}
+	for _, c := range []struct {
+		fail string
+		err  error
+	}{
+		{"bootstrap-repair@26.12.0", errors.New("verb failed")},
+		{"migrate@26.12.0", early},
+	} {
+		k := newUpKit(t)
+		k.failScript = map[string]error{c.fail: c.err, "migrate-analytics@26.12.0": errors.New("verb failed")}
+		if code := k.upgrade(UpgradeConfig{}); code != UpgradeRolledBack || k.link() != "26.11.0" {
+			t.Fatalf("%s: exit %d, link %s\n%s", c.fail, code, k.link(), strings.Join(k.log, "\n"))
+		}
+		if n := k.count(retry); n != 0 || strings.Contains(k.out.String(), "statistics views may be missing") {
+			t.Errorf("%s: %d retries:\n%s", c.fail, n, k.out)
+		}
+		if st := k.state0(); st.CutMigration() != "" || !st.MigrateStarted {
+			t.Errorf("%s: the state says cut %q, schema touched %v", c.fail, st.CutMigration(), st.MigrateStarted)
+		}
+	}
+	// By command, after a run killed before the verb: nothing to retry either.
+	b := killedAt(t, "script bootstrap-repair")
+	if code := Rollback(context.Background(), RollbackConfig{}, b.env); code != UpgradeOK || b.count(retry) != 0 {
+		t.Errorf("killed in the repair: exit %d, %d retries\n%s", code, b.count(retry), b.out)
+	}
+	k := killedAt(t, "script migrate")
+	k.failScript = map[string]error{"migrate@26.12.0": early}
+	if code := k.upgrade(UpgradeConfig{}); code != UpgradeRolledBack || k.count(retry) != 1 {
+		t.Errorf("killed inside the verb and run again: exit %d, %d retries\n%s", code, k.count(retry), strings.Join(k.log, "\n"))
+	}
 }

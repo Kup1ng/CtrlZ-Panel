@@ -79,16 +79,34 @@ func (p *PG) Settings(ctx context.Context) (out acme.Settings, err error) {
 			return err
 		}
 		ca, _ := acme.ParseCA(s.CA)
-		out = acme.Settings{Enabled: s.Enabled, CA: ca, AutoPanel: s.AutoPanel, AutoAdmin: s.AutoAdmin, CAAPanelSeen: s.CAAPanelSeenAt, CAAAdminSeen: s.CAAAdminSeenAt,
-			CAAPanelFor: s.CAAPanelSeenFor, CAAAdminFor: s.CAAAdminSeenFor}
+		out = acme.Settings{Enabled: s.Enabled, CA: ca, AutoPanel: s.AutoPanel, AutoAdmin: s.AutoAdmin, Sightings: sightingsOfRow(s.AcmeSightings)}
 		return nil
 	})
 	return out, err
 }
 
-// SetCAASeen implements acme.Store.
-func (p *PG) SetCAASeen(ctx context.Context, kind certcheck.Kind, at *time.Time, seenFor string) error {
-	return p.do(ctx, func(g store.GlobalTx) error { return g.AcmeCAASeen(string(kind), at, seenFor) })
+func sightingsOfRow(s store.AcmeSightings) acme.Sightings {
+	out := acme.Sightings{CheckedAt: s.DNSCheckedAt,
+		PanelFor: acme.SeenFor{CAA: s.CAAPanelSeenFor, CNAME: s.CNAMEPanelSeenFor},
+		AdminFor: acme.SeenFor{CAA: s.CAAAdminSeenFor, CNAME: s.CNAMEAdminSeenFor}}
+	out.Seen.Panel = acme.Sighting{CAA: s.CAAPanelSeenAt, CNAME: s.CNAMEPanelSeenAt, OtherCNAME: s.CNAMEPanelOther}
+	out.Seen.Claim = acme.Sighting{CAA: s.CAAClaimSeenAt, CNAME: s.CNAMEClaimSeenAt, OtherCNAME: s.CNAMEClaimOther}
+	out.Seen.Admin = acme.Sighting{CAA: s.CAAAdminSeenAt, CNAME: s.CNAMEAdminSeenAt, OtherCNAME: s.CNAMEAdminOther}
+	return out
+}
+
+// SaveSightings implements acme.Store.
+func (p *PG) SaveSightings(ctx context.Context, s acme.Sightings) error {
+	panel, claim, admin := s.Seen.Panel, s.Seen.Claim, s.Seen.Admin
+	return p.do(ctx, func(g store.GlobalTx) error {
+		return g.AcmeSightingsSet(store.AcmeSightings{
+			CAAPanelSeenAt: panel.CAA, CAAClaimSeenAt: claim.CAA, CAAAdminSeenAt: admin.CAA,
+			CNAMEPanelSeenAt: panel.CNAME, CNAMEClaimSeenAt: claim.CNAME, CNAMEAdminSeenAt: admin.CNAME,
+			CNAMEPanelOther: panel.OtherCNAME, CNAMEClaimOther: claim.OtherCNAME, CNAMEAdminOther: admin.OtherCNAME,
+			CAAPanelSeenFor: s.PanelFor.CAA, CAAAdminSeenFor: s.AdminFor.CAA,
+			CNAMEPanelSeenFor: s.PanelFor.CNAME, CNAMEAdminSeenFor: s.AdminFor.CNAME, DNSCheckedAt: s.CheckedAt,
+		})
+	})
 }
 
 func accountOfRow(r store.AcmeAccountSealed) (acme.Account, bool) {
@@ -398,6 +416,8 @@ func (p *PG) Domains(ctx context.Context) (out acme.Domains, err error) {
 			AppliedPanelCert: d.AppliedPanelCertID,
 			AppliedAdminCert: d.AppliedAdminCertID,
 			AppliedClaimCert: d.AppliedClaimCertID,
+			ChosenPanel:      acme.Choice{ID: d.PinnedPanelCertID, At: d.PinnedPanelAt},
+			ChosenAdmin:      acme.Choice{ID: d.PinnedAdminCertID, At: d.PinnedAdminAt},
 		}
 		return nil
 	})

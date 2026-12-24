@@ -93,7 +93,7 @@ func TestEABAccountNeedsTheAdminsFields(t *testing.T) {
 	if a := acct(h, ZeroSSL); a.State != AccountReady {
 		t.Fatalf("account: %+v", a)
 	}
-	if h.conn.eabSeen == nil || h.conn.eabSeen.Kid != "kid-1" || h.conn.eabSeen.HMAC != "c2VjcmV0" {
+	if h.conn.eabSeen == nil || h.conn.eabSeen.Kid != "kid-1" || h.conn.eabSeen.HMAC.Reveal() != "c2VjcmV0" {
 		t.Fatalf("EAB at the CA: %+v", h.conn.eabSeen)
 	}
 }
@@ -269,6 +269,54 @@ func TestDeactivationRefusedAsAMismatchIsLost(t *testing.T) {
 	a := acct(h, LetsEncrypt)
 	if a.State != AccountFailed || a.ErrorCode != CodeAccountLost || a.KidURL == "" {
 		t.Fatalf("account: %+v", a)
+	}
+	// The banner words the alert by its code, so the one the deactivation opened gives way (J46-trust3-2). Mutation: no Close before the Raise.
+	if code := h.store.alerts[AlertRevokePending+"/letsencrypt"]["code"]; code != string(CodeAccountLost) {
+		t.Fatalf("the open alert has the code %q", code)
+	}
+}
+
+// S46r4-1: a worker that stops, or a database that fails, while an account is being marked lost leaves it where a later pass marks it again.
+// Mutation: the account saved, and so its key cleared, before the alert is written: no later pass raises it, and nobody is told that
+// somebody else may hold the key.
+func TestALossCutBeforeItsAlertIsMadeAgain(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// lose makes the account one that the next pass marks lost.
+		lose func(h *harness)
+	}{
+		{"a key that does not open", func(h *harness) {
+			h.iss.cfg.Sealer = newHarness(h.t).sealer
+		}},
+		{"a deactivation the CA answers as a mismatch", func(h *harness) {
+			req := h.clk.now()
+			h.store.accounts[LetsEncrypt].DeactivateRequested = &req
+			h.conn.deactErr = &CAError{Kind: FailAccountMismatch}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enable()
+			c.lose(h)
+			h.store.failRaiseCode = CodeAccountLost
+			if err := h.tick(); err == nil {
+				t.Fatal("the pass hid the failed write")
+			}
+			if a := acct(h, LetsEncrypt); len(a.KeyCT) == 0 {
+				t.Fatalf("the key is gone and no alert says so: %+v", a)
+			}
+			h.store.failRaiseCode = ""
+			h.clk.advance(DeactivateRetry)
+			if err := h.tick(); err != nil {
+				t.Fatal(err)
+			}
+			if a := acct(h, LetsEncrypt); a.State != AccountFailed || a.ErrorCode != CodeAccountLost || len(a.KeyCT) != 0 {
+				t.Fatalf("account: %+v", a)
+			}
+			if code := h.store.alerts[AlertRevokePending+"/letsencrypt"]["code"]; code != string(CodeAccountLost) {
+				t.Fatalf("the open alert has the code %q", code)
+			}
+		})
 	}
 }
 

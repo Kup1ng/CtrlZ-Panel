@@ -1,8 +1,11 @@
 # Override of the full stack for the flow tests of spec 17.7: the real API behind Caddy, with the
 # `noop` SMS driver, which production refuses.
 #
-#   docker compose -f docker-compose.yml -f e2e.yml -f e2e-stack.yml up -d --wait
+#   docker compose -f docker-compose.yml -f e2e.yml -f e2e-stack.yml up -d --wait --scale migrate-analytics=0
+#   docker compose -f docker-compose.yml -f e2e.yml -f e2e-stack.yml up -d --no-deps migrate-analytics
 #   node ../../scripts/e2e-seed.mjs --out <private dir>
+#
+# The one-shot migrate-analytics stays outside the waited set: `up --wait` counts it as a failure once it has exited.
 #
 # Run by steps 10d and 10f of scripts/ci-web.sh (the Caddy set and the flow tests). Its project name is `ctrlz-e2e`, never `ctrlz`.
 name: ctrlz-e2e
@@ -13,6 +16,13 @@ services:
     depends_on:
       api: {condition: service_started}
       admin: {condition: service_started}
+
+  # The GitHub webstack jobs run this stack on a rootless daemon (p1-frontend 16.3), which cannot give a container a higher limit than
+  # its own, and the hard limit of open files on the runner is 65536 (actions/runner-images, configure-limits.sh). The base file asks
+  # for 262144, so ClickHouse would not start there ("error setting rlimit"). A test stack needs far less than either.
+  clickhouse:
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
 
   # CTRLZ_ENV=test lets the roles start on throw-away keys and accept the `noop` gateway. The default,
   # production, refuses both. Only this file sets it.

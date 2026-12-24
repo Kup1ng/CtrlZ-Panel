@@ -26,7 +26,7 @@ import (
 // Message per gateway.
 type Message struct {
 	To       string // E.164
-	Template string // otp, otp_reset, otp_phone, account_exists, notice_passkey, notice_recovery, notice_admin_reset, notice_admin_delete
+	Template string // otp, otp_reset, otp_phone, account_exists, notice_passkey, notice_recovery, notice_credential, notice_admin_reset, notice_admin_delete, notice_phone_change
 	Locale   string // fa or en
 	Values   map[string]secret.String
 }

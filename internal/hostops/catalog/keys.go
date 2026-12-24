@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The two text forms of a key, each one line. The prefix says which half it is, so a private key pasted where a public one is
@@ -18,7 +20,17 @@ const (
 )
 
 // Signer holds the catalog key (/etc/ctrlz/backup/sign.key, root, 0600).
-type Signer struct{ priv ed25519.PrivateKey }
+//
+// The key is a secret.Bytes because an ed25519.PrivateKey is a byte slice: a
+// field of that type prints as numbers on %v of the Signer.
+type Signer struct{ priv secret.Bytes }
+
+func newSigner(priv ed25519.PrivateKey) *Signer {
+	defer clear(priv)
+	return &Signer{priv: secret.NewBytes(priv)}
+}
+
+func (s *Signer) key() ed25519.PrivateKey { return ed25519.PrivateKey(s.priv.Reveal()) }
 
 // GenerateKey makes a catalog key from r (crypto/rand in production).
 func GenerateKey(r io.Reader) (*Signer, error) {
@@ -26,7 +38,7 @@ func GenerateKey(r io.Reader) (*Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Signer{priv: priv}, nil
+	return newSigner(priv), nil
 }
 
 // ParseSigner reads the text of sign.key.
@@ -39,16 +51,16 @@ func ParseSigner(text []byte) (*Signer, error) {
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return nil, errors.New("catalog: the signing key file does not decode")
 	}
-	return &Signer{priv: ed25519.NewKeyFromSeed(seed)}, nil
+	return newSigner(ed25519.NewKeyFromSeed(seed)), nil
 }
 
 // Text is the content of sign.key.
 func (s *Signer) Text() []byte {
-	return []byte(privPrefix + base64.StdEncoding.EncodeToString(s.priv.Seed()) + "\n")
+	return []byte(privPrefix + base64.StdEncoding.EncodeToString(s.key().Seed()) + "\n")
 }
 
 // Public is the public half.
-func (s *Signer) Public() ed25519.PublicKey { return s.priv.Public().(ed25519.PublicKey) }
+func (s *Signer) Public() ed25519.PublicKey { return s.key().Public().(ed25519.PublicKey) }
 
 // PublicText is the public half as the owner keeps it in verify.pub, and as a key line carries it (base64 only).
 func (s *Signer) PublicText() string {
@@ -73,7 +85,7 @@ func (s *Signer) Sign(l Line) (Line, error) {
 	if err != nil {
 		return Line{}, err
 	}
-	l.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(s.priv, msg))
+	l.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(s.key(), msg))
 	return l, nil
 }
 

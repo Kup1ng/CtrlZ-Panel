@@ -11,8 +11,9 @@ import {
   type RegistrationMode,
   type RegistrationSettings,
 } from "@ctrlz/api-client/admin/hooks/settings.ts";
+import {useAdminSession} from "@ctrlz/api-client/admin/session.ts";
 import {isHandledError} from "../../feedback/handleApiError.ts";
-import {Button, Card, toast} from "@heroui/react";
+import {Alert, Button, Card, toast} from "@heroui/react";
 import {Segment} from "@heroui-pro/react";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {ConflictNote} from "../shared/ConflictNote.tsx";
@@ -104,6 +105,10 @@ function Editor({current}: {current: RegistrationSettings}) {
   const [numbersShown, setNumbersShown] = useState(false);
   const impact = useRegistrationImpact(draft ?? undefined);
   const shown = draft ?? current.mode;
+  // Sign-up and an invite both prove the number by SMS, so with no gateway `open` and `invite` let nobody in. The mode is stored as
+  // chosen: it takes effect the day a gateway is configured (p1-auth 12.5).
+  const {me} = useAdminSession();
+  const nobodyCanRegister = shown !== "closed" && me !== undefined && !me.sms_available;
 
   async function confirm() {
     if (busy.current || form.blocked || draft === null || conflicted) return;
@@ -158,6 +163,15 @@ function Editor({current}: {current: RegistrationSettings}) {
         </Segment>
         <p className="text-muted text-sm">{t(`settings.registration.modeText.${shown}`)}</p>
       </div>
+
+      {nobodyCanRegister ? (
+        <Alert status="warning" data-testid="registration-no-sms">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{t("settings.registration.noSms")}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
 
       {draft !== null ? (
         <div className="flex flex-col gap-4" data-testid="registration-draft">

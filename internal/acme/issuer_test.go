@@ -88,6 +88,9 @@ func TestCriticalStaysWhenTheCertificateEnds(t *testing.T) {
 // change. Catches: closeGone gone, run once only, or closing the keys that still have a set.
 func TestAlertsOfAGoneSetAreClosed(t *testing.T) {
 	h := newHarness(t)
+	// caa_missing has a closer of its own, the records check (5.11 item 2), which ends it once nothing is wrong. So a CNAME
+	// without its CAA set stands at the panel host: the alert then is true for as long as the host is set.
+	h.caa.cnames["_acme-challenge.panel.example.ir"] = "_acme-challenge.dns.example.ir."
 	for _, a := range [][2]string{{AlertCritical, keyWildcardPrev}, {AlertWaitingNode, keyWildcardPrev}, {AlertCAAMissing, "panel"}} {
 		if err := h.store.Raise(t0ctx, "warning", a[0], a[1], nil); err != nil {
 			t.Fatal(err)
@@ -102,13 +105,25 @@ func TestAlertsOfAGoneSetAreClosed(t *testing.T) {
 	if !h.store.hasAlert(AlertCAAMissing, "panel") {
 		t.Fatal("the panel host is set: its alert is not this rule's to close")
 	}
+	// The rule by itself, over an alert no other step has a say in here: a run closes and raises the alerts of a live set on
+	// its own grounds, which would hide a rule that closed them first.
+	if err := h.store.Raise(t0ctx, "warning", AlertWaitingNode, "panel", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.iss.goneClosed = false
+	if err := h.iss.closeGone(t0ctx, wantedSets(h.store.domains, h.store.settings, true)); err != nil {
+		t.Fatal(err)
+	}
+	if !h.store.hasAlert(AlertWaitingNode, "panel") || !h.store.hasAlert(AlertCAAMissing, "panel") {
+		t.Fatalf("the panel host is set, and the rule closed its alerts: %v", h.store.alerts)
+	}
 	h.store.domains.PanelHost = ""
 	h.clk.advance(OrderCheck + time.Second)
 	if err := h.tick(); err != nil {
 		t.Fatal(err)
 	}
-	if h.store.hasAlert(AlertCAAMissing, "panel") {
-		t.Fatalf("the host was cleared and its alert stayed: %v", h.store.alerts)
+	if h.store.hasAlert(AlertCAAMissing, "panel") || h.store.hasAlert(AlertWaitingNode, "panel") {
+		t.Fatalf("the host was cleared and its alerts stayed: %v", h.store.alerts)
 	}
 }
 

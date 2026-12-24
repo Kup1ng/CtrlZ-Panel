@@ -38,6 +38,7 @@ var harnessPackages = map[string]string{
 	"internal/store/catalogtest":          "the catalog checks, which read the whole database as the superuser",
 	"internal/store/growth":               "tests of the growth path (T-378) and no code: a standby with a TLS login, two hubs on one database; no production code has a reason to import it",
 	"internal/xraycorpus":                 "one test and no code: it runs the pinned Xray binary that CI fetches over the share-link corpus (T-067); no production code has a reason to import it",
+	"internal/vmlab/l13tool":              "the traffic of the lab's L13 case (p6-ops 11.6): spoofed packets and unthrottled load against a node; no production code may import or build this",
 	"internal/vmlab/mkreserved":           "the lab's maker of a validly signed certs or images file (p6-ops 11.6); the product builder refuses both kinds on purpose, so no production code may import or build this",
 	"internal/vmlab/mkpanelfile":          "the signed panel file of the end-to-end restore (T-353): it holds one text file and installs nothing, so no production code may import or build this",
 	"internal/worker/analytics/tracetest": "one test and no code: the no-trace test of Delete Account (T-314) starts Postgres and ClickHouse containers and reads every table as the superuser; no production code has a reason to import it",

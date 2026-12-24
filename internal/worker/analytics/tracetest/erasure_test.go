@@ -35,9 +35,10 @@ func TestPurgeTakesTheAnnouncementsOfTheErasedAccountOnly(t *testing.T) {
 		return ofGone, others
 	}
 
-	// The end of the account as far as worker_purge_tenant asks: deleting for two days, past its sequence, with an open erasure record.
+	// The end of the account as far as worker_purge_tenant asks: deleting for eight days, past the grace of seven, past its sequence, with an
+	// open erasure record.
 	env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, gone.Tenant)
-	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1, admin_hold = true WHERE id = $1`, gone.Tenant)
+	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 1, admin_hold = true WHERE id = $1`, gone.Tenant)
 	env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)`, gone.Tenant)
 
 	deleted, held, err := st.TenantPurge(ctx, gone.Tenant)
@@ -80,7 +81,7 @@ func TestPurgeIsRolledBackWhenTheTracesRunDidNothing(t *testing.T) {
 	env.Exec(t, `INSERT INTO ctrlz.invites (token_hash, phone_e164, expires_at)
 		SELECT sha256('perase-lifted'::bytea), phone_e164, now() + interval '1 day' FROM ctrlz.users WHERE tenant_id = $1 ORDER BY id LIMIT 1`, gone.Tenant)
 	env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, gone.Tenant)
-	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1, admin_hold = true WHERE id = $1`, gone.Tenant)
+	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 1, admin_hold = true WHERE id = $1`, gone.Tenant)
 	env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)`, gone.Tenant)
 
 	env.Exec(t, `ALTER FUNCTION ctrlz_fn.worker_purge_tenant_traces(uuid) RENAME TO perase_real_traces`)

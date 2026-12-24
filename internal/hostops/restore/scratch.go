@@ -142,7 +142,7 @@ func (h *RealHost) ScratchStart(ctx context.Context) error {
 func (h *RealHost) ScratchRun(ctx context.Context, script string) (string, error) {
 	out, err := hostops.RunStdinFacts(ctx, h.Run, strings.NewReader(script), "sh", append([]string{h.script(), "scratch-psql"}, h.withName()...)...)
 	if err != nil {
-		return "", fmt.Errorf("the scratch script failed (%d)", hostops.ExitCode(err))
+		return "", scriptError("scratch", out, err)
 	}
 	return string(out), nil
 }

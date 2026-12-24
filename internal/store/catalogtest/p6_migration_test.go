@@ -294,10 +294,10 @@ func TestP6Accounts(t *testing.T) {
 	want(t, "a fourth account", h.seq("", nil, `INSERT INTO ctrlz.acme_accounts (ca) VALUES ('other')`), "23514")
 	want(t, "an unknown state", h.seq("", nil, `UPDATE ctrlz.acme_accounts SET state = 'open'`), "23514")
 	want(t, "a URL of 501 characters", h.seq("worker", nil, `UPDATE ctrlz.acme_accounts SET kid_url = repeat('a', 501)`), "23514")
-	// The settings: the admin moves the gate, the worker only the two CAA times, and a second row cannot exist.
+	// The settings: the admin moves the gate, the worker only what it saw in DNS, and a second row cannot exist.
 	want(t, "the admin opens the gate", h.seq("admin", nil, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'zerossl', auto_panel = true, auto_admin = true`), "")
 	want(t, "the admin sets a CAA time", h.seq("admin", nil, `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = now()`), "42501")
-	want(t, "the worker sets the CAA times", h.seq("worker", nil, `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = now(), caa_admin_seen_at = now(), caa_panel_seen_for = 'x', caa_admin_seen_for = 'x'`), "")
+	want(t, "the worker sets the CAA times", h.seq("worker", nil, `UPDATE ctrlz.acme_settings SET caa_panel_seen_at = now(), caa_admin_seen_at = now(), caa_panel_seen_for = 'x', caa_admin_seen_for = 'x', cname_panel_seen_for = 'x', cname_admin_seen_for = 'x'`), "")
 	want(t, "the admin sets what a CAA time is for", h.seq("admin", nil, `UPDATE ctrlz.acme_settings SET caa_panel_seen_for = 'x'`), "42501")
 	want(t, "the worker opens the gate", h.seq("worker", nil, `UPDATE ctrlz.acme_settings SET enabled = true`), "42501")
 	want(t, "staging as the chosen CA", h.seq("", nil, `UPDATE ctrlz.acme_settings SET ca = 'letsencrypt_staging'`), "23514")

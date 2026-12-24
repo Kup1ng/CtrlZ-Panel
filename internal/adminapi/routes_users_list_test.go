@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The list of users beyond the filters TestUsersListFilters reads (p7-admin-ops 5.1, T-333): the phone search, the three kinds of "held", the
@@ -97,7 +98,8 @@ func TestUsersListSearchHeldErasingPlanAndOverrides(t *testing.T) {
 }
 
 // TestSupportPageCarriesOnlyTheContractsMembers is the same promise for the page of one account, at the top level, in each Endpoint and in each limit:
-// the members of the contract and nothing a lookup leaves behind.
+// the members of the contract and nothing a lookup leaves behind. The page also names its own account and no other, and carries the end of
+// the grace for an account that is not being deleted, which is where the delete dialog reads it.
 func TestSupportPageCarriesOnlyTheContractsMembers(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
@@ -105,7 +107,8 @@ func TestSupportPageCarriesOnlyTheContractsMembers(t *testing.T) {
 	var page map[string]any
 	b.get(tpath(a.Tenant, "")).want(200, "").json(&page)
 	top := []string{"tenant_id", "user_id", "phone_e164", "locale", "status", "admin_hold", "created_at", "last_login_at", "security", "plan_id", "plan_name",
-		"has_overrides", "entitlements", "limits", "endpoints", "claims", "locked_profiles", "open_feedback", "erasure", "events"}
+		"has_overrides", "entitlements", "limits", "endpoints", "claims", "locked_profiles", "open_feedback", "erasure", "events", "delete_undo_until",
+		"phone_change"}
 	check := func(where string, got map[string]any, allowed []string) {
 		t.Helper()
 		ok := map[string]bool{}
@@ -124,6 +127,18 @@ func TestSupportPageCarriesOnlyTheContractsMembers(t *testing.T) {
 		}
 	}
 	check("the support page", page, top)
+	// Two tenants: each page is of the account of its path. The dialogs of the page send their acts to these two ids.
+	for _, acct := range []struct{ tenant, user string }{{a.Tenant.String(), a.User.String()}, {r.env.B.Tenant.String(), r.env.B.User.String()}} {
+		var named map[string]any
+		b.get("/tenants/"+acct.tenant).want(200, "").json(&named)
+		if named["tenant_id"] != acct.tenant || named["user_id"] != acct.user {
+			t.Errorf("the page of %s names tenant %v and user %v", acct.tenant, named["tenant_id"], named["user_id"])
+		}
+	}
+	text, _ := page["delete_undo_until"].(string)
+	if at, err := time.Parse(time.RFC3339Nano, text); err != nil || time.Until(at) < 167*time.Hour || time.Until(at) > 169*time.Hour {
+		t.Errorf("delete_undo_until of an active account is %q, want seven days ahead", text)
+	}
 	eps, _ := page["endpoints"].([]any)
 	if len(eps) == 0 {
 		t.Fatal("the page holds no Endpoint, so the member check proves nothing")

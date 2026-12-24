@@ -14,6 +14,8 @@ export type Announcement = P["Announcement"];
 
 const USER_ID = "00000000-0000-4000-8000-000000000001";
 const TENANT_ID = "00000000-0000-4000-8000-0000000000a1";
+/** The day the delete dialog shows: 7 days after the fixtures' "today", as the server would count it. */
+export const DELETE_UNDO_UNTIL = "2026-12-19T10:00:00Z";
 
 /** A signed-in, ready user in Persian, with a password and no second factor. */
 export function meFixture(over: {user?: Partial<Me["user"]>; security?: Partial<Me["security"]>; tenant?: Partial<Me["tenant"]>} = {}): Me {
@@ -38,7 +40,7 @@ export function meFixture(over: {user?: Partial<Me["user"]>; security?: Partial<
       passkey_review_required: false,
       ...over.security,
     },
-    tenant: {id: TENANT_ID, account_code: "QWE234", status: "active", home_countries: ["IR"], cleanup: {client_days: null, ip_days: null}, ...over.tenant},
+    tenant: {id: TENANT_ID, account_code: "QWE234", status: "active", home_countries: ["IR"], cleanup: {client_days: null, ip_days: null}, delete_undo_until: DELETE_UNDO_UNTIL, ...over.tenant},
   };
 }
 
@@ -93,7 +95,7 @@ export function passkeyRowFixture(over: Partial<P["PasskeyRow"]> = {}): P["Passk
 }
 
 export function adminMeFixture(over: Partial<A["AdminMe"]> = {}): A["AdminMe"] {
-  return {username: "admin", must_change_password: false, totp_enrolled: true, notices: [], ...over};
+  return {username: "admin", must_change_password: false, totp_enrolled: true, sms_available: true, notices: [], ...over};
 }
 
 export function errorBody(code: string, over: Partial<P["Error"]> = {}): P["Error"] {

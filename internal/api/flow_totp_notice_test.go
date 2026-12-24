@@ -52,7 +52,8 @@ func (c *client) disableTOTP(tenant uuid.UUID, pw string, seed secret.Bytes) {
 // and the password reaches the same end as through the regeneration route. So the confirm of an account that had
 // codes before writes the security notice recovery_codes_regenerated, the audit row recovery.regenerate and one
 // notice SMS, in the transaction of the codes, and the session that made the change cannot mark the notice read. The
-// first enrolment of an account that never had codes makes none of them. The daily cap counts the confirm once: two
+// first enrolment of an account that never had codes makes none of them (the notice of the authenticator itself, D167
+// item 7, is TestAChangeOfTheAuthenticatorIsASecurityNotice). The daily cap counts the confirm once: two
 // regenerations are already counted when the confirm comes, it is the third and is sent, and the fourth is capped.
 // Tenant B, whose own enrolment and disable are in the log, is not told anything by A's, and B's first enrolment
 // beside them is still a first one.
@@ -80,7 +81,7 @@ func TestTheConfirmAfterADisableIsARegenerationOfTheCodes(t *testing.T) {
 	b.mustLogin(B.Phone, pwB)
 
 	// Tenant B first: an enrolment and a disable that leave rows in the log. They must not make A's first enrolment
-	// a regeneration, and B's own first enrolment, before them, told nobody.
+	// a regeneration, and B's own first enrolment, before them, made no recovery notice.
 	seedB, _ := b.enrolTOTP(B.Tenant, pwB)
 	if notices(B.Tenant) != 0 || messages(B.Phone) != 0 || audits(B.User, "recovery.regenerate") != 0 {
 		t.Fatal("the first enrolment of B made a notice, a message or a regeneration row")
@@ -107,6 +108,8 @@ func TestTheConfirmAfterADisableIsARegenerationOfTheCodes(t *testing.T) {
 	if notices(A.Tenant) != 0 {
 		t.Fatal("the disable made a recovery notice")
 	}
+	// The messages of the enrolment and the disable are theirs; the outbox is read for the confirm alone.
+	f.env.Exec(t, `DELETE FROM ctrlz.sms_outbox`)
 	seedA, _ = a.enrolTOTP(A.Tenant, pwA)
 	if n := notices(A.Tenant); n != 1 {
 		t.Fatalf("%d recovery_codes_regenerated notices after a disable and a confirm, want 1", n)
@@ -125,8 +128,8 @@ func TestTheConfirmAfterADisableIsARegenerationOfTheCodes(t *testing.T) {
 	}
 
 	// The session that did it cannot hide it, after the rotation the confirm made.
-	if got := a.notices("").SecurityItems; len(got) != 1 || got[0].ID != n1 || got[0].Markable {
-		t.Fatalf("the session that confirmed sees %+v, want the notice, not markable", got)
+	if it, ok := securityItem(a.notices(""), n1); !ok || it.Markable {
+		t.Fatalf("the session that confirmed sees %+v (%v), want the notice, not markable", it, ok)
 	}
 	a.post("/notifications/"+n1+"/read", nil).want(409, "conflict")
 	if !f.unreadNotice(n1) {
@@ -137,8 +140,8 @@ func TestTheConfirmAfterADisableIsARegenerationOfTheCodes(t *testing.T) {
 	f.clearThrottle()
 	owner := f.client()
 	owner.mustLoginTOTP(A.Phone, pwA, seedA, f)
-	if got := owner.notices("").SecurityItems; len(got) != 1 || got[0].ID != n1 || !got[0].Markable {
-		t.Fatalf("the owner's later session sees %+v, want the notice, markable", got)
+	if it, ok := securityItem(owner.notices(""), n1); !ok || !it.Markable {
+		t.Fatalf("the owner's later session sees %+v (%v), want the notice, markable", it, ok)
 	}
 	owner.post("/notifications/"+n1+"/read", nil).want(204, "")
 
@@ -162,15 +165,27 @@ func TestTheConfirmAfterADisableIsARegenerationOfTheCodes(t *testing.T) {
 	if n := audits(B.User, "recovery.regenerate"); n != 0 {
 		t.Fatalf("B has %d regeneration rows", n)
 	}
-	if got := b.notices("").SecurityItems; len(got) != 0 {
-		t.Fatalf("B sees the security notices %+v", got)
+	for _, it := range b.notices("").SecurityItems {
+		if f.count(`SELECT count(*) FROM ctrlz.notifications WHERE id = $1 AND tenant_id = $2`, it.ID, B.Tenant) != 1 {
+			t.Fatalf("B sees the notice %+v of another tenant", it)
+		}
 	}
+}
+
+// securityItem is the notice with the id among those shown apart.
+func securityItem(p noticePage, id string) (noticeItem, bool) {
+	for _, it := range p.SecurityItems {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return noticeItem{}, false
 }
 
 // TestTheSourceOfWhatTheConfirmReplaces isolates each part of the rule "the account had recovery codes before"
 // (review totp-r1-1, totp-r1-2, D70): each case leaves exactly one kind of evidence behind, so removing that part of
 // the query, or the user filter, fails it. The evidence is the codes themselves, the totp.disable row, and the
-// totp.enable row. The case with none of them is a first enrolment and tells nobody, and the history of another
+// totp.enable row. The case with none of them is a first enrolment and writes no recovery notice, and the history of another
 // account in the same tenant does not make an account's first enrolment a regeneration. The tests set the state with
 // the superuser connection, the way the operator path and the retention sweep leave it: the operator's declare-lost
 // clears the seed and keeps the codes, and the sweep deletes audit rows past 365 days.

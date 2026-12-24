@@ -17,6 +17,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/iso3166"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Shared/netclass"
 	"github.com/Kup1ng/CtrlZ-Shared/sharelink"
@@ -165,7 +166,7 @@ const acceptedPrefix = "accepted as unknown by the admin: "
 
 // fragmentChecked is the verdict of one fragment: its normal form and the accepted paths that were used, or the refusal.
 type fragmentChecked struct {
-	normal  []byte
+	normal  secret.Bytes
 	used    []string
 	release string
 }
@@ -193,7 +194,7 @@ func checkFragment(tbl xrayschema.Table, text string, accept []string, acceptLef
 	}
 	sort.Strings(used)
 	used = compactStrings(used)
-	return fragmentChecked{normal: res.Normalized, used: used, release: tbl.Release()}, nil
+	return fragmentChecked{normal: secret.TakeBytes(res.Normalized), used: used, release: tbl.Release()}, nil
 }
 
 func compactStrings(s []string) []string {
@@ -422,7 +423,7 @@ func configView(c store.XrayConfig, states map[uuid.UUID]store.XrayState) gen.Xr
 	return gen.XrayConfigView{
 		Id: c.ID, NodeId: c.NodeID, Location: locationView(c.Location), Tag: c.Tag, Priority: c.Priority, Enabled: c.Enabled, Note: c.Note,
 		SchemaVersion: c.SchemaVersion, AcceptedUnknown: append([]string{}, c.AcceptedUnknown...),
-		Summary: summarize(c.Fragment), State: stateView(c, st, ok), CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
+		Summary: summarize(c.Fragment.Reveal()), State: stateView(c, st, ok), CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
 	}
 }
 

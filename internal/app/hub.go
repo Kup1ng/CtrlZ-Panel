@@ -232,9 +232,9 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 	}
 	deps := hub.Deps{
 		Stores: pools.Stores(), Now: appclock.Now, Log: log,
-		NodeCAKeyPEM: cfg.Hub.nodeCAKey.Reveal(), NodeCAPEM: caPEM, HubKeyPEM: cfg.Hub.tlsKey.Reveal(), ZoneKeyPEM: cfg.Hub.zoneCAKey.Reveal(),
+		NodeCAKeyPEM: cfg.Hub.nodeCAKey, NodeCAPEM: caPEM, HubKeyPEM: cfg.Hub.tlsKey, ZoneKeyPEM: cfg.Hub.zoneCAKey,
 		HubHost: cfg.Hub.Host, PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, TrustDir: cfg.Hub.TrustDir, NTSDir: cfg.Hub.NTSDir,
-		PolicyKeyPEM: cfg.Hub.policyKey.Reveal(), WildcardKeyPEM: cfg.Hub.wildcardKey.Reveal(), BlockRootKey: cfg.Hub.blockRootKey.Reveal(), ArtifactsDir: cfg.Hub.ArtifactsDir, CatalogDir: cfg.Hub.CatalogDir,
+		PolicyKeyPEM: cfg.Hub.policyKey, WildcardKeyPEM: cfg.Hub.wildcardKey, BlockRootKey: cfg.Hub.blockRootKey, ArtifactsDir: cfg.Hub.ArtifactsDir, CatalogDir: cfg.Hub.CatalogDir,
 	}
 	if cfg.Env == EnvProduction {
 		deps.DenyRootKeys = hub.LabRootKeyIDs()
@@ -246,7 +246,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 			return nil, nil, errors.New("hub: cannot set up the ClickHouse client")
 		}
 		deps.Ingest = &hub.IngestDeps{
-			Dir: cfg.Hub.SpoolDir, SpoolKeyPEM: cfg.Hub.spoolKey.Reveal(), SpoolKeyPrevPEM: cfg.Hub.spoolKeyPrev.Reveal(), Sink: ch,
+			Dir: cfg.Hub.SpoolDir, SpoolKeyPEM: cfg.Hub.spoolKey, SpoolKeyPrevPEM: cfg.Hub.spoolKeyPrev, Sink: ch,
 			LogsQuota: cfg.Hub.WALLogsMax, CountersQuota: cfg.Hub.WALCountersMax,
 		}
 	}

@@ -38,3 +38,24 @@ func TestVerifyOriginListsTheCoveredZonesInOrder(t *testing.T) {
 		}
 	}
 }
+
+// ClaimHost drops the panel's own label and never climbs into a registry (J46-trust2-4). Mutations: dropping "panel." whatever is left
+// gives verify.ir and verify.co.ir, which anyone can register; asking the list without the dot test keeps verify.panel.localhost, which is
+// not the name Compose serves by default.
+func TestClaimHostStaysUnderTheOwnersDomain(t *testing.T) {
+	for panel, want := range map[string]string{
+		"panel.example.ir":    "verify.example.ir",
+		"panel.example.co.ir": "verify.example.co.ir",
+		"panel.cp.example.ir": "verify.cp.example.ir",
+		"panel.localhost":     "verify.localhost",
+		"panel.ir":            "verify.panel.ir",
+		"panel.co.ir":         "verify.panel.co.ir",
+		"panel.github.io":     "verify.panel.github.io",
+		"example.ir":          "verify.example.ir",
+		"cp.example.ir":       "verify.cp.example.ir",
+	} {
+		if got := certcheck.ClaimHost(panel); got != want {
+			t.Errorf("ClaimHost(%q) = %q, want %q", panel, got, want)
+		}
+	}
+}

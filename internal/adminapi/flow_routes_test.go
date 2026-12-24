@@ -539,8 +539,15 @@ func TestSMSPage(t *testing.T) {
 		} `json:"items"`
 	}
 	b.get("/sms/templates").want(200, "").json(&tl)
-	if len(tl.Items) != 16 { // the ten of 0011 less the two invite rows, plus the four of the notices (0062) and the four of the admin notices (0139)
+	// One row per key: the ten of sms.Templates(), Persian only (D167 item 16), though the table holds an English row of each too.
+	// Catches: the English rows listed, which would ask the admin for a second mapping that nothing is ever sent with.
+	if len(tl.Items) != 10 {
 		t.Fatalf("templates: %d", len(tl.Items))
+	}
+	for _, it := range tl.Items {
+		if it.Locale != "fa" {
+			t.Fatalf("the list holds %s/%s", it.Key, it.Locale)
+		}
 	}
 	b.put("/sms/templates/otp/en", map[string]any{"body": "Your Ctrl Z code is {code}."}).want(200, "")
 	b.put("/sms/templates/otp/en", map[string]any{"body": "no placeholder"}).want(422, "validation_failed")
@@ -583,7 +590,12 @@ func TestSMSPage(t *testing.T) {
 		t.Fatalf("a refused padded mapping changed the stored one to %q", stored)
 	}
 	b.put("/sms/gateways/melipayamak/templates/otp/fa", map[string]any{"provider_template_id": "5003", "param_names": []string{" \t"}}).want(400, "bad_request")
+	// An English mapping is accepted and stored, so nothing that wrote one breaks, and it is not listed beside the Persian one.
+	b.put("/sms/gateways/melipayamak/templates/otp/en", map[string]any{"provider_template_id": "6001", "param_names": []string{"code"}}).want(200, "")
 	b.get("/sms/templates").want(200, "").json(&tl)
+	if len(tl.Items) != 10 {
+		t.Fatalf("an English mapping brought its row back: %d", len(tl.Items))
+	}
 	mapped := 0
 	for _, it := range tl.Items {
 		if it.Key == "otp" && it.Locale == "fa" {

@@ -74,6 +74,8 @@ sudo sh server.sh panel install \
 | `--ntp` | A comma list of time sources. Left out, the server has none of its own. |
 | `--admin-username` | The username of the first admin: 1 to 64 characters, with no spaces and no control characters. Left out (or empty), the install asks for it on standard input, repeats what it took, and refuses a name that is not valid before step 1. The name is not a secret. |
 
+Claim links are served on `verify.<domain>`: the `--panel-host` name without a leading `panel.` label (`panel.example.com` gives `verify.example.com`). Give it an A record to the panel server and no AAAA record. `--admin-host` cannot be that name.
+
 ## The seven steps \{#steps\}
 
 The install is safe to run again: each step checks its own result, so a run that stopped can be started again.
@@ -154,5 +156,13 @@ sudo ctrlz bundle import FILE
 To prepare a new server that a restore will fill, run the same command with `--restore`. It prepares the host and the files, leaves the panel service off, and makes no key and no admin. The old keys come from the restore. See [Restore](/docs/tech/restore).
 
 ```
-sudo sh server.sh panel install --restore --root-hash <sha256 of root.json> --root root.json panel-<version>.ctrlz
+sudo sh server.sh panel install --restore \
+  --root-hash <sha256 of root.json> \
+  --root root.json \
+  --hub-host hub.example.com \
+  --panel-host panel.example.com \
+  --admin-host admin.example.com \
+  panel-<version>.ctrlz
 ```
+
+Give the names the old server had. A restore does not bring them back. Without `--panel-host` and `--admin-host` the restored server answers only `panel.localhost` and `admin.localhost`, and without `--hub-host` the nodes refuse the certificate of the hub.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The ClickHouse half of the backup of p7-admin-ops 9.2 (package B0), on the real image, the real wrapper, users.xml and ctrlz.xml, and the
@@ -47,7 +48,7 @@ func TestClickHouseBackupUser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pw["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pw["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	if _, err := migrate.UpAnalytics(ctx, mdb); err != nil {
 		t.Fatalf("migrations: %v", err)

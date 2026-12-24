@@ -3,9 +3,10 @@
 // the values of this run that must never be written by Caddy or Next. The values are the seed's (phone, passwords, TOTP secret) and the
 // ones the noop SMS driver recorded (the codes of the login, the reset and the invite's registration, and the numbers they went to). An invite is
 // never sent by SMS (D67), so its token is not in the noop file: the stack spec writes each token it makes to a file of its own, and the token itself
-// is a pattern, whole and by its first forty characters (a log line may cut it).
+// is a pattern, whole and by its first forty characters (a log line may cut it). A share link's token, which is part of a path, and an API token,
+// which is a bearer, are written the same way to a second file (packages/ui/src/testing/stack.ts, recordBearer).
 //
-//   node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt>
+//   node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt> <bearer-tokens.txt>
 //
 // Two files are written, mode 0600, one pattern per line, and nothing is printed: `fixed-out` is for `grep -F` and `regex-out` for `grep -E`.
 // The shell reads them with grep and prints a count only, so a leak is never copied into the CI log (fixed rule 8).
@@ -26,8 +27,11 @@ export const asToken = (value) => `(^|[^0-9A-Za-z.])${escapeRegex(value)}([^0-9A
 /** How much of a token is searched on its own: enough that nothing else in a log can be it, short enough to survive a cut line. */
 export const TOKEN_HEAD = 40;
 
-/** `seed` is the parsed seed.json, `noopText` the text of the noop driver's file (one JSON record per line), `tokensText` the invite tokens, one per line. */
-export function leakPatterns(seed, noopText, tokensText = "") {
+/**
+ * `seed` is the parsed seed.json, `noopText` the text of the noop driver's file (one JSON record per line), `tokensText` the invite tokens and
+ * `bearerText` the share and API tokens, one per line.
+ */
+export function leakPatterns(seed, noopText, tokensText = "", bearerText = "") {
   const fixed = new Set();
   const regex = new Set();
   for (const value of [phoneTail(seed.user?.phone ?? ""), seed.user?.password, seed.admin?.password, seed.admin?.totp_secret, "Authorization", "Cookie"]) {
@@ -44,27 +48,34 @@ export function leakPatterns(seed, noopText, tokensText = "") {
       if (typeof value === "string" && value.length >= 4) regex.add(asToken(value));
     }
   }
-  let tokens = 0;
-  for (const line of tokensText.split("\n")) {
-    const token = line.trim();
-    if (!token) continue;
-    tokens++;
-    fixed.add(token);
-    fixed.add(token.slice(0, TOKEN_HEAD));
-  }
-  return {fixed: [...fixed].filter((v) => v.length > 0), regex: [...regex], records, tokens};
+  const addTokens = (text) => {
+    let count = 0;
+    for (const line of text.split("\n")) {
+      const token = line.trim();
+      if (!token) continue;
+      count++;
+      fixed.add(token);
+      fixed.add(token.slice(0, TOKEN_HEAD));
+    }
+    return count;
+  };
+  const tokens = addTokens(tokensText);
+  const bearers = addTokens(bearerText);
+  return {fixed: [...fixed].filter((v) => v.length > 0), regex: [...regex], records, tokens, bearers};
 }
 
 function main() {
-  const [seedFile, noopFile, fixedOut, regexOut, tokensFile] = process.argv.slice(2);
-  if (!seedFile || !noopFile || !fixedOut || !regexOut || !tokensFile) {
-    console.error("usage: node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt>");
+  const [seedFile, noopFile, fixedOut, regexOut, tokensFile, bearerFile] = process.argv.slice(2);
+  if (!seedFile || !noopFile || !fixedOut || !regexOut || !tokensFile || !bearerFile) {
+    console.error("usage: node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt> <bearer-tokens.txt>");
     process.exit(2);
   }
-  const {fixed, regex, records, tokens} = leakPatterns(
+  const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+  const {fixed, regex, records, tokens, bearers} = leakPatterns(
     JSON.parse(readFileSync(seedFile, "utf8")),
     readFileSync(noopFile, "utf8"),
-    existsSync(tokensFile) ? readFileSync(tokensFile, "utf8") : "",
+    read(tokensFile),
+    read(bearerFile),
   );
   // A scan with no SMS record has no code to look for: the sign-in flows sent some, so an empty file means the scan is blind.
   if (records === 0) {
@@ -74,6 +85,11 @@ function main() {
   // The invite flow of the stack run made a token. No token means the flow did not run, and the one new secret of an invite would go unwatched.
   if (tokens === 0) {
     console.error("ci-web-leak-patterns: no invite token was recorded, so the link of this run is unknown");
+    process.exit(1);
+  }
+  // The same for the share and API tokens: without them a log that holds one would pass.
+  if (bearers === 0) {
+    console.error("ci-web-leak-patterns: no share or API token was recorded, so those of this run are unknown");
     process.exit(1);
   }
   // An empty file, never a file with one empty line: an empty pattern matches every line of the log.

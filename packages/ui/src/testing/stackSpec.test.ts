@@ -6,7 +6,7 @@ import {describe, expect, it} from "vitest";
 // the 60 s timeout of stack mode inside its cleanup, which left the seeded user with TOTP on and broke every
 // later test with an error that did not point back to it. Three rules close the class for every test in the file:
 //
-//  1. A test that waits for a window (`nextStep`) sets its own timeout.
+//  1. A test that waits for a window (`nextStep`, `nextCode`) sets its own timeout.
 //  2. A cleanup (`finally`, or a helper called from one) never waits for a window.
 //  3. A test that adds something to the shared seeded user (a passkey, TOTP) removes it in a `finally` block
 //     (wp8-r5-8): a cleanup after the last step runs only when every step before it passed.
@@ -19,7 +19,8 @@ import {describe, expect, it} from "vitest";
 // This file sits in the testing folder that WP12 owns, although WP8 wrote it (wp8-r5-6): it guards the stack
 // specs and should move next to them, or stay with WP12, when the stack is first run.
 
-const windowWait = /nextStep|30_000 - \(Date\.now/;
+// `nextCode` is the wait of testing/stack.ts for a code nothing has used.
+const windowWait = /nextStep|nextCode|30_000 - \(Date\.now/;
 
 const specs = [
   {
@@ -27,7 +28,7 @@ const specs = [
     // What marks a test as adding something to the shared user.
     adds: /passkeys\/finish|totp\/confirm|enableTotp\(/,
     // A test that waits for a window must set its own timeout.
-    waits: /nextStep\(\)/,
+    waits: /nextStep\(\)|nextCode\(/,
   },
   {
     file: "account.stack.spec.ts",

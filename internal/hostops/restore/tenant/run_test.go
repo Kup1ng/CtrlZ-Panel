@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,10 +85,13 @@ func (h *fakeHost) Rotate(_ context.Context, items []string, save func([]string)
 	return h.left, nil
 }
 
+// gatewayUp is the line of the look at the live database that says a login code can be sent.
+const gatewayUp = "gateway|true\n"
+
 const report = "rep|tenants|1|0|1|0|ok\nrep|profiles|1|0|1|0|ok\nrep|rules|3|0|2|1|ok\nrotate|00000000-0000-4000-8000-00000000e001\n"
 
 func newFake() *fakeHost {
-	return &fakeHost{pre: "erasure|0\n", dry: report, run: report}
+	return &fakeHost{pre: "erasure|0\n" + gatewayUp, dry: report, run: report}
 }
 
 func opts(t *testing.T) Options {
@@ -135,7 +139,7 @@ func TestRunRefusals(t *testing.T) {
 		"--only on a deleted tenant":      {"erasure|0\n", func(o *Options) { o.Only = []Only{{"profile", prof}} }, "--only"},
 	} {
 		h := newFake()
-		h.pre = c.pre
+		h.pre = c.pre + gatewayUp
 		o := opts(t)
 		c.o(&o)
 		err := Run(context.Background(), h, o)
@@ -152,7 +156,7 @@ func TestRunRefusals(t *testing.T) {
 
 func TestRunEraseUndoAndOnlyModes(t *testing.T) {
 	h := newFake()
-	h.pre = "erasure|1\n"
+	h.pre = "erasure|1\n" + gatewayUp
 	o := opts(t)
 	o.UndoErasure, o.Reason = true, "user_request"
 	if err := Run(context.Background(), h, o); err != nil {
@@ -161,7 +165,7 @@ func TestRunEraseUndoAndOnlyModes(t *testing.T) {
 	if n := h.notes[0]; n["only"] != "erasure" || n["reason"] != "user_request" {
 		t.Fatalf("the note of an undone erasure: %v", n)
 	}
-	// A tenant inside its day: nothing is recovered, nothing is staged.
+	// A tenant inside its seven days: nothing is recovered, nothing is staged.
 	h = newFake()
 	h.pre = "tenant|deleting\nerasure|1\n"
 	h.dry, h.run = "", ""
@@ -170,7 +174,7 @@ func TestRunEraseUndoAndOnlyModes(t *testing.T) {
 	}
 	for _, c := range h.calls {
 		if c == "recover" || c == "dump" || c == "load" {
-			t.Fatalf("a tenant inside its day was recovered: %v", h.calls)
+			t.Fatalf("a tenant inside its seven days was recovered: %v", h.calls)
 		}
 	}
 	// --only on a tenant that exists.
@@ -325,5 +329,103 @@ func TestARotationKilledInTheMiddleLeavesTheRest(t *testing.T) {
 	st, _ := loadState(o.Ops)
 	if st == nil || len(st.Rotate) != 1 || st.Rotate[0] != tnA.String()+" "+e2 {
 		t.Fatalf("state after the kill: %+v", st)
+	}
+}
+
+// TestARestoreNobodyCouldSignInToIsSaidAndStopped (ACCJ-S1-1): a re-made account has no password, authenticator, passkey or recovery code,
+// so with no SMS gateway its users cannot sign in. The dry run says so, the real run stops before the recovery unless the flag is given, a
+// missing answer counts as no gateway, and the modes that copy no user are not asked.
+func TestARestoreNobodyCouldSignInToIsSaidAndStopped(t *testing.T) {
+	run := func(pre string, set func(*Options)) (*fakeHost, string, error) {
+		h := newFake()
+		h.pre = pre
+		var out strings.Builder
+		o := opts(t)
+		o.UndoErasure, o.Reason, o.Out = true, "user_request", &out
+		set(&o)
+		err := Run(context.Background(), h, o)
+		return h, out.String(), err
+	}
+	const said = "cannot sign in until a gateway is set up"
+	for name, gw := range map[string]string{"no gateway": "gateway|false\n", "no answer": ""} {
+		h, out, err := run("erasure|1\n"+gw, func(*Options) {})
+		if err == nil || !strings.Contains(err.Error(), "--accept-no-sign-in") || !strings.Contains(out, said) {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+		if got := strings.Join(h.calls, ","); got != "drop,preflight" {
+			t.Errorf("%s: a stopped run went on: %s", name, got)
+		}
+	}
+	h, out, err := run("erasure|1\ngateway|false\n", func(o *Options) { o.DryRun = true })
+	if err != nil || !strings.Contains(out, said) || !strings.Contains(out, "the real run stops here") || !slices.Contains(h.calls, "dry") {
+		t.Errorf("the dry run: %v %v\n%s", err, h.calls, out)
+	}
+	h, out, err = run("erasure|1\ngateway|false\n", func(o *Options) { o.AcceptNoSignIn = true })
+	if err != nil || !strings.Contains(out, said) || !slices.Contains(h.calls, "copy") {
+		t.Errorf("with the flag: %v %v\n%s", err, h.calls, out)
+	}
+	_, out, err = run("erasure|1\n"+gatewayUp, func(*Options) {})
+	if err != nil || strings.Contains(out, said) {
+		t.Errorf("with a gateway: %v\n%s", err, out)
+	}
+	_, out, err = run("tenant|deleting\nerasure|1\ngateway|false\n", func(*Options) {})
+	if err != nil || strings.Contains(out, said) {
+		t.Errorf("an account inside its seven days keeps its credentials: %v\n%s", err, out)
+	}
+	// The predicate is the one of sms_available: a routed gateway whose credentials are usable.
+	if !strings.Contains(qGateway, "role IN ('primary', 'fallback') AND NOT g.unusable_now") {
+		t.Errorf("the gateway question: %s", qGateway)
+	}
+}
+
+// The operator reads that a number is left to settle, and the command that settles it, with the tenant (J45-sec2-1).
+func TestTheReportNamesTheCommandThatSettlesANumber(t *testing.T) {
+	for dry, want := range map[string]bool{report: false, report + "unsettled|1\n": true} {
+		h := newFake()
+		h.dry = dry
+		var out strings.Builder
+		o := opts(t)
+		o.DryRun, o.Out = true, &out
+		if err := Run(context.Background(), h, o); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "`ctrlz restore phone "+o.Tenant.String()+"`"); got != want {
+			t.Errorf("the command named %v, want %v:\n%s", got, want, out.String())
+		}
+	}
+}
+
+// The operator reads in the dry run that the account does not come back free (ACCJ-S1-2).
+func TestTheReportSaysThatASanctionIsKept(t *testing.T) {
+	for dry, want := range map[string]bool{report: false, report + "kept|1\n": true} {
+		h := newFake()
+		h.dry = dry
+		var out strings.Builder
+		o := opts(t)
+		o.DryRun, o.Out = true, &out
+		if err := Run(context.Background(), h, o); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "had ended a suspension or a hold"); got != want {
+			t.Errorf("kept said %v, want %v:\n%s", got, want, out.String())
+		}
+	}
+}
+
+// A live schema that records nothing a deletion ended (a release before 0211, after `restore full --release`) is said in the dry run too,
+// so the operator does not read the undo as a way back to what the account was (J45-sec3-1).
+func TestTheReportSaysThatNoSanctionIsRecorded(t *testing.T) {
+	for dry, want := range map[string]bool{report: false, report + "nofacts|1\n": true} {
+		h := newFake()
+		h.dry = dry
+		var out strings.Builder
+		o := opts(t)
+		o.DryRun, o.Out = true, &out
+		if err := Run(context.Background(), h, o); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "does not record what a deletion ended"); got != want {
+			t.Errorf("said %v, want %v:\n%s", got, want, out.String())
+		}
 	}
 }

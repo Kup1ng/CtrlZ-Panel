@@ -138,6 +138,12 @@ func (h *harness) fnFixtures() map[string]fnFix {
 		}
 	}
 	own := func(s catalogtest.SeedIDs) string { return s.Phone }
+	// waiting plants a change of the tenant's number that is due an hour ago.
+	waiting := func(f *fnCtx, s catalogtest.SeedIDs) {
+		f.exec(`DELETE FROM ctrlz.restore_phones WHERE tenant_id = $1`, s.Tenant)
+		f.exec(`INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+			VALUES ($1, $2, $3, $4, now() - interval '73 hours', now() - interval '1 hour')`, s.Tenant, f.id("phonechange", s), s.User, newPhone(s))
+	}
 	login := func(catalogtest.SeedIDs) string { return "login" }
 
 	return map[string]fnFix{
@@ -284,6 +290,17 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			call: `SELECT outcome FROM ctrlz_fn.admin_user_reset($1, 'totp', NULL)`,
 			args: user, own: "(ok)", cross: "(not_found)", effect: fxChanges},
 		// The seed holds one live token of the user (as it holds one session for admin_revoke_user_sessions above).
+		// P8 (0212). The change of a number: each acts for the tenant of the setting, and a call with B's setting and A's ids finds nothing.
+		"admin_phone_change_request": {call: `SELECT outcome FROM ctrlz_fn.admin_phone_change_request($1, '+989131119999')`,
+			args: user, own: "(ok)", cross: "(not_found)", effect: fxChanges},
+		"admin_phone_change_cancel": {arrange: waiting, call: `SELECT ctrlz_fn.admin_phone_change_cancel($1) IS NOT NULL`,
+			args: user, own: "(true)", cross: "(false)", effect: fxChanges},
+		"tenant_phone_change_cancel": {arrange: waiting, call: `SELECT ctrlz_fn.tenant_phone_change_cancel($1) IS NOT NULL`,
+			args: user, own: "(true)", cross: "(false)", effect: fxChanges},
+		"admin_phone_change_end_system": {arrange: waiting, call: `SELECT ctrlz_fn.admin_phone_change_end_system($1)`,
+			args: user, own: "(1)", cross: "(0)", effect: fxChanges},
+		"worker_phone_change_apply": {arrange: waiting, call: `SELECT ctrlz_fn.worker_phone_change_apply($1, now())`,
+			args: nil, own: "(applied)", cross: "(not_found)", effect: fxChanges},
 		"admin_revoke_user_tokens": {
 			call: `SELECT ctrlz_fn.admin_revoke_user_tokens($1)`,
 			args: user, own: "(1)", cross: "(0)", effect: fxChanges},
@@ -305,14 +322,14 @@ func (h *harness) fnFixtures() map[string]fnFix {
 				f.exec(`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'admin', true)`, s.Tenant)
 			},
 			call: `SELECT ctrlz_fn.admin_undo_delete()`, own: "(ok)", noCross: true, effect: fxChanges},
-		// The purge is keyed by the tenant id it is given: both tenants are deleting, a day old and past their sequence, so B's id removes B and
+		// The purge is keyed by the tenant id it is given: both tenants are deleting, past their grace and their sequence, so B's id removes B and
 		// leaves A (the digest of A must not move, and B's must).
 		"worker_purge_tenant": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				// Two statements: a status that moves into 'deleting' is stamped by the trigger tenants_deleting_stamp (now(), no sequence), and
-				// the arrangement wants a day-old account that is past its sequence.
+				// the arrangement wants an account past its grace and its sequence.
 				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
-				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
 				// The purge waits on an open erasure row (P7 3 item 8).
 				f.exec(`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)`, s.Tenant)
 			},
@@ -325,7 +342,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				ticket(f, s) // a row of the four tables that B's call has to remove, so the case proves it wrote
 				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
-				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
 			},
 			call: `SELECT ctrlz_fn.worker_purge_tenant_traces($1)`,
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },
@@ -391,6 +408,8 @@ func (f *fnCtx) argsWithIDs(fn string, caller, subject catalogtest.SeedIDs) ([]a
 	switch fn {
 	case "auth_phone_change_complete":
 		return []any{f.id("req", subject)}, true
+	case "worker_phone_change_apply":
+		return []any{f.id("phonechange", subject)}, true
 	case "auth_phone_mark_verified":
 		return []any{subject.User, f.id("otp", subject)}, true
 	case "auth_otp_check", "auth_otp_consume":

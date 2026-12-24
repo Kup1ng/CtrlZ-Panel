@@ -5,6 +5,12 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 node="$here/../Ctrl Z Node/shared"
 if [ -d "$node" ]; then
-  exec go -C "$here/shared" run ./cmd/sharedtool verify "$here/shared" "$node"
+  go -C "$here/shared" run ./cmd/sharedtool verify "$here/shared" "$node"
+else
+  go -C "$here/shared" run ./cmd/sharedtool verify "$here/shared"
 fi
-exec go -C "$here/shared" run ./cmd/sharedtool verify "$here/shared"
+# CHECKSUMS only says the files are the ones that were synced. A generated
+# vector file that was not regenerated passes that, so it is compared with a
+# fresh run of its generator as well (SC 8a.10). One copy is enough: the
+# verify above holds the other one to it.
+exec go -C "$here/shared" run ./cmd/sharedtool failover-vectors --check "$here/shared/vectors/zone-failover.json"

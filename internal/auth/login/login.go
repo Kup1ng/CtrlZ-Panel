@@ -20,6 +20,8 @@ package login
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"time"
@@ -128,6 +130,13 @@ type Result struct {
 	// before.
 	Cookies []*http.Cookie
 }
+
+// Format keeps the cookies out of every verb: fmt calls String on each element of the exported slice, and that is the cookie with its
+// token.
+func (r Result) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("login.Result{redacted}")) }
+
+// LogValue is Format for slog, whose JSON handler marshals the cookies with their values.
+func (r Result) LogValue() slog.Value { return slog.StringValue("login.Result{redacted}") }
 
 // lock locks the user row. For a password, which was verified outside any transaction,
 // the lock and the comparison with the stamp it was verified under are one call.

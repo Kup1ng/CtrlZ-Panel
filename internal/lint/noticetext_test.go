@@ -48,8 +48,21 @@ func TestEveryNoticeKindTheAdminActsWriteHasItsText(t *testing.T) {
 			kinds[m[1]] = "internal/adminapi"
 		}
 	}
+	// The kinds of the change of a number (0212), written the same way.
+	phoneSQL, err := os.ReadFile(filepath.Join(root, "migrations", "postgres", "src", "0212_p8_admin_phone_change.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range insertRe.FindAllString(string(phoneSQL), -1) {
+		for _, m := range literalRe.FindAllStringSubmatch(stmt, -1) {
+			if strings.HasPrefix(m[1], "admin_") {
+				kinds[m[1]] = "migration 0212"
+			}
+		}
+	}
 	// The scan must have found the kinds this test exists for, or a changed SQL layout would leave it checking nothing.
-	for _, want := range []string{"admin_password_reset", "admin_totp_reset", "admin_passkeys_reset", "admin_account_delete", "account_undeleted", "profile_unlocked_by_admin"} {
+	for _, want := range []string{"admin_password_reset", "admin_totp_reset", "admin_passkeys_reset", "admin_account_delete", "account_undeleted", "profile_unlocked_by_admin",
+		"admin_phone_change_requested", "admin_phone_change_ended", "admin_phone_changed"} {
 		if _, ok := kinds[want]; !ok {
 			t.Fatalf("the scan did not find the kind %s", want)
 		}

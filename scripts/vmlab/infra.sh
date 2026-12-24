@@ -24,6 +24,33 @@ prepare_host() {
   $SUDO modprobe vhost_net 2>/dev/null || true
 }
 
+# ---- the host's settings ------------------------------------------------------------------------------------------------
+# The host settings the lab turns off, and where their values of before are kept: one file each in $WORK, not in $WORK/state. A run
+# that was killed restored nothing, and the next run's reset would otherwise record the 0 as the value to go back to. On a server
+# that stays, forwarding left off and bridged packets past iptables break what Docker runs beside the lab, with no message.
+LAB_SYSCTLS="net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables"
+host_sysctls_off() {
+  local k f
+  for k in $LAB_SYSCTLS; do
+    f=${VMLAB_PROC_SYS:-/proc/sys}/${k//.//}
+    [ -r "$f" ] || continue # the bridge ones exist only where br_netfilter is loaded
+    [ -s "$WORK/sysctl.$k" ] || cat "$f" >"$WORK/sysctl.$k" # never over an older one: that one is the host's own value
+    $SUDO sysctl -qw "$k=0"
+  done
+}
+host_sysctls_restore() {
+  local k v
+  for k in $LAB_SYSCTLS; do
+    [ -s "$WORK/sysctl.$k" ] || continue
+    v=$(cat "$WORK/sysctl.$k")
+    if $SUDO sysctl -qw "$k=$v" 2>/dev/null; then
+      rm -f "$WORK/sysctl.$k"
+    else
+      log "$k is not back at $v; $WORK/sysctl.$k keeps the value for the next run"
+    fi
+  done
+}
+
 # ---- the network --------------------------------------------------------------------------------------------------------
 # One bridge. The host has the gateway address on it and forwards nothing. A packet of a machine that is not for the lab
 # (any address outside 10.77.0.0/24 and fd77:7a62:1::/64, link-local and multicast aside) reaches the host's prerouting hook,
@@ -39,12 +66,15 @@ net_up() {
     $SUDO ip link set "vmlab-$r" master "$BRIDGE"
     $SUDO ip link set "vmlab-$r" up
   done
-  $SUDO sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0
+  # The host forwards nothing for the lab. And a host that runs Docker (the GitHub runner does) passes bridged packets through
+  # iptables, whose FORWARD policy is DROP: the machines of the lab could then not reach each other. The lab's own table below
+  # judges what leaves it.
+  host_sysctls_off
   $SUDO nft -f - <<EOF
 table inet vmlab {
   chain pre {
     type filter hook prerouting priority raw; policy accept;
-    iifname "$BRIDGE" ip daddr $LAB4_NET accept
+    iifname "$BRIDGE" ip daddr { $LAB4_NET, $L13_NET } accept
     iifname "$BRIDGE" ip daddr { 224.0.0.0/4, 255.255.255.255, 0.0.0.0 } accept
     iifname "$BRIDGE" ip6 daddr { $LAB6_NET, fe80::/10, ff00::/8 } accept
     iifname "$BRIDGE" meta nfproto { ipv4, ipv6 } log prefix "VMLAB-OUT " counter drop
@@ -59,6 +89,7 @@ net_down() {
   $SUDO nft delete table inet vmlab 2>/dev/null || true
   for r in $ROLES; do $SUDO ip link del "vmlab-$r" 2>/dev/null || true; done
   $SUDO ip link del "$BRIDGE" 2>/dev/null || true
+  host_sysctls_restore
 }
 
 # The kernel log of the host holds the drop lines. It is followed from now on into one file, with the Unix time of each line,
@@ -220,9 +251,9 @@ lab_cleanup() {
 # are removed, by name, so a directory given by mistake loses nothing else (P6O15-r1-8).
 reset_run_state() {
   local d
-  rm -rf "$WORK/state" "$WORK/jar" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code"
+  rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code"
   mkdir -p "$WORK/state"
-  for d in steps outside check install listeners power soak upgrade; do rm -rf "${OUT:?}/$d"; done
+  for d in steps outside check install listeners power soak upgrade l13; do rm -rf "${OUT:?}/$d"; done
   rm -f "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.rc "$OUT"/*.env "$OUT"/console-*.log
   mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
 }
@@ -260,6 +291,8 @@ lab_main() {
   run_step power-off-primary soft step_power_off_primary
   run_step reboot soft step_reboot
   run_step doctor soft step_doctor
+  run_step panel-upgrade soft step_panel_upgrade
+  run_step cert-renew soft step_cert_renew
   run_step soak soft step_soak
   run_step admin-term soft step_admin_term
   run_step canary-end soft step_canary_end

@@ -5,6 +5,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The admin's half of the P4b location and Xray tables (docs/specs/p4b-proxy.md 3.2, 6.1, 13.1). Every method runs in WithGlobal as
@@ -122,7 +124,7 @@ type XrayConfig struct {
 	Priority        int
 	Enabled         bool
 	Note            string
-	Fragment        []byte
+	Fragment        secret.Bytes
 	SchemaVersion   string
 	AcceptedUnknown []string
 	// SHA256 is the hex digest of Fragment as the node hashes what it is sent (the text jsonb writes).
@@ -141,7 +143,7 @@ func scanXrayConfig(row pgx.Row) (XrayConfig, error) {
 	var frag string
 	err := row.Scan(&c.ID, &c.NodeID, &c.Location.ID, &wire, &c.Location.Country, &c.Location.City, &c.Location.Label,
 		&c.Tag, &prio, &c.Enabled, &c.Note, &frag, &c.SchemaVersion, &c.AcceptedUnknown, &c.SHA256, &c.CreatedAt, &c.UpdatedAt)
-	c.Location.WireID, c.Priority, c.Fragment = int(wire), int(prio), []byte(frag)
+	c.Location.WireID, c.Priority, c.Fragment = int(wire), int(prio), secret.TakeBytes([]byte(frag))
 	if c.AcceptedUnknown == nil {
 		c.AcceptedUnknown = []string{}
 	}
@@ -228,7 +230,7 @@ type XrayConfigIn struct {
 	Priority        int
 	Enabled         bool
 	Note            string
-	Fragment        []byte
+	Fragment        secret.Bytes
 	SchemaVersion   string
 	AcceptedUnknown []string
 }
@@ -243,7 +245,7 @@ func (g GlobalTx) XrayConfigInsert(in XrayConfigIn) (uuid.UUID, error) {
 		acc = []string{}
 	}
 	var id uuid.UUID
-	err := g.tx.QueryRow(g.ctx, qXrayConfigInsert, in.Node, in.Location, in.Tag, int32(in.Priority), in.Enabled, in.Note, string(in.Fragment), in.SchemaVersion, acc).Scan(&id)
+	err := g.tx.QueryRow(g.ctx, qXrayConfigInsert, in.Node, in.Location, in.Tag, int32(in.Priority), in.Enabled, in.Note, string(in.Fragment.Reveal()), in.SchemaVersion, acc).Scan(&id)
 	return id, sanitize(err)
 }
 
@@ -253,12 +255,12 @@ const qXrayConfigUpdate = `UPDATE ctrlz.node_location_configs SET location_id = 
   fragment = COALESCE($7::jsonb, fragment), schema_version = COALESCE($8::text, schema_version), accepted_unknown = COALESCE($9::text[], accepted_unknown)
 WHERE id = $1`
 
-// XrayConfigUpdate changes a config. A nil Fragment keeps the stored fragment with its schema version and accepted paths.
+// XrayConfigUpdate changes a config. An empty Fragment keeps the stored fragment with its schema version and accepted paths.
 func (g GlobalTx) XrayConfigUpdate(id uuid.UUID, in XrayConfigIn) error {
 	var frag, schema any
 	var acc any
-	if in.Fragment != nil {
-		frag, schema = string(in.Fragment), in.SchemaVersion
+	if !in.Fragment.IsZero() {
+		frag, schema = string(in.Fragment.Reveal()), in.SchemaVersion
 		a := in.AcceptedUnknown
 		if a == nil {
 			a = []string{}

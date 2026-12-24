@@ -110,7 +110,7 @@ func TestRestoreFullTakesLastWorked(t *testing.T) {
 func TestRestoreSummaryNamesWhatAPersonMustDo(t *testing.T) {
 	var out strings.Builder
 	printRestoreSummary(Env{Stdout: &out}, restore.State{Rotate: []string{"a b", "c d"}, KeyLines: 2})
-	for _, want := range []string{"2 Endpoints", "rotate-endpoint", "2 key lines", "AUTH 8.4", "restore phone", "restore cleanup", "replay:"} {
+	for _, want := range []string{"2 Endpoints", "rotate-endpoint", "2 key lines", "AUTH 8.4", "restore phone", "restore cleanup", "replay:", "domain-apply.sh --certs-only"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the summary lacks %q: %s", want, out.String())
 		}

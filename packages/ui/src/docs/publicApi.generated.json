@@ -106,7 +106,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own\n(`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name\nin `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.\n`GET /account/limits` stays the cheap read with no counts."
+   "description": "The plan's name and description, and one row for each of the twelve limits in a fixed order: the limit in force, whether it is the account's own\n(`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name\nin `per`. `max_rules_per_request`, `max_publishes_per_hour` and `max_log_rows_per_day` have no `used`. A limit below what is used leaves everything\nin place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts."
   },
   {
    "id": "listAnalyticsLogs",
@@ -545,7 +545,7 @@
      "shared": "Problem"
     }
    ],
-   "description": "`state` is `ok`, `delayed` (new data is arriving late) or `unavailable` (no new data is being stored). This operation answers even while the\nstatistics themselves cannot be read. `newest_ts` is the time of the newest stored data, absent before the first row. `retention` is for how many\ndays the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each\nEndpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the\nmost the plan allows."
+   "description": "`state` is `ok`, `delayed` (new data is arriving late) or `unavailable` (no new data is being stored). This operation answers even while the\nstatistics themselves cannot be read. `newest_ts` is the time of the newest stored data, absent before the first row. `retention` is for how many\ndays the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each\nEndpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the\nmost the plan allows.\n\n`log_rows` is about the query log: `max` is how many rows are kept for each node in one day, from the plan (zero keeps no query log), and\n`cuts` lists the newest days, of the last 90, on which some rows were not kept, at most 70 entries: `plan` when that number was reached,\n`disk` when the service was short of storage."
   },
   {
    "id": "getAnalyticsSummary",
@@ -3610,7 +3610,7 @@
      "name": "limits",
      "type": "[PlanLimit]",
      "required": true,
-     "limits": "at most 11 items",
+     "limits": "at most 12 items",
      "ref": "PlanLimit"
     },
     {
@@ -3693,9 +3693,9 @@
     },
     {
      "name": "reasons",
-     "type": "[\"retention\" | \"cleared\" | \"raw_only\" | \"level\" | \"shed\" | \"lost\" | \"delayed\"]",
+     "type": "[\"retention\" | \"cleared\" | \"raw_only\" | \"level\" | \"shed\" | \"lost\" | \"delayed\" | \"capped\" | \"disk_low\"]",
      "required": true,
-     "limits": "at most 8 items"
+     "limits": "at most 9 items"
     },
     {
      "name": "share",
@@ -4023,6 +4023,12 @@
      "name": "levels",
      "type": "object",
      "required": true
+    },
+    {
+     "name": "log_rows",
+     "type": "object",
+     "required": false,
+     "description": "The most query log rows kept for each node in one day, and the newest days, of the last 90, on which some rows were not kept (at most 70 entries)."
     },
     {
      "name": "maintenance",
@@ -6344,6 +6350,13 @@
      "limits": "0 to 2147483647"
     },
     {
+     "name": "max_log_rows_per_day",
+     "type": "integer",
+     "required": true,
+     "description": "Query log rows kept for each node in one UTC day.",
+     "limits": "0 to 2147483647"
+    },
+    {
      "name": "max_profiles",
      "type": "integer",
      "required": true,
@@ -6683,7 +6696,7 @@
     },
     {
      "name": "key",
-     "type": "\"max_profiles\" | \"max_endpoints\" | \"max_clients_per_endpoint\" | \"max_authorized_ips\" | \"max_api_tokens\" | \"max_rules_per_request\" | \"max_rules_per_profile\" | \"max_wildcards_per_profile\" | \"max_realtime_sessions\" | \"max_publishes_per_hour\" | \"max_ip_claims\"",
+     "type": "\"max_profiles\" | \"max_endpoints\" | \"max_clients_per_endpoint\" | \"max_authorized_ips\" | \"max_api_tokens\" | \"max_rules_per_request\" | \"max_rules_per_profile\" | \"max_wildcards_per_profile\" | \"max_realtime_sessions\" | \"max_publishes_per_hour\" | \"max_ip_claims\" | \"max_log_rows_per_day\"",
      "required": true,
      "limits": "0 to 32 characters"
     },

@@ -5,6 +5,8 @@ import type {Me} from "@ctrlz/api-client/session.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {ReauthPanel} from "../auth/ReauthPanel.tsx";
 import {useRecoverable} from "../auth/ReauthDialog.tsx";
+import {useAuthConfig} from "../auth/useAuthConfig.ts";
+import {usePersianMessageNote} from "../auth/usePersianMessageNote.ts";
 import {Tech} from "../data/Tech.tsx";
 import {AuthForm} from "../forms/AuthForm.tsx";
 import {EditorActions} from "../forms/EditorActions.tsx";
@@ -31,13 +33,20 @@ type Issued = {id: string; expiresAt: number; resendAt: number};
 
 export function PhoneRow({me}: {me: Me}) {
   const t = useTranslations("account");
+  const config = useAuthConfig();
+  const [open, setOpen] = useState(false);
+  // A change of number is proved by a code to each number, so with no SMS there is nothing to press here and the row says who changes
+  // it instead (p1-auth 12.5, p7-admin-ops 5.12). An editor that is already open stays: the code it sent is still good.
+  const noSms = config.status === "ready" && !config.smsAvailable;
   return (
     <InlineEditRow
       id="phone"
       label={t("phone.label")}
       value={<Tech>{me.user.phone_masked}</Tech>}
+      description={noSms ? t("phone.noSms") : undefined}
       editAriaLabel={t("phone.editAria")}
-      editor={({close}) => <PhoneEditor me={me} close={close} />}
+      onOpenChange={setOpen}
+      editor={noSms && !open ? undefined : ({close}) => <PhoneEditor me={me} close={close} />}
     />
   );
 }
@@ -177,6 +186,7 @@ function CodesStep({
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const done = useRef(false);
+  const persianNote = usePersianMessageNote();
   const left = useSecondsLeft(issued.expiresAt);
   const expired = left <= 0;
 
@@ -256,6 +266,7 @@ function CodesStep({
           new: phone,
           tech: (chunks) => <Tech>{chunks}</Tech>,
         })}
+        {persianNote ? ` ${persianNote}` : null}
       </p>
       <OtpField
         name="old_code"

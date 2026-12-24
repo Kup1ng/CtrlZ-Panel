@@ -17,17 +17,18 @@ type AccountPlanFacts struct {
 type LimitCustom struct {
 	MaxProfiles, MaxEndpoints, MaxClientsPerEndpoint, MaxAuthorizedIPs, MaxAPITokens, MaxRulesPerRequest bool
 	MaxRulesPerProfile, MaxWildcardsPerProfile, MaxRealtimeSessions, MaxPublishesPerHour, MaxIPClaims    bool
+	MaxLogRowsPerDay                                                                                     bool
 }
 
 // qAccountPlan reads the plan and the effective limits through ctrlz_fn.tenant_plan(), the one way the tenant role reads a plan, and the
 // tenant's own row of overrides for the flags. It compares nothing: the numbers are shown beside what is used.
 const qAccountPlan = `SELECT lim.name, lim.description, lim.max_profiles, lim.max_endpoints, lim.max_clients_per_endpoint, lim.max_authorized_ips,
   lim.max_api_tokens, lim.max_rules_per_request, lim.max_rules_per_profile, lim.max_wildcards_per_profile, lim.max_realtime_sessions,
-  lim.max_publishes_per_hour, lim.max_ip_claims,
+  lim.max_publishes_per_hour, lim.max_ip_claims, lim.max_log_rows_per_day,
   te.max_profiles IS NOT NULL, te.max_endpoints IS NOT NULL, te.max_clients_per_endpoint IS NOT NULL, te.max_authorized_ips IS NOT NULL,
   te.max_api_tokens IS NOT NULL, te.max_rules_per_request IS NOT NULL, te.max_rules_per_profile IS NOT NULL,
   te.max_wildcards_per_profile IS NOT NULL, te.max_realtime_sessions IS NOT NULL, te.max_publishes_per_hour IS NOT NULL,
-  te.max_ip_claims IS NOT NULL
+  te.max_ip_claims IS NOT NULL, te.max_log_rows_per_day IS NOT NULL
 FROM ctrlz_fn.tenant_plan() lim
 LEFT JOIN ctrlz.tenant_entitlements te ON te.tenant_id = $1`
 
@@ -37,7 +38,7 @@ func (t Tx) AccountPlan() (AccountPlanFacts, bool, error) {
 	c := &f.Custom
 	dest := append([]any{&f.Name, &f.Description}, limitDests(&f.Limits)...)
 	dest = append(dest, &c.MaxProfiles, &c.MaxEndpoints, &c.MaxClientsPerEndpoint, &c.MaxAuthorizedIPs, &c.MaxAPITokens, &c.MaxRulesPerRequest,
-		&c.MaxRulesPerProfile, &c.MaxWildcardsPerProfile, &c.MaxRealtimeSessions, &c.MaxPublishesPerHour, &c.MaxIPClaims)
+		&c.MaxRulesPerProfile, &c.MaxWildcardsPerProfile, &c.MaxRealtimeSessions, &c.MaxPublishesPerHour, &c.MaxIPClaims, &c.MaxLogRowsPerDay)
 	err := t.tx.QueryRow(t.ctx, qAccountPlan, t.tenant).Scan(dest...)
 	ok, err := notFound(err)
 	return f, ok, sanitize(err)

@@ -129,7 +129,7 @@ func (s *Server) RevealXrayConfig(ctx context.Context, req gen.RevealXrayConfigR
 		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.XrayConfigReveal{Config: c.ID, Node: c.NodeID}); err != nil {
 			return err
 		}
-		out = gen.XrayConfigRevealed{Config: configView(c, states), Fragment: prettyFragment(c.Fragment)}
+		out = gen.XrayConfigRevealed{Config: configView(c, states), Fragment: prettyFragment(c.Fragment.Reveal())}
 		return nil
 	})
 	if err != nil {
@@ -241,7 +241,7 @@ func (s *Server) CreateXrayConfigs(ctx context.Context, req gen.CreateXrayConfig
 			if err != nil {
 				return err
 			}
-			bytes += int64(len(chk.normal))
+			bytes += int64(chk.normal.Len())
 			if bytes > maxNodeBytes {
 				return errXray(httpx.CodeXrayConfigLimit, "configs", "too_large")
 			}
@@ -634,11 +634,11 @@ func (s *Server) CopyXrayConfigs(ctx context.Context, req gen.CopyXrayConfigsReq
 				return httpx.NotFound()
 			}
 			field := "ids/" + strconv.Itoa(i)
-			chk, err := checkFragment(tbl, string(src.Fragment), src.AcceptedUnknown, false, field)
+			chk, err := checkFragment(tbl, string(src.Fragment.Reveal()), src.AcceptedUnknown, false, field)
 			if err != nil {
 				return err
 			}
-			bytes += int64(len(chk.normal))
+			bytes += int64(chk.normal.Len())
 			if bytes > maxNodeBytes {
 				return errXray(httpx.CodeXrayConfigLimit, "ids", "too_large")
 			}
@@ -744,7 +744,7 @@ func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesReq
 					}
 					var bad []uuid.UUID
 					for _, c := range cfgs {
-						if r := tbl.Check(c.Fragment, c.AcceptedUnknown); !r.OK() {
+						if r := tbl.Check(c.Fragment.Reveal(), c.AcceptedUnknown); !r.OK() {
 							bad = append(bad, c.ID)
 						}
 					}

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // T-378, the ClickHouse half of the schema proof of the growth path (p6-ops 9.10, docs/growth-path.md): every table of
@@ -32,7 +33,7 @@ func TestClickHouseSortingKeysStartWithTheTenant(t *testing.T) {
 	}
 	addr := lab.nativeAddr(name)
 
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pw["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pw["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	mctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()

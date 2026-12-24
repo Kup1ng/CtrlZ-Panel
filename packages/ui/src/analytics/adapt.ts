@@ -82,4 +82,4 @@ export function categoryGroups(top: AnalyticsTop, order: "desc" | "asc"): Catego
 }
 
 /** The text of a coverage reason, as one key of `analytics.coverage`. Kept as a list so a test sees that the API's set is the page's set. */
-export const COVERAGE_REASONS = ["retention", "cleared", "raw_only", "level", "shed", "lost", "delayed"] as const;
+export const COVERAGE_REASONS = ["retention", "cleared", "raw_only", "level", "shed", "lost", "delayed", "capped", "disk_low"] as const;

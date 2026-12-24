@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // decoded is a stamp read back by decodeStamp, which is written here from the
@@ -95,7 +97,7 @@ func decodeStamp(s string) (decoded, error) {
 // the byte layout, with the properties that resolver claims.
 func TestStampKnownAnswer(t *testing.T) {
 	const want = "sdns://AgcAAAAAAAAABzEuMS4xLjEAEmNsb3VkZmxhcmUtZG5zLmNvbQovZG5zLXF1ZXJ5"
-	got, err := stamp{kind: stampDoH, props: 7, addr: "1.1.1.1", host: "cloudflare-dns.com", path: "/dns-query"}.encode()
+	got, err := stamp{kind: stampDoH, props: 7, addr: "1.1.1.1", host: "cloudflare-dns.com", path: secret.New("/dns-query")}.encode()
 	if err != nil || got != want {
 		t.Fatalf("got %q, %v", got, err)
 	}
@@ -172,7 +174,7 @@ func TestStampEncodingLimits(t *testing.T) {
 	long := strings.Repeat("a", 256)
 	cases := map[string]stamp{
 		"host over 255":       {kind: stampDoT, host: long},
-		"path over 255":       {kind: stampDoH, host: "a", path: long},
+		"path over 255":       {kind: stampDoH, host: "a", path: secret.New(long)},
 		"bootstrap over 127":  {kind: stampDoT, host: "a", bootstrap: []string{strings.Repeat("1", 128)}},
 		"addr over 255":       {kind: stampDoT, addr: long, host: "a"},
 		"bootstrap last long": {kind: stampDoT, host: "a", bootstrap: []string{"1.1.1.1", strings.Repeat("1", 128)}},

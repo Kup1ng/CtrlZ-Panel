@@ -51,7 +51,9 @@ func (s *Server) GetAdminMe(ctx context.Context, _ gen.GetAdminMeRequestObject) 
 		for _, n := range adminnotice.Parse(user.PendingNotice) {
 			out.Notices = append(out.Notices, gen.AdminNotice{Kind: gen.AdminNoticeKind(n.Kind), At: n.At})
 		}
-		return nil
+		// The console's pages ask this to know whether an invite can be sent at all and what to say in its place (p1-auth 12.5).
+		out.SmsAvailable, err = g.SMSAvailable()
+		return err
 	})
 	if err != nil {
 		return nil, err

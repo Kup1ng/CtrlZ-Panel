@@ -35,6 +35,17 @@ const qSMSGateways = `SELECT id, provider, role, credentials_ct IS NOT NULL, cre
   last_ok_at, last_error_at, COALESCE(last_error_code, ''), breaker_open_until
 FROM ctrlz.sms_gateways ORDER BY provider`
 
+// qSMSAvailable is the predicate of sms_available in ctrlz_fn.auth_public_config, so the console and the panel cannot disagree about
+// whether this installation sends text messages. It reads configuration, not the health of a provider.
+const qSMSAvailable = `SELECT EXISTS (SELECT 1 FROM ctrlz.sms_gateways g WHERE g.role IN ('primary', 'fallback') AND NOT g.unusable_now)`
+
+// SMSAvailable reports whether a routed, usable SMS gateway is configured.
+func (g GlobalTx) SMSAvailable() (bool, error) {
+	var ok bool
+	err := g.tx.QueryRow(g.ctx, qSMSAvailable).Scan(&ok)
+	return ok, sanitize(err)
+}
+
 // SMSGateways lists the gateways.
 func (g GlobalTx) SMSGateways() ([]SMSGatewayRow, error) {
 	rows, err := g.tx.Query(g.ctx, qSMSGateways)

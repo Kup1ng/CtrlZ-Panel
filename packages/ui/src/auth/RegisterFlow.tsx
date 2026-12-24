@@ -64,7 +64,7 @@ export function RegisterFlow() {
     return (
       <AuthCard title={t("register.closedTitle")} description={t("register.closedText")} focusHeading>
         <div className="flex flex-col items-center gap-2 text-sm">
-          {config.registrationMode === "invite" ? <Link href={href("/invite")}>{t("login.invite")}</Link> : null}
+          {config.registrationMode === "invite" && config.smsAvailable ? <Link href={href("/invite")}>{t("login.invite")}</Link> : null}
           <Link href={href("/login")}>{t("register.signIn")}</Link>
         </div>
       </AuthCard>
@@ -74,7 +74,7 @@ export function RegisterFlow() {
   // Registration is confirmed by a text message, so without SMS it cannot complete (10.4).
   if (first && !config.smsAvailable) {
     return (
-      <AuthCard title={t("register.title")} description={t("register.smsDown")} focusHeading>
+      <AuthCard title={t("register.title")} description={t("register.noSms")} focusHeading>
         <div className="flex justify-center text-sm">
           <Link href={href("/login")}>{t("register.signIn")}</Link>
         </div>

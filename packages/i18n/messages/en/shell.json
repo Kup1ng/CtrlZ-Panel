@@ -64,9 +64,19 @@
     "home": "Go to the home page"
   },
   "banners": {
+    "phoneChange": {
+      "title": "Your number is about to change",
+      "text": "Support asked to change the number of this account to {phone}. It changes on {date}. If you did not ask for this, cancel it now.",
+      "cancel": "Cancel the change"
+    },
     "region": "Site-wide notices",
     "dismiss": "Dismiss notice",
     "more": "{count, plural, one {# more notice} other {# more notices}}",
+    "addAuthenticator": {
+      "title": "Set up an authenticator app",
+      "text": "This service does not send text messages. If you forget your password, an administrator can give you a new one only when your account has an authenticator app.",
+      "action": "Set it up"
+    },
     "offline": {
       "title": "You are offline",
       "text": "Changes are not saved until the connection comes back."
@@ -96,6 +106,7 @@
       "reviewSessions": "Review sessions",
       "reviewPasskeys": "Review passkeys",
       "makeNewCodes": "Make new codes",
+      "reviewAuthenticator": "Check two-step verification",
       "several": "{count, number} notices of this kind, the first on {first}.",
       "markFailed": "Some notices could not be cleared yet. Wait a minute and press again.",
       "markPartial": "{done, number} notices cleared, {left, number} left. Press again to clear them."
@@ -125,11 +136,23 @@
       },
       "passkey_added": {
         "title": "A passkey was added to your account",
-        "text": "A passkey was added to your account on {when}. If this was not you, remove it under Passkeys, then change your password and end the other sessions. If you cannot tell which passkey is yours, use Forgot password on the sign-in page: it ends every session and puts every passkey up for review."
+        "text": "A passkey was added to your account on {when}. If this was not you, remove it under Passkeys, then change your password and end the other sessions. {sms, select, off {If you cannot tell which passkey is yours, ask your administrator to reset your passkeys: that ends every session and removes every passkey.} other {If you cannot tell which passkey is yours, use Forgot password on the sign-in page: it ends every session and puts every passkey up for review.}}"
       },
       "recovery_codes_regenerated": {
         "title": "New recovery codes were made",
         "text": "Your recovery codes were replaced on {when}, and the old codes no longer work. If this was not you, make new codes, review your passkeys, then change your password and end the other sessions. New codes are what make the ones a stranger holds useless. A passkey added by someone else signs in on its own, so check that list too."
+      },
+      "password_changed": {
+        "title": "Your password was changed",
+        "text": "The password of this account was changed on {when}. If you did not do this, change it again, end the other sessions and check your passkeys. If you cannot, contact support."
+      },
+      "totp_enabled": {
+        "title": "Two-step verification was turned on",
+        "text": "Two-step verification was turned on for this account on {when}. If you did not do this, turn it off, then change your password and end the other sessions. If you cannot turn it off, contact support."
+      },
+      "totp_disabled": {
+        "title": "Two-step verification was turned off",
+        "text": "Two-step verification was turned off on {when}, so signing in no longer asks for a code from an app. If you did not do this, change your password, end the other sessions and turn it on again."
       },
       "totp_lost": {
         "title": "Your authenticator was cleared",
@@ -185,11 +208,23 @@
       },
       "admin_account_delete": {
         "title": "Support began deleting your account",
-        "text": "Support began deleting your account on {when}. Your sessions, tokens and links ended. If you did not ask for this, contact support within a day, while it can still be undone."
+        "text": "Support began deleting your account on {when}. Your sessions, tokens and links ended. If you did not ask for this, contact support within seven days, while it can still be undone."
       },
       "account_undeleted": {
         "title": "Your account was restored",
-        "text": "Support restored your account on {when}. The sessions, tokens, links and holds that the deletion ended stay ended, so sign in again. If you did not ask for this, contact support."
+        "text": "Support restored your account on {when}. The sessions, tokens and links that the deletion ended stay ended, so sign in again and make new links and tokens. A suspension or a stop that was there before the deletion is still there. If you did not ask for this, contact support."
+      },
+      "admin_phone_change_requested": {
+        "title": "A change of your number was requested",
+        "text": "Support asked on {when} to change the mobile number of this account. The change waits 72 hours and can be cancelled in that time. If you did not ask for this, contact support."
+      },
+      "admin_phone_change_ended": {
+        "title": "The change of your number was cancelled",
+        "text": "{by, select, user {You cancelled it.} admin {Support cancelled it.} other {It could not be made.}} Your number stays as it was."
+      },
+      "admin_phone_changed": {
+        "title": "Your number was changed",
+        "text": "Support changed the mobile number of this account on {when}, and every session ended. If you did not ask for this, contact support now and change your password."
       },
       "claim_suspended": {
         "title": "An address was suspended",
@@ -282,6 +317,8 @@
   "logout": {
     "title": "Log out of your account?",
     "text": "You will need your password or an SMS code to sign in again.",
+    "textNoSms": "You will need your password or a passkey to sign in again.",
+    "textAdmin": "You will need your password and the code from your authenticator app to sign in again.",
     "confirm": "Log out"
   },
   "onboarding": {

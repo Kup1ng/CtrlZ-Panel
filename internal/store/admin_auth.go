@@ -799,7 +799,7 @@ const adminUsersSelect = `SELECT u.tenant_id, u.id, u.phone_e164, t.status, u.cr
   (te.max_profiles IS NOT NULL OR te.max_endpoints IS NOT NULL OR te.max_clients_per_endpoint IS NOT NULL OR te.max_authorized_ips IS NOT NULL
    OR te.max_api_tokens IS NOT NULL OR te.max_rules_per_request IS NOT NULL OR te.max_rules_per_profile IS NOT NULL
    OR te.max_wildcards_per_profile IS NOT NULL OR te.max_realtime_sessions IS NOT NULL OR te.max_publishes_per_hour IS NOT NULL
-   OR te.max_ip_claims IS NOT NULL)
+   OR te.max_ip_claims IS NOT NULL OR te.max_log_rows_per_day IS NOT NULL)
 FROM ctrlz.users u
 JOIN ctrlz.tenants t ON t.id = u.tenant_id
 JOIN ctrlz.plans p ON p.id = t.plan_id
@@ -1076,8 +1076,9 @@ const qOneTimeReissue = `SELECT outcome, was_expired, expires_at FROM ctrlz_fn.a
 // OneTimeReissue is what the database function of 10.7 steps a and b decided.
 type OneTimeReissue struct {
 	// Outcome is "ok", "not_found" (no such user in the tenant, or the tenant is
-	// being deleted) or "not_one_time" (the password is the user's own, or a
-	// second factor exists). Nothing changed unless it is "ok".
+	// being deleted), "not_one_time" (the password is the user's own, or a
+	// second factor exists), "too_soon", "daily_limit" (p7-admin-ops 5.3) or
+	// "sign_in_needed" (5.11). Nothing changed unless it is "ok".
 	Outcome    string
 	WasExpired bool
 	ExpiresAt  time.Time

@@ -69,6 +69,8 @@ export type P7MockState = {
 const fail = (status: number, code: string, extra: Record<string, unknown> = {}): MockReply => ({status, body: errorBody(code, extra as never)});
 const ok = (body: unknown, status = 200): MockReply => ({status, body});
 const DAY_MS = 86_400_000;
+/** The seven days in which a deletion can be taken back (p7-admin-ops 5.11). */
+const GRACE_MS = 7 * DAY_MS;
 export const RESET_DAILY_MAX = 50;
 export const DELETE_DAILY_MAX = 20;
 export const ANNOUNCEMENT_LIVE_LIMIT = 20;
@@ -330,11 +332,13 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
         state.deletesToday += 1;
         const erasure: AdminErasure = {id: p7Id(), tenant_id: t.tenant_id, requested_at: new Date().toISOString(), requested_by: "admin", keep_analytics: body.keep_analytics, overdue: false};
         state.erasures.unshift(erasure);
+        // Kept for :undelete, which puts a suspended account back as it was.
+        const wasSuspended = t.status === "suspended" ? {returns_suspended: true} : {};
         t.status = "deleting";
         t.admin_hold = false;
         t.security.live_sessions = 0;
         t.security.live_api_tokens = 0;
-        t.erasure = {requested_at: erasure.requested_at, requested_by: "admin", keep_analytics: body.keep_analytics, undo_until: new Date(Date.now() + DAY_MS).toISOString()};
+        t.erasure = {requested_at: erasure.requested_at, requested_by: "admin", keep_analytics: body.keep_analytics, undo_until: new Date(Date.now() + GRACE_MS).toISOString(), ...wasSuspended};
         return ok(erasure, 202);
       },
       {stepUp: true},
@@ -344,12 +348,12 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
       if (!t) return fail(404, "not_found");
       const undo = t.erasure?.undo_until;
       if (t.status !== "deleting" || !undo || Date.parse(undo) < Date.now()) return fail(409, "tenant_state");
-      t.status = "active";
+      t.status = t.erasure?.returns_suspended ? "suspended" : "active";
       delete t.erasure;
       const row = state.erasures.find((e) => e.tenant_id === t.tenant_id && !e.undone_at);
       if (row) row.undone_at = new Date().toISOString();
       return ok(t);
-    }),
+    }, {stepUp: true}),
     "POST /tenants/{tenant_id}/profiles/{profile_id}:unlock": write("POST /tenants/{tenant_id}/profiles/{profile_id}:unlock", (call) => {
       const t = tenant(tenantOf(call));
       if (!t) return fail(404, "not_found");

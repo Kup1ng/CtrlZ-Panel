@@ -11,7 +11,7 @@ import type {ReactNode} from "react";
 import {Tech} from "../../data/Tech.tsx";
 import {keepFocus} from "../shared/restoreFocus.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
-import {alertKey, alertsOfKinds} from "./opsParts.ts";
+import {ACME_ACCOUNT_CAS, acmeAccountWords, alertKey, alertsOfKinds, CERT_ALERT_KEYS} from "./opsParts.ts";
 
 // p6-ops 10.2. The parts the pages of updates, bundles, trust and certificates have in common: the strip that moves between the three
 // update pages, the banner of the open alerts of 6.6 (the words are ours, the API gives a kind and a key), and the skeleton of a list that
@@ -44,7 +44,6 @@ export function OpsNav() {
 }
 
 const STATUS = {critical: "danger", warning: "warning", info: "accent"} as const;
-const CERT_KEYS = ["wildcard", "wildcard_prev", "panel", "claim", "admin"] as const;
 const TRUST_KEYS = ["root", "bundle", "policy", "catalog"] as const;
 
 /**
@@ -62,21 +61,23 @@ export function OpsAlerts({kinds, testId}: {kinds: readonly string[]; testId: st
   if (rows.length === 0) return null;
   const nameOf = (key: string | null): string => {
     if (key && (UPDATE_CLASSES as readonly string[]).includes(key)) return t(`classes.${key as UpdateClass}.name`);
-    if (key && (CERT_KEYS as readonly string[]).includes(key)) return t(`certs.keys.${key as (typeof CERT_KEYS)[number]}`);
+    if (key && (CERT_ALERT_KEYS as readonly string[]).includes(key)) return t(`certs.keys.${key as (typeof CERT_ALERT_KEYS)[number]}`);
     if (key && (TRUST_KEYS as readonly string[]).includes(key)) return t(`trust.roles.${key as (typeof TRUST_KEYS)[number]}`);
+    if (key && (ACME_ACCOUNT_CAS as readonly string[]).includes(key)) return t(`acme.cas.${key as (typeof ACME_ACCOUNT_CAS)[number]}`);
     return t("alerts.noKey");
   };
   return (
     <section aria-label={t("alerts.region")} className="mb-6 flex flex-col gap-2" data-testid={testId}>
       {rows.map((alert) => {
-        const known = t.has(`alerts.kinds.${alert.kind}.title` as never);
+        const words = acmeAccountWords(alert) ?? alert.kind;
+        const known = t.has(`alerts.kinds.${words}.title` as never);
         const values = {name: nameOf(alertKey(alert))};
         return (
           <Alert key={alert.id} status={STATUS[alert.severity]} data-alert-kind={alert.kind}>
             <Alert.Indicator />
             <Alert.Content className="min-w-0">
-              <Alert.Title>{known ? t(`alerts.kinds.${alert.kind}.title` as never, values as never) : t("alerts.unknownTitle")}</Alert.Title>
-              {known ? <Alert.Description className="[overflow-wrap:anywhere]">{t(`alerts.kinds.${alert.kind}.text` as never, values as never)}</Alert.Description> : null}
+              <Alert.Title>{known ? t(`alerts.kinds.${words}.title` as never, values as never) : t("alerts.unknownTitle")}</Alert.Title>
+              {known ? <Alert.Description className="[overflow-wrap:anywhere]">{t(`alerts.kinds.${words}.text` as never, values as never)}</Alert.Description> : null}
               <p className="text-muted mt-1 text-xs">
                 <Tech>{alert.kind}</Tech> · {format.dateTime(alert.created_at)}
               </p>

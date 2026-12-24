@@ -46,6 +46,7 @@ export const ACME_ERROR_CODES = [
   "names_unwanted",
   "cert_slots_full",
   "caa_missing",
+  "cname_missing",
   "nodes_not_ready",
   "acme_not_ready",
   "acme_account_lost",
@@ -199,15 +200,20 @@ export type AcmeAccountView = {
 };
 
 export type AcmeHostView = {
-  kind: "panel" | "admin";
+  /** The claim host has no switch of its own: it is named by the panel's certificate (p6-ops 5.11). */
+  kind: "panel" | "claim" | "admin";
   host: string;
-  /** Other names of the same certificate (the claim page's host beside the panel's): the same records are added at each. */
-  also_hosts?: string[];
   /** The exact CAA records of 5.6 step 1, once the `letsencrypt` account is ready: otherwise empty. */
   caa: string[];
   caa_seen_at?: string;
   /** Step 2, shown only after the worker saw step 1. */
   cname?: {name: string; target: string};
+  cname_seen_at?: string;
+  /** A CNAME to another name stands at the challenge name. Sent whether or not the CAA records are seen: without it, a missing
+   *  `cname_seen_at` means none was seen. */
+  cname_other?: boolean;
+  /** The last check of the records of this host that got an answer (p6-ops 5.11). Absent before the first one. */
+  checked_at?: string;
 };
 
 export type AcmeSettings = {

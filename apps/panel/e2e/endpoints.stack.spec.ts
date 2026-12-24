@@ -2,19 +2,22 @@ import {readFileSync} from "node:fs";
 
 import type {BrowserContext, Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
+import {STACK_DNS, STACK_ZONE} from "@ctrlz/ui/testing/stack.ts";
 
 import enEndpoints from "../../../packages/i18n/messages/en/endpoints.json";
+import enSetup from "../../../packages/i18n/messages/en/setup.json";
 
 // Stack mode (spec p3 11.6, T-220 and T-239), the Endpoint screens against the real API behind Caddy at https://panel.localhost: create an Endpoint
-// from the Add dialog, see its Resolvers dialog open by itself with the stamps the server built, and delete the Endpoint again.
+// from the Add dialog, see its Resolvers dialog open by itself with the DNS addresses of the seed's pair and a host name in the seed's zone, and
+// delete the Endpoint again. No node runs on the stack, so the addresses are read on the screen and never asked.
 //
 // WRITTEN, NOT RUN (Plan.md D69): the Compose stack is not started on the build machine. It runs with the rest of the stack specs
 // (CTRLZ_WEB_STACK=1, after the seed of scripts/e2e-seed.mjs) and skips itself unless E2E_MODE=stack. The spec makes the one profile it needs by the API.
 //
 //   E2E_MODE=stack E2E_SEED_FILE=<private dir>/seed.json pnpm exec playwright test e2e/endpoints.stack.spec.ts
 //
-// The test leaves the seeded user as it found it: the Endpoint it makes is deleted in a `finally` block by the API, which is the same call the
-// Delete dialog makes, so a failed step of the page cannot leave an Endpoint behind for the next stack file.
+// The test leaves the seeded user as it found it: the Endpoint it makes and its profile are deleted in an `afterEach` hook by the API, which is the
+// same call the Delete dialog makes. The hook runs after a failed step and after a timeout, where a `finally` block in the test would not.
 
 test.skip(process.env.E2E_MODE !== "stack", "needs the Compose stack and a seeded user");
 
@@ -69,26 +72,40 @@ async function removeProfiles(context: BrowserContext) {
   }
 }
 
+// Endpoints first: a profile that an Endpoint uses cannot be deleted.
+test.afterEach(async ({context}) => {
+  await removeEndpoints(context);
+  await removeProfiles(context);
+});
+
 test.describe("Endpoints against the real API", () => {
   test("T-220, T-239: Add makes an Endpoint, its Resolvers dialog opens by itself, and the Endpoint is in the list", async ({page, context}) => {
     test.setTimeout(120_000);
-    try {
-      await signIn(page);
-      await makeProfile(context);
-      await page.goto("/en/endpoints?deviceDialog=add");
-      const add = page.getByRole("dialog", {name: t.add.title});
-      await expect(add).toBeVisible();
-      await add.getByRole("textbox", {name: t.fields.name}).fill(NAME);
-      await add.getByRole("button", {name: t.add.submit, exact: true}).click();
+    await signIn(page);
+    await makeProfile(context);
+    await page.goto("/en/endpoints?deviceDialog=add");
+    const add = page.getByRole("dialog", {name: t.add.title});
+    await expect(add).toBeVisible();
+    await add.getByRole("textbox", {name: t.fields.name}).fill(NAME);
+    await add.getByRole("button", {name: t.add.submit, exact: true}).click();
 
-      // The Add flow opens the first Endpoint's Resolvers address at once (T-218). The Resolvers dialog itself is the next package's, so this
-      // asserts the address only. The dialog's own part (visible, names the Endpoint, closes with Escape) comes back with that package.
-      await expect(page).toHaveURL(/deviceDialog=resolvers&deviceId=[0-9a-f-]{36}/);
-      await page.goto("/en/endpoints");
-      await expect(page.getByRole("listitem").filter({has: page.getByRole("link", {name: NAME, exact: true})})).toBeVisible();
-    } finally {
-      await removeEndpoints(context);
-      await removeProfiles(context);
-    }
+    // The Add flow opens the first Endpoint's Resolvers dialog by itself (T-218, T-239).
+    await expect(page).toHaveURL(/deviceDialog=resolvers&deviceId=[0-9a-f-]{36}/);
+    const id = new URL(page.url()).searchParams.get("deviceId")!;
+    const dialog = page.getByRole("dialog", {name: enSetup.resolvers.dialogTitle.replace("{name}", NAME)});
+    await expect(dialog.getByTestId("resolver-sections")).toBeVisible();
+    // Each value is read in its own row: the bootstrap rows hold the same two addresses. The DoH URL carries a token, so no assertion reads it.
+    const copyRow = (label: string) => dialog.locator(".tech-copy-row").filter({hasText: label});
+    await expect(copyRow(enSetup.resolvers.legacy.dns1)).toContainText(STACK_DNS[0]);
+    await expect(copyRow(enSetup.resolvers.legacy.dns2)).toContainText(STACK_DNS[1]);
+    await expect(copyRow(enSetup.resolvers.rows.dot)).toContainText(`.${STACK_ZONE}`);
+    // The dialog shows what the API says. Only the fields with no token are compared, so that a failure prints none.
+    const view = (await (await context.request.get(`/api/v1/endpoints/${id}/resolvers`)).json()) as {ready: boolean; resolver_id: string; host?: string; legacy?: {dns1: string; dns2: string}};
+    expect({ready: view.ready, host: view.host, legacy: view.legacy}).toEqual({ready: true, host: `${view.resolver_id}.${STACK_ZONE}`, legacy: {dns1: STACK_DNS[0], dns2: STACK_DNS[1]}});
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.goto("/en/endpoints");
+    await expect(page.getByRole("listitem").filter({has: page.getByRole("link", {name: NAME, exact: true})})).toBeVisible();
   });
 });

@@ -29,6 +29,7 @@ import (
 	"github.com/pressly/goose/v3/lock"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/reachcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	pgmigrations "github.com/Kup1ng/CtrlZ-Panel/migrations/postgres"
 )
 
@@ -37,14 +38,14 @@ import (
 const VersionTable = "ctrlz.schema_migrations"
 
 // Config says how to reach the database. The password is read by the caller
-// from a Docker secret and arrives as a plain string only here, at the
+// from a Docker secret and stays a secret.String until connConfig, at the
 // driver boundary.
 type Config struct {
 	Host     string
 	Port     uint16
 	Database string
 	User     string // must be ctrlz_migrator
-	Password string
+	Password secret.String
 	SSLMode  string // "disable" inside the Compose network, "require" elsewhere
 	// AckTenants is the setting ctrlz.d82_ack_tenants (tenant ids, comma-separated) that migration 0107 reads: it stops, naming each
 	// tenant whose Plain DNS it would end with no word outside the app, unless every one is listed here (P3 4.6 Migration item 8).
@@ -64,7 +65,7 @@ func (c Config) connConfig() (*pgx.ConnConfig, error) {
 	if err != nil {
 		return nil, errors.New("migrate: invalid connection settings")
 	}
-	cc.Password = c.Password
+	cc.Password = c.Password.Reveal()
 	if c.AckTenants != "" {
 		cc.RuntimeParams["ctrlz.d82_ack_tenants"] = c.AckTenants
 	}

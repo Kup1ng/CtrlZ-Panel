@@ -21,6 +21,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/budget"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // Resolved is what a Resolver found for a request.
@@ -538,7 +539,7 @@ func (a *API) perOp(next http.Handler) http.Handler {
 			base := ctx
 			ctx = res.Ctx
 			r = r.WithContext(ctx)
-			a.serveResolved(w, r, next, op, res, isHeavy, heavyIn{token: cred, tokenID: tokenID, base: base})
+			a.serveResolved(w, r, next, op, res, isHeavy, heavyIn{token: secret.New(cred), tokenID: tokenID, base: base})
 			return
 		} else if needsSession {
 			lookup, _ := ratelimit.Lookup(a.p.Service, ratelimit.SessionLookup)
@@ -604,7 +605,7 @@ func (a *API) perOp(next http.Handler) http.Handler {
 			// A request with no token is refused now, for nothing. The spend itself is the last step before the handler (serveResolved
 			// calls it), after the second class, the day budgets and the admission turn, so a request the pipeline itself turns away
 			// (429, 503 server_busy) has not used its token and its proof (a password and a code) does not have to be made again.
-			in := heavyIn{cookie: cookie, lookupKey: lookupKey}
+			in := heavyIn{cookie: secret.New(cookie), lookupKey: lookupKey}
 			if op.StepUp && op.Auth != apispec.SessionSetup {
 				if stepUpCredential(r) == "" {
 					a.refuse(w, r, New(http.StatusForbidden, CodeStepUpRequired))
@@ -964,9 +965,12 @@ func busy() *Error {
 
 // heavyIn is what serveHeavy needs from the steps before it.
 type heavyIn struct {
-	cookie, lookupKey string
+	// cookie is the session cookie itself, a secret.String so that no verb over a heavyIn prints it.
+	cookie    secret.String
+	lookupKey string
 	// token and tokenID are the credential and the token id of a request made with an API token, in place of cookie and lookupKey.
-	token, tokenID string
+	token   secret.String
+	tokenID string
 	// base is the context of the request before the principal of the first resolve was put on it: the work resolves again
 	// from it, so the principal it ends with is the fresh one and no stale one is under it.
 	base context.Context
@@ -1161,13 +1165,13 @@ func (a *API) work(w http.ResponseWriter, r *http.Request, next http.Handler, op
 	// 10. Authority is fresh: a body may take minutes to arrive, so the session is resolved again before anything is read or
 	// written with it. No lookup token is charged for it, and a refusal is not refunded.
 	var res Resolved
-	if in.token != "" {
-		res, err = a.p.Tokens.Resolve(wctx, in.token, op, ClientIPFrom(wctx))
+	if !in.token.IsZero() {
+		res, err = a.p.Tokens.Resolve(wctx, in.token.Reveal(), op, ClientIPFrom(wctx))
 		if res.Dead {
 			a.dead.add("token:" + in.tokenID)
 		}
 	} else {
-		res, err = a.p.Resolver.Resolve(wctx, in.cookie, op)
+		res, err = a.p.Resolver.Resolve(wctx, in.cookie.Reveal(), op)
 		if res.Dead {
 			a.dead.add(in.lookupKey)
 		}

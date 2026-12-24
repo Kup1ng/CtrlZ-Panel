@@ -19,6 +19,7 @@ import {AuthCard} from "./AuthCard.tsx";
 import {authApi, type Locale} from "./authApi.ts";
 import {PasswordMeter} from "./PasswordMeter.tsx";
 import {useCompleteSignIn} from "./useCompleteSignIn.ts";
+import {usePersianMessageNote} from "./usePersianMessageNote.ts";
 
 // The last step of registration and of an invite (10.4 step 2, 10.5 step 3): the SMS code, a password
 // that is recommended and not required, the meter, and the call that creates the account. The two pages
@@ -66,6 +67,7 @@ export function RegisterConfirm({
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const persianNote = usePersianMessageNote();
   const {timer: resendTimer, notice: resendNotice, resending} = useResend({
     form,
     busyRef: busy,
@@ -129,6 +131,7 @@ export function RegisterConfirm({
         <OtpField
           name="code"
           label={t("fields.otp.label")}
+          description={persianNote}
           value={code}
           onChange={form.bind("code", setCode).onChange}
           // The code is one of two fields here, so completing it moves on to the password and does not submit.

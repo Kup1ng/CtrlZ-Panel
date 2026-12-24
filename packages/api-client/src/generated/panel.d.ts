@@ -587,7 +587,8 @@ export interface paths {
          * Delete the account (T-314)
          * @description Asks for the phone, the password when the account has one and a code when TOTP is on; any mismatch is `invalid_credentials`, and an
          *     attempt counts once on `reauth_session`. The account ends at once for the user (every session, token and link is revoked and the
-         *     cookie is cleared) and is removed after a day, once the nodes have dropped its records (P5 7.4). `keep_analytics` leaves the
+         *     cookie is cleared). An administrator can bring the account back for 168 hours (`delete_undo_until` of `/me`); after that it
+         *     is erased for good (P5 7.4), and until then its number cannot open a new account. `keep_analytics` leaves the
          *     statistics to their retention. Errors: `invalid_credentials`, `totp_step_reused`, `too_many_attempts`, `account_held`, `server_busy` (the
          *     Argon2 gate was full; no password was checked and the try is given back).
          */
@@ -648,10 +649,10 @@ export interface paths {
         };
         /**
          * The plan and what is used of each limit
-         * @description The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
+         * @description The plan's name and description, and one row for each of the twelve limits in a fixed order: the limit in force, whether it is the account's own
          *     (`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name
-         *     in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.
-         *     `GET /account/limits` stays the cheap read with no counts.
+         *     in `per`. `max_rules_per_request`, `max_publishes_per_hour` and `max_log_rows_per_day` have no `used`. A limit below what is used leaves everything
+         *     in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
          */
         get: operations["getAccountPlan"];
         put?: never;
@@ -765,6 +766,27 @@ export interface paths {
          */
         post: operations["confirmPhoneChange"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/phone/admin-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop the change of your number that an administrator asked for (p7-admin-ops 5.12)
+         * @description No reauthentication: stopping it is the safe direction, and whoever holds a session of the account may. The number stays. Errors: `not_found`
+         *     (no change waits).
+         */
+        delete: operations["cancelAdminPhoneChange"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2524,6 +2546,10 @@ export interface paths {
          *     days the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each
          *     Endpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the
          *     most the plan allows.
+         *
+         *     `log_rows` is about the query log: `max` is how many rows are kept for each node in one day, from the plan (zero keeps no query log), and
+         *     `cuts` lists the newest days, of the last 90, on which some rows were not kept, at most 70 entries: `plan` when that number was reached,
+         *     `disk` when the service was short of storage.
          */
         get: operations["getAnalyticsStatus"];
         put?: never;
@@ -3189,6 +3215,17 @@ export interface components {
                  */
                 reauth_until?: string;
             };
+            /** @description An administrator asked for another number for this account (p7-admin-ops 5.12). Present while it waits; every page shows it with a Cancel. */
+            phone_change?: {
+                new_phone_masked: string;
+                /** Format: date-time */
+                requested_at: string;
+                /**
+                 * Format: date-time
+                 * @description When the number changes unless it is cancelled, on the server's clock.
+                 */
+                apply_after: string;
+            };
             tenant: {
                 /** Format: uuid */
                 id: string;
@@ -3198,6 +3235,11 @@ export interface components {
                 status: "active" | "suspended" | "deleting";
                 home_countries: string[];
                 cleanup: components["schemas"]["CleanupSettings"];
+                /**
+                 * Format: date-time
+                 * @description The last moment an administrator could bring the account back if it were deleted now: 168 hours after this answer, on the server's clock. The delete dialog shows it.
+                 */
+                delete_undo_until: string;
             };
         };
         /**
@@ -3355,10 +3397,12 @@ export interface components {
             max_realtime_sessions: number;
             max_publishes_per_hour: number;
             max_ip_claims: number;
+            /** @description Query log rows kept for each node in one UTC day. */
+            max_log_rows_per_day: number;
         };
         PlanLimit: {
             /** @enum {string} */
-            key: "max_profiles" | "max_endpoints" | "max_clients_per_endpoint" | "max_authorized_ips" | "max_api_tokens" | "max_rules_per_request" | "max_rules_per_profile" | "max_wildcards_per_profile" | "max_realtime_sessions" | "max_publishes_per_hour" | "max_ip_claims";
+            key: "max_profiles" | "max_endpoints" | "max_clients_per_endpoint" | "max_authorized_ips" | "max_api_tokens" | "max_rules_per_request" | "max_rules_per_profile" | "max_wildcards_per_profile" | "max_realtime_sessions" | "max_publishes_per_hour" | "max_ip_claims" | "max_log_rows_per_day";
             limit: number;
             custom: boolean;
             used?: number;
@@ -3523,6 +3567,19 @@ export interface components {
                 used: number;
                 max: number;
             };
+            /** @description The most query log rows kept for each node in one day, and the newest days, of the last 90, on which some rows were not kept (at most 70 entries). */
+            log_rows?: {
+                max: number;
+                cuts: {
+                    /**
+                     * Format: int64
+                     * @description The Unix time the UTC day begins.
+                     */
+                    day: number;
+                    /** @enum {string} */
+                    reason: "plan" | "disk";
+                }[];
+            };
             /** @description A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed. */
             maintenance?: {
                 text: string;
@@ -3549,7 +3606,7 @@ export interface components {
             to: number;
             /** Format: double */
             share: number;
-            reasons: ("retention" | "cleared" | "raw_only" | "level" | "shed" | "lost" | "delayed")[];
+            reasons: ("retention" | "cleared" | "raw_only" | "level" | "shed" | "lost" | "delayed" | "capped" | "disk_low")[];
         };
         AnalyticsCounts: {
             /** Format: int64 */
@@ -5856,6 +5913,25 @@ export interface operations {
         };
         responses: {
             /** @description The number changed. New cookies are set and the other sessions ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelAdminPhoneChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. The number stays. */
             204: {
                 headers: {
                     [name: string]: unknown;

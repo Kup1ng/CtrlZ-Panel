@@ -14,8 +14,10 @@
 //      which writes the first admin's one-time password to a file and prints only the path.
 //   2. Over HTTPS at https://admin.localhost: login with that password, change it, enrol TOTP.
 //   3. Waits for the next TOTP step (a spent step is refused), then opens the fresh window.
-//   4. Sets the SMS gateway to `noop`, registration to open, and Passkey to panel.localhost.
-//   5. Creates one tenant user, then logs in as it at https://panel.localhost and sets its own
+//   4. Sets the SMS gateway to `noop`, registration to open, Passkey to panel.localhost, and the DNS zone.
+//   5. Gives the stack the location fixture (deploy/compose/dev-locations.sql) and an advertised address for each of its two nodes, so
+//      the Resolvers values, share links and Redirect pickers have a pair and places to show. No node runs: nothing answers DNS.
+//   6. Creates one tenant user, then logs in as it at https://panel.localhost and sets its own
 //      password, so `session.stack.spec.ts` has a user that logs in with a phone and a password.
 //
 // Every value is generated per run and written to <dir>/seed.json (mode 0600). Nothing secret is
@@ -34,6 +36,17 @@ const composeDir = resolve(here, "../deploy/compose");
 // The project name of the override files. It is never `ctrlz`, which the auth review's CI owns.
 export const PROJECT = "ctrlz-e2e";
 export const COMPOSE_FILES = ["docker-compose.yml", "e2e.yml", "e2e-stack.yml"];
+
+// The zone of the stack. `.test` resolves nowhere (RFC 6761), and the values built from it are only read on the screen.
+export const DNS_ZONE = "dns.ctrlz.test";
+/**
+ * The advertised DNS address of each node of the fixture, primary first. Documentation addresses (RFC 5737): no packet is sent to them.
+ * packages/ui/src/testing/stack.ts holds the same two for the specs.
+ */
+export const NODE_ADDRESSES = [
+  ["00000000-0000-7000-8000-00000000d001", "192.0.2.1"],
+  ["00000000-0000-7000-8000-00000000d002", "192.0.2.2"],
+];
 
 const ADMIN_USERNAME = "e2e-admin";
 const ADMIN_URL = "https://admin.localhost";
@@ -91,9 +104,9 @@ export const generatePhone = () => `0912${String(randomInt(0, 10_000_000)).padSt
 
 /**
  * The keys of internal/sms/templates.go with the parameter names the noop gateway is given. An invite is never texted (D67), so there is no `invite` key: the admin
- * API answers 404 for it. account_exists and the notices carry no value, so they map no parameter name. The two notices of an administrator's act (notice_admin_reset
- * and notice_admin_delete) are here because the stack specs of the P7 pages delete and reset accounts, and the router retries for ever a text whose template has no
- * mapping.
+ * API answers 404 for it. account_exists and the notices carry no value, so they map no parameter name. The notices are all here, those of an
+ * administrator's acts (notice_admin_reset, notice_admin_delete, notice_phone_change) and notice_credential too, because the stack specs delete and reset accounts and
+ * change passwords and authenticators, and the router retries for ever a text whose template has no mapping.
  */
 export const SMS_TEMPLATES = [
   ["otp", ["code"]],
@@ -102,8 +115,10 @@ export const SMS_TEMPLATES = [
   ["account_exists", []],
   ["notice_passkey", []],
   ["notice_recovery", []],
+  ["notice_credential", []],
   ["notice_admin_reset", []],
   ["notice_admin_delete", []],
+  ["notice_phone_change", []],
 ];
 
 /** The argument vector of one `docker compose` call: the project, the env file of the stack, the files, then `args`. */
@@ -174,6 +189,23 @@ function bootstrapAdmin(dir, envFile) {
   rmSync(join(drop, "otp"), {force: true});
   if (!m) throw new Error("the bootstrap file holds no one-time password");
   return m[1];
+}
+
+/** The fixture file as it is, then one address per node: the file is also what the Go test of the fixture applies, which wants no address. */
+export function fixtureSql(base) {
+  const addresses = NODE_ADDRESSES.map(([id, ip]) => `UPDATE ctrlz.nodes SET dns_advertised_ip = '${ip}' WHERE id = '${id}';`);
+  return `${base.trimEnd()}\n\n${addresses.join("\n")}\n`;
+}
+
+/** psql as the stack's superuser over the container's socket, reading its statements from standard input. */
+export function fixtureArgs({envFile} = {}) {
+  return composeArgs(["exec", "-T", "postgres", "gosu", "postgres", "psql", "-U", "postgres", "-d", "ctrlz", "--no-psqlrc", "-X", "-q", "-v", "ON_ERROR_STOP=1"], {envFile});
+}
+
+function applyFixture(envFile) {
+  const input = fixtureSql(readFileSync(join(composeDir, "dev-locations.sql"), "utf8"));
+  const run = spawnSync("docker", fixtureArgs({envFile}), {encoding: "utf8", input});
+  if (run.status !== 0) throw new Error(`location fixture: ${describeRun(run)}`);
 }
 
 /** Caddy's local CA, read from its volume so HTTPS can be verified instead of switched off. */
@@ -280,12 +312,20 @@ async function seed(out, envFile) {
     const setup = await expectStatus("totp setup", await admin.call("POST", "/me/totp/setup", {}), 200);
     const secret = setup.json.secret;
     await expectStatus("totp confirm", await admin.call("POST", "/me/totp/confirm", {code: totp(secret)}), 204);
-    const confirmedStep = stepOf();
-
-    // A spent step is refused (AUTH 5), so the fresh window needs the next one.
-    while (stepOf() <= confirmedStep) await sleep(500);
-    const windowStep = stepOf();
-    await expectStatus("totp fresh", await admin.call("POST", "/auth/totp/fresh", {code: totp(secret)}), 200);
+    // A spent step is refused (AUTH 5), so every later proof waits for a step after the last one used.
+    let spent = stepOf();
+    const nextCode = async () => {
+      while (stepOf() <= spent) await sleep(500);
+      spent = stepOf();
+      return totp(secret);
+    };
+    // A D88 step-up operation answers 403 step_up_required without a single-use token made for exactly this request.
+    const stepUp = async (label, method, path) => {
+      const proof = await expectStatus(`${label} step-up`, await admin.call("POST", "/auth/totp/fresh", {code: await nextCode(), for: {method, path}}), 201);
+      if (typeof proof.json?.token !== "string") throw new Error(`${label} step-up: no token in the answer`);
+      return {"X-Ctrlz-Step-Up": proof.json.token};
+    };
+    await expectStatus("totp fresh", await admin.call("POST", "/auth/totp/fresh", {code: await nextCode()}), 200);
 
     // An empty body is a validation_failed (body/empty), and the noop row exists only once a PUT has created it: the price is the one
     // field it can take (it has no credentials), so the seed sends a zero price (found by the first run, merge item step 10f).
@@ -301,20 +341,13 @@ async function seed(out, envFile) {
     }
     await expectStatus("sms routing", await admin.call("PUT", "/sms/routing", {primary: "noop"}), 200);
     await expectStatus("registration", await admin.call("PUT", "/settings/registration", {mode: "open"}), 200);
-    // PUT /settings/webauthn is a D88 step-up operation: the pipeline answers 403 step_up_required without a single-use token made for
-    // exactly this request. The proof spends a TOTP step like the window call above did, so it waits for the next one.
-    while (stepOf() <= windowStep) await sleep(500);
-    const proof = await expectStatus(
-      "webauthn step-up",
-      await admin.call("POST", "/auth/totp/fresh", {code: totp(secret), for: {method: "PUT", path: "/settings/webauthn"}}),
-      201,
-    );
-    if (typeof proof.json?.token !== "string") throw new Error("webauthn step-up: no token in the answer");
-    await expectStatus(
-      "webauthn",
-      await admin.call("PUT", "/settings/webauthn", {rp_id: "panel.localhost", enabled: true}, {"X-Ctrlz-Step-Up": proof.json.token}),
-      200,
-    );
+    const webauthn = await stepUp("webauthn", "PUT", "/settings/webauthn");
+    await expectStatus("webauthn", await admin.call("PUT", "/settings/webauthn", {rp_id: "panel.localhost", enabled: true}, webauthn), 200);
+    // The zone before the user: the job that tells accounts of a changed zone runs later and has nobody of the specs' to surprise. The
+    // first zone starts no transition, and the panel host is left as Compose gave it.
+    const domain = await stepUp("domain", "PUT", "/settings/domain");
+    await expectStatus("domain", await admin.call("PUT", "/settings/domain", {dns_zone: DNS_ZONE}, domain), 200);
+    applyFixture(envFile);
 
     const phone = generatePhone();
     // The locale is en: a signed-in user whose saved language differs from the URL is sent to their own language (spec 5), and the stack specs

@@ -56,6 +56,20 @@ describe("defineE2eConfig", () => {
     expect(lab.workers).toBe(1);
     expect(lab.projects?.map((p) => p.name)).toEqual(["lab"]);
   });
+  // The split of the GitHub run proves its case set from these files (scripts/ci-web-parts.mjs): without the reporter a part
+  // would have nothing to show, and with it always on, every run would write a file nobody asked for.
+  it("adds the part reporter only when E2E_PART_REPORT names its file", () => {
+    // `reporter` may also be one name as a string, which a cast does not turn into a list.
+    const list = (app: "panel" | "admin", env: Readonly<Record<string, string | undefined>>) => {
+      const {reporter} = defineE2eConfig(app, env);
+      return Array.isArray(reporter) ? reporter : [];
+    };
+    const reporters = (env: Readonly<Record<string, string | undefined>>) => list("panel", env).map(([name]) => name.split(/[\\/]/).pop());
+    expect(reporters({})).toEqual(["list", "axeReporter.ts"]);
+    expect(reporters({E2E_PART_REPORT: ""})).toEqual(["list", "axeReporter.ts"]);
+    expect(reporters({E2E_PART_REPORT: "out.json"})).toEqual(["list", "axeReporter.ts", "partReporter.ts"]);
+    expect(list("admin", {E2E_PART_REPORT: "out.json"})[2]?.[1]).toEqual({outputFile: "out.json"});
+  });
   it("never retries: a pass on the second try would hide a race", () => {
     expect(defineE2eConfig("panel", {}).retries).toBe(0);
   });

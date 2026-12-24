@@ -301,6 +301,12 @@
    }
   },
   "upgrade.json": {
+   "analytics_finished": {
+    "k": "bool"
+   },
+   "analytics_started": {
+    "k": "bool"
+   },
    "archive_sha256": {
     "k": "string"
    },

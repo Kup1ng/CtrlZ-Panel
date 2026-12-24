@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/netip"
 	"strings"
@@ -412,6 +414,10 @@ type ShareView struct {
 	ExpiresAt  time.Time
 }
 
+// LogValue keeps the view's token out of a slog JSON handler. A format verb reaches ResolverView's own Format, but that handler
+// marshals the whole struct, and a ResolverView encodes with its token.
+func (ShareView) LogValue() slog.Value { return slog.StringValue("endpoints.ShareView{redacted}") }
+
 // OpenShare spends one use of a share link and shows it (POST /public/share).
 func (e *Env) OpenShare(ctx context.Context, st *store.Store, opts store.TxOpts, id uuid.UUID, value string) (out ShareView, dead bool, err error) {
 	now := e.now()
@@ -540,9 +546,16 @@ func (e *Env) OpenShareApple(ctx context.Context, st *store.Store, opts store.Tx
 
 // Profile is a built Apple profile.
 type Profile struct {
+	// Data holds the DoH URL in a DoH profile, so a Profile formats and logs as one fixed word.
 	Data     []byte
 	FileName string
 }
+
+// Format keeps the profile's bytes out of every verb.
+func (Profile) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("endpoints.Profile{redacted}")) }
+
+// LogValue is Format for slog.
+func (Profile) LogValue() slog.Value { return slog.StringValue("endpoints.Profile{redacted}") }
 
 // DownloadApple spends one use of a download link and builds the profile from its stored params and the Endpoint's current view
 // (GET /public/apple-profile/{token}, 7.3). It writes the four columns of the Endpoint (generated_at, pair_version, resolver_id and the root the profile embeds) that tell a profile is stale, a recorded
@@ -614,7 +627,7 @@ func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxO
 		}
 		res, err := mobileconfig.Build(mobileconfig.Input{
 			EndpointID: strings.ToLower(row.ID.String()), Name: row.Name, Params: params, Trust: trust, Now: now,
-			Resolver: mobileconfig.Resolver{Host: v.Host, DoHURL: v.DoHURL, Primary: v.Legacy.DNS1, Fallback: v.Legacy.DNS2},
+			Resolver: mobileconfig.Resolver{Host: v.Host, DoHURL: secret.New(v.DoHURL), Primary: v.Legacy.DNS1, Fallback: v.Legacy.DNS2},
 		})
 		if err != nil {
 			if errors.Is(err, mobileconfig.ErrDisabled) {

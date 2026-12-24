@@ -23,6 +23,7 @@ import {reauthApi, type ReauthOtpIssued, type ReauthProof} from "./reauthApi.ts"
 import {canReauthWithPasskey, reauthKind} from "./reauthKind.ts";
 import {SecondFactorField, type SecondFactorMode} from "./SecondFactorInput.tsx";
 import {useAuthConfig} from "./useAuthConfig.ts";
+import {usePersianMessageNote} from "./usePersianMessageNote.ts";
 
 // Spec 12.1 (T-307): proving the current factors again, in the row that needs it (and, wrapped by
 // ReauthDialog, in a dialog when a call answers 403 `reauth_required`). The fields follow what the
@@ -61,6 +62,8 @@ export type ReauthPanelProps = {
 export function ReauthPanel({me, onDone, onCancel, submitLabel, stepUpFor, onDirty}: ReauthPanelProps) {
   const t = useTranslations("account");
   const a = useTranslations("auth");
+  const c = useTranslations("common");
+  const persianNote = usePersianMessageNote();
   const kind = reauthKind(me);
   const askPassword = kind === "password" || kind === "password_totp";
   const askCode = kind === "password_totp" || kind === "totp";
@@ -200,6 +203,32 @@ export function ReauthPanel({me, onDone, onCancel, submitLabel, stepUpFor, onDir
   const sendStage = kind === "otp" && !otp;
   const label = sendStage ? t("reauth.send") : (submitLabel ?? t("reauth.submit"));
 
+  // An account with no password and no authenticator proves itself by a text message, and with none to send "Send code" can only fail.
+  // A passkey is then the one way, and without one the panel says whom to ask (p1-auth 12.5).
+  if (sendStage && config.status === "ready" && !config.smsAvailable) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-muted text-sm" data-testid="reauth-no-sms">
+          {passkey ? t("reauth.noSmsPasskey") : t("reauth.noSms")}
+        </p>
+        <FormError error={form.formError} />
+        <OfflineNotice />
+        <div className="flex flex-wrap justify-end gap-2">
+          {onCancel ? (
+            <Button variant="tertiary" isDisabled={pending} onPress={onCancel}>
+              {c("cancel")}
+            </Button>
+          ) : null}
+          {passkey ? (
+            <Button isPending={pending} isDisabled={form.blocked} onPress={() => void tryPasskey()}>
+              {t("reauth.passkey")}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <AuthForm form={form} onSubmit={() => void submit()}>
       <p className="text-muted text-sm">
@@ -239,7 +268,12 @@ export function ReauthPanel({me, onDone, onCancel, submitLabel, stepUpFor, onDir
         <OtpField
           name="otp_code"
           label={a("fields.otp.label")}
-          description={t.rich("reauth.otpSent", {phone: me.user.phone_masked, tech: (chunks) => <Tech>{chunks}</Tech>})}
+          description={
+            <>
+              {t.rich("reauth.otpSent", {phone: me.user.phone_masked, tech: (chunks) => <Tech>{chunks}</Tech>})}
+              {persianNote ? ` ${persianNote}` : null}
+            </>
+          }
           value={otpCode}
           onChange={form.bind("otp_code", setOtpCode).onChange}
           onComplete={(code) => void submit(code)}

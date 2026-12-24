@@ -79,10 +79,14 @@ if [ "${CTRLZ_NEW_KEK_ROOT:-}" = 1 ]; then derive_flags="--new-root"; fi
 # file: which root a file belongs to is the derive's proof (above), and this is only the
 # bookkeeping of a run that failed.
 entries_before=$(ls -A "$dir" 2>/dev/null | wc -l | tr -d ' ')
+# On a rootless daemon the daemon's user is the container's root, and any other uid is a subordinate one that cannot write
+# this user's 0700 directory (the GitHub webstack jobs run Docker so, p1-frontend 16.3).
+run_as="$(id -u):$(id -g)"
+if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootless'; then run_as=0:0; fi
 rc=0
 # shellcheck disable=SC2086 # the flag list is empty or one fixed word
 MSYS_NO_PATHCONV=1 docker run --pull never --rm --network none --read-only --cap-drop ALL \
-  --user "$(id -u):$(id -g)" -v "$mount:/secrets" "$image" keys derive $derive_flags >/dev/null || rc=$?
+  --user "$run_as" -v "$mount:/secrets" "$image" keys derive $derive_flags >/dev/null || rc=$?
 if [ "$rc" -ne 0 ]; then
   # A root made in this run is kept only if the derive wrote files with it, since only then do
   # files belong to it and the next run proves them again. A refusal (exit 3: the files are not

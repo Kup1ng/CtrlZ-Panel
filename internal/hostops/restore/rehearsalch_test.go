@@ -215,7 +215,7 @@ func TestSweepRehearsalWipesTheClickHousePasswords(t *testing.T) {
 	}
 	var held [][]byte
 	for _, b := range h.chpw {
-		held = append(held, b)
+		held = append(held, b.Reveal())
 	}
 	if err := h.SweepRehearsal(context.Background()); err != nil {
 		t.Fatal(err)

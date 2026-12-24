@@ -23,12 +23,12 @@ import (
 // row policy and the structural check of 11.2 A4 rely on.
 const AnalyticsVersionTable = "ctrlz_meta.schema_migrations"
 
-// AnalyticsConfig says how to reach ClickHouse. The password arrives as a plain string only at the driver
+// AnalyticsConfig says how to reach ClickHouse. The password is revealed only at the driver
 // boundary, like Config does for Postgres.
 type AnalyticsConfig struct {
 	Addr     string // host:port of the native protocol
 	User     string // must be ctrlz_migrator
-	Password string
+	Password secret.String
 	// TLS is nil inside the Compose network, whose `backend` network has no route out.
 	TLS *tls.Config
 }
@@ -38,7 +38,7 @@ type AnalyticsConfig struct {
 func OpenAnalytics(cfg AnalyticsConfig) *sql.DB {
 	db := clickhouse.OpenDB(&clickhouse.Options{
 		Addr: []string{cfg.Addr},
-		Auth: clickhouse.Auth{Database: "default", Username: cfg.User, Password: cfg.Password},
+		Auth: clickhouse.Auth{Database: "default", Username: cfg.User, Password: cfg.Password.Reveal()},
 		TLS:  cfg.TLS,
 		Settings: clickhouse.Settings{
 			// A DDL statement on a big table can take a while; the server's own default is 0 for the
@@ -164,7 +164,7 @@ func RunAnalytics(ctx context.Context, addr, user, passwordFile string, wait tim
 	if err != nil {
 		return errors.New("migrate-analytics: the password file cannot be read")
 	}
-	db := OpenAnalytics(AnalyticsConfig{Addr: addr, User: user, Password: pw.Reveal()})
+	db := OpenAnalytics(AnalyticsConfig{Addr: addr, User: user, Password: pw})
 	defer func() { _ = db.Close() }()
 	if err := WaitAnalyticsReady(ctx, db, wait); err != nil {
 		return errors.New("migrate-analytics: ClickHouse did not answer in time")

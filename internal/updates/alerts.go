@@ -9,15 +9,15 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
-// The alert kinds this package raises (p6-ops 6.6). The other worker kinds of that table belong to the issuer, the trust judge and the host
-// firewall; migration 0117's worker_alert_close takes all fourteen.
+// The alert kinds of an update class (p6-ops 6.6). The two of the root of trust are trustjudge.go's. The other worker kinds of that table belong
+// to the issuer and the host firewall; migration 0117's worker_alert_close takes all fourteen.
 const (
 	AlertFailed    = "update_failed"
 	AlertStale     = "update_stale"
 	AlertAvailable = "update_available"
 )
 
-// Severities of the three kinds.
+// Severities of the alerts of this package.
 const (
 	sevWarning  = "warning"
 	sevCritical = "critical"

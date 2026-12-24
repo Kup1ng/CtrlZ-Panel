@@ -54,7 +54,9 @@ func TestRollbackAfterAbandonOfAnUnmigratedRunOnlyMovesTheLink(t *testing.T) {
 
 // C3-R4-3: an open run that died inside its migrate (the migrate started, did not end). The rollback command leaves the migrate of the failed
 // release out, as the automatic rollback does; that migrate may be the step that failed or hung.
-// Mutation: deciding NoLeadMigrate from touchedSchema makes the command run `migrate` of 26.12.0, which fails here, and exit 1.
+// It runs that release's migrate-analytics alone, because the kill may have left a ClickHouse view dropped.
+// Mutation: deciding NoLeadMigrate from touchedSchema makes the command run `migrate` of 26.12.0, which fails here, and exit 1; a rollback
+// state that does not carry MigrateStarted makes no retry.
 func TestRollbackOfARunKilledInsideItsMigrateSkipsThatMigrate(t *testing.T) {
 	k := killedAt(t, "script migrate")
 	if st := k.state0(); !st.MigrateStarted || st.Migrated {
@@ -66,6 +68,13 @@ func TestRollbackOfARunKilledInsideItsMigrateSkipsThatMigrate(t *testing.T) {
 	}
 	if !k.state0().NoLeadMigrate {
 		t.Error("the rollback state does not record that the lead migrate was left out")
+	}
+	if n := k.count("script migrate-analytics 26.12.0@"); n != 1 {
+		t.Errorf("the cut ClickHouse migration was retried %d times, want once:\n%s", n, strings.Join(k.log, "\n"))
+	}
+	// The rollback command's own state says the cut migration was finished (J46-host2-1).
+	if cut := k.state0().CutMigration(); cut != "" {
+		t.Errorf("after the retry upgrade.json still names %s as cut", cut)
 	}
 }
 

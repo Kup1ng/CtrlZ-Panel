@@ -534,7 +534,9 @@ func TestAdminSMSSettings(t *testing.T) {
 		// Separate admin requests in production; one transaction here for brevity.
 		g.ForgetLocks()
 		tpls, err := g.SMSTemplates()
-		if err != nil || len(tpls) != 16 { // the ten of 0011 less the two invite rows, plus the four of the notices (0062) and the four of the admin notices (0139)
+		// The ten of 0011 less the two invite rows, plus the four of the notices (0062), the four of the admin notices (0139), the
+		// two of a change of number (0212) and the two of a changed password or authenticator (0213).
+		if err != nil || len(tpls) != 20 {
 			t.Fatalf("templates: %d %v", len(tpls), err)
 		}
 		if ok, _ := g.SMSTemplateSet("otp", "en", "Code {code}"); !ok {

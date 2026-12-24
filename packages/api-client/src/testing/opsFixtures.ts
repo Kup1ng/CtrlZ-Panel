@@ -147,6 +147,9 @@ export const accountFixture = (ca: AcmeAccountView["ca"], state: AcmeAccountView
   ...over,
 });
 
+/** The two records of a web host as the server writes them: the value alone, with no host name in front. */
+const caaRecords = (): string[] => ['CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.example.org/acme/acct/1"', 'CAA 0 issuewild ";"'];
+
 export function acmeSettingsFixture(over: Partial<AcmeSettings> = {}, now = Date.now()): AcmeSettings {
   return {
     enabled: true,
@@ -158,15 +161,25 @@ export function acmeSettingsFixture(over: Partial<AcmeSettings> = {}, now = Date
       {
         kind: "panel",
         host: "panel.example.ir",
-        also_hosts: ["verify.example.ir"],
-        caa: ['panel.example.ir. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.example.org/acme/acct/1"', 'panel.example.ir. CAA 0 issuewild ";"'],
+        caa: caaRecords(),
         caa_seen_at: iso(now, -2 * HOUR),
         cname: {name: "_acme-challenge.panel.example.ir", target: "_acme-challenge.dns.example.ir"},
+        cname_seen_at: iso(now, -HOUR),
+        checked_at: iso(now, -3 * MINUTE),
+      },
+      {
+        kind: "claim",
+        host: "verify.example.ir",
+        caa: caaRecords(),
+        caa_seen_at: iso(now, -2 * HOUR),
+        cname: {name: "_acme-challenge.verify.example.ir", target: "_acme-challenge.dns.example.ir"},
+        checked_at: iso(now, -3 * MINUTE),
       },
       {
         kind: "admin",
         host: "admin.example.ir",
-        caa: ['admin.example.ir. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.example.org/acme/acct/1"', 'admin.example.ir. CAA 0 issuewild ";"'],
+        caa: caaRecords(),
+        checked_at: iso(now, -3 * MINUTE),
       },
     ],
     ...over,

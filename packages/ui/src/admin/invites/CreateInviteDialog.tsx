@@ -29,14 +29,15 @@ import {createButton, keepFocus} from "../shared/restoreFocus.ts";
 // Spec 13.2, T-330, D67. `POST /invites {phone, locale, ttl_hours}` answers `{id, link}`. The form is bound to
 // `?dialog=createInvite`; the link comes back once, so it is shown in a state-only panel after the parameter has left the
 // address (see dialogUrl.ts), and the mutation is reset. An invite is never sent by SMS: the admin copies the link and gives
-// it to the person any way they like, so this dialog works while every gateway is down.
+// it to the person any way they like, so this dialog works while every gateway is down. It is not the same when there is no
+// gateway at all (`blocked`): the person could never finish the invite, so the address alone does not open the dialog.
 
-export function CreateInviteDialog({dialog}: {dialog: UrlDialog}) {
+export function CreateInviteDialog({dialog, blocked}: {dialog: UrlDialog; blocked: boolean}) {
   const t = useTranslations("admin");
-  const open = dialog.value === "createInvite";
   const [result, setResult] = useState<{link: string} | null>(null);
   // The POST is in flight: its answer carries a link that cannot be shown again, so the dialog stays (gate-r32-6).
   const [busy, setBusy] = useState(false);
+  const open = dialog.value === "createInvite" && (!blocked || busy);
   const [dirty, setDirty] = useState(false);
 
   return (

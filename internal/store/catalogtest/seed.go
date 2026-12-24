@@ -3,12 +3,14 @@ package catalogtest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"text/template"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // globalSeed creates the global rows that tenant rows point at. It runs once.
@@ -103,6 +105,9 @@ INSERT INTO ctrlz.account_erasures (tenant_id, requested_at, requested_by, keep_
   VALUES ('{{.Tenant}}', now() - interval '60 days', 'user', false, now() - interval '59 days');
 -- A number to settle after a restore. Every seeded tenant is therefore "unsettled": a test that moves one to active deletes this row first.
 INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('{{.Tenant}}', '{{.User}}', '+98913200000{{.Index}}');
+-- A change of number an administrator asked for, made two months ago (P8, 5.12): a row to count, and never a change that waits.
+INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after, ended_at, outcome)
+  VALUES ('{{.Tenant}}', '00000000-0000-7000-8000-0000000{{.Index}}0d01', '{{.User}}', '+98913300000{{.Index}}', now() - interval '65 days', now() - interval '60 days', now() - interval '60 days', 'applied');
 
 INSERT INTO ctrlz.profiles (tenant_id, id, name, locked_by) VALUES ('{{.Tenant}}', '{{.Profile}}', 'one', '{{.User}}');
 INSERT INTO ctrlz.profiles (tenant_id, id, name) VALUES ('{{.Tenant}}', '{{.Profile2}}', 'two');
@@ -141,6 +146,8 @@ INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname) V
 INSERT INTO ctrlz.filter_preview_jobs (tenant_id, profile_id, filter_id, window_days) VALUES ('{{.Tenant}}', '{{.Profile}}', 'ads-trackers', 7);
 INSERT INTO ctrlz.batch_jobs (tenant_id, kind, profile_id) VALUES ('{{.Tenant}}', 'import', '{{.Profile}}');
 INSERT INTO ctrlz.analytics_read_floors (tenant_id, endpoint_id) VALUES ('{{.Tenant}}', '{{.Endpoint}}');
+-- A day the hub cut, older than the 90 days a mark is kept: the hub may remove it, so its DELETE is shown to reach a row.
+INSERT INTO ctrlz.analytics_log_cuts (tenant_id, day, reason) VALUES ('{{.Tenant}}', CURRENT_DATE - 91, 'plan');
 INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason) VALUES ('{{.Tenant}}', '{{.Endpoint}}', 'all', now(), 'clear');
 INSERT INTO ctrlz.domain_tests (tenant_id, endpoint_id, qname, qtype) VALUES ('{{.Tenant}}', '{{.Endpoint}}', 'example.test', 1);
 INSERT INTO ctrlz.filter_preview_results (tenant_id, job_id, result)
@@ -182,6 +189,16 @@ func SeedGlobal(ctx context.Context, conn *pgx.Conn) error {
 // service role are blocked from writing without a tenant, and that is the
 // point of the schema.
 func SeedTenant(ctx context.Context, conn *pgx.Conn, ids SeedIDs) error {
+	return seedTenant(ctx, conn, ids, false)
+}
+
+// SeedTenantOnOlderSchema is SeedTenant for a database migrated only up to an earlier release, as a restore under `--release` leaves it
+// (p7-admin-ops 9.6): a row of a table or a column that the schema does not have yet is left out, and everything else is seeded.
+func SeedTenantOnOlderSchema(ctx context.Context, conn *pgx.Conn, ids SeedIDs) error {
+	return seedTenant(ctx, conn, ids, true)
+}
+
+func seedTenant(ctx context.Context, conn *pgx.Conn, ids SeedIDs, older bool) error {
 	var b bytes.Buffer
 	if err := tenantSeedTmpl.Execute(&b, ids); err != nil {
 		return err
@@ -194,6 +211,11 @@ func SeedTenant(ctx context.Context, conn *pgx.Conn, ids SeedIDs) error {
 			continue
 		}
 		if _, err := conn.Exec(ctx, stmt); err != nil {
+			// undefined_table and undefined_column: the object came with a later migration.
+			var pg *pgconn.PgError
+			if older && errors.As(err, &pg) && (pg.Code == "42P01" || pg.Code == "42703") {
+				continue
+			}
 			first := stmt
 			if len(first) > 80 {
 				first = first[:80]

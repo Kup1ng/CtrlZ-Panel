@@ -71,7 +71,10 @@ func (d StoreDirectory) Access(ctx context.Context, tenant uuid.UUID) (Access, e
 	a := Access{
 		RawDays: row.RawDays, AggMonths: row.AggMonths, HomeCountries: row.HomeCountries,
 		Endpoints: map[uuid.UUID]FloorTimes{}, Levels: row.EndpointLevels, Gaps: row.Gaps, OwnGaps: row.OwnGaps, IngestState: row.IngestState, IngestSilent: row.IngestSilent,
-		NewestTS: row.NewestTS, MaxRealtime: row.MaxRealtime,
+		NewestTS: row.NewestTS, MaxRealtime: row.MaxRealtime, LogRowsPerDay: row.LogRowsPerDay,
+	}
+	for _, c := range row.LogCuts {
+		a.LogCuts = append(a.LogCuts, LogCut{Day: c.Day, Reason: c.Reason})
 	}
 	for _, f := range row.Floors {
 		ft := a.Tenant

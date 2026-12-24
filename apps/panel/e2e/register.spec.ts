@@ -50,7 +50,7 @@ for (const {lang, dir} of LANGS) {
     test("sms_available = false blocks registration with a notice, since it cannot complete", async ({page, context}) => {
       await openAnonymous(context, {}, {...OPEN, sms_available: false});
       await page.goto(`/${lang}/register`);
-      await expect(page.getByText(T("register.smsDown"))).toBeVisible();
+      await expect(page.getByText(T("register.noSms"))).toBeVisible();
       await expect(page.locator("form")).toHaveCount(0);
     });
 

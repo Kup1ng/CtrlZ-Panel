@@ -2,7 +2,7 @@
 
 import {ApiError, hasCode} from "@ctrlz/api-client/errors.ts";
 import {isWebAuthnSupported} from "@ctrlz/api-client/webauthn.ts";
-import {Alert, Button, Link, Skeleton, Tabs} from "@heroui/react";
+import {Button, Link, Skeleton, Tabs} from "@heroui/react";
 import {useLocale, useTranslations} from "next-intl";
 import {useSearchParams} from "next/navigation";
 import {Fragment, useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
@@ -130,7 +130,7 @@ export function LoginFlow() {
   else if (awaitingConfig) view = <ConfigSkeleton />;
   else if (step === "otp-code") view = <OtpCodeStep {...props} smsAvailable={config.smsAvailable} />;
   else if (step === "2fa") view = <TwoFactorStep {...props} />;
-  else if (step === "passkey") view = <PasskeyStep {...props} smsUsable={smsUsable} />;
+  else if (step === "passkey") view = <PasskeyStep {...props} />;
   else view = <SignInStep {...props} step={step} config={config} />;
 
   return <Fragment key={epoch}>{view}</Fragment>;
@@ -179,15 +179,6 @@ function SignInStep({state, dispatch, applyResult, onError, step, config}: Login
 
   return (
     <AuthCard title={t("login.title")} description={t("login.subtitle")}>
-      {config.status === "ready" && !config.smsAvailable ? (
-        <Alert status="warning">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{t("login.smsDown")}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      ) : null}
-
       {/* What the step we came back to still has to say: an expired code, a ticket that ended. */}
       {/* Always in the page, so the live region is there before the notice is put in it (FormError). */}
       <FormError error={state.notice} />
@@ -242,19 +233,18 @@ function SignInStep({state, dispatch, applyResult, onError, step, config}: Login
       ) : null}
 
       <div className="flex flex-col items-center gap-2 text-sm">
-        {/* Forgot Password needs a text message, so without one the link is hidden (10.6). */}
+        {/* Always here: with no SMS the page it opens says whom to ask, which is more than no link at all (p1-auth 12.5). */}
         {/* Off while a call runs, like the tabs: a visitor who left by a link would be pulled back by the answer (wp8-r7-3). */}
-        {smsUsable ? (
-          <Link href={href("/forgot-password")} isDisabled={busy}>
-            {t("login.forgot")}
-          </Link>
-        ) : null}
-        {mode === "open" ? (
+        <Link href={href("/forgot-password")} isDisabled={busy}>
+          {t("login.forgot")}
+        </Link>
+        {/* Sign-up and an invite are both finished with a text message, so without one neither is offered. */}
+        {mode === "open" && smsUsable ? (
           <Link href={href("/register")} isDisabled={busy}>
             {t("login.register")}
           </Link>
         ) : null}
-        {mode === "invite" ? (
+        {mode === "invite" && smsUsable ? (
           <Link href={href("/invite")} isDisabled={busy}>
             {t("login.invite")}
           </Link>

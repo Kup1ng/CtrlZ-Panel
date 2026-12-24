@@ -18,16 +18,24 @@ const (
 	// The two security notices of question 19 (spec 12.3): no value, one billed part each.
 	TemplateNoticePasskey  = "notice_passkey"
 	TemplateNoticeRecovery = "notice_recovery"
+	// A password changed, or the authenticator turned on or off, by the account itself (D167 item 7, spec 12.4). One template
+	// serves the three kinds, because each template is a registration with the provider; the panel says which it was. No
+	// value, one billed part.
+	TemplateNoticeCredential = "notice_credential"
 	// The two notices of an administrator's act on an account (P7 3 item 19, spec 5.3 and 5.5): a reset of the password, the second factor
-	// or the passkeys shares the first, and an erasure begun by the administrator has the second. No value, one billed part each.
+	// or the passkeys shares the first, and so does a deletion taken back (5.11), so its words name no particular change; an erasure
+	// begun by the administrator has the second. No value, one billed part each.
 	TemplateNoticeAdminReset  = "notice_admin_reset"
 	TemplateNoticeAdminDelete = "notice_admin_delete"
+	// An administrator asked for another number (p7-admin-ops 5.12). It goes to the present number, the one the person may still hold, so
+	// that they can cancel. No value, one billed part.
+	TemplateNoticePhoneChange = "notice_phone_change"
 )
 
 // Templates lists the keys, in the order the SMS page shows them.
 func Templates() []string {
 	return []string{TemplateOTP, TemplateOTPReset, TemplateOTPPhone, TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery,
-		TemplateNoticeAdminReset, TemplateNoticeAdminDelete}
+		TemplateNoticeCredential, TemplateNoticeAdminReset, TemplateNoticeAdminDelete, TemplateNoticePhoneChange}
 }
 
 // ValidTemplate reports whether key is one of the templates.
@@ -39,14 +47,10 @@ func ValidTemplate(key string) bool {
 // ValidLocale reports whether l is fa or en.
 func ValidLocale(l string) bool { return l == "fa" || l == "en" }
 
-// OtherLocale is the locale a message falls back to when a gateway has no
-// mapping for the asked one (9.4).
-func OtherLocale(l string) string {
-	if l == "fa" {
-		return "en"
-	}
-	return "fa"
-}
+// SendLocale is the one language every message goes out in (D167 item 16, p1-auth 9.9). A request still says which language its reader
+// asked in, and the challenge and the outbox keep it, but the text and the gateway mapping are always the Persian ones: a gateway needs
+// one approved template per key, and the `en` rows stay stored without being looked up.
+const SendLocale = "fa"
 
 // placeholder is the one marker a template body may hold (9.4). It is neutral on
 // purpose: the provider's own syntax differs, and the gateway mapping says which
@@ -54,12 +58,13 @@ func OtherLocale(l string) string {
 const placeholder = "{code}"
 
 // PlaceholderCount is how many values a template takes: one code, or none for
-// account_exists and the two notices. ok is false for an unknown key.
+// account_exists and the notices. ok is false for an unknown key.
 func PlaceholderCount(key string) (n int, ok bool) {
 	switch key {
 	case TemplateOTP, TemplateOTPReset, TemplateOTPPhone:
 		return 1, true
-	case TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery, TemplateNoticeAdminReset, TemplateNoticeAdminDelete:
+	case TemplateAccountExists, TemplateNoticePasskey, TemplateNoticeRecovery, TemplateNoticeCredential, TemplateNoticeAdminReset,
+		TemplateNoticeAdminDelete, TemplateNoticePhoneChange:
 		return 0, true
 	}
 	return 0, false
@@ -131,7 +136,7 @@ func CheckBody(key, body string) error {
 
 // The one-part bound of owner decision D58 (sms-r11-2, sms-r13-3). Both providers bill each part
 // of a message, and a Persian part holds 70 UCS-2 units, a Latin one 160 GSM-7 characters. The
-// three OTP templates are the highest-volume ones, and the two notices (question 19) are held to the same bound so that a
+// three OTP templates are the highest-volume ones, and the notices (question 19) are held to the same bound so that a
 // message is one part whatever it says. The price an operator enters for them is
 // one price per message, so the cap on spend (sms_cost_cap_daily) counts one part for each. A body
 // that needs two parts makes that count too low, and the bound has to hold for the body that is
@@ -149,10 +154,11 @@ var ErrBodyTooLong = errors.New("sms: template body does not fit one billed part
 // oneBilledPart says whether key is a template the D58 bound holds for.
 func oneBilledPart(key string) bool {
 	return key == TemplateOTP || key == TemplateOTPReset || key == TemplateOTPPhone ||
-		key == TemplateNoticePasskey || key == TemplateNoticeRecovery || key == TemplateNoticeAdminReset || key == TemplateNoticeAdminDelete
+		key == TemplateNoticePasskey || key == TemplateNoticeRecovery || key == TemplateNoticeCredential ||
+		key == TemplateNoticeAdminReset || key == TemplateNoticeAdminDelete || key == TemplateNoticePhoneChange
 }
 
-// CheckBodyLength holds the three OTP templates and the two notices to one billed part, rendered with a code of
+// CheckBodyLength holds the three OTP templates and the notices to one billed part, rendered with a code of
 // codeLength digits: at most MaxOTPUnitsFA UCS-2 units in Persian, and in English at most
 // MaxOTPUnitsEN GSM-7 units with every character in the GSM alphabet (one outside it sends the
 // whole message as UCS-2, 70 units). Other keys are not bounded here. CheckBody judges the

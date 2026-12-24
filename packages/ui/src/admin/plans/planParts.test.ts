@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {closedLimits, deleteBlock, draftOf, draftProblem, emptyDraft, loweredLimits, planBody} from "./planParts.ts";
+import {closedLimits, deleteBlock, draftOf, draftProblem, emptyDraft, logDiskGB, loweredLimits, planBody} from "./planParts.ts";
 
 const plan = {
   name: "Free",
@@ -16,6 +16,7 @@ const plan = {
   max_realtime_sessions: 2,
   max_publishes_per_hour: 60,
   max_ip_claims: 10,
+  max_log_rows_per_day: 1_000_000,
 };
 
 describe("the editor of a plan", () => {
@@ -39,11 +40,12 @@ describe("the editor of a plan", () => {
     expect(draftProblem({...draftOf(plan), name: "x".repeat(65)})).toBe("name");
   });
 
-  it("builds a body with a trimmed name and the eleven numbers", () => {
+  it("builds a body with a trimmed name and the twelve numbers", () => {
     const body = planBody({...draftOf(plan), name: "  Free  "});
     expect(body.name).toBe("Free");
     expect(body.max_ip_claims).toBe(10);
-    expect(Object.keys(body)).toHaveLength(13);
+    expect(body.max_log_rows_per_day).toBe(1_000_000);
+    expect(Object.keys(body)).toHaveLength(14);
   });
 
   it("names the limits an edit lowers and the ones it closes", () => {
@@ -52,6 +54,17 @@ describe("the editor of a plan", () => {
     expect(loweredLimits(plan, edited)).toEqual(["max_profiles", "max_endpoints"]);
     expect(closedLimits(edited)).toEqual(["max_endpoints"]);
     expect(loweredLimits(null, edited)).toEqual([]);
+  });
+});
+
+describe("the disk a log ceiling holds", () => {
+  // Mutations: the raw bytes without the rollups (315 a row at 7 days), gigabytes of 2^30, or the 30-day figure given as the 7-day one.
+  it("is 585 bytes for each daily row at 7 days of raw log and 1,620 at 30, in GB", () => {
+    expect(logDiskGB(60_000_000, 7)).toBe(35.1);
+    expect(logDiskGB(60_000_000, 30)).toBe(97.2);
+    expect(logDiskGB(500_000_000, 7)).toBe(292.5);
+    expect(logDiskGB(500_000_000, 30)).toBe(810);
+    expect(logDiskGB(0, 30)).toBe(0);
   });
 });
 

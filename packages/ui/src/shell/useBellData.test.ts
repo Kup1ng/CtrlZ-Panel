@@ -148,6 +148,19 @@ describe("the links of a security notice", () => {
       ["password", "/preferences/account#password"],
       ["sessions", "/preferences/account#sessions"],
     ]);
+    // Catches: the request of a change of number offering account rows, none of which can stop it.
+    expect(securityActions("admin_phone_change_requested")).toEqual([]);
+    expect(securityActions("admin_phone_changed").map((a) => a.id)).toEqual(["password", "sessions"]);
+    expect(securityActions("account_undeleted").map((a) => a.id)).toEqual(["password", "sessions"]);
+    // D167 item 7. Catches: a changed password leading to the passkeys first, and the authenticator switch reading "make new codes".
+    expect(securityActions("password_changed").map((a) => a.id)).toEqual(["password", "sessions", "passkeys"]);
+    for (const kind of ["totp_enabled", "totp_disabled"]) {
+      expect(securityActions(kind).map((a) => [a.id, a.href, a.label])).toEqual([
+        ["totp", "/preferences/account#totp", "reviewAuthenticator"],
+        ["password", "/preferences/account#password", "changePassword"],
+        ["sessions", "/preferences/account#sessions", "reviewSessions"],
+      ]);
+    }
     expect(securityActions("something_new").map((a) => a.id)).toEqual(["passkeys", "password", "sessions"]);
     expect(securityActions(undefined).map((a) => a.id)).toEqual(["passkeys", "password", "sessions"]);
     // A kind is a string from the API and must not find a member of Object.prototype.

@@ -45,6 +45,9 @@ type Options struct {
 	// Reason is the closed word of --undo-erasure ("" without the flag); the caller has checked it against the list.
 	Reason string
 	DryRun bool
+	// AcceptNoSignIn lets a gone tenant come back on a panel where no SMS gateway can send, where its users cannot sign in until one is
+	// set up (--accept-no-sign-in).
+	AcceptNoSignIn bool
 	// Ops is /var/lib/ctrlz-ops: tenant-restore.json lives there.
 	Ops string
 	Out io.Writer
@@ -141,6 +144,10 @@ func FinishRotation(ctx context.Context, h Rotator, ops string, out io.Writer) (
 	return len(left), err
 }
 
+// qGateway asks whether a login code can be sent: the predicate of sms_available (ctrlz_fn.auth_public_config). It is configuration and
+// not health, so an outage of a configured gateway does not stop a restore.
+const qGateway = "SELECT 'gateway|' || (EXISTS (SELECT 1 FROM ctrlz.sms_gateways g WHERE g.role IN ('primary', 'fallback') AND NOT g.unusable_now))::text;\n"
+
 // decide is the mode of the copy from what the live database holds (9.9): which flags a tenant in each state needs, and what it refuses.
 func decide(o Options, exists bool, status string, openErasure int) (Spec, error) {
 	sp := Spec{Tenant: o.Tenant, Only: o.Only, UndoErasure: o.UndoErasure, DryRun: o.DryRun}
@@ -223,11 +230,11 @@ func Run(ctx context.Context, h Host, o Options) error {
 		return fmt.Errorf("tenant restore: the live database did not answer: %w", err)
 	}
 	out, err := h.Live(ctx, fmt.Sprintf("SELECT 'tenant|' || status FROM ctrlz.tenants WHERE id = '%[1]s';\n"+
-		"SELECT 'erasure|' || count(*) FROM ctrlz.account_erasures WHERE tenant_id = '%[1]s' AND undone_at IS NULL;\n", o.Tenant))
+		"SELECT 'erasure|' || count(*) FROM ctrlz.account_erasures WHERE tenant_id = '%[1]s' AND undone_at IS NULL;\n", o.Tenant)+qGateway)
 	if err != nil {
 		return fmt.Errorf("tenant restore: the live database did not answer: %w", err)
 	}
-	exists, status, erasures := false, "", 0
+	exists, status, erasures, gateway := false, "", 0, false
 	for _, ln := range strings.Split(out, "\n") {
 		f := strings.Split(strings.TrimSpace(ln), "|")
 		switch {
@@ -235,6 +242,8 @@ func Run(ctx context.Context, h Host, o Options) error {
 			exists, status = true, f[1]
 		case len(f) == 2 && f[0] == "erasure":
 			erasures, _ = strconv.Atoi(f[1])
+		case len(f) == 2 && f[0] == "gateway":
+			gateway = f[1] == "true"
 		}
 	}
 	sp, err := decide(o, exists, status, erasures)
@@ -242,6 +251,18 @@ func Run(ctx context.Context, h Host, o Options) error {
 		return fmt.Errorf("tenant restore: %w", err)
 	}
 	o.say("tenant %s: mode %s", o.Tenant, sp.Mode)
+	// Nothing that proves a person is copied (9.9), so a user of a re-made account has only the SMS code, and after --undo-erasure no
+	// administrator can give another way in (`sign_in_needed`). The operator learns it before the act, and before the long recovery.
+	if sp.Mode == ModeNew && !gateway {
+		o.say("no SMS gateway can send: the account comes back with no password, authenticator, passkey or recovery code, so its users cannot sign in until a gateway is set up")
+		switch {
+		case o.AcceptNoSignIn:
+		case o.DryRun:
+			o.say("the real run stops here unless --accept-no-sign-in is given")
+		default:
+			return errors.New("tenant restore: set up an SMS gateway first, or repeat with --accept-no-sign-in to bring the data back all the same; nothing was changed")
+		}
+	}
 
 	if sp.Mode != ModeUndoWindow {
 		if err := stageRows(ctx, h, o, sp); err != nil {
@@ -366,6 +387,15 @@ func printReport(o Options, r Report) {
 	}
 	if r.PlanDefault {
 		o.say("  the plan of the tenant is gone: it is on the default plan")
+	}
+	if r.Kept {
+		o.say("  the deletion had ended a suspension or a hold: the account comes back with it")
+	}
+	if r.NoFacts {
+		o.say("  this release does not record what a deletion ended: the account comes back with no suspension or hold it had before; check it and set them again")
+	}
+	if r.Unsettled {
+		o.say("  a restore left a number of this account to settle: it comes back suspended. Run `ctrlz restore phone %s`, then an admin activates it", o.Tenant)
 	}
 	if len(r.Rotate) > 0 {
 		o.say("  %d Endpoints come back disabled and are rotated after the commit", len(r.Rotate))

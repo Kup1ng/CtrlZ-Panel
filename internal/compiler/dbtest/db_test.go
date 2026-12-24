@@ -754,7 +754,7 @@ func TestFailedVersionsReadIgnoresAHugeReportTable(t *testing.T) {
 	}
 }
 
-// TestAnOwnClientCapReachesTheCompiledRecordOfThatTenantOnly is p7-admin-ops 7.2 (T-336): of the eleven limits only max_clients_per_endpoint is
+// TestAnOwnClientCapReachesTheCompiledRecordOfThatTenantOnly is p7-admin-ops 7.2 (T-336): of the twelve limits only max_clients_per_endpoint is
 // compiled, and its effective value is the tenant's own row, else the plan's. The routes of the console write that row and the mark; this test
 // takes the same two writes (as the superuser, since the compiler's role may write neither) and reads what the node ends with. Without it nothing
 // shows that an own limit leaves the table: the route tests stop at the mark.

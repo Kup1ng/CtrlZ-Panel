@@ -16,6 +16,7 @@ import (
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -74,7 +75,7 @@ func TestTheHubWiresTheAcmeRelayToTheControlStream(t *testing.T) {
 		d.Stores.Stream, d.Stores.Transfer, d.Stores.Lease = fdb, fdb, fdb
 		d.Stores.View, d.Stores.Eval = fdb, fail
 		d.Stores.Acme = ch
-		d.PolicyKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		d.PolicyKeyPEM = secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 		d.ArtifactsDir = t.TempDir()
 	}
 	h := newHarnessMod(t, pre, mod)

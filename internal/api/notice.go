@@ -32,32 +32,51 @@ func noticeSMS(tx store.Tx, user, notice uuid.UUID) error {
 	return err
 }
 
-// recoveryCodesReplaced is what a set of recovery codes that takes the place of another leaves behind: the security
-// notice, the audit row recovery.regenerate, and the SMS, in the transaction that stored the codes. Two routes make
-// such a set, the regeneration and the confirm of a TOTP set-up of an account that had codes before (spec 12.3, D70),
-// and a thief who passes either holds a set only they know, so both must tell the owner the same way. Replacing the
-// codes does not move credential_gen, which is why a notice is the only sign.
+// leaveNotices is what one act of a user on their own credentials leaves behind, in the transaction of the change (spec 12.3 and
+// 12.4): a security notice for each of kinds, then the audit rows of the act, then at most one SMS, that of the most important of those
+// notices. The order of the three is the lock order (internal/lockrank): notifications, the audit log, the outbox. The SMS also comes
+// last because the cap of a passkey or a set of codes counts the audit row this call writes.
 //
-// with are the audit rows of the change itself that belong before the regeneration row (the confirm's totp.enable).
-// They are written here, after the notice, because the lock order puts notifications before the audit log
-// (internal/lockrank), and the SMS comes after every audit row because the cap counts the recovery.regenerate row
-// this call writes: one replaced set is one row, so it is counted once whatever else the route audits.
-func recoveryCodesReplaced(tx store.Tx, user uuid.UUID, left int, sms bool, with ...audit.TenantEvent) error {
-	noticeID, err := tx.SecurityNoticeAdd("recovery_codes_regenerated")
-	if err != nil {
-		return err
+// One act sends one message because two that arrive together say no more than the first, and each costs money and one of the day's
+// messages of its kind. store.SecurityNoticeKinds is in order of importance, so the choice is its first member that this act wrote.
+func leaveNotices(tx store.Tx, user uuid.UUID, sms bool, kinds []string, rows ...audit.TenantEvent) error {
+	ids := make(map[string]uuid.UUID, len(kinds))
+	for _, kind := range kinds {
+		id, err := tx.SecurityNoticeAdd(kind)
+		if err != nil {
+			return err
+		}
+		ids[kind] = id
 	}
 	ip := httpx.ClientIPFrom(tx.Context())
-	for _, ev := range with {
+	for _, ev := range rows {
 		if err := audit.Tenant(tx, user, ip, ev); err != nil {
 			return err
 		}
 	}
-	if err := audit.Tenant(tx, user, ip, audit.RecoveryRegenerate{Left: left}); err != nil {
-		return err
+	if !sms {
+		return nil
 	}
-	if sms {
-		return noticeSMS(tx, user, noticeID)
+	for _, kind := range store.SecurityNoticeKinds() {
+		if id, ok := ids[kind]; ok {
+			return noticeSMS(tx, user, id)
+		}
 	}
 	return nil
 }
+
+// passwordChanged ends a change of the password, the first password of an account that had none included (D167 item 7). issued says
+// the password that was replaced is one an administrator issued and that is still live: choosing one's own is then the set-up the
+// administrator asked for, so it has its audit row and no notice. An expired one is not that set-up, and is told like any other.
+func passwordChanged(tx store.Tx, user uuid.UUID, issued, sms bool) error {
+	if issued {
+		return audit.Tenant(tx, user, httpx.ClientIPFrom(tx.Context()), audit.PasswordChange{})
+	}
+	return leaveNotices(tx, user, sms, []string{"password_changed"}, audit.PasswordChange{})
+}
+
+// A set of recovery codes that takes the place of another is told like a change of a credential. Two routes make such a set, the
+// regeneration and the confirm of a TOTP set-up of an account that had codes before (spec 12.3, D70), and a thief who passes either
+// holds a set only they know. Replacing the codes does not move credential_gen, which is why a notice is the only sign. It is one
+// kind and one audit row, once for one replaced set, whatever else the act writes: the cap of the SMS counts the row.
+const noticeRecoveryCodes = "recovery_codes_regenerated"

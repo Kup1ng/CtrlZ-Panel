@@ -9,7 +9,7 @@ import (
 
 // The worker's side of account_erasures (p7-admin-ops 5.5 and 12): the stamps of the five steps, the list of erasures that are overdue,
 // and the sweep of the old ones. The table is global and holds random ids and times only; the worker holds SELECT, DELETE and UPDATE of
-// the four stamps. Every stamp is written from the application clock the caller passes (clocks.yaml: stamp), and the 40 days of the
+// the four stamps. Every stamp is written from the application clock the caller passes (clocks.yaml: stamp), and the 47 days of the
 // overdue mark are decided in SQL on the database clock that stamped requested_at, like the page of erasures does.
 //
 // Each statement names its rows through the ordered locking subselect and repeats its condition outside it, like every other bounded
@@ -86,10 +86,10 @@ func (g GlobalTx) ErasuresAnalyticsStamp(at time.Time, limit int) (int, error) {
 	return int(tag.RowsAffected()), nil
 }
 
-const qErasuresOverdue = `SELECT id FROM ctrlz.account_erasures WHERE id > $1::uuid AND` + erasureOpen + ` AND overdue_alerted_at IS NULL AND requested_at < now() - interval '40 days' ORDER BY id LIMIT $2::int`
+const qErasuresOverdue = `SELECT id FROM ctrlz.account_erasures WHERE id > $1::uuid AND` + erasureOpen + ` AND overdue_alerted_at IS NULL AND requested_at < now() - interval '47 days' ORDER BY id LIMIT $2::int`
 
-// ErasuresOverdue lists the ids of the open erasures requested more than 40 days ago that have not raised their alert yet, after the id given,
-// in id order (5.5: a row not done 40 days after the request raises erasure_overdue, once). The id is a random id of the erasure and names no
+// ErasuresOverdue lists the ids of the open erasures requested more than 47 days ago that have not raised their alert yet, after the id given,
+// in id order (5.5 and 5.11: a row not done 47 days after the request raises erasure_overdue, once). The id is a random id of the erasure and names no
 // one. A row leaves the list when ErasureOverdueAlerted stamps it, so a walk that stops at its page limit goes on from the rest at the next run.
 func (g GlobalTx) ErasuresOverdue(after uuid.UUID, limit int) ([]uuid.UUID, error) {
 	rows, err := g.tx.Query(g.ctx, qErasuresOverdue, after, int32(limit))

@@ -17,7 +17,8 @@ import {adm, errText, nodesText} from "./admin-support.ts";
 //
 // A TOTP code is good for one 30 second step (AUTH 10.2: a spent step is `totp_step_reused`), so a test that signs in
 // waits for a step nobody used yet (`nextStep`), and sets a timeout that has room for it. The seed spent the step it
-// started in. The one write here is put back in a `finally` block, so the seeded stack is as it was found.
+// started in. The one write here is put back in an `afterEach` hook, after a failed step and after a timeout alike, so the
+// seeded stack is as it was found. The stack also holds the seed's two fixture nodes and their pair (no node runs).
 
 test.skip(process.env.E2E_MODE !== "stack", "needs the Compose stack and a seeded admin");
 
@@ -75,6 +76,22 @@ function ageFreshWindow() {
   // Only the exit class is reported: the output is never printed.
   expect(run.status, "the stamp of the admin session was moved back, exit " + run.status).toBe(0);
 }
+
+// Set by the test that changes the registration mode, for the hook below.
+let modeChanged = false;
+
+test.afterEach(async ({context}) => {
+  if (!modeChanged) return;
+  modeChanged = false;
+  const put = () => context.request.put("/api/v1/settings/registration", {data: {mode: "open", open_grace_days: 30}});
+  let restored = await put();
+  // A test that failed before it gave its code left the window aged: a new sign-in with a code opens it again.
+  if (restored.status() === 403) {
+    await apiLogin(context.request);
+    restored = await put();
+  }
+  expect(restored.ok(), "the seeded registration mode is put back, status " + restored.status()).toBe(true);
+});
 
 const names = async (context: BrowserContext) => (await context.cookies()).map((c) => c.name);
 
@@ -166,22 +183,17 @@ test("a write that needs a fresh code asks for one, repeats once, and the seeded
   // longer than a test can wait, so the stamp is moved back in the database, which is the same as the time having passed; the real API is
   // still the only place that can show the dialog and its repeat.
   ageFreshWindow();
-  try {
-    await page.goto("/en/settings");
-    await page.getByRole("radio", {name: adm("en", "settings.registration.mode.invite")}).click();
-    await expect(page.getByTestId("registration-impact")).toBeVisible();
-    await page.getByRole("button", {name: adm("en", "settings.registration.confirm", {mode: adm("en", "settings.registration.mode.invite")})}).click();
-    const dialog = page.getByRole("dialog", {name: adm("en", "fresh.title")});
-    await expect(dialog).toBeVisible();
-    await page.locator('input[name="totp_code"]').focus();
-    await page.keyboard.type(await nextStep());
-    await expect(dialog).toHaveCount(0);
-    await expect(page.getByTestId("settings-registration")).toBeVisible();
-  } finally {
-    // The seed left registration open. The fresh window the dialog opened is still live, so no code is needed here.
-    const restored = await context.request.put("/api/v1/settings/registration", {data: {mode: "open", open_grace_days: 30}});
-    expect(restored.ok(), "the seeded registration mode is put back, status " + restored.status()).toBe(true);
-  }
+  modeChanged = true;
+  await page.goto("/en/settings");
+  await page.getByRole("radio", {name: adm("en", "settings.registration.mode.invite")}).click();
+  await expect(page.getByTestId("registration-impact")).toBeVisible();
+  await page.getByRole("button", {name: adm("en", "settings.registration.confirm", {mode: adm("en", "settings.registration.mode.invite")})}).click();
+  const dialog = page.getByRole("dialog", {name: adm("en", "fresh.title")});
+  await expect(dialog).toBeVisible();
+  await page.locator('input[name="totp_code"]').focus();
+  await page.keyboard.type(await nextStep());
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("settings-registration")).toBeVisible();
 });
 
 // P4 (package PN, written and not yet run on the stack): the node pages read the real routes. Nothing is written: the enrolment page only

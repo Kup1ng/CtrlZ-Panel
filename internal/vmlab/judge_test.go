@@ -265,6 +265,68 @@ func judgeInstall(first, repeat [][]string) []string {
 	return p
 }
 
+// judgeReleaseHost reads what only a real install from a release can show. images-api.txt is every image request of the panel's Docker:
+// the archives are loaded and nothing is ever fetched (p6-ops 9.2); a log with no load in it proves nothing, so it is a break too.
+// held.tsv (phase, version) is a package made newer than the release's before the install ran again: it must stay (9.3 step 3).
+// cert-apply.tsv (unit, rc, times it saw no Caddy, times it went to its end) is the daily certificate unit run on the installed panel
+// (5.6). It ends 0 when it does nothing, so the exit code alone proves nothing: on a release install the hosts the install wrote must
+// already count as applied, and the unit must get through.
+func judgeReleaseHost(imagesAPI string, held, certs [][]string) []string {
+	var p problems
+	loads := 0
+	for _, l := range strings.Split(imagesAPI, "\n") {
+		switch l = strings.TrimSpace(l); {
+		case strings.HasSuffix(l, "/images/load"):
+			loads++
+		case strings.HasSuffix(l, "/images/create"):
+			p.add("release", "Docker was asked to fetch an image: %s", l)
+		}
+	}
+	if loads == 0 {
+		p.add("release", "the log of Docker holds no image load, so it cannot say that nothing was fetched")
+	}
+	versions := map[string]string{}
+	for _, r := range held {
+		if len(r) == 2 {
+			versions[r[0]] = r[1]
+		}
+	}
+	if before := versions["before"]; !strings.HasSuffix(before, "+vmlab1") || versions["after"] != before {
+		p.add("release", "the newer package was %q before the install ran again and %q after", versions["before"], versions["after"])
+	}
+	if len(certs) != 1 || len(certs[0]) != 4 {
+		p.add("release", "the certificate unit was not run")
+	} else if r := certs[0]; r[1] != "0" || r[2] != "0" {
+		p.add("release", "the certificate unit ended %s and saw no Caddy %s times", r[1], r[2])
+	} else if n, err := strconv.Atoi(r[3]); err != nil || n < 1 {
+		p.add("release", "the certificate unit never got to its end (%q times): the hosts of the install did not count as applied", r[3])
+	}
+	return p
+}
+
+// judgeBackupTimers reads backup-timers.tsv (unit, is-enabled, is-active): every backup run of p7-admin-ops 9.1 is scheduled on the
+// installed panel. Nothing else of the lab shows it: the alerts at the end say what a run found, not that a daily one is due again.
+func judgeBackupTimers(rows [][]string) []string {
+	var p problems
+	got := map[string]bool{}
+	for _, r := range rows {
+		if len(r) != 3 {
+			p.add("backup-timers", "a row has %d fields, want 3", len(r))
+			continue
+		}
+		got[r[0]] = true
+		if r[1] != "enabled" || r[2] != "active" {
+			p.add("backup-timers", "%s is %q and %q, want enabled and active", r[0], r[1], r[2])
+		}
+	}
+	for _, k := range []string{"wal", "base", "clickhouse", "nightly"} {
+		if !got["ctrlz-backup-"+k+".timer"] {
+			p.add("backup-timers", "the timer of the %s run was not asked about", k)
+		}
+	}
+	return p
+}
+
 // ---- IPv6 -------------------------------------------------------------------------------------------------------------
 
 // judgeIPv6 reads ipv6.tsv rows (phase, target, rc, http code): the panel's page and 9443 fetched from the client over
@@ -339,41 +401,6 @@ func judgeEnrolIP(rows [][]string) []string {
 		if !seen[k] {
 			p.add("enrolip", "%s was not tried", k)
 		}
-	}
-	return p
-}
-
-// ---- L13 end to end -----------------------------------------------------------------------------------------------
-
-// judgeL13 is the end-to-end case of SC 8a.11 L13 on a node that server.sh installed: while a flood of other queries hits
-// the node's DNS_IP, the queries L13 names (the apex NS and ns1) still get an answer on UDP and on TCP. l13.tsv rows are
-// (transport, rcode, answered 0|1); the flood file says how much was sent.
-func judgeL13(rows [][]string, flood string) []string {
-	var p problems
-	per := map[string]int{}
-	for _, r := range rows {
-		if len(r) != 3 {
-			p.add("l13", "a row has %d fields, want 3", len(r))
-			continue
-		}
-		per[r[0]]++
-		if r[1] != "NOERROR" || r[2] != "1" {
-			p.add("l13", "a %s query L13 names was not answered (%s, answered=%s) during the flood", r[0], r[1], r[2])
-		}
-	}
-	for _, t := range []string{"udp", "tcp"} {
-		if per[t] < 20 {
-			p.add("l13", "only %d %s queries were made during the flood, want 20", per[t], t)
-		}
-	}
-	sent := 0
-	for _, l := range strings.Split(flood, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "sent="); ok {
-			sent, _ = strconv.Atoi(v)
-		}
-	}
-	if sent < 2000 {
-		p.add("l13", "the flood sent %d queries, want at least 2000: a flood that never came proves nothing", sent)
 	}
 	return p
 }
@@ -860,17 +887,18 @@ func judgeFailover(rows [][]string, maxSeconds int) []string {
 
 // allowedAlertKind says whether an alert kind may be open at the end of a lab run: the sources are cut, so the fetches of the
 // updater fail and say so (update_*), and a lab that reached ACME or the SMS gateways would say so with their own (cert_*,
-// acme_*, caa_missing, sms_*). "Nothing else does" is what 11.5 asks: a node alert (host_filter, proxy_unreachable,
-// root_refused, ...) or any other kind is something the lab broke.
+// acme_*, caa_missing, sms_*). The upgrade step types `ctrlz backup init` and takes a backup, and the lab has no second machine,
+// so the alert that the backups stay on this one is true (backup_no_offsite, 9.3). It is named alone: every other backup_* kind
+// means a backup that did not run. backup_no_recipient among them: the backup timers run from the install on, so it is true
+// until that `backup init`, and the worker's watch ends it on its next beat, long before the soak ends. "Nothing else does" is
+// what 11.5 asks: a node alert (host_filter, proxy_unreachable, root_refused, ...) or any other kind is something the lab broke.
 func allowedAlertKind(kind string) bool {
 	for _, pre := range []string{"update_", "cert_", "acme_", "sms_"} {
 		if strings.HasPrefix(kind, pre) {
 			return true
 		}
 	}
-	// The backup timers run from the install on, and the lab types no `backup init`: the panel says that nothing is backed up
-	// (p7-admin-ops 9.5). Every other backup alert means a run that should have worked.
-	return kind == "caa_missing" || kind == "backup_no_recipient"
+	return kind == "caa_missing" || kind == "backup_no_offsite"
 }
 
 // judgeAlerts reads alerts.tsv (kind, count of the alerts open at the end of the soak).
@@ -884,6 +912,34 @@ func judgeAlerts(rows [][]string) []string {
 		if !allowedAlertKind(r[0]) {
 			p.add("alerts", "%s alert(s) of the kind %s are open, and nothing in the table of 11.5 explains them", r[1], r[0])
 		}
+	}
+	return p
+}
+
+// judgeCertRenew reads cert-renew.tsv: the unit, how the apply by hand ended, apply_pending before the unit ran, how the unit
+// ended, the serial that was uploaded, the serial 443 serves after it, and apply_pending then. The daily unit brings a renewed
+// certificate to Caddy and the panel records it (5.6).
+func judgeCertRenew(rows [][]string) []string {
+	var p problems
+	if len(rows) != 1 || len(rows[0]) != 7 {
+		p.add("release", "no certificate was renewed on the installed panel")
+		return p
+	}
+	r := rows[0]
+	if r[1] != "0" {
+		p.add("release", "the apply of the hosts by hand ended %s", r[1])
+	}
+	if r[2] != "true" {
+		p.add("release", "nothing was pending before the certificate unit (%q), so it proves nothing", r[2])
+	}
+	if r[3] != "0" {
+		p.add("release", "the certificate unit ended %s on a renewed certificate", r[3])
+	}
+	if r[4] == "" || !strings.EqualFold(r[4], r[5]) {
+		p.add("release", "443 serves the serial %q, not the renewed %q", r[5], r[4])
+	}
+	if r[6] != "false" {
+		p.add("release", "the renewed certificate is not recorded as applied (apply_pending %q)", r[6])
 	}
 	return p
 }

@@ -6,6 +6,7 @@ package tenantdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -408,10 +409,12 @@ COMMIT;`, A.Tenant))
 	r.sameSnapshot(bBefore, r.snapshot(B.Tenant), "B")
 }
 
-// A tenant inside its 24 hours is put back to `active`, the erasure is marked undone, and nothing is copied (9.9).
-func TestAnErasureInsideItsDayIsUndone(t *testing.T) {
+// A tenant inside its seven days that its own user ended is put back to `active`, the erasure is marked undone, and nothing is copied (9.9).
+// The seed gives every tenant a number to settle. A's goes, and B's stays: it must not hold A back.
+func TestAnErasureInsideItsGraceIsUndone(t *testing.T) {
 	r := newRig(t)
 	A, B := r.env.A, r.env.B
+	r.env.Exec(t, `DELETE FROM ctrlz.restore_phones WHERE tenant_id = $1`, A.Tenant)
 	r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id = $1`, A.Tenant)
 	r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', false)`, A.Tenant)
 	aBefore, bBefore := r.snapshot(A.Tenant), r.snapshot(B.Tenant)
@@ -438,6 +441,126 @@ func TestAnErasureInsideItsDayIsUndone(t *testing.T) {
 	r.sameSnapshot(bBefore, r.snapshot(B.Tenant), "B")
 	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND undone_at IS NOT NULL`, B.Tenant); n != 0 {
 		t.Error("B's erasure rows were touched")
+	}
+}
+
+// TestAnErasureUndoneOnTheHostKeepsTheSanctions (ACCOUNT-C5-3): the deletion of a suspended account released its account hold and an
+// Endpoint hold and wrote them on the erasure row, and the host's --undo-erasure puts the account back suspended and held, as the panel's
+// undo does. B is being deleted too, with a held Endpoint on its own row, and does not move. Catches: the status written as `active`;
+// was_held or held_endpoint_ids ignored; the row read with no tenant; the row read after it was marked undone.
+func TestAnErasureUndoneOnTheHostKeepsTheSanctions(t *testing.T) {
+	r := newRig(t)
+	A, B := r.env.A, r.env.B
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id IN ($1, $2)`, A.Tenant, B.Tenant)
+	r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, was_suspended, was_held, held_endpoint_ids)
+		VALUES ($1, 'admin', false, true, true, ARRAY[$2::uuid])`, A.Tenant, A.Endpoint)
+	r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, held_endpoint_ids)
+		VALUES ($1, 'admin', false, ARRAY[$2::uuid])`, B.Tenant, B.Endpoint)
+	bBefore := r.snapshot(B.Tenant)
+	if _, err := r.copy(tenant.Spec{Tenant: A.Tenant, Mode: tenant.ModeUndoWindow, UndoErasure: true}); err != nil {
+		t.Fatal(err)
+	}
+	state := func(tn, ep uuid.UUID) string {
+		t.Helper()
+		var s string
+		r.env.Scan(t, `SELECT t.status || '/' || t.admin_hold || '/' || e.admin_hold FROM ctrlz.tenants t
+			JOIN ctrlz.endpoints e ON e.tenant_id = t.id WHERE t.id = $1 AND e.id = $2`, []any{tn, ep}, &s)
+		return s
+	}
+	if got := state(A.Tenant, A.Endpoint); got != "suspended/true/true" {
+		t.Errorf("A came back %s, want suspended/true/true", got)
+	}
+	if got := state(B.Tenant, B.Endpoint); got != "deleting/false/false" {
+		t.Errorf("B is %s, want deleting/false/false", got)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND undone_at IS NULL`, A.Tenant); n != 0 {
+		t.Errorf("%d erasure rows of A are not undone", n)
+	}
+	r.sameSnapshot(bBefore, r.snapshot(B.Tenant), "B")
+}
+
+// TestAPurgedAccountComesBackWithItsSanctions (ACCJ-C1-1, ACCJ-S1-2): A was suspended with an account hold and an Endpoint hold, deleted and
+// purged. The point is inside the deletion window, so the copied row is `deleting` with no hold, and the erasure's row is all that says what
+// was ended. B is being deleted with its own facts and does not move. Catches: the facts not applied to a re-made account; the status of the
+// copy left `active`; the row read with no tenant or after it was marked undone.
+func TestAPurgedAccountComesBackWithItsSanctions(t *testing.T) {
+	r := newRig(t)
+	A, B := r.env.A, r.env.B
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id IN ($1, $2)`, A.Tenant, B.Tenant)
+	r.extract(A.Tenant)
+	r.eraseTenant(A.Tenant)
+	r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, purged_at, was_suspended, was_held, held_endpoint_ids)
+		VALUES ($1, 'admin', false, now(), true, true, ARRAY[$2::uuid])`, A.Tenant, A.Endpoint)
+	r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, was_suspended, was_held, held_endpoint_ids)
+		VALUES ($1, 'admin', false, true, true, ARRAY[$2::uuid])`, B.Tenant, B.Endpoint)
+	bBefore := r.snapshot(B.Tenant)
+
+	rep, err := r.copy(tenant.Spec{Tenant: A.Tenant, Mode: tenant.ModeNew, UndoErasure: true})
+	if err != nil {
+		t.Fatalf("the copy failed: %v", err)
+	}
+	if !rep.Kept {
+		t.Error("the report does not say that a sanction is kept")
+	}
+	state := func(tn, ep uuid.UUID) string {
+		t.Helper()
+		var s string
+		r.env.Scan(t, `SELECT t.status || '/' || t.admin_hold || '/' || e.admin_hold FROM ctrlz.tenants t
+			JOIN ctrlz.endpoints e ON e.tenant_id = t.id WHERE t.id = $1 AND e.id = $2`, []any{tn, ep}, &s)
+		return s
+	}
+	if got := state(A.Tenant, A.Endpoint); got != "suspended/true/true" {
+		t.Errorf("A came back %s, want suspended/true/true", got)
+	}
+	if got := state(B.Tenant, B.Endpoint); got != "deleting/false/false" {
+		t.Errorf("B is %s, want deleting/false/false", got)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND undone_at IS NULL`, A.Tenant); n != 0 {
+		t.Errorf("%d erasure rows of A are not undone", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND undone_at IS NOT NULL`, B.Tenant); n != 0 {
+		t.Error("B's erasure row was ended")
+	}
+	r.sameSnapshot(bBefore, r.snapshot(B.Tenant), "B")
+}
+
+// gatewayHost is as much of a tenant.Host as a run needs to reach the recovery: what it does before that is the look at the live database.
+type gatewayHost struct {
+	tenant.Host
+	r *rig
+}
+
+var errRecovery = errors.New("the recovery was reached")
+
+func (h gatewayHost) Live(_ context.Context, s string) (string, error) { return h.r.run(s) }
+func (h gatewayHost) RecoverScratch(context.Context) error             { return errRecovery }
+func (h gatewayHost) ScratchStop(context.Context) error                { return nil }
+
+// TestTheGatewayQuestionOnTheRealSchema (ACCJ-S1-1): the run for a tenant that is gone stops before the recovery while no routed gateway can
+// send, and goes on to it once one can. A gateway that is not routed, or whose credentials were judged unusable, does not count.
+func TestTheGatewayQuestionOnTheRealSchema(t *testing.T) {
+	r := newRig(t)
+	gone := uuid.New()
+	run := func() error {
+		return tenant.Run(r.env.Ctx, gatewayHost{r: r}, tenant.Options{Tenant: gone, Ops: t.TempDir()})
+	}
+	stopped := func(err error) bool { return err != nil && strings.Contains(err.Error(), "--accept-no-sign-in") }
+	r.env.ResetSMS(t)
+	if err := run(); !stopped(err) {
+		t.Fatalf("no gateway: %v", err)
+	}
+	id := r.env.AddGateway(t, nil, authtest.Gateway{Provider: "noop", Role: "disabled"})
+	if err := run(); !stopped(err) {
+		t.Errorf("a gateway that is not routed: %v", err)
+	}
+	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET role = 'primary' WHERE id = $1`, id)
+	if err := run(); !errors.Is(err, errRecovery) {
+		t.Errorf("a routed gateway: %v", err)
+	}
+	// unusable_now is generated: what makes it true is the worker's judgement of the credentials the row holds, here none.
+	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET unusable_ct_sum = sha256(coalesce(credentials_ct, ''::bytea)) WHERE id = $1`, id)
+	if err := run(); !stopped(err) {
+		t.Errorf("a gateway with unusable credentials: %v", err)
 	}
 }
 

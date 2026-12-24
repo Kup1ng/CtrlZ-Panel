@@ -361,7 +361,13 @@ func shapeOf(by By) (topShape, bool) {
 		return topShape{primary: TableCategory, k1: str("toString(traffic_cat)"), extra: notRefused}, true
 	case ByFilter, ByService, ByRule:
 		kind := map[By]string{ByFilter: "filter", ByService: "service", ByRule: "rule"}[by]
-		return topShape{primary: TableReason, k1: str("decision_ref"), extra: func(Table) string { return " AND ref_kind = '" + kind + "'" }}, true
+		cond := " AND ref_kind = '" + kind + "'"
+		if by == ByRule {
+			// Past an account's split budget the hub has the rollups keep a rule's decision without the rule (5.6): there is no rule to
+			// list it under.
+			cond += " AND decision_ref != ''"
+		}
+		return topShape{primary: TableReason, k1: str("decision_ref"), extra: func(Table) string { return cond }}, true
 	case ByDomain:
 		return topShape{primary: TableDomain,
 			k1:    func(t Table) string { return map[bool]string{true: "qname_norm", false: "name"}[t == TableRaw] },

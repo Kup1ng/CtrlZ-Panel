@@ -65,7 +65,7 @@ func CertsOnly(ctx context.Context, in Inputs) (changed bool, err error) {
 			name string
 			data []byte
 			what string
-		}{{crt, t.inst.chain, "certificate"}, {key, t.inst.key, "key"}} {
+		}{{crt, t.inst.chain, "certificate"}, {key, t.inst.key.Reveal(), "key"}} {
 			if same(in.TLSDir, f.name, f.data) {
 				continue
 			}

@@ -84,6 +84,7 @@ func (e AcmeCaName) Valid() bool {
 // Defines values for AcmeHostViewKind.
 const (
 	AcmeHostViewKindAdmin AcmeHostViewKind = "admin"
+	AcmeHostViewKindClaim AcmeHostViewKind = "claim"
 	AcmeHostViewKindPanel AcmeHostViewKind = "panel"
 )
 
@@ -91,6 +92,8 @@ const (
 func (e AcmeHostViewKind) Valid() bool {
 	switch e {
 	case AcmeHostViewKindAdmin:
+		return true
+	case AcmeHostViewKindClaim:
 		return true
 	case AcmeHostViewKindPanel:
 		return true
@@ -1491,6 +1494,42 @@ func (e CatalogVersionSummaryTrigger) Valid() bool {
 	}
 }
 
+// Defines values for CertificateAutomaticRequestKind.
+const (
+	CertificateAutomaticRequestKindAdmin CertificateAutomaticRequestKind = "admin"
+	CertificateAutomaticRequestKindPanel CertificateAutomaticRequestKind = "panel"
+)
+
+// Valid indicates whether the value is a known member of the CertificateAutomaticRequestKind enum.
+func (e CertificateAutomaticRequestKind) Valid() bool {
+	switch e {
+	case CertificateAutomaticRequestKindAdmin:
+		return true
+	case CertificateAutomaticRequestKindPanel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CertificateChoiceKind.
+const (
+	CertificateChoiceKindAdmin CertificateChoiceKind = "admin"
+	CertificateChoiceKindPanel CertificateChoiceKind = "panel"
+)
+
+// Valid indicates whether the value is a known member of the CertificateChoiceKind enum.
+func (e CertificateChoiceKind) Valid() bool {
+	switch e {
+	case CertificateChoiceKindAdmin:
+		return true
+	case CertificateChoiceKindPanel:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CertificateKindName.
 const (
 	CertificateKindNameAdmin    CertificateKindName = "admin"
@@ -1933,6 +1972,7 @@ const (
 	MaxClientsPerEndpoint  PlanLimitKey = "max_clients_per_endpoint"
 	MaxEndpoints           PlanLimitKey = "max_endpoints"
 	MaxIpClaims            PlanLimitKey = "max_ip_claims"
+	MaxLogRowsPerDay       PlanLimitKey = "max_log_rows_per_day"
 	MaxProfiles            PlanLimitKey = "max_profiles"
 	MaxPublishesPerHour    PlanLimitKey = "max_publishes_per_hour"
 	MaxRealtimeSessions    PlanLimitKey = "max_realtime_sessions"
@@ -1953,6 +1993,8 @@ func (e PlanLimitKey) Valid() bool {
 	case MaxEndpoints:
 		return true
 	case MaxIpClaims:
+		return true
+	case MaxLogRowsPerDay:
 		return true
 	case MaxProfiles:
 		return true
@@ -2628,6 +2670,51 @@ func (e UploadCertificateRequestKind) Valid() bool {
 	}
 }
 
+// Defines values for WebCertificateWhy.
+const (
+	WebCertificateWhyChosen   WebCertificateWhy = "chosen"
+	WebCertificateWhyIssued   WebCertificateWhy = "issued"
+	WebCertificateWhyOutside  WebCertificateWhy = "outside"
+	WebCertificateWhyUploaded WebCertificateWhy = "uploaded"
+)
+
+// Valid indicates whether the value is a known member of the WebCertificateWhy enum.
+func (e WebCertificateWhy) Valid() bool {
+	switch e {
+	case WebCertificateWhyChosen:
+		return true
+	case WebCertificateWhyIssued:
+		return true
+	case WebCertificateWhyOutside:
+		return true
+	case WebCertificateWhyUploaded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebHostViewKind.
+const (
+	WebHostViewKindAdmin WebHostViewKind = "admin"
+	WebHostViewKindClaim WebHostViewKind = "claim"
+	WebHostViewKindPanel WebHostViewKind = "panel"
+)
+
+// Valid indicates whether the value is a known member of the WebHostViewKind enum.
+func (e WebHostViewKind) Valid() bool {
+	switch e {
+	case WebHostViewKindAdmin:
+		return true
+	case WebHostViewKindClaim:
+		return true
+	case WebHostViewKindPanel:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for XrayConfigStateState.
 const (
 	XrayConfigStateStateApplied  XrayConfigStateState = "applied"
@@ -3082,13 +3169,18 @@ type AcmeEab struct {
 
 // AcmeHostView defines model for AcmeHostView.
 type AcmeHostView struct {
-	// AlsoHosts Other names the same certificate carries, the claim page's host beside the panel's. Each needs the CAA records at itself and a CNAME of its own to the same target (p6-ops 5.6).
-	AlsoHosts *[]string        `json:"also_hosts,omitempty"`
-	Caa       []string         `json:"caa"`
-	CaaSeenAt *time.Time       `json:"caa_seen_at,omitempty"`
-	Cname     *AcmeCnameView   `json:"cname,omitempty"`
-	Host      string           `json:"host"`
-	Kind      AcmeHostViewKind `json:"kind"`
+	Caa       []string   `json:"caa"`
+	CaaSeenAt *time.Time `json:"caa_seen_at,omitempty"`
+
+	// CheckedAt The last check of this host's records that got an answer.
+	CheckedAt *time.Time     `json:"checked_at,omitempty"`
+	Cname     *AcmeCnameView `json:"cname,omitempty"`
+
+	// CnameOther A CNAME to another name stands at the challenge name. Without it, a missing cname_seen_at means none was seen.
+	CnameOther  *bool            `json:"cname_other,omitempty"`
+	CnameSeenAt *time.Time       `json:"cname_seen_at,omitempty"`
+	Host        string           `json:"host"`
+	Kind        AcmeHostViewKind `json:"kind"`
 }
 
 // AcmeHostViewKind defines model for AcmeHostView.Kind.
@@ -3233,7 +3325,7 @@ type AdminErasure struct {
 	KeepAnalytics     bool               `json:"keep_analytics"`
 	NodesClearedAt    *time.Time         `json:"nodes_cleared_at,omitempty"`
 
-	// Overdue Not done 40 days after the request (`erasure_overdue`).
+	// Overdue Not done 47 days after the request (`erasure_overdue`).
 	Overdue     bool                    `json:"overdue"`
 	PurgedAt    *time.Time              `json:"purged_at,omitempty"`
 	RequestedAt time.Time               `json:"requested_at"`
@@ -3369,8 +3461,11 @@ type AdminMe struct {
 	FreshUntil         *time.Time    `json:"fresh_until,omitempty"`
 	MustChangePassword bool          `json:"must_change_password"`
 	Notices            []AdminNotice `json:"notices"`
-	TotpEnrolled       bool          `json:"totp_enrolled"`
-	Username           string        `json:"username"`
+
+	// SmsAvailable False while no SMS gateway is routed and usable. The console then offers no invite and says what takes the place of an SMS (p1-auth 12.5). The same predicate as sms_available of the panel's public configuration.
+	SmsAvailable bool   `json:"sms_available"`
+	TotpEnrolled bool   `json:"totp_enrolled"`
+	Username     string `json:"username"`
 }
 
 // AdminNotice defines model for AdminNotice.
@@ -3387,6 +3482,15 @@ type AdminPasswordRequest struct {
 	CurrentPassword string  `json:"current_password"`
 	NewPassword     string  `json:"new_password"`
 	TotpCode        *string `json:"totp_code,omitempty"`
+}
+
+// AdminPhoneChange A change of number that waits. The number is masked.
+type AdminPhoneChange struct {
+	// ApplyAfter When the number changes, on the server's clock.
+	ApplyAfter     time.Time          `json:"apply_after"`
+	Id             openapi_types.UUID `json:"id"`
+	NewPhoneMasked string             `json:"new_phone_masked"`
+	RequestedAt    time.Time          `json:"requested_at"`
 }
 
 // AdminReason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
@@ -4165,11 +4269,31 @@ type CatalogVersionSummaryState string
 // CatalogVersionSummaryTrigger defines model for CatalogVersionSummary.Trigger.
 type CatalogVersionSummaryTrigger string
 
+// CertificateAutomaticRequest defines model for CertificateAutomaticRequest.
+type CertificateAutomaticRequest struct {
+	Kind CertificateAutomaticRequestKind `json:"kind"`
+}
+
+// CertificateAutomaticRequestKind defines model for CertificateAutomaticRequest.Kind.
+type CertificateAutomaticRequestKind string
+
+// CertificateChoice defines model for CertificateChoice.
+type CertificateChoice struct {
+	// CertificateId The row the next apply run puts in force on the host of the kind, absent when none passes.
+	CertificateId *openapi_types.UUID   `json:"certificate_id,omitempty"`
+	Kind          CertificateChoiceKind `json:"kind"`
+}
+
+// CertificateChoiceKind defines model for CertificateChoice.Kind.
+type CertificateChoiceKind string
+
 // CertificateCreated defines model for CertificateCreated.
 type CertificateCreated struct {
-	Id       openapi_types.UUID `json:"id"`
-	Names    []string           `json:"names"`
-	NotAfter time.Time          `json:"not_after"`
+	// ClaimHostMissing The claim host, when a `panel` certificate does not name it and so does not serve it.
+	ClaimHostMissing *string            `json:"claim_host_missing,omitempty"`
+	Id               openapi_types.UUID `json:"id"`
+	Names            []string           `json:"names"`
+	NotAfter         time.Time          `json:"not_after"`
 }
 
 // CertificateKindName defines model for CertificateKindName.
@@ -4214,6 +4338,17 @@ type CertificateViewSource string
 
 // CertificateViewState defines model for CertificateView.State.
 type CertificateViewState string
+
+// ChangeUserPhoneRequest defines model for ChangeUserPhoneRequest.
+type ChangeUserPhoneRequest struct {
+	Note *string `json:"note,omitempty"`
+
+	// Phone The new number, after the normaliser. The present one is 422 `same_phone` on `/phone`.
+	Phone string `json:"phone"`
+
+	// Reason Why the admin acts. The closed list of `tenant_admin_events.reason` (p7-admin-ops 3 item 4).
+	Reason AdminReason `json:"reason"`
+}
 
 // ChunkAccepted defines model for ChunkAccepted.
 type ChunkAccepted struct {
@@ -4293,6 +4428,9 @@ type DomainSettings struct {
 	PanelHost        *string    `json:"panel_host,omitempty"`
 	PrevDnsZone      *string    `json:"prev_dns_zone,omitempty"`
 	TransitionUntil  *time.Time `json:"transition_until,omitempty"`
+
+	// WebHosts The panel, claim and admin hosts, each with the certificate it serves and what waits for the next apply run (p6-ops 5.11).
+	WebHosts *[]WebHostView `json:"web_hosts,omitempty"`
 }
 
 // Empty defines model for Empty.
@@ -4443,7 +4581,7 @@ type LimitUsage struct {
 	// Custom The user's own value, not the plan's.
 	Custom bool `json:"custom"`
 
-	// Key The eleven limits of a plan, in the order a page shows them.
+	// Key The twelve limits of a plan, in the order a page shows them.
 	Key   PlanLimitKey `json:"key"`
 	Limit int          `json:"limit"`
 
@@ -4791,6 +4929,7 @@ type Plan struct {
 	MaxClientsPerEndpoint  int                `json:"max_clients_per_endpoint"`
 	MaxEndpoints           int                `json:"max_endpoints"`
 	MaxIpClaims            int                `json:"max_ip_claims"`
+	MaxLogRowsPerDay       int                `json:"max_log_rows_per_day"`
 	MaxProfiles            int                `json:"max_profiles"`
 	MaxPublishesPerHour    int                `json:"max_publishes_per_hour"`
 	MaxRealtimeSessions    int                `json:"max_realtime_sessions"`
@@ -4804,7 +4943,7 @@ type Plan struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
-// PlanLimitKey The eleven limits of a plan, in the order a page shows them.
+// PlanLimitKey The twelve limits of a plan, in the order a page shows them.
 type PlanLimitKey string
 
 // PlanList defines model for PlanList.
@@ -4814,12 +4953,15 @@ type PlanList struct {
 
 // PlanWrite A plan states every limit, each within its maximum (p7-admin-ops 7.3).
 type PlanWrite struct {
-	Description            string `json:"description"`
-	MaxApiTokens           int    `json:"max_api_tokens"`
-	MaxAuthorizedIps       int    `json:"max_authorized_ips"`
-	MaxClientsPerEndpoint  int    `json:"max_clients_per_endpoint"`
-	MaxEndpoints           int    `json:"max_endpoints"`
-	MaxIpClaims            int    `json:"max_ip_claims"`
+	Description           string `json:"description"`
+	MaxApiTokens          int    `json:"max_api_tokens"`
+	MaxAuthorizedIps      int    `json:"max_authorized_ips"`
+	MaxClientsPerEndpoint int    `json:"max_clients_per_endpoint"`
+	MaxEndpoints          int    `json:"max_endpoints"`
+	MaxIpClaims           int    `json:"max_ip_claims"`
+
+	// MaxLogRowsPerDay Query log rows kept for one account from one node in one UTC day; 0 keeps no query log.
+	MaxLogRowsPerDay       int    `json:"max_log_rows_per_day"`
 	MaxProfiles            int    `json:"max_profiles"`
 	MaxPublishesPerHour    int    `json:"max_publishes_per_hour"`
 	MaxRealtimeSessions    int    `json:"max_realtime_sessions"`
@@ -5026,6 +5168,7 @@ type SetTenantEntitlementsRequest struct {
 	MaxClientsPerEndpoint  *int    `json:"max_clients_per_endpoint"`
 	MaxEndpoints           *int    `json:"max_endpoints"`
 	MaxIpClaims            *int    `json:"max_ip_claims"`
+	MaxLogRowsPerDay       *int    `json:"max_log_rows_per_day"`
 	MaxProfiles            *int    `json:"max_profiles"`
 	MaxPublishesPerHour    *int    `json:"max_publishes_per_hour"`
 	MaxRealtimeSessions    *int    `json:"max_realtime_sessions"`
@@ -5260,6 +5403,7 @@ type TenantEntitlements struct {
 	MaxClientsPerEndpoint  *int `json:"max_clients_per_endpoint"`
 	MaxEndpoints           *int `json:"max_endpoints"`
 	MaxIpClaims            *int `json:"max_ip_claims"`
+	MaxLogRowsPerDay       *int `json:"max_log_rows_per_day"`
 	MaxProfiles            *int `json:"max_profiles"`
 	MaxPublishesPerHour    *int `json:"max_publishes_per_hour"`
 	MaxRealtimeSessions    *int `json:"max_realtime_sessions"`
@@ -5270,15 +5414,21 @@ type TenantEntitlements struct {
 
 // TenantErasureSteps The steps of the erasure of a `deleting` account (p7-admin-ops 5.5).
 type TenantErasureSteps struct {
-	AnalyticsMaskedAt *time.Time                    `json:"analytics_masked_at,omitempty"`
-	DoneAt            *time.Time                    `json:"done_at,omitempty"`
-	KeepAnalytics     bool                          `json:"keep_analytics"`
-	NodesClearedAt    *time.Time                    `json:"nodes_cleared_at,omitempty"`
-	PurgedAt          *time.Time                    `json:"purged_at,omitempty"`
-	RequestedAt       time.Time                     `json:"requested_at"`
-	RequestedBy       TenantErasureStepsRequestedBy `json:"requested_by"`
+	AnalyticsMaskedAt *time.Time `json:"analytics_masked_at,omitempty"`
 
-	// UndoUntil Present while an admin's deletion can still be taken back.
+	// ClaimSuspensionsEnded Present and true when the deletion released address claims that were suspended. `:undelete` does not suspend them again.
+	ClaimSuspensionsEnded *bool                         `json:"claim_suspensions_ended,omitempty"`
+	DoneAt                *time.Time                    `json:"done_at,omitempty"`
+	KeepAnalytics         bool                          `json:"keep_analytics"`
+	NodesClearedAt        *time.Time                    `json:"nodes_cleared_at,omitempty"`
+	PurgedAt              *time.Time                    `json:"purged_at,omitempty"`
+	RequestedAt           time.Time                     `json:"requested_at"`
+	RequestedBy           TenantErasureStepsRequestedBy `json:"requested_by"`
+
+	// ReturnsSuspended Present and true when the account was suspended at its deletion, so `:undelete` brings it back suspended.
+	ReturnsSuspended *bool `json:"returns_suspended,omitempty"`
+
+	// UndoUntil Present while the deletion can still be taken back, whoever asked for it: its end, on the server's clock.
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 }
 
@@ -5300,10 +5450,13 @@ type TenantSecurityFacts struct {
 
 // TenantView One user's account for the support page (p7-admin-ops 5.1). Facts and counts; no log row, no content of a profile, no secret.
 type TenantView struct {
-	AdminHold bool               `json:"admin_hold"`
-	Claims    []AdminIpClaim     `json:"claims"`
-	CreatedAt time.Time          `json:"created_at"`
-	Endpoints []AdminEndpointRow `json:"endpoints"`
+	AdminHold bool           `json:"admin_hold"`
+	Claims    []AdminIpClaim `json:"claims"`
+	CreatedAt time.Time      `json:"created_at"`
+
+	// DeleteUndoUntil The last moment the account could be brought back if it were deleted now: 168 hours after this answer, on the server's clock. The delete dialog shows it.
+	DeleteUndoUntil time.Time          `json:"delete_undo_until"`
+	Endpoints       []AdminEndpointRow `json:"endpoints"`
 
 	// Entitlements A user's own limits. A limit that is `null` follows the plan.
 	Entitlements TenantEntitlements `json:"entitlements"`
@@ -5317,9 +5470,12 @@ type TenantView struct {
 	Locale         LocaleCode          `json:"locale"`
 	LockedProfiles []LockedProfileRow  `json:"locked_profiles"`
 	OpenFeedback   int                 `json:"open_feedback"`
-	PhoneE164      string              `json:"phone_e164"`
-	PlanId         openapi_types.UUID  `json:"plan_id"`
-	PlanName       string              `json:"plan_name"`
+
+	// PhoneChange A change of number that waits. The number is masked.
+	PhoneChange *AdminPhoneChange  `json:"phone_change,omitempty"`
+	PhoneE164   string             `json:"phone_e164"`
+	PlanId      openapi_types.UUID `json:"plan_id"`
+	PlanName    string             `json:"plan_name"`
 
 	// Security Facts about how the user signs in, as counts and flags. No secret, hash or address.
 	Security TenantSecurityFacts `json:"security"`
@@ -5468,6 +5624,9 @@ type UploadCertificateRequest struct {
 	ChainPem string                       `json:"chain_pem"`
 	KeyPem   string                       `json:"key_pem"`
 	Kind     UploadCertificateRequestKind `json:"kind"`
+
+	// Serve For `panel` and `admin`, make the new row the one served (p6-ops 5.11). Refused for `wildcard`. Absent is false.
+	Serve *bool `json:"serve,omitempty"`
 }
 
 // UploadCertificateRequestKind defines model for UploadCertificateRequest.Kind.
@@ -5491,6 +5650,34 @@ type UserResetResult struct {
 	RevokedSessions int     `json:"revoked_sessions"`
 	RevokedTokens   int     `json:"revoked_tokens"`
 }
+
+// WebCertificate `issued` by the panel, `chosen` by the owner, `uploaded` and ending last, or `outside`: no certificate row, so the private
+// CA or one another tool put on the server, which the panel cannot tell apart.
+type WebCertificate struct {
+	CertificateId *openapi_types.UUID `json:"certificate_id,omitempty"`
+	NotAfter      *time.Time          `json:"not_after,omitempty"`
+	Why           WebCertificateWhy   `json:"why"`
+}
+
+// WebCertificateWhy defines model for WebCertificate.Why.
+type WebCertificateWhy string
+
+// WebHostView defines model for WebHostView.
+type WebHostView struct {
+	Host string          `json:"host"`
+	Kind WebHostViewKind `json:"kind"`
+
+	// Served `issued` by the panel, `chosen` by the owner, `uploaded` and ending last, or `outside`: no certificate row, so the private
+	// CA or one another tool put on the server, which the panel cannot tell apart.
+	Served WebCertificate `json:"served"`
+
+	// Waiting `issued` by the panel, `chosen` by the owner, `uploaded` and ending last, or `outside`: no certificate row, so the private
+	// CA or one another tool put on the server, which the panel cannot tell apart.
+	Waiting *WebCertificate `json:"waiting,omitempty"`
+}
+
+// WebHostViewKind defines model for WebHostView.Kind.
+type WebHostViewKind string
 
 // WebauthnConfig defines model for WebauthnConfig.
 type WebauthnConfig struct {
@@ -6093,8 +6280,22 @@ type ReissueOneTimePasswordParams struct {
 	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
+// ChangeUserPhoneParams defines parameters for ChangeUserPhone.
+type ChangeUserPhoneParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // DeleteTenantParams defines parameters for DeleteTenant.
 type DeleteTenantParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// UndeleteTenantParams defines parameters for UndeleteTenant.
+type UndeleteTenantParams struct {
 	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
 	// stored, logged or put in a URL.
 	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
@@ -6181,6 +6382,9 @@ type UploadCertificateJSONRequestBody = UploadCertificateRequest
 
 // RevokeCertificateJSONRequestBody defines body for RevokeCertificate for application/json ContentType.
 type RevokeCertificateJSONRequestBody = RevokeRequest
+
+// AutomaticCertificateJSONRequestBody defines body for AutomaticCertificate for application/json ContentType.
+type AutomaticCertificateJSONRequestBody = CertificateAutomaticRequest
 
 // IssueCertificateJSONRequestBody defines body for IssueCertificate for application/json ContentType.
 type IssueCertificateJSONRequestBody = IssueRequest
@@ -6325,6 +6529,12 @@ type UnlockProfileJSONRequestBody = AdminReasonRequest
 
 // ReissueOneTimePasswordJSONRequestBody defines body for ReissueOneTimePassword for application/json ContentType.
 type ReissueOneTimePasswordJSONRequestBody = Empty
+
+// CancelUserPhoneChangeJSONRequestBody defines body for CancelUserPhoneChange for application/json ContentType.
+type CancelUserPhoneChangeJSONRequestBody = AdminReasonRequest
+
+// ChangeUserPhoneJSONRequestBody defines body for ChangeUserPhone for application/json ContentType.
+type ChangeUserPhoneJSONRequestBody = ChangeUserPhoneRequest
 
 // LogoutUserJSONRequestBody defines body for LogoutUser for application/json ContentType.
 type LogoutUserJSONRequestBody = LogoutUserRequest
@@ -6520,6 +6730,12 @@ type ServerInterface interface {
 	// RevokeCertificate Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
 	// (POST /certificates/{id}:revoke)
 	RevokeCertificate(w http.ResponseWriter, r *http.Request, id Id)
+	// ServeCertificate Serve an uploaded certificate on the web hosts of its kind (p6-ops 5.11)
+	// (POST /certificates/{id}:serve)
+	ServeCertificate(w http.ResponseWriter, r *http.Request, id Id)
+	// AutomaticCertificate Go back to the automatic choice of a web kind (p6-ops 5.11)
+	// (POST /certificates:automatic)
+	AutomaticCertificate(w http.ResponseWriter, r *http.Request)
 	// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
 	// (POST /certificates:issue)
 	IssueCertificate(w http.ResponseWriter, r *http.Request)
@@ -6796,6 +7012,12 @@ type ServerInterface interface {
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams)
+	// CancelUserPhoneChange Stop a waiting change of a user's number (p7-admin-ops 5.12)
+	// (POST /tenants/{tenant_id}/users/{user_id}:cancel-phone-change)
+	CancelUserPhoneChange(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId)
+	// ChangeUserPhone Ask for another number for a user who lost the SIM (p7-admin-ops 5.12)
+	// (POST /tenants/{tenant_id}/users/{user_id}:change-phone)
+	ChangeUserPhone(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId, params ChangeUserPhoneParams)
 	// LogoutUser End every session of a user (p7-admin-ops 5.4)
 	// (POST /tenants/{tenant_id}/users/{user_id}:logout)
 	LogoutUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId)
@@ -6811,9 +7033,9 @@ type ServerInterface interface {
 	// SuspendTenant Suspend an account (p7-admin-ops 5.2)
 	// (POST /tenants/{tenant_id}:suspend)
 	SuspendTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId)
-	// UndeleteTenant Take back an admin's deletion (p7-admin-ops 5.5)
+	// UndeleteTenant Take back a deletion (p7-admin-ops 5.11)
 	// (POST /tenants/{tenant_id}:undelete)
-	UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId, params UndeleteTenantParams)
 	// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
 	// (GET /trust)
 	GetTrust(w http.ResponseWriter, r *http.Request)
@@ -7168,6 +7390,18 @@ func (_ Unimplemented) RetireCertificate(w http.ResponseWriter, r *http.Request,
 // RevokeCertificate Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
 // (POST /certificates/{id}:revoke)
 func (_ Unimplemented) RevokeCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ServeCertificate Serve an uploaded certificate on the web hosts of its kind (p6-ops 5.11)
+// (POST /certificates/{id}:serve)
+func (_ Unimplemented) ServeCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AutomaticCertificate Go back to the automatic choice of a web kind (p6-ops 5.11)
+// (POST /certificates:automatic)
+func (_ Unimplemented) AutomaticCertificate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -7723,6 +7957,18 @@ func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// CancelUserPhoneChange Stop a waiting change of a user's number (p7-admin-ops 5.12)
+// (POST /tenants/{tenant_id}/users/{user_id}:cancel-phone-change)
+func (_ Unimplemented) CancelUserPhoneChange(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ChangeUserPhone Ask for another number for a user who lost the SIM (p7-admin-ops 5.12)
+// (POST /tenants/{tenant_id}/users/{user_id}:change-phone)
+func (_ Unimplemented) ChangeUserPhone(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId, params ChangeUserPhoneParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // LogoutUser End every session of a user (p7-admin-ops 5.4)
 // (POST /tenants/{tenant_id}/users/{user_id}:logout)
 func (_ Unimplemented) LogoutUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
@@ -7753,9 +7999,9 @@ func (_ Unimplemented) SuspendTenant(w http.ResponseWriter, r *http.Request, ten
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UndeleteTenant Take back an admin's deletion (p7-admin-ops 5.5)
+// UndeleteTenant Take back a deletion (p7-admin-ops 5.11)
 // (POST /tenants/{tenant_id}:undelete)
-func (_ Unimplemented) UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+func (_ Unimplemented) UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId, params UndeleteTenantParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -9381,6 +9627,46 @@ func (siw *ServerInterfaceWrapper) RevokeCertificate(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeCertificate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ServeCertificate operation middleware
+func (siw *ServerInterfaceWrapper) ServeCertificate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ServeCertificate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AutomaticCertificate operation middleware
+func (siw *ServerInterfaceWrapper) AutomaticCertificate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AutomaticCertificate(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11900,6 +12186,100 @@ func (siw *ServerInterfaceWrapper) ReissueOneTimePassword(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// CancelUserPhoneChange operation middleware
+func (siw *ServerInterfaceWrapper) CancelUserPhoneChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "user_id" -------------
+	var userId UserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user_id", chi.URLParam(r, "user_id"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelUserPhoneChange(w, r, tenantId, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeUserPhone operation middleware
+func (siw *ServerInterfaceWrapper) ChangeUserPhone(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant_id" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant_id", chi.URLParam(r, "tenant_id"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenant_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "user_id" -------------
+	var userId UserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user_id", chi.URLParam(r, "user_id"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChangeUserPhoneParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeUserPhone(w, r, tenantId, userId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // LogoutUser operation middleware
 func (siw *ServerInterfaceWrapper) LogoutUser(w http.ResponseWriter, r *http.Request) {
 
@@ -12087,8 +12467,32 @@ func (siw *ServerInterfaceWrapper) UndeleteTenant(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UndeleteTenantParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UndeleteTenant(w, r, tenantId)
+		siw.Handler.UndeleteTenant(w, r, tenantId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12761,6 +13165,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/certificates/{id}:retire", wrapper.RetireCertificate)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/certificates/{id}:serve", wrapper.ServeCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/certificates:automatic", wrapper.AutomaticCertificate)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/locations", wrapper.ListLocations)
 	})
 	r.Group(func(r chi.Router) {
@@ -12954,6 +13364,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/tenants/{tenant_id}/users/{user_id}:logout", wrapper.LogoutUser)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/users/{user_id}:change-phone", wrapper.ChangeUserPhone)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/tenants/{tenant_id}/users/{user_id}:cancel-phone-change", wrapper.CancelUserPhoneChange)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/tenants/{tenant_id}:delete", wrapper.DeleteTenant)
@@ -15376,6 +15792,92 @@ type RevokeCertificatedefaultJSONResponse struct {
 }
 
 func (response RevokeCertificatedefaultJSONResponse) VisitRevokeCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ServeCertificateRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ServeCertificateResponseObject interface {
+	VisitServeCertificateResponse(w http.ResponseWriter) error
+}
+
+type ServeCertificate200JSONResponse CertificateChoice
+
+func (response ServeCertificate200JSONResponse) VisitServeCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ServeCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ServeCertificatedefaultJSONResponse) VisitServeCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AutomaticCertificateRequestObject struct {
+	Body *AutomaticCertificateJSONRequestBody
+}
+
+type AutomaticCertificateResponseObject interface {
+	VisitAutomaticCertificateResponse(w http.ResponseWriter) error
+}
+
+type AutomaticCertificate200JSONResponse CertificateChoice
+
+func (response AutomaticCertificate200JSONResponse) VisitAutomaticCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AutomaticCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response AutomaticCertificatedefaultJSONResponse) VisitAutomaticCertificateResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -19308,6 +19810,91 @@ func (response ReissueOneTimePassworddefaultJSONResponse) VisitReissueOneTimePas
 	return err
 }
 
+type CancelUserPhoneChangeRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	UserId   UserId   `json:"user_id"`
+	Body     *CancelUserPhoneChangeJSONRequestBody
+}
+
+type CancelUserPhoneChangeResponseObject interface {
+	VisitCancelUserPhoneChangeResponse(w http.ResponseWriter) error
+}
+
+type CancelUserPhoneChange204Response struct {
+}
+
+func (response CancelUserPhoneChange204Response) VisitCancelUserPhoneChangeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type CancelUserPhoneChangedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CancelUserPhoneChangedefaultJSONResponse) VisitCancelUserPhoneChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeUserPhoneRequestObject struct {
+	TenantId TenantId `json:"tenant_id"`
+	UserId   UserId   `json:"user_id"`
+	Params   ChangeUserPhoneParams
+	Body     *ChangeUserPhoneJSONRequestBody
+}
+
+type ChangeUserPhoneResponseObject interface {
+	VisitChangeUserPhoneResponse(w http.ResponseWriter) error
+}
+
+type ChangeUserPhone201JSONResponse AdminPhoneChange
+
+func (response ChangeUserPhone201JSONResponse) VisitChangeUserPhoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeUserPhonedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ChangeUserPhonedefaultJSONResponse) VisitChangeUserPhoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type LogoutUserRequestObject struct {
 	TenantId TenantId `json:"tenant_id"`
 	UserId   UserId   `json:"user_id"`
@@ -19533,6 +20120,7 @@ func (response SuspendTenantdefaultJSONResponse) VisitSuspendTenantResponse(w ht
 
 type UndeleteTenantRequestObject struct {
 	TenantId TenantId `json:"tenant_id"`
+	Params   UndeleteTenantParams
 	Body     *UndeleteTenantJSONRequestBody
 }
 
@@ -20218,6 +20806,12 @@ type StrictServerInterface interface {
 	// RevokeCertificate Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
 	// (POST /certificates/{id}:revoke)
 	RevokeCertificate(ctx context.Context, request RevokeCertificateRequestObject) (RevokeCertificateResponseObject, error)
+	// ServeCertificate Serve an uploaded certificate on the web hosts of its kind (p6-ops 5.11)
+	// (POST /certificates/{id}:serve)
+	ServeCertificate(ctx context.Context, request ServeCertificateRequestObject) (ServeCertificateResponseObject, error)
+	// AutomaticCertificate Go back to the automatic choice of a web kind (p6-ops 5.11)
+	// (POST /certificates:automatic)
+	AutomaticCertificate(ctx context.Context, request AutomaticCertificateRequestObject) (AutomaticCertificateResponseObject, error)
 	// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
 	// (POST /certificates:issue)
 	IssueCertificate(ctx context.Context, request IssueCertificateRequestObject) (IssueCertificateResponseObject, error)
@@ -20494,6 +21088,12 @@ type StrictServerInterface interface {
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 	ReissueOneTimePassword(ctx context.Context, request ReissueOneTimePasswordRequestObject) (ReissueOneTimePasswordResponseObject, error)
+	// CancelUserPhoneChange Stop a waiting change of a user's number (p7-admin-ops 5.12)
+	// (POST /tenants/{tenant_id}/users/{user_id}:cancel-phone-change)
+	CancelUserPhoneChange(ctx context.Context, request CancelUserPhoneChangeRequestObject) (CancelUserPhoneChangeResponseObject, error)
+	// ChangeUserPhone Ask for another number for a user who lost the SIM (p7-admin-ops 5.12)
+	// (POST /tenants/{tenant_id}/users/{user_id}:change-phone)
+	ChangeUserPhone(ctx context.Context, request ChangeUserPhoneRequestObject) (ChangeUserPhoneResponseObject, error)
 	// LogoutUser End every session of a user (p7-admin-ops 5.4)
 	// (POST /tenants/{tenant_id}/users/{user_id}:logout)
 	LogoutUser(ctx context.Context, request LogoutUserRequestObject) (LogoutUserResponseObject, error)
@@ -20509,7 +21109,7 @@ type StrictServerInterface interface {
 	// SuspendTenant Suspend an account (p7-admin-ops 5.2)
 	// (POST /tenants/{tenant_id}:suspend)
 	SuspendTenant(ctx context.Context, request SuspendTenantRequestObject) (SuspendTenantResponseObject, error)
-	// UndeleteTenant Take back an admin's deletion (p7-admin-ops 5.5)
+	// UndeleteTenant Take back a deletion (p7-admin-ops 5.11)
 	// (POST /tenants/{tenant_id}:undelete)
 	UndeleteTenant(ctx context.Context, request UndeleteTenantRequestObject) (UndeleteTenantResponseObject, error)
 	// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
@@ -22070,6 +22670,63 @@ func (sh *strictHandler) RevokeCertificate(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeCertificateResponseObject); ok {
 		if err := validResponse.VisitRevokeCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ServeCertificate operation middleware
+func (sh *strictHandler) ServeCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ServeCertificateRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ServeCertificate(ctx, request.(ServeCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ServeCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ServeCertificateResponseObject); ok {
+		if err := validResponse.VisitServeCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AutomaticCertificate operation middleware
+func (sh *strictHandler) AutomaticCertificate(w http.ResponseWriter, r *http.Request) {
+	var request AutomaticCertificateRequestObject
+
+	var body AutomaticCertificateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AutomaticCertificate(ctx, request.(AutomaticCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AutomaticCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AutomaticCertificateResponseObject); ok {
+		if err := validResponse.VisitAutomaticCertificateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -24764,6 +25421,75 @@ func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.R
 	}
 }
 
+// CancelUserPhoneChange operation middleware
+func (sh *strictHandler) CancelUserPhoneChange(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
+	var request CancelUserPhoneChangeRequestObject
+
+	request.TenantId = tenantId
+	request.UserId = userId
+
+	var body CancelUserPhoneChangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelUserPhoneChange(ctx, request.(CancelUserPhoneChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelUserPhoneChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelUserPhoneChangeResponseObject); ok {
+		if err := validResponse.VisitCancelUserPhoneChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeUserPhone operation middleware
+func (sh *strictHandler) ChangeUserPhone(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId, params ChangeUserPhoneParams) {
+	var request ChangeUserPhoneRequestObject
+
+	request.TenantId = tenantId
+	request.UserId = userId
+	request.Params = params
+
+	var body ChangeUserPhoneJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ChangeUserPhone(ctx, request.(ChangeUserPhoneRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeUserPhone")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeUserPhoneResponseObject); ok {
+		if err := validResponse.VisitChangeUserPhoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // LogoutUser operation middleware
 func (sh *strictHandler) LogoutUser(w http.ResponseWriter, r *http.Request, tenantId TenantId, userId UserId) {
 	var request LogoutUserRequestObject
@@ -24933,10 +25659,11 @@ func (sh *strictHandler) SuspendTenant(w http.ResponseWriter, r *http.Request, t
 }
 
 // UndeleteTenant operation middleware
-func (sh *strictHandler) UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+func (sh *strictHandler) UndeleteTenant(w http.ResponseWriter, r *http.Request, tenantId TenantId, params UndeleteTenantParams) {
 	var request UndeleteTenantRequestObject
 
 	request.TenantId = tenantId
+	request.Params = params
 
 	var body UndeleteTenantJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {

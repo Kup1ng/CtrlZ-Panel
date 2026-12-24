@@ -228,12 +228,12 @@ func TestP5PurgeTenant(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	a, b := h.A.Tenant.String(), h.B.Tenant.String()
 	// Two statements (the arrange list runs them as one simple-protocol call): the trigger tenants_deleting_stamp stamps a status that moves into
-	// 'deleting' with now() and no sequence, so the day-old account that is past its sequence is set after it.
-	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '%[1]s'; INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ('%[1]s', 'user', true)`, b)
+	// 'deleting' with now() and no sequence, so the account past its grace and its sequence is set after it.
+	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 7 WHERE id = '%[1]s'; INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ('%[1]s', 'user', true)`, b)
 	purge := `SELECT ctrlz_fn.worker_purge_tenant($1::uuid)`
 
 	got, code := h.p5Run("worker", nil, []string{ready}, purge, b)
-	wantVal(t, "a tenant that is deleting, a day old, past its sequence and not held", got, code, "true", "")
+	wantVal(t, "a tenant that is deleting, past its grace and its sequence and not held", got, code, "true", "")
 
 	// The effect, in one transaction: B is gone with its rows, A is whole, and the purge record the seed made for B (no foreign key) is still there.
 	got, code = h.p5Run("", nil, []string{ready, `SELECT ctrlz_fn.worker_purge_tenant('` + b + `')`}, fmt.Sprintf(`SELECT
@@ -249,6 +249,7 @@ func TestP5PurgeTenant(t *testing.T) {
 		"an active tenant":             {nil, "CZ003"},
 		"a suspended tenant":           {[]string{`UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = '` + b + `'`}, "CZ003"},
 		"deleting for an hour only":    {[]string{ready, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '1 hour' WHERE id = '` + b + `'`}, "CZ003"},
+		"deleting for six days":        {[]string{ready, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '144 hours' WHERE id = '` + b + `'`}, "CZ003"},
 		"no purge sequence":            {[]string{ready, `UPDATE ctrlz.tenants SET purge_seq = NULL WHERE id = '` + b + `'`}, "CZ003"},
 		"a hold on the account":        {[]string{ready, `UPDATE ctrlz.tenants SET admin_hold = true WHERE id = '` + b + `'`}, "CZ002"},
 		"a hold on an Endpoint":        {[]string{ready, `UPDATE ctrlz.endpoints SET admin_hold = true WHERE tenant_id = '` + b + `'`}, "CZ002"},
@@ -301,7 +302,7 @@ func TestP5PurgeTenant(t *testing.T) {
 func TestP5PurgeTenantTraces(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	a, b := h.A.Tenant.String(), h.B.Tenant.String()
-	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '%[1]s'`, b)
+	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 7 WHERE id = '%[1]s'`, b)
 	// For each tenant: the invite it registered through, a notice to the phone of its user, and a notice to a phone no user has, which only
 	// the id of the tenant's notification ties to it.
 	seed := func(tenant, tag string) string {

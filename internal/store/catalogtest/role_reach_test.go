@@ -312,12 +312,13 @@ var trailScenarios = map[string]struct {
 		// The setups are committed, and the re-issue's (a password an admin issued, still live) would make this reset too_soon (5.3 step 3),
 		// so the password goes back to the user's own and the log of the last day is emptied, whichever scenario ran before.
 		setup: []string{`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now(), must_reset = false, password_expires_at = NULL WHERE tenant_id = '{A}'`,
-			`DELETE FROM ctrlz.user_resets WHERE tenant_id = '{A}' AND at > now() - interval '1 day'`},
+			`DELETE FROM ctrlz.user_resets WHERE tenant_id = '{A}' AND at > now() - interval '1 day'`, `DELETE FROM ctrlz.admin_phone_changes WHERE tenant_id = '{A}'`},
 		call: `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_user_reset((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id()), 'totp', NULL)`,
 	},
 	// The notice is written for a user who has signed in, and the password in the row is an admin-issued one that the user chose nothing after.
 	"admin_reissue_one_time_password": {
 		setup: []string{
+			`DELETE FROM ctrlz.admin_phone_changes WHERE tenant_id = '{A}'`,
 			`DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '{A}'`,
 			`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', password_changed_at = now(), last_login_at = now(),
 				totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE tenant_id = '{A}'`,
@@ -326,6 +327,29 @@ var trailScenarios = map[string]struct {
 	},
 	"admin_begin_delete": {
 		call: `SELECT (ctrlz_fn.admin_begin_delete(true) = 'ok')::int`,
+	},
+	// P8 (migration 0212), the change of a number. The setups are committed and stay, so each makes the state it needs: an active account
+	// whose user chose their own password, no reset in the last day, and no other change of this user.
+	"admin_phone_change_request": {
+		setup: []string{`DELETE FROM ctrlz.restore_phones WHERE tenant_id = '{A}'`, `UPDATE ctrlz.tenants SET status = 'active', deleted_at = NULL, purge_seq = NULL WHERE id = '{A}'`,
+			`UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE tenant_id = '{A}'`,
+			`DELETE FROM ctrlz.user_resets WHERE tenant_id = '{A}' AND at > now() - interval '1 day'`, `DELETE FROM ctrlz.admin_phone_changes WHERE tenant_id = '{A}'`},
+		call: `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_phone_change_request((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id()), '+989131119999')`,
+	},
+	"admin_phone_change_cancel": {
+		setup: []string{`DELETE FROM ctrlz.admin_phone_changes WHERE tenant_id = '{A}'`, `INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+				SELECT tenant_id, gen_random_uuid(), id, '+989131119998', now() - interval '73 hours', now() - interval '1 hour' FROM ctrlz.users WHERE tenant_id = '{A}'`},
+		call: `SELECT (ctrlz_fn.admin_phone_change_cancel((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id())) IS NOT NULL)::int`,
+	},
+	"admin_phone_change_end_system": {
+		setup: []string{`DELETE FROM ctrlz.admin_phone_changes WHERE tenant_id = '{A}'`, `INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+				SELECT tenant_id, gen_random_uuid(), id, '+989131119998', now() - interval '73 hours', now() - interval '1 hour' FROM ctrlz.users WHERE tenant_id = '{A}'`},
+		call: `SELECT ctrlz_fn.admin_phone_change_end_system(NULL)`,
+	},
+	"worker_phone_change_apply": {
+		setup: []string{`DELETE FROM ctrlz.restore_phones WHERE tenant_id = '{A}'`, `UPDATE ctrlz.tenants SET status = 'active', deleted_at = NULL, purge_seq = NULL WHERE id = '{A}'`, `DELETE FROM ctrlz.admin_phone_changes WHERE tenant_id = '{A}'`, `INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+				SELECT tenant_id, gen_random_uuid(), id, '+989131119998', now() - interval '73 hours', now() - interval '1 hour' FROM ctrlz.users WHERE tenant_id = '{A}'`},
+		call: `SELECT (ctrlz_fn.worker_phone_change_apply((SELECT id FROM ctrlz.admin_phone_changes WHERE tenant_id = ctrlz.current_tenant_id() AND ended_at IS NULL), now()) = 'applied')::int`,
 	},
 	// An erasure that an administrator began a moment ago and the row the undo closes; the seed's number to settle would refuse the move back.
 	"admin_undo_delete": {

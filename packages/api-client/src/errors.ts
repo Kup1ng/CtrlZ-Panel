@@ -144,6 +144,8 @@ export const ERROR_CODES = [
   "auto_off",
   "revoke_uploaded",
   "revoke_open",
+  // An uploaded row that cannot be the one served (p6-ops 5.11).
+  "cert_not_servable",
   // The install command with no node bundle above the floor (p6-ops 6.2 item 10), from POST /node-enrollments.
   "no_node_bundle",
   // P6 catalogue (p6-catalog 15.1, 15.3). See P6_CATALOG_ERROR_CODES.
@@ -178,6 +180,9 @@ export const ERROR_CODES = [
   "announcement_started",
   // CLAIMROUTE (p7-admin-ops 6.5): an admin range that no press of the Endpoint link in the last 24 hours proves.
   "ip_not_proven",
+  // p7-admin-ops 5.12: a change of number for a user who still holds a password an administrator issued.
+  "password_not_replaced",
+  "user_sign_in_needed",
   // Client-only codes, never sent by the API (see CLIENT_ONLY_CODES).
   "unknown",
   "logout_all_incomplete",
@@ -193,7 +198,7 @@ export const P4_ERROR_CODES = ["fingerprint_mismatch","enrollment_state","key_re
  * The codes of p6-ops 10.1, written here with their texts before O13 brings the routes (and their `internal/httpx` constants) to this tree, as
  * the P4 codes were: the test against internal/httpx allows one of these that Go does not have yet, and holds the ones it has to the list.
  */
-export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open","no_node_bundle"] as const;
+export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open","cert_not_servable","no_node_bundle"] as const;
 
 /**
  * The codes of p6-catalog 15.3 that the admin catalogue routes answer, written here with their texts before A1 brings the routes (and their

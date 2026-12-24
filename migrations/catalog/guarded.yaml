@@ -141,6 +141,10 @@ write:
     free: []
     declared:
       worker: "*"
+  # P8 (0212, p7-admin-ops 5.12): a row decides where the login codes of an account go. No login role writes any column; the functions do.
+  admin_phone_changes:
+    free: []
+    declared: {}
 
 # Columns no login role may SELECT unless declared. Per table, per column, the roles.
 # [] is nobody: only ctrlz_auth (NOLOGIN) and its functions read the column.
@@ -296,7 +300,9 @@ delete:
   # fn:<name> names a SECURITY DEFINER function of functions.yaml (inert_delete) that deletes from the table; a role is named by its short name. The one
   # DELETE on tenants in the system is the purge of an account that is deleting (P5 3.3, 7.4); no login role holds DELETE on it.
   tenants:
-    "fn:worker_purge_tenant": "the purge of an account that is deleting, a day old, past its purge sequence and not held, one statement under the policy auth_purge (P5 7.4)"
+    "fn:worker_purge_tenant": "the purge of an account that is deleting, past its grace, with a purge sequence and not held, one statement under the policy auth_purge (P5 7.4)"
+  admin_phone_changes:
+    worker: "the retention sweep, 30 days after the change ended (the restrictive policy worker_old)"
   users: {}
   admin_users: {}
   auth_tickets: {}
@@ -412,6 +418,9 @@ secrets:
 # the roles that may SELECT it, the same list as `read`, and a role that holds it undeclared, or
 # a declared one that no longer does, fails.
 personal:
+  # The number an administrator asked to move an account to (p7-admin-ops 5.12).
+  admin_phone_changes:
+    new_phone_e164: [admin, tenant]
   # The other numbers of an account whose phone changed after the point of a closing-only restore (P7 9.7): read by ctrlz_scoped
   # (the status trigger) and written by the host tool as a superuser, so no login role holds the column.
   restore_phones:
@@ -635,7 +644,7 @@ open:
   acme_settings:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [ca, caa_admin_seen_for, caa_panel_seen_for]
+    columns: [ca, caa_admin_seen_for, caa_panel_seen_for, cname_admin_seen_for, cname_panel_seen_for]
   acme_accounts:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -680,10 +689,14 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [kind, params, severity]
+  admin_phone_changes:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "how the change ended, one of five words; the number beside it is the personal column new_phone_e164"
+    columns: [outcome]
   account_erasures:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
-    no_personal: "the way an erasure was asked for (user or admin); the tenant id beside it is a random id and the row holds times only (P7 3 item 8)"
-    columns: [requested_by]
+    no_personal: "the way an erasure was asked for (user or admin) and the Endpoints that were held when it began, as random ids; the tenant id beside them is a random id and the rest of the row holds times and yes or no answers (P7 3 item 8, 5.11)"
+    columns: [requested_by, held_endpoint_ids]
   admin_action_days:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -888,6 +901,10 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned state of the ingest of the two streams (a closed state word and the name of the stream); no tenant data"
     columns: [state, stream]
+  analytics_log_cuts:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the closed reason word of a cut (plan or disk); the row holds an account, a day and a time, and no name of anything"
+    columns: [reason]
   analytics_read_floors:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the closed scope word of a floor (raw or all)"

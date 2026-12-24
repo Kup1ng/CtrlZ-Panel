@@ -47,13 +47,14 @@ const (
 	JobErasures    Job = "erasure_sweep"
 	JobOpsRuns     Job = "ops_runs_sweep"
 	JobCleanup     Job = "cleanup"
+	JobPhones      Job = "phone_changes"
 	JobBlockRoots  Job = "block_roots"
 )
 
 // Valid reports membership.
 func (j Job) Valid() bool {
 	switch j {
-	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep, JobAnalytics, JobFeedback, JobErasures, JobOpsRuns, JobCleanup, JobBlockRoots:
+	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep, JobAnalytics, JobFeedback, JobErasures, JobOpsRuns, JobCleanup, JobPhones, JobBlockRoots:
 		return true
 	}
 	return false
@@ -200,6 +201,8 @@ type spec struct {
 func (r *Runner) specs() []spec {
 	out := []spec{
 		{job: JobEnrollments, every: time.Minute, budget: 50 * time.Second, run: r.Enrollments},
+		// A change of number is due 72 hours after it was asked for: five minutes late is nothing, early is impossible.
+		{job: JobPhones, every: 5 * time.Minute, budget: 4*time.Minute + 30*time.Second, run: r.PhoneChanges},
 		{job: JobPrune, every: time.Hour, budget: 50 * time.Minute, run: r.Prune},
 		{job: JobRules, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.ExpiredRules},
 		{job: JobCounters, every: 10 * time.Minute, budget: time.Hour, daily: true, run: r.FreeCounters},

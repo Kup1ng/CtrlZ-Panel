@@ -41,6 +41,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
@@ -795,7 +796,7 @@ func errDiskFull() error { return syscall.ENOSPC }
 // gets. It announces its sources so that the importer and the offline fixture can read them, but its host never resolves, so a fetch
 // function registered on it would record a failed class on a healthy lab (p6-catalog 13.2 item 6). `ctrlz-release` does not come
 // through here, so the fixture is still fetched, through its fake client.
-func (f *Fetcher) Register(cfg *updates.Config, proxy string) error {
+func (f *Fetcher) Register(cfg *updates.Config, proxy secret.String) error {
 	filters, services := Fetches(f.reg, source.ClassFilters), Fetches(f.reg, source.ClassServices)
 	if !filters && !services && !Fetches(f.reg, source.ClassGeoIP) {
 		return nil

@@ -25,7 +25,7 @@ type Config struct {
 	// mounts neither private half.
 	WildcardIntake intakeseal.PublicKey
 	WebIntake      intakeseal.PublicKey
-	// CAA answers the CAA question of 5.6. Nil means the host certificates can never be ordered.
+	// CAA answers the CAA and CNAME questions of 5.6. Nil means the host certificates can never be ordered.
 	CAA CAAResolver
 	// Now is the panel's clock.
 	Now appclock.Func
@@ -56,7 +56,7 @@ type Issuer struct {
 	lastTerms    map[CA]time.Time
 	lastDeact    map[CA]time.Time
 	paused       map[CA]registerPause // registrations that gave no account (accounts.go)
-	lastCAA      map[certcheck.Kind]caaLook
+	lastRecords  map[certcheck.Kind]recordsAsked
 	lastARI      map[uuid.UUID]time.Time
 	refusedRows  map[uuid.UUID]bool
 	startChecked bool
@@ -75,7 +75,7 @@ func New(cfg Config) (*Issuer, error) {
 		lastTerms:   map[CA]time.Time{},
 		lastDeact:   map[CA]time.Time{},
 		paused:      map[CA]registerPause{},
-		lastCAA:     map[certcheck.Kind]caaLook{},
+		lastRecords: map[certcheck.Kind]recordsAsked{},
 		lastARI:     map[uuid.UUID]time.Time{},
 		refusedRows: map[uuid.UUID]bool{},
 		afterIssue:  map[uuid.UUID]int{},
@@ -83,7 +83,7 @@ func New(cfg Config) (*Issuer, error) {
 	}, nil
 }
 
-// Tick runs one pass: accounts, the CAA check, revocations, planning and alerts, then at most one order, the class row, and once
+// Tick runs one pass: accounts, the records of the hosts, revocations, planning and alerts, then at most one order, the class row, and once
 // an hour the retention. A step's error or panic does not stop the others; the errors come back joined, and none of them holds a key, a token or a
 // CA's text.
 func (i *Issuer) Tick(ctx context.Context) error {
@@ -101,7 +101,7 @@ func (i *Issuer) Tick(ctx context.Context) error {
 		i.lastRevoke, i.goneClosed = time.Time{}, false
 	}
 	for _, step := range []func(context.Context, Settings) error{
-		i.syncAccounts, i.checkCAA, i.revocationStep, i.plan, i.processOrder, i.classStatus, i.sweep,
+		i.syncAccounts, i.checkRecords, i.revocationStep, i.plan, i.processOrder, i.classStatus, i.sweep,
 	} {
 		if ctx.Err() != nil {
 			break
@@ -113,7 +113,7 @@ func (i *Issuer) Tick(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		// A step may change the settings (the CAA check writes caa_*_seen_at), so the next one reads them again.
+		// A step may change the settings (the records check writes the sightings), so the next one reads them again.
 		if next, err := i.cfg.Store.Settings(ctx); err == nil {
 			st = next
 		}

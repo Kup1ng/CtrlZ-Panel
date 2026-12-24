@@ -216,6 +216,25 @@ for (const {lang, dir} of LANGS) {
         return confirm;
       };
 
+      test("the dialog names the day the server counted, in this calendar, whatever the clock of the device says", async ({page, context, baseURL}) => {
+        // Catches: a date worked out from Date.now() in the browser, a fixed "7 days" instead of the day, and a dialog that does not ask /me again.
+        const until = "2026-12-30T12:34:00Z";
+        await page.clock.setFixedTime(new Date("2027-01-31T12:00:00Z"));
+        const mock = await open(context, baseURL, {me: {tenant: {delete_undo_until: until}}});
+        await gotoAccount(page, lang);
+        await expect(row(page, "delete-account")).toBeVisible();
+        const before = mock.count("GET /me");
+        const confirm = await openDelete(page);
+        await expect.poll(() => mock.count("GET /me")).toBeGreaterThan(before);
+        // Formatted in the browser, which is the one whose ICU data the page uses.
+        const date = await page.evaluate(
+          ([tag, timeZone, iso]) => new Intl.DateTimeFormat(tag, {dateStyle: "medium", timeStyle: "short", timeZone}).format(new Date(iso!)),
+          // The tag and the zone of packages/i18n/src/locale.ts: Jalali with Persian digits, or Gregorian, both in Tehran.
+          [lang === "fa" ? "fa-IR-u-ca-persian-nu-arabext" : "en-US-u-ca-gregory-nu-latn", "Asia/Tehran", until] as const,
+        );
+        await expect(confirm).toContainText(date);
+      });
+
       test("the number and the password are asked, the button waits for them, and the call leaves for the login page", async ({page, context, baseURL}) => {
         const mock = await open(context, baseURL, {handlers: {"POST /account:delete": {status: 204}}});
         await gotoAccount(page, lang);

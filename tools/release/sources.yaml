@@ -47,7 +47,7 @@ inputs:
     feeds: panel debs/
   - name: containerd-io
     kind: file
-    url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/containerd.io_2.4.2-1_amd64.deb
+    url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/containerd.io_2.4.2-1~ubuntu.24.04~noble_amd64.deb
     licence: Apache-2.0
     version: 2.4.2
     feeds: panel debs/

@@ -355,7 +355,7 @@ WHERE tenant_id = $1 AND user_id = $2 AND action IN ('totp.enable', 'totp.disabl
 
 // HadRecoveryCodes says whether the account was ever issued recovery codes that a later set replaces: the confirm
 // of a TOTP set-up is then a regeneration of the codes and tells the owner so (spec 12.3, D70), and the confirm
-// of an account that never had any is a first enrolment and tells nobody. Call it BEFORE the confirm writes its
+// of an account that never had any is a first enrolment and makes no recovery notice. Call it BEFORE the confirm writes its
 // own audit row, which would otherwise answer yes, and under the user lock the confirm already holds, so two
 // confirms of one account cannot both read "never".
 func (t Tx) HadRecoveryCodes(user uuid.UUID) (bool, error) {
@@ -1067,11 +1067,20 @@ type Notification struct {
 }
 
 // SecurityNoticeKinds is the one list of the notices that report a change a thief could make to keep access
-// (question 19, tenant-r19-3): a passkey added and the recovery codes replaced, and, since P7 (3 item 19), the four acts of an
-// administrator on the account: a reset of the password, the TOTP or the passkeys, and the account's deletion. A function and not a
-// variable so that no caller can edit the list the SQL and the page read.
+// (question 19, tenant-r19-3): a passkey added and the recovery codes replaced; since P7 (3 item 19) the acts of an administrator on
+// the account (a reset of the password, the TOTP or the passkeys, and the account's deletion); and since P8 a change of its number by
+// an administrator (D167 item 6), a change of its password or its authenticator by the account itself (D167 item 7) and a deletion an
+// administrator took back (p7-admin-ops 5.11). A function and
+// not a variable so that no caller can edit the list the SQL and the page read.
+//
+// The order is the order of importance, the most important first. One act sends at most one SMS, that of the first of its notices in
+// this list (spec 12.4), so a kind is placed by what it costs the owner to miss it and not by when it was added.
 func SecurityNoticeKinds() []string {
-	return []string{"passkey_added", "recovery_codes_regenerated", "admin_password_reset", "admin_totp_reset", "admin_passkeys_reset", "admin_account_delete"}
+	return []string{
+		"admin_phone_change_requested", "admin_password_reset", "admin_totp_reset", "admin_passkeys_reset", "admin_account_delete",
+		"account_undeleted", "admin_phone_changed",
+		"password_changed", "totp_disabled", "passkey_added", "recovery_codes_regenerated", "totp_enabled",
+	}
 }
 
 func isSecurityNotice(kind string) bool {
@@ -1456,10 +1465,13 @@ type Limits struct {
 	MaxRealtimeSessions    int
 	MaxPublishesPerHour    int
 	MaxIPClaims            int
+	// MaxLogRowsPerDay is the daily ceiling of query log rows for each node (P5 5.6): the hub applies it, no statement of the tenant does.
+	MaxLogRowsPerDay int
 }
 
 const qLimits = `SELECT max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
-  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims
+  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims,
+  max_log_rows_per_day
 FROM ctrlz_fn.tenant_plan()`
 
 // Limits reads the tenant's effective quotas. ctrlz_fn.tenant_plan() applies the order: the tenant's own
@@ -1468,7 +1480,7 @@ func (t Tx) Limits() (Limits, error) {
 	var l Limits
 	err := t.tx.QueryRow(t.ctx, qLimits).Scan(&l.MaxProfiles, &l.MaxEndpoints, &l.MaxClientsPerEndpoint,
 		&l.MaxAuthorizedIPs, &l.MaxAPITokens, &l.MaxRulesPerRequest, &l.MaxRulesPerProfile, &l.MaxWildcardsPerProfile,
-		&l.MaxRealtimeSessions, &l.MaxPublishesPerHour, &l.MaxIPClaims)
+		&l.MaxRealtimeSessions, &l.MaxPublishesPerHour, &l.MaxIPClaims, &l.MaxLogRowsPerDay)
 	return l, sanitize(err)
 }
 

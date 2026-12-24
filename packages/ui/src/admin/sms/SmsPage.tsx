@@ -1,6 +1,7 @@
 "use client";
 
-import {Tabs} from "@heroui/react";
+import {useAdminSession} from "@ctrlz/api-client/admin/session.ts";
+import {Alert, Tabs} from "@heroui/react";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {TechDocLink} from "../shared/TechDocLink.tsx";
 import {useTranslations} from "next-intl";
@@ -23,12 +24,22 @@ type TabId = (typeof TABS)[number];
 export function SmsPage() {
   const t = useTranslations("admin");
   const [tab, setTab] = useState<TabId>("gateways");
+  // Having no gateway is a way of running the service, not a fault (p1-auth 12.5), so it is said as a state and in no error colour.
+  const {me} = useAdminSession();
 
   return (
     <>
       <PageHeader icon="sms" title={t("pages.sms.title")} subtitle={t("pages.sms.subtitle")} />
       <TechDocLink id="sms-gateways" />
       <SmsAlerts />
+      {me !== undefined && !me.sms_available ? (
+        <Alert status="accent" className="mb-4" data-testid="sms-not-set-up">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{t("sms.notSetUp")}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as TabId)} className="w-full">
         <Tabs.ListContainer className="overflow-x-auto">
           <Tabs.List aria-label={t("sms.tabs.label")}>

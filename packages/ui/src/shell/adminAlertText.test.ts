@@ -1,6 +1,7 @@
-import {readFileSync} from "node:fs";
+import {readdirSync, readFileSync} from "node:fs";
 import {describe, expect, it} from "vitest";
 
+import {CERT_ALERT_KEYS, CERT_ALERT_KINDS} from "../admin/updates/opsParts.ts";
 import {alertText, isSmsAlert, PROVIDER_NAMES} from "./adminAlertText.ts";
 
 // Spec 13.6. What an alert says is chosen by its kind and its closed params; a kind or a class this client does not know falls
@@ -38,6 +39,81 @@ describe("alertText", () => {
 
   it("has a line for each SMS kind", () => {
     for (const kind of ["sms_down", "sms_outbox_cap", "sms_payload"]) expect(alertText({kind, params: {}}, known)).toMatchObject({titleKey: `${kind}.title`, textKey: `${kind}.text`});
+  });
+
+  // p6-ops 4.2 item 5. The banner is the only push of these two alerts. Mutant: either kind reads as the generic line, names no subject or
+  // the wrong one, lets the API's key become a message key, or gives no way to the Trust page.
+  it("says in both languages which part of the root of trust ends, and leads to the Trust page", () => {
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const kind of ["trust_expiring", "trust_critical"]) {
+        for (const key of ["root", "bundle", "policy", "catalog"]) {
+          const words = alertText({kind, params: {key, version: 2, expires_at: 1_800_000_000}}, there);
+          expect(words, `${lang} ${kind} ${key}`).toMatchObject({titleKey: `${kind}.title`, textKey: `${kind}.text`, subjectKey: `trust_subjects.${key}`, trustPage: true});
+          expect(there(words.titleKey) && there(words.textKey!) && there(words.subjectKey!), `${lang} ${kind} ${key}`).toBe(true);
+          expect(entry(lang, kind).title, `${lang} ${kind}`).toContain("{subject}");
+        }
+        expect(alertText({kind, params: {key: "newer.title"}}, there).subjectKey, `${lang} ${kind}`).toBe("trust_subjects.other");
+        expect(there("trust_subjects.other") && there("openTrust"), lang).toBe(true);
+      }
+    }
+  });
+
+  // p6-ops 6.6, J46-trust2-1. The banner is the only push of these alerts. Mutant: a kind of CERT_ALERT_KINDS reads as the generic line,
+  // names no certificate or the wrong one, lets the API's key become a message key, or gives no way to the Certificates page.
+  it("says in both languages which certificate each certificate alert is about, and leads to the Certificates page", () => {
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const kind of CERT_ALERT_KINDS) {
+        for (const key of CERT_ALERT_KEYS) {
+          const words = alertText({kind, params: {key, code: "caa_missing"}}, there);
+          expect(words, `${lang} ${kind} ${key}`).toMatchObject({titleKey: `${kind}.title`, textKey: `${kind}.text`, subjectKey: `cert_subjects.${key}`, certPage: true});
+          expect(there(words.titleKey) && there(words.textKey!) && there(words.subjectKey!), `${lang} ${kind} ${key}`).toBe(true);
+        }
+        expect(alertText({kind, params: {key: "letsencrypt"}}, there).subjectKey, `${lang} ${kind}`).toBe("cert_subjects.other");
+      }
+      for (const kind of ["caa_missing", "cert_critical", "cert_renew_failed", "cert_apply_late"]) expect(entry(lang, kind).title, `${lang} ${kind}`).toContain("{subject}");
+      expect(there("cert_subjects.other") && there("openCertificates"), lang).toBe(true);
+    }
+  });
+
+  // J46-trust3-1. The alerts of the admin account functions (0211, 0212, 0216, 0217) are what tells the other administrators of an act on an
+  // account. The kinds are read from the migrations, so one added without words fails here. Mutant: a kind reads as the generic line, or an
+  // alert that names its account gives no link to it.
+  it("has words in both languages for every alert the account functions raise, and links to the account they name", () => {
+    const dir = new URL("../../../../migrations/postgres/", import.meta.url);
+    const kinds = new Set<string>();
+    for (const name of readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+      for (const found of readFileSync(new URL(name, dir), "utf8").matchAll(/'((?:user|account)_[a-z_]+)',\s*pg_catalog\.jsonb_build_object\('(?:user|tenant)_id'/g)) kinds.add(found[1]!);
+    }
+    expect([...kinds].sort()).toEqual(expect.arrayContaining(["account_delete_by_admin", "user_account_undeleted", "user_phone_change_by_admin", "user_phone_changed", "user_reset_by_admin"]));
+    const tenant = "0f5c9a2e-1111-4222-8333-444455556666";
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const kind of kinds) {
+        const words = alertText({kind, params: {tenant_id: tenant}}, there);
+        expect(words, `${lang} ${kind}`).toMatchObject({titleKey: `${kind}.title`, textKey: `${kind}.text`, accountId: tenant, values: {account: "0f5c9a2e"}});
+        expect(there(words.titleKey) && there(words.textKey!), `${lang} ${kind}`).toBe(true);
+      }
+      expect(entry(lang, "account_delete_by_admin").title, lang).toContain("{account}");
+    }
+  });
+
+  // J46-trust3-2. Mutant: a lost or deactivating account reads as a revocation, which promises a retry after six hours.
+  it("words an account that is lost or being deactivated apart from a revocation, and names the authority", () => {
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const [code, words] of [["acme_account_lost", "acme_account_lost"], ["account_deactivate", "acme_account_deactivating"]] as const) {
+        for (const ca of ["letsencrypt", "letsencrypt_staging", "zerossl"]) {
+          const got = alertText({kind: "cert_revoke_pending", params: {key: ca, code}}, there);
+          expect(got, `${lang} ${code} ${ca}`).toMatchObject({titleKey: `${words}.title`, textKey: `${words}.text`, subjectKey: `ca_names.${ca}`, certPage: true});
+          expect(there(got.titleKey) && there(got.textKey!) && there(got.subjectKey!), `${lang} ${code} ${ca}`).toBe(true);
+        }
+        expect(alertText({kind: "cert_revoke_pending", params: {key: "newer", code}}, there).subjectKey, lang).toBe("ca_names.other");
+        expect(there("ca_names.other"), lang).toBe(true);
+      }
+      expect(alertText({kind: "cert_revoke_pending", params: {key: "panel"}}, there).titleKey, lang).toBe("cert_revoke_pending.title");
+    }
   });
 
   it("has a line for each node alert of P4 and P4b, and names the node by the start of its id", () => {

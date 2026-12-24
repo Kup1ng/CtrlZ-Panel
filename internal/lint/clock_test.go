@@ -143,6 +143,11 @@ func wallClockAllowed() map[string]wallUse {
 		"internal/testpg/testpg.go::Cluster.StartPostgres":             {2, "a length: the wait for a container to accept connections (a test harness)"},
 		"internal/testpg/wiring.go::Wiring.Stop":                       {2, "a length: how long the container took to stop, measured between two readings of one machine (a test harness)"},
 		"internal/testvalkey/testvalkey.go::Server.Resume":             {2, "a length: the wait for a container to accept connections (a test harness)"},
+		// The traffic tool of the VM lab (SC 8a.11 L13): it has no database and no stamp, only a rate and a socket.
+		"internal/vmlab/l13tool/capture.go::cmdCapture": {1, "a length: the read deadline of the lab tool's UDP sink, counted from now"},
+		"internal/vmlab/l13tool/load.go::pace":          {2, "a length: how many sends are due by now, from the start of the lab tool's own run; a lab tool, never in a release"},
+		"internal/vmlab/l13tool/load.go::overTCP":       {2, "a length: the deadlines of one connection of the lab tool, counted from now"},
+		"internal/vmlab/l13tool/spoof.go::flood":        {3, "a length: the rate and the end of the lab tool's flood, from its own start; a lab tool, never in a release"},
 	}
 }
 

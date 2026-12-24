@@ -25,15 +25,21 @@ func setAccount(r *opsRig, ca, state, kid, terms string) {
 	}
 }
 
-// see records a sighting as the worker writes it: the time, and the present names and account it was made for.
+// rigKid is the account address of the rig's letsencrypt account in these tests.
+const rigKid = "https://acme.example/acct/1"
+
+// see records a CAA sighting of a web kind as the worker writes it: the time at each of its hosts, and the names and account it was made for.
 func see(r *opsRig, kind certcheck.Kind, host, kid string, at *time.Time) {
 	subject := certcheck.CAASubject(kind, host, kid)
 	if kind == certcheck.Admin {
 		r.f.settings.CAAAdminSeenAt, r.f.settings.CAAAdminSeenFor = at, subject
 		return
 	}
-	r.f.settings.CAAPanelSeenAt, r.f.settings.CAAPanelSeenFor = at, subject
+	r.f.settings.CAAPanelSeenAt, r.f.settings.CAAClaimSeenAt, r.f.settings.CAAPanelSeenFor = at, at, subject
 }
+
+// sawPanel is see of the panel certificate's hosts at the rig's panel host, bound to rigKid.
+func sawPanel(r *opsRig, at time.Time) { see(r, certcheck.Panel, "panel.example.test", rigKid, &at) }
 
 func putSettings(enabled bool, ca string, panel, admin bool) gen.AcmeSettingsPut {
 	return gen.AcmeSettingsPut{Enabled: enabled, Ca: gen.AcmeCaName(ca), AutoPanel: panel, AutoAdmin: admin}
@@ -44,36 +50,62 @@ func TestOpsAcmeSettingsShowCaaOnceTheAccountIsReadyAndCnameOnceSeen(t *testing.
 	r.f.domain.DNSZone = "dns.example.test"
 	var v gen.AcmeSettingsView
 	r.get("/settings/acme").want(200, "").into(&v)
-	if len(v.Accounts) != 3 || len(v.Hosts) != 2 || len(v.Hosts[0].Caa) != 0 || v.Hosts[0].Cname != nil {
+	if len(v.Accounts) != 3 || len(v.Hosts) != 3 || len(v.Hosts[0].Caa) != 0 || v.Hosts[0].Cname != nil {
 		t.Fatalf("view = %+v", v)
 	}
-	setAccount(r, "letsencrypt", "ready", "https://acme.example/acct/1", "")
+	setAccount(r, "letsencrypt", "ready", rigKid, "")
 	seen := r.now.Add(-time.Hour)
-	see(r, certcheck.Panel, "panel.example.test", "https://acme.example/acct/1", &seen)
+	sawPanel(r, seen)
+	// The claim host has no sighting of its own yet.
+	r.f.settings.CAAClaimSeenAt = nil
+	r.f.settings.CNAMEPanelSeenAt, r.f.settings.DNSCheckedAt = &seen, &seen
+	r.f.settings.CNAMEPanelSeenFor = certcheck.CNAMESubject(certcheck.Panel, "panel.example.test", "dns.example.test")
 	r.get("/settings/acme").want(200, "").into(&v)
-	panel, admin := v.Hosts[0], v.Hosts[1]
+	panel, claim, admin := v.Hosts[0], v.Hosts[1], v.Hosts[2]
 	if panel.Kind != "panel" || len(panel.Caa) != 2 || !strings.Contains(panel.Caa[0], "accounturi=https://acme.example/acct/1") || panel.Caa[1] != `CAA 0 issuewild ";"` {
 		t.Fatalf("panel host = %+v", panel)
 	}
-	if panel.Cname == nil || panel.Cname.Name != "_acme-challenge.panel.example.test" || panel.Cname.Target != "_acme-challenge.dns.example.test." {
+	// Catches: the trailing dot of the earlier view, which the page doubled.
+	if panel.Cname == nil || panel.Cname.Name != "_acme-challenge.panel.example.test" || panel.Cname.Target != "_acme-challenge.dns.example.test" {
 		t.Fatalf("cname = %+v", panel.Cname)
 	}
-	if admin.Cname != nil {
-		t.Fatalf("the admin host shows a CNAME before its CAA was seen: %+v", admin)
+	if panel.CaaSeenAt == nil || panel.CnameSeenAt == nil || panel.CheckedAt == nil {
+		t.Fatalf("panel sightings = %+v", panel)
 	}
-	// The panel certificate names the claim host too, which needs its own records; the admin certificate names its host alone.
-	if panel.AlsoHosts == nil || !slices.Equal(*panel.AlsoHosts, []string{"verify.example.test"}) || admin.AlsoHosts != nil {
-		t.Fatalf("also_hosts = %v and %v", panel.AlsoHosts, admin.AlsoHosts)
+	// Catches: the panel's sighting copied to the claim host.
+	if claim.Kind != "claim" || claim.Host != "verify.example.test" || claim.CaaSeenAt != nil || claim.Cname != nil {
+		t.Fatalf("claim host = %+v", claim)
+	}
+	if admin.Kind != "admin" || admin.Cname != nil || admin.CaaSeenAt != nil || admin.CheckedAt != nil {
+		t.Fatalf("the admin host shows what was not seen at it: %+v", admin)
 	}
 }
 
-// S42-2-1: a fresh sighting of other names than the host has now, or of another account, is no sighting, on the page, at the switch
-// and at :issue. The host changes in the admin's own transaction, so this holds before the worker has looked again.
+// Catches: the view leaving a stray CNAME out, or saying it only once the CAA set is seen, when the danger is a CNAME without CAA.
+func TestOpsAStrayCnameIsSaidWithoutTheCaaRecords(t *testing.T) {
+	r := newOpsRig(t)
+	r.f.domain.DNSZone = "dns.example.test"
+	setAccount(r, "letsencrypt", "ready", rigKid, "")
+	r.f.settings.CNAMEAdminSeenFor = certcheck.CNAMESubject(certcheck.Admin, "admin.example.test", "dns.example.test")
+	r.f.settings.CNAMEAdminOther = true
+	var v gen.AcmeSettingsView
+	r.get("/settings/acme").want(200, "").into(&v)
+	panel, claim, admin := v.Hosts[0], v.Hosts[1], v.Hosts[2]
+	if admin.CnameOther == nil || !*admin.CnameOther || admin.CnameSeenAt != nil || admin.Cname != nil {
+		t.Fatalf("admin host = %+v", admin)
+	}
+	if panel.CnameOther != nil || claim.CnameOther != nil {
+		t.Fatalf("the admin host's mark at another host: %+v %+v", panel, claim)
+	}
+}
+
+// S42-2-1 and p6-ops 5.11 item 2: a fresh sighting of other names than the host has now, or of another account, is no sighting, on the page, at the
+// switch and at :issue. The host and the account change ahead of the worker's next look, so this holds before it has looked again. Catches: the view
+// and the switches reading the times alone, so that a host changed after its records were seen opens its switch with no record at all.
 func TestOpsAcmeSightingCountsOnlyForThePresentHostAndAccount(t *testing.T) {
-	const kid = "https://acme.example/acct/1"
 	for name, change := range map[string]func(r *opsRig){
 		"the panel and admin hosts change": func(r *opsRig) { r.f.domain.PanelHost, r.f.domain.AdminHost = "panel.other.test", "admin.other.test" },
-		"a new account":                    func(r *opsRig) { setAccount(r, "letsencrypt", "ready", kid+"9", "") },
+		"a new account":                    func(r *opsRig) { setAccount(r, "letsencrypt", "ready", rigKid+"9", "") },
 		"a sighting with nothing stored beside it": func(r *opsRig) {
 			r.f.settings.CAAPanelSeenFor, r.f.settings.CAAAdminSeenFor = "", ""
 		},
@@ -81,10 +113,10 @@ func TestOpsAcmeSightingCountsOnlyForThePresentHostAndAccount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newOpsRig(t)
 			r.f.domain.DNSZone = "dns.example.test"
-			setAccount(r, "letsencrypt", "ready", kid, "")
+			setAccount(r, "letsencrypt", "ready", rigKid, "")
 			fresh := r.now.Add(-time.Hour)
-			see(r, certcheck.Panel, "panel.example.test", kid, &fresh)
-			see(r, certcheck.Admin, "admin.example.test", kid, &fresh)
+			see(r, certcheck.Panel, "panel.example.test", rigKid, &fresh)
+			see(r, certcheck.Admin, "admin.example.test", rigKid, &fresh)
 			var before gen.AcmeSettingsView
 			r.get("/settings/acme").want(200, "").into(&before)
 			for _, h := range before.Hosts {
@@ -96,7 +128,7 @@ func TestOpsAcmeSightingCountsOnlyForThePresentHostAndAccount(t *testing.T) {
 			change(r)
 			var after gen.AcmeSettingsView
 			r.get("/settings/acme").want(200, "").into(&after)
-			if len(after.Hosts) != 2 {
+			if len(after.Hosts) != 3 {
 				t.Fatalf("hosts = %+v", after.Hosts)
 			}
 			for _, h := range after.Hosts {
@@ -117,22 +149,44 @@ func TestOpsAcmeSightingCountsOnlyForThePresentHostAndAccount(t *testing.T) {
 	}
 }
 
+// A CNAME points into a zone and a CAA record names none: a new zone takes the CNAME sighting and leaves the CAA one. Catches: a CNAME into the
+// earlier zone shown as seen, which the worker holds the order for.
+func TestOpsACnameSightingOfAnEarlierZoneIsNone(t *testing.T) {
+	r := newOpsRig(t)
+	r.f.domain.DNSZone = "dns.example.test"
+	setAccount(r, "letsencrypt", "ready", rigKid, "")
+	seen := r.now.Add(-time.Hour)
+	sawPanel(r, seen)
+	r.f.settings.CNAMEPanelSeenAt = &seen
+	r.f.settings.CNAMEPanelSeenFor = certcheck.CNAMESubject(certcheck.Panel, "panel.example.test", "dns.example.test")
+	r.f.domain.DNSZone = "dns.other.test"
+	var v gen.AcmeSettingsView
+	r.get("/settings/acme").want(200, "").into(&v)
+	panel := v.Hosts[0]
+	if panel.CnameSeenAt != nil || panel.CaaSeenAt == nil || panel.Cname == nil || panel.Cname.Target != "_acme-challenge.dns.other.test" {
+		t.Fatalf("after the zone changed = %+v", panel)
+	}
+}
+
 func TestOpsPutAcmeSettingsRules(t *testing.T) {
 	r := newOpsRig(t)
 	r.s.d.EABSealer = fakeSealer{}
 	r.put("/settings/acme", putSettings(true, "zerossl", true, false)).want(422, "caa_ca")
 	r.put("/settings/acme", putSettings(true, "zerossl", false, false)).want(422, "acme_eab_needed")
 	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(409, "caa_not_seen")
-	const kid = "https://acme.example/acct/1"
-	setAccount(r, "letsencrypt", "ready", kid, "")
-	old := r.now.Add(-48 * time.Hour)
-	see(r, certcheck.Panel, "panel.example.test", kid, &old)
+	setAccount(r, "letsencrypt", "ready", rigKid, "")
+	sawPanel(r, r.now.Add(-48*time.Hour))
 	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(409, "caa_not_seen")
+	// The panel host alone is not enough: the certificate names the claim host too. Catches: the gate asking one record.
+	sawPanel(r, r.now.Add(-time.Hour))
+	r.f.settings.CAAClaimSeenAt = nil
+	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(409, "caa_not_seen")
+	// And the admin switch does not open on the panel's records.
+	r.put("/settings/acme", putSettings(true, "letsencrypt", false, true)).want(409, "caa_not_seen")
 	if len(r.f.audits) != 0 || r.f.settings.Enabled {
 		t.Fatal("a refusal wrote")
 	}
-	fresh := r.now.Add(-time.Hour)
-	see(r, certcheck.Panel, "panel.example.test", kid, &fresh)
+	sawPanel(r, r.now.Add(-time.Hour))
 	r.put("/settings/acme", putSettings(true, "letsencrypt", true, false)).want(200, "")
 	if !r.f.settings.Enabled || !r.f.settings.AutoPanel {
 		t.Fatalf("settings = %+v", r.f.settings)
@@ -219,15 +273,14 @@ func TestOpsIssueCertificateGate(t *testing.T) {
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(409, "auto_off")
 	r.f.settings.AutoPanel = true
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(409, "caa_not_seen")
-	old := r.now.Add(-30 * time.Hour)
-	see(r, certcheck.Panel, "panel.example.test", "https://acme.example/acct/1", &old)
+	sawPanel(r, r.now.Add(-30*time.Hour))
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(409, "caa_not_seen")
 	if len(r.f.orders) != 0 || len(r.f.audits) != 0 {
 		t.Fatalf("a refusal queued an order: %v", r.auditActions())
 	}
-	fresh := r.now.Add(-time.Hour)
-	see(r, certcheck.Panel, "panel.example.test", "https://acme.example/acct/1", &fresh)
+	sawPanel(r, r.now.Add(-time.Hour))
 	r.post("/certificates:issue", issue("panel", "issue", nil)).want(202, "")
+	// Catches: an order of the panel host alone, which the worker's gate fails as names_unwanted.
 	if o := r.f.orders[0]; o.Kind != "panel" || !slices.Equal(o.Names, []string{"panel.example.test", "verify.example.test"}) {
 		t.Fatalf("order = %+v", o)
 	}

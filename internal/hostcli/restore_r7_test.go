@@ -18,6 +18,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
@@ -356,6 +357,45 @@ func TestAMachineTooSmallForTheFeedIsRefusedBeforeAnythingStops(t *testing.T) {
 	d.MemTotal = func() (uint64, error) { return 0, errors.New("not measured") }
 	if pr := preflightProblems(p, d, now, now.Add(-time.Hour), false); len(pr) != 0 {
 		t.Fatalf("an unmeasured total refused: %v", pr)
+	}
+}
+
+// A restore under an older release runs that release's ClickHouse migrations, which do not make again a view that a cut run of a newer
+// release dropped: the run says so (J46-host1-4). Mutations: no line at all; a line when the release in use is the one that was cut,
+// whose own migrations just ran; the target of a rollback named in place of the release it left.
+func TestARestoreUnderAnOlderReleaseTellsOfACutClickHouseMigration(t *testing.T) {
+	for name, c := range map[string]struct {
+		st   *hostops.UpgradeState
+		cur  string
+		told bool
+	}{
+		"a cut upgrade":           {&hostops.UpgradeState{Kind: "upgrade", From: "26.11.0", To: "26.12.0", MigrateStarted: true, AnalyticsStarted: true}, "26.11.0", true},
+		"a cut upgrade, rolled":   {&hostops.UpgradeState{Kind: "rollback", From: "26.12.0", To: "26.11.0", MigrateStarted: true, AnalyticsStarted: true}, "26.11.0", true},
+		"the cut release is used": {&hostops.UpgradeState{Kind: "upgrade", From: "26.11.0", To: "26.12.0", MigrateStarted: true, AnalyticsStarted: true}, "26.12.0", false},
+		// The run stopped before the ClickHouse half, so no view was dropped (J46-host3-1).
+		"cut before ClickHouse": {&hostops.UpgradeState{Kind: "upgrade", From: "26.11.0", To: "26.12.0", MigrateStarted: true}, "26.11.0", false},
+		// The rollback's retry ran to its end, so nothing is missing (J46-host2-1). Mutation: CutMigration not reading the flag.
+		"a cut upgrade, finished": {&hostops.UpgradeState{Kind: "upgrade", From: "26.11.0", To: "26.12.0", MigrateStarted: true, AnalyticsStarted: true, AnalyticsFinished: true}, "26.11.0", false},
+		"a rollback, finished":    {&hostops.UpgradeState{Kind: "rollback", From: "26.12.0", To: "26.11.0", MigrateStarted: true, AnalyticsStarted: true, AnalyticsFinished: true}, "26.11.0", false},
+		"a migrate that ended":    {&hostops.UpgradeState{Kind: "upgrade", From: "26.11.0", To: "26.12.0", MigrateStarted: true, AnalyticsStarted: true, Migrated: true}, "26.11.0", false},
+		"no run":                  {nil, "26.11.0", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := hostops.UpgradeStateStore{Dir: t.TempDir()}
+			if c.st != nil {
+				if err := store.Write(c.st); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			tellCutAnalytics(Env{Stdout: &out}, store, c.cur)
+			if told := strings.Contains(out.String(), "statistics views may be missing"); told != c.told {
+				t.Errorf("told %v, want %v: %q", told, c.told, out.String())
+			}
+			if c.told && !strings.Contains(out.String(), "upgrade to 26.12.0 ") {
+				t.Errorf("the line does not name the release that was cut: %q", out.String())
+			}
+		})
 	}
 }
 

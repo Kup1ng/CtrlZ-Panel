@@ -169,7 +169,7 @@ func loadEndpoints(w *world, tenants int, nodes []uuid.UUID) []uuid.UUID {
 		binary.BigEndian.PutUint32(tn[12:], uint32(i+1))
 		eps[i] = e
 		epToTenant[e] = tn
-		infos[tn] = TenantInfo{Status: "active", RawRetentionDay: 7, AggMonths: 12}
+		infos[tn] = TenantInfo{Status: "active", RawRetentionDay: 7, AggMonths: 12, LogRowsPerDay: testLogCeiling}
 		w.view.pair[e] = nodes
 		w.view.level[e] = commonv1.AnalyticsLevel_ANALYTICS_LEVEL_FULL
 	}

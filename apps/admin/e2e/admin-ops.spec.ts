@@ -162,19 +162,14 @@ for (const {lang, dir} of LANGS) {
       expect(w.ops.state.orders[0]).toMatchObject({kind: "panel", purpose: "issue"});
     });
 
-    test("ACME settings: the switch is one write, the CAA records come first and the CNAME only after they were seen", async ({page, context, baseURL}) => {
+    test("ACME settings: the switch of automatic issuing is one write, and the records are on the cards", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await goto(page, "/certificates?dialog=acme", "pages.certificates.title");
       const dialog = page.getByRole("dialog", {name: O("acme.title")});
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByTestId("acme-caa-panel").getByRole("listitem")).toHaveCount(2);
-      await expect(dialog.getByTestId("acme-cname-panel")).toBeVisible();
-      // The admin host's records were not seen yet: its CNAME is not shown, and its switch cannot be turned on.
-      await expect(dialog.getByTestId("acme-caa-admin")).toBeVisible();
-      await expect(dialog.getByTestId("acme-cname-admin")).toHaveCount(0);
-      await expect(dialog.getByRole("switch", {name: O("acme.hosts.auto", {host: O("acme.hosts.admin")})})).toBeDisabled();
-
+      // The records of the web hosts and their switches are on their cards (p6-ops 5.11), which admin-webcerts.spec.ts drives.
+      await expect(dialog.getByTestId("acme-hosts-moved")).toBeVisible();
       await dialog.getByRole("switch", {name: O("acme.enabled")}).locator("xpath=ancestor::label").click();
       await expect.poll(() => w.ops.state.acme.enabled).toBe(false);
     });

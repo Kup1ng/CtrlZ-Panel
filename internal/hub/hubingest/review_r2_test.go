@@ -68,7 +68,7 @@ func TestAPieceJudgedAgainChargesTheCeilingsOnce(t *testing.T) {
 	day := row.Ts / dayLen
 	// Room for exactly three rows: a fourth meets a key at its ceiling.
 	seed := newCapsDelta()
-	seed.log[slotKey{node1, tenA, day}] = TenantDayLogCost - 3*cost
+	seed.log[slotKey{node1, tenA, day}] = testLogCeiling - 3*cost
 	w.in.caps.apply(seed)
 
 	w.sendLogs(node1, w.logBatch(1, row, w.row(epA, ago(w, time.Minute), nil), w.row(epA, ago(w, time.Minute), nil)))
@@ -79,8 +79,8 @@ func TestAPieceJudgedAgainChargesTheCeilingsOnce(t *testing.T) {
 	if errs := stepAll(t, wr, 12); errs != 12 {
 		t.Fatalf("%d of 12 passes failed, want all (the piece file cannot be written)", errs)
 	}
-	if got := w.in.caps.peek(node1, tenA, day).log; got != TenantDayLogCost-3*cost {
-		t.Fatalf("the slot holds %d after passes that stored nothing, want it as it was (%d)", got, TenantDayLogCost-3*cost)
+	if got := w.in.caps.peek(node1, tenA, day).log; got != testLogCeiling-3*cost {
+		t.Fatalf("the slot holds %d after passes that stored nothing, want it as it was (%d)", got, testLogCeiling-3*cost)
 	}
 	fixPieces(t, w)
 	stepAll(t, wr, 12)
@@ -90,8 +90,8 @@ func TestAPieceJudgedAgainChargesTheCeilingsOnce(t *testing.T) {
 	if got := w.in.caps.peek(node1, tenB, day).log; got != cost {
 		t.Fatalf("tenant B's slot holds %d, want its own row's cost %d", got, cost)
 	}
-	if got := w.in.caps.peek(node1, tenA, day).log; got != TenantDayLogCost {
-		t.Fatalf("the slot holds %d after the stored piece, want %d", got, TenantDayLogCost)
+	if got := w.in.caps.peek(node1, tenA, day).log; got != testLogCeiling {
+		t.Fatalf("the slot holds %d after the stored piece, want %d", got, testLogCeiling)
 	}
 	if w.in.Stats()["refused_"+rCeiling] != 0 {
 		t.Fatalf("rows refused for a ceiling that the failed passes spent")

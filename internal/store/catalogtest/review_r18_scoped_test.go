@@ -25,6 +25,9 @@ var scopedGlobalReach = map[string]string{
 	"account_erasures":  "the record of an erasure, which holds the tenant's random id and times and outlives it (no tenant key): tenant_begin_delete and admin_begin_delete insert the request and admin_undo_delete closes it, each naming the tenant of the call in its own statement",
 	"admin_action_days": "the count of an administrator's acts of one day (reset, delete), which holds no tenant: admin_user_reset, the re-issue and admin_begin_delete add one, so that the daily limits hold across tenants",
 	"alerts":            "INSERT only: the alert to every administrator that a reset or an erasure was made by an administrator (severity, kind and params); no SELECT, so no alert is readable",
+	// P8 (migrations 0212 and 0213): the change of a number. Neither row holds anything of a tenant.
+	"restore_state": "restored_to only, the point the server was restored to: worker_phone_change_apply ends a change asked for before it",
+	"sms_gateways":  "role and unusable_now only, never a credential: admin_phone_change_request and tenant_notice_sms queue a message only when a gateway can send one",
 }
 
 // scopedTenantRows are the global tables that hold rows of one tenant and that ctrlz_scoped reads under a

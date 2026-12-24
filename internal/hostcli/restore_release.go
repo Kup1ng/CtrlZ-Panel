@@ -46,6 +46,21 @@ func (d ReleaseDeps) tree(e Env) (hostops.ReleaseTree, error) {
 	return hostops.ReleaseTree{Opt: o.Paths.Opt, Trust: o.Paths.Trust, Root: root}, nil
 }
 
+// tellCutAnalytics warns when the restore ran the ClickHouse migrations of release cur while another release's migrate never ended. That
+// run may have dropped a view and not made it again (p5-analytics 3.5), and an older release has no statement that does (J46-host1-4). The
+// rollback finishes such a run; a restore does not, so it says what may be missing. A state that cannot be read is told by the step that
+// closes the open run, not here.
+func tellCutAnalytics(e Env, store hostops.UpgradeStateStore, cur string) {
+	st, err := store.Read()
+	if err != nil {
+		return
+	}
+	if cut := st.CutMigration(); cut != "" && cut != cur {
+		fmt.Fprintf(e.Stdout, "restore: the migration of release %s did not end and release %s cannot finish it: statistics views may be missing, and the queries answered until then are left out of those statistics\n", cut, cur)
+		fmt.Fprintf(e.Stdout, "  run an upgrade to %s or a newer release to its end\n", cut)
+	}
+}
+
 // wireReleaseSeams gives the real host the four calls of release.go. Wired whatever this command line says: a resume follows restore.json, which
 // holds the release.
 func wireReleaseSeams(rh *restore.RealHost, e Env, d ReleaseDeps, bd BackupDeps) {
@@ -129,7 +144,11 @@ func wireReleaseSeams(rh *restore.RealHost, e Env, d ReleaseDeps, bd BackupDeps)
 			if err != nil || cur == "" {
 				return errors.New("the release in use cannot be read, so the ClickHouse migrations cannot run")
 			}
-			return set.Script.Do(ctx, "migrate-analytics", filepath.Join(o.Paths.Opt, "releases", cur))
+			if err := set.Script.Do(ctx, "migrate-analytics", filepath.Join(o.Paths.Opt, "releases", cur)); err != nil {
+				return err
+			}
+			tellCutAnalytics(e, hostops.UpgradeStateStore{Dir: bd.Paths.Ops}, cur)
+			return nil
 		},
 		Services: func(ctx context.Context) error {
 			set, err := restoreUpgradeEnv(e, bd)

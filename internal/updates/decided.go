@@ -54,12 +54,12 @@ func (e *Engine) SettleDecided(ctx context.Context, kind Kind, version uint64, f
 // SettleRepaired tells the engine what the importer's own housekeeping found: version is the version the nodes are offered now when it
 // published the active rows as a signed bundle, and 0 when it published nothing; waits says whether content of the class is still held for
 // a person. With a version it is the other half of SettleDecided's failure: an accept whose publish was refused leaves the class
-// failing with import_failed, and only the hourly repair of the importer can publish that month later. Without this call the row would keep
+// failing with the code of PublishCode, and only the hourly repair of the importer can publish that month later. Without this call the row would keep
 // the old active_version and its failure, and raise update_failed a day later for a class whose nodes already serve the new month, with
 // no scheduled try to clear it while the source is unannounced (GEOW-r4-1, GEOW-r4-3).
 //
-// The version is always written. The failure is cleared only when it is import_failed, the one code that says "the signed bundle was not
-// published": another code (unreachable, a bad file) is the source's and the repair of an old bundle does not answer it. A cleared failure is
+// The version is always written. The failure is cleared only when it is a code of PublishCode (import_failed, or the root or grant that had
+// ended and has been rotated since), the codes that say "the signed bundle was not published": another code (unreachable, a bad file) is the source's and the repair of an old bundle does not answer it. A cleared failure is
 // a success of the class, so the streak ends and the alert closes with it.
 //
 // A held note goes when nothing waits. It is left behind when a person's decision was recorded and SettleDecided could not write the row
@@ -84,7 +84,7 @@ func (e *Engine) SettleRepaired(ctx context.Context, kind Kind, version uint64, 
 			}
 			v := int64(version)
 			st.ActiveVersion = &v
-			if st.LastError == string(CodeImportFailed) {
+			if publishCode(Code(st.LastError)) {
 				t := now
 				st.Failures, st.LastError, st.LastOKAt = 0, "", &t
 				st.State = stateOf(spec, *st, now)

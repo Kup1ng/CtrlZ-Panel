@@ -33,7 +33,7 @@ for (const {lang, dir} of LANGS) {
       const dialog = dialogOf(page, P("plans.editor.createTitle"));
       await expect(dialog.getByTestId("plan-save")).toBeDisabled();
       await dialog.getByTestId("plan-name").fill("Family");
-      // A new plan starts with every limit empty and Save stays off until all eleven hold a number (7.1), so the others get one first.
+      // A new plan starts with every limit empty and Save stays off until all twelve hold a number (7.1), so the others get one first.
       for (const key of LIMIT_KEYS.filter((k) => k !== "max_profiles")) await dialog.locator(`input[name="${key}"]`).fill("5");
       await expect(dialog.getByTestId("plan-save")).toBeDisabled();
       await dialog.locator('input[name="max_profiles"]').fill("0");

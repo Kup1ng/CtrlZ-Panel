@@ -205,7 +205,7 @@ for (const {lang, dir} of LANGS) {
     test("sms_available = false: step 2 says SMS is down and to ask the admin, and Send is off", async ({page, context}) => {
       await openAnonymous(context, {"POST /auth/invites/lookup": lookup}, {sms_available: false});
       await page.goto(`/${lang}/invite#${CODE}`);
-      await expect(page.getByText(T("invite.smsDown"))).toBeVisible();
+      await expect(page.getByText(T("invite.noSms"))).toBeVisible();
       await expect(submit(page)).toBeDisabled();
     });
 

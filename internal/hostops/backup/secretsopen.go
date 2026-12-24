@@ -16,6 +16,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // ErrSecretsObject is every refusal of a `secrets` object that is not well-formed. The text names no entry and no byte: an object that fails is
@@ -76,7 +77,7 @@ func OpenSecretsLine(repo string, ids []age.Identity, line catalog.Line) (*resto
 	if err != nil || res.CipherSHA256 != line.SHA256 {
 		return nil, fmt.Errorf("backup: the secrets object of line %d does not open", line.N)
 	}
-	return readSecretsTar(plain.buf)
+	return readSecretsTar(plain.bytes())
 }
 
 // MaxSecretsPlain bounds the plain tar of a set: sixty-four times the biggest file the owner keeps there is far past any real set, and a set past
@@ -85,31 +86,52 @@ const MaxSecretsPlain = 64 << 20
 
 // wipingBuffer is a bytes.Buffer that zeroes the array it leaves behind when it grows: a plain bytes.Buffer keeps the earlier arrays, which hold
 // plain secrets, until the garbage collector reuses them. Writes past limit fail.
+//
+// What it holds is the whole decrypted set, so the slice sits behind two pointers, as in secret.Bytes and for the same reason: no
+// verb over the buffer, or over a value that holds it, reaches the content. secret.Bytes itself cannot grow in place.
 type wipingBuffer struct {
-	buf   []byte
+	p     **[]byte // nil until the first write and after wipe
 	limit int
 }
 
+// bytes is the content itself, not a copy.
+func (w *wipingBuffer) bytes() []byte {
+	if w.p == nil {
+		return nil
+	}
+	return **w.p
+}
+
 func (w *wipingBuffer) Write(p []byte) (int, error) {
-	if len(w.buf)+len(p) > w.limit {
+	buf := w.bytes()
+	if len(buf)+len(p) > w.limit {
 		return 0, errors.New("backup: the secrets set is over its bounds")
 	}
-	if len(w.buf)+len(p) > cap(w.buf) {
-		grown := make([]byte, len(w.buf), max(2*cap(w.buf), len(w.buf)+len(p), 4096))
-		copy(grown, w.buf)
-		clear(w.buf[:cap(w.buf)])
-		w.buf = grown
+	if len(buf)+len(p) > cap(buf) {
+		grown := make([]byte, len(buf), max(2*cap(buf), len(buf)+len(p), 4096))
+		copy(grown, buf)
+		clear(buf[:cap(buf)])
+		buf = grown
 	}
-	w.buf = append(w.buf, p...)
+	buf = append(buf, p...)
+	if w.p == nil {
+		w.p = new(*[]byte)
+		*w.p = new([]byte)
+	}
+	**w.p = buf
 	return len(p), nil
 }
 
-func (w *wipingBuffer) wipe() { clear(w.buf[:cap(w.buf)]); w.buf = nil }
+func (w *wipingBuffer) wipe() {
+	buf := w.bytes()
+	clear(buf[:cap(buf)])
+	w.p = nil
+}
 
 func wipe(b []byte) { clear(b) }
 
 func readSecretsTar(plain []byte) (*restore.SecretsSet, error) {
-	set := &restore.SecretsSet{Entries: map[string][]byte{}}
+	set := &restore.SecretsSet{Entries: map[string]secret.Bytes{}}
 	tr := tar.NewReader(bytes.NewReader(plain))
 	fail := func() (*restore.SecretsSet, error) {
 		set.Wipe()
@@ -134,10 +156,10 @@ func readSecretsTar(plain []byte) (*restore.SecretsSet, error) {
 			clear(b)
 			return fail()
 		}
-		set.Entries[h.Name] = b
+		set.Entries[h.Name] = secret.TakeBytes(b)
 	}
 	if rel, ok := set.Entries[releaseEntry]; ok {
-		set.Release = strings.TrimSpace(string(rel))
+		set.Release = strings.TrimSpace(string(rel.Reveal()))
 		delete(set.Entries, releaseEntry)
 	}
 	return set, nil

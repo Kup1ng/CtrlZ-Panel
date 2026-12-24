@@ -12,12 +12,15 @@ const (
 	OpenedBytes = 10 << 20
 	// DomainBytes: DomainArrays arrays of 128 KiB for each of 4 nodes and 2 days.
 	DomainBytes = 25 << 20
-	// CeilingBytes: 256 bytes of day slots for each of 20,000 tenants and 4 nodes.
-	CeilingBytes = 21 << 20
+	// CeilingBytes: 384 bytes of day slots for each of 20,000 tenants and 4 nodes (30 MiB), MaxEndpointShares and MaxSharedShares keys of
+	// the Endpoints' shares of the name charge, and a count of them for each account's (node, day) (together under 6 MiB).
+	CeilingBytes = 35 << 20
 	// MapsBytes: the Endpoint index, the tenants, the floors and the nodes.
 	MapsBytes = 20 << 20
+	// CutsBytes: MaxPendingCuts marks of days with refused log rows that wait to be written.
+	CutsBytes = 2 << 20
 	// HubIngestBytes is the ceiling of the sum.
-	HubIngestBytes = 220 << 20
+	HubIngestBytes = 235 << 20
 
 	// The sizes the table is built on, for the test.
 	sizingNodes   = 4

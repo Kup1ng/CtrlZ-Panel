@@ -30,6 +30,7 @@ import {PartialBadge} from "../StatCard.tsx";
 import {ActivityRuleHost, type RuleRequest} from "./ActivityRuleHost.tsx";
 import {ClearLogButton} from "./ClearLogButton.tsx";
 import {FilterMenu} from "./FilterMenu.tsx";
+import {LogCutAlert} from "./LogCutAlert.tsx";
 import {LogList} from "./LogList.tsx";
 import type {RowMenuAction} from "./LogRowView.tsx";
 import {
@@ -40,6 +41,7 @@ import {
   isRuleName,
   feedbackDomain,
   feedbackRef,
+  logCutNotice,
   logRangeDisabled,
   reportKindOf,
   rowLine,
@@ -96,6 +98,8 @@ export function ActivityLogScreen() {
   const delayed = status.data?.state === "delayed";
   const noFull = levels !== undefined && levels.full === 0;
   const mixed = levels !== undefined && levels.full > 0 && levels.some + levels.none > 0;
+  // The status is polled, so its own time is near enough to now for a notice about whole days.
+  const cut = logCutNotice(status.data?.log_rows, view.realtime ? "live" : view.window, Math.floor(status.dataUpdatedAt / 1000));
 
   // ---- actions ----
   const copy = (value: string) => {
@@ -331,6 +335,7 @@ export function ActivityLogScreen() {
             </Alert.Content>
           </Alert>
         ) : null}
+        <LogCutAlert notice={cut} />
         {noFull || mixed ? (
           <p className="text-muted text-sm" role="status" data-testid="log-level-note">
             {noFull ? t("log_full_only") : t("log_mixed")}

@@ -25,6 +25,7 @@ import (
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
@@ -168,6 +169,18 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 		env.Chown = os.Chown
 	}
 	p := env.Paths
+	facts, err := env.Facts(ctx)
+	if err != nil {
+		env.say("install: the host could not be read: %v", err)
+		return InstallFailed
+	}
+	// The system comes before every file of the caller (9.3 step 1, T-365): on a host that is not Ubuntu 24.04 the answer is that, with its
+	// own code, and not a complaint about a root file or keys such a host was never going to have. --check takes no lock and reaches here
+	// with nothing judged before.
+	if r := hostcheck.Basic(facts.Basic); r != nil {
+		env.say("install: %s", r.Reason)
+		return r.Code
+	}
 	rootFile := cfg.RootFile
 	if rootFile == "" {
 		rootFile = "root.json"
@@ -175,11 +188,6 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 	rootBytes, err := readCapped(rootFile, 1<<20)
 	if err != nil {
 		env.say("install: the root file is not readable")
-		return InstallFailed
-	}
-	facts, err := env.Facts(ctx)
-	if err != nil {
-		env.say("install: the host could not be read: %v", err)
 		return InstallFailed
 	}
 	facts.Restore = cfg.Restore
@@ -822,7 +830,9 @@ func (s *installRun) envLines(host HostFile) []string {
 		lines = append(lines, "CTRLZ_HUB_HOST="+strings.Join(s.cfg.HubHosts, ","))
 	}
 	if s.cfg.PanelHost != "" {
-		lines = append(lines, "CTRLZ_PANEL_HOST="+s.cfg.PanelHost)
+		// CLAIM_HOST goes with the panel host (D82). Without it Compose serves the claim link on verify.localhost, which no phone or
+		// router can open, and the daily certificate step finds the hosts not applied and does nothing until domain-apply runs by hand.
+		lines = append(lines, "CTRLZ_PANEL_HOST="+s.cfg.PanelHost, "CLAIM_HOST="+certcheck.ClaimHost(s.cfg.PanelHost))
 	}
 	if s.cfg.AdminHost != "" {
 		lines = append(lines, "CTRLZ_ADMIN_HOST="+s.cfg.AdminHost)

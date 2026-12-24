@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 )
@@ -71,7 +72,9 @@ func TestPlaceRootRefusesWhatTheInstalledRootDoesNotProve(t *testing.T) {
 		}
 		return b
 	}
-	set := func(b []byte) *SecretsSet { return &SecretsSet{Entries: map[string][]byte{"trust/root.json": b}} }
+	set := func(b []byte) *SecretsSet {
+		return &SecretsSet{Entries: entriesOf(map[string][]byte{"trust/root.json": b})}
+	}
 	if placed, note, err := placeRoot(dir, set([]byte("{"))); placed || err != nil || !strings.Contains(note, "not a root") {
 		t.Fatalf("junk: %v %q %v", placed, note, err)
 	}
@@ -106,7 +109,7 @@ func TestVersionsJSONNeverLowersWhatTheHostHas(t *testing.T) {
 	cur, _ := json.Marshal(trust.Versions{Panel: "1.4.0", Node: 9, OSDebs: 2})
 	wf(t, filepath.Join(r.cfg.Trust, trust.VersionsFile), string(cur), 0o644)
 	obj, _ := json.Marshal(trust.Versions{Panel: "1.2.0", Node: 7, OSDebs: 5})
-	r.setOpen(&SecretsSet{Entries: map[string][]byte{"trust/versions.json": obj}}, 3)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"trust/versions.json": obj})}, 3)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +117,7 @@ func TestVersionsJSONNeverLowersWhatTheHostHas(t *testing.T) {
 	if err != nil || got.Panel != "1.4.0" || got.Node != 9 || got.OSDebs != 5 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	r.setOpen(&SecretsSet{Entries: map[string][]byte{"trust/versions.json": []byte(`{"panel":"1","extra":1}`)}}, 4)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"trust/versions.json": []byte(`{"panel":"1","extra":1}`)})}, 4)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +142,7 @@ func TestCanariesStayOutOfThePlacingAndTheRehearsalRig(t *testing.T) {
 		}
 	}
 	set := fullSet()
-	set.Entries["secrets/kek_sms_cred"] = []byte(keyText("sms_cred", 1, 2))
+	set.Entries["secrets/kek_sms_cred"] = secret.NewBytes([]byte(keyText("sms_cred", 1, 2)))
 	r.setOpen(set, 9)
 	reh := r.h.ForRehearsal()
 	ctx := context.Background()

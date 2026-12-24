@@ -74,6 +74,8 @@ sudo sh server.sh panel install \
 | `--ntp` | فهرستی با ویرگول از منبع‌های زمان. اگر ننویسید، سرور منبع خودش را ندارد. |
 | `--admin-username` | نام کاربری ادمین اول: ۱ تا ۶۴ نویسه، بدون فاصله و بدون نویسهٔ کنترلی. اگر ننویسید (یا خالی بدهید)، نصب آن را از ورودی استاندارد می‌پرسد، آنچه گرفته را دوباره می‌نویسد و نام نامعتبر را پیش از گام ۱ رد می‌کند. نام راز نیست. |
 
+لینک‌های claim روی `verify.<domain>` سرو می‌شوند: همان نام `--panel-host` بدون برچسب `panel.` در ابتدایش (`panel.example.com` نام `verify.example.com` را می‌دهد). برای آن یک رکورد A به سرور پنل بسازید و رکورد AAAA نسازید. `--admin-host` نمی‌تواند همین نام باشد.
+
 ## هفت گام \{#steps\}
 
 اجرای دوبارهٔ نصب بی‌خطر است: هر گام نتیجهٔ خودش را بررسی می‌کند، پس اجرایی که وسط کار ایستاده دوباره شروع می‌شود.
@@ -154,5 +156,13 @@ sudo ctrlz bundle import FILE
 برای آماده کردن سرور تازه‌ای که بازیابی پرش می‌کند، همان فرمان را با `--restore` اجرا کنید. سرور و فایل‌ها را آماده می‌کند، سرویس پنل را خاموش می‌گذارد و نه کلیدی می‌سازد و نه ادمینی. کلیدهای قدیمی را بازیابی می‌آورد. [بازیابی](/docs/tech/restore) را ببینید.
 
 ```
-sudo sh server.sh panel install --restore --root-hash <sha256 of root.json> --root root.json panel-<version>.ctrlz
+sudo sh server.sh panel install --restore \
+  --root-hash <sha256 of root.json> \
+  --root root.json \
+  --hub-host hub.example.com \
+  --panel-host panel.example.com \
+  --admin-host admin.example.com \
+  panel-<version>.ctrlz
 ```
+
+همان نام‌هایی را بدهید که سرور قدیمی داشت. بازیابی آن‌ها را برنمی‌گرداند. بدون `--panel-host` و `--admin-host` سرور بازیابی‌شده فقط به `panel.localhost` و `admin.localhost` جواب می‌دهد، و بدون `--hub-host` نودها گواهی هاب را نمی‌پذیرند.

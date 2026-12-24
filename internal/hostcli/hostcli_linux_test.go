@@ -538,8 +538,13 @@ func TestInstallAndFirewallRefuseWrongUseBeforeTouchingTheHost(t *testing.T) {
 	if got := b.run(false, "firewall", "apply"); got != hostcheck.CodeNotRoot {
 		t.Errorf("firewall apply as a user: exit %d, want %d", got, hostcheck.CodeNotRoot)
 	}
-	if got := b.run(false, "install", "--check", "--root-hash", "ab", "panel.ctrlz"); got == ExitOK {
-		t.Error("install --check as a user passed")
+	// The real facts of this machine never reach hostops here: the refusal must be the one of hostops.Install, before it looks for root.json.
+	opsAsUser := b.env(false)
+	opsAsUser.Ops.Facts = func(context.Context) (hostcheck.InstallFacts, error) {
+		return hostcheck.InstallFacts{Basic: b.facts}, nil
+	}
+	if got := Run(context.Background(), []string{"install", "--check", "--root-hash", "ab", "panel.ctrlz"}, opsAsUser); got != hostcheck.CodeNotRoot {
+		t.Errorf("install --check as a user: exit %d, want %d", got, hostcheck.CodeNotRoot)
 	}
 }
 

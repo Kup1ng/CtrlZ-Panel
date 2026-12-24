@@ -3,6 +3,7 @@ package acme_test
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ import (
 var cluster *testpg.Cluster
 
 func TestMain(m *testing.M) {
-	testpg.RunMain(m, func(c *testpg.Cluster) { cluster = c })
+	os.Exit(testpg.RunMain(m, func(c *testpg.Cluster) { cluster = c }))
 }
 
 // The rules of the seam that the issuer leans on, held against both stores: the in-memory one of the unit tests and the adapter over a real Postgres as
@@ -303,52 +304,61 @@ func TestContractFinishOrderAndTheSlots(t *testing.T) {
 	})
 }
 
-// Mutations: a CAA time that cannot be cleared (the COALESCE of the earlier statement), or one host's time written over the other's; a SaveAccount that
-// writes the whole row and so loses an acceptance made while a CA call was running; one that never writes the two shared columns.
+// Mutations: a sighting that cannot be cleared (the COALESCE of the earlier statement), or one host's or record's time written over another's; the hosts
+// of a sighting not stored, or an empty one stored as a text; a SaveAccount that writes the whole row and so loses an acceptance made while a CA call
+// was running; one that never writes the two shared columns.
 func TestContractSettingsAndAccounts(t *testing.T) {
 	forBothStores(t, func(t *testing.T, f fixture) {
 		ctx := context.Background()
 		s := f.store
-		seen := func() (panel, admin bool) {
+		// Every record of every host gets a time of its own, so a column written into another one is seen.
+		at := time.Now().UTC().Truncate(time.Second)
+		seen := func(n int) *time.Time {
+			v := at.Add(time.Duration(n) * time.Second)
+			return &v
+		}
+		saved := func(want acme.Sightings) {
 			t.Helper()
+			if err := s.SaveSightings(ctx, want); err != nil {
+				t.Fatal(err)
+			}
 			st, err := s.Settings(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return st.CAAPanelSeen != nil, st.CAAAdminSeen != nil
-		}
-		at := time.Now()
-		set := func(k certcheck.Kind, v *time.Time) {
-			t.Helper()
-			seenFor := ""
-			if v != nil {
-				seenFor = string(k) + ".example.ir https://acme.example/acct/1"
+			got := st.Sightings
+			same := func(a, b *time.Time) bool { return (a == nil) == (b == nil) && (a == nil || a.Equal(*b)) }
+			if got.PanelFor != want.PanelFor || got.AdminFor != want.AdminFor || !same(got.CheckedAt, want.CheckedAt) {
+				t.Errorf("what was seen for and the look: %+v, want %+v", got, want)
 			}
-			if err := s.SetCAASeen(ctx, k, v, seenFor); err != nil {
-				t.Fatal(err)
+			for _, n := range []acme.Slot{acme.SlotPanel, acme.SlotClaim, acme.SlotAdmin} {
+				g, w := *got.Seen.Of(n), *want.Seen.Of(n)
+				if !same(g.CAA, w.CAA) || !same(g.CNAME, w.CNAME) || g.OtherCNAME != w.OtherCNAME {
+					t.Errorf("slot %d: %+v, want %+v", n, g, w)
+				}
 			}
 		}
-		subjects := func() (panel, admin string) {
-			t.Helper()
-			st, err := s.Settings(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return st.CAAPanelFor, st.CAAAdminFor
+		// What the sightings were made for, a text of its own per kind and record, so a column written into another one is seen.
+		panelFor := acme.SeenFor{CAA: "panel.example.ir verify.example.ir https://acme.example/acct/1", CNAME: "panel.example.ir verify.example.ir dns.example.ir"}
+		adminFor := acme.SeenFor{CAA: "admin.example.ir https://acme.example/acct/1", CNAME: "admin.example.ir dns.example.ir"}
+		all := acme.Sightings{PanelFor: panelFor, AdminFor: adminFor, CheckedAt: seen(7)}
+		all.Seen.Panel = acme.Sighting{CAA: seen(1), CNAME: seen(2)}
+		all.Seen.Claim = acme.Sighting{CAA: seen(3), CNAME: seen(4)}
+		all.Seen.Admin = acme.Sighting{CAA: seen(5), CNAME: seen(6)}
+		saved(all)
+		gone := all
+		gone.Seen.Panel.CAA, gone.Seen.Claim.CNAME = nil, nil
+		saved(gone)
+		// What a sighting was made for goes with its time: the panel's records gone, the admin's text stays.
+		gone.Seen.Claim.CAA, gone.PanelFor.CAA = nil, ""
+		saved(gone)
+		// One mark per slot, so that a column written from another slot's mark is told apart.
+		for _, slot := range []acme.Slot{acme.SlotPanel, acme.SlotClaim, acme.SlotAdmin} {
+			other := acme.Sightings{PanelFor: acme.SeenFor{CNAME: panelFor.CNAME}, AdminFor: acme.SeenFor{CNAME: adminFor.CNAME}}
+			other.Seen.Of(slot).OtherCNAME = true
+			saved(other)
 		}
-		set(certcheck.Panel, &at)
-		if p, a := seen(); !p || a {
-			t.Errorf("after the panel was seen: panel %v admin %v", p, a)
-		}
-		set(certcheck.Admin, &at)
-		set(certcheck.Panel, nil)
-		if p, a := seen(); p || !a {
-			t.Errorf("after the panel's record was gone: panel %v admin %v", p, a)
-		}
-		// What a sighting was made for goes and stays with its time.
-		if p, a := subjects(); p != "" || a != "admin.example.ir https://acme.example/acct/1" {
-			t.Errorf("what the sightings were made for: panel %q admin %q", p, a)
-		}
+		saved(acme.Sightings{})
 
 		account := func() acme.Account {
 			t.Helper()

@@ -141,6 +141,7 @@ func (h *Hub) proberConfig(d Deps, raise func(string, store.HubAlertKind, map[st
 		Roots:       h.zoneRoots,
 		Report:      h.fail.Report,
 		ReportProxy: proxies.Report,
+		Dial:        d.ProbeDial,
 		Now:         d.Now, Log: d.Log,
 	}
 }
@@ -372,7 +373,7 @@ func (h *Hub) wireRole(d Deps) { h.role = hubrole.New(h.roleConfig(d)) }
 func (h *Hub) roleConfig(d Deps) hubrole.Config {
 	return hubrole.Config{
 		Store: d.Stores.Control,
-		Probe: hubprobe.New(hubprobe.Config{Now: d.Now, Log: d.Log}),
+		Probe: hubprobe.New(hubprobe.Config{Dial: d.ProbeDial, Now: d.Now, Log: d.Log}),
 		Zone:  func() string { zone, _ := h.zones.get(d); return zone },
 		Notify: func(node uuid.UUID, held bool, digest []byte) {
 			if h.ctl != nil {

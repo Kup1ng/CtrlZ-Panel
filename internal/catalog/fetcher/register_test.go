@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
@@ -26,7 +27,7 @@ func TestRegisterGivesAFetchOnlyToAClassWithAnAnnouncedSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var cfg updates.Config
-			if err := newFetcher(t, tc.reg, &memState{}).Register(&cfg, ""); err != nil {
+			if err := newFetcher(t, tc.reg, &memState{}).Register(&cfg, secret.String{}); err != nil {
 				t.Fatal(err)
 			}
 			_, filters := cfg.Fetchers[updates.ClassFilters]
@@ -43,7 +44,7 @@ func TestRegisterGivesAFetchOnlyToAClassWithAnAnnouncedSource(t *testing.T) {
 func TestRegisterWiresTheOnlineHalfOfAFetchableRegistry(t *testing.T) {
 	reg := registry(t, listSource("a", source.ClassFilters, "", aURL), listSource("s", source.ClassServices, "", bURL))
 	var cfg updates.Config
-	if err := newFetcher(t, reg, &memState{}).Register(&cfg, ""); err != nil {
+	if err := newFetcher(t, reg, &memState{}).Register(&cfg, secret.String{}); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Fetchers[updates.ClassFilters] == nil || cfg.Fetchers[updates.ClassServices] == nil {
@@ -63,7 +64,7 @@ func TestRegisterAsksForNothingOnAnOfflineRegistry(t *testing.T) {
 	reg := registry(t, listSource("a", source.ClassFilters, "", aURL))
 	reg.MarkOffline()
 	var cfg updates.Config
-	if err := newFetcher(t, reg, &memState{}).Register(&cfg, ""); err != nil {
+	if err := newFetcher(t, reg, &memState{}).Register(&cfg, secret.String{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(cfg.Fetchers) != 0 || cfg.Catalog != nil {

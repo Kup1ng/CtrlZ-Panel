@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
@@ -131,7 +130,7 @@ type Config struct {
 	Repo       string
 	Ops        string
 	Host       Host
-	Identities []age.Identity
+	Identities seal.Identities
 	Writer     *catalog.Writer
 	// OpenWriter opens the catalog writer when step 10 first needs it (p7-admin-ops 9.6 step 4: on a new server sign.key arrives in step 4, so the
 	// writer cannot be opened when the command starts). Writer, when set, wins; a test sets it.

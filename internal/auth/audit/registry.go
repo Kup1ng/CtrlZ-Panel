@@ -24,6 +24,7 @@ func TenantEvents() []TenantEvent {
 		APITokenCreate{}, APITokenUpdate{}, APITokenDelete{},
 		AnalyticsRetention{}, AnalyticsClear{}, AccountDelete{}, CleanupSettings{},
 		ThrottleCleared{}, AuditRowsLeftOut{},
+		PhoneAdminRequest{}, PhoneAdminCancel{}, PhoneAdminChange{},
 	}
 }
 
@@ -49,7 +50,7 @@ func AdminEvents() []AdminEvent {
 		NodeApprove{}, NodeRevoke{}, NodeRemove{}, NodeAddressesChange{}, NodeUpdate{}, NodeDNSRequest{},
 		PairCreate{}, PairUpdate{}, PairDelete{}, GlobalPairSet{},
 		NodeTarget{},
-		FreeDNSChange{}, DomainChange{}, CertificateUpload{}, CertificateRetire{},
+		FreeDNSChange{}, DomainChange{}, CertificateUpload{}, CertificateRetire{}, CertificateServe{}, CertificateAutomatic{},
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
@@ -58,6 +59,7 @@ func AdminEvents() []AdminEvent {
 		BackupRecipients{}, UserUnlock{}, PolicyKeyRotated{}, BackupSignRotated{},
 		TenantRestore{}, SystemRestore{}, UserPhoneSettled{},
 		ReleaseUpgraded{}, ReleaseRolledBack{}, OSUpgraded{},
+		UserPhoneChangeRequest{}, UserPhoneChangeCancel{},
 		PlanCreate{}, PlanUpdate{}, PlanDefault{}, PlanDelete{}, TenantPlanChange{}, TenantCapsChange{},
 		AnnouncementCreate{}, AnnouncementUpdate{}, AnnouncementCancel{}, MaintenanceChange{}, FeedbackStatus{}, FeedbackReply{},
 	}...)

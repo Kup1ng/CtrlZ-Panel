@@ -69,12 +69,7 @@ func TestPanelOrderIsSealedToTheWebIntake(t *testing.T) {
 	h := newHarness(t)
 	h.enable()
 	h.store.settings.AutoPanel = true
-	now := h.clk.now()
-	h.store.caaSeen[certcheck.Panel] = &now
-	h.setPanelCAA([]CAARecord{
-		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
-		{Tag: "issuewild", Value: ";"},
-	})
+	h.records(panelNames()...)
 	id := h.queue(certcheck.Panel, PurposeIssue, panelNames())
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
@@ -405,7 +400,7 @@ func TestHostOrderNeedsTheCAASet(t *testing.T) {
 		h := newHarness(t)
 		h.enable()
 		h.store.settings.AutoAdmin = true
-		return h, h.queue(certcheck.Admin, PurposeIssue, []string{"admin.example.ir"})
+		return h, h.queue(certcheck.Admin, PurposeIssue, adminSet)
 	}
 	t.Run("no answer holds the order", func(t *testing.T) {
 		h, id := setup()
@@ -430,6 +425,7 @@ func TestHostOrderNeedsTheCAASet(t *testing.T) {
 	})
 	t.Run("the right set lets it through", func(t *testing.T) {
 		h, _ := setup()
+		h.records(adminSet...)
 		h.caa.sets["admin.example.ir"] = good
 		if err := h.process(true); err != nil {
 			t.Fatal(err)
@@ -510,12 +506,7 @@ func TestHostResultWithAnExtraNameIsRefused(t *testing.T) {
 	h := newHarness(t)
 	h.enable()
 	h.store.settings.AutoPanel = true
-	now := h.clk.now()
-	h.store.caaSeen[certcheck.Panel] = &now
-	h.setPanelCAA([]CAARecord{
-		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
-		{Tag: "issuewild", Value: ";"},
-	})
+	h.records(panelNames()...)
 	h.conn.signNames = append(panelNames(), "other.example.ir")
 	id := h.queue(certcheck.Panel, PurposeIssue, panelNames())
 	if err := h.process(true); err != nil {

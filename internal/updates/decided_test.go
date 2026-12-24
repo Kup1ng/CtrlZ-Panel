@@ -191,3 +191,26 @@ func TestSettleRepairedClearsAHeldNoteOnlyWhenNothingWaits(t *testing.T) {
 		}
 	}
 }
+
+// A publish that a dead root or grant refused is repaired once the root is rotated: the codes PublishCode gives are the publish's own
+// failure as import_failed is, so the repair clears them too.
+//
+// Mutation: only import_failed cleared, which leaves a class failing with grant_expired over files the nodes already have.
+func TestSettleRepairedClearsAnExpiryOnceThePublishWorks(t *testing.T) {
+	for _, code := range []updates.Code{updates.CodeGrantExpired, updates.CodeRootExpired} {
+		k := newKit(t, nil)
+		ctx := context.Background()
+		if err := k.eng.SettleDecided(ctx, signv1.Kind_KIND_GEOIP, 0, code); err != nil {
+			t.Fatal(err)
+		}
+		if st := k.db.class("geoip"); st.LastError != string(code) || st.Failures != 1 {
+			t.Fatalf("setup: class row %+v", st)
+		}
+		if err := k.eng.SettleRepaired(ctx, signv1.Kind_KIND_GEOIP, 9, false); err != nil {
+			t.Fatal(err)
+		}
+		if st := k.db.class("geoip"); st.LastError != "" || st.Failures != 0 || st.ActiveVersion == nil || *st.ActiveVersion != 9 {
+			t.Errorf("%s: class row %+v, want clean at version 9", code, st)
+		}
+	}
+}

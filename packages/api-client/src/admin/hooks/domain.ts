@@ -1,5 +1,6 @@
 import {infiniteQueryOptions, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 
+import {pollEvery} from "../../activity.ts";
 import {required} from "../../core.ts";
 import type {components} from "../../generated/admin";
 import {shouldRetry} from "../../queryDefaults.ts";
@@ -14,6 +15,9 @@ export type DomainRequest = S["DomainRequest"];
 export type DomainImpact = S["DomainImpact"];
 export type CertificateView = S["CertificateView"];
 export type UploadCertificateRequest = S["UploadCertificateRequest"];
+/** One of the panel, claim and admin hosts with the certificate it serves and what waits for the next apply run (p6-ops 5.11). */
+export type WebHostView = S["WebHostView"];
+export type WebCertificate = S["WebCertificate"];
 
 export const TRANSITION_DAYS_MIN = 1;
 export const TRANSITION_DAYS_MAX = 90;
@@ -28,6 +32,11 @@ export const domainKeys = {
 export const domainQueryOptions = () =>
   queryOptions({queryKey: domainKeys.settings, queryFn: async ({signal}) => required(await adminApi.GET("/settings/domain", {signal})), retry: shouldRetry});
 export const useDomain = () => useQuery(domainQueryOptions());
+/**
+ * The same settings, asked again every 15 s: what a web host serves changes when the server's timer runs, with no act of the admin on the page that
+ * shows it (p6-ops 5.11). The Domain page does not use this one, because its form would meet a conflict note for each change made elsewhere.
+ */
+export const useDomainWatched = () => useQuery({...domainQueryOptions(), refetchInterval: pollEvery(15_000)});
 
 /** What a change of the zone touches: the Endpoints and the Apple profiles already made. Asked fresh, never kept across visits. */
 export function useDomainImpact(enabled = true) {
@@ -64,7 +73,8 @@ export function useUploadCertificate() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: UploadCertificateRequest) => required(await adminApi.POST("/certificates", {body})),
-    onSettled: () => queryClient.invalidateQueries({queryKey: domainKeys.certificates}),
+    // The settings say what each web host serves and what waits (p6-ops 5.11), which an upload moves.
+    onSettled: () => Promise.all([queryClient.invalidateQueries({queryKey: domainKeys.certificates}), queryClient.invalidateQueries({queryKey: domainKeys.settings})]),
   });
 }
 
@@ -74,6 +84,6 @@ export function useRetireCertificate() {
     mutationFn: async (id: string) => {
       await adminApi.POST("/certificates/{id}:retire", {params: {path: {id}}});
     },
-    onSettled: () => queryClient.invalidateQueries({queryKey: domainKeys.certificates}),
+    onSettled: () => Promise.all([queryClient.invalidateQueries({queryKey: domainKeys.certificates}), queryClient.invalidateQueries({queryKey: domainKeys.settings})]),
   });
 }

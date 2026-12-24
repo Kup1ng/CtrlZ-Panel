@@ -125,7 +125,7 @@ func (c *legoConnector) Register(ctx context.Context, ca CA, key crypto.Signer, 
 	}
 	var acct *acme.ExtendedAccount
 	if eab != nil {
-		acct, err = cl.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{TermsOfServiceAgreed: true, Kid: eab.Kid, HmacEncoded: eab.HMAC})
+		acct, err = cl.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{TermsOfServiceAgreed: true, Kid: eab.Kid, HmacEncoded: eab.HMAC.Reveal()})
 	} else {
 		acct, err = cl.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
 	}

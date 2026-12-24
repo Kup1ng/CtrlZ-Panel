@@ -1,3 +1,4 @@
+execute ctrlz.account_grace()
 execute ctrlz.cap_reached(spent numeric, cap numeric)
 execute ctrlz.client_label_hash(p_label text)
 execute ctrlz.credential_state(p_one_time boolean, p_expires_at timestamp with time zone, p_needs_second_factor boolean)
@@ -35,8 +36,11 @@ execute ctrlz_fn.ip_claim_release(p_claim_id uuid)
 execute ctrlz_fn.profile_tenant_lock()
 execute ctrlz_fn.tenant_begin_delete(p_delete_analytics boolean)
 execute ctrlz_fn.tenant_notice_sms(p_user_id uuid, p_notice_id uuid, p_cap integer)
+execute ctrlz_fn.tenant_phone_change_cancel(p_user_id uuid)
 execute ctrlz_fn.tenant_plan()
 execute ctrlz_fn.tenant_set_password(p_user_id uuid, p_password_hash text)
+policy admin_phone_changes tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy analytics_log_cuts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy announcement_reads tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -89,8 +93,10 @@ policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_te
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
+table admin_phone_changes SELECT
 table analytics_gaps SELECT
 table analytics_ingest_state SELECT
+table analytics_log_cuts SELECT
 table analytics_purges INSERT (before_ts, endpoint_id, id, raised_at, reason, redo_until, scope, tenant_id)
 table analytics_purges SELECT
 table analytics_purges UPDATE (before_ts, raised_at, redo_until)

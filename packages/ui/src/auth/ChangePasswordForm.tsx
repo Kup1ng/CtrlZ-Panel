@@ -25,6 +25,7 @@ import {authApi} from "./authApi.ts";
 import {canonicalRecovery, isFullRecovery} from "./codes.ts";
 import {PasswordMeter} from "./PasswordMeter.tsx";
 import {SecondFactorField, type SecondFactorMode} from "./SecondFactorInput.tsx";
+import {useAuthConfig} from "./useAuthConfig.ts";
 
 // Spec 10.7. For a `restricted` session (AUTH 3.5): the password was set by an administrator, or expired,
 // and nothing but this page, /me and logout works until it is changed. The page is inside (auth), so there
@@ -43,6 +44,10 @@ import {SecondFactorField, type SecondFactorMode} from "./SecondFactorInput.tsx"
 // that switch like the sign-in page does (wp8-r12-2). `/account/password` itself takes only the authenticator code, so
 // before the server has asked for a reauth there is no switch, and a visitor who has lost the authenticator is told
 // the way out (sign out, then Forgot Password with a recovery code) next to Sign out.
+//
+// With no SMS that way out leads nowhere (p1-auth 12.5): Forgot Password can send no code. The reauth takes a recovery
+// code in place of the authenticator code, so the page offers to make it the first step: the same fields the server
+// would have asked for, chosen by the visitor before it asks.
 
 /** The one request this page makes a token for (AUTH 3.5a). */
 const CHANGE_PASSWORD: StepUpTarget = {method: "POST", path: "/account/password"};
@@ -97,6 +102,11 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
   const [current, setCurrent] = useState("");
   const busy = useRef(false);
   const {focusField} = form;
+  const askCode = needsTotp && !fresh;
+  // Only the ways past a lost authenticator differ without SMS, and they are offered with the code. A session with no authenticator
+  // is here to set a password and asks for nothing else.
+  const config = useAuthConfig({enabled: askCode});
+  const noSms = config.status === "ready" && !config.smsAvailable;
 
   // The field appears with the answer of the server, so the focus goes to it then (a step the visitor caused).
   // `fresh` is a dependency because the field also comes back after the window has lapsed (wp8-r2-5).
@@ -104,7 +114,6 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
     if (needsReauth && !fresh) focusField("reauth_password");
   }, [needsReauth, fresh, focusField]);
 
-  const askCode = needsTotp && !fresh;
   // A recovery code is possible only where the API takes one: the reauth stage.
   const canRecover = askCode && needsReauth;
   const effectiveMode: SecondFactorMode = canRecover ? mode : "totp";
@@ -239,7 +248,21 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
         </SubmitButton>
       </AuthForm>
       <div className="flex flex-col items-center gap-2">
-        {askCode ? <p className="text-muted text-center text-xs">{t("changePassword.lostAuthenticator")}</p> : null}
+        {askCode ? <p className="text-muted text-center text-xs">{t(noSms ? "changePassword.lostAuthenticatorNoSms" : "changePassword.lostAuthenticator")}</p> : null}
+        {askCode && noSms && !needsReauth ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            isDisabled={pending}
+            onPress={() => {
+              form.clear();
+              setMode("recovery");
+              setNeedsReauth(true);
+            }}
+          >
+            {t("changePassword.useRecovery")}
+          </Button>
+        ) : null}
         <Button size="sm" variant="ghost" isDisabled={pending} onPress={() => setLogoutOpen(true)}>
           {t("logout")}
         </Button>

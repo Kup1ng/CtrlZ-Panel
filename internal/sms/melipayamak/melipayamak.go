@@ -50,9 +50,11 @@ type Credentials struct {
 	Password secret.String
 }
 
+// credentialsJSON decodes the password into secret.String at once (the decoder reaches it through UnmarshalText), so it is never a
+// plain field.
 type credentialsJSON struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username string        `json:"username"`
+	Password secret.String `json:"password"`
 }
 
 // ParseCredentials reads {"username": ..., "password": ...} and nothing else.
@@ -67,10 +69,10 @@ func ParseCredentials(raw []byte) (Credentials, error) {
 	// Both go in a form body, which carries any byte, but a control character or a space at an
 	// end is a paste artefact either way and the hint would show a value that was not sent
 	// (sms-r8-2): the same test as the sms.ir key.
-	if !smshttp.SendableCredential(j.Username) || !smshttp.SendableCredential(j.Password) || len(j.Username) > 128 || len(j.Password) > 256 {
+	if !smshttp.SendableCredential(j.Username) || !smshttp.SendableCredential(j.Password.Reveal()) || len(j.Username) > 128 || len(j.Password.Reveal()) > 256 {
 		return Credentials{}, bad
 	}
-	return Credentials{Username: j.Username, Password: secret.New(j.Password)}, nil
+	return Credentials{Username: j.Username, Password: j.Password}, nil
 }
 
 // Config builds a Sender. BaseURL, RootCAs and Timeout exist for tests.

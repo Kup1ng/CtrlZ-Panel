@@ -458,6 +458,16 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Arrange: each(func(n *tn) { n.sess = e.session(n, false); n.otherSess = e.latestSessionID(n); n.note(n.otherSess) }),
 			Sees:    func() []string { return []string{b().otherSess} },
 			Call:    func() isolation.Result { return result(b().sess.get("/account/sessions")) }},
+		// P8 (p7-admin-ops 5.12): the person stops the change an administrator asked for. No id is in the request: the user is the
+		// session's, so B stops B's change and A's goes on waiting.
+		"cancelAdminPhoneChange": {Effect: isolation.Changes, Status: 204,
+			Arrange: each(func(n *tn) {
+				tenant, user, _ := e.ids(n)
+				f.env.Exec(f.t, `INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+					VALUES ($1, gen_random_uuid(), $2, '+989125559913', now(), now() + interval '72 hours')`, tenant, user)
+				n.sess = e.session(n, false)
+			}),
+			Call: func() isolation.Result { return result(b().sess.do("DELETE", "/account/phone/admin-change", nil)) }},
 		"deleteSession": {Effect: isolation.Changes, Status: 204,
 			Arrange: each(func(n *tn) {
 				e.session(n, false)

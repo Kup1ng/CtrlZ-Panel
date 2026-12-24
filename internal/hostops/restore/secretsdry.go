@@ -78,7 +78,7 @@ func (h *RealHost) SecretsDryRun(ctx context.Context, mode SecretsMode) ([]strin
 		if rerr != nil {
 			continue // not there: written as the object has it
 		}
-		merged, _, merr := mergeKekFile(strings.TrimPrefix(base, "kek_"), obj, live)
+		merged, _, merr := mergeKekFile(strings.TrimPrefix(base, "kek_"), obj.Reveal(), live)
 		clear(live)
 		clear(merged)
 		if merr != nil {

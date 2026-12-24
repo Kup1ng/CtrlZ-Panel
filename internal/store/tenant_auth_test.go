@@ -736,6 +736,10 @@ func TestPhoneChangeNoticesAndSettings(t *testing.T) {
 	s := f.db.Store(f.ctx, t, store.RoleTenant)
 	super := f.superConn(t)
 
+	// The request and its confirmation are two requests of the service, and here two transactions, as in internal/auth/phonechange: the
+	// completion begins its transaction, because it locks the tenant before the user (lockrank), and the request's insert still holds the
+	// user's key share until it commits.
+	var first uuid.UUID
 	f.inTenant(t, s, f.A.Tenant, func(tx store.Tx) {
 		oldOTP, newOTP := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 		id, err := tx.PhoneChangeCreate(f.A.User, "+989135550001", oldOTP, newOTP, 5*time.Minute)
@@ -746,8 +750,11 @@ func TestPhoneChangeNoticesAndSettings(t *testing.T) {
 		if err != nil || !ok || pc.NewPhone != "+989135550001" || pc.OldOTP != oldOTP || pc.CompletedAt != nil {
 			t.Fatalf("PhoneChangeGet: %+v %v %v", pc, ok, err)
 		}
+		first = id
+	})
+	f.inTenant(t, s, f.A.Tenant, func(tx store.Tx) {
 		// Without consumed codes the function refuses, and nothing changes.
-		if out, err := tx.PhoneChangeComplete(id); err != nil || out != "invalid" {
+		if out, err := tx.PhoneChangeComplete(first); err != nil || out != "invalid" {
 			t.Errorf("PhoneChangeComplete without codes: %q %v", out, err)
 		}
 	})
@@ -772,13 +779,17 @@ VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', now() + interval '1 se
 			t.Fatal(err)
 		}
 	}
+	var whole uuid.UUID
 	f.inTenant(t, s, f.A.Tenant, func(tx store.Tx) {
 		id, err := tx.PhoneChangeCreate(f.A.User, "+989135550003", oldID, newID, 5*time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// created_at is now(), the codes were consumed a second after: valid.
-		if out, err := tx.PhoneChangeComplete(id); err != nil || out != "ok" {
+		whole = id
+	})
+	f.inTenant(t, s, f.A.Tenant, func(tx store.Tx) {
+		// created_at is the request's now(), the codes were consumed a second after the insert above: valid.
+		if out, err := tx.PhoneChangeComplete(whole); err != nil || out != "ok" {
 			t.Fatalf("PhoneChangeComplete: %q %v", out, err)
 		}
 		u, _, _ := tx.User(f.A.User)
@@ -919,14 +930,16 @@ VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now(), $3)`, logi
 	var small uuid.UUID
 	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint,
   max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile,
-  max_realtime_sessions, max_publishes_per_hour, max_ip_claims) VALUES ('Small', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) RETURNING id`).Scan(&small); err != nil {
+  max_realtime_sessions, max_publishes_per_hour, max_ip_claims, max_log_rows_per_day)
+  VALUES ('Small', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13) RETURNING id`).Scan(&small); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := super.Exec(f.ctx, "UPDATE ctrlz.tenants SET plan_id = $1 WHERE id = $2", small, f.B.Tenant); err != nil {
 		t.Fatal(err)
 	}
 	wantSmall := store.Limits{MaxProfiles: 2, MaxEndpoints: 3, MaxClientsPerEndpoint: 4, MaxAuthorizedIPs: 5, MaxAPITokens: 6,
-		MaxRulesPerRequest: 7, MaxRulesPerProfile: 8, MaxWildcardsPerProfile: 9, MaxRealtimeSessions: 10, MaxPublishesPerHour: 11, MaxIPClaims: 12}
+		MaxRulesPerRequest: 7, MaxRulesPerProfile: 8, MaxWildcardsPerProfile: 9, MaxRealtimeSessions: 10, MaxPublishesPerHour: 11, MaxIPClaims: 12,
+		MaxLogRowsPerDay: 13}
 	limitsOf := func(tenant uuid.UUID) (l store.Limits) {
 		t.Helper()
 		f.inTenant(t, s, tenant, func(tx store.Tx) {
@@ -962,8 +975,8 @@ VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now(), $3)`, logi
 
 // TestLimitsOwnValueAboveThePlanDecidesForEveryColumn is T-336 for the read the enforcing statements make (Tx.Limits, qLimits, the same
 // ctrlz_fn.tenant_plan() the insert statements of profiles, Endpoints, clients, addresses, tokens and rules join): a tenant's own value is
-// the limit even when it is ABOVE the plan's, for each of the eleven columns, and the plan's value is the limit for a tenant with none.
-// The plan's values are distinct per column (2..12), so a crossed column also fails.
+// the limit even when it is ABOVE the plan's, for each of the twelve columns, and the plan's value is the limit for a tenant with none.
+// The plan's values are distinct per column (2..13), so a crossed column also fails.
 //
 // Mutation: a per-column LEAST(own, plan) in tenant_plan() for any one column returns the plan's value for A in that column's step and fails it,
 // while every test with an own value below the plan or 0 still passes. A's own value leaking to B (B's row read for A, or a join that drops
@@ -976,7 +989,8 @@ func TestLimitsOwnValueAboveThePlanDecidesForEveryColumn(t *testing.T) {
 	var plan uuid.UUID
 	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint,
   max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile,
-  max_realtime_sessions, max_publishes_per_hour, max_ip_claims) VALUES ('Own above', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) RETURNING id`).Scan(&plan); err != nil {
+  max_realtime_sessions, max_publishes_per_hour, max_ip_claims, max_log_rows_per_day)
+  VALUES ('Own above', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13) RETURNING id`).Scan(&plan); err != nil {
 		t.Fatal(err)
 	}
 	for _, tenant := range []uuid.UUID{f.A.Tenant, f.B.Tenant} {
@@ -986,7 +1000,7 @@ func TestLimitsOwnValueAboveThePlanDecidesForEveryColumn(t *testing.T) {
 	}
 	asSlice := func(l store.Limits) []int {
 		return []int{l.MaxProfiles, l.MaxEndpoints, l.MaxClientsPerEndpoint, l.MaxAuthorizedIPs, l.MaxAPITokens, l.MaxRulesPerRequest,
-			l.MaxRulesPerProfile, l.MaxWildcardsPerProfile, l.MaxRealtimeSessions, l.MaxPublishesPerHour, l.MaxIPClaims}
+			l.MaxRulesPerProfile, l.MaxWildcardsPerProfile, l.MaxRealtimeSessions, l.MaxPublishesPerHour, l.MaxIPClaims, l.MaxLogRowsPerDay}
 	}
 	limitsOf := func(tenant uuid.UUID) []int {
 		t.Helper()
@@ -999,7 +1013,7 @@ func TestLimitsOwnValueAboveThePlanDecidesForEveryColumn(t *testing.T) {
 		})
 		return asSlice(l)
 	}
-	planValues := []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	planValues := []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
 	keys := store.LimitKeys()
 	if len(keys) != len(planValues) {
 		t.Fatalf("%d limit keys, the plan has %d values", len(keys), len(planValues))
@@ -1044,7 +1058,7 @@ func TestLimitsOwnValueAboveThePlanDecidesForEveryColumn(t *testing.T) {
 			t.Errorf("B after A's own %s: %v, want the plan's %v", key, got, planValues)
 		}
 	}
-	// All eleven at once, so a column that only shows when the others are set is read too.
+	// All twelve at once, so a column that only shows when the others are set is read too.
 	allAbove := make([]int, len(planValues))
 	for i, v := range planValues {
 		allAbove[i] = v + 1
@@ -1053,10 +1067,10 @@ func TestLimitsOwnValueAboveThePlanDecidesForEveryColumn(t *testing.T) {
 		}
 	}
 	if got := limitsOf(f.A.Tenant); !equal(got, allAbove) {
-		t.Errorf("A with all eleven above the plan: %v, want %v", got, allAbove)
+		t.Errorf("A with all twelve above the plan: %v, want %v", got, allAbove)
 	}
 	if got := limitsOf(f.B.Tenant); !equal(got, planValues) {
-		t.Errorf("B after A's eleven: %v, want the plan's %v", got, planValues)
+		t.Errorf("B after A's twelve: %v, want the plan's %v", got, planValues)
 	}
 }
 

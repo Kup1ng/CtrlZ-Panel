@@ -72,13 +72,15 @@ func TestUpIsCompleteAndIdempotent(t *testing.T) {
 // releases is what a database that is to be kept may have applied: the newest migration of a release and how many files this tree
 // holds at or below it. goose refuses an unapplied version below the highest applied one ("missing (out-of-order) migrations"),
 // so a file added under such a number stops the upgrade of exactly those databases while a fresh one, the case every other test
-// migrates, applies it fine (INT18-r1-1, J45-data1-1). Nothing is ever added below a released number, so the counts never change;
-// a later release may add its own line.
+// migrates, applies it fine (INT18-r1-1, ACCOUNT-C3-1, J45-data1-1). Nothing is ever added below a released number, so the
+// counts never change; a later release may add its own line.
 var releases = []struct {
 	name          string
 	newest, files int
 }{
 	{"main 356c12a7", 198, 122},
+	// The profile problems file is 0199 on this branch: the number main will apply and int-43's databases hold.
+	{"the release branch int-43", 210, 130},
 }
 
 // Catches: a migration numbered, or renumbered, at or below the newest one of a release.

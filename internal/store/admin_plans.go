@@ -34,6 +34,7 @@ type LimitOverrides struct {
 	MaxRealtimeSessions    *int
 	MaxPublishesPerHour    *int
 	MaxIPClaims            *int
+	MaxLogRowsPerDay       *int
 }
 
 // Over returns the limits with each override that is set taken in place of the plan's value: what the tenant's own statements compare
@@ -51,14 +52,14 @@ func (o LimitOverrides) Over(plan Limits) Limits {
 		MaxAPITokens: pick(o.MaxAPITokens, plan.MaxAPITokens), MaxRulesPerRequest: pick(o.MaxRulesPerRequest, plan.MaxRulesPerRequest),
 		MaxRulesPerProfile: pick(o.MaxRulesPerProfile, plan.MaxRulesPerProfile), MaxWildcardsPerProfile: pick(o.MaxWildcardsPerProfile, plan.MaxWildcardsPerProfile),
 		MaxRealtimeSessions: pick(o.MaxRealtimeSessions, plan.MaxRealtimeSessions), MaxPublishesPerHour: pick(o.MaxPublishesPerHour, plan.MaxPublishesPerHour),
-		MaxIPClaims: pick(o.MaxIPClaims, plan.MaxIPClaims),
+		MaxIPClaims: pick(o.MaxIPClaims, plan.MaxIPClaims), MaxLogRowsPerDay: pick(o.MaxLogRowsPerDay, plan.MaxLogRowsPerDay),
 	}
 }
 
 // Any says whether at least one limit is the tenant's own.
 func (o LimitOverrides) Any() bool {
 	for _, p := range []*int{o.MaxProfiles, o.MaxEndpoints, o.MaxClientsPerEndpoint, o.MaxAuthorizedIPs, o.MaxAPITokens, o.MaxRulesPerRequest,
-		o.MaxRulesPerProfile, o.MaxWildcardsPerProfile, o.MaxRealtimeSessions, o.MaxPublishesPerHour, o.MaxIPClaims} {
+		o.MaxRulesPerProfile, o.MaxWildcardsPerProfile, o.MaxRealtimeSessions, o.MaxPublishesPerHour, o.MaxIPClaims, o.MaxLogRowsPerDay} {
 		if p != nil {
 			return true
 		}
@@ -66,22 +67,22 @@ func (o LimitOverrides) Any() bool {
 	return false
 }
 
-// limitDests are the addresses of the eleven fields of a Limits, in the order of the statements below.
+// limitDests are the addresses of the fields of a Limits, in the order of the statements below.
 func limitDests(l *Limits) []any {
 	return []any{&l.MaxProfiles, &l.MaxEndpoints, &l.MaxClientsPerEndpoint, &l.MaxAuthorizedIPs, &l.MaxAPITokens, &l.MaxRulesPerRequest,
-		&l.MaxRulesPerProfile, &l.MaxWildcardsPerProfile, &l.MaxRealtimeSessions, &l.MaxPublishesPerHour, &l.MaxIPClaims}
+		&l.MaxRulesPerProfile, &l.MaxWildcardsPerProfile, &l.MaxRealtimeSessions, &l.MaxPublishesPerHour, &l.MaxIPClaims, &l.MaxLogRowsPerDay}
 }
 
-// limitArgs are the eleven values of a Limits in the same order.
+// limitArgs are the values of a Limits in the same order.
 func limitArgs(l Limits) []any {
 	return []any{int32(l.MaxProfiles), int32(l.MaxEndpoints), int32(l.MaxClientsPerEndpoint), int32(l.MaxAuthorizedIPs), int32(l.MaxAPITokens),
 		int32(l.MaxRulesPerRequest), int32(l.MaxRulesPerProfile), int32(l.MaxWildcardsPerProfile), int32(l.MaxRealtimeSessions),
-		int32(l.MaxPublishesPerHour), int32(l.MaxIPClaims)}
+		int32(l.MaxPublishesPerHour), int32(l.MaxIPClaims), int32(l.MaxLogRowsPerDay)}
 }
 
 func overrideDests(o *LimitOverrides) []any {
 	return []any{&o.MaxProfiles, &o.MaxEndpoints, &o.MaxClientsPerEndpoint, &o.MaxAuthorizedIPs, &o.MaxAPITokens, &o.MaxRulesPerRequest,
-		&o.MaxRulesPerProfile, &o.MaxWildcardsPerProfile, &o.MaxRealtimeSessions, &o.MaxPublishesPerHour, &o.MaxIPClaims}
+		&o.MaxRulesPerProfile, &o.MaxWildcardsPerProfile, &o.MaxRealtimeSessions, &o.MaxPublishesPerHour, &o.MaxIPClaims, &o.MaxLogRowsPerDay}
 }
 
 // int32Ptr turns an optional limit into the argument the statement binds: NULL for no override.
@@ -95,7 +96,7 @@ func int32Ptr(p *int) any {
 func overrideArgs(o LimitOverrides) []any {
 	return []any{int32Ptr(o.MaxProfiles), int32Ptr(o.MaxEndpoints), int32Ptr(o.MaxClientsPerEndpoint), int32Ptr(o.MaxAuthorizedIPs),
 		int32Ptr(o.MaxAPITokens), int32Ptr(o.MaxRulesPerRequest), int32Ptr(o.MaxRulesPerProfile), int32Ptr(o.MaxWildcardsPerProfile),
-		int32Ptr(o.MaxRealtimeSessions), int32Ptr(o.MaxPublishesPerHour), int32Ptr(o.MaxIPClaims)}
+		int32Ptr(o.MaxRealtimeSessions), int32Ptr(o.MaxPublishesPerHour), int32Ptr(o.MaxIPClaims), int32Ptr(o.MaxLogRowsPerDay)}
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +124,7 @@ type PlanWriteIn struct {
 // planColumns is the select list every plan statement shares. Only qualified columns of the limit table (rule caps-and-endings).
 const planColumns = `p.id, p.name, p.description, p.is_default, p.max_profiles, p.max_endpoints, p.max_clients_per_endpoint,
   p.max_authorized_ips, p.max_api_tokens, p.max_rules_per_request, p.max_rules_per_profile, p.max_wildcards_per_profile,
-  p.max_realtime_sessions, p.max_publishes_per_hour, p.max_ip_claims, p.created_at, p.updated_at`
+  p.max_realtime_sessions, p.max_publishes_per_hour, p.max_ip_claims, p.max_log_rows_per_day, p.created_at, p.updated_at`
 
 // qPlansList reads every plan with its tenant count. The count is one grouped scan of tenants and not a subquery for each plan, so a list of
 // fifty plans over a hundred thousand tenants reads the table once.
@@ -187,9 +188,9 @@ const qPlansLockAll = `SELECT id FROM ctrlz.plans` + orderedUpdate
 // one's row once that commits. The shared expression ctrlz.cap_reached is not used because ctrlz_admin has no EXECUTE on it and this
 // package adds no migration; the two say the same ("spent >= cap" refuses).
 const qPlanInsert = `INSERT INTO ctrlz.plans (name, description, is_default, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips,
-  max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
-SELECT $1::text, $2::text, false, $3::int, $4::int, $5::int, $6::int, $7::int, $8::int, $9::int, $10::int, $11::int, $12::int, $13::int
-WHERE (SELECT count(*) FROM ctrlz.plans) < $14::int
+  max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims, max_log_rows_per_day)
+SELECT $1::text, $2::text, false, $3::int, $4::int, $5::int, $6::int, $7::int, $8::int, $9::int, $10::int, $11::int, $12::int, $13::int, $14::int
+WHERE (SELECT count(*) FROM ctrlz.plans) < $15::int
 RETURNING id`
 
 // PlanInsert makes a plan that is not the default. A loss is caps.MaxPlans reached. A name that exists is ErrConflict.
@@ -210,7 +211,7 @@ func (g GlobalTx) PlanInsert(in PlanWriteIn) (uuid.UUID, Won, error) {
 
 const qPlanUpdate = `UPDATE ctrlz.plans SET name = $2, description = $3, max_profiles = $4, max_endpoints = $5, max_clients_per_endpoint = $6,
   max_authorized_ips = $7, max_api_tokens = $8, max_rules_per_request = $9, max_rules_per_profile = $10, max_wildcards_per_profile = $11,
-  max_realtime_sessions = $12, max_publishes_per_hour = $13, max_ip_claims = $14
+  max_realtime_sessions = $12, max_publishes_per_hour = $13, max_ip_claims = $14, max_log_rows_per_day = $15
 WHERE id = $1`
 
 // PlanUpdate rewrites the whole row of a plan. The caller holds the row (PlanLock). A name that another plan has is ErrConflict.
@@ -318,8 +319,9 @@ func (a AdminTenantPlan) Effective() Limits { return a.Own.Over(a.Plan) }
 
 const qAdminTenantPlan = `SELECT p.id, p.name, p.max_profiles, p.max_endpoints, p.max_clients_per_endpoint, p.max_authorized_ips, p.max_api_tokens,
   p.max_rules_per_request, p.max_rules_per_profile, p.max_wildcards_per_profile, p.max_realtime_sessions, p.max_publishes_per_hour, p.max_ip_claims,
+  p.max_log_rows_per_day,
   te.max_profiles, te.max_endpoints, te.max_clients_per_endpoint, te.max_authorized_ips, te.max_api_tokens, te.max_rules_per_request,
-  te.max_rules_per_profile, te.max_wildcards_per_profile, te.max_realtime_sessions, te.max_publishes_per_hour, te.max_ip_claims
+  te.max_rules_per_profile, te.max_wildcards_per_profile, te.max_realtime_sessions, te.max_publishes_per_hour, te.max_ip_claims, te.max_log_rows_per_day
 FROM ctrlz.tenants t JOIN ctrlz.plans p ON p.id = t.plan_id
 LEFT JOIN ctrlz.tenant_entitlements te ON te.tenant_id = t.id
 WHERE t.id = $1`
@@ -357,14 +359,15 @@ func (t Tx) AdminPlanExists(plan uuid.UUID) (bool, error) {
 // qEntitlementsSet writes the whole row of overrides. The row exists since the account was made (both creators insert it), and the upsert
 // makes it if a restore or an old account lacks it.
 const qEntitlementsSet = `INSERT INTO ctrlz.tenant_entitlements (tenant_id, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips,
-  max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims,
+  max_log_rows_per_day)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (tenant_id) DO UPDATE SET max_profiles = EXCLUDED.max_profiles, max_endpoints = EXCLUDED.max_endpoints,
   max_clients_per_endpoint = EXCLUDED.max_clients_per_endpoint, max_authorized_ips = EXCLUDED.max_authorized_ips,
   max_api_tokens = EXCLUDED.max_api_tokens, max_rules_per_request = EXCLUDED.max_rules_per_request,
   max_rules_per_profile = EXCLUDED.max_rules_per_profile, max_wildcards_per_profile = EXCLUDED.max_wildcards_per_profile,
   max_realtime_sessions = EXCLUDED.max_realtime_sessions, max_publishes_per_hour = EXCLUDED.max_publishes_per_hour,
-  max_ip_claims = EXCLUDED.max_ip_claims`
+  max_ip_claims = EXCLUDED.max_ip_claims, max_log_rows_per_day = EXCLUDED.max_log_rows_per_day`
 
 // AdminEntitlementsSet replaces the tenant's own limits with o: a nil member follows the plan.
 func (t Tx) AdminEntitlementsSet(o LimitOverrides) error {
@@ -397,20 +400,20 @@ func (g GlobalTx) TenantIDsOfPlan(plan, after uuid.UUID, limit int) ([]uuid.UUID
 	return out, sanitize(rows.Err())
 }
 
-// LimitOrder is the eleven limits in the one order every page and the account document show them (the PlanLimitKey list of the contract).
+// LimitOrder is the limits in the one order every page and the account document show them (the PlanLimitKey list of the contract).
 func LimitOrder() []string {
 	return []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
-		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"}
 }
 
 // Array is the limits in LimitOrder.
 func (l Limits) Array() []int {
 	return []int{l.MaxProfiles, l.MaxEndpoints, l.MaxClientsPerEndpoint, l.MaxAuthorizedIPs, l.MaxAPITokens, l.MaxRulesPerRequest,
-		l.MaxRulesPerProfile, l.MaxWildcardsPerProfile, l.MaxRealtimeSessions, l.MaxPublishesPerHour, l.MaxIPClaims}
+		l.MaxRulesPerProfile, l.MaxWildcardsPerProfile, l.MaxRealtimeSessions, l.MaxPublishesPerHour, l.MaxIPClaims, l.MaxLogRowsPerDay}
 }
 
 // Array is the overrides in LimitOrder.
 func (o LimitOverrides) Array() []*int {
 	return []*int{o.MaxProfiles, o.MaxEndpoints, o.MaxClientsPerEndpoint, o.MaxAuthorizedIPs, o.MaxAPITokens, o.MaxRulesPerRequest,
-		o.MaxRulesPerProfile, o.MaxWildcardsPerProfile, o.MaxRealtimeSessions, o.MaxPublishesPerHour, o.MaxIPClaims}
+		o.MaxRulesPerProfile, o.MaxWildcardsPerProfile, o.MaxRealtimeSessions, o.MaxPublishesPerHour, o.MaxIPClaims, o.MaxLogRowsPerDay}
 }

@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,6 +303,45 @@ func TestInstallRefusalLeavesTheHostUntouched(t *testing.T) {
 				t.Errorf("the output names the root hash")
 			}
 		})
+	}
+}
+
+// The system is judged before anything the caller brings (T-365): a 22.04 or 26.04 host, another machine type or a plain user hears that,
+// with no root file and no keys at all. --check used to read the root file first and answer exit 1, "the root file is not readable".
+//
+// Mutation: read the root file, or the keys, before hostcheck.Basic.
+func TestInstallJudgesTheSystemBeforeTheRootFile(t *testing.T) {
+	k := newInstallKit(t)
+	cases := []struct {
+		name string
+		mut  func(*hostcheck.Facts)
+		code int
+	}{
+		{"22.04", func(f *hostcheck.Facts) { f.OSRelease = "ID=ubuntu\nVERSION_ID=\"22.04\"\n" }, hostcheck.CodeNotUbuntu},
+		{"26.04", func(f *hostcheck.Facts) { f.OSRelease = "ID=ubuntu\nVERSION_ID=\"26.04\"\n" }, hostcheck.CodeNotUbuntu},
+		{"arm64", func(f *hostcheck.Facts) { f.Arch = "arm64" }, hostcheck.CodeNotAMD64},
+		{"a plain user", func(f *hostcheck.Facts) { f.Euid = 1000 }, hostcheck.CodeNotRoot},
+	}
+	for _, c := range cases {
+		for _, check := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s check=%v", c.name, check), func(t *testing.T) {
+				facts := goodFacts()
+				c.mut(&facts.Basic)
+				env, out, comp := k.env(t, facts)
+				asked := false
+				env.SecretsPublic = func(string) (ed25519.PublicKey, ed25519.PublicKey, error) {
+					asked = true
+					return nil, nil, errors.New("no keys")
+				}
+				cfg := InstallConfig{Archive: filepath.Join(t.TempDir(), "none.ctrlz"), RootFile: filepath.Join(t.TempDir(), "none.json"), RootHash: k.rootHash, CheckOnly: check}
+				if code := Install(context.Background(), cfg, env); code != c.code {
+					t.Fatalf("exit %d, want %d; output: %s", code, c.code, out.String())
+				}
+				if asked || strings.Contains(out.String(), "root file") || len(comp.calls) != 0 {
+					t.Errorf("the host was refused after its files were looked at: asked for keys %v, calls %v, output %q", asked, comp.calls, out.String())
+				}
+			})
+		}
 	}
 }
 
@@ -868,5 +909,60 @@ func TestStep7TakesUpAPasswordLeftAside(t *testing.T) {
 				t.Error("the file put aside is left")
 			}
 		})
+	}
+}
+
+// What the install writes into compose.env is what a restore must leave as this host has it (restore.installOwned reads
+// InstallOwnedEnvKeys). The two are compared both ways with every flag that adds a line set, so neither can drift from the other.
+// Mutations: add a line to envLines and not to InstallOwnedEnvKeys; drop CLAIM_HOST, or another key, from InstallOwnedEnvKeys.
+func TestEveryLineTheInstallWritesIsOneItOwns(t *testing.T) {
+	s := &installRun{cfg: InstallConfig{HubHosts: []string{"hub.example.ir"}, PanelHost: "panel.example.ir", AdminHost: "admin.example.ir"},
+		env: InstallEnv{Paths: scratchPaths(t)}}
+	var written []string
+	for _, ln := range s.envLines(HostFile{}) {
+		k, _, ok := strings.Cut(ln, "=")
+		if !ok {
+			t.Fatalf("a line with no key: %q", ln)
+		}
+		written = append(written, k)
+	}
+	owned := InstallOwnedEnvKeys()
+	slices.Sort(written)
+	slices.Sort(owned)
+	if !slices.Equal(written, owned) {
+		t.Errorf("the install writes %v and owns %v", written, owned)
+	}
+}
+
+// A release install is the only writer of compose.env before the first domain-apply, so the claim host must be in it (D82): without
+// the line Compose serves the claim link on verify.localhost, and the daily certificate step finds the hosts not applied and ends
+// without a change. The files are the release's own example and profile.
+// Mutations: drop the CLAIM_HOST line of envLines; derive it from the admin host; append it beside an older one.
+func TestAFreshComposeEnvCarriesTheClaimHostOfThePanelHost(t *testing.T) {
+	env := InstallEnv{Paths: scratchPaths(t), MemKiB: hostcheck.MinMemKiB}
+	dir := filepath.Join(env.Paths.Opt, "current", "deploy", "compose")
+	for _, f := range []string{".env.example", filepath.Join("profiles", "small.env")} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "deploy", "compose", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mkdirWrite(filepath.Join(dir, f), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for panel, claim := range map[string]string{"panel.example.ir": "verify.example.ir", "cp.example.ir": "verify.cp.example.ir"} {
+		s := &installRun{cfg: InstallConfig{PanelHost: panel, AdminHost: "admin.example.ir", Profile: "small"}, env: env}
+		text, err := s.composeEnv(HostFile{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(text, "CLAIM_HOST=") != 1 || !strings.Contains(text, "\nCLAIM_HOST="+claim+"\n") || !strings.Contains(text, "\nCTRLZ_PANEL_HOST="+panel+"\n") {
+			t.Errorf("--panel-host %s: the fresh compose.env lacks CLAIM_HOST=%s", panel, claim)
+		}
+		// A run over an existing file replaces the line, as dirsAndEnv does.
+		again, _ := ReplaceEnvLines(strings.ReplaceAll(text, "CLAIM_HOST="+claim, "CLAIM_HOST=verify.old.example"), s.envLines(HostFile{}))
+		if strings.Count(again, "CLAIM_HOST=") != 1 || !strings.Contains(again, "CLAIM_HOST="+claim+"\n") {
+			t.Errorf("--panel-host %s: a second run did not put CLAIM_HOST=%s back once", panel, claim)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import {useDomain} from "@ctrlz/api-client/admin/hooks/domain.ts";
+import {useDomainWatched} from "@ctrlz/api-client/admin/hooks/domain.ts";
 import {opsKeys, useAcmeOrders, useAcmeSettings, useOpsCertificates, type AcmeOrderRow, type CertificateRow} from "@ctrlz/api-client/admin/hooks/ops.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
@@ -8,7 +8,7 @@ import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, buttonVariants, Chip} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
-import {useState} from "react";
+import {Fragment, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
@@ -26,10 +26,12 @@ import {ACME_DIALOG, AcmeSettingsDialog} from "./AcmeSettingsDialog.tsx";
 import {CertCard} from "./CertCard.tsx";
 import {RetireDialog, RevokeDialog} from "./CertDialogs.tsx";
 import {ackCounts, cardTargets, orderIsOpen, type CardTarget} from "./certParts.ts";
+import {setupDone, type WebKind} from "./webParts.ts";
 
 // p6-ops 10.2, "Certificates" (`/certificates`). A card for the wildcard of each live zone, for the panel host and for the admin host: where the
 // certificate comes from, which CA, the names, valid until, when it is renewed and its state, with Issue, Test (staging), Upload, Revoke and Retire;
 // below, the last orders with what each node acked and what the hub saw. The Domain page (P4) keeps the zone and the hosts and links here.
+// The cards of the panel and admin hosts also hold the steps of the automatic certificate (5.11 item 10).
 // The page reads the domain settings for the cards, the certificates with their CA and renewal time, the ACME settings (which decide whether Issue
 // is open and say why not) and the orders, and asks again every 15 s while a person is at it. No screen here shows a key or a token.
 
@@ -37,7 +39,7 @@ export function CertificatesPage() {
   const t = useTranslations("ops");
   const now = useNow();
   const queryClient = useQueryClient();
-  const domain = useDomain();
+  const domain = useDomainWatched();
   const certs = useOpsCertificates();
   const orders = useAcmeOrders();
   const settings = useAcmeSettings();
@@ -50,6 +52,9 @@ export function CertificatesPage() {
   const orderRows = orders.data?.pages.flatMap((p) => p.items) ?? [];
   const targets = domain.data ? cardTargets(domain.data, now) : [];
   const ready = !!domain.data && !!certs.data;
+  // The order of the whole setup is said once, before the first card of a host, while one of them is not done (p6-ops 5.11 item 7).
+  const webKinds = targets.flatMap((target): WebKind[] => (target.kind === "panel" || target.kind === "admin" ? [target.kind] : []));
+  const introBefore = settings.data && webKinds.some((kind) => !setupDone(kind, settings.data!, now)) ? webKinds[0] : undefined;
 
   return (
     <>
@@ -64,6 +69,7 @@ export function CertificatesPage() {
       {domain.isPending || certs.isPending ? <ListSkeleton label={t("certs.loading")} rows={3} /> : null}
       {!ready && !domain.isPending && !certs.isPending ? <SectionError error={domain.error ?? certs.error} onRetry={keepRetry(() => Promise.all([domain.refetch(), certs.refetch()]))} /> : null}
       {ready && (domain.error || certs.error) ? <RefreshFailed error={domain.error ?? certs.error} onRetry={() => Promise.all([domain.refetch(), certs.refetch()])} /> : null}
+      {ready && !settings.data && settings.error ? <SectionError error={settings.error} onRetry={keepRetry(() => settings.refetch())} /> : null}
       {ready && targets.length === 0 ? (
         <div className="bg-surface rounded-(--radius-box) shadow-surface" data-testid="certs-no-domain">
           <SectionEmpty
@@ -83,18 +89,21 @@ export function CertificatesPage() {
       {ready && targets.length > 0 ? (
         <div className="grid items-start gap-6 lg:grid-cols-2" data-testid="cert-cards">
           {targets.map((target) => (
-            <CertCard
-              key={target.id}
-              target={target}
-              rows={rows}
-              orders={orderRows}
-              settings={settings.data}
-              now={now}
-              onUpload={setUploading}
-              onRevoke={setRevoking}
-              onRetire={setRetiring}
-              onSettings={() => acme.open(ACME_DIALOG)}
-            />
+            <Fragment key={target.id}>
+              {target.kind === introBefore ? <WebOrder /> : null}
+              <CertCard
+                target={target}
+                rows={rows}
+                orders={orderRows}
+                settings={settings.data}
+                web={domain.data?.web_hosts}
+                now={now}
+                onUpload={setUploading}
+                onRevoke={setRevoking}
+                onRetire={setRetiring}
+                onSettings={() => acme.open(ACME_DIALOG)}
+              />
+            </Fragment>
           ))}
         </div>
       ) : null}
@@ -103,6 +112,7 @@ export function CertificatesPage() {
 
       <CertUploadDialog
         open={uploading !== null}
+        initialKind={uploading?.kind}
         onClose={() => {
           setUploading(null);
           // The upload dialog refreshes the Domain page's list; this page's own list (with the CA and the renewal time) is asked again as well.
@@ -111,9 +121,27 @@ export function CertificatesPage() {
         }}
       />
       <RevokeDialog row={revoking} rows={rows} onClose={() => setRevoking(null)} />
-      <RetireDialog row={retiring} rows={rows} now={now} onClose={() => setRetiring(null)} />
+      <RetireDialog row={retiring} rows={rows} now={now} web={domain.data?.web_hosts} onClose={() => setRetiring(null)} />
       <AcmeSettingsDialog />
     </>
+  );
+}
+
+/** The order of the whole setup of the web hosts, across both cards (p6-ops 5.11 item 7). */
+function WebOrder() {
+  const t = useTranslations("ops");
+  return (
+    <section className="bg-surface shadow-surface flex flex-col gap-2 rounded-(--radius-box) p-6 lg:col-span-2" aria-labelledby="web-order-title" data-testid="web-order">
+      <h2 id="web-order-title" className="text-base font-medium">
+        {t("certs.web.order.title")}
+      </h2>
+      <ol className="flex list-decimal flex-col gap-1 ps-5 text-sm">
+        {(["release", "zone", "caa", "cname", "switches"] as const).map((step) => (
+          <li key={step}>{t(`certs.web.order.${step}`)}</li>
+        ))}
+      </ol>
+      <p className="text-muted text-sm">{t("certs.web.order.note")}</p>
+    </section>
   );
 }
 

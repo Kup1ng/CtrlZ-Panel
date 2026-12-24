@@ -269,7 +269,7 @@ func (h *RealHost) olderKeyLines(ctx context.Context, c SecretsConfig) (lookup f
 				continue
 			}
 			if b, ok := s.Entries["secrets/"+keyring.FileName(domain)]; ok {
-				if ln, ok := keyring.FileLine(b, n); ok {
+				if ln, ok := keyring.FileLine(b.Reveal(), n); ok {
 					return ln, true
 				}
 			}

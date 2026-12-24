@@ -109,7 +109,7 @@ func (s *Server) SetTenantEntitlements(ctx context.Context, req gen.SetTenantEnt
 		MaxProfiles: b.MaxProfiles, MaxEndpoints: b.MaxEndpoints, MaxClientsPerEndpoint: b.MaxClientsPerEndpoint, MaxAuthorizedIPs: b.MaxAuthorizedIps,
 		MaxAPITokens: b.MaxApiTokens, MaxRulesPerRequest: b.MaxRulesPerRequest, MaxRulesPerProfile: b.MaxRulesPerProfile,
 		MaxWildcardsPerProfile: b.MaxWildcardsPerProfile, MaxRealtimeSessions: b.MaxRealtimeSessions, MaxPublishesPerHour: b.MaxPublishesPerHour,
-		MaxIPClaims: b.MaxIpClaims,
+		MaxIPClaims: b.MaxIpClaims, MaxLogRowsPerDay: b.MaxLogRowsPerDay,
 	}
 	tenant := uuid.UUID(req.TenantId)
 	note := deref(b.Note)
@@ -148,9 +148,10 @@ func (s *Server) SetTenantEntitlements(ctx context.Context, req gen.SetTenantEnt
 
 // capFieldsChanged names the own limits whose value now differs from the one before (a nil on either side is "the plan's"), in page order.
 func capFieldsChanged(before, after store.LimitOverrides) []audit.PlanField {
-	fields := [11]audit.PlanField{audit.PlanFieldProfiles, audit.PlanFieldEndpoints, audit.PlanFieldClientsPerEndpoint,
+	fields := [12]audit.PlanField{audit.PlanFieldProfiles, audit.PlanFieldEndpoints, audit.PlanFieldClientsPerEndpoint,
 		audit.PlanFieldAuthorizedIPs, audit.PlanFieldAPITokens, audit.PlanFieldRulesPerRequest, audit.PlanFieldRulesPerProfile,
-		audit.PlanFieldWildcardsPerProfile, audit.PlanFieldRealtimeSessions, audit.PlanFieldPublishesPerHour, audit.PlanFieldIPClaims}
+		audit.PlanFieldWildcardsPerProfile, audit.PlanFieldRealtimeSessions, audit.PlanFieldPublishesPerHour, audit.PlanFieldIPClaims,
+		audit.PlanFieldLogRowsPerDay}
 	b, a := before.Array(), after.Array()
 	out := []audit.PlanField{}
 	for i := range fields {

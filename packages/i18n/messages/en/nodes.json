@@ -108,7 +108,7 @@
       "newestHint": "The time of the row itself",
       "noRow": "None yet",
       "disk": "ClickHouse disk",
-      "diskHint": "Below 20% the limits drop to a tenth; below 12% raw rows stop",
+      "diskHint": "Below 20% each account's limits drop to a tenth or less; below 12% raw rows stop",
       "diskFree": "{pct} free",
       "reported": "Last report of the hub",
       "reportedHint": "The hub writes every 10 seconds",
@@ -285,13 +285,13 @@
       "title": "If a node is compromised",
       "intro": "Do these in order. A revocation reaches the other nodes through the configuration log, so step 3 does not wait for it.",
       "steps": {
-        "revoke": "Revoke the node on its page, with a fresh code.",
+        "revoke": "Revoke the node on its page, with a fresh code. If the panel issues the certificates of its own hosts, then remove at your registrar the three _acme-challenge CNAME records of the panel, claim page and admin hosts, and keep their CAA records.",
         "replace": "Replace it in its pair with a node that already exists. When no slot is free, follow the replacement order on the Nodes page. If it is the primary of a pair, you may swap the roles first so that the other node becomes DNS1 for Plain DNS devices, but the revoked node stays in the pair until it is replaced.",
         "stop": "Stop its host, or ask the provider to cut its address. Do not wait for the revocation to roll out.",
         "keys": "After the revocation, replace the hub's proof key secret and restart the hub. The restart ends every open stream, and a proof that is in flight fails and the user starts it again. Then rotate the zone's wildcard key and certificate on the remaining nodes. With a public CA, revoke the old certificate with its own key, reason key compromise. With a private CA, rotate its root and have clients install it again if the old certificate lives too long.",
-        "transparency": "Look in the Certificate Transparency logs for certificates for the zone's names that the panel did not order, and have each one revoked.",
-        "caa": "Check again the CAA records that apply to the zone's names.",
-        "registrar": "Remove the node's name server from the parent zone's NS and glue at the registrar, or change the delegation if needed. If a step at a CA or the registrar fails while resolvers still ask the node, try it again later.",
+        "transparency": "Look in the Certificate Transparency logs for certificates that neither you nor the panel ordered, for the zone's names and for the panel, claim page and admin hosts, and have each one revoked.",
+        "caa": "Check again the CAA records that apply to the zone's names, and the two CAA records of each of the panel, claim page and admin hosts.",
+        "registrar": "Remove the node's name server from the parent zone's NS and glue at the registrar, or change the delegation if needed. If a step at a CA or the registrar fails while resolvers still ask the node, try it again later. Once the delegation no longer names the node and the time to live of the old records has passed, put back the CNAME records you removed in step 1.",
         "remove": "Remove the node here once no pair holds it, in the last table the log carried or in the hub's own. Keep its addresses until the date in the list on the Nodes page. A host that comes back is rebuilt from a clean install, enrols as a new node and is approved like any other."
       },
       "hold": "A hold does not isolate a node, so it is no step here. A revocation reaches the other nodes through the configuration log: until a node has applied it, that node still trusts the revoked one."
@@ -1020,7 +1020,8 @@
       "running": "A transition is running until {until}. The zone cannot change again until it ends.",
       "applyNote": "Saving does not change the web tier. Run the apply step on the server after it (shown above).",
       "submit": "Save the domain",
-      "saved": "The domain was saved. It is not in force until the apply step is run."
+      "saved": "The domain was saved. It is not in force until the apply step is run.",
+      "cnames": "Automatic certificates of the panel, admin and claim page hosts use a CNAME into the zone. After this change, point those three records at the new zone at your registrar: orders wait until then."
     },
     "impact": {
       "title": "What this change touches",
@@ -1079,7 +1080,7 @@
         "pickKind": "Choose a kind",
         "kindHint": {
           "wildcard": "Covers the zone and the names under it, the ones of the setup check included.",
-          "panel": "Covers the panel host.",
+          "panel": "Covers the panel host, and the claim page host when it names it too.",
           "admin": "Covers the admin host."
         },
         "chain": "Certificate chain",
@@ -1109,7 +1110,12 @@
         },
         "submit": "Upload",
         "done": "The certificate was uploaded and is valid until {when}",
-        "lost": "No answer came, and the certificate may have been stored. The list was read again: if it is not there, send it again."
+        "lost": "No answer came, and the certificate may have been stored. The list was read again: if it is not there, send it again.",
+        "doneServe": "Certificate uploaded, valid until {when}. The server applies it within about an hour.",
+        "claimMissing": "The certificate does not name the claim page host, so another certificate serves that one.",
+        "serve": "Serve this certificate",
+        "serveOn": "It is served until you go back to automatic, or until 72 hours before it ends. A renewal never replaces it.",
+        "serveOff": "It is served only while it is the certificate that ends last."
       }
     }
   },

@@ -22,6 +22,8 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Shared/appleprofile"
 	"github.com/Kup1ng/CtrlZ-Shared/identity"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 const (
@@ -41,7 +43,7 @@ func resolver(client string) Resolver {
 	}
 	return Resolver{
 		Host:     host,
-		DoHURL:   "https://" + host + "/" + token,
+		DoHURL:   secret.New("https://" + host + "/" + token),
 		Primary:  netip.MustParseAddr("203.0.113.10"),
 		Fallback: netip.MustParseAddr("203.0.113.11"),
 	}
@@ -211,7 +213,7 @@ func TestDoHAndDoTPayloads(t *testing.T) {
 	dns, _ := content(t, root)
 	s := dns.Dict("DNSSettings")
 	r := resolver("kid")
-	if s.String("DNSProtocol") != "HTTPS" || s.String("ServerURL") != r.DoHURL || s.Has("ServerName") {
+	if s.String("DNSProtocol") != "HTTPS" || s.String("ServerURL") != r.DoHURL.Reveal() || s.Has("ServerName") {
 		t.Errorf("DoH settings %v", s.Keys())
 	}
 	addrs := s.Array("ServerAddresses")
@@ -459,23 +461,23 @@ func TestInputsAreValidated(t *testing.T) {
 		"host of another client":  func(in *Input) { in.Resolver.Host = rid + "-sis.dns.example.com" },
 		"host short id":           func(in *Input) { in.Resolver.Host = "abc-kid.dns.example.com" },
 		"host is the apex":        func(in *Input) { in.Resolver.Host = "dns.example.com" },
-		"url http":                func(in *Input) { in.Resolver.DoHURL = "http://" + r.Host + "/" + token },
-		"url port":                func(in *Input) { in.Resolver.DoHURL = "https://" + r.Host + ":8443/" + token },
-		"url other host":          func(in *Input) { in.Resolver.DoHURL = "https://evil.example.net/" + token },
-		"url user":                func(in *Input) { in.Resolver.DoHURL = "https://u@" + r.Host + "/" + token },
-		"url query":               func(in *Input) { in.Resolver.DoHURL = r.DoHURL + "?x=1" },
-		"url fragment":            func(in *Input) { in.Resolver.DoHURL = r.DoHURL + "#x" },
-		"url empty query mark":    func(in *Input) { in.Resolver.DoHURL = r.DoHURL + "?" },
-		"url trailing slash":      func(in *Input) { in.Resolver.DoHURL = r.DoHURL + "/" },
-		"url no token":            func(in *Input) { in.Resolver.DoHURL = "https://" + r.Host + "/" },
-		"url short token":         func(in *Input) { in.Resolver.DoHURL = "https://" + r.Host + "/abc" },
-		"url dns-query path":      func(in *Input) { in.Resolver.DoHURL = "https://" + r.Host + "/dns-query" },
-		"url two segments":        func(in *Input) { in.Resolver.DoHURL = "https://" + r.Host + "/" + rid + "/" + token },
+		"url http":                func(in *Input) { in.Resolver.DoHURL = secret.New("http://" + r.Host + "/" + token) },
+		"url port":                func(in *Input) { in.Resolver.DoHURL = secret.New("https://" + r.Host + ":8443/" + token) },
+		"url other host":          func(in *Input) { in.Resolver.DoHURL = secret.New("https://evil.example.net/" + token) },
+		"url user":                func(in *Input) { in.Resolver.DoHURL = secret.New("https://u@" + r.Host + "/" + token) },
+		"url query":               func(in *Input) { in.Resolver.DoHURL = secret.New(r.DoHURL.Reveal() + "?x=1") },
+		"url fragment":            func(in *Input) { in.Resolver.DoHURL = secret.New(r.DoHURL.Reveal() + "#x") },
+		"url empty query mark":    func(in *Input) { in.Resolver.DoHURL = secret.New(r.DoHURL.Reveal() + "?") },
+		"url trailing slash":      func(in *Input) { in.Resolver.DoHURL = secret.New(r.DoHURL.Reveal() + "/") },
+		"url no token":            func(in *Input) { in.Resolver.DoHURL = secret.New("https://" + r.Host + "/") },
+		"url short token":         func(in *Input) { in.Resolver.DoHURL = secret.New("https://" + r.Host + "/abc") },
+		"url dns-query path":      func(in *Input) { in.Resolver.DoHURL = secret.New("https://" + r.Host + "/dns-query") },
+		"url two segments":        func(in *Input) { in.Resolver.DoHURL = secret.New("https://" + r.Host + "/" + rid + "/" + token) },
 		"url escaped token": func(in *Input) {
-			in.Resolver.DoHURL = "https://" + r.Host + "/" + strings.Replace(token, "a", "%61", 1)
+			in.Resolver.DoHURL = secret.New("https://" + r.Host + "/" + strings.Replace(token, "a", "%61", 1))
 		},
-		"url empty":                func(in *Input) { in.Resolver.DoHURL = "" },
-		"url not a url":            func(in *Input) { in.Resolver.DoHURL = "https://%zz/" + token },
+		"url empty":                func(in *Input) { in.Resolver.DoHURL = secret.New("") },
+		"url not a url":            func(in *Input) { in.Resolver.DoHURL = secret.New("https://%zz/" + token) },
 		"primary missing":          func(in *Input) { in.Resolver.Primary = netip.Addr{} },
 		"fallback missing":         func(in *Input) { in.Resolver.Fallback = netip.Addr{} },
 		"primary unspecified":      func(in *Input) { in.Resolver.Primary = netip.MustParseAddr("0.0.0.0") },
@@ -507,7 +509,7 @@ func TestInputsAreValidated(t *testing.T) {
 	}
 	// A DoT profile does not read the DoH URL at all.
 	in := input(appleprofile.Params{Protocol: "dot"})
-	in.Resolver.DoHURL = "junk"
+	in.Resolver.DoHURL = secret.New("junk")
 	if _, err := Build(in); err != nil {
 		t.Errorf("DoT refused for its unused DoH URL: %v", err)
 	}

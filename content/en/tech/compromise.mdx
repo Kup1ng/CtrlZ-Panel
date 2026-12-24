@@ -15,7 +15,7 @@ This page says what to do first when a key has leaked, a key is lost, or a serve
 
 ## A stolen node \{#node\}
 
-The steps that happen outside the panel are in the [node runbook](/runbook) of the admin app. They are not copied here, so the two cannot differ. In short, revoke the node first, then replace it in its pair, then replace the keys the zone shares, and look in the Certificate Transparency logs for certificates you did not order. Until a node has applied the revocation, it still trusts the revoked one.
+The steps that happen outside the panel are in the [node runbook](/runbook) of the admin app. They are not copied here, so the two cannot differ. In short, revoke the node first, then replace it in its pair, then replace the keys the zone shares, and look in the Certificate Transparency logs for certificates you did not order. If the panel issues the certificates of its own hosts, the runbook also has you remove their three CNAME records at your registrar until the node is out of the delegation. Until a node has applied the revocation, it still trusts the revoked one.
 
 ## A leaked policy key \{#policy-key\}
 

@@ -351,6 +351,8 @@ func TestStolenAdminCookie(t *testing.T) {
 	// A body that satisfies the schema, so the gate and not the check in front of it answers.
 	_, limits := sampleRequest(t, apispec.Operation{ID: "putSmsLimits"})
 	b.put("/sms/limits", limits).want(403, "totp_fresh_required")
+	// Which certificate a web host serves (p6-ops 5.11 item 3): a copied cookie alone must not take the owner's choice away.
+	b.post("/certificates:automatic", map[string]any{"kind": "panel"}).want(403, "totp_fresh_required")
 }
 
 // TestAdminThrottleReach is the 18.5 row: neither role's function pair accepts

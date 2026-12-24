@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -147,6 +148,30 @@ func TestActivateRefusedWhileNumbersAreUnsettled(t *testing.T) {
 	b.post(tpath(tn, ":activate"), act()).want(200, "")
 	if r.statusOf(t, tn) != "active" {
 		t.Fatal("the activation did not move the tenant")
+	}
+}
+
+// TestUndeleteRefusedWhileNumbersAreUnsettled: an account that would come back `active` with a number that a restore left unsettled is refused
+// by the status trigger, and the admin is told the same as at :activate, not that the panel failed. Both accounts are being deleted; A has
+// nothing to settle and comes back, B stays as it was.
+func TestUndeleteRefusedWhileNumbersAreUnsettled(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a, tn := r.env.A.Tenant, r.env.B.Tenant
+	for _, id := range []uuid.UUID{a, tn} {
+		r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id = $1`, id)
+		r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)`, id)
+	}
+	r.env.Exec(t, `DELETE FROM ctrlz.restore_phones WHERE tenant_id = $1`, a)
+
+	b.post(fmt.Sprintf("/tenants/%s:undelete", tn), act()).want(409, "phone_unsettled")
+	open := r.count(t, `SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = $1 AND done_at IS NULL AND undone_at IS NULL`, tn)
+	if r.statusOf(t, tn) != "deleting" || open != 1 || r.auditCount(t, "tenant.undelete") != 0 || r.eventCount(t, tn, "tenant.undelete") != 0 {
+		t.Fatal("a refused undelete moved the account or wrote a row")
+	}
+	b.post(fmt.Sprintf("/tenants/%s:undelete", a), act()).want(200, "")
+	if r.statusOf(t, a) != "active" || r.statusOf(t, tn) != "deleting" {
+		t.Fatal("the other account did not come back alone")
 	}
 }
 
@@ -426,8 +451,8 @@ func TestLogoutUserFlow(t *testing.T) {
 	}
 }
 
-// TestDeleteUndeleteFlow is 5.5: the number must be the account's, the account moves to deleting once, the erasure is listed, the admin takes it
-// back inside the day and not after, and a user's own deletion is not taken back by the admin.
+// TestDeleteUndeleteFlow is 5.5 and 5.11: the number must be the account's, the account moves to deleting once, the erasure is listed, the admin
+// takes it back inside the seven days and not after, a user's own deletion like an admin's, and the answers carry the server's dates.
 func TestDeleteUndeleteFlow(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
@@ -486,14 +511,31 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 	}
 	refused(t, b.get("/erasures?state=other"))
 
-	// Past its first day the admin cannot take it back: 409 and the account stays deleting.
-	r.env.Exec(t, `UPDATE ctrlz.account_erasures SET requested_at = now() - interval '25 hours' WHERE tenant_id = $1 AND done_at IS NULL`, u.Tenant)
+	// The page of the account gives both dates, seven days ahead on the database clock (catches: undo_until left at a day, or absent).
+	var dates struct {
+		DeleteUndoUntil time.Time `json:"delete_undo_until"`
+		Erasure         struct {
+			RequestedAt time.Time  `json:"requested_at"`
+			UndoUntil   *time.Time `json:"undo_until"`
+		} `json:"erasure"`
+	}
+	b.get(tpath(u.Tenant, "")).want(200, "").json(&dates)
+	const week = 168 * time.Hour
+	if d := dates.DeleteUndoUntil.Sub(dates.Erasure.RequestedAt); d < week || d > week+time.Hour {
+		t.Fatalf("delete_undo_until is %v after the request, want seven days and the little the test took", d)
+	}
+	if dates.Erasure.UndoUntil == nil || dates.Erasure.UndoUntil.Sub(dates.Erasure.RequestedAt).Round(time.Second) != week {
+		t.Fatalf("undo_until = %v for a deletion asked at %v, want seven days later", dates.Erasure.UndoUntil, dates.Erasure.RequestedAt)
+	}
+
+	// Past its seven days the admin cannot take it back: 409 and the account stays deleting.
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '169 hours' WHERE id = $1`, u.Tenant)
 	b.post(tpath(u.Tenant, ":undelete"), act()).want(409, "tenant_state")
 	if r.statusOf(t, u.Tenant) != "deleting" || r.auditCount(t, "tenant.undelete") != 0 {
 		t.Fatal("a late undelete moved the tenant or wrote an audit row")
 	}
-	// Inside the day it is taken back.
-	r.env.Exec(t, `UPDATE ctrlz.account_erasures SET requested_at = now() - interval '2 hours' WHERE tenant_id = $1 AND done_at IS NULL`, u.Tenant)
+	// On the sixth day it is still taken back (catches: a day left in the function or in the status trigger).
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '144 hours' WHERE id = $1`, u.Tenant)
 	var view struct {
 		Status string `json:"status"`
 	}
@@ -503,12 +545,12 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 	}
 	b.post(tpath(u.Tenant, ":undelete"), act()).want(409, "tenant_state")
 
-	// A user's own deletion is not the admin's to take back.
+	// A user's own deletion is taken back the same way, for a deletion made by mistake (catches: requested_by = 'admin' put back).
 	r.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() WHERE id = $1`, u.Tenant)
 	r.env.Exec(t, `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'user', true)`, u.Tenant)
-	b.post(tpath(u.Tenant, ":undelete"), act()).want(409, "tenant_state")
-	if r.statusOf(t, u.Tenant) != "deleting" {
-		t.Fatal("the admin took back a user's own deletion")
+	b.post(tpath(u.Tenant, ":undelete"), act()).want(200, "")
+	if r.statusOf(t, u.Tenant) != "active" || r.auditCount(t, "tenant.undelete") != 2 {
+		t.Fatal("a user's own deletion was not taken back")
 	}
 }
 
@@ -658,7 +700,7 @@ func TestGetTenantIsOneTenantsFacts(t *testing.T) {
 		} `json:"claims"`
 	}
 	res.json(&v)
-	if v.PhoneE164 != bb.Phone || v.Status != "active" || len(v.Limits) != 11 || len(v.Endpoints) != 1 || v.Endpoints[0].ID != bb.Endpoint.String() {
+	if v.PhoneE164 != bb.Phone || v.Status != "active" || len(v.Limits) != 12 || len(v.Endpoints) != 1 || v.Endpoints[0].ID != bb.Endpoint.String() {
 		t.Fatalf("the page of tenant B is %+v", v)
 	}
 	for _, other := range []string{a.Phone, a.Tenant.String(), a.User.String(), a.Endpoint.String(), a.Profile.String()} {

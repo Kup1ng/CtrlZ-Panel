@@ -8,6 +8,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The account state machine of 5.2. The admin's half (accepting the terms, the EAB fields, the deactivation request) is
@@ -212,7 +214,7 @@ func (i *Issuer) register(ctx context.Context, a Account) error {
 			a.ErrorCode = CodeEABNeeded
 			return save()
 		}
-		eab = &EAB{Kid: a.EABKid, HMAC: string(h)}
+		eab = &EAB{Kid: a.EABKid, HMAC: secret.New(string(h))}
 		clear(h)
 	}
 	kid, err := i.cfg.Connector.Register(ctx, a.CA, key, eab)
@@ -311,7 +313,18 @@ func (i *Issuer) deactivate(ctx context.Context, a Account) error {
 
 // markLost is the account lost of 5.2: key_ct and accepted_terms_url cleared, kid_url kept, a deactivation request set if
 // there is none, state `failed`, and the alert stays open. Only a new acceptance of the terms ends it.
+//
+// The alert that a deactivation opened is closed first: an open alert is not written again, and the banner would go on saying that the CA is
+// asked every 15 minutes although nothing is asked of a lost account (J46-trust3-2). The account is saved last, because the save clears the
+// key and the key is all that leads back here: a worker that stops, or a database that fails, between these writes comes here again on a
+// later pass, so the closed alert does not stay the last word (S46r4-1).
 func (i *Issuer) markLost(ctx context.Context, read Account) error {
+	if err := i.cfg.Store.Close(ctx, AlertRevokePending, string(read.CA)); err != nil {
+		return err
+	}
+	if err := i.cfg.Store.Raise(ctx, "warning", AlertRevokePending, string(read.CA), map[string]string{"key": string(read.CA), "code": string(CodeAccountLost)}); err != nil {
+		return err
+	}
 	next := read
 	next.KeyCT, next.AcceptedTermsURL = nil, ""
 	if next.DeactivateRequested == nil {
@@ -319,10 +332,7 @@ func (i *Issuer) markLost(ctx context.Context, read Account) error {
 		next.DeactivateRequested = &t
 	}
 	next.State, next.ErrorCode = AccountFailed, CodeAccountLost
-	if err := i.saveAccount(ctx, read, next); err != nil {
-		return err
-	}
-	return i.cfg.Store.Raise(ctx, "warning", AlertRevokePending, string(read.CA), map[string]string{"key": string(read.CA), "code": string(CodeAccountLost)})
+	return i.saveAccount(ctx, read, next)
 }
 
 // saveAccount is Store.SaveAccount, and has the class row judged again: an account's state and code are two of its sources.

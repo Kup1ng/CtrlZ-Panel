@@ -162,7 +162,7 @@ func TestCheck6OpensEachDomainsNewestValue(t *testing.T) {
 		for k, v := range entries {
 			cp[k] = append([]byte(nil), v...)
 		}
-		return &restore.SecretsSet{Entries: cp}, catalog.Line{N: 1, Kind: catalog.KindSecrets}, nil
+		return &restore.SecretsSet{Entries: entriesOf(cp)}, catalog.Line{N: 1, Kind: catalog.KindSecrets}, nil
 	}}
 	facts, err := rig.Check(context.Background(), 6)
 	if err != nil {

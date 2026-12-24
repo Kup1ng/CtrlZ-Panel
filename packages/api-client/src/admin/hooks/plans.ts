@@ -80,6 +80,7 @@ export const PLAN_LIMIT_MAX = {
   max_realtime_sessions: 20,
   max_publishes_per_hour: 3600,
   max_ip_claims: 256,
+  max_log_rows_per_day: 500_000_000,
 } as const;
 
 /** At most 50 plans (D31). */

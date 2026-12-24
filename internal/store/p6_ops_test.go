@@ -229,12 +229,14 @@ func TestP6AcmeSettingsAndAccounts(t *testing.T) {
 		return nil
 	})
 	global(t, ctx, worker, func(g store.GlobalTx) error {
-		if err := g.AcmeCAASeen("panel", &at, "panel.example.test https://acme.example.test/acct/1"); err != nil {
+		if err := g.AcmeSightingsSet(store.AcmeSightings{CAAPanelSeenAt: &at, CAAPanelSeenFor: "panel.example.test https://acme.example.test/acct/1",
+			CNAMEAdminSeenFor: "admin.example.test dns.example.test", DNSCheckedAt: &at}); err != nil {
 			return err
 		}
 		s, err := g.AcmeSettingsGet()
 		if err != nil || !s.Enabled || s.CA != "zerossl" || !s.AutoPanel || s.CAAPanelSeenAt == nil || s.CAAAdminSeenAt != nil ||
-			s.CAAPanelSeenFor != "panel.example.test https://acme.example.test/acct/1" || s.CAAAdminSeenFor != "" {
+			s.CAAPanelSeenFor != "panel.example.test https://acme.example.test/acct/1" || s.CAAAdminSeenFor != "" ||
+			s.CNAMEAdminSeenFor != "admin.example.test dns.example.test" || s.CNAMEPanelSeenFor != "" {
 			return fmt.Errorf("settings %+v: %v", s, err)
 		}
 		// The terms: the worker writes the link, the admin accepts that link and no other.

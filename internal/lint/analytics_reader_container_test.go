@@ -13,6 +13,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Shared/identity"
 )
 
@@ -117,7 +118,7 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pw["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pw["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	if _, err := migrate.UpAnalytics(ctx, mdb); err != nil {
 		t.Fatalf("migrations: %v", err)
@@ -145,12 +146,12 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 		}
 	}
 
-	apiConn, err := analytics.Connect(analytics.ConnConfig{Addr: addr, User: "ctrlz_api", Password: pw["api"]})
+	apiConn, err := analytics.Connect(analytics.ConnConfig{Addr: addr, User: "ctrlz_api", Password: secret.New(pw["api"])})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = apiConn.Close() })
-	prevConn, err := analytics.Connect(analytics.ConnConfig{Addr: addr, User: "ctrlz_preview", Password: pw["preview"]})
+	prevConn, err := analytics.Connect(analytics.ConnConfig{Addr: addr, User: "ctrlz_preview", Password: secret.New(pw["preview"])})
 	if err != nil {
 		t.Fatal(err)
 	}

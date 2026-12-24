@@ -21,6 +21,9 @@ import (
 // builds a query, names a table or reads a row id of another tenant: the client filter is an id that the reader resolves under
 // row level security, and an id that is not the tenant's is the answer of an unknown id (404).
 
+// statusCuts is the most cut marks GET /analytics/status lists, the maxItems of its document.
+const statusCuts = 70
+
 // statQuery is what the three statistics routes share. The three generated parameter structs differ only in the enum types of two
 // members, so each is copied into this one before anything is judged.
 type statQuery struct {
@@ -199,6 +202,22 @@ func (s *Server) GetAnalyticsStatus(ctx context.Context, _ gen.GetAnalyticsStatu
 		}
 	}
 	out.Realtime.Used, out.Realtime.Max = s.an.Streams(p.TenantID.String()), acc.MaxRealtime
+	// The route lists the newest 70, at least 35 days, which is past the longest raw log the Activity Log shows; the reader holds more, for
+	// the rollups (5.6).
+	cuts := acc.LogCuts[:min(len(acc.LogCuts), statusCuts)]
+	out.LogRows = &struct {
+		Cuts []struct {
+			Day    int64                                `json:"day"`
+			Reason gen.AnalyticsStatusLogRowsCutsReason `json:"reason"`
+		} `json:"cuts"`
+		Max int `json:"max"`
+	}{Max: acc.LogRowsPerDay, Cuts: make([]struct {
+		Day    int64                                `json:"day"`
+		Reason gen.AnalyticsStatusLogRowsCutsReason `json:"reason"`
+	}, len(cuts))}
+	for i, c := range cuts {
+		out.LogRows.Cuts[i].Day, out.LogRows.Cuts[i].Reason = c.Day.Unix(), gen.AnalyticsStatusLogRowsCutsReason(c.Reason)
+	}
 	// The banner the admin switched on (p7-admin-ops 8.3). It announces and stops nothing: the state above is what the ingest says, and this is only text.
 	err = s.readTenant(ctx, p.TenantID, func(tx store.Tx) error {
 		text, until, found, err := tx.MaintenanceNotice(p.UserID, s.now())

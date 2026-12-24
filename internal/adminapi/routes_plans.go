@@ -80,7 +80,7 @@ func planOut(r store.PlanRow) gen.Plan {
 		MaxProfiles: l.MaxProfiles, MaxEndpoints: l.MaxEndpoints, MaxClientsPerEndpoint: l.MaxClientsPerEndpoint, MaxAuthorizedIps: l.MaxAuthorizedIPs,
 		MaxApiTokens: l.MaxAPITokens, MaxRulesPerRequest: l.MaxRulesPerRequest, MaxRulesPerProfile: l.MaxRulesPerProfile,
 		MaxWildcardsPerProfile: l.MaxWildcardsPerProfile, MaxRealtimeSessions: l.MaxRealtimeSessions, MaxPublishesPerHour: l.MaxPublishesPerHour,
-		MaxIpClaims: l.MaxIPClaims, CreatedAt: &created, UpdatedAt: &updated,
+		MaxIpClaims: l.MaxIPClaims, MaxLogRowsPerDay: l.MaxLogRowsPerDay, CreatedAt: &created, UpdatedAt: &updated,
 	}
 }
 
@@ -89,7 +89,7 @@ func planWriteIn(b gen.PlanWrite) store.PlanWriteIn {
 		MaxProfiles: b.MaxProfiles, MaxEndpoints: b.MaxEndpoints, MaxClientsPerEndpoint: b.MaxClientsPerEndpoint, MaxAuthorizedIPs: b.MaxAuthorizedIps,
 		MaxAPITokens: b.MaxApiTokens, MaxRulesPerRequest: b.MaxRulesPerRequest, MaxRulesPerProfile: b.MaxRulesPerProfile,
 		MaxWildcardsPerProfile: b.MaxWildcardsPerProfile, MaxRealtimeSessions: b.MaxRealtimeSessions, MaxPublishesPerHour: b.MaxPublishesPerHour,
-		MaxIPClaims: b.MaxIpClaims,
+		MaxIPClaims: b.MaxIpClaims, MaxLogRowsPerDay: b.MaxLogRowsPerDay,
 	}}
 }
 
@@ -112,6 +112,7 @@ func limitFieldsChanged(a, b store.Limits) []audit.PlanField {
 	add(a.MaxRealtimeSessions != b.MaxRealtimeSessions, audit.PlanFieldRealtimeSessions)
 	add(a.MaxPublishesPerHour != b.MaxPublishesPerHour, audit.PlanFieldPublishesPerHour)
 	add(a.MaxIPClaims != b.MaxIPClaims, audit.PlanFieldIPClaims)
+	add(a.MaxLogRowsPerDay != b.MaxLogRowsPerDay, audit.PlanFieldLogRowsPerDay)
 	return out
 }
 
@@ -158,7 +159,7 @@ func (s *Server) CreatePlan(ctx context.Context, req gen.CreatePlanRequestObject
 			Plan: id, MaxProfiles: l.MaxProfiles, MaxEndpoints: l.MaxEndpoints, MaxClientsPerEndpoint: l.MaxClientsPerEndpoint,
 			MaxAuthorizedIPs: l.MaxAuthorizedIPs, MaxAPITokens: l.MaxAPITokens, MaxRulesPerRequest: l.MaxRulesPerRequest,
 			MaxRulesPerProfile: l.MaxRulesPerProfile, MaxWildcardsPerProfile: l.MaxWildcardsPerProfile, MaxRealtimeSessions: l.MaxRealtimeSessions,
-			MaxPublishesPerHour: l.MaxPublishesPerHour, MaxIPClaims: l.MaxIPClaims,
+			MaxPublishesPerHour: l.MaxPublishesPerHour, MaxIPClaims: l.MaxIPClaims, MaxLogRowsPerDay: l.MaxLogRowsPerDay,
 		}); err != nil {
 			return err
 		}
@@ -242,7 +243,7 @@ func (s *Server) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject
 			Plan: id, Fields: nonNilFields(fields), MaxProfiles: l.MaxProfiles, MaxEndpoints: l.MaxEndpoints, MaxClientsPerEndpoint: l.MaxClientsPerEndpoint,
 			MaxAuthorizedIPs: l.MaxAuthorizedIPs, MaxAPITokens: l.MaxAPITokens, MaxRulesPerRequest: l.MaxRulesPerRequest,
 			MaxRulesPerProfile: l.MaxRulesPerProfile, MaxWildcardsPerProfile: l.MaxWildcardsPerProfile, MaxRealtimeSessions: l.MaxRealtimeSessions,
-			MaxPublishesPerHour: l.MaxPublishesPerHour, MaxIPClaims: l.MaxIPClaims,
+			MaxPublishesPerHour: l.MaxPublishesPerHour, MaxIPClaims: l.MaxIPClaims, MaxLogRowsPerDay: l.MaxLogRowsPerDay,
 		}); err != nil {
 			return err
 		}

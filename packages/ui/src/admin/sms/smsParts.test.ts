@@ -125,13 +125,21 @@ describe("the security notice templates", () => {
     expect(["otp", "otp_reset", "otp_phone", "account_exists", "invite", "notice"].some(isNoticeKey)).toBe(false);
   });
 
-  // internal/sms holds the two notices of an administrator's act (notice_admin_reset, notice_admin_delete) to one part with no value too.
-  it("know the two administrator-act notices as one-part notice keys", () => {
-    for (const key of ["notice_admin_reset", "notice_admin_delete"]) {
+  // internal/sms holds the notices of an administrator's act (notice_admin_reset, notice_admin_delete, notice_phone_change) to one part
+  // with no value too. A key missing from either set would offer a value field, or let a two-part body reach Save.
+  it("know the administrator-act notices as one-part notice keys", () => {
+    for (const key of ["notice_admin_reset", "notice_admin_delete", "notice_phone_change"]) {
       expect(isOnePartKey(key), key).toBe(true);
       expect(isNoticeKey(key), key).toBe(true);
       expect(otpBodyRefusal(key, "en", "a".repeat(161)), key).toBe("too_long");
     }
+  });
+
+  // Catches: the notice of a changed password or authenticator missing from either set (D167 item 7).
+  it("know the credential notice as a one-part notice key", () => {
+    expect(isOnePartKey("notice_credential")).toBe(true);
+    expect(isNoticeKey("notice_credential")).toBe(true);
+    expect(otpBodyRefusal("notice_credential", "en", "a".repeat(161))).toBe("too_long");
   });
 
   it("accept their seeded bodies and refuse one unit more, in both languages", () => {

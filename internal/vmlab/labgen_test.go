@@ -79,14 +79,30 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	}
 	put(fileInstall, "panel\t0\nnode1\t0\nnode2\t0\n")
 	put(fileRepeat, "killed-run\t0\t1\nstopped-service\t0\t1\n")
+	put(fileImagesAPI, "POST /v1.51/images/load\nPOST /v1.51/images/load\n")
+	put(fileHeld, "before\t2.40.0-1~ubuntu.24.04~noble+vmlab1\nafter\t2.40.0-1~ubuntu.24.04~noble+vmlab1\n")
+	put(fileCertApply, "ctrlz-cert-apply\t0\t0\t1\n")
+	put(fileCertRenew, "ctrlz-cert-apply\t0\ttrue\t0\t5A0F\t5A0F\tfalse\n")
+	put(fileTimers, "ctrlz-backup-wal.timer\tenabled\tactive\nctrlz-backup-base.timer\tenabled\tactive\n"+
+		"ctrlz-backup-clickhouse.timer\tenabled\tactive\nctrlz-backup-nightly.timer\tenabled\tactive\n")
 	put(fileIPv6, "fresh\tpanel\t0\t200\nfresh\t9443\t28\t000\nneighbours\texpired\t0\t0\nafter-expiry\tpanel\t0\t200\nafter-expiry\t9443\t28\t000\n")
 	put(fileEnrolIP, "before\tfirst\t0\nbefore\town\t28\nbefore\tclient\t28\nafter\town\t0\nafter\tfirst\t28\nafter\tclient\t28\n")
-	var l13 strings.Builder
-	for i := 0; i < 20; i++ {
-		l13.WriteString("udp\tNOERROR\t1\ntcp\tNOERROR\t1\n")
+	put(fileL13, goodL13Rows())
+	put(fileL13Spoof, "a\t5000\t33\tsent=165000 failed=0\nb\t5000\t33\tsent=165000 failed=0\n"+
+		"syn\t1000\t60\tsent=60000 failed=0\ndoq\t100\t60\tsent=6000 failed=0\ndoh3\t100\t60\tsent=6000 failed=0\n")
+	identified := ""
+	for _, s := range l13Sources {
+		identified += s + "\t" + s + "\n"
 	}
-	put(fileL13, l13.String())
-	put(fileL13Flood, "sent=120000\n")
+	put(fileL13Sources, identified)
+	put(fileL13Ruleset, "table inet ctrlz_agent {\n\tchain prerouting {\n\t\ttype filter hook prerouting priority raw; policy accept;\n\t\tip daddr 10.77.0.111 udp dport 53 notrack\n\t}\n}\n")
+	accept := ""
+	for i := 0; i < 4; i++ {
+		for _, p := range []string{"dot", "doh", "doq"} {
+			accept += "client\t" + p + "\tNOERROR\nhub\t" + p + "\tNOERROR\n"
+		}
+	}
+	put(fileL13Accept, accept)
 	protoRows := ""
 	for _, p := range protocols {
 		protoRows += p + "\tNOERROR\t" + want + "\n"
@@ -146,6 +162,21 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	// case, rc of `ctrlz-node upgrade unbound`, version before, after, answers, then imported, accepted, fetched, rolled.
 	put(fileUnbound, "upgrade\t0\t7\t8\t1\t1\t1\t1\t0\nrollback\t1\t8\t8\t1\t1\t1\t1\t1\n")
 	put(fileAdminTerm, "reset-term\t1\t1\t0\t0\t0\n")
+	put(fileUnboundRuns, goodUnboundProcs)
+	put(fileUpReleases, "release\t0.1.1\nnext\t0.1.2\nnode\t202612171202\n")
+	put(fileUpPanel, "before\t-\t0.1.1\t202612171201\t202612171201\t1\n"+
+		"fail\t6\t0.1.1\t202612171201\t202612171202\t1\n"+
+		"go\t0\t0.1.2\t202612171202\t202612171202\t1\n"+
+		"rollback\t0\t0.1.1\t202612171202\t202612171202\t1\n")
+	var up strings.Builder
+	for i := 0; i < 40; i++ {
+		second := "NOERROR"
+		if i == 7 {
+			second = "FAIL" // a node that restarts may miss a sample while the other one answers
+		}
+		fmt.Fprintf(&up, "%d\tNOERROR\t%s\n", at["panel-upgrade"][0]+int64(i)*2, second)
+	}
+	put(fileUpProbes, up.String())
 	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
 	put(fileAlerts, "update_failed\t2\nupdate_stale\t1\n")
 

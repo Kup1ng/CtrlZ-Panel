@@ -233,8 +233,8 @@ func (t Tx) PurgeAccess() (PurgeAccess, bool, error) {
 // Delete Account, the worker's steps (7.4 (a) to (d))
 
 // DeletingTenant is an account that has begun to end. Aged and Applied are decided by the database, because deleted_at is a
-// database-clock column (clocks.yaml) that Go does not compare: Aged is 24 hours past deleted_at, Applied is every active node's
-// applied_seq at or past the purge sequence.
+// database-clock column (clocks.yaml) that Go does not compare: Aged is past the grace of ctrlz.account_grace() since deleted_at,
+// Applied is every active node's applied_seq at or past the purge sequence.
 type DeletingTenant struct {
 	ID              uuid.UUID
 	DeleteAnalytics bool
@@ -245,7 +245,7 @@ type DeletingTenant struct {
 }
 
 const qDeletingTenants = `SELECT t.id, t.delete_analytics, t.purge_seq,
-  t.deleted_at < now() - interval '24 hours',
+  t.deleted_at < now() - ctrlz.account_grace(),
   t.purge_seq IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ctrlz.nodes n WHERE n.status = 'active' AND n.applied_seq < t.purge_seq)
 FROM ctrlz.tenants t WHERE t.status = 'deleting' AND t.id > $1 ORDER BY t.id LIMIT $2`
 
@@ -292,10 +292,13 @@ func (t Tx) PurgeSeqSet() (bool, error) {
 // may be open, masked or done, and it counts until the 30-day sweep (PurgesDeleteDone) removes it. Without the proof an account held for
 // longer than the sweep (an admin hold during a dispute) would have no purge row left when the hold ends, and the erasure record, which
 // finishes only by reading the account purge, would stay open for good (P7B2F-r2-2). A purge raised before deleted_at belongs to an earlier
-// ending of the same tenant (a restore brought it back) and does not count. The caller asks for a deleting tenant, so its row is there.
+// ending of the same tenant (a restore brought it back) and does not count. The tenant has to be deleting still when the statement runs:
+// an undo that began before the end of the grace can commit after the worker read its list (P7 5.11), and an account that is active
+// again must not have its analytics purged. The table itself refuses the row inside the grace (the trigger account_purge_waits).
 const qAccountPurgeOpen = `INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason, raised_at)
 SELECT $1::uuid, 'all', $2::timestamptz, 'account', $3::timestamptz
-WHERE NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges p JOIN ctrlz.tenants t ON t.id = p.tenant_id
+WHERE EXISTS (SELECT 1 FROM ctrlz.tenants d WHERE d.id = $1::uuid AND d.status = 'deleting')
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges p JOIN ctrlz.tenants t ON t.id = p.tenant_id
                    WHERE p.tenant_id = $1::uuid AND p.reason = 'account' AND p.raised_at >= COALESCE(t.deleted_at, '-infinity'::timestamptz))
 ON CONFLICT (tenant_id, endpoint_id, scope, reason) WHERE masked_at IS NULL DO NOTHING`
 
@@ -316,7 +319,7 @@ const qWorkerPurgeTenantTraces = `SELECT ctrlz_fn.worker_purge_tenant_traces($1)
 // runs it in a transaction of its own just before TenantPurge: the phones are read from the users it still has, and the tables rank
 // below the outbox the cascade locks, so one transaction could not take both in lock order. Running it twice is harmless.
 //
-// ran is false, and nothing is deleted, for a tenant that is present and not ready: not deleting, not a day old, not past its sequence, or
+// ran is false, and nothing is deleted, for a tenant that is present and not ready: not deleting, not past its grace or its sequence, or
 // held by an admin (the function answers -1). The caller must then not commit a purge of that tenant, because the numbers go with its users
 // and no later run could delete by them. For a tenant that is gone it runs, by the id alone.
 func (g GlobalTx) TenantTracesPurge(id uuid.UUID) (rows int, ran bool, err error) {

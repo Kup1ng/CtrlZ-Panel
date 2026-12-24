@@ -71,9 +71,10 @@ const PLAN_CAPS: ReadonlySet<string> = new Set<LimitName>([
   "max_realtime_sessions",
   "max_publishes_per_hour",
   "max_ip_claims",
+  "max_log_rows_per_day",
 ]);
 
-/** Whether the limit a 422 named is one of the plan's eleven, which Account explains at `/preferences/account#plan`. */
+/** Whether the limit a 422 named is one of the plan's twelve, which Account explains at `/preferences/account#plan`. */
 export const isPlanCap = (name: string): boolean => PLAN_CAPS.has(name);
 
 /** The number of a cap if `Limits` holds it. */

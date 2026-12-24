@@ -1,9 +1,11 @@
 [Unit]
-Description=Ctrl Z apply renewed panel and admin certificates, daily
+Description=Ctrl Z apply renewed or newly chosen panel and admin certificates, hourly
 
 [Timer]
-OnCalendar=*-*-* 04:30:00 Asia/Tehran
-RandomizedDelaySec=10min
+# Every hour, so a renewal and a certificate the owner just chose are served within about one (p6-ops 5.11 item 6). A run that
+# finds nothing new restarts nothing.
+OnCalendar=hourly
+RandomizedDelaySec=5min
 Persistent=true
 Unit=ctrlz-cert-apply.service
 

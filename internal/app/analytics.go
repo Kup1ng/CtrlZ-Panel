@@ -47,7 +47,7 @@ func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger, nets analyt
 		}
 		return nil, func() {}, nil
 	}
-	conn, err := analytics.Connect(analytics.ConnConfig{Addr: cfg.CHAddr, User: cfg.CHUser, Password: cfg.CHPassword.Reveal()})
+	conn, err := analytics.Connect(analytics.ConnConfig{Addr: cfg.CHAddr, User: cfg.CHUser, Password: cfg.CHPassword})
 	if err != nil {
 		return nil, nil, err
 	}

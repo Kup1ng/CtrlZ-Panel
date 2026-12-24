@@ -17,6 +17,7 @@ import {
   type TrustView,
   type UpdateRow,
 } from "../admin/hooks/opsTypes.ts";
+import type {WebHostView} from "../admin/hooks/domain.ts";
 import {acmeSettingsFixture, bundlesFixture, certificatesFixture, nodeBundlesFixture, ordersFixture, trustFixture, updatesFixture} from "./opsFixtures.ts";
 import {errorBody} from "./fixtures.ts";
 import type {MockCall, MockHandler, MockKey, MockReply} from "./mock.ts";
@@ -30,7 +31,8 @@ import type {MockCall, MockHandler, MockKey, MockReply} from "./mock.ts";
 //   - `:activate` takes a staged row of a binary kind only (a data kind is `kind_refused` 422, any other state `bundle_state` 409), `:rollback` an active row
 //     of a kind with an importer that has a previous row; the statuses are the ones of httpx/errors.go (`kind_refused` 422, `upload_too_large` 413);
 //   - one open upload per admin (`upload_open`), 1 byte to 256 MiB, chunks in order, and a finish only after the last one;
-//   - an issued row is revoked for any reason, an uploaded one for `key_compromise` only, and `key_compromise` takes every row of the holder.
+//   - an issued row is revoked for any reason, an uploaded one for `key_compromise` only, and `key_compromise` takes every row of the holder;
+//   - the owner's choice takes an active uploaded `panel` or `admin` row of the host, and retiring it ends the choice.
 // The routes that O13 has not built are the reason for this file: it is the only server these pages have until then.
 
 export type OpsMockState = {
@@ -43,6 +45,10 @@ export type OpsMockState = {
   trust: TrustView;
   acme: AcmeSettings;
   certificates: CertificateRow[];
+  /** The uploaded row the owner chose for each certificate of the web hosts (p6-ops 5.11). */
+  pinned: {panel?: string; admin?: string};
+  /** The row the last apply run installed on each web host; none is the private CA or another tool's certificate. */
+  applied: {panel?: string; claim?: string; admin?: string};
   orders: AcmeOrderRow[];
   nodeBundles: NodeBundles;
   /** Nodes that are not `active`: a fetch for one answers `node_state`. */
@@ -67,6 +73,44 @@ const idOf = (call: MockCall, index = 2): string => call.path.split("/")[index]!
 let made = 0;
 const newId = () => `00000000-0000-4000-8000-${String(800_000 + ++made).padStart(12, "0")}`;
 
+const WEB_HOSTS = [
+  {view: "panel", kind: "panel"},
+  {view: "claim", kind: "panel"},
+  {view: "admin", kind: "admin"},
+] as const;
+
+const coversHost = (names: readonly string[], host: string): boolean => names.includes(host) || names.includes(`*${host.slice(host.indexOf("."))}`);
+
+/** The row the next apply run puts on a host: the owner's choice when it covers it, else the covering row that ends last. */
+function pickRow(state: OpsMockState, kind: "panel" | "admin", host: string): CertificateRow | undefined {
+  const now = Date.now();
+  const fit = state.certificates.filter(
+    (r) => r.kind === kind && r.state === "active" && !r.revocation && Date.parse(r.not_before) <= now && Date.parse(r.not_after) > now && coversHost(r.names, host),
+  );
+  return fit.find((r) => r.id === state.pinned[kind]) ?? [...fit].sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after))[0];
+}
+
+/** `web_hosts` of `GET /settings/domain` from this mock's rows, for a spec that answers that route (the domain itself is the node mock's). */
+export function mockWebHosts(state: OpsMockState): WebHostView[] {
+  const describe = (row: CertificateRow | undefined, kind: "panel" | "admin"): WebHostView["served"] =>
+    row ? {why: state.pinned[kind] === row.id ? "chosen" : row.source === "issued" ? "issued" : "uploaded", certificate_id: row.id, not_after: row.not_after} : {why: "outside"};
+  return WEB_HOSTS.flatMap(({view, kind}) => {
+    const host = state.acme.hosts.find((h) => h.kind === view)?.host;
+    if (!host) return [];
+    const applied = state.certificates.find((r) => r.id === state.applied[view]);
+    const next = pickRow(state, kind, host);
+    return [{kind: view, host, served: describe(applied, kind), ...(next?.id === applied?.id ? {} : {waiting: describe(next, kind)})}];
+  });
+}
+
+/** The server's apply run: every web host gets the row that waits for it. */
+export function mockApply(state: OpsMockState): void {
+  for (const {view, kind} of WEB_HOSTS) {
+    const host = state.acme.hosts.find((h) => h.kind === view)?.host;
+    state.applied[view] = host ? pickRow(state, kind, host)?.id : undefined;
+  }
+}
+
 export function opsMockState(over: Partial<OpsMockState> = {}): OpsMockState {
   return {
     updates: updatesFixture(),
@@ -77,6 +121,8 @@ export function opsMockState(over: Partial<OpsMockState> = {}): OpsMockState {
     trust: trustFixture(),
     acme: acmeSettingsFixture(),
     certificates: certificatesFixture(),
+    pinned: {},
+    applied: {},
     orders: ordersFixture(),
     nodeBundles: nodeBundlesFixture(),
     inactiveNodes: [],
@@ -107,6 +153,12 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
   const bundle = (id: string) => state.bundles.find((b) => b.id === id);
   const certificate = (id: string) => state.certificates.find((c) => c.id === id);
   const hostOf = (kind: "panel" | "admin") => state.acme.hosts.find((h) => h.kind === kind);
+  // The panel's certificate names the claim host too, so what needs the CAA records of a certificate needs them at both (p6-ops 5.11).
+  const caaBinds = (kind: "panel" | "admin") => {
+    const hosts = state.acme.hosts.filter((h) => h.kind === kind || (kind === "panel" && h.kind === "claim"));
+    return hostOf(kind) !== undefined && hosts.every((h) => h.caa_seen_at !== undefined && Date.now() - Date.parse(h.caa_seen_at) <= CAA_FRESH_MS);
+  };
+  const choice = (kind: "panel" | "admin") => ok({kind, certificate_id: pickRow(state, kind, hostOf(kind)?.host ?? "")?.id});
 
   const handlers: Record<string, MockHandler> = {
     "POST /auth/totp/fresh": () => {
@@ -237,13 +289,11 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
     "GET /settings/acme": () => ok(state.acme),
     "PUT /settings/acme": write("PUT /settings/acme", (call) => {
       const body = call.body as AcmeSettingsPut;
-      const now = Date.now();
       if (body.ca === "zerossl" && !body.eab && !state.acme.accounts.find((a) => a.ca === "zerossl")?.eab_set) return fail(422, "acme_eab_needed");
       for (const kind of ["panel", "admin"] as const) {
         if (!(kind === "panel" ? body.auto_panel : body.auto_admin)) continue;
         if (body.ca !== "letsencrypt") return fail(422, "caa_ca");
-        const seen = hostOf(kind)?.caa_seen_at;
-        if (!seen || now - Date.parse(seen) > CAA_FRESH_MS) return fail(422, "caa_not_seen");
+        if (!caaBinds(kind)) return fail(422, "caa_not_seen");
       }
       state.acme.enabled = body.enabled;
       state.acme.ca = body.ca;
@@ -294,8 +344,7 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
       if (state.orders.some((o) => o.kind === body.kind && (o.purpose === "test") === (body.purpose === "test") && ["queued", "presenting", "validating", "waiting_node"].includes(o.state))) return fail(409, "order_open");
       if (body.kind !== "wildcard") {
         if (!(body.kind === "panel" ? state.acme.auto_panel : state.acme.auto_admin)) return fail(409, "auto_off");
-        const seen = hostOf(body.kind)?.caa_seen_at;
-        if (!seen || Date.now() - Date.parse(seen) > CAA_FRESH_MS) return fail(409, "caa_not_seen");
+        if (!caaBinds(body.kind)) return fail(409, "caa_not_seen");
       }
       state.orders.unshift({id: newId(), kind: body.kind, purpose: body.purpose, names, state: "queued", created_at: new Date().toISOString(), nodes: []});
       return {status: 202};
@@ -315,7 +364,23 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
       const row = certificate(idOf(call));
       if (!row || row.state !== "active") return fail(404, "not_found");
       row.state = "retired";
+      // Retiring the chosen row ends the choice with it.
+      for (const kind of ["panel", "admin"] as const) if (state.pinned[kind] === row.id) delete state.pinned[kind];
       return {status: 204};
+    }),
+    "POST /certificates/{id}:serve": write("POST /certificates/{id}:serve", (call) => {
+      const row = certificate(idOf(call));
+      if (!row) return fail(404, "not_found");
+      const kind = row.kind;
+      if ((kind !== "panel" && kind !== "admin") || row.source !== "uploaded" || row.state !== "active" || row.revocation) return fail(422, "cert_not_servable");
+      if (Date.parse(row.not_after) <= Date.now() || !coversHost(row.names, hostOf(kind)?.host ?? "")) return fail(422, "cert_not_servable");
+      state.pinned[kind] = row.id;
+      return choice(kind);
+    }),
+    "POST /certificates:automatic": write("POST /certificates:automatic", (call) => {
+      const {kind} = call.body as {kind: "panel" | "admin"};
+      delete state.pinned[kind];
+      return choice(kind);
     }),
   };
 

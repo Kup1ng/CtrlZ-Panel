@@ -80,7 +80,7 @@ func (r *secretsRig) setOpen(set *SecretsSet, ln int64) {
 }
 
 func fullSet() *SecretsSet {
-	return &SecretsSet{Release: "1.2.0", Entries: map[string][]byte{
+	return &SecretsSet{Release: "1.2.0", Entries: entriesOf(map[string][]byte{
 		"secrets/pg_super":     []byte(markerValue + "-pg"),
 		"secrets/kek_root":     []byte(markerValue + "-root"),
 		"secrets/kek_sms_cred": []byte(keyText("sms_cred", 1, 2)),
@@ -88,7 +88,7 @@ func fullSet() *SecretsSet {
 		"compose.env":          []byte("CTRLZ_FOO=from-object\nCTRLZ_ENV_FILE=/evil\nUNLISTED_KEY=1\n"),
 		"backup/sign.key":      []byte(markerValue + "-sign"),
 		"backup/odd.txt":       []byte("x"),
-	}}
+	})}
 }
 
 // TestPlaceSecretsOnANewServerPlacesOnlyTheList (9.13 item 17): a new server gets the listed files, never kek_root, a file no Compose service names or a
@@ -142,6 +142,25 @@ func TestPlaceSecretsOnANewServerPlacesOnlyTheList(t *testing.T) {
 	}
 	if !strings.Contains(say, "secrets/kek_root") || !strings.Contains(say, "secrets/stray_file") {
 		t.Errorf("the files that were left out are not named: %q", say)
+	}
+}
+
+// TestPlaceSecretsLeavesTheHostNamesOfThisServer: the object of a release install holds CLAIM_HOST beside the panel host, and both are
+// lines the install wrote for that server. This host keeps its own, and neither is listed as left out: that list is where an operator
+// looks for a foreign or changed entry of the object. Mutation: drop CLAIM_HOST from hostops.InstallOwnedEnvKeys.
+func TestPlaceSecretsLeavesTheHostNamesOfThisServer(t *testing.T) {
+	r := newSecretsRig(t)
+	const host = "CTRLZ_PANEL_HOST=panel.new.example\nCLAIM_HOST=verify.new.example\n"
+	wf(t, r.cfg.ComposeEnv, host, 0o644)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"compose.env": []byte("CTRLZ_PANEL_HOST=panel.old.example\nCLAIM_HOST=verify.old.example\n")})}, 9)
+	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(r.cfg.ComposeEnv); err != nil || string(got) != host {
+		t.Errorf("compose.env: %q (%v)", got, err)
+	}
+	if say := r.out.String(); strings.Contains(say, "left out") {
+		t.Errorf("a line the install owns is listed as left out: %q", say)
 	}
 }
 
@@ -226,9 +245,9 @@ func TestKeyLinesPutBackFromAnOlderObject(t *testing.T) {
 	r.cfg.OpenLine = func(_ context.Context, l catalog.Line) (*SecretsSet, error) {
 		opened = append(opened, l.N)
 		if l.N == 4 {
-			return &SecretsSet{Entries: map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 2, 3))}}, nil
+			return &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 2, 3))})}, nil
 		}
-		return &SecretsSet{Entries: map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 1, 2))}}, nil
+		return &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 1, 2))})}, nil
 	}
 	r.h.Secrets = r.cfg
 	r.h.Run.(*scriptRunner).psql = func(s string) (string, error) {
@@ -269,7 +288,7 @@ func TestKeyLinesAboveTheNewestAreNotPlacedAndAMissingOneIsPrinted(t *testing.T)
 	wf(t, filepath.Join(r.cfg.Dir, "kek_user_totp"), orig, 0o444)
 	r.h.Lines = []catalog.Line{{N: 4, Kind: catalog.KindSecrets}}
 	r.cfg.OpenLine = func(context.Context, catalog.Line) (*SecretsSet, error) {
-		return &SecretsSet{Entries: map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 2, 5))}}, nil
+		return &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 2, 5))})}, nil
 	}
 	r.h.Secrets = r.cfg
 	r.h.Run.(*scriptRunner).psql = func(string) (string, error) {

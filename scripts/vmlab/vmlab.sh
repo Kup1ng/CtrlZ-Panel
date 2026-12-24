@@ -118,6 +118,8 @@ cmd_run() {
   REL=${VMLAB_RELEASE_DIR:-}
   [ -n "$REL" ] && [ -d "$REL" ] || die "VMLAB_RELEASE_DIR is not a directory (scripts/vmlab/lab-release.sh makes it)"
   fetch_image
+  # A release directory that lacks an input is told now, not after four machines booted.
+  bash "$HERE/lab-release.sh" check --out "$REL" || exit $?
   OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd)
   WORK=$(mkdir -p "$WORK" && cd "$WORK" && pwd)
   REL=$(cd "$REL" && pwd)

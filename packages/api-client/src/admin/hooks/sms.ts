@@ -5,6 +5,7 @@ import {required} from "../../core.ts";
 import type {components} from "../../generated/admin";
 import {shouldRetry} from "../../queryDefaults.ts";
 import {adminApi} from "../client.ts";
+import {adminMeKeys} from "../session.ts";
 
 // Spec 13.3. The SMS page: gateways, routing, templates, limits, stats and the test send. Credentials are
 // write-only: a request carries them, nothing here reads them back, and no variable of a call is kept (the
@@ -84,7 +85,11 @@ export function useSaveRouting() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: SmsRoutingRequest) => required(await adminApi.PUT("/sms/routing", {body})).items,
-    onSuccess: (items) => queryClient.setQueryData(smsKeys.gateways, items),
+    onSuccess: (items) => {
+      queryClient.setQueryData(smsKeys.gateways, items);
+      // Routing is what turns text messages on or off for the whole console (`sms_available` of /me).
+      void queryClient.invalidateQueries({queryKey: adminMeKeys.all});
+    },
   });
 }
 

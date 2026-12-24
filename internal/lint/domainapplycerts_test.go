@@ -16,13 +16,16 @@ import (
 // variable and records how it was called.
 
 type certsRun struct {
-	code   int
-	out    string
-	docker []string // the docker calls, one a line
-	env    string
+	code    int
+	out     string
+	docker  []string // the docker calls, one a line
+	env     string
+	envFile string // the path the script was given, as the docker calls spell it
 }
 
 type certsStub struct {
+	release    bool   // the tree is that of a release install
+	psRC       string // the exit code of `ps`
 	down       bool   // caddy is not running
 	oneShot    string // what --certs-only prints
 	oneShotRC  string // its exit code
@@ -72,7 +75,8 @@ func runCertsScript(t *testing.T, s certsStub) certsRun {
 		t.Fatal(err)
 	}
 	const envText = "CTRLZ_ENV_FORMAT_3=1\nCTRLZ_PANEL_HOST=panel.example.ir\n"
-	if err := os.WriteFile(filepath.Join(comp, ".env"), []byte(envText), 0o600); err != nil {
+	envFile := applyEnvFile(t, root, s.release)
+	if err := os.WriteFile(envFile, []byte(envText), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	restoreJSON := filepath.Join(root, "restore.json")
@@ -86,12 +90,14 @@ func runCertsScript(t *testing.T, s certsStub) certsRun {
 	// The stand-in answers by the words of the call, and the exit codes come from its environment.
 	stub := "#!/bin/sh\necho \"$@\" >> '" + logf + "'\n" +
 		"case \" $* \" in\n" +
-		"*\" ps \"*) [ \"$STUB_DOWN\" = 1 ] || echo caddy; exit 0 ;;\n" +
+		"*\" ps \"*) [ \"$STUB_PS_RC\" = 0 ] || exit $STUB_PS_RC; [ \"$STUB_DOWN\" = 1 ] || echo caddy; exit 0 ;;\n" +
 		"*\" --certs-only \"*|*\" --certs-only\") printf '%s\\n' \"$STUB_ONESHOT\"; exit $STUB_ONESHOT_RC ;;\n" +
 		"*\" --certs-commit\"*) exit $STUB_COMMIT_RC ;;\n" +
 		"*\" --certs-restore\"*) exit $STUB_RESTORE_RC ;;\n" +
-		"*\" --prune\"*) exit $STUB_PRUNE_RC ;;\n" +
-		"*\" caddy validate \"*) exit $STUB_VALIDATE_RC ;;\n" +
+		"*\" --prune\"*) printf '%s' \"$STUB_PRUNE_OUT\"; exit $STUB_PRUNE_RC ;;\n" +
+		// What a real Docker does with a one-off of caddy: the service has a fixed address, and the running caddy holds it.
+		"*\" run \"*\" caddy \"*) echo 'Error response from daemon: Address already in use' >&2; exit 1 ;;\n" +
+		"*\" exec -T caddy caddy validate \"*) [ \"$STUB_VALIDATE_RC\" = 0 ] || echo 'stand-in: adapting config: unrecognized directive' >&2; exit $STUB_VALIDATE_RC ;;\n" +
 		"*\" restart \"*) exit $STUB_RESTART_RC ;;\n" +
 		"*\" up \"*) exit $STUB_UP_RC ;;\n" +
 		"esac\nexit 0\n"
@@ -128,9 +134,9 @@ func runCertsScript(t *testing.T, s certsStub) certsRun {
 		"CTRLZ_HOST_LOCK="+lock, "CTRLZ_RESTORE_JSON="+filepath.ToSlash(restoreJSON), "CTRLZ_LOCK_WAIT="+wait,
 		"STUB_DOWN="+map[bool]string{true: "1", false: "0"}[s.down], "STUB_ONESHOT="+s.oneShot, "STUB_ONESHOT_RC="+s.rc(s.oneShotRC),
 		"STUB_VALIDATE_RC="+s.rc(s.validateRC), "STUB_RESTART_RC="+s.rc(s.restartRC), "STUB_UP_RC="+s.rc(s.upRC),
-		"STUB_COMMIT_RC="+s.rc(s.commitRC), "STUB_RESTORE_RC="+s.rc(s.restoreRC), "STUB_PRUNE_RC="+s.rc(s.pruneRC))
+		"CTRLZ_COMPOSE_ENV="+filepath.ToSlash(envFile), "STUB_PS_RC="+s.rc(s.psRC), "STUB_COMMIT_RC="+s.rc(s.commitRC), "STUB_RESTORE_RC="+s.rc(s.restoreRC), "STUB_PRUNE_RC="+s.rc(s.pruneRC))
 	out, err := cmd.CombinedOutput()
-	r := certsRun{out: string(out)}
+	r := certsRun{out: string(out), envFile: filepath.ToSlash(envFile)}
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.code = ee.ExitCode()
 	} else if err != nil {
@@ -143,7 +149,7 @@ func runCertsScript(t *testing.T, s certsStub) certsRun {
 			}
 		}
 	}
-	b, _ := os.ReadFile(filepath.Join(comp, ".env"))
+	b, _ := os.ReadFile(envFile)
 	r.env = string(b)
 	if r.env != envText {
 		t.Errorf("the .env was touched: %q", r.env)
@@ -187,12 +193,14 @@ func TestCertsScriptUnchangedRecordsAndRestartsNothing(t *testing.T) {
 	}
 }
 
+// Mutations: validate with `compose run` again (Docker refuses the one-off its fixed address, so every renewal is taken back);
+// move the validate after the restart; drop the wait, the commit or the prune.
 func TestCertsScriptChangedValidatesRestartsWaitsThenRecords(t *testing.T) {
 	r := runCertsScript(t, certsStub{oneShot: "changed"})
 	if r.code != 0 {
 		t.Fatalf("code %d: %s", r.code, r.out)
 	}
-	order := []string{"--certs-only", "caddy validate", "restart caddy", "up -d --wait --wait-timeout 30", "--certs-commit", "--prune"}
+	order := []string{"--certs-only", "exec -T caddy caddy validate --config /etc/caddy/Caddyfile", "restart caddy", "up -d --wait --wait-timeout 30", "--certs-commit", "--prune"}
 	last := -1
 	for _, w := range order {
 		i := r.index(w)
@@ -216,6 +224,11 @@ func TestCertsScriptValidateRefusedTakesTheFilesBackAndNeverRestarts(t *testing.
 	}
 	if len(r.calls("--certs-restore")) != 1 {
 		t.Errorf("the kept snippets were not put back: %v", r.docker)
+	}
+	// Mutation: send the standard error of the validate to /dev/null again, and a refused Caddyfile reads like a Docker that
+	// could not run it.
+	if !strings.Contains(r.out, "unrecognized directive") {
+		t.Errorf("what the validate said did not reach the journal: %q", r.out)
 	}
 }
 
@@ -355,5 +368,38 @@ func TestCertsScriptTakesTheLockWaitFromItsArgument(t *testing.T) {
 	r = runCertsScript(t, certsStub{oneShot: "changed", holdLock: true, lockWait: "30", args: []string{"--certs-only", "--lock-wait=1"}})
 	if r.code == 0 || !strings.Contains(r.out, "ctrlz-host install") || time.Since(start) > 20*time.Second {
 		t.Errorf("code %d, out %q, after %v", r.code, r.out, time.Since(start))
+	}
+}
+
+// The daily unit on a release install (deploy/host/units/ctrlz-cert-apply.service runs the script of /opt/ctrlz/current): every Compose
+// command has release.yml and /etc/ctrlz/compose.env, or a renewed certificate never reaches Caddy.
+//
+// Mutations: require deploy/compose/.env again; leave one call on plain `docker compose`.
+func TestCertsScriptOnAReleaseInstall(t *testing.T) {
+	r := runCertsScript(t, certsStub{release: true, oneShot: "changed"})
+	if r.code != 0 {
+		t.Fatalf("code %d: %s", r.code, r.out)
+	}
+	prefix := "compose -f docker-compose.yml -f release.yml --env-file " + r.envFile + " "
+	for _, l := range r.docker {
+		if !strings.HasPrefix(l, prefix) {
+			t.Errorf("a Compose call without the release files or the environment file: %s", l)
+		}
+	}
+	for _, w := range []string{" ps ", "--certs-only", "caddy validate", "restart caddy", "--certs-commit", "--prune"} {
+		if len(r.calls(w)) != 1 {
+			t.Errorf("%q: %v", w, r.docker)
+		}
+	}
+}
+
+// A Compose that cannot answer `ps` is not a stopped caddy: the run fails, so `systemctl --failed` shows it. It used to end 0 with "caddy is
+// not running", which is how a release install would have hidden a timer that applies nothing.
+//
+// Mutation: read the output of `ps` in a pipeline again, without its exit code.
+func TestCertsScriptFailsWhenComposeCannotListServices(t *testing.T) {
+	r := runCertsScript(t, certsStub{oneShot: "changed", psRC: "1"})
+	if r.code == 0 || len(r.calls("--certs-only")) != 0 || strings.Contains(r.out, "caddy is not running") {
+		t.Errorf("code %d, out %q, calls %v", r.code, r.out, r.docker)
 	}
 }

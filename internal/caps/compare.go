@@ -121,7 +121,7 @@ type PendingLimit struct {
 	Reason string
 }
 
-// PendingLimits lists the entitlement columns, the same ten in both tables.
+// PendingLimits lists the entitlement columns, the same in both tables.
 func PendingLimits() []PendingLimit {
 	const r = "a per-tenant ceiling whose objects do not exist in P1; the default and the override are read for the account page only"
 	return []PendingLimit{
@@ -130,6 +130,9 @@ func PendingLimits() []PendingLimit {
 		{"max_rules_per_request", "P2", "a bound on the items of one request, compared in Go against the request in hand; nothing is shared, so nothing to race"},
 		{"max_realtime_sessions", "P3", r},
 		{"max_publishes_per_hour", "P3", r},
+		// Compared in the memory of the hub's one log writer, which charges a row and refuses the next in the same pass, so there are no
+		// racing actors to spend it; the two tenants of hubingest's cap tests and its lab test hold it (P5 5.6).
+		{"max_log_rows_per_day", "P8", "the daily ceiling of query log rows for each node: compared by the hub's single log writer in its own memory against what it has spent, so nothing shared can be raced"},
 	}
 }
 
@@ -155,21 +158,22 @@ func LimitStatements() []LimitStatement {
 		{"qSMSLimitsSet", "internal/store", "c4f7bd28e36a53b1", "writes every limit from the SMS page; the table's CHECKs judge the values"},
 		{"qSMSPriceMissingUnderCap", "internal/store", "5b6c775ad1d6f3be", "asks whether a money cap is set at all (IS NOT NULL), never how much is spent"},
 		{"qPublicConfig", "internal/store", "fd5c01fd314aacc0", "reads the public configuration for the login page (the cooldown is shown to the client); compares nothing"},
-		{"qLimits", "internal/store", "df5727c3f0103ebf", "reads the effective limits (the tenant override, else the value of its plan) for the account page; enforces nothing"},
-		{"qAnalyticsPlan", "internal/store", "0c0bc2ff7839fb73", "reads the tenant's number of Real-Time places so that opening a stream can count the open ones in the api's memory against it (P5 8.3); it compares nothing in SQL, the places are spent by admission and not by a counter row"},
-		{"qAdminUsersNewest", "internal/store", "6303849042853ac6", "GET /users: says whether the tenant has an override (any of its limit columns is set) for the has_overrides mark of a row; compares nothing (P7 5.1)"},
-		{"qAdminUsersOldest", "internal/store", "cc5951103b0212db", "the same list in the other order"},
-		{"qAdminUsersLogin", "internal/store", "a57c1ffb9ef22b38", "the same list in the order of the last login"},
-		{"qAdminTenantLimits", "internal/store", "c3ac7ddc85a9d5e9", "GET /tenants/{id}: reads the plan's eleven limits and the tenant's eleven overrides for the support page; the used count is a database function and nothing is compared or spent here (P7 5.1)"},
+		{"qLimits", "internal/store", "eb2e1e2452e3d0ee", "reads the effective limits (the tenant override, else the value of its plan) for the account page; enforces nothing"},
+		{"qAnalyticsPlan", "internal/store", "14f7ea12262eced5", "reads the tenant's number of Real-Time places so that opening a stream can count the open ones in the api's memory against it (P5 8.3); it compares nothing in SQL, the places are spent by admission and not by a counter row"},
+		{"qAdminUsersNewest", "internal/store", "5cffacd0f81e8aed", "GET /users: says whether the tenant has an override (any of its limit columns is set) for the has_overrides mark of a row; compares nothing (P7 5.1)"},
+		{"qAdminUsersOldest", "internal/store", "311085456593918b", "the same list in the other order"},
+		{"qAdminUsersLogin", "internal/store", "984472e37a5c5d92", "the same list in the order of the last login"},
+		{"qAdminTenantLimits", "internal/store", "50a0e00a3f5dc940", "GET /tenants/{id}: reads the plan's limits and the tenant's overrides for the support page; the used count is a database function and nothing is compared or spent here (P7 5.1)"},
 		{"qCompilerTenant", "internal/store", "dac278b07b043f35", "reads the effective per-Endpoint client cap (the tenant override, else its plan's value) for the compiler to write into each record (P4 6.2); enforces nothing, the cap is spent by Tx.ClientInsert"},
-		{"qPlansList", "internal/store", "e27f56a3962022ad", "lists every plan with its eleven limits and how many tenants are on it, for the plans page (P7 7.1); compares nothing"},
-		{"qPlanLock", "internal/store", "4ec73e62cbaecfb4", "reads one plan with its limits and the tenants on it under the plan row lock, so that an edit, a delete and a make-default each judge the row they changed (P7 7.1); compares nothing"},
+		{"qPlansList", "internal/store", "86e5ec54f39a6e1d", "lists every plan with its limits and how many tenants are on it, for the plans page (P7 7.1); compares nothing"},
+		{"qPlanLock", "internal/store", "eed08be45282a172", "reads one plan with its limits and the tenants on it under the plan row lock, so that an edit, a delete and a make-default each judge the row they changed (P7 7.1); compares nothing"},
 		{"qPlanClientCap", "internal/store", "7c4fd68967d8711d", "reads the plan's own max_clients_per_endpoint without a lock so that a plan edit can tell whether the compiled client cap can move before it queues plan_change (P7 7.2); compares nothing"},
-		{"qPlanInsert", "internal/store", "b9ec7125b7e285f2", "writes the limits of a new plan from the plans page; the CHECK maxima of the table judge the values, and the only comparison is the count of plans against caps.MaxPlans after every plan row is locked (the plans.count driver races it); no limit value is compared"},
-		{"qPlanUpdate", "internal/store", "cb832d81aa6e4ff6", "writes the limits of a plan from the plans page; the CHECK maxima of the table judge the values and nothing is compared"},
-		{"qAdminTenantPlan", "internal/store", "ba7eb13f26fc8dd7", "reads the plan and the own limits of one tenant for the admin page of the account (P7 7.2); compares nothing"},
-		{"qEntitlementsSet", "internal/store", "8551b74a2777e72a", "writes the whole row of a tenant own limits from the admin page (P7 7.2); the CHECK maxima of the table judge the values and nothing is compared"},
-		{"qAccountPlan", "internal/store", "05541d25b23567cf", "reads the effective limits and which of them are the tenant own, for the Plan and usage section of Account (P7 7.4); compares nothing, the numbers are shown beside what is used"},
+		{"qPlanInsert", "internal/store", "581f75a11a3766ed", "writes the limits of a new plan from the plans page; the CHECK maxima of the table judge the values, and the only comparison is the count of plans against caps.MaxPlans after every plan row is locked (the plans.count driver races it); no limit value is compared"},
+		{"qPlanUpdate", "internal/store", "c345b20d806840ae", "writes the limits of a plan from the plans page; the CHECK maxima of the table judge the values and nothing is compared"},
+		{"qAdminTenantPlan", "internal/store", "c5b7317a4d2f94a0", "reads the plan and the own limits of one tenant for the admin page of the account (P7 7.2); compares nothing"},
+		{"qEntitlementsSet", "internal/store", "c2764d47ed23e4b2", "writes the whole row of a tenant own limits from the admin page (P7 7.2); the CHECK maxima of the table judge the values and nothing is compared"},
+		{"qAccountPlan", "internal/store", "a77a7b3a25c16aeb", "reads the effective limits and which of them are the tenant own, for the Plan and usage section of Account (P7 7.4); compares nothing, the numbers are shown beside what is used"},
+		{"qHubMapsTenants", "internal/store", "5743e950fb735086", "the hub's maps: the effective ceiling of log rows of every account (its override, else its plan's value) beside its retention, which the log writer applies in its own memory (P5 5.6); compares nothing in SQL"},
 		{"qAccountUsage", "internal/store", "f91cc5b81a615823", "counts what the tenant holds of each limit, named by the limit for the Plan and usage section of Account (P7 7.4); the names are labels of the rows and nothing here compares a count with a limit"},
 	}
 }
@@ -198,7 +202,7 @@ func LimitFunctions() []LimitFunction {
 		// whole row names no column. These three name one for a value that is not a limit.
 		{"ctrlz_fn.admin_create_user", "bba81018194fbc5d", "puts the new tenant on the plan the admin names, else the default plan, by id and inserts its entitlement row with every column at its default; reads no limit value"},
 		{"ctrlz_fn.auth_register_user", "525b773f25472d9c", "reads registration_mode, a mode and not a limit, and the id of the default plan; compares nothing"},
-		{"ctrlz_fn.tenant_plan", "e915fae383ccecfd", "returns the effective limits of the caller's own tenant (its override in tenant_entitlements, else its plan's value, by COALESCE) and, since P7, the plan's description, for the statements that compare them through ctrlz.cap_reached (Limits, the profile and rule statements); compares nothing itself"},
+		{"ctrlz_fn.tenant_plan", "f1ead5c5e20951e9", "returns the effective limits of the caller's own tenant (its override in tenant_entitlements, else its plan's value, by COALESCE) and, since P7, the plan's description, for the statements that compare them through ctrlz.cap_reached (Limits, the profile and rule statements); compares nothing itself"},
 		{"ctrlz_fn.admin_tenant_usage", "b71118f980048daa", "counts what one tenant uses of each limit, by the name of the limit, for the admin's page of the account (P7 7.4); it shows the number beside the limit and compares it with nothing, so nothing is spent or refused here"},
 		{"ctrlz.plans_one_default", "45e78982bada10df", "counts the rows with is_default at commit, to keep exactly one default plan; names no limit value and compares nothing"},
 	}

@@ -275,7 +275,7 @@ func TestAccountSettings(t *testing.T) {
 	t.Run("limits", func(t *testing.T) {
 		var l map[string]int
 		a.get("/account/limits").want(200, "").json(&l)
-		for _, k := range []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request", "max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"} {
+		for _, k := range []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request", "max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"} {
 			if l[k] <= 0 {
 				t.Errorf("%s = %d", k, l[k])
 			}

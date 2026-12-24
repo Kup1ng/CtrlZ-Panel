@@ -54,7 +54,8 @@ func TestAnchorStopsTenantAndRehearseAtTheAnchor(t *testing.T) {
 			t.Errorf("%s: plan made from %d lines, newest %s (the owner's chain has 2, newest %s)", what, gotLines, gotNewest.Format(catalog.TimeLayout), c.walAt.Format(catalog.TimeLayout))
 		}
 	}
-	runRestoreCLI(t, e, d, "tenant", "--tenant", uuid.NewString(), "--to", to, "--last", c.anchor, "--verify-key", c.vk, "--dry-run")
+	// --accept-no-sign-in is in the line so that a flag the command does not know would end it before a host is made.
+	runRestoreCLI(t, e, d, "tenant", "--tenant", uuid.NewString(), "--to", to, "--last", c.anchor, "--verify-key", c.vk, "--dry-run", "--accept-no-sign-in")
 	check("restore tenant")
 	gotLines, gotNewest = 0, time.Time{}
 	runRestoreCLI(t, e, d, "rehearse", "--release", "f", "--root-hash", "h", "--here", "--to", to, "--last", c.anchor, "--verify-key", c.vk)

@@ -85,17 +85,18 @@ func newUpdates(cfg Config, st *store.Store, log *slog.Logger, resolver importer
 	return e, checks, nil
 }
 
-// egressProxy is the proxy of the worker's outbound fetches, "" for a direct client. The egress_proxy file is one line or empty (p6-ops 3.3); its value may hold
+// egressProxy is the proxy of the worker's outbound fetches, empty for a direct client. The egress_proxy file is one line or empty (p6-ops 3.3); its value may hold
 // credentials, so it is read here, for the update engine and for the certificate issuer alike, handed on and never logged.
-func egressProxy(cfg Config) (string, error) {
+func egressProxy(cfg Config) (secret.String, error) {
 	if cfg.EgressProxyFile == "" {
-		return "", nil
+		return secret.String{}, nil
 	}
 	p, err := secret.FromFile(cfg.EgressProxyFile)
 	if err != nil {
-		return "", err
+		return secret.String{}, err
 	}
-	return strings.TrimSpace(p.Reveal()), nil
+	// parseProxy takes the line as it is, so the spaces of a hand-edited file go here.
+	return secret.New(strings.TrimSpace(p.Reveal())), nil
 }
 
 // wireCatalog registers the catalogue importers (p6-catalog 6): one Catalog behind the filters and services classes, the fetch functions of the same two,
@@ -103,7 +104,7 @@ func egressProxy(cfg Config) (string, error) {
 // directory (CTRLZ_GEOIP_DIR, read-write on the worker): the importer writes the files nodes load, so with no place to write them the class is left
 // without an importer and without a fetch function, and stages what it is given, as before (a file nobody would read must not be fetched). The
 // second result is the geoip importer's link to the engine, to be filled once the engine exists, or nil when the class is not registered.
-func wireCatalog(ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Logger, resolver importer.Resolver, proxy string) (func(context.Context) error, *engineSeam, error) {
+func wireCatalog(ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Logger, resolver importer.Resolver, proxy secret.String) (func(context.Context) error, *engineSeam, error) {
 	reg, err := source.Load()
 	if err != nil {
 		return nil, nil, err
@@ -114,7 +115,7 @@ func wireCatalog(ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Lo
 // wireCatalogOn is the whole of wireCatalog once the registry is chosen. It is a seam for one reason: whether the fetch functions are registered depends
 // on reg.Offline(), which only a lab build's registry says, and a test in a release build can hand it an offline registry here, so the wiring is held in
 // every job and not only in the one that builds the lab tag (LABCAT-r4-1).
-func wireCatalogOn(reg *source.Registry, ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Logger, resolver importer.Resolver, proxy string) (func(context.Context) error, *engineSeam, error) {
+func wireCatalogOn(reg *source.Registry, ucfg *updates.Config, cfg Config, st *store.Store, log *slog.Logger, resolver importer.Resolver, proxy secret.String) (func(context.Context) error, *engineSeam, error) {
 	disk, err := importer.OpenDisk(cfg.CatalogDir)
 	if err != nil {
 		return nil, nil, err

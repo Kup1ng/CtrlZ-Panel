@@ -79,7 +79,7 @@ func TestRehearsalRunWritesOnlyWhatTheServiceNames(t *testing.T) {
 	for _, kind := range []string{"migrate", "worker"} {
 		settings, _ := os.ReadFile(filepath.Join(h.RehearsalDir, kind+".env"))
 		for _, pw := range h.rpw {
-			if strings.Contains(string(settings), string(pw)) {
+			if strings.Contains(string(settings), string(pw.Reveal())) {
 				t.Errorf("the %s settings file holds a password", kind)
 			}
 		}
@@ -106,7 +106,7 @@ func TestSweepRehearsalWipesThePasswordsAndTearsDown(t *testing.T) {
 	if !r.did("teardown") || !r.did("recover-stop") || !r.did("feed-remove") {
 		t.Errorf("verbs %v", r.verbs)
 	}
-	for _, b := range held {
+	for _, b := range held.Reveal() {
 		if b != 0 {
 			t.Fatal("a password was not wiped")
 		}

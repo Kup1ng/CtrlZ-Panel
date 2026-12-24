@@ -50,6 +50,9 @@ var goroutineTopLevel = map[string]topLoop{
 	"internal/app/app.go#Run":             {1, "the serve loop: net/http bodyRecovers a handler's panic itself, and a panic of Serve is a process that must end so Compose restarts it; kept, it would leave a listener nobody serves"},
 	"internal/app/http.go#serviceHandler": {1, "the admin role's session sweep, a loop of fixed store statements in a process that serves one operator: kept after a panic it would end for good while the process looks healthy, so it crashes and Compose restarts it"},
 	"internal/mutant/run.go#Run":          {1, "the mutant runner is a test tool and never ships in a service"},
+	// The traffic tool of the VM lab (SC 8a.11 L13), a `package main` that no release holds.
+	"internal/vmlab/l13tool/load.go#spawn":        {1, "the lab tool's queries: a panic ends the tool and fails the lab step, where a kept one would lose result rows without a word; it never ships in a service"},
+	"internal/vmlab/l13tool/load.go#newUDPClient": {1, "the reader of one test source's socket in the lab tool, which never ships in a service; a panic of it must end the run"},
 }
 
 // callbackSync lists the callees outside the module that are handed a function of no arguments and

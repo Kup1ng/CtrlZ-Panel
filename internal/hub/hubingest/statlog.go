@@ -21,6 +21,8 @@ const (
 	statBlockDropped        statName = "block_dropped"
 	statCapsSaveFailed      statName = "caps_save_failed"
 	statCheckpointLost      statName = "checkpoint_lost"
+	statCutsSweepFailed     statName = "cuts_sweep_failed"
+	statCutsWriteFailed     statName = "cuts_write_failed"
 	statLogBatchInvalid     statName = "log_batch_invalid"
 	statLogBatchRate        statName = "log_batch_rate"
 	statLogNodeBudget       statName = "log_node_budget"
@@ -55,7 +57,7 @@ const (
 
 func (n statName) Valid() bool {
 	switch n {
-	case statBlockDropped, statCapsSaveFailed, statCheckpointLost,
+	case statBlockDropped, statCapsSaveFailed, statCheckpointLost, statCutsSweepFailed, statCutsWriteFailed,
 		statLogBatchInvalid, statLogBatchRate, statLogNodeBudget,
 		statOpeningKilled, statPieceLost, statSchemaWaiting,
 		statStateWriteFailed, statWalAppendFailed, statWalDamagedBytes,

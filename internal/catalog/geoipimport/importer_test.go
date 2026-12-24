@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
@@ -736,4 +738,19 @@ func TestAFullVolumeAtTheNamesFileIsNoSpace(t *testing.T) {
 	}
 	h.imp.names = geoip.WriteNames
 	wantActivated(t, h.online(offerOf(t, month1, "2026-11")))
+}
+
+// A publish refused because the root or the catalog grant has ended says so: the class and the request name the trust root, not a fault of
+// the import. The error has the shape of updates.Publish (TestADeadGrantNamesTheRootOfTrustOnTheClass holds the real one).
+//
+// Mutation: publishResult answering import_failed for every refusal.
+func TestAPublishRefusedByAnEndedGrantNamesIt(t *testing.T) {
+	for _, c := range []struct {
+		cause error
+		want  updates.Code
+	}{{manifest.ErrRoleExpired, updates.CodeGrantExpired}, {manifest.ErrRootExpired, updates.CodeRootExpired}} {
+		h := newHarness(t)
+		h.pub.err = fmt.Errorf("%w: %w: %w", updates.ErrPublishRefused, updates.ErrRootOfTrust, c.cause)
+		wantFailed(t, h.online(offerOf(t, month1, "2026-12")), c.want)
+	}
 }

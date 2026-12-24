@@ -170,7 +170,7 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 	for _, x := range r.Xray {
 		c.XrayConfigs = append(c.XrayConfigs, &hubv1.XrayConfig{
 			Id: x.ID[:], Location: uint32(x.LocationWire), Tag: x.Tag, Priority: uint32(x.Priority), Enabled: true,
-			FragmentJson: x.Fragment, AcceptedUnknown: x.AcceptedUnknown,
+			FragmentJson: x.Fragment.Reveal(), AcceptedUnknown: x.AcceptedUnknown,
 		})
 	}
 	c.SpoolPublicKey = b.SpoolPublicKey

@@ -39,6 +39,7 @@
     "max_realtime_sessions": "Real-time streams",
     "max_publishes_per_hour": "Publishes an hour",
     "max_ip_claims": "Address claims",
+    "max_log_rows_per_day": "Query log rows a day, for each node",
     "of": "{used} of {limit}",
     "custom": "set for this account",
     "over": "Above the limit"
@@ -58,7 +59,9 @@
     "claim_admin_add": "Address range added",
     "claim_lift": "Suspension lifted",
     "claim_admin_delete": "Address range deleted",
-    "claim_suspend": "Address claim suspended"
+    "claim_suspend": "Address claim suspended",
+    "user_phone_change_request": "New number asked for",
+    "user_phone_change_cancel": "Change of number cancelled"
   },
   "users": {
     "status": {
@@ -127,7 +130,8 @@
     },
     "banner": {
       "suspended": "This account is suspended. The user cannot sign in or use the API, and their devices still get DNS answers.",
-      "held": "This account is suspended and held. Every Endpoint of it is stopped: its devices get no DNS answer."
+      "held": "This account is suspended and held. Every Endpoint of it is stopped: its devices get no DNS answer.",
+      "phoneChange": "The number of this account changes to <tech>{phone}</tech> on {date}. Until then the present number works as before, and the sign-in cannot be reset."
     },
     "overview": {
       "account": "Account",
@@ -174,7 +178,8 @@
       "passkeys": "Passkeys",
       "enforce": "Passkey required",
       "sessions": "Signed-in sessions",
-      "tokens": "API tokens"
+      "tokens": "API tokens",
+      "changeBlocked": "The user holds a password an admin issued. The number can be changed once they have set their own."
     },
     "actions": {
       "reset": "Reset sign-in",
@@ -183,7 +188,9 @@
       "suspend": "Suspend",
       "activate": "Activate",
       "delete": "Delete the account",
-      "undelete": "Take the deletion back"
+      "undelete": "Take the deletion back",
+      "changePhone": "Change the number",
+      "cancelPhoneChange": "Cancel the change"
     },
     "locked": {
       "title": "Locked profiles",
@@ -299,7 +306,11 @@
           "text": "Every passkey is removed."
         }
       },
-      "limits": "Another reset of the same kind within a day is refused, and at most fifty resets a day are allowed."
+      "limits": "Another reset of the same kind within a day is refused, and at most fifty resets a day are allowed.",
+      "noSms": {
+        "noSecondFactor": "This user has no authenticator app and this service sends no text messages, so an administrator cannot reset their password. If they have a passkey, they can sign in with it and set a new password under Account.",
+        "passwordInstead": "The one-time password ran out unused. Reset the password instead."
+      }
     },
     "reissue": {
       "title": "Issue the one-time password again",
@@ -323,7 +334,7 @@
         "links": "Links stop working",
         "data": "Profiles and data are removed"
       },
-      "undo": "You can take the deletion back within 24 hours.",
+      "undo": "An administrator can take the deletion back until {date}. After that the account is erased for good, and its number stays taken until then.",
       "phone": "Type the phone number {phone} to confirm",
       "phoneHint": "Any spelling of the number works.",
       "keep": "Keep the analytics"
@@ -331,7 +342,14 @@
     "undelete": {
       "title": "Take the deletion back",
       "confirm": "Take it back",
-      "text": "The account is active again. What the steps already removed does not come back."
+      "text": "The account is active again. What the steps already removed does not come back.",
+      "textSuspended": "The account was suspended when it was deleted, so it comes back suspended. Activate it if the reason no longer stands. What the steps already removed does not come back.",
+      "claims": "The deletion released address claims that were suspended. They are not suspended again, so the account can claim those addresses.",
+      "until": "Possible until {date}.",
+      "byUser": "The user deleted this account. Take it back only if they asked for it.",
+      "byAdmin": "An admin deleted this account.",
+      "hold": "Until the user has signed in once, their number and their way of signing in cannot be changed. Check with them first that they can still sign in: if they cannot, an administrator cannot help them after this.",
+      "activateFirst": "It comes back suspended, so no reset and no new one-time password is possible until you activate it and its user has signed in with the sign-in they have now."
     },
     "unlock": {
       "title": "Unlock the profile",
@@ -372,6 +390,19 @@
       "intro": "Give this to the owner of {phone}. It is shown once and is valid for a short time.",
       "label": "One-time password",
       "copy": "Copy the password"
+    },
+    "changePhone": {
+      "title": "Change the number",
+      "confirm": "Ask for the change",
+      "text": "For a user who lost the SIM. The number changes 72 hours from now and not before. The user is told in every session, and by SMS to the present number when a gateway can send one, and they or any admin can cancel until then. At the change every session and API token ends.",
+      "totp": "If the user also lost their authenticator app, reset the sign-in first and ask for the new number a day later.",
+      "phone": "New mobile number",
+      "phoneHint": "It must not belong to another account."
+    },
+    "cancelPhone": {
+      "title": "Cancel the change of number",
+      "confirm": "Cancel the change",
+      "text": "The account keeps its present number. The user is told."
     }
   },
   "erasures": {
@@ -509,6 +540,7 @@
       "description": "Description",
       "descriptionHint": "Shown to users in Account, under the name of the plan.",
       "max": "Most: {max}",
+      "logRows": "Rows a day, for each node. Most: {max}. An account that fills this typically holds, for each node it uses, about {week} GB of the panel's disk with 7 days of log and about {month} GB with 30 days, and up to about three times that if its names are long and random. Past 3,000,000 a day, a row with long names counts as more than one. Each account chooses its own log period.",
       "invalid": "Enter a whole number within the maximum.",
       "zero": "A limit of zero closes that feature: {names}.",
       "lowered": "{count, plural, one {# account is} other {# accounts are}} on this plan. A lower limit deletes nothing and only refuses the next add: {names}.",

@@ -17,8 +17,17 @@ named:
   - {table: tenants, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
   - {table: tenants, name: worker_purge_seq, cmd: UPDATE, role: ctrlz_worker, qual: "(status = 'deleting'::text)", with_check: "(status = 'deleting'::text)"}
   - {table: tenants, name: worker_purge_seq_bound, cmd: UPDATE, role: ctrlz_worker, restrictive: true, qual: "(status = 'deleting'::text)", with_check: "(status = 'deleting'::text)"}
+  # P8 (0212): an ended change of number is removed 30 days after its end, and no open one can be.
+  - {table: admin_phone_changes, name: worker_old, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(ended_at < (now() - '30 days'::interval))", with_check: null}
   - {table: tenants, name: auth_purge, cmd: DELETE, role: ctrlz_auth, qual: "(status = 'deleting'::text)", with_check: null}
   - {table: analytics_read_floors, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  # The hub marks the days it refused log rows of an account (0215): it reads and writes every account's mark, and may delete only
+  # marks past the 90 days the rollups of raw rows live.
+  - {table: analytics_log_cuts, name: hub_cuts_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: analytics_log_cuts, name: hub_cuts_add, cmd: INSERT, role: ctrlz_hub, qual: null, with_check: "true"}
+  - {table: analytics_log_cuts, name: hub_cuts_sweep, cmd: DELETE, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: analytics_log_cuts, name: hub_cuts_sweep_age, cmd: DELETE, role: ctrlz_hub, restrictive: true, qual: "(day < (CURRENT_DATE - 90))", with_check: null}
+  - {table: tenant_entitlements, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
   - {table: analytics_purges, name: worker_purges, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
   - {table: domain_tests, name: hub_domain_tests_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
   - {table: domain_tests, name: hub_domain_tests_answer, cmd: UPDATE, role: ctrlz_hub, qual: "true", with_check: "true"}

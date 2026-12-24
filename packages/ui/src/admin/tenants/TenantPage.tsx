@@ -2,9 +2,10 @@
 
 import {useTenant} from "@ctrlz/api-client/admin/hooks/tenants.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Alert, buttonVariants, Skeleton, Tabs} from "@heroui/react";
+import {Alert, Button, buttonVariants, Skeleton, Tabs} from "@heroui/react";
 import {useSearchParams} from "next/navigation";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
@@ -12,6 +13,7 @@ import {useState} from "react";
 import {urlWith} from "../../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
+import {Tech} from "../../data/Tech.tsx";
 import {PageHeader, type HeaderAction} from "../../shell/PageHeader.tsx";
 import {OneTimeResult} from "../shared/OneTimeResult.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
@@ -41,6 +43,7 @@ export function BackToUsers() {
 
 export function TenantPage({id}: {id: string}) {
   const t = useTranslations("p7");
+  const format = useAppFormat();
   const tab = tabOf(useSearchParams().get("tab"));
   const selectTab = (next: Tab) => window.history.replaceState(null, "", urlWith(window.location.href, "tab", next === "overview" ? null : next));
   const tenant = useTenant(id);
@@ -97,6 +100,25 @@ export function TenantPage({id}: {id: string}) {
           <Alert.Content>
             <Alert.Description>{t(view.admin_hold ? "tenant.banner.held" : "tenant.banner.suspended")}</Alert.Description>
           </Alert.Content>
+        </Alert>
+      ) : null}
+      {view.phone_change ? (
+        <Alert status="warning" className="mt-3" data-testid="tenant-phone-change">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>
+              {t.rich("tenant.banner.phoneChange", {
+                phone: view.phone_change.new_phone_masked,
+                date: format.dateTime(view.phone_change.apply_after),
+                tech: (chunks) => <Tech>{chunks}</Tech>,
+              })}
+            </Alert.Description>
+          </Alert.Content>
+          {can.cancelPhone ? (
+            <Button size="sm" variant="secondary" onPress={() => setAsk({kind: "cancelPhone"})} data-testid="tenant-cancel-phone-change">
+              {t("tenant.actions.cancelPhoneChange")}
+            </Button>
+          ) : null}
         </Alert>
       ) : null}
       <RefreshFailed error={tenant.error} onRetry={() => tenant.refetch()} />

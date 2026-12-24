@@ -25,6 +25,8 @@ const (
 	ReasonShed      = "shed"      // rows were shed at the node or the hub, and nothing else explains it
 	ReasonLost      = "lost"      // a counter window is lost for good
 	ReasonDelayed   = "delayed"   // the hub's ingest is behind or stopped
+	ReasonCapped    = "capped"    // a day of the range reached the plan's daily ceiling of log rows
+	ReasonDiskLow   = "disk_low"  // a day of the range was cut because the service was short of storage
 )
 
 // shedBelow is the share under which the missing rows are a reason of their own.
@@ -47,6 +49,16 @@ func (s *Scope) coverage(c *call, t Table, from, to time.Time, f resolved, rawOn
 	}
 	if fedByRaw(t) && acc.notFull(f.EndpointID) {
 		reasons = append(reasons, ReasonLevel)
+	}
+	// A marked day says why raw rows are missing, so `shed` (rows gone and nothing explains it) is not added beside it (5.6).
+	if fedByRaw(t) {
+		plan, disk := acc.cutIn(from, to)
+		if plan {
+			reasons = append(reasons, ReasonCapped)
+		}
+		if disk {
+			reasons = append(reasons, ReasonDiskLow)
+		}
 	}
 	for _, g := range acc.Gaps {
 		if g.Add(5*time.Minute).After(from) && g.Before(to) {
@@ -89,11 +101,15 @@ func (s *Scope) coverage(c *call, t Table, from, to time.Time, f resolved, rawOn
 const lostShare = 100
 
 // previousWhole says whether the period before a widget's range, [prevFrom, from), is all there in table t (6.5). A change against a
-// period that is partly past the retention, hidden by a Clear or lost is a figure about the hole and not about the traffic, so
-// none is made. An account younger than the range is not such a case: nothing of it is missing.
+// period that is partly past the retention, hidden by a Clear, cut at a log ceiling or lost is a figure about the hole and not
+// about the traffic, so none is made. An account younger than the range is not such a case: nothing of it is missing.
 func (s *Scope) previousWhole(t Table, prevFrom, from time.Time, endpoint uuid.UUID) bool {
 	acc := s.acc
 	if prevFrom.Before(acc.retentionStart(t)) || acc.clearedAfter(t, prevFrom, endpoint) {
+		return false
+	}
+	// A cut day has no measure of how much of it is missing (5.6), so any part of one is enough. The counters are never cut.
+	if plan, disk := acc.cutIn(prevFrom, from); fedByRaw(t) && (plan || disk) {
 		return false
 	}
 	var lost time.Duration

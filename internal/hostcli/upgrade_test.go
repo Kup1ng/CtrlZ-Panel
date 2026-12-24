@@ -114,3 +114,24 @@ func TestUpgradeSeamsGiveTheBundleStepItsWaits(t *testing.T) {
 		t.Errorf("confirm %v, within %v", set.Confirm != nil, set.Health.Within)
 	}
 }
+
+// The claim link's name is verify.<domain> (D82), and install writes it beside the panel host: an admin host of that name would give
+// Caddy two sites of one name, so it is refused as wrong use, before the host is looked at.
+// Mutations: drop the refusal (the first call reaches hostops and ends as a caller that is not root); compare with the panel host's
+// name instead of the claim host's (the same); refuse every --admin-host (the second call ends as wrong use).
+func TestInstallRefusesTheClaimNameAsAdminHost(t *testing.T) {
+	e, stderr := upgradeTestEnv(t, 1000)
+	e.Ops.Facts = func(context.Context) (hostcheck.InstallFacts, error) {
+		return hostcheck.InstallFacts{Basic: e.Facts()}, nil
+	}
+	args := func(admin string) []string {
+		return []string{"install", "--check", "--root-hash", "ab", "--panel-host", "panel.example.ir", "--admin-host", admin, "panel.ctrlz"}
+	}
+	if got := Run(context.Background(), args("verify.example.ir"), e); got != ExitUsage || !strings.Contains(stderr.String(), "claim link") {
+		t.Errorf("the claim host as admin host: exit %d, %q", got, stderr.String())
+	}
+	stderr.Reset()
+	if got := Run(context.Background(), args("admin.example.ir"), e); got != hostcheck.CodeNotRoot {
+		t.Errorf("another admin host: exit %d, want %d, %q", got, hostcheck.CodeNotRoot, stderr.String())
+	}
+}

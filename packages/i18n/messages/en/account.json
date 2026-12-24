@@ -24,6 +24,8 @@
     "eachTime": "This action is confirmed every time",
     "eachText": "For your security, this action asks you to confirm again each time, even if you confirmed a moment ago. The confirmation is used for this action only.",
     "passkey": "Use a passkey",
+    "noSms": "This service does not send text messages, and your account has no password or authenticator app to confirm with. Ask your administrator.",
+    "noSmsPasskey": "This service does not send text messages. Use your passkey to confirm it is you.",
     "smsDown": "Text messages cannot be sent right now. Try again in a few minutes."
   },
   "phone": {
@@ -34,6 +36,7 @@
     "sendCodes": "Send codes",
     "same": "This is already your number.",
     "smsDown": "Text messages cannot be sent right now. Your number was not changed. Try again in a few minutes.",
+    "noSms": "This service does not send text messages, so you cannot change your number yourself. An administrator can change it for you.",
     "codesText": "Enter the code sent to your current number <tech>{old}</tech> and the code sent to the new number <tech>{new}</tech>.",
     "oldCode": "Code sent to your current number",
     "newCode": "Code sent to the new number",
@@ -51,6 +54,7 @@
     "valueSet": "Set",
     "valueNone": "Not set",
     "noneHint": "Without a password you can only sign in with a text message code, which does not work when text messages are down.",
+    "noneHintNoSms": "Without a password you can only sign in with a passkey: this service does not send text messages.",
     "change": "Change",
     "set": "Set password",
     "changeAria": "Change password",
@@ -243,18 +247,18 @@
   },
   "delete": {
     "label": "Delete account",
-    "description": "Ends your account, its Endpoints and its sign-ins. This cannot be undone.",
+    "description": "Ends your account, its Endpoints and its sign-ins. An administrator can bring it back for 7 days. After that it is erased for good.",
     "open": "Delete account",
-    "openAria": "Delete account permanently",
+    "openAria": "Delete account",
     "title": "Delete account",
-    "text": "Your account ends now: every session, API token and link is revoked and you are signed out. DNS stops working on your Endpoints within a day, once our servers have dropped them. This cannot be undone.",
+    "text": "Your account ends now: every session, API token and link is revoked and you are signed out. DNS stops working on your Endpoints within a day, once our servers have dropped them. Until {date} an administrator can bring the account back; after that it is erased for good. Your number cannot open a new account before then.",
     "phoneLabel": "Your mobile number",
     "phoneHint": "Type the number of this account to confirm.",
     "choice": {
       "label": "What happens to your statistics",
       "delete": {
         "title": "Delete them too",
-        "text": "They become unreadable at once and leave our disks within 35 days."
+        "text": "Nobody can read them from now on, and they leave our disks within 35 days after {date}. If the account is brought back before then, they come back with it."
       },
       "keep": {
         "title": "Let them expire",
@@ -305,7 +309,8 @@
       "max_wildcards_per_profile": "Wildcard rules in one profile",
       "max_realtime_sessions": "Real-time streams",
       "max_publishes_per_hour": "Publishes an hour",
-      "max_ip_claims": "Address claims"
+      "max_ip_claims": "Address claims",
+      "max_log_rows_per_day": "Query log rows a day, for each node"
     },
     "usedOf": "{used} of {limit}",
     "custom": "Set for your account",

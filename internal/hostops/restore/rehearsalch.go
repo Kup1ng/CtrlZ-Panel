@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // Check 7 of a rehearsal on a machine with no panel (J4, p7-admin-ops 9.13 item 20). There is no live ClickHouse to stage the newest set beside, so the rig starts a
@@ -184,14 +186,14 @@ func (h *RealHost) RehearsalCHStart(ctx context.Context) (err error) {
 	if err = os.MkdirAll(pwDir, 0o755); err != nil {
 		return errors.New("the rig's ClickHouse secrets directory was not made")
 	}
-	h.chpw = map[string][]byte{}
+	h.chpw = map[string]secret.Bytes{}
 	for _, r := range chRoles() {
 		pw, perr := randomPassword()
 		if perr != nil {
 			return perr
 		}
-		h.chpw[r] = pw
-		if err = writeFile0644(filepath.Join(pwDir, "clickhouse_"+r+"_password"), pw); err != nil {
+		h.chpw[r] = secret.TakeBytes(pw)
+		if err = writeFile0644(filepath.Join(pwDir, "clickhouse_"+r+"_password"), h.chpw[r].Reveal()); err != nil {
 			return err
 		}
 	}
@@ -224,7 +226,7 @@ func (h *RealHost) RehearsalCHRun(ctx context.Context, sql string) (string, erro
 // whatever fails, and runs on every way out of check 7.
 func (h *RealHost) RehearsalCHStop(ctx context.Context) error {
 	for _, b := range h.chpw {
-		clear(b)
+		b.Wipe()
 	}
 	h.chpw = nil
 	var errs []error

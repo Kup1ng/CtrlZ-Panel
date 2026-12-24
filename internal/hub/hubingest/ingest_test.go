@@ -74,7 +74,7 @@ func TestEveryRuleOfJudgingRefusesItsOwnRows(t *testing.T) {
 	w.view.level[epC] = commonv1.AnalyticsLevel_ANALYTICS_LEVEL_SOME // Some keeps no query row
 	w.maps.m = NewMaps(w.clk.now(),
 		map[uuid.UUID]uuid.UUID{epA: tenA, epOut: tenA, epDel: tenD, epC: tenA},
-		map[uuid.UUID]TenantInfo{tenA: {Status: "active", RawRetentionDay: 7, AggMonths: 12}, tenD: {Status: "deleting", RawRetentionDay: 7, AggMonths: 12}},
+		map[uuid.UUID]TenantInfo{tenA: {Status: "active", RawRetentionDay: 7, AggMonths: 12, LogRowsPerDay: testLogCeiling}, tenD: {Status: "deleting", RawRetentionDay: 7, AggMonths: 12, LogRowsPerDay: testLogCeiling}},
 		map[uuid.UUID]string{node1: "active"},
 		[]Floor{{Tenant: tenA, Endpoint: epA, Scope: "raw", ClearedAt: ago(w, 30*time.Minute)}})
 	if err := w.in.cfg.Maps.Refresh(context.Background()); err != nil {
@@ -226,10 +226,10 @@ func TestADayBudgetOverTheNodesNumbersIsFULLAndAlerts(t *testing.T) {
 	if a.Durable || a.Refused != telemetryv1.AckRefusal_ACK_REFUSAL_FULL || !w.alerted(store.HubAlertNodeLogBudget) {
 		t.Fatalf("ack %+v", a)
 	}
-	// Below 20 percent free the budget is a tenth.
+	// Below 20 percent free the budget is half: not the whole (the second charge would fit) and not a tenth (the first would not).
 	w2 := newWorld(t, nil)
-	if !w2.in.caps.intakeBudget(node1, w2.clk.now(), 1, NodeDayLogBytes/10-1, true) || w2.in.caps.intakeBudget(node1, w2.clk.now(), 1, 100, true) {
-		t.Fatal("a tenth of the budget while the disk is low")
+	if !w2.in.caps.intakeBudget(node1, w2.clk.now(), 1, NodeDayLogBytes/2-1, true) || w2.in.caps.intakeBudget(node1, w2.clk.now(), 1, 100, true) {
+		t.Fatal("half of the budget while the disk is low")
 	}
 	// The next UTC day starts from nothing.
 	w2.clk.add(24 * time.Hour)
@@ -238,24 +238,25 @@ func TestADayBudgetOverTheNodesNumbersIsFULLAndAlerts(t *testing.T) {
 	}
 }
 
-func TestAGateHoldsBatchesUntilTheMigrationsReachVersion3(t *testing.T) {
+// Mutation: the writer inserting on a ClickHouse that is one migration behind.
+func TestAGateHoldsBatchesUntilTheMigrationsReachTheVersionNeeded(t *testing.T) {
 	w := newWorld(t, nil)
 	w.in.gate.Store(false)
-	w.sink.version = 2
+	w.sink.version = SchemaVersionNeeded - 1
 	w.sendLogs(node1, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil)))
 	w.step(streamLogs)
 	if len(w.sink.raws()) != 0 || w.in.Gate() {
-		t.Fatal("rows were written before the views of migration 3 existed")
+		t.Fatal("rows were written before the views of the needed migration existed")
 	}
 	ns := w.in.logs.get(node1)
 	if n := ns.log.CountFrom(ns.pos); n != 1 {
 		t.Fatalf("the WAL lost the batch it holds for the gate: %d", n)
 	}
 	w.clk.add(10 * time.Second)
-	w.sink.version = 3
+	w.sink.version = SchemaVersionNeeded
 	w.step(streamLogs)
 	if len(w.sink.raws()) != 1 || !w.in.Gate() {
-		t.Fatalf("not stored after version 3: %d rows", len(w.sink.raws()))
+		t.Fatalf("not stored once the migrations are there: %d rows", len(w.sink.raws()))
 	}
 }
 
@@ -263,7 +264,7 @@ func TestARevokedNodesWALIsDroppedUnreadAndAbsentAfterTwoReads(t *testing.T) {
 	w := newWorld(t, nil)
 	w.sendLogs(node2, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil)))
 	w.view.pair[epA] = []uuid.UUID{node1, node2}
-	w.maps.m = NewMaps(w.clk.now(), map[uuid.UUID]uuid.UUID{epA: tenA}, map[uuid.UUID]TenantInfo{tenA: {Status: "active", RawRetentionDay: 7, AggMonths: 12}},
+	w.maps.m = NewMaps(w.clk.now(), map[uuid.UUID]uuid.UUID{epA: tenA}, map[uuid.UUID]TenantInfo{tenA: {Status: "active", RawRetentionDay: 7, AggMonths: 12, LogRowsPerDay: testLogCeiling}},
 		map[uuid.UUID]string{node1: "active", node2: "revoked"}, nil)
 	if err := w.in.cfg.Maps.Refresh(context.Background()); err != nil {
 		t.Fatal(err)

@@ -963,6 +963,8 @@ func (g GlobalTx) AdminJobFinish(id uuid.UUID, state string, progress []byte) (W
 // TenantSweepCounts says what a tenant sweep did.
 type TenantSweepCounts struct {
 	Sessions, Refresh, PhoneChanges, Audit, PendingTOTP int
+	// AdminPhoneChanges are the ended rows of a number change an administrator asked for (p7-admin-ops 5.12).
+	AdminPhoneChanges int
 	// ShareLinks and DownloadLinks are the link rows past their expiry or revoked (P3 7.1).
 	ShareLinks, DownloadLinks int
 	// DomainTests and PreviewResults are the rows of P5 7.6 past their short lives (10 minutes, 1 hour).
@@ -987,12 +989,13 @@ const (
 	TenantSweepDownloadLinks
 	TenantSweepDomainTests
 	TenantSweepPreviewResults
+	TenantSweepAdminPhone
 )
 
 // TenantSweepSteps lists every tenant step. The pending TOTP secret goes first:
 // it is the one that holds key material, however small.
 func TenantSweepSteps() []TenantSweepStep {
-	return []TenantSweepStep{TenantSweepPendingTOTP, TenantSweepSessions, TenantSweepRefresh, TenantSweepPhone, TenantSweepAudit, TenantSweepShareLinks, TenantSweepDownloadLinks, TenantSweepDomainTests, TenantSweepPreviewResults}
+	return []TenantSweepStep{TenantSweepPendingTOTP, TenantSweepSessions, TenantSweepRefresh, TenantSweepPhone, TenantSweepAudit, TenantSweepShareLinks, TenantSweepDownloadLinks, TenantSweepDomainTests, TenantSweepPreviewResults, TenantSweepAdminPhone}
 }
 
 // String is the step's short name, for a log line.
@@ -1016,6 +1019,8 @@ func (s TenantSweepStep) String() string {
 		return "domain_tests"
 	case TenantSweepPreviewResults:
 		return "preview_results"
+	case TenantSweepAdminPhone:
+		return "admin_phone_changes"
 	}
 	return "unknown"
 }
@@ -1099,6 +1104,8 @@ func (t Tx) SweepTenantBatch(step TenantSweepStep, limit int, now time.Time) (in
 			func(id uuid.UUID) (pgconn.CommandTag, error) { return t.tx.Exec(t.ctx, qSweepDomainTest, t.tenant, id) })
 	case TenantSweepPreviewResults:
 		n, err = t.rows(t.tx.Exec(t.ctx, qSweepPreviewResult, t.tenant, int32(limit)))
+	case TenantSweepAdminPhone:
+		n, err = t.sweepAdminPhone(limit)
 	default:
 		return 0, errors.New("store: unknown tenant sweep step")
 	}

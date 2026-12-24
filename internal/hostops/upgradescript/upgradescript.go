@@ -13,6 +13,10 @@ var scripts embed.FS
 // Name is the file name the script is written under.
 const Name = "host-upgrade.sh"
 
+// ExitBeforeAnalytics is the code the verb migrate ends with when it ended before it started migrate-analytics: ClickHouse was not
+// touched. Any other end that is not 0, a kill too, may have left a statistics view dropped and not made again.
+const ExitBeforeAnalytics = 10
+
 // Text is the script. It is read from an embed.FS and not held in a package-level variable, which would be mutable state.
 func Text() []byte {
 	b, err := fs.ReadFile(scripts, Name)

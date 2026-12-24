@@ -22,7 +22,8 @@ const qAdminUserReset = `SELECT outcome, retry_at, expires_at, revoked_sessions,
 
 // UserReset is what ctrlz_fn.admin_user_reset decided.
 type UserReset struct {
-	// Outcome is ok, not_found, too_soon, daily_limit, use_reissue, use_forgot_password or nothing_to_reset. Nothing changed unless it is ok.
+	// Outcome is ok, not_found, too_soon, daily_limit, use_reissue, use_forgot_password, nothing_to_reset or sign_in_needed (an account brought
+	// back, 5.11). Nothing changed unless it is ok.
 	Outcome string
 	// RetryAt is the end of the 24 hours (or of the live one-time password) a too_soon waits for.
 	RetryAt *time.Time
@@ -74,7 +75,7 @@ func (t Tx) AdminBeginDelete(deleteAnalytics bool) (string, error) {
 
 const qAdminUndoDelete = `SELECT ctrlz_fn.admin_undo_delete()`
 
-// AdminUndoDelete takes back an admin's deletion inside its first day (5.5). The outcome is ok, not_found or not_undoable.
+// AdminUndoDelete takes back a deletion inside its grace, whoever asked for it (5.11). The outcome is ok, not_found or not_undoable.
 func (t Tx) AdminUndoDelete() (string, error) {
 	var out string
 	if err := t.tx.QueryRow(t.ctx, qAdminUndoDelete).Scan(&out); err != nil {
@@ -137,10 +138,13 @@ type AdminTenantCore struct {
 	OneTimeExpiresAt *time.Time
 	TOTPOn           bool
 	Enforce          bool
+	// DeleteUndoUntil is the last moment a deletion made now could be taken back, on the database clock: the delete dialog shows it.
+	DeleteUndoUntil time.Time
 }
 
 const qAdminTenantCore = `SELECT t.id, t.status, t.admin_hold, t.plan_id, p.name, u.id, u.phone_e164, u.locale, u.created_at, u.last_login_at,
-  ctrlz.one_time_expiry(u.must_reset, u.password_expires_at), u.totp_enabled_at IS NOT NULL, u.enforce_passkey
+  ctrlz.one_time_expiry(u.must_reset, u.password_expires_at), u.totp_enabled_at IS NOT NULL, u.enforce_passkey,
+  now() + ctrlz.account_grace()
 FROM ctrlz.tenants t
 JOIN ctrlz.plans p ON p.id = t.plan_id
 JOIN ctrlz.users u ON u.tenant_id = t.id
@@ -151,20 +155,20 @@ ORDER BY u.id LIMIT 1`
 func (t Tx) AdminTenantCoreRead() (AdminTenantCore, bool, error) {
 	var c AdminTenantCore
 	err := t.tx.QueryRow(t.ctx, qAdminTenantCore, t.tenant).Scan(&c.TenantID, &c.Status, &c.AdminHold, &c.PlanID, &c.PlanName, &c.UserID, &c.Phone,
-		&c.Locale, &c.CreatedAt, &c.LastLoginAt, &c.OneTimeExpiresAt, &c.TOTPOn, &c.Enforce)
+		&c.Locale, &c.CreatedAt, &c.LastLoginAt, &c.OneTimeExpiresAt, &c.TOTPOn, &c.Enforce, &c.DeleteUndoUntil)
 	ok, err := notFound(err)
 	return c, ok, err
 }
 
-// LimitKeys are the eleven limits of a plan in the order a page shows them (the PlanLimitKey of the admin document). A function and not a
+// LimitKeys are the limits of a plan in the order a page shows them (the PlanLimitKey of the admin document). A function and not a
 // package variable, so no caller can change the list for the others; each call returns a fresh slice.
 func LimitKeys() []string {
 	return []string{"max_profiles", "max_endpoints", "max_clients_per_endpoint", "max_authorized_ips", "max_api_tokens", "max_rules_per_request",
-		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims"}
+		"max_rules_per_profile", "max_wildcards_per_profile", "max_realtime_sessions", "max_publishes_per_hour", "max_ip_claims", "max_log_rows_per_day"}
 }
 
-// AdminLimits are the plan's value and the tenant's own override for each of the eleven limits, in LimitKeys order. A nil override follows the
-// plan. Slices of eleven and not arrays, so a copy of the struct does not copy the limits.
+// AdminLimits are the plan's value and the tenant's own override for each limit, in LimitKeys order. A nil override follows the plan. Slices
+// and not arrays, so a copy of the struct does not copy the limits.
 type AdminLimits struct {
 	Plan      []int
 	Overrides []*int
@@ -172,8 +176,9 @@ type AdminLimits struct {
 
 const qAdminTenantLimits = `SELECT p.max_profiles, p.max_endpoints, p.max_clients_per_endpoint, p.max_authorized_ips, p.max_api_tokens, p.max_rules_per_request,
   p.max_rules_per_profile, p.max_wildcards_per_profile, p.max_realtime_sessions, p.max_publishes_per_hour, p.max_ip_claims,
+  p.max_log_rows_per_day,
   e.max_profiles, e.max_endpoints, e.max_clients_per_endpoint, e.max_authorized_ips, e.max_api_tokens, e.max_rules_per_request,
-  e.max_rules_per_profile, e.max_wildcards_per_profile, e.max_realtime_sessions, e.max_publishes_per_hour, e.max_ip_claims
+  e.max_rules_per_profile, e.max_wildcards_per_profile, e.max_realtime_sessions, e.max_publishes_per_hour, e.max_ip_claims, e.max_log_rows_per_day
 FROM ctrlz.tenants t
 JOIN ctrlz.plans p ON p.id = t.plan_id
 LEFT JOIN ctrlz.tenant_entitlements e ON e.tenant_id = t.id
@@ -467,20 +472,26 @@ type AdminErasure struct {
 	AnalyticsMaskedAt *time.Time
 	DoneAt            *time.Time
 	UndoneAt          *time.Time
-	// UndoUntil is set while an admin's deletion can still be taken back, and Overdue when 40 days passed without the erasure being done.
-	// Both are judged by the database on its own clock, which stamped requested_at.
+	// UndoUntil is set while the deletion can still be taken back, and Overdue when 47 days passed without the erasure being done (the
+	// seven days of grace and then the 35 the analytics may take to leave the disk, with a margin). Both are judged by the database on its
+	// own clock, which stamped requested_at and deleted_at.
 	UndoUntil *time.Time
 	Overdue   bool
+	// What the administrator's deletion ended, which the undo dialog has to say: WasSuspended accounts come back suspended, and
+	// HadSuspendedClaim means address claims that were suspended were released and stay so.
+	WasSuspended      bool
+	HadSuspendedClaim bool
 }
 
 const erasureColumns = `a.id, a.tenant_id, a.requested_at, a.requested_by, a.keep_analytics, a.nodes_cleared_at, a.purged_at, a.analytics_masked_at, a.done_at, a.undone_at,
-  CASE WHEN a.requested_by = 'admin' AND a.undone_at IS NULL AND a.done_at IS NULL AND a.requested_at > now() - interval '24 hours'
-       THEN a.requested_at + interval '24 hours' END,
-  (a.done_at IS NULL AND a.undone_at IS NULL AND a.requested_at < now() - interval '40 days')`
+  CASE WHEN a.undone_at IS NULL AND a.done_at IS NULL AND a.nodes_cleared_at IS NULL AND a.purged_at IS NULL
+       THEN (SELECT t.deleted_at + ctrlz.account_grace() FROM ctrlz.tenants t
+              WHERE t.id = a.tenant_id AND t.status = 'deleting' AND t.deleted_at > now() - ctrlz.account_grace()) END,
+  (a.done_at IS NULL AND a.undone_at IS NULL AND a.requested_at < now() - interval '47 days'), a.was_suspended, a.had_suspended_claim`
 
 func scanErasure(row interface{ Scan(...any) error }, e *AdminErasure) error {
 	return row.Scan(&e.ID, &e.TenantID, &e.RequestedAt, &e.RequestedBy, &e.KeepAnalytics, &e.NodesClearedAt, &e.PurgedAt, &e.AnalyticsMaskedAt, &e.DoneAt,
-		&e.UndoneAt, &e.UndoUntil, &e.Overdue)
+		&e.UndoneAt, &e.UndoUntil, &e.Overdue, &e.WasSuspended, &e.HadSuspendedClaim)
 }
 
 const qAdminTenantErasure = `SELECT ` + erasureColumns + ` FROM ctrlz.account_erasures a WHERE a.tenant_id = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 1`

@@ -69,9 +69,10 @@ type NewChallenge struct {
 // Accounts is acme_accounts and acme_settings.
 type Accounts interface {
 	Settings(ctx context.Context) (Settings, error)
-	// SetCAASeen writes caa_panel_seen_at or caa_admin_seen_at with what was looked at (certcheck.CAASubject); a nil time and an
-	// empty seenFor clear both.
-	SetCAASeen(ctx context.Context, kind certcheck.Kind, at *time.Time, seenFor string) error
+	// SaveSightings writes what the records check saw of the three hosts: every caa_*_seen_at and cname_*_seen_at (nil clears it), what those of each
+	// kind were made for (caa_*_seen_for and cname_*_seen_for, "" is NULL), the cname_*_other marks and dns_checked_at. The worker is the only writer
+	// of those columns, and the lease holds one worker.
+	SaveSightings(ctx context.Context, s Sightings) error
 	// ListAccounts returns the three rows.
 	ListAccounts(ctx context.Context) ([]Account, error)
 	// SaveAccount writes the columns of 3.2 item 2 that the worker may update (key_ct, kid_url, terms_url,

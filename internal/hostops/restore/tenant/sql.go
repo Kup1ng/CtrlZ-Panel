@@ -24,8 +24,9 @@ const (
 	ModeNew Mode = "new"
 	// ModeOnly: the tenant exists, and only the parts named by --only come back.
 	ModeOnly Mode = "only"
-	// ModeUndoWindow: the tenant is still `deleting` inside its 24 hours and an erasure waits; it is put back to `active` and nothing is
-	// copied.
+	// ModeUndoWindow: the tenant is still `deleting` inside its seven days and an erasure waits; it is put back as it was before the
+	// deletion (status and holds, from the erasure's row) and nothing is copied.
+	// Either mode that undoes an erasure keeps the sanctions that the deletion ended (undoErasureSQL).
 	ModeUndoWindow Mode = "undo-window"
 )
 
@@ -53,7 +54,8 @@ type Spec struct {
 	Tenant uuid.UUID
 	Mode   Mode
 	Only   []Only
-	// UndoErasure marks the erasure row as undone and puts the tenant back to `active` (9.9). Valid with ModeNew (purged) and ModeUndoWindow.
+	// UndoErasure marks the erasure row as undone (9.9). Valid with ModeNew (purged) and with ModeUndoWindow. In both the account comes
+	// back with the suspension and the holds that the erasure's row says the deletion ended (undoErasureSQL).
 	UndoErasure bool
 	// Expect, when set, makes the transaction end in an error unless the copy inserts and refuses exactly these numbers: the audit row was
 	// written with the numbers of the dry run, and a copy that differs from them must not commit (9.9).
@@ -83,7 +85,7 @@ func (s Spec) validate() error {
 		}
 	case ModeUndoWindow:
 		if !s.UndoErasure || len(s.Only) != 0 {
-			return errors.New("tenant restore: a tenant inside its 24 hours is put back with --undo-erasure alone")
+			return errors.New("tenant restore: a tenant inside its seven days is put back with --undo-erasure alone")
 		}
 	default:
 		return errors.New("tenant restore: no mode")
@@ -125,7 +127,10 @@ func overrides(table string) map[string]string {
 	switch table {
 	case "users":
 		// A person that comes back signs in by OTP and enrols again (9.9): nothing that proves a person survives.
-		return map[string]string{"password_hash": "NULL", "totp_secret_ct": "NULL", "totp_enabled_at": "NULL", "totp_last_step": "NULL", "enforce_passkey": "false"}
+		// The end of a one-time password goes with the password: the CHECK users_one_time_password holds a password for every expiry, so
+		// an expiry that stayed would refuse the whole copy of a tenant with a user that an administrator made or gave a new password.
+		// must_reset stays, so such a user still has to choose a password of their own.
+		return map[string]string{"password_hash": "NULL", "password_expires_at": "NULL", "totp_secret_ct": "NULL", "totp_enabled_at": "NULL", "totp_last_step": "NULL", "enforce_passkey": "false"}
 	case "endpoints":
 		// An Endpoint that returns has neither its old resolver id nor its old token (X7): `hard_disabled` with random ones, then rotated.
 		return map[string]string{"admin_state": "'hard_disabled'", "resolver_id": "pg_temp.rand_resolver()",
@@ -282,7 +287,8 @@ func (p put) sql() string {
 		o.WriteString(`"` + k + `":"` + p.Over[k] + `"`)
 	}
 	o.WriteString("}")
-	return "SELECT pg_temp.put('" + p.Table + "', $w$" + guard(p.Scope) + "$w$, $w$" + guard(p.Where) + "$w$, $o$" + guard(o.String()) + "$o$::jsonb);\n"
+	// The mark names the table if the put fails.
+	return restore.Mark(p.Table) + "SELECT pg_temp.put('" + p.Table + "', $w$" + guard(p.Scope) + "$w$, $w$" + guard(p.Where) + "$w$, $o$" + guard(o.String()) + "$o$::jsonb);\n"
 }
 
 // plan lists the puts of a copy in order.
@@ -368,11 +374,13 @@ func CopyScript(s Spec) (string, error) {
 	b.WriteString(helpersSQL)
 	if s.Mode != ModeUndoWindow {
 		// The Endpoints that the live database lacks: the only ones whose addresses and DDNS hosts come back, and the ones to rotate.
+		b.WriteString(restore.Mark("endpoints"))
 		b.WriteString("DO $x$ BEGIN IF to_regclass('" + Schema + ".endpoints') IS NOT NULL THEN INSERT INTO ep_new SELECT s.id FROM " + Schema +
 			".endpoints s WHERE s.tenant_id = " + tid + " AND NOT EXISTS (SELECT 1 FROM ctrlz.endpoints e WHERE e.tenant_id = s.tenant_id AND e.id = s.id); END IF; END $x$;\n")
 	}
 	if s.Mode == ModeNew {
 		// A phone that another account has stops the run before the first insert (9.9).
+		b.WriteString(restore.Mark("users"))
 		b.WriteString("DO $x$ BEGIN IF to_regclass('" + Schema + ".users') IS NOT NULL AND EXISTS (SELECT 1 FROM " + Schema + ".users s JOIN ctrlz.users l ON l.phone_e164 = s.phone_e164 " +
 			"WHERE s.tenant_id = " + tid + " AND NOT (l.tenant_id = s.tenant_id AND l.id = s.id)) THEN RAISE EXCEPTION 'tenant restore: a phone number of the tenant belongs to another account'; END IF; END $x$;\n")
 	}
@@ -380,16 +388,18 @@ func CopyScript(s Spec) (string, error) {
 		b.WriteString(p.sql())
 	}
 	if s.Mode == ModeUndoWindow || s.UndoErasure {
-		b.WriteString("UPDATE ctrlz.tenants SET status = 'active', deleted_at = NULL WHERE id = " + tid + " AND status = 'deleting';\n")
-		b.WriteString("UPDATE ctrlz.account_erasures SET undone_at = pg_catalog.now() WHERE tenant_id = " + tid + " AND undone_at IS NULL;\n")
+		b.WriteString(undoErasureSQL(tid, s.Mode))
 	}
 	// What the copy changed is marked for the compiler: every profile of the tenant (the list is small, and a recompile that finds nothing
 	// new is cheap) and the Endpoint set, as MarkDirty does in the application.
+	b.WriteString(restore.Mark("policy_outbox"))
 	b.WriteString("INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) SELECT " + tid + ", 'profile', p.id, (SELECT b FROM batch) FROM ctrlz.profiles p WHERE p.tenant_id = " + tid + " ON CONFLICT DO NOTHING;\n")
 	b.WriteString("INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES (" + tid + ", 'endpoint_set', " + tid + ", (SELECT b FROM batch)) ON CONFLICT DO NOTHING;\n")
+	b.WriteString(restore.Mark("notifications"))
 	b.WriteString("INSERT INTO ctrlz.notifications (tenant_id, kind, severity, params) VALUES (" + tid + ", 'tenant_restored', 'warning', '{}');\n")
 	b.WriteString("INSERT INTO rotate SELECT e.id FROM ep_new e WHERE EXISTS (SELECT 1 FROM ctrlz.endpoints l WHERE l.tenant_id = " + tid + " AND l.id = e.id);\n")
 	if s.Expect != nil && !s.DryRun {
+		b.WriteString(restore.Mark("compare_counts"))
 		fmt.Fprintf(&b, "DO $x$ BEGIN IF (SELECT coalesce(sum(inserted), 0) FROM rep) <> %d OR (SELECT coalesce(sum(selected - present - inserted), 0) FROM rep) <> %d "+
 			"THEN RAISE EXCEPTION 'tenant restore: the copy differs from the dry run'; END IF; END $x$;\n", s.Expect.Inserted, s.Expect.Refused)
 	}
@@ -401,9 +411,68 @@ func CopyScript(s Spec) (string, error) {
 	if s.DryRun {
 		b.WriteString("ROLLBACK;\n")
 	} else {
-		b.WriteString("COMMIT;\n")
+		// A deferred constraint fails here and not at the row that broke it.
+		b.WriteString(restore.Mark("commit") + "COMMIT;\n")
 	}
 	return b.String(), nil
+}
+
+// undoErasureSQL ends the open erasure and keeps what the deletion ended, as ctrlz_fn.admin_undo_delete does (p7-admin-ops 5.11): a
+// suspended account comes back suspended, and the account hold and the Endpoint holds that the deletion released come back. Without that
+// the host door would lift a sanction that the panel's door keeps. It is not a call of that function, which refuses after the seven days and
+// once the erasure began and writes its own notice, while an operator on the host is allowed past both and this run writes
+// `tenant_restored`.
+//
+// The two modes differ in which tenant row the facts go on. Inside the window it is the one that is still `deleting`, which becomes
+// `active` unless the facts say suspended, and nothing else is touched. For a purged account it is the row that this run has just re-made
+// from the point in time, whatever status it was copied with: the point is often one inside the window, where the holds were already
+// released, so its own columns say nothing of them. The facts only add: a status or a hold that the point has is never cleared, and an
+// account with no recorded facts stays as it was copied.
+//
+// The days of auto_delete start again, as at the panel's undo (0216): while the account was ending nobody could use its addresses, and
+// the sweep would release those that were quiet only for that.
+//
+// The facts are those of the newest erasure that is not undone. The statements that read the row come before the one that ends it, and the
+// Endpoints before the tenant's status is moved, which their condition asks about. The line `kept` tells the operator that the account does
+// not come back free.
+//
+// An account with a row in restore_phones comes back suspended whatever its erasure says: a restore found two numbers and neither is known to
+// be the owner's (9.7). The status trigger that refuses `active` for such an account (0139) does not ask a superuser session, which this is,
+// so the statement asks itself. The line `unsettled` makes the run name the command that settles it.
+//
+// The live schema may be older than this tool: after `restore full --release` it is that release's, and a release before migration 0211
+// records nothing that a deletion ended (9.7). So the facts are read into a temporary table, by dynamic SQL behind a test for the column,
+// since a plain statement that names it would fail there whatever its condition. Without the column the table stays empty, the account
+// comes back as that release's own undo would give it, and the line `nofacts` has the run tell the operator to check its sanctions.
+func undoErasureSQL(tid string, mode Mode) string {
+	recorded := "EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'ctrlz.account_erasures'::regclass AND attname = 'was_suspended' AND NOT attisdropped)"
+	read := "CREATE TEMP TABLE kept (suspended boolean NOT NULL, held boolean NOT NULL, endpoint_ids uuid[] NOT NULL) ON COMMIT DROP;\n" +
+		"DO $x$ BEGIN IF " + recorded + " THEN EXECUTE $e$INSERT INTO pg_temp.kept " +
+		"SELECT was_suspended, was_held, held_endpoint_ids FROM ctrlz.account_erasures WHERE tenant_id = " + tid +
+		" AND undone_at IS NULL ORDER BY requested_at DESC LIMIT 1$e$; END IF; END $x$;\n" +
+		"SELECT 'nofacts|1' WHERE NOT " + recorded + ";\n"
+	fact := func(col string) string { return "(SELECT a." + col + " FROM pg_temp.kept a)" }
+	endpointsIf, tenantIf, otherwise := "", "", "status"
+	if mode == ModeUndoWindow {
+		endpointsIf = " AND EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = " + tid + " AND t.status = 'deleting')"
+		tenantIf = " AND status = 'deleting'"
+		otherwise = "'active'"
+	}
+	unsettled := "EXISTS (SELECT 1 FROM ctrlz.restore_phones r WHERE r.tenant_id = " + tid + ")"
+	return restore.Mark("account_erasures") + read +
+		"SELECT 'kept|1' FROM pg_temp.kept a WHERE a.suspended OR a.held OR cardinality(a.endpoint_ids) > 0;\n" +
+		"SELECT 'unsettled|1' WHERE " + unsettled + ";\n" +
+		restore.Mark("endpoints") +
+		"UPDATE ctrlz.endpoints SET admin_hold = true WHERE tenant_id = " + tid +
+		" AND id = ANY (coalesce(" + fact("endpoint_ids") + ", '{}'::uuid[]))" + endpointsIf + ";\n" +
+		restore.Mark("ip_claims") +
+		"UPDATE ctrlz.ip_claims SET updated_at = pg_catalog.now() WHERE tenant_id = " + tid + " AND state = 'active' AND auto_delete" + endpointsIf + ";\n" +
+		restore.Mark("tenants") +
+		"UPDATE ctrlz.tenants SET status = CASE WHEN coalesce(" + fact("suspended") + ", false) OR " + unsettled + " THEN 'suspended' ELSE " + otherwise + " END, " +
+		"admin_hold = admin_hold OR coalesce(" + fact("held") + ", false), deleted_at = NULL, purge_seq = NULL " +
+		"WHERE id = " + tid + tenantIf + ";\n" +
+		restore.Mark("account_erasures") +
+		"UPDATE ctrlz.account_erasures SET undone_at = pg_catalog.now() WHERE tenant_id = " + tid + " AND undone_at IS NULL;\n"
 }
 
 // helpersSQL is the temporary state of one copy and the function that does a table.
@@ -461,6 +530,12 @@ type Report struct {
 	Rotate []uuid.UUID
 	// PlanDefault is true when the tenant's plan was gone and the default plan took its place.
 	PlanDefault bool
+	// Kept is true when the erasure that is undone had ended a suspension or a hold, which the account comes back with.
+	Kept bool
+	// Unsettled is true when a restore left a number of the account to settle, so it comes back suspended (9.7).
+	Unsettled bool
+	// NoFacts is true when the live schema records nothing that the deletion ended, so the account comes back with no sanction of it.
+	NoFacts bool
 }
 
 // TableCount is one table. Refused is what a unique value or a missing parent kept out.
@@ -502,6 +577,12 @@ func ParseReport(out string) (Report, error) {
 			r.Tables = append(r.Tables, TableCount{Table: f[1], Selected: n[0], Present: n[1], Inserted: n[2], Refused: n[3], Absent: f[6] == "absent"})
 		case "plan_default":
 			r.PlanDefault = true
+		case "kept":
+			r.Kept = true
+		case "unsettled":
+			r.Unsettled = true
+		case "nofacts":
+			r.NoFacts = true
 		case "rotate":
 			if len(f) != 2 {
 				return r, errors.New("tenant restore: a rotate line is malformed")

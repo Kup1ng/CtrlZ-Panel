@@ -718,7 +718,8 @@ paths:
       description: |
         Asks for the phone, the password when the account has one and a code when TOTP is on; any mismatch is `invalid_credentials`, and an
         attempt counts once on `reauth_session`. The account ends at once for the user (every session, token and link is revoked and the
-        cookie is cleared) and is removed after a day, once the nodes have dropped its records (P5 7.4). `keep_analytics` leaves the
+        cookie is cleared). An administrator can bring the account back for 168 hours (`delete_undo_until` of `/me`); after that it
+        is erased for good (P5 7.4), and until then its number cannot open a new account. `keep_analytics` leaves the
         statistics to their retention. Errors: `invalid_credentials`, `totp_step_reused`, `too_many_attempts`, `account_held`, `server_busy` (the
         Argon2 gate was full; no password was checked and the try is given back).
       x-ctrlz-auth: reauth
@@ -787,10 +788,10 @@ paths:
       summary: The plan and what is used of each limit
       # p7-admin-ops 7.4. `used` is counted under row level security.
       description: |
-        The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
+        The plan's name and description, and one row for each of the twelve limits in a fixed order: the limit in force, whether it is the account's own
         (`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name
-        in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.
-        `GET /account/limits` stays the cheap read with no counts.
+        in `per`. `max_rules_per_request`, `max_publishes_per_hour` and `max_log_rows_per_day` have no `used`. A limit below what is used leaves everything
+        in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -914,6 +915,22 @@ paths:
             schema: {$ref: "#/components/schemas/PhoneConfirmRequest"}
       responses:
         "204": {description: The number changed. New cookies are set and the other sessions ended.}
+        default: {$ref: "#/components/responses/Problem"}
+  /account/phone/admin-change:
+    delete:
+      tags: [account]
+      operationId: cancelAdminPhoneChange
+      summary: Stop the change of your number that an administrator asked for (p7-admin-ops 5.12)
+      description: |
+        No reauthentication: stopping it is the safe direction, and whoever holds a session of the account may. The number stays. Errors: `not_found`
+        (no change waits).
+      x-ctrlz-auth: session
+      x-ctrlz-rate: sensitive
+      x-ctrlz-token: none
+      x-ctrlz-lock: none
+      x-ctrlz-outbox: none
+      responses:
+        "204": {description: Cancelled. The number stays.}
         default: {$ref: "#/components/responses/Problem"}
   /account/totp/setup:
     post:
@@ -3431,6 +3448,10 @@ paths:
         days the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each
         Endpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the
         most the plan allows.
+
+        `log_rows` is about the query log: `max` is how many rows are kept for each node in one day, from the plan (zero keeps no query log), and
+        `cuts` lists the newest days, of the last 90, on which some rows were not kept, at most 70 entries: `plan` when that number was reached,
+        `disk` when the service was short of storage.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
       x-ctrlz-token: read
@@ -4794,9 +4815,17 @@ components:
             enforce_lift_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
             passkey_review_required: {type: boolean}
             reauth_until: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: The end of the reauth window; present while it is open.}
+        phone_change:
+          type: object
+          description: "An administrator asked for another number for this account (p7-admin-ops 5.12). Present while it waits; every page shows it with a Cancel."
+          required: [new_phone_masked, requested_at, apply_after]
+          properties:
+            new_phone_masked: {type: string, maxLength: 32, pattern: *text}
+            requested_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+            apply_after: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: "When the number changes unless it is cancelled, on the server's clock."}
         tenant:
           type: object
-          required: [id, status, home_countries, account_code, cleanup]
+          required: [id, status, home_countries, account_code, cleanup, delete_undo_until]
           properties:
             id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
             account_code: {type: string, maxLength: 6, pattern: '^[A-Z2-7]{6}$', description: "The six characters the claim link page shows (P3 7.5): the person compares them with this."}
@@ -4806,6 +4835,7 @@ components:
               maxItems: 3
               items: {type: string, minLength: 2, maxLength: 2, pattern: *alpha2}
             cleanup: {$ref: "#/components/schemas/CleanupSettings"}
+            delete_undo_until: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: "The last moment an administrator could bring the account back if it were deleted now: 168 hours after this answer, on the server's clock. The delete dialog shows it."}
     OnboardingState:
       type: object
       description: |
@@ -4991,7 +5021,7 @@ components:
         value: {type: string, minLength: 68, maxLength: 68, pattern: '^ctz_[A-Za-z0-9_-]{64}$'}
     Limits:
       type: object
-      required: [max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims]
+      required: [max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims, max_log_rows_per_day]
       properties:
         max_profiles: {type: integer, minimum: 0, maximum: 2147483647}
         max_endpoints: {type: integer, minimum: 0, maximum: 2147483647}
@@ -5004,11 +5034,12 @@ components:
         max_realtime_sessions: {type: integer, minimum: 0, maximum: 2147483647}
         max_publishes_per_hour: {type: integer, minimum: 0, maximum: 2147483647}
         max_ip_claims: {type: integer, minimum: 0, maximum: 2147483647}
+        max_log_rows_per_day: {type: integer, minimum: 0, maximum: 2147483647, description: "Query log rows kept for each node in one UTC day."}
     PlanLimit:
       type: object
       required: [key, limit, custom]
       properties:
-        key: {type: string, maxLength: 32, enum: [max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims]}
+        key: {type: string, maxLength: 32, enum: [max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims, max_log_rows_per_day]}
         limit: {type: integer, minimum: 0, maximum: 2147483647}
         custom: {type: boolean}
         used: {type: integer, minimum: 0, maximum: 2147483647}
@@ -5025,7 +5056,7 @@ components:
             description: {type: string, maxLength: 200, pattern: *prose}
         limits:
           type: array
-          maxItems: 11
+          maxItems: 12
           items: {$ref: "#/components/schemas/PlanLimit"}
     FeedbackItem:
       type: object
@@ -5236,6 +5267,22 @@ components:
           properties:
             used: {type: integer, minimum: 0, maximum: 100000}
             max: {type: integer, minimum: 0, maximum: 100000}
+        log_rows:
+          type: object
+          required: [max, cuts]
+          # P5 5.6: the daily ceiling of the plan and the marks of analytics_log_cuts.
+          description: The most query log rows kept for each node in one day, and the newest days, of the last 90, on which some rows were not kept (at most 70 entries).
+          properties:
+            max: {type: integer, minimum: 0, maximum: 2147483647}
+            cuts:
+              type: array
+              maxItems: 70
+              items:
+                type: object
+                required: [day, reason]
+                properties:
+                  day: {type: integer, format: int64, minimum: 0, maximum: 4102444800, description: The Unix time the UTC day begins.}
+                  reason: {type: string, maxLength: 4, enum: [plan, disk]}
         maintenance:
           type: object
           required: [text]
@@ -5265,8 +5312,8 @@ components:
         share: {type: number, format: double, minimum: 0, maximum: 1}
         reasons:
           type: array
-          maxItems: 8
-          items: {type: string, maxLength: 12, enum: [retention, cleared, raw_only, level, shed, lost, delayed]}
+          maxItems: 9
+          items: {type: string, maxLength: 12, enum: [retention, cleared, raw_only, level, shed, lost, delayed, capped, disk_low]}
     AnalyticsCounts:
       type: object
       required: [queries, blocked, bypassed, redirected, refused]

@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The numbers of 10.3.
@@ -52,7 +54,8 @@ var ErrRoot = errors.New("hubblock: the stored root is not the root of this acco
 
 // Authority derives and uses the roots. It holds the secret and no state.
 type Authority struct {
-	secret []byte
+	// secret is block_root_key. Every account's root key comes out of it, so it does not print, whatever holds this value.
+	secret secret.Bytes
 }
 
 // New makes an Authority over block_root_key (32 random bytes). The slice is copied.
@@ -60,13 +63,13 @@ func New(key []byte) (*Authority, error) {
 	if len(key) != 32 {
 		return nil, ErrKey
 	}
-	return &Authority{secret: slices.Clone(key)}, nil
+	return &Authority{secret: secret.NewBytes(key)}, nil
 }
 
 // Epoch is block_root_epoch: 8 bytes of the same HKDF with its own info and no tenant. A new block_root_key makes a new epoch, and
 // each node drops the intermediates of the old one at once (10.3).
 func (a *Authority) Epoch() []byte {
-	k, err := hkdf.Key(sha256.New, a.secret, nil, epochInfo, 8)
+	k, err := hkdf.Key(sha256.New, a.secret.Reveal(), nil, epochInfo, 8)
 	if err != nil {
 		return nil // 8 bytes is far below the limit of HKDF-SHA256: unreachable
 	}
@@ -79,7 +82,7 @@ func (a *Authority) Epoch() []byte {
 func (a *Authority) rootKey(tenant uuid.UUID) (*ecdsa.PrivateKey, error) {
 	for ctr := 0; ctr < 256; ctr++ {
 		info := rootInfo + string(tenant[:]) + string([]byte{byte(ctr)})
-		scalar, err := hkdf.Key(sha256.New, a.secret, nil, info, 32)
+		scalar, err := hkdf.Key(sha256.New, a.secret.Reveal(), nil, info, 32)
 		if err != nil {
 			return nil, err
 		}
@@ -159,8 +162,10 @@ func (a *Authority) IssueRoot(tenant uuid.UUID, now time.Time) (Root, error) {
 // Intermediate is a short-lived signing certificate and the key made for it. The key is the caller's to seal for one node and drop:
 // it is generated per issue and never stored.
 type Intermediate struct {
-	DER       []byte
-	Key       *ecdsa.PrivateKey
+	DER []byte
+	// Key is never encoded: the fields of an ecdsa.PrivateKey are exported, so slog's JSON handler, or any json.Marshal
+	// of this value, would write the private scalar out. fmt prints the field as an address.
+	Key       *ecdsa.PrivateKey `json:"-"`
 	NotBefore time.Time
 	NotAfter  time.Time
 }

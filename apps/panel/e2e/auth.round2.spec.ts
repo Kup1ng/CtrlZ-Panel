@@ -87,7 +87,6 @@ for (const {lang, dir} of LANGS) {
 
   test.describe(`login while /auth/config loads, ${lang} (${dir})`, () => {
     test.use({viewport: {width: 1280, height: 800}});
-    const T = (path: string) => text(lang, path);
 
     // wp8-r2-3: the form is usable at once (10.1), so on a slow link the visitor types before the answer comes.
     // The answer must not rebuild the form: the password would be gone and the focus with it.
@@ -113,7 +112,8 @@ for (const {lang, dir} of LANGS) {
         release();
         if (sms) await expect(page.getByRole("tablist")).toBeVisible();
         else {
-          await expect(page.getByText(T("login.smsDown"))).toBeVisible();
+          // The answer has come: the loading status of the tab bar is gone.
+          await expect(page.locator('[role="status"][aria-busy="true"]')).toHaveCount(0);
           // The list is kept in the page for the panel's label, and not shown.
           await expect(page.getByRole("tablist")).toHaveCount(0);
         }

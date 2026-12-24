@@ -3,6 +3,9 @@
 import {
   useActivateTenant,
   useAddIpRange,
+  useCancelUserPhoneChange,
+  useChangeUserPhone,
+  tenantQueryOptions,
   useDeleteTenant,
   useHoldEndpoint,
   useLogoutUser,
@@ -15,11 +18,13 @@ import {
   type TenantView,
 } from "@ctrlz/api-client/admin/hooks/tenants.ts";
 import {useAdminClockOffset} from "@ctrlz/api-client/admin/clockSkew.ts";
+import {useAdminSession} from "@ctrlz/api-client/admin/session.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Button, Checkbox, Description, Input, Label, Radio, RadioGroup, TextField} from "@heroui/react";
+import {Alert, Button, Checkbox, Description, Input, Label, Radio, RadioGroup, TextField} from "@heroui/react";
+import {useQuery} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
@@ -30,7 +35,7 @@ import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {ADMIN_FIELD_ERRORS} from "../shared/useAdminForm.ts";
 import {ReasonAction} from "../shared/ReasonAction.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
-import {parseRange, phoneMatches, recentPresses} from "./tenantParts.ts";
+import {parseRange, phoneMatches, recentPresses, resetWithoutSms, undeleteHolds, undeleteNeedsActivation} from "./tenantParts.ts";
 
 // p7-admin-ops 5.2 to 5.7. Every action on one user, each a dialog with a reason and a note (`ReasonAction`) that says what the act does and what it leaves, then the
 // fresh code (and the step-up token for the two routes that ask it every time, D88). The page holds ONE `Ask`, so only one of these is mounted at a time, and a dialog
@@ -41,6 +46,8 @@ export type Ask =
   | {kind: "activate"}
   | {kind: "reset"}
   | {kind: "reissue"}
+  | {kind: "changePhone"}
+  | {kind: "cancelPhone"}
   | {kind: "logout"}
   | {kind: "delete"}
   | {kind: "undelete"}
@@ -64,6 +71,10 @@ export function TenantDialogs({view, ask, onClose, onSecret}: {view: TenantView;
       return <ReissueDialog view={view} onClose={onClose} onSecret={onSecret} />;
     case "logout":
       return <LogoutDialog view={view} onClose={onClose} />;
+    case "changePhone":
+      return <ChangePhoneDialog view={view} onClose={onClose} />;
+    case "cancelPhone":
+      return <CancelPhoneDialog view={view} onClose={onClose} />;
     case "delete":
       return <DeleteDialog view={view} onClose={onClose} />;
     case "undelete":
@@ -132,8 +143,13 @@ function ResetDialog({view, onClose, onSecret}: P & {onSecret: (secret: Secret) 
   const t = useTranslations("p7");
   const reset = useResetUser(view.tenant_id, view.user_id);
   const [kind, setKind] = useState<(typeof RESET_KINDS)[number]>("password");
+  const {me} = useAdminSession();
+  // The dialog's own opening time: only an expiry hours old or ahead is judged by it, and the server judges again.
+  const [openedAt] = useState(() => Date.now());
+  const deadEnd = me !== undefined && !me.sms_available ? resetWithoutSms(kind, view.security, openedAt) : null;
   return (
     <ReasonAction
+      blocked={deadEnd !== null}
       onClose={onClose}
       status="warning"
       icon={<Icon name="key" className="size-5" />}
@@ -162,6 +178,14 @@ function ResetDialog({view, onClose, onSecret}: P & {onSecret: (secret: Secret) 
           </Radio>
         ))}
       </RadioGroup>
+      {deadEnd ? (
+        <Alert status="warning" data-testid="reset-no-sms">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{t(`tenant.reset.noSms.${deadEnd}`)}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       <p className="text-muted text-xs">{t("tenant.reset.limits")}</p>
     </ReasonAction>
   );
@@ -188,6 +212,78 @@ function ReissueDialog({view, onClose, onSecret}: P & {onSecret: (secret: Secret
     >
       <p className="text-sm">{t("tenant.reissue.text")}</p>
     </ActionDialog>
+  );
+}
+
+// p7-admin-ops 5.12. The number is typed once and shown back masked: the API judges it, and a number another account holds reads as "cannot
+// be used" with nothing about whose it is. The dialog says what protects the person, so the admin can tell the caller what to expect.
+function ChangePhoneDialog({view, onClose}: P) {
+  const t = useTranslations("p7");
+  const fieldText = useFieldErrorText(ADMIN_FIELD_ERRORS);
+  const change = useChangeUserPhone(view.tenant_id, view.user_id);
+  const [phone, setPhone] = useState("");
+  const [failure, setFailure] = useState<unknown>(null);
+  return (
+    <ReasonAction
+      onClose={onClose}
+      status="warning"
+      icon={<Icon name="edit" className="size-5" />}
+      title={t("tenant.changePhone.title")}
+      confirmLabel={t("tenant.changePhone.confirm")}
+      testId="change-phone-confirm"
+      blocked={phone.trim() === ""}
+      run={async (value) => {
+        setFailure(null);
+        try {
+          await change.mutateAsync({...value, phone: phone.trim()});
+        } catch (error) {
+          setFailure(error);
+          throw error;
+        }
+      }}
+    >
+      <p className="text-sm">{t("tenant.changePhone.text")}</p>
+      <p className="text-muted text-xs">{t("tenant.changePhone.totp")}</p>
+      <TextField
+        variant="secondary"
+        fullWidth
+        name="phone"
+        value={phone}
+        onChange={(value) => {
+          setFailure(null);
+          setPhone(stripInvisible(value));
+        }}
+      >
+        <Label>{t("tenant.changePhone.phone")}</Label>
+        <Input dir="ltr" inputMode="tel" autoComplete="off" className="text-start" data-testid="change-phone-number" />
+        <Description>{t("tenant.changePhone.phoneHint")}</Description>
+      </TextField>
+      {hasCode(failure, "validation_failed") ? (
+        <ul role="alert" className="list-disc ps-5 text-sm text-(--danger-text)" data-testid="change-phone-fields">
+          {(failure.fields ?? []).map((f) => (
+            <li key={`${f.name}:${f.code}`}>{fieldText(f.code, f.name)}</li>
+          ))}
+        </ul>
+      ) : null}
+    </ReasonAction>
+  );
+}
+
+function CancelPhoneDialog({view, onClose}: P) {
+  const t = useTranslations("p7");
+  const cancel = useCancelUserPhoneChange(view.tenant_id, view.user_id);
+  return (
+    <ReasonAction
+      onClose={onClose}
+      status="accent"
+      icon={<Icon name="close" className="size-5" />}
+      title={t("tenant.cancelPhone.title")}
+      confirmLabel={t("tenant.cancelPhone.confirm")}
+      testId="cancel-phone-confirm"
+      run={(value) => cancel.mutateAsync(value)}
+    >
+      <p className="text-sm">{t("tenant.cancelPhone.text")}</p>
+    </ReasonAction>
   );
 }
 
@@ -221,6 +317,10 @@ function LogoutDialog({view, onClose}: P) {
 function DeleteDialog({view, onClose}: P) {
   const t = useTranslations("p7");
   const del = useDeleteTenant(view.tenant_id);
+  const format = useAppFormat();
+  // The last day of the undo, counted by the server and asked again at every opening: the page behind the dialog may be hours old (5.11).
+  const latest = useQuery({...tenantQueryOptions(view.tenant_id), refetchOnMount: "always"});
+  const date = format.dateTime((latest.data ?? view).delete_undo_until);
   const [typed, setTyped] = useState("");
   const [keep, setKeep] = useState(false);
   return (
@@ -242,7 +342,7 @@ function DeleteDialog({view, onClose}: P) {
           <li key={k}>{t(`tenant.delete.ends.${k}`)}</li>
         ))}
       </ul>
-      <p className="text-sm">{t("tenant.delete.undo")}</p>
+      <p className="text-sm">{t("tenant.delete.undo", {date})}</p>
       <TextField variant="secondary" fullWidth name="phone" value={typed} onChange={(value) => setTyped(stripInvisible(value))}>
         <Label>{t("tenant.delete.phone", {phone: view.phone_e164})}</Label>
         <Input dir="ltr" inputMode="tel" autoComplete="off" className="text-start" data-testid="delete-phone" />
@@ -263,6 +363,8 @@ function DeleteDialog({view, onClose}: P) {
 function UndeleteDialog({view, onClose}: P) {
   const t = useTranslations("p7");
   const undelete = useUndeleteTenant(view.tenant_id);
+  const format = useAppFormat();
+  const until = view.erasure?.undo_until;
   return (
     <ReasonAction
       onClose={onClose}
@@ -273,7 +375,14 @@ function UndeleteDialog({view, onClose}: P) {
       testId="undelete-confirm"
       run={(value) => undelete.mutateAsync(value)}
     >
-      <p className="text-sm">{t("tenant.undelete.text")}</p>
+      {/* A user's own deletion can be taken back too, so the admin is told whose it was before confirming. */}
+      {view.erasure ? <p className="text-sm">{t(view.erasure.requested_by === "user" ? "tenant.undelete.byUser" : "tenant.undelete.byAdmin")}</p> : null}
+      {/* An account that was suspended when it was ended comes back suspended, so the dialog must not promise an active one (ACCOUNT-S4-1). */}
+      <p className="text-sm">{t(view.erasure?.returns_suspended ? "tenant.undelete.textSuspended" : "tenant.undelete.text")}</p>
+      {view.erasure?.claim_suspensions_ended ? <p className="text-sm">{t("tenant.undelete.claims")}</p> : null}
+      {undeleteHolds(view) ? <p className="text-sm">{t("tenant.undelete.hold")}</p> : null}
+      {undeleteNeedsActivation(view) ? <p className="text-sm">{t("tenant.undelete.activateFirst")}</p> : null}
+      {until ? <p className="text-muted text-xs">{t("tenant.undelete.until", {date: format.dateTime(until)})}</p> : null}
     </ReasonAction>
   );
 }

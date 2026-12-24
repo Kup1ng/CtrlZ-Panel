@@ -114,7 +114,7 @@ func (i dnsrootImporter) Import(ctx context.Context, files fs.FS, m *Manifest, o
 		if origin != OriginOnline {
 			return Result{}, err
 		}
-		return Failed(CodeImportFailed), nil
+		return Failed(PublishCode(err)), nil
 	case errors.Is(err, ErrPublishRefused):
 		// A verdict on the content (files a node may not fetch, the freshness rule). A store or a disk that fails is the engine's own error.
 		return Failed(CodeImportFailed), nil

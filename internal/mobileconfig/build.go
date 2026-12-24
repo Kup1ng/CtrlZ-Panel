@@ -17,6 +17,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -25,6 +26,8 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Shared/appleprofile"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // ErrDisabled is returned in private CA mode when the panel has chosen not to
@@ -84,8 +87,9 @@ func (s StaticTrust) RootDER() []byte { return s.DER }
 type Resolver struct {
 	// Host is <resolver_id>.dns.<zone> or <resolver_id>-<client>.dns.<zone>.
 	Host string
-	// DoHURL is https://<Host>/<doh_token>. It is a secret; used for DoH only.
-	DoHURL string
+	// DoHURL is https://<Host>/<doh_token>. It is a secret; used for DoH only. A secret.String, so printing the Resolver or an Input
+	// that holds it shows no token.
+	DoHURL secret.String
 	// Primary and Fallback are the two dns_advertised_ip values, in that order
 	// (SC 8a.8).
 	Primary, Fallback netip.Addr
@@ -106,11 +110,18 @@ type Input struct {
 
 // Result is a finished profile.
 type Result struct {
+	// Data is the file a device installs. In a DoH profile it holds the DoH URL, so a Result formats and logs as one fixed word.
 	Data []byte
 	// FileName is ASCII, for Content-Disposition.
 	FileName string
 	Warnings []Warning
 }
+
+// Format keeps the profile's bytes out of every verb: %s of them is the file, with the DoH token in it.
+func (Result) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("mobileconfig.Result{redacted}")) }
+
+// LogValue is Format for slog, whose JSON handler marshals a struct and does not format it.
+func (Result) LogValue() slog.Value { return slog.StringValue("mobileconfig.Result{redacted}") }
 
 const (
 	maxNameRunes = 64
@@ -204,7 +215,7 @@ func writeDNS(p *plist, id appleprofile.Identity, params appleprofile.Params, r 
 	p.strs([]string{r.Primary.String(), r.Fallback.String()})
 	if doh {
 		p.key("ServerURL")
-		p.str(r.DoHURL)
+		p.str(r.DoHURL.Reveal())
 	} else {
 		p.key("ServerName")
 		p.str(r.Host)
@@ -335,7 +346,7 @@ func checkResolver(params appleprofile.Params, r Resolver) error {
 		return err
 	}
 	if params.Protocol == appleprofile.ProtocolDoH {
-		if err := checkDoHURL(r.Host, r.DoHURL); err != nil {
+		if err := checkDoHURL(r.Host, r.DoHURL.Reveal()); err != nil {
 			return err
 		}
 	}

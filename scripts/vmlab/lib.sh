@@ -9,6 +9,9 @@ LAB4_NET=10.77.0.0/24
 LAB6_NET=fd77:7a62:1::/64
 GW4=10.77.0.1
 GW6=fd77:7a62:1::1
+# The sources of the L13 case (SC 8a.11) are aliases of the client in a public-class range: a claim link refuses a private
+# source (netclass.IsPublic), so a resolver in LAB4_NET can never be linked. Only the lab's bridge ever carries them.
+L13_NET=11.77.0.0/24
 BRIDGE=vmlab0
 ROLES="panel node1 node2 client"
 declare -gA IP4=([panel]=10.77.0.10 [node1]=10.77.0.11 [node2]=10.77.0.12 [client]=10.77.0.20)
@@ -23,6 +26,9 @@ declare -gA PROXY_IP=([node1]=10.77.0.211 [node2]=10.77.0.212)
 ZONE=dns.lab.test
 PANEL_HOST=panel.lab.test
 ADMIN_HOST=admin.lab.test
+# The claim link host the install derives from PANEL_HOST (D82): verify. and the panel host without its "panel" label. It is written out,
+# and not derived here, so the lab says on its own what the install must have produced.
+CLAIM_HOST=verify.lab.test
 ADMIN_USER=labadmin
 # The probe name: the nodes answer ns1.<zone> by its form alone (shared contract 8a.11 L13), so no tenant is needed. Its A is
 # the DNS_IP of the node in slot 1, which is the first node enrolled.
@@ -124,14 +130,16 @@ totp_code() { # BASE32SECRET
 # ---- the admin API -----------------------------------------------------------------------------------------------------
 # api METHOD PATH [JSON]: one request to the admin host through its Caddy, with the cookie jar of the lab. The body is read from
 # standard input of curl (never an argument), the answer body goes to stdout and its status code to $API_CODE through a file,
-# because a command substitution would lose a variable. A caller that wants a failure on a non-2xx uses api_ok.
+# because a command substitution would lose a variable. A caller that wants a failure on a non-2xx uses api_ok. A step that
+# acts as a customer sets API_HOST and API_JAR for its calls, so the admin's session is left as it was.
 API_EXTRA=()
 api() {
   local code
   local m=$1 p=$2 body=${3-}
-  code=$(printf '%s' "$body" | curl -sS -k --max-time 60 --resolve "$ADMIN_HOST:443:${IP4[panel]}" \
-    -b "$WORK/jar" -c "$WORK/jar" -X "$m" -H 'Content-Type: application/json' -H "Origin: https://$ADMIN_HOST" \
-    "${API_EXTRA[@]}" --data-binary @- -o "$WORK/api.body" -w '%{http_code}' "https://$ADMIN_HOST/api/v1$p") || code=000
+  local host=${API_HOST:-$ADMIN_HOST} jar=${API_JAR:-$WORK/jar}
+  code=$(printf '%s' "$body" | curl -sS -k --max-time 60 --resolve "$host:443:${IP4[panel]}" \
+    -b "$jar" -c "$jar" -X "$m" -H 'Content-Type: application/json' -H "Origin: https://$host" \
+    "${API_EXTRA[@]}" --data-binary @- -o "$WORK/api.body" -w '%{http_code}' "https://$host/api/v1$p") || code=000
   printf '%s' "$code" >"$WORK/api.code"
   cat "$WORK/api.body"
 }

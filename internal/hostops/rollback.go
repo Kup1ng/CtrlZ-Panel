@@ -303,7 +303,13 @@ func (r *upgradeRun) noteWay(prev KeptRelease, word string) {
 // bring the failed release's data services up again (the very thing that may be broken) and leave the panel down on its failure, while
 // prev's own migrate decides from the schema alone whether the database is one it can run on (C3-R1-1, C3-SEC-1). A rollback that is
 // finished after a kill runs the same steps again; each of them can be repeated.
-func doRollback(ctx context.Context, env UpgradeEnv, cur, prev KeptRelease, leadMigrate, verified bool) error {
+//
+// st is the run this rollback belongs to. When it says the ClickHouse part of the migrate of the release being left may have begun and did
+// not end, that part may have stopped between the DROP and the CREATE of a view (p5-analytics 3.5), and no older release makes that view again, so its hub would
+// insert with a rollup missing. `migrate-analytics` of the failed release is run once more, alone: after prev's `migrate`, which has left
+// ClickHouse up, and before prev's apps start, so that nothing inserts beside it. A retry that ran well is written on st, so that a later
+// restore does not tell of views that are there (J46-host2-1).
+func doRollback(ctx context.Context, env UpgradeEnv, cur, prev KeptRelease, st *UpgradeState, leadMigrate, verified bool) error {
 	// verified says judgeWay hashed prev a moment ago in this run; a rollback finished after a kill has not, and does it here.
 	if !verified {
 		if err := env.Tree.VerifyKept(prev); err != nil {
@@ -334,13 +340,41 @@ func doRollback(ctx context.Context, env UpgradeEnv, cur, prev KeptRelease, lead
 	if err := trust.UpdateVersions(env.Tree.Trust, func(v *trust.Versions) { v.Panel = prev.Name }); err != nil {
 		return &stepError{word: "host_failed", err: err}
 	}
-	if err := bringUpStack(ctx, env.Script, prev, false, nil, nil); err != nil {
+	var done func(verb string, err error)
+	if st.migrateCut() {
+		done = func(verb string, err error) {
+			if verb == "migrate" && err == nil && env.finishAnalytics(ctx, cur) {
+				st.AnalyticsFinished = true
+				_ = env.State.Write(st)
+			}
+		}
+	}
+	if err := bringUpStack(ctx, env.Script, prev, false, nil, done); err != nil {
 		return err
 	}
 	if err := checkServicesOf(ctx, env, prev); err != nil {
 		return &stepError{word: "unhealthy", err: err}
 	}
 	return nil
+}
+
+// analyticsWait bounds the retry of finishAnalytics: the verb itself waits ten minutes for a server, and the panel is down meanwhile.
+// The end of the bound is a TERM to host-upgrade.sh, which removes the migration's container before it returns (hostexec.termVerb), so
+// nothing still changes the views when the apps of the older release start.
+const analyticsWait = 3 * time.Minute
+
+// finishAnalytics runs the ClickHouse migrations of cur once, best effort: the panel going back is worth more than its statistics, so a
+// failure is told, with what it costs, and the rollback goes on. A cancel of the rollback itself is not told: the run is finished later.
+// The answer says the migrations ran to their end.
+func (e UpgradeEnv) finishAnalytics(ctx context.Context, cur KeptRelease) bool {
+	bounded, cancel := context.WithTimeout(ctx, analyticsWait)
+	defer cancel()
+	err := e.Script.Do(bounded, "migrate-analytics", cur.Dir)
+	if err != nil && ctx.Err() == nil {
+		e.say("rollback: the ClickHouse migration of release %s did not finish: statistics views may be missing, and the queries answered until then are left out of those statistics", cur.Name)
+		e.say("  run an upgrade to %s or a newer release to its end", cur.Name)
+	}
+	return err == nil
 }
 
 // automaticRollback is step 7 of a failed upgrade. It ends the run with 7 when the previous release is back and healthy, 8 when the way is
@@ -399,7 +433,7 @@ func (r *upgradeRun) closedAfterMigrate(ctx context.Context, prev KeptRelease) i
 func (r *upgradeRun) rollBack(ctx context.Context, prev KeptRelease, verified bool) int {
 	env := r.env
 	env.say("rollback: release %s", prev.Name)
-	if err := doRollback(ctx, env, r.target, prev, r.st.Migrated, verified); err != nil {
+	if err := doRollback(ctx, env, r.target, prev, r.st, r.st.Migrated, verified); err != nil {
 		if ctx.Err() != nil {
 			return r.interrupted("rollback")
 		}
@@ -625,6 +659,10 @@ func Rollback(ctx context.Context, _ RollbackConfig, env UpgradeEnv) int {
 		// The T of a restore line, should the leading migrate close the way back after all; and whether that migrate runs at all, which a
 		// rerun after a kill must decide the same way.
 		SwitchedAt: switched, NoLeadMigrate: noLeadMigrate,
+		// Carried from the upgrade for the same reason: that its migrate did not end, so the schema may be half changed, and whether its
+		// ClickHouse half may have begun, which this rollback, or the rerun that ends it, finishes.
+		MigrateStarted:   ranUp && prevState.MigrateStarted && !prevState.Migrated && !prevState.AnalyticsFinished,
+		AnalyticsStarted: ranUp && prevState.migrateCut(),
 		// When the release this rollback goes back to had gone in use: the upgrade that put cur in use came from it and recorded the time. A
 		// second rollback from there counts its restore line from that time, not from the switch of the release just left.
 		ToSince: prevState.sinceOfPrevious(cur.Name, prev.Name),
@@ -669,7 +707,7 @@ func (r *upgradeRun) resumeAny(ctx context.Context, st *UpgradeState) int {
 // began with: an open upgrade that had not migrated never gets the failed release's migrate from a rollback (C3-SEC-R2-1).
 func (r *upgradeRun) finishRollbackCommand(ctx context.Context, leaving, prev KeptRelease, verified bool) int {
 	env := r.env
-	if err := doRollback(ctx, env, leaving, prev, !r.st.NoLeadMigrate, verified); err != nil {
+	if err := doRollback(ctx, env, leaving, prev, r.st, !r.st.NoLeadMigrate, verified); err != nil {
 		if ctx.Err() != nil {
 			return r.interrupted("rollback")
 		}

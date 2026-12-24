@@ -1,10 +1,12 @@
 "use client";
 
 import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {meQueryOptions} from "@ctrlz/api-client/hooks/me.ts";
 import {leaveDeletedAccount, type Me} from "@ctrlz/api-client/session.ts";
+import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, Description, Label, Radio, RadioGroup} from "@heroui/react";
-import {useQueryClient} from "@tanstack/react-query";
+import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {useLocale, useTranslations} from "next-intl";
 import {useRef, useState} from "react";
 
@@ -26,6 +28,10 @@ import {deleteNeeds} from "./dataModel.ts";
 // as well: `useRecoverable` opens the reauth dialog and repeats it once. A wrong number, password or code is the one `invalid_credentials`,
 // which the server does not split, so the form does not either. `account_held` (an administrator's hold) tells the person to contact
 // support. When the call answers, the server has ended every session and cleared the cookie, so the page leaves for the login page.
+//
+// The dialog names the day until which an administrator can bring the account back (P7 5.11). The server counts it, since a device clock a month
+// off would promise a day that is not true, and it is asked again when the dialog opens, because the page behind it may be hours old. The
+// deletion runs a moment after that read, so the real end is never earlier than the one shown.
 
 type Choice = "delete" | "keep";
 
@@ -38,6 +44,9 @@ export function DeleteAccountDialog({me, onClose}: {me: Me; onClose: () => void}
   const recover = useRecoverable();
   const online = useOnlineStatus();
   const needs = deleteNeeds(me);
+  const format = useAppFormat();
+  const latest = useQuery({...meQueryOptions(), refetchOnMount: "always"});
+  const date = format.dateTime((latest.data ?? me).tenant.delete_undo_until);
   const form = useApiForm({focus: "phone"});
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
@@ -115,7 +124,7 @@ export function DeleteAccountDialog({me, onClose}: {me: Me; onClose: () => void}
           <span aria-hidden="true" className="bg-danger-soft text-danger-soft-foreground grid size-10 shrink-0 place-items-center rounded-full">
             <Icon name="warning" className="size-5" />
           </span>
-          <p className="text-sm">{t("delete.text")}</p>
+          <p className="text-sm">{t("delete.text", {date})}</p>
         </div>
         <PhoneField
           label={t("delete.phoneLabel")}
@@ -148,7 +157,7 @@ export function DeleteAccountDialog({me, onClose}: {me: Me; onClose: () => void}
               </Radio.Control>
               <Radio.Content>
                 <Label>{t(`delete.choice.${key}.title`)}</Label>
-                <Description>{t(`delete.choice.${key}.text`)}</Description>
+                <Description>{t(`delete.choice.${key}.text`, {date})}</Description>
               </Radio.Content>
             </Radio>
           ))}

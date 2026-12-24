@@ -83,7 +83,8 @@ func TestTemplateSet(t *testing.T) {
 			t.Errorf("%s: %d %v", k, n, ok)
 		}
 	}
-	for _, k := range []string{"account_exists", "notice_passkey", "notice_recovery", "notice_admin_reset", "notice_admin_delete"} {
+	for _, k := range []string{"account_exists", "notice_passkey", "notice_recovery", "notice_credential", "notice_admin_reset", "notice_admin_delete",
+		"notice_phone_change"} {
 		if n, ok := sms.PlaceholderCount(k); !ok || n != 0 {
 			t.Errorf("%s: %d %v", k, n, ok)
 		}
@@ -94,8 +95,8 @@ func TestTemplateSet(t *testing.T) {
 	if sms.ValidTemplate("welcome") {
 		t.Error("an unknown key is valid")
 	}
-	if len(sms.Templates()) != 8 {
-		t.Error("eight templates")
+	if len(sms.Templates()) != 10 {
+		t.Error("ten templates")
 	}
 }
 
@@ -109,8 +110,10 @@ var seededBodies = map[string][2]string{
 	"account_exists":      {"برای این شماره قبلا حساب Ctrl Z ساخته شده است. از صفحه ورود یا فراموشی رمز استفاده کنید.", "This number already has a Ctrl Z account. Use the login or forgot password page."},
 	"notice_passkey":      {"Passkey تازه ثبت شد. شما نبودید؟ رمز Ctrl Z را بازیابی کنید.", "Ctrl Z: a passkey was added to your account. If this was not you, use the forgot password page."},
 	"notice_recovery":     {"کدهای بازیابی Ctrl Z عوض شد. شما نبودید؟ کدها و رمز را عوض کنید.", "Ctrl Z: your recovery codes were replaced. If this was not you, make new codes and change your password."},
-	"notice_admin_reset":  {"ورود حساب Ctrl Z بازنشانی شد. شما نبودید؟ با ما تماس بگیرید", "Ctrl Z: support reset your account sign-in. If this was not you, contact support."},
+	"notice_admin_reset":  {"پشتیبانی در حساب Ctrl Z تغییری داد. نبودید؟ با ما تماس بگیرید", "Ctrl Z: support made a change to your account. If this was not you, contact support."},
 	"notice_admin_delete": {"حذف حساب Ctrl Z شما آغاز شد. شما نبودید؟ با ما تماس بگیرید", "Ctrl Z: support began deleting your account. If this was not you, contact support right away."},
+	"notice_phone_change": {"درخواست تغییر شماره Ctrl Z ثبت شد. شما نبودید؟ در پنل لغو کنید.", "Ctrl Z: a change of your number was requested. Not you? Cancel it in the panel."},
+	"notice_credential":   {"رمز یا Authenticator حساب Ctrl Z عوض شد. نبودید؟ بازیابی کنید.", "Ctrl Z: your password or authenticator changed. Not you? Use forgot password."},
 }
 
 func TestCheckBody(t *testing.T) {
@@ -556,16 +559,42 @@ func TestRouterLocalProblems(t *testing.T) {
 	}
 }
 
-func TestRouterLocaleFallback(t *testing.T) {
+// TestRouterSendsPersianWhateverTheReaderAsked is D167 item 16 (p1-auth 9.9): a request made in English goes out with the Persian
+// mapping even where an English one exists, and a gateway that has only the English one has no template for it. Catches: a lookup by
+// the request's own locale, a fallback to the other language, and the request's locale written into the message.
+func TestRouterSendsPersianWhateverTheReaderAsked(t *testing.T) {
 	r := newRig(t)
+	r.src.mu.Lock()
+	for _, g := range []sms.Gateway{r.priGW, r.fbGW} {
+		r.src.snap.Templates[sms.TemplateRef{Gateway: g.ID, Key: "otp", Locale: "en"}] = sms.ProviderTemplate{ID: "200", ParamNames: []string{"CODE"}}
+	}
+	r.src.mu.Unlock()
+	r.router.Invalidate()
 	en := req
-	en.Locale = "en" // only fa is mapped
+	en.Locale = "en"
 	out, err := r.router.Send(context.Background(), en)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := out.Accepted(); !ok {
-		t.Fatalf("a locale with no mapping did not fall back to the other: %+v", out)
+	if _, ok := out.Accepted(); !ok || r.pri.lastTpl.ID != "100" || r.pri.last.Locale != sms.SendLocale {
+		t.Fatalf("an English reader was not sent the Persian message: %+v, template %q, locale %q", out, r.pri.lastTpl.ID, r.pri.last.Locale)
+	}
+
+	// Only the English mapping is no mapping at all.
+	r = newRig(t)
+	r.src.mu.Lock()
+	for _, g := range []sms.Gateway{r.priGW, r.fbGW} {
+		delete(r.src.snap.Templates, sms.TemplateRef{Gateway: g.ID, Key: "otp", Locale: "fa"})
+		r.src.snap.Templates[sms.TemplateRef{Gateway: g.ID, Key: "otp", Locale: "en"}] = sms.ProviderTemplate{ID: "200", ParamNames: []string{"CODE"}}
+	}
+	r.src.mu.Unlock()
+	r.router.Invalidate()
+	out, err = r.router.Send(context.Background(), en)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := out.Accepted(); ok || len(out.Attempts) != 2 || out.Attempts[0].Err.Code != "no_template" || r.pri.calls+r.fb.calls != 0 {
+		t.Fatalf("an English mapping was used: %+v", out)
 	}
 }
 
@@ -1175,8 +1204,36 @@ func effectiveBodies(t *testing.T) map[string]string {
 	for k, v := range admin {
 		eff[k] = v
 	}
-	if len(eff) != 16 {
-		t.Fatalf("a migrated database holds %d templates, spec 9.4 lists 16", len(eff))
+	// 0212 (D167 item 6): the notice of an administrator's change of a number, in both locales.
+	phoneChange := seedRows(t, "0212_p8_admin_phone_change.sql")
+	if len(phoneChange) != 2 {
+		t.Fatalf("0212 seeds %d templates, spec 9.4 lists the two of the notice of a change of number", len(phoneChange))
+	}
+	for k, v := range phoneChange {
+		eff[k] = v
+	}
+	// 0213 (D167 item 7): the one notice of a changed password or authenticator, in both locales.
+	credential := seedRows(t, "0213_p8_credential_notices.sql")
+	if len(credential) != 2 {
+		t.Fatalf("0213 seeds %d templates, spec 9.4 lists the two of the notice of a credential", len(credential))
+	}
+	for k, v := range credential {
+		eff[k] = v
+	}
+	// 0213 (p7-admin-ops 5.11): the reset notice is shared with a deletion taken back and names no particular change any more. Each
+	// update is guarded by the text of 0139, so a guard that matches nothing is dead.
+	shared := bodyUpdates(t, "0213_p8_credential_notices.sql")
+	if len(shared) != 2 {
+		t.Fatalf("0213 updates %d bodies, the shared notice has two", len(shared))
+	}
+	for k, u := range shared {
+		if admin[k] != u[1] {
+			t.Errorf("0213 guards %s with a text that 0139 does not seed, so the update matches nothing", k)
+		}
+		eff[k] = u[0]
+	}
+	if len(eff) != 20 {
+		t.Fatalf("a migrated database holds %d templates, spec 9.4 lists 20", len(eff))
 	}
 	return eff
 }
@@ -1212,7 +1269,8 @@ func TestTheSeedsAreTheMigrationsBodies(t *testing.T) {
 func TestOTPBodiesFitOnePart(t *testing.T) {
 	code := secret.New(strings.Repeat("7", otp.CodeLength))
 	eff := effectiveBodies(t)
-	for _, key := range []string{"otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery", "notice_admin_reset", "notice_admin_delete"} {
+	for _, key := range []string{"otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery", "notice_credential", "notice_admin_reset",
+		"notice_admin_delete", "notice_phone_change"} {
 		// Both the table of spec 9.4 and the bodies a migrated database holds.
 		for src, bodies := range map[string][2]string{
 			"spec 9.4":   {seededBodies[key][0], seededBodies[key][1]},

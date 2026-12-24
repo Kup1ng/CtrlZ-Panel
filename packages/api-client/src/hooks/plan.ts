@@ -11,7 +11,7 @@ import {shouldRetry} from "../queryDefaults.ts";
 export type AccountPlan = components["schemas"]["AccountPlan"];
 export type PlanLimit = components["schemas"]["PlanLimit"];
 
-/** The fixed order of the section (7.4): the eleven keys of `Limits`, as the API sends them. */
+/** The fixed order of the section (7.4): the twelve keys of `Limits`, as the API sends them. */
 export const accountPlanKeys = {all: ["account", "plan"] as const};
 
 export const accountPlanQueryOptions = () =>

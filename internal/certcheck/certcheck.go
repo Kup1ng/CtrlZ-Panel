@@ -353,16 +353,26 @@ type Row struct {
 	ChainPEM string
 	// Revoked is set for a row named in certificate_revocations (p6-ops 5.4); such a row is picked only when no other is.
 	Revoked bool
+	// Preferred marks the uploaded row the owner chose to serve (p6-ops 5.11 item 3).
+	Preferred bool
 }
+
+// ChoiceEnds is how long before its end the owner's choice gives way to a passing row that ends later. Without it a host would serve the chosen
+// certificate to its last second, and then an expired one until the next run of the apply step.
+const ChoiceEnds = 72 * time.Hour
 
 // Choose picks the row in force for names (4.3): of the active rows that pass Check and cover names, whatever their
 // source, the one whose leaf ends last, ties by the newest id (uuidv7, so the larger bytes). With none, ok is false and
 // the zone is in private-CA mode, so devices that installed the zone CA keep working after a public certificate ended.
 //
+// A Preferred row that passes and is not revoked wins over every other, so a renewal never replaces what the owner chose (5.11
+// item 3), until ChoiceEnds before its end, when a row that ends later takes over. A mark on a row that does not pass is ignored: a wrong
+// or dead choice never leaves a host without a certificate while another one passes.
+//
 // kind and scope say what a row must cover. They are the same as Check's, so a row whose names changed under it in the
 // database is refused here exactly as the upload would have refused it.
 func Choose(rows []Row, kind Kind, scope Scope, now time.Time, o Options) (Row, Result, bool) {
-	var best, bestRevoked *candidate
+	var best, bestRevoked, chosen *candidate
 	if o.Roots == nil {
 		o.Roots = EmbeddedRoots()
 	}
@@ -378,9 +388,16 @@ func Choose(rows []Row, kind Kind, scope Scope, now time.Time, o Options) (Row, 
 		c := &candidate{row: r, res: res}
 		if r.Revoked {
 			bestRevoked = better(bestRevoked, c)
-		} else {
-			best = better(best, c)
+			continue
 		}
+		best = better(best, c)
+		if r.Preferred {
+			chosen = better(chosen, c)
+		}
+	}
+	// best holds chosen too, so it is never nil here when chosen is not.
+	if chosen != nil && (now.Before(chosen.res.NotAfter.Add(-ChoiceEnds)) || !best.res.NotAfter.After(chosen.res.NotAfter)) {
+		best = chosen
 	}
 	if best == nil {
 		best = bestRevoked

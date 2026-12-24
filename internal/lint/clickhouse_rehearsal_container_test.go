@@ -12,6 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // Check 7 on a machine with no panel (J4, 9.13 item 20) on the real image: the set of a backup is staged into a ClickHouse that has no migrations and only
@@ -38,7 +39,7 @@ func TestCHRehearsalCheckOnAClickHouseOfItsOwn(t *testing.T) {
 	// Lab A is the live server that the backup was made on.
 	nameA, pwA := mk(true)
 	addr := lab.nativeAddr(nameA)
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pwA["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pwA["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	if _, err := migrate.UpAnalytics(ctx, mdb); err != nil {
 		t.Fatalf("migrations: %v", err)

@@ -429,9 +429,24 @@ const (
 	backupHarnessGuard = `[ "${CTRLZ_CI:-}" = 1 ] || fail "only on a CI runner`
 )
 
+// backupLab is the lab of a whole release (p6-ops 11.6). Its upgrade step runs `backup init`, which needs recipients, so the lab makes a
+// key pair of its own on its client machine, a virtual machine of the lab that plays the owner's offline machine; only recipients.txt is
+// carried to the panel. The exception is that one command line, which names the machine it runs on: the same words on another machine,
+// a second use, and any name of an identity are still refused in that file.
+//
+// The line deletes the identities in the command that makes them. Nothing in the lab decrypts with them, and a later copy of the
+// directory, or of one above it, names no identity and so could not be told apart here: there must be none to carry off.
+const (
+	backupLab       = "scripts/vmlab/steps.sh"
+	backupLabKeygen = `vm client "rm -rf $RD/bk && $RD/ctrlz-host backup keygen --out-dir $RD/bk >/dev/null && rm -f $RD/bk/identity-*.txt"`
+)
+
 func backupIdentityProblemsOf(rel, text string) string {
 	if rel == backupHarness && strings.Contains(text, backupHarnessGuard) {
 		text = strings.NewReplacer("identity-1.txt", "", "keygen --out-dir", "").Replace(text)
+	}
+	if rel == backupLab {
+		text = strings.Replace(text, backupLabKeygen, "", 1)
 	}
 	return backupIdentityProblems(text)
 }
@@ -451,6 +466,30 @@ func TestTheBackupHarnessExceptionIsNarrow(t *testing.T) {
 		"the harness unguarded": backupIdentityProblemsOf(backupHarness, uses),
 		"an identity itself":    backupIdentityProblemsOf(backupHarness, guarded+"AGE-SECRET-KEY-1\n"),
 		"another identity":      backupIdentityProblemsOf(backupHarness, guarded+"identity-0.txt\n"),
+	} {
+		if got == "" {
+			t.Errorf("%s is let through", name)
+		}
+	}
+}
+
+// Mutation: the lab excused as a whole file, on any machine, or for the names of an identity.
+func TestTheBackupLabExceptionIsOneLine(t *testing.T) {
+	// The real script holds the line, or the exception is stale.
+	if got := strings.Count(backupFile(t, "scripts", "vmlab", "steps.sh"), backupLabKeygen); got != 1 {
+		t.Fatalf("%s holds the keygen line of the lab %d times, want once", backupLab, got)
+	}
+	line := "  " + backupLabKeygen + "\n"
+	if p := backupIdentityProblemsOf(backupLab, line+"vm_get client \"$RD/bk/recipients.txt\" x\n"); p != "" {
+		t.Fatalf("the lab's own key pair is refused: %s", p)
+	}
+	for name, got := range map[string]string{
+		"another script":           backupIdentityProblemsOf("scripts/vmlab/vmlab.sh", line),
+		"a second keygen":          backupIdentityProblemsOf(backupLab, line+line),
+		"the keys on the panel":    backupIdentityProblemsOf(backupLab, strings.Replace(line, "vm client", "vm panel", 1)),
+		"an identity carried over": backupIdentityProblemsOf(backupLab, line+"vm_get client \"$RD/bk/identity-1.txt\" x\n"),
+		"an identity itself":       backupIdentityProblemsOf(backupLab, line+"AGE-SECRET-KEY-1\n"),
+		"the identities kept":      backupIdentityProblemsOf(backupLab, strings.Replace(line, " && rm -f $RD/bk/identity-*.txt", "", 1)),
 	} {
 		if got == "" {
 			t.Errorf("%s is let through", name)

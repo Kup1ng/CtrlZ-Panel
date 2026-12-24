@@ -30,6 +30,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 
 	_ "time/tzdata" // the zone of a range resolves the same here as on the api, with no system zoneinfo
 )
@@ -95,7 +96,7 @@ func (Unconfigured) Query(context.Context, string, ...any) (driver.Rows, error) 
 type ConnConfig struct {
 	Addr     string // host:port of the native protocol
 	User     string
-	Password string
+	Password secret.String
 	// TLS is nil inside the Compose network, whose `backend` network has no route out.
 	TLS *tls.Config
 }
@@ -110,7 +111,7 @@ const poolConns = admission.AnalyticsProcessTurns + 4
 func Connect(c ConnConfig) (clickhouse.Conn, error) {
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{c.Addr},
-		Auth: clickhouse.Auth{Database: "default", Username: c.User, Password: c.Password},
+		Auth: clickhouse.Auth{Database: "default", Username: c.User, Password: c.Password.Reveal()},
 		TLS:  c.TLS,
 		// No setting of the connection's own: the user's profile holds the limits as constants (6.3), and a setting the
 		// connection sent would be refused for a readonly user.

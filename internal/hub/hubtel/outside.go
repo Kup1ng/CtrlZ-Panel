@@ -27,10 +27,13 @@ type outMsg struct {
 type nodeQ struct {
 	node uuid.UUID
 	q    []outMsg
+	// busy is set from the take of one of the node's messages to the end of its work. One message of a node is worked at a time (L10), so
+	// a flood from one node holds one statement and one connection of the outside pool, not one for each worker.
+	busy bool
 }
 
-// outside is L10 (5.7): a queue of OutsideQueue messages per node, worked at OutsideRate a second per node at most, on the
-// outside pool, which a flood of these messages can fill without touching any other pool.
+// outside is L10 (5.7): a queue of OutsideQueue messages per node, worked one message of a node at a time and at OutsideRate a second per
+// node at most, on the outside pool, which a flood of these messages can fill without touching any other pool.
 type outside struct {
 	t      *Telemetry
 	rate   *hublimit.Keyed // per node, before anything is queued
@@ -40,7 +43,7 @@ type outside struct {
 
 	mu     sync.Mutex
 	queues map[uuid.UUID]*nodeQ
-	order  []uuid.UUID // nodes with something queued, in the order they began
+	order  []uuid.UUID // nodes with something queued and no message being worked, in the order they became so
 	wake   wakeCh
 }
 
@@ -73,18 +76,24 @@ func (o *outside) offer(node uuid.UUID, m outMsg) {
 		o.t.dropOutsideFull.add()
 		return
 	}
-	if len(nq.q) == 0 {
+	if len(nq.q) == 0 && !nq.busy {
 		o.order = append(o.order, node)
 	}
 	nq.q = append(nq.q, m)
 	o.mu.Unlock()
+	o.signal()
+}
+
+// signal wakes one waiting worker, without waiting for it.
+func (o *outside) signal() {
 	select {
 	case o.wake <- struct{}{}:
 	default:
 	}
 }
 
-// take returns the next message, serving the nodes in turn so one node's backlog does not starve another's.
+// take returns the next message and marks its node busy until done, serving the nodes in turn so one node's backlog does not starve
+// another's.
 func (o *outside) take() (uuid.UUID, outMsg, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -92,19 +101,42 @@ func (o *outside) take() (uuid.UUID, outMsg, bool) {
 		n := o.order[0]
 		o.order = o.order[1:]
 		nq := o.queues[n]
-		if nq == nil || len(nq.q) == 0 {
+		if nq == nil || nq.busy || len(nq.q) == 0 {
 			continue
 		}
 		m := nq.q[0]
 		nq.q = nq.q[1:]
-		if len(nq.q) > 0 {
-			o.order = append(o.order, n)
-		} else {
-			delete(o.queues, n)
-		}
+		nq.busy = true
 		return n, m, true
 	}
 	return uuid.Nil, outMsg{}, false
+}
+
+// done ends the work on a node's message: its next one may be taken now, and it takes its place behind the nodes that wait.
+func (o *outside) done(node uuid.UUID) {
+	o.mu.Lock()
+	nq := o.queues[node]
+	if nq == nil {
+		o.mu.Unlock()
+		return
+	}
+	nq.busy = false
+	waiting := len(nq.q) > 0
+	if waiting {
+		o.order = append(o.order, node)
+	} else {
+		delete(o.queues, node)
+	}
+	o.mu.Unlock()
+	if waiting {
+		o.signal()
+	}
+}
+
+// work handles one taken message and frees its node, also when the work panics: a node left busy would never be served again.
+func (o *outside) work(ctx context.Context, node uuid.UUID, m outMsg) {
+	defer o.done(node)
+	o.handle(ctx, node, m)
 }
 
 func (o *outside) worker(ctx context.Context) {
@@ -114,7 +146,7 @@ func (o *outside) worker(ctx context.Context) {
 			if !ok {
 				break
 			}
-			o.handle(ctx, n, m)
+			o.work(ctx, n, m)
 			if ctx.Err() != nil {
 				return
 			}
@@ -134,8 +166,18 @@ func (t *Telemetry) Drain(ctx context.Context) {
 		if !ok {
 			return
 		}
-		t.out.handle(ctx, n, m)
+		t.out.work(ctx, n, m)
 	}
+}
+
+// Queued is how many of a node's messages wait in its outside queue, the one being worked not counted (L10 bounds it).
+func (t *Telemetry) Queued(node uuid.UUID) int {
+	t.out.mu.Lock()
+	defer t.out.mu.Unlock()
+	if nq := t.out.queues[node]; nq != nil {
+		return len(nq.q)
+	}
+	return 0
 }
 
 func (o *outside) handle(ctx context.Context, node uuid.UUID, m outMsg) {

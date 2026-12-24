@@ -7,8 +7,11 @@
 #                                               scripts, and REL/ctrlz-host.sha256. Needs Go only. The vmlab job runs it first.
 #   lab-release.sh build --out REL --host-pubs DIR
 #                                               after `ctrlz-host keys` ran on the panel machine and DIR holds policy_key_pub and
-#                                               catalog_key_pub: a fresh root over those keys, every bundle, the panel tree and
-#                                               panel.ctrlz. vmlab.sh calls it inside the install-panel step.
+#                                               catalog_key_pub: a fresh root over those keys, every bundle, the panel tree,
+#                                               panel.ctrlz and panel-next.ctrlz, the release the upgrade step goes to (NODE.next and
+#                                               VERSION.next name what it holds). vmlab.sh calls it inside the install-panel step.
+#   lab-release.sh check --out REL              stops with 70, naming the first missing piece, when lab-inputs.sh did not leave
+#                                               everything the lab needs. vmlab.sh runs it before it boots a machine.
 #
 # The root is a fresh one made by `ctrlz root init`, not the Node repository's committed test root: the grants must name this
 # host's keys, which no committed file can, and a fresh root holds no key of the public lab seeds, so no binary needs the lab
@@ -29,6 +32,8 @@
 #   inputs/prebuilt/{node,node-next,xray,xray-next}   the Node repository's `ctrlz-bundle build` and `build-xray` output: the directory,
 #                                    beside it <dir>.manifest.unsigned.json and <dir>.version (the version number of the manifest). The
 #                                    -next ones are one version higher, for the import step.
+#   inputs/prebuilt/node-up          a node bundle two versions higher, which only panel-next.ctrlz carries
+#   inputs/release-info-next.json, inputs/images-next/*.tar   the same for release 2: the next release name, and the images under it
 # The two reserved kinds (certs and images) are made here, once the root exists, by internal/vmlab/mkreserved.
 set -Eeuo pipefail
 
@@ -48,7 +53,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown option $1" ;;
   esac
 done
-[ -n "$out" ] || die "usage: lab-release.sh tools|build --out REL [--host-pubs DIR]"
+[ -n "$out" ] || die "usage: lab-release.sh tools|build|check --out REL [--host-pubs DIR]"
 mkdir -p "$out"
 REL=$(cd "$out" && pwd)
 INPUTS=${VMLAB_INPUTS:-$REL/inputs}
@@ -121,16 +126,30 @@ make_prebuilt() {
   echo "$v"
 }
 
+# need_inputs: everything of REL/inputs that `build` reads.
+need_inputs() {
+  local need
+  for need in release-info.json release-info-next.json THIRD_PARTY_NOTICES images images-next debs kinds/filters kinds/services kinds/geoip kinds/unbound kinds/os_debs kinds/unbound-new kinds/unbound-bad \
+              dnsroot/root.zone dnsroot/dns-root-data.deb prebuilt/node prebuilt/node-next prebuilt/node-up prebuilt/xray prebuilt/xray-next \
+              prebuilt/node.version prebuilt/node-next.version prebuilt/node-up.version prebuilt/xray.version prebuilt/xray-next.version \
+              prebuilt/node.manifest.unsigned.json prebuilt/node-next.manifest.unsigned.json prebuilt/node-up.manifest.unsigned.json \
+              prebuilt/xray.manifest.unsigned.json prebuilt/xray-next.manifest.unsigned.json; do
+    [ -e "$INPUTS/$need" ] || seam "$need (see the head of lab-release.sh)"
+  done
+}
+
+cmd_check() {
+  need_inputs
+  local f
+  for f in ctrlz-host l13tool ctrlz-probe; do
+    [ -f "$REL/$f" ] || seam "$f in the release directory"
+  done
+}
+
 cmd_build() {
   [ -n "$pubs" ] && [ -f "$pubs/policy_key_pub" ] && [ -f "$pubs/catalog_key_pub" ] || die "--host-pubs DIR must hold policy_key_pub and catalog_key_pub from ctrlz-host keys"
   [ -x "$REL/tools/ctrlz" ] && [ -x "$REL/tools/ctrlz-release" ] || die 'run lab-release.sh tools first'
-  local need
-  for need in release-info.json THIRD_PARTY_NOTICES images debs kinds/filters kinds/services kinds/geoip kinds/unbound kinds/os_debs kinds/unbound-new kinds/unbound-bad \
-              dnsroot/root.zone dnsroot/dns-root-data.deb prebuilt/node prebuilt/node-next prebuilt/xray prebuilt/xray-next \
-              prebuilt/node.version prebuilt/node-next.version prebuilt/xray.version prebuilt/xray-next.version \
-              prebuilt/node.manifest.unsigned.json prebuilt/node-next.manifest.unsigned.json prebuilt/xray.manifest.unsigned.json prebuilt/xray-next.manifest.unsigned.json; do
-    [ -e "$INPUTS/$need" ] || seam "$need (see the head of lab-release.sh)"
-  done
+  need_inputs
   W=$(mktemp -d "${TMPDIR:-/tmp}/vmlab-release.XXXXXX")
   trap 'rm -rf "$W"' EXIT
   mkdir -p "$W/keys" "$REL/bundles"
@@ -187,15 +206,35 @@ cmd_build() {
   "$REL/tools/mkreserved" --kind images --root "$REL/root.json" --key "$r1" --key "$r2" --out "$more/reserved-images.ctrlz"
 
   # The panel tree carries the first of each of the six kinds, which step 6 of the install imports.
-  "$REL/tools/ctrlz-release" build panel --info "$INPUTS/release-info.json" --sources "$REPO/tools/release/sources.yaml" --repo "$REPO" \
-    --units "$REPO/deploy/host/units" --host-tool "$REL/ctrlz-host" --images "$INPUTS/images" --debs "$INPUTS/debs" \
-    --bundles "$tree" --notices "${VMLAB_NOTICES:-$INPUTS/THIRD_PARTY_NOTICES}" --root "$REL/root.json" --out "$W/panel" >/dev/null
+  local built first
+  built=$(build_panel release-info.json images "$tree" "$W/panel")
+  first=$(sed -n 's/.*version \([0-9]*\),.*/\1/p' <<<"$built"); [ -n "$first" ] || die "build panel printed no version"
   sign_pack "$W/panel" "$REL/panel.ctrlz" "$r1" "$r2"
-  echo "lab-release: panel.ctrlz in $REL"
+
+  # Release 2, for the upgrade step: the same content under the next release name, with a node bundle that no node runs yet. Its
+  # manifest is above the first one, and its floor is the first one, so the rollback to the first stays open.
+  local tree_next node_up
+  tree_next="$W/bundles-next"
+  rm -rf "$tree_next"; cp -r "$tree" "$tree_next"; rm -f "$tree_next"/node-*.ctrlz
+  node_up=$(make_prebuilt node-up node "$tree_next" "$r1" "$r2")
+  build_panel release-info-next.json images-next "$tree_next" "$W/panel-next" --highest "$first" --min-version "$first" >/dev/null
+  sign_pack "$W/panel-next" "$REL/panel-next.ctrlz" "$r1" "$r2"
+  echo "$node_up" >"$REL/NODE.next"
+  sed -n 's/.*"release": *"\([^"]*\)".*/\1/p' "$INPUTS/release-info-next.json" >"$REL/VERSION.next"
+  echo "lab-release: panel.ctrlz and panel-next.ctrlz in $REL"
+}
+
+# build_panel INFO IMAGES BUNDLES OUT [OPTIONS]: `build panel` over the inputs that both releases share; prints what it printed.
+build_panel() {
+  local info=$1 images=$2 bundles=$3 dir=$4; shift 4
+  "$REL/tools/ctrlz-release" build panel --info "$INPUTS/$info" --sources "$REPO/tools/release/sources.yaml" --repo "$REPO" \
+    --units "$REPO/deploy/host/units" --host-tool "$REL/ctrlz-host" --images "$INPUTS/$images" --debs "$INPUTS/debs" \
+    --bundles "$bundles" --notices "${VMLAB_NOTICES:-$INPUTS/THIRD_PARTY_NOTICES}" --root "$REL/root.json" --out "$dir" "$@"
 }
 
 case $cmd in
   tools) cmd_tools ;;
   build) cmd_build ;;
-  *) die "usage: lab-release.sh tools|build --out REL [--host-pubs DIR]" ;;
+  check) cmd_check ;;
+  *) die "usage: lab-release.sh tools|build|check --out REL [--host-pubs DIR]" ;;
 esac

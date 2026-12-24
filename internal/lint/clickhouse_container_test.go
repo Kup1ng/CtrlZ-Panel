@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
@@ -164,7 +165,7 @@ func TestClickHouseTwoTenants(t *testing.T) {
 	// or is killed would leave a real install: the table exists, the readers hold SELECT, and the row policies
 	// must already be there (a table with no policy at all is read without a filter). Then the rest, and a
 	// second run that applies nothing.
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pw["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pw["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	mctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -199,8 +200,8 @@ func TestClickHouseTwoTenants(t *testing.T) {
 			cancelT()
 		}
 	}
-	if n, err := migrate.UpAnalytics(mctx, mdb); err != nil || n != 2 {
-		t.Fatalf("the rest of the migrations applied %d (%v), want 2", n, err)
+	if n, err := migrate.UpAnalytics(mctx, mdb); err != nil || n != 3 {
+		t.Fatalf("the rest of the migrations applied %d (%v), want 3", n, err)
 	}
 	if n, err := migrate.UpAnalytics(mctx, mdb); err != nil || n != 0 {
 		t.Errorf("the second run applied %d migrations (%v), want 0", n, err)

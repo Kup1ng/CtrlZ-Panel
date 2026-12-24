@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -87,10 +88,18 @@ func runRotate(ctx context.Context, env Env, args []string) int {
 	})
 }
 
-// pendingPolicy is the rotation on disk: the live key and the one beside it (nil when none).
+// pendingPolicy is the rotation on disk: the live key and the one beside it (nil when none). liveRaw and nextRaw are the private
+// keys in PEM form, so they are secret.Bytes: no verb over this struct, or over one that holds it, can print them.
 type pendingPolicy struct {
 	live, next       ed25519.PublicKey
-	liveRaw, nextRaw []byte
+	liveRaw, nextRaw secret.Bytes
+}
+
+// wipe zeroes both private keys. Every caller of readPolicy defers it, the error of the read included: the live key may already be
+// held when the pending one does not read.
+func (p pendingPolicy) wipe() {
+	p.liveRaw.Wipe()
+	p.nextRaw.Wipe()
 }
 
 // halfDone says the key that is live is the pending one already: a cutover that stopped after it moved the file and before the hub
@@ -105,9 +114,12 @@ func readPolicy(env Env) (pendingPolicy, error) {
 	}
 	priv, err := trust.ParsePrivate(raw)
 	if err != nil {
+		clear(raw)
 		return p, fmt.Errorf("this host's %s is not an Ed25519 key in PEM form", policyKey)
 	}
-	p.live, p.liveRaw = trust.PublicOf(priv), raw
+	// Only the public half and the file's bytes are needed from here, so the parsed key goes at once.
+	p.live, p.liveRaw = trust.PublicOf(priv), secret.TakeBytes(raw)
+	clear(priv)
 	raw, err = trust.ReadKeyFile(filepath.Join(env.SecretsDir, nextPolicyKey))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -116,9 +128,11 @@ func readPolicy(env Env) (pendingPolicy, error) {
 		return p, fmt.Errorf("reading %s: %w", nextPolicyKey, err)
 	}
 	if priv, err = trust.ParsePrivate(raw); err != nil {
+		clear(raw)
 		return p, fmt.Errorf("%s is not an Ed25519 key in PEM form; move it away and run this again", nextPolicyKey)
 	}
-	p.next, p.nextRaw = trust.PublicOf(priv), raw
+	p.next, p.nextRaw = trust.PublicOf(priv), secret.TakeBytes(raw)
+	clear(priv)
 	return p, nil
 }
 
@@ -128,6 +142,7 @@ func policyBegin(env Env, outDir string) error {
 		return err
 	}
 	p, err := readPolicy(env)
+	defer p.wipe()
 	if err != nil {
 		return err
 	}
@@ -233,6 +248,7 @@ func printBehind(env Env, r readiness) {
 
 func policyStatus(ctx context.Context, env Env) (int, error) {
 	p, err := readPolicy(env)
+	defer p.wipe()
 	if err != nil {
 		return ExitFailed, err
 	}
@@ -272,6 +288,7 @@ func policyStatus(ctx context.Context, env Env) (int, error) {
 // equal to the pending one is the mark of a half-done run).
 func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 	p, err := readPolicy(env)
+	defer p.wipe()
 	if err != nil {
 		return ExitFailed, err
 	}
@@ -318,10 +335,10 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 		oldID := trust.KeyIDHex(p.live)
 		oldCopy := filepath.Join(env.SecretsDir, policyKey+"."+oldID+".old")
 		// The same name is the same key (the id is derived from it), so a copy an earlier run left is the one to keep.
-		if err := trust.WriteNew(oldCopy, p.liveRaw, 0o400); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := trust.WriteNew(oldCopy, p.liveRaw.Reveal(), 0o400); err != nil && !errors.Is(err, os.ErrExist) {
 			return ExitFailed, fmt.Errorf("keeping the old key: %w", err)
 		}
-		if err := trust.Replace(filepath.Join(env.SecretsDir, policyKey), p.nextRaw, 0o444); err != nil {
+		if err := trust.Replace(filepath.Join(env.SecretsDir, policyKey), p.nextRaw.Reveal(), 0o444); err != nil {
 			return ExitFailed, fmt.Errorf("writing %s: %w", policyKey, err)
 		}
 		fmt.Fprintf(env.Stdout, "policy_key is now %s; the old key is kept as %s\n", trust.KeyIDHex(p.next), filepath.Base(oldCopy))

@@ -263,19 +263,19 @@ func TestDeleteAccountEndsOneTenantAndTheHoldRefusesIt(t *testing.T) {
 			}
 		})
 	}
-	// A day has not passed: the database refuses to purge, as "not ready", which is no error.
+	// The seven days have not passed: the database refuses to purge, as "not ready", which is no error.
 	f.global(t, worker, func(g store.GlobalTx) {
 		if deleted, held, err := g.TenantPurge(f.B.Tenant); err != nil || deleted || held {
-			t.Fatalf("purged before its day: %v %v %v", deleted, held, err)
+			t.Fatalf("purged inside its grace: %v %v %v", deleted, held, err)
 		}
 	})
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '25 hours' WHERE id = $1`, f.B.Tenant); err != nil {
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '169 hours' WHERE id = $1`, f.B.Tenant); err != nil {
 		t.Fatal(err)
 	}
 	f.global(t, worker, func(g store.GlobalTx) {
 		list, err := g.DeletingTenants(uuid.Nil, 10)
 		if err != nil || len(list) != 1 || !list[0].Aged || !list[0].HasPurgeSeq {
-			t.Fatalf("after a day: %+v %v", list, err)
+			t.Fatalf("after the grace: %+v %v", list, err)
 		}
 		if deleted, held, err := g.TenantPurge(f.B.Tenant); err != nil || !deleted || held {
 			t.Fatalf("purge: %v %v %v", deleted, held, err)

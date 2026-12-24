@@ -92,7 +92,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	if d.Stores.Stream == nil || d.Stores.Transfer == nil || d.Stores.Lease == nil {
 		return nil, errors.New("hub: the control, transfer and lease stores are not given")
 	}
-	signer, err := hubsign.Parse(d.PolicyKeyPEM)
+	signer, err := hubsign.Parse(d.PolicyKeyPEM.Reveal())
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +110,8 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	h.trackers, h.arts = tr, arts
 	intake := d.Intake
 	wild := d.Wildcards
-	if wild == nil && d.Stores.Wildcards != nil && len(d.WildcardKeyPEM) > 0 {
-		if err := intakeseal.CheckPrivateKey(d.WildcardKeyPEM); err != nil {
+	if wild == nil && d.Stores.Wildcards != nil && !d.WildcardKeyPEM.IsZero() {
+		if err := intakeseal.CheckPrivateKey(d.WildcardKeyPEM.Reveal()); err != nil {
 			return nil, errors.New("hub: the wildcard intake key is not an X25519 private key in PEM")
 		}
 		h.publicRoots = d.WildcardRoots
@@ -127,8 +127,8 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	// The block page roots (10.3): with no block_root_key the hub has none and every node is told an empty epoch.
 	var blockEpoch []byte
 	var blockKeys *hubctl.BlockKeySender
-	if len(d.BlockRootKey) != 0 {
-		auth, err := hubblock.New(d.BlockRootKey)
+	if !d.BlockRootKey.IsZero() {
+		auth, err := hubblock.New(d.BlockRootKey.Reveal())
 		if err != nil {
 			return nil, errors.New("hub: block_root_key is not 32 bytes")
 		}
@@ -210,11 +210,10 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	h.feed = &hubctl.Feed{St: d.Stores.Stream, Roll: h.Roll, Log: d.Log, Now: d.Now}
 	h.wireRole(d)
 	decider := &hubctl.LeaseDecider{Lease: h.lease, Trackers: tr, Eval: eval, Streams: func() int { return h.ctl.Streams() }}
-	// The gates of p7-admin-ops 9.8: GetHead is read on the transfer pool and the Control stream on the control pool (p4-nodes 5.7).
-	var ctlGate, xferGate *restartGate
+	// The gates of p7-admin-ops 9.8: GetHead is read on the transfer pool. A new Control stream's is a check at open (L3), so it is read on
+	// the pool of those checks (openGate). The same flag holds the feed back, which reads it on the control pool, as it reads the log.
+	var xferGate *restartGate
 	if g, ok := gateOf(d.Stores.Stream); ok {
-		ctlGate = &g
-		// The same flag holds the feed back: it reads it on the control pool, as it reads the log.
 		h.feed.Wanted = g.LogRestartWanted
 	}
 	if g, ok := gateOf(d.Stores.Transfer); ok {
@@ -225,10 +224,10 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
 		Role:      h.role,
 		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch, SpoolPublicKey: spoolPub, RootChain: chain},
-		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent,
+		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent, WriterHook: d.WriterHook,
 	}
-	if ctlGate != nil {
-		ctlCfg.Restart = ctlGate // set only when there is one: a nil *restartGate in the interface would not be nil
+	if g, ok := gateOf(d.Stores.L3); ok {
+		ctlCfg.Restart = openGate{g} // set only when there is one, so that the interface is nil where there is none
 	}
 	h.ctl = hubctl.New(ctlCfg)
 	if blockKeys != nil {

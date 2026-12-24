@@ -264,6 +264,26 @@ func (r *rig) request(phone string) otp.Challenge {
 	return ch
 }
 
+// D167 item 16: a message is sent with the Persian mapping whatever language its reader asked in. The mappings of an
+// installation that had both are still there and are passed over. Catches: the reader's language choosing the template, and
+// an old English mapping turning into an error.
+func TestAReaderOfEnglishIsSentThePersianTemplate(t *testing.T) {
+	r := newRig(t)
+	r.env.Exec(t, `UPDATE ctrlz.sms_provider_templates SET provider_template_id = '2000' WHERE locale = 'en'`)
+	if _, err := r.otp.Request(r.env.Ctx, otp.Request{Phone: r.env.A.Phone, Purpose: otp.Login, Locale: "en", IP: ip}); err != nil {
+		t.Fatal(err)
+	}
+	r.drain()
+	r.pri.mu.Lock()
+	defer r.pri.mu.Unlock()
+	if len(r.pri.calls) != 1 || !strings.Contains(r.pri.calls[0], `"templateId":1000`) {
+		t.Fatalf("the primary gateway was called %d times, not once with the Persian template 1000", len(r.pri.calls))
+	}
+	if n := r.fb.n.Load(); n != 0 {
+		t.Fatalf("the fallback gateway was called %d times", n)
+	}
+}
+
 // lapse ends every claim, as twenty seconds of a dead worker would.
 func (r *rig) lapse() {
 	r.env.Exec(r.t, `UPDATE ctrlz.otp_challenges SET delivery_claimed_until = now() - interval '2 minutes' WHERE delivery_claimed_until IS NOT NULL`)

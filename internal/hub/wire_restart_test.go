@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -32,7 +33,7 @@ func TestTheDefaultWiringGatesGetHeadAndControlOnTheLogRestart(t *testing.T) {
 	mod := func(d *hub.Deps) {
 		d.Next = nil
 		d.Stores.Stream, d.Stores.Transfer, d.Stores.Lease = fdb, fdb, fdb
-		d.PolicyKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		d.PolicyKeyPEM = secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 		d.ArtifactsDir = t.TempDir()
 	}
 	h := newHarnessMod(t, pre, mod)

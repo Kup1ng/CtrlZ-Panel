@@ -105,6 +105,8 @@ type Engine struct {
 	alertDirty    bool
 	lastAlertSync time.Time
 	lastHouse     time.Time
+	// nextTrust is when the root and its grants are judged next (trustjudge.go); zero judges at the first pass.
+	nextTrust time.Time
 }
 
 // unit names the goroutine of this package for the log line of a kept panic (safego).
@@ -131,12 +133,13 @@ const (
 	stageHouse    stage = "housekeeping"
 	stageAlerts   stage = "alerts"
 	stageResign   stage = "resign"
+	stageTrust    stage = "trust"
 )
 
 // Valid reports membership of the closed set.
 func (s stage) Valid() bool {
 	switch s {
-	case stageLease, stageStart, stageRequests, stageCatalog, stageInbox, stageClasses, stageHouse, stageAlerts, stageResign:
+	case stageLease, stageStart, stageRequests, stageCatalog, stageInbox, stageClasses, stageHouse, stageAlerts, stageResign, stageTrust:
 		return true
 	}
 	return false
@@ -252,8 +255,8 @@ func (e *Engine) pass(ctx context.Context) {
 	_ = e.Tick(ctx)
 }
 
-// Tick is one pass: take the lease, then the operator's requests, one inbox file, the classes that are due, the hourly work and the
-// alerts. A step's error is logged by its step and joined into the result, which tests read; none of them stops the others.
+// Tick is one pass: take the lease, then the operator's requests, one inbox file, the classes that are due, the hourly work, the daily
+// judgement of the root of trust and the alerts. A step's error is logged by its step and joined into the result, which tests read; none of them stops the others.
 func (e *Engine) Tick(ctx context.Context) error {
 	ok, err := e.lease(ctx)
 	if err != nil {
@@ -288,6 +291,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 				step(stageAlerts, e.noteTreeMissing)
 				step(stageAlerts, e.alerts)
 			}
+			// Whatever stopped the start (a tree that is not there, a directory the worker may not open), the root of trust is elsewhere
+			// and its end is as near. Without this a worker that cannot start says nothing while the grant runs out.
+			step(stageTrust, e.judgeTrust)
 			return errors.Join(errs...)
 		}
 		e.started = true
@@ -300,6 +306,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	step(stageClasses, e.hostClasses)
 	step(stageClasses, e.classes)
 	step(stageHouse, e.housekeeping)
+	step(stageTrust, e.judgeTrust)
 	step(stageAlerts, e.alerts)
 	return errors.Join(errs...)
 }

@@ -1,3 +1,9 @@
+import {spawnSync} from "node:child_process";
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+
 import {describe, expect, it} from "vitest";
 
 import {asToken, leakPatterns, phoneTail, TOKEN_HEAD} from "../../../scripts/ci-web-leak-patterns.mjs";
@@ -65,5 +71,48 @@ describe("leakPatterns", () => {
     // The scan's other patterns stay.
     expect(found.fixed).toContain("user-secret-pass");
     expect(found.regex).toHaveLength(2);
+  });
+});
+
+// The share link of the stack run is a path (/s/<token>) and the API token a bearer: the two things R21 and rule 8 keep out of the front tier's logs
+// that neither the seed nor the SMS file knows.
+describe("the share and API tokens of the run", () => {
+  // Built from parts, so that no secret scan reads a fixture as a credential. A share token is 43 characters, an API token "ctz_" and 64.
+  const share = "Share-fixture_".repeat(4).slice(0, 43);
+  const api = `ctz_${"Api-fixture_".repeat(6).slice(0, 64)}`;
+
+  // Catches: the second file ignored, and only the whole value searched.
+  it("finds a log line that holds one, whole or cut after forty characters", () => {
+    const found = leakPatterns(seed, noop, "", `${share}\n${api}\n`);
+    expect(found.bearers).toBe(2);
+    expect(found.tokens).toBe(0);
+    const hit = (line: string) => found.fixed.some((value) => line.includes(value));
+    expect(hit(`{"uri":"/en/s/${share}"}`)).toBe(true);
+    expect(hit(`GET /en/s/${share.slice(0, TOKEN_HEAD)}`)).toBe(true);
+    expect(hit(`bearer ${api.slice(0, TOKEN_HEAD)}`)).toBe(true);
+    expect(hit('{"uri":"/en/s/","status":200}')).toBe(false);
+  });
+
+  // Catches: the command line passing a run whose bearer file is missing or empty, which would scan for nothing of the two.
+  it("is refused by the command line when the file is missing or empty", () => {
+    const script = fileURLToPath(new URL("../../../scripts/ci-web-leak-patterns.mjs", import.meta.url));
+    const dir = mkdtempSync(join(tmpdir(), "ctrlz-leak-"));
+    try {
+      const file = (name: string, text: string) => {
+        writeFileSync(join(dir, name), text);
+        return join(dir, name);
+      };
+      const args = [file("seed.json", JSON.stringify(seed)), file("noop.jsonl", noop), join(dir, "fixed"), join(dir, "regex"), file("invite.txt", "i".repeat(140))];
+      const run = (bearer: string) => spawnSync(process.execPath, [script, ...args, bearer], {encoding: "utf8"});
+      for (const bearer of [join(dir, "absent.txt"), file("empty.txt", "\n")]) {
+        const refused = run(bearer);
+        expect(refused.status, bearer).toBe(1);
+        expect(refused.stderr).toContain("no share or API token");
+        expect(existsSync(join(dir, "fixed"))).toBe(false);
+      }
+      expect(run(file("bearer.txt", `${share}\n`)).status).toBe(0);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
   });
 });

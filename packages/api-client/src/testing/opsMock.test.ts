@@ -3,7 +3,7 @@ import {describe, expect, it} from "vitest";
 import {UPLOAD_CHUNK_BYTES} from "../admin/hooks/opsTypes.ts";
 import {certRowFixture, iso, DAY} from "./opsFixtures.ts";
 import type {MockCall, MockKey} from "./mock.ts";
-import {createOpsMock} from "./opsMock.ts";
+import {createOpsMock, mockApply, mockWebHosts} from "./opsMock.ts";
 
 // The mock of the P6 operations routes (p6-ops 10.1): every refusal the document names that a page shows, and the rules a page leans on. If
 // the mock stops refusing, the e2e specs would pass against a server that does not exist.
@@ -240,5 +240,51 @@ describe("issuing, revoking and retiring", () => {
     const id = m.state.certificates[0]!.id;
     expect((await m.send("POST /certificates/{id}:retire", call("POST", `/certificates/${id}:retire`))).status).toBe(204);
     expect((await m.send("POST /certificates/{id}:retire", call("POST", `/certificates/${id}:retire`))).status).toBe(404);
+  });
+});
+
+describe("the web hosts (p6-ops 5.11)", () => {
+  const panelRow = (over: Parameters<typeof certRowFixture>[0] = {}) => certRowFixture({kind: "panel", names: ["panel.example.ir", "verify.example.ir"], ...over});
+
+  // Mutation: the panel's switch opens without the claim host's CAA records.
+  it("asks for the CAA records of the claim host before the panel's switch", async () => {
+    const m = mock();
+    m.state.acme.hosts.find((h) => h.kind === "claim")!.caa_seen_at = undefined;
+    const reply = await m.send("PUT /settings/acme", call("PUT", "/settings/acme", {enabled: true, ca: "letsencrypt", auto_panel: true, auto_admin: false}));
+    expect(code(reply.body)).toBe("caa_not_seen");
+  });
+
+  // Mutation: the served row follows the choice without an apply run, or a renewal replaces the chosen row, or retiring leaves the choice.
+  it("serves a chosen upload only after an apply run, keeps it beside a later certificate, and ends the choice with a retire", async () => {
+    const issued = panelRow({not_after: iso(Date.now(), 80 * DAY)});
+    const upload = panelRow({source: "uploaded", not_after: iso(Date.now(), 30 * DAY)});
+    const m = mock({certificates: [issued, upload]});
+    mockApply(m.state);
+    const panel = () => mockWebHosts(m.state).find((h) => h.kind === "panel")!;
+    expect(panel()).toMatchObject({served: {why: "issued", certificate_id: issued.id}});
+
+    const serve = await m.send("POST /certificates/{id}:serve", call("POST", `/certificates/${upload.id}:serve`));
+    expect(serve.body).toEqual({kind: "panel", certificate_id: upload.id});
+    expect(panel()).toMatchObject({served: {why: "issued"}, waiting: {why: "chosen", certificate_id: upload.id}});
+    mockApply(m.state);
+    expect(panel().served.why).toBe("chosen");
+    expect(panel().waiting).toBeUndefined();
+
+    const back = await m.send("POST /certificates:automatic", call("POST", "/certificates:automatic", {kind: "panel"}));
+    expect(back.body).toEqual({kind: "panel", certificate_id: issued.id});
+
+    await m.send("POST /certificates/{id}:serve", call("POST", `/certificates/${upload.id}:serve`));
+    await m.send("POST /certificates/{id}:retire", call("POST", `/certificates/${upload.id}:retire`));
+    expect(m.state.pinned.panel).toBeUndefined();
+  });
+
+  it("refuses to choose an issued row, a row of another host and a zone's row", async () => {
+    const other = panelRow({source: "uploaded", names: ["panel.other.ir"]});
+    const m = mock({certificates: [panelRow(), other, certRowFixture({source: "uploaded"})]});
+    for (const row of m.state.certificates) {
+      const reply = await m.send("POST /certificates/{id}:serve", call("POST", `/certificates/${row.id}:serve`));
+      expect(code(reply.body), row.id).toBe("cert_not_servable");
+    }
+    expect(m.state.pinned).toEqual({});
   });
 });

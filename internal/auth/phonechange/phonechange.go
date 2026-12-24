@@ -14,6 +14,8 @@ package phonechange
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"time"
@@ -149,6 +151,14 @@ type Confirmed struct {
 	// this browser gets a fresh one (review round 4, tenant-r4-5).
 	Device *http.Cookie
 }
+
+// Format keeps the device marker out of every verb: http.Cookie's String method returns its value.
+func (Confirmed) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte("phonechange.Confirmed{redacted}"))
+}
+
+// LogValue is Format for slog, whose JSON handler marshals the cookie.
+func (Confirmed) LogValue() slog.Value { return slog.StringValue("phonechange.Confirmed{redacted}") }
 
 // Confirm checks both codes and moves the account to the new number.
 //

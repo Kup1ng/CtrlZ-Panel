@@ -37,8 +37,19 @@ const config: NextConfig = {
   // from the catch-all (gate-r7-2). The proxy cannot see the raw path (request.url is already stripped), but redirects run first, on the
   // raw one. Neither app serves a ".rsc" file (the client router uses the rsc header and "?_rsc="), so the suffix is cut here and the
   // answer is then the plain path's own. A name with several suffixes loses one per hop.
+  //
+  // The bare address of an Endpoint or a profile is answered here too, before any page. Their page.tsx also calls redirect(), but the shell draws a
+  // page only after /me has answered, so that redirect ran in the browser, under a frame that already took presses. A press there opens its dialog
+  // with pushState, which makes the router drop the pending navigation, draw the bare page again and redirect again, to an address without the
+  // dialog: the press was lost, and so was a dialog named in the bare address itself. A redirect of this file keeps the query. The id has the shape
+  // of isUuid, so any other name still reaches the page and its 404.
   async redirects() {
-    return [{source: "/:path(.+)\\.rsc", destination: "/:path", permanent: false}];
+    const id = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+    return [
+      {source: "/:path(.+)\\.rsc", destination: "/:path", permanent: false},
+      {source: `/:locale(fa|en)/endpoints/:id(${id})`, destination: "/:locale/endpoints/:id/clients", permanent: false},
+      {source: `/:locale(fa|en)/profiles/:id(${id})`, destination: "/:locale/profiles/:id/filters", permanent: false},
+    ];
   },
   // A name under /_next/static/ that is no file must render no page: the edge counts that prefix as files (Caddyfile, DOS-4). Next has a plain 404
   // of its own for it, but reaches it only when no route matches, and [locale]/[...rest] matches `_next` as a locale. These rules are matched after

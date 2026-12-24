@@ -1,5 +1,6 @@
 "use client";
 
+import type {WebHostView} from "@ctrlz/api-client/admin/hooks/domain.ts";
 import {useRetireOpsCertificate, useRevokeCertificate, type CertificateRow, type RevokeReason} from "@ctrlz/api-client/admin/hooks/ops.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -10,6 +11,7 @@ import {useState} from "react";
 import {Tech} from "../../data/Tech.tsx";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {retireLeaves, revokeReasons, revokeTakes} from "./certParts.ts";
+import {chosenId, servedHostsOf} from "./webParts.ts";
 
 // p6-ops 10.2, the two confirms of the Certificates page. Revoke asks for the reason, lists EVERY row the reason takes (a key compromise takes the
 // whole holder's rows, 5.5: every wildcard row of every zone, or every panel and admin row) and says to revoke a stolen node first, because the
@@ -88,13 +90,15 @@ function RevokeBody({row, rows, reason, onReason}: {row: CertificateRow; rows: r
   );
 }
 
-export function RetireDialog({row, rows, now, onClose}: {row: CertificateRow | null; rows: readonly CertificateRow[]; now: number; onClose: () => void}) {
+export function RetireDialog({row, rows, now, web, onClose}: {row: CertificateRow | null; rows: readonly CertificateRow[]; now: number; web: readonly WebHostView[] | undefined; onClose: () => void}) {
   const t = useTranslations("ops");
   const retire = useRetireOpsCertificate();
   const [last, setLast] = useState<CertificateRow | null>(null);
   if (row && row !== last) setLast(row);
   const shown = row ?? last;
   const leaves = shown ? retireLeaves(rows, shown, now) : "other_row";
+  // Retiring the chosen row ends the choice with it (p6-ops 5.11 item 3).
+  const isChosen = shown?.kind === "panel" || shown?.kind === "admin" ? chosenId(servedHostsOf(web, shown.kind)) === shown.id : false;
   return (
     <ActionDialog
       open={row !== null}
@@ -111,6 +115,11 @@ export function RetireDialog({row, rows, now, onClose}: {row: CertificateRow | n
       <p className="text-sm" data-testid="retire-leaves" data-leaves={leaves}>
         {t(`certs.retire.leaves.${leaves}`)}
       </p>
+      {isChosen ? (
+        <p className="text-sm" data-testid="retire-chosen">
+          {t("certs.retire.chosen")}
+        </p>
+      ) : null}
       {shown ? (
         <p className="text-muted text-xs">
           <Tech>{shown.names.join(", ")}</Tech>

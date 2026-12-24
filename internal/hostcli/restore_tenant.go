@@ -59,6 +59,7 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 	tn := fs.String("tenant", "", "the tenant's id")
 	to := fs.String("to", "", "the point in time, RFC 3339 UTC")
 	dry := fs.Bool("dry-run", false, "report what would be copied and change nothing")
+	noSignIn := fs.Bool("accept-no-sign-in", false, "bring a gone account back although no SMS gateway can send its users a login code")
 	idfile := fs.String("identity", "", "the owner's age identity file, - for standard input")
 	last := fs.String("last", "", "LINE:HASH, the newest catalog line the owner trusts; nothing after it is read")
 	vkey := fs.String("verify-key", "", "the owner's verify.pub")
@@ -87,7 +88,7 @@ func runRestoreTenant(ctx context.Context, e Env, d RestoreDeps, args []string) 
 		fmt.Fprintln(e.Stderr, "ctrlz-host restore tenant: --to is a UTC time such as 2026-12-01T10:00:00Z")
 		return ExitUsage
 	}
-	opts := tenant.Options{Tenant: id, Only: only, UndoErasure: undo.set, Reason: undo.reason, DryRun: *dry, Out: e.Stdout}
+	opts := tenant.Options{Tenant: id, Only: only, UndoErasure: undo.set, Reason: undo.reason, DryRun: *dry, AcceptNoSignIn: *noSignIn, Out: e.Stdout}
 	return guarded(ctx, e, "restore tenant", true, func() int {
 		be, bd := e.backupEnv("restore tenant")
 		var keys []ed25519.PublicKey

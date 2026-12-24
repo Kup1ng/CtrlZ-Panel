@@ -104,7 +104,8 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	}
 	signed := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(kind), Payload: payload}
 	if err := trust.SignManifest(signed, []ed25519.PrivateKey{priv}, root, now); err != nil {
-		return 0, fmt.Errorf("%w: the root does not accept the catalog key's signature: %w", ErrPublishRefused, ErrRootOfTrust)
+		// The cause stays in the chain: PublishCode names a root or a grant that has ended.
+		return 0, fmt.Errorf("%w: the root does not accept the catalog key's signature: %w: %w", ErrPublishRefused, ErrRootOfTrust, err)
 	}
 	raw, err := trust.EncodeEnvelope(signed)
 	if err != nil {
@@ -257,3 +258,20 @@ var _ Publisher = (*Engine)(nil)
 // about the content: a root that cannot be read, or that does not name the catalog key (a rotation not yet installed). An importer treats
 // them like ErrNoCatalogKey: the file is not at fault, so it is not marked failed for good (O8b-r1-4).
 var ErrRootOfTrust = errors.New("updates: the root of trust does not allow this signature")
+
+// PublishCode is the code of 6.6 a refused Publish leaves on a class. A root or a catalog grant that has ended is named as such: it stops
+// every publish until the root is rotated, and `import_failed` would send the operator to look for a fault in the content.
+func PublishCode(err error) Code {
+	switch {
+	case errors.Is(err, manifest.ErrRootExpired):
+		return CodeRootExpired
+	case errors.Is(err, manifest.ErrRoleExpired):
+		return CodeGrantExpired
+	}
+	return CodeImportFailed
+}
+
+// publishCode says c is one of the codes PublishCode can answer: the ones that say "the signed bundle was not published" (SettleRepaired).
+func publishCode(c Code) bool {
+	return c == CodeImportFailed || c == CodeRootExpired || c == CodeGrantExpired
+}

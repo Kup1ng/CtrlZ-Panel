@@ -19,6 +19,7 @@
 // removes the log entry. A data URL that does end in `.json` does run the proxy, which answers it with its own 404 (createProxy, gate-r3-6).
 // A fourth kind is the 307 of next.config.ts for a path that ends in `.rsc`: redirects run before the proxy, on the raw path, which is the
 // only place the suffix can still be seen (Next cuts one before it hands the request over, gate-r7-2). It carries no CSP and renders nothing.
+// The panel's 307 for the bare address of an Endpoint or a profile is of the same kind (next.config.ts says why it is there and not in a page).
 // Nothing else skips it: a path with an escape that does not decode (`/x%C0`, `/fa/%zz`) does run the proxy, and
 // createProxy answers it with a 404 that has all four, because Next's own answer for it is a bare 500 (wp5-r16).
 

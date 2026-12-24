@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostexec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
@@ -143,6 +144,11 @@ func runInstall(ctx context.Context, e Env, args []string) int {
 	}
 	if cfg.Profile != "" && cfg.Profile != "small" && cfg.Profile != "standard" {
 		fmt.Fprintln(e.Stderr, "ctrlz-host install: --profile is small or standard")
+		return ExitUsage
+	}
+	// Two sites of one name are no Caddyfile, and domain-apply refuses these hosts later: say it now, before anything changes.
+	if cfg.PanelHost != "" && cfg.AdminHost == certcheck.ClaimHost(cfg.PanelHost) {
+		fmt.Fprintln(e.Stderr, "ctrlz-host install: --admin-host is the name the claim link is served on (verify. and the domain of --panel-host); choose another")
 		return ExitUsage
 	}
 	if !cfg.CheckOnly && !cfg.Restore && len(cfg.HubHosts) == 0 {

@@ -104,8 +104,11 @@ var (
 
 // installOwned are the lines of compose.env that the install writes for this host, never the object's.
 func installOwned() map[string]bool {
-	return map[string]bool{"CTRLZ_ENV_FILE": true, "CTRLZ_SECRETS_DIR": true, "CTRLZ_HUB_HOST": true, "CTRLZ_PANEL_HOST": true, "CTRLZ_ADMIN_HOST": true,
-		"CTRLZ_WORKER_DNS1": true, "CTRLZ_WORKER_DNS2": true, "CTRLZ_WORKER_DNS3": true}
+	m := map[string]bool{}
+	for _, k := range hostops.InstallOwnedEnvKeys() {
+		m[k] = true
+	}
+	return m
 }
 
 func (h *RealHost) secretsCfg() SecretsConfig { return h.Secrets.withDefaults() }
@@ -222,13 +225,13 @@ func (h *RealHost) PlaceSecrets(ctx context.Context, st State, mode SecretsMode)
 		if !ok {
 			continue
 		}
-		if !secretNameRe.MatchString(base) || !(known[base] || kekOK(base)) || (len(set.Entries[k]) == 0 && !emptyByDesign(base)) {
+		if !secretNameRe.MatchString(base) || !(known[base] || kekOK(base)) || (set.Entries[k].Len() == 0 && !emptyByDesign(base)) {
 			left = append(left, k)
 			continue
 		}
 		if kekOK(base) {
 			// A key file is merged with the one on this server, never replaced: a line above the object's newest is a line that sealed rows here (C1R-SEC-r2-2).
-			kept, err := placeKek(sroot, base, set.Entries[k])
+			kept, err := placeKek(sroot, base, set.Entries[k].Reveal())
 			if err != nil {
 				return pl, fmt.Errorf("secret file %s could not be placed: %w", base, err)
 			}
@@ -239,11 +242,11 @@ func (h *RealHost) PlaceSecrets(ctx context.Context, st State, mode SecretsMode)
 			pl.Files++
 			continue
 		}
-		if keepLiveSigningKey(c, base, set.Entries[k]) {
+		if keepLiveSigningKey(c, base, set.Entries[k].Reveal()) {
 			h.say("secrets: %s: kept as this server has it, because the installed root grants its key and does not grant the object's (a rotation of p7-admin-ops 10.6 came after that object)", base)
 			continue
 		}
-		if err := writeRooted(sroot, base, set.Entries[k], 0o444); err != nil {
+		if err := writeRooted(sroot, base, set.Entries[k].Reveal(), 0o444); err != nil {
 			return pl, fmt.Errorf("secret file %s could not be placed: %w", base, err)
 		}
 		pl.Files++
@@ -299,10 +302,11 @@ func (h *RealHost) PlaceSecrets(ctx context.Context, st State, mode SecretsMode)
 // placeComposeEnv applies the object's compose.env key by key (hostops.ReplaceEnvLines), limited to the keys that the release's .env.example and
 // profile files name, and never to the lines the install owns.
 func (h *RealHost) placeComposeEnv(c SecretsConfig, set *SecretsSet, rel string) (int, []string, error) {
-	raw, ok := set.Entries["compose.env"]
+	entry, ok := set.Entries["compose.env"]
 	if !ok {
 		return 0, nil, nil
 	}
+	raw := entry.Reveal()
 	allowed, profileKeys, err := composeEnvKeys(rel)
 	if err != nil {
 		return 0, nil, err
@@ -390,7 +394,7 @@ func (h *RealHost) placeTrust(c SecretsConfig, set *SecretsSet) (int, []string, 
 	}
 	if b, ok := set.Entries["trust/catalog-keys.json"]; ok {
 		var theirs trust.CatalogKeys
-		dec := json.NewDecoder(bytes.NewReader(b))
+		dec := json.NewDecoder(bytes.NewReader(b.Reveal()))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&theirs); err != nil || !hexIDs(theirs.Panel) {
 			left = append(left, "trust/catalog-keys.json")
@@ -413,7 +417,7 @@ func (h *RealHost) placeTrust(c SecretsConfig, set *SecretsSet) (int, []string, 
 	}
 	if b, ok := set.Entries["trust/versions.json"]; ok {
 		var theirs trust.Versions
-		dec := json.NewDecoder(bytes.NewReader(b))
+		dec := json.NewDecoder(bytes.NewReader(b.Reveal()))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&theirs); err != nil {
 			left = append(left, "trust/versions.json")
@@ -469,7 +473,7 @@ func placeRoot(dir string, set *SecretsSet) (placed bool, note string, err error
 	if !ok {
 		return false, "", nil
 	}
-	want, derr := trust.DecodeRoot(raw)
+	want, derr := trust.DecodeRoot(raw.Reveal())
 	if derr != nil {
 		return false, "the object's root.json is not a root; the installed one is kept", nil
 	}
@@ -491,10 +495,11 @@ func placeRoot(dir string, set *SecretsSet) (placed bool, note string, err error
 	r := cur
 	for r.Version < want.Version {
 		v := r.Version + 1
-		b, ok := set.Entries["trust/roots/"+strconv.FormatUint(v, 10)+".json"]
+		entry, ok := set.Entries["trust/roots/"+strconv.FormatUint(v, 10)+".json"]
 		if !ok {
 			return false, fmt.Sprintf("the object lacks the envelope of root version %d; the installed root is kept", v), nil
 		}
+		b := entry.Reveal()
 		env, derr := trust.DecodeEnvelope(b)
 		if derr != nil {
 			return false, fmt.Sprintf("the envelope of root version %d does not read; the installed root is kept", v), nil
@@ -559,7 +564,7 @@ func (h *RealHost) placeBackupFiles(c SecretsConfig, set *SecretsSet) (int, []st
 		switch {
 		case lerr == nil: // present: never overwritten
 		case errors.Is(lerr, os.ErrNotExist):
-			if err := writeRooted(root, base, set.Entries[k], mode); err != nil {
+			if err := writeRooted(root, base, set.Entries[k].Reveal(), mode); err != nil {
 				root.Close()
 				return n, left, fmt.Errorf("backup/%s could not be placed: %w", base, err)
 			}

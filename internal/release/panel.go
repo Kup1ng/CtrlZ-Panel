@@ -249,7 +249,8 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	in = append(in, Input{Path: "release.json", Data: append(rj, '\n')}, Input{Path: "release.yml", Data: relYML})
+	// release.yml goes beside the Compose file it overrides: every reader runs Compose in deploy/compose and names it there.
+	in = append(in, Input{Path: "release.json", Data: append(rj, '\n')}, Input{Path: "deploy/compose/release.yml", Data: relYML})
 
 	version := NextVersion(o.Now, o.Highest)
 	min := o.MinVersion

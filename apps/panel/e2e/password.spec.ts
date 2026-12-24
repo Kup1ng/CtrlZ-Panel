@@ -394,7 +394,17 @@ for (const {lang, dir} of LANGS) {
       const mock = await restrictedSession(page, context, baseURL);
       await page.goto(`/${lang}/profiles`);
       await page.waitForURL(`**/${lang}/change-password`);
+      // The form is up, so what the page itself asks is counted as well as what the shell asked on the way.
+      await expect(field(page, "new_password")).toBeVisible();
       expect(mock.calls.map((c) => c.path).filter((p) => p !== "/me")).toEqual([]);
+    });
+
+    test("with an authenticator the form asks one thing more: whether text messages can be offered past a lost one", async ({page, context, baseURL}) => {
+      const mock = await restrictedSession(page, context, baseURL, true);
+      await page.goto(`/${lang}/profiles`);
+      await page.waitForURL(`**/${lang}/change-password`);
+      await expect(field(page, "totp_code")).toHaveCount(1);
+      await expect.poll(() => mock.calls.map((c) => c.path).filter((p) => p !== "/me")).toEqual(["/auth/config"]);
     });
   });
 

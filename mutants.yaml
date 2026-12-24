@@ -543,10 +543,10 @@ mutants:
     edits:
       - file: api/admin-openapi.yaml
         old: |-
-          `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`.
+          `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`, `user_sign_in_needed`.
                 x-ctrlz-auth: admin-fresh
         new: |-
-          `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`.
+          `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`, `user_sign_in_needed`.
                 x-ctrlz-auth: admin
     must_fail:
       - pkg: ./internal/apispec
@@ -2913,9 +2913,9 @@ mutants:
     edits:
       - file: internal/sms/smsir/smsir.go
         old: |-
-          if !smshttp.SendableCredential(j.APIKey) || len(j.APIKey) > 256 {
+          if !smshttp.SendableCredential(j.APIKey.Reveal()) || len(j.APIKey.Reveal()) > 256 {
         new: |-
-          if strings.TrimSpace(j.APIKey) == "" || len(j.APIKey) > 256 {
+          if strings.TrimSpace(j.APIKey.Reveal()) == "" || len(j.APIKey.Reveal()) > 256 {
     must_fail:
       - pkg: ./internal/sms/smsir
         tests: [TestEveryAcceptedKeyCanBeSent]
@@ -5802,9 +5802,9 @@ mutants:
     edits:
       - file: migrations/postgres/0100_p4_nodes.sql
         old: |-
-          AND NOT g.unusable_now
+          AND NOT g.unusable_now),
         new: |-
-          AND true
+          AND true),
     must_fail:
       - pkg: ./internal/store
         tests: [TestNoSendOutcomeMovesThePublicSMSFlag]
@@ -11070,7 +11070,7 @@ mutants:
     docker: true
     why: The delete of old released rows in ip_claim_sweep is a plain predicate again, so two runs of the sweep (or a sweep and a press) meet those rows in the order of their plans and not in key order. (Moved from ip_claim_take, which 0107 dropped.)
     edits:
-      - file: migrations/postgres/0107_d82_three_addresses_and_link_claims.sql
+      - file: migrations/postgres/0216_p8_claim_sweep_deleting.sql
         old: |-
           WHERE c.id = ANY (ARRAY(SELECT d.id FROM ctrlz.ip_claims d
                   WHERE d.state = 'released' AND d.updated_at < v_cutoff - interval '30 days'
@@ -11290,7 +11290,7 @@ mutants:
     docker: true
     why: ip_claim_sweep inserts its policy_outbox rows in the order of a DISTINCT again, so two sweeps that release addresses of the same tenants can wait for each other's uncommitted rows. (Moved from ip_claim_take, which 0107 dropped.)
     edits:
-      - file: migrations/postgres/0107_d82_three_addresses_and_link_claims.sql
+      - file: migrations/postgres/0216_p8_claim_sweep_deleting.sql
         old: |-
           FROM (SELECT DISTINCT r.tenant_id FROM rel r) d ORDER BY d.tenant_id
         new: |-
@@ -15283,17 +15283,47 @@ mutants:
   - id: credential-generation-new-recovery-codes-tell-nobody
     rule: credential-generation
     finding: tenant-r18-14
-    why: Replacing the recovery codes writes no notice (the line sat in the TOTP enable route first, where the mutant was killed while the regeneration route stayed silent; since D70 it is one helper that the regeneration and the confirm after a disable share).
+    why: Regenerating the recovery codes writes no notice (the line sat in the TOTP enable route first, where the mutant was killed while the regeneration route stayed silent; so the edit is in the regeneration route).
+    docker: true
+    edits:
+      - file: internal/api/routes_totp.go
+        old: |-
+          return leaveNotices(tx, p.UserID, smsNotice, []string{noticeRecoveryCodes}, audit.RecoveryRegenerate{Left: len(codes)})
+        new: |-
+          return leaveNotices(tx, p.UserID, smsNotice, nil, audit.RecoveryRegenerate{Left: len(codes)})
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestTOTP]
+  - id: credential-generation-turning-totp-off-tells-nobody
+    rule: credential-generation
+    finding: D167-7
+    why: Turning the authenticator off writes no notice, so the owner does not learn that the password alone signs in again.
+    docker: true
+    edits:
+      - file: internal/api/routes_totp.go
+        old: |-
+          []string{"totp_disabled"}
+        new: |-
+          nil
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestAChangeOfTheAuthenticatorIsASecurityNotice]
+  - id: credential-generation-one-act-sends-every-notice
+    rule: credential-generation
+    finding: D167-7
+    why: A confirm that writes two notices sends both, spending two of the day's messages on one act.
     docker: true
     edits:
       - file: internal/api/notice.go
         old: |-
-          noticeID, err := tx.SecurityNoticeAdd("recovery_codes_regenerated")
+          return noticeSMS(tx, user, id)
         new: |-
-          noticeID, err := uuid.Nil, error(nil)
+          if err := noticeSMS(tx, user, id); err != nil {
+          	return err
+          }
     must_fail:
       - pkg: ./internal/api
-        tests: [TestTOTP]
+        tests: [TestAChangeOfTheAuthenticatorIsASecurityNotice]
   - id: isolation-success-coverage-the-digest-reads-one-table
     rule: isolation-success-coverage
     finding: tenant-r18-11
@@ -15565,9 +15595,9 @@ mutants:
           SELECT 1;
       - file: migrations/postgres/0100_p4_nodes.sql
         old: |-
-          AND NOT g.unusable_now
+          AND NOT g.unusable_now),
         new: |-
-          AND NOT g.blocked_now AND (g.breaker_open_until IS NULL OR g.breaker_open_until < pg_catalog.now())
+          AND NOT g.blocked_now AND (g.breaker_open_until IS NULL OR g.breaker_open_until < pg_catalog.now())),
     must_fail:
       - pkg: ./internal/store
         tests: [TestNoSendOutcomeMovesThePublicSMSFlag, TestThePublicConfigRoleCannotReadTheBreakerOrTheHold]
@@ -15580,8 +15610,10 @@ mutants:
       - file: migrations/postgres/0100_p4_nodes.sql
         old: |-
           WHERE g.role IN ('primary', 'fallback')
+                             AND NOT g.unusable_now),
         new: |-
           WHERE true
+                             AND NOT g.unusable_now),
     must_fail:
       - pkg: ./internal/store
         tests: [TestNoSendOutcomeMovesThePublicSMSFlag]
@@ -16888,3 +16920,62 @@ mutants:
     must_fail:
       - pkg: ./internal/lint
         tests: [TestNoServiceDependsOnClickHouse]
+  # int-45: the three security tests of the coverage map (spec 18.7) that no mutant named yet (D64 mutant-pairing).
+  - id: proof-before-work-password-change-is-waived-for-every-password-session
+    rule: proof-before-work
+    finding: tenant-r1-4
+    docker: true
+    why: POST /account/password is waived for every session that opened with a password, a chosen password as much as a one-time one, so a copy of the cookie changes the password with no step-up token (D88 reads no window on this route).
+    edits:
+      - file: internal/api/routes_reauth.go
+        old: |-
+          if !hasToken && !(v == credstate.FreshUnlessPassword && f.sessionMethod == "password") {
+        new: |-
+          if !hasToken && (v == credstate.Refuse || f.sessionMethod != "password") {
+      - file: internal/api/routes_reauth.go
+        old: |-
+          if !verdict.Permits() || (!proved && !waived) {
+        new: |-
+          if !verdict.Permits() || (!proved && me.AuthMethod != "password") {
+    must_fail:
+      - pkg: ./internal/api
+        tests: [TestPasswordChangeAsksForAProofEveryTime]
+  - id: caps-and-endings-reissue-passes-the-fifty-resets-of-a-day
+    rule: caps-and-endings
+    docker: true
+    why: The re-issue function counts its reset of the day with no bound, so a stolen admin session hands out one-time passwords past the 50 a day of p7-admin-ops 5.3.
+    edits:
+      - file: migrations/postgres/0212_p8_admin_phone_change.sql
+        old: |-
+          VALUES (v_tenant, NULL, 'admin.reset', p_user_id::text, pg_catalog.jsonb_build_object('kind', 'password'));
+              IF r.has_logged_in THEN
+                v_sms := ctrlz_fn.tenant_notice_sms(p_user_id, v_notice, 5);
+              END IF;
+              INSERT INTO ctrlz.admin_action_days (day, kind, n)
+              VALUES ((pg_catalog.now() AT TIME ZONE 'UTC')::date, 'reset', 1)
+              ON CONFLICT (day, kind) DO UPDATE SET n = ctrlz.admin_action_days.n + 1 WHERE ctrlz.admin_action_days.n < 50;
+        new: |-
+          VALUES (v_tenant, NULL, 'admin.reset', p_user_id::text, pg_catalog.jsonb_build_object('kind', 'password'));
+              IF r.has_logged_in THEN
+                v_sms := ctrlz_fn.tenant_notice_sms(p_user_id, v_notice, 5);
+              END IF;
+              INSERT INTO ctrlz.admin_action_days (day, kind, n)
+              VALUES ((pg_catalog.now() AT TIME ZONE 'UTC')::date, 'reset', 1)
+              ON CONFLICT (day, kind) DO UPDATE SET n = ctrlz.admin_action_days.n + 1;
+    must_fail:
+      - pkg: ./internal/adminapi
+        tests: [TestReissueRefusedByTheResetLimits]
+  - id: tests-that-cannot-fail-the-proxy-alert-timer-never-sweeps
+    rule: tests-that-cannot-fail
+    finding: GTP-r1-4
+    why: The timer of the proxy monitor ticks and sweeps nothing, so the alert of the last node to leave the membership stays open for good (no probe round comes to end it).
+    edits:
+      - file: internal/hub/hubproxy/hubproxy.go
+        old: |-
+          case <-t.C:
+          			m.Sweep()
+        new: |-
+          case <-t.C:
+    must_fail:
+      - pkg: ./internal/hub/hubproxy
+        tests: [TestRunSweepsOnItsTimerAndStopsWithItsContext]

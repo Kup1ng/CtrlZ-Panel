@@ -472,7 +472,7 @@ func (c *Cluster) bootstrap(ctx context.Context) error {
 func (c *Cluster) migrateDB(ctx context.Context, db string) error {
 	sdb, err := migrate.Open(migrate.Config{
 		Host: c.host, Port: c.port, Database: db,
-		User: "ctrlz_migrator", Password: c.passwords["ctrlz_migrator"],
+		User: "ctrlz_migrator", Password: secret.New(c.passwords["ctrlz_migrator"]),
 	})
 	if err != nil {
 		return err
@@ -487,7 +487,7 @@ func (c *Cluster) migrateDB(ctx context.Context, db string) error {
 func (c *Cluster) MigratorDB(db string) (*sql.DB, error) {
 	return migrate.Open(migrate.Config{
 		Host: c.host, Port: c.port, Database: db,
-		User: "ctrlz_migrator", Password: c.passwords["ctrlz_migrator"],
+		User: "ctrlz_migrator", Password: secret.New(c.passwords["ctrlz_migrator"]),
 	})
 }
 

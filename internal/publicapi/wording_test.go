@@ -42,6 +42,8 @@ var sessionOnly = []beyondToken{
 		regexp.MustCompile(`(?i)\bsign(ing)?[- ](in|up)\b|\bsigned[- ]in\b|\blog(in|out)\b|\blogging (in|out)\b|\b(to|can|must|you) log (in|out)\b|\bregister\b|\bforgot password\b|\bpasskey|\btotp\b|\btwo[- ]factor|\brecovery code|\bsessions\b|ورود به|کلید عبور|نشست\x{200C}ها`)},
 	{[]string{"changePassword", "startPhoneChange", "confirmPhoneChange"},
 		regexp.MustCompile(`(?i)\bchang(e|es|ed|ing) (of )?(the |your |a )?(password|phone)|\b(password|phone) change|تغییر گذرواژه|تغییر شماره`)},
+	// The person stops the change of number an administrator asked for (the Persian words are in the group above).
+	{[]string{"cancelAdminPhoneChange"}, regexp.MustCompile(`(?i)\bchange of (the |your |a )?(phone )?number\b|\bnumber change\b`)},
 	{[]string{"updatePreferences"}, regexp.MustCompile(`(?i)\bpreferences\b|\bonboarding\b|\btheme\b|تنظیمات، API`)},
 	{[]string{"setHomeCountries"}, regexp.MustCompile(`(?i)\bhome countr|کشور(های)? خانه`)},
 	{[]string{"setRetention", "clearAccountAnalytics", "clearEndpointAnalytics"},

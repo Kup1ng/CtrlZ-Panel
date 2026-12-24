@@ -107,6 +107,24 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the install again failed", []mutation{{fileRepeat, "stopped-service\t0\t1", "stopped-service\t2\t1"}}, "install again over stopped-service ended 2"},
 		{"the install again over a stopped service was not run", []mutation{{fileRepeat, "stopped-service\t0\t1\n", ""}}, "install again over stopped-service was not run"},
 
+		// the panel installed from the release
+		{"something asked Docker for an image", []mutation{{fileImagesAPI, "", "POST /v1.51/images/create\n"}}, "Docker was asked to fetch an image"},
+		{"the log of Docker is empty", []mutation{{fileImagesAPI, "*", ""}}, "holds no image load"},
+		{"the newer package was taken back", []mutation{{fileHeld, "after\t2.40.0-1~ubuntu.24.04~noble+vmlab1", "after\t2.40.0-1~ubuntu.24.04~noble"}}, "the newer package was"},
+		{"the newer package was never made", []mutation{{fileHeld, "*", "before\tmissing\nafter\tmissing\n"}}, "the newer package was"},
+		{"the certificate unit failed", []mutation{{fileCertApply, "apply\t0\t0", "apply\t1\t0"}}, "the certificate unit ended 1"},
+		{"the certificate unit did nothing", []mutation{{fileCertApply, "apply\t0\t0\t1", "apply\t0\t0\t0"}}, "never got to its end"},
+		{"the certificate unit saw no Caddy", []mutation{{fileCertApply, "apply\t0\t0", "apply\t0\t1"}}, "saw no Caddy 1 times"},
+		{"the certificate unit was not run", []mutation{{fileCertApply, "*", ""}}, "the certificate unit was not run"},
+		{"a backup timer is not enabled", []mutation{{fileTimers, "ctrlz-backup-base.timer\tenabled", "ctrlz-backup-base.timer\tdisabled"}}, "ctrlz-backup-base.timer is \"disabled\""},
+		{"a backup timer was enabled and never started", []mutation{{fileTimers, "ctrlz-backup-wal.timer\tenabled\tactive", "ctrlz-backup-wal.timer\tenabled\tinactive"}}, "ctrlz-backup-wal.timer is \"enabled\" and \"inactive\""},
+		{"a backup timer was not asked about", []mutation{{fileTimers, "ctrlz-backup-nightly.timer\tenabled\tactive\n", ""}}, "the timer of the nightly run was not asked about"},
+		{"the hosts were not applied by hand", []mutation{{fileCertRenew, "apply\t0\ttrue", "apply\t1\ttrue"}}, "the apply of the hosts by hand ended 1"},
+		{"nothing was pending before the renewal", []mutation{{fileCertRenew, "true", "false"}}, "nothing was pending"},
+		{"the unit failed on the renewal", []mutation{{fileCertRenew, "true\t0", "true\t1"}}, "ended 1 on a renewed certificate"},
+		{"443 still serves the old certificate", []mutation{{fileCertRenew, "5A0F\t5A0F", "5A0F\t77B2"}}, "443 serves the serial"},
+		{"the renewal was not recorded", []mutation{{fileCertRenew, "5A0F\tfalse", "5A0F\ttrue"}}, "not recorded as applied"},
+		{"no certificate was renewed", []mutation{{fileCertRenew, "*", ""}}, "no certificate was renewed"},
 		// a stopped reset
 		{"the one-off of the stopped reset was never seen", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t0\t1\t0\t0\t0"}}, "was never seen"},
 		{"the stopped reset ended 0", []mutation{{fileAdminTerm, "reset-term\t1\t1\t0\t0\t0", "reset-term\t1\t0\t0\t0\t0"}}, "the stopped reset ended 0"},
@@ -129,10 +147,31 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the old address stayed open", []mutation{{fileEnrolIP, "after\tfirst\t28", "after\tfirst\t0"}}, "after/first: curl ended 0"},
 		{"the address was never tried", []mutation{{fileEnrolIP, "after\tclient\t28\n", ""}}, "after/client was not tried"},
 
+		// the upgrades
+		{"the free resolver kept the old binary", []mutation{{fileUnboundRuns, "upgrade\tctrlz-unbound-free\t1.19.2-1+1\t201\tok", "upgrade\tctrlz-unbound-free\t1.19.2-1+1\t201\tdeleted"}}, "ctrlz-unbound-free of the phase upgrade does not run"},
+		{"the resolver was not restarted", []mutation{{fileUnboundRuns, "upgrade\tctrlz-unbound\t1.19.2-1+1\t200", "upgrade\tctrlz-unbound\t1.19.2-1+1\t100"}}, "ctrlz-unbound was not restarted by the upgrade"},
+		{"the package did not change", []mutation{{fileUnboundRuns, "upgrade\tctrlz-unbound\t1.19.2-1+1", "upgrade\tctrlz-unbound\t1.19.2-1"}}, "the upgrade left the package of ctrlz-unbound"},
+		{"the failed package stayed", []mutation{{fileUnboundRuns, "rollback\tctrlz-unbound\t1.19.2-1+1", "rollback\tctrlz-unbound\t1.19.2-1+2"}}, "after the forced failure the package of ctrlz-unbound"},
+		{"a failing node did not stop the upgrade", []mutation{{fileUpPanel, "fail\t6\t", "fail\t0\t"}}, "fail: the exit code is 0"},
+		{"the panel moved past a failing node", []mutation{{fileUpPanel, "fail\t6\t0.1.1", "fail\t6\t0.1.2"}}, "fail: the release is 0.1.2"},
+		{"the rerun did not switch the panel", []mutation{{fileUpPanel, "go\t0\t0.1.2", "go\t0\t0.1.1"}}, "go: the release is 0.1.1"},
+		{"the rollback did not go back", []mutation{{fileUpPanel, "rollback\t0\t0.1.1", "rollback\t0\t0.1.2"}}, "rollback: the release is 0.1.2"},
+		{"the rollback was not run", []mutation{{fileUpPanel, "rollback\t0\t0.1.1\t202612171202\t202612171202\t1\n", ""}}, "the case rollback was not run"},
+		{"both nodes were silent at once", []mutation{{fileUpProbes, "\tNOERROR\tFAIL\n", "\tFAIL\tFAIL\n"}}, "no node answered"},
+
 		// L13
-		{"a query L13 names went unanswered", []mutation{{fileL13, "udp\tNOERROR\t1", "udp\tSERVFAIL\t0"}}, "not answered"},
-		{"the flood was never sent", []mutation{{fileL13Flood, "sent=120000", "sent=10"}}, "the flood sent 10"},
-		{"no TCP query during the flood", []mutation{{fileL13, "*", strings.Repeat("udp\tNOERROR\t1\n", 40)}}, "only 0 tcp queries"},
+		{"the node limits a rate", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tudp dport 53 limit rate 100/second accept\n"}}, "rate, quota or per-source rule"},
+		{"the node drops by source", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tip saddr 192.0.2.1 drop\n"}}, "rate, quota or per-source rule"},
+		{"the ruleset is not the node's", []mutation{{fileL13Ruleset, "ctrlz_agent", "other"}}, "no table of the agent"},
+		{"a source was never identified", []mutation{{fileL13Sources, "11.77.0.25\t11.77.0.25", "11.77.0.25\t-"}}, "11.77.0.25 was not identified"},
+		{"a UDP query was lost", []mutation{{fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTIMEOUT\t0\t-"}}, "neither an answer nor TC=1"},
+		{"a TCP retry got nothing", []mutation{{fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTC\t0\tFAIL"}}, "the TCP retry after TC=1 got no answer"},
+		{"a query L13 exempts was truncated", []mutation{{fileL13, "a\tns1\t11.77.0.20\tNOERROR\t1", "a\tns1\t11.77.0.20\tTC\t0"}}, "not answered over UDP"},
+		{"a direct TCP query was refused", []mutation{{fileL13, "b\tdirect\t11.77.0.30\t-\t0\tNXDOMAIN", "b\tdirect\t11.77.0.30\t-\t0\tFAIL"}}, "a direct TCP query got no answer"},
+		{"the direct load never came", []mutation{{fileL13, "b\tdirect\t11.77.0.30\t-\t0\tNXDOMAIN\n", ""}}, "holds 5999 direct queries"},
+		{"the spoofed packets never left", []mutation{{fileL13Spoof, "sent=165000", "sent=10"}}, "the a flood sent 10"},
+		{"no SYN flood", []mutation{{fileL13Spoof, "syn\t1000\t60\tsent=60000 failed=0\n", ""}}, "no syn flood"},
+		{"the hub's DoQ was refused", []mutation{{fileL13Accept, "hub\tdoq\tNOERROR", "hub\tdoq\tFAIL"}}, "the hub's doq was not accepted"},
 
 		// protocols
 		{"one protocol is missing", []mutation{{fileProtocols, "doq\tNOERROR\t192.0.2.80\n", ""}}, "no good answer over doq"},
@@ -210,9 +249,9 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"doctor exited 1", []mutation{{fileDoctorRC, "*", "1\n"}}, "ctrlz doctor exited"},
 		{"a doctor row failed", []mutation{{fileDoctorOut, "ok  check 3", "FAIL check 3"}}, "a row failed"},
 		{"doctor printed almost nothing", []mutation{{fileDoctorOut, "*", "ok\n"}}, "the output has 1 rows"},
-		{"the soak was cut short", []mutation{{fileSteps, "soak\tok\t1800002300\t1800005960", "soak\tok\t1800002300\t1800003500"}}, "the soak lasted"},
+		{"the soak was cut short", []mutation{{fileSteps, "soak\tok\t1800002500\t1800006160", "soak\tok\t1800002500\t1800003700"}}, "the soak lasted"},
 		{"a soak probe failed", []mutation{{fileSoakProbes, "", "1800003000\tdot\tTIMEOUT\t-\n"}}, "1 of "},
-		{"the soak prober went silent", []mutation{{fileSoakProbes, "*", "1800002300\tdot\tNOERROR\t192.0.2.80\n1800005960\tdot\tNOERROR\t192.0.2.80\n"}}, "no probe for"},
+		{"the soak prober went silent", []mutation{{fileSoakProbes, "*", "1800002500\tdot\tNOERROR\t192.0.2.80\n1800006160\tdot\tNOERROR\t192.0.2.80\n"}}, "no probe for"},
 		{"a node died during the soak", []mutation{{fileSoakBeat, "", "1800003000\tnode2\t0\n"}}, "node2 was not alive"},
 		{"the soak heartbeat is missing", []mutation{{fileSoakBeat, "*", ""}}, "heartbeat rows"},
 
@@ -339,14 +378,17 @@ func TestParseSSReadsEveryShapeOfALocalAddress(t *testing.T) {
 	}
 }
 
-// Mutation: allowing the backup_ prefix, which would pass a lab whose status row went stale or whose base backup is late.
-func TestOfTheBackupAlertsOnlyTheMissingRecipientIsExpected(t *testing.T) {
-	if p := judgeAlerts([][]string{{"backup_no_recipient", "1"}}); len(p) != 0 {
-		t.Errorf("an installed panel with no `backup init`: %v", p)
+// The backup timers run from the install on and the upgrade step types `ctrlz backup init` on a panel that has no off-site
+// machine. So backup_no_recipient is true only until that step, and what is open when the soak ends is backup_no_offsite alone.
+// Mutations caught: leave it out (every complete run fails); allow backup_no_recipient again (a `backup init` whose recipients
+// never reached the status row passes); allow the whole backup_ prefix (a stale status, a late WAL or base passes).
+func TestOfTheBackupAlertsOfALabOnlyTheMissingOffsiteIsExpected(t *testing.T) {
+	if p := judgeAlerts([][]string{{"backup_no_offsite", "1"}}); len(p) != 0 {
+		t.Errorf("the backups of a lab stay on the panel, and the judge says %v", p)
 	}
-	for _, kind := range []string{"backup_status_stale", "backup_wal_late", "backup_base_late", "backup_verify_failed"} {
-		if p := judgeAlerts([][]string{{kind, "1"}}); len(p) != 1 {
-			t.Errorf("%s: %v", kind, p)
+	for _, k := range []string{"backup_no_recipient", "backup_status_stale", "backup_wal_late", "backup_base_late", "backup_verify_failed", "upgrade_failed"} {
+		if p := judgeAlerts([][]string{{k, "1"}}); len(p) != 1 {
+			t.Errorf("%s: %d findings, want 1: %v", k, len(p), p)
 		}
 	}
 }

@@ -26,8 +26,6 @@ type memStore struct {
 	sealed    map[uuid.UUID][]byte
 	revs      map[uuid.UUID]*Revocation
 	alerts    map[string]map[string]string
-	caaSeen   map[certcheck.Kind]*time.Time
-	caaFor    map[certcheck.Kind]string
 	now       func() time.Time
 	// failFinish makes FinishOrder return the error, to test a lost race.
 	failFinish error
@@ -38,6 +36,8 @@ type memStore struct {
 	// failListAccounts and failRaise make the two calls fail, to test an error before the CA is asked and one after a
 	// waiting_node order was written.
 	failListAccounts, failRaise error
+	// failRaiseCode fails only the Raise of the alert with this code, to stop between two writes of one step.
+	failRaiseCode Code
 	// failClose makes Close return the error, to test an error after FinishOrder committed.
 	failClose error
 	// honorCtx makes FinishOrder and UpdateOrder fail on a cancelled context as a real database call does; it is off by
@@ -68,7 +68,7 @@ func (s *memStore) SaveStatus(_ context.Context, next ClassStatus) error {
 func newMemStore(now func() time.Time) *memStore {
 	s := &memStore{
 		accounts: map[CA]*Account{}, challenge: map[uuid.UUID]*Challenge{}, sealed: map[uuid.UUID][]byte{},
-		revs: map[uuid.UUID]*Revocation{}, alerts: map[string]map[string]string{}, caaSeen: map[certcheck.Kind]*time.Time{}, caaFor: map[certcheck.Kind]string{}, now: now,
+		revs: map[uuid.UUID]*Revocation{}, alerts: map[string]map[string]string{}, now: now,
 	}
 	for _, ca := range AllCAs() {
 		s.accounts[ca] = &Account{CA: ca, State: AccountNew}
@@ -85,16 +85,13 @@ func (s *memStore) Settings(context.Context) (Settings, error) {
 		s.settingsPanics--
 		panic("a row the reader cannot take")
 	}
-	st := s.settings
-	st.CAAPanelSeen, st.CAAAdminSeen = s.caaSeen[certcheck.Panel], s.caaSeen[certcheck.Admin]
-	st.CAAPanelFor, st.CAAAdminFor = s.caaFor[certcheck.Panel], s.caaFor[certcheck.Admin]
-	return st, nil
+	return s.settings, nil
 }
 
-func (s *memStore) SetCAASeen(_ context.Context, k certcheck.Kind, at *time.Time, seenFor string) error {
+func (s *memStore) SaveSightings(_ context.Context, x Sightings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.caaSeen[k], s.caaFor[k] = at, seenFor
+	s.settings.Sightings = x
 	return nil
 }
 
@@ -417,7 +414,13 @@ func (s *memStore) Raise(_ context.Context, _, kind, key string, params map[stri
 	if s.failRaise != nil {
 		return s.failRaise
 	}
-	s.alerts[kind+"/"+key] = params
+	if s.failRaiseCode != "" && params["code"] == string(s.failRaiseCode) {
+		return errors.New("the database is away")
+	}
+	// As AlertOnce: nothing is written while the alert of the kind and key is open.
+	if _, open := s.alerts[kind+"/"+key]; !open {
+		s.alerts[kind+"/"+key] = params
+	}
 	return nil
 }
 

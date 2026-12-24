@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 )
 
 // The rules of the domain settings (p4-nodes 3.2 item 6, 9.4, 10.4). They are plain functions of text and time, so
@@ -127,7 +129,7 @@ func nestedWithLive(zone string, cur DomainState, now time.Time) bool {
 }
 
 // FailedDomainField names the first value CheckDomain refuses for a reason of text (the zone, a new zone nested with a live one, a
-// host grammar, a host under a zone, the same name twice), or "" when none does.
+// host grammar, a host under a zone, the same name twice, the claim host), or "" when none does.
 func FailedDomainField(in DomainInput, cur DomainState, now time.Time) string {
 	if !ValidZone(in.DNSZone) {
 		return "dns_zone"
@@ -153,6 +155,29 @@ func FailedDomainField(in DomainInput, cur DomainState, now time.Time) string {
 	}
 	if len(hosts) == 2 && hosts[0].Host == hosts[1].Host {
 		return hosts[1].Field
+	}
+	return failedClaimHost(hosts)
+}
+
+// failedClaimHost holds the hosts in force to the two rules of the claim host, which the install and domain-apply refuse, so a saved
+// pair that they would refuse is refused here, where the admin can change it (J46-trust1-2). An admin host that is the claim host would
+// put the admin's name into the panel's certificate, which covers both and is published (p6-ops 5.11 item 1), and would make the hourly
+// certificate run fail until it is corrected. Both hosts in force are judged, so a change of one of them alone is caught.
+func failedClaimHost(hosts []DomainHost) string {
+	var claim string
+	for _, h := range hosts {
+		if h.Field != "panel_host" {
+			continue
+		}
+		claim = certcheck.ClaimHost(h.Host)
+		if h.Requested && len(claim) > MaxServedHost {
+			return h.Field
+		}
+	}
+	for _, h := range hosts {
+		if h.Field == "admin_host" && claim != "" && h.Host == claim {
+			return h.Field
+		}
 	}
 	return ""
 }

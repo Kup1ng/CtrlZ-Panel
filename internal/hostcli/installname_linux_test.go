@@ -56,7 +56,12 @@ func (r *installRig) run(stdin io.Reader, extra ...string) int {
 	return Run(context.Background(), args, Env{
 		Stdin: stdin, Stdout: &r.stdout, Stderr: &r.stderr, Facts: func() hostcheck.Facts { return r.facts },
 		LockPath: r.lock(), RestorePath: filepath.Join(r.dir, "restore.json"), LockWait: 150 * time.Millisecond,
-		Ops:       hostops.InstallEnv{Run: &adminFake{}, Paths: hostops.InstallPaths{Opt: filepath.Join(r.dir, "opt"), Etc: filepath.Join(r.dir, "etc")}},
+		// The install asks about the host again, before it opens a file of the caller. Both questions get the same facts, so the host is the
+		// one the case describes and not the one the test runs on (which is not root).
+		Ops: hostops.InstallEnv{Run: &adminFake{}, Paths: hostops.InstallPaths{Opt: filepath.Join(r.dir, "opt"), Etc: filepath.Join(r.dir, "etc")},
+			Facts: func(context.Context) (hostcheck.InstallFacts, error) {
+				return hostcheck.InstallFacts{Basic: r.facts}, nil
+			}},
 		Installer: r.installer,
 	})
 }

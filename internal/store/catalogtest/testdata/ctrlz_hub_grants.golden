@@ -3,6 +3,12 @@ execute ctrlz.current_tenant_id()
 execute ctrlz_fn.hub_alert_close(p_kind text, p_key text)
 execute ctrlz_fn.hub_cut_alerts_close()
 execute ctrlz_fn.node_alert_close(p_kind text, p_node uuid)
+policy admin_phone_changes tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy analytics_log_cuts hub_cuts_add INSERT PERMISSIVE using=- check=true
+policy analytics_log_cuts hub_cuts_read SELECT PERMISSIVE using=true check=-
+policy analytics_log_cuts hub_cuts_sweep DELETE PERMISSIVE using=true check=-
+policy analytics_log_cuts hub_cuts_sweep_age DELETE RESTRICTIVE using=(day < (CURRENT_DATE - 90)) check=-
+policy analytics_log_cuts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_read_floors hub_ingest SELECT PERMISSIVE using=true check=-
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -54,6 +60,7 @@ policy setup_share_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctr
 policy tenant_admin_events tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_assets tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_audit_log tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy tenant_entitlements hub_ingest SELECT PERMISSIVE using=true check=-
 policy tenant_entitlements tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenants hub_ingest SELECT PERMISSIVE using=true check=-
 policy tenants tenant_isolation ALL PERMISSIVE using=(id = ctrlz.current_tenant_id()) check=(id = ctrlz.current_tenant_id())
@@ -78,6 +85,9 @@ table analytics_gaps SELECT
 table analytics_ingest_state INSERT
 table analytics_ingest_state SELECT
 table analytics_ingest_state UPDATE
+table analytics_log_cuts DELETE
+table analytics_log_cuts INSERT
+table analytics_log_cuts SELECT
 table analytics_read_floors SELECT (cleared_at, endpoint_id, scope, tenant_id)
 table authorized_ips INSERT (cidr, endpoint_id, last_seen_at, learned_by_node_id, source, tenant_id)
 table authorized_ips SELECT (cidr, endpoint_id, id, last_seen_at, source, tenant_id)
@@ -154,6 +164,7 @@ table nodes SELECT
 table nodes UPDATE (applied_seq, cert_serial, dns_flap_until, dns_hold, dns_last_failback_at, dns_withdrawn, last_heartbeat_at, prev_cert_serial, role_held, version_info)
 table pair_event_state SELECT
 table pair_event_state UPDATE (last_table, version)
+table plans SELECT (id, max_log_rows_per_day)
 table policy_artifacts SELECT
 table policy_outbox INSERT (aggregate_id, aggregate_type, batch_id, tenant_id)
 table profile_presets SELECT
@@ -161,7 +172,8 @@ table proxy_settings SELECT
 table public_settings SELECT
 table restore_state SELECT
 table schema_compat SELECT
-table tenants SELECT (aggregate_retention_months, id, raw_retention_days, status)
+table tenant_entitlements SELECT (max_log_rows_per_day, tenant_id)
+table tenants SELECT (aggregate_retention_months, id, plan_id, raw_retention_days, status)
 table unblock_requests INSERT
 table unblock_requests SELECT (created_at, endpoint_id, qname, status)
 table update_status SELECT

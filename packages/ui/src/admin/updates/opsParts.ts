@@ -91,6 +91,23 @@ export const CERT_ALERT_KINDS = [
   "acme_waiting_node",
   "acme_terms_changed",
 ] as const;
+/** The `params.key` of a certificate alert (6.6), each with words of its own wherever it is named. */
+export const CERT_ALERT_KEYS = ["wildcard", "wildcard_prev", "panel", "claim", "admin"] as const;
+/** The accounts at a certificate authority that an alert can name in `params.key`, the staging one of the test orders too. */
+export const ACME_ACCOUNT_CAS = ["letsencrypt", "letsencrypt_staging", "zerossl"] as const;
+
+/**
+ * `cert_revoke_pending` is raised for three things, told apart by `params.code`: a revocation (no code), an account being deactivated and an
+ * account that is lost (p6-ops 5.2). The last two are about the panel's account at the authority and not about a certificate: they are
+ * retried after another time or not at all, and a lost one asks the admin to write to the authority, so each has words of its own.
+ */
+export function acmeAccountWords(alert: {kind: string; params?: object}): "acme_account_lost" | "acme_account_deactivating" | null {
+  if (alert.kind !== "cert_revoke_pending") return null;
+  const code = (alert.params as Record<string, unknown> | undefined)?.code;
+  if (code === "acme_account_lost") return "acme_account_lost";
+  return code === "account_deactivate" ? "acme_account_deactivating" : null;
+}
+
 export type OpsAlertKind = (typeof UPDATE_ALERT_KINDS)[number] | (typeof CERT_ALERT_KINDS)[number];
 
 export type AlertLike = {id: string; severity: "critical" | "warning" | "info"; kind: string; params?: object; resolved_at?: string; created_at: string};

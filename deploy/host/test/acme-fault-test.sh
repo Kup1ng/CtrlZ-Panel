@@ -81,6 +81,9 @@ branch() {
     log() { :; }; logerr() { :; }
     flock() { return 0; }
     take_apply_lock() { return 0; }
+    stand_aside() { echo stand-aside >>"$CALLS"; }
+    take_host_lock() { echo host-lock >>"$CALLS"; return 0; }
+    read_layout() { :; }
     recover() { echo "recover rearm=$REARM" >>"$CALLS"; return 0; }
     tls_backup() { echo backup >>"$CALLS"; return 0; }
     tls_restore() { echo restore >>"$CALLS"; return 0; }
@@ -90,9 +93,11 @@ branch() {
   )
   echo "rc=$? calls=$(tr '\n' ',' <"$CALLS")"
 }
-expect_same "backup with a marker recovers caddy, and does not arm the timer" "$(branch backup 1)" "rc=0 calls=recover rearm=0,backup,"
-expect_same "restore with a marker recovers caddy, and does not arm the timer" "$(branch restore 1)" "rc=0 calls=recover rearm=0,restore,"
-expect_same "backup without a marker touches no caddy" "$(branch backup 0)" "rc=0 calls=backup,"
+# catches: a branch that recovers caddy before it asks whether a conversion is open, a restore without the host lock, and one that
+# does not ask again once it has the lock
+expect_same "backup with a marker recovers caddy, and does not arm the timer" "$(branch backup 1)" "rc=0 calls=stand-aside,recover rearm=0,backup,"
+expect_same "restore with a marker recovers caddy, and does not arm the timer" "$(branch restore 1)" "rc=0 calls=stand-aside,host-lock,stand-aside,recover rearm=0,restore,"
+expect_same "backup without a marker touches no caddy" "$(branch backup 0)" "rc=0 calls=stand-aside,backup,"
 
 echo "== a failed install or activation after an issuance starts the backoff"
 TAIL=$(sed -n '/^install_pair "\$crt" "\$key" ||/,/^activate "\$crt" start ||/p' "$RENEW")
@@ -120,11 +125,12 @@ SAFE_RE_LINE=$(sed -n '/^SAFE_NAME_RE=/p' "$RENEW")
 SAFE_FN=$(sed -n '/^safe_name() {/p' "$RENEW")
 BACKUP=$(sed -n '/^tls_backup() {/,/^}/p' "$RENEW")
 RESTORE=$(sed -n '/^tls_restore() {/,/^}/p' "$RENEW")
-[ -n "$BACKUP" ] && [ -n "$RESTORE" ] && [ -n "$SAFE_RE_LINE" ] || bad "tls_backup, tls_restore or the name rule was not found"
+NORM=$(sed -n '/^norm_dir() {/,/^}/p' "$RENEW")
+[ -n "$BACKUP" ] && [ -n "$RESTORE" ] && [ -n "$NORM" ] && [ -n "$SAFE_RE_LINE" ] || bad "tls_backup, tls_restore, norm_dir or the name rule was not found"
 # backup <dir> <die after N reads, 0 = never>: tls_backup in a subshell; a "die" ends the subshell hard in the middle of the copy.
 backup_run() {
   (
-    eval "$SAFE_RE_LINE"; eval "$SAFE_FN"; eval "$BACKUP"
+    eval "$SAFE_RE_LINE"; eval "$SAFE_FN"; eval "$NORM"; eval "$BACKUP"
     log() { :; }; logerr() { :; }
     install() { mkdir -p -- "${@: -1}"; chmod 700 "${@: -1}"; }
     vlist() { printf '%s\n' ctrlz-web-20261203010203.crt ctrlz-web-20261203010203.key a.example.ir.caddy; }
@@ -144,7 +150,7 @@ expect_same "a backup killed after two files leaves no directory under the kit's
 PARTIAL=$(ls -d "$KIT".partial.* 2>/dev/null | head -n1)
 expect_same "  only an unfinished one beside it" "$([ -d "$PARTIAL" ] && echo yes || echo no)" "yes"
 RES=$(
-  eval "$SAFE_RE_LINE"; eval "$SAFE_FN"; eval "$RESTORE"
+  eval "$SAFE_RE_LINE"; eval "$SAFE_FN"; eval "$NORM"; eval "$RESTORE"
   log() { :; }; logerr() { echo "$*"; }; vput() { echo WRITTEN; }; vlist() { :; }; vrm() { echo REMOVED; }
   tls_restore "$PARTIAL"; echo "rc=$?"
 )

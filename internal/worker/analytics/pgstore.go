@@ -200,7 +200,7 @@ func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, he
 	return deleted, held, err
 }
 
-// alertSeverity is the severity of an alert of this package: an erasure that outlived its 40 days is a broken promise to a user, the rest
+// alertSeverity is the severity of an alert of this package: an erasure that outlived its 47 days is a broken promise to a user, the rest
 // are warnings an admin reads at leisure.
 func alertSeverity(k AlertKind) string {
 	if k == AlertErasureOverdue {

@@ -98,7 +98,7 @@ func TestBuildPanelTree(t *testing.T) {
 			t.Errorf("a development file is in the release: %s", e.Path)
 		}
 	}
-	for _, p := range []string{"release.json", "release.yml", "host/ctrlz", "THIRD_PARTY_NOTICES", "deploy/compose/docker-compose.yml",
+	for _, p := range []string{"release.json", "deploy/compose/release.yml", "host/ctrlz", "THIRD_PARTY_NOTICES", "deploy/compose/docker-compose.yml",
 		"host/units/ctrlz-firewall.path", "host/units/docker.service.d/ctrlz-firewall.conf", "scripts/gen-secrets.sh", "scripts/host-backup.sh", "scripts/host-rehearsal.sh",
 		"internal/ratelimit/lua/take.lua", "migrations/postgres/bootstrap/repair.sh", "debs/docker-ce_1_amd64.deb"} {
 		if !have[p] {

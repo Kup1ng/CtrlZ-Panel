@@ -51,6 +51,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -92,8 +94,8 @@ type Inputs struct {
 	PrevEnvFile string
 	// TLSDir is the directory of the Caddy data volume this tool fills.
 	TLSDir string
-	// WebKey is the PEM of web_intake_key.
-	WebKey []byte
+	// WebKey is the PEM of web_intake_key. A secret.Bytes, so printing the Inputs does not print it.
+	WebKey secret.Bytes
 	Now    time.Time
 	// Roots replaces the embedded public roots. Only tests set it.
 	Roots *x509.CertPool
@@ -106,7 +108,8 @@ type Inputs struct {
 type install struct {
 	id    uuid.UUID
 	chain []byte
-	key   []byte
+	// key is the private key of the pair, behind secret.Bytes: a []byte in a private field prints as numbers on %v of the target.
+	key secret.Bytes
 }
 
 // target is one of the hosts that get a certificate: the panel, the admin and the claim host.
@@ -146,7 +149,7 @@ type plan struct {
 func (p *plan) wipe() {
 	for _, t := range p.targets {
 		if t.inst != nil {
-			clear(t.inst.key)
+			t.inst.key.Wipe()
 		}
 	}
 }
@@ -212,7 +215,13 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 	p := &plan{settings: settings, envText: envText, panelHost: panelHost, adminHost: adminHost, claimHost: claimHost,
 		targets: []*target{{kind: certcheck.Panel, host: panelHost}, {kind: certcheck.Admin, host: adminHost}, {kind: certcheck.Panel, name: "claim", host: claimHost}}}
 	for _, t := range p.targets {
-		if t.inst, err = choose(certs, t, in, roots); err != nil {
+		// The owner's choice of an uploaded row (p6-ops 5.11 item 3). The claim host is served on a row of the panel kind, so the
+		// panel's choice is its choice too, when the row names it.
+		pin := settings.PinnedPanelCertID
+		if t.kind == certcheck.Admin {
+			pin = settings.PinnedAdminCertID
+		}
+		if t.inst, err = choose(certs, t, pin, in, roots); err != nil {
 			p.wipe()
 			return nil, err
 		}
@@ -355,17 +364,17 @@ func pickHost(what, requested, applied, current, def string) (string, error) {
 	return def, nil
 }
 
-// choose picks the certificate for a host by the one rule of 4.3 and opens its key. A host with no certificate that
+// choose picks the certificate for a host by the one rule of 4.3, with the owner's choice marked, and opens its key. A host with no certificate that
 // passes the rule gets nil, and runs on the private CA; a chosen row whose key does not open or does not belong to its
 // leaf is an error, because that is a damaged row and not a reason to serve another certificate in silence.
-func choose(certs []store.DomainApplyCert, t *target, in Inputs, roots *x509.CertPool) (*install, error) {
+func choose(certs []store.DomainApplyCert, t *target, pin *uuid.UUID, in Inputs, roots *x509.CertPool) (*install, error) {
 	var rows []certcheck.Row
 	sealed := map[uuid.UUID][]byte{}
 	for _, c := range certs {
 		if c.Kind != string(t.kind) {
 			continue
 		}
-		rows = append(rows, certcheck.Row{ID: c.ID, State: "active", ChainPEM: c.ChainPEM, Revoked: c.Revoked})
+		rows = append(rows, certcheck.Row{ID: c.ID, State: "active", ChainPEM: c.ChainPEM, Revoked: c.Revoked, Preferred: pin != nil && *pin == c.ID})
 		sealed[c.ID] = c.SealedKey
 	}
 	scope := certcheck.Scope{Host: t.host}
@@ -373,7 +382,7 @@ func choose(certs []store.DomainApplyCert, t *target, in Inputs, roots *x509.Cer
 	if !ok {
 		return nil, nil
 	}
-	keyPEM, err := intakeseal.Open(in.WebKey, intakeseal.Web, sealed[row.ID])
+	keyPEM, err := intakeseal.Open(in.WebKey.Reveal(), intakeseal.Web, sealed[row.ID])
 	if err != nil {
 		return nil, fmt.Errorf("the key of certificate %s does not open with web_intake_key", row.ID)
 	}
@@ -387,7 +396,8 @@ func choose(certs []store.DomainApplyCert, t *target, in Inputs, roots *x509.Cer
 		clear(pkcs8)
 		return nil, fmt.Errorf("the key of certificate %s does not belong to it: %w", row.ID, err)
 	}
-	return &install{id: row.ID, chain: []byte(res.ChainPEM), key: pkcs8}, nil
+	// TakeBytes, not NewBytes: plan.wipe reaches only the install's copy, so the parsed key is zeroed here.
+	return &install{id: row.ID, chain: []byte(res.ChainPEM), key: secret.TakeBytes(pkcs8)}, nil
 }
 
 // snippetName is the file Caddy imports for a host. The Caddyfile imports it by a glob with one `?`, so a missing file is
@@ -424,7 +434,7 @@ func writeFiles(dir string, targets []*target) error {
 		if err := writeAtomic(dir, crt, t.inst.chain, 0o600); err != nil {
 			return fmt.Errorf("write the certificate of the %s host: %w", t.what(), err)
 		}
-		if err := writeAtomic(dir, key, t.inst.key, 0o600); err != nil {
+		if err := writeAtomic(dir, key, t.inst.key.Reveal(), 0o600); err != nil {
 			return fmt.Errorf("write the key of the %s host: %w", t.what(), err)
 		}
 	}
@@ -499,6 +509,39 @@ func checkSnippet(dir string, t *target) error {
 	}
 	return nil
 }
+
+// ownSnippets says each of the three hosts the .env names has a snippet in this tool's own words. It is what ends the host's
+// stopgap (p6-ops 5.11 item 7): from then on deploy/host/ctrlz-acme-renew serves nothing here, and its timer would only fail on
+// snippets that are not its own.
+func ownSnippets(in Inputs) (bool, error) {
+	envText, err := os.ReadFile(in.EnvFile)
+	if err != nil {
+		return false, fmt.Errorf("read the .env file: %w", err)
+	}
+	// In the order of servedHosts: the panel, the admin and the claim host.
+	kinds := []certcheck.Kind{certcheck.Panel, certcheck.Admin, certcheck.Panel}
+	for n, host := range servedHosts(envText) {
+		got, st, err := readBounded(in.TLSDir, snippetName(host), maxSnippet)
+		if err != nil {
+			return false, fmt.Errorf("read the snippet of the host %s: %w", host, err)
+		}
+		if st != fileRegular {
+			return false, nil
+		}
+		m := ownSnippetRe.FindSubmatch(got)
+		if m == nil {
+			return false, nil
+		}
+		id, err := uuid.Parse(string(m[1]))
+		if err != nil || string(got) != snippetText(kinds[n], id) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ownSnippetRe finds the certificate id of a snippet of snippetText; the whole text is then compared with it.
+var ownSnippetRe = regexp.MustCompile(`/(?:panel|admin)\.([0-9a-f-]{36})\.crt `)
 
 // servedHosts are the hosts the .env names now. Prune runs after the recreate, so these are the hosts the running
 // containers belong to.

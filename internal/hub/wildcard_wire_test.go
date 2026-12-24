@@ -20,6 +20,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -77,10 +78,10 @@ func TestTheHubSendsTheUploadedWildcardForTheLiveZone(t *testing.T) {
 	mod := func(d *hub.Deps) {
 		d.Next = nil
 		d.Stores.Stream, d.Stores.Transfer, d.Stores.Lease = fdb, fdb, fdb
-		d.PolicyKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: polDER})
+		d.PolicyKeyPEM = secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: polDER}))
 		d.ArtifactsDir = t.TempDir()
 		d.Stores.Wildcards = wildSource{rows: []store.HubWildcardRow{{ID: uuid.New(), ChainPEM: string(chain), SealedKey: sealed}}}
-		d.WildcardKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ikDER})
+		d.WildcardKeyPEM = secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ikDER}))
 		d.WildcardRoots = roots
 	}
 	h := newHarnessMod(t, pre, mod)

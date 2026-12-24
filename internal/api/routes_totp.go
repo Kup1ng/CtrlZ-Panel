@@ -383,7 +383,6 @@ func (s *Server) TotpConfirm(ctx context.Context, req gen.TotpConfirmRequestObje
 	if err != nil {
 		return nil, apiError(err)
 	}
-	ip := httpx.ClientIPFrom(ctx)
 	// Asked before the transaction, like the regeneration's: the cache may read the database (see wantNoticeSMS).
 	smsNotice := s.wantNoticeSMS(ctx)
 	var (
@@ -421,8 +420,8 @@ func (s *Server) TotpConfirm(ctx context.Context, req gen.TotpConfirmRequestObje
 		// An account that had a set of codes and lost it to a disable gets a new set here, and that is a
 		// regeneration (D70, spec 12.3): a thief with a session and the password reaches the same end through
 		// disable, set-up and confirm as through the regeneration route, and must not do it without a trace. The
-		// first enrolment of an account that never had codes tells nobody. Read before the audit row of this
-		// confirm exists, under the user lock taken above.
+		// first enrolment of an account that never had codes says only that the authenticator is on. Read before
+		// the audit row of this confirm exists, under the user lock taken above.
 		replaces, err := tx.HadRecoveryCodes(p.UserID)
 		if err != nil {
 			return err
@@ -447,11 +446,15 @@ func (s *Server) TotpConfirm(ctx context.Context, req gen.TotpConfirmRequestObje
 		for _, c := range set.Codes {
 			codes = append(codes, c.Reveal())
 		}
+		// Turning the authenticator on is told, the first time too (D167 item 7). A confirm that replaces codes writes two
+		// notices and, by their order, sends the message of the codes and not a second one.
+		kinds := []string{"totp_enabled"}
+		rows := []audit.TenantEvent{audit.TOTPEnable{Left: len(codes)}}
 		if replaces {
-			// totp.enable first, then the regeneration row the daily cap of the SMS counts (once for this confirm).
-			return recoveryCodesReplaced(tx, p.UserID, len(codes), smsNotice, audit.TOTPEnable{Left: len(codes)})
+			kinds = append(kinds, noticeRecoveryCodes)
+			rows = append(rows, audit.RecoveryRegenerate{Left: len(codes)})
 		}
-		return audit.Tenant(tx, p.UserID, ip, audit.TOTPEnable{Left: len(codes)})
+		return leaveNotices(tx, p.UserID, smsNotice, kinds, rows...)
 	})
 	if err != nil {
 		return nil, err
@@ -475,6 +478,8 @@ func (s *Server) TotpDisable(ctx context.Context, _ gen.TotpDisableRequestObject
 		ended   int
 		cookies []*http.Cookie
 	)
+	// Before the transaction, like every notice (see wantNoticeSMS).
+	smsNotice := s.wantNoticeSMS(ctx)
 	var device *http.Cookie
 	device, err = s.inTenantOwner(ctx, p, func(tx store.Tx) error {
 		if _, ok, err := tx.UserLock(p.UserID); err != nil {
@@ -508,7 +513,9 @@ func (s *Server) TotpDisable(ctx context.Context, _ gen.TotpDisableRequestObject
 			return err
 		}
 		ended, cookies = out.Ended, issuedCookies(out)
-		return audit.Tenant(tx, p.UserID, httpx.ClientIPFrom(tx.Context()), audit.TOTPDisable{Left: left})
+		// A thief who turns the authenticator off leaves the password as the only thing between them and the account (D167
+		// item 7). In rank order: after the session event, and leaveNotices writes the notice, the row and the message.
+		return leaveNotices(tx, p.UserID, smsNotice, []string{"totp_disabled"}, audit.TOTPDisable{Left: left})
 	})
 	if err != nil {
 		return nil, err
@@ -559,7 +566,7 @@ func (s *Server) RegenerateRecoveryCodes(ctx context.Context, _ gen.RegenerateRe
 		// Replacing the codes does not move credential_gen, so a thief who passed reauth could mint a set only
 		// they hold. The notice is what lets the owner learn of it (tenant-r18-14, D64 passkey-add-notice). In
 		// rank order: after the session event, before the audit row.
-		return recoveryCodesReplaced(tx, p.UserID, len(codes), smsNotice)
+		return leaveNotices(tx, p.UserID, smsNotice, []string{noticeRecoveryCodes}, audit.RecoveryRegenerate{Left: len(codes)})
 	})
 	if err != nil {
 		return nil, err

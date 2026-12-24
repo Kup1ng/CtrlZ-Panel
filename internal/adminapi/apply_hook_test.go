@@ -10,6 +10,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/domainapply"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -18,7 +19,7 @@ import (
 func init() {
 	adminapi.HostApplyPass = func(ctx context.Context, src *store.Store, envFile, tlsDir string, webKey []byte, roots *x509.CertPool) error {
 		var out bytes.Buffer
-		in := domainapply.Inputs{Source: src, EnvFile: envFile, TLSDir: tlsDir, WebKey: webKey, Now: time.Now().UTC(), Roots: roots, Out: &out, Log: io.Discard}
+		in := domainapply.Inputs{Source: src, EnvFile: envFile, TLSDir: tlsDir, WebKey: secret.NewBytes(webKey), Now: time.Now().UTC(), Roots: roots, Out: &out, Log: io.Discard}
 		if err := domainapply.Apply(ctx, in); err != nil {
 			return err
 		}
@@ -26,5 +27,12 @@ func init() {
 			return err
 		}
 		return domainapply.Commit(ctx, in)
+	}
+	adminapi.HostCertsPass = func(ctx context.Context, src *store.Store, envFile, tlsDir string, webKey []byte, roots *x509.CertPool) error {
+		in := domainapply.Inputs{Source: src, EnvFile: envFile, TLSDir: tlsDir, WebKey: secret.NewBytes(webKey), Now: time.Now().UTC(), Roots: roots, Out: io.Discard, Log: io.Discard}
+		if _, err := domainapply.CertsOnly(ctx, in); err != nil {
+			return err
+		}
+		return domainapply.CertsCommit(ctx, in)
 	}
 }

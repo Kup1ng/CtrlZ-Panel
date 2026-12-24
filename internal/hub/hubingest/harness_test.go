@@ -15,6 +15,7 @@ import (
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/spool"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -183,6 +184,35 @@ type fakeDB struct {
 	gaps   []gapCall
 	states map[string]store.HubIngestState
 	fail   error
+	// cuts is every mark written, in call order; sweeps is the limit of every sweep asked, and swept what each answers in turn.
+	cuts   []store.HubLogCut
+	sweeps []int
+	swept  []int
+}
+
+func (d *fakeDB) HubLogCutsAdd(_ context.Context, cuts []store.HubLogCut) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fail != nil {
+		return d.fail
+	}
+	d.cuts = append(d.cuts, cuts...)
+	return nil
+}
+
+func (d *fakeDB) HubLogCutsSweep(_ context.Context, limit int) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fail != nil {
+		return 0, d.fail
+	}
+	d.sweeps = append(d.sweeps, limit)
+	if len(d.swept) == 0 {
+		return 0, nil
+	}
+	n := d.swept[0]
+	d.swept = d.swept[1:]
+	return n, nil
 }
 
 func (d *fakeDB) HubIngestStateWrite(_ context.Context, stream string, s store.HubIngestState) error {
@@ -240,6 +270,9 @@ type world struct {
 	amu   sync.Mutex
 }
 
+// testLogCeiling is the daily log ceiling the fixture's accounts have: the number of D31, which is small enough to reach in a test.
+const testLogCeiling = 3_000_000
+
 var (
 	tenA, tenB   = id(0x0a), id(0x0b)
 	epA, epB     = id(0xa1), id(0xb1)
@@ -272,7 +305,7 @@ func newWorldAt(t *testing.T, start time.Time, tune func(*Config)) *world {
 	}
 	w.maps = &fixedMaps{m: NewMaps(w.clk.now(),
 		map[uuid.UUID]uuid.UUID{epA: tenA, epB: tenB},
-		map[uuid.UUID]TenantInfo{tenA: {Status: "active", RawRetentionDay: 7, AggMonths: 12}, tenB: {Status: "suspended", RawRetentionDay: 30, AggMonths: 3}},
+		map[uuid.UUID]TenantInfo{tenA: {Status: "active", RawRetentionDay: 7, AggMonths: 12, LogRowsPerDay: testLogCeiling}, tenB: {Status: "suspended", RawRetentionDay: 30, AggMonths: 3, LogRowsPerDay: testLogCeiling}},
 		map[uuid.UUID]string{node1: "active", node2: "active"}, nil)}
 	w.start(tune)
 	return w
@@ -286,7 +319,7 @@ func (w *world) start(tune func(*Config)) {
 		w.t.Fatal(err)
 	}
 	cfg := Config{
-		Dir: w.dir, SpoolKey: w.priv, SpoolKeyPrev: w.prev, Sink: w.sink, DB: w.db, Maps: h, View: w.view, Now: w.clk.now,
+		Dir: w.dir, SpoolKey: secret.NewBytes(w.priv), SpoolKeyPrev: secret.NewBytes(w.prev), Sink: w.sink, DB: w.db, Maps: h, View: w.view, Now: w.clk.now,
 		Raise: func(_ string, k store.HubAlertKind, _ map[string]string) bool {
 			w.amu.Lock()
 			w.alert = append(w.alert, k)

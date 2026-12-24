@@ -539,8 +539,9 @@ func (s *Server) ChangePassword(ctx context.Context, req gen.ChangePasswordReque
 	var (
 		cookies []*http.Cookie
 		device  *http.Cookie
-		ip      = httpx.ClientIPFrom(ctx)
 	)
+	// Before the transaction, like every notice (see wantNoticeSMS).
+	smsNotice := s.wantNoticeSMS(ctx)
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
 		// The row lock first, then the session read inside Apply: of this and an
 		// admin's re-issue of a one-time password, whichever commits first wins
@@ -621,7 +622,10 @@ func (s *Server) ChangePassword(ctx context.Context, req gen.ChangePasswordReque
 		// issued before it, an intruder's included (tenant-r4-5). The owner is here:
 		// this browser gets one for the new generation.
 		device = s.login.DeviceCookie(tx, p.UserID)
-		return audit.Tenant(tx, p.UserID, ip, audit.PasswordChange{})
+		// The notice, the audit row and the SMS (D167 item 7, spec 12.4), last in the lock order. lock.State was read under the user
+		// lock before SetPassword, so it describes the password that was replaced: choosing one's own in place of a live one-time
+		// password is the set-up the administrator asked for and is not told.
+		return passwordChanged(tx, p.UserID, lock.State == credstate.OneTimeLive, smsNotice)
 	})
 	if err != nil {
 		return nil, err

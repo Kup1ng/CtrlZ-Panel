@@ -70,6 +70,9 @@ func ParseRecord(b []byte, now time.Time) (Report, error) {
 		default:
 			return Report{}, fmt.Errorf("check %d has a status this host does not know", r.N)
 		}
+		if r.Status == StatusOK && (r.Step != "" || len(r.At) > 0) {
+			return Report{}, fmt.Errorf("check %d is ok and still says where it failed", r.N)
+		}
 		if r.Seconds < 0 || len(r.Facts) > 64 {
 			return Report{}, fmt.Errorf("check %d has numbers out of range", r.N)
 		}

@@ -321,7 +321,18 @@ func (f *fakeOps) AcmeOrderQueue(kind, purpose string, names []string, by uuid.U
 	return o.ID, nil
 }
 
-func (f *fakeOps) DomainGet() (store.DomainSettings, error) { return f.domain, nil }
+func (f *fakeOps) DomainGet() (store.DomainSettings, error)  { return f.domain, nil }
+func (f *fakeOps) DomainLock() (store.DomainSettings, error) { return f.domain, nil }
+
+func (f *fakeOps) DomainPin(kind string, id *uuid.UUID, at time.Time) error {
+	switch kind {
+	case "panel":
+		f.domain.PinnedPanelCertID, f.domain.PinnedPanelAt = id, &at
+	case "admin":
+		f.domain.PinnedAdminCertID, f.domain.PinnedAdminAt = id, &at
+	}
+	return nil
+}
 
 func (f *fakeOps) CertsPage(uuid.UUID, int) ([]store.CertRow, error) {
 	return slices.Clone(f.certs), nil

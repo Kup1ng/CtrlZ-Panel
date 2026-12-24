@@ -171,3 +171,5 @@ Protocol # the name of the checkbox in the Windows connection properties, writte
 Version # the name of the checkbox in the Windows connection properties, written as the device shows it
 zone # part of the name of the service's root certificate, "Ctrl Z zone CA", written as the device shows it (P3 7.3, T-402)
 SERVFAIL # the DNS answer code of a failed server, what a node answers for a cut Endpoint, in its admin alert
+acme # part of the record name _acme-challenge, as the registrar holds it, in the certificate cards and the compromise runbook
+challenge # same

@@ -39,7 +39,7 @@ func runCerts(ctx context.Context, env Env, mode string) error {
 		defer st.Close()
 		src = st
 	}
-	in := Inputs{Source: src, EnvFile: envFile, TLSDir: tlsDir, WebKey: []byte(webKey.Reveal()), Now: env.Now(), Out: env.Stdout, Log: env.Stderr}
+	in := Inputs{Source: src, EnvFile: envFile, TLSDir: tlsDir, WebKey: secret.TakeBytes([]byte(webKey.Reveal())), Now: env.Now(), Out: env.Stdout, Log: env.Stderr}
 	if mode == "--certs-commit" {
 		return CertsCommit(ctx, in)
 	}

@@ -33,6 +33,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -91,22 +92,26 @@ type StreamState struct {
 	DiskFreePct  int
 }
 
-// DB is the ingest pool's Postgres work: the state rows and the gaps. The maps come through Source.
+// DB is the ingest pool's Postgres work: the state rows, the gaps and the cut days. The maps come through Source.
 type DB interface {
 	HubIngestStateWrite(ctx context.Context, stream string, s store.HubIngestState) error
 	HubGapsAdd(ctx context.Context, node uuid.UUID, buckets []time.Time) error
+	// HubLogCutsAdd marks days whose log rows were refused, and HubLogCutsSweep removes at most limit marks past 90 days (5.6).
+	HubLogCutsAdd(ctx context.Context, cuts []store.HubLogCut) error
+	HubLogCutsSweep(ctx context.Context, limit int) (int, error)
 }
 
-// SchemaVersionNeeded is the ClickHouse migration the writer waits for: version 3 holds the views that feed the rollups, and a row
-// inserted before them would be in dns_raw and in no rollup for good (finding A1-r3-3).
-const SchemaVersionNeeded = 3
+// SchemaVersionNeeded is the ClickHouse migration the writer waits for. A view rolls up a row as it is when the row is inserted, for
+// good: before version 3 there is no view and the row is in no rollup (finding A1-r3-3), and before version 4 the views do not leave the
+// split keys out of a row marked rowNoSplit, so the bound of SplitRollupCost would be lost for it without a sign (5.6).
+const SchemaVersionNeeded = 4
 
 // Config is what an Ingest is built from. Dir, the keys, Sink, DB, Maps, View and Now are required.
 type Config struct {
 	// Dir is the hub_spool volume: logs/, counters/, pieces/, checkpoint.json, caps.bin and opening live in it.
 	Dir string
 	// SpoolKey is the raw X25519 private key that opens batches, and SpoolKeyPrev the one before a rotation (empty when none).
-	SpoolKey, SpoolKeyPrev []byte
+	SpoolKey, SpoolKeyPrev secret.Bytes
 	Sink                   Sink
 	DB                     DB
 	Maps                   *Holder
@@ -200,13 +205,13 @@ func New(cfg Config) (*Ingest, error) {
 	if cfg.Dir == "" || cfg.Sink == nil || cfg.DB == nil || cfg.Maps == nil || cfg.View == nil || cfg.Now == nil {
 		return nil, errors.New("hubingest: Dir, Sink, DB, Maps, View and Now are required")
 	}
-	if o, err := spool.NewOpener(cfg.SpoolKey); err != nil {
+	if o, err := spool.NewOpener(cfg.SpoolKey.Reveal()); err != nil {
 		return nil, errors.New("hubingest: the spool key is not a raw X25519 private key")
 	} else {
 		o.Close()
 	}
-	if len(cfg.SpoolKeyPrev) != 0 {
-		if o, err := spool.NewOpener(cfg.SpoolKeyPrev); err != nil {
+	if !cfg.SpoolKeyPrev.IsZero() {
+		if o, err := spool.NewOpener(cfg.SpoolKeyPrev.Reveal()); err != nil {
 			return nil, errors.New("hubingest: the previous spool key is not a raw X25519 private key")
 		} else {
 			o.Close()

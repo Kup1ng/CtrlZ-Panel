@@ -17,6 +17,17 @@ export function draftOf(plan: {name: string; description: string} & Record<PlanL
   return {name: plan.name, description: plan.description, limits: Object.fromEntries(PLAN_LIMIT_KEYS.map((k) => [k, plan[k]])) as PlanDraft["limits"]};
 }
 
+/**
+ * What one daily row of the log ceiling holds on the panel's disk: 45 bytes a row for each day of raw log and 3 bytes for 90 days of
+ * rollups (p5-analytics 5.6), at 7 days of raw log and at the 30 an account can choose. The admin is shown both, since the account
+ * picks its own and the longer one holds nearly three times as much. It is the figure of ordinary names: an account of long random ones
+ * holds up to about three times as much, which the message says.
+ */
+export const LOG_ROW_DISK_BYTES = {7: 585, 30: 1620} as const;
+
+/** The disk, in GB with one decimal, that an account holds for each node when it fills a ceiling of `rows` a day with `days` of raw log. */
+export const logDiskGB = (rows: number, days: keyof typeof LOG_ROW_DISK_BYTES): number => Math.round((rows * LOG_ROW_DISK_BYTES[days]) / 1e8) / 10;
+
 export type DraftProblem = "name" | "limit";
 
 /** What stops a save: an empty name, or a limit that is empty or outside 0 and its maximum. The fields say which; this only decides the button. */

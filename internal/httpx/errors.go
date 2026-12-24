@@ -171,7 +171,10 @@ const (
 	CodeAutoOff          = "auto_off"
 	CodeRevokeUploaded   = "revoke_uploaded"
 	CodeRevokeOpen       = "revoke_open"
-	CodeNoNodeBundle     = "no_node_bundle"
+	// CodeCertNotServable: the row cannot be the owner's choice (p6-ops 5.11): another kind or source, in revocation, or not good
+	// for the present host.
+	CodeCertNotServable = "cert_not_servable"
+	CodeNoNodeBundle    = "no_node_bundle"
 
 	// The catalogue routes of the admin (p6-catalog 15.1, 15.3). The list is P6_CATALOG_ERROR_CODES in packages/api-client/src/errors.ts.
 	// domain_refused names its reason (denylist, public_suffix, other_service, limit) as the code of the field it answers on.
@@ -207,6 +210,11 @@ const (
 	CodeAnnouncementStarted = "announcement_started"
 	// CLAIMROUTE (p7-admin-ops 6.5): the range an admin adds needs a press of the Endpoint link from inside it in the last 24 hours.
 	CodeIPNotProven = "ip_not_proven"
+	// P8 (p7-admin-ops 5.12): the user still holds a password an administrator issued, so the number is not moved.
+	CodePasswordNotReplaced = "password_not_replaced"
+	// P8 (p7-admin-ops 5.11): the account was brought back after a deletion and its user has not signed in since, so nothing that could
+	// hand it to someone else is done.
+	CodeUserSignInNeeded = "user_sign_in_needed"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never

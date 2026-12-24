@@ -10,7 +10,9 @@
 #                                      everything, in the order below. DIR is a checkout of the Node repository (Kup1ng/CtrlZ-Node, public)
 #                                      at the commit the job pins; VMLAB_NODE_REPO is the same value, the option wins.
 #
-# Settings: RELEASE_APT_IMAGE (ubuntu:24.04@sha256:<digest>, release-debs.sh), VMLAB_RELEASE_BIN (a built ctrlz-release; by default
+# Settings: RELEASE_APT_IMAGE (ubuntu:24.04@sha256:<digest>, release-debs.sh; the digest below when unset), RELEASE_OS_MANIFEST_URL and
+# RELEASE_OS_MANIFEST_SHA256 (the .manifest beside the cloud image, for the os set; or RELEASE_OS_MANIFEST, a file. The URL is the one
+# beside VMLAB_IMAGE_URL when unset; the SHA-256 is given by the job, from the announced fetch), VMLAB_RELEASE_BIN (a built ctrlz-release; by default
 # the lab build in REL/tools, which lab-release.sh tools makes), VMLAB_IMAGE_URL and VMLAB_IMAGE_SHA256 are read by vmlab.sh and
 # only checked here for the announcement of the cloud image.
 #
@@ -24,6 +26,15 @@ REPO=$(cd "$HERE/../.." && pwd)
 # shellcheck source=../release-announced.sh
 . "$REPO/scripts/release-announced.sh"
 ANNOUNCED=${RELEASE_ANNOUNCED:-$REPO/tools/release/announced.tsv}
+# The apt container of the lab is the one the CI's container tests use (ci.yml); a bump changes both.
+export RELEASE_APT_IMAGE=${RELEASE_APT_IMAGE:-ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18}
+# The lab's os_debs bundle is shipped to no server, so what an `os upgrade` could not carry does not stop it (release-os-debs.sh still
+# prints the list). A release has no such default.
+export RELEASE_OS_HELD_ACCEPTED=${RELEASE_OS_HELD_ACCEPTED:-all}
+# The package list Ubuntu publishes beside the cloud image the lab boots.
+if [ -z "${RELEASE_OS_MANIFEST_URL:-}" ] && [[ ${VMLAB_IMAGE_URL:-} == *.img ]]; then
+  export RELEASE_OS_MANIFEST_URL=${VMLAB_IMAGE_URL%.img}.manifest
+fi
 SOURCES=${RELEASE_SOURCES:-$REPO/tools/release/sources.yaml}
 die() { echo "lab-inputs: $*" >&2; exit 1; }
 say() { echo "lab-inputs: $*" >&2; }
@@ -51,7 +62,7 @@ need_release_tool() {
 # The one place that decides whether the lab may download. The names are the rows of announced.tsv that this script and the ones it
 # calls use (internal/vmlab/inputs_test.go holds the two to each other), then every input of sources.yaml.
 do_gate() {
-  announced_require "$ANNOUNCED" cloud-image apt-image apt-debs root-zone
+  announced_require "$ANNOUNCED" cloud-image apt-image apt-debs server-manifest root-zone
   need_release_tool
   sources_require "$BIN" "$SOURCES"
 }
@@ -111,9 +122,10 @@ do_build() {
   do_gate
   [ -n "$node" ] && [ -f "$node/packaging/install/node.sh" ] || die "--node-repo (or VMLAB_NODE_REPO) must be a checkout of the Node repository"
   node=$(cd "$node" && pwd)
-  [ -n "${RELEASE_APT_IMAGE:-}" ] || die "RELEASE_APT_IMAGE is not set (ubuntu:24.04@sha256:<digest>)"
   local version; version=$(cat "$REL/VERSION")
-  rm -rf "$IN"; mkdir -p "$IN"/{tools,debs,kinds,prebuilt,dnsroot,images,gather,cache}
+  # The release the upgrade step goes to: the last part of the name one higher.
+  local version_next="${version%.*}.$(( 10#${version##*.} + 1 ))"
+  rm -rf "$IN"; mkdir -p "$IN"/{tools,debs,kinds,prebuilt,dnsroot,images,images-next,gather,cache}
   local now created expires v
   now=$(date -u +%Y%m%d%H%M); created=$(date +%s); expires=$((created + 31536000)); v=$now
 
@@ -122,6 +134,8 @@ do_build() {
   build_go "$node" "$nb/ctrlz-node" ./cmd/ctrlz-node ctrlz_lab
   build_go "$node" "$nb/ctrlz-verify" ./cmd/ctrlz-verify
   build_go "$node" "$nb/ctrlz-bundle" ./cmd/ctrlz-bundle
+  # The traffic of the L13 step: it runs on the client machine and, for the spoofed packets, on this host.
+  build_go "$REPO" "$REL/l13tool" ./internal/vmlab/l13tool "" "-s -w"
   # The probe is an ordinary QUIC client: no ctrlz_lab tag, stripped, in the release directory where steps.sh (put_client_tools) reads it.
   build_go "$node" "$REL/ctrlz-probe" ./cmd/ctrlz-probe "" "-s -w"
 
@@ -162,12 +176,18 @@ do_build() {
   ( cd "$REPO"
     docker build -f deploy/docker/lab.Dockerfile -t "ctrlz/panel:$version" .
     docker build -f deploy/docker/web-placeholder.Dockerfile -t "ctrlz/web-panel:$version" -t "ctrlz/web-admin:$version" .
-    sh scripts/release-images.sh "$BIN" "$version" "$IN/images" )
+    sh scripts/release-images.sh "$BIN" "$version" "$IN/images"
+    # Release 2 is the same images under its own name: an upgrade loads them and switches the tags.
+    local img
+    for img in panel web-panel web-admin; do docker tag "ctrlz/$img:$version" "ctrlz/$img:$version_next"; done
+    sh scripts/release-images.sh "$BIN" "$version_next" "$IN/images-next" )
 
-  say "prebuilt node and xray bundles (each twice: one for the panel tree, one a version higher for the import step)"
+  say "prebuilt node and xray bundles (each twice: one for the panel tree, one a version higher for the import step; node a third time for release 2)"
   local name n
-  for name in node node-next; do
-    n=$v; [ "$name" = node-next ] && n=$((v + 1))
+  for name in node node-next node-up; do
+    n=$v
+    [ "$name" = node-next ] && n=$((v + 1))
+    [ "$name" = node-up ] && n=$((v + 2))
     "$nb/ctrlz-bundle" build --out "$IN/prebuilt/$name" --version "$n" --min-version "$n" --created "$created" --expires "$expires" \
       --packaging "$node/packaging" --node-bin "$nb/ctrlz-node" --verify-bin "$nb/ctrlz-verify" --debs "$IN/gather/node-debs"
     echo "$n" >"$IN/prebuilt/$name.version"
@@ -181,6 +201,7 @@ do_build() {
   done
 
   sed "s/@RELEASE@/$version/" "$HERE/release-info.lab.json" >"$IN/release-info.json"
+  sed "s/@RELEASE@/$version_next/" "$HERE/release-info.lab.json" >"$IN/release-info-next.json"
   printf 'Ctrl Z lab build %s. Not a release: THIRD_PARTY_NOTICES is not generated for a lab run (p6-ops 9.1, not built).\n' "$version" >"$IN/THIRD_PARTY_NOTICES"
   say "inputs in $IN"
 }

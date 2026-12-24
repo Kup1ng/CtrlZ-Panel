@@ -116,18 +116,26 @@ type DomainSettings struct {
 	AppliedAt          *time.Time
 	// AppliedVerifyOrigin is the CTRLZ_VERIFY_ORIGIN the last full apply wrote, empty when it wrote none or recorded nothing.
 	AppliedVerifyOrigin string
+	// PinnedPanelCertID and PinnedAdminCertID are the uploaded rows the owner chose to serve, nil for the automatic rule; the times are when each
+	// choice last changed, kept after it is cleared (p6-ops 5.11 items 3 and 4).
+	PinnedPanelCertID *uuid.UUID
+	PinnedAdminCertID *uuid.UUID
+	PinnedPanelAt     *time.Time
+	PinnedAdminAt     *time.Time
 }
 
 const qDomainGet = `SELECT COALESCE(dns_zone, ''), COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(prev_dns_zone, ''),
   transition_until, changed_at, COALESCE(applied_panel_host, ''), COALESCE(applied_admin_host, ''),
-  applied_panel_cert_id, applied_admin_cert_id, applied_at, COALESCE(applied_verify_origin, ''), applied_claim_cert_id
+  applied_panel_cert_id, applied_admin_cert_id, applied_at, COALESCE(applied_verify_origin, ''), applied_claim_cert_id,
+  pinned_panel_cert_id, pinned_admin_cert_id, pinned_panel_at, pinned_admin_at
 FROM ctrlz.domain_settings`
 const qDomainLock = qDomainGet + lockNoKeyUpdate
 
 func scanDomain(row pgx.Row) (DomainSettings, error) {
 	var d DomainSettings
 	err := row.Scan(&d.DNSZone, &d.PanelHost, &d.AdminHost, &d.PrevDNSZone, &d.TransitionUntil, &d.ChangedAt,
-		&d.AppliedPanelHost, &d.AppliedAdminHost, &d.AppliedPanelCertID, &d.AppliedAdminCertID, &d.AppliedAt, &d.AppliedVerifyOrigin, &d.AppliedClaimCertID)
+		&d.AppliedPanelHost, &d.AppliedAdminHost, &d.AppliedPanelCertID, &d.AppliedAdminCertID, &d.AppliedAt, &d.AppliedVerifyOrigin, &d.AppliedClaimCertID,
+		&d.PinnedPanelCertID, &d.PinnedAdminCertID, &d.PinnedPanelAt, &d.PinnedAdminAt)
 	return d, sanitize(err)
 }
 
@@ -149,6 +157,20 @@ const qDomainSet = `UPDATE ctrlz.domain_settings SET dns_zone = $1, panel_host =
 // the statement has one shape; an empty text is NULL.
 func (g GlobalTx) DomainSet(d DomainSettings) error {
 	_, err := g.tx.Exec(g.ctx, qDomainSet, emptyNull(d.DNSZone), emptyNull(d.PanelHost), emptyNull(d.AdminHost), emptyNull(d.PrevDNSZone), d.TransitionUntil, d.ChangedAt)
+	return sanitize(err)
+}
+
+// One kind's choice and its time, the other left as it is. The row is the only one.
+const qDomainPin = `UPDATE ctrlz.domain_settings SET
+  pinned_panel_cert_id = CASE WHEN $1::text = 'panel' THEN $2::uuid ELSE pinned_panel_cert_id END,
+  pinned_panel_at = CASE WHEN $1::text = 'panel' THEN $3::timestamptz ELSE pinned_panel_at END,
+  pinned_admin_cert_id = CASE WHEN $1::text = 'admin' THEN $2::uuid ELSE pinned_admin_cert_id END,
+  pinned_admin_at = CASE WHEN $1::text = 'admin' THEN $3::timestamptz ELSE pinned_admin_at END`
+
+// DomainPin makes id the uploaded certificate served for kind ('panel' or 'admin'), or with nil goes back to the automatic rule (admin; p6-ops 5.11
+// item 3). Any other kind writes nothing. A transaction that also writes certificates writes them first (lockrank).
+func (g GlobalTx) DomainPin(kind string, id *uuid.UUID, at time.Time) error {
+	_, err := g.tx.Exec(g.ctx, qDomainPin, kind, uuidPtrArg(id), at)
 	return sanitize(err)
 }
 

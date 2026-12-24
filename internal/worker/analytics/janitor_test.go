@@ -791,7 +791,7 @@ func TestTheNodesStepOfTheErasureRecordIsStampedWhenItsTurnComes(t *testing.T) {
 	}
 }
 
-// P7B2F: an erasure still open 40 days after its request raises erasure_overdue by its own id, and the analytics pass runs on every tick
+// P7B2F: an erasure still open 47 days after its request raises erasure_overdue by its own id, and the analytics pass runs on every tick
 // with the clock of the janitor.
 func TestAnOverdueErasureRaisesItsAlertByItsOwnID(t *testing.T) {
 	a, b := uuid.New(), uuid.New()

@@ -39,6 +39,11 @@ const (
 	// conflicting lock on it (see Inert).
 	RankTenant Rank = 10
 
+	// RankPhoneChange: admin_phone_changes, after the tenant and before the user. The change of a number an administrator asked for
+	// locks the waiting row and then the user it renames (worker_phone_change_apply), and a suspension or a deletion ends the row in
+	// the trigger of the tenants row, before it goes on to the sessions.
+	RankPhoneChange Rank = 90
+
 	// RankUser: users, first among the rows that hang together, because every
 	// other credential row points at one: a session or a refresh token takes FOR
 	// KEY SHARE on its user through the foreign key, so a transaction that holds
@@ -113,6 +118,8 @@ func buildRanks() map[string]Rank {
 	m := map[string]Rank{
 		"admin_jobs": RankJob,
 		"tenants":    RankTenant,
+
+		"admin_phone_changes": RankPhoneChange,
 
 		"users":       RankUser,
 		"admin_users": RankAdminUser,
@@ -222,7 +229,7 @@ func configBand() []string {
 		// P5 (migration 0108): the six tables of spec 3.3 join the band. Every transaction of 7.1, 7.2 and 7.4 takes tenants first and
 		// then these in the order its section names, which is the code's business and not a rank.
 		"activity_coverage", "analytics_gaps", "analytics_ingest_state", "analytics_purges", "domain_tests", "filter_preview_results",
-		"analytics_read_floors", "authorized_ips", "block_roots",
+		"analytics_log_cuts", "analytics_read_floors", "authorized_ips", "block_roots",
 		"bundles", "catalog_common_domains", "catalog_filter", "catalog_filter_mode", "catalog_filter_table",
 		"catalog_infra_denylist", "catalog_no_redirect_domain", "catalog_protected_domains", "catalog_rewrites", "catalog_service",
 		"catalog_service_alias", "catalog_service_category", "catalog_service_domain", "catalog_versions",

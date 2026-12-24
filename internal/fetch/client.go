@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms/smshttp"
 )
 
@@ -27,8 +28,9 @@ type Config struct {
 	Hosts []string
 	// Proxy is the `egress_proxy` line, or empty for none. With a proxy the client dials only
 	// the proxy and the proxy resolves the names; the address rule does not apply to it (6.5).
-	// The value never appears in an error or a log.
-	Proxy string
+	// The value never appears in an error or a log. It may carry a user and a password, so it is a secret.String: printing a Config
+	// shows no part of it.
+	Proxy secret.String
 	// Now is the panel's clock for the Date rule. Nil reads the machine's.
 	Now appclock.Func
 }
@@ -74,7 +76,7 @@ func newClient(cfg Config, h hooks) (*Client, error) {
 		}
 		list = append(list, n)
 	}
-	px, err := parseProxy(cfg.Proxy)
+	px, err := parseProxy(cfg.Proxy.Reveal())
 	if err != nil {
 		return nil, err
 	}

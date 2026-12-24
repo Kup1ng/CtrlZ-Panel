@@ -1,6 +1,6 @@
 import {createNodeMock} from "@ctrlz/api-client/testing/nodeMock.ts";
 import {createCatalogMock} from "@ctrlz/api-client/testing/catalogMock.ts";
-import {createOpsMock} from "@ctrlz/api-client/testing/opsMock.ts";
+import {createOpsMock, mockWebHosts} from "@ctrlz/api-client/testing/opsMock.ts";
 import {
   adminUserFixture,
   alertFixture,
@@ -571,9 +571,12 @@ const SCREENS: Screen[] = [
   {
     name: "certificates",
     path: "/certificates",
+    // With what each web host serves, so that the served-now lines and the records of the two host cards are in the checked page.
+    handlers: {"GET /settings/domain": {body: {...domainFixture(), web_hosts: mockWebHosts(opsMock.state)}}},
     ready: opsHeading("pages.certificates.title"),
     after: async (page) => {
-      await expect(page.getByTestId("cert-cards").getByRole("group")).toHaveCount(3);
+      await expect(page.getByTestId("web-served-claim")).toBeVisible();
+      await expect(page.getByTestId("cert-cards").locator('[data-testid^="cert-card-"]')).toHaveCount(3);
       await expect(page.getByTestId("cert-state-admin")).toBeVisible();
       await expect(page.getByTestId("acme-orders")).toBeVisible();
     },
@@ -592,7 +595,7 @@ const SCREENS: Screen[] = [
     after: async (page, lang) => {
       const dialog = page.getByRole("dialog", {name: opsText(lang, "acme.title")});
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByTestId("acme-host-panel")).toBeVisible();
+      await expect(dialog.getByTestId("acme-hosts-moved")).toBeVisible();
     },
   },
   {

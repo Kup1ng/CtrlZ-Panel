@@ -1,6 +1,10 @@
+import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+
 import {afterEach, describe, expect, it} from "vitest";
 
-import {composeArgs, opsRecordArgs, opsTime, psqlArgs, randomPhone, runOpsRecord, runPsql, strongPassword, totp} from "./stack.ts";
+import {composeArgs, hideSecrets, opsRecordArgs, opsTime, psqlArgs, randomPhone, recordBearer, runOpsRecord, runPsql, strongPassword, totp, withoutSecrets} from "./stack.ts";
 
 // The parts of the shared helpers of the P7 stack specs that run without Docker. The calls themselves (a sign-in through Caddy, a statement in the stack's
 // Postgres) run only on the stack, in step 10f of scripts/ci-web.sh.
@@ -85,5 +89,44 @@ describe("runPsql and runOpsRecord", () => {
     expect(() => runOpsRecord({v: 1}, () => ({status: 1}))).toThrow("exit 1");
     expect(() => runPsql("SELECT 1", () => ({status: 3}))).toThrow("exit 3");
     expect(runPsql("SELECT 1", () => ({status: 0, stdout: "one row"}))).toBe("one row");
+  });
+});
+
+// What keeps the tokens of a stack run out of the public log of the webstack jobs (rule 8) and in the sight of the log scan of step 10f1.
+describe("the live secrets of a stack spec", () => {
+  // Built from parts, so that no secret scan reads a fixture as a credential.
+  const token = "Fixture-token_".repeat(4).slice(0, 43);
+
+  // Catches: only the whole value replaced, so a shortened address in a call log shows the start of the token.
+  it("are cut out of a text, whole and cut off", () => {
+    const text = `navigating to "https://panel.localhost/en/s/${token}", then ${token.slice(0, 20)}… and again ${token}`;
+    const hidden = hideSecrets(text, [token]);
+    expect(hidden).toBe('navigating to "https://panel.localhost/en/s/<secret>", then <secret>… and again <secret>');
+    expect(hideSecrets("unchanged", ["", token])).toBe("unchanged");
+  });
+
+  // Catches: the error thrown on as it was, or its stack left with the message in it.
+  it("are cut out of the error that a failed step throws", async () => {
+    const thrown = await withoutSecrets([token], async () => {
+      throw new Error(`page.goto: Timeout. Call log: navigating to "/en/s/${token}"`);
+    }).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    expect(thrown?.message).toContain("/en/s/<secret>");
+    expect(`${thrown?.message}\n${thrown?.stack}`).not.toContain(token.slice(0, 8));
+    await expect(withoutSecrets([token], async () => 7)).resolves.toBe(7);
+  });
+
+  // Catches: the file renamed away from what ci-web.sh hands to the scan, and a second token overwriting the first.
+  it("are appended to the file that step 10f1 reads", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ctrlz-bearer-"));
+    try {
+      recordBearer("first", dir);
+      recordBearer(token, dir);
+      expect(readFileSync(join(dir, "bearer-tokens.txt"), "utf8")).toBe(`first\n${token}\n`);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
   });
 });

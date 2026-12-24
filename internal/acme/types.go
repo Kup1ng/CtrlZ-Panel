@@ -100,6 +100,7 @@ const (
 	CodeNamesUnwanted    Code = "names_unwanted"
 	CodeSlotsFull        Code = "cert_slots_full"
 	CodeCAAMissing       Code = "caa_missing"
+	CodeCNAMEMissing     Code = "cname_missing"
 	CodeNodesNotReady    Code = "nodes_not_ready"
 	CodeNotReady         Code = "acme_not_ready"
 	CodeIntakeMissing    Code = "intake_key_missing"
@@ -113,7 +114,7 @@ const (
 func (c Code) Valid() bool {
 	switch c {
 	case CodeUnreachable, CodeRateLimited, CodeValidationFailed, CodeTermsNeeded, CodeEABNeeded, CodeRefused, CodeResultInvalid,
-		CodeNamesUnwanted, CodeSlotsFull, CodeCAAMissing, CodeNodesNotReady, CodeNotReady, CodeIntakeMissing, CodeAccountLost,
+		CodeNamesUnwanted, CodeSlotsFull, CodeCAAMissing, CodeCNAMEMissing, CodeNodesNotReady, CodeNotReady, CodeIntakeMissing, CodeAccountLost,
 		CodeTermsChanged, CodeAccountDeactivate:
 		return true
 	}
@@ -270,15 +271,116 @@ type Account struct {
 
 // Settings is the singleton acme_settings.
 type Settings struct {
-	Enabled      bool
-	CA           CA
-	AutoPanel    bool
-	AutoAdmin    bool
-	CAAPanelSeen *time.Time
-	CAAAdminSeen *time.Time
-	// CAAPanelFor and CAAAdminFor are what those sightings were made for (certcheck.CAASubject).
-	CAAPanelFor string
-	CAAAdminFor string
+	Enabled   bool
+	CA        CA
+	AutoPanel bool
+	AutoAdmin bool
+	Sightings
+}
+
+// Slot is one of the three public hosts whose records the worker looks up (p6-ops 5.11 item 1). The claim host has no switch and no kind of its own:
+// the panel's certificate names it.
+type Slot uint8
+
+// The slots. SlotSightings.Of finds the sighting of one.
+const (
+	SlotPanel Slot = iota
+	SlotClaim
+	SlotAdmin
+)
+
+// Kind is the kind of the certificate that names the host of the slot.
+func (s Slot) Kind() certcheck.Kind {
+	if s == SlotAdmin {
+		return certcheck.Admin
+	}
+	return certcheck.Panel
+}
+
+// slotsOf are the hosts one certificate of a web kind names, in the order of certcheck.HostNames.
+func slotsOf(k certcheck.Kind) []Slot {
+	switch k {
+	case certcheck.Panel:
+		return []Slot{SlotPanel, SlotClaim}
+	case certcheck.Admin:
+		return []Slot{SlotAdmin}
+	}
+	return nil
+}
+
+// Sighting is when the worker last saw the two records of one host: the CAA set of 5.6 and the CNAME of its challenge name.
+type Sighting struct {
+	CAA, CNAME *time.Time
+	// OtherCNAME says a CNAME to another name stood there at the last answered look. CNAME is nil then, as it is with none, and the two must
+	// not read alike: the CAA records may be removed only once no CNAME at all stands (5.11 item 7).
+	OtherCNAME bool
+}
+
+// SlotSightings are the sightings of the three hosts. Three named fields and not an array: a crash that the runtime reports as a throw prints every word
+// of an array argument (internal/lint, TestNoFunctionTakesAnArrayByValue). Not a slice either: checkRecords compares Sightings with ==.
+type SlotSightings struct{ Panel, Claim, Admin Sighting }
+
+// Of is the sighting of a slot, to read or to write. A number that is no slot is a mistake in the program.
+func (s *SlotSightings) Of(slot Slot) *Sighting {
+	switch slot {
+	case SlotPanel:
+		return &s.Panel
+	case SlotClaim:
+		return &s.Claim
+	case SlotAdmin:
+		return &s.Admin
+	}
+	panic("acme: no such slot")
+}
+
+// Sightings are the worker's columns of acme_settings. Each time and mark is of something, stored beside it, and counts only while that is still what
+// is meant (p6-ops 5.6, 5.11 item 2): after a change of a host, of the zone, of the account or of the CA's directory the old records say nothing about
+// the new name. The claim host is a name of the panel's certificate, so its sighting goes with the panel's.
+type Sightings struct {
+	Seen SlotSightings
+	// PanelFor and AdminFor are what the sightings of each web kind were made for.
+	PanelFor, AdminFor SeenFor
+	// CheckedAt is the last look that got an answer.
+	CheckedAt *time.Time
+}
+
+// SeenFor is what the sightings of one web kind were made for.
+type SeenFor struct {
+	// CAA is certcheck.CAASubject of the CAA times: the names and the account. Empty with no CAA time.
+	CAA string
+	// CNAME is certcheck.CNAMESubject of the CNAME times and marks: the names and the zone. Empty until a look got an answer.
+	CNAME string
+}
+
+// For is what the sightings of a web kind were made for.
+func (s Sightings) For(k certcheck.Kind) SeenFor {
+	if k == certcheck.Admin {
+		return s.AdminFor
+	}
+	return s.PanelFor
+}
+
+func (s *Sightings) setFor(k certcheck.Kind, made SeenFor) {
+	if k == certcheck.Admin {
+		s.AdminFor = made
+		return
+	}
+	s.PanelFor = made
+}
+
+// At is the sighting of a slot that counts now, for the hosts and the zone d names and the letsencrypt account at kid: a CAA time only while it was
+// seen for these names bound to this account, a CNAME time or mark only while it was looked up for these names and this zone.
+func (s Sightings) At(slot Slot, d Domains, kid string) Sighting {
+	k := slot.Kind()
+	made, got := s.For(k), *s.Seen.Of(slot)
+	var out Sighting
+	if certcheck.Counts(made.CAA, certcheck.CAASubject(k, d.Host(k), kid)) {
+		out.CAA = got.CAA
+	}
+	if certcheck.Counts(made.CNAME, certcheck.CNAMESubject(k, d.Host(k), d.CurrentZone)) {
+		out.CNAME, out.OtherCNAME = got.CNAME, got.OtherCNAME
+	}
+	return out
 }
 
 // Domains is what the worker reads of domain_settings to know which name sets are wanted (5.1).
@@ -294,6 +396,50 @@ type Domains struct {
 	AppliedPanelCert *uuid.UUID
 	AppliedAdminCert *uuid.UUID
 	AppliedClaimCert *uuid.UUID
+	// ChosenPanel and ChosenAdmin are the uploaded row of each kind the owner chose to serve, and when that choice last changed (5.11 item 3).
+	ChosenPanel Choice
+	ChosenAdmin Choice
+}
+
+// Choice is one pinned_*_cert_id of domain_settings with its pinned_*_at. A nil ID is the automatic rule; At is kept after the choice is cleared.
+type Choice struct {
+	ID *uuid.UUID
+	At *time.Time
+}
+
+// Chosen is the owner's choice for a web kind; the zero Choice for any other.
+func (d Domains) Chosen(k certcheck.Kind) Choice {
+	switch k {
+	case certcheck.Panel:
+		return d.ChosenPanel
+	case certcheck.Admin:
+		return d.ChosenAdmin
+	}
+	return Choice{}
+}
+
+// SlotHost is the host of a slot, "" while it is unknown.
+func (d Domains) SlotHost(s Slot) string {
+	switch {
+	case s == SlotAdmin:
+		return d.AdminHost
+	case d.PanelHost == "":
+		return ""
+	case s == SlotClaim:
+		return certcheck.ClaimHost(d.PanelHost)
+	}
+	return d.PanelHost
+}
+
+// Applied is the certificate the apply step last recorded for the host of a slot.
+func (d Domains) Applied(s Slot) *uuid.UUID {
+	switch s {
+	case SlotPanel:
+		return d.AppliedPanelCert
+	case SlotClaim:
+		return d.AppliedClaimCert
+	}
+	return d.AppliedAdminCert
 }
 
 // Host returns the host of a panel or admin kind.

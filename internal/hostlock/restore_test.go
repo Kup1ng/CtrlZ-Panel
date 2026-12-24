@@ -51,7 +51,7 @@ func TestRestoreOpenStates(t *testing.T) {
 			t.Errorf("%s: CheckRestore = %v", c.name, err)
 		}
 	}
-	big := write("h.json", `{"finished_at":"x"}`+strings.Repeat(" ", maxRestoreFile))
+	big := write("h.json", `{"finished_at":"x"}`+strings.Repeat(" ", maxStateFile))
 	if err := CheckRestore(big); !errors.Is(err, ErrRestoreOpen) {
 		t.Errorf("a file over its limit must not read as closed: %v", err)
 	}

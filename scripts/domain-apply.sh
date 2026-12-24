@@ -20,7 +20,8 @@
 #      moved;
 #   4. recreates caddy, web-panel, api and admin together, so the Host gates, Caddy and the web tier change at one moment;
 #   5. runs `domain-apply --prune`: only now, with the old containers gone, are the files nothing reads any more removed,
-#      the old host's private key among them. A failure here is only reported: the next run removes them.
+#      the old host's private key among them. A failure here is only reported: the next run removes them. Once it answers
+#      that all three hosts are on the panel's own snippets, the stopgap ctrlz-acme-renew.timer is turned off (p6-ops 5.11).
 #
 # A failure before step 3 leaves the database, the running containers and the files they read as they were (the new pair
 # and snippet files are written beside the old ones, and no run removes an old one before step 5). A refusal in step 3
@@ -28,12 +29,16 @@
 # containers possibly still running: running the script again repairs it, it is safe to repeat.
 # The stack must be up (the one-shot reaches the database over the compose network and the Caddy volume must exist).
 #
-# `domain-apply.sh --certs-only` (p6-ops 5.6) is the daily timer's run (deploy/host/units/ctrlz-cert-apply.*): for hosts that are
+# `domain-apply.sh --certs-only` (p6-ops 5.6) is the hourly timer's run (deploy/host/units/ctrlz-cert-apply.*): for hosts that are
 # already applied it picks the certificates again, and only a renewal's new pair and snippet change. The one-shot keeps the snippet
-# it replaces as <host>.caddy.prev; the script validates the Caddyfile in a one-shot of the Caddy image, restarts caddy only when a
+# it replaces as <host>.caddy.prev; the script validates the Caddyfile inside the running caddy, restarts caddy only when a
 # file changed, waits 30 s for it, and records applied_panel_cert_id and applied_admin_cert_id. After a failure the kept snippets are
 # put back and caddy is restarted on them. It never touches the .env or a host. Both modes take the host lock (/run/ctrlz-host.lock),
 # and a restore that is open ends the timer's run without a change and refuses a typed one.
+#
+# Where "the .env" above is: in a checkout it is deploy/compose/.env. On a release install the tree has no .env, and the file is
+# /etc/ctrlz/compose.env (p6-ops 9.2), kept outside the release so that an upgrade keeps it; the script then reads and writes that
+# one, with .prev and its lock beside it, and gives every Compose command release.yml too.
 set -eu
 umask 077
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -54,7 +59,17 @@ for arg in "$@"; do
     *) echo "usage: domain-apply.sh [--certs-only] [--lock-wait=SECONDS]" >&2; exit 2 ;;
   esac
 done
-[ -f .env ] || die "deploy/compose/.env is missing: run scripts/select-profile.sh first"
+# A release is told from a checkout by the release.yml its builder generates beside the Compose file. Compose needs it there:
+# without it the images are the ones of a build this host never made, and `ps` would fail on the variables compose.env holds.
+if [ -f release.yml ]; then
+  envfile=${CTRLZ_COMPOSE_ENV:-/etc/ctrlz/compose.env}
+  [ -f "$envfile" ] || die "$envfile is missing: install the panel first (ctrlz-host install)"
+  dc() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }
+else
+  envfile="$dir/.env"
+  [ -f "$envfile" ] || die "deploy/compose/.env is missing: run scripts/select-profile.sh first"
+  dc() { docker compose "$@"; }
+fi
 
 # The host lock of p6-ops 9.7 and P7 9.1, one file for every command that changes the host: an exclusive flock, with the holder's
 # command written into it. A typed run waits 10 s and ends with the holder's name; the timer's run waits for --lock-wait=7200 (CTRLZ_LOCK_WAIT, for a test), which
@@ -91,30 +106,47 @@ if restore_open; then
   die "restore_open: a restore is open (or crashed); finish it first"
 fi
 
-# One run at a time: two would write the same files and race on the rename. The name matches the .env.* ignore rule.
+# One run at a time: two would write the same files and race on the rename. In a checkout the name matches the .env.* ignore rule.
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"$dir/.env.domain-apply.lock"
+  exec 9>"$envfile.domain-apply.lock"
   flock -n 9 || die "another domain-apply is running"
 fi
 
-# --certs-only (p6-ops 5.6): the daily timer's run. It applies the certificate a renewal changed, for hosts that are already
+# The stopgap of p6-ops 5.6 (deploy/host/ctrlz-acme-renew) is over once all three hosts are on snippets of the one-shot (5.11
+# item 7): its --prune answers `own` then. Left on, the stopgap's timer would find snippets that are not its own and fail once a
+# day for ever. Best effort: a failure here loses nothing, and the next run tries again.
+end_stopgap() {
+  [ "$1" = own ] || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl is-enabled --quiet ctrlz-acme-renew.timer 2>/dev/null || systemctl is-active --quiet ctrlz-acme-renew.timer 2>/dev/null || return 0
+  if systemctl disable --now ctrlz-acme-renew.timer >/dev/null 2>&1; then
+    echo "domain-apply: all three hosts are on the panel's own certificates; ctrlz-acme-renew.timer is turned off"
+  else
+    echo "domain-apply: warning: ctrlz-acme-renew.timer could not be turned off" >&2
+  fi
+}
+
+# --certs-only (p6-ops 5.6): the hourly timer's run. It applies the certificate a renewal changed, for hosts that are already
 # applied, and nothing else: no .env, no host, no recreate. The one-shot picks with the one rule of 4.3, writes each changed file by
-# rename and keeps the snippet it replaced as <host>.caddy.prev; this script then validates the Caddyfile with those files in a
-# one-shot of the Caddy image with the same mounts, restarts caddy only when a file changed, waits 30 s for it, and has the one-shot
-# set applied_panel_cert_id and applied_admin_cert_id. After a failure the .prev files are put back and caddy is started on them.
+# rename and keeps the snippet it replaced as <host>.caddy.prev; this script then validates the Caddyfile with those files inside
+# the running caddy, which reads the Caddyfile and the volume a restart would read, restarts caddy only when a file changed, waits
+# 30 s for it, and has the one-shot set applied_panel_cert_id and applied_admin_cert_id. After a failure the .prev files are put
+# back and caddy is started on them.
 if [ "$mode" = certs ]; then
   # caddy not running: an upgrade, a stop or a crash is somebody else's step, and a restart here would fight it.
-  if ! docker compose ps --status running --services 2>/dev/null | grep -qx caddy; then
+  # A Compose that cannot answer is not a stopped caddy: ending 0 on it would hide from systemd that no certificate is ever applied.
+  running=$(dc ps --status running --services) || die "docker compose cannot list the running services; no certificate was applied"
+  if ! printf '%s\n' "$running" | grep -qx caddy; then
     echo "domain-apply: caddy is not running; no certificate was applied" >&2
     exit 0
   fi
   # One word only ("$1"): every call passes the single mode flag, and a function that passes all its words on is read by the image-pin lint as a compose wrapper whose first word is a subcommand.
-  oneshot() { docker compose --profile tools run --rm -T --no-deps domain-apply domain-apply "$1"; }
+  oneshot() { dc --profile tools run --rm -T --no-deps domain-apply domain-apply "$1"; }
   # restore puts the kept snippets back and gets caddy running on them. Each part says so when it fails, and none stops the next.
   certs_back() {
     oneshot --certs-restore >/dev/null || echo "domain-apply: the kept snippets could not be put back: look at the Caddy volume" >&2
-    docker compose restart caddy >/dev/null 2>&1 || echo "domain-apply: caddy could not be restarted on the old files" >&2
-    docker compose up -d --wait --wait-timeout 30 --no-deps caddy >/dev/null 2>&1 || true
+    dc restart caddy >/dev/null 2>&1 || echo "domain-apply: caddy could not be restarted on the old files" >&2
+    dc up -d --wait --wait-timeout 30 --no-deps caddy >/dev/null 2>&1 || true
   }
   rc=0
   out=$(oneshot --certs-only) || rc=$?
@@ -129,11 +161,13 @@ if [ "$mode" = certs ]; then
   fi
   case "$out" in
     changed)
-      if ! docker compose run --rm -T --no-deps caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+      # Never a one-off of the caddy service: Compose gives it the service's fixed address on `app`, which the running caddy holds,
+      # so Docker refuses to start it. Standard error stays open: it says whether Caddy refused the files or Docker could not run it.
+      if ! dc exec -T caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null; then
         oneshot --certs-restore >/dev/null 2>&1 || true
-        die "caddy validate refused the new files; they were taken back and caddy was not restarted"
+        die "caddy validate did not pass (the lines above say why); the new files were taken back and caddy was not restarted"
       fi
-      if ! { docker compose restart caddy >/dev/null && docker compose up -d --wait --wait-timeout 30 --no-deps caddy >/dev/null; }; then
+      if ! { dc restart caddy >/dev/null && dc up -d --wait --wait-timeout 30 --no-deps caddy >/dev/null; }; then
         certs_back
         die "caddy did not come back on the new files within 30 s; the old files are back and caddy was restarted on them"
       fi
@@ -151,12 +185,13 @@ if [ "$mode" = certs ]; then
   fi
   [ "$rc" -eq 0 ] || die "caddy serves the new files but the applied certificates were not recorded; the next run records them"
   # Only now is nothing reading the pair a renewal replaced: its private key leaves the volume. A failure is a warning.
-  oneshot --prune >/dev/null || echo "domain-apply: warning: stale certificate files were not removed; the next run removes them" >&2
+  pruned=$(oneshot --prune) || echo "domain-apply: warning: stale certificate files were not removed; the next run removes them" >&2
+  end_stopgap "$pruned"
   echo "domain-apply: certificates applied"
   exit 0
 fi
 
-new=$(mktemp "$dir/.env.new.XXXXXX")
+new=$(mktemp "$envfile.new.XXXXXX")
 # swapped is 1 from the rename on and says the .env was replaced (the commit mounts the old one only then). asked is 1 from
 # the moment the commit is first asked for: from then on the columns may name the new host, so only the exit code 3 of the
 # one-shot (nothing recorded) may put the old .env back, never an exit of this script, whatever ended it (R34-r4-3).
@@ -165,10 +200,10 @@ asked=0
 restore() {
   swapped=0
   # The diagnostics may fail on a hung-up tty; under set -e that must not end the script before the file is back.
-  if mv -f .env.prev .env; then
+  if mv -f "$envfile.prev" "$envfile"; then
     echo "domain-apply: the previous .env was put back" >&2 || true
   else
-    echo "domain-apply: could not put the previous .env back: copy .env.prev over .env by hand" >&2 || true
+    echo "domain-apply: could not put the previous .env back: copy $envfile.prev over $envfile by hand" >&2 || true
   fi
 }
 onexit() {
@@ -182,11 +217,11 @@ trap 'exit 1' INT TERM HUP
 # After the commit has been asked for, a stop may leave the hosts recorded: say so.
 stopped() { echo "domain-apply: stopped; the hosts may already be recorded: run this script again" >&2 || true; exit 1; }
 # The copy keeps the owner and mode of the .env; the redirect below truncates it and fills it.
-cp -p .env "$new"
+cp -p "$envfile" "$new"
 
 # stdout is the new .env and nothing else (compose writes its progress to stderr). --no-deps: the stack is up, and a run
 # must not start the migrator again.
-docker compose --profile tools run --rm -T --no-deps domain-apply >"$new"
+dc --profile tools run --rm -T --no-deps domain-apply >"$new"
 
 # Refuse an output that is not a .env before it replaces one: empty, without the layout marker, or with a line that is
 # neither a comment, a blank line nor an assignment. The one-shot refuses the same shapes before it writes a file
@@ -199,15 +234,15 @@ fi
 
 # An unchanged .env (a certificate change only, or the run after a failed recreate) is not replaced, and .env.prev keeps
 # the file the last real change replaced.
-if ! cmp -s .env "$new"; then
+if ! cmp -s "$envfile" "$new"; then
   # No stop from here until the commit's outcome is known: a signal handled after a commit that went through would put the
   # old .env back over columns that name the new host. The docker client may still die with the link (a Go program
   # installs its own handler even over an inherited ignore), but the container it started commits on its own, and the exit
   # code of a client that died is never 3: it counts as an unknown outcome and the new .env stays.
   trap '' INT TERM HUP
-  cp -p .env .env.prev
+  cp -p "$envfile" "$envfile.prev"
   swapped=1
-  mv "$new" .env
+  mv "$new" "$envfile"
 fi
 
 # The columns move only now. No output is expected from this call. When the script replaced the .env, the old file is mounted
@@ -215,10 +250,10 @@ fi
 # the file the first run read.
 commit() {
   if [ "$swapped" = 1 ]; then
-    docker compose --profile tools run --rm -T --no-deps -v "$dir/.env.prev:/compose/.env.prev:ro" \
+    dc --profile tools run --rm -T --no-deps -v "$envfile.prev:/compose/.env.prev:ro" \
       domain-apply domain-apply --commit >/dev/null
   else
-    docker compose --profile tools run --rm -T --no-deps domain-apply domain-apply --commit >/dev/null
+    dc --profile tools run --rm -T --no-deps domain-apply domain-apply --commit >/dev/null
   fi
 }
 # An unchanged .env has nothing to put back, but a stop may still leave the hosts recorded: say so.
@@ -246,9 +281,10 @@ fi
 swapped=0
 trap stopped INT TERM HUP
 
-docker compose up -d --force-recreate --no-deps caddy web-panel api admin \
+dc up -d --force-recreate --no-deps caddy web-panel api admin \
   || die "the hosts are recorded but the services were not recreated; run this script again"
 # The old containers are gone: what only they read can go now. Nothing depends on it, so a failure is a warning.
-docker compose --profile tools run --rm -T --no-deps domain-apply domain-apply --prune >/dev/null \
+pruned=$(dc --profile tools run --rm -T --no-deps domain-apply domain-apply --prune) \
   || echo "domain-apply: warning: stale certificate files were not removed; the next run removes them" >&2
-echo "domain-apply: done; the previous .env is kept as .env.prev"
+end_stopgap "$pruned"
+echo "domain-apply: done; the previous .env is kept as $envfile.prev"

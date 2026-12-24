@@ -11,7 +11,8 @@ import (
 func convertMaps(at time.Time, r store.HubIngestMapsRows) *Maps {
 	tenants := make(map[uuid.UUID]TenantInfo, len(r.Tenants))
 	for _, t := range r.Tenants {
-		tenants[t.ID] = TenantInfo{Status: t.Status, RawRetentionDay: t.RawRetentionDays, AggMonths: t.AggregateRetentionMons}
+		tenants[t.ID] = TenantInfo{Status: t.Status, RawRetentionDay: t.RawRetentionDays, AggMonths: t.AggregateRetentionMons,
+			LogRowsPerDay: uint32(max(t.LogRowsPerDay, 0))}
 	}
 	nodes := make(map[uuid.UUID]string, len(r.Nodes))
 	for _, n := range r.Nodes {

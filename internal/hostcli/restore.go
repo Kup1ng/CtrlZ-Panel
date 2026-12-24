@@ -89,7 +89,7 @@ func restoreUsage(e Env) int {
 	fmt.Fprintln(e.Stderr, "                               [--release N] [--secrets] [--repo DIR] [--last LINE:HASH] [--last-worked TIME] [--skip-clickhouse REASON, with --resume]")
 	fmt.Fprintln(e.Stderr, "                               [--skip-end-test REASON, with --resume, when only https, compiler or hub of the end test fail]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore abort")
-	fmt.Fprintln(e.Stderr, "       ctrlz-host restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON]")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON] [--accept-no-sign-in]")
 	fmt.Fprintln(e.Stderr, "                                 [--identity FILE|-] [--verify-key FILE]")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore phone TENANT | rotate-endpoint")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host restore cleanup")

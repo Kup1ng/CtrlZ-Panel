@@ -104,9 +104,16 @@ func judgeLab(dir string, secrets []string) []string {
 		}))
 	}
 	add(judgeInstall(d.rows(fileInstall), d.rows(fileRepeat)))
+	add(judgeReleaseHost(d.read(fileImagesAPI), d.rows(fileHeld), d.rows(fileCertApply)))
+	add(judgeCertRenew(d.rows(fileCertRenew)))
+	add(judgeBackupTimers(d.rows(fileTimers)))
 	add(judgeIPv6(d.rows(fileIPv6)))
 	add(judgeEnrolIP(d.rows(fileEnrolIP)))
-	add(judgeL13(d.rows(fileL13), d.read(fileL13Flood)))
+	add(judgeL13Ruleset(d.read(fileL13Ruleset)))
+	add(judgeL13Identified(d.rows(fileL13Sources)))
+	add(judgeL13Load(d.rows(fileL13)))
+	add(judgeL13Flood(d.rows(fileL13Spoof)))
+	add(judgeL13Accept(d.rows(fileL13Accept)))
 	want := m["EXPECT_ANSWER"]
 	if want == "" {
 		add([]string{"meta: EXPECT_ANSWER is not set"})
@@ -136,6 +143,8 @@ func judgeLab(dir string, secrets []string) []string {
 	add(judgeRotation(d.rows(fileRotation), d.rows(fileRotRefusals)))
 	add(judgeUnbound(d.rows(fileUnbound)))
 	add(judgeAdminTerm(d.rows(fileAdminTerm)))
+	add(judgeUnboundProcs(d.rows(fileUnboundRuns)))
+	add(judgePanelUpgrade(d.rows(fileUpReleases), d.rows(fileUpPanel), d.rows(fileUpProbes)))
 
 	failover, _ := m.int("FAILOVER_MAX_SECONDS")
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -150,14 +151,14 @@ func (w *world) wildcard(zone string) store.DomainApplyCert {
 
 func (w *world) apply(src *fakeSource) (env, log string, err error) {
 	var out, lg bytes.Buffer
-	err = Apply(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: w.webPEM, Now: now, Roots: w.pool, Out: &out, Log: &lg})
+	err = Apply(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: secret.NewBytes(w.webPEM), Now: now, Roots: w.pool, Out: &out, Log: &lg})
 	return out.String(), lg.String(), err
 }
 
 // commit is the second run of the script: the .env it printed is in place, and `domain-apply --commit` runs.
 func (w *world) commit(src *fakeSource) (log string, err error) {
 	var lg bytes.Buffer
-	err = Commit(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: w.webPEM, Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &lg})
+	err = Commit(context.Background(), Inputs{Source: src, EnvFile: w.envf, TLSDir: w.dir, WebKey: secret.NewBytes(w.webPEM), Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &lg})
 	return lg.String(), err
 }
 
@@ -776,7 +777,7 @@ func TestCommitJudgesAnUnrequestedHostFromThePreSwapEnv(t *testing.T) {
 		return w, src, prev
 	}
 	commit := func(w *world, src *fakeSource, prev string) error {
-		return Commit(context.Background(), Inputs{Source: src, EnvFile: w.envf, PrevEnvFile: prev, TLSDir: w.dir, WebKey: w.webPEM, Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &bytes.Buffer{}})
+		return Commit(context.Background(), Inputs{Source: src, EnvFile: w.envf, PrevEnvFile: prev, TLSDir: w.dir, WebKey: secret.NewBytes(w.webPEM), Now: now, Roots: w.pool, Out: &bytes.Buffer{}, Log: &bytes.Buffer{}})
 	}
 	t.Run("the request was withdrawn", func(t *testing.T) {
 		w, src, prev := setup(t)
@@ -925,7 +926,10 @@ func TestTheClaimHostIsWrittenAndServedOnACertificateThatNamesIt(t *testing.T) {
 }
 
 func TestTheClaimHostFollowsThePanelHost(t *testing.T) {
-	for panel, want := range map[string]string{"panel.example.ir": "verify.example.ir", "example.ir": "verify.example.ir", "panel.localhost": "verify.localhost", "cp.example.ir": "verify.cp.example.ir"} {
+	// Mutations: cut the first label of any panel host; cut "panel" without its dot (panelx loses letters); cut "panel." anywhere
+	// in the name and not only at its start.
+	for panel, want := range map[string]string{"panel.example.ir": "verify.example.ir", "example.ir": "verify.example.ir", "panel.localhost": "verify.localhost", "cp.example.ir": "verify.cp.example.ir",
+		"panelx.example.ir": "verify.panelx.example.ir", "my.panel.example.ir": "verify.my.panel.example.ir"} {
 		if got := certcheck.ClaimHost(panel); got != want {
 			t.Errorf("certcheck.ClaimHost(%q) = %q, want %q", panel, got, want)
 		}

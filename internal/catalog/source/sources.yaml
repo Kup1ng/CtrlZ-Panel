@@ -4,7 +4,9 @@
 #  - expect and max_bytes are estimates with wide bounds. A first revision outside expect is held for a person, never
 #    accepted, so a wrong guess costs a look and nothing else. The run only measures and writes nothing here: the measured
 #    values (max about four times the count) are put in by hand once the owner allows servers to fetch.
-#  - licence_url paths are not checked yet and no licence_sha256 is written here: the pins of the run are in
+#  - the first run (2026-12-24) read every licence_url: 42 of 49 answered with the declared licence and seven were 404. OISD now names
+#    the LICENSE of its repository. The UT1 mirror has no licence file, only a sentence in its README, which is made again every day with
+#    new numbers, so its licence_url is the text of the licence that sentence names. No licence_sha256 is written here: the pins of the run are in
 #    scripts/catalog-r1-pins.yaml (17.7.1). A source with an empty "announced" is never fetched (5.1), and the
 #    loader requires licence_sha256 from the day a source is announced, so a hash that was never read cannot reach a run.
 #  - the date forms (hagezi, rfc3339) are those the spec names; the run checks them against a real header.
@@ -363,7 +365,7 @@ sources:
       - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/dating/domains
     format: domains
     licence: CC-BY-SA-4.0
-    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    licence_url: https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
     notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
     expect: {min: 1000, max: 2000000}
     max_bytes: 100663296
@@ -374,7 +376,7 @@ sources:
       - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/drogue/domains
     format: domains
     licence: CC-BY-SA-4.0
-    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    licence_url: https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
     notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
     expect: {min: 1000, max: 2000000}
     max_bytes: 100663296
@@ -385,7 +387,7 @@ sources:
       - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/filehosting/domains
     format: domains
     licence: CC-BY-SA-4.0
-    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    licence_url: https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
     notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
     expect: {min: 1000, max: 2000000}
     max_bytes: 100663296
@@ -396,7 +398,7 @@ sources:
       - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/games/domains
     format: domains
     licence: CC-BY-SA-4.0
-    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    licence_url: https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
     notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
     expect: {min: 1000, max: 2000000}
     max_bytes: 100663296
@@ -407,7 +409,7 @@ sources:
       - https://nsfw.oisd.nl/domainswild2
     format: domains
     licence: GPL-3.0
-    licence_url: https://oisd.nl/licence
+    licence_url: https://raw.githubusercontent.com/sjhgvr/oisd/main/LICENSE
     notice: "OISD blocklist, GPL-3.0, https://oisd.nl"
     expect: {min: 10000, max: 5000000}
     max_bytes: 201326592
@@ -418,7 +420,7 @@ sources:
       - https://small.oisd.nl/domainswild2
     format: domains
     licence: GPL-3.0
-    licence_url: https://oisd.nl/licence
+    licence_url: https://raw.githubusercontent.com/sjhgvr/oisd/main/LICENSE
     notice: "OISD blocklist, GPL-3.0, https://oisd.nl"
     expect: {min: 1000, max: 2000000}
     max_bytes: 100663296
@@ -429,7 +431,7 @@ sources:
       - https://big.oisd.nl/domainswild2
     format: domains
     licence: GPL-3.0
-    licence_url: https://oisd.nl/licence
+    licence_url: https://raw.githubusercontent.com/sjhgvr/oisd/main/LICENSE
     notice: "OISD blocklist, GPL-3.0, https://oisd.nl"
     expect: {min: 10000, max: 5000000}
     max_bytes: 201326592

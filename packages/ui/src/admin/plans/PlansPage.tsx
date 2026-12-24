@@ -26,9 +26,9 @@ import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 import {FormDialog} from "../shared/FormDialog.tsx";
 import {IntegerField} from "../shared/IntegerField.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
-import {closedLimits, deleteBlock, draftOf, draftProblem, emptyDraft, loweredLimits, PLAN_DESCRIPTION_MAX, PLAN_NAME_MAX, planBody, type PlanDraft} from "./planParts.ts";
+import {closedLimits, deleteBlock, draftOf, draftProblem, emptyDraft, logDiskGB, loweredLimits, PLAN_DESCRIPTION_MAX, PLAN_NAME_MAX, planBody, type PlanDraft} from "./planParts.ts";
 
-// p7-admin-ops 7.1 and 7.3: the plans, at most 50, one of them the default. The editor holds the eleven limits, each within its maximum, and says before a save what a
+// p7-admin-ops 7.1 and 7.3: the plans, at most 50, one of them the default. The editor holds the twelve limits, each within its maximum, and says before a save what a
 // lowered limit does (nothing is deleted; the next add is refused) and what a zero does (it closes the feature, D56). A new default plan changes no existing tenant.
 
 type Ask = {kind: "edit"; plan: Plan | null; copy?: boolean} | {kind: "default"; plan: Plan} | {kind: "delete"; plan: Plan};
@@ -129,6 +129,7 @@ function PlanCard({plan, onAsk}: {plan: Plan; onAsk: (ask: Ask) => void}) {
 
 function PlanEditor({plan, copy, onClose}: {plan: Plan | null; copy: boolean; onClose: () => void}) {
   const t = useTranslations("p7");
+  const format = useAppFormat();
   const create = useCreatePlan();
   const update = useUpdatePlan();
   const editing = plan !== null && !copy;
@@ -165,7 +166,11 @@ function PlanEditor({plan, copy, onClose}: {plan: Plan | null; copy: boolean; on
             key={key}
             name={key}
             label={t(`limits.${key}`)}
-            description={t("plans.editor.max", {max: PLAN_LIMIT_MAX[key]})}
+            description={
+              key === "max_log_rows_per_day"
+                ? t("plans.editor.logRows", {max: format.number(PLAN_LIMIT_MAX[key]), week: format.number(logDiskGB(draft.limits[key] ?? 0, 7)), month: format.number(logDiskGB(draft.limits[key] ?? 0, 30))})
+                : t("plans.editor.max", {max: PLAN_LIMIT_MAX[key]})
+            }
             value={draft.limits[key]}
             onChange={(v) => setLimit(key, v)}
             min={0}

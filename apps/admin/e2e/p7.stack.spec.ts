@@ -170,6 +170,7 @@ test("a plan is edited, made the default and given to a user, and a new default 
       max_realtime_sessions: 3,
       max_publishes_per_hour: 15,
       max_ip_claims: 16,
+      max_log_rows_per_day: 17,
     },
   });
   expect(made.status(), "the plan is made").toBe(201);

@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore/facts"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The machine side of the rehearsal's checks 3, 8 and 9 (p7-admin-ops 9.13 item 17): a rehearsal database that the release's own one-off containers can log
@@ -90,16 +91,16 @@ func (h *RealHost) RehearsalStart(ctx context.Context) error {
 	if err := writeFile0644(filepath.Join(base, "pg_hba.conf"), []byte(rehearsalHBA)); err != nil {
 		return err
 	}
-	h.rpw = map[string][]byte{}
+	h.rpw = map[string]secret.Bytes{}
 	for _, r := range append(rehearsalRoles(), "worker") {
 		pw, err := randomPassword()
 		if err != nil {
 			return err
 		}
-		h.rpw[r] = pw
+		h.rpw[r] = secret.TakeBytes(pw)
 	}
 	for _, r := range rehearsalRoles() {
-		if err := writeFile0644(filepath.Join(base, "pw", r), h.rpw[r]); err != nil {
+		if err := writeFile0644(filepath.Join(base, "pw", r), h.rpw[r].Reveal()); err != nil {
 			return err
 		}
 	}
@@ -161,10 +162,10 @@ func (h *RealHost) RehearsalRun(ctx context.Context, kind string, keys map[strin
 	}
 	files := map[string][]byte{}
 	if kind == "migrate" {
-		files["pg_migrator_password"] = h.rpw["migrator"]
+		files["pg_migrator_password"] = h.rpw["migrator"].Reveal()
 	} else {
-		files["pg_worker_password"] = h.rpw["worker"]
-		files["pg_compiler_password"] = h.rpw["compiler"]
+		files["pg_worker_password"] = h.rpw["worker"].Reveal()
+		files["pg_compiler_password"] = h.rpw["compiler"].Reveal()
 		// Only the kek files that the release's Compose service lists reach the one-off: it runs no keyring that needs the others (R3-4).
 		var listed map[string]bool
 		if len(keys) > 0 {
@@ -201,11 +202,11 @@ func (h *RealHost) RehearsalRun(ctx context.Context, kind string, keys map[strin
 // failures are returned together.
 func (h *RealHost) SweepRehearsal(ctx context.Context) error {
 	for _, b := range h.rpw {
-		clear(b)
+		b.Wipe()
 	}
 	h.rpw = nil
 	for _, b := range h.chpw {
-		clear(b)
+		b.Wipe()
 	}
 	h.chpw = nil
 	var errs []error

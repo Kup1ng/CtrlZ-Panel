@@ -3,8 +3,8 @@
 has no route out and nothing may be installed in it.
 
   client-tools.py scan ADDR...                       a TCP connect to every port of each address (T-005)
-  client-tools.py query PROTO SERVER NAME [options]  one A query over plain, dot or doh; prints RCODE<TAB>FIRST_A
-  client-tools.py l13 SERVER ZONE                    the end-to-end case of SC 8a.11 L13 (flood and the named queries)
+  client-tools.py query PROTO SERVER NAME [options]  one A query over plain, plain-tcp, dot or doh; prints RCODE<TAB>FIRST_A
+                                                     (--source ADDR sends a plain-tcp query from that address)
 
 DoQ and DoH3 need QUIC, which the standard library has not; the lab release carries ctrlz-probe for those two.
 """
@@ -16,8 +16,6 @@ import socket
 import ssl
 import struct
 import sys
-import threading
-import time
 
 RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
 
@@ -72,7 +70,7 @@ def stream_query(s, q):
     return recv_exact(s, n)
 
 
-def ask(proto, server, name, qtype=1, sni=None, ca=None, path="/dns-query", timeout=5):
+def ask(proto, server, name, qtype=1, sni=None, ca=None, path="/dns-query", timeout=5, source=None):
     q = build_query(name, qtype)
     if proto == "plain":
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -80,7 +78,8 @@ def ask(proto, server, name, qtype=1, sni=None, ca=None, path="/dns-query", time
         s.sendto(q, (server, 53))
         r = s.recv(4096)
     elif proto == "plain-tcp":
-        with socket.create_connection((server, 53), timeout=timeout) as s:
+        src = (source, 0) if source else None
+        with socket.create_connection((server, 53), timeout=timeout, source_address=src) as s:
             r = stream_query(s, q)
     else:
         ctx = ssl.create_default_context(cafile=ca)
@@ -113,7 +112,7 @@ def option(args, flag, default=None):
 def cmd_query(args):
     proto, server, name = args[0], args[1], args[2]
     try:
-        rc, _an, first = ask(proto, server, name, sni=option(args, "--sni"), ca=option(args, "--ca"), path=option(args, "--path", "/dns-query"))
+        rc, _an, first = ask(proto, server, name, sni=option(args, "--sni"), ca=option(args, "--ca"), path=option(args, "--path", "/dns-query"), source=option(args, "--source"))
     except Exception:
         # Which exception it was can hold an address and nothing else, but the judge needs only that it failed.
         print("FAIL\t-")
@@ -140,46 +139,6 @@ def cmd_scan(addrs):
         print("scanned\t%s\t%d" % (a, len(ports)))
 
 
-def cmd_l13(server, zone):
-    """For 30 seconds, many threads send queries for random names to the node over UDP, while 20 queries of the kinds L13
-    names (the apex NS and ns1) go over UDP and 20 over TCP. Rows: transport, rcode, answered 0|1. The count of flood
-    queries goes to standard error as sent=N."""
-    stop = threading.Event()
-    sent = [0]
-    lock = threading.Lock()
-
-    def flood():
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        n = 0
-        while not stop.is_set():
-            try:
-                s.sendto(build_query("f%d.%s.example" % (random.randrange(1 << 30), zone)), (server, 53))
-                n += 1
-            except OSError:
-                pass
-        with lock:
-            sent[0] += n
-
-    ts = [threading.Thread(target=flood) for _ in range(8)]
-    for t in ts:
-        t.start()
-    time.sleep(2)
-    for transport in ("udp", "tcp"):
-        for i in range(20):
-            name, typ = ("ns1." + zone, 1) if i % 2 else (zone, 2)
-            try:
-                proto = "plain" if transport == "udp" else "plain-tcp"
-                rc, an, _ = ask(proto, server, name, qtype=typ, timeout=3)
-                print("%s\t%s\t%d" % (transport, rc, 1 if an > 0 else 0))
-            except Exception:
-                print("%s\tTIMEOUT\t0" % transport)
-            time.sleep(0.5)
-    stop.set()
-    for t in ts:
-        t.join()
-    print("%s=%d" % ("sent", sent[0]), file=sys.stderr)
-
-
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
@@ -188,8 +147,6 @@ def main():
         cmd_scan(args)
     elif mode == "query":
         cmd_query(args)
-    elif mode == "l13":
-        cmd_l13(args[0], args[1])
     else:
         raise SystemExit(__doc__)
 

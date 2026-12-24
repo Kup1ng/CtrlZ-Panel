@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
@@ -55,7 +56,7 @@ func TestClickHouseRestoreStagesAndSwaps(t *testing.T) {
 	addr := lab.nativeAddr(name)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pw["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pw["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	if _, err := migrate.UpAnalytics(ctx, mdb); err != nil {
 		t.Fatalf("migrations: %v", err)
@@ -401,7 +402,7 @@ func TestClickHouseRestoreIntoAFreshServer(t *testing.T) {
 	defer cancel()
 	sch := backup.ScriptCH{Run: labRunner{name: name, password: pw["migrator"]}, Script: "/unused"}
 	zip := "restore-20261201T100000Z.zip"
-	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: pw["migrator"]})
+	mdb := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: addr, User: "ctrlz_migrator", Password: secret.New(pw["migrator"])})
 	defer func() { _ = mdb.Close() }()
 	if _, err := migrate.UpAnalytics(ctx, mdb); err != nil {
 		t.Fatalf("migrations: %v", err)

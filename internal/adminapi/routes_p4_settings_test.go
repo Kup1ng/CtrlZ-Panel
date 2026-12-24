@@ -531,6 +531,85 @@ func TestApplyPendingFollowsTheChoiceRule(t *testing.T) {
 	}
 }
 
+// The owner's choice through the real store (p6-ops 5.11 items 3 and 5). Catches: `serve` that stores the row and no choice, a choice
+// written for a wildcard, a retire that leaves a choice naming a retired row, and a served view judged from what would be picked
+// instead of what the last apply installed.
+func TestTheChoiceOfAnUploadedCertificate(t *testing.T) {
+	r := newIntakeRig(t)
+	b, _ := r.admin(t)
+	b.put("/settings/domain", map[string]any{"dns_zone": "dns.example.ir", "panel_host": "panel.example.ir", "admin_host": "admin.example.ir"}).want(200, "")
+	day := 24 * time.Hour
+	wc, wk := r.ca.leaf(t, 60*day, "dns.example.ir", "*.dns.example.ir", "*.verify.dns.example.ir")
+	b.post("/certificates", map[string]any{"kind": "wildcard", "chain_pem": wc, "key_pem": wk, "serve": true}).want(422, "validation_failed")
+	if r.count(t, `SELECT count(*) FROM ctrlz.certificates`) != 0 {
+		t.Fatal("a refused upload stored a row")
+	}
+	chain, key := r.ca.leaf(t, 60*day, "panel.example.ir")
+	var c struct {
+		ID      string `json:"id"`
+		Missing string `json:"claim_host_missing"`
+	}
+	b.post("/certificates", map[string]any{"kind": "panel", "chain_pem": chain, "key_pem": key, "serve": true}).want(201, "").json(&c)
+	if c.Missing != "verify.example.ir" {
+		t.Fatalf("claim_host_missing = %q", c.Missing)
+	}
+	pins := func() (panel, admin string) {
+		t.Helper()
+		r.env.Scan(t, `SELECT coalesce(pinned_panel_cert_id::text, ''), coalesce(pinned_admin_cert_id::text, '') FROM ctrlz.domain_settings`, nil, &panel, &admin)
+		return panel, admin
+	}
+	if panel, admin := pins(); panel != c.ID || admin != "" || r.auditCount(t, "certificate.serve") != 1 {
+		t.Fatalf("pins %q %q", panel, admin)
+	}
+	type web struct {
+		Why string `json:"why"`
+		ID  string `json:"certificate_id"`
+	}
+	hosts := func() map[string]struct {
+		Served  web  `json:"served"`
+		Waiting *web `json:"waiting"`
+	} {
+		t.Helper()
+		var v struct {
+			Hosts []struct {
+				Kind    string `json:"kind"`
+				Served  web    `json:"served"`
+				Waiting *web   `json:"waiting"`
+			} `json:"web_hosts"`
+		}
+		b.get("/settings/domain").want(200, "").json(&v)
+		out := map[string]struct {
+			Served  web  `json:"served"`
+			Waiting *web `json:"waiting"`
+		}{}
+		for _, h := range v.Hosts {
+			e := out[h.Kind]
+			e.Served, e.Waiting = h.Served, h.Waiting
+			out[h.Kind] = e
+		}
+		return out
+	}
+	h := hosts()
+	if len(h) != 3 || h["panel"].Served.Why != "outside" || h["panel"].Waiting == nil || h["panel"].Waiting.Why != "chosen" || h["panel"].Waiting.ID != c.ID {
+		t.Fatalf("before the apply: %+v", h)
+	}
+	if h["claim"].Waiting != nil || h["admin"].Waiting != nil {
+		t.Fatalf("nothing waits for a host no row covers: %+v", h)
+	}
+	r.env.Exec(t, `UPDATE ctrlz.domain_settings SET applied_panel_cert_id = $1`, c.ID)
+	if h = hosts(); h["panel"].Served.Why != "chosen" || h["panel"].Served.ID != c.ID || h["panel"].Waiting != nil {
+		t.Fatalf("after the apply: %+v", h["panel"])
+	}
+	b.post("/certificates/"+c.ID+":retire", nil).want(204, "")
+	if panel, _ := pins(); panel != "" {
+		t.Fatalf("the choice outlived the retired row: %q", panel)
+	}
+	// The retired row is still what the host serves until the next apply run, and the run is what waits.
+	if h = hosts(); h["panel"].Served.Why != "uploaded" || h["panel"].Waiting == nil || h["panel"].Waiting.Why != "outside" {
+		t.Fatalf("after the retire: %+v", h["panel"])
+	}
+}
+
 // TestSettingsRoutesNeedAFreshAdmin: every change asks for a code inside the fresh window (D88: two hours), and the reads do not.
 func TestSettingsRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newIntakeRig(t)

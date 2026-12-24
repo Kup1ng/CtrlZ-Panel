@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // The database half of P4b's hub work (docs/specs/p4b-proxy.md 11): what it sends a node about the proxy, what the node
@@ -56,7 +58,7 @@ type NodeConfigRow struct {
 	LocationWire    int // locations.wire_id of LocationID: what the node's config names
 	Tag             string
 	Priority        int
-	Fragment        []byte // the JSON text
+	Fragment        secret.Bytes // the JSON text
 	SchemaVersion   string
 	AcceptedUnknown []string
 }
@@ -87,7 +89,7 @@ func (s *Store) HubNodeConfigs(ctx context.Context, node uuid.UUID) (rev int64, 
 			if err := rows.Scan(&r.ID, &r.LocationID, &wid, &r.Tag, &prio, &frag, &r.SchemaVersion, &r.AcceptedUnknown); err != nil {
 				return sanitize(err)
 			}
-			r.Priority, r.LocationWire, r.Fragment = int(prio), int(wid), []byte(frag)
+			r.Priority, r.LocationWire, r.Fragment = int(prio), int(wid), secret.TakeBytes([]byte(frag))
 			out = append(out, r)
 		}
 		return sanitize(rows.Err())

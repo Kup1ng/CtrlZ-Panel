@@ -262,8 +262,8 @@ export interface paths {
          *     password, expired or not, and who holds no second factor. A user who set
          *     their own password, and an OTP-only user, are `password_not_one_time`.
          *     Revokes every session and refresh token of the user and their open mfa and
-         *     reset tickets. A user who had a TOTP or passkeys reset under 24 hours ago, and the 51st reset of a day, are refused (p7-admin-ops 5.3). Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `password_not_one_time`,
-         *     `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`.
+         *     reset tickets. A user who had a TOTP or passkeys reset under 24 hours ago, and the 51st reset of a day, are refused (p7-admin-ops 5.3). So is a user of an account that was brought back and has not signed in since (p7-admin-ops 5.11). Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `password_not_one_time`,
+         *     `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`, `user_sign_in_needed`.
          */
         post: operations["reissueOneTimePassword"];
         delete?: never;
@@ -1213,7 +1213,8 @@ export interface paths {
          * Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
          * @description The chain and the key are checked before anything is stored: the key must be the leaf's, the leaf valid now and for
          *     at least 7 days, the chain verified against the public roots embedded in the binary, and the names the rule of the
-         *     kind. The key is sealed to the intake key of its kind and is never stored, answered or logged in the clear. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors:
+         *     kind. The key is sealed to the intake key of its kind and is never stored, answered or logged in the clear. With `serve`
+         *     the new `panel` or `admin` row becomes the owner's choice (p6-ops 5.11), audited as `certificate.serve` too. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors:
          *     `cert_invalid`, `cert_key_mismatch`, `cert_not_public`, `cert_expiring`, `service_unavailable`,
          *     `step_up_required`.
          */
@@ -1236,9 +1237,53 @@ export interface paths {
         /**
          * Retire an uploaded certificate (p4-nodes 4.3, 9.2)
          * @description The next `CertBundle` and `domain-apply` no longer use it. Only an active uploaded row can be retired; any other
-         *     is `not_found`. Errors: `not_found`, `totp_fresh_required`.
+         *     is `not_found`. A row that was the owner's choice stops being it in the same transaction (p6-ops 5.11). Errors: `not_found`, `totp_fresh_required`.
          */
         post: operations["retireCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/certificates/{id}:serve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Serve an uploaded certificate on the web hosts of its kind (p6-ops 5.11)
+         * @description The row becomes the owner's choice for `panel` or `admin`: it wins over every other, an issued one that ends later too,
+         *     until 72 hours before its end. A renewal never replaces it. Only an active uploaded row that passes the check for the
+         *     present host is taken. The answer names the row the next apply run puts in force. Errors: `not_found`,
+         *     `cert_not_servable`, `totp_fresh_required`.
+         */
+        post: operations["serveCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/certificates:automatic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go back to the automatic choice of a web kind (p6-ops 5.11)
+         * @description Clears the owner's choice and nothing else: the row that ends last serves again, which may still be the upload. The answer
+         *     names the row the next apply run puts in force. Errors: `totp_fresh_required`.
+         */
+        post: operations["automaticCertificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2410,8 +2455,9 @@ export interface paths {
          * Reset a user's password, TOTP or passkeys (p7-admin-ops 5.3)
          * @description One definer function does all of it: refuses a second reset of another kind inside 24 hours and more than 50 a day, revokes the user's tickets,
          *     sessions, refresh tokens and API tokens, and tells the user and every admin. `password` answers with a new one-time password, shown once and
-         *     in this response only; the second factor stays. An outcome that changes nothing writes no audit row. Errors: `not_found`, `reset_too_soon`,
-         *     `reset_daily_limit`, `nothing_to_reset`, `use_reissue`, `use_forgot_password`, `validation_failed`, `server_busy`.
+         *     in this response only; the second factor stays. An outcome that changes nothing writes no audit row. An account that was brought back with
+         *     `:undelete` is refused until its user has signed in once (5.11). Errors: `not_found`, `reset_too_soon`,
+         *     `reset_daily_limit`, `nothing_to_reset`, `use_reissue`, `use_forgot_password`, `user_sign_in_needed`, `validation_failed`, `server_busy`.
          */
         post: operations["resetUser"];
         delete?: never;
@@ -2441,6 +2487,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_id}/users/{user_id}:change-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for another number for a user who lost the SIM (p7-admin-ops 5.12)
+         * @description The number becomes `phone` 72 hours from now and not before; nothing shortens or moves the date. The person is told in every session, and by SMS
+         *     to the present number when a gateway can send one, and they or any admin can cancel until then. The present number stays the account's, for
+         *     sign-in and for Forgot Password, until the change is made. A number another account holds is refused without saying whose. Refused too for an
+         *     account that is not active, while a change already waits, while the user holds a password an admin issued, inside 24 hours of a reset, of a
+         *     change that was made or of a cancel by the user, past 50 such acts and resets a day, and for an account that was brought back and whose
+         *     user has not signed in since (5.11). Asks every time (D88, p1-auth 3.5a): send
+         *     `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `tenant_state`, `conflict`,
+         *     `password_not_replaced`, `reset_too_soon`, `phone_unavailable`, `reset_daily_limit`, `invalid_phone`, `user_sign_in_needed`, `validation_failed`,
+         *     `step_up_required`.
+         */
+        post: operations["changeUserPhone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_id}/users/{user_id}:cancel-phone-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a waiting change of a user's number (p7-admin-ops 5.12)
+         * @description Any admin stops it. Errors: `not_found` (no such account, or no change of this user's number waits).
+         */
+        post: operations["cancelUserPhoneChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tenants/{tenant_id}:delete": {
         parameters: {
             query?: never;
@@ -2454,7 +2548,7 @@ export interface paths {
          * Start the deletion of an account (p7-admin-ops 5.5)
          * @description `phone` must be the account's own number (422 on `/phone` with the field code `mismatch`). Moves the account to `deleting`, ends its holds,
          *     suspended claims, sessions, tokens and links, tells the user by SMS and every admin by an alert, and starts the erasure of the data. At most 20 a
-         *     day. The admin can take it back inside 24 hours with `:undelete`. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for
+         *     day. An admin can take it back inside 168 hours with `:undelete`; after that the data is erased, and until then the number stays taken. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for
          *     this request; the fresh window does not serve it. Errors: `not_found`, `tenant_state`, `delete_daily_limit`, `validation_failed`, `step_up_required`.
          */
         post: operations["deleteTenant"];
@@ -2474,9 +2568,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take back an admin's deletion (p7-admin-ops 5.5)
-         * @description Only an erasure that an admin started and that is under 24 hours old. What the deletion ended (holds, claims, sessions, tokens, links) stays
-         *     ended. Errors: `not_found`, `tenant_state`, `validation_failed`.
+         * Take back a deletion (p7-admin-ops 5.11)
+         * @description Any deletion inside its 168 hours, the user's own too, as long as the erasure has not begun (`erasure.undo_until` of the account). The account
+         *     comes back as it was: one that was suspended is suspended again (`erasure.returns_suspended`), and its holds return. Suspended claims,
+         *     sessions, tokens and links stay ended. The user is told in the panel, and by SMS when a gateway can send one;
+         *     when the deletion was the user's own, every admin is alerted too. Until the user has signed in once, `:change-phone`, `:reset` and the
+         *     one-time password are refused. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh
+         *     window does not serve it. `phone_unsettled` names the host command of p7-admin-ops 9.7.
+         *     Errors: `not_found`, `tenant_state`, `phone_unsettled`, `validation_failed`, `step_up_required`.
          */
         post: operations["undeleteTenant"];
         delete?: never;
@@ -2760,7 +2859,7 @@ export interface paths {
         get?: never;
         /**
          * Set a user's own limits (p7-admin-ops 7.2)
-         * @description The whole row of eleven limits; `null` means the plan's value. Each is within its maximum (p7-admin-ops 7.3). Errors: `not_found`.
+         * @description The whole row of twelve limits; `null` means the plan's value. Each is within its maximum (p7-admin-ops 7.3). Errors: `not_found`.
          */
         put: operations["setTenantEntitlements"];
         post?: never;
@@ -3049,6 +3148,8 @@ export interface components {
             username: string;
             must_change_password: boolean;
             totp_enrolled: boolean;
+            /** @description False while no SMS gateway is routed and usable. The console then offers no invite and says what takes the place of an SMS (p1-auth 12.5). The same predicate as sms_available of the panel's public configuration. */
+            sms_available: boolean;
             /**
              * Format: date-time
              * @description Present while the two hour window is open.
@@ -3736,6 +3837,27 @@ export interface components {
             applied_panel_host?: string;
             applied_admin_host?: string;
             apply_pending: boolean;
+            /** @description The panel, claim and admin hosts, each with the certificate it serves and what waits for the next apply run (p6-ops 5.11). */
+            web_hosts?: components["schemas"]["WebHostView"][];
+        };
+        WebHostView: {
+            /** @enum {string} */
+            kind: "panel" | "claim" | "admin";
+            host: string;
+            served: components["schemas"]["WebCertificate"];
+            waiting?: components["schemas"]["WebCertificate"];
+        };
+        /**
+         * @description `issued` by the panel, `chosen` by the owner, `uploaded` and ending last, or `outside`: no certificate row, so the private
+         *     CA or one another tool put on the server, which the panel cannot tell apart.
+         */
+        WebCertificate: {
+            /** @enum {string} */
+            why: "issued" | "chosen" | "uploaded" | "outside";
+            /** Format: uuid */
+            certificate_id?: string;
+            /** Format: date-time */
+            not_after?: string;
         };
         DomainRequest: {
             dns_zone: string;
@@ -3790,6 +3912,8 @@ export interface components {
              *     -----END EXAMPLE-----
              */
             key_pem: string;
+            /** @description For `panel` and `admin`, make the new row the one served (p6-ops 5.11). Refused for `wildcard`. Absent is false. */
+            serve?: boolean;
         };
         CertificateCreated: {
             /** Format: uuid */
@@ -3797,6 +3921,21 @@ export interface components {
             names: string[];
             /** Format: date-time */
             not_after: string;
+            /** @description The claim host, when a `panel` certificate does not name it and so does not serve it. */
+            claim_host_missing?: string;
+        };
+        CertificateAutomaticRequest: {
+            /** @enum {string} */
+            kind: "panel" | "admin";
+        };
+        CertificateChoice: {
+            /** @enum {string} */
+            kind: "panel" | "admin";
+            /**
+             * Format: uuid
+             * @description The row the next apply run puts in force on the host of the kind, absent when none passes.
+             */
+            certificate_id?: string;
         };
         /** @description A location by key (SC 10.1). Either a country with an optional city, or a label alone. */
         XrayLocationKey: {
@@ -4170,14 +4309,21 @@ export interface components {
         };
         AcmeHostView: {
             /** @enum {string} */
-            kind: "panel" | "admin";
+            kind: "panel" | "claim" | "admin";
             host: string;
-            /** @description Other names the same certificate carries, the claim page's host beside the panel's. Each needs the CAA records at itself and a CNAME of its own to the same target (p6-ops 5.6). */
-            also_hosts?: string[];
             caa: string[];
             /** Format: date-time */
             caa_seen_at?: string;
             cname?: components["schemas"]["AcmeCnameView"];
+            /** Format: date-time */
+            cname_seen_at?: string;
+            /** @description A CNAME to another name stands at the challenge name. Without it, a missing cname_seen_at means none was seen. */
+            cname_other?: boolean;
+            /**
+             * Format: date-time
+             * @description The last check of this host's records that got an answer.
+             */
+            checked_at?: string;
         };
         AcmeSettingsView: {
             enabled: boolean;
@@ -4703,6 +4849,25 @@ export interface components {
             revoked_sessions: number;
             revoked_tokens: number;
         };
+        ChangeUserPhoneRequest: {
+            /** @description The new number, after the normaliser. The present one is 422 `same_phone` on `/phone`. */
+            phone: string;
+            reason: components["schemas"]["AdminReason"];
+            note?: string;
+        };
+        /** @description A change of number that waits. The number is masked. */
+        AdminPhoneChange: {
+            /** Format: uuid */
+            id: string;
+            new_phone_masked: string;
+            /** Format: date-time */
+            requested_at: string;
+            /**
+             * Format: date-time
+             * @description When the number changes, on the server's clock.
+             */
+            apply_after: string;
+        };
         DeleteTenantRequest: {
             /** @description The account's own number, after the normaliser. A different number is 422 `mismatch` on `/phone`. */
             phone: string;
@@ -4732,7 +4897,7 @@ export interface components {
             done_at?: string;
             /** Format: date-time */
             undone_at?: string;
-            /** @description Not done 40 days after the request (`erasure_overdue`). */
+            /** @description Not done 47 days after the request (`erasure_overdue`). */
             overdue: boolean;
         };
         AdminErasurePage: {
@@ -4804,10 +4969,10 @@ export interface components {
             }[];
         };
         /**
-         * @description The eleven limits of a plan, in the order a page shows them.
+         * @description The twelve limits of a plan, in the order a page shows them.
          * @enum {string}
          */
-        PlanLimitKey: "max_profiles" | "max_endpoints" | "max_clients_per_endpoint" | "max_authorized_ips" | "max_api_tokens" | "max_rules_per_request" | "max_rules_per_profile" | "max_wildcards_per_profile" | "max_realtime_sessions" | "max_publishes_per_hour" | "max_ip_claims";
+        PlanLimitKey: "max_profiles" | "max_endpoints" | "max_clients_per_endpoint" | "max_authorized_ips" | "max_api_tokens" | "max_rules_per_request" | "max_rules_per_profile" | "max_wildcards_per_profile" | "max_realtime_sessions" | "max_publishes_per_hour" | "max_ip_claims" | "max_log_rows_per_day";
         /** @description A plan states every limit, each within its maximum (p7-admin-ops 7.3). */
         PlanWrite: {
             name: string;
@@ -4823,6 +4988,8 @@ export interface components {
             max_realtime_sessions: number;
             max_publishes_per_hour: number;
             max_ip_claims: number;
+            /** @description Query log rows kept for one account from one node in one UTC day; 0 keeps no query log. */
+            max_log_rows_per_day: number;
         };
         Plan: {
             /** Format: uuid */
@@ -4843,6 +5010,7 @@ export interface components {
             max_realtime_sessions: number;
             max_publishes_per_hour: number;
             max_ip_claims: number;
+            max_log_rows_per_day: number;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
@@ -4872,6 +5040,7 @@ export interface components {
             max_realtime_sessions: number | null;
             max_publishes_per_hour: number | null;
             max_ip_claims: number | null;
+            max_log_rows_per_day: number | null;
         };
         /** @description A user's own limits. A limit that is `null` follows the plan. */
         TenantEntitlements: {
@@ -4886,6 +5055,7 @@ export interface components {
             max_realtime_sessions: number | null;
             max_publishes_per_hour: number | null;
             max_ip_claims: number | null;
+            max_log_rows_per_day: number | null;
         };
         /** @description One limit of a user beside what is used (p7-admin-ops 7.4, `admin_tenant_usage()`). Counts only, no names. */
         LimitUsage: {
@@ -4940,9 +5110,13 @@ export interface components {
             keep_analytics: boolean;
             /**
              * Format: date-time
-             * @description Present while an admin's deletion can still be taken back.
+             * @description Present while the deletion can still be taken back, whoever asked for it: its end, on the server's clock.
              */
             undo_until?: string;
+            /** @description Present and true when the account was suspended at its deletion, so `:undelete` brings it back suspended. */
+            returns_suspended?: boolean;
+            /** @description Present and true when the deletion released address claims that were suspended. `:undelete` does not suspend them again. */
+            claim_suspensions_ended?: boolean;
             /** Format: date-time */
             nodes_cleared_at?: string;
             /** Format: date-time */
@@ -4979,6 +5153,12 @@ export interface components {
             locked_profiles: components["schemas"]["LockedProfileRow"][];
             open_feedback: number;
             erasure?: components["schemas"]["TenantErasureSteps"];
+            /**
+             * Format: date-time
+             * @description The last moment the account could be brought back if it were deleted now: 168 hours after this answer, on the server's clock. The delete dialog shows it.
+             */
+            delete_undo_until: string;
+            phone_change?: components["schemas"]["AdminPhoneChange"];
             events: components["schemas"]["TenantAdminEvent"][];
         };
         /**
@@ -6000,7 +6180,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One row per template and locale. */
+            /** @description One row per template, the Persian one. Every message is sent in Persian, so an English row or mapping is stored if put and not listed. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7042,6 +7222,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    serveCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chosen. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateChoice"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    automaticCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateAutomaticRequest"];
+            };
+        };
+        responses: {
+            /** @description Automatic. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateChoice"];
+                };
             };
             default: components["responses"]["Problem"];
         };
@@ -8652,6 +8880,66 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    changeUserPhone: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeUserPhoneRequest"];
+            };
+        };
+        responses: {
+            /** @description The change waits. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPhoneChange"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelUserPhoneChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: components["parameters"]["TenantId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description Cancelled. The number stays. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     deleteTenant: {
         parameters: {
             query?: never;
@@ -8688,7 +8976,13 @@ export interface operations {
     undeleteTenant: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path: {
                 tenant_id: components["parameters"]["TenantId"];
             };

@@ -3,7 +3,8 @@
 #
 # The tests run on the server, as root, and only ever against a SCRATCH Docker volume that they create and remove: the lib
 # refuses the name of the live Caddy volume. They need the helper image of the script (read from the script itself, so there is
-# one place that names it), flock, and for the volume tests Docker and /opt/ctrlz/deploy/compose/.env (the three host names).
+# one place that names it), flock, and for the volume tests Docker and the env file of the server's layout (the three host
+# names). acme-layout-test.sh needs no server: it runs a copy of the script against a tree and stubs of its own.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RENEW=${RENEW:-$HERE/../ctrlz-acme-renew}
@@ -15,11 +16,17 @@ HELPER=$(sed -n "s/^HELPER='\([^']*\)'.*/\1/p" "$RENEW")
 T=$(mktemp -d /tmp/ctrlz-acme-test.XXXXXXXX) || exit 2
 chmod 700 "$T"
 
+# The env file and the domain-apply lock of the layout this server is on, as the script decides it: current means a release.
+ENVF=/opt/ctrlz/deploy/compose/.env
+[ ! -L /opt/ctrlz/current ] || ENVF=/etc/ctrlz/compose.env
+APPLY_LK=$ENVF.domain-apply.lock
 # The same plain-line read the script makes; the tests carry no host name of their own.
-envv() { sed -n "s/^$1=//p" /opt/ctrlz/deploy/compose/.env | head -n1; }
+envv() { sed -n "s/^$1=//p" "$ENVF" | head -n1; }
 load_hosts() { PANEL=$(envv CTRLZ_PANEL_HOST); ADMIN=$(envv CTRLZ_ADMIN_HOST); CLAIM=$(envv CLAIM_HOST); }
 
-cleanup_test() { docker volume rm -f "$V" >/dev/null 2>&1; rm -rf -- "$T"; }
+# Only a test that made a scratch volume removes one: the container-free tests call no Docker at all, not even on their way out.
+MADE_VOLUME=0
+cleanup_test() { [ "$MADE_VOLUME" = 0 ] || docker volume rm -f "$V" >/dev/null 2>&1; rm -rf -- "$T"; }
 trap cleanup_test EXIT
 
 PASS=0; FAILN=0
@@ -66,6 +73,7 @@ run_renew() {
 
 # ---- the scratch volume, as uid 65532 like the script's own helper -----------------------------------------------------------
 new_volume() {
+  MADE_VOLUME=1
   docker volume rm -f "$V" >/dev/null 2>&1
   docker volume create "$V" >/dev/null || return 1
   docker run --pull never --rm --entrypoint sh -v "$V:/data" "$HELPER" -c 'chown 65532:65532 /data' </dev/null

@@ -59,8 +59,10 @@ type Credentials struct {
 	APIKey secret.String
 }
 
+// credentialsJSON decodes into secret.String at once (the decoder reaches it through UnmarshalText), so the key is never a plain
+// field.
 type credentialsJSON struct {
-	APIKey string `json:"api_key"`
+	APIKey secret.String `json:"api_key"`
 }
 
 // ParseCredentials reads {"api_key": "..."} and nothing else. The error is a
@@ -74,10 +76,10 @@ func ParseCredentials(raw []byte) (Credentials, error) {
 	}
 	// The key travels in a header, so what the HTTP layer would refuse is refused here, at the
 	// PUT, and not discovered as a network outage at the first send (sms-r8-2).
-	if !smshttp.SendableCredential(j.APIKey) || len(j.APIKey) > 256 {
+	if !smshttp.SendableCredential(j.APIKey.Reveal()) || len(j.APIKey.Reveal()) > 256 {
 		return Credentials{}, errors.New("smsir: credentials must be {\"api_key\": ...}")
 	}
-	return Credentials{APIKey: secret.New(j.APIKey)}, nil
+	return Credentials{APIKey: j.APIKey}, nil
 }
 
 // Config builds a Sender. BaseURL, RootCAs and Timeout exist for tests; the

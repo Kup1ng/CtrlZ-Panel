@@ -6,6 +6,9 @@
 // A typed command waits ten seconds and then ends naming the holder, so an operator knows what to wait for; the
 // timer that renews certificates waits two hours, because the ClickHouse backup holds the lock at 04:30. Commands that
 // only read take none. P7's `ctrlz upgrade`, restore and backup use this package.
+//
+// It also answers whether the host is closed to the commands that start services: an open restore (RestoreOpen) or an
+// open `ctrlz adopt` run (adopt.go).
 package hostlock
 
 import (
@@ -35,8 +38,9 @@ const (
 	// non-blocking tries.
 	pollEvery = 100 * time.Millisecond
 
-	maxHolder      = 64
-	maxRestoreFile = 1 << 20
+	maxHolder = 64
+	// maxStateFile bounds restore.json and adopt.json.
+	maxStateFile = 1 << 20
 )
 
 // ErrRestoreOpen is the code a typed command ends with while a restore is open (p6-ops 9.7).
@@ -117,9 +121,9 @@ func take(f *os.File, command string) (*Lock, error) {
 	if err := tryLock(f); err != nil {
 		return nil, err
 	}
-	if err := writeHolder(f, command); err != nil {
-		return nil, err
-	}
+	// The flock is the lock; the name only tells the next operator whom they wait for. A full disk refuses the write, and it must not
+	// refuse the lock with it: the way back of `ctrlz adopt` takes a lock beside adopt.json and has to run on such a disk.
+	_ = writeHolder(f, command)
 	return &Lock{f: f}, nil
 }
 
@@ -179,10 +183,21 @@ func Sanitize(s string) string {
 	return string(out)
 }
 
-// RestoreOpen reports whether a restore is open: restore.json exists and has no finished_at (p6-ops 9.7). A file that is
-// there and cannot be read or parsed counts as open: a restore that crashed half-way may have left a half file, and
-// starting services on a half-restored database is what the check is for.
+// RestoreOpen reports whether the host is closed to the commands that start services: a restore is open (restore.json at path,
+// p6-ops 9.7), or a run of `ctrlz adopt` is (adopt.json beside it, P7 panel conversion 6.4). One question, so that no caller can
+// look at one file and forget the other.
 func RestoreOpen(path string) (bool, error) {
+	open, err := RestoreFileOpen(path)
+	if open || err != nil {
+		return open, err
+	}
+	return AdoptOpen(AdoptPath(path))
+}
+
+// RestoreFileOpen reads restore.json alone: it is open when it exists and has no finished_at. A file that is there and cannot be read
+// or parsed counts as open: a restore that crashed half-way may have left a half file, and starting services on a half-restored
+// database is what the check is for.
+func RestoreFileOpen(path string) (bool, error) {
 	b, err := readFileCapped(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -196,23 +211,34 @@ func RestoreOpen(path string) (bool, error) {
 	if json.Unmarshal(b, &doc) != nil {
 		return true, nil
 	}
-	switch v := doc.FinishedAt.(type) {
-	case nil:
-		return true, nil
-	case string:
-		// Only an RFC 3339 time closes a restore (P7 writes one, p6-ops 9.7). "pending", "false" or "TBD" is a placeholder in a string, as false or 0 is one
-		// in another type, and fails closed the same way.
-		_, perr := time.Parse(time.RFC3339, strings.TrimSpace(v))
-		return perr != nil, nil
-	default:
-		// false, 0 or an object is a placeholder a restore left, not a time: fail closed like every other doubt.
-		return true, nil
-	}
+	// nil, false, 0, an object or a placeholder in a string is something a restore left, not a time: fail closed like every other doubt.
+	return !isTime(doc.FinishedAt), nil
 }
 
-// CheckRestore returns ErrRestoreOpen while a restore is open. A command that starts services calls it after it holds the lock.
+// isTime says v is an RFC 3339 time in a string, the only thing that closes a state file (p6-ops 9.7). "pending", "false" or "TBD" is a
+// placeholder in a string, as false or 0 is one in another type.
+func isTime(v any) bool {
+	text, ok := v.(string)
+	if !ok {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339, strings.TrimSpace(text))
+	return err == nil
+}
+
+// CheckRestore returns ErrRestoreOpen while a restore is open, and an *AdoptOpenError (ErrAdoptOpen) while an adopt run is. A command
+// that starts services calls it after it holds the lock.
 func CheckRestore(path string) error {
-	open, err := RestoreOpen(path)
+	if err := CheckRestoreFile(path); err != nil {
+		return err
+	}
+	return CheckAdopt(AdoptPath(path))
+}
+
+// CheckRestoreFile is CheckRestore without adopt.json. It is for the commands of `ctrlz adopt` itself, which an open run of their own
+// must not refuse; an open restore refuses them like any other command.
+func CheckRestoreFile(path string) error {
+	open, err := RestoreFileOpen(path)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrRestoreOpen, err)
 	}
@@ -228,12 +254,12 @@ func readFileCapped(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxRestoreFile+1))
+	b, err := io.ReadAll(io.LimitReader(f, maxStateFile+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > maxRestoreFile {
-		return nil, errors.New("hostlock: restore.json over its limit")
+	if len(b) > maxStateFile {
+		return nil, errors.New("hostlock: a state file is over its limit")
 	}
 	return b, nil
 }

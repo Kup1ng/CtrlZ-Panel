@@ -33,15 +33,17 @@ func (s *Server) GetAccountPlan(ctx context.Context, _ gen.GetAccountPlanRequest
 		return nil, err
 	}
 	keys, limits, c := store.LimitOrder(), facts.Limits.Array(), facts.Custom
-	custom := [11]bool{c.MaxProfiles, c.MaxEndpoints, c.MaxClientsPerEndpoint, c.MaxAuthorizedIPs, c.MaxAPITokens, c.MaxRulesPerRequest,
-		c.MaxRulesPerProfile, c.MaxWildcardsPerProfile, c.MaxRealtimeSessions, c.MaxPublishesPerHour, c.MaxIPClaims}
+	custom := [12]bool{c.MaxProfiles, c.MaxEndpoints, c.MaxClientsPerEndpoint, c.MaxAuthorizedIPs, c.MaxAPITokens, c.MaxRulesPerRequest,
+		c.MaxRulesPerProfile, c.MaxWildcardsPerProfile, c.MaxRealtimeSessions, c.MaxPublishesPerHour, c.MaxIPClaims,
+		c.MaxLogRowsPerDay}
 	out := gen.AccountPlan{Limits: make([]gen.PlanLimit, 0, len(keys))}
 	out.Plan.Name, out.Plan.Description = facts.Name, facts.Description
 	for i, k := range keys {
 		l := gen.PlanLimit{Key: gen.PlanLimitKey(k), Limit: limits[i], Custom: custom[i]}
 		switch k {
-		case "max_rules_per_request", "max_publishes_per_hour":
-			// No count: a request is not stored, and nothing enforces the publish limit yet (7.3), so a meter would measure nothing.
+		case "max_rules_per_request", "max_publishes_per_hour", "max_log_rows_per_day":
+			// No count: a request is not stored, and nothing enforces the publish limit yet (7.3), so a meter would measure nothing. The log
+			// rows are counted by the hub for each node and in its memory (P5 5.6); the Activity Log says which days were cut.
 		case "max_realtime_sessions":
 			// The places this process holds for the tenant (P5 8.3); a stream on another process is not counted here.
 			n := s.an.Streams(p.TenantID.String())

@@ -328,3 +328,31 @@ export function mergeLive(current: readonly AnalyticsLogRow[], incoming: readonl
   }
   return [...fresh.reverse(), ...current].slice(0, keep);
 }
+
+// ---- Cut days ---------------------------------------------------------------------------------------------------------------
+
+/** `log_rows` of `GET /analytics/status`: the account's daily ceiling for each node and the days it cut, newest first (p5-analytics 5.6). */
+export type LogRows = {max: number; cuts: readonly {day: number; reason: "plan" | "disk"}[]};
+
+/** What the page says above the list: the plan keeps no log, or a day of the shown rows was cut. */
+export type LogCutNotice = {kind: "none"} | {kind: "plan"; day: number; resumesAt: number | undefined} | {kind: "disk"; day: number};
+
+/**
+ * The one notice of the cut days. It names the newest UTC day the shown rows touch; Real-Time shows today's. `day` and `resumesAt` are Unix
+ * seconds. The plan's text wins over the disk's on a day with both, because it is the one the person can act on. `resumesAt` is when the
+ * plan's count of today starts over, set for a cut of today by the plan only: nobody knows when a full disk has room again, and an old day
+ * is over. It is not the earliest time rows are kept again, so the page must not say so: a raised limit acts within half a minute, and a
+ * cut by one Endpoint's share of long names leaves the other rows in the log.
+ */
+export function logCutNotice(logRows: LogRows | undefined, shown: Window | "live" | null, nowSec: number): LogCutNotice | null {
+  if (!logRows) return null;
+  if (logRows.max === 0) return {kind: "none"};
+  if (!shown) return null;
+  const today = nowSec - (nowSec % DAY);
+  const {from, to} = shown === "live" ? {from: today, to: nowSec + 1} : shown;
+  const touched = logRows.cuts.filter((c) => c.day < to && c.day + DAY > from);
+  if (touched.length === 0) return null;
+  const day = Math.max(...touched.map((c) => c.day));
+  if (!touched.some((c) => c.day === day && c.reason === "plan")) return {kind: "disk", day};
+  return {kind: "plan", day, resumesAt: day === today ? day + DAY : undefined};
+}

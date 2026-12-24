@@ -46,6 +46,16 @@ type AnalyticsAccessRow struct {
 	// MaxRealtime is the tenant's number of Real-Time places (plans.max_realtime_sessions, D56), read here so that opening a stream
 	// costs the one Postgres read of the Access and no second.
 	MaxRealtime int
+	// LogRowsPerDay is the tenant's daily ceiling of log rows for each node, and LogCuts the days of the last 90 on which the hub
+	// refused rows of it, newest first (P5 5.6).
+	LogRowsPerDay int
+	LogCuts       []LogCut
+}
+
+// LogCut is one day the log of the tenant was cut: the UTC day (its midnight) and why, 'plan' or 'disk'.
+type LogCut struct {
+	Day    time.Time
+	Reason string
 }
 
 const (
@@ -66,11 +76,15 @@ WHERE bucket > now() - interval '35 days' GROUP BY bucket ORDER BY bucket DESC L
 	// The age is judged with the database clock, as the hub writes updated_at with it: the hub writes every 10 s (P5 5.5), so a row
 	// older than 90 s is a hub that has stopped reporting and says nothing about the ingest, whatever state it holds.
 	qAnalyticsIngest = `SELECT state, newest_ts, updated_at < now() - interval '90 seconds' FROM ctrlz.analytics_ingest_state`
-	qAnalyticsPlan   = `SELECT max_realtime_sessions FROM ctrlz_fn.tenant_plan()`
+	qAnalyticsPlan   = `SELECT max_realtime_sessions, max_log_rows_per_day FROM ctrlz_fn.tenant_plan()`
+	// A mark explains the holes of the rollups of raw rows too, which live 90 days whatever the raw retention is (3.5), so it is read for
+	// as long: a period before a range that is older than the mark's memory would be compared with as if it were whole. Two reasons a day
+	// bound the rows.
+	qAnalyticsCuts = `SELECT day, reason FROM ctrlz.analytics_log_cuts WHERE tenant_id = $1 AND day >= CURRENT_DATE - 90 ORDER BY day DESC, reason LIMIT 182`
 )
 
-// AnalyticsAccess reads the retention, the floors, the home countries, the levels, the gaps and the ingest state of the
-// tenant of the transaction.
+// AnalyticsAccess reads the retention, the floors, the home countries, the levels, the gaps, the ingest state, the plan's two analytics
+// numbers and the cut days of the tenant of the transaction.
 func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 	var out AnalyticsAccessRow
 	if err := t.tx.QueryRow(t.ctx, qAnalyticsTenant, t.tenant).Scan(&out.RawDays, &out.AggMonths, &out.HomeCountries); err != nil {
@@ -166,7 +180,23 @@ func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 	}
 	// No row: the ingest is not configured or the hub has never run, and nobody measured anything.
 	out.IngestSilent = out.IngestSilent || seen == 0
-	if err := t.tx.QueryRow(t.ctx, qAnalyticsPlan).Scan(&out.MaxRealtime); err != nil {
+	if err := t.tx.QueryRow(t.ctx, qAnalyticsPlan).Scan(&out.MaxRealtime, &out.LogRowsPerDay); err != nil {
+		return AnalyticsAccessRow{}, sanitize(err)
+	}
+	rows, err = t.tx.Query(t.ctx, qAnalyticsCuts, t.tenant)
+	if err != nil {
+		return AnalyticsAccessRow{}, sanitize(err)
+	}
+	for rows.Next() {
+		var c LogCut
+		if err := rows.Scan(&c.Day, &c.Reason); err != nil {
+			rows.Close()
+			return AnalyticsAccessRow{}, sanitize(err)
+		}
+		out.LogCuts = append(out.LogCuts, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return AnalyticsAccessRow{}, sanitize(err)
 	}
 	return out, nil

@@ -33,8 +33,8 @@ var (
 	ErrPartial  = errors.New("rehearse: only a part of this check is built")
 )
 
-// Reason codes of a partial check (JN1-3): a closed set of words, kept in the run's report for the operator's closing lines and never in the record file, which
-// holds statuses and numbers only.
+// Reason codes of a partial check (JN1-3): a closed set of words, kept in the run's report for the operator's closing lines and never in the record file.
+// The record holds statuses, numbers and, for a failed check, the step and place of its Failure.
 const (
 	WhyNoSource = "no_source" // the rig has no source of facts
 	WhyNoRows   = "no_rows"   // the facts hold no audit row to judge by
@@ -118,9 +118,13 @@ type Result struct {
 	Status  Status         `json:"status"`
 	Seconds int            `json:"seconds"`
 	Facts   map[string]int `json:"facts,omitempty"`
+	// Step and At say where a failed check stopped (Failure): words of the code and names of tables, never a value of a row. Every other status
+	// has neither, so a good record has neither.
+	Step string   `json:"step,omitempty"`
+	At   []string `json:"at,omitempty"`
 }
 
-// Report is the record of one run. Nothing in it is a secret: statuses, counts and sizes.
+// Report is the record of one run. Nothing in it is a secret: statuses, counts, sizes and, for a failed check, words of the code and names of tables.
 type Report struct {
 	V        int      `json:"v"`
 	Started  string   `json:"started"`
@@ -197,6 +201,10 @@ func Run(ctx context.Context, c Config) (Report, error) {
 					r.Status = StatusPartial
 				default:
 					r.Status = StatusFailed
+					var why *Failure
+					if errors.As(err, &why) {
+						r.Step, r.At = why.Step, why.At
+					}
 				}
 			}
 			r.Seconds = int(c.Now().Sub(t0) / time.Second)

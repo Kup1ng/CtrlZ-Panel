@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -280,6 +281,21 @@ func sameAsTheTenantPage(t *testing.T, b *browser, tenant string, answer *aresp)
 	var got, want map[string]any
 	answer.json(&got)
 	b.get("/tenants/"+tenant).want(200, "").json(&want)
+	// delete_undo_until is "seven days from this answer" on the database clock, so two reads differ by the time between them. It is in
+	// both, the later read is not earlier, and then it is left out of the comparison of the rest.
+	var ends [2]time.Time
+	for i, doc := range []map[string]any{got, want} {
+		text, _ := doc["delete_undo_until"].(string)
+		at, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			t.Fatalf("delete_undo_until %q of an answer: %v", text, err)
+		}
+		ends[i] = at
+		delete(doc, "delete_undo_until")
+	}
+	if d := ends[1].Sub(ends[0]); d < 0 || d > time.Minute {
+		t.Fatalf("delete_undo_until moved by %v between the write and the read", d)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the answer of the write differs from the support page:\n answer %v\n page   %v", got, want)
 	}
@@ -307,12 +323,13 @@ func TestMergePlanJob(t *testing.T) {
 // TestCapFieldsChanged names a limit that moved to or from the plan's value and one that changed, and not one that stayed.
 func TestCapFieldsChanged(t *testing.T) {
 	five, six := 5, 6
-	got := capFieldsChanged(store.LimitOverrides{MaxProfiles: &five, MaxEndpoints: &five, MaxIPClaims: &five}, store.LimitOverrides{MaxProfiles: &five, MaxEndpoints: &six, MaxAPITokens: &five})
+	got := capFieldsChanged(store.LimitOverrides{MaxProfiles: &five, MaxEndpoints: &five, MaxIPClaims: &five},
+		store.LimitOverrides{MaxProfiles: &five, MaxEndpoints: &six, MaxAPITokens: &five, MaxLogRowsPerDay: &six})
 	var names []string
 	for _, f := range got {
 		names = append(names, string(f))
 	}
-	if strings.Join(names, ",") != "max_endpoints,max_api_tokens,max_ip_claims" {
+	if strings.Join(names, ",") != "max_endpoints,max_api_tokens,max_ip_claims,max_log_rows_per_day" {
 		t.Fatalf("fields %v", names)
 	}
 	if got := capFieldsChanged(store.LimitOverrides{}, store.LimitOverrides{}); got == nil || len(got) != 0 {

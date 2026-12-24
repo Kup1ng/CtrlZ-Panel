@@ -53,6 +53,8 @@ type opsTx interface {
 	AcmeOrderAcks(orders []uuid.UUID) ([]store.OrderAck, error)
 	AcmeOrderQueue(kind, purpose string, names []string, requestedBy uuid.UUID) (uuid.UUID, error)
 	DomainGet() (store.DomainSettings, error)
+	DomainLock() (store.DomainSettings, error)
+	DomainPin(kind string, id *uuid.UUID, at time.Time) error
 
 	CertsPage(before uuid.UUID, limit int) ([]store.CertRow, error)
 	CertsActive(kind string) ([]store.CertRow, error)

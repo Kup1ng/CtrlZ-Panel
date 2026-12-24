@@ -66,6 +66,11 @@ func (s *Server) UploadCertificate(ctx context.Context, req gen.UploadCertificat
 		return nil, errValidation("kind", "invalid")
 	}
 	auditKind, _ := audit.ParseCertKind(string(kind))
+	// Only the web hosts have a choice; the nodes take the wildcard row by their own rule (p6-ops 5.11 item 3).
+	serve := req.Body.Serve != nil && *req.Body.Serve
+	if _, web := webKindOf(string(kind)); serve && !web {
+		return nil, errValidation("serve", "invalid")
+	}
 	purpose, pub := intakeseal.Web, s.d.Intake.Web
 	if kind == certcheck.Wildcard {
 		purpose, pub = intakeseal.Wildcard, s.d.Intake.Wildcard
@@ -100,10 +105,28 @@ func (s *Server) UploadCertificate(ctx context.Context, req gen.UploadCertificat
 		if err != nil {
 			return err
 		}
-		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.CertificateUpload{Certificate: id, Kind: auditKind, Names: len(res.Names)}); err != nil {
+		// The row first, then the settings that name it, then the audit rows: the audit lock ranks last (lockrank), so a
+		// settings write behind an audit row is refused and the whole upload answers 500.
+		now := s.now()
+		if serve {
+			if err := g.DomainPin(string(kind), &id, now); err != nil {
+				return err
+			}
+		}
+		ip := httpx.ClientIPFrom(g.Context())
+		if _, err := audit.Admin(g, now, p.AdminID, ip, audit.CertificateUpload{Certificate: id, Kind: auditKind, Names: len(res.Names)}); err != nil {
 			return err
 		}
+		if serve {
+			if _, err := audit.Admin(g, now, p.AdminID, ip, audit.CertificateServe{Certificate: id, Kind: auditKind}); err != nil {
+				return err
+			}
+		}
 		out = gen.CertificateCreated{Id: id, Names: res.Names, NotAfter: res.NotAfter.UTC()}
+		// A panel certificate that does not name the claim host is taken, and the claim host goes on with another row.
+		if host := s.hostForChoice(kind, settings); kind == certcheck.Panel && host != "" && !certcheck.CoversHost(res.Names, certcheck.ClaimHost(host)) {
+			out.ClaimHostMissing = ptr(certcheck.ClaimHost(host))
+		}
 		return nil
 	})
 	if err != nil {
@@ -125,6 +148,18 @@ func (s *Server) RetireCertificate(ctx context.Context, req gen.RetireCertificat
 		}
 		if !ok {
 			return httpx.NotFound()
+		}
+		// Retiring the chosen row ends the choice with it (p6-ops 5.11 item 3): the certificate row first, then the settings.
+		d, err := g.DomainLock()
+		if err != nil {
+			return err
+		}
+		for _, k := range []certcheck.Kind{certcheck.Panel, certcheck.Admin} {
+			if pin := pinnedCert(k, d); pin != nil && *pin == req.Id {
+				if err := g.DomainPin(string(k), nil, s.now()); err != nil {
+					return err
+				}
+			}
 		}
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.CertificateRetire{Certificate: req.Id})
 		return err

@@ -4,6 +4,7 @@ import {dirname, resolve} from "node:path";
 
 import {request as playwrightRequest, type APIRequestContext, type BrowserContext, type Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
+import {nextCode, withoutSecrets} from "@ctrlz/ui/testing/stack.ts";
 
 // Stack mode (spec 17.1, 17.7), the user auth flows of WP8: login by password, by SMS code through the `noop`
 // gateway, with TOTP and a recovery code, Forgot Password, an invite, and a passkey on Chrome's virtual
@@ -282,33 +283,35 @@ test.describe("invite", () => {
 
   test("an admin's invite link opens the page, the fragment disappears, and the account is created", async ({page}) => {
     test.skip(!seed.admin.username, "needs E2E_SEED_FILE with the admin");
-    // The admin proves a second TOTP code after the one that signed in, which waits for the next window.
+    // The admin's sign-in waits for a TOTP window that nothing has used: the seed ends by spending some.
     test.setTimeout(120_000);
     const phone = `09${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`;
     const admin = await playwrightRequest.newContext({baseURL: "https://admin.localhost", ignoreHTTPSErrors: true});
     try {
+      // A sign-in with a code is a TOTP check of its own, so the fresh window that an invite needs is open after it (D88).
       expect(
-        (await admin.post("/api/v1/auth/login", {data: {username: seed.admin.username, password: seed.admin.password, totp_code: totp(seed.admin.totp_secret)}})).status(),
+        (await admin.post("/api/v1/auth/login", {data: {username: seed.admin.username, password: seed.admin.password, totp_code: await nextCode(seed.admin.totp_secret)}})).status(),
       ).toBe(200);
-      await nextStep();
-      expect((await admin.post("/api/v1/auth/totp/fresh", {data: {code: totp(seed.admin.totp_secret)}})).status()).toBe(200);
       // D67: no SMS carries an invite. The answer holds the link, once, and the token is the fragment of that link.
       const created = await admin.post("/api/v1/invites", {data: {phone, locale: "en", ttl_hours: 1}});
       expect(created.status()).toBe(201);
       const {link} = (await created.json()) as {link: string};
-      expect(link).toMatch(/^https:\/\/[^/]+\/invite#[A-Za-z0-9_-]{140}$/);
+      // Judged as a boolean, and everything after it inside withoutSecrets: a failure would print the link, which makes an account.
+      expect(/^https:\/\/[^/]+\/invite#[A-Za-z0-9_-]{140}$/.test(link), "the link is /invite#<token>").toBe(true);
       const token = link.slice(link.indexOf("#") + 1);
       appendFileSync(INVITE_TOKENS, `${token}\n`, {mode: 0o600});
 
-      await page.goto(`/en/invite#${token}`);
-      await expect(page.locator("bdi").first()).toBeVisible();
-      expect(new URL(page.url()).hash).toBe("");
-      const mark = smsMark();
-      await submit(page).click();
-      await page.locator('input[name="code"]').pressSequentially(await smsCode(phone, mark));
-      await page.locator('input[name="password"]').fill("Invite-Orchid-Lantern-2026");
-      await submit(page).click();
-      await page.waitForURL("**/en/profiles");
+      await withoutSecrets([token], async () => {
+        await page.goto(`/en/invite#${token}`);
+        await expect(page.locator("bdi").first()).toBeVisible();
+        expect(new URL(page.url()).hash).toBe("");
+        const mark = smsMark();
+        await submit(page).click();
+        await page.locator('input[name="code"]').pressSequentially(await smsCode(phone, mark));
+        await page.locator('input[name="password"]').fill("Invite-Orchid-Lantern-2026");
+        await submit(page).click();
+        await page.waitForURL("**/en/profiles");
+      });
     } finally {
       await admin.dispose();
     }

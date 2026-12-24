@@ -3923,7 +3923,7 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
-        "text": "گام روزانهٔ گواهی",
+        "text": "گام ساعتی گواهی",
         "id": "timer"
       }
     ]
@@ -3953,7 +3953,7 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
-        "text": "The daily certificate step",
+        "text": "The hourly certificate step",
         "id": "timer"
       }
     ]
@@ -3985,6 +3985,36 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "صدور خودکار",
         "id": "automatic"
+      },
+      {
+        "depth": 2,
+        "text": "میزبان‌های پنل، ادمین و صفحهٔ پیوند",
+        "id": "web-hosts"
+      },
+      {
+        "depth": 3,
+        "text": "به همین ترتیب انجام دهید",
+        "id": "web-order"
+      },
+      {
+        "depth": 3,
+        "text": "برگشتن به اسکریپت قدیمی",
+        "id": "web-back"
+      },
+      {
+        "depth": 3,
+        "text": "رکوردها",
+        "id": "web-records"
+      },
+      {
+        "depth": 3,
+        "text": "آپلود دستی و انتخاب شما",
+        "id": "web-upload"
+      },
+      {
+        "depth": 3,
+        "text": "چطور به وب‌سرور می‌رسد",
+        "id": "web-apply"
       },
       {
         "depth": 2,
@@ -4030,6 +4060,36 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Automatic issuing",
         "id": "automatic"
+      },
+      {
+        "depth": 2,
+        "text": "The panel, admin and claim page hosts",
+        "id": "web-hosts"
+      },
+      {
+        "depth": 3,
+        "text": "Do it in this order",
+        "id": "web-order"
+      },
+      {
+        "depth": 3,
+        "text": "Back to the older script",
+        "id": "web-back"
+      },
+      {
+        "depth": 3,
+        "text": "The records",
+        "id": "web-records"
+      },
+      {
+        "depth": 3,
+        "text": "Upload by hand, and your choice",
+        "id": "web-upload"
+      },
+      {
+        "depth": 3,
+        "text": "How it reaches the web server",
+        "id": "web-apply"
       },
       {
         "depth": 2,

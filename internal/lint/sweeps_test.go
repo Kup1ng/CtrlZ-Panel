@@ -62,7 +62,7 @@ const (
 var sweepNotASweep = map[string]string{
 	// P6 0117 (internal/store/acme.go, bundles.go, certs_issued.go): tables whose primary key is not id, written one row at a time by their key.
 	"qAcmeSettingsSet":       "writes the one row of the singleton acme_settings table (WHERE singleton); there is nothing to batch",
-	"qAcmeCAASeen":           "writes the one row of the singleton acme_settings table (WHERE singleton); there is nothing to batch",
+	"qAcmeSightingsSet":      "writes the one row of the singleton acme_settings table (WHERE singleton); there is nothing to batch",
 	"qAcmeAccountWorkerSet":  "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
 	"qAcmeAccountAccept":     "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
 	"qAcmeAccountSetEAB":     "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
@@ -101,6 +101,7 @@ var sweepNotASweep = map[string]string{
 	"admin_revoke_user_tokens":          sweepSubject,
 	"admin_user_reset":                  sweepSubject,
 	"admin_begin_delete":                "ends the sessions, refresh tokens and API tokens, releases the suspended claims and deletes the share and download links of ONE tenant when an administrator ends its account (P7 5.5): every row is the tenant's own, picked once by the ordered locking subselect or keyed by tenant_id, and bounded by what one account may hold (the plan's caps, the trimmed sessions); the act drives it, once, and nothing drives it by a timer, so there is no backlog to batch",
+	"admin_undo_delete":                 "puts back the hold on the Endpoints of ONE tenant that its deletion released (p7-admin-ops 5.11) and starts the days of auto_delete again on its active claims: the ids the deletion wrote down and the claims of one account, both bounded by the plan's caps and each picked once by the ordered locking subselect; the admin's act drives it, once, and no timer does",
 	"auth_ticket_peek":                  sweepSubject,
 	"auth_ticket_take":                  sweepSubject,
 	"admin_throttle_refund":             sweepSubject,
@@ -110,6 +111,7 @@ var sweepNotASweep = map[string]string{
 	"keytool_totp_declare_lost":         sweepSubject,
 	"qDomainApplyCommit":                sweepSingle,
 	"qDomainApplyCertsCommit":           sweepSingle,
+	"qDomainPin":                        sweepSingle,
 	"qDomainSet":                        sweepSingle,
 	"qFreeDNSSet":                       sweepSingle,
 	"qProxySettingsSet":                 sweepSingle,
@@ -205,6 +207,8 @@ var sweepPrimaryKeys = map[string]string{
 	// P5 7.6: the global bookkeeping tables and the stored preview results have no id column.
 	"analytics_gaps":         "node_id,bucket",
 	"filter_preview_results": "tenant_id,job_id",
+	// P5 5.6 (0215): a mark is an account, a day and a reason.
+	"analytics_log_cuts": "tenant_id,day,reason",
 }
 
 // ---------------------------------------------------------------------------

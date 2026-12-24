@@ -33,12 +33,7 @@ func TestAHeldOrderDoesNotBlockTheQueue(t *testing.T) {
 	}
 	// It is taken again when the hold ends and the CAA answer is there.
 	h.caa.err = nil
-	h.setPanelCAA([]CAARecord{
-		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
-		{Tag: "issuewild", Value: ";"},
-	})
-	now := h.clk.now()
-	h.store.caaSeen[certcheck.Panel] = &now
+	h.records(panelNames()...)
 	h.clk.advance(CAAUntilSeen + time.Second)
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
@@ -72,11 +67,8 @@ func TestAHostOrderWithNoLiveZoneWaits(t *testing.T) {
 	h.enable()
 	h.store.settings.AutoAdmin = true
 	h.store.domains.CurrentZone = ""
-	h.caa.sets["admin.example.ir"] = []CAARecord{
-		{Tag: "issue", Value: "letsencrypt.org; validationmethods=dns-01; accounturi=https://ca.test/acct/letsencrypt"},
-		{Tag: "issuewild", Value: ";"},
-	}
-	id := h.queue(certcheck.Admin, PurposeIssue, []string{"admin.example.ir"})
+	h.records(adminSet...)
+	id := h.queue(certcheck.Admin, PurposeIssue, adminSet)
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
 	}

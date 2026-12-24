@@ -62,7 +62,7 @@ func (i *Issuer) judgeClass(st Settings, d Domains, rows []CertRow, revs []Revoc
 
 	stale := false
 	for _, w := range wantedSets(d, st, true) { // uploaded certificates of a host with automatic issuing off too
-		if level, _, _ := i.expiryOf(rows, revoked, w, now); level == expiryCritical {
+		if level, _ := i.expiryOf(rows, revoked, w, now); level == expiryCritical {
 			stale = true
 		}
 	}
@@ -77,12 +77,14 @@ func (i *Issuer) judgeClass(st Settings, d Domains, rows []CertRow, revs []Revoc
 		failedAt time.Time
 		failed   Code
 		waiting  bool
+		noCNAME  bool
 	)
 	for _, w := range wantedSets(d, st, false) {
 		for _, o := range ordersOf(recent, w) { // newest first, tests left out
 			if o.State == OrderDone {
 				break // what is older was followed by a certificate
 			}
+			noCNAME = noCNAME || o.State.Open() && o.ErrorCode == CodeCNAMEMissing
 			waiting = waiting || o.State == OrderWaitingNode
 			if o.State != OrderFailed || o.FinishedAt == nil {
 				continue
@@ -112,6 +114,8 @@ func (i *Issuer) judgeClass(st Settings, d Domains, rows []CertRow, revs []Revoc
 		out.LastError = failed
 	case account.ErrorCode != "":
 		out.LastError = account.ErrorCode
+	case noCNAME:
+		out.LastError = CodeCNAMEMissing // held and no failure either, and the one thing the owner has to do
 	case waiting:
 		out.LastError = CodeNodesNotReady // waiting is no failure, and the page should still say what for
 	case st.Enabled && account.State == AccountTerms && account.AcceptedTermsURL != account.TermsURL:
@@ -145,7 +149,7 @@ func (i *Issuer) nextTry(st Settings, d Domains, rows []CertRow, revs []Revocati
 			}
 			continue
 		}
-		if at, ok := i.renewsAt(rows, revoked, w, now); ok {
+		if at, ok := i.renewsAt(rows, revoked, w, d, now); ok {
 			consider(at)
 		} else if until := pausedUntil(mine, rows, revs, w); until.After(now) {
 			consider(until)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -123,13 +124,29 @@ type Replacement struct {
 // set must not lock the root out for good).
 type RotateInput struct {
 	Old         *signv1.Root
-	Signers     []ed25519.PrivateKey
+	Signers     SigningKeys
 	PolicyPubs  []ed25519.PublicKey // the whole new list; empty keeps the old
 	CatalogPubs []ed25519.PublicKey // the whole new list; empty keeps the old
 	Replace     []Replacement
 	Now         time.Time
 	AllowLab    bool
 }
+
+// SigningKeys is a list of private keys that does not print. An ed25519.PrivateKey is a byte slice, so a plain list of
+// them prints as the keys on %v. It takes a []ed25519.PrivateKey by assignment. The methods are reached when the list or
+// the RotateInput is printed, and not when either is an unexported field of another value.
+type SigningKeys []ed25519.PrivateKey
+
+const redactedKeys = "trust.SigningKeys{redacted}"
+
+// Format implements fmt.Formatter for every verb.
+func (SigningKeys) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redactedKeys)) }
+
+// LogValue implements slog.LogValuer.
+func (SigningKeys) LogValue() slog.Value { return slog.StringValue(redactedKeys) }
+
+// MarshalJSON implements json.Marshaler.
+func (SigningKeys) MarshalJSON() ([]byte, error) { return []byte(`"` + redactedKeys + `"`), nil }
 
 // Rotation is the result: the signed envelope, the root it carries and what changed per grant.
 type Rotation struct {

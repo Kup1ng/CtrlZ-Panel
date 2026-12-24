@@ -109,8 +109,35 @@ type Access struct {
 	// status and stream routes and no query reads them.
 	NewestTS    time.Time
 	MaxRealtime int
+	// LogRowsPerDay is the plan's daily ceiling of log rows for each node, for the status route, and LogCuts the days of the last 90
+	// on which the hub refused rows of the tenant (5.6): the coverage of a widget fed by raw rows names them.
+	LogRowsPerDay int
+	LogCuts       []LogCut
 	// Now is the time the Access was read; every range and every floor of a request is judged against it.
 	Now time.Time
+}
+
+// LogCut is one UTC day (its midnight) on which log rows of the tenant were refused: Reason is CutPlan or CutDisk.
+type LogCut struct {
+	Day    time.Time
+	Reason string
+}
+
+// The reasons of a cut, as analytics_log_cuts holds them.
+const (
+	CutPlan = "plan"
+	CutDisk = "disk"
+)
+
+// cutIn says whether a day of [from, to) was cut by the plan, and whether one was cut by the disk.
+func (a Access) cutIn(from, to time.Time) (plan, disk bool) {
+	for _, c := range a.LogCuts {
+		if c.Day.Add(24*time.Hour).After(from) && c.Day.Before(to) {
+			plan = plan || c.Reason == CutPlan
+			disk = disk || c.Reason == CutDisk
+		}
+	}
+	return plan, disk
 }
 
 // retentionStart is the first time the table still holds for this tenant. The raw log keeps the tenant's raw retention, the

@@ -21,7 +21,7 @@ func TestKeyLinesCountSurvivesAKillBeforeTheStepIsSaved(t *testing.T) {
 	wf(t, filepath.Join(r.cfg.Dir, "kek_user_totp"), keyText("user_totp", 2, 3), 0o644)
 	r.h.Lines = []catalog.Line{{N: 2, Kind: catalog.KindSecrets}}
 	r.cfg.OpenLine = func(context.Context, catalog.Line) (*SecretsSet, error) {
-		return &SecretsSet{Entries: map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 1, 2))}}, nil
+		return &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/kek_user_totp": []byte(keyText("user_totp", 1, 2))})}, nil
 	}
 	r.h.Secrets = r.cfg
 	r.h.Run.(*scriptRunner).psql = func(s string) (string, error) {

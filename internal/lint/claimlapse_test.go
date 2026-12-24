@@ -54,7 +54,10 @@ var claimColumnMention = regexp.MustCompile(`(?i)(?:\b[a-z_][a-z0-9_]*\.)?\b[a-z
 // column of a migration that is named like a claim and is not listed.
 // claim_link_at (D82, endpoints) is the time a claim link was minted, not a lease: no statement compares it with the clock, and it does not
 // end in claimed_until, so claimColumnMention never judges a use of it. It is listed so the migration check knows the name was decided.
-var claimColumns = map[string]bool{"claimed_until": true, "delivery_claimed_until": true, "claim_link_at": true}
+// caa_claim_seen_at and cname_claim_seen_at (0214, p6-ops 5.11) are the same case: `claim` there is the claim host (verify.<domain>), and each
+// is when the worker last saw a DNS record of that host. Nothing holds them and nothing ends when they pass.
+var claimColumns = map[string]bool{"claimed_until": true, "delivery_claimed_until": true, "claim_link_at": true,
+	"caa_claim_seen_at": true, "cname_claim_seen_at": true}
 
 // claimColumnDeclaration finds a timestamptz column whose name is a claim or a lease.
 // `lease` counts at the start of a word of the name (lease_until, leased_at), not inside one: released_at (catalog_versions, p6-catalog 3.2 item 3)

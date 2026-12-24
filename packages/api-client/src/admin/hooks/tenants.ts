@@ -32,12 +32,14 @@ export type TenantEntitlements = S["TenantEntitlements"];
 export type LimitUsage = S["LimitUsage"];
 export type PlanLimitKey = S["PlanLimitKey"];
 export type OneTimePasswordIssued = S["OneTimePasswordIssued"];
+export type ChangeUserPhoneRequest = S["ChangeUserPhoneRequest"];
+export type AdminPhoneChange = S["AdminPhoneChange"];
 export type TenantAdminEvent = S["TenantAdminEvent"];
 
 /** The closed list of reasons (`tenant_admin_events.reason`, p7-admin-ops 3 item 4), in the order the dialogs show them. */
 export const ADMIN_REASONS = ["user_request", "support", "abuse", "payment", "security", "legal", "test", "other"] as const satisfies readonly AdminReason[];
 
-/** The eleven limits of a plan, in the order a page shows them (p7-admin-ops 7.1). */
+/** The twelve limits of a plan, in the order a page shows them (p7-admin-ops 7.1; the last is p5-analytics 5.6). */
 export const PLAN_LIMIT_KEYS = [
   "max_profiles",
   "max_endpoints",
@@ -50,6 +52,7 @@ export const PLAN_LIMIT_KEYS = [
   "max_realtime_sessions",
   "max_publishes_per_hour",
   "max_ip_claims",
+  "max_log_rows_per_day",
 ] as const satisfies readonly PlanLimitKey[];
 
 export const tenantKeys = {
@@ -154,6 +157,26 @@ export function useLogoutUser(tenantId: string, userId: string) {
   return useMutation({
     mutationFn: async (body: LogoutUserRequest) =>
       required(await adminApi.POST("/tenants/{tenant_id}/users/{user_id}:logout", {params: {path: {tenant_id: tenantId, user_id: userId}}, body})),
+    onSuccess: after.refresh,
+  });
+}
+
+/** p7-admin-ops 5.12. Asks the step-up token on every call (D88). The answer is the waiting change; the view carries it from then on. */
+export function useChangeUserPhone(tenantId: string, userId: string) {
+  const after = useAfterWrite(tenantId);
+  return useMutation({
+    mutationFn: async (body: ChangeUserPhoneRequest) =>
+      required(await adminApi.POST("/tenants/{tenant_id}/users/{user_id}:change-phone", {params: {path: {tenant_id: tenantId, user_id: userId}}, body})),
+    onSuccess: after.refresh,
+  });
+}
+
+export function useCancelUserPhoneChange(tenantId: string, userId: string) {
+  const after = useAfterWrite(tenantId);
+  return useMutation({
+    mutationFn: async (body: AdminReasonRequest) => {
+      await adminApi.POST("/tenants/{tenant_id}/users/{user_id}:cancel-phone-change", {params: {path: {tenant_id: tenantId, user_id: userId}}, body});
+    },
     onSuccess: after.refresh,
   });
 }

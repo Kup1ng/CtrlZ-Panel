@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // DNS Stamps (https://dnscrypt.info/stamps-specifications) for DoH, DoT and DoQ.
@@ -27,11 +29,12 @@ const (
 
 // stamp is one stamp before encoding. addr is "" for a hostname stamp.
 type stamp struct {
-	kind      byte
-	props     uint64
-	addr      string
-	host      string
-	path      string // DoH only
+	kind  byte
+	props uint64
+	addr  string
+	host  string
+	// path is DoH only, and it is the Endpoint's DoH token, so it prints under no verb.
+	path      secret.String
 	bootstrap []string
 }
 
@@ -87,7 +90,7 @@ func (s stamp) encode() (string, error) {
 		return "", err
 	}
 	if s.kind == stampDoH {
-		if b, err = appendLP(b, s.path); err != nil {
+		if b, err = appendLP(b, s.path.Reveal()); err != nil {
 			return "", err
 		}
 	}
@@ -112,7 +115,7 @@ func (s stamp) encode() (string, error) {
 // bytes for its DoH clients, and a test of internal/lint holds the two together.
 func protocolStamps(kind byte, host, path string, primary, fallback netip.Addr) (ProtocolStamps, error) {
 	boot := []string{stampAddr(primary), stampAddr(fallback)}
-	base := stamp{kind: kind, host: host, path: path, bootstrap: boot}
+	base := stamp{kind: kind, host: host, path: secret.New(path), bootstrap: boot}
 	var out ProtocolStamps
 	var err error
 	if out.HostnameStamp, err = base.encode(); err != nil {

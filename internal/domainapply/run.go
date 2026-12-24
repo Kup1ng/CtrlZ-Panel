@@ -95,7 +95,11 @@ func failureCode(commit bool, err error) int {
 	return 1
 }
 
-// runPrune needs the .env and the directory only: no database login and no key.
+// stopgapUnused is what --prune prints when all three hosts are on snippets of this tool: scripts/domain-apply.sh then turns the
+// stopgap's timer off (p6-ops 5.11 item 7). Keep the two in step.
+const stopgapUnused = "own"
+
+// runPrune needs the .env and the directory only: no database login and no key. It prints nothing but stopgapUnused.
 func runPrune(env Env) error {
 	envFile, tlsDir := env.Getenv(varEnvFile), env.Getenv(varTLSDir)
 	if envFile == "" {
@@ -104,7 +108,18 @@ func runPrune(env Env) error {
 	if tlsDir == "" {
 		return errors.New(varTLSDir + " is not set")
 	}
-	return Prune(Inputs{EnvFile: envFile, TLSDir: tlsDir})
+	in := Inputs{EnvFile: envFile, TLSDir: tlsDir}
+	if err := Prune(in); err != nil {
+		return err
+	}
+	own, err := ownSnippets(in)
+	if err != nil {
+		return err
+	}
+	if own {
+		_, err = fmt.Fprintln(env.Stdout, stopgapUnused)
+	}
+	return err
 }
 
 func run(ctx context.Context, env Env, commit bool) error {
@@ -137,7 +152,7 @@ func run(ctx context.Context, env Env, commit bool) error {
 		Source:  src,
 		EnvFile: envFile,
 		TLSDir:  tlsDir,
-		WebKey:  []byte(webKey.Reveal()),
+		WebKey:  secret.TakeBytes([]byte(webKey.Reveal())),
 		Now:     env.Now(),
 		Out:     env.Stdout,
 		Log:     env.Stderr,

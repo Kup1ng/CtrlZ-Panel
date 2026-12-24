@@ -64,10 +64,10 @@ paths:
   /account/plan:
     get:
       description: |
-        The plan's name and description, and one row for each of the eleven limits in a fixed order: the limit in force, whether it is the account's own
+        The plan's name and description, and one row for each of the twelve limits in a fixed order: the limit in force, whether it is the account's own
         (`custom`) and what is used. For a limit that holds per parent (clients of an Endpoint, rules of a profile) `used` is the largest parent, with its name
-        in `per`. `max_rules_per_request` has no `used`. A limit below what is used leaves everything in place and only refuses what would add more.
-        `GET /account/limits` stays the cheap read with no counts.
+        in `per`. `max_rules_per_request`, `max_publishes_per_hour` and `max_log_rows_per_day` have no `used`. A limit below what is used leaves everything
+        in place and only refuses what would add more. `GET /account/limits` stays the cheap read with no counts.
       operationId: getAccountPlan
       responses:
         "200":
@@ -212,6 +212,10 @@ paths:
         days the raw log and for how many months the totals are kept. `floors` is the time before which nothing is shown, for the account and for each
         Endpoint. `levels` counts the account's Endpoints by analytics level. `realtime` is how many live views of the log are open in the panel, and the
         most the plan allows.
+
+        `log_rows` is about the query log: `max` is how many rows are kept for each node in one day, from the plan (zero keeps no query log), and
+        `cuts` lists the newest days, of the last 90, on which some rows were not kept, at most 70 entries: `plan` when that number was reached,
+        `disk` when the service was short of storage.
       operationId: getAnalyticsStatus
       responses:
         "200":
@@ -2796,7 +2800,7 @@ components:
         limits:
           items:
             $ref: '#/components/schemas/PlanLimit'
-          maxItems: 11
+          maxItems: 12
           type: array
         plan:
           properties:
@@ -2882,9 +2886,11 @@ components:
               - shed
               - lost
               - delayed
+              - capped
+              - disk_low
             maxLength: 12
             type: string
-          maxItems: 8
+          maxItems: 9
           type: array
         share:
           format: double
@@ -3229,6 +3235,38 @@ components:
             - none
             - some
             - full
+          type: object
+        log_rows:
+          description: The most query log rows kept for each node in one day, and the newest days, of the last 90, on which some rows were not kept (at most 70 entries).
+          properties:
+            cuts:
+              items:
+                properties:
+                  day:
+                    description: The Unix time the UTC day begins.
+                    format: int64
+                    maximum: 4102444800
+                    minimum: 0
+                    type: integer
+                  reason:
+                    enum:
+                      - plan
+                      - disk
+                    maxLength: 4
+                    type: string
+                required:
+                  - day
+                  - reason
+                type: object
+              maxItems: 70
+              type: array
+            max:
+              maximum: 2147483647
+              minimum: 0
+              type: integer
+          required:
+            - max
+            - cuts
           type: object
         maintenance:
           description: A maintenance notice, while one is on. Absent otherwise, and once its `until` has passed.
@@ -5346,6 +5384,11 @@ components:
           maximum: 2147483647
           minimum: 0
           type: integer
+        max_log_rows_per_day:
+          description: Query log rows kept for each node in one UTC day.
+          maximum: 2147483647
+          minimum: 0
+          type: integer
         max_profiles:
           maximum: 2147483647
           minimum: 0
@@ -5382,6 +5425,7 @@ components:
         - max_realtime_sessions
         - max_publishes_per_hour
         - max_ip_claims
+        - max_log_rows_per_day
       type: object
     LocationKey:
       additionalProperties: false
@@ -5594,6 +5638,7 @@ components:
             - max_realtime_sessions
             - max_publishes_per_hour
             - max_ip_claims
+            - max_log_rows_per_day
           maxLength: 32
           type: string
         limit:

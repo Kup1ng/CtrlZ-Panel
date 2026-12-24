@@ -16,8 +16,9 @@ export type AuthConfig = {
   retry: () => void;
 };
 
-export function useAuthConfig(): AuthConfig {
-  const {data, isPending, refetch} = usePublicConfig();
+/** With `enabled: false` nothing is asked and, unless the answer is already cached, the status stays `loading`. */
+export function useAuthConfig(options: {enabled?: boolean} = {}): AuthConfig {
+  const {data, isPending, refetch} = usePublicConfig(options);
   return {
     status: data ? "ready" : isPending ? "loading" : "failed",
     registrationMode: data?.registration_mode ?? null,

@@ -32,6 +32,14 @@ func WorkerDNSLines(resolvers []netip.Addr) (lines []string, pinned bool) {
 	return lines, pinned
 }
 
+// InstallOwnedEnvKeys are the keys of compose.env that the install writes for the host it runs on (installRun.envLines). A restore takes
+// none of them from a `secrets` object, which holds the lines of the machine it was made on. The list is here, for the restore to read,
+// because a copy of it there fell behind when the install began to write CLAIM_HOST.
+func InstallOwnedEnvKeys() []string {
+	return []string{"CTRLZ_ENV_FILE", "CTRLZ_SECRETS_DIR", "CTRLZ_HUB_HOST", "CTRLZ_PANEL_HOST", "CLAIM_HOST", "CTRLZ_ADMIN_HOST",
+		"CTRLZ_WORKER_DNS1", "CTRLZ_WORKER_DNS2", "CTRLZ_WORKER_DNS3"}
+}
+
 // ReplaceEnvLines returns text with each KEY=value line of want replaced where the key is already there and appended where it
 // is not; every other line stays as it is. It reports whether anything changed. Only these lines are touched: compose.env also
 // holds the hosts, the ports and the profile, which an operator wrote.

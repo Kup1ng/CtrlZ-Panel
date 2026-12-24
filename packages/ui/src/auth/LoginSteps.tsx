@@ -9,6 +9,7 @@ import {useEffect, useRef, useState, type ActionDispatch} from "react";
 import {AuthForm} from "../forms/AuthForm.tsx";
 import {FormError, OfflineNotice} from "../forms/FormError.tsx";
 import {OtpField, OTP_LENGTH} from "../forms/OtpField.tsx";
+import {usePersianMessageNote} from "./usePersianMessageNote.ts";
 import {SubmitButton} from "../forms/SubmitButton.tsx";
 import {useApiForm, type ApiForm} from "../forms/useApiForm.ts";
 import {useReportAuthBusy, useReportAuthHolding} from "../forms/useAuthBusy.ts";
@@ -102,6 +103,7 @@ export function OtpCodeStep({
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const persianNote = usePersianMessageNote();
   const challenge = state.challenge;
   const {timer: resendTimer, notice: resendNotice, resending} = useResend({
     form,
@@ -145,6 +147,7 @@ export function OtpCodeStep({
         <OtpField
           name="code"
           label={t("fields.otp.label")}
+          description={persianNote}
           value={code}
           onChange={form.bind("code", setCode).onChange}
           onComplete={(ascii) => void submit(ascii)}
@@ -280,7 +283,7 @@ export function TwoFactorStep({state, dispatch, applyResult, onError}: LoginStep
  * The passkey prompt (`passkey`). It starts the browser's ceremony when it appears, once, and "Try again"
  * starts it again. Closing the prompt is silent (spec 10.2); a failed assertion gets the neutral message.
  */
-export function PasskeyStep({state, dispatch, applyResult, onError, smsUsable}: LoginStepProps & {smsUsable: boolean}) {
+export function PasskeyStep({state, dispatch, applyResult, onError}: LoginStepProps) {
   const t = useTranslations("auth");
   useReportAuthHolding(true);
   const href = useAuthHref();
@@ -368,12 +371,9 @@ export function PasskeyStep({state, dispatch, applyResult, onError, smsUsable}: 
           >
             {t("login.passkeyStep.back")}
           </Button>
-          {/* The same rule as the first step (10.6): Forgot Password needs a text message, so without SMS there is no link. */}
-          {smsUsable ? (
-            <Link href={href("/forgot-password")} className="text-sm" isDisabled={pending}>
-              {t("login.forgot")}
-            </Link>
-          ) : null}
+          <Link href={href("/forgot-password")} className="text-sm" isDisabled={pending}>
+            {t("login.forgot")}
+          </Link>
         </div>
       </div>
     </AuthCard>

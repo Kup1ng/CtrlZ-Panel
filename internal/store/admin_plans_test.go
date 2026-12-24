@@ -15,10 +15,10 @@ import (
 
 func TestLimitOverrides(t *testing.T) {
 	five, nine := 5, 9
-	plan := store.Limits{MaxProfiles: 1, MaxEndpoints: 2, MaxIPClaims: 3}
-	o := store.LimitOverrides{MaxProfiles: &five, MaxIPClaims: &nine}
+	plan := store.Limits{MaxProfiles: 1, MaxEndpoints: 2, MaxIPClaims: 3, MaxLogRowsPerDay: 4}
+	o := store.LimitOverrides{MaxProfiles: &five, MaxIPClaims: &nine, MaxLogRowsPerDay: &nine}
 	got := o.Over(plan)
-	if got.MaxProfiles != 5 || got.MaxEndpoints != 2 || got.MaxIPClaims != 9 {
+	if got.MaxProfiles != 5 || got.MaxEndpoints != 2 || got.MaxIPClaims != 9 || got.MaxLogRowsPerDay != 9 {
 		t.Fatalf("Over = %+v", got)
 	}
 	if !o.Any() || (store.LimitOverrides{}).Any() {
@@ -29,7 +29,8 @@ func TestLimitOverrides(t *testing.T) {
 	}
 	// The three arrays keep one order, the one the pages show.
 	keys, ov, pl := store.LimitOrder(), o.Array(), plan.Array()
-	if keys[0] != "max_profiles" || keys[10] != "max_ip_claims" || ov[0] == nil || ov[10] == nil || ov[1] != nil || pl[1] != 2 {
+	if keys[0] != "max_profiles" || keys[10] != "max_ip_claims" || keys[11] != "max_log_rows_per_day" || ov[0] == nil || ov[10] == nil || ov[11] == nil ||
+		ov[1] != nil || pl[1] != 2 || pl[11] != 4 {
 		t.Fatalf("order: %v %v %v", keys, ov, pl)
 	}
 }

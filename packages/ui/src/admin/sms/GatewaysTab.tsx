@@ -8,14 +8,12 @@ import {
   useTemplates,
   useTestGateway,
   useOutbox,
-  type LocaleCode,
   type SmsGatewayRequest,
   type SmsGatewayRow,
 } from "@ctrlz/api-client/admin/hooks/sms.ts";
 import {fieldErrors, hasCode} from "@ctrlz/api-client/errors.ts";
 import {useQueryClient} from "@tanstack/react-query";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {isLocale} from "@ctrlz/i18n/locale.ts";
 import {Alert, Button, Card, Chip, FieldError, Input, Label, Spinner, TextField, toast} from "@heroui/react";
 import {answerMayBeLost} from "../../account/accountApi.ts";
 import {Tech} from "../../data/Tech.tsx";
@@ -36,12 +34,11 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {useServerDraft} from "../shared/useServerDraft.ts";
-import {useLocale, useTranslations} from "next-intl";
+import {useTranslations} from "next-intl";
 import {useEffect, useMemo, useRef, useState} from "react";
 
 import {ConflictNote} from "../shared/ConflictNote.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
-import {LocaleSegment} from "../shared/LocaleSegment.tsx";
 import {isMoney, normalizeMoney, sameMoney} from "../shared/money.ts";
 import {CREDENTIAL_FIELDS, providerLabel} from "./providers.ts";
 import {OneTimeResult} from "../shared/OneTimeResult.tsx";
@@ -436,14 +433,12 @@ function EditForm({
 function TestForm({gateway, onClose, onDirty}: {gateway: SmsGatewayRow; onClose: () => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("admin");
   const a = useTranslations("auth");
-  const pageLocale = useLocale();
   const {write, pending} = useCheckedWrite();
   const test = useTestGateway();
   const templates = useTemplates();
   const form = useAdminForm({focus: "phone"});
   const [phone, setPhone] = useState("");
   const [template, setTemplate] = useState<string | null>(null);
-  const [locale, setLocale] = useState<LocaleCode>(isLocale(pageLocale) ? pageLocale : "fa");
   const [outboxId, setOutboxId] = useState<string | undefined>(undefined);
   const busy = useRef(false);
   const outbox = useOutbox(outboxId);
@@ -464,7 +459,8 @@ function TestForm({gateway, onClose, onDirty}: {gateway: SmsGatewayRow; onClose:
       // Nothing another admin edits is replaced, so there is no read; the write still goes through the one path (fresh-code dialog, pending, focus).
       let id: string | undefined;
       await write(null, async () => {
-        id = await test.mutateAsync({provider: gateway.provider, body: {phone: number, template: chosen, locale}});
+        // No language: every message goes out in Persian (D167 item 16), which is what the request means without one.
+        id = await test.mutateAsync({provider: gateway.provider, body: {phone: number, template: chosen}});
       });
       setOutboxId(id);
     } catch (error) {
@@ -494,7 +490,6 @@ function TestForm({gateway, onClose, onDirty}: {gateway: SmsGatewayRow; onClose:
         error={form.fieldMessage("template")}
         isDisabled={pending || keys.length === 0}
       />
-      <LocaleSegment label={t("sms.test.locale")} value={locale} onChange={setLocale} isDisabled={pending} />
       <FormError error={form.formError} onRetry={() => keepFocus(() => submit())} />
       <OfflineNotice />
       {outboxId ? (

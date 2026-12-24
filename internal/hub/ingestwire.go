@@ -7,6 +7,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/spool"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // IngestStore is what the ingest pool is asked (P5 5.5): the maps the writer judges by, the state rows and the gaps.
@@ -21,7 +22,7 @@ type IngestDeps struct {
 	// Dir is the hub_spool volume.
 	Dir string
 	// SpoolKeyPEM is the PKCS #8 PEM of spool_key; SpoolKeyPrevPEM is spool_key_prev and is empty when no rotation is going on.
-	SpoolKeyPEM, SpoolKeyPrevPEM []byte
+	SpoolKeyPEM, SpoolKeyPrevPEM secret.Bytes
 	// Sink is ClickHouse as ctrlz_ingest.
 	Sink hubingest.Sink
 	// LogsQuota and CountersQuota are the bytes of WAL for each node (CTRLZ_HUB_WAL_LOGS_MAX, CTRLZ_HUB_WAL_COUNTERS_MAX); zero takes 12 GiB and 512 MiB.
@@ -29,15 +30,20 @@ type IngestDeps struct {
 }
 
 // spoolKeys parses the two keys and says the public half of the current one, which every NodeConfig carries.
-func (d *IngestDeps) spoolKeys() (cur, prev, pub []byte, err error) {
-	if cur, err = hubingest.ParseSpoolKey(d.SpoolKeyPEM); err != nil || cur == nil {
-		return nil, nil, nil, errors.New("hub: the spool key is not an X25519 key in PEM")
+func (d *IngestDeps) spoolKeys() (cur, prev secret.Bytes, pub []byte, err error) {
+	var none secret.Bytes
+	curRaw, err := hubingest.ParseSpoolKey(d.SpoolKeyPEM.Reveal())
+	if err != nil || curRaw == nil {
+		return none, none, nil, errors.New("hub: the spool key is not an X25519 key in PEM")
 	}
-	if prev, err = hubingest.ParseSpoolKey(d.SpoolKeyPrevPEM); err != nil {
-		return nil, nil, nil, errors.New("hub: the previous spool key is not an X25519 key in PEM")
+	cur = secret.TakeBytes(curRaw)
+	prevRaw, err := hubingest.ParseSpoolKey(d.SpoolKeyPrevPEM.Reveal())
+	if err != nil {
+		return none, none, nil, errors.New("hub: the previous spool key is not an X25519 key in PEM")
 	}
-	if pub, err = spool.PublicKey(cur); err != nil {
-		return nil, nil, nil, fmt.Errorf("hub: spool key: %w", err)
+	prev = secret.TakeBytes(prevRaw)
+	if pub, err = spool.PublicKey(cur.Reveal()); err != nil {
+		return none, none, nil, fmt.Errorf("hub: spool key: %w", err)
 	}
 	return cur, prev, pub, nil
 }
@@ -50,7 +56,7 @@ func (h *Hub) viewReady() bool {
 }
 
 // buildIngest makes the analytics ingest from the deps, on the ingest pool, with the log view as the pair rule and the levels.
-func (h *Hub) buildIngest(d Deps, cur, prev []byte) (*hubingest.Ingest, error) {
+func (h *Hub) buildIngest(d Deps, cur, prev secret.Bytes) (*hubingest.Ingest, error) {
 	if h.view == nil {
 		return nil, errors.New("hub: the analytics ingest needs the log view")
 	}

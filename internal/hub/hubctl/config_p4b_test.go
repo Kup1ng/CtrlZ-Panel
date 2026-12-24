@@ -11,13 +11,14 @@ import (
 
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 func xrayRow(n int, size int) store.NodeConfigRow {
 	frag := `{"protocol":"vless","pad":"` + strings.Repeat("x", size-30) + `"}`
 	return store.NodeConfigRow{ID: uuid.UUID{15: byte(n + 1)}, LocationID: uuid.New(), LocationWire: 4 + n%3, Tag: "exit-" + string(rune('a'+n%26)), Priority: n % 5,
-		Fragment: []byte(frag), SchemaVersion: "v26.11.9", AcceptedUnknown: []string{}}
+		Fragment: secret.NewBytes([]byte(frag)), SchemaVersion: "v26.11.9", AcceptedUnknown: []string{}}
 }
 
 func TestNodeConfigCarriesWhatP4bAdds(t *testing.T) {
@@ -41,8 +42,9 @@ func TestNodeConfigCarriesWhatP4bAdds(t *testing.T) {
 	}
 	// A fragment that changes is a config that changes: the hub sends again.
 	h1 := Hash(c)
-	r.Xray[0].Fragment = append([]byte(nil), r.Xray[0].Fragment...)
-	r.Xray[0].Fragment[len(r.Xray[0].Fragment)-5] = 'y'
+	changed := append([]byte(nil), r.Xray[0].Fragment.Reveal()...)
+	changed[len(changed)-5] = 'y'
+	r.Xray[0].Fragment = secret.NewBytes(changed)
 	c2, err := b.Build(r)
 	if err != nil {
 		t.Fatal(err)

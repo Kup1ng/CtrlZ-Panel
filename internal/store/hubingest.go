@@ -7,9 +7,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// The hub's analytics ingest (P5 5.3 to 5.5): the maps the writer judges rows by, the state rows, the gaps and the coverage. Each method
-// is one transaction of the pool the caller holds, the ingest pool for the first three and the telemetry pool for the rest. The hub has no
-// tenant here: the tables are global or the hub reads them under a named policy (migration 0108 item 8).
+// The hub's analytics ingest (P5 5.3 to 5.6): the maps the writer judges rows by, the state rows, the gaps, the cut days and the coverage.
+// Each method is one transaction of the pool the caller holds, the ingest pool for the first four and the telemetry pool for the rest. The
+// hub has no tenant here: the tables are global or the hub reads them under a named policy (migration 0108 item 8, 0215).
 
 // The alerts of the ingest (5.5). params.key is the node's id or a fixed word, never a name.
 const (
@@ -73,6 +73,51 @@ func (s *Store) HubGapsAdd(ctx context.Context, node uuid.UUID, buckets []time.T
 	})
 }
 
+// The cuts (P5 5.6): the days the hub refused log rows of an account. One statement for a whole batch, so a flood that cuts many accounts
+// at once costs one round trip, and the join drops the marks of an account that was purged since (its foreign key would refuse them all).
+// The rows go in key order, as every multi-row write does, so two writers never wait on each other in a circle.
+const qHubCutsAdd = `INSERT INTO ctrlz.analytics_log_cuts (tenant_id, day, reason)
+SELECT c.tenant_id, c.day, c.reason FROM unnest($1::uuid[], $2::date[], $3::text[]) AS c(tenant_id, day, reason)
+JOIN ctrlz.tenants t ON t.id = c.tenant_id
+ORDER BY c.tenant_id, c.day, c.reason
+ON CONFLICT DO NOTHING`
+
+// qHubCutsSweep removes marks past the 90 days the rollups of raw rows live; the policy hub_cuts_sweep_age lets no statement of the hub remove a
+// younger one.
+const qHubCutsSweep = `DELETE FROM ctrlz.analytics_log_cuts WHERE day < CURRENT_DATE - 90 AND (tenant_id, day, reason) IN
+  (SELECT tenant_id, day, reason FROM ctrlz.analytics_log_cuts WHERE day < CURRENT_DATE - 90 LIMIT $1)`
+
+// HubLogCut is one mark: the account, the UTC day (its midnight) of the refused rows, and 'plan' or 'disk'.
+type HubLogCut struct {
+	Tenant uuid.UUID
+	Day    time.Time
+	Reason string
+}
+
+// HubLogCutsAdd records the cut days. It is idempotent: a day already marked for the reason stays as it was.
+func (s *Store) HubLogCutsAdd(ctx context.Context, cuts []HubLogCut) error {
+	tenants := make([]uuid.UUID, len(cuts))
+	days := make([]time.Time, len(cuts))
+	reasons := make([]string, len(cuts))
+	for i, c := range cuts {
+		tenants[i], days[i], reasons[i] = c.Tenant, c.Day.UTC(), c.Reason
+	}
+	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
+		_, err := g.tx.Exec(g.ctx, qHubCutsAdd, tenants, days, reasons)
+		return sanitize(err)
+	})
+}
+
+// HubLogCutsSweep removes at most limit marks older than 90 days and returns how many went.
+func (s *Store) HubLogCutsSweep(ctx context.Context, limit int) (n int, err error) {
+	err = s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
+		tag, err := g.tx.Exec(g.ctx, qHubCutsSweep, limit)
+		n = int(tag.RowsAffected())
+		return sanitize(err)
+	})
+	return n, err
+}
+
 // HubIngestTenant, HubIngestFloor and HubIngestNode are the rows the writer's maps are made of.
 type (
 	HubIngestTenant struct {
@@ -80,6 +125,9 @@ type (
 		Status                 string
 		RawRetentionDays       int
 		AggregateRetentionMons int
+		// LogRowsPerDay is the effective ceiling of the account's log rows from one node in one UTC day: its own value where it
+		// has one, its plan's otherwise (P5 5.6).
+		LogRowsPerDay int
 	}
 	HubIngestFloor struct {
 		Tenant, Endpoint uuid.UUID // Endpoint is the zero id for the tenant-wide floor
@@ -92,7 +140,7 @@ type (
 	}
 )
 
-// HubIngestMapsRows is one consistent read of the four tables.
+// HubIngestMapsRows is one consistent read of the tables.
 type HubIngestMapsRows struct {
 	Tenants   []HubIngestTenant
 	Endpoints map[uuid.UUID]uuid.UUID // Endpoint to tenant
@@ -101,7 +149,12 @@ type HubIngestMapsRows struct {
 }
 
 const (
-	qHubMapsTenants   = `SELECT id, status, raw_retention_days, aggregate_retention_months FROM ctrlz.tenants`
+	// The ceiling comes with the tenant's row, so the writer judges every row from memory and a change of plan acts at the next refresh.
+	qHubMapsTenants = `SELECT t.id, t.status, t.raw_retention_days, t.aggregate_retention_months,
+  COALESCE(te.max_log_rows_per_day, p.max_log_rows_per_day)
+FROM ctrlz.tenants t
+JOIN ctrlz.plans p ON p.id = t.plan_id
+LEFT JOIN ctrlz.tenant_entitlements te ON te.tenant_id = t.id`
 	qHubMapsEndpoints = `SELECT id, tenant_id FROM ctrlz.hub_endpoint_index`
 	qHubMapsFloors    = `SELECT tenant_id, endpoint_id, scope, cleared_at FROM ctrlz.analytics_read_floors`
 	qHubMapsNodes     = `SELECT id, status FROM ctrlz.nodes`
@@ -121,7 +174,7 @@ func (s *Store) HubIngestMaps(ctx context.Context) (out HubIngestMapsRows, err e
 		}
 		for rows.Next() {
 			var t HubIngestTenant
-			if err := rows.Scan(&t.ID, &t.Status, &t.RawRetentionDays, &t.AggregateRetentionMons); err != nil {
+			if err := rows.Scan(&t.ID, &t.Status, &t.RawRetentionDays, &t.AggregateRetentionMons, &t.LogRowsPerDay); err != nil {
 				rows.Close()
 				return sanitize(err)
 			}

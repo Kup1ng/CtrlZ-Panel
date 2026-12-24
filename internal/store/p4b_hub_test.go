@@ -65,7 +65,7 @@ func TestHubReadsTheProxySettingsAndTheConfigsOfANode(t *testing.T) {
 	if len(rows) != 2 || rows[0].ID != high || rows[1].ID != low || rows[0].Tag != "a-high" || rows[0].Priority != 9 {
 		t.Fatalf("configs %+v", rows)
 	}
-	if rows[0].SchemaVersion != "v26.10.31" || len(rows[0].AcceptedUnknown) != 1 || rows[0].AcceptedUnknown[0] != "a.b" || !bytes.Contains(rows[0].Fragment, []byte("outbounds")) {
+	if rows[0].SchemaVersion != "v26.10.31" || len(rows[0].AcceptedUnknown) != 1 || rows[0].AcceptedUnknown[0] != "a.b" || !bytes.Contains(rows[0].Fragment.Reveal(), []byte("outbounds")) {
 		t.Errorf("a row %+v", rows[0])
 	}
 	if r, got, err := hub.HubNodeConfigs(f.ctx, uuid.New()); err != nil || len(got) != 0 || r != 0 {

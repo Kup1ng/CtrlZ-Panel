@@ -376,6 +376,20 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			func() *aresp {
 				return e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+":logout", map[string]any{"tokens": true, "reason": "security"})
 			}),
+		// P8 (p7-admin-ops 5.12): the request needs a password its owner chose, which the seeded user may not hold.
+		"changeUserPhone": e.changes(201, func(w isolation.Who) {
+			e.login()
+			r.env.Exec(t, `UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE id = $1`, e.of(w).User)
+		}, func() *aresp {
+			return e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+":change-phone", map[string]any{"phone": "09125559911", "reason": "support"})
+		}),
+		"cancelUserPhoneChange": e.changes(204, func(w isolation.Who) {
+			e.login()
+			r.env.Exec(t, `INSERT INTO ctrlz.admin_phone_changes (tenant_id, id, user_id, new_phone_e164, requested_at, apply_after)
+				VALUES ($1, gen_random_uuid(), $2, '+989125559912', now(), now() + interval '72 hours')`, e.of(w).Tenant, e.of(w).User)
+		}, func() *aresp {
+			return e.b.post("/tenants/"+tenantB()+"/users/"+r.env.B.User.String()+":cancel-phone-change", e.act())
+		}),
 		"deleteTenant": e.changes(202, func(w isolation.Who) { e.login() },
 			func() *aresp {
 				return e.b.post("/tenants/"+tenantB()+":delete", map[string]any{"phone": r.env.B.Phone, "keep_analytics": true, "reason": "user_request"})
@@ -580,6 +594,22 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				r.env.Scan(t, `INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source) VALUES ('panel', 'x', now(), now() + interval '30 days', 'active', 'uploaded') RETURNING id::text`, nil, &e.id)
 			},
 			func() *aresp { return e.b.post("/certificates/"+e.id+":retire", nil) }),
+		"serveCertificate": e.elsewhere(200, "chooses an uploaded certificate of the web hosts, which belong to no tenant", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'certificate.serve'`,
+			func() {
+				e.login()
+				ca, _, _ := r.withIntake(t)
+				chain, _ := ca.leaf(t, 60*24*time.Hour, panelHost)
+				r.env.Scan(t, `INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source) VALUES ('panel', $1, now(), now() + interval '30 days', 'active', 'uploaded') RETURNING id::text`, []any{chain}, &e.id)
+			},
+			func() *aresp { return e.b.post("/certificates/"+e.id+":serve", nil) }),
+		"automaticCertificate": e.elsewhere(200, "clears the choice among the certificates of the web hosts", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'certificate.automatic'`,
+			func() {
+				e.login()
+				// The call has to have a choice to clear: with none it writes nothing, and so claims no audit row.
+				r.env.Scan(t, `INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source) VALUES ('panel', 'x', now(), now() + interval '30 days', 'active', 'uploaded') RETURNING id::text`, nil, &e.id)
+				r.env.Exec(t, `UPDATE ctrlz.domain_settings SET pinned_panel_cert_id = $1::uuid, pinned_panel_at = now()`, e.id)
+			},
+			func() *aresp { return e.b.post("/certificates:automatic", map[string]any{"kind": "panel"}) }),
 		"ackAlert": e.elsewhere(204, "acknowledges an alert", auditRows,
 			func() { e.login(); e.alert() },
 			func() *aresp { return e.b.post("/alerts/"+e.id+"/ack", nil) }),
@@ -727,7 +757,7 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				e.login()
 				r.env.Exec(t, `DELETE FROM ctrlz.acme_orders`)
 				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'ready', kid_url = 'https://acme.example.test/acct/1', deactivate_requested_at = NULL WHERE ca = 'letsencrypt'`)
-				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'letsencrypt', auto_panel = true, caa_panel_seen_at = now(), caa_panel_seen_for = $1`,
+				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'letsencrypt', auto_panel = true, caa_panel_seen_at = now(), caa_claim_seen_at = now(), caa_panel_seen_for = $1`,
 					certcheck.CAASubject(certcheck.Panel, panelHost, "https://acme.example.test/acct/1"))
 			},
 			func() *aresp {
@@ -851,7 +881,7 @@ func (e *admIso) startUpload(text string) string {
 func planBody(name string) map[string]any {
 	return map[string]any{"name": name, "description": "Isolation case", "max_profiles": 5, "max_endpoints": 6, "max_clients_per_endpoint": 7, "max_authorized_ips": 8,
 		"max_api_tokens": 9, "max_rules_per_request": 10, "max_rules_per_profile": 11, "max_wildcards_per_profile": 12, "max_realtime_sessions": 2,
-		"max_publishes_per_hour": 13, "max_ip_claims": 14}
+		"max_publishes_per_hour": 13, "max_ip_claims": 14, "max_log_rows_per_day": 15}
 }
 
 // entitlementsBody is the whole row of own limits: every limit null (the plan value) but those the case names.

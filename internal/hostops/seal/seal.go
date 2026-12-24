@@ -14,10 +14,13 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"strings"
 
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 // MaxRecipients bounds recipients.txt. The owner keeps two identities (9.3); a longer list is a mistake, since every object is
@@ -162,6 +165,17 @@ func Open(dst io.Writer, src io.Reader, ids []age.Identity, max int64) (Result, 
 	}
 	return Result{PlainSHA256: plain.sum(), PlainSize: plain.n, CipherSHA256: cipher.sum(), CipherSize: cipher.n}, nil
 }
+
+// Identities is the owner's age identities as a struct field holds them. An identity's own String method returns the secret key, and
+// fmt calls it for every element of an exported []age.Identity field, so %v of such a struct printed the key that opens every backup.
+// This type formats and logs as one fixed word. A bare []age.Identity, or one identity handed to fmt, still prints its key.
+type Identities []age.Identity
+
+// Format implements fmt.Formatter for every verb.
+func (Identities) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(secret.Redacted)) }
+
+// LogValue implements slog.LogValuer.
+func (Identities) LogValue() slog.Value { return slog.StringValue(secret.Redacted) }
 
 // ParseIdentities reads identity files (one per line, comments allowed). The identities live only in the memory of the
 // process that restores, never in a file of the server (9.6 step 5).

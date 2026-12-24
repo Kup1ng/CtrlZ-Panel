@@ -76,7 +76,7 @@ type (
 		KeepAnalytics bool        `json:"keep_analytics"`
 		Reason        AdminReason `json:"reason"`
 	}
-	// TenantUndelete records taking back an admin's deletion inside its first day.
+	// TenantUndelete records taking back a deletion inside its grace (P7 5.11), whoever asked for it.
 	TenantUndelete struct {
 		Tenant uuid.UUID   `json:"-"`
 		Reason AdminReason `json:"reason"`

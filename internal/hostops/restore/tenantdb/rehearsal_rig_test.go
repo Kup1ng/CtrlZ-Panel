@@ -187,7 +187,7 @@ func TestRehearsalStatementsRunOnTheRealSchema(t *testing.T) {
 		for d, b := range files {
 			entries["secrets/kek_"+d] = append([]byte(nil), b...)
 		}
-		return &restore.SecretsSet{Entries: entries}, catalog.Line{N: 1, Kind: catalog.KindSecrets}, nil
+		return &restore.SecretsSet{Entries: entriesOf(entries)}, catalog.Line{N: 1, Kind: catalog.KindSecrets}, nil
 	}}
 	facts, err = rr.Check(context.Background(), 6)
 	if err != nil && strings.Contains(err.Error(), "scratch script failed") {

@@ -1,8 +1,7 @@
 "use client";
 
-import {acmeQueryOptions, useAcceptTerms, useAcmeSettings, useDeactivateAccount, usePutAcme} from "@ctrlz/api-client/admin/hooks/ops.ts";
-import {ACME_CAS, type AcmeAccountView, type AcmeCa, type AcmeHostView, type AcmeSettings, type AcmeSettingsPut} from "@ctrlz/api-client/admin/hooks/opsTypes.ts";
-import {useAppFormat} from "@ctrlz/i18n/format.ts";
+import {useAcceptTerms, useAcmeSettings, useDeactivateAccount} from "@ctrlz/api-client/admin/hooks/ops.ts";
+import {ACME_CAS, type AcmeAccountView, type AcmeCa, type AcmeSettings} from "@ctrlz/api-client/admin/hooks/opsTypes.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, Chip, Description, FieldError, Input, Label, Switch, TextField, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
@@ -16,21 +15,20 @@ import {isHandledError} from "../../feedback/handleApiError.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {stripInvisible} from "../../forms/invisible.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
-import {CopyButton} from "../shared/CopyButton.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {ListSkeleton} from "../updates/OpsChrome.tsx";
 import {errorKey} from "../updates/opsParts.ts";
-import {accountOf, CAA_FRESH_MS, hostSteps} from "./certParts.ts";
-import {useNow} from "../updates/useNow.ts";
+import {accountOf} from "./certParts.ts";
+import {useAcmeWrite} from "./useAcmeWrite.ts";
 
 // p6-ops 10.2, "ACME settings" (`?dialog=acme`). On or off, the CA, the terms of each account with the link and the acceptance, the EAB keys
 // (write-only: the page shows that they are stored and never what they are), the staging account that a test uses, Deactivate with the steps of 5.2
-// (a lost account shows its `kid_url`), and the automatic panel and admin certificates with the steps of 5.6: the CAA records to copy, whether the
-// worker has seen them, and only then the CNAME record. Nothing in the URL but the dialog. Each control is its own write, read against the server's
-// settings just before it is sent (`useCheckedWrite`), so another admin's change is never overwritten; EAB is a write of its own and has no draft.
+// (a lost account shows its `kid_url`). The records of the panel, admin and claim page hosts and their switches are on the cards of the page
+// (5.11 item 10). Nothing in the URL but the dialog. Each control is its own write, read against the server's settings just before it is sent
+// (`useCheckedWrite`), so another admin's change is never overwritten; EAB is a write of its own and has no draft.
 
 export const ACME_DIALOG = "acme";
 
@@ -74,9 +72,6 @@ export function AcmeSettingsDialog() {
   );
 }
 
-/** The part of the settings that every control writes, as one string: two admins' views of it differ when this does. */
-const settingsKey = (s: AcmeSettings): string => [s.enabled, s.ca, s.auto_panel, s.auto_admin].join("|");
-
 function Body({draft}: {draft: Draft}) {
   const t = useTranslations("ops");
   const query = useAcmeSettings();
@@ -88,33 +83,16 @@ function Body({draft}: {draft: Draft}) {
       <RefreshFailed error={query.error} onRetry={() => query.refetch()} />
       <Controls settings={s} draft={draft} />
       <Accounts settings={s} />
-      <Hosts settings={s} />
+      <p className="text-muted text-xs" data-testid="acme-hosts-moved">
+        {t("acme.hosts.onCards")}
+      </p>
     </div>
   );
 }
 
-/** One write of the settings: the whole object with one change, checked against the server first. */
-function useSettingsWrite(settings: AcmeSettings) {
-  const put = usePutAcme();
-  const errorText = useErrorText();
-  const {write, send, pending} = useCheckedWrite();
-  const body = (over: Partial<AcmeSettingsPut>): AcmeSettingsPut => ({enabled: settings.enabled, ca: settings.ca, auto_panel: settings.auto_panel, auto_admin: settings.auto_admin, ...over});
-  async function change(over: Partial<AcmeSettingsPut>, done?: string): Promise<boolean> {
-    try {
-      const written = await write({options: acmeQueryOptions(), pick: settingsKey, seen: settingsKey(settings), same: (a, b) => a === b}, () => put.mutateAsync(body(over)));
-      if (written && done) toast.success(done);
-      return written;
-    } catch (error) {
-      if (!isHandledError(error)) toast.danger(errorText(error));
-      return false;
-    }
-  }
-  return {change, send, pending, errorText};
-}
-
 function Controls({settings, draft}: {settings: AcmeSettings; draft: Draft}) {
   const t = useTranslations("ops");
-  const {change, pending} = useSettingsWrite(settings);
+  const {change, pending} = useAcmeWrite(settings);
   const needsKeys = (ca: AcmeCa) => ca === "zerossl" && !accountOf(settings, "zerossl")?.eab_set;
   function pick(next: AcmeCa) {
     if (next === (draft.ca ?? settings.ca)) return;
@@ -166,7 +144,7 @@ function Controls({settings, draft}: {settings: AcmeSettings; draft: Draft}) {
 /** The EAB keys. Write-only: two fields, a button, and the fact that keys are stored. The values are cleared once written and never read back. */
 function EabFields({settings, draft}: {settings: AcmeSettings; draft: Draft}) {
   const t = useTranslations("ops");
-  const {change, pending} = useSettingsWrite(settings);
+  const {change, pending} = useAcmeWrite(settings);
   const {kid, setKid, hmac, setHmac} = draft;
   const account = accountOf(settings, "zerossl");
   if (settings.ca !== "zerossl" && draft.ca !== "zerossl" && !account?.eab_set) return null;
@@ -318,100 +296,6 @@ function Account({account, settings}: {account: AcmeAccountView; settings: AcmeS
         )
       ) : null}
       {settings.ca === account.ca ? null : account.ca === "letsencrypt_staging" ? <p className="text-muted text-xs">{t("acme.accounts.stagingNote")}</p> : null}
-    </div>
-  );
-}
-
-function Hosts({settings}: {settings: AcmeSettings}) {
-  const t = useTranslations("ops");
-  return (
-    <section className="flex flex-col gap-3" aria-labelledby="acme-hosts">
-      <h3 id="acme-hosts" className="text-base font-medium">
-        {t("acme.hosts.title")}
-      </h3>
-      <p className="text-muted text-xs">{t("acme.hosts.text")}</p>
-      {settings.ca !== "letsencrypt" ? <p className="text-sm" data-testid="acme-hosts-ca">{t("acme.hosts.onlyLetsEncrypt")}</p> : null}
-      <ul className="flex flex-col gap-4">
-        {settings.hosts.map((h) => (
-          <li key={h.kind}>
-            <Host host={h} settings={settings} />
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function Host({host, settings}: {host: AcmeHostView; settings: AcmeSettings}) {
-  const t = useTranslations("ops");
-  const format = useAppFormat();
-  const now = useNow();
-  const {change, pending} = useSettingsWrite(settings);
-  const on = host.kind === "panel" ? settings.auto_panel : settings.auto_admin;
-  const steps = hostSteps(host, settings);
-  const seenFresh = host.caa_seen_at !== undefined && now - Date.parse(host.caa_seen_at) <= CAA_FRESH_MS;
-  // The route refuses an ON without Let's Encrypt (`caa_ca`) or without a CAA proof of the last day (`caa_not_seen`); the page does not offer it. An OFF is always open.
-  const canSwitchOn = settings.ca === "letsencrypt" && seenFresh;
-  // The certificate names every one of these, so each gets the records. The server's target is absolute already.
-  const also = host.also_hosts ?? [];
-  const cnames = host.cname
-    ? [host.cname.name, ...also.map((h) => `_acme-challenge.${h}`)].map((name) => `${name}. CNAME ${host.cname!.target.replace(/\.$/, "")}.`)
-    : [];
-  return (
-    <div className="bg-surface-secondary flex flex-col gap-3 rounded-(--radius-box) p-3" data-testid={`acme-host-${host.kind}`} data-caa-seen={host.caa_seen_at ? "yes" : "no"}>
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-col">
-          <span className="text-sm font-medium">{t(`acme.hosts.${host.kind}`)}</span>
-          {[host.host, ...also].map((name) => (
-            <Tech key={name} className="text-muted text-xs">{name}</Tech>
-          ))}
-        </div>
-        <Switch
-          aria-label={t("acme.hosts.auto", {host: t(`acme.hosts.${host.kind}`)})}
-          isSelected={on}
-          isDisabled={pending || (!on && !canSwitchOn)}
-          onChange={(next) => void change(host.kind === "panel" ? {auto_panel: next} : {auto_admin: next})}
-          data-testid={`acme-auto-${host.kind}`}
-        >
-          <Switch.Content>
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-          </Switch.Content>
-        </Switch>
-      </div>
-      {steps.showCaa ? (
-        <div className="flex flex-col gap-2" data-testid={`acme-caa-${host.kind}`}>
-          <p className="text-sm font-medium">{t("acme.hosts.caaTitle")}</p>
-          <p className="text-muted text-xs">{also.length > 0 ? t("acme.hosts.caaTextBoth") : t("acme.hosts.caaText")}</p>
-          <ul className="flex flex-col gap-2">
-            {host.caa.map((record) => (
-              <li key={record} className="bg-default flex flex-wrap items-center justify-between gap-2 rounded-(--radius-box) p-2">
-                <Tech className="text-xs [overflow-wrap:anywhere]">{record}</Tech>
-                <CopyButton text={record} label={t("acme.hosts.copyRecord")} />
-              </li>
-            ))}
-          </ul>
-          <p className="flex items-center gap-1 text-xs" data-testid={`acme-caa-status-${host.kind}`}>
-            <Icon name={steps.caaSeen ? "check" : "info"} className="size-3.5" />
-            {steps.caaSeen && host.caa_seen_at ? t("acme.hosts.caaSeen", {when: format.relative(host.caa_seen_at)}) : t("acme.hosts.caaNotSeen")}
-          </p>
-        </div>
-      ) : (
-        <p className="text-muted text-xs">{t("acme.hosts.needsAccount")}</p>
-      )}
-      {steps.showCname && host.cname ? (
-        <div className="flex flex-col gap-2" data-testid={`acme-cname-${host.kind}`}>
-          <p className="text-sm font-medium">{t("acme.hosts.cnameTitle")}</p>
-          <p className="text-muted text-xs">{also.length > 0 ? t("acme.hosts.cnameTextBoth") : t("acme.hosts.cnameText")}</p>
-          {cnames.map((record) => (
-            <div key={record} className="bg-default flex flex-wrap items-center justify-between gap-2 rounded-(--radius-box) p-2">
-              <Tech className="text-xs [overflow-wrap:anywhere]">{record}</Tech>
-              <CopyButton text={record} label={t("acme.hosts.copyRecord")} />
-            </div>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }

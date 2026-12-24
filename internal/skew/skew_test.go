@@ -39,7 +39,7 @@ import (
 )
 
 // declared are the changes against release N-1 that a person looked at, by the finding's key. A key that no test finds any more fails, so the
-// list is emptied at each recording and never becomes a free pass. It is empty because N-1 is the base of this tree.
+// list is emptied at each recording and never becomes a free pass.
 var declared = map[string]declaration{}
 
 // declaration is one reviewed change. A key often names only the thing that changed (a policy, a field, a limit), and the record stays for a

@@ -9,14 +9,14 @@ tables:
   tenants:
     scoped: "S(id,status,plan_id,admin_hold,deleted_at,delete_analytics,purge_seq) U(status,deleted_at,delete_analytics,admin_hold,purge_seq)"
     tenant: "S(-admin_hold-plan_id-delete_analytics-purge_seq) U(home_countries,raw_retention_days,aggregate_retention_months,client_cleanup_days,ip_cleanup_days)"
-    hub: "S(id,status,raw_retention_days,aggregate_retention_months)"
+    hub: "S(id,status,plan_id,raw_retention_days,aggregate_retention_months)"
     compiler: "S(id,status,admin_hold,plan_id)"
     worker: "S(id,status,deleted_at,raw_retention_days,aggregate_retention_months,delete_analytics,purge_seq,client_cleanup_days,ip_cleanup_days,home_countries,plan_id) U(purge_seq)"
     admin: "S U(status,admin_hold,plan_id)"
     auth: "S(id,status,plan_id,admin_hold,account_code,deleted_at,purge_seq,created_at) I D"
     keytool: "S(id)"
   users:
-    scoped: "S(id,tenant_id,phone_e164,phone_verified_at,locale,must_reset,password_expires_at,password_hash,enforce_passkey,totp_enabled_at,totp_secret_ct,totp_pending_at,last_login_at,enforce_lift_at,password_changed_at) U(phone_e164,phone_verified_at,password_hash,password_expires_at,must_reset,password_changed_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at,enforce_lift_at)"
+    scoped: "S(id,tenant_id,phone_e164,phone_verified_at,locale,must_reset,password_expires_at,password_hash,enforce_passkey,totp_enabled_at,totp_secret_ct,totp_pending_at,last_login_at,enforce_lift_at,password_changed_at) U(phone_e164,phone_verified_at,password_hash,password_expires_at,must_reset,password_changed_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at,enforce_lift_at,passkey_review_at)"
     tenant: "S(-password_hash-totp_secret_ct) U(locale,theme,onboarding_hints,onboarding_state,password_hash,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,last_login_at,totp_pending_at,enforce_lift_at,passkey_review_at)"
     keytool: "S(tenant_id,id,totp_secret_ct)"
     admin: "S(-password_hash-totp_secret_ct-credential_gen)"
@@ -56,6 +56,7 @@ tables:
     admin: "S I U"
     auth: "S(tenant_id,max_ip_claims) I"
     scoped: "S"
+    hub: "S(tenant_id,max_log_rows_per_day)"
   notifications:
     scoped: "S(tenant_id,id,kind,created_at) I(tenant_id,kind,severity,params)"
     tenant: "S I(tenant_id,kind,severity,params) U(read_at)"
@@ -80,6 +81,10 @@ tables:
   batch_jobs:
     tenant: "S I"
     worker: "S U D"
+  analytics_log_cuts:
+    tenant: "S"
+    worker: "S"
+    hub: "S I D"
   analytics_read_floors:
     tenant: "S I U"
     hub: "S(tenant_id,endpoint_id,scope,cleared_at)"
@@ -168,7 +173,7 @@ tables:
     worker: "S I U(last_seen_at,ddns_host_id) D"
     scoped: "S(tenant_id,id,endpoint_id,source)"
   ip_claims:
-    scoped: "S(tenant_id,id,state) U(state)"
+    scoped: "S(tenant_id,id,state,auto_delete) U(state,updated_at)"
     tenant: "S U(auto_delete)"
     hub: "S(tenant_id,id,endpoint_id,last_seen_at) U(last_seen_at)"
     compiler: "S"
@@ -215,7 +220,7 @@ tables:
     hub: "S"
     compiler: "S"
     worker: "S"
-    admin: "S U(dns_zone,panel_host,admin_host,prev_dns_zone,transition_until,changed_at)"
+    admin: "S U(dns_zone,panel_host,admin_host,prev_dns_zone,transition_until,changed_at,pinned_panel_cert_id,pinned_admin_cert_id,pinned_panel_at,pinned_admin_at)"
     auth: "S(applied_panel_host)"
     domain_apply: "S U(applied_panel_host,applied_admin_host,applied_panel_cert_id,applied_admin_cert_id,applied_at,applied_verify_origin,applied_claim_cert_id)"
   webauthn_config:
@@ -228,8 +233,9 @@ tables:
   plans:
     scoped: "S(-is_default-created_at-updated_at)"
     compiler: "S"
-    admin: "S I(name,description,is_default,max_profiles,max_endpoints,max_clients_per_endpoint,max_authorized_ips,max_api_tokens,max_rules_per_request,max_rules_per_profile,max_wildcards_per_profile,max_realtime_sessions,max_publishes_per_hour,max_ip_claims) U(name,description,is_default,max_profiles,max_endpoints,max_clients_per_endpoint,max_authorized_ips,max_api_tokens,max_rules_per_request,max_rules_per_profile,max_wildcards_per_profile,max_realtime_sessions,max_publishes_per_hour,max_ip_claims) D"
+    admin: "S I(name,description,is_default,max_profiles,max_endpoints,max_clients_per_endpoint,max_authorized_ips,max_api_tokens,max_rules_per_request,max_rules_per_profile,max_wildcards_per_profile,max_realtime_sessions,max_publishes_per_hour,max_ip_claims,max_log_rows_per_day) U(name,description,is_default,max_profiles,max_endpoints,max_clients_per_endpoint,max_authorized_ips,max_api_tokens,max_rules_per_request,max_rules_per_profile,max_wildcards_per_profile,max_realtime_sessions,max_publishes_per_hour,max_ip_claims,max_log_rows_per_day) D"
     auth: "S(id,is_default,max_ip_claims)"
+    hub: "S(id,max_log_rows_per_day)"
   leases:
     hub: "S I U"
     compiler: "S I U"
@@ -246,6 +252,7 @@ tables:
     worker: "S I U"
     auth: "S I U D"
   sms_gateways:
+    scoped: "S(role,unusable_now)"
     worker: "S U(last_ok_at,last_error_at,last_error_code,consecutive_failures,breaker_open_until,held_ct_sum,held_code,unusable_ct_sum)"
     admin: "S I U"
     auth: "S(provider,role,unusable_now)"
@@ -390,7 +397,7 @@ tables:
     admin: "S"
   # P6 (0117, items 1, 2, 3): the issuer, revocation and the bundle store. No tenant, auth, compiler or keytool grant.
   acme_settings:
-    worker: "S U(caa_panel_seen_at,caa_admin_seen_at,caa_panel_seen_for,caa_admin_seen_for)"
+    worker: "S U(caa_panel_seen_at,caa_admin_seen_at,caa_panel_seen_for,caa_admin_seen_for,caa_claim_seen_at,cname_panel_seen_at,cname_admin_seen_at,cname_claim_seen_at,dns_checked_at,cname_panel_other,cname_admin_other,cname_claim_other,cname_panel_seen_for,cname_admin_seen_for)"
     admin: "S U(enabled,ca,auto_panel,auto_admin)"
   acme_accounts:
     worker: "S U(key_ct,kid_url,terms_url,accepted_terms_url,state,deactivate_requested_at,error_code)"
@@ -592,6 +599,12 @@ tables:
     scoped: "S I"
   admin_action_days:
     scoped: "S I U"
+  # P8 (0212): the functions of ctrlz_scoped are the writers, and none holds UPDATE on the dates. The worker never reads the number.
+  admin_phone_changes:
+    scoped: "S I U(ended_at,outcome)"
+    tenant: "S"
+    admin: "S"
+    worker: "S(tenant_id,id,apply_after,ended_at) D"
   account_erasures:
     scoped: "S I U(undone_at)"
     worker: "S U(nodes_cleared_at,purged_at,analytics_masked_at,done_at,overdue_alerted_at) D"
@@ -610,6 +623,7 @@ tables:
     hub: "S"
     compiler: "S U(log_restart_wanted)"
     admin: "S"
+    scoped: "S(restored_to)"
   restore_phones:
     scoped: "S"
   # P7 C3 (migration 0178): the floor of the code (p7-admin-ops 10.5). Every login role reads it at connect; none writes it, only a migration does.

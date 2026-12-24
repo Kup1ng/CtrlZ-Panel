@@ -70,7 +70,7 @@ func TestP8PurgeInvitesByNumber(t *testing.T) {
 	invite("a-never-used", other, a, before, open, false, false, "")
 	invite("stranger-revoked", `'+989150000009'`, b, before, open, false, true, "")
 
-	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '%[1]s'`, b)
+	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '8 days', purge_seq = 7 WHERE id = '%[1]s'`, b)
 	arrange := append([]string{ready}, rows...)
 	there := fmt.Sprintf(`SELECT string_agg(l, ' ' ORDER BY l) FROM unnest(ARRAY[%s]) AS l
 		WHERE EXISTS (SELECT 1 FROM ctrlz.invites i WHERE i.token_hash = sha256(convert_to('p8-' || l, 'UTF8')))`, strings.Join(labels, ", "))

@@ -99,18 +99,45 @@ func (i *Issuer) processOne(ctx context.Context, st Settings, o Order) error {
 		return i.fail(ctx, o, CodeIntakeMissing, "")
 	}
 	if o.Kind != certcheck.Wildcard {
-		switch i.lookupCAAAll(ctx, certcheck.HostNames(o.Kind, d.Host(o.Kind)), accounts) {
-		case caaNoAnswer:
-			return i.hold(ctx, o, CAAUntilSeen) // holds the order (5.6) and lets the others pass
-		case caaMissing:
-			return i.fail(ctx, o, CodeCAAMissing, "")
+		// Every name of the order, which namesWanted has held to the present hosts (5.11 item 1). A name that answers without the set settles it, whatever
+		// another did not answer: CAA is what keeps a stolen node from a certificate of any one of them.
+		held := false
+		for _, h := range o.Names {
+			switch i.lookupCAA(ctx, h, readyKid(accounts)) {
+			case caaBound:
+			case caaMissing:
+				return i.fail(ctx, o, CodeCAAMissing, "")
+			default:
+				held = true // no answer, or no ready account to judge the set against
+			}
 		}
-	}
-	if o.Kind != certcheck.Wildcard && d.CurrentZone == "" {
-		return i.hold(ctx, o, OrderCheck) // a host's challenge goes into a live zone (5.3 step 2); with none the order waits
+		if held {
+			return i.hold(ctx, o, CAAUntilSeen) // holds the order (5.6) and lets the others pass
+		}
+		if d.CurrentZone == "" {
+			return i.hold(ctx, o, OrderCheck) // a host's challenge goes into a live zone (5.3 step 2); with none the order waits
+		}
+		for _, h := range o.Names {
+			if i.lookupCNAME(ctx, h, d) != cnameRight {
+				return i.holdForCNAME(ctx, o)
+			}
+		}
 	}
 	acct, _ := accountOf(accounts, ca)
 	return i.run(ctx, o, acct, st, d)
+}
+
+// holdForCNAME holds an order whose challenge names do not point into the zone (5.11 item 2). No CA is asked, so no attempt and no pause is spent; the
+// code says on the page and in the alert why it waits. The mark of an earlier attempt that issued is never written over: it is what stops a third
+// certificate (run).
+func (i *Issuer) holdForCNAME(ctx context.Context, o Order) error {
+	next := i.now().Add(CAAUntilSeen)
+	u := OrderUpdate{NextTryAt: &next}
+	if !(o.ErrorCode == CodeResultInvalid && o.ErrorDetail == detailIssued) {
+		code, detail := CodeCNAMEMissing, ""
+		u.ErrorCode, u.ErrorDetail = &code, &detail
+	}
+	return i.cfg.Store.UpdateOrder(ctx, o.ID, u)
 }
 
 func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d Domains) error {
@@ -431,8 +458,8 @@ func zoneOf(o Order) string {
 	return strings.ToLower(o.Names[0])
 }
 
-// namesWanted is the rule of 5.1: an order's names are the three of a live zone (not the placeholder), or those of an automatic
-// panel or admin certificate whose switch is on (certcheck.HostNames). Anything else, such as a zone that has ended or a host whose switch
+// namesWanted is the rule of 5.1: an order's names are the three of a live zone (not the placeholder), or those of the automatic panel or admin
+// certificate whose switch is on (certcheck.HostNames). Anything else, such as a zone that has ended or a host whose switch
 // is off, is names_unwanted.
 func (i *Issuer) namesWanted(o Order, d Domains, st Settings) bool {
 	switch o.Kind {

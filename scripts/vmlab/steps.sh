@@ -78,10 +78,93 @@ EOF
 }
 
 # ---- the panel -------------------------------------------------------------------------------------------------------------
+# Docker's debug log names every request of its API. An attempt to fetch an image is `POST /images/create` whether or not it succeeds, so
+# the log of a panel installed this way says whether anything tried (p6-ops 9.2): on a host with no route out a pull that fails could
+# otherwise pass unseen. The drop-in is read when the install first starts Docker.
+# journald must not drop lines: a request lost to its rate limit would read as one that was never made.
+docker_debug_log() {
+  vms panel <<'EOF'
+mkdir -p /etc/systemd/system/docker.service.d
+printf '[Service]\nLogRateLimitIntervalSec=0\nExecStart=\nExecStart=/usr/bin/dockerd -D -H fd:// --containerd=/run/containerd/containerd.sock\n' \
+  >/etc/systemd/system/docker.service.d/zz-vmlab-debug.conf
+EOF
+}
+
+# The image requests in a Docker debug log on standard input, one "POST <path>" a line. Docker 29 (the version sources.yaml pins)
+# writes each request as
+#   level=debug msg="handling POST request" method=POST module=api request-url=/v1.51/images/load vars="..."
+# with the URL in quotes when it has a query. It runs on the panel and prints method and path only: other lines of the same log
+# carry bodies of requests (a container's environment), which must never leave the machine. A request with no API version in its
+# path counts too, so no pull can pass unseen.
+image_requests_filter() {
+  grep -F 'msg="handling POST request"' | sed -nE 's/^.* request-url="?((\/v[0-9.]+)?\/images\/(create|load))([?" ].*)?$/POST \1/p'
+}
+
+record_image_requests() {
+  { declare -f image_requests_filter; echo 'journalctl -u docker.service --no-pager -o cat | image_requests_filter || true'; } |
+    vms panel | out_put install/images-api.txt
+}
+
+# A server that a security update moved past the release's copy of a package: the Compose plugin of the release, rebuilt with a higher
+# version and installed, before the install runs again. apt refuses a downgrade, so an install that asks for one fails here (T-363).
+hold_newer_package() {
+  vms panel <<'EOF'
+set -e
+f=$(ls /opt/ctrlz/current/debs/docker-compose-plugin*.deb)
+d=$(mktemp -d)
+dpkg-deb -R "$f" "$d/p"
+sed -i 's/^Version: .*/&+vmlab1/' "$d/p/DEBIAN/control"
+dpkg-deb --root-owner-group -b "$d/p" "$d/newer.deb" >/dev/null
+dpkg -i "$d/newer.deb" >/dev/null
+rm -rf "$d"
+EOF
+}
+
+record_held_package() { # PHASE
+  local v
+  v=$(vms panel <<'EOF'
+dpkg-query -W -f='${Version}' docker-compose-plugin
+EOF
+) || v=missing
+  printf '%s\t%s\n' "$1" "$v" | out_append install/held.tsv
+}
+
+# The daily certificate unit of the install, run once by hand: its exit code, how often it gave up because it saw no running Caddy
+# (which is also how a Compose call without the release files would look), and how often it went through to its end. The last is
+# needed beside the exit code: the unit ends 0 when it does nothing, as it does when the install left the hosts not applied.
+record_cert_apply() {
+  local rc n applied
+  rc=0
+  vms panel <<'EOF' >&2 || rc=$?
+systemctl start ctrlz-cert-apply.service
+EOF
+  n=$(vms panel <<'EOF'
+journalctl -u ctrlz-cert-apply.service --no-pager -o cat | grep -c 'caddy is not running' || true
+EOF
+) || n=unknown
+  applied=$(vms panel <<'EOF'
+journalctl -u ctrlz-cert-apply.service --no-pager -o cat | grep -c 'certificates applied' || true
+EOF
+) || applied=unknown
+  printf 'ctrlz-cert-apply\t%s\t%s\t%s\n' "$rc" "$n" "$applied" | out_put install/cert-apply.tsv
+}
+
+# The four backup timers of p7-admin-ops 9.1 as systemd holds them after the installs: name, is-enabled, is-active. Both are asked,
+# since a timer that is enabled and was never started would leave a new panel with no backup until its next boot.
+record_backup_timers() {
+  vms panel <<'EOF' | out_put install/backup-timers.tsv
+for k in wal base clickhouse nightly; do
+  t=ctrlz-backup-$k.timer
+  printf '%s\t%s\t%s\n' "$t" "$(systemctl is-enabled "$t" 2>/dev/null || true)" "$(systemctl is-active "$t" 2>/dev/null || true)"
+done
+EOF
+}
+
 step_install_panel() {
   local sha rc ph
   sha=$(host_sha)
   put_tools panel
+  docker_debug_log
   # 1. keys first: the root that grants them is made from their public halves (9.3).
   vms panel "$RD" "$sha" <<'EOF'
 rm -rf "$1/keys-pub"
@@ -246,12 +329,31 @@ step_install_nodes() {
   record_positive
 }
 
+# typed_run CMD...: a host command as an operator types it waits ten seconds for the host lock and ends 31, and then it has done
+# nothing. The certificate timer may hold that lock at any time after the install (5.6: 04:30 and up to ten minutes later), and
+# from `backup init` on the backup timers hold it too (9.2; the minute run also starts a base of its own after `backup init`), so
+# the command is typed again at that exit and no other, thirty times at the most. The function is sent to the panel with the script
+# that uses it (`declare -f`).
+typed_run() {
+  local n rc
+  n=0
+  while :; do
+    rc=0
+    "$@" || rc=$?
+    if [ "$rc" != 31 ] || [ "$n" -ge 30 ]; then return "$rc"; fi
+    n=$((n + 1))
+    sleep 10
+  done
+}
+
 # 11.6: install again over a killed run, and over a stopped service. healthy is the panel's own /healthz.
 panel_healthy() { [ "$(curl -sk --max-time 20 --resolve "$ADMIN_HOST:443:${IP4[panel]}" -o /dev/null -w '%{http_code}' "https://$ADMIN_HOST/api/v1/healthz")" = 200 ] && echo 1 || echo 0; }
 
 step_install_repeat() {
   local sha ph rc
   sha=$(host_sha); ph=$(state_get root_hash)
+  hold_newer_package
+  record_held_package before
   # A run killed in the middle: the install of the same release is started and ended with SIGKILL after 20 s.
   vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' || true
 sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
@@ -263,8 +365,8 @@ pkill -9 -f 'ctrlz-host install' 2>/dev/null
 exit 0
 EOF
   rc=0
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' >&2 || rc=$?
-sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
+  { declare -f typed_run; cat <<'EOF'; } | vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" >&2 || rc=$?
+typed_run sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
   --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
 EOF
   printf 'killed-run\t%s\t%s\n' "$rc" "$(panel_healthy)" | out_append install/repeat.tsv
@@ -273,8 +375,8 @@ EOF
 for c in $(docker ps --format '{{.Names}}' | grep -i worker); do docker stop "$c"; done
 EOF
   rc=0
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' >&2 || rc=$?
-sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
+  { declare -f typed_run; cat <<'EOF'; } | vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" >&2 || rc=$?
+typed_run sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
   --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
 EOF
   # grep -c ends 1 when it counts none, which is an answer here and not a failure of the step.
@@ -285,6 +387,10 @@ EOF
 ) || up=0
   [ "$(panel_healthy)" = 1 ] && [ "${up:-0}" -ge 1 ] && h=1
   printf 'stopped-service\t%s\t%s\n' "$rc" "$h" | out_append install/repeat.tsv
+  record_held_package after
+  record_cert_apply
+  record_backup_timers
+  record_image_requests
   admin_relogin
 }
 
@@ -316,11 +422,167 @@ put_client_tools() {
   return 0
 }
 
+# ---- L13 end to end (SC 8a.11) -----------------------------------------------------------------------------------------------
+# A node that server.sh installed (node1), one test Endpoint with Legacy DNS, and real resolvers that are linked to it by the
+# claim link, pressed on the claim host the install wrote (CLAIM_HOST). Run A floods with spoofed UDP queries that carry the test
+# resolver's address, run B with addresses of its /24 that no resolver has, and the last part floods spoofed TCP SYNs and QUIC
+# Initials that carry the addresses of the client and of the hub. The traffic is internal/vmlab/l13tool; the node's limits are
+# compiled in, so the rates are chosen against them
+# (per address 100/s, per /24 1000/s, TCP 53 new 2000/s and open 20000 node-wide, encrypted per source new 10/s).
+L13_UDP_RATE=90         # ordinary UDP queries a second from each source: just below the per-address rate
+L13_DIRECT_RATE=300     # one source over TCP only, each connection held: far over every source-keyed rate and open count
+L13_SECONDS=25          # longer than 10 s and than twice the 10 s TCP idle time
+L13_FLOOD_RATE=5000     # spoofed UDP queries a second
+
+l13_network() { # the sources on the client, and the way to them from the node and the panel
+  local r
+  vm client 'for i in $(seq 20 30) ; do sudo ip addr add 11.77.0.$i/24 dev eth0 2>/dev/null || true; done'
+  for r in node1 panel; do
+    vms "$r" "$L13_NET" "${IP4[client]}" <<'EOF'
+ip route replace "$1" via "$2"
+EOF
+  done
+}
+
+# l13_endpoint: a customer with one Endpoint, linked from every source. Prints nothing; the resolver id goes to the state
+# directory. Every password, code and link is recorded as a secret the log directory must never hold.
+l13_endpoint() {
+  local otp pw profile resp id link a code
+  local phone=09120000013
+  admin_fresh
+  otp=$(api_ok POST /users "$(jq -cn --arg p "$phone" '{phone:$p}')" | jq -r .one_time_password)
+  secret_add "$otp"
+  pw=$(head -c 24 /dev/urandom | base64 -w0 | tr -d '/+=')A9z
+  secret_add "$pw"
+  rm -f "$WORK/tjar"
+  local API_HOST=$PANEL_HOST API_JAR="$WORK/tjar"
+  api_ok POST /auth/login/password "$(jq -cn --arg u "$phone" --arg p "$otp" '{phone:$u,password:$p}')" >/dev/null
+  api_ok POST /account/password "$(jq -cn --arg n "$pw" '{new_password:$n}')" >/dev/null
+  profile=$(api_ok POST /profiles '{"name":"l13","kind":"custom"}' | jq -r .profile.id)
+  API_EXTRA=(-H "Idempotency-Key: vmlab-l13")
+  resp=$(api_ok POST /endpoints "$(jq -cn --arg p "$profile" '{type:"linux",names:["l13"],profile_id:$p,legacy_dns:true,expose_ip:true}')")
+  API_EXTRA=()
+  id=$(jq -r '.endpoints[0].id' <<<"$resp")
+  state_set l13_rid "$(jq -r '.endpoints[0].resolver_id' <<<"$resp")"
+  link=$(api_ok POST "/endpoints/$id/claim-link:rotate" '{}' | jq -r .url)
+  link=${link##*/}
+  secret_add "$link"
+  for a in $(seq 20 30); do
+    code=$(printf '{"link":"%s","confirm":true}' "$link" |
+      vm client "curl -4 -sk --max-time 20 --interface 11.77.0.$a --resolve $CLAIM_HOST:443:${IP4[panel]} -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}' https://$CLAIM_HOST/api/v1/public/claim-link") || code=000
+    printf '11.77.0.%s\t%s\n' "$a" "$code" | out_append l13/claims.tsv
+  done
+}
+
+# l13_identified waits until the node answers myip.<zone> to each source with its own address, which it does only for an
+# identified Endpoint with expose_ip. It asks over TCP, which also proves the address to the node (D55): an unproven claim
+# gets TC=1 over UDP, and run A could not tell that from the limiter.
+l13_identified() {
+  local a got end
+  end=$(( $(now) + 600 ))
+  for a in $(seq 20 30); do
+    while :; do
+      got=$(vm client "python3 $RD/client-tools.py query plain-tcp ${DNS_IP[node1]} myip.$ZONE --source 11.77.0.$a" | cut -f2) || got=-
+      [ "$got" = "11.77.0.$a" ] && break
+      [ "$(now)" -lt "$end" ] || break
+      sleep 10
+    done
+    printf '11.77.0.%s\t%s\n' "$a" "${got:--}" | out_append l13/identified.tsv
+  done
+}
+
+# l13_flood LABEL RATE SECONDS OPTIONS...: spoofed packets from the lab's host to node1. The row is what the judge checks to
+# know that the flood really left this host.
+l13_flood() {
+  local out
+  local label=$1 rate=$2 secs=$3
+  shift 3
+  out=$($SUDO "$REL/l13tool" spoof --dst "${DNS_IP[node1]}" --rate "$rate" --duration "${secs}s" "$@") || out="sent=0 failed=0"
+  printf '%s\t%s\t%s\t%s\n' "$label" "$rate" "$secs" "$out" | out_append l13/spoof.tsv
+}
+
+l13_load() { # RUN SOURCES [OPTIONS]: the real resolvers, one row per query
+  local run=$1 sources=$2 extra=${3-}
+  vm client "$RD/l13tool load --server ${DNS_IP[node1]} --zone $ZONE --run $run --sources $sources --udp-rate $L13_UDP_RATE --duration ${L13_SECONDS}s --endpoint $(state_get l13_rid).$ZONE --unknown aaaaaaaaaaaaaaaaaaaaaaaaaa.$ZONE $extra" | out_append l13.tsv
+}
+
+# l13_capture PROTO PORT: the Initials of 200 connections of the QUIC probe, caught by a sink on the client, so that the flood
+# replays real ones. The probes get no answer and time out, which xargs reports and nobody needs.
+l13_capture() {
+  vm client "$RD/l13tool capture --listen 127.0.0.1:$2 --connections 200 --wait 90s --out $RD/$1.pkts >/dev/null & sink=\$!; sleep 1
+seq 200 | xargs -P 20 -I{} $RD/ctrlz-probe --proto $1 --server 127.0.0.1 --port $2 --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME --timeout 300ms >/dev/null 2>&1
+wait \$sink"
+  vm_get client "$RD/$1.pkts" "$WORK/$1.pkts"
+}
+
+l13_hub_probe() { # PROTO: one probe from the panel host, whose address the hub probes nodes from. Prints the rcode.
+  local out=""
+  local n=${DNS_IP[node1]} tls="--sni $ZONE --ca $RD/zone-ca.pem"
+  case $1 in
+    dot) out=$(vm panel "python3 $RD/client-tools.py query dot $n $PROBE_NAME $tls") || out="" ;;
+    doh) out=$(vm panel "python3 $RD/client-tools.py query doh $n $PROBE_NAME $tls --path /dns-query") || out="" ;;
+    doq) out=$(vm panel "$RD/ctrlz-probe --proto doq --server $n $tls --name $PROBE_NAME") || out="" ;;
+  esac
+  [ -n "$out" ] || out=FAIL
+  printf '%s\n' "${out%%$'\t'*}"
+}
+
 step_l13() {
+  local rid names i flood round p n
+  n=${DNS_IP[node1]}
   put_client_tools
-  # "on a node that server.sh installed": node1 was installed through server.sh in install-nodes.
-  vm client "python3 $RD/client-tools.py l13 ${DNS_IP[node1]} $ZONE 2>$RD/flood.txt" | out_put l13.tsv
-  vm client "cat $RD/flood.txt" | out_put l13-flood.txt
+  vm_put client "$REL/l13tool" "$RD/l13tool"
+  vm client "chmod +x $RD/l13tool"
+  fetch_zone_ca
+  l13_network
+  l13_endpoint
+  l13_identified
+  vms node1 <<'EOF' | out_put l13/ruleset.nft
+nft list ruleset
+EOF
+  : >"$OUT/l13.tsv"; : >"$OUT/l13/spoof.tsv"; : >"$OUT/l13/accept.tsv"
+  rid=$(state_get l13_rid)
+  # The spoofed queries ask what the real resolvers ask: the Endpoint's name, an unknown one, the apex NS, ns1 and the
+  # ordinary names of l13tool (q0 to q49.l13.invalid).
+  names="$rid.$ZONE,aaaaaaaaaaaaaaaaaaaaaaaaaa.$ZONE,$ZONE/NS,ns1.$ZONE"
+  for i in $(seq 0 49); do names="$names,q$i.l13.invalid"; done
+
+  # Run A: the flood carries the test resolver's own address. It starts before the load and ends after its last query.
+  l13_flood a "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.20 --names "$names" &
+  flood=$!
+  sleep 3
+  l13_load a 11.77.0.20
+  wait "$flood"
+  sleep 15 # the buckets refill and the held connections of run A are gone
+
+  # Run B: other addresses of the /24, ten real resolvers below the per-address rate and just below the prefix rate together,
+  # and one more that uses TCP only.
+  l13_flood b "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.100-199 --names "$names" &
+  flood=$!
+  sleep 3
+  l13_load b 11.77.0.20-29 "--direct 11.77.0.30 --direct-rate $L13_DIRECT_RATE"
+  wait "$flood"
+
+  # Spoofed SYNs and Initials with the addresses the probes come from.
+  vm panel "mkdir -p $RD"
+  vm_put panel "$HERE/client-tools.py" "$RD/client-tools.py"
+  vm_put panel "$REL/ctrlz-probe" "$RD/ctrlz-probe"
+  vm panel "chmod +x $RD/ctrlz-probe"
+  vm_get client "$RD/zone-ca.pem" "$WORK/zone-ca.pem"
+  vm_put panel "$WORK/zone-ca.pem" "$RD/zone-ca.pem"
+  l13_capture doq 8853
+  l13_capture doh3 8443
+  l13_flood syn 1000 60 --mode syn --ports 53,853,443 --src "${IP4[client]},${IP4[panel]}" &
+  l13_flood doq 100 60 --mode udp --ports 853 --src "${IP4[client]},${IP4[panel]}" --packets "$WORK/doq.pkts" &
+  l13_flood doh3 100 60 --mode udp --ports 443 --src "${IP4[client]},${IP4[panel]}" --packets "$WORK/doh3.pkts" &
+  sleep 5
+  for round in 1 2 3 4; do
+    for p in dot doh doq; do
+      printf 'client\t%s\t%s\n' "$p" "$(probe_one "$p" "$n" | cut -f2)" | out_append l13/accept.tsv
+      printf 'hub\t%s\t%s\n' "$p" "$(l13_hub_probe "$p")" | out_append l13/accept.tsv
+    done
+  done
+  wait
 }
 
 # fetch_zone_ca: the zone's certificate chain as the node presents it on 853, the last certificate of it. The node sends the whole chain
@@ -439,8 +701,9 @@ step_linux_dot() {
   printf 'install\t%s\n' "$ok" | out_append linux-dot.tsv
   ok=ok; vm client "resolvectl status | grep -q '+DNSOverTLS' && resolvectl status | grep -q '${DNS_IP[node1]}' && resolvectl status | grep -q '${DNS_IP[node2]}'" || ok=fail
   printf 'resolvectl\t%s\n' "$ok" | out_append linux-dot.tsv
-  ok=ok; vm client "resolvectl query --legend=no x$RANDOM.verify.$ZONE >/dev/null 2>&1 || test \$? -le 1" || ok=fail
-  # FIRST-RUN: the verify name answers a TXT and an address; the script's own Verify (a part of install) is the stronger check.
+  # The answer itself is wanted, the address of one of the two nodes (9.9): resolvectl ends 1 for every failure to resolve, so
+  # its exit code says nothing by itself.
+  ok=ok; vm client "resolvectl query --legend=no x$RANDOM.verify.$ZONE | grep -qwF -e ${DNS_IP[node1]} -e ${DNS_IP[node2]}" || ok=fail
   printf 'verify\t%s\n' "$ok" | out_append linux-dot.tsv
   ok=ok; vm client "sudo sh $RD/ctrlz-linux.sh uninstall && ! test -e /etc/systemd/resolved.conf.d/zz-ctrlz.conf" >&2 || ok=fail
   printf 'uninstall\t%s\n' "$ok" | out_append linux-dot.tsv
@@ -557,8 +820,8 @@ step_root_rotation() {
   # are what tell the refusal from that.
   vm_put panel "$REL/root-nohostkey.json" "$RD/root-nohostkey.json"
   t0=$(trust_hash); rc=0
-  vms panel "$RD" <<'EOF2' >"$WORK/rot2.out" 2>&1 || rc=$?
-/var/tmp/vmlab/ctrlz-host root install "$1/root-nohostkey.json"
+  { declare -f typed_run; cat <<'EOF2'; } | vms panel "$RD" >"$WORK/rot2.out" 2>&1 || rc=$?
+typed_run /var/tmp/vmlab/ctrlz-host root install "$1/root-nohostkey.json"
 EOF2
   t1=$(trust_hash)
   why=0; grep -q "lacks the public half of this host's" "$WORK/rot2.out" && why=1
@@ -566,8 +829,8 @@ EOF2
   # The rotation: root install on the panel, which recreates the hub; the nodes get the chain in NodeConfig. --yes answers the
   # question, which would read the end of the script on standard input and say no.
   vm_put panel "$REL/root-2.json" "$RD/root-2.json"
-  vms panel "$RD" <<'EOF2'
-/var/tmp/vmlab/ctrlz-host root install --yes "$1/root-2.json"
+  { declare -f typed_run; cat <<'EOF2'; } | vms panel "$RD"
+typed_run /var/tmp/vmlab/ctrlz-host root install --yes "$1/root-2.json"
 EOF2
   local end=$(( $(now) + 900 ))
   an1=0; an2=0
@@ -634,16 +897,35 @@ EOF2
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$imported" "$accepted" "$fetched" "$rc" "$rolled" "$(unbound_version)"
 }
 
+# unbound_procs PHASE: the Unbound package of node1 and the processes of both resolvers, so that "upgraded" and "put back" are
+# read on the machine and not only from the number the panel shows.
+unbound_procs() {
+  vms node1 "$1" <<'EOF' | out_append upgrade/unbound-procs.tsv
+v=$(dpkg-query -W -f='${Version}' unbound 2>/dev/null) || v=none
+for u in ctrlz-unbound ctrlz-unbound-free; do
+  pid=$(systemctl show -p MainPID --value "$u.service" 2>/dev/null) || pid=0
+  exe=none
+  if [ "${pid:-0}" -gt 0 ] && t=$(readlink "/proc/$pid/exe"); then
+    case $t in *' (deleted)') exe=deleted ;; *) exe=ok ;; esac
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$u" "$v" "${pid:-0}" "$exe"
+done
+EOF
+}
+
 step_upgrade_unbound() {
   local v0 v1 r answers
   put_client_tools
   : >"$OUT/unbound.tsv"
+  unbound_procs before
   v0=$(unbound_version)
   r=$(fetch_unbound "$REL/bundles/unbound-new.ctrlz" "$v0")
+  unbound_procs upgrade
   v1=$(cut -f6 <<<"$r"); answers=$(node_answers)
   printf 'upgrade\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(cut -f4 <<<"$r")" "$v0" "$v1" "$answers" "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")" "$(cut -f5 <<<"$r")" | out_append unbound.tsv
   # A package that does not start: the node must put the older packages back, and still answer.
   r=$(fetch_unbound "$REL/bundles/unbound-bad.ctrlz" "$v1")
+  unbound_procs rollback
   printf 'rollback\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(cut -f4 <<<"$r")" "$v1" "$(cut -f6 <<<"$r")" "$(node_answers)" "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")" "$(cut -f5 <<<"$r")" | out_append unbound.tsv
 }
 
@@ -746,6 +1028,190 @@ record_alerts() {
   api_ok GET /alerts | jq -r '[.items[]? | select(.resolved_at == null)] | group_by(.kind)[] | "\(.[0].kind)\t\(length)"' | out_put alerts.tsv
 }
 
+# ---- the panel upgrade (T-354) -----------------------------------------------------------------------------------------------
+# panel-next.ctrlz is a second lab release (lab-release.sh): the next release name, the same images, and a node bundle no node runs
+# yet. node1, the global primary and so the last node raised, is told it failed that version before, so it refuses it: the upgrade
+# must stop with node2 raised and the panel as it was. With the mark gone the same file goes through, and the rollback takes the
+# panel back one release while the nodes stay on the new bundle. All along, the pair answers.
+
+# upgrade_backup: the preflight of an upgrade wants a repository, a wal line under ten minutes old and a base (p7-admin-ops 10.9).
+# The keys are made on the client, which is the lab's offline machine; only the public recipients reach the panel. Nothing here
+# decrypts, so the identities are deleted as soon as they are made (internal/lint holds this line word for word).
+upgrade_backup() {
+  put_tools client
+  vm client "rm -rf $RD/bk && $RD/ctrlz-host backup keygen --out-dir $RD/bk >/dev/null && rm -f $RD/bk/identity-*.txt"
+  vm_get client "$RD/bk/recipients.txt" "$WORK/recipients.txt"
+  vm_put panel "$WORK/recipients.txt" "$RD/recipients.txt"
+  { declare -f typed_run; cat <<'EOF'; } | vms panel "$RD"
+set -e
+# `backup init` makes the account of the off-site pull itself (9.5), so every exit but 0 is a failure, though no machine pulls here.
+typed_run /usr/local/sbin/ctrlz backup init --recipients "$1/recipients.txt" >/dev/null
+sleep 70 # archive_timeout is 60 s: a segment is closed and waits for the run
+# `base` takes the host lock, and so does a `wal` that owes a base, while the first base of the minute timer may be running.
+typed_run /usr/local/sbin/ctrlz backup run wal
+typed_run /usr/local/sbin/ctrlz backup run base
+typed_run /usr/local/sbin/ctrlz backup run wal
+EOF
+}
+
+# upgrade_row CASE RC: the release the panel runs, the bundle each node runs, and whether the panel answers.
+upgrade_row() {
+  local release n r versions=""
+  release=$(vms panel <<'EOF'
+basename "$(readlink /opt/ctrlz/current)"
+EOF
+)
+  for n in node1 node2; do
+    r=$(vms "$n" <<'EOF'
+cat /etc/ctrlz/versions/node.running
+EOF
+) || r=none
+    versions="$versions$r	"
+  done
+  printf '%s\t%s\t%s\t%s%s\n' "$1" "$2" "$release" "$versions" "$(panel_healthy)" | out_append upgrade/panel.tsv
+}
+
+# upgrade_probes: both nodes asked every two seconds, until the stop file appears.
+upgrade_probes() {
+  local a b
+  while [ ! -e "$WORK/probe.stop" ]; do
+    a=$(probe_one plain "${DNS_IP[node1]}" | cut -f2)
+    b=$(probe_one plain "${DNS_IP[node2]}" | cut -f2)
+    printf '%s\t%s\t%s\n' "$(now)" "$a" "$b" | out_append upgrade/probes.tsv
+    sleep 2
+  done
+}
+
+# upgrade_run ARGS...: the host tool on the panel; prints its exit code and keeps its output in the log directory.
+upgrade_run() {
+  local rc=0
+  { declare -f typed_run; cat <<'EOF'; } | vms panel "$@" >"$WORK/upgrade-panel.out" 2>&1 || rc=$?
+typed_run /usr/local/sbin/ctrlz "$@"
+EOF
+  tail -n 60 "$WORK/upgrade-panel.out" | out_put "upgrade/panel-$1-$rc.txt"
+  echo "$rc"
+}
+
+step_panel_upgrade() {
+  local nv rc prober
+  nv=$(cat "$REL/NODE.next")
+  printf 'release\t%s\nnext\t%s\nnode\t%s\n' "$(cat "$REL/VERSION")" "$(cat "$REL/VERSION.next")" "$nv" | out_put upgrade/releases.tsv
+  : >"$OUT/upgrade/panel.tsv"; : >"$OUT/upgrade/probes.tsv"
+  put_client_tools
+  upgrade_backup
+  vm_put panel "$REL/panel-next.ctrlz" "$RD/panel-next.ctrlz"
+  rm -f "$WORK/probe.stop"
+  trap 'touch "$WORK/probe.stop"' EXIT
+  upgrade_probes &
+  prober=$!
+  upgrade_row before -
+
+  vms node1 "$nv" <<'EOF'
+f=/etc/ctrlz/versions/node.failed
+[ ! -e "$f" ] || cp -p "$f" "$f.vmlab"
+echo "$1" >>"$f"
+chmod 0644 "$f"
+EOF
+  rc=$(upgrade_run upgrade "$RD/panel-next.ctrlz" --yes)
+  upgrade_row fail "$rc"
+  vms node1 <<'EOF'
+f=/etc/ctrlz/versions/node.failed
+if [ -e "$f.vmlab" ]; then mv "$f.vmlab" "$f"; else rm -f "$f"; fi
+EOF
+  { declare -f typed_run; cat <<'EOF'; } | vms panel
+typed_run /usr/local/sbin/ctrlz backup run wal
+EOF
+  rc=$(upgrade_run upgrade "$RD/panel-next.ctrlz" --yes)
+  upgrade_row go "$rc"
+  rc=$(upgrade_run rollback --yes)
+  upgrade_row rollback "$rc"
+  touch "$WORK/probe.stop"
+  wait "$prober"
+  admin_relogin
+}
+
+# ---- a renewed certificate ----------------------------------------------------------------------------------------------------
+# The daily unit must bring a renewed certificate of the panel host to Caddy on a release install (5.6). Only a real Docker says
+# what becomes of the script's calls while Caddy runs, so the lab applies the hosts by hand once (which starts the api and admin
+# again with its CA), uploads a certificate of a CA of its own as a renewal would bring one, starts the unit, and asks 443 for the
+# serial it serves. It comes after the L13 step: this step replaces the release.yml of the panel and starts its services again.
+#
+# lab_roots_yml: release.yml on standard input, with the lab's CA file given to the two services that judge an uploaded
+# certificate. Their lab build adds the file's roots to the embedded ones (internal/certcheck/lab.go); a release build does not.
+lab_roots_yml() {
+  awk '
+    { print }
+    /^  [a-z0-9-]+:$/ { svc = substr($1, 1, length($1) - 1) }
+    /^      CTRLZ_VERSION:/ && (svc == "admin" || svc == "domain-apply") {
+      print "      CTRLZ_LAB_ROOTS_FILE: /lab-roots.pem"
+      print "    volumes:"
+      print "      - /etc/ctrlz/lab-roots.pem:/lab-roots.pem:ro"
+    }'
+}
+
+cert_serial() { openssl x509 -noout -serial | cut -d= -f2; }
+served_serial() { openssl s_client -connect "${IP4[panel]}:443" -servername "$PANEL_HOST" </dev/null 2>/dev/null | cert_serial; }
+cert_pending() { api_ok GET /settings/domain | jq -r .apply_pending; }
+
+# lab_certificate DIR: a CA (ca.pem) and a leaf of the panel host under it (leaf.pem, leaf.key), with the claim host's name too.
+lab_certificate() {
+  local d=$1
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 60 -subj '/CN=vmlab CA' -keyout "$d/ca.key" -out "$d/ca.pem"
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$PANEL_HOST" -keyout "$d/leaf.key" -out "$d/leaf.csr"
+  cat >"$d/ext" <<EXT
+subjectAltName=DNS:$PANEL_HOST,DNS:$CLAIM_HOST
+extendedKeyUsage=serverAuth
+basicConstraints=CA:FALSE
+EXT
+  openssl x509 -req -in "$d/leaf.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 30 -extfile "$d/ext" -out "$d/leaf.pem"
+}
+
+step_cert_renew() {
+  local d full unit before want got after tok line end
+  d="$WORK/cert"
+  full=0
+  unit=0
+  admin_relogin
+  rm -rf "$d"; mkdir -p "$d"
+  lab_certificate "$d"
+  for line in $(grep -v '^-' "$d/leaf.key"); do secret_add "$line"; done # base64: no space or glob in a line
+
+  vm_put panel "$d/ca.pem" "$RD/lab-roots.pem"
+  { declare -f lab_roots_yml; cat <<'EOF'; } | vms panel "$RD" >&2
+set -e
+install -m 0644 "$1/lab-roots.pem" /etc/ctrlz/lab-roots.pem
+y=$(readlink -f /opt/ctrlz/current)/deploy/compose/release.yml
+lab_roots_yml <"$y" >"$y.vmlab"
+mv "$y.vmlab" "$y"
+EOF
+
+  # The hosts by hand, which also starts the api and admin again with the CA.
+  vms panel <<'EOF' >&2 || full=$?
+sh /opt/ctrlz/current/scripts/domain-apply.sh --lock-wait=600 # a host command still running is waited for
+EOF
+  end=$(( $(now) + 180 ))
+  until [ "$(panel_healthy)" = 1 ] || [ "$(now)" -ge "$end" ]; do sleep 3; done
+
+  admin_relogin
+  tok=$(admin_stepup POST /certificates)
+  API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
+  api_ok POST /certificates "$(jq -cn --rawfile c "$d/leaf.pem" --rawfile k "$d/leaf.key" '{kind:"panel",chain_pem:$c,key_pem:$k}')" >/dev/null
+  API_EXTRA=()
+  before=$(cert_pending)
+
+  vms panel <<'EOF' >&2 || unit=$?
+rc=0
+systemctl start ctrlz-cert-apply.service || rc=$?
+journalctl -u ctrlz-cert-apply.service --no-pager -o cat | tail -n 30
+exit $rc
+EOF
+  want=$(cert_serial <"$d/leaf.pem")
+  got=$(served_serial) || got=none
+  after=$(cert_pending)
+  printf 'ctrlz-cert-apply\t%s\t%s\t%s\t%s\t%s\t%s\n' "$full" "$before" "$unit" "$want" "$got" "$after" | out_put install/cert-renew.tsv
+  rm -rf "$d"
+}
+
 # ---- a stopped reset ---------------------------------------------------------------------------------------------------------------
 # p7-admin-ops 10.10.8 (AVS3-1): a `kill -TERM` of a running `ctrlz admin reset-password` from another process leaves no one-off admin
 # container, no password file and no run directory. It runs after the soak because a reset that reached its commit ends the lab admin's
@@ -755,6 +1221,9 @@ step_admin_term() {
   vms panel "$ADMIN_USER" <<'EOF' | out_put admin-term.tsv
 ids() { docker ps "$@" --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True; }
 mark=$(mktemp)
+# The reset takes the host lock, which a backup timer may hold by now, and a reset that ends 31 starts no one-off. It runs in
+# the background to be stopped, so it cannot be typed again: the lock is waited for first.
+flock -w 600 /run/ctrlz-host.lock true >&2
 /usr/local/sbin/ctrlz admin reset-password --user "$1" >&2 &
 pid=$!
 seen=0

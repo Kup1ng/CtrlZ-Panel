@@ -133,6 +133,11 @@ Users and admins created after the point are lost, and nodes enrolled after it a
 - An account whose phone number differs stays suspended until you know which number is the owner's. See `restore phone` below. Then an admin activates the account.
 - If the root does not name a restored `policy` or `catalog` key, the run says so. Make a new root as [The offline root](/docs/tech/root-ceremony) says.
 - The old data volume is kept for seven days, then removed by the nightly backup run. `restore cleanup` removes it at once.
+- On a new server the web server shows a certificate of its own until the hourly certificate run, which can take a little over an hour, and a browser that used the panel before refuses it. Once the panel and admin names point at this server, serve the issued or uploaded certificate at once:
+
+```
+sudo sh /opt/ctrlz/current/scripts/domain-apply.sh --certs-only
+```
 
 ## If it stops \{#stop\}
 
@@ -157,14 +162,16 @@ sudo ctrlz restore phone TENANT
 This brings back rows of one account from a point in time, without touching anything else.
 
 ```
-sudo ctrlz restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON] [--identity FILE|-] [--verify-key FILE]
+sudo ctrlz restore tenant --tenant UUID --to TIME [--only profile:ID|rules:PROFILE|endpoint:ID]... [--dry-run] [--undo-erasure REASON] [--accept-no-sign-in] [--identity FILE|-] [--verify-key FILE]
 ```
 
 - It restores the backup in a scratch database with no network, and copies into the live database only the rows that are missing there. It never changes or deletes a live row.
 - An account that still exists needs `--only`: `profile:ID` brings back a profile and its children, `rules:PROFILE` the missing folders and rules of a live profile, `endpoint:ID` an Endpoint and its children.
 - An Endpoint that comes back is disabled and gets a new identity, so no leaked identity returns. Its owner turns it on and sets the devices up again.
-- Never copied: sessions, tokens, passkeys, recovery codes and the like. A user who is missing comes back without a password, and signs in again with a code.
+- Never copied: sessions, tokens, passkeys, recovery codes and the like. A user who is missing comes back without a password or authenticator, and signs in again with an SMS code.
+- So a deleted account brought back needs an SMS gateway. With none, its users cannot sign in until you set one up, and after `--undo-erasure` an admin cannot reset anything for them either. The dry run says so, and the real run stops unless you add `--accept-no-sign-in`, which brings the data back all the same.
 - `--dry-run` reports what would be copied and changes nothing. `--undo-erasure REASON` is for a person who asked for an erased account back.
+- A deleted account needs no restore for its first 7 days: an admin takes the deletion back on the account's page. The data is erased only after that. That way keeps a suspension and the holds. `--undo-erasure` on an account still inside those days does the same from the server: a suspended account comes back suspended, and the holds come back with it. An account that was already erased comes back the same way, whatever point `--to` names, as long as the server still has the record of its erasure. Activate it on the account's page if that is no longer wanted.
 
 ## Rehearse a restore \{#rehearse\}
 

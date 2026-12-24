@@ -189,7 +189,7 @@ func TestReplaceKeepsALiveSigningKeyThatTheRootGrants(t *testing.T) {
 	wf(t, filepath.Join(r.cfg.Dir, "policy_key"), string(liveKey), 0o644)
 	wf(t, filepath.Join(r.cfg.Dir, "pg_super"), "live", 0o644)
 	grantRoot(t, r.cfg.Trust, signv1.Role_ROLE_POLICY, livePub)
-	set := &SecretsSet{Entries: map[string][]byte{"secrets/policy_key": bytes.Clone(oldKey), "secrets/pg_super": []byte("from-object")}}
+	set := &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/policy_key": bytes.Clone(oldKey), "secrets/pg_super": []byte("from-object")})}
 	r.setOpen(set, 9)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{Flags: []string{"secrets"}}, SecretsReplace); err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestReplacePlacesTheObjectsSigningKeyWhenTheRootGrantsIt(t *testing.T) {
 	objPub, objKey := signingKey(t)
 	wf(t, filepath.Join(r.cfg.Dir, "policy_key"), string(liveKey), 0o644)
 	grantRoot(t, r.cfg.Trust, signv1.Role_ROLE_POLICY, objPub)
-	r.setOpen(&SecretsSet{Entries: map[string][]byte{"secrets/policy_key": bytes.Clone(objKey)}}, 9)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/policy_key": bytes.Clone(objKey)})}, 9)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{Flags: []string{"secrets"}}, SecretsReplace); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestSecretsDryRunFindsTheRefusalsOfStep4InStep1(t *testing.T) {
 	other := strings.Replace(keyText("sms_cred", 1), keyLineText(1), "1 "+strings.Repeat("A", 43), 1)
 	wf(t, filepath.Join(r.cfg.Dir, "kek_sms_cred"), other, 0o644)
 	r.cfg.Open = func(context.Context) (*SecretsSet, catalog.Line, error) {
-		return &SecretsSet{Entries: map[string][]byte{"secrets/kek_sms_cred": []byte(keyText("sms_cred", 1, 2)), "compose.env": []byte("CTRLZ_FOO=1\n")}}, catalog.Line{N: 9, Kind: catalog.KindSecrets}, nil
+		return &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/kek_sms_cred": []byte(keyText("sms_cred", 1, 2)), "compose.env": []byte("CTRLZ_FOO=1\n")})}, catalog.Line{N: 9, Kind: catalog.KindSecrets}, nil
 	}
 	r.h.Secrets = r.cfg
 	problems, err := r.h.SecretsDryRun(context.Background(), SecretsReplace)

@@ -22,6 +22,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
@@ -130,7 +131,7 @@ func startCHLab(t *testing.T) *chLab {
 	t.Cleanup(func() { _ = deploy.Docker(context.Background(), "rm", "-f", name).Run() })
 	// database/sql is imported only by the store and the migration runner (TestPgxOnlyWhereItBelongs), so the type of the migrator's
 	// handle is never named here.
-	mig := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: lab.pw["migrator"]})
+	mig := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: secret.New(lab.pw["migrator"])})
 	t.Cleanup(func() { _ = mig.Close() })
 	testwait.UntilEvery(t, 3*time.Minute, time.Second, "ClickHouse to answer", func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

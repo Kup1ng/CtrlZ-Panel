@@ -837,7 +837,8 @@ for (const {lang, dir} of LANGS) {
         await dialog.locator('input[name="phone"]').fill("09121234567");
         await dialog.getByRole("button", {name: A("sms.test.submit")}).click();
         await expect(page.getByTestId("test-state")).toContainText(A("sms.test.sent", {provider: "sms.ir"}), {timeout: 15_000});
-        expect(bodies(mock, "POST", "/sms/gateways/sms_ir/test")).toEqual([{phone: "09121234567", template: "otp", locale: lang}]);
+        // No language: every message is sent in Persian, and there is none to choose.
+        expect(bodies(mock, "POST", "/sms/gateways/sms_ir/test")).toEqual([{phone: "09121234567", template: "otp"}]);
       });
 
       test("test send that fails shows the closed error code", async ({page, context, baseURL}) => {
@@ -1090,7 +1091,7 @@ for (const {lang, dir} of LANGS) {
         await expect(card.getByText(A("sms.templates.bodyInvalid"))).toHaveCount(0);
       });
 
-      test("test send of a notice template takes no value: the phone, the template and the language are all it sends", async ({page, context, baseURL}) => {
+      test("test send of a notice template takes no value: the phone and the template are all it sends", async ({page, context, baseURL}) => {
         const mock = await openAdmin(context, baseURL, {
           handlers: {
             ...base,
@@ -1105,7 +1106,7 @@ for (const {lang, dir} of LANGS) {
         await dialog.locator('input[name="phone"]').fill("09121234567");
         await dialog.getByRole("button", {name: A("sms.test.submit")}).click();
         await expect(page.getByTestId("test-state")).toContainText(A("sms.test.sent", {provider: "sms.ir"}), {timeout: 15_000});
-        expect(bodies(mock, "POST", "/sms/gateways/sms_ir/test")).toEqual([{phone: "09121234567", template: "notice_passkey", locale: lang}]);
+        expect(bodies(mock, "POST", "/sms/gateways/sms_ir/test")).toEqual([{phone: "09121234567", template: "notice_passkey"}]);
       });
 
       test("templates: an sms.ir template id is 1 to 2147483647, and 0 is refused for every gateway (wp10-r17-1)", async ({page, context, baseURL}) => {

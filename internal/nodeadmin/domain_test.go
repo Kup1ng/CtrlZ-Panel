@@ -83,6 +83,43 @@ func TestCheckDomain(t *testing.T) {
 
 // T-345: the admin gate agrees with the hub on the exact instant. The hub lists the old zone while now is before transition_until, so the window
 // has ended at the instant itself, and a change of zone is allowed there; one nanosecond earlier it is still refused. Mutation it fails on:
+// The claim host (verify. and the panel host without a leading "panel" label) may not be the admin host, and it must fit a Caddy file
+// name: the install and domain-apply refuse both, so the settings do not take them (J46-trust1-2). The hosts in force are judged, so
+// changing only the panel host or only the admin host is caught.
+//
+// Mutations: the requested pair alone judged; the panel host kept whole when it starts with "panel."; the length of the panel host
+// judged instead of the claim host's.
+func TestCheckDomainRefusesTheClaimHostAsTheAdminHost(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	const zone = "dns.example.ir"
+	served := nodeadmin.DomainState{DNSZone: zone, ServedPanel: "panel.example.ir", ServedAdmin: "admin.example.ir"}
+	// A panel host of 249 characters is served, and its claim host, which is 7 longer, is not.
+	long := strings.Repeat("a."+strings.Repeat("b", 60)+".", 3) + strings.Repeat("c", 57) + ".ir"
+	if len(long) != nodeadmin.MaxServedHost {
+		t.Fatalf("the long host has %d characters", len(long))
+	}
+	for _, tc := range []struct {
+		name  string
+		in    nodeadmin.DomainInput
+		cur   nodeadmin.DomainState
+		field string
+	}{
+		{"both requested", nodeadmin.DomainInput{PanelHost: "panel.example.ir", AdminHost: "verify.example.ir"}, served, "admin_host"},
+		{"the admin host alone", nodeadmin.DomainInput{AdminHost: "verify.example.ir"}, served, "admin_host"},
+		{"the panel host alone", nodeadmin.DomainInput{PanelHost: "panel.other.ir"},
+			nodeadmin.DomainState{DNSZone: zone, ServedPanel: "panel.example.ir", ServedAdmin: "verify.other.ir"}, "admin_host"},
+		{"a panel host with no panel label", nodeadmin.DomainInput{PanelHost: "example.ir", AdminHost: "verify.example.ir"}, served, "admin_host"},
+		{"a claim host too long", nodeadmin.DomainInput{PanelHost: long}, served, "panel_host"},
+		{"another admin host", nodeadmin.DomainInput{PanelHost: "panel.example.ir", AdminHost: "verify.admin.example.ir"}, served, ""},
+		{"no panel host known", nodeadmin.DomainInput{AdminHost: "verify.example.ir"}, nodeadmin.DomainState{DNSZone: zone}, ""},
+	} {
+		tc.in.DNSZone = zone
+		if f := nodeadmin.FailedDomainField(tc.in, tc.cur, now); f != tc.field {
+			t.Errorf("%s: field %q, want %q", tc.name, f, tc.field)
+		}
+	}
+}
+
 // transitionRuns changed from now.Before(until) to !now.After(until), which the plus and minus 24 h cases of TestCheckDomain do not see.
 func TestCheckDomainTransitionBoundary(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)

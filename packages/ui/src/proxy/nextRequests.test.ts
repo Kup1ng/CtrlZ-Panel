@@ -75,12 +75,14 @@ describe("requests that Next would answer with a thrown error and a stack trace 
 describe("the .rsc redirect of next.config.ts (gate-r7-2)", () => {
   const RULE = '{source: "/:path(.+)\\\\.rsc", destination: "/:path", permanent: false}';
   for (const app of ["panel", "admin"]) {
-    it(`is in ${app}, temporary, and the only redirect`, () => {
+    it(`is in ${app}, temporary, and the first redirect`, () => {
       const config = readFileSync(fileURLToPath(new URL(`../../../../apps/${app}/next.config.ts`, import.meta.url)), "utf8");
       expect(config).toContain(RULE);
-      // The share page's `headers()` has its own `source`; only the redirects are counted here.
+      // The share page's `headers()` has its own `source`; only the redirects are counted here. The panel's other two are the bare addresses of
+      // an Endpoint and a profile (nextConfig.test.ts), which no name with a dot matches.
       const redirects = /async redirects\(\) \{[\s\S]*?\n {2}\},/.exec(config)?.[0] ?? "";
-      expect(redirects.match(/source:/g)).toHaveLength(1);
+      expect(redirects.match(/source:/g)).toHaveLength(app === "panel" ? 3 : 1);
+      expect(redirects.indexOf(RULE)).toBe(redirects.indexOf("{source:"));
     });
   }
 

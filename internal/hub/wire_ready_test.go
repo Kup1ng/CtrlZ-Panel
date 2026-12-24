@@ -25,6 +25,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtel"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
@@ -73,6 +74,10 @@ func (s *gapStore) HubGapsAdd(_ context.Context, node uuid.UUID, _ []time.Time) 
 	return nil
 }
 
+// No row is stored here, so no day is ever cut.
+func (s *gapStore) HubLogCutsAdd(context.Context, []store.HubLogCut) error { return nil }
+func (s *gapStore) HubLogCutsSweep(context.Context, int) (int, error)      { return 0, nil }
+
 func (s *gapStore) marked() []uuid.UUID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -111,10 +116,10 @@ func TestTheDefaultWiringHoldsUploadsBackUntilTheLogIsThere(t *testing.T) {
 		d.Stores.Stream, d.Stores.Transfer, d.Stores.Lease = fdb, fdb, fdb
 		d.Stores.View, d.Stores.Eval = fdb, fail
 		d.Stores.Tel, d.Stores.Ingest = quietTel{}, ing
-		d.PolicyKeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		d.PolicyKeyPEM = secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 		d.ArtifactsDir = t.TempDir()
 		d.Ingest = &hub.IngestDeps{
-			Dir: t.TempDir(), SpoolKeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: spoolDER}), Sink: readySink{},
+			Dir: t.TempDir(), SpoolKeyPEM: secret.NewBytes(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: spoolDER})), Sink: readySink{},
 		}
 	})
 	nodes := []*enrolled{h.enrol(), h.enrol()}

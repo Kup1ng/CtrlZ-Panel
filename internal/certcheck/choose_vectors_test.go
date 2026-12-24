@@ -82,3 +82,66 @@ func TestChooseAnUnrevokedShortRowBeatsARevokedLongOne(t *testing.T) {
 		t.Fatal("a row that is being revoked must give way to any other valid row, however short")
 	}
 }
+
+// The owner's choice (p6-ops 5.11 item 3): the marked row wins over every other, whichever ends later, so no renewal replaces
+// it. Catches: the mark ignored, or honoured only while the marked row ends last.
+func TestChooseTheOwnersRowOverALaterAndAShorterOne(t *testing.T) {
+	c := newCA(t)
+	scope := certcheck.Scope{Host: "panel.example.ir"}
+	o := certcheck.Options{Roots: c.pool}
+	rows := chooseRows(t, c, "panel.example.ir", 90*24*time.Hour, 30*24*time.Hour, 10*24*time.Hour)
+	for n := range rows {
+		marked := append([]certcheck.Row(nil), rows...)
+		marked[n].Preferred = true
+		got, _, ok := certcheck.Choose(marked, certcheck.Panel, scope, now, o)
+		if !ok || got.ID != rows[n].ID {
+			t.Errorf("the mark on row %d: got %v ok %v", n, got.ID, ok)
+		}
+	}
+}
+
+// The choice gives way only in the last ChoiceEnds, and only to a row that ends later. Catches: a host left on a chosen
+// certificate until it has expired, the takeover coming early, and a shorter row taking over near the end.
+func TestChooseTheOwnersRowGivesWayNearItsEnd(t *testing.T) {
+	c := newCA(t)
+	scope := certcheck.Scope{Host: "panel.example.ir"}
+	o := certcheck.Options{Roots: c.pool}
+	rows := chooseRows(t, c, "panel.example.ir", 90*24*time.Hour, 10*24*time.Hour, 5*24*time.Hour)
+	rows[1].Preferred = true
+	end := now.Add(10 * 24 * time.Hour)
+	for _, v := range []struct {
+		at   time.Time
+		want uuid.UUID
+	}{{end.Add(-certcheck.ChoiceEnds - time.Minute), rows[1].ID}, {end.Add(-certcheck.ChoiceEnds), rows[0].ID}} {
+		if got, _, ok := certcheck.Choose(rows, certcheck.Panel, scope, v.at, o); !ok || got.ID != v.want {
+			t.Errorf("at %v: got %v ok %v, want %v", v.at, got.ID, ok, v.want)
+		}
+	}
+	// With nothing that ends later the choice holds to its end.
+	alone := []certcheck.Row{rows[1], rows[2]}
+	alone[1].Preferred = false
+	if got, _, ok := certcheck.Choose(alone, certcheck.Panel, scope, end.Add(-time.Hour), o); !ok || got.ID != rows[1].ID {
+		t.Errorf("no later row: got %v ok %v", got.ID, ok)
+	}
+}
+
+// A mark on a row that does not pass is ignored: a revoked, a retired or another host's row never leaves the host without the
+// certificate that does pass. Catches: the mark taken before the checks.
+func TestChooseIgnoresAMarkOnARowThatDoesNotPass(t *testing.T) {
+	c := newCA(t)
+	scope := certcheck.Scope{Host: "panel.example.ir"}
+	o := certcheck.Options{Roots: c.pool}
+	good := chooseRows(t, c, "panel.example.ir", 60*24*time.Hour)[0]
+	long := chooseRows(t, c, "panel.example.ir", 80*24*time.Hour)[0]
+	revoked, retired := long, long
+	revoked.Revoked = true
+	retired.State = "retired"
+	for name, marked := range map[string]certcheck.Row{
+		"revoked": revoked, "retired": retired, "another host": chooseRows(t, c, "other.example.ir", 80*24*time.Hour)[0],
+	} {
+		marked.Preferred = true
+		if got, _, ok := certcheck.Choose([]certcheck.Row{marked, good}, certcheck.Panel, scope, now, o); !ok || got.ID != good.ID {
+			t.Errorf("%s: got %v ok %v, want the row that passes", name, got.ID, ok)
+		}
+	}
+}

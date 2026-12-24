@@ -524,6 +524,7 @@ var netCutAllowed = map[string]string{
 	"internal/hostfw/build.go#Build":                        "sorts the addresses of node and enrolment rows into the sets of the node file (nodes of ours and the hosts that enrol, the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client); it keys no bucket and keeps nothing",
 	"internal/hostfw/build.go#PanelSource":                  "asks shared/netclass whether the address a node enrolled from is public or embeds an IPv4 one, and compares it with the addresses of nodes (nodes.panel_source_ip, p6-ops 9.5); a node is the operator's own host, never a client; it keys no bucket and keeps nothing",
 	"internal/hostfw/hostfw.go#addrs":                       "reads the addresses of one set of the node file into values and judges each one (unicast, public where the set must be); they are nodes of ours, the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+	"internal/hostops/adoptgate.go#gateAddrSets":            "writes the elements of the gate's two sets (the addresses the hub probes, for the hub and for the roles); the addresses of nodes, the operator's own hosts, never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/facts.go#ComposeSubnets":              "reads the subnets the Compose networks use from the release's file to look for a clash on the host; prefixes of ours, the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/facts.go#UsedSubnets":                 "reads the prefixes of the interfaces of this host to look for a clash with the Compose subnets; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/firewall.go#(applyRun).run":           "writes the pinned resolvers of the host file as the lines of the input hash; the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
@@ -547,6 +548,16 @@ var netCutAllowed = map[string]string{
 	"internal/hostops/install.go#(installRun).applyNetplan": "writes the netplan override that RenderNetplan made from the host file, and its marker, the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/install.go#(installRun).hostFile":     "writes the host file that FormatHostFile made from the live host at install, the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
 	"internal/hostops/netstate.go#ParseIPRoute":             "reads the routes of `ip -j route` of this host through parseDst, the operator's own hosts (the nodes, the resolvers the operator pinned, this host's interfaces), never a client; it keys no bucket and keeps nothing",
+
+	// The traffic tool of the VM lab's end-to-end case (SC 8a.11 L13, internal/vmlab/l13tool): a `package main` that nothing can import and no
+	// release holds. Every address it handles is a test address of the lab's own network, typed on its command line by the lab's step.
+	"internal/vmlab/l13tool/load.go#(rows).add":            "writes the lab's test source of one query into the result row the step's judge reads; the lab's own address, never a client; it keys no bucket",
+	"internal/vmlab/l13tool/load.go#newUDPClient":          "binds a socket to one of the lab's test source addresses; keys no bucket",
+	"internal/vmlab/l13tool/load.go#overTCP":               "dials from one of the lab's test source addresses, so the node under test sees that machine of the lab; keys no bucket",
+	"internal/vmlab/l13tool/main.go#addrList":              "expands a range of the lab's test addresses from the command line, the last byte counted up; it names single hosts to send from and keys no bucket",
+	"internal/vmlab/l13tool/packet.go#pseudoHeader":        "puts the four bytes of both addresses into the checksum pseudo-header of a packet the lab builds; keys no bucket and keeps nothing",
+	"internal/vmlab/l13tool/packet.go#ipv4Packet":          "writes both addresses into the IPv4 header of a packet the lab builds, one that claims another lab machine's address; keys no bucket and keeps nothing",
+	"internal/vmlab/l13tool/raw_linux.go#(rawSocket).send": "hands the destination, a lab machine, to the raw socket of the lab's host; keys no bucket and keeps nothing",
 }
 
 type netCutResult struct {

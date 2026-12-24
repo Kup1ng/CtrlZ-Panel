@@ -8,6 +8,11 @@
 -- point holds, what opened something does not come back. The replay's rule for each fact is given as normal / closing-only.
 -- D148: a claim never ends in pending_proof or grace (migration 0107): the replay makes it `released`, and the tenant proves the
 -- address again by pressing the Endpoint's link.
+--
+-- A restore under --release runs that release's own `migrate`, so this text, which is the newest tool's, meets a schema that may be older than
+-- it (9.7: the columns that the schema has, and the run prints what it left out). A table or a column newer than migration 0178, before which
+-- no release was in use (10.5), is asked for first and named only inside EXECUTE: PostgreSQL resolves the names of a plain statement before it
+-- reads a condition, so a guard in a WHERE protects nothing and the whole transaction would fail (internal/lint holds the rule).
 
 CREATE FUNCTION pg_temp.flag(k text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT coalesce((SELECT v = '1' FROM pg_temp.p WHERE k = $1), false) $$;
 -- A JSON array of CIDR texts as a cidr[]. The facts keep a list column as a JSON array, and casting its text ('["a"]') to an array type is
@@ -29,6 +34,11 @@ CREATE FUNCTION pg_temp.rand_resolver() RETURNS text LANGUAGE sql AS $$
       || (SELECT string_agg(substr('abcdefghijklmnopqrstuvwxyz234567', 1 + (get_byte(u, i) & 31), 1), '') FROM (SELECT uuid_send(gen_random_uuid()) u) s, generate_series(0, 12) i)
 $$;
 CREATE FUNCTION pg_temp.rand_hash() RETURNS bytea LANGUAGE sql AS $$ SELECT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())) $$;
+
+-- The members of object A whose names object B has too. The facts are rows of the newest schema and the restored table may be that of an older
+-- release, so a row is compared with its fact over the columns that both have: a column that only one side knows is no difference, and counted
+-- as one it would show every row as changed and hide the row that was.
+CREATE FUNCTION pg_temp.shared(a jsonb, b jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$ SELECT jsonb_object_agg(key, value) FROM jsonb_each(a) WHERE b ? key $$;
 
 -- put(): the rows of fact FACT go into ctrlz.TBL, written as the facts have them, for the columns that both the facts row and the table
 -- have (a column the restored schema added keeps its default; one it dropped is ignored). On a conflict of KEYS the row is updated when
@@ -81,13 +91,111 @@ SELECT setval(pg_get_serial_sequence('ctrlz.audit_log', 'id'), (SELECT max(id) F
 SELECT pg_temp.note('account_erasures', pg_temp.put('account_erasures', 'account_erasures', ARRAY['id'], true,
   $w$EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = (x.r->>'tenant_id')::uuid)$w$));
 
+-- The rows that name an account whose erasure finished, or its people, and hang on no foreign key, so the DELETE below does not reach them: what
+-- worker_purge_tenant_traces and the announcement step of the purge deleted in the newest database, and what the restored one still holds. They
+-- are picked first, while the account's users and notifications are there to say which rows are its. Tickets are not among them: section 14
+-- deletes every one.
+CREATE TEMP TABLE erased ON COMMIT DROP AS
+  SELECT e.tid FROM pg_temp.newest_erasure e WHERE e.undone_at IS NULL AND e.purged_at IS NOT NULL;
+-- The account's numbers: those its users hold (since is NULL) and the one it registered with (since is when the account was made). As in the
+-- function, an invitation to a number the account gave up goes only when it opens nothing or was made before the account, because an open link
+-- made later may be a new invitation of that number, to whoever has it now.
+CREATE TEMP TABLE erased_numbers ON COMMIT DROP AS
+  SELECT u.phone_e164 AS phone, NULL::timestamptz AS since FROM ctrlz.users u WHERE u.tenant_id IN (SELECT tid FROM pg_temp.erased)
+  UNION ALL
+  SELECT i.phone_e164, t.created_at FROM ctrlz.invites i JOIN ctrlz.tenants t ON t.id = i.accepted_tenant_id WHERE t.id IN (SELECT tid FROM pg_temp.erased);
+-- "Opens nothing" is asked of the facts too: section 5 has not yet marked a link that was used or revoked after the point.
+WITH inv AS (
+  DELETE FROM ctrlz.invites s
+   WHERE s.accepted_tenant_id IN (SELECT tid FROM pg_temp.erased)
+      OR (s.accepted_tenant_id IS NULL AND EXISTS (SELECT 1 FROM pg_temp.erased_numbers n WHERE n.phone = s.phone_e164
+            AND (n.since IS NULL OR s.used_at IS NOT NULL OR s.revoked_at IS NOT NULL OR s.expires_at <= now() OR s.created_at <= n.since
+                 OR EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'invites' AND (x.r->>'id')::uuid = s.id
+                             AND ((x.r->>'used_at') IS NOT NULL OR (x.r->>'revoked_at') IS NOT NULL)))))
+  RETURNING 1),
+otp AS (
+  DELETE FROM ctrlz.otp_challenges c
+   WHERE c.tenant_id IN (SELECT tid FROM pg_temp.erased) OR c.phone_e164 IN (SELECT phone FROM pg_temp.erased_numbers WHERE since IS NULL)
+  RETURNING 1),
+sms AS (
+  DELETE FROM ctrlz.sms_outbox o
+   WHERE o.phone_e164 IN (SELECT phone FROM pg_temp.erased_numbers WHERE since IS NULL)
+      OR o.id IN (SELECT n.id FROM ctrlz.notifications n WHERE n.tenant_id IN (SELECT tid FROM pg_temp.erased))
+  RETURNING 1),
+ann AS (
+  DELETE FROM ctrlz.announcements a WHERE a.audience = 'tenant' AND a.tenant_id IN (SELECT tid FROM pg_temp.erased) RETURNING 1)
+SELECT pg_temp.note('erased_traces', (SELECT count(*) FROM inv) + (SELECT count(*) FROM otp) + (SELECT count(*) FROM sms) + (SELECT count(*) FROM ann));
+
 -- erased and purged: deleted at once (the log restart clears the nodes); same in both modes.
 WITH d AS (DELETE FROM ctrlz.tenants t USING pg_temp.newest_erasure e WHERE e.tid = t.id AND e.undone_at IS NULL AND e.purged_at IS NOT NULL RETURNING 1)
 SELECT pg_temp.note('tenant_deleted', count(*)) FROM d;
+-- The accounts that are erased and not yet purged.
+CREATE TEMP TABLE ending ON COMMIT DROP AS
+  SELECT e.tid FROM pg_temp.newest_erasure e WHERE e.undone_at IS NULL AND e.purged_at IS NULL AND e.tid IN (SELECT id FROM pg_temp.ft);
+-- A waiting change of number (migration 0212) ends with the deletion of its account, in both modes. The trigger that does it in the
+-- application does not ask a superuser session, and after a restore to the end of the log there is no restore_state.restored_to to catch the
+-- row, so it would move the number after an undo, for a person who had no session in which to see it or to cancel it. A schema without the
+-- table has no waiting change.
+DO $$
+DECLARE n bigint := 0;
+BEGIN
+  IF to_regclass('ctrlz.admin_phone_changes') IS NOT NULL THEN
+    EXECUTE $q$UPDATE ctrlz.admin_phone_changes SET ended_at = now(), outcome = 'cancelled_system'
+      WHERE ended_at IS NULL AND tenant_id IN (SELECT tid FROM pg_temp.ending)$q$;
+    GET DIAGNOSTICS n = ROW_COUNT;
+  END IF;
+  PERFORM pg_temp.note('phone_changes_ended', n);
+END $$;
+-- Whether the schema records on an erasure row what the deletion ended (migration 0211). Where it does not, the accounts that an undo would
+-- bring back with less than they had are collected here and named at the end.
+CREATE FUNCTION pg_temp.keeps_ended() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'ctrlz.account_erasures'::regclass AND attname = 'was_suspended' AND NOT attisdropped)
+$$;
+CREATE TEMP TABLE unmarked (tid uuid PRIMARY KEY) ON COMMIT DROP;
+-- --closing-only removes no sanction: what the point holds of such an account is written on its erasure row, where admin_begin_delete writes
+-- what it ends, so that the undo brings it back. This stands before the statements that move the status and end the holds.
+-- On a schema that cannot record it: the accounts with a sanction at the point (--closing-only), and in both modes those whose deletion the
+-- newest database recorded as having ended one, which the put above left out.
+DO $$
+BEGIN
+  IF pg_temp.keeps_ended() THEN
+    EXECUTE $q$UPDATE ctrlz.account_erasures a SET
+        was_suspended = a.was_suspended OR t.status = 'suspended',
+        was_held = a.was_held OR t.admin_hold,
+        held_endpoint_ids = a.held_endpoint_ids || ARRAY(SELECT e.id FROM ctrlz.endpoints e
+          WHERE e.tenant_id = a.tenant_id AND e.admin_hold AND e.id <> ALL (a.held_endpoint_ids))
+      FROM ctrlz.tenants t
+     WHERE pg_temp.flag('closing_only') AND t.id = a.tenant_id AND a.tenant_id IN (SELECT tid FROM pg_temp.ending)
+       AND a.undone_at IS NULL AND a.done_at IS NULL$q$;
+  ELSE
+    INSERT INTO pg_temp.unmarked
+      SELECT t.id FROM ctrlz.tenants t WHERE t.id IN (SELECT tid FROM pg_temp.ending)
+         AND ((pg_temp.flag('closing_only') AND (t.status = 'suspended' OR t.admin_hold
+                 OR EXISTS (SELECT 1 FROM ctrlz.endpoints e WHERE e.tenant_id = t.id AND e.admin_hold)))
+           OR EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'account_erasures' AND (x.r->>'tenant_id')::uuid = t.id AND (x.r->>'undone_at') IS NULL
+                 AND ((x.r->>'was_suspended')::boolean OR (x.r->>'was_held')::boolean OR jsonb_array_length(coalesce(x.r->'held_endpoint_ids', '[]')) > 0)));
+  END IF;
+END $$;
 -- erased, not yet purged: deleting with the facts' deleted_at (the status trigger stamps now(), so the time is set after it).
 UPDATE ctrlz.tenants t SET status = 'deleting' FROM pg_temp.newest_erasure e WHERE e.tid = t.id AND e.undone_at IS NULL AND e.purged_at IS NULL AND t.status <> 'deleting';
 UPDATE ctrlz.tenants t SET deleted_at = (f.r->>'deleted_at')::timestamptz FROM pg_temp.ft f, pg_temp.newest_erasure e
   WHERE f.id = t.id AND e.tid = t.id AND e.undone_at IS NULL AND e.purged_at IS NULL AND (f.r->>'deleted_at') IS NOT NULL;
+-- Such an account and its Endpoints hold what the newest database holds, in both modes. The deletion ended the holds, and one that the point
+-- still had would refuse the purge (account_held) at every run, since nothing lifts a hold from an account that is deleting. An Endpoint that
+-- the facts do not have holds nothing. The deletion also chose whether the account's statistics go with it (delete_analytics), and the worker
+-- opens their purge from this column alone (P5 7.4): the point holds the column's default or the choice of an earlier time, which would purge
+-- statistics the deletion keeps, or keep ones it was asked to erase. The statement on status and retention below skips these accounts,
+-- so its retention rule is repeated here: an undo inside the grace brings the account back with these periods, and the point may hold
+-- longer ones than the person chose before deleting it. A cleanup that is off is NULL, which least() passes over.
+UPDATE ctrlz.tenants t SET admin_hold = (f.r->>'admin_hold')::boolean, delete_analytics = (f.r->>'delete_analytics')::boolean,
+    raw_retention_days = CASE WHEN pg_temp.flag('closing_only') THEN least(t.raw_retention_days, (f.r->>'raw_retention_days')::int) ELSE (f.r->>'raw_retention_days')::int END,
+    aggregate_retention_months = CASE WHEN pg_temp.flag('closing_only') THEN least(t.aggregate_retention_months, (f.r->>'aggregate_retention_months')::int) ELSE (f.r->>'aggregate_retention_months')::int END,
+    client_cleanup_days = CASE WHEN pg_temp.flag('closing_only') THEN least(t.client_cleanup_days, (f.r->>'client_cleanup_days')::smallint) ELSE (f.r->>'client_cleanup_days')::smallint END,
+    ip_cleanup_days = CASE WHEN pg_temp.flag('closing_only') THEN least(t.ip_cleanup_days, (f.r->>'ip_cleanup_days')::smallint) ELSE (f.r->>'ip_cleanup_days')::smallint END
+  FROM pg_temp.ft f WHERE f.id = t.id AND t.id IN (SELECT tid FROM pg_temp.ending);
+UPDATE ctrlz.endpoints e SET admin_hold = EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'endpoints'
+    AND (x.r->>'tenant_id')::uuid = e.tenant_id AND (x.r->>'id')::uuid = e.id AND (x.r->>'admin_hold')::boolean)
+ WHERE e.tenant_id IN (SELECT tid FROM pg_temp.ending);
 -- deleting in the restored database, erasure undone in the facts: the facts' status / suspended.
 UPDATE ctrlz.tenants t SET status = CASE WHEN pg_temp.flag('closing_only') THEN 'suspended' ELSE f.r->>'status' END
   FROM pg_temp.ft f, pg_temp.newest_erasure e WHERE f.id = t.id AND e.tid = t.id AND e.undone_at IS NOT NULL AND t.status = 'deleting' AND (f.r->>'status') <> 'deleting';
@@ -265,10 +373,11 @@ UPDATE ctrlz.users u SET phone_e164 = '+99' || lpad((abs(hashtextextended(u.id::
 UPDATE ctrlz.users u SET
     phone_e164 = CASE WHEN pg_temp.flag('closing_only') THEN u.phone_e164 ELSE d.r->>'phone_e164' END,
     phone_verified_at = CASE WHEN pg_temp.flag('closing_only') THEN u.phone_verified_at ELSE (d.r->>'phone_verified_at')::timestamptz END,
-    -- closing-only: the password is removed
+    -- closing-only: the password is removed, and with it the end of a one-time password (the CHECK users_one_time_password holds a password
+    -- for every expiry)
     password_hash = CASE WHEN pg_temp.flag('closing_only') THEN NULL ELSE d.r->>'password_hash' END,
     password_changed_at = CASE WHEN pg_temp.flag('closing_only') THEN u.password_changed_at ELSE (d.r->>'password_changed_at')::timestamptz END,
-    password_expires_at = CASE WHEN pg_temp.flag('closing_only') THEN u.password_expires_at ELSE (d.r->>'password_expires_at')::timestamptz END,
+    password_expires_at = CASE WHEN pg_temp.flag('closing_only') THEN NULL ELSE (d.r->>'password_expires_at')::timestamptz END,
     must_reset = CASE WHEN pg_temp.flag('closing_only') THEN u.must_reset ELSE (d.r->>'must_reset')::boolean END,
     -- the facts' TOTP seed and Enforce are taken where they have them; the restored ones stay where they have not (closing-only)
     totp_secret_ct = CASE WHEN pg_temp.flag('closing_only') AND d.r->>'totp_secret_ct' IS NULL THEN u.totp_secret_ct
@@ -280,6 +389,33 @@ UPDATE ctrlz.users u SET
     enforce_lift_at = CASE WHEN pg_temp.flag('closing_only') AND NOT (d.r->>'enforce_passkey')::boolean THEN u.enforce_lift_at ELSE (d.r->>'enforce_lift_at')::timestamptz END,
     passkey_review_at = CASE WHEN pg_temp.flag('closing_only') THEN u.passkey_review_at ELSE (d.r->>'passkey_review_at')::timestamptz END
   FROM pg_temp.u_diff d WHERE d.tenant_id = u.tenant_id AND d.id = u.id;
+-- A change of number that waited at the point and was applied after it comes back open, since admin_phone_changes is no fact, while the
+-- statement above gave the account the new number. Left open, the worker would end it at apply_after as cancelled_system (it was asked
+-- before restored_to) and tell the person that the change was cancelled, so they would sign in with the old number. It is ended as
+-- applied and dated at the earliest time it can have happened, which is what the 24 hours before an admin reset are counted from.
+-- The notice and the account's audit row are written here as worker_phone_change_apply writes them: those of the newest database are no
+-- facts and are gone, and they are the only record the person has that an administrator moved the number (J46-trust2-2).
+-- --closing-only keeps the restored number, so there the change did not happen.
+DO $$
+DECLARE n bigint := 0;
+BEGIN
+  IF NOT pg_temp.flag('closing_only') AND to_regclass('ctrlz.admin_phone_changes') IS NOT NULL THEN
+    EXECUTE $q$WITH done AS (
+        UPDATE ctrlz.admin_phone_changes c SET ended_at = least(c.apply_after, now()), outcome = 'applied'
+          FROM pg_temp.facts x
+         WHERE c.ended_at IS NULL AND x.t = 'users' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.user_id
+           AND x.r->>'phone_e164' = c.new_phone_e164
+        RETURNING c.tenant_id, c.id, c.user_id),
+      told AS (
+        INSERT INTO ctrlz.notifications (tenant_id, kind, severity, params)
+        SELECT d.tenant_id, 'admin_phone_changed', 'critical', '{}'::jsonb FROM done d),
+      logged AS (
+        INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action, target, params)
+        SELECT d.tenant_id, NULL, 'phone.admin_change', d.user_id::text, jsonb_build_object('change_id', d.id, 'outcome', 'applied') FROM done d)
+      SELECT count(*) FROM done$q$ INTO n;
+  END IF;
+  PERFORM pg_temp.note('phone_changes_applied', n);
+END $$;
 -- A user that does not differ still takes the greater TOTP step and sign counts, so a code used after the point cannot be used again.
 UPDATE ctrlz.users u SET totp_last_step = greatest(u.totp_last_step, (x.r->>'totp_last_step')::bigint)
   FROM pg_temp.facts x WHERE x.t = 'users' AND (x.r->>'tenant_id')::uuid = u.tenant_id AND (x.r->>'id')::uuid = u.id
@@ -287,6 +423,24 @@ UPDATE ctrlz.users u SET totp_last_step = greatest(u.totp_last_step, (x.r->>'tot
    AND u.totp_last_step IS DISTINCT FROM greatest(u.totp_last_step, (x.r->>'totp_last_step')::bigint);
 -- Closing-only: the account is suspended with its DNS running until an admin activates it.
 UPDATE ctrlz.tenants t SET status = 'suspended' WHERE pg_temp.flag('closing_only') AND t.status = 'active' AND t.id IN (SELECT tenant_id FROM pg_temp.u_diff);
+-- An account that is ending is not active, so the statement above passes it by, and an undo reads only its erasure row. The same is written
+-- there: the account comes back suspended, and an admin looks at it before activating it (a number that differs waits in restore_phones,
+-- which `:activate` refuses until `ctrlz restore phone` settles it). Without this the older number, maybe on a stolen SIM, would sign in.
+DO $$
+BEGIN
+  IF pg_temp.keeps_ended() THEN
+    EXECUTE $q$UPDATE ctrlz.account_erasures a SET was_suspended = true
+     WHERE pg_temp.flag('closing_only') AND a.undone_at IS NULL AND a.done_at IS NULL
+       AND a.tenant_id IN (SELECT tid FROM pg_temp.ending) AND a.tenant_id IN (SELECT tenant_id FROM pg_temp.u_diff)$q$;
+  ELSE
+    INSERT INTO pg_temp.unmarked
+      SELECT tid FROM pg_temp.ending WHERE pg_temp.flag('closing_only') AND tid IN (SELECT tenant_id FROM pg_temp.u_diff)
+      ON CONFLICT DO NOTHING;
+  END IF;
+END $$;
+-- The run prints what it left out, one line an account, so that the operator does not take an undo of it for a way back to what it was.
+SELECT pg_temp.note('erasure_unmarked', 1, 'tenant ' || tid || ': this release does not record what a deletion ended, so an undo brings the account back active and with no hold; check it and suspend or hold it again after an undo')
+  FROM pg_temp.unmarked ORDER BY tid;
 
 -- restore_phones: rows as the facts have them / rows are only added (a tenant with one stays suspended; migration 0139 refuses `active`).
 SELECT pg_temp.note('restore_phones', pg_temp.put('restore_phones', 'restore_phones', ARRAY['tenant_id', 'user_id', 'phone_e164'], false,
@@ -345,7 +499,9 @@ UPDATE ctrlz.api_tokens t SET revoked_at = now()
 CREATE TEMP TABLE m_diff ON COMMIT DROP AS
   SELECT coalesce(n.id, (x.r->>'id')::uuid) AS id, n.status AS rstatus, x.r->>'status' AS fstatus
     FROM ctrlz.nodes n FULL JOIN (SELECT r FROM pg_temp.facts WHERE t = 'nodes') x ON (x.r->>'id')::uuid = n.id
-   WHERE n.id IS NULL OR x.r IS NULL OR to_jsonb(n) - ARRAY['updated_at', 'last_heartbeat_at', 'applied_seq', 'version_info', 'cert_serial', 'prev_cert_serial'] IS DISTINCT FROM x.r - ARRAY['updated_at', 'last_heartbeat_at', 'applied_seq', 'version_info', 'cert_serial', 'prev_cert_serial'];
+   WHERE n.id IS NULL OR x.r IS NULL
+      OR pg_temp.shared(to_jsonb(n), x.r) - ARRAY['updated_at', 'last_heartbeat_at', 'applied_seq', 'version_info', 'cert_serial', 'prev_cert_serial']
+         IS DISTINCT FROM pg_temp.shared(x.r, to_jsonb(n)) - ARRAY['updated_at', 'last_heartbeat_at', 'applied_seq', 'version_info', 'cert_serial', 'prev_cert_serial'];
 SELECT pg_temp.note('machines_differ', count(*)) FROM pg_temp.m_diff;
 -- The set of machines that the replay writes: all in normal mode, the closing ones in closing-only, and after a typed `facts` all.
 CREATE FUNCTION pg_temp.machines_all() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT NOT pg_temp.flag('closing_only') OR coalesce((SELECT v = 'facts' FROM pg_temp.p WHERE k = 'machines_answer'), false) $$;

@@ -126,6 +126,17 @@ func TestInstallCheckOnADistribution(t *testing.T) {
 			t.Errorf("the refusal does not say %q: %s", want, clip(r.out))
 		}
 	})
+	// The same refusal with no root file at all, as an owner meets it who tries the command before anything is copied: the system is judged
+	// first (T-365).
+	//
+	// Mutation: read the root file before the system in hostops.Install, and this exits 1.
+	t.Run("ctrlz-host with no root file", func(t *testing.T) {
+		m := &machine{t: t, name: name}
+		r := m.run(2*time.Minute, "cd /tmp && /lab/ctrlz-host install --check --root-hash "+zeros+" /lab/release.ctrlz")
+		if r.rc != hostcheck.CodeNotUbuntu {
+			t.Errorf("exit %d, want %d (not Ubuntu 24.04): %s", r.rc, hostcheck.CodeNotUbuntu, clip(r.out))
+		}
+	})
 	t.Run("server.sh", func(t *testing.T) {
 		m := &machine{t: t, name: name}
 		r := m.run(2*time.Minute, "sh /lab/server.sh panel --host-bin /lab/ctrlz-host --host-sha256 "+hex.EncodeToString(sum[:])+" "+installArgs)

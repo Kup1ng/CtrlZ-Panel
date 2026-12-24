@@ -12,9 +12,10 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
-// The waits of Delete Account (7.4, D31).
+// The waits of Delete Account (7.4, D31). The seven days in which the account can be brought back are not here: the database holds
+// that length alone (ctrlz.account_grace).
 const (
-	// accountDay is how long an account stays after it began to end, and how long the nodes get after the purge sequence is set.
+	// accountDay is how long the nodes get after the purge sequence is set, and how far ahead the before_ts of the purge is.
 	accountDay = 24 * time.Hour
 	// accountPage is how many ending accounts one read returns.
 	accountPage = 100
@@ -24,8 +25,8 @@ const (
 //
 //	(a) when no policy_outbox row of the tenant is left, purge_seq becomes the newest config_log.seq, which holds the deletion of its
 //	    records;
-//	(b) wait until every active node has applied that sequence, or a day after it was seen, and until a day after deleted_at (the
-//	    database decides the second: the column is on its clock);
+//	(b) wait until every active node has applied that sequence, or a day after it was seen, and until the grace of
+//	    ctrlz.account_grace() has passed since deleted_at (the database decides the second: the column is on its clock, P7 5.11);
 //	(c) unless the user kept the analytics, open the purge of everything the tenant has, with a before_ts a day ahead;
 //	(d) worker_purge_tenant, which still refuses when a hold or a suspension landed meanwhile: the tenant then stays, without access,
 //	    until an admin ends it, and account_purge_held is raised once.

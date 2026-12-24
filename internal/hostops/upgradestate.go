@@ -61,6 +61,14 @@ type UpgradeState struct {
 	// fallback of a rollback and the skipped lead migrate are for a run that never got this far; for one that did, an unreadable floor is an
 	// error and the link stays where it is (C3-SEC-R3-1).
 	MigrateStarted bool `json:"migrate_started,omitempty"`
+	// AnalyticsStarted says the ClickHouse half of the migrate may have begun. It is written before the verb `migrate`, which runs that half
+	// after the PostgreSQL one, and taken back when the verb ends with the code that says it never got there; a run killed inside the verb
+	// keeps it, since nobody can say how far it was. MigrateStarted alone does not say it: a failed bootstrap repair or PostgreSQL migrate
+	// leaves ClickHouse as it was (J46-host3-1).
+	AnalyticsStarted bool `json:"analytics_started,omitempty"`
+	// AnalyticsFinished says a rollback ran the ClickHouse migrations of the release whose migrate was cut to their end, so no view of
+	// theirs is missing although Migrated never became true (J46-host2-1).
+	AnalyticsFinished bool `json:"analytics_finished,omitempty"`
 	// HubPin is the pin (hex SHA-256 of the hub leaf's public key, not a secret) the running hub of the release being left showed before step
 	// 5 stopped it. Every node holds that pin, so step 6 compares the new hub's pin with it and not only with the file the new hub wrote
 	// itself (C3-SEC-R3-4).
@@ -122,6 +130,24 @@ func (st *UpgradeState) sinceOfPrevious(cur, prev string) string {
 		return st.FromSince
 	}
 	return ""
+}
+
+// migrateCut says the ClickHouse half of the migrate may have begun and did not end, so a view may be dropped and not made again, and no
+// rollback has finished it since. A rollback command carries this mark of the upgrade it undoes.
+func (st *UpgradeState) migrateCut() bool {
+	return st.AnalyticsStarted && !st.Migrated && !st.AnalyticsFinished
+}
+
+// CutMigration is the release whose ClickHouse migrations the run says may have begun, did not end and were not finished by a rollback:
+// the target of an upgrade, or the release a rollback left. Empty when there is none. Safe on nil.
+func (st *UpgradeState) CutMigration() string {
+	switch {
+	case st == nil || !st.migrateCut():
+		return ""
+	case st.Kind == "rollback":
+		return st.From
+	}
+	return st.To
 }
 
 // touchedSchema says the run may have changed the database: its migration or the repair before it was started.

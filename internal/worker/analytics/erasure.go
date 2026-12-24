@@ -20,7 +20,7 @@ const (
 // ErasureStep is the part of the ten-minute job that keeps the erasure record of an ending account true (p7-admin-ops 5.5 and 12). The
 // first three stamps are written where their step happens (AccountStep and TenantPurge); this run adds what has no step of ours: the
 // analytics half of an account that did not keep them (masked, then off the disk), read from its purge rows, and the alert for an erasure
-// that is still open 40 days after its request.
+// that is still open 47 days after its request.
 //
 // The alert is raised once for each erasure, for good: the erasure remembers it (overdue_alerted_at, stamped with the alert in one
 // transaction), because an acknowledgement closes the alert and the worker cannot read alerts, so any memory kept there would let an held

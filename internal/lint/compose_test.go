@@ -934,6 +934,56 @@ func runGenSecrets(t *testing.T, dir, firstOnPath string, extraEnv ...string) (i
 	return code, string(out)
 }
 
+// TestGenSecretsRunsTheDeriveAsRootOnARootlessDaemon: the derive writes into a 0700 directory of the caller. On a rootless daemon
+// (the GitHub webstack jobs, p1-frontend 16.3) the caller is the container's root and its own uid is a subordinate one there, so
+// the container runs as 0:0; on a daemon run by root it runs as the caller, as before. The stand-in records the --user it was
+// given beside the caller's own ids. Catches: the rootless case dropped, and every daemon treated as rootless.
+func TestGenSecretsRunsTheDeriveAsRootOnARootlessDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name, security string
+		rootless       bool
+	}{
+		{"a rootless daemon", "[name=seccomp,profile=builtin name=rootless name=cgroupns]", true},
+		{"a daemon run by root", "[name=apparmor name=seccomp,profile=builtin name=cgroupns]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := t.TempDir()
+			log := filepath.Join(t.TempDir(), "docker.log")
+			script := "#!/bin/sh\n" +
+				"case \"$1\" in\n" +
+				"image) exit 0 ;;\n" +
+				"info) echo '" + tc.security + "' ;;\n" +
+				"run) prev=''; dir=''; user=''\n" +
+				"  for a in \"$@\"; do if [ \"$prev\" = '-v' ]; then dir=${a%:/secrets}; fi; if [ \"$prev\" = '--user' ]; then user=$a; fi; prev=$a; done\n" +
+				"  echo \"$user $(id -u):$(id -g)\" >> '" + filepath.ToSlash(log) + "'\n" +
+				"  for d in user_totp admin_totp sms_cred otp_delivery auth_mac admin_mac invite_sign doh_token cert_wrap; do echo '# keyring' > \"$dir/kek_$d\"; done; echo '# ctrlz public keys domain=invite_sign' > \"$dir/pub_invite_sign\" ;;\n" +
+				"esac\n"
+			if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := runGenSecrets(t, dir, bin); code != 0 {
+				t.Fatalf("exit code %d\n%s", code, out)
+			}
+			b, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			user, own, ok := strings.Cut(strings.TrimSpace(string(b)), " ")
+			if !ok {
+				t.Fatalf("want one derive with its user and the caller's ids, got %q", b)
+			}
+			want := own
+			if tc.rootless {
+				want = "0:0"
+			}
+			if user != want {
+				t.Errorf("the derive ran with --user %s, want %s", user, want)
+			}
+		})
+	}
+}
+
 func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 	t.Run("generator fails", func(t *testing.T) {
 		dir := t.TempDir()

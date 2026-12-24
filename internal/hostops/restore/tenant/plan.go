@@ -39,12 +39,14 @@ func Never() map[string]string {
 		"notifications":           "what the tenant was told, not what it holds",
 		"announcement_reads":      "what the tenant read",
 		"user_resets":             "a reset that was open at the point",
+		"admin_phone_changes":     "a change that was waiting at the point may have been cancelled since",
 		"restore_phones":          "the phones of a full restore's replay, never of a tenant's",
 		"filter_preview_jobs":     "a preview",
 		"filter_preview_results":  "a preview",
 		"domain_tests":            "a test that ran",
 		// Not in the list of 9.9 but in its last sentence ("Analytics is not restored"): a floor or a purge row is an instruction to the
 		// analytics store, and bringing back a purge that an erasure wrote would erase again what the restore means to keep.
+		"analytics_log_cuts":    "a mark of what the log cut, and analytics is not restored",
 		"analytics_purges":      "an instruction to the analytics store, and analytics is not restored",
 		"analytics_read_floors": "a floor of the analytics store, and analytics is not restored",
 

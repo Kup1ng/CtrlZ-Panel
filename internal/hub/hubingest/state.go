@@ -10,7 +10,7 @@ import (
 
 // The disk thresholds of 5.4, in percent free of the ClickHouse disk.
 const (
-	DiskLowPct   = 20 // every ceiling and the day budget are a tenth
+	DiskLowPct   = 20 // every ceiling is a tenth or less, and the node's day is divided by LowDiskDayDivisor
 	DiskPausePct = 12 // the log stream pauses and every counter row is folded
 	// DelayedAfter is how far behind the newest inserted ts may be, with a WAL that has not been empty for as long, before the stream is
 	// "delayed" (5.5).
@@ -105,6 +105,7 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 			in.alert.ok(store.HubAlertClickHouseDisk, "hub")
 		}
 	}
+	in.writeCuts(ctx, now)
 	// A day roll ends the node_log_budget of every node it had turned away, whether or not the node has sent since.
 	for _, n := range in.caps.budgetEnded(now) {
 		in.alert.ok(store.HubAlertNodeLogBudget, n.String())

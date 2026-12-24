@@ -18,7 +18,7 @@
     },
     "certificates": {
       "title": "Certificates",
-      "subtitle": "The certificate of the zone and of the two hosts: issue, renew, revoke"
+      "subtitle": "The certificates of the zone and of the panel, admin and claim page hosts: issue, upload, choose, revoke"
     }
   },
   "tabs": {
@@ -135,7 +135,7 @@
     "kind_refused": "this kind is not accepted here",
     "files_missing": "files of the bundle are missing on the server",
     "root_expired": "the root of trust has expired",
-    "grant_expired": "the key grant has expired",
+    "grant_expired": "a key grant of the root of trust has expired",
     "zone_invalid": "the root zone did not pass its checks",
     "clock_wrong": "the clock of the panel or of the source is off",
     "node_refused": "a node refused the bundle",
@@ -154,6 +154,7 @@
     "names_unwanted": "these names are not wanted any more",
     "cert_slots_full": "there is no free slot for a new certificate of this kind",
     "caa_missing": "the CAA records of the host are gone",
+    "cname_missing": "the CNAME record of the host does not point into the zone yet",
     "nodes_not_ready": "a name-server node has not answered the challenge",
     "acme_not_ready": "the account at the authority is not ready",
     "acme_account_lost": "the account at the authority was lost",
@@ -217,17 +218,25 @@
         "title": "The revocation of {name} is not finished",
         "text": "The authority has not answered yet. It is asked again every six hours."
       },
+      "acme_account_lost": {
+        "title": "The account at {name} is lost",
+        "text": "The authority says the key is not the account's, or the panel can no longer open it. Someone may have changed it. Write to the authority with the account address shown in the automatic issuing settings."
+      },
+      "acme_account_deactivating": {
+        "title": "The account at {name} is not deactivated yet",
+        "text": "The authority has not answered yet. It is asked again every 15 minutes."
+      },
       "cert_row_refused": {
         "title": "The hub refused a certificate row",
         "text": "A row failed the hub's check and is not served. Only your acknowledgement closes this alert."
       },
       "cert_apply_late": {
         "title": "The {name} certificate is not applied on the host",
-        "text": "The daily apply has not installed the chosen row for 26 hours. Check the timer on the host."
+        "text": "The hourly apply has not installed the chosen row for 26 hours. Check the timer on the host."
       },
       "caa_missing": {
         "title": "The CAA records of {name} are gone",
-        "text": "Automatic orders for this host stopped. Put the records back."
+        "text": "Put the CAA records back, or remove the CNAME record of this host. While the CNAME stands without them, whoever answers for its target, such as a stolen node, can get a certificate of this host. Automatic orders for this host are stopped while the CAA records are missing."
       },
       "acme_waiting_node": {
         "title": "An order for {name} waits for a node",
@@ -441,7 +450,7 @@
       },
       "panel": {
         "title": "Panel host",
-        "text": "The certificate of the address of the panel."
+        "text": "One certificate for the address of the panel and for the claim page."
       },
       "admin": {
         "title": "Admin host",
@@ -463,7 +472,8 @@
       "revoking": "Being revoked",
       "revoked": "Revoked",
       "expired": "Expired",
-      "private_ca": "Private CA"
+      "private_ca": "Private CA",
+      "none": "No certificate here"
     },
     "stateNote": {
       "valid": "A valid certificate is served.",
@@ -473,12 +483,12 @@
       "revoking": "The authority has not answered the revocation yet. It is asked again every six hours.",
       "revoked": "Every certificate here was revoked. It works with its private CA until a new one is issued.",
       "expired": "The certificate has ended. It works with its private CA; devices that installed the zone CA keep working.",
-      "private_ca": "No public certificate covers it. It works with its private CA."
+      "private_ca": "No public certificate covers it. It works with its private CA.",
+      "none": "This page holds no valid certificate for this host."
     },
     "serving": "Serves until {when}, {days, plural, one {# day} other {# days}} left",
     "missingNodes": "Not answering: {nodes}",
     "lastFailure": "Last order: {error}.",
-    "hostNote": "This host is outside the zone the nodes serve. Automatic issuing needs the steps in the automatic issuing settings; until then, upload a certificate.",
     "rowsLabel": "Certificates of {name}",
     "source": {
       "issued": "Issued here",
@@ -540,13 +550,57 @@
         "other_row": "Another valid certificate covers the same names and takes over.",
         "private_ca": "No other certificate covers the zone: it goes back to its private CA.",
         "host_without": "No other certificate covers this host: it is left without a public certificate."
-      }
+      },
+      "chosen": "You chose this certificate. Retiring it also ends the choice."
     },
     "fromDomain": "Issue, renew and revoke on the Certificates page",
     "noDomain": {
       "title": "The domain is not set",
       "text": "The certificates belong to a zone and to the hosts of the domain. Set them first.",
       "action": "Open the domain"
+    },
+    "web": {
+      "servedTitle": "Served now",
+      "served": {
+        "issued": "A certificate the panel issued, valid until {date}.",
+        "chosen": "The certificate you chose, valid until {date}.",
+        "uploaded": "An uploaded certificate, because it is the one that ends last. Valid until {date}.",
+        "outside": "No certificate of this page: the private CA, or one that another tool put on the server."
+      },
+      "waiting": {
+        "issued": "Waiting to be applied: the certificate the panel issued, valid until {date}.",
+        "chosen": "Waiting to be applied: the certificate you chose, valid until {date}.",
+        "uploaded": "Waiting to be applied: an uploaded certificate, valid until {date}.",
+        "outside": "Waiting: no certificate of this page fits this host any more."
+      },
+      "applyText": "The server applies it within about an hour. To apply it now, run this on the server:",
+      "copyCommand": "Copy the command",
+      "chosenNote": "You chose it, so a renewal never replaces it. From 72 hours before it ends, a certificate that ends later takes over.",
+      "chosenMark": "Chosen by you",
+      "uploadedNote": "To serve the certificate the panel issues instead, retire the upload.",
+      "claimUncovered": "The chosen certificate does not name the claim page host, so another one serves that host.",
+      "automatic": "Back to automatic",
+      "automaticDone": "The choice was cleared",
+      "automaticStays": "The choice was cleared. The upload still ends last, so it is still served: retire it to serve the issued one.",
+      "serve": "Serve this one",
+      "serveDone": "Chosen. The server applies it within about an hour.",
+      "lastIssue": "Last order: {state}, {when}.",
+      "noIssue": "No order yet.",
+      "renewal": {
+        "at": "Next renewal: {date}.",
+        "due": "A new order is due now.",
+        "auto_off": "Automatic is off: the panel does not renew this certificate.",
+        "acme_off": "Automatic issuing is off altogether, so nothing is renewed."
+      },
+      "order": {
+        "title": "Automatic certificates, in this order",
+        "release": "The server must be on the release layout, which has the hourly timer that applies a certificate. Add no CAA record before that.",
+        "zone": "Issue the zone certificate. It shows that the account and the nodes work.",
+        "caa": "Add the CAA records at all three hosts on the same day.",
+        "cname": "Add the CNAME record of a host once this page has seen its CAA records.",
+        "switches": "Turn both switches on.",
+        "note": "Finish before the present certificates end: the first CAA record stops the old renewal script for all three hosts."
+      }
     }
   },
   "orders": {
@@ -632,28 +686,63 @@
         "wait": "Deactivate every ready account and wait until each one is not made or is lost.",
         "newKey": "Make a new account key with the host tool, and restart the worker and the admin.",
         "accept": "Accept the terms again.",
-        "caa": "Put the CAA records of the hosts again: the new key is a new account address.",
+        "caa": "Put the new account address into the CAA records of the hosts. Edit the records in place: do not delete them while the CNAME records stand.",
         "revoke": "Revoke a zone certificate and a host certificate with the reason key compromise."
       },
       "stagingNote": "Used by Test, whatever authority is chosen."
     },
     "hosts": {
-      "title": "Panel and admin hosts",
-      "text": "These hosts are outside the zone the nodes serve. Their certificate is ordered automatically only after you add the records below at your DNS provider, in this order.",
+      "title": "Records at the domain registrar",
+      "text": "The panel orders the certificate of a host only after these records stand at your registrar, in this order.",
       "onlyLetsEncrypt": "Only Let's Encrypt works for these hosts, so their switches stay off.",
       "panel": "Panel host",
+      "claim": "Claim page host",
       "admin": "Admin host",
       "auto": "Automatic certificate of the {host}",
       "needsAccount": "The records appear once the Let's Encrypt account is ready.",
       "caaTitle": "Step 1: the CAA records",
-      "caaText": "Add exactly these two records for the host in the parent zone, which no node serves, and no other CAA record. They bind the host to the account of this panel.",
-      "caaTextBoth": "Add exactly these two records for each of the hosts above in the parent zone, which no node serves, and no other CAA record. They bind the hosts to the account of this panel.",
-      "caaSeen": "Seen {when}",
-      "caaNotSeen": "Not seen yet. The panel looks every five minutes.",
+      "caaText": "For each host below add exactly these two records in the parent zone, which no node serves, and no other CAA record. They bind the host to the account of this panel. The host itself needs an A or AAAA record, not a CNAME: no CAA record can stand beside a CNAME.",
       "cnameTitle": "Step 2: the CNAME record",
-      "cnameText": "Only now: point the challenge name at the zone, so the nodes can answer it.",
-      "cnameTextBoth": "Only now: point the challenge name of each host at the zone, so the nodes can answer it.",
-      "copyRecord": "Copy the record"
+      "cnameText": "Only after step 1 is seen: point the challenge name at the zone, so the nodes can answer it.",
+      "done": "Every record is seen and the switch is on. Keep the records: each renewal needs them.",
+      "onCards": "The records of the panel, admin and claim page hosts and their switches are on the cards of the page.",
+      "nameHint": "Some registrars ask for the name without the domain at its end.",
+      "cnameWait": "Shown once the CAA records of this host are seen. Do not add it before: until they stand, whoever holds one of the nodes could get a certificate of this host.",
+      "cnameOther": "A CNAME record to another name stands at _acme-challenge.{host}. Remove it or point it at the zone: whoever answers for that name can get a certificate of this host unless the CAA records stand.",
+      "cnameStands": "A CNAME record to the zone stands at _acme-challenge.{host}. It is safe only while the CAA records of this host stand: without them, whoever holds one of the nodes can get a certificate of this host. If they are not at the registrar, remove this CNAME now. To take the records away, remove this CNAME first and wait out its TTL.",
+      "switchTitle": "Step 3: the automatic switch",
+      "switchText": "One certificate for {hosts}. The panel then issues and renews it by itself.",
+      "otherOff": "The other switch is on and this one is off. The old renewal script cannot renew this host either: turn this on, or upload a certificate before the present one ends.",
+      "mark": {
+        "seen": "Seen",
+        "stale": "Seen long ago",
+        "not_seen": "Not seen",
+        "other": "Points elsewhere"
+      },
+      "seenWhen": "Seen {when}.",
+      "caaStale": "Seen {when}, more than a day ago. The switch needs a sighting of the last 24 hours.",
+      "checked": "Last checked {when}.",
+      "notChecked": "Not checked yet. The panel looks every five minutes.",
+      "block": {
+        "caa_ca": "Only Let's Encrypt works for these hosts. Choose it in the settings to turn this on.",
+        "needs_account": "Turn automatic issuing on and accept the Let's Encrypt terms in the settings first.",
+        "caa_not_seen": "Opens once the CAA records of {hosts} were seen in the last 24 hours."
+      },
+      "field": {
+        "name": "Name",
+        "type": "Type",
+        "flag": "Flag",
+        "tag": "Tag",
+        "value": "Value",
+        "target": "Target",
+        "record": "Record"
+      },
+      "copy": {
+        "caaName": "Copy the name of the CAA {tag} record of {host}",
+        "caaValue": "Copy the value of the CAA {tag} record of {host}",
+        "cnameName": "Copy the name of the CNAME record of {host}",
+        "cnameTarget": "Copy the target of the CNAME record of {host}"
+      }
     }
   }
 }

@@ -14,6 +14,7 @@ import (
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -48,10 +49,10 @@ func TestEmptyByDesignSecretFilesArePresent(t *testing.T) {
 	for _, withEntries := range []bool{true, false} {
 		r = newSecretsRig(t)
 		withEmptyByDesign(t, r)
-		set := &SecretsSet{Entries: map[string][]byte{"secrets/pg_super": []byte(markerValue)}}
+		set := &SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/pg_super": []byte(markerValue)})}
 		if withEntries {
-			set.Entries["secrets/spool_key_prev"] = []byte{}
-			set.Entries["secrets/egress_proxy"] = []byte{}
+			set.Entries["secrets/spool_key_prev"] = secret.NewBytes([]byte{})
+			set.Entries["secrets/egress_proxy"] = secret.NewBytes([]byte{})
 		}
 		r.setOpen(set, 5)
 		mode, _, _ = r.h.SecretsMode(context.Background(), State{})
@@ -122,7 +123,7 @@ func TestPlaceSecretsCopiesTheCatalogInEveryPlacingMode(t *testing.T) {
 	wf(t, filepath.Join(from, "catalog-202612.jsonl"), rows[0], 0o640)
 	wf(t, filepath.Join(r.cfg.Dir, "pg_super"), "live", 0o644)
 	wf(t, filepath.Join(r.cfg.Dir, "policy_key"), "live", 0o644)
-	r.setOpen(&SecretsSet{Entries: map[string][]byte{"secrets/pg_super": []byte("x")}}, 4)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"secrets/pg_super": []byte("x")})}, 4)
 	cfg := Config{Ops: t.TempDir(), Host: r.h, Repo: from, ServerRepo: to}
 	st := State{Step: 3, Flags: []string{"secrets"}}
 	if err := Save(Path(cfg.Ops), st); err != nil {
@@ -147,7 +148,7 @@ func TestComposeEnvKeepsTheHostProfile(t *testing.T) {
 			r := newSecretsRig(t)
 			wf(t, filepath.Join(r.rel, "deploy/compose/profiles/standard.env"), "CTRLZ_PROFILE=standard\nMEM_POSTGRES=4g\n", 0o644)
 			wf(t, filepath.Join(r.cfg.ComposeEnv), c.host, 0o644)
-			set := &SecretsSet{Entries: map[string][]byte{"compose.env": []byte("CTRLZ_PROFILE=standard\nMEM_POSTGRES=4g\nCTRLZ_FOO=from-object\n")}}
+			set := &SecretsSet{Entries: entriesOf(map[string][]byte{"compose.env": []byte("CTRLZ_PROFILE=standard\nMEM_POSTGRES=4g\nCTRLZ_FOO=from-object\n")})}
 			r.setOpen(set, 1)
 			if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 				t.Fatal(err)
@@ -182,7 +183,7 @@ func TestCatalogKeysOfflineComesFromTheInstalledRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	obj := `{"panel":["` + panelID + `"],"offline":["` + foreign + `"]}`
-	r.setOpen(&SecretsSet{Entries: map[string][]byte{"trust/catalog-keys.json": []byte(obj)}}, 1)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"trust/catalog-keys.json": []byte(obj)})}, 1)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestCatalogKeysOfflineComesFromTheInstalledRoot(t *testing.T) {
 		t.Fatalf("catalog-keys.json: %+v", got)
 	}
 	// an id that is not 32 hex characters leaves the file as it was and is printed
-	r.setOpen(&SecretsSet{Entries: map[string][]byte{"trust/catalog-keys.json": []byte(`{"panel":["../x"],"offline":[]}`)}}, 2)
+	r.setOpen(&SecretsSet{Entries: entriesOf(map[string][]byte{"trust/catalog-keys.json": []byte(`{"panel":["../x"],"offline":[]}`)})}, 2)
 	if _, err := r.h.PlaceSecrets(context.Background(), State{}, SecretsReplace); err != nil {
 		t.Fatal(err)
 	}

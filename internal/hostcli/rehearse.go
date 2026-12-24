@@ -295,7 +295,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 			fmt.Fprintln(e.Stderr, "ctrlz-host restore rehearse: the rehearsal's rig may still be there, so the staged release that can remove it is kept; run `ctrlz-host restore cleanup`")
 		}
 		for _, r := range out.Results {
-			fmt.Fprintf(e.Stdout, "check %2d %-24s %s\n", r.N, r.Name, r.Status)
+			fmt.Fprintln(e.Stdout, r.Line())
 		}
 		if out.File != "" {
 			fmt.Fprintf(e.Stdout, "record: %s (sha256 %s)\n", filepath.Base(out.File), out.SHA256)

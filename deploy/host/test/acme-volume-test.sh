@@ -2,12 +2,12 @@
 # --backup, --restore and the skip paths of ../ctrlz-acme-renew against a scratch Docker volume. The live Caddy volume is never
 # named, Caddy is never stopped (no case reaches an issuance), and the production lego state is compared before and after.
 #
-# Run as root on the server (Docker, the helper image of the script, /opt/ctrlz/deploy/compose/.env):
+# Run as root on the server, in either layout (Docker, the helper image of the script, the layout's env file):
 #   bash deploy/host/test/acme-volume-test.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/acme-test-lib.sh"
 load_hosts
-[ -n "$PANEL" ] && [ -n "$ADMIN" ] && [ -n "$CLAIM" ] || { echo "the three host names are not in /opt/ctrlz/deploy/compose/.env" >&2; exit 2; }
+[ -n "$PANEL" ] && [ -n "$ADMIN" ] && [ -n "$CLAIM" ] || { echo "the three host names are not in $ENVF" >&2; exit 2; }
 new_volume || { echo "no scratch volume" >&2; exit 2; }
 PROD_BEFORE=$(find /var/lib/ctrlz-acme/production -type f -printf '%p %s %T@\n' 2>/dev/null | sort | sha256sum)
 renew() { run_renew vol:"$V" "$@"; }
@@ -29,7 +29,7 @@ expect_rc 1 "backup into a name that ends in a dot" renew -- --backup "$T/bkdot/
 if [ -e "$T/bkdot" ]; then bad "backup into a name that ends in a dot left a directory behind"; else ok "no directory was left behind by the dotted name"; fi
 
 echo "== backup and restore wait for the lock of domain-apply, which writes the same directory"
-LK=/opt/ctrlz/deploy/compose/.env.domain-apply.lock
+LK=$APPLY_LK
 ( flock "$LK" sleep 6 ) &
 sleep 1
 t0=$(date +%s); expect_rc 0 "backup while domain-apply holds its lock" renew -- --backup "$T/bk5"; t1=$(date +%s)

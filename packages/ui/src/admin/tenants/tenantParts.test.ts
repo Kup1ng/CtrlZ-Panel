@@ -1,9 +1,29 @@
 import {describe, expect, it} from "vitest";
 
-import {belowUsage, erasureHasUser, erasureOpen, erasureSteps, limitLevel, meterFraction, parseRange, phoneMatches, recentPresses, tenantActions} from "./tenantParts.ts";
+import {belowUsage, erasureHasUser, erasureOpen, erasureSteps, limitLevel, meterFraction, parseRange, phoneMatches, recentPresses, resetWithoutSms, tenantActions, undeleteHolds, undeleteNeedsActivation} from "./tenantParts.ts";
 
 const security = {password_set: true, totp_enabled: false, live_passkeys: 0, enforce_passkey: false, live_sessions: 0, live_api_tokens: 0};
 const NOW = Date.parse("2026-12-12T10:00:00Z");
+
+describe("the hold the undelete dialog warns of", () => {
+  const erasure = {requested_at: "2026-12-12T09:00:00Z", keep_analytics: false};
+
+  // Catches: the warning shown for every account (the server lets an admin act on a never-used one it deleted), or for none.
+  it("is warned of unless an admin deleted an account nobody had signed in to", () => {
+    expect(undeleteHolds({erasure: {...erasure, requested_by: "admin"}})).toBe(false);
+    expect(undeleteHolds({erasure: {...erasure, requested_by: "user"}})).toBe(true);
+    expect(undeleteHolds({erasure: {...erasure, requested_by: "admin"}, last_login_at: "2026-12-10T09:00:00Z"})).toBe(true);
+  });
+
+  // Catches: the sentence about activation shown for an account that comes back active, or for one that no hold is on.
+  it("says that nothing works before activation only for a held account that comes back suspended", () => {
+    const held = {requested_by: "user" as const, ...erasure};
+    expect(undeleteNeedsActivation({erasure: {...held, returns_suspended: true}})).toBe(true);
+    expect(undeleteNeedsActivation({erasure: held})).toBe(false);
+    expect(undeleteNeedsActivation({erasure: {...erasure, requested_by: "admin", returns_suspended: true}})).toBe(false);
+    expect(undeleteNeedsActivation({erasure: {...erasure, requested_by: "admin", returns_suspended: true}, last_login_at: "2026-12-10T09:00:00Z"})).toBe(true);
+  });
+});
 
 describe("the actions a user's page offers", () => {
   it("an active account may be suspended and not activated", () => {
@@ -18,16 +38,18 @@ describe("the actions a user's page offers", () => {
     expect([a.suspend, a.activate]).toEqual([false, true]);
   });
 
-  it("a deleting account is read only, except an admin's own deletion that can still be taken back", () => {
+  it("a deleting account is read only, except a deletion that can still be taken back, whoever asked for it", () => {
     const deleting = {status: "deleting" as const, security};
     const none = tenantActions(deleting, NOW);
     expect(Object.values(none).some(Boolean)).toBe(false);
 
     const own = {requested_at: "2026-12-12T09:00:00Z", keep_analytics: false};
     expect(tenantActions({...deleting, erasure: {...own, requested_by: "admin", undo_until: "2026-12-13T09:00:00Z"}}, NOW).undelete).toBe(true);
-    // An undo window that has passed, and a deletion the user asked for, have no undo.
+    // The user's own deletion is offered too (catches: the old admin-only condition put back).
+    expect(tenantActions({...deleting, erasure: {...own, requested_by: "user", undo_until: "2026-12-19T09:00:00Z"}}, NOW).undelete).toBe(true);
+    // A window that has passed, and a deletion the server sends no window for (the erasure has begun), have no undo.
     expect(tenantActions({...deleting, erasure: {...own, requested_by: "admin", undo_until: "2026-12-12T09:59:59Z"}}, NOW).undelete).toBe(false);
-    expect(tenantActions({...deleting, erasure: {...own, requested_by: "user", undo_until: "2026-12-13T09:00:00Z"}}, NOW).undelete).toBe(false);
+    expect(tenantActions({...deleting, erasure: {...own, requested_by: "user"}}, NOW).undelete).toBe(false);
     // And a live account never offers the undo, whatever the row says.
     expect(tenantActions({status: "active", security, erasure: {...own, requested_by: "admin", undo_until: "2026-12-13T09:00:00Z"}}, NOW).undelete).toBe(false);
   });
@@ -37,6 +59,26 @@ describe("the actions a user's page offers", () => {
     expect(tenantActions({status: "active", security: withOtp}, NOW).reissue).toBe(true);
     expect(tenantActions({status: "active", security}, NOW).reissue).toBe(false);
     expect(tenantActions({status: "active", security: {...withOtp, totp_enabled: true}}, NOW).reissue).toBe(false);
+  });
+});
+
+describe("a change of number on a user's page", () => {
+  const waiting = {id: "0190b3c2-0000-7000-8000-000000000001", new_phone_masked: "+98912***0002", requested_at: "2026-12-12T09:00:00Z", apply_after: "2026-12-15T09:00:00Z"};
+
+  // Catches: the button offered for a suspended account or while the user holds an admin's password, which the server refuses.
+  it("is offered for an active account whose user chose their own password", () => {
+    expect(tenantActions({status: "active", security}, NOW).changePhone).toBe(true);
+    expect(tenantActions({status: "suspended", security}, NOW).changePhone).toBe(false);
+    expect(tenantActions({status: "active", security: {...security, one_time_password_expires_at: "2026-12-14T00:00:00Z"}}, NOW).changePhone).toBe(false);
+  });
+
+  // Catches: a second request, a reset or a re-issue offered while a change waits, or the unlock and hold buttons turned off with them.
+  it("turns the reset, the re-issue and a second request off while one waits, and offers the cancel", () => {
+    const a = tenantActions({status: "active", security: {...security, one_time_password_expires_at: "2026-12-14T00:00:00Z"}, phone_change: waiting}, NOW);
+    expect([a.changePhone, a.resetSignIn, a.reissue, a.cancelPhone]).toEqual([false, false, false, true]);
+    expect(a.reset).toBe(true);
+    const idle = tenantActions({status: "active", security}, NOW);
+    expect([idle.resetSignIn, idle.cancelPhone]).toEqual([true, false]);
   });
 });
 
@@ -145,5 +187,31 @@ describe("the range an admin adds (p7-admin-ops 6.5)", () => {
     ];
     expect(recentPresses(view(...claims), EP, "203.0.113.0/24", NOW)).toEqual([]);
     expect(recentPresses(view(press({})), EP, "not a range", NOW)).toEqual([]);
+  });
+});
+
+// p1-auth 12.5: with no SMS a reset the server answers `use_forgot_password` has no way out, so the dialog stops it beforehand.
+// Catches: a reset offered that can only fail, and one the server would accept that the dialog refuses.
+describe("the resets that lead nowhere with no SMS", () => {
+  const past = "2026-12-12T09:00:00Z";
+  const later = "2026-12-13T09:00:00Z";
+  const withTotp = {...security, totp_enabled: true};
+
+  it("a password reset of a user with a password of their own and no authenticator", () => {
+    expect(resetWithoutSms("password", security, NOW)).toBe("noSecondFactor");
+    expect(resetWithoutSms("password", {...security, live_passkeys: 2}, NOW)).toBe("noSecondFactor");
+    expect(resetWithoutSms("password", withTotp, NOW)).toBeNull();
+  });
+
+  it("but not while the password is an admin's one-time one, which is issued again, unless passkeys are enforced", () => {
+    expect(resetWithoutSms("password", {...security, one_time_password_expires_at: later}, NOW)).toBeNull();
+    expect(resetWithoutSms("password", {...security, one_time_password_expires_at: later, enforce_passkey: true}, NOW)).toBe("noSecondFactor");
+  });
+
+  it("an authenticator reset once a one-time password has run out", () => {
+    expect(resetWithoutSms("totp", {...withTotp, one_time_password_expires_at: past}, NOW)).toBe("passwordInstead");
+    expect(resetWithoutSms("totp", {...withTotp, one_time_password_expires_at: later}, NOW)).toBeNull();
+    expect(resetWithoutSms("totp", withTotp, NOW)).toBeNull();
+    expect(resetWithoutSms("passkeys", security, NOW)).toBeNull();
   });
 });

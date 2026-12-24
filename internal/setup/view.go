@@ -14,6 +14,7 @@ package setup
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"strings"
 
@@ -81,6 +82,16 @@ type Input struct {
 	PrevZone string
 }
 
+// Format keeps the DoH token out of every way of formatting an Input. It is reached when the Input itself is printed, and
+// not when it is an unexported field of another value.
+func (Input) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("setup.Input{redacted}")) }
+
+// LogValue is Format for slog, whose JSON handler marshals a struct and does not format it.
+func (Input) LogValue() slog.Value { return slog.StringValue("setup.Input{redacted}") }
+
+// MarshalJSON keeps the token out of an encoded Input. Nothing sends an Input anywhere.
+func (Input) MarshalJSON() ([]byte, error) { return []byte(`"setup.Input{redacted}"`), nil }
+
 // Legacy holds the Plain DNS addresses, primary first (SC 8a.8).
 type Legacy struct {
 	DNS1 netip.Addr `json:"dns1"`
@@ -109,8 +120,36 @@ type Stamps struct {
 	DoQ ProtocolStamps `json:"doq"`
 }
 
+// The stamps of DoH carry the DoH token in their base64, so none of the three stamp types prints under a verb or through slog. They
+// still encode to JSON, as ResolverView does, because they are part of the answer of its route.
+
+// Format implements fmt.Formatter for every verb.
+func (AddressStamp) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte("setup.AddressStamp{redacted}"))
+}
+
+// LogValue is Format for slog.
+func (AddressStamp) LogValue() slog.Value { return slog.StringValue("setup.AddressStamp{redacted}") }
+
+// Format implements fmt.Formatter for every verb.
+func (ProtocolStamps) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte("setup.ProtocolStamps{redacted}"))
+}
+
+// LogValue is Format for slog.
+func (ProtocolStamps) LogValue() slog.Value {
+	return slog.StringValue("setup.ProtocolStamps{redacted}")
+}
+
+// Format implements fmt.Formatter for every verb.
+func (Stamps) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("setup.Stamps{redacted}")) }
+
+// LogValue is Format for slog.
+func (Stamps) LogValue() slog.Value { return slog.StringValue("setup.Stamps{redacted}") }
+
 // ResolverView is the P3 9.3 schema. DoHURL and the DoH stamps carry the DoH
-// token, so a view is a secret: String and GoString never print it.
+// token, so a view is a secret: no format verb and no slog handler prints it. encoding/json does, on purpose, because the
+// view is what a route answers with.
 type ResolverView struct {
 	// ZoneCAPEM and PrevZone go into the setup code of the Linux script and nowhere else (p6-ops 9.9). They are json:"-" so the API's view and
 	// the share view (a page without a session) do not change. They hold public values, and Ready does not depend on them.
@@ -138,6 +177,12 @@ func (ResolverView) String() string { return "setup.ResolverView{redacted}" }
 
 // GoString is String for %#v.
 func (ResolverView) GoString() string { return "setup.ResolverView{redacted}" }
+
+// Format covers the verbs String is not asked for: %d and the other number verbs print the fields of a struct one by one.
+func (v ResolverView) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(v.String())) }
+
+// LogValue keeps the view out of a slog JSON handler, which would marshal it with its token.
+func (v ResolverView) LogValue() slog.Value { return slog.StringValue(v.String()) }
 
 // View builds the view of one Endpoint and client. A missing zone or pair gives
 // a view that is not Ready and holds nothing to generate from; a malformed

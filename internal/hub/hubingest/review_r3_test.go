@@ -21,7 +21,7 @@ func TestALostPieceFileTakesBackItsChargesBeforeTheRecordsAreJudgedAgain(t *test
 	day := row.Ts / dayLen
 	// Room for two rows of three: the first judging stores two and refuses one.
 	seed := newCapsDelta()
-	seed.log[slotKey{node1, tenA, day}] = TenantDayLogCost - 2*cost
+	seed.log[slotKey{node1, tenA, day}] = testLogCeiling - 2*cost
 	w.in.caps.apply(seed)
 	w.sendLogs(node1, w.logBatch(1, row, w.row(epA, ago(w, time.Minute), nil), w.row(epA, ago(w, time.Minute), nil)))
 
@@ -42,8 +42,8 @@ func TestALostPieceFileTakesBackItsChargesBeforeTheRecordsAreJudgedAgain(t *test
 	w.sink.mu.Lock()
 	w.sink.failN = 0
 	w.sink.mu.Unlock()
-	if got := w.in.caps.peek(node1, tenA, day).log; got != TenantDayLogCost {
-		t.Fatalf("the slot holds %d once the piece is named, want it full (%d)", got, TenantDayLogCost)
+	if got := w.in.caps.peek(node1, tenA, day).log; got != testLogCeiling {
+		t.Fatalf("the slot holds %d once the piece is named, want it full (%d)", got, testLogCeiling)
 	}
 	var file string
 	w.in.cp.read(func(d *cpFile) { file = pieceFile(streamLogs, d.stream("logs").Piece.FirstSeq) })
@@ -54,8 +54,8 @@ func TestALostPieceFileTakesBackItsChargesBeforeTheRecordsAreJudgedAgain(t *test
 	if n := len(w.sink.raws()); n != 2 {
 		t.Fatalf("%d rows stored after the reread, want the 2 that fit (refused: %d)", n, w.in.Stats()["refused_"+rCeiling])
 	}
-	if got := w.in.caps.peek(node1, tenA, day).log; got != TenantDayLogCost {
-		t.Fatalf("the slot holds %d after the reread, want %d: one charge for two stored rows", got, TenantDayLogCost)
+	if got := w.in.caps.peek(node1, tenA, day).log; got != testLogCeiling {
+		t.Fatalf("the slot holds %d after the reread, want %d: one charge for two stored rows", got, testLogCeiling)
 	}
 	if n := w.in.Stats()["refused_"+rCeiling]; n != 1 {
 		t.Fatalf("%d rows counted refused for the ceiling, want 1 (the first judging's count is taken back)", n)

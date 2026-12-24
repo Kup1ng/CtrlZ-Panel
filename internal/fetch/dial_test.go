@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
 func TestAddressRule(t *testing.T) {
@@ -152,7 +154,7 @@ func TestProxyTunnelsAndTheProxyResolvesTheName(t *testing.T) {
 	ts := newTestServer(t, ok("via proxy"), "feeds.example")
 	paddr, asked := connectProxy(t, ts.srv.Listener.Addr().String())
 	// Proxy on the loopback: the address rule does not apply to it (6.5).
-	c, err := newClient(Config{Class: ClassCatalog, Hosts: []string{"feeds.example"}, Now: fixedNow, Proxy: "http://u:p@" + paddr}, hooks{roots: ts.roots})
+	c, err := newClient(Config{Class: ClassCatalog, Hosts: []string{"feeds.example"}, Now: fixedNow, Proxy: secret.New("http://u:p@" + paddr)}, hooks{roots: ts.roots})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +170,7 @@ func TestProxyTunnelsAndTheProxyResolvesTheName(t *testing.T) {
 }
 
 func TestProxyClientDialsOnlyTheProxy(t *testing.T) {
-	c, err := New(Config{Class: ClassRoot, Proxy: "http://127.0.0.1:3128"})
+	c, err := New(Config{Class: ClassRoot, Proxy: secret.New("http://127.0.0.1:3128")})
 	if err != nil {
 		t.Fatal(err)
 	}

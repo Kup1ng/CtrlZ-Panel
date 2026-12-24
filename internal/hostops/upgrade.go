@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/upgradescript"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
@@ -631,21 +632,37 @@ func raiseVersions(v *trust.Versions, k KeptRelease) {
 // release's migrate once more (CheckReach) before it goes back; before it, that migrate is the failing step itself.
 func (r *upgradeRun) stepStack(ctx context.Context) error {
 	r.readOldHubPin(ctx)
+	// Set when this attempt wrote AnalyticsStarted. A mark of an earlier attempt of the same run stays: that attempt may have reached
+	// ClickHouse, whatever this one does.
+	markedAnalytics := false
 	return bringUpStack(ctx, r.env.Script, r.target, true, func(verb string) error {
 		// The marker is on disk before the first verb that can change the database or its roles. A write that fails stops the run here,
 		// before anything is changed, and not after, where the rollback would not know (C3-SEC-R3-1).
+		changed := false
 		if (verb == "bootstrap-repair" || verb == "migrate") && !r.st.MigrateStarted {
-			r.st.MigrateStarted = true
+			r.st.MigrateStarted, changed = true, true
+		}
+		if verb == "migrate" && !r.st.AnalyticsStarted {
+			r.st.AnalyticsStarted, markedAnalytics, changed = true, true, true
+		}
+		if changed {
 			if err := r.env.State.Write(r.st); err != nil {
 				return errors.New("upgrade.json could not be written")
 			}
 		}
 		return nil
-	}, func(verb string) {
-		if verb == "migrate" && !r.st.Migrated {
+	}, func(verb string, err error) {
+		switch {
+		case verb != "migrate":
+			return
+		case err == nil:
 			r.st.Migrated = true
-			_ = r.env.State.Write(r.st)
+		case markedAnalytics && ExitCode(err) == upgradescript.ExitBeforeAnalytics:
+			r.st.AnalyticsStarted = false
+		default:
+			return
 		}
+		_ = r.env.State.Write(r.st)
 	})
 }
 
@@ -667,8 +684,8 @@ func (r *upgradeRun) readOldHubPin(ctx context.Context) {
 
 // bringUpStack is step 5 for a release k: used by an upgrade (with the migration of k) and by a rollback (with k the older release, whose
 // migrate answers by the schema alone). before, when not nil, is asked before each verb and stops the run with its error; done, when not
-// nil, is told each verb that ended with 0.
-func bringUpStack(ctx context.Context, s UpgradeScripter, k KeptRelease, repair bool, before func(verb string) error, done func(verb string)) error {
+// nil, is told how each verb ended.
+func bringUpStack(ctx context.Context, s UpgradeScripter, k KeptRelease, repair bool, before func(verb string) error, done func(verb string, err error)) error {
 	verbs := []string{"stop-apps", "data"}
 	if repair && k.Info.Bootstrap {
 		verbs = append(verbs, "bootstrap-repair")
@@ -680,11 +697,12 @@ func bringUpStack(ctx context.Context, s UpgradeScripter, k KeptRelease, repair 
 				return &stepError{word: "stack_failed", err: err}
 			}
 		}
-		if err := s.Do(ctx, v, k.Dir); err != nil {
-			return &stepError{word: "stack_failed", err: fmt.Errorf("%s failed (%d)", v, ExitCode(err))}
-		}
+		err := s.Do(ctx, v, k.Dir)
 		if done != nil {
-			done(v)
+			done(v, err)
+		}
+		if err != nil {
+			return &stepError{word: "stack_failed", err: fmt.Errorf("%s failed (%d)", v, ExitCode(err))}
 		}
 	}
 	return nil

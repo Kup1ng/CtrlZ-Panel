@@ -40,7 +40,7 @@ func (p ProviderName) Valid() bool {
 // String is the name.
 func (p ProviderName) String() string { return string(p) }
 
-// TemplateKey is one of the five template keys, or TemplateUnknown for a row that
+// TemplateKey is one of the template keys, or TemplateUnknown for a row that
 // never got that far (an OTP whose payload could not be read).
 type TemplateKey string
 

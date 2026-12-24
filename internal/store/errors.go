@@ -61,7 +61,7 @@ const sqlstateSuspendedClaim = "CZ001"
 
 // sqlstateAccountHeld and sqlstateNotPurgeable are raised by the two functions that end an account (migration 0108, P5 7.4). CZ002 is the hold an admin
 // put on the account, one of its Endpoints or one of its claims: a user does not end by leaving what only an admin may end. CZ003 is a tenant that is not
-// ready to be purged (not deleting, a day not yet passed, no purge sequence) or is gone; the job asks again at its next run. Both are a conflict of state.
+// ready to be purged (not deleting, its grace not over, no purge sequence) or is gone; the job asks again at its next run. Both are a conflict of state.
 const (
 	sqlstateAccountHeld  = "CZ002"
 	sqlstateNotPurgeable = "CZ003"

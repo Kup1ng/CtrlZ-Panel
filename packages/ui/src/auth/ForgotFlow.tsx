@@ -26,6 +26,7 @@ import {canonicalRecovery, isFullRecovery} from "./codes.ts";
 import {PasswordMeter} from "./PasswordMeter.tsx";
 import {SecondFactorField, type SecondFactorMode} from "./SecondFactorInput.tsx";
 import {useAuthConfig} from "./useAuthConfig.ts";
+import {usePersianMessageNote} from "./usePersianMessageNote.ts";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 
 // Spec 10.6 and AUTH 4.4. Four steps: the number, the SMS code, the new password (with the account's second
@@ -76,7 +77,7 @@ export function ForgotFlow() {
   }
   if (phase === "phone" && !config.smsAvailable) {
     return (
-      <AuthCard title={t("forgot.unavailableTitle")} description={t("forgot.unavailableText")} focusHeading>
+      <AuthCard title={t("forgot.title")} description={t("forgot.noSmsText")} focusHeading>
         <div className="flex justify-center text-sm">
           <Link href={href("/login")}>{t("forgot.back")}</Link>
         </div>
@@ -229,6 +230,7 @@ function CodeStep({
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const persianNote = usePersianMessageNote();
   const {timer: resendTimer, notice: resendNotice, resending} = useResend({
     form,
     busyRef: busy,
@@ -268,6 +270,7 @@ function CodeStep({
         <OtpField
           name="code"
           label={t("fields.otp.label")}
+          description={persianNote}
           value={code}
           onChange={form.bind("code", setCode).onChange}
           onComplete={(ascii) => void submit(ascii)}

@@ -20,6 +20,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubpki"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -30,7 +31,7 @@ type wildFixture struct {
 	rootDER  []byte // the root the leaf chains to; the chain stored in row has only the leaf
 	chainPEM string
 	leafKey  *ecdsa.PrivateKey
-	hubKey   []byte // the hub's intake private key, PKCS #8 PEM
+	hubKey   secret.Bytes // the hub's intake private key, PKCS #8 PEM
 	intake   intakeseal.PublicKey
 	row      store.HubWildcardRow
 }
@@ -71,7 +72,7 @@ func uploadedWildcard(t *testing.T, zone string, now time.Time) wildFixture {
 		t.Fatal(err)
 	}
 	hubKey, intake := newIntake(t)
-	f := wildFixture{roots: roots, rootDER: rootDER, leafKey: leafKey, hubKey: hubKey, intake: intake,
+	f := wildFixture{roots: roots, rootDER: rootDER, leafKey: leafKey, hubKey: secret.NewBytes(hubKey), intake: intake,
 		chainPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}))}
 	f.row = store.HubWildcardRow{ID: uuid.New(), ChainPEM: f.chainPEM, SealedKey: f.seal(t, leafKey, intakeseal.Wildcard)}
 	return f

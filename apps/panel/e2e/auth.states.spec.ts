@@ -121,7 +121,7 @@ for (const {lang, dir} of LANGS) {
       await expect(field(page, "password")).toBeFocused();
     });
 
-    test("wp8-r1-8: the passkey prompt offers Forgot Password only while SMS works", async ({page, context, baseURL}) => {
+    test("wp8-r1-8, D167 item 16: the passkey prompt offers Forgot Password with and without SMS", async ({page, context, baseURL}) => {
       for (const sms of [true, false]) {
         await openAnonymous(
           context,
@@ -134,7 +134,7 @@ for (const {lang, dir} of LANGS) {
         await gotoForm(page, `/${lang}/login`);
         await page.getByRole("button", {name: T("login.passkey")}).click();
         await expect(page.getByRole("heading", {level: 1})).toHaveText(T("login.passkeyStep.title"));
-        await expect(page.getByRole("link", {name: T("login.forgot")})).toHaveCount(sms ? 1 : 0);
+        await expect(page.getByRole("link", {name: T("login.forgot")})).toHaveCount(1);
       }
     });
 

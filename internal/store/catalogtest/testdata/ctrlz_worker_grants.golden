@@ -1,3 +1,4 @@
+execute ctrlz.account_grace()
 execute ctrlz.cap_reached(spent numeric, cap numeric)
 execute ctrlz.current_tenant_id()
 execute ctrlz_fn.catalog_release_lock()
@@ -9,6 +10,7 @@ execute ctrlz_fn.tenant_plan()
 execute ctrlz_fn.worker_alert_close(p_kind text, p_key text)
 execute ctrlz_fn.worker_enforce_clear_without_live(p_rp_id text)
 execute ctrlz_fn.worker_passkeys_mark_stale(p_rp_id text)
+execute ctrlz_fn.worker_phone_change_apply(p_id uuid, p_now timestamp with time zone)
 execute ctrlz_fn.worker_purge_tenant(p_id uuid)
 execute ctrlz_fn.worker_purge_tenant_traces(p_id uuid)
 execute ctrlz_fn.worker_sweep_otp_challenges(p_limit integer)
@@ -19,6 +21,9 @@ execute ctrlz_fn.worker_sweep_throttle(p_limit integer)
 execute ctrlz_fn.worker_sweep_tickets(p_limit integer)
 policy acme_orders worker_all ALL PERMISSIVE using=true check=true
 policy acme_orders worker_finished DELETE RESTRICTIVE using=((state = ANY (ARRAY['done'::text, 'failed'::text])) AND (finished_at < (now() - '180 days'::interval))) check=-
+policy admin_phone_changes tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy admin_phone_changes worker_old DELETE RESTRICTIVE using=(ended_at < (now() - '30 days'::interval)) check=-
+policy analytics_log_cuts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_purges worker_purges ALL PERMISSIVE using=true check=true
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -103,16 +108,19 @@ table acme_orders INSERT
 table acme_orders SELECT
 table acme_orders UPDATE (ca, certificate_id, error_code, error_detail, finished_at, missing_nodes, next_try_at, state)
 table acme_settings SELECT
-table acme_settings UPDATE (caa_admin_seen_at, caa_admin_seen_for, caa_panel_seen_at, caa_panel_seen_for)
+table acme_settings UPDATE (caa_admin_seen_at, caa_admin_seen_for, caa_claim_seen_at, caa_panel_seen_at, caa_panel_seen_for, cname_admin_other, cname_admin_seen_at, cname_admin_seen_for, cname_claim_other, cname_claim_seen_at, cname_panel_other, cname_panel_seen_at, cname_panel_seen_for, dns_checked_at)
 table activity_coverage DELETE
 table activity_coverage SELECT
 table admin_jobs INSERT (kind, params)
 table admin_jobs SELECT
 table admin_jobs UPDATE (finished_at, progress, started_at, state)
+table admin_phone_changes DELETE
+table admin_phone_changes SELECT (apply_after, ended_at, id, tenant_id)
 table alerts INSERT
 table analytics_gaps DELETE
 table analytics_gaps SELECT
 table analytics_ingest_state SELECT
+table analytics_log_cuts SELECT
 table analytics_purges DELETE
 table analytics_purges INSERT
 table analytics_purges SELECT

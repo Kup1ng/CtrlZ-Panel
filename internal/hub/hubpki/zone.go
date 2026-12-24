@@ -178,7 +178,9 @@ func ZoneNames(zone string) []string { return certcheck.ZoneNames(zone) }
 // node and drop: it is generated per issue and the hub never stores it.
 type ZoneLeaf struct {
 	Issued
-	Key   *ecdsa.PrivateKey
+	// Key is never encoded: the fields of an ecdsa.PrivateKey are exported, so slog's JSON handler, or any json.Marshal
+	// of this value, would write the private scalar out. fmt prints the field as an address.
+	Key   *ecdsa.PrivateKey `json:"-"`
 	Names []string
 }
 

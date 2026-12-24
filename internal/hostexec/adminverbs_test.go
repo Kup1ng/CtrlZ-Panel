@@ -187,6 +187,48 @@ while :; do sleep 0.2; done
 	}
 }
 
+// migrate-analytics is one of them for host-upgrade.sh alone, whose trap removes the container: host-backup.sh's verb of that name
+// execs its client and keeps the default kill.
+func TestCancelOfMigrateAnalyticsSendsTermToTheUpgradeScriptOnly(t *testing.T) {
+	for name, term := range map[string]bool{"host-upgrade.sh": true, "host-backup.sh": false} {
+		t.Run(name, func(t *testing.T) {
+			run := Runner{termWaitDelay: 20 * time.Second}
+			made, dir := stub(t, `d=$(dirname "$0")
+trap 'kill $p 2>/dev/null; echo term > "$d/marker"; exit 143' TERM
+sleep 30 >/dev/null 2>&1 &
+p=$!
+: > "$d/ready"
+wait $p
+`)
+			script := filepath.Join(dir, name)
+			if err := os.Rename(made, script); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := Compose{Run: run, Script: script}.Do(ctx, "migrate-analytics", "x")
+				done <- err
+			}()
+			waitFor(t, filepath.Join(dir, "ready"))
+			cancel()
+			select {
+			case err := <-done:
+				want := -1
+				if term {
+					want = 143
+				}
+				if code := hostops.ExitCode(err); code != want {
+					t.Fatalf("exit code %d (%v), want %d", code, err, want)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the call did not return after the cancel")
+			}
+		})
+	}
+}
+
 // Any other verb, admin-reap among them, keeps the default: a cancel kills sh at once and no trap runs.
 func TestCancelOfAnyOtherVerbKeepsTheDefaultKill(t *testing.T) {
 	for _, verb := range []string{"admin-reap", "recreate", "admin"} {

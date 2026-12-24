@@ -12,7 +12,7 @@ import {
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Alert, Button, Card, Chip, Description, FieldError, Input, Label, TextArea, TextField, toast} from "@heroui/react";
+import {Alert, Button, Card, Description, FieldError, Input, Label, TextArea, TextField, toast} from "@heroui/react";
 import {Tech} from "../../data/Tech.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
@@ -33,7 +33,8 @@ import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
-// Spec 13.3, the Templates tab. One card per template and language: the body editor with a live count of characters and
+// Spec 13.3, the Templates tab. One card per template (every message is sent in Persian, D167 item 16, and the API lists only the
+// Persian row of a key, so there is no language to choose): the body editor with a live count of characters and
 // billed parts (`{code}` filled by a code of full length), a warning for a Persian OTP body that may cost two parts, and
 // per gateway the provider's own template id with its parameter names. The body is prose that the API checks (a wrong
 // number of placeholders, or a link, is `validation_failed`) and needs no fresh code; the mapping to a gateway does.
@@ -70,6 +71,7 @@ export function TemplatesTab() {
         // Both reads can be failing at once; one press asks again for each of them that is (wp10-r11-3).
         onRetry={() => Promise.all([templates.error ? templates.refetch() : null, gateways.error ? gateways.refetch() : null])}
       />
+      <p className="text-muted mb-4 text-sm">{t("sms.templates.persianOnly")}</p>
       <ul className="grid gap-4 xl:grid-cols-2" aria-label={t("sms.tabs.templates")}>
         {templates.data.map((row) => (
           <li key={`${row.key}:${row.locale}`}>
@@ -145,9 +147,6 @@ function TemplateCard({row, gateways}: {row: SmsTemplateRow; gateways: SmsGatewa
         <Card.Title className="text-base">
           <Tech>{row.key}</Tech>
         </Card.Title>
-        <Chip size="sm" variant="soft">
-          <Chip.Label>{t(`sms.templates.locale.${row.locale === "en" ? "en" : "fa"}`)}</Chip.Label>
-        </Chip>
       </Card.Header>
       <Card.Content className="flex flex-col gap-4">
         <AuthForm form={form} onSubmit={() => void submit()}>

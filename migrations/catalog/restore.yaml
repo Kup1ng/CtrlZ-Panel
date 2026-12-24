@@ -73,6 +73,13 @@ tables:
       applied_ts: fact:analytics_purges
       masked_at: fact:analytics_purges
       done_at: fact:analytics_purges
+  analytics_log_cuts:
+    why: "a mark of the days the hub refused log rows of an account; analytics is not restored, and a mark past the point is of a log that is gone"
+    columns:
+      tenant_id: point
+      day: point
+      reason: point
+      first_at: point
   analytics_read_floors:
     why: "the whole row is the facts'"
     columns:
@@ -355,6 +362,17 @@ tables:
       completed_at: ended:user_differs
       created_at: point
       updated_at: point
+  admin_phone_changes:
+    why: "the ids and dates of a change of number: a row open at the restored point is ended by ctrlz_fn.worker_phone_change_apply, which cancels every change asked for at or before restore_state.restored_to, so an older row changes no number; after a restore to the end of the log, which sets no point, the replay ends the rows of an account that stays deleting and the function cancels a row older than the undo of a deletion"
+    columns:
+      tenant_id: point
+      id: point
+      user_id: point
+      new_phone_e164: ended:open_work
+      requested_at: point
+      apply_after: point
+      ended_at: ended:open_work
+      outcome: ended:open_work
   policy_outbox:
     why: "the queue of compile marks follows the state: the compiler builds the tenant again after a restore (9.8)"
     columns:
@@ -625,6 +643,7 @@ tables:
       created_at: point
       updated_at: point
       max_ip_claims: point
+      max_log_rows_per_day: point
   unblock_requests:
     why: "a request of a person behind a block page, swept at 90 days"
     columns:
@@ -706,6 +725,10 @@ tables:
       done_at: fact:account_erasures
       undone_at: fact:account_erasures
       overdue_alerted_at: fact:account_erasures
+      was_suspended: fact:account_erasures
+      was_held: fact:account_erasures
+      held_endpoint_ids: fact:account_erasures
+      had_suspended_claim: fact:account_erasures
   admin_action_days:
     why: "today's counts are the facts'"
     columns:
@@ -1073,6 +1096,10 @@ tables:
       applied_at: fact:domain_settings
       applied_verify_origin: fact:domain_settings
       applied_claim_cert_id: fact:domain_settings
+      pinned_panel_cert_id: fact:domain_settings
+      pinned_admin_cert_id: fact:domain_settings
+      pinned_panel_at: fact:domain_settings
+      pinned_admin_at: fact:domain_settings
   endpoint_types:
     why: "a fixed list of Endpoint types"
     columns:
@@ -1378,6 +1405,7 @@ tables:
       created_at: point
       updated_at: point
       description: point
+      max_log_rows_per_day: point
   policy_artifacts:
     why: "the compiler writes every artifact again from the state; the log restart marks the old ones"
     columns:
@@ -1667,7 +1695,7 @@ tables:
       finished_at: ended:open_work
       next_try_at: ended:open_work
   acme_settings:
-    why: "the switches are the facts'; a CAA mark is a time and what it was made for, which the admin judges against the restored host and account"
+    why: "the switches are the facts'; a CAA or CNAME mark is a time and what it was made for, which the admin judges against the restored hosts, account and zone"
     columns:
       singleton: fact:acme_settings
       enabled: fact:acme_settings
@@ -1678,6 +1706,16 @@ tables:
       caa_admin_seen_at: fact:acme_settings
       caa_panel_seen_for: fact:acme_settings
       caa_admin_seen_for: fact:acme_settings
+      caa_claim_seen_at: fact:acme_settings
+      cname_panel_seen_at: fact:acme_settings
+      cname_admin_seen_at: fact:acme_settings
+      cname_claim_seen_at: fact:acme_settings
+      dns_checked_at: fact:acme_settings
+      cname_panel_other: fact:acme_settings
+      cname_admin_other: fact:acme_settings
+      cname_claim_other: fact:acme_settings
+      cname_panel_seen_for: fact:acme_settings
+      cname_admin_seen_for: fact:acme_settings
       updated_at: fact:acme_settings
   bundle_requests:
     why: "a request that was open at the point ends"

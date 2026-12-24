@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 
 	enrollv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/enroll/v1"
@@ -59,6 +60,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwatch"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubxfer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -76,7 +78,8 @@ func (u unit) Valid() bool { return u == unitTrust || u == unitAddrs || u == uni
 // of the pool its work belongs to and no other, so which pool a query runs on is a fact of the wiring
 // that a test reads (N12) and not of each statement.
 type Stores struct {
-	// L3 is the check at open of every NodeHub RPC and nothing else (2 connections).
+	// L3 is the check at open of every NodeHub RPC and nothing else (2 connections): the node row, and for a new Control stream the flag
+	// of a restore's log restart (openGate).
 	L3 hubnodes.NodeReader
 	// Control: later checks of open streams, the NodeConfig and CertBundle builds, RenewCert and the
 	// prev_cert_serial clear, the node_ca and zone_ca rows, the node address set (2 connections).
@@ -141,10 +144,12 @@ type Deps struct {
 	Now    func() time.Time
 	Log    *slog.Logger
 
-	NodeCAKeyPEM []byte
+	// The private keys below are secret.Bytes: Deps is the one value that holds every key of the hub at once, and a
+	// failing test or a debug line that prints it must print none of them. NodeCAPEM is a certificate, which is public.
+	NodeCAKeyPEM secret.Bytes
 	NodeCAPEM    []byte
-	HubKeyPEM    []byte
-	ZoneKeyPEM   []byte
+	HubKeyPEM    secret.Bytes
+	ZoneKeyPEM   secret.Bytes
 	// HubHost is CTRLZ_HUB_HOST: the names and addresses of the hub leaf, comma separated.
 	HubHost string
 	// PublicDir is the volume hub_tls.spki is written to; empty writes nothing (tests).
@@ -165,7 +170,7 @@ type Deps struct {
 	// CatalogDir is the mount point of /srv/ctrlz/catalog, read through one os.Root; empty serves no catalogue table (tests).
 	CatalogDir string
 
-	PolicyKeyPEM []byte
+	PolicyKeyPEM secret.Bytes
 	ArtifactsDir string
 	// Release is the release point of L12; nil is the head of the log, which holds until the evaluator of 5.6 provides one.
 	Release hubroll.Release
@@ -175,17 +180,23 @@ type Deps struct {
 	Intake    hubctl.Intake
 	// BlockRootKey is block_root_key: 32 random bytes the root of each account's branded block page is derived from (p4b-proxy 10.3). Empty
 	// runs the hub with no block page certificates: nodes are told an empty epoch, no root is issued, no intermediate is sent.
-	BlockRootKey []byte
+	BlockRootKey secret.Bytes
 	// WildcardKeyPEM is the hub's wildcard_intake_key (X25519, PKCS #8 PEM), the only key that opens the private key of an
 	// uploaded wildcard (3.3). With it and Stores.Wildcards, and no Wildcards of the caller's own, Build serves the uploaded
 	// rows (4.3); without them every zone is private-CA.
-	WildcardKeyPEM []byte
+	WildcardKeyPEM secret.Bytes
 	// WildcardRoots replaces the embedded public roots an uploaded chain must verify to. Only tests set it.
 	WildcardRoots *x509.CertPool
 	// Directory is the log view of 5.5 as the pair rule needs it; nil means no report that needs a pair is accepted.
 	Directory hubtel.Directory
 	// Ingest turns the analytics ingest of P5 on; nil leaves UploadLogs Unimplemented (see IngestDeps).
 	Ingest *IngestDeps
+	// WriterHook sees each message just before the writer of a Control stream sends it, with the node of that stream (the hub test of
+	// SC 8a.11 L9). Only tests set it.
+	WriterHook func(node uuid.UUID, m *hubv1.HubMessage)
+	// ProbeDial replaces the network dial of both probers, the failover rounds' and the role check's. Only tests set it: a test
+	// that serves a membership has to give its nodes public addresses, which belong to somebody else, and must not connect to them.
+	ProbeDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Hub is a built hub, not yet listening.
@@ -239,15 +250,15 @@ func Build(ctx context.Context, d Deps) (*Hub, error) {
 	if d.Now == nil {
 		d.Now = appclock.Now
 	}
-	ca, err := hubpki.LoadNodeCA(d.NodeCAKeyPEM, d.NodeCAPEM, d.Now())
+	ca, err := hubpki.LoadNodeCA(d.NodeCAKeyPEM.Reveal(), d.NodeCAPEM, d.Now())
 	if err != nil {
 		return nil, fmt.Errorf("node CA: %w", err)
 	}
-	hubKey, err := hubpki.ParseKey(d.HubKeyPEM)
+	hubKey, err := hubpki.ParseKey(d.HubKeyPEM.Reveal())
 	if err != nil {
 		return nil, fmt.Errorf("hub TLS key: %w", err)
 	}
-	zoneKey, err := hubpki.ParseKey(d.ZoneKeyPEM)
+	zoneKey, err := hubpki.ParseKey(d.ZoneKeyPEM.Reveal())
 	if err != nil {
 		return nil, fmt.Errorf("zone CA key: %w", err)
 	}
@@ -317,6 +328,12 @@ func Build(ctx context.Context, d Deps) (*Hub, error) {
 
 // Handler is the root handler of the port, for tests that serve it themselves.
 func (h *Hub) Handler() http.Handler { return h.root }
+
+// Trackers are the Heartbeats the hub holds, nil where the NodeHub server is replaced. Only the fault tests of SC 8a.10 read them.
+func (h *Hub) Trackers() *hubctl.Trackers { return h.trackers }
+
+// Telemetry is the intake of p4-nodes 5.3 and 5.4, nil where the telemetry stores are not given. Only the fault tests of SC 8a.10 read it.
+func (h *Hub) Telemetry() *hubtel.Telemetry { return h.tel }
 
 // Recheck judges every open stream against its node row once, as the 60-second loop does, and says how
 // many it ended. Tests and the revocation path of 5.5 call it; nothing else needs to.

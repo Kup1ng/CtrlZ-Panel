@@ -294,7 +294,7 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")})).toHaveValue("One more");
     });
 
-    // p7-admin-ops 7.4 (T-564): the 422 `exceeded` of one of the eleven limits links to "Plan and usage" in Account, where the figure, the use and the
+    // p7-admin-ops 7.4 (T-564): the 422 `exceeded` of one of the twelve limits links to "Plan and usage" in Account, where the figure, the use and the
     // mark of a limit the admin set for this account are shown. The dialog keeps what was typed until the link is followed.
     test("a limit on profiles links to Plan and usage, and the link opens that section of Account", async ({page, context, baseURL, guard}) => {
       guard.allowConsole(/status of 422/);

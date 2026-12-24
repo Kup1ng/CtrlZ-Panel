@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
@@ -44,9 +45,9 @@ var NewUpdatesForTest = func(cfg Config, st *store.Store, log *slog.Logger) (*up
 var WireCatalogForTest = func(cfg Config, reg *source.Registry) (classes []updates.Class, client bool, err error) {
 	var ucfg updates.Config
 	if reg == nil {
-		_, _, err = wireCatalog(&ucfg, cfg, nil, discardLog(), nil, "")
+		_, _, err = wireCatalog(&ucfg, cfg, nil, discardLog(), nil, secret.String{})
 	} else {
-		_, _, err = wireCatalogOn(reg, &ucfg, cfg, nil, discardLog(), nil, "")
+		_, _, err = wireCatalogOn(reg, &ucfg, cfg, nil, discardLog(), nil, secret.String{})
 	}
 	if err != nil {
 		return nil, false, err
@@ -61,7 +62,7 @@ var WireCatalogForTest = func(cfg Config, reg *source.Registry) (classes []updat
 // test can look at the importers, fetch functions and re-signing checks of every class at once, the geoip class's included.
 func WireCatalogConfigForTest(cfg Config, reg *source.Registry) (updates.Config, error) {
 	var ucfg updates.Config
-	_, _, err := wireCatalogOn(reg, &ucfg, cfg, nil, discardLog(), nil, "")
+	_, _, err := wireCatalogOn(reg, &ucfg, cfg, nil, discardLog(), nil, secret.String{})
 	return ucfg, err
 }
 
@@ -72,7 +73,7 @@ func WireCatalogConfigForTest(cfg Config, reg *source.Registry) (updates.Config,
 // cannot run.
 func WireCatalogOnForTest(reg *source.Registry, catalogDir string, st *store.Store) (updates.Config, error) {
 	var ucfg updates.Config
-	_, _, err := wireCatalogOn(reg, &ucfg, Config{CatalogDir: catalogDir}, st, discardLog(), nil, "")
+	_, _, err := wireCatalogOn(reg, &ucfg, Config{CatalogDir: catalogDir}, st, discardLog(), nil, secret.String{})
 	return ucfg, err
 }
 
