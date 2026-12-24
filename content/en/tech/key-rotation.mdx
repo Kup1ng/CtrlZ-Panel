@@ -1,0 +1,148 @@
+# Rotating keys \{#key-rotation\}
+
+Each key has its own way to be replaced. This page gives the command, who runs it and what to check. If a key has leaked or is lost, read [If a key or a server is lost](/docs/tech/compromise) first.
+
+## The keys at a glance \{#overview\}
+
+| Key | Command | Run by | Check |
+|---|---|---|---|
+| Policy key | `ctrlz rotate policy` | Server and offline machine | `ctrlz rotate policy --status` |
+| Catalog key | `ctrlz keys --new catalog` | Server and offline machine | Publishing a data bundle works |
+| Backup signing key | `ctrlz rotate backup-sign` | Server | `ctrlz backup verify` |
+| Backup identities | `ctrlz-host backup keygen` | Offline machine and server | `ctrlz backup status` |
+| Domain keys | `ctrlz rekey DOMAIN` | Server | `ctrlz keys status` |
+| Hub spool key | `rotate-spool-key.sh --no-restart`, then a hub recreate | Server | The hub is recreated |
+| Hub TLS key, node CA, zone CA, block page root key | `ctrlz rotate hub-identity`, after a compromise only ([how](/docs/tech/compromise#hub-identity)) | Server | The command ends well only when the hub shows its new key |
+
+## The policy key \{#policy\}
+
+The policy key signs the heads and the pair tables that nodes follow. A node trusts only the keys its root names, so the root is changed twice, once to add the new key and once to drop the old one.
+
+<Steps>
+
+1. Make the new key, with `--out DIR`. It sits beside the old one, nothing is signed with it, and its public half is printed and written to `DIR/policy_key_next_pub`. That file is NEW.
+2. On the offline machine, make a root that names the old key and the new one.
+3. Install that root on the server.
+4. Wait until every node that is not revoked holds it. `--status` lists the nodes that do not.
+5. Cut over. The hub signs with the new key from now on. It exits with code 5 and changes nothing while a node lacks the new root.
+6. Make the next root with the new key alone, install it, and delete the old private key `policy_key.<id>.old` that the cutover kept.
+
+</Steps>
+
+```
+sudo ctrlz rotate policy [--out DIR]
+sudo ctrlz rotate policy --status
+sudo ctrlz rotate policy --cutover [--yes]
+```
+
+Carry `DIR/policy_key_next_pub` (NEW) and the `policy_key_pub` of your first `keys --out DIR` (OLD) to the offline machine. Without `--out` the command only prints the public half, and you would have to save that text as a file yourself. On the offline machine, step 2 is:
+
+```
+ctrlz root rotate --root root.json --key FILE --key FILE --policy-pub OLD --policy-pub NEW --out root-N.json
+```
+
+The server installs it with `sudo ctrlz root install FILE`. See [The offline root](/docs/tech/root-ceremony). The cutover writes an audit note first, and changes nothing if the note cannot be written. A cutover that stopped half way is finished by running it again.
+
+## The catalog key \{#catalog\}
+
+The catalog key signs the data bundles of the panel.
+
+```
+sudo ctrlz keys --new catalog [--out DIR]
+```
+
+This makes a new `catalog_key`. The old key's id stays the panel's until a root that names the new key is installed, and the old private key is kept as `catalog_key.<id>.old`. Until that root is installed, publishing of data bundles fails. Make that root on the offline machine, the way the policy steps do. OLD is the public half of the key the current root names, and NEW is the public half that `keys --new catalog` printed. Give both, because `--catalog-pub` is the whole list the new root names:
+
+```
+ctrlz root rotate --root root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --out root-N.json
+```
+
+Install it with `sudo ctrlz root install FILE`. When every node holds it, a later root with NEW alone drops the old key. Install that one too, then delete the old private key.
+
+## The backup keys \{#backup-keys\}
+
+The signing key of the backup catalog:
+
+```
+sudo ctrlz rotate backup-sign
+```
+
+It makes a new key and writes a line, signed by the old key, that names it. It prints the public halves. Add every line to your offline `verify.pub`, oldest first.
+
+This is for a planned change. If the key may be in someone else's hands, or is lost, do not use it: start the backups again with `backup init --new`, as [Backups](/docs/tech/backup#new-chain) says.
+
+The identities that open the backups are replaced by a new pair made offline with `backup keygen`, and `backup recipients FILE` on the server. Keep the old identities for 45 days, until no kept backup needs them. See [Backups](/docs/tech/backup).
+
+## The domain keys \{#domain-keys\}
+
+The domain keys are the per-purpose keys derived from `kek_root`, one file per domain in the secrets folder. Three commands on the panel server do the whole work:
+
+```
+sudo ctrlz keys status
+sudo ctrlz rekey DOMAIN
+sudo ctrlz keys declare-lost DOMAIN --key-number N
+```
+
+The domains are `user_totp`, `admin_totp`, `sms_cred`, `otp_delivery`, `auth_mac`, `admin_mac`, `invite_sign` and `doh_token`. `cert_wrap` is reserved and has nothing to rotate.
+
+### See where each key stands \{#keys-status\}
+
+`sudo ctrlz keys status` shows, for every domain, the keys in its file, their ages, how many stored values name each one, and the one next step. It prints key numbers and counts, never a key and never whose values they are. It changes nothing and can run at any time, while another command runs too.
+
+A number alone proves nothing: after a loss, a key file made again can hold another key under the old number. For `user_totp`, `admin_totp` and `sms_cred` a container therefore opens the stored values and `keys status` says how many do not open. For the other domains nothing can open them, and the report says that it did not check. Claim links made under an `auth_mac` key that was removed are shown as ended, not as a missing key. A script can read its exit code:
+
+- 0: nothing to do.
+- 13: a rotation is not finished.
+- 14: a stored value names a key that is not there or that does not open it, or a key file is missing or damaged.
+- 1: the database could not be read, or a container could not open the stored values, so the state is not known.
+
+### Replace a key \{#rekey\}
+
+Do one domain at a time.
+
+<Steps>
+
+1. Copy `kek_root` back from your offline media into `/srv/ctrlz/secrets`. A new key is derived from it. Not after the server was stolen or the root leaked: then make a new root, as [A lost kek_root](/docs/tech/compromise#kek-root) says, and give `--new-root`.
+2. Run `sudo ctrlz rekey DOMAIN`. It says what it will do and asks first; `--yes` answers for you. It adds a key, starts the services that read it again (a short stop of each), backs up the secrets, re-encrypts the stored values in batches, and removes the older keys once nothing uses them. The audit log gets a row before a key file changes.
+3. If it stops for any reason (a lost connection, a restart of the server, a service that does not come up), run the same command again, with the same flags. It carries on where it stopped and makes no further key. Until it has, the services may still use the older key, and `keys status` says that the rotation stopped.
+4. Run `sudo ctrlz keys status`, then delete `kek_root` from the server again.
+
+</Steps>
+
+The services that are started again, in this order: `api` for `user_totp`, `auth_mac` and `doh_token`; `worker`, then `api`, for `otp_delivery`; `api`, then `admin`, for `invite_sign`; `admin` for `admin_totp` and `admin_mac`; `worker`, then `admin`, for `sms_cred`. The service that opens or checks a value goes before the one that makes it, so that no code, message or link made in between is lost. Keep this order when you start them by hand.
+
+When stored values name a key number above the newest one in the file (the file was made again, or put back from an older copy), the command asks you to type `derive key N of DOMAIN`, also with `--yes`. Go on only if `kek_root` is the one those values were made with. If the key was lost together with its root, stop: record the loss with `keys declare-lost`, then run `rekey` with `--new-root`, which takes a number above the lost one.
+
+An older key is sometimes kept. The command then ends with exit code 13 and says why:
+
+- Stored values still name it. Nothing can re-encrypt the DoH tokens under `doh_token` or the claim links under `auth_mac`: each owner rotates the Resolver of the Endpoint and makes a New link. Then run the command again. For the claim links of `auth_mac` only, `--end-claim-links` removes the key all the same: the command asks you to type `end claim links N`, also with `--yes`, and those links answer 404 until their owners make a New link. No flag removes a key that sealed values name.
+- Values that no table counts, such as device markers, tokens or invite links, may still be in use. It prints the date until which it waits; run it again after that. `--early` removes the older key now and ends those values. It does not by itself make a key while an older one still waits.
+- No backup holds the new key. Set the backup up or mend it and run the command again. `--no-backup` removes the key anyway: a server lost before the next backup then loses what was encrypted under the new key.
+
+A rotation that still keeps an older key is carried on, not repeated, and the command then says that no new key is made. `--new-key` makes one more key all the same. For a key that has leaked give `--new-key --early`: otherwise the run can end with the leaked key still the one in use. When you run the command again after exit code 13, keep `--early` and `--end-claim-links` and leave `--new-key` out, or it makes yet another key. The command prints the line to run.
+
+The other exit codes: 0 done, 1 refused before anything changed, 4 stopped part way (run it again), 5 an upgrade is open, 30 a restore is open, 31 another command is running, 32 not confirmed.
+
+<Warning>
+  Rotating `auth_mac` or `admin_mac` ends live login codes and resets the login locks. Do it in a quiet hour, and for a reason, never because of a run of wrong codes.
+</Warning>
+
+## The hub spool key \{#spool\}
+
+The nodes seal their log and counter files to this key.
+
+```
+sudo sh /opt/ctrlz/current/scripts/rotate-spool-key.sh --dir /srv/ctrlz/secrets --no-restart
+sudo sh /opt/ctrlz/current/scripts/host-compose.sh recreate hub
+sudo sh /opt/ctrlz/current/scripts/rotate-spool-key.sh --dir /srv/ctrlz/secrets --drop-prev --no-restart
+sudo sh /opt/ctrlz/current/scripts/host-compose.sh recreate hub
+```
+
+The first line makes a new `spool_key` and moves the old one to `spool_key_prev`. The second line recreates the hub, which then sends the new public key to the nodes when they connect. The third line empties `spool_key_prev`, and the fourth recreates the hub again. Run the third line only after 31 days: it refuses before that, unless `--lose-spooled` says you accept losing what is still sealed to it. A second rotation is refused while `spool_key_prev` is not empty. `--dir` is the secrets folder of the install, `/srv/ctrlz/secrets`. `--yes` is also taken.
+
+The script can restart the hub itself, but on a release host its own restart does not load the release files, so use `--no-restart` and the `recreate` line as above.
+
+## Not yet available \{#not-yet\}
+
+- `ctrlz keys --new acme` answers "not built" with exit code 3.
+- The hub TLS key, the node CA, the zone CA and the block page root key cannot be replaced while the nodes stay enrolled.
