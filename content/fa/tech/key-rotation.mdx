@@ -1,0 +1,154 @@
+# عوض کردن کلیدها \{#key-rotation\}
+
+هر کلید راه خودش را برای تعویض دارد. این صفحه فرمان، کسی که اجرایش می‌کند و چیزی که باید بسنجید را می‌گوید. اگر کلیدی لو رفته یا گم شده، اول [اگر کلید یا سروری گم شد](/docs/tech/compromise) را بخوانید.
+
+## کلیدها در یک نگاه \{#overview\}
+
+| کلید | فرمان | کی اجرا می‌کند | چه چیزی را بسنجید |
+|---|---|---|---|
+| کلید policy | `ctrlz rotate policy` | سرور و ماشین آفلاین | `ctrlz rotate policy --status` |
+| کلید catalog | `ctrlz keys --new catalog` | سرور و ماشین آفلاین | انتشار یک بستهٔ داده جواب می‌دهد |
+| کلید امضای بکاپ | `ctrlz rotate backup-sign` | سرور | `ctrlz backup verify` |
+| هویت‌های بکاپ | `ctrlz-host backup keygen` | ماشین آفلاین و سرور | `ctrlz backup status` |
+| کلیدهای دامنه | `keys derive --rotate DOMAIN`، از ایمیج پنل | کنسول سرور | `ctrlz-admin keys status DOMAIN` |
+| دانهٔ TOTP کاربران | `rekey user_totp`، در کانتینر ابزارها | کنسول سرور | شمارش‌هایی که چاپ می‌کند |
+| کلید صف هاب | `rotate-spool-key.sh --no-restart` و بعد ساختن دوبارهٔ هاب | سرور | هاب دوباره ساخته شده |
+
+## کلید policy \{#policy\}
+
+کلید policy سرها و جدول‌های جفت را امضا می‌کند که نودها دنبال می‌کنند. نود فقط به کلیدهایی اعتماد می‌کند که ریشه‌اش نام ببرد، پس ریشه دو بار عوض می‌شود: یک بار برای افزودن کلید تازه و یک بار برای انداختن کلید قدیمی.
+
+<Steps>
+
+1. کلید تازه را با `--out DIR` بسازید. کنار کلید قدیمی می‌نشیند، چیزی با آن امضا نمی‌شود و نیمهٔ عمومی‌اش چاپ و در `DIR/policy_key_next_pub` نوشته می‌شود. آن فایل NEW است.
+2. روی ماشین آفلاین ریشه‌ای بسازید که کلید قدیمی و تازه را نام ببرد.
+3. آن ریشه را روی سرور نصب کنید.
+4. صبر کنید تا هر نودی که باطل نشده آن را داشته باشد. `--status` نودهایی را که ندارند فهرست می‌کند.
+5. تعویض را اجرا کنید. هاب از این به بعد با کلید تازه امضا می‌کند. تا وقتی نودی ریشهٔ تازه را ندارد با کد 5 تمام می‌شود و چیزی را عوض نمی‌کند.
+6. ریشهٔ بعدی را فقط با کلید تازه بسازید، نصبش کنید، و کلید خصوصی قدیمی `policy_key.<id>.old` را که تعویض نگه داشته پاک کنید.
+
+</Steps>
+
+```
+sudo ctrlz rotate policy [--out DIR]
+sudo ctrlz rotate policy --status
+sudo ctrlz rotate policy --cutover [--yes]
+```
+
+فایل `DIR/policy_key_next_pub` (NEW) و `policy_key_pub` از نخستین `keys --out DIR` (OLD) را به ماشین آفلاین ببرید. بدون `--out` فرمان فقط نیمهٔ عمومی را چاپ می‌کند و باید آن متن را خودتان در یک فایل بگذارید. روی ماشین آفلاین، گام 2 این است:
+
+```
+ctrlz root rotate --root root.json --key FILE --key FILE --policy-pub OLD --policy-pub NEW --out root-N.json
+```
+
+سرور آن را با `sudo ctrlz root install FILE` نصب می‌کند. [ریشهٔ آفلاین](/docs/tech/root-ceremony) را ببینید. تعویض اول یک یادداشت ممیزی می‌نویسد و اگر نتواند بنویسد چیزی را عوض نمی‌کند. تعویضی که وسط کار ایستاده با اجرای دوبارهٔ همین فرمان تمام می‌شود.
+
+## کلید catalog \{#catalog\}
+
+کلید catalog بسته‌های داده‌ای پنل را امضا می‌کند.
+
+```
+sudo ctrlz keys --new catalog [--out DIR]
+```
+
+این یک `catalog_key` تازه می‌سازد. شناسهٔ کلید قدیمی تا وقتی ریشه‌ای که کلید تازه را نام ببرد نصب نشده مال پنل می‌ماند، و کلید خصوصی قدیمی با نام `catalog_key.<id>.old` نگه داشته می‌شود. تا آن ریشه نصب نشود، انتشار بسته‌های داده شکست می‌خورد. آن ریشه را روی ماشین آفلاین بسازید، همان‌طور که گام‌های policy می‌کنند. OLD نیمهٔ عمومی کلیدی است که ریشهٔ فعلی نام می‌برد و NEW نیمهٔ عمومی‌ای است که `keys --new catalog` چاپ کرد. هر دو را بدهید، چون `--catalog-pub` فهرست کامل کلیدهایی است که ریشهٔ تازه نام می‌برد:
+
+```
+ctrlz root rotate --root root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --out root-N.json
+```
+
+آن را با `sudo ctrlz root install FILE` نصب کنید. وقتی همهٔ نودها آن را دارند، ریشه‌ای بعدی که فقط NEW را دارد کلید قدیمی را کنار می‌گذارد. آن را هم نصب کنید و بعد کلید خصوصی قدیمی را پاک کنید.
+
+## کلیدهای بکاپ \{#backup-keys\}
+
+کلید امضای فهرست بکاپ:
+
+```
+sudo ctrlz rotate backup-sign
+```
+
+کلید تازه می‌سازد و خطی می‌نویسد که کلید قدیمی امضایش کرده و کلید تازه را نام می‌برد. نیمه‌های عمومی را چاپ می‌کند. هر خط را به `verify.pub` آفلاین خود اضافه کنید، قدیمی‌ترین اول.
+
+هویت‌هایی که بکاپ‌ها را باز می‌کنند با یک جفت تازه که آفلاین با `backup keygen` ساخته می‌شود و `backup recipients FILE` روی سرور عوض می‌شوند. هویت‌های قدیمی را 45 روز نگه دارید، تا وقتی هیچ بکاپ نگه‌داشته‌شده‌ای به آن‌ها نیاز نداشته باشد. [بکاپ‌ها](/docs/tech/backup) را ببینید.
+
+## کلیدهای دامنه \{#domain-keys\}
+
+کلیدهای دامنه کلیدهای هر کاربردند که از `kek_root` مشتق می‌شوند. هر بار یک دامنه را انجام دهید.
+
+<Steps>
+
+1. `kek_root` را از رسانهٔ آفلاین به `/srv/ctrlz/secrets` برگردانید و با `keys derive --rotate DOMAIN` یک کلید اضافه کنید. این فرمان مال ایمیج پنل است، پس روی سرور در کانتینری اجرا می‌شود که فقط پوشهٔ رازها را می‌بیند، همان‌طور که بلوک اول زیر نشان می‌دهد. داخل کانتینر این پوشه `/secrets` است که پیش‌فرض `--dir DIR` هم هست.
+2. سرویس‌هایی را که آن کلید را دارند دوباره بسازید، تا شمارهٔ تازه را بخوانند. شمارهٔ قدیمی خواندنی می‌ماند. فرمان و سرویس‌های هر دامنه زیر گام‌ها آمده است.
+3. آنچه ذخیره شده را دوباره رمز کنید: `ctrlz-admin rekey DOMAIN` برای `admin_totp` و `sms_cred`. دامنه‌هایی مثل `otp_delivery` و `invite_sign` چیزی برای رمز دوباره ندارند: تا بیشترین عمر چیزی که مهر کرده‌اند صبر کنید.
+4. با `ctrlz-admin keys status DOMAIN` بسنجید که چیزی زیر شمارهٔ قدیمی نمانده.
+5. خط قدیمی را بردارید، همان سرویس‌ها را دوباره بسازید، یادداشت ممیزی را بنویسید و `kek_root` را دوباره از سرور پاک کنید.
+
+</Steps>
+
+`keys derive` را روی سرور پنل با دسترسی root اجرا کنید. `<version>` نسخه‌ای است که `sudo ctrlz status` چاپ می‌کند.
+
+```
+sudo docker run --pull never --rm --network none --read-only --cap-drop ALL --user 0:0 \
+  -v /srv/ctrlz/secrets:/secrets ctrlz/panel:<version> keys derive --rotate DOMAIN
+```
+
+ابزار `ctrlz-admin` در کانتینر ادمین است، نه روی خود سرور. در یک شل bash روی سرور پنل، فرمان زیر یک فرمان `ctrlz-admin` می‌سازد که آن را همان‌جا اجرا می‌کند:
+
+```
+cd /opt/ctrlz/current/deploy/compose
+ctrlz-admin() { sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T admin ctrlz-admin "$@"; }
+```
+
+بعد:
+
+```
+ctrlz-admin rekey DOMAIN
+ctrlz-admin keys status DOMAIN
+ctrlz-admin audit-note key.rotated --domain DOMAIN --key-number N
+```
+
+برای ساختن دوبارهٔ سرویس‌ها، `host-compose.sh recreate` فقط hub، worker و admin را می‌پذیرد و نمی‌تواند api را دوباره بسازد. این خط را در پوشهٔ compose نسخه اجرا کنید و سرویس‌هایی را که دامنه را دارند نام ببرید:
+
+```
+cd /opt/ctrlz/current/deploy/compose
+sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env up -d --no-deps --force-recreate SERVICE...
+```
+
+سرویس‌های هر دامنه:
+
+- `user_totp`، `auth_mac` و `doh_token`: api.
+- `otp_delivery`: api و worker.
+- `invite_sign`: api و admin.
+- `admin_totp` و `admin_mac`: admin.
+- `sms_cred`: admin و worker.
+
+دانه‌های برنامهٔ احراز هویت کاربران ابزار خودشان را دارند، در کانتینر ابزارهای Compose. آن را در پوشهٔ compose نسخه و با فایل‌های نسخه و فایل محیط نصب اجرا کنید:
+
+```
+cd /opt/ctrlz/current/deploy/compose
+sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env --profile tools run --rm rekey rekey user_totp
+```
+
+<Warning>
+  عوض کردن `auth_mac` یا `admin_mac` کدهای ورود زنده را تمام می‌کند و قفل‌های ورود را از نو می‌گذارد. در ساعتی آرام و با دلیل انجامش دهید، و هرگز به‌خاطر چند کد غلط پشت‌سرهم. کلید `doh_token` rekey ندارد: خط قدیمی را نگه دارید تا هر اندپوینتی که زیرش مهر شده رزولور خود را عوض کند.
+</Warning>
+
+## کلید صف هاب \{#spool\}
+
+نودها فایل‌های لاگ و شمارنده را برای این کلید مهر می‌کنند.
+
+```
+sudo sh /opt/ctrlz/current/scripts/rotate-spool-key.sh --dir /srv/ctrlz/secrets --no-restart
+sudo sh /opt/ctrlz/current/scripts/host-compose.sh recreate hub
+sudo sh /opt/ctrlz/current/scripts/rotate-spool-key.sh --dir /srv/ctrlz/secrets --drop-prev --no-restart
+sudo sh /opt/ctrlz/current/scripts/host-compose.sh recreate hub
+```
+
+خط اول `spool_key` تازه می‌سازد و قدیمی را به `spool_key_prev` می‌برد. خط دوم هاب را دوباره می‌سازد و هاب وقتی نودها وصل شوند کلید عمومی تازه را برایشان می‌فرستد. خط سوم `spool_key_prev` را خالی می‌کند و خط چهارم هاب را دوباره می‌سازد. خط سوم را فقط بعد از 31 روز بزنید: پیش از آن رد می‌کند، مگر اینکه `--lose-spooled` بگوید از دست رفتن آنچه هنوز برایش مهر است را می‌پذیرید. تا وقتی `spool_key_prev` خالی نیست، تعویض دوم رد می‌شود. `--dir` پوشهٔ رازهای نصب است، `/srv/ctrlz/secrets`. `--yes` هم پذیرفته می‌شود.
+
+اسکریپت می‌تواند هاب را خودش دوباره راه بیندازد، ولی روی سرور نسخه راه‌اندازی خودش فایل‌های نسخه را بار نمی‌کند. پس `--no-restart` و خط `recreate` را مثل بالا به کار ببرید.
+
+## هنوز در دسترس نیست \{#not-yet\}
+
+- `ctrlz keys --new acme` با کد 3 جواب «ساخته نشده» می‌دهد.
+- هنوز فرمانی برای کلید CA نود، کلید CA منطقه، کلید TLS هاب، کلید proof و کلید ریشهٔ صفحهٔ مسدودسازی نیست.

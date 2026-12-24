@@ -1,0 +1,43 @@
+# Your data, retention and deleting the account \{#your-data\}
+
+These controls are in **Preferences, Account**, in the section **Statistics and account**.
+
+## What Ctrl Z keeps \{#what-is-kept\}
+
+Your account, Profiles and Endpoints, and what each Endpoint's Analytics level records. See [Analytics levels](/docs/guide/analytics-levels). Ctrl Z has no analytics of its own on the panel pages, and the pages load nothing from outside.
+
+The lists and location data behind filters, services and locations come from open sources. **About the data** lists them with their licences.
+
+## Retention \{#retention\}
+
+**Statistics retention** has two times: how long the Activity log is kept, with every query and its domain, and how long the counters and charts are kept. Pick each and press **Save**.
+
+- A shorter time hides older data at once, and it leaves our disks within 35 days. A longer time set later does not bring it back.
+- A longer time applies to data recorded from now on. Older data keeps the time it was recorded with.
+
+## Clear analytics \{#clear\}
+
+**Clear Analytics** deletes the statistics and the Activity log of every Endpoint. The data is hidden at once and removed from our disks within 35 days. This cannot be undone. Your Endpoints, Profiles and rules are not affected.
+
+To clear one Endpoint only, use **Clear analytics** in its Edit dialog.
+
+## Home countries and cleanup \{#home-and-cleanup\}
+
+- **Home countries** are the countries you normally use the service from, up to 3. Statistics use them to show how much of your traffic comes from elsewhere.
+- **Remove idle clients automatically** and **Remove idle authorized IPs automatically** delete entries that were not seen for the number of days you choose. Both are off until you turn them on. Hours when the network could not observe are not counted, so a short outage removes nothing.
+
+## Delete the account \{#delete\}
+
+**Delete account** ends your account, its Endpoints and its sign-ins. For 7 days an administrator can bring the account back. After that it is erased for good. The dialog shows the exact day.
+
+<Steps>
+
+1. Press **Delete account**.
+2. Choose what happens to your statistics: delete them too, or let them expire with their retention time. Either way nobody can read them.
+3. Type the mobile number of this account to confirm, and press **Delete account**.
+
+</Steps>
+
+Every session, token and link ends and you are signed out. DNS stops working on your Endpoints within a day, once our servers have dropped them. Devices that use them then have no DNS, so set them to something else first.
+
+If you deleted the account by mistake, ask your administrator within those 7 days. The account comes back with its Profiles, Endpoints and statistics, but the sessions, API tokens and links that ended stay ended: sign in again and make new ones. Until you have signed in once after that, support cannot change your number, reset your sign-in or give you a one-time password, so you need a way to sign in yourself. Until the 7 days are over, your number cannot open a new account.

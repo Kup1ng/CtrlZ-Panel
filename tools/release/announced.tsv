@@ -1,0 +1,15 @@
+# Downloads of a lab or release build that tools/release/sources.yaml does not list (see its header: no stable hash, or fetched by
+# apt or by the cloud-image tool). Fixed rule 4: nothing is fetched before the owner has been told, so the build scripts read this
+# file and stop with exit 70, naming the row, while its last column is empty.
+#
+# Columns, separated by one TAB: name, what it is, where it comes from, approximate size, announced.
+# `announced` is a day, YYYY-MM-DD. Only the orchestrator writes it, after telling the owner. A script that fetches the row reads it
+# through scripts/release-announced.sh, and internal/vmlab/inputs_test.go holds this file and those scripts to each other.
+#
+# Downloads that sources.yaml lists (the four Docker packages, Xray, the images of docker-compose.yml) carry their own `announced`
+# date there and are not repeated here. Go modules and the base images of the Dockerfiles are covered by the plan approval.
+cloud-image	the Ubuntu 24.04 cloud image the four lab machines boot (VMLAB_IMAGE_URL, held to VMLAB_IMAGE_SHA256)	cloud-images.ubuntu.com, a dated release path	600 MB	
+apt-image	the Ubuntu 24.04 container image apt runs in to gather .deb files (RELEASE_APT_IMAGE, pinned by digest)	docker.io, library/ubuntu	30 MB	
+apt-debs	chrony, nftables, unbound, libunbound8, dns-root-data and their closure, and for the os set every package of the server image updated since 24.04 (the kernel packages among them), for noble, noble-updates and noble-security, apt checking the signed indexes	the Ubuntu archive (archive.ubuntu.com, security.ubuntu.com)	30 MB, and a few hundred MB for the os set	
+server-manifest	the package list of the Ubuntu 24.04 server cloud image (RELEASE_OS_MANIFEST_URL, held to RELEASE_OS_MANIFEST_SHA256)	cloud-images.ubuntu.com, the .manifest file beside the dated image	about 20 KB	
+root-zone	the DNS root zone, fetched on the day of the run (shared/rootzone proves it before a bundle is built)	www.internic.net/domain/root.zone	2.5 MB	
