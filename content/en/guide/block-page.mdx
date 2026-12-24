@@ -1,0 +1,32 @@
+# The block page and its root certificate \{#block-page\}
+
+By default a blocked name gets an answer that leads nowhere. With a **Branded** block response, the person sees a page of yours instead, with your logo, a title and a message.
+
+## Turn it on \{#turn-it-on\}
+
+<Steps>
+
+1. Open the Profile and go to its **Options** tab.
+2. In **Block response**, choose **Branded**.
+3. In the **Block page** section, add a logo (PNG, JPEG or WebP), a title and a message. The preview shows the page as it will look.
+4. Choose **Unblock reporting**: None, Default or Custom.
+
+</Steps>
+
+With **Default**, the page has a form, and what people write arrives in **Unblock requests** in the sidebar, where you can allow the name for an hour, a day, a week or with no end. With **Custom**, the page links to an address of your own that starts with https. With **None**, the page offers no way to ask.
+
+## HTTPS needs a certificate \{#https\}
+
+A page is shown for a blocked http site as it is. A blocked https site cannot show it unless the device trusts the root certificate of Ctrl Z. Without the certificate the browser shows a certificate error, not your page.
+
+The root certificate is in the Options tab, below the options, under **Root certificate**. It is there for every Profile, branded or not, with downloads for Android and Windows, for Apple devices, and as text, which is also the one for Linux. The step-by-step page is [Install the root certificate](/docs/certificate).
+
+The same certificate lets a device show the temporary page of a redirected site whose location is down: see [What a visitor sees](/docs/guide/locations-and-redirect#what-a-visitor-sees).
+
+<Warning>
+  Install the certificate only from your own panel. A certificate from anywhere else may not be ours, and a device that trusts a stranger's certificate can be read by that stranger.
+</Warning>
+
+## What it does not change \{#what-it-does-not\}
+
+The block page changes what a blocked name answers. Which names are blocked is still decided by your filters, services and rules. See [A site is blocked](/docs/guide/a-site-is-blocked).
