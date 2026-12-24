@@ -1,0 +1,48 @@
+Panel host firewall (Plan.md D80, p6-ops 9.5). /etc/ctrlz/firewall.nft holds two tables, each closed on its own (policy drop on
+every base chain, the forward chains included): inet ctrlz (the outside: 22, 80, 443 open on %%UPLINK_IF%% and %%PRIV_IF%%; 9443,
+UDP 123, TCP 4460 for the two nodes only, by interface AND source address: public addresses on %%UPLINK_IF%%, private on %%PRIV_IF%%; and a full copy of the forward
+rows of the other table at priority -10) and inet ctrlz_panel (the same outside rows, and what a container bridge, any br-* or
+docker0, may start; nothing may start into a bridge but a published port, 9443 only from the nodes). The two forward chains and the
+sets they use are kept equal by hand, and fw-tools.sh apply refuses a candidate where they differ, so deleting either table leaves
+the bridges closed.
+Both start with the IPv4 TCP IP-options drop (CVE-2026-98432) from every interface but lo: the two wires and every container bridge.
+Router adverts (and DHCPv6 replies) pass on %%UPLINK_IF%% only, and only from the provider's router:
+its link-local address AND its MAC, in the two `define` lines at the top of the file. When the provider replaces that router,
+change both (ip -6 neigh show dev %%UPLINK_IF%%), apply, confirm; until then IPv6 on %%UPLINK_IF%% loses its default route after its lifetime (about
+half an hour) and IPv4 is not affected at all. DHCPv4 never passes.
+Loading (round 5). `nft -f` succeeds for a zero-length file and for one cut off after its leading `table ... / delete table ...` lines;
+that loads NO table, and the host (what else it runs, chrony, hub 9443 through Docker's DNAT) would face the internet open.
+So no load is trusted until both tables are there with `policy drop` on input and forward and an input chain that accepts TCP 22.
+ - ctrlz-firewall-boot.service (boot only, it takes NO lock: it runs in sysinit.target before any other holder of the lock exists,
+   and only nft and grep may stand between boot and a table) loads the fallback table first, then firewall.nft, then an
+   ExecStartPost line asks nft for input and forward of both tables and loads the fallback again if one has no `policy drop`.
+ - docker.service (ExecStartPre, /etc/systemd/system/docker.service.d/ctrlz-firewall.conf) and ctrlz-firewall.service run
+   `/usr/local/lib/ctrlz/fw-load main`: lock (/run/ctrlz-firewall.lock, 45 s), load, verify. When the file does not load, or loads
+   and leaves no closed table, fw-load puts the last confirmed copy (/var/lib/ctrlz-host/firewall.good.nft) back, else keeps a
+   table that is still closed, else loads the fallback, and exits 1: no container starts. After the file is repaired,
+   `systemctl reset-failed docker` and start it (a failed ExecStartPre counts against Docker's start limit, 3 in a minute).
+ - ctrlz-firewall.service has NO ExecStop: stopping it never removes a table, and Docker only Wants it. nftables.service is masked,
+   and /etc/nftables.conf only includes the file (no `flush ruleset`); the kept copy is /usr/local/lib/ctrlz/nftables.conf.
+ - fw-load also owns the lock file: /run/ctrlz-firewall.lock must be root's, mode 0600 (tmpfiles.d/ctrlz-firewall.conf makes it; every
+   user of the lock replaces a file that is anything else). A world-readable lock lets any local process hold the lock for ever.
+ctrlz-firewall.timer (every minute) runs /usr/local/sbin/ctrlz-firewall-check: both tables are compared with the listing saved at the
+last confirm (the order of elements inside one set may differ, nothing else); a difference reloads the file, and the load is
+verified as above. If the file does not load, loads no closed table, or leaves tables that differ from the confirmed listing, the
+copy of the last confirmed file is loaded (else a closed table stays, else the fallback) and a failure is recorded. A firewall.nft
+that is damaged (does not pass `nft -c`, or has fewer than four base chains with policy drop, so empty or cut off) is put back
+from that copy by the check within a minute, written as p6-ops 9.5 asks (new file, fsync, rename, fsync of /etc/ctrlz); a whole
+file that differs from the copy is only flagged. It also puts back the mask of nftables.service and /etc/nftables.conf, and records
+a failure when Docker runs without its own filter chains.
+Time limits: the check and fw-load wait 45 s for the lock and then run under a 30 s limit (a hung run is killed and its lock released);
+every nft and systemctl call has its own limit (10 to 20 s); the units have TimeoutStartSec=90. fw-tools.sh limits its calls the same way.
+Result: /var/lib/ctrlz-host/firewall.json. Look: systemctl list-timers ctrlz-firewall.timer.
+Change the file only like this, from a session you keep open:
+  /root/fw/fw-tools.sh apply NEWFILE [SECONDS]  (syntax check, candidate loaded, live file untouched, rollback timer, default 180, at most 900)
+  (open a NEW ssh session and check it works, then)
+  /root/fw/fw-tools.sh confirm                  (verifies the loaded tables, writes the candidate to the live file and the good copy with fsync, saves the listing, stops the timer)
+Every one of them takes /run/ctrlz-firewall.lock (flock -w 45), as the check and fw-load do (a rollback loads even when it
+does not get the lock).
+Never close TCP 22. Match bridges by name (iifname/oifname), never by subnet. Never put limit or meter on an accept or a drop.
+The node trust on %%UPLINK_IF%% and %%PRIV_IF%% also rests on permanent neighbour entries:
+/etc/systemd/network/10-netplan-%%UPLINK_IF%%.network.d/ctrlz-neigh.conf and 10-netplan-%%PRIV_IF%%.network.d/ctrlz-neigh.conf.
+%%PRIV_IF%% has accept-ra: false in /etc/netplan/99-virt-%%PRIV_IF%%.yaml.
