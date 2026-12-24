@@ -1,0 +1,36 @@
+{
+  "versions": [
+    {
+      "id": "14",
+      "name": "iOS and iPadOS 14 and later",
+      "steps": [
+        {
+          "title": "Build the profile",
+          "text": "Use Automatic Setup to build the Apple profile. Scan the QR with the camera or open the link in Safari."
+        },
+        {
+          "title": "Download the profile",
+          "text": "When Safari asks, tap Allow. The profile downloads into Settings."
+        },
+        {
+          "title": "Install the profile",
+          "text": "Open Settings, General, VPN & Device Management. Pick the profile, install it and enter the device passcode."
+        },
+        {
+          "title": "Trust the certificate",
+          "text": "Only if the profile screen said that it installs a root certificate: open Settings, General, About, Certificate Trust Settings and turn on full trust for the certificate whose name starts with “Ctrl Z zone CA”. Without it the device cannot check the DNS server and names do not load.",
+          "when": "private_root"
+        },
+        {
+          "title": "Select it for DNS",
+          "text": "Open Settings, General, VPN & Device Management, DNS and select this profile."
+        },
+        {
+          "title": "Check the setup",
+          "text": "A few seconds after saving, run this check to see that the device uses this Endpoint.",
+          "verify": true
+        }
+      ]
+    }
+  ]
+}
