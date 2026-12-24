@@ -1,0 +1,8 @@
+{
+  "release": "@RELEASE@",
+  "min_from": "",
+  "secrets": [],
+  "key_domains": [],
+  "bootstrap": false,
+  "min_free_gib": 10
+}
