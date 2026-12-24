@@ -1,0 +1,45 @@
+# The real data run R1 of p6-catalog 17.7 (Plan.md D167 item 12: the owner allowed these downloads on GitHub Actions only).
+#
+# By hand only: it downloads about 370 MB of catalogue lists, New Domains and GeoIP files. It prints counts and hashes (and, in the
+# licence mode, the licence texts) and keeps no file: no artifact, no cache, and no name of a list in the log. scripts/catalog-r1.sh
+# chooses what to do from scripts/catalog-r1-pins.yaml: with nothing pinned it fetches the licence texts and prints them with the
+# hashes to pin, and with sources pinned it fetches and judges every one of them, goes on past a source that fails and fails at the
+# end. It writes nothing into sources.yaml, so no server starts to fetch because of it.
+#
+# The same rules as ci.yml: a read-only token, no credential, the two pinned actions, no expression in a script.
+name: realdata
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: realdata-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  realdata:
+    name: catalogue real data run
+    runs-on: ubuntu-24.04
+    # A build of one command, about 370 MB of downloads from four hosts at a time and the tables of some tens of millions of
+    # names. T-158 gives the tables 15 minutes; a run that needs an hour has failed already.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build or module cache, as in the timing job: a cache entry that another job saved would decide what was fetched and
+      # judged.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the compiler
+        run: sh scripts/go-pin-check.sh
+      - name: The real data run
+        run: sh scripts/catalog-r1.sh
