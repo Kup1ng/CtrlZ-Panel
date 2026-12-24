@@ -1,0 +1,11 @@
+# Daily at 01:30 Tehran time (p7-admin-ops 9.1). Persistent= runs a time the server slept through.
+[Unit]
+Description=Ctrl Z backup: a base backup of PostgreSQL, daily
+
+[Timer]
+OnCalendar=*-*-* 01:30:00 Asia/Tehran
+Persistent=true
+Unit=ctrlz-backup-base.service
+
+[Install]
+WantedBy=timers.target
