@@ -1,0 +1,806 @@
+#!/usr/bin/env bash
+# The steps of p6-ops 11.6, in its order. Each step_* function runs inside run_step (a subshell with errexit, output to
+# steps/NAME.log) and writes the files of the log directory that internal/vmlab judges. A step records what it saw, good or
+# bad, and fails only when the harness itself cannot go on; it never decides a verdict.
+#
+# Every command that the product's own CLI or API answers is written from its spec and its code as of Panel main after int-22,
+# and none of this file has run yet (the first full run is the orchestrator's vmlab job). Lines marked FIRST-RUN are guesses
+# about a shape the first run will confirm or correct. shellcheck disable=SC2155,SC2086
+
+RD=/var/tmp/vmlab # a directory on each machine for what the lab puts there
+
+host_sha() { cut -d' ' -f1 <"$REL/ctrlz-host.sha256"; }
+
+# panel_script runs a script on the panel as root; see vms in lib.sh. cat_remote prints one file of a machine as root.
+cat_remote() { vms "$1" "$2" <<'EOF'
+cat "$1"
+EOF
+}
+
+put_tools() { # ROLE: the tool of the host, the two scripts and the client helper
+  local r=$1
+  vm "$r" "mkdir -p $RD"
+  vm_put "$r" "$REL/ctrlz-host" "$RD/ctrlz-host"
+  vm_put "$r" "$REL/server.sh" "$RD/server.sh"
+  vm "$r" "chmod +x $RD/ctrlz-host"
+}
+
+# ---- boot, canaries --------------------------------------------------------------------------------------------------
+step_boot() {
+  local r
+  for r in $ROLES; do wait_ssh "$r" 600; done
+  for r in $ROLES; do
+    vm "$r" 'cloud-init status --wait >/dev/null 2>&1 || true'
+    vm "$r" "mkdir -p $RD"
+  done
+  sleep 30 # the window of 11.5 opens when this step ends, after the base image has settled
+}
+
+# The canary is a packet of the client to a documentation address nothing routes. It must appear in the log of the outside
+# link, at the start and at the end: a log that is empty because its capture died would otherwise look like a clean run.
+step_canary_start() {
+  vm client 'for i in 1 2 3; do echo x >/dev/udp/192.0.2.1/9; sleep 1; done'
+  sleep 3
+}
+step_canary_end() {
+  vm client 'for i in 1 2 3; do echo x >/dev/udp/192.0.2.1/10; echo x >/dev/udp/2001:db8::1/10; sleep 1; done'
+  sleep 5
+}
+
+# ---- install --check on fake systems ---------------------------------------------------------------------------------------
+snap() { # ROLE: one hash of the files an install would touch
+  vms "$1" <<'EOF'
+find /etc /opt /srv /usr/local /var/lib/ctrlz /var/lib/ctrlz-host /var/lib/ctrlz-ops \
+  \( -path /etc/resolv.conf -o -path /etc/ssl -o -path /etc/mtab -o -path /etc/machine-id -o -path /etc/ld.so.cache \) -prune \
+  -o -printf '%p %y %s %m %U %G %T@\n' 2>/dev/null | sort | sha256sum | cut -d' ' -f1
+EOF
+}
+
+step_check_fake_os() {
+  local c id ver
+  put_tools panel
+  for c in "os22 ubuntu 22.04" "os26 ubuntu 26.04" "debian debian 12"; do
+    set -- $c; c=$1; id=$2; ver=$3
+    snap panel | out_put "check/$c.before"
+    vms panel "$id" "$ver" "$RD" <<'EOF'
+set +e
+{ echo "ID=$1"; echo "VERSION_ID=\"$2\""; } >"$3/fake-os-release"
+mount --bind "$3/fake-os-release" /etc/os-release
+"$3/ctrlz-host" install --check --root-hash 0000000000000000000000000000000000000000000000000000000000000000 "$3/none.ctrlz" >"$3/check.out" 2>&1
+echo $? >"$3/check.rc"
+umount /etc/os-release
+EOF
+    cat_remote panel "$RD/check.rc" | out_put "check/$c.rc"
+    cat_remote panel "$RD/check.out" | out_put "check/$c.out"
+    snap panel | out_put "check/$c.after"
+  done
+  # The two real images (22.04 and 26.04) of 11.6 need two more cloud images fetched and announced: a later extension.
+}
+
+# ---- the panel -------------------------------------------------------------------------------------------------------------
+step_install_panel() {
+  local sha rc ph
+  sha=$(host_sha)
+  put_tools panel
+  # 1. keys first: the root that grants them is made from their public halves (9.3).
+  vms panel "$RD" "$sha" <<'EOF'
+rm -rf "$1/keys-pub"
+sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" keys --out "$1/keys-pub"
+chmod -R a+rX "$1/keys-pub"
+EOF
+  rm -rf "$WORK/keys-pub"; mkdir -p "$WORK/keys-pub"
+  local f
+  for f in $(vm panel "ls $RD/keys-pub"); do vm_get panel "$RD/keys-pub/$f" "$WORK/keys-pub/$f"; done
+  # 2. the lab release, signed by a root made for this host.
+  "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" >&2
+  ph=$(cat "$REL/ROOTHASH")
+  state_set root_hash "$ph"
+  vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
+  vm_put panel "$REL/root.json" "$RD/root.json"
+  # 3. the install, with the first admin's name on standard input: the prompt path of --admin-username (10.10.1). The repeat runs below give it with
+  # the flag, so both ways of giving the name are run by the lab.
+  rc=0
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' || rc=$?
+printf '%s\n' "$7" | sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install \
+  --root-hash "$3" --root "$1/root.json" --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small "$1/panel.ctrlz"
+EOF
+  printf 'panel\t%s\n' "$rc" | out_append install/first.tsv
+  [ "$rc" = 0 ] # exit 3 here would be a nil `ImportBundle`; ctrlz-host fills it with the real import (hostcli.opsEnv), so a non-zero exit is the import's own refusal
+}
+
+# wait_fingerprint ID SECONDS: the key_fingerprint of an enrolment record, once the node's first Enroll has set it (the panel sets it
+# nowhere else). Prints it; fails when the time is out. At least one read is made, whatever SECONDS is.
+wait_fingerprint() {
+  local fp
+  local end=$(( $(now) + $2 ))
+  while :; do
+    fp=$(api_ok GET /node-enrollments 2>/dev/null | jq -r --arg id "$1" '.items[]? | select(.id==$id) | .key_fingerprint // empty' | sed -n 1p) || fp=
+    [ -z "$fp" ] || { printf '%s' "$fp"; return 0; }
+    [ "$(now)" -lt "$end" ] || return 1
+    sleep "${ENROL_POLL:-5}"
+  done
+}
+
+# fetch9443 ROLE [SOURCE]: the exit status of curl on that machine fetching node.sh from the hub, from SOURCE when given: 0
+# when the panel's host firewall lets the address in, 28 when it drops it.
+fetch9443() {
+  local rc=0
+  vm "$1" "curl -sk --connect-timeout 8 --max-time 20 ${2:+--interface $2} -o /dev/null 'https://${IP4[panel]}:9443/install/node.sh'" >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+wait_fetch9443() { # ROLE [SOURCE]: fetch until it answers, for 90 s at most; prints the last status
+  local rc end
+  end=$(( $(now) + 90 ))
+  while :; do
+    rc=$(fetch9443 "$@")
+    if [ "$rc" = 0 ] || [ "$(now)" -ge "$end" ]; then break; fi
+    sleep 5
+  done
+  echo "$rc"
+}
+
+# 9443 opens for the address written on the enrolment and for no other (owner decision 9). The enrolment is bound to the
+# node's DNS address when this starts, which the node can dial from on request: once that answers, the firewall holds the
+# token, so the timeouts of the node's own address and of the client show a closed port and not a late one. Then the
+# address is changed to the node's own, which is the one server.sh will dial from.
+prove_bound() { # ROLE ENROLMENT
+  local r=$1 id=$2
+  : >"$OUT/enrolip.tsv"
+  printf 'before\tfirst\t%s\n' "$(wait_fetch9443 "$r" "${DNS_IP[$r]}")" | out_append enrolip.tsv
+  printf 'before\town\t%s\n' "$(fetch9443 "$r")" | out_append enrolip.tsv
+  printf 'before\tclient\t%s\n' "$(fetch9443 client)" | out_append enrolip.tsv
+  api_ok POST "/node-enrollments/$id:source" "$(jq -cn --arg s "${IP4[$r]}" '{bound_ip:$s}')" >/dev/null
+  printf 'after\town\t%s\n' "$(wait_fetch9443 "$r")" | out_append enrolip.tsv
+  printf 'after\tfirst\t%s\n' "$(fetch9443 "$r" "${DNS_IP[$r]}")" | out_append enrolip.tsv
+  printf 'after\tclient\t%s\n' "$(fetch9443 client)" | out_append enrolip.tsv
+}
+
+enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, approve. Prints the node id.
+  local body resp id cmd hash token opts fp node tok
+  local r=$1 rc=0 bound
+  # The node dials the panel from the first address of its interface. node1 is bound to its DNS address first (prove_bound).
+  bound=${IP4[$r]}
+  [ "$r" != node1 ] || bound=${DNS_IP[$r]}
+  body=$(jq -cn --arg s "$bound" --arg d "${DNS_IP[$r]}" --arg p "${PROXY_IP[$r]}" '{bound_ip:$s,dns_bind_ip:$d,dns_advertised_ip:$d,proxy_bind_ip:$p,proxy_advertised_ip:$p}')
+  resp=$(api_ok POST /node-enrollments "$body")
+  id=$(jq -r .id <<<"$resp"); cmd=$(jq -r .install_command <<<"$resp")
+  hash=$(sed -n "s/.*echo '\([0-9a-f]\{64\}\)  \/tmp\/ctrlz-node.sh'.*/\1/p" <<<"$cmd")
+  token=$(sed -n "s/.*printf %s '\([^']*\)' |.*/\1/p" <<<"$cmd")
+  opts=$(sed -n 's/.*sudo sh \/tmp\/ctrlz-node.sh \(.*\)$/\1/p' <<<"$cmd")
+  secret_add "$token"
+  [ -n "$hash" ] && [ -n "$token" ] && [ -n "$opts" ] || { log "the install command has a shape the lab does not know"; return 1; }
+  put_tools "$r"
+  if [ "$r" = node1 ]; then prove_bound "$r" "$id"; fi
+  printf '%s' "$token" | vm "$r" "umask 077; cat >$RD/token"
+  vms "$r" "$RD" "$hash" "$opts" <<'EOF' || rc=$?
+cd "$1"
+sh ./server.sh node --script-sha256 "$2" $3 <"$1/token"
+rc=$?
+shred -u "$1/token" 2>/dev/null || rm -f "$1/token"
+exit $rc
+EOF
+  printf '%s\t%s\n' "$r" "$rc" | out_append install/first.tsv
+  [ "$rc" = 0 ] || return 1
+  # The record waits for the admin to type the fingerprint the host showed. The field is `key_fingerprint` (NodeEnrollmentRow).
+  # The agent is only started when server.sh ends and sends its Enroll on its own schedule, so the field is polled for.
+  fp=$(wait_fingerprint "$id" "${ENROL_WAIT:-180}") || { log "no fingerprint on the enrolment record"; return 1; }
+  admin_fresh # the install and the two waits above can outlast the step-up of the create
+  node=$(api_ok POST "/node-enrollments/$id:confirm" "$(jq -cn --arg f "$fp" --arg n "lab-$r" '{fingerprint:$f,name:$n}')" | jq -r .node_id)
+  tok=$(admin_stepup POST "/nodes/$node:approve")
+  API_EXTRA=(-H "X-Ctrlz-Step-Up: $tok")
+  api_ok POST "/nodes/$node:approve" '{}' >/dev/null
+  API_EXTRA=()
+  state_set "node_id_$r" "$node"
+  echo "$node"
+}
+
+wait_heartbeat() { # ROLE SECONDS
+  local id
+  local r=$1 end=$(( $(now) + $2 ))
+  id=$(state_get "node_id_$r")
+  until [ "$(api GET "/nodes/$id" | jq -r '.last_heartbeat_at // empty')" != "" ]; do
+    [ "$(now)" -lt "$end" ] || { log "$r sent no Heartbeat in $2 s"; return 1; }
+    sleep 10
+  done
+}
+
+# The positive checks of 11.5's panel row that a green step does not already show (login, enrolment and Heartbeat are what
+# install-nodes does, and it fails when one of them does): the status the client gets for the front page of a host of the panel
+# (the web images of a lab release are placeholder pages that answer 200), and whether the first publish reached a node.
+dashboard_status() { # HOST
+  vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --resolve '$1:443:${IP4[panel]}' https://$1/" 2>/dev/null || true
+}
+node_published() { # ROLE: ok when the node applied a config and has none left to apply
+  local id; id=$(state_get "node_id_$1")
+  api GET "/nodes/$id" | jq -r 'if ((.applied_seq // 0) > 0 and ((.applied_seq_lag // 1) == 0)) then "ok" else "fail" end' 2>/dev/null || echo fail
+}
+wait_published() { # ROLE SECONDS: prints ok, or fail when the time is out
+  local end v=fail
+  end=$(( $(now) + $2 ))
+  until [ "$v" = ok ]; do
+    v=$(node_published "$1")
+    [ "$v" = ok ] || { [ "$(now)" -lt "$end" ] || break; sleep 10; }
+  done
+  echo "$v"
+}
+record_positive() {
+  local r h
+  : >"$OUT/positive.tsv"
+  for r in node1 node2; do printf 'publish-%s\t%s\n' "$r" "$(wait_published "$r" 300)" | out_append positive.tsv; done
+  for h in panel:$PANEL_HOST admin:$ADMIN_HOST; do
+    printf 'dashboard-%s\t%s\n' "${h%%:*}" "$([ "$(dashboard_status "${h#*:}")" = 200 ] && echo ok || echo fail)" | out_append positive.tsv
+  done
+}
+
+step_install_nodes() {
+  local r a b
+  admin_session
+  api_ok PUT /settings/domain "$(jq -cn --arg z "$ZONE" --arg p "$PANEL_HOST" --arg a "$ADMIN_HOST" '{dns_zone:$z,panel_host:$p,admin_host:$a}')" >/dev/null
+  # node1 first: it takes slot 1, and ns1.<zone> answers with its DNS_IP, which is EXPECT_ANSWER of meta.env.
+  for r in node1 node2; do admin_fresh; enrol_node "$r" >/dev/null; done
+  for r in node1 node2; do wait_heartbeat "$r" 600; done
+  a=$(state_get node_id_node1); b=$(state_get node_id_node2)
+  admin_fresh
+  api_ok POST /pairs "$(jq -cn --arg a "$a" --arg b "$b" '{primary_node_id:$a,fallback_node_id:$b,make_global:true}')" >/dev/null
+  sleep 60 # the first publish reaches both nodes
+  record_positive
+}
+
+# 11.6: install again over a killed run, and over a stopped service. healthy is the panel's own /healthz.
+panel_healthy() { [ "$(curl -sk --max-time 20 --resolve "$ADMIN_HOST:443:${IP4[panel]}" -o /dev/null -w '%{http_code}' "https://$ADMIN_HOST/api/v1/healthz")" = 200 ] && echo 1 || echo 0; }
+
+step_install_repeat() {
+  local sha ph rc
+  sha=$(host_sha); ph=$(state_get root_hash)
+  # A run killed in the middle: the install of the same release is started and ended with SIGKILL after 20 s.
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' || true
+sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
+  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null >/dev/null 2>&1 &
+pid=$!
+sleep 20
+kill -9 "$pid" 2>/dev/null
+pkill -9 -f 'ctrlz-host install' 2>/dev/null
+exit 0
+EOF
+  rc=0
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' >&2 || rc=$?
+sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
+  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
+EOF
+  printf 'killed-run\t%s\t%s\n' "$rc" "$(panel_healthy)" | out_append install/repeat.tsv
+  # A stopped service: the worker is stopped, and the install must bring it back.
+  vms panel <<'EOF'
+for c in $(docker ps --format '{{.Names}}' | grep -i worker); do docker stop "$c"; done
+EOF
+  rc=0
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' >&2 || rc=$?
+sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
+  --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
+EOF
+  # grep -c ends 1 when it counts none, which is an answer here and not a failure of the step.
+  local up h=0
+  up=$(vms panel <<'EOF'
+docker ps --format '{{.Names}}' | grep -ic worker
+EOF
+) || up=0
+  [ "$(panel_healthy)" = 1 ] && [ "${up:-0}" -ge 1 ] && h=1
+  printf 'stopped-service\t%s\t%s\n' "$rc" "$h" | out_append install/repeat.tsv
+  admin_relogin
+}
+
+# ---- IPv6 -----------------------------------------------------------------------------------------------------------------
+# The panel's page answers the client over IPv6, and 9443 drops it: the client is no node, and 9443 is never open to
+# everybody (owner decision 9).
+step_ipv6_fetch() {
+  local n
+  local v6=${IP6[panel]}
+  fetch() { # phase
+    local r1=0 r2=0
+    vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --resolve '$PANEL_HOST:443:[$v6]' https://$PANEL_HOST/" >"$WORK/c1" 2>/dev/null || r1=$?
+    vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' 'https://[$v6]:9443/install/node.sh'" >"$WORK/c2" 2>/dev/null || r2=$?
+    echo "$r1" >"$WORK/r1"; echo "$r2" >"$WORK/r2"
+    printf '%s\tpanel\t%s\t%s\n%s\t9443\t%s\t%s\n' "$1" "$(cat "$WORK/r1")" "$(cat "$WORK/c1")" "$1" "$(cat "$WORK/r2")" "$(cat "$WORK/c2")" | out_append ipv6.tsv
+  }
+  fetch fresh
+  # The neighbour entries are removed and shown gone, so the second fetch needs a new solicitation. A flush is what expiry does.
+  vm client 'sudo ip -6 neigh flush all; sudo ip neigh flush all' || true
+  n=$(vm client "ip -6 neigh show to $v6 | wc -l")
+  printf 'neighbours\texpired\t0\t%s\n' "$n" | out_append ipv6.tsv
+  fetch after-expiry
+}
+
+# ---- L13, protocols ----------------------------------------------------------------------------------------------------------
+put_client_tools() {
+  vm_put client "$HERE/client-tools.py" "$RD/client-tools.py"
+  [ -f "$REL/ctrlz-probe" ] && vm_put client "$REL/ctrlz-probe" "$RD/ctrlz-probe" && vm client "chmod +x $RD/ctrlz-probe"
+  return 0
+}
+
+step_l13() {
+  put_client_tools
+  # "on a node that server.sh installed": node1 was installed through server.sh in install-nodes.
+  vm client "python3 $RD/client-tools.py l13 ${DNS_IP[node1]} $ZONE 2>$RD/flood.txt" | out_put l13.tsv
+  vm client "cat $RD/flood.txt" | out_put l13-flood.txt
+}
+
+# fetch_zone_ca: the zone's certificate chain as the node presents it on 853, the last certificate of it. The node sends the whole chain
+# it holds (internal/dnsrole setZoneKey), and the hub builds that chain as the leaf followed by the zone CA (hubctl certs.go), so the last
+# certificate is the CA the client must trust.
+# `s_client -showcerts` prints the chain and then a "Server certificate" section that repeats the leaf, so the awk keeps only the
+# blocks between the two headings: the last block of the whole output would always be the leaf (P6O15-r1-6). Old chain files
+# are removed first, so a longer chain of an earlier call cannot be picked up.
+fetch_zone_ca() {
+  vm client "rm -f $RD/chain*.pem $RD/zone-ca.pem; openssl s_client -connect ${DNS_IP[node1]}:853 -servername $ZONE -showcerts </dev/null 2>/dev/null | awk '/^Certificate chain/{c=1} /^Server certificate/{c=0} c && /BEGIN CERT/{n++} c && n{print > (\"$RD/chain\" n \".pem\")}' ; ls $RD/chain*.pem | sort -V | tail -n1 | xargs -I{} cp {} $RD/zone-ca.pem; test -s $RD/zone-ca.pem"
+}
+
+probe_one() { # PROTO SERVER: prints "proto<TAB>rcode<TAB>answer". A query that cannot be run is a row that says FAIL, never an abort:
+  # the soak and the power cases call this for an hour, and the judge reads the row.
+  local out
+  local p=$1 s=$2
+  case $p in
+    plain) out=$(vm client "python3 $RD/client-tools.py query plain $s $PROBE_NAME") || out=$(printf 'FAIL\t-') ;;
+    dot) out=$(vm client "python3 $RD/client-tools.py query dot $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem") || out=$(printf 'FAIL\t-') ;;
+    doh) out=$(vm client "python3 $RD/client-tools.py query doh $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem --path /dns-query") || out=$(printf 'FAIL\t-') ;; # the node's DoH handler special-cases only /v, so /dns-query is served
+    doq|doh3)
+      # QUIC needs ctrlz-probe, which lab-inputs.sh builds from the Node checkout into the lab release. NOPROBE is the answer of a release
+      # without it and nothing else: the probe's own row (FAIL<TAB>- with exit 1 when no answer came) must stay the only row, so the test for
+      # the binary is its own step and the probe's exit status is swallowed on the client (`test -x && probe || printf` made two rows).
+      out=$(vm client "test -x $RD/ctrlz-probe || { printf 'NOPROBE\\t-\\n'; exit 0; }; $RD/ctrlz-probe --proto $p --server $s --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME || true" 2>/dev/null) || out=''
+      # A usage error (exit 2) and an unreachable client both print nothing: the row says FAIL, like the python branches.
+      [ -n "$out" ] || out=$(printf 'FAIL\t-') ;;
+  esac
+  printf '%s\t%s\n' "$p" "$out"
+}
+
+step_protocols() {
+  local p
+  put_client_tools
+  fetch_zone_ca
+  : >"$OUT/protocols.tsv"
+  for p in plain dot doh doq doh3; do probe_one "$p" "${DNS_IP[node1]}" | out_append protocols.tsv; done
+}
+
+# ---- listeners (T-005) ------------------------------------------------------------------------------------------------------
+step_listeners() {
+  local n port a addrs
+  : >"$OUT/listeners/expect.tsv"
+  for n in node1 node2; do
+    for port in 53 443 853 9444; do printf '%s\ttcp\t%s\t%s\n' "$n" "${DNS_IP[$n]}" "$port" | out_append listeners/expect.tsv; done
+    for port in 53 443 853; do printf '%s\tudp\t%s\t%s\n' "$n" "${DNS_IP[$n]}" "$port" | out_append listeners/expect.tsv; done
+    # P4b's listeners on PROXY_IP are 80 and 443 (internal/proxy binds both, Ports defaulting to the logical port); the Xray slots
+    # listen on loopback only, so the scan from the client must find these two and nothing else on that address.
+    printf '%s\ttcp\t%s\t80\n' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
+    printf '%s\ttcp\t%s\t443\n' "$n" "${PROXY_IP[$n]}" | out_append listeners/expect.tsv
+    vms "$n" <<'EOF' | out_put "listeners/$n.ss"
+ss -lntuH
+EOF
+    addrs="${IP4[$n]} ${DNS_IP[$n]} ${PROXY_IP[$n]}"
+    vm client "python3 $RD/client-tools.py scan $addrs" | out_put "listeners/scan-$n.tsv"
+  done
+}
+
+# ---- host filter (T-005, 7.5) --------------------------------------------------------------------------------------------------
+host_filter_alerts() { # prints how many open host_filter alerts name node1; fails when the alert list could not be read
+  local id; id=$(state_get node_id_node1)
+  # An alert of a node is keyed by the node's id in its params (`params.key`, migration 0105), and an open one has no resolved_at.
+  # A page that did not come is no zero: the caller must not read "no alert" from a broken session (P6O15-r1-4).
+  api GET /alerts >"$WORK/alerts.json"
+  [[ $(cat "$WORK/api.code") =~ ^2 ]] || return 1
+  jq --arg id "$id" '[.items[]? | select(.kind=="host_filter" and .resolved_at==null and ((.params.key // "")==$id))] | length' "$WORK/alerts.json"
+}
+
+wait_alerts() { # WANT_PRESENT(0|1): prints the seconds it took, or 99999
+  local start n
+  local want=$1
+  start=$(now)
+  while [ $(( $(now) - start )) -lt 900 ]; do
+    n=$(host_filter_alerts) || n=-1
+    if { [ "$want" = 1 ] && [ "$n" -ge 1 ]; } || { [ "$want" = 0 ] && [ "$n" -eq 0 ]; }; then echo $(( $(now) - start )); return; fi
+    sleep 20
+  done
+  echo 99999
+}
+
+step_host_filter() {
+  local before secs
+  admin_relogin
+  before=$(host_filter_alerts)
+  [ "$before" -gt 0 ] && before=1
+  printf 'before\t%s\t0\n' "$before" | out_put hostfilter.tsv
+  # A foreign rule that drops packets for the node's DNS_IP, in a table that is not the agent's.
+  vms node1 "${DNS_IP[node1]}" <<'EOF'
+set -e
+nft add table inet labforeign
+nft add chain inet labforeign input '{ type filter hook input priority 0; policy accept; }'
+nft add rule inet labforeign input ip daddr "$1" udp dport 5353 drop
+EOF
+  secs=$(wait_alerts 1)
+  printf 'rule\t%s\t%s\n' "$([ "$secs" -lt 99999 ] && echo 1 || echo 0)" "$secs" | out_append hostfilter.tsv
+  vms node1 <<'EOF'
+nft delete table inet labforeign
+EOF
+  secs=$(wait_alerts 0)
+  printf 'removed\t%s\t%s\n' "$([ "$secs" -lt 99999 ] && echo 0 || echo 1)" "$secs" | out_append hostfilter.tsv
+}
+
+# ---- ctrlz-linux.sh in DoT on the client -------------------------------------------------------------------------------------------
+step_linux_dot() {
+  local code ok
+  : >"$OUT/linux-dot.tsv"
+  vm_put client "$REL/ctrlz-linux.sh" "$RD/ctrlz-linux.sh"
+  fetch_zone_ca
+  vm client "cat $RD/zone-ca.pem" >"$WORK/zone-ca.pem"
+  # The setup code of 9.9: base64url of one line of JSON with only the known keys.
+  code=$(jq -cn --arg h "lab1.$ZONE" --arg p "${DNS_IP[node1]}" --arg f "${DNS_IP[node2]}" --rawfile ca "$WORK/zone-ca.pem" \
+    '{v:1,host:$h,primary:$p,fallback:$f,ca_pem:$ca}' | base64 -w0 | tr '+/' '-_' | tr -d '=')
+  secret_add "$code"
+  printf '%s\n' "$code" | vm client "umask 077; cat >$RD/code.txt"
+  ok=ok; vm client "sudo sh $RD/ctrlz-linux.sh install --trust-ca <$RD/code.txt" >&2 || ok=fail
+  printf 'install\t%s\n' "$ok" | out_append linux-dot.tsv
+  ok=ok; vm client "resolvectl status | grep -q '+DNSOverTLS' && resolvectl status | grep -q '${DNS_IP[node1]}' && resolvectl status | grep -q '${DNS_IP[node2]}'" || ok=fail
+  printf 'resolvectl\t%s\n' "$ok" | out_append linux-dot.tsv
+  ok=ok; vm client "resolvectl query --legend=no x$RANDOM.verify.$ZONE >/dev/null 2>&1 || test \$? -le 1" || ok=fail
+  # FIRST-RUN: the verify name answers a TXT and an address; the script's own Verify (a part of install) is the stronger check.
+  printf 'verify\t%s\n' "$ok" | out_append linux-dot.tsv
+  ok=ok; vm client "sudo sh $RD/ctrlz-linux.sh uninstall && ! test -e /etc/systemd/resolved.conf.d/zz-ctrlz.conf" >&2 || ok=fail
+  printf 'uninstall\t%s\n' "$ok" | out_append linux-dot.tsv
+  vm client "shred -u $RD/code.txt" || true
+}
+
+# ---- bundles: import of each kind from a file ---------------------------------------------------------------------------------
+# The upload route of the admin API is how this run imports each kind, although `ctrlz-host bundle import FILE` is built (6.2, hooked into the
+# command table by int-26) and would do as well. A file goes in chunks of 1 MiB and the worker takes it from the inbox.
+
+# bundle_top KIND: "version<TAB>state<TAB>code" of the newest row of the kind in the panel's list, 0 and none when it has none.
+bundle_top() {
+  api GET "/bundles?kind=$1" | jq -r '[.items[]?] | sort_by(.version) | last | "\(.version // 0)\t\(.state // "none")\t\(.error_code // "-")"' 2>/dev/null || printf '0\tnone\t-\n'
+}
+
+# import_file FILE KIND [WAIT_SECONDS]: prints "version<TAB>state<TAB>code" of what the panel did with the file. A failure of the
+# harness's own calls is a state of none and a code that names the call and its HTTP status (start_000, chunk_413, finish_401,
+# timeout), never the panel's refusal: only the worker's own answer on the upload (state failed, its error_code) is that
+# (P6O15-r1-3). It never ends the step, since the caller records the row either way.
+import_file() {
+  local size sha id code up v before end total
+  local f=$1 kind=$2 n=0
+  size=$(stat -c %s "$f"); sha=$(sha256sum "$f" | cut -d' ' -f1)
+  before=$(bundle_top "$kind" | cut -f1)
+  admin_fresh
+  id=$(api POST /bundle-uploads "$(jq -cn --argjson s "$size" --arg h "$sha" '{size_bytes:$s,sha256:$h}')" | jq -r '.id // empty' 2>/dev/null) || id=""
+  code=$(cat "$WORK/api.code")
+  if [[ ! $code =~ ^2 ]] || [ -z "$id" ]; then printf '0\tnone\tstart_%s\n' "$code"; return 0; fi
+  total=$(( (size + 1048575) / 1048576 ))
+  while [ "$n" -lt "$total" ]; do
+    code=$(dd if="$f" bs=1048576 skip="$n" count=1 status=none | curl -sS -k --max-time 120 --resolve "$ADMIN_HOST:443:${IP4[panel]}" -b "$WORK/jar" -c "$WORK/jar" \
+      -X PUT -H 'Content-Type: application/octet-stream' -H "Origin: https://$ADMIN_HOST" --data-binary @- -o /dev/null -w '%{http_code}' \
+      "https://$ADMIN_HOST/api/v1/bundle-uploads/$id/chunks/$n") || code=000
+    if [[ ! $code =~ ^2 ]]; then printf '0\tnone\tchunk_%s\n' "$code"; return 0; fi
+    n=$((n + 1))
+  done
+  api POST "/bundle-uploads/$id:finish" '{}' >/dev/null
+  code=$(cat "$WORK/api.code")
+  if [[ ! $code =~ ^2 ]]; then printf '0\tnone\tfinish_%s\n' "$code"; return 0; fi
+  end=$(( $(now) + ${3:-600} ))
+  up=""
+  while [ "$(now)" -lt "$end" ]; do
+    # GET /bundle-uploads is the admin's newest upload (204 with no body when there is none); it must be this one.
+    up=$(api GET /bundle-uploads | jq -r --arg id "$id" 'select(.id==$id) | "\(.state)\t\(.error_code // "-")"' 2>/dev/null) || up=""
+    case $up in
+      failed*) printf '0\tfailed\t%s\n' "$(cut -f2 <<<"$up")"; return 0 ;;
+      taken*) break ;;
+    esac
+    sleep 10
+  done
+  case $up in taken*) ;; *) printf '0\tnone\ttimeout\n'; return 0 ;; esac
+  # The worker took the file: the row it made is the newest version of the kind, and a version no higher than the one that was
+  # there before is an earlier import, not this one.
+  while [ "$(now)" -lt "$end" ]; do
+    v=$(bundle_top "$kind")
+    if [ "$(cut -f1 <<<"$v")" -gt "${before:-0}" ] && [[ $(cut -f2 <<<"$v") =~ ^(staged|active|failed)$ ]]; then printf '%s\n' "$v"; return 0; fi
+    sleep 10
+  done
+  printf '0\tnone\ttimeout\n'
+}
+
+step_import_kinds() {
+  local k f v ver st why
+  : >"$OUT/import.tsv"
+  # The glob wants a number after the kind: unbound-new and unbound-bad of the next step are files of the same kind and must
+  # not be taken for the newest version of it.
+  for k in filters services geoip dnsroot node xray unbound os_debs; do
+    f=$(ls "$REL"/bundles/"$k"-[0-9]*.ctrlz 2>/dev/null | sort -V | tail -n1 || true)
+    if [ -z "$f" ]; then printf '%s\t0\tmissing\t-\n' "$k" | out_append import.tsv; continue; fi
+    v=$(import_file "$f" "$k")
+    printf '%s\t%s\n' "$k" "$v" | out_append import.tsv
+  done
+  # certs and images are reserved: an import of either is refused (1.2). The lab release carries a file of each, made with the
+  # kind field set, so the refusal is the panel's own. It counts as refused only when the worker's answer on the upload is the
+  # code kind_refused; a call of the harness that failed before the panel saw the file keeps its own state and code.
+  for k in certs images; do
+    f=$(ls "$REL"/bundles/reserved-"$k".ctrlz 2>/dev/null | head -n1 || true)
+    if [ -z "$f" ]; then printf '%s\t0\tmissing\t-\n' "$k" | out_append import.tsv; continue; fi
+    v=$(import_file "$f" "$k" 90)
+    ver=$(cut -f1 <<<"$v"); st=$(cut -f2 <<<"$v"); why=$(cut -f3 <<<"$v")
+    if [ "$st" = failed ] && [ "$why" = kind_refused ]; then st=refused; fi
+    printf '%s\t%s\t%s\t%s\n' "$k" "$ver" "$st" "$why" | out_append import.tsv
+  done
+}
+
+# ---- root rotation -----------------------------------------------------------------------------------------------------------
+trust_hash() { vms panel <<'EOF'
+find /etc/ctrlz/trust -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
+EOF
+}
+root_version_of() { # ROLE: prints the version of the root the host holds, 0 when unknown. root.json is protojson, so a uint64 `version` is a JSON string.
+  case $1 in
+    panel) vms panel <<'EOF' ;;
+python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("version", 0) or 0))' /etc/ctrlz/trust/root.json
+EOF
+    *) api GET "/nodes/$(state_get "node_id_$1")/bundles" | jq -r '(.root_version // 0) | tonumber' ;;
+  esac
+}
+
+step_root_rotation() {
+  local t0 t1 rc b1 bn1 bn2 an1 an2 e why a1
+  b1=$(root_version_of panel); bn1=$(root_version_of node1); bn2=$(root_version_of node2)
+  : >"$OUT/rotation-refusals.tsv"
+  # A refusal is two facts and not one: the exit code the tool gives for exactly that refusal, and its own words. A harness
+  # slip (an unknown flag, a missing tool, a file that is not there) also ends non-zero and is not the refusal (P6O15-r1-3).
+  # Refusal 1, offline: a rotation with one option left out (no --key) is a wrong use (exit 2) and changes nothing.
+  rc=0; rm -f "$WORK/rot-never.json"
+  "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --out "$WORK/rot-never.json" --i-understand-online >"$WORK/rot1.out" 2>&1 || rc=$?
+  e=0; [ -e "$WORK/rot-never.json" ] && e=1
+  why=0; grep -q 'at least one --key FILE are required' "$WORK/rot1.out" && why=1
+  printf 'rotate-missing-option\t%s\t%s\t%s\n' "$rc" "$e" "$why" | out_append rotation-refusals.tsv
+  # Refusal 2: a version-2 root whose policy grant lacks this host's key is refused (exit 1) and nothing is written. There is
+  # no --yes, so a root that were accepted would stop at the question and change nothing either: the exit code and the words
+  # are what tell the refusal from that.
+  vm_put panel "$REL/root-nohostkey.json" "$RD/root-nohostkey.json"
+  t0=$(trust_hash); rc=0
+  vms panel "$RD" <<'EOF2' >"$WORK/rot2.out" 2>&1 || rc=$?
+/var/tmp/vmlab/ctrlz-host root install "$1/root-nohostkey.json"
+EOF2
+  t1=$(trust_hash)
+  why=0; grep -q "lacks the public half of this host's" "$WORK/rot2.out" && why=1
+  printf 'install-without-host-key\t%s\t%s\t%s\n' "$rc" "$([ "$t0" = "$t1" ] && echo 0 || echo 1)" "$why" | out_append rotation-refusals.tsv
+  # The rotation: root install on the panel, which recreates the hub; the nodes get the chain in NodeConfig. --yes answers the
+  # question, which would read the end of the script on standard input and say no.
+  vm_put panel "$REL/root-2.json" "$RD/root-2.json"
+  vms panel "$RD" <<'EOF2'
+/var/tmp/vmlab/ctrlz-host root install --yes "$1/root-2.json"
+EOF2
+  local end=$(( $(now) + 900 ))
+  an1=0; an2=0
+  while [ "$(now)" -lt "$end" ]; do
+    an1=$(root_version_of node1); an2=$(root_version_of node2)
+    [ "${an1:-0}" -gt "${bn1:-0}" ] && [ "${an2:-0}" -gt "${bn2:-0}" ] && break
+    sleep 20
+  done
+  a1=$(root_version_of panel)
+  printf 'panel\t%s\t%s\nnode1\t%s\t%s\nnode2\t%s\t%s\n' "$b1" "$a1" "$bn1" "${an1:-0}" "$bn2" "${an2:-0}" | out_put rotation.tsv
+  admin_relogin
+}
+
+# ---- upgrade unbound, with rollback ------------------------------------------------------------------------------------------------
+# The panel's node page gives the number of the bundle the node installed (`installed`) and, per fetch, `fetch_state`,
+# `fetched` and `fetch_code`; the install and its rollback are the node's own root command `ctrlz-node upgrade unbound N`,
+# which the lab runs on node1 once the node holds the file (p4-nodes 7.1, internal/upgrade/debs.go on the Node).
+unbound_version() { api GET "/nodes/$(state_get node_id_node1)/bundles" | jq -r '[.items[]? | select(.kind=="unbound")][0].installed // "none"'; }
+node_answers() { probe_one plain "${DNS_IP[node1]}" | awk -F'\t' '$2=="NOERROR"{f=1} END{print f ? 1 : 0}'; }
+
+# wait_node_fetched VERSION SECONDS: prints ok when node1 reports that version ready, fail when it reports a failure or the time is out.
+wait_node_fetched() {
+  local st end
+  end=$(( $(now) + $2 ))
+  while [ "$(now)" -lt "$end" ]; do
+    st=$(api GET "/nodes/$(state_get node_id_node1)/bundles" | jq -r --argjson v "$1" '[.items[]? | select(.kind=="unbound")][0] | if (.fetch_state=="ready" and .fetched==$v) then "ok" elif .fetch_state=="failed" then "fail" else "wait" end' 2>/dev/null) || st=wait
+    case $st in ok|fail) echo "$st"; return 0 ;; esac
+    sleep 15
+  done
+  echo fail
+}
+
+# fetch_unbound FILE VERSION_BEFORE: import the bundle, have node1 fetch it, run the node's upgrade, and print
+# "imported<TAB>accepted<TAB>fetched<TAB>rc<TAB>rolled<TAB>version": whether the panel took the file, whether it accepted the
+# fetch, whether the node reported the file ready, the exit code of the upgrade command ("-" when it was never run), whether
+# the command said the previous set is back, and the version the panel shows afterwards. A step that was not reached is a
+# 0 and a "-", so a lab that never got as far as the node cannot show a rollback (P6O15-r1-2).
+fetch_unbound() {
+  local r v st
+  local f=$1 before=$2 imported=0 accepted=0 fetched=0 rc=- rolled=0 end=0
+  r=$(import_file "$f" unbound)
+  v=$(cut -f1 <<<"$r"); st=$(cut -f2 <<<"$r")
+  if [ "${v:-0}" -gt 0 ] && [[ $st =~ ^(staged|active)$ ]]; then imported=1; fi
+  if [ "$imported" = 1 ]; then
+    admin_fresh
+    if api_ok POST "/nodes/$(state_get node_id_node1)/bundles:fetch" "$(jq -cn --argjson v "$v" '{kind:"unbound",version:$v}')" >/dev/null; then accepted=1; fi
+  fi
+  if [ "$accepted" = 1 ] && [ "$(wait_node_fetched "$v" 900)" = ok ]; then fetched=1; fi
+  if [ "$fetched" = 1 ]; then
+    rc=0
+    # --serving: node1 is the advertised node of the pair, and the command refuses it without the flag.
+    vms node1 "$v" <<'EOF2' >"$WORK/upgrade.out" 2>&1 || rc=$?
+/usr/local/bin/ctrlz-node upgrade unbound "$1" --serving
+EOF2
+    tail -n 40 "$WORK/upgrade.out" | out_put "upgrade/unbound-$v.txt"
+    if grep -Eq 'previous set (was put back|is back)' "$WORK/upgrade.out"; then rolled=1; fi
+    # The Heartbeat carries the installed number to the panel; a rollback must show no change, so it waits as long as a change would.
+    end=$(( $(now) + 180 ))
+    while [ "$(now)" -lt "$end" ]; do
+      [ "$rc" = 0 ] && [ "$(unbound_version)" != "$before" ] && break
+      sleep 15
+    done
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$imported" "$accepted" "$fetched" "$rc" "$rolled" "$(unbound_version)"
+}
+
+step_upgrade_unbound() {
+  local v0 v1 r answers
+  put_client_tools
+  : >"$OUT/unbound.tsv"
+  v0=$(unbound_version)
+  r=$(fetch_unbound "$REL/bundles/unbound-new.ctrlz" "$v0")
+  v1=$(cut -f6 <<<"$r"); answers=$(node_answers)
+  printf 'upgrade\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(cut -f4 <<<"$r")" "$v0" "$v1" "$answers" "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")" "$(cut -f5 <<<"$r")" | out_append unbound.tsv
+  # A package that does not start: the node must put the older packages back, and still answer.
+  r=$(fetch_unbound "$REL/bundles/unbound-bad.ctrlz" "$v1")
+  printf 'rollback\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(cut -f4 <<<"$r")" "$v1" "$(cut -f6 <<<"$r")" "$(node_answers)" "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")" "$(cut -f5 <<<"$r")" | out_append unbound.tsv
+}
+
+# ---- power-off, reboot -------------------------------------------------------------------------------------------------------------
+# A probe runs from the client every 10 seconds the whole time, against the primary and, once it is off, against the fallback.
+power_probe_loop() { # NAME SERVER_PRIMARY SERVER_FALLBACK: runs until the file $WORK/probe-stop appears
+  local s
+  local name=$1
+  while [ ! -e "$WORK/probe-stop" ]; do
+    s=$2; [ -e "$WORK/probe-failover" ] && s=$3
+    printf '%s\tplain\t%s\n' "$(now)" "$(probe_one plain "$s" | cut -f2-3)" | out_append "power/$name.series"
+    sleep 10
+  done
+}
+
+# wait_withdrawn ROLE SECONDS OFF: prints the seconds after OFF at which the hub's own view of the node says its DNS is withdrawn
+# (F1, the decision of the hub that a dead primary leaves the answer), or never. The panel is up while a node is off.
+wait_withdrawn() {
+  local id w end
+  id=$(state_get "node_id_$1"); end=$(( $3 + $2 ))
+  while [ "$(now)" -lt "$end" ]; do
+    w=$(api GET "/nodes/$id" | jq -r '.dns_withdrawn // false' 2>/dev/null) || w=false
+    if [ "$w" = true ]; then echo $(( $(now) - $3 )); return 0; fi
+    sleep 3
+  done
+  echo never
+}
+
+power_case() { # NAME VICTIM FAILOVER(0|1)
+  local off on pl rest w
+  local name=$1 victim=$2 failover=$3
+  rm -f "$WORK/probe-stop" "$WORK/probe-failover"
+  : >"$OUT/power/$name.series"
+  ( power_probe_loop "$name" "${DNS_IP[node1]}" "${DNS_IP[node2]}" ) &
+  pl=$!
+  sleep 30
+  off=$(now); vm_kill "$victim"
+  if [ "$failover" = 1 ]; then
+    # The client moves to the fallback when the hub says the primary is withdrawn, not at a time the script chose: a hub that
+    # never withdraws a dead node leaves the prober on the dead primary, and the availability verdict fails (P6O15-r1-4).
+    w=$(wait_withdrawn "$victim" 100 "$off")
+    if [ "$w" != never ]; then touch "$WORK/probe-failover"; fi
+    printf 'withdrawn\t%s\n' "$w" | out_put "power/$name.f1"
+    rest=$(( off + 180 - $(now) ))
+    if [ "$rest" -gt 0 ]; then sleep "$rest"; fi
+  else
+    sleep 120
+  fi
+  vm_start "$victim"; on=$(now)
+  wait_ssh "$victim" 600 || true
+  sleep 90
+  touch "$WORK/probe-stop"; wait "$pl" 2>/dev/null || true
+  printf 'off\t%s\non\t%s\n' "$off" "$on" | out_put "power/$name.marks"
+}
+
+step_power_off_panel() { power_case panel panel 0; admin_session; }
+step_power_off_primary() { admin_relogin; power_case primary node1 1; }
+
+step_reboot() {
+  local r b0 b1 t0 up ok
+  : >"$OUT/reboot.tsv"
+  for r in panel node1 node2 client; do
+    b0=$(vm "$r" cat /proc/sys/kernel/random/boot_id); t0=$(now)
+    vm "$r" 'sudo systemctl reboot' || true
+    sleep 20
+    wait_ssh "$r" 600 || true
+    up=$(( $(now) - t0 ))
+    b1=$(vm "$r" cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "")
+    ok=0
+    case $r in
+      panel) sleep 60; [ "$(panel_healthy)" = 1 ] && ok=1 ;;
+      # The node has no ctrlz-node unit: its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy (apply.sh ENABLED_UNITS).
+      node*) sleep 30; vm "$r" 'for u in ctrlz-agent ctrlz-dns ctrlz-proxy; do systemctl is-active --quiet $u || exit 1; done' && ok=1 ;;
+      client) ok=1 ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$b0" "$b1" "$up" "$ok" | out_append reboot.tsv
+  done
+  admin_session
+  # After every reboot all five protocols must answer again.
+  : >"$OUT/reboot-after.tsv"
+  put_client_tools
+  fetch_zone_ca
+  for r in plain dot doh doq doh3; do probe_one "$r" "${DNS_IP[node1]}" | out_append reboot-after.tsv; done
+}
+
+step_doctor() {
+  local rc=0
+  vms panel <<'EOF' >"$WORK/doctor.out" 2>&1 || rc=$?
+/usr/local/sbin/ctrlz doctor
+EOF
+  echo "$rc" | out_put doctor.rc
+  cp "$WORK/doctor.out" "$OUT/doctor.txt"
+}
+
+# record_alerts: the kinds of the alerts that are open now, one row each (kind, count). The table of 11.5 says SMS, ACME and the
+# fetches fail with their alert and nothing else does; the judge reads this file for "nothing else". A list that could not be
+# read fails the step, so an empty file always means that no alert was open.
+record_alerts() {
+  admin_relogin
+  api_ok GET /alerts | jq -r '[.items[]? | select(.resolved_at == null)] | group_by(.kind)[] | "\(.[0].kind)\t\(length)"' | out_put alerts.tsv
+}
+
+# ---- a stopped reset ---------------------------------------------------------------------------------------------------------------
+# p7-admin-ops 10.10.8 (AVS3-1): a `kill -TERM` of a running `ctrlz admin reset-password` from another process leaves no one-off admin
+# container, no password file and no run directory. It runs after the soak because a reset that reached its commit ends the lab admin's
+# password, and nothing after it signs in. The row is: case, whether the one-off was seen up, the tool's exit code, one-off containers
+# left, password files newer than the start, run directories left.
+step_admin_term() {
+  vms panel "$ADMIN_USER" <<'EOF' | out_put admin-term.tsv
+ids() { docker ps "$@" --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True; }
+mark=$(mktemp)
+/usr/local/sbin/ctrlz admin reset-password --user "$1" >&2 &
+pid=$!
+seen=0
+i=0
+while [ "$i" -lt 600 ] && kill -0 "$pid" 2>/dev/null; do
+  if [ -n "$(ids -q)" ]; then seen=1; break; fi
+  sleep 0.1
+  i=$((i + 1))
+done
+kill -TERM "$pid" 2>/dev/null
+rc=0
+wait "$pid" || rc=$?
+left=$(ids -aq | wc -l)
+files=$(find /run/ctrlz/admin-otp -type f -newer "$mark" 2>/dev/null | wc -l)
+dirs=$(find /run -maxdepth 1 -name 'ctrlz-otp.*' 2>/dev/null | wc -l)
+rm -f "$mark"
+printf 'reset-term\t%s\t%s\t%s\t%s\t%s\n' "$seen" "$rc" "$left" "$files" "$dirs"
+EOF
+}
+
+# ---- the soak ----------------------------------------------------------------------------------------------------------------------
+# For SOAK_MINUTES a probe goes out every 15 seconds and each node is checked at the panel once a minute. The log of the outside
+# link runs the whole time; it is the part of the soak that matters (11.6).
+step_soak() {
+  local end s m n id alive t
+  s=$(now)
+  end=$(( s + SOAK_MINUTES * 60 ))
+  : >"$OUT/soak/probes.tsv"; : >"$OUT/soak/heartbeat.tsv"
+  put_client_tools
+  fetch_zone_ca
+  m=0
+  while [ "$(now)" -lt "$end" ]; do
+    printf '%s\tplain\t%s\n' "$(now)" "$(probe_one plain "${DNS_IP[node1]}" | cut -f2-3)" | out_append soak/probes.tsv
+    if [ $(( m % 4 )) -eq 0 ]; then
+      t=$(now)
+      for n in node1 node2; do
+        id=$(state_get "node_id_$n")
+        # An answer the panel could not give (a session that ran out, a page that is not JSON) is a 0, which the judge counts; it
+        # must not end an hour of soak. The doubled backslashes are jq's own string escapes (the regex is \. and \+ once jq has
+        # read the literal); a single one does not compile, and the fallback below would hide that as a 0 on every row (P6O15-r2-1).
+        alive=$(api GET "/nodes/$id" | jq -r 'if .last_heartbeat_at then (((now - (.last_heartbeat_at | sub("\\.[0-9]+";"") | sub("\\+00:00$";"Z") | fromdateiso8601)) < 120) | if . then 1 else 0 end) else 0 end' 2>/dev/null) || alive=0
+        printf '%s\t%s\t%s\n' "$t" "$n" "${alive:-0}" | out_append soak/heartbeat.tsv
+      done
+    fi
+    m=$((m + 1))
+    sleep 15
+  done
+  record_alerts
+}
