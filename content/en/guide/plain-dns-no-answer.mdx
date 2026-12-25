@@ -1,0 +1,23 @@
+# Plain DNS did not answer \{#plain-dns-no-answer\}
+
+Plain DNS answers a device only when it can tell whose it is. That is the first place to look when a Plain DNS device gets no answers while the same Endpoint works over DoH.
+
+## Check in this order \{#check\}
+
+1. **Is Plain DNS on for the Endpoint?** Open its Edit dialog. It is off until you turn it on. The Addresses tab also says so.
+2. **Is this network linked?** Open the **Addresses** tab. If the list of Plain DNS addresses has no row for the network of the device, open the link of the Endpoint from a device on that network. A row appears and answers start.
+3. **Did the address change?** A home connection can get a new public address from the provider. The old row goes quiet. Open the link again from home.
+4. **Was it moved?** An address belongs to one Endpoint at a time. If you or someone else opened the link of another Endpoint from this network, the address moved there. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+5. **Is it suspended?** A row marked **Suspended** was suspended by support. Contact support.
+6. **Does the Endpoint answer only Authorized IPs?** If **Require Authorized IPs** is on, an address that is not in the list gets nothing, even a linked one.
+7. **Is it a limit?** A plan limits how many networks can be linked. At the limit, a new link may be refused unless a network that has been idle for hours can make room. Delete a network you no longer use.
+
+## Things that look like this and are not \{#look-alikes\}
+
+- The device uses IPv6, and only IPv4 addresses can be linked. Use DoH or DoT, or turn IPv6 off for the connection, but only if your network works without IPv6.
+- The device is behind a mobile carrier or a shared network. The address is shared, and it follows whoever opened a link last. Use DoH or DoT.
+- The two addresses are in the wrong fields. Put DNS 1 first.
+
+## The way out \{#way-out\}
+
+Where the device supports it, use DoH, DoT or the Apple profile. They need no link, so a change of network does not affect them: see [Choose a way to set up a device](/docs/guide/choose-a-setup).
