@@ -1,0 +1,41 @@
+# API tokens \{#api-tokens\}
+
+A token lets a script use your account without your password. You make and manage tokens in **Preferences, API**.
+
+## Make a token \{#make\}
+
+<Steps>
+
+1. Press **Create token**.
+2. Give it a name that tells it apart in the list.
+3. Choose the type: **Read only** reads and changes nothing, **Read and write** can also create, edit and delete. The type cannot be changed later.
+4. Optionally add Allowed IPs. Leave them empty and the token works from any address.
+5. Press **Create token** and copy the value now. It is shown once.
+
+</Steps>
+
+A token lives 365 days. To renew it, make a new one and delete the old one.
+
+## Use it \{#use\}
+
+Send the token in the Authorization header of each request. The value below is a made-up example.
+
+```
+Authorization: Bearer ctz_example_value
+```
+
+The operations a token can call, with their parameters and examples, are in the API documentation of the panel.
+
+## Keep it safe \{#safe\}
+
+- Anyone who holds the token has the access you gave it. Give it only what it needs, and prefer Read only.
+- Add Allowed IPs when the script always runs from the same addresses.
+- Delete a token you no longer use. Whatever uses it loses access at once.
+- A password change or a phone change ends all your tokens, so you do not have to find them.
+- The list shows when each was last used, so one that you do not recognise stands out.
+
+<Warning>
+  Never paste a token into a chat, a ticket or a public repository. If you did, delete it now and make a new one.
+</Warning>
+
+How many tokens you can hold depends on your plan: see [Plans and limits](/docs/guide/plans-and-limits).
