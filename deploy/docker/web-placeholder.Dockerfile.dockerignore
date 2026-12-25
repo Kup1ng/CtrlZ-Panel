@@ -1,0 +1,5 @@
+# Context of deploy/docker/web-placeholder.Dockerfile. BuildKit reads this file instead of the root .dockerignore, so the
+# context is the two directories the image copies and nothing else: no source, no secrets directory, no bundle.
+*
+!deploy/docker/web-placeholder/
+!deploy/compose/web-placeholder/
