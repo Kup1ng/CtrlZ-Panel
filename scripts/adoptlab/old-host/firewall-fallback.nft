@@ -1,0 +1,29 @@
+# CtrlZ panel host firewall: the FALLBACK table (p6-ops 9.5). Loaded only when /etc/ctrlz/firewall.nft is missing or does not
+# load: by ctrlz-firewall-boot.service at boot, and by ctrlz-firewall-check when no table of ours is loaded and the file does not
+# pass `nft -c`. Without it a damaged file leaves the host with no table at all, and what else
+# the host runs, chrony and sshd face the internet unfiltered.
+# It keeps one door open, TCP 22, so that the operator can repair the file, and drops everything else. It holds no Docker bridge
+# (Docker starts only after the main file loads) and no node set. It deletes and creates only inet ctrlz_panel, in one transaction,
+# so it also replaces an older copy of itself; the main file deletes it again when it loads.
+# Install it by hand at /usr/local/lib/ctrlz/firewall-fallback.nft (root, 0644); `nft -c -f` it after every edit.
+table inet ctrlz_panel
+delete table inet ctrlz_panel
+
+table inet ctrlz_panel {
+	chain input {
+		type filter hook input priority -5; policy drop;
+		# IPv4 TCP with IP options, first (CVE-2026-98432, see the main file). Any interface but lo: nothing local sends them.
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop
+		iif "lo" accept
+		ct state established,related accept
+		ct state invalid drop
+		tcp dport 22 accept
+		# Neighbour discovery, without which no IPv6 peer finds the host (a node's SSH over IPv6 included).
+		ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+	}
+	chain forward {
+		type filter hook forward priority -5; policy drop;
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop
+		ct state established,related accept
+	}
+}

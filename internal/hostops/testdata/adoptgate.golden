@@ -1,0 +1,54 @@
+# Written by `ctrlz adopt` (P7 panel conversion 6.2). nft alone loads it, at boot too. It is removed when the run has its result.
+table inet ctrlz_gate
+delete table inet ctrlz_gate
+table inet ctrlz_gate {
+	set docker_ifs {
+		type ifname
+		elements = { "br-0123456789ab", "br-cz-app", "br-cz-backend", "br-cz-egress", "br-cz-hubin", "br-cz-ingress", "br-cz-vkadm", "br-cz-vkapi", "br-cz-web", "docker0" }
+	}
+	set probes_4 {
+		type ipv4_addr
+		elements = { 192.0.2.10, 192.0.2.20 }
+	}
+	set probes_6 {
+		type ipv6_addr
+		elements = { 2001:db8::10 }
+	}
+	set role_probes_4 {
+		type ipv4_addr
+		elements = { 192.0.2.11 }
+	}
+	set role_probes_6 {
+		type ipv6_addr
+	}
+	set seen9443_4 {
+		type ipv4_addr
+		size 1024
+		flags dynamic
+	}
+	set seen9443_6 {
+		type ipv6_addr
+		size 1024
+		flags dynamic
+	}
+	chain prerouting {
+		type filter hook prerouting priority -350; policy accept;
+		iifname != "lo" iifname != @docker_ifs tcp dport { 80, 443 } drop
+	}
+	chain forward {
+		type filter hook forward priority 10; policy accept;
+		iifname != "lo" iifname != @docker_ifs tcp dport 9443 tcp flags & (syn | ack) == syn add @seen9443_4 { ip saddr }
+		iifname != "lo" iifname != @docker_ifs tcp dport 9443 tcp flags & (syn | ack) == syn add @seen9443_6 { ip6 saddr }
+		iifname != "lo" iifname != @docker_ifs tcp dport 9443 drop
+		iifname "br-cz-hubin" oifname != @docker_ifs ip daddr @probes_4 tcp dport { 53, 443, 853 } accept
+		iifname "br-cz-hubin" oifname != @docker_ifs ip daddr @role_probes_4 tcp dport 53 accept
+		iifname "br-cz-hubin" oifname != @docker_ifs ip6 daddr @probes_6 tcp dport { 53, 443, 853 } accept
+		iifname "br-cz-hubin" oifname != @docker_ifs ip6 daddr @role_probes_6 tcp dport 53 accept
+		iifname @docker_ifs oifname != @docker_ifs ct state new drop
+	}
+	chain input {
+		type filter hook input priority 10; policy accept;
+		iifname != "lo" iifname != @docker_ifs tcp dport 9443 drop
+		iifname @docker_ifs meta l4proto { tcp, udp } ct state new drop
+	}
+}
