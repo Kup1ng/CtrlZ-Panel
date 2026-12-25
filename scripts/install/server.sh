@@ -285,13 +285,11 @@ check_resolver() {
 # these. Each unit is masked, which stops it and keeps a package's postinst from enabling it again.
 DOWNLOAD_UNITS="apt-daily.timer apt-daily.service apt-daily-upgrade.timer apt-daily-upgrade.service motd-news.timer motd-news.service esm-cache.service apt-news.service update-notifier-motd.timer update-notifier-motd.service fwupd-refresh.timer fwupd-refresh.service update-notifier-download.timer update-notifier-download.service"
 
-# snapd_off: the snap daemon does not run, and neither a boot nor its socket starts it (an administrator masked or
-# disabled it). It then refreshes nothing, and its client finds nobody to ask for a hold.
+# snapd_off: an administrator masked the snap daemon, so nothing starts it, and it does not run. It then refreshes nothing, and its
+# client finds nobody to ask for a hold. One that is only disabled comes back: snapd.seeded.service starts its socket at the next boot.
 snapd_off() {
-	for _u in snapd.service snapd.socket; do
-		! systemctl is-active --quiet "$_u" >/dev/null 2>&1 </dev/null || return 1
-		! systemctl is-enabled --quiet "$_u" >/dev/null 2>&1 </dev/null || return 1
-	done
+	[ "$(systemctl is-enabled snapd.service 2>/dev/null </dev/null)" = masked ] || return 1
+	! systemctl is-active --quiet snapd.service >/dev/null 2>&1 </dev/null
 }
 
 stop_host_downloads() {

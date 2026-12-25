@@ -124,7 +124,13 @@ cp '`+slash+`/node.sh.body' "$out"
   case " $* " in *" $u "*) exit 1 ;; esac
 done
 `
-	write("systemctl", calls+unit)
+	// snapd is enabled and runs, unless a test says otherwise.
+	snapd := `case "${1:-}" in
+is-enabled) w=$(cat '` + slash + `/snapd_word' 2>/dev/null) || w=enabled; echo "$w"; [ "$w" = enabled ]; exit ;;
+is-active) [ ! -e '` + slash + `/snapd_stopped' ]; exit ;;
+esac
+`
+	write("systemctl", calls+snapd+unit)
 	write("snap", calls+`[ ! -e '`+slash+`/snap_fails' ] || exit 1`+"\n")
 	b.setStub("arch", "amd64\n")
 	b.setStub("curl_rc", "0\n")
@@ -368,14 +374,20 @@ func TestServerScriptNodeReportsADownloadItCouldNotTurnOff(t *testing.T) {
 	})
 }
 
-// A masked or disabled snapd refreshes nothing and answers no client: the install of such a host is a good one.
-func TestServerScriptNodePassesAHostWhoseSnapDaemonIsOff(t *testing.T) {
+// A masked snapd refreshes nothing and answers no client: the install of such a host is a good one. One that is only disabled comes back
+// at the next boot, with nothing held.
+func TestServerScriptNodePassesAHostWhoseSnapDaemonIsMasked(t *testing.T) {
 	forShells(t, func(t *testing.T, b *ssBox) {
 		sha := b.nodeScript("#!/bin/sh\ncat >/dev/null\n")
-		b.setStub("fail_units", "snapd.service\nsnapd.socket\n")
 		b.setStub("snap_fails", "1\n")
+		b.setStub("snapd_stopped", "1\n")
+		b.setStub("snapd_word", "masked\n")
 		if out, rc := b.run(ssToken+"\n", ssNodeArgs(sha)...); rc != 0 {
-			t.Fatalf("exit %d\n%s", rc, out)
+			t.Fatalf("masked: exit %d\n%s", rc, out)
+		}
+		b.setStub("snapd_word", "disabled\n")
+		if out, rc := b.run(ssToken+"\n", ssNodeArgs(sha)...); rc == 0 || !strings.Contains(out, "snap-refresh-hold") {
+			t.Fatalf("disabled: exit %d\n%s", rc, out)
 		}
 	})
 }

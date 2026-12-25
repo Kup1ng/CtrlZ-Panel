@@ -143,7 +143,7 @@ func (d netplanDef) section() string {
 		return "ethernets"
 	}
 	switch d.kind {
-	case "", "ethernet":
+	case "", "ethernet", "virtual-ethernet": // the eth0 of a container is a veth, and stands under `ethernets:`
 		return "ethernets"
 	case "bond":
 		return "bonds"

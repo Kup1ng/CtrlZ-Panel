@@ -1016,7 +1016,7 @@ func TestNetplanOverrideGoesUnderTheNameOfTheDefinition(t *testing.T) {
 }
 
 // A bond, bridge or VLAN definition is repeated in its own section: netplan refuses one that changes its type, and `install` stopped
-// there on every run. An interface netplan does not name stays an ethernet, whatever it is.
+// there on every run. An interface netplan does not name stays an ethernet, whatever it is, and so does the veth of a container.
 func TestNetplanOverrideStandsInTheSectionOfTheDefinition(t *testing.T) {
 	h, fails := ParseHostFile("uplink4 bond0 203.0.113.10/24 203.0.113.1\nstatic4 br0 addr 10.0.0.2/24\nstatic4 eth9 addr 10.0.2.2/24\n" +
 		"static4 vl7 addr 10.0.1.2/24\nstatic4 br1 addr 10.0.3.2/24\n")
@@ -1024,7 +1024,7 @@ func TestNetplanOverrideStandsInTheSectionOfTheDefinition(t *testing.T) {
 		t.Fatal(fails)
 	}
 	carries, err := parseNetplanDefs([]byte(`{"bond0": {"type": "bond", "id": "bond0"}, "br0": {"type": "bridge", "id": "lan"},
-		"vl7": {"type": "vlan", "id": "vl7"}, "eth9": {"type": "ethernet", "id": "eth9"}, "br1": {"type": "bridge"}}`))
+		"vl7": {"type": "vlan", "id": "vl7"}, "eth9": {"type": "virtual-ethernet", "id": "eth9"}, "br1": {"type": "bridge"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

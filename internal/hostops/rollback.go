@@ -730,7 +730,8 @@ func Rollback(ctx context.Context, _ RollbackConfig, env UpgradeEnv) int {
 		return UpgradeFailed
 	}
 	// planRollback takes another release when that one is gone. Before the word below, whose restore line would name the other one.
-	if failedBack && word != "no_previous" && prev.Name != prevState.To {
+	// A person who abandoned the failed one has given up its target, and gets the release before this one.
+	if failedBack && prevState.Error != "abandoned" && word != "no_previous" && prev.Name != prevState.To {
 		env.say("rollback: refused (not_from): the rollback that failed was going to release %s, which can not be gone back to any more, and the release before %s that is kept is %s", prevState.To, cur.Name, prev.Name)
 		return UpgradeRefused
 	}

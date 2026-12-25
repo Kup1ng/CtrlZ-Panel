@@ -20130,9 +20130,9 @@ mutants:
     edits:
       - file: internal/hostops/rollback.go
         old: |-
-          if failedBack && word != "no_previous" && prev.Name != prevState.To {
+          if failedBack && prevState.Error != "abandoned" && word != "no_previous" && prev.Name != prevState.To {
         new: |-
-          if false && failedBack && word != "no_previous" && prev.Name != prevState.To {
+          if false && failedBack && prevState.Error != "abandoned" && word != "no_previous" && prev.Name != prevState.To {
     must_fail:
       - pkg: ./internal/hostops
         tests: [TestARollbackTypedAgainIsRefusedWhenItsReleaseIsGone]

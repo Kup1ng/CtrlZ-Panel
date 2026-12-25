@@ -43,10 +43,10 @@ import (
 var declared = map[string]declaration{
 	// The state of an upgrade that a systemd unit finishes (T-569, p7-admin-ops 10.11). UpgradeStateStore.Read ignores what it does not know, so the tool of
 	// N-1 reads the file of the newer one too.
-	"json:upgrade.json.started_by_unit": {why: "a run that release N-1 left open reads as a run of a terminal: the unit leaves it alone, and a person takes it up with --resume or a rollback, as before", seen: "11541bb2"},
+	"json:upgrade.json.started_by_unit": {why: "a run that release N-1 left open reads as a run of a terminal: the unit leaves it alone, and a person takes it up by typing the same command again, as before", seen: "11541bb2"},
 	"json:upgrade.json.tries":           {why: "no try is counted for a run the unit does not take up", seen: "11541bb2"},
-	"json:upgrade.json.boot_id":         {why: "only the unit compares it, for a run it takes up", seen: "11541bb2"},
-	"json:upgrade.json.stack_down":      {why: "false is what N-1 knew: the status does not say the panel may be down, and --resume and the rollback start the stack whatever it says", seen: "11541bb2"},
+	"json:upgrade.json.boot_id":         {why: "an empty boot marks nothing, which is what N-1 did", seen: "11541bb2"},
+	"json:upgrade.json.stack_down":      {why: "false is what N-1 knew: the status does not say the panel may be down, and the command typed again starts the stack whatever it says", seen: "11541bb2"},
 	"json:upgrade.json.step_at":         {why: "the status line leaves the time out", seen: "11541bb2"},
 	"json:upgrade.json.unverified":      {why: "empty: no directory was found not to match its manifest, and each try checks the files again", seen: "11541bb2"},
 	"json:upgrade.json.end_tries":       {why: "the record of an ended run is sent as if for the first time", seen: "11541bb2"},

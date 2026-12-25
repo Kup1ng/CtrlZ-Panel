@@ -67,6 +67,16 @@ func TestARollbackTypedAgainIsRefusedWhenItsReleaseIsGone(t *testing.T) {
 	if code := Rollback(context.Background(), RollbackConfig{}, k.env); code != UpgradeRefused || !strings.Contains(k.out.String(), "not_from") || k.link() != "26.12.0" {
 		t.Fatalf("exit %d, link %s\n%s", code, k.link(), k.out)
 	}
+	// R-5: closed by --abandon, the failed rollback holds nobody to a release that is gone. Mutation: refusing here too leaves no command.
+	st := k.state0()
+	st.Error = "abandoned"
+	if err := k.env.State.Write(st); err != nil {
+		t.Fatal(err)
+	}
+	k.out.Reset()
+	if code := Rollback(context.Background(), RollbackConfig{}, k.env); code == UpgradeRefused || strings.Contains(k.out.String(), "not_from") {
+		t.Fatalf("after --abandon: exit %d\n%s", code, k.out)
+	}
 }
 
 // C51-2-2: the upgrade that a first rollback closed and could not yet report travels on into the next rollback, and is sent by it.
