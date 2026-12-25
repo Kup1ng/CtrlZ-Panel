@@ -1,0 +1,19 @@
+# Android \{#android\}
+
+Android 9 and later has Private DNS, a setting for the whole phone that sends DNS over TLS to a host name. It works on Wi-Fi and mobile data.
+
+## Before you start \{#before-you-start\}
+
+- You have an Endpoint. The host name is filled in for the Endpoint you choose.
+- Choose **Private DNS provider hostname**, and type the host name. Keep it as the provider hostname option, because that is the one that checks the server's certificate and never falls back to plain text.
+- On Android 8 and earlier there is no Private DNS. Use your browser's setting or set up the router.
+
+## Steps \{#steps\}
+
+<SetupSteps platform="android" />
+
+## After you finish \{#after-you-finish\}
+
+If the phone says it cannot connect after you press Save, check the host name for a typo. The place of the setting differs between makers, so search the Settings for Private DNS.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).
