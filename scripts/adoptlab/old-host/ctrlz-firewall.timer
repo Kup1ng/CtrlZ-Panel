@@ -1,0 +1,12 @@
+[Unit]
+Description=CtrlZ panel host firewall drift check, every minute (p6-ops 9.5)
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=60
+AccuracySec=1s
+# Not ctrlz-firewall.service: that one is RemainAfterExit, so a timer would find it active and do nothing.
+Unit=ctrlz-firewall-check.service
+
+[Install]
+WantedBy=timers.target
