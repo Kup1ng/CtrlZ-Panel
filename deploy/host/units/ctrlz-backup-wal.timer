@@ -1,0 +1,11 @@
+# Every minute (p7-admin-ops 9.1).
+[Unit]
+Description=Ctrl Z backup: archive the waiting WAL segments, every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Unit=ctrlz-backup-wal.service
+
+[Install]
+WantedBy=timers.target
