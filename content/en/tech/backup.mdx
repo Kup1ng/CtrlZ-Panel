@@ -1,0 +1,225 @@
+# Backups \{#backup\}
+
+The host tool keeps encrypted, signed backups of the panel on the server's own disk. The keys that open them stay with you, offline. The commands below run as root on the panel server, as `sudo ctrlz ...`, except `backup keygen`.
+
+## What is saved \{#what\}
+
+| Set | Content |
+|---|---|
+| `base` | The whole PostgreSQL cluster. |
+| `wal` | The WAL segments and history files, so any moment of the kept window can be restored. |
+| `clickhouse` | The count and aggregate tables of the analytics, not the raw query log. |
+| `secrets` | The files of the secrets folder except `kek_root`, plus `compose.env`, the trust folder, the backup settings (the recipients and the catalog signing key) and the name of the release. |
+
+Not saved: Valkey, the telemetry spool of the hub, the compiled artifacts, the Caddy volume, and the images and bundles, which are in the signed release file. `kek_root` is in no backup. It stays on your offline media.
+
+## How it is kept \{#how\}
+
+- The repository is `/var/backups/ctrlz/repo`. Its settings are in `/etc/ctrlz/backup` and its state in `/var/lib/ctrlz-ops`.
+- To keep the backups on a disk of their own, mount it at `/var/backups/ctrlz`, one level above the repository. A disk mounted at the repository itself cannot be moved aside, so [a new key](#new-chain) is refused there. See [Move a disk one level up](#disk).
+- Every object is encrypted to two age identities, so either one can restore it. The server holds neither identity. A stolen server or a stolen copy of the repository opens no backup.
+- The catalog is a signed chain of lines, one for each object. A line that is cut or changed, or an object without a line, is refused by every check and by every restore.
+
+## Make the identities offline \{#keygen\}
+
+Run this on your offline machine, with the `ctrlz-host` file of the release. It refuses a machine that has `/etc/ctrlz/compose.env` or a Docker socket.
+
+```
+ctrlz-host backup keygen --out-dir DIR
+```
+
+It writes two identity files, `identity-1.txt` and `identity-2.txt` (mode 0600, never replaced), and `recipients.txt`. Keep the two identity files on two media, apart from each other. Only `recipients.txt` goes to the server.
+
+### Move a disk one level up \{#disk\}
+
+If a disk is already mounted at `/var/backups/ctrlz/repo`, stop the backup timers and unmount it:
+
+```
+sudo systemctl stop ctrlz-backup-wal.timer ctrlz-backup-base.timer ctrlz-backup-nightly.timer ctrlz-backup-clickhouse.timer
+sudo umount /var/backups/ctrlz/repo
+```
+
+In `/etc/fstab`, change its mount point to `/var/backups/ctrlz`. Then mount it, move what it holds into a directory `repo` inside it, and start the timers:
+
+```
+sudo mount /var/backups/ctrlz
+cd /var/backups/ctrlz
+sudo mkdir repo
+sudo chown --reference=. repo
+sudo chmod --reference=. repo
+sudo find . -mindepth 1 -maxdepth 1 ! -name repo ! -name lost+found -exec mv -t repo {} +
+sudo systemctl start ctrlz-backup-wal.timer ctrlz-backup-base.timer ctrlz-backup-nightly.timer ctrlz-backup-clickhouse.timer
+```
+
+## Start the backups \{#init\}
+
+<Steps>
+
+1. Copy `recipients.txt` to the server.
+2. Run `backup init` as below. It makes the repository, the signing key of the catalog and `/etc/ctrlz/backup/recipients.txt`.
+3. It prints a verify key. Keep it with the identities, off the server. It is how you check the catalog later when the server cannot be trusted.
+
+</Steps>
+
+```
+sudo ctrlz backup init --recipients recipients.txt
+sudo ctrlz backup recipients FILE
+```
+
+The second command replaces the recipients later. A change of recipients raises an alert, so it is noticed.
+
+`backup init` also makes the system account `ctrlz-pull`, which has no password and is only for the [off-site copy](#offsite). On a server that already has the account, `backup init`, with `--new` or without, leaves it as it is, so an account you disabled stays disabled. Only `backup allow-pull` sets it up again.
+
+## The off-site copy \{#offsite\}
+
+A second machine pulls the encrypted repository every 10 minutes. It pulls, so someone who takes the server cannot change or delete the copies. It needs Linux with systemd, `ssh` and `rsync`, and the server needs the package `rsync` too. The server is reached over SSH on port 22, by a name or an IPv4 address (`HOST` below).
+
+<Steps>
+
+1. On the second machine, put the `ctrlz-host` file of the release and make a key for the pull:
+
+   ```
+   sudo ssh-keygen -t ed25519 -N '' -f /root/.ssh/ctrlz-pull
+   ```
+
+2. Copy `ctrlz-pull.pub` to the server. There, allow it, with the address the second machine connects from:
+
+   ```
+   sudo ctrlz backup allow-pull --from ADDRESS --key ctrlz-pull.pub
+   ```
+
+3. Pin the server's host key. Read it on the server:
+
+   ```
+   cat /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+   On the second machine, write `/root/.ssh/ctrlz-known` with one line: `HOST`, a space, and the first two words of that output.
+
+4. Copy the verify key that `backup init` printed to `/root/verify.pub` on the second machine.
+5. Run one pull by hand, then set up the timer:
+
+   ```
+   sudo ./ctrlz-host backup pull --from HOST --dir /var/lib/ctrlz-copy --verify-key /root/verify.pub
+   sudo ./ctrlz-host backup pull --from HOST --dir /var/lib/ctrlz-copy --verify-key /root/verify.pub --install
+   ```
+
+</Steps>
+
+- `--install` copies the tool to `/usr/local/sbin/ctrlz` and enables the timer `ctrlz-backup-pull`. `journalctl -u ctrlz-backup-pull.service` shows each run. It refuses to run on the panel server.
+- A pull stops, fetching and deleting nothing, when a check fails or under 20 percent of its disk is free.
+- After you change the recipients, the pull stops until you accept the change on the second machine with `backup pull --accept recipients`, with the same `--from`, `--dir` and `--verify-key`.
+- A server rebuilt by a restore has neither the account nor its key line, because no backup holds them. Run `backup allow-pull` on it again, and pin its new host key on the second machine.
+- A restore on the same server that built a new repository, after you moved the old one aside, gives it to the account again. If the pull is refused after a restore, run `backup allow-pull` again.
+- To shut the second machine out, for example when it or its key is stolen, delete `/var/lib/ctrlz-pull/.ssh/authorized_keys` on the server and end a pull that is connected with `sudo loginctl terminate-user ctrlz-pull`. A restore does not give the access back; `backup allow-pull` does, so give it the key of a machine you trust.
+
+## The runs \{#runs\}
+
+```
+sudo ctrlz backup run wal
+sudo ctrlz backup run base
+sudo ctrlz backup run clickhouse
+sudo ctrlz backup run nightly
+```
+
+| Run | What it does | Meant to run |
+|---|---|---|
+| `wal` | Archives the waiting segments. | Every minute |
+| `base` | A base backup of PostgreSQL. | 01:30 |
+| `nightly` | Verifies the chain, applies the retention, writes the weekly secrets set, removes the old data volume of a finished restore after seven days. | 03:00 |
+| `clickhouse` | A backup of the analytics tables. | 04:30 |
+
+The times are Tehran time. `install` and `upgrade` set up a systemd timer for each run (`ctrlz-backup-wal`, `ctrlz-backup-base`, `ctrlz-backup-nightly` and `ctrlz-backup-clickhouse`), so you do not schedule anything. You can also type any of the commands.
+
+- Before `backup init` a run only records the state of the backups and backs up nothing.
+- After `backup init` the next `wal` run starts the first base backup by itself. A `backup run base` typed at that moment can answer that the host is busy.
+- A daily run that was missed because the server was off runs after the next boot.
+
+## Check the backups \{#check\}
+
+```
+sudo ctrlz backup status
+sudo ctrlz backup verify [--verify-key FILE] [--last LINE:HASH] [--all]
+```
+
+- `status` prints the recovery window of each timeline, as `timeline N: FROM to TO`. It says `no recovery window` when there is none, and names a gap that has no base after it.
+- `verify` checks the chain, that each line has its object, and a part of the objects again. `--all` rehashes every object. It then checks the audit chain of the database against the heads in the catalog.
+- `--verify-key FILE` judges the chain by your offline verify key instead of the one on the server.
+- `--last LINE:HASH` is the last line you know to be good. Nothing after it is trusted.
+
+## Start again under a new key \{#new-chain\}
+
+The backups are signed by a key that is on the server. Do this when that key is lost, or when it may be in someone else's hands, for example after a break-in. `ctrlz rotate backup-sign` is not enough then: it lets the old key name the new one.
+
+```
+sudo ctrlz backup init --new --verify-key FILE [--last LINE:HASH] [--repo DIR]
+```
+
+- `--verify-key FILE` is your offline verify key. The old chain must verify under it.
+- `--last LINE:HASH` is the last line you know to be good. Nothing after it is trusted.
+- `--repo DIR` reads the old chain from a copy. Without it the server's own repository is read.
+- On a server that `restore full` has just rebuilt, leave out `--last` and `--repo`: its own repository holds the record of that restore.
+
+It moves the old repository to `/var/backups/ctrlz/repo.N`, makes a new key, starts a new repository that holds the records of your earlier restores, and takes a new base backup. So the disk must have room for both. The age identities stay as they are. The new backups are encrypted to the `recipients.txt` of the server. Somebody who had the server could have put their own key there, so the command compares it with every line of the old chain that you trust. If any of them names other recipients, it shows the fingerprints and asks; it also asks after a change that you made yourself. After a break-in give `--last` with a line from before it: without it the newest lines may already be encrypted to the intruder's key, and once the older lines are gone nothing is left to compare with. It prints the fingerprint of the one it uses. Compare that with your offline copy:
+
+```
+sha256sum recipients.txt | cut -c1-16
+```
+
+It changes nothing and says why when the old chain does not verify, belongs to another database, lacks a restore that the audit log of the database holds, or when the database is on another timeline than the newest of those restores, or the admin container is down, or a disk is mounted at the repository (see [Move a disk one level up](#disk)). If it is stopped in the middle, run the same command again. Until it has finished, no backup runs and `restore full` is refused.
+
+Then:
+
+1. Keep the verify key it prints with the identities, off the server. It takes the place of the old one for the new repository. Keep the old one too: it reads `repo.N` and the old off-site copy.
+2. If the base failed, run `sudo ctrlz backup run base`. Until a base there is no recovery window in the new repository. Take a ClickHouse backup with `sudo ctrlz backup run clickhouse`.
+3. Move the [off-site copy](#offsite). Its pulls stop, fetching and deleting nothing, because the chain it holds does not go on. On a rebuilt server first run `backup allow-pull` and pin the new host key. On the second machine, keep the old `verify.pub` under another name, write the new key alone into the file the pull is given, then run:
+
+   ```
+   sudo ./ctrlz-host backup pull --from HOST --dir /var/lib/ctrlz-copy --verify-key /root/verify.pub --accept chain
+   sudo ./ctrlz-host backup pull --from HOST --dir /var/lib/ctrlz-copy --verify-key /root/verify.pub
+   ```
+
+   The old copy is moved to `/var/lib/ctrlz-copy.N` and a new one starts. The new copy keeps the recipients of the old one. If the second command says that they changed, and you did not change them, stop and treat the server as broken into. If you did, run it once with `--accept recipients` first. `--accept chain` refuses a `--dir` that is a mount point or a link: for a disk of its own, mount it one level up and give `--dir` a directory inside it.
+
+Nothing is added to `repo.N` or `ctrlz-copy.N`, and their objects age out as before, except that the newest two complete backups of each kind stay for good. They hold data that users may have erased since. Delete both directories once you no longer need them, at the latest 35 days after the change. Nothing deletes them for you. After 35 days the nightly run, `backup status` and each pull name them.
+
+To go back to a point before the change, restore on a new server from the old repository or the old off-site copy, with the old verify key. On the server that made the new repository, `restore full --repo` with the old one is refused, since its lines would be signed by the new key.
+
+### When no old chain is left \{#no-chain\}
+
+```
+sudo ctrlz backup init --new --no-chain
+```
+
+The records of the earlier restores are then read from the audit log of the database. The command shows them and writes them into the new repository only after you type `yes`. Only the database vouches for them, so use this only when no repository and no copy is left.
+
+## The Backup page and its alerts \{#page\}
+
+The [Backup page](/backup) is read-only. It shows the window, the newest object of each kind, the free space, when the recipients last changed and the result of the last check. The panel raises an alert for these. Until `backup init` has run you will see `backup_no_recipient`. After it, on a host of this release you will see `backup_no_offsite` from the first day, and `rehearsal_late` after 32 days. Both stay until the off-site copy exists and a [rehearsal](/docs/tech/restore#rehearse) has recorded a good run.
+
+| Alert | When |
+|---|---|
+| `backup_status_stale` | No status for 15 minutes. |
+| `backup_wal_late` | A segment waits, or the window ended, more than 15 minutes ago. |
+| `backup_base_late` | No good base for 26 hours. |
+| `backup_clickhouse_late` | No good analytics backup for 26 hours. |
+| `backup_gap` | A gap with no base after it. |
+| `backup_no_recipient`, `backup_recipients_changed` | No recipients (also while `backup init` has not run, or did not finish), or they changed in the last 24 hours. |
+| `backup_verify_failed`, `audit_chain_broken` | The last check failed, or the audit chain does not match the catalog. |
+| `backup_disk` | Under 20 percent free on the repository disk. |
+| `backup_no_offsite` | No off-site copy has ever been acknowledged. Set up the [off-site copy](#offsite). |
+| `backup_offsite_late` | An off-site pull was set up, but its last acknowledgement is over 24 hours old, or its last complete set is over 50 hours old. |
+| `rehearsal_late` | 32 days with no good [restore rehearsal](/docs/tech/restore#rehearse). |
+| `old_data_volume` | The old data volume left by a restore is due for removal within 48 hours. |
+| `upgrade_failed` | The newest upgrade or rollback failed. |
+
+## How long it is kept \{#retention\}
+
+| What | Kept |
+|---|---|
+| Bases and all WAL | 14 days. |
+| Friday bases, with the WAL they need | 5 weeks. |
+| Analytics backups | The newest 7. |
+| Secrets sets | 35 days, and longer while a kept base may need one. The newest always stays. |
+
+Nothing inside the retention is deleted to make room. To use a backup, see [Restore](/docs/tech/restore). To change the identities, see [Rotating keys](/docs/tech/key-rotation).

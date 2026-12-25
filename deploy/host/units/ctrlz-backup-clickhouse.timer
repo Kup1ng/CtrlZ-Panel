@@ -1,0 +1,11 @@
+# Daily at 04:30 Tehran time (p7-admin-ops 9.1). Persistent= runs a time the server slept through.
+[Unit]
+Description=Ctrl Z backup: the analytics tables, daily
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Asia/Tehran
+Persistent=true
+Unit=ctrlz-backup-clickhouse.service
+
+[Install]
+WantedBy=timers.target

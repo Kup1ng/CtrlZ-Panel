@@ -1,0 +1,42 @@
+# Servers and ports \{#overview\}
+
+A Ctrl Z installation has one panel server and one or more DNS nodes. This page is the short form of the technical documents.
+
+## Ports \{#ports\}
+
+<Figure name="dns-path" alt="A device asks a node, and the node asks the upstream resolver" caption="The path of one query" />
+
+The node listens for DNS on port 53 and for encrypted DNS on its own ports. Nothing else of the node is open to a device.
+
+### The panel server \{#panel-ports\}
+
+The host firewall of the panel server opens these ports and no others.
+
+| Port | Who may connect | What it is |
+|---|---|---|
+| TCP 22 | Anyone who can reach the server | Administration of the server over SSH. |
+| TCP 80 | Anyone | The redirect to the secure address, and the certificate checks of the public authority. |
+| TCP 443 | Anyone | The panel and the admin app. |
+| TCP 9443 | The source addresses of the nodes, and the one address written on an open enrolment | The connection a node keeps to the hub, and the fetch of the install script. |
+| TCP 4460 | The nodes | The key exchange for time (NTS). |
+| UDP 123 | The nodes | Time. |
+
+The three ports for nodes are closed until the panel knows the node addresses. An enrolment opens TCP 9443 for the one address written on it ("IP address of the node"), and no port is ever open to everybody for a node. Add the addresses of a node before you expect it to connect. See [Add a node](/docs/tech/add-a-node).
+
+## Check a node \{#check-a-node\}
+
+<Steps>
+
+1. Open the Nodes page of the admin app.
+2. Find the node and read its state.
+3. Ask it for a name from a machine on its network.
+
+</Steps>
+
+```
+dig @192.0.2.53 example.test
+```
+
+<Note>
+  The address above is a documentation address. Your own addresses are in the admin app and never in this text.
+</Note>
