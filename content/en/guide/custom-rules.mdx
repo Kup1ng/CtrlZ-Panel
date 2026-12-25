@@ -1,0 +1,45 @@
+# Custom rules \{#custom-rules\}
+
+A rule is your own decision about one domain. Rules are looked at first, before Geo rules, services and filters, so a rule always wins over a filter.
+
+## Add a rule \{#add\}
+
+<Steps>
+
+1. Open the **Rules** tab of a Profile and press **Add rule**.
+2. Type a domain and press Enter. A space or a comma starts the next one, and a pasted list is split into rules.
+3. Choose the action: **Block**, **Bypass** or **Redirect**. For Redirect, choose the destination too.
+4. Optionally set an expiry, a folder and a note for yourself, then press **Add rule**.
+
+</Steps>
+
+Write `*.example.com` to cover the subdomains of a name. When several rules fit a name, the most specific domain wins. Rules are for names, so an IP address is refused.
+
+| Action | What happens |
+|---|---|
+| Block | These requests get no answer. |
+| Bypass | Answered by plain DNS with no filter. This lets a name through even when a filter blocks it. |
+| Redirect | Goes out through the location you pick. |
+
+## Expiry \{#expiry\}
+
+A rule can end by itself: in 1 hour, 1 day, 1 week, 1 month, or at a date you pick, at most a year ahead. Use it to unblock a site for an afternoon.
+
+## Geo Rule \{#geo\}
+
+A **Geo Rule** acts on where a name is. You can say that the destination or the source is, or is not, a country. Add a row for each country. It is a rule like any other, with an action.
+
+## Folders \{#folders\}
+
+A folder keeps related rules together, such as one named for a child's sites.
+
+- A **standard** folder can carry a **Folder Rule**, an action that its rules follow when you set them to Inherit.
+- A **Do Not Log** folder is in no statistic and no log. It only turns off the logging, and each rule keeps its own action. The kind of a folder is chosen when you make it and cannot be changed.
+
+**Upload folder** loads rules from a file into a folder, and **Export rules** saves them.
+
+## Find and change \{#find\}
+
+Search by domain at the top of the list. The search covers the rules of every folder. You can edit, move to another folder, or delete any rule. A Profile that is locked cannot be changed: see [The profile lock](/docs/guide/profile-lock).
+
+How many rules a Profile may hold depends on your plan: see [Plans and limits](/docs/guide/plans-and-limits).
