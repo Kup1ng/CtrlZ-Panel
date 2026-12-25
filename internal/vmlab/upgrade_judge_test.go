@@ -1,8 +1,78 @@
 package vmlab
 
-import "strconv"
+import (
+	"strconv"
+	"time"
+)
 
-// ---- the upgrades of 11.6 ----------------------------------------------------------------------------------------------
+// ---- the scenario `upgrade` (11.6.1) -----------------------------------------------------------------------------------
+
+// upgradeBudget: the install of `base`, the lab's authority, then one panel upgrade and two cut runs, about two hours in all.
+const upgradeBudget = 180 * time.Minute
+
+func init() {
+	registerScenario(scenario{
+		Word: "upgrade",
+		Steps: []string{"boot", "canary-start", "install-panel", "install-nodes", "authority", "nodes-ready", "panel-upgrade",
+			"upgrade-cut", "alerts", "canary-end"},
+		Budget: upgradeBudget,
+		Nodes:  []string{roleNode1, roleNode2},
+		Files: []requiredFile{{Path: fileUpReleases}, {Path: fileUpPanel}, {Path: fileUpProbes}, {Path: fileUpCut},
+			{Path: fileUpCutProbes}, {Path: fileAlerts}, {Path: fileUpPairMoves}},
+		Judge: judgeUpgrade,
+	})
+}
+
+// judgeUpgrade holds the alerts to the plain table plus one kind (judgeUpgradeAlerts): the nodes reach the lab's authority
+// here, so no node_cannot_resolve may be open, and no name may have moved, neither still (alerts.tsv) nor and back
+// (judgePairMoves). The `fail` case ends an upgrade on purpose; the later runs end with 0, which ends upgrade_failed.
+func judgeUpgrade(l *labRun) []string {
+	d := l.d
+	releases := d.rows(fileUpReleases)
+	out := judgePanelUpgrade(releases, d.rows(fileUpPanel), d.rows(fileUpProbes))
+	out = append(out, judgeUpgradeCut(releases, d.rows(fileUpCut), d.rows(fileUpCutProbes))...)
+	out = append(out, judgeUpgradeAlerts(d.rows(fileAlerts), 2)...)
+	return append(out, judgePairMoves(d.rows(fileUpPairMoves))...)
+}
+
+// judgePairMoves reads upgrade/pair-moves.tsv (kind, node, opened, closed): the movements of a name after nodes-ready that
+// are over by the end. None is part of an upgrade: it holds no node (p7-admin-ops 10.3), DNS is served throughout (10.4), and
+// a node is withdrawn only after it was seen dead or unable to resolve (SC 8a.6 F1, F2), which a restart must not last long
+// enough for.
+func judgePairMoves(rows [][]string) []string {
+	var p problems
+	for _, r := range rows {
+		if len(r) != 4 {
+			p.add("alerts", "a row of pair-moves.tsv has %d fields, want 4", len(r))
+			continue
+		}
+		p.add("alerts", "the pair moved during the upgrades: %s of node %s, opened %s and closed %s", r[0], r[1], r[2], r[3])
+	}
+	return p
+}
+
+// judgeUpgradeAlerts is judgeAlerts for a run with the lab's authority. The trust anchor file the authority step leaves on a
+// node holds one DS of a lab name and none of the root, so after that step's reboot the node's stored root zone no longer
+// proves itself, and the hub holds root_zone_refused open for it (p6-ops 8.3, 11.6.1). It is wanted for every node: a missing
+// one means the node took a zone it could not check, or that an upgrade put the real anchor back.
+func judgeUpgradeAlerts(rows [][]string, nodes int) []string {
+	var rest [][]string
+	refused := "0"
+	for _, r := range rows {
+		if len(r) == 2 && r[0] == "root_zone_refused" {
+			refused = r[1]
+			continue
+		}
+		rest = append(rest, r)
+	}
+	p := problems(judgeAlerts(rest))
+	if refused != strconv.Itoa(nodes) {
+		p.add("alerts", "%s alert(s) of the kind root_zone_refused are open, want one for each of the %d nodes: none holds an anchor of the root", refused, nodes)
+	}
+	return p
+}
+
+// ---- the upgrades of 11.6 and 11.6.1 -----------------------------------------------------------------------------------
 
 // judgeUnboundProcs reads upgrade/unbound-procs.tsv rows (phase, unit, package version, main pid, exe). The upgrade changed
 // the package and restarted both resolvers on it; the forced failure left the upgraded package and restarted them again.

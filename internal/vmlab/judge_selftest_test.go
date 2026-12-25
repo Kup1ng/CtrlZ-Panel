@@ -153,29 +153,11 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the old address stayed open", []mutation{{fileEnrolIP, "after\tfirst\t28", "after\tfirst\t0"}}, "after/first: curl ended 0"},
 		{"the address was never tried", []mutation{{fileEnrolIP, "after\tclient\t28\n", ""}}, "after/client was not tried"},
 
-		// the upgrades
+		// the unbound upgrade
 		{"the free resolver kept the old binary", []mutation{{fileUnboundRuns, "upgrade\tctrlz-unbound-free\t1.19.2-1+1\t201\tok", "upgrade\tctrlz-unbound-free\t1.19.2-1+1\t201\tdeleted"}}, "ctrlz-unbound-free of the phase upgrade does not run"},
 		{"the resolver was not restarted", []mutation{{fileUnboundRuns, "upgrade\tctrlz-unbound\t1.19.2-1+1\t200", "upgrade\tctrlz-unbound\t1.19.2-1+1\t100"}}, "ctrlz-unbound was not restarted by the upgrade"},
 		{"the package did not change", []mutation{{fileUnboundRuns, "upgrade\tctrlz-unbound\t1.19.2-1+1", "upgrade\tctrlz-unbound\t1.19.2-1"}}, "the upgrade left the package of ctrlz-unbound"},
 		{"the failed package stayed", []mutation{{fileUnboundRuns, "rollback\tctrlz-unbound\t1.19.2-1+1", "rollback\tctrlz-unbound\t1.19.2-1+2"}}, "after the forced failure the package of ctrlz-unbound"},
-		{"a failing node did not stop the upgrade", []mutation{{fileUpPanel, "fail\t6\t", "fail\t0\t"}}, "fail: the exit code is 0"},
-		{"the panel moved past a failing node", []mutation{{fileUpPanel, "fail\t6\t0.1.1", "fail\t6\t0.1.2"}}, "fail: the release is 0.1.2"},
-		{"the rerun did not switch the panel", []mutation{{fileUpPanel, "go\t0\t0.1.2", "go\t0\t0.1.1"}}, "go: the release is 0.1.1"},
-		{"the rollback did not go back", []mutation{{fileUpPanel, "rollback\t0\t0.1.1", "rollback\t0\t0.1.2"}}, "rollback: the release is 0.1.2"},
-		{"the rollback was not run", []mutation{{fileUpPanel, "rollback\t0\t0.1.1\t202612171202\t202612171202\t1\n", ""}}, "the case rollback was not run"},
-		{"both nodes were silent at once", []mutation{{fileUpProbes, "\tNOERROR\tFAIL\n", "\tFAIL\tFAIL\n"}}, "no node answered"},
-
-		// a run that is cut
-		{"a killed run stayed open", []mutation{{fileUpCut, "kill\t0\t", "kill\t31\t"}}, "kill: the exit code is 31"},
-		{"a killed run was not finished", []mutation{{fileUpCut, "kill\t0\t0.1.2", "kill\t0\t0.1.1"}}, "kill: the release is 0.1.1"},
-		{"the run was over before the kill", []mutation{{fileUpCut, "kill\t0\t0.1.2\t2", "kill\t0\t0.1.2\t1"}}, "kill: the unit took the run up 1 times"},
-		{"the panel stayed down after the power cut", []mutation{{fileUpCut, "power\t0\t0.1.2\t2\tdisabled\t1", "power\t0\t0.1.2\t2\tdisabled\t0"}}, "power: the panel does not answer"},
-		{"the unit stayed enabled after its run", []mutation{{fileUpCut, "kill\t0\t0.1.2\t2\tdisabled", "kill\t0\t0.1.2\t2\tenabled"}}, "kill: the unit of the run is enabled"},
-		{"nothing took the run up after the boot", []mutation{{fileUpCut, "power\t0\t0.1.2\t2", "power\t0\t0.1.2\t0"}}, "power: the unit took the run up 0 times"},
-		{"the way back after a cut run was closed", []mutation{{fileUpCut, "power-back\t0\t", "power-back\t8\t"}}, "power-back: the exit code is 8"},
-		{"the power was never cut", []mutation{{fileUpCut, "power\t0\t0.1.2\t2\tdisabled\t1\n", ""}}, "the case power was not run"},
-		{"the pair was silent while the panel was off", []mutation{{fileUpCutProbes, "\tNOERROR\tNOERROR\n", "\tFAIL\tFAIL\n"}}, "no node answered"},
-
 		// L13
 		{"the node limits a rate", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tudp dport 53 limit rate 100/second accept\n"}}, "rate, quota or per-source rule"},
 		{"the node drops by source", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tip saddr 192.0.2.1 drop\n"}}, "rate, quota or per-source rule"},
@@ -255,6 +237,8 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"a node alert at the end of the run", []mutation{{fileAlerts, "", "proxy_unreachable\t1\n"}}, "of the kind proxy_unreachable are open"},
 		{"no node reports that it cannot resolve", []mutation{{fileAlerts, "node_cannot_resolve\t2\n", ""}}, "0 alert(s) of the kind node_cannot_resolve"},
 		{"only one node reports that it cannot resolve", []mutation{{fileAlerts, "node_cannot_resolve\t2", "node_cannot_resolve\t1"}}, "1 alert(s) of the kind node_cannot_resolve"},
+		{"the dead primary was not held withdrawn", []mutation{{fileAlerts, "failover_withdrawal\t1\n", ""}}, "0 alert(s) of the kind failover_withdrawal"},
+		{"a second node was withdrawn", []mutation{{fileAlerts, "failover_withdrawal\t1", "failover_withdrawal\t2"}}, "2 alert(s) of the kind failover_withdrawal"},
 
 		// power, reboot, doctor, soak
 		{"a probe failed while the panel was off", []mutation{{"power/panel.series", "1800001510\tdot\tNOERROR\t192.0.2.80", "1800001510\tdot\tSERVFAIL\t-"}}, "power-panel: 1 probes failed"},
@@ -271,9 +255,9 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"doctor exited 1", []mutation{{fileDoctorRC, "*", "1\n"}}, "ctrlz doctor exited"},
 		{"a doctor row failed", []mutation{{fileDoctorOut, "ok  check 3", "FAIL check 3"}}, "a row failed"},
 		{"doctor printed almost nothing", []mutation{{fileDoctorOut, "*", "ok\n"}}, "the output has 1 rows"},
-		{"the soak was cut short", []mutation{{fileSteps, "soak\tok\t1800002600\t1800006260", "soak\tok\t1800002600\t1800003800"}}, "the soak lasted"},
+		{"the soak was cut short", []mutation{{fileSteps, "soak\tok\t1800002500\t1800006160", "soak\tok\t1800002500\t1800003700"}}, "the soak lasted"},
 		{"a soak probe failed", []mutation{{fileSoakProbes, "", "1800003000\tdot\tTIMEOUT\t-\n"}}, "1 of "},
-		{"the soak prober went silent", []mutation{{fileSoakProbes, "*", "1800002600\tdot\tNOERROR\t192.0.2.80\n1800006260\tdot\tNOERROR\t192.0.2.80\n"}}, "no probe for"},
+		{"the soak prober went silent", []mutation{{fileSoakProbes, "*", "1800002500\tdot\tNOERROR\t192.0.2.80\n1800006160\tdot\tNOERROR\t192.0.2.80\n"}}, "no probe for"},
 		{"a node died during the soak", []mutation{{fileSoakBeat, "", "1800003000\tnode2\t0\n"}}, "node2 was not alive"},
 		{"the soak heartbeat is missing", []mutation{{fileSoakBeat, "*", ""}}, "heartbeat rows"},
 
@@ -433,8 +417,8 @@ func TestEgressFindingsOfOneKindAreCounted(t *testing.T) {
 	}
 }
 
-// The backup timers run from the install on and the upgrade step types `ctrlz backup init` on a panel that has no off-site
-// machine. So backup_no_recipient is true only until that step, and what is open when the soak ends is backup_no_offsite alone.
+// The backup timers run from the install on and a step of the run types `ctrlz backup init` on a panel that has no off-site
+// machine. So backup_no_recipient is true only until that step, and what is open when the alerts are read is backup_no_offsite alone.
 // Mutations caught: leave it out (every complete run fails); allow backup_no_recipient again (a `backup init` whose recipients
 // never reached the status row passes); allow the whole backup_ prefix (a stale status, a late WAL or base passes).
 func TestOfTheBackupAlertsOfALabOnlyTheMissingOffsiteIsExpected(t *testing.T) {

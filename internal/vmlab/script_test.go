@@ -355,7 +355,7 @@ func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
 
 // The judge's own secrets: nothing in the script prints a variable that holds one.
 func TestScriptNeverPrintsASecretVariable(t *testing.T) {
-	text := readScript(t, "steps.sh") + readScript(t, "lib.sh")
+	text := readScript(t, "steps.sh") + readScript(t, "steps-upgrade.sh") + readScript(t, "lib.sh")
 	for _, bad := range []string{`echo "$token"`, `echo "$pw"`, `echo "$otp"`, `echo "$secret"`, `echo "$code"`, `set -x`, `bash -x`} {
 		if strings.Contains(text, bad) {
 			t.Errorf("the lab script contains %q", bad)
@@ -1294,7 +1294,7 @@ func TestScriptUpgradeRunWaitsForTheHostLock(t *testing.T) {
 		"free at once":          {busy: "0", other: "8", rc: "8", typed: 1},
 		"never free":            {busy: "1000", other: "0", rc: "31", typed: 31},
 	} {
-		_, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+		_, _, outDir := runBash(t, upgradePrelude+panelStubs+`
 ctrlz_stub='ctrlz() { echo "$*" >>"$CALLS"; [ "$(grep -c . "$CALLS")" -gt "$BUSY" ] || return 31; return "$OTHER"; }'
 upgrade_run rollback --yes >"$OUT/rc"
 `, "BUSY="+c.busy, "OTHER="+c.other)
@@ -1316,7 +1316,7 @@ func TestScriptPanelUpgradeTypesEveryHostCommandAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+	_, _, outDir := runBash(t, upgradePrelude+panelStubs+`
 ctrlz_stub='ctrlz() { echo "$*" >>"$CALLS"; [ $(( $(grep -c . "$CALLS") % 2 )) = 0 ] || return 31; }'
 RD=/run/rd; mkdir -p "$OUT/upgrade"
 put_client_tools() { :; }; upgrade_backup() { :; }; vm_put() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }
@@ -1398,10 +1398,12 @@ panel_dump power-off-panel
 	}
 }
 
-// A run that had to succeed and did not ends the panel upgrade with the tool's words in the step's log, and a cut case whose
-// upgrade was refused before the switch ends at once and not after its 20 minutes.
+// A run that had to succeed and did not ends the panel upgrade with the tool's words and the nodes' listing in the step's log. A
+// cut case whose upgrade was refused before the switch ends at once and not after its 20 minutes, and one whose run never reaches
+// step stack fails the step after them; both leave the listing too.
 //
-// Mutations: go on after a refused upgrade or rollback; wait on for the stack of a session that has returned.
+// Mutations: go on after a refused upgrade or rollback; no listing of the nodes; wait on for the stack of a session that has
+// returned; go on after a wait for step stack that failed (the step would end ok, as run 8 of the lab did).
 func TestScriptUpgradeStepsFailOnARefusedRun(t *testing.T) {
 	rel := t.TempDir()
 	for _, f := range []string{"NODE.next", "VERSION", "VERSION.next"} {
@@ -1409,11 +1411,13 @@ func TestScriptUpgradeStepsFailOnARefusedRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const listing = "LISTING-OF-THE-NODES"
 	for refused, want := range map[string]string{"upgrade": "before,fail,go,", "rollback": "before,fail,go,rollback,"} {
-		out, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+		out, _, outDir := runBash(t, upgradePrelude+panelStubs+`
 log() { echo "$*" >&2; }
 panel_healthy() { echo 1; }
-ctrlz_stub='ctrlz() { echo "$*" >>"$CALLS"; case $1 in `+refused+`) echo "`+refused+`: the database is not reachable"; return 1 ;; esac; }'
+ctrlz_stub='sh() { [ "$*" = "/opt/ctrlz/current/scripts/host-compose.sh admin nodes" ] && echo `+listing+`; }
+ctrlz() { echo "$*" >>"$CALLS"; case $1 in `+refused+`) echo "`+refused+`: the database is not reachable"; return 1 ;; esac; }'
 RD=/run/rd; mkdir -p "$OUT/upgrade"
 put_client_tools() { :; }; upgrade_backup() { :; }; vm_put() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }
 upgrade_row() { printf '%s,' "$1" >>"$OUT/rows"; }
@@ -1423,17 +1427,24 @@ cat "$OUT/steps.tsv" "$OUT/steps/panel-upgrade.log"
 		if rows := mustRead(t, filepath.Join(outDir, "rows")); rows != want {
 			t.Errorf("a refused %s: the rows are %q, want %q", refused, rows, want)
 		}
-		for _, w := range []string{"panel-upgrade\tfail\t", "ended with 1", refused + ": the database is not reachable"} {
+		for _, w := range []string{"panel-upgrade\tfail\t", "ended with 1", refused + ": the database is not reachable",
+			"ctrlz " + refused + " ended with 1; ctrlz-admin nodes:", listing} {
 			if !strings.Contains(out, w) {
 				t.Errorf("a refused %s: the output lacks %q:\n%s", refused, w, out)
 			}
 		}
 	}
-	out, _, outDir := runBash(t, stepsPrelude+`
+	for name, c := range map[string]struct{ alive, want string }{
+		"the session ended":            {"false", "ended before step stack"},
+		"step stack was never reached": {"true", "never reached step stack"},
+	} {
+		out, _, outDir := runBash(t, upgradePrelude+`
 log() { echo "$*" >&2; }
 panel_healthy() { echo 1; }
 put_client_tools() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }; sleep() { :; }
+vms() { cat >/dev/null; echo `+listing+`; }
 cut_start() { CUT_SSH=999999999; printf 'upgrade: refused, the database is down\r\n' >"$WORK/cut.out"; }
+session_alive() { `+c.alive+`; }
 cut_state() { :; }
 cut_follow() { echo followed >>"$OUT/after"; }
 vm_kill() { echo killed >>"$OUT/after"; }
@@ -1443,13 +1454,17 @@ RD=$WORK/rd; mkdir -p "$OUT/upgrade"
 run_step upgrade-cut soft step_upgrade_cut
 cat "$OUT/steps.tsv" "$OUT/steps/upgrade-cut.log"
 `)
-	for _, w := range []string{"upgrade-cut\tfail\t", "ended before step stack", "upgrade: refused, the database is down"} {
-		if !strings.Contains(out, w) {
-			t.Errorf("a refused run of the cut: the output lacks %q:\n%s", w, out)
+		for _, w := range []string{"upgrade-cut\tfail\t", c.want, "ctrlz-admin nodes:", listing} {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: the output lacks %q:\n%s", name, w, out)
+			}
 		}
-	}
-	if _, err := os.Stat(filepath.Join(outDir, "after")); err == nil {
-		t.Errorf("the step went on after the refusal: %q", mustRead(t, filepath.Join(outDir, "after")))
+		if c.alive == "false" && !strings.Contains(out, "upgrade: refused, the database is down") {
+			t.Errorf("%s: the output lacks what the session said:\n%s", name, out)
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "after")); err == nil {
+			t.Errorf("%s: the step went on: %q", name, mustRead(t, filepath.Join(outDir, "after")))
+		}
 	}
 }
 
@@ -1469,7 +1484,7 @@ func TestScriptPanelUpgradeGoesOnAfterAWaitingNote(t *testing.T) {
 		"the upgrade":  {up: "4", back: "0", rows: "before\t-\nfail\t6\ngo\t4\nrollback\t0\n"},
 		"the rollback": {up: "0", back: "4", rows: "before\t-\nfail\t6\ngo\t0\nrollback\t4\n"},
 	} {
-		out, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+		out, _, outDir := runBash(t, upgradePrelude+panelStubs+`
 log() { echo "$*" >&2; }
 ctrlz_stub='readlink() { cat "${CALLS%calls}link" 2>/dev/null || echo releases/v1; }
 ctrlz() {
@@ -1552,9 +1567,10 @@ func TestStoppedResetLooksForTheServiceOfTheOneOff(t *testing.T) {
 }
 
 // The verify row of the DoT step is the answer to a fresh verify name, an address of one of the two nodes (p6-ops 9.9).
-// resolvectl ends 1 for a timeout, SERVFAIL, NXDOMAIN and a refusal alike, so no exit code of it stands for an answer.
+// resolvectl ends 1 for a timeout, SERVFAIL, NXDOMAIN and a refusal alike, so no exit code of it stands for an answer. The stand-in
+// answers, as a node does, only a verify name of 26 characters [a-z2-7]; any other one is malformed to the node (NXDOMAIN).
 //
-// Mutations: pass on any exit code of the query; pass on any answer.
+// Mutations: pass on any exit code of the query; pass on any answer; ask a shorter label, as `x$RANDOM` was.
 func TestScriptVerifyRowWantsTheAnswerOfANode(t *testing.T) {
 	for name, c := range map[string]struct{ answer, want string }{
 		"the first node":  {"10.77.0.111", "ok"},
@@ -1568,7 +1584,7 @@ vm_put() { :; }; fetch_zone_ca() { :; }; jq() { echo '{}'; }
 vm() {
   case $2 in
     *'resolvectl query'*)
-      { echo 'resolvectl() { [ -n "$ANSWER" ] || return 1; echo "$3: $ANSWER -- link: eth0"; }'; echo "$2"; } | ANSWER="$ANSWER" bash ;;
+      { echo 'resolvectl() { [[ $3 =~ ^[a-z2-7]{26}[.]verify[.] ]] && [ -n "$ANSWER" ] || return 1; echo "$3: $ANSWER -- link: eth0"; }'; echo "$2"; } | ANSWER="$ANSWER" bash ;;
     # The step pipes the setup code into this call. A stub that ends without reading it can kill the writer with SIGPIPE, which
     # pipefail turns into status 141 of the whole step on a busy machine.
     *'cat >'*) cat >/dev/null ;;
@@ -1660,7 +1676,7 @@ step_demo() { echo "roles: $ROLES"; }
 // Mutations: stop looking at the first 31 of the status; kill or cut before the run is in step stack; type the upgrade again after a
 // cut; lose the session by ending its input instead of its client.
 func TestScriptUpgradeCutOnlyLooksAfterTheCut(t *testing.T) {
-	_, work, outDir := runBash(t, stepsPrelude+`
+	_, work, outDir := runBash(t, upgradePrelude+`
 remote_stub='
 ctrlz() {
   echo "ctrlz $*" >>"$CALLS"

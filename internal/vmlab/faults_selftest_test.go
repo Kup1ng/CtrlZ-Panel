@@ -598,3 +598,26 @@ step_l13
 		}
 	}
 }
+
+// The client holds the root servers' addresses only to answer on them. A preferred global address on its link would be its
+// source for a global destination (RFC 6724), so a canary would leave from a "root server" and not from the client, which the
+// judge reads as a machine that is not of the lab.
+//
+// Mutations: leave the IPv6 addresses preferred; drop nodad.
+func TestScriptRootAddressesAreNeverASource(t *testing.T) {
+	_, work, _ := runBash(t, stepsPrelude+`. "$LABDIR/faultlib.sh"
+put_client_tools() { :; }; vm_put() { :; }
+vm() { case $2 in *"faulttool addrs"*) seq 12 | sed 's/^/192.0.2./'; echo 2001:db8::53 ;; esac; }
+vms() { { echo 'ip() { echo "$*" >>"$IPLOG"; }'; cat; } | IPLOG="$WORK/ip" bash -s -- "$2"; exit 0; }
+step_fault_authority
+`, "REL="+filepath.ToSlash(t.TempDir()))
+	got := strings.ReplaceAll(mustRead(t, filepath.Join(work, "ip")), "\r\n", "\n")
+	for _, want := range []string{
+		"addr replace 2001:db8::53/128 dev eth0 nodad preferred_lft 0\n",
+		"addr replace 192.0.2.1/32 dev eth0\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the client lacks %q:\n%s", want, got)
+		}
+	}
+}

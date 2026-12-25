@@ -165,31 +165,8 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	put(fileUnbound, "upgrade\t0\t7\t8\t1\t1\t1\t1\t0\nrollback\t1\t8\t8\t1\t1\t1\t1\t1\n")
 	put(fileAdminTerm, "reset-term\t1\t1\t0\t0\t0\n")
 	put(fileUnboundRuns, goodUnboundProcs)
-	put(fileUpReleases, "release\t0.1.1\nnext\t0.1.2\nnode\t202612171202\n")
-	put(fileUpPanel, "before\t-\t0.1.1\t202612171201\t202612171201\t1\n"+
-		"fail\t6\t0.1.1\t202612171201\t202612171202\t1\n"+
-		"go\t0\t0.1.2\t202612171202\t202612171202\t1\n"+
-		"rollback\t0\t0.1.1\t202612171202\t202612171202\t1\n")
-	var up strings.Builder
-	for i := 0; i < 40; i++ {
-		second := "NOERROR"
-		if i == 7 {
-			second = "FAIL" // a node that restarts may miss a sample while the other one answers
-		}
-		fmt.Fprintf(&up, "%d\tNOERROR\t%s\n", at["panel-upgrade"][0]+int64(i)*2, second)
-	}
-	put(fileUpProbes, up.String())
-	put(fileUpCut, "kill\t0\t0.1.2\t2\tdisabled\t1\n"+
-		"kill-back\t0\t0.1.1\t-\tdisabled\t1\n"+
-		"power\t0\t0.1.2\t2\tdisabled\t1\n"+
-		"power-back\t0\t0.1.1\t-\tdisabled\t1\n")
-	var cut strings.Builder
-	for i := 0; i < 40; i++ {
-		fmt.Fprintf(&cut, "%d\tNOERROR\tNOERROR\n", at["upgrade-cut"][0]+int64(i)*2)
-	}
-	put(fileUpCutProbes, cut.String())
 	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
-	put(fileAlerts, "node_cannot_resolve\t2\nupdate_failed\t2\nupdate_stale\t1\n")
+	put(fileAlerts, "failover_withdrawal\t1\nnode_cannot_resolve\t2\nupdate_failed\t2\nupdate_stale\t1\n")
 
 	// Power: probes every 10 s from the start of the step to 100 s after the power-on.
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {

@@ -174,6 +174,19 @@ func TestCanaries(t *testing.T) {
 	f.env.AssertSinksClean(t, canaries...)
 	f.env.AssertServerLogClean(t, canaries...)
 
+	// The search finds what is there: a code planted in a notification is found, and the same six digits in the time of the row
+	// and in a UUID are not a code (authtest.rowNoise).
+	const planted = "837999"
+	f.env.Exec(t, `INSERT INTO ctrlz.notifications (tenant_id, kind, severity, params, created_at)
+		VALUES ($1, 'password_changed', 'info', '{"id": "01a1d7aa-573c-774e-a2ba-091283799913"}', '2026-12-25 12:40:11.837999+00')`, A.Tenant)
+	if held := f.env.SinksHolding(t, planted); len(held) != 0 {
+		t.Errorf("the time or the UUID of a row passes for a code in %v", held)
+	}
+	f.env.Exec(t, `UPDATE ctrlz.notifications SET params = '{"code": "837999"}' WHERE tenant_id = $1 AND created_at = '2026-12-25 12:40:11.837999+00'`, A.Tenant)
+	if held := f.env.SinksHolding(t, planted); len(held) != 1 || held[0] != "notifications" {
+		t.Errorf("a code planted in a notification was found in %v, want notifications", held)
+	}
+
 	// A store.UserLogin printed with %+v shows the redaction marker, never the
 	// hash (8.6).
 	ul, found, err := f.st.Auth().UserByPhone(f.env.Ctx, canaryPhoneE164)

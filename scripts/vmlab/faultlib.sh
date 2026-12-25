@@ -27,10 +27,13 @@ step_fault_authority() {
   vm client "cat >$RD/root.hints" <"$WORK/root.hints"
   addrs=$(vm client "$RD/faulttool addrs <$RD/root.hints" | tr '\n' ' ')
   [ "$(wc -w <<<"$addrs")" -ge 13 ] || { log "the root hints of node1 name fewer than 13 addresses"; return 1; }
+  # The client holds these addresses to answer on them and never to send from them: the authority binds each one, so a deprecated
+  # address still answers. Without preferred_lft 0 a global IPv6 one would be the client's source for any global destination
+  # (RFC 6724), and its canary would leave from an address the judge does not know as a machine of the lab.
   vms client "$addrs" <<'EOF'
 set -e
 for a in $1; do
-  case $a in *:*) ip addr replace "$a/128" dev eth0 nodad ;; *) ip addr replace "$a/32" dev eth0 ;; esac
+  case $a in *:*) ip addr replace "$a/128" dev eth0 nodad preferred_lft 0 ;; *) ip addr replace "$a/32" dev eth0 ;; esac
 done
 # The sources of the claims of the two Endpoints, and one that no Endpoint claims, for the free path.
 for a in 31 32 40; do ip addr replace "11.77.0.$a/32" dev eth0; done

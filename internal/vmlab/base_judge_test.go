@@ -64,11 +64,6 @@ var baseFiles = []requiredFile{
 	{Path: fileUnbound},
 	{Path: fileUnboundRuns},
 	{Path: fileAdminTerm},
-	{Path: fileUpReleases},
-	{Path: fileUpPanel},
-	{Path: fileUpProbes},
-	{Path: fileUpCut},
-	{Path: fileUpCutProbes},
 	{Path: "power/panel.marks", Written: "power/$name.marks"},
 	{Path: "power/panel.series", Written: "power/$name.series"},
 	{Path: "power/primary.marks", Written: "power/$name.marks"},
@@ -136,8 +131,6 @@ func judgeBase(l *labRun) []string {
 	add(judgeUnbound(d.rows(fileUnbound)))
 	add(judgeAdminTerm(d.rows(fileAdminTerm)))
 	add(judgeUnboundProcs(d.rows(fileUnboundRuns)))
-	add(judgePanelUpgrade(d.rows(fileUpReleases), d.rows(fileUpPanel), d.rows(fileUpProbes)))
-	add(judgeUpgradeCut(d.rows(fileUpReleases), d.rows(fileUpCut), d.rows(fileUpCutProbes)))
 
 	failover, _ := m.int("FAILOVER_MAX_SECONDS")
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {

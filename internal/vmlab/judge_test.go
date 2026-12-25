@@ -912,11 +912,12 @@ func judgeFailover(rows [][]string, maxSeconds int) []string {
 
 // allowedAlertKind says whether an alert kind may be open at the end of a lab run: the sources are cut, so the fetches of the
 // updater fail and say so (update_*), and a lab that reached ACME or the SMS gateways would say so with their own (cert_*,
-// acme_*, caa_missing, sms_*). The upgrade step types `ctrlz backup init` and takes a backup, and the lab has no second machine,
-// so the alert that the backups stay on this one is true (backup_no_offsite, 9.3). It is named alone: every other backup_* kind
-// means a backup that did not run. backup_no_recipient among them: the backup timers run from the install on, so it is true
-// until that `backup init`, and the worker's watch ends it on its next beat, long before the soak ends. "Nothing else does" is
-// what 11.5 asks: a node alert (host_filter, proxy_unreachable, root_refused, ...) or any other kind is something the lab broke.
+// acme_*, caa_missing, sms_*). The step backup of `base` and the panel upgrade of `upgrade` type `ctrlz backup init` and take a
+// backup, and the lab has no second machine, so the alert that the backups stay on this one is true (backup_no_offsite, 9.3). It
+// is named alone: every other backup_* kind means a backup that did not run. backup_no_recipient among them: the backup timers
+// run from the install on, so it is true until that `backup init`, and the worker's watch ends it on its next beat, long before
+// the alerts are read. "Nothing else does" is what 11.5 asks: a node alert (host_filter, proxy_unreachable, root_refused, ...)
+// or any other kind is something the lab broke.
 func allowedAlertKind(kind string) bool {
 	for _, pre := range []string{"update_", "cert_", "acme_", "sms_"} {
 		if strings.HasPrefix(kind, pre) {
@@ -930,19 +931,26 @@ func allowedAlertKind(kind string) bool {
 // asks random names under com, net and org (SC 11), so every node reports no healthy path all the time, and the hub rightly holds
 // node_cannot_resolve open for it (8a.4 Admin, one row for each node). It is wanted for every node: a missing one means the
 // check is dead. A scenario with the lab's authority accepts none outside the cases that cause it.
+//
+// One failover_withdrawal is wanted too. The step power-off-primary cuts the primary and the hub rightly gives its global name to
+// the fallback; a primary that reports Isolated is never fit to take it back (failover row F3), so the alert stays open to the
+// end. None means the failover did not happen or was undone under an unfit node; a second one is a node no step cut.
 func judgeBaseAlerts(rows [][]string, nodes int) []string {
 	var rest [][]string
-	got := "0"
+	got := map[string]string{"node_cannot_resolve": "0", "failover_withdrawal": "0"}
 	for _, r := range rows {
-		if len(r) == 2 && r[0] == "node_cannot_resolve" {
-			got = r[1]
+		if len(r) == 2 && got[r[0]] != "" {
+			got[r[0]] = r[1]
 			continue
 		}
 		rest = append(rest, r)
 	}
 	p := problems(judgeAlerts(rest))
-	if got != strconv.Itoa(nodes) {
-		p.add("alerts", "%s alert(s) of the kind node_cannot_resolve are open, want one for each of the %d nodes: none has a path to an authority", got, nodes)
+	if n := got["node_cannot_resolve"]; n != strconv.Itoa(nodes) {
+		p.add("alerts", "%s alert(s) of the kind node_cannot_resolve are open, want one for each of the %d nodes: none has a path to an authority", n, nodes)
+	}
+	if n := got["failover_withdrawal"]; n != "1" {
+		p.add("alerts", "%s alert(s) of the kind failover_withdrawal are open, want 1: the primary's power was cut and an isolated primary never fails back", n)
 	}
 	return p
 }
