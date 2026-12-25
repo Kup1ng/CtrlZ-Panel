@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -37,7 +38,8 @@ type upKit struct {
 
 	cancelAt      int // a call number at which the context is cancelled (Ctrl-C), and the cancel to call
 	cancel        context.CancelFunc
-	killAt, ticks int // a call number at which the process "dies": the fake panics with errKilled
+	killAt, ticks int                    // a call number at which the process "dies": the fake panics with errKilled
+	killIf        func(what string) bool // a call at which the process dies every time it is made
 	failScript    map[string]error
 	readyFails    func(current string) bool
 	minCode       int64
@@ -51,6 +53,7 @@ type upKit struct {
 	alerts        []fakeAlert                // the critical alerts of the database, with the time each was opened
 	imageHeld     string                     // the id a tag is held with when `image-id` is asked; empty is no image
 	backupFail    map[opsrec.Kind]error      // a backup run that fails after the preflight passed (backupErr fails the preflight too)
+	hung          bool                       // a one-off migration of an earlier try never ends: only `settle` with `cut` gets past it
 }
 
 // fakeAlert is a row of ctrlz.alerts as the end test reads it.
@@ -92,6 +95,9 @@ func (k *upKit) alertRows(q string) string {
 }
 
 var errKilled = errors.New("killed")
+
+// errHung is the fake's `settle` waiting for a migration that never ends.
+var errHung = errors.New("hung")
 
 func upFiles(tk *treeKit, ver, minFrom string, code int64, bootstrap bool) map[string]string {
 	return upFilesNV(tk, ver, minFrom, code, bootstrap, 7)
@@ -196,7 +202,7 @@ func (k *upKit) tick(what string) {
 	if k.cancelAt != 0 && k.ticks == k.cancelAt && k.cancel != nil {
 		k.cancel()
 	}
-	if k.killAt != 0 && k.ticks == k.killAt {
+	if k.killAt != 0 && k.ticks == k.killAt || k.killIf != nil && k.killIf(what) {
 		panic(errKilled)
 	}
 }
@@ -221,7 +227,17 @@ func (r *upRun) RunStdin(ctx context.Context, _ io.Reader, name string, args ...
 type upScript struct{ k *upKit }
 
 func (s *upScript) Do(_ context.Context, verb, dir string, args ...string) error {
-	s.k.tick(fmt.Sprintf("script %s %s@%s", verb, filepath.Base(dir), s.k.link()))
+	what := fmt.Sprintf("script %s %s@%s", verb, filepath.Base(dir), s.k.link())
+	if verb == "settle" && len(args) > 0 {
+		what += " " + strings.Join(args, " ")
+	}
+	s.k.tick(what)
+	if verb == "settle" && s.k.hung {
+		if !slices.Equal(args, []string{"cut"}) {
+			panic(errHung)
+		}
+		s.k.hung = false
+	}
 	if s.k.afterScript != nil {
 		defer s.k.afterScript(verb, filepath.Base(dir))
 	}

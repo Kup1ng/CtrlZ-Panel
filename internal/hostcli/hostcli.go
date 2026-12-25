@@ -209,7 +209,7 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse (restore alone lists the flags)")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | rollback [--yes]")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | upgrade --status [--wait] | rollback [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt check FILE | adopt prepare FILE [--accept-drift SHA256] | adopt start FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt status [--wait] | adopt back [--dry-run] | adopt cleanup")
 	return ExitUsage

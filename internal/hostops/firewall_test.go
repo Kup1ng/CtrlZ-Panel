@@ -1,6 +1,7 @@
 package hostops
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,9 @@ type fakeRun struct {
 	startWorks bool
 	// netplanFails is the number of `netplan apply` calls that fail from now on.
 	netplanFails int
+	// netplanStatus is what `netplan status` prints; "" is a netplan that manages the uplink eth0. netplanStatusFails makes it fail.
+	netplanStatus      string
+	netplanStatusFails bool
 }
 
 func (f *fakeRun) Run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -55,6 +59,12 @@ func (f *fakeRun) Run(_ context.Context, name string, args ...string) ([]byte, e
 			return []byte("chain x { type filter hook input priority -5; policy drop; }"), nil
 		}
 	case "netplan":
+		if args[0] == "status" {
+			if f.netplanStatusFails {
+				return nil, &ExitError{"netplan", 1}
+			}
+			return []byte(cmp.Or(f.netplanStatus, `{"eth0": {"type": "ethernet", "id": "eth0"}}`)), nil
+		}
 		if f.netplanFails > 0 {
 			f.netplanFails--
 			return nil, &ExitError{"netplan", 1}

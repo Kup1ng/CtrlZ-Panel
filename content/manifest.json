@@ -62,6 +62,7 @@
   {"id": "sms-gateways", "set": "tech", "section": "sms", "order": 0},
   {"id": "backup", "set": "tech", "section": "backup-and-restore", "order": 0},
   {"id": "restore", "set": "tech", "section": "backup-and-restore", "order": 1},
+  {"id": "upgrade", "set": "tech", "section": "upgrade-and-rollback", "order": 0},
   {"id": "key-rotation", "set": "tech", "section": "key-rotation", "order": 0},
   {"id": "compromise", "set": "tech", "section": "compromise", "order": 0},
   {"id": "growth", "set": "tech", "section": "growth", "order": 0}

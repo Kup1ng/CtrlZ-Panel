@@ -133,7 +133,7 @@ func secretsNewestFirst(lines []catalog.Line) []catalog.Line {
 
 // RestoreKeyLines is the key-line half of step 8 (p7-admin-ops 9.6, as built in 9.13 item 17). For each key domain with stored ciphertext it compares
 // the numbers the rows name with the numbers of the live key file; a missing number below the newest is looked up in the `secrets` objects, newest
-// first, and its line is put back and stays. The run prints the domain, the number, the rows under it and the procedure of AUTH 8.4 that ends it; it
+// first, and its line is put back and stays. The run prints the domain, the number, the rows under it and the host command that ends it; it
 // does not rekey and does not take the line out itself. A number that no object holds, or that lies above the newest line, is printed and fails
 // nothing. It returns the number of lines put back.
 func (h *RealHost) RestoreKeyLines(ctx context.Context) (int, error) {
@@ -206,7 +206,7 @@ func (h *RealHost) restoreKeyLines(ctx context.Context, runID string) (int, erro
 				return put, err
 			}
 			put++
-			h.say("keys: %s: key line %d put back below the newest (%d rows). Finish it by AUTH 8.4: run the rekey of the domain, then take the line out by hand", d, u.n, u.rows)
+			h.say("keys: %s: key line %d put back below the newest (%d rows). Finish it with `sudo ctrlz rekey %s`: it takes the line out once no row names it. Never take it out by hand: rows still need it", d, u.n, u.rows, d)
 		}
 	}
 	return put, nil

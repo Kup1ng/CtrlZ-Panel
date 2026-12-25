@@ -283,6 +283,11 @@ systemctl stop docker.socket docker.service containerd.service >/dev/null 2>&1 |
 rm -f /var/run/docker.sock /run/docker.sock
 useradd --system --create-home --home-dir "$WEB_HOME" --shell /usr/sbin/nologin --user-group "$WEB_USER"
 chmod 0700 "$WEB_HOME"
+# The runner image leaves a default ACL that names other users on the folder above, and every folder made below it takes it
+# over. In the user namespace of a rootless Docker those ids have no meaning, so the daemon could not copy an image's folder
+# into a new volume ("failed to set xattr system.posix_acl_default ... invalid argument", run 51674326074). Dropped before
+# anything is made in there; the canary container of the stack phase shows that it worked.
+setfacl -R -b "$WEB_HOME" 2>/dev/null || true
 install -d -o root -g root -m 0755 "$OPT"
 # /opt on the runner image is writable by every user (run 47441618605: heroui refused it), so the web user could plant a
 # node_modules or package.json there, above the pinned closure, during deps. It goes back to root's alone before any tree
@@ -809,11 +814,15 @@ as_web_stack() { # flows|functional
   driver=$(docker info --format '{{.CgroupDriver}}')
   [ "$driver" = none ] || fail "stack: the daemon's cgroup driver is $driver, not none"
   sh "$opt/images.sh" before
-  # One container before hours of work: the daemon can start one, and can give it the open files and the sysctl that the stack
-  # asks for (deploy/compose). The image is the Node base that the web images are built from, pinned by digest in the tree.
+  # One container before hours of work: the daemon can start one, can fill a new volume from a folder of the image, and can give
+  # it the open files and the sysctl that the stack asks for (deploy/compose). The image is the Node base that the web images are built from, pinned by digest in the tree.
   base=$(sed -n 's/^FROM \(node:[^ ]*@sha256:[0-9a-f]\{64\}\) AS deps$/\1/p' deploy/docker/web-deps.Dockerfile)
   [ -n "$base" ] || fail "stack: deploy/docker/web-deps.Dockerfile has no pinned base image"
-  docker run --rm --ulimit nofile=65536:65536 --sysctl net.mptcp.enabled=0 "$base" true || { tail -n 40 "$log" >&2; fail "stack: the rootless daemon cannot run a container"; }
+  # No command that starts a container may pull (internal/lint, TestEveryImageIsPinnedByDigest), so the pinned base comes in as
+  # a build of that one line, started by its id and taken away again: the judge of the images sees nothing new.
+  canary=$(printf 'FROM %s\n' "$base" | docker build -q -) || { tail -n 40 "$log" >&2; fail "stack: the rootless daemon cannot fetch the pinned base image"; }
+  docker run --pull never --rm --ulimit nofile=65536:65536 --sysctl net.mptcp.enabled=0 -v /home/node "$canary" true || { tail -n 40 "$log" >&2; fail "stack: the rootless daemon cannot run a container"; }
+  docker image rm "$canary" >/dev/null
   sh .github/ci/build-image.sh
   left=$(($(stack_minutes "$1") * 60 - stack_margin - ($(date +%s) - $(cat "$opt/start"))))
   [ "$left" -ge 600 ] || fail "stack: $left s are left before the time bound of the job, too few to start step 10"

@@ -136,34 +136,61 @@ func TestAMembershipChangeWithNoOutboxRowReachesTheRealLog(t *testing.T) {
 		t.Fatalf("the three nodes are not in the log to begin with: %d entries", len(es))
 	}
 
-	var four string
+	var four, second string
 	changes := []struct {
-		name   string
-		commit func()
-		want   func(*policyv1.ConfigEntry) bool
+		name string
+		// prepare is a change of its own that has to be in the log before the one under test; nil is none.
+		prepare func()
+		commit  func()
+		want    func(*policyv1.ConfigEntry) bool
 	}{
-		{"an address edit", func() {
+		{"an address edit", nil, func() {
 			w.exec(t, `UPDATE ctrlz.nodes SET dns_advertised_ip = '1.0.0.1' WHERE id = $1::uuid`, one)
 		}, func(e *policyv1.ConfigEntry) bool {
 			n := nodeIn(e, one)
 			return n != nil && bytes.Equal(n.DnsIp, []byte{1, 0, 0, 1})
 		}},
-		{"a pair change", func() {
+		{"a pair change", nil, func() {
 			w.exec(t, `UPDATE ctrlz.node_pairs SET primary_node_id = $2::uuid, fallback_node_id = $3::uuid WHERE id = $1::uuid`, seededPair, two, one)
 		}, func(e *policyv1.ConfigEntry) bool {
 			id := uuid.MustParse(two)
 			p := e.GetPairTable().GetPairs()
 			return len(p) == 1 && bytes.Equal(p[0].Primary, id[:])
 		}},
-		{"a new active node", func() {
+		{"a new active node", nil, func() {
 			four = w.pendingNode(t, 4, "8.8.8.8", "8.8.8.9", 4)
 			w.exec(t, `UPDATE ctrlz.nodes SET status = 'active' WHERE id = $1::uuid`, four)
 		}, func(e *policyv1.ConfigEntry) bool { return len(nodeIn(e, four).GetSpkiSha256()) == 32 }},
-		{"a revocation", func() {
+		{"a revocation", nil, func() {
 			w.exec(t, `UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1::uuid`, three)
 		}, func(e *policyv1.ConfigEntry) bool { return emptied(three)(e) }},
+		{"a removal of a node in no pair", nil, func() {
+			w.exec(t, `DELETE FROM ctrlz.nodes WHERE id = $1::uuid`, three)
+		}, func(e *policyv1.ConfigEntry) bool {
+			// An entry without a table has no node either, so the three that stay are asked for as well.
+			return len(e.GetPairTable().GetNodes()) == 3 && nodeIn(e, three) == nil
+		}},
+		{"a switch of the global pair", func() {
+			// The removal freed slot 3. A node is in pairs with one other node only, so the second pair takes the two nodes
+			// the seeded pair does not hold.
+			five := addNode(t, w, 3)
+			w.admit(t, five, "9.9.9.11", "9.9.9.12", 5)
+			if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1::uuid, $2::uuid) RETURNING id::text`,
+				[]any{four, five}, &second); err != nil {
+				t.Fatal(err)
+			}
+		}, func() {
+			w.exec(t, `UPDATE ctrlz.public_settings SET global_pair_id = $1::uuid`, second)
+		}, func(e *policyv1.ConfigEntry) bool {
+			id := uuid.MustParse(second)
+			return bytes.Equal(e.GetPairTable().GetGlobalPairId(), id[:])
+		}},
 	}
 	for _, ch := range changes {
+		if ch.prepare != nil {
+			ch.prepare()
+			w.run(t, c)
+		}
 		from := w.head(t)
 		ch.commit()
 		if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`); n != 0 {

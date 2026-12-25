@@ -325,9 +325,12 @@ record_positive() {
 }
 
 step_install_nodes() {
-  local r a b
+  local r a b tok
   admin_session
+  tok=$(admin_stepup PUT /settings/domain)
+  api_stepup "$tok"
   api_ok PUT /settings/domain "$(jq -cn --arg z "$ZONE" --arg p "$PANEL_HOST" --arg a "$ADMIN_HOST" '{dns_zone:$z,panel_host:$p,admin_host:$a}')" >/dev/null
+  API_EXTRA=()
   # node1 first: it takes slot 1, and ns1.<zone> answers with its DNS_IP, which is EXPECT_ANSWER of meta.env.
   for r in $SC_NODES; do admin_fresh; enrol_node "$r" >/dev/null; done
   for r in $SC_NODES; do wait_heartbeat "$r" 600; done
@@ -1086,13 +1089,13 @@ EOF
   printf '%s\t%s\t%s\t%s%s\n' "$1" "$2" "$release" "$versions" "$(panel_healthy)" | out_append upgrade/panel.tsv
 }
 
-# upgrade_probes: both nodes asked every two seconds, until the stop file appears.
+# upgrade_probes [FILE]: both nodes asked every two seconds, until the stop file appears.
 upgrade_probes() {
   local a b
   while [ ! -e "$WORK/probe.stop" ]; do
     a=$(probe_one plain "${DNS_IP[node1]}" | cut -f2)
     b=$(probe_one plain "${DNS_IP[node2]}" | cut -f2)
-    printf '%s\t%s\t%s\n' "$(now)" "$a" "$b" | out_append upgrade/probes.tsv
+    printf '%s\t%s\t%s\n' "$(now)" "$a" "$b" | out_append "${1:-upgrade/probes.tsv}"
     sleep 2
   done
 }
@@ -1140,6 +1143,119 @@ EOF
   upgrade_row go "$rc"
   rc=$(upgrade_run rollback --yes)
   upgrade_row rollback "$rc"
+  touch "$WORK/probe.stop"
+  wait "$prober"
+  admin_relogin
+}
+
+# ---- a run that is cut (T-569) ----------------------------------------------------------------------------------------------
+# The run of `ctrlz upgrade` is in a unit of its own (p7-admin-ops 10.11). The same file goes up twice more, and both times the run is
+# cut in step stack, where the apps are stopped: once the session that typed it is ended and the process of the unit is killed, once the
+# panel loses its power. From there on nobody types anything but `upgrade --status`, which has to see the run end on the new release;
+# a rollback then takes the panel back. All along, the pair answers.
+
+# cut_state FILTER: what upgrade.json of the panel says.
+cut_state() {
+  vms panel <<'EOF' | jq -r "$1" 2>/dev/null || true
+cat /var/lib/ctrlz-ops/upgrade.json
+EOF
+}
+
+# cut_start: the upgrade typed in a session of its own, with a terminal; CUT_SSH is the client of that session. Its input is a pipe
+# that nobody writes to and nobody closes: a session whose input has ended is another thing than a session that is lost.
+cut_start() {
+  { declare -f typed_run; cat <<'EOF'; } | vms panel "$RD"
+set -e
+typed_run /usr/local/sbin/ctrlz backup run wal
+{ declare -f typed_run; echo "typed_run /usr/local/sbin/ctrlz upgrade $1/panel-next.ctrlz --yes"; } >"$1/cut.sh"
+EOF
+  rm -f "$WORK/cut.in"
+  mkfifo "$WORK/cut.in"
+  exec 9<>"$WORK/cut.in"
+  ssh -tt "${SSH_OPTS[@]}" "ubuntu@${IP4[panel]}" "sudo -n bash $RD/cut.sh" <&9 >"$WORK/cut.out" 2>&1 &
+  CUT_SSH=$!
+}
+
+# cut_wait: until the run that was just started is in step stack.
+cut_wait() {
+  local end
+  end=$(( $(now) + 1200 ))
+  while [ "$(now)" -lt "$end" ]; do
+    [ "$(cut_state 'select(.kind == "upgrade" and .ended != true) | .steps.stack // "none"')" = running ] && return 0
+    sleep 2
+  done
+  log "upgrade-cut: the run never reached step stack"
+  return 1
+}
+
+# cut_end CASE RC TRIES: the exit code, the release in use, how often the unit took the run up, whether the unit would start at a boot,
+# and whether the panel answers.
+cut_end() {
+  local release unit
+  release=$(vms panel <<'EOF'
+basename "$(readlink /opt/ctrlz/current)"
+EOF
+)
+  # `is-enabled` ends with 1 for a unit that is not, so its word is read and not its code.
+  unit=$(vms panel <<'EOF'
+systemctl is-enabled ctrlz-upgrade-run.service || true
+EOF
+)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$release" "$3" "$unit" "$(panel_healthy)" | out_append upgrade/cut.tsv
+}
+
+# cut_follow CASE: waits for the run to end by itself, as an operator who comes back looks, and writes the row of the case. 31 is an
+# open run and 255 an ssh that did not reach the panel.
+cut_follow() {
+  local rc end
+  end=$(( $(now) + 1800 ))
+  while :; do
+    rc=0
+    vms panel <<'EOF' >"$WORK/cut-status.out" 2>&1 || rc=$?
+/usr/local/sbin/ctrlz upgrade --status
+EOF
+    { [ "$rc" = 31 ] || [ "$rc" = 255 ]; } && [ "$(now)" -lt "$end" ] || break
+    sleep 15
+  done
+  tail -n 60 "$WORK/cut-status.out" | out_put "upgrade/cut-$1.txt"
+  cut_end "$1" "$rc" "$(cut_state '.tries // 0')"
+}
+
+step_upgrade_cut() {
+  local prober rc
+  : >"$OUT/upgrade/cut.tsv"
+  : >"$OUT/upgrade/cut-probes.tsv"
+  put_client_tools
+  rm -f "$WORK/probe.stop"
+  trap 'touch "$WORK/probe.stop"' EXIT
+  upgrade_probes upgrade/cut-probes.tsv &
+  prober=$!
+
+  # The session is lost and the process of the unit is killed.
+  cut_start
+  if cut_wait; then
+    kill "$CUT_SSH" 2>/dev/null || true
+    vms panel <<'EOF'
+pid=$(systemctl show ctrlz-upgrade-run.service --property=MainPID --value)
+[ "$pid" -gt 1 ] && kill -9 "$pid"
+EOF
+  fi
+  cut_follow kill
+  rc=$(upgrade_run rollback --yes)
+  cut_end kill-back "$rc" -
+
+  # The panel loses its power.
+  cut_start
+  if cut_wait; then
+    vm_kill panel
+    kill "$CUT_SSH" 2>/dev/null || true
+    vm_start panel
+    wait_ssh panel 600 || true
+  fi
+  cut_follow power
+  rc=$(upgrade_run rollback --yes)
+  cut_end power-back "$rc" -
+
   touch "$WORK/probe.stop"
   wait "$prober"
   admin_relogin
@@ -1313,6 +1429,7 @@ scenario_base() {
   run_step reboot soft step_reboot
   run_step doctor soft step_doctor
   run_step panel-upgrade soft step_panel_upgrade
+  run_step upgrade-cut soft step_upgrade_cut
   run_step cert-renew soft step_cert_renew
   run_step soak soft step_soak
   run_step admin-term soft step_admin_term

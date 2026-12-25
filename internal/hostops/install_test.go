@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -691,7 +692,7 @@ func TestRefusedNetplanOverrideIsNotLeftOnDisk(t *testing.T) {
 		if err := s.applyNetplan(context.Background(), h); err != nil {
 			t.Fatalf("the repeat run: %v", err)
 		}
-		if b, _ := os.ReadFile(env.Paths.Netplan); string(b) != RenderNetplan(h) {
+		if b, _ := os.ReadFile(env.Paths.Netplan); string(b) != RenderNetplan(h, nil) {
 			t.Error("the repeat run did not write the override")
 		}
 		if run.count("netplan apply") != 3 {
@@ -792,7 +793,7 @@ func TestNetplanOverrideWrittenButNeverAppliedIsAppliedByTheNextRun(t *testing.T
 	if err := os.MkdirAll(filepath.Dir(env.Paths.Netplan), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(env.Paths.Netplan, []byte(RenderNetplan(h)), 0o600); err != nil { // the killed run's file
+	if err := os.WriteFile(env.Paths.Netplan, []byte(RenderNetplan(h, nil)), 0o600); err != nil { // the killed run's file
 		t.Fatal(err)
 	}
 	s := &installRun{env: env}
@@ -964,5 +965,310 @@ func TestAFreshComposeEnvCarriesTheClaimHostOfThePanelHost(t *testing.T) {
 		if strings.Count(again, "CLAIM_HOST=") != 1 || !strings.Contains(again, "CLAIM_HOST="+claim+"\n") {
 			t.Errorf("--panel-host %s: a second run did not put CLAIM_HOST=%s back once", panel, claim)
 		}
+	}
+}
+
+// The name of the override's definition is the one netplan gives the interface, not the interface's own: under another name the file is a
+// second definition with no address, and the first lab run of a whole install lost its panel to it (O18, base 4).
+func TestNetplanOverrideGoesUnderTheNameOfTheDefinition(t *testing.T) {
+	const status = `{"netplan-global-state": {"online": true, "nameservers": {"addresses": ["10.0.0.53"]}},
+		"lo": {"index": 1, "type": "ethernet"},
+		"eth0": {"index": 2, "type": "ethernet", "backend": "networkd", "id": "nic0", "addresses": [{"203.0.113.10": {"prefix": 24}}]},
+		"eth1": {"index": 3, "type": "ethernet", "backend": "networkd", "id": "eth1"},
+		"eth2": {"index": 4, "type": "ethernet", "backend": "networkd", "id": "all"},
+		"eth3": {"index": 5, "type": "ethernet", "backend": "networkd", "id": "all"},
+		"eth4": {"index": 6, "type": "ethernet", "backend": "networkd", "id": "a: {b}\\n"},
+		"docker0": {"index": 7, "type": "bridge"}}`
+	h, _ := ParseHostFile(sampleHostFile)
+	k := newInstallKit(t)
+	env, _, _ := k.env(t, goodFacts())
+	run := &fakeRun{netplanStatus: status}
+	env.Run = run
+	s := &installRun{env: env}
+	for range 2 { // the second run finds the file applied
+		if err := s.applyNetplan(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(env.Paths.Netplan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if !strings.Contains(got, "\n    \"nic0\": # eth0\n      dhcp4-overrides:\n") || strings.Contains(got, "\n    eth0:") {
+		t.Errorf("eth0 is carried by the definition nic0:\n%s", got)
+	}
+	if !strings.Contains(got, "\n    eth1:\n      dhcp4: false\n") {
+		t.Errorf("eth1 is its own definition:\n%s", got)
+	}
+	if run.count("netplan apply") != 1 {
+		t.Errorf("%d applies for one override", run.count("netplan apply"))
+	}
+	carries, err := parseNetplanDefs([]byte(status))
+	if err != nil || len(carries) != 5 || carries["eth0"] != (netplanDef{id: "nic0", kind: "ethernet"}) || !carries["eth2"].shared || carries["eth1"].shared {
+		t.Errorf("definitions %+v, %v", carries, err)
+	}
+	for _, bad := range []string{`{"eth0": 7}`, `{"eth0": {"id": 7}}`, `{"eth0": {"type": "ethernet"}}`} {
+		if d, err := parseNetplanDefs([]byte(bad)); err != nil || len(d) != 0 {
+			t.Errorf("%q gives definitions %v, %v", bad, d, err)
+		}
+	}
+}
+
+// A bond, bridge or VLAN definition is repeated in its own section: netplan refuses one that changes its type, and `install` stopped
+// there on every run. An interface netplan does not name stays an ethernet, whatever it is, and so does the veth of a container.
+func TestNetplanOverrideStandsInTheSectionOfTheDefinition(t *testing.T) {
+	h, fails := ParseHostFile("uplink4 bond0 203.0.113.10/24 203.0.113.1\nstatic4 br0 addr 10.0.0.2/24\nstatic4 eth9 addr 10.0.2.2/24\n" +
+		"static4 vl7 addr 10.0.1.2/24\nstatic4 br1 addr 10.0.3.2/24\n")
+	if len(fails) != 0 {
+		t.Fatal(fails)
+	}
+	carries, err := parseNetplanDefs([]byte(`{"bond0": {"type": "bond", "id": "bond0"}, "br0": {"type": "bridge", "id": "lan"},
+		"vl7": {"type": "vlan", "id": "vl7"}, "eth9": {"type": "virtual-ethernet", "id": "eth9"}, "br1": {"type": "bridge"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := RenderNetplan(h, carries)
+	want := []string{"\n  ethernets:\n    br1:\n", "\n    eth9:\n", "\n  bonds:\n    bond0:\n", "\n  bridges:\n    \"lan\": # br0\n", "\n  vlans:\n    vl7:\n"}
+	at := 0
+	for _, w := range want {
+		i := strings.Index(got[at:], w)
+		if i < 0 {
+			t.Fatalf("no %q after byte %d:\n%s", w, at, got)
+		}
+		at += i + 1
+	}
+	for _, head := range netplanSections() {
+		if strings.Count(got, "\n  "+head+":\n") != 1 {
+			t.Errorf("the heading %s must stand once:\n%s", head, got)
+		}
+	}
+}
+
+// Nothing is written when the override can not stand where the definition is: netplan not answering, a definition other interfaces
+// share, and a name that is not repeated. Each was written under the interface's name, a second definition of it, which cuts the host
+// off or is not in force at all.
+func TestNetplanOverrideIsNotWrittenWithoutAPlaceForIt(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status string
+		fails  bool
+		want   []string
+	}{
+		{"netplan status fails", "", true, []string{"`netplan status` failed"}},
+		{"an answer that does not read", "{", false, []string{"does not read"}},
+		{"a shared definition", `{"eth0": {"type": "ethernet", "id": "zz-all"}, "eth7": {"type": "ethernet", "id": "zz-all"}}`, false,
+			[]string{`"zz-all"`, "eth0", "carries other interfaces"}},
+		{"a shared definition of a second interface", `{"eth0": {"id": "eth0"}, "eth1": {"id": "all"}, "eth7": {"id": "all"}}`, false, []string{`"all"`, "eth1"}},
+		{"a name not repeated", `{"eth0": {"id": "eth0"}, "eth1": {"type": "ethernet", "id": "a: {b}"}}`, false, []string{`"a: {b}"`, "eth1", "plain name"}},
+		// The override alone would take an uplink netplan does not manage over and leave it with no address.
+		{"an uplink netplan does not manage", `{"eth0": {"type": "ethernet"}, "eth1": {"id": "eth1"}}`, false, []string{"does not manage eth0", "/etc/netplan"}},
+		{"an uplink of a type with no section", `{"eth0": {"type": "tunnel", "id": "he6"}}`, false, []string{`"he6"`, "eth0", `"tunnel"`}},
+	} {
+		h, _ := ParseHostFile(sampleHostFile)
+		k := newInstallKit(t)
+		env, _, _ := k.env(t, goodFacts())
+		run := &fakeRun{netplanStatus: c.status, netplanStatusFails: c.fails}
+		env.Run = run
+		err := (&installRun{env: env}).applyNetplan(context.Background(), h)
+		if err == nil {
+			t.Errorf("%s: no error", c.name)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: the error %q does not say %q", c.name, err, w)
+			}
+		}
+		if _, stat := os.Stat(env.Paths.Netplan); !os.IsNotExist(stat) || run.count("netplan apply") != 0 {
+			t.Errorf("%s: the override was written (%v) or applied %d times", c.name, stat, run.count("netplan apply"))
+		}
+	}
+}
+
+// S51-1-5: the look after the apply holds only what stood before, so a wrong address on a static4 line, on an interface that has its
+// address by DHCP, took the live address away and passed. It is refused before anything is written.
+func TestNetplanOverrideThatWouldTakeAnAddressAwayIsNotWritten(t *testing.T) {
+	pre := netip.MustParsePrefix
+	h, _ := ParseHostFile(sampleHostFile)
+	k := newInstallKit(t)
+	env, _, _ := k.env(t, goodFacts())
+	run := &fakeRun{}
+	env.Run = run
+	env.Sleep = func(time.Duration) {}
+	live := []NetAddr{{Prefix: pre("169.254.7.7/16")}, {Prefix: pre("10.0.0.77/24"), Global: true}}
+	env.Net = func(context.Context) (NetState, error) {
+		return NetState{Ifaces: []NetIface{{Name: "eth1", Addrs: live}}}, nil
+	}
+	s := &installRun{env: env}
+	err := s.applyNetplan(context.Background(), h)
+	if err == nil || !strings.Contains(err.Error(), "eth1 holds 10.0.0.77/24") {
+		t.Fatalf("error %v, want the address that would be lost", err)
+	}
+	if _, stat := os.Stat(env.Paths.Netplan); !os.IsNotExist(stat) || run.count("netplan apply") != 0 {
+		t.Errorf("the override was written (%v) or applied %d times", stat, run.count("netplan apply"))
+	}
+	// A link-local address is not one anybody is reached by.
+	live = []NetAddr{{Prefix: pre("169.254.7.7/16")}, {Prefix: pre("10.0.0.2/24"), Global: true}}
+	if err := s.applyNetplan(context.Background(), h); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An address the override itself gave is changed by changing its line and running `install` again: the old one is then neither refused
+// nor waited for.
+func TestNetplanOverrideChangesAnAddressItGave(t *testing.T) {
+	pre := netip.MustParsePrefix
+	h, _ := ParseHostFile(sampleHostFile)
+	k := newInstallKit(t)
+	env, _, _ := k.env(t, goodFacts())
+	run := &fakeRun{}
+	env.Run = run
+	env.Sleep = func(time.Duration) {}
+	old, changed := pre("10.0.0.2/24"), pre("10.0.0.3/24")
+	after := 1 // the apply from which the interface holds the new address
+	env.Net = func(context.Context) (NetState, error) {
+		a := old
+		if run.count("netplan apply") > after {
+			a = changed
+		}
+		return NetState{Ifaces: []NetIface{{Name: "eth1", Addrs: []NetAddr{{Prefix: a, Global: true}}}}}, nil
+	}
+	s := &installRun{env: env}
+	if err := s.applyNetplan(context.Background(), h); err != nil {
+		t.Fatal(err)
+	}
+	h.Static4[0].Addrs = []netip.Prefix{changed}
+	if err := s.applyNetplan(context.Background(), h); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(env.Paths.Netplan); !strings.Contains(string(b), "- 10.0.0.3/24\n") || run.count("netplan apply") != 2 {
+		t.Errorf("the new address was not applied (%d applies):\n%s", run.count("netplan apply"), b)
+	}
+}
+
+// The way back is said to have brought the network back only when it was seen to.
+func TestNetplanOverrideSaysWhenTheWayBackDidNotBringTheNetworkBack(t *testing.T) {
+	pre := netip.MustParsePrefix
+	whole := NetState{Ifaces: []NetIface{{Name: "eth0", Addrs: []NetAddr{{Prefix: pre("203.0.113.10/24"), Global: true}}}}}
+	for _, c := range []struct {
+		name      string
+		failApply int // netplan applies that fail, from the first
+		want      string
+	}{
+		{"the network stays away", 0, "did not come back"},
+		{"both applies fail", 2, "failed on the state before it"},
+		{"the override is refused and the way back stands", 1, "is as it was before it"},
+	} {
+		h, _ := ParseHostFile(sampleHostFile)
+		k := newInstallKit(t)
+		env, _, _ := k.env(t, goodFacts())
+		run := &fakeRun{netplanFails: c.failApply}
+		env.Run = run
+		env.Sleep = func(time.Duration) {}
+		env.Net = func(context.Context) (NetState, error) {
+			if run.count("netplan apply") == 0 || c.failApply == 1 {
+				return whole, nil
+			}
+			return NetState{}, nil
+		}
+		err := (&installRun{env: env}).applyNetplan(context.Background(), h)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want %q", c.name, err, c.want)
+		}
+		if c.failApply != 1 && strings.Contains(err.Error(), "is as it was") {
+			t.Errorf("%s: %v claims the network is back", c.name, err)
+		}
+	}
+}
+
+// netplan can take a file and the host still drop off the network. The override is then taken away again by the run itself, since nobody
+// may be able to log in to do it.
+func TestNetplanOverrideThatCutsTheHostOffIsTakenAwayAgain(t *testing.T) {
+	ip := func(s string) netip.Addr { return netip.MustParseAddr(s) }
+	pre := func(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+	whole := NetState{
+		Ifaces: []NetIface{
+			{Name: "eth0", Addrs: []NetAddr{{Prefix: pre("203.0.113.10/24"), Global: true}}},
+			{Name: "eth1", Addrs: []NetAddr{{Prefix: pre("10.0.0.2/24"), Global: true}}},
+		},
+		Routes4: []NetRoute{{Default: true, Via: ip("203.0.113.1"), Dev: "eth0"}},
+		Routes6: []NetRoute{{Default: true, Via: ip("fe80::1"), Dev: "eth0", Protocol: "ra"}},
+	}
+	without := func(mut func(*NetState)) NetState {
+		n := NetState{Ifaces: slices.Clone(whole.Ifaces), Routes4: whole.Routes4, Routes6: whole.Routes6}
+		mut(&n)
+		return n
+	}
+	noAddr := without(func(n *NetState) { n.Ifaces[0].Addrs = nil })
+	noRoute := without(func(n *NetState) { n.Routes4 = nil })
+	noStatic := without(func(n *NetState) { n.Ifaces[1].Addrs = nil })
+	noRA := without(func(n *NetState) { n.Routes6 = nil })
+	forever := func(first []NetState, rest NetState) func(int) NetState {
+		return func(i int) NetState {
+			if i < len(first) {
+				return first[i]
+			}
+			return rest
+		}
+	}
+	for _, c := range []struct {
+		name string
+		// after is what the network looks like at read i after the apply.
+		after func(i int) NetState
+		lost  string // "" is a network that stands
+	}{
+		{"stands", forever(nil, whole), ""},
+		{"back after a lease", forever([]NetState{noAddr, noAddr, noRoute}, whole), ""},
+		{"the address goes a moment later", forever([]NetState{whole, whole}, noAddr), "the address 203.0.113.10/24 of eth0"},
+		{"no default route", forever(nil, noRoute), "the default route of eth0"},
+		{"the other interface", forever(nil, noStatic), "the address 10.0.0.2/24 of eth1"},
+		{"an advertisement not heard yet", forever(nil, noRA), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, _ := ParseHostFile(sampleHostFile)
+			k := newInstallKit(t)
+			env, _, _ := k.env(t, goodFacts())
+			run := &fakeRun{}
+			env.Run = run
+			env.Sleep = func(time.Duration) {}
+			reads := 0
+			env.Net = func(context.Context) (NetState, error) {
+				if run.count("netplan apply") == 0 {
+					return whole, nil
+				}
+				reads++
+				return c.after(reads - 1), nil
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := (&installRun{env: env}).applyNetplan(ctx, h)
+			_, stat := os.Stat(env.Paths.Netplan)
+			marker := appliedMarker(filepath.Join(env.Paths.HostTool.StateDir, netplanAppliedFile))
+			if c.lost == "" {
+				if err != nil || stat != nil || marker == "" || run.count("netplan apply") != 1 {
+					t.Fatalf("a network that stands: %v, file %v, marker %q, %d applies", err, stat, marker, run.count("netplan apply"))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "then lost "+c.lost) {
+				t.Fatalf("error %v, want the loss of %s", err, c.lost)
+			}
+			if !os.IsNotExist(stat) || marker != "" || run.count("netplan apply") != 2 {
+				t.Fatalf("the override was not taken away: file %v, marker %q, %d applies", stat, marker, run.count("netplan apply"))
+			}
+		})
+	}
+	// The live network is what is held, not the lines of the file: an uplink4 line with an old address and gateway does not turn the
+	// look at the uplink off. What the host does not hold is not asked for after.
+	h, _ := ParseHostFile(sampleHostFile)
+	h.Uplink4.Addr, h.Uplink4.Gateway = pre("198.51.100.9/24"), ip("198.51.100.1")
+	if has := reachedBy(h, noStatic); has["the address 10.0.0.2/24 of eth1"] || !has["the address 203.0.113.10/24 of eth0"] ||
+		!has["the default route of eth0 through 203.0.113.1"] {
+		t.Errorf("reached by %v", has)
+	}
+	h.Uplink4 = nil
+	if has := reachedBy(h, whole); !has["the IPv6 default route of eth0"] {
+		t.Errorf("a host with no IPv4 uplink is reached by its IPv6 route: %v", has)
 	}
 }

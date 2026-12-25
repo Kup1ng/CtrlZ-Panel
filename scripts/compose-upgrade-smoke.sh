@@ -403,6 +403,62 @@ runs_release "$old"
 hold_analytics "$old"
 run_step migrate-analytics:old
 analytics_removed
+
+# `settle` is what a try of the unit of a run does first (p7-admin-ops 10.11.5). A `compose run` whose client was killed goes on in its
+# container, and the verbs that follow must not run beside it: settle waits for it, with no deadline, and removes what is left. The one-off
+# here is a migration that does not end by itself (hold.yml, written above), started as such a client leaves it.
+say "settle beside a one-off that is still running"
+oneoffs() { docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.oneoff=True; }
+left=$(dc -f "$work/hold.yml" run -d --no-deps -T migrate-analytics 2>"$work/verb.out" </dev/null) ||
+  { tail -n 20 "$work/verb.out" | mask >&2; fail "could not leave a one-off of migrate-analytics running"; }
+[ -n "$(oneoffs)" ] || fail "the one-off does not carry the labels that settle looks for"
+sh "$script" settle "$rdir" >"$work/verb.out" 2>&1 </dev/null &
+settle=$!
+sleep 10
+kill -0 "$settle" 2>/dev/null || { tail -n 20 "$work/verb.out" | mask >&2; fail "settle did not wait for the running one-off"; }
+docker stop -t 2 "$left" >/dev/null || fail "could not stop the one-off"
+wait "$settle" || { tail -n 20 "$work/verb.out" | mask >&2; fail "host-upgrade.sh settle failed"; }
+said 'waiting for the migrate-analytics' "settle did not say what it waited for"
+[ -z "$(oneoffs)" ] || fail "settle left a one-off behind"
+
+# A run that goes back does not wait for the migration it gives up: `cut` stops it, however long it would still run.
+say "settle cut over a one-off that is still running"
+dc -f "$work/hold.yml" run -d --no-deps -T migrate-analytics >"$work/verb.out" 2>&1 </dev/null ||
+  { tail -n 20 "$work/verb.out" | mask >&2; fail "could not leave a one-off of migrate-analytics running"; }
+[ -n "$(oneoffs)" ] || fail "the one-off of the cut case did not start"
+timeout 120 sh "$script" settle "$rdir" cut >"$work/verb.out" 2>&1 </dev/null ||
+  { tail -n 20 "$work/verb.out" | mask >&2; fail "host-upgrade.sh settle cut failed or waited"; }
+said 'stopping the migrate-analytics' "settle cut did not say what it stopped"
+[ -z "$(oneoffs)" ] || fail "settle cut left a one-off behind"
+
+# ctrlz-panel.service runs a release's migrations in the service container of migrate, which goes on when that unit stops waiting for it.
+# settle waits for it and leaves it where it is, and cut stops it. The binary's image has no program that only waits, so the container that
+# stands for it runs the postgres image's sleep.
+printf 'services:\n  migrate:\n    image: %s\n    entrypoint: ["sleep"]\n    command: ["600"]\n' "$(image_of postgres)" >"$work/hold-migrate.yml"
+held=""
+hold_migrate() {
+  dc -f "$work/hold-migrate.yml" up -d --no-deps migrate >"$work/verb.out" 2>&1 </dev/null ||
+    { tail -n 20 "$work/verb.out" | mask >&2; fail "could not leave the migrate service running"; }
+  held=$(dc ps -a -q migrate)
+  [ -n "$held" ] && [ "$(docker inspect --format '{{.State.Running}}' "$held")" = true ] || fail "no migrate service container runs"
+}
+say "settle beside the migrate service that is still running"
+hold_migrate
+sh "$script" settle "$rdir" >"$work/verb.out" 2>&1 </dev/null &
+settle=$!
+sleep 10
+kill -0 "$settle" 2>/dev/null || { tail -n 20 "$work/verb.out" | mask >&2; fail "settle did not wait for the running migrate service"; }
+docker stop -t 2 "$held" >/dev/null || fail "could not stop the migrate service"
+wait "$settle" || { tail -n 20 "$work/verb.out" | mask >&2; fail "host-upgrade.sh settle failed beside the migrate service"; }
+said 'waiting for the migrate of' "settle did not say that it waited for migrate"
+[ -n "$(dc ps -a -q migrate)" ] || fail "settle removed the migrate service container that had ended"
+say "settle cut over the migrate service that is still running"
+hold_migrate
+timeout 120 sh "$script" settle "$rdir" cut >"$work/verb.out" 2>&1 </dev/null ||
+  { tail -n 20 "$work/verb.out" | mask >&2; fail "host-upgrade.sh settle cut failed or waited beside the migrate service"; }
+said 'stopping the migrate of' "settle cut did not say that it stopped migrate"
+[ -z "$(dc ps -a -q migrate)" ] || fail "settle cut left the running migrate service"
+
 sh "$script" image-rm "$rdir" "ctrlz/panel:$new" || fail "image-rm failed"
 if docker image inspect "ctrlz/panel:$new" >/dev/null 2>&1; then fail "image-rm left ctrlz/panel:$new"; fi
 

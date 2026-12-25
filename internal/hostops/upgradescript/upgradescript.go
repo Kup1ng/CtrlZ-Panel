@@ -17,6 +17,10 @@ const Name = "host-upgrade.sh"
 // touched. Any other end that is not 0, a kill too, may have left a statistics view dropped and not made again.
 const ExitBeforeAnalytics = 10
 
+// SettleCut is the second argument of the verb settle that has it stop and remove the one-off containers of an earlier try in place of
+// waiting for them: for a run that goes back, or ends.
+const SettleCut = "cut"
+
 // Text is the script. It is read from an embed.FS and not held in a package-level variable, which would be mutable state.
 func Text() []byte {
 	b, err := fs.ReadFile(scripts, Name)

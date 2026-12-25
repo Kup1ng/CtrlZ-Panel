@@ -40,7 +40,19 @@ import (
 
 // declared are the changes against release N-1 that a person looked at, by the finding's key. A key that no test finds any more fails, so the
 // list is emptied at each recording and never becomes a free pass.
-var declared = map[string]declaration{}
+var declared = map[string]declaration{
+	// The state of an upgrade that a systemd unit finishes (T-569, p7-admin-ops 10.11). UpgradeStateStore.Read ignores what it does not know, so the tool of
+	// N-1 reads the file of the newer one too.
+	"json:upgrade.json.started_by_unit": {why: "a run that release N-1 left open reads as a run of a terminal: the unit leaves it alone, and a person takes it up by typing the same command again, as before", seen: "11541bb2"},
+	"json:upgrade.json.tries":           {why: "no try is counted for a run the unit does not take up", seen: "11541bb2"},
+	"json:upgrade.json.boot_id":         {why: "an empty boot marks nothing, which is what N-1 did", seen: "11541bb2"},
+	"json:upgrade.json.stack_down":      {why: "false is what N-1 knew: the status does not say the panel may be down, and the command typed again starts the stack whatever it says", seen: "11541bb2"},
+	"json:upgrade.json.step_at":         {why: "the status line leaves the time out", seen: "11541bb2"},
+	"json:upgrade.json.unverified":      {why: "empty: no directory was found not to match its manifest, and each try checks the files again", seen: "11541bb2"},
+	"json:upgrade.json.end_tries":       {why: "the record of an ended run is sent as if for the first time", seen: "11541bb2"},
+	"json:upgrade.json.exit":            {why: "0 leaves failCode to say the code, which reads the fields that N-1 writes", seen: "11541bb2"},
+	"json:upgrade.json.closed":          {why: "N-1 closes a run without one, and nothing is owed for it", seen: "11541bb2"},
+}
 
 // declaration is one reviewed change. A key often names only the thing that changed (a policy, a field, a limit), and the record stays for a
 // whole release cycle, so the line is bound to what was found then: a later change of the same thing is a new finding, not a covered one.

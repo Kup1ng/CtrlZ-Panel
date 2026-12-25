@@ -947,6 +947,36 @@ func TestLabReleaseSignsTheReservedKindsWithTheirOwnRole(t *testing.T) {
 	}
 }
 
+// The runner of the lab has a Docker socket, which is one of the marks by which `ctrlz root` takes a machine for the panel server and
+// refuses to hold root keys. The lab means it, so every root command it runs there says so; the fake ctrlz of the tests above has no such
+// guard, which is how two calls went out without the option and stopped the first machine run at its first install.
+func TestEveryRootCommandOfTheLabSaysItIsOnline(t *testing.T) {
+	scripts, err := filepath.Glob(filepath.Join("..", "..", "scripts", "vmlab", "*.sh"))
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("no lab script was found: %v", err)
+	}
+	call := regexp.MustCompile("/ctrlz\" root [a-z-]+ ")
+	calls := 0
+	for _, path := range scripts {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
+			if !call.MatchString(line) {
+				continue
+			}
+			calls++
+			if !strings.Contains(line, " --i-understand-online") {
+				t.Errorf("%s: a root command without --i-understand-online: %s", filepath.Base(path), strings.TrimSpace(line))
+			}
+		}
+	}
+	if calls < 7 {
+		t.Errorf("%d root commands were found in the lab scripts, want at least 7: the pattern no longer reads them", calls)
+	}
+}
+
 // LAB-r1-2: make_bundle and make_named run inside $(...), where bash ignores errexit. A pack that refuses must still stop the build
 // with a message, not leave a bundle missing for the later import step to find after the machines are up.
 func TestLabReleaseStopsWhenAPackFails(t *testing.T) {

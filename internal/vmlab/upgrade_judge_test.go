@@ -1,5 +1,7 @@
 package vmlab
 
+import "strconv"
+
 // ---- the upgrades of 11.6 ----------------------------------------------------------------------------------------------
 
 // judgeUnboundProcs reads upgrade/unbound-procs.tsv rows (phase, unit, package version, main pid, exe). The upgrade changed
@@ -112,6 +114,67 @@ func judgePanelUpgrade(releases, rows, probes [][]string) []string {
 			p.add("panel-upgrade", "a probe row has %d fields, want 3", len(r))
 		} else if r[1] != "NOERROR" && r[2] != "NOERROR" {
 			p.add("panel-upgrade", "no node answered at %s (%s, %s)", r[0], r[1], r[2])
+		}
+	}
+	return p
+}
+
+// judgeUpgradeCut reads upgrade/releases.tsv, upgrade/cut.tsv rows (case, exit code, release in use, how often the unit took the run
+// up or "-", what `systemctl is-enabled` says of the unit, panel healthy) and upgrade/cut-probes.tsv rows (time, rcode of node1, rcode
+// of node2). The cases kill and power are the upgrade whose run was cut: nobody typed anything but the status, and it is at the new
+// release. That it was taken up a second time says the cut happened: a run that was over before it would pass every other line. A unit
+// that stays enabled after the end would start at every boot.
+func judgeUpgradeCut(releases, rows, probes [][]string) []string {
+	var p problems
+	want := map[string]string{}
+	for _, r := range releases {
+		if len(r) == 2 {
+			want[r[0]] = r[1]
+		}
+	}
+	got := map[string][]string{}
+	for _, r := range rows {
+		if len(r) != 6 {
+			p.add("upgrade-cut", "a row has %d fields, want 6", len(r))
+			continue
+		}
+		got[r[0]] = r
+	}
+	for _, c := range []struct{ name, release string }{
+		{"kill", want["next"]}, {"kill-back", want["release"]}, {"power", want["next"]}, {"power-back", want["release"]},
+	} {
+		r := got[c.name]
+		if r == nil {
+			p.add("upgrade-cut", "the case %s was not run", c.name)
+			continue
+		}
+		if r[1] != "0" {
+			p.add("upgrade-cut", "%s: the exit code is %s, want 0", c.name, r[1])
+		}
+		if c.release == "" || r[2] != c.release {
+			p.add("upgrade-cut", "%s: the release is %s, want %s", c.name, r[2], c.release)
+		}
+		if r[4] != "disabled" {
+			p.add("upgrade-cut", "%s: the unit of the run is %s after its end, want disabled", c.name, r[4])
+		}
+		if r[5] != "1" {
+			p.add("upgrade-cut", "%s: the panel does not answer", c.name)
+		}
+		if c.name == "kill" || c.name == "power" {
+			if n, err := strconv.Atoi(r[3]); err != nil || n < 2 {
+				p.add("upgrade-cut", "%s: the unit took the run up %s times, want 2 at least: it was not cut", c.name, r[3])
+			}
+		}
+	}
+	// The panel is no part of the answer path, so neither a killed run nor a panel without power may cost an answer of the pair.
+	if len(probes) < 20 {
+		p.add("upgrade-cut", "only %d probes during the cut runs, want 20", len(probes))
+	}
+	for _, r := range probes {
+		if len(r) != 3 {
+			p.add("upgrade-cut", "a probe row has %d fields, want 3", len(r))
+		} else if r[1] != "NOERROR" && r[2] != "NOERROR" {
+			p.add("upgrade-cut", "no node answered at %s (%s, %s)", r[0], r[1], r[2])
 		}
 	}
 	return p

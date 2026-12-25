@@ -134,6 +134,7 @@ export const PAGE_LOADERS: Record<"guide" | "tech", Record<"fa" | "en", Record<s
       "restore": () => import("../../../../content/fa/tech/restore.mdx"),
       "root-ceremony": () => import("../../../../content/fa/tech/root-ceremony.mdx"),
       "sms-gateways": () => import("../../../../content/fa/tech/sms-gateways.mdx"),
+      "upgrade": () => import("../../../../content/fa/tech/upgrade.mdx"),
     },
     en: {
       "add-a-node": () => import("../../../../content/en/tech/add-a-node.mdx"),
@@ -149,6 +150,7 @@ export const PAGE_LOADERS: Record<"guide" | "tech", Record<"fa" | "en", Record<s
       "restore": () => import("../../../../content/en/tech/restore.mdx"),
       "root-ceremony": () => import("../../../../content/en/tech/root-ceremony.mdx"),
       "sms-gateways": () => import("../../../../content/en/tech/sms-gateways.mdx"),
+      "upgrade": () => import("../../../../content/en/tech/upgrade.mdx"),
     },
   },
 };

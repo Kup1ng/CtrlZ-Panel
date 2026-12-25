@@ -26,12 +26,14 @@ import (
 // The exit codes are those of hostops (UpgradeStoppedAtNode and the rest), so a wrapper reads one table: 4 notes unwritten, 6 stopped at a
 // node, 7 rolled back and healthy, 8 the way back closed, 9 refused by the preflight.
 
-const upgradeUsage = "usage: ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | rollback [--yes]"
+const upgradeUsage = "usage: ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | upgrade --status [--wait] | rollback [--yes]"
 
 // UpgradeDeps are the seams of the two commands. The zero value is the real host; Adjust edits the real set after it is built, so a test
 // replaces one seam and keeps the rest.
 type UpgradeDeps struct {
 	Adjust func(*hostops.UpgradeEnv)
+	// View edits what `upgrade --status` and the showing of a run read.
+	View func(*hostops.UpgradeView)
 }
 
 // idList is a flag that can be given more than once.
@@ -41,8 +43,20 @@ func (l *idList) String() string     { return strings.Join(*l, ",") }
 func (l *idList) Set(v string) error { *l = append(*l, v); return nil }
 
 func runUpgrade(ctx context.Context, e Env, args []string) int {
-	if len(args) > 0 && args[0] == "--abandon" {
-		return runAbandon(ctx, e, args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "--abandon":
+			return runAbandon(ctx, e, args)
+		case "--status":
+			return runUpgradeStatus(ctx, e, args[1:])
+		case "--job":
+			// The program of the unit of a run, which no usage line offers to a person.
+			if len(args) != 1 {
+				fmt.Fprintln(e.Stderr, upgradeUsage)
+				return ExitUsage
+			}
+			return runUpgradeJob(ctx, e)
+		}
 	}
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -70,7 +84,8 @@ func runUpgrade(ctx context.Context, e Env, args []string) int {
 		fmt.Fprintln(e.Stderr, upgradeUsage)
 		return ExitUsage
 	}
-	return guarded(ctx, e, "upgrade", true, func() int {
+	var from int64
+	code := guarded(ctx, e, "upgrade", true, func() int {
 		if !*yes {
 			q := "Upgrade the panel with " + filepath.Base(file) + "? The nodes are raised first, one at a time, then the panel restarts."
 			if *nodesOnly {
@@ -81,40 +96,45 @@ func runUpgrade(ctx context.Context, e Env, args []string) int {
 				return ExitNoConfirm
 			}
 		}
-		set, err := upgradeSeams(e)
+		set, err := upgradeSeams(e, withUnit(e))
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host upgrade: %v\n", err)
 			return ExitFailed
 		}
-		return hostops.Upgrade(ctx, hostops.UpgradeConfig{Archive: file, NodesOnly: *nodesOnly, Skip: skip, Yes: *yes}, set)
+		code := hostops.Upgrade(ctx, hostops.UpgradeConfig{Archive: file, NodesOnly: *nodesOnly, Skip: skip, Yes: *yes}, set)
+		from = logFrom(set.Unit)
+		return code
 	})
+	return afterRun(ctx, e, code, from)
 }
 
 // runAbandon is `upgrade --abandon`: it closes an open run that no command can finish (C3-R3-2). It takes the same guard as the commands it
-// frees, and asks first, because it leaves the host as it is and ends the record of what was under way.
+// frees, and asks first, because it leaves the host as it is and ends the record of what was under way. args starts with the word itself,
+// which is a flag here like any other so that a document that names it is held to the name (internal/lint).
 func runAbandon(ctx context.Context, e Env, args []string) int {
-	yes := false
-	for _, a := range args {
-		if a != "--yes" {
-			fmt.Fprintln(e.Stderr, upgradeUsage)
-			return ExitUsage
-		}
-		yes = true
+	fs := flag.NewFlagSet("upgrade --abandon", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	abandon := fs.Bool("abandon", false, "")
+	yes := fs.Bool("yes", false, "")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || !*abandon {
+		fmt.Fprintln(e.Stderr, upgradeUsage)
+		return ExitUsage
 	}
-	return guarded(ctx, e, "upgrade", true, func() int {
-		if !yes {
+	code := guarded(ctx, e, "upgrade", true, func() int {
+		if !*yes {
 			if ok, err := confirm(e, "Close the open upgrade or rollback run? The release in use, the link and the stack stay as they are."); err != nil || !ok {
 				fmt.Fprintln(e.Stderr, "ctrlz-host upgrade: not confirmed; nothing was changed")
 				return ExitNoConfirm
 			}
 		}
-		set, err := upgradeSeams(e)
+		set, err := upgradeSeams(e, withUnit(e))
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host upgrade: %v\n", err)
 			return ExitFailed
 		}
 		return hostops.AbandonUpgrade(ctx, set)
 	})
+	return afterRun(ctx, e, code, 0)
 }
 
 func runRollback(ctx context.Context, e Env, args []string) int {
@@ -126,34 +146,39 @@ func runRollback(ctx context.Context, e Env, args []string) int {
 		}
 		yes = true
 	}
-	return guarded(ctx, e, "rollback", true, func() int {
+	var from int64
+	code := guarded(ctx, e, "rollback", true, func() int {
 		if !yes {
 			if ok, err := confirm(e, "Put the previous release back in use? Nothing of the database is undone and the nodes stay as they are."); err != nil || !ok {
 				fmt.Fprintln(e.Stderr, "ctrlz-host rollback: not confirmed; nothing was changed")
 				return ExitNoConfirm
 			}
 		}
-		set, err := upgradeSeams(e)
+		set, err := upgradeSeams(e, withUnit(e))
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host rollback: %v\n", err)
 			return ExitFailed
 		}
-		return hostops.Rollback(ctx, hostops.RollbackConfig{}, set)
+		code := hostops.Rollback(ctx, hostops.RollbackConfig{}, set)
+		from = logFrom(set.Unit)
+		return code
 	})
+	return afterRun(ctx, e, code, from)
 }
 
-// upgradeSeams builds the real seams of 10.9 and lets a test adjust them. Nothing here reaches a service until a seam is called.
-func upgradeSeams(e Env) (hostops.UpgradeEnv, error) {
+// upgradeSeams builds the real seams of 10.9 and lets a test adjust them. Nothing here reaches a service until a seam is called. with adds
+// what one command needs beyond them, before a test adjusts the set.
+func upgradeSeams(e Env, with ...func(*hostops.UpgradeEnv)) (hostops.UpgradeEnv, error) {
 	o := opsEnv(e)
 	root, err := trust.ReadRootFile(filepath.Join(o.Paths.Trust, trust.RootFile))
 	if err != nil {
 		return hostops.UpgradeEnv{}, errors.New("the root of trust cannot be read: is this host installed?")
 	}
-	return upgradeEnvOf(e, o, root), nil
+	return upgradeEnvOf(e, o, root, with...), nil
 }
 
 // upgradeEnvOf builds the set from the root of trust and reads nothing itself, so a test can look at the wiring alone.
-func upgradeEnvOf(e Env, o hostops.InstallEnv, root *signv1.Root) hostops.UpgradeEnv {
+func upgradeEnvOf(e Env, o hostops.InstallEnv, root *signv1.Root, with ...func(*hostops.UpgradeEnv)) hostops.UpgradeEnv {
 	run := o.Run
 	bp := backup.DefaultPaths()
 	rec := hostops.UpgradeRecorder(backup.AdminRecorder{Run: run, Pending: filepath.Join(bp.Ops, "pending")})
@@ -226,6 +251,9 @@ func upgradeEnvOf(e Env, o hostops.InstallEnv, root *signv1.Root) hostops.Upgrad
 			return err
 		}
 		return backupReady(st, e.Now())
+	}
+	for _, f := range with {
+		f(&set)
 	}
 	if e.Upgrade.Adjust != nil {
 		e.Upgrade.Adjust(&set)

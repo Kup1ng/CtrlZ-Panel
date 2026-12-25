@@ -303,7 +303,7 @@ func signerOf(br *os.Root, stg string, root *signv1.Root, keys trust.CatalogKeys
 	if err != nil {
 		return "", CodeBadFile
 	}
-	env, err := trust.DecodeEnvelope(raw)
+	env, err := trust.DecodeManifestEnvelope(raw)
 	if err != nil {
 		return "", CodeBadFile
 	}

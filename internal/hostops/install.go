@@ -650,9 +650,25 @@ func (s *installRun) step4(ctx context.Context) error {
 // new one is removed when there was none), netplan applies that state again, and the run stops with the cause.
 func (s *installRun) applyNetplan(ctx context.Context, host HostFile) error {
 	env, p := s.env, s.env.Paths
-	np := RenderNetplan(host)
-	if np == "" {
+	if RenderNetplan(host, nil) == "" {
 		return nil
+	}
+	carries, err := netplanDefs(ctx, env.Run)
+	if err != nil {
+		return fmt.Errorf("the netplan override was not written, since which definition carries each interface is not known: %w", err)
+	}
+	if err := netplanBlocked(host, carries); err != nil {
+		return err
+	}
+	np := RenderNetplan(host, carries)
+	// What the override leaves alone is neither a reason to refuse nor changed by it; the look after the apply watches it all the same.
+	held := overridden(host, carries)
+	readNet, sleep := env.Net, env.Sleep
+	if readNet == nil {
+		readNet = func(ctx context.Context) (NetState, error) { return ReadNet(ctx, env.Run) }
+	}
+	if sleep == nil {
+		sleep = time.Sleep
 	}
 	prev, rerr := os.ReadFile(p.Netplan)
 	had := rerr == nil
@@ -666,19 +682,44 @@ func (s *installRun) applyNetplan(ctx context.Context, host HostFile) error {
 	// A file equal to the render is not proof that netplan applied it: a run killed between the write and the apply leaves exactly
 	// that, and the override would then only be generated at the next boot, where a refusal means no network (O10-r1-6 of round 2).
 	// The marker is written after a successful apply and holds the hash of what was applied.
+	ns, err := readNet(ctx)
+	if err != nil {
+		return errors.New("the live network was not read")
+	}
+	if prevApplied {
+		ns = released(held, ns, prev)
+	}
+	if err := takenAway(held, ns); err != nil {
+		return err
+	}
+	before := reachedBy(host, ns)
 	_ = os.Remove(marker)
 	if err := mkdirWrite(p.Netplan, []byte(np), 0o600); err != nil {
 		return fmt.Errorf("writing the netplan override: %w", err)
 	}
-	if _, err := env.Run.Run(ctx, "netplan", "apply"); err != nil {
+	// back says how the way back ended, in words that claim no more than was seen.
+	back := func() string {
+		ctx := context.WithoutCancel(ctx) // an operator whose terminal hangs presses Ctrl-C; the way back is taken all the same
 		if prevApplied {
 			_ = mkdirWrite(p.Netplan, prev, 0o600)
 			_ = WriteAtomic(p.HostTool.StateDir, netplanAppliedFile, []byte(sha(prev)), 0o644, nil) // the marker was removed above
 		} else {
 			_ = os.Remove(p.Netplan)
 		}
-		_, _ = env.Run.Run(ctx, "netplan", "apply") // the last accepted state, best effort
-		return errors.New("netplan apply failed: netplan refused the override, so it was taken away again and the network is as it was before it; check the interface names and the static4 lines of /etc/ctrlz/firewall.conf")
+		if _, err := env.Run.Run(ctx, "netplan", "apply"); err != nil { // the last accepted state
+			return "it was taken away again, but `netplan apply` failed on the state before it: look at the network from the server's console"
+		}
+		if err := stillReached(ctx, host, before, readNet, sleep); err != nil {
+			return fmt.Sprintf("it was taken away again, but the network did not come back as it was (not seen: %v): look at it from the server's console", err)
+		}
+		return "it was taken away again and the network is as it was before it"
+	}
+	if _, err := env.Run.Run(ctx, "netplan", "apply"); err != nil {
+		return fmt.Errorf("netplan apply failed: netplan refused the override; %s; check the interface names and the static4 lines of /etc/ctrlz/firewall.conf", back())
+	}
+	// netplan accepting the file is not the network standing: an operator who came in over it would be cut off, with no way back in.
+	if err := stillReached(ctx, host, before, readNet, sleep); err != nil {
+		return fmt.Errorf("netplan took the override and the host then lost %w; %s; look at the definitions in /etc/netplan and the lines of /etc/ctrlz/firewall.conf, and run `ctrlz install` again", err, back())
 	}
 	if err := os.MkdirAll(p.HostTool.StateDir, 0o755); err != nil {
 		return fmt.Errorf("the netplan marker: %w", err)

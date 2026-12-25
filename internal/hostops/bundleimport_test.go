@@ -407,6 +407,40 @@ func TestBundleVerifyChangesNothing(t *testing.T) {
 	}
 }
 
+// The signed manifest of a set of OS packages is far over the bound of a root envelope; its signers are printed all the same.
+func TestBundleSignersOfAManifestOverTheRootEnvelopeBound(t *testing.T) {
+	k := newInstallKit(t)
+	created, expires, ver := bundleImpNow()
+	m := &signv1.Manifest{Kind: signv1.Kind_KIND_OS_DEBS, Version: ver, MinVersion: 1, CreatedAt: created, ExpiresAt: expires, Tag: "t"}
+	for i := range 400 {
+		m.Files = append(m.Files, &signv1.FileEntry{Path: fmt.Sprintf("pool/main/l/linux-firmware-%03d/linux-firmware-%03d_amd64.deb", i, i), Sha256: make([]byte, 32), Size: 1})
+	}
+	payload, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(m.Kind), Payload: payload}
+	for _, i := range []int{0, 1} {
+		pub := k.signers[i].Public().(ed25519.PublicKey)
+		sig := ed25519.Sign(k.signers[i], manifest.SigningInput(signed.PayloadType, signed.Payload))
+		signed.Signatures = append(signed.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: sig})
+	}
+	raw, err := protojson.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) <= 2*trust.MaxChainItem {
+		t.Fatalf("the manifest is %d bytes, so this is not the case it is meant to be", len(raw))
+	}
+	root, err := trust.DecodeRoot(k.rootBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bundleSigners(raw, root); len(got) != 2 {
+		t.Fatalf("signers %v, want the two root signers", got)
+	}
+}
+
 // A link at the name the file will take is replaced by the rename, never followed: what it pointed at is not written.
 func TestBundleImportNeverWritesThroughALinkInTheInbox(t *testing.T) {
 	k := newInstallKit(t)

@@ -19,7 +19,9 @@
 #     the bundle (name, version, hash of each file) is the record of what went in.
 #   - Go modules and base images of the Dockerfile: fetched by go and docker, pinned by go.sum and by digest.
 #
-# Nothing here has been fetched. Every entry is unannounced and unpinned until its first fetch is announced.
+# The owner allowed the downloads of the lab on 2026-12-23 (Plan.md D167, answer 18), on GitHub runners only. The pin of Xray is the
+# size and the digest that GitHub publishes for the release file; the four Docker packages wait for their first fetch, which the
+# vmlab job makes (scripts/vmlab/lab-inputs.sh pins).
 
 inputs:
   - name: xray
@@ -29,7 +31,9 @@ inputs:
     version: v26.11.9
     latest_url: https://api.github.com/repos/XTLS/Xray-core/releases/latest
     feeds: xray bundle (bin/xray); the node bundle's Xray is the same file
-    announced: ""
+    announced: "2026-12-23"
+    size: 16754078
+    sha256: b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
 
   # The panel host's install runs with no network, so its Docker packages travel in the release (debs/). The
   # file names follow the repository's pattern for Ubuntu 24.04; the announcement confirms each address.
@@ -39,24 +43,36 @@ inputs:
     licence: Apache-2.0
     version: 29.10.1
     feeds: panel debs/
+    announced: "2026-12-23"
+    size: 24990724
+    sha256: 79d7738aaf80901e4f7670d6307aaf140602838190d95c401e3d81de2e2e3b49
   - name: docker-ce-cli
     kind: file
     url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-ce-cli_29.10.1-1~ubuntu.24.04~noble_amd64.deb
     licence: Apache-2.0
     version: 29.10.1
     feeds: panel debs/
+    announced: "2026-12-23"
+    size: 8618952
+    sha256: 0d5ea2fbce633569e771faa9af8c983721b7403a4096e3c7e9f98287de316574
   - name: containerd-io
     kind: file
     url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/containerd.io_2.4.2-1~ubuntu.24.04~noble_amd64.deb
     licence: Apache-2.0
     version: 2.4.2
     feeds: panel debs/
+    announced: "2026-12-23"
+    size: 23253236
+    sha256: 2a4a871d36c1380699303adf944bdc72a03371ab39df6a869a9883ed3f50e9d9
   - name: docker-compose-plugin
     kind: file
     url: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-compose-plugin_5.8.0-1~ubuntu.24.04~noble_amd64.deb
     licence: Apache-2.0
     version: 5.8.0
     feeds: panel debs/
+    announced: "2026-12-23"
+    size: 8571388
+    sha256: ca5130d92e95f3e27901d8d9916e388d7ddde0b6ba94798a6877dfa0a14714d8
 
   # The third-party images of docker-compose.yml, saved into images/ (scripts/release-images.sh).
   - name: image-postgres
@@ -64,23 +80,28 @@ inputs:
     service: postgres
     licence: PostgreSQL
     feeds: panel images/
+    announced: "2026-12-23"
   - name: image-valkey
     kind: image
     service: valkey-api
     licence: BSD-3-Clause
     feeds: panel images/
+    announced: "2026-12-23"
   - name: image-caddy
     kind: image
     service: caddy
     licence: Apache-2.0
     feeds: panel images/
+    announced: "2026-12-23"
   - name: image-clickhouse
     kind: image
     service: clickhouse
     licence: Apache-2.0
     feeds: panel images/
+    announced: "2026-12-23"
   - name: image-busybox
     kind: image
     service: caddy-init
     licence: GPL-2.0-only
     feeds: panel images/
+    announced: "2026-12-23"

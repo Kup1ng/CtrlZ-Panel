@@ -385,7 +385,7 @@ func signManifest(env Env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("root file: %w", err)
 	}
-	unsigned, err := trust.ReadEnvelopeFile(fs.Arg(0))
+	unsigned, err := trust.ReadManifestFile(fs.Arg(0))
 	if err != nil {
 		return fmt.Errorf("unsigned manifest: %w", err)
 	}

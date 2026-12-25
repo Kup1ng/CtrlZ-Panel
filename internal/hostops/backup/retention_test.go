@@ -132,7 +132,7 @@ func TestRetentionClickHouseSecretsAndHistory(t *testing.T) {
 			t.Errorf("clickhouse %d: deleted=%v", i, strings.Contains(got, n))
 		}
 	}
-	// Secrets: within 35 days and in the newest 12; the 36 and 90 day ones go.
+	// Secrets: within 35 days; with no base that needs them the 36 and 90 day ones go.
 	for i, n := range secNames {
 		if (i >= 5) != strings.Contains(got, n) {
 			t.Errorf("secrets %d: deleted=%v", i, strings.Contains(got, n))
@@ -153,6 +153,40 @@ func TestRetentionClickHouseSecretsAndHistory(t *testing.T) {
 }
 
 // Retention deletes under the lock, and an old catalog file goes only when none of its objects is left.
+// A rotation of every key domain writes about fifteen sets in an hour, and a restore to a time before it needs the set of before it: that is where the
+// key lines are that the rows of the older base name (9.6 step 8).
+func TestRetentionKeepsTheSecretsAKeptBaseNeeds(t *testing.T) {
+	base := baseAt(ago(day(10)), 1, "0/5000028", "0/5000100")
+	fresh := baseAt(ago(time.Hour), 1, "0/9000028", "0/9000100")
+	stale := setAt(catalog.KindSecrets, ago(day(60))) // an older set than the one the base was made under
+	old := setAt(catalog.KindSecrets, ago(day(50)))   // the set in force when the base was made: no key changed until the rotation
+	lines := []catalog.Line{base, fresh, stale, old}
+	var rotation []catalog.Line
+	for i := range 15 {
+		l := setAt(catalog.KindSecrets, ago(day(2)+time.Duration(i)*4*time.Minute))
+		rotation = append(rotation, l)
+	}
+	got := deleted(Plan(append(lines, rotation...), planNow))
+	if strings.Contains(got, old.Name) {
+		t.Error("the set from before the rotation is deleted while a base from before it is kept")
+	}
+	for i, l := range rotation {
+		if strings.Contains(got, l.Name) {
+			t.Errorf("set %d of the rotation is deleted", i)
+		}
+	}
+	if !strings.Contains(got, stale.Name) {
+		t.Error("a set that no kept base needs is kept after 35 days")
+	}
+	// With the only base older than 35 days, a set written after it stays as well: a restore may ask for any time since.
+	lone := baseAt(ago(day(45)), 1, "0/2000028", "0/2000100")
+	since := setAt(catalog.KindSecrets, ago(day(40)))
+	got = deleted(Plan([]catalog.Line{lone, stale, old, since, rotation[0]}, planNow))
+	if strings.Contains(got, since.Name) || strings.Contains(got, old.Name) || !strings.Contains(got, stale.Name) {
+		t.Errorf("with one old base: %s", got)
+	}
+}
+
 func TestRetentionRemovesObjectsAndOldCatalogFiles(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()

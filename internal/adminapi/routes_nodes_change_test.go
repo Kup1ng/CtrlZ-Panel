@@ -118,6 +118,7 @@ func TestRevokeNode(t *testing.T) {
 	for _, a := range [][2]string{{"xray_down", n3}, {"proxy_unreachable", n3}, {"xray_down", n4}} {
 		r.env.Exec(t, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', $1, jsonb_build_object('key', $2::text))`, a[0], a[1])
 	}
+	outbox := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`)
 	var v nodeStatus
 	b.post("/nodes/"+n3+":revoke", nil).want(200, "").json(&v)
 	if v.Status != "revoked" {
@@ -154,6 +155,10 @@ func TestRevokeNode(t *testing.T) {
 	if r.auditCount(t, "node.revoke") != 2 {
 		t.Fatal("the revocations are not both in the audit log")
 	}
+	// A revocation writes no outbox row: the compiler finds the new membership by comparing tables (T-081).
+	if r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`) != outbox {
+		t.Fatal("a revocation wrote a policy outbox row")
+	}
 }
 
 // TestRemoveNode covers DELETE /nodes/{id} (SC 8a.4 Membership).
@@ -179,7 +184,12 @@ func TestRemoveNode(t *testing.T) {
 	r.env.Exec(t, `UPDATE ctrlz.pair_event_state SET last_table = NULL`)
 
 	r.env.Exec(t, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', 'nft_failed', jsonb_build_object('key', $1::text))`, n3)
+	outbox := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`)
 	b.call("DELETE", "/nodes/"+n3, nil).want(204, "")
+	// A removal writes no outbox row either (T-081).
+	if r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`) != outbox {
+		t.Fatal("the removal wrote a policy outbox row")
+	}
 	if got := r.count(t, `SELECT count(*) FROM ctrlz.alerts WHERE resolved_at IS NULL AND params ->> 'key' = $1`, n3); got != 0 {
 		t.Fatalf("%d alerts of the removed node are still open", got)
 	}
@@ -327,6 +337,7 @@ func TestPatchNode(t *testing.T) {
 	// An empty body is the schema's minProperties, the same boundary answer; the handler's own validation_failed for it is a guard that cannot be reached, so the document does not promise it (red-1).
 	b.call("PATCH", "/nodes/"+seedNode1, map[string]any{}).want(400, "bad_request")
 
+	outbox := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`)
 	var v nodeStatus
 	b.call("PATCH", "/nodes/"+seedNode1, map[string]any{"name": "frankfurt  ", "proxy_blocked": true}).want(200, "").json(&v)
 	if v.Name != "frankfurt" || !v.Proxy {
@@ -343,6 +354,10 @@ func TestPatchNode(t *testing.T) {
 	if v.Name != "frankfurt" || v.Proxy {
 		t.Fatalf("view %+v", v)
 	}
+	// The name and the proxy block are part of no tenant's aggregate, so neither change marks one (T-081).
+	if r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`) != outbox {
+		t.Fatal("a node PATCH wrote a policy outbox row")
+	}
 }
 
 // TestPutNodeAddresses covers PUT /nodes/{id}/addresses.
@@ -355,6 +370,7 @@ func TestPutNodeAddresses(t *testing.T) {
 	}
 	b.put("/nodes/"+uuid.NewString()+"/addresses", body("93.184.230.9", "93.184.230.109")).want(404, "not_found")
 
+	outbox := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`)
 	n3 := r.addNode(t, 3, "active", "93.184.230.3", "93.184.230.103", "move-3")
 	pairChanges := func(state string) int {
 		return r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'pair_change' AND state = $1`, state)
@@ -419,6 +435,10 @@ VALUES ($1, 'g', 1, 'doh', 'https://resolver2.example/dns-query', '93.184.220.19
 	// A revoked node has no address to move.
 	rev := r.addNode(t, 4, "revoked", "93.184.230.4", "93.184.230.104", "move-4")
 	b.put("/nodes/"+rev+"/addresses", body("93.184.230.44", "93.184.230.144")).want(409, "node_state")
+	// Neither an edit of an unpaired node nor one that moves DNS1 for the devices of a pair marks the outbox (T-081).
+	if r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`) != outbox {
+		t.Fatal("an address edit wrote a policy outbox row")
+	}
 }
 
 // TestNodeDNSRequests covers POST /nodes/{id}/dns-requests.
@@ -654,6 +674,7 @@ func TestPutNodeAddressesFreePair(t *testing.T) {
 	}
 	// The hub frees a node after two matching rounds; here the test does it as the hub would, and the edit must hold it again.
 	r.env.Exec(t, `UPDATE ctrlz.nodes SET role_held = false WHERE id = $1`, n)
+	outbox := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`)
 
 	// One free address without the other, and a pair that repeats the node's own address, are refused and change nothing.
 	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.11"})).want(422, "address_refused")
@@ -722,6 +743,9 @@ func TestPutNodeAddressesFreePair(t *testing.T) {
 	b.put("/nodes/"+n+"/addresses", body(nil)).want(200, "").json(&v)
 	if v.FreeBind != "" || v.FreeAdv != "" || !v.Held {
 		t.Fatalf("after removing the pair: %+v", v)
+	}
+	if r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`) != outbox {
+		t.Fatal("an edit of the free pair wrote a policy outbox row")
 	}
 }
 

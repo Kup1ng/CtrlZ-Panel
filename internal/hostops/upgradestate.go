@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 )
 
 // UpgradeStateFile is the record of a run of `ctrlz upgrade` or `ctrlz rollback` that survives a kill: /var/lib/ctrlz-ops/upgrade.json,
@@ -94,6 +96,30 @@ type UpgradeState struct {
 	NodeMarked   bool   `json:"node_marked,omitempty"`
 	NodeMarkFrom uint64 `json:"node_mark_from,omitempty"`
 	NodeAsked    bool   `json:"node_asked,omitempty"`
+	// The fields below are what the unit of the run needs (10.11). StartedByUnit says the run is one the unit takes up; a run in a terminal
+	// (no systemd to take it) has it false. Tries counts the tries of the unit in one direction, forward or back, since a person last typed
+	// the command; it is written before a try does anything, so a try that is killed has counted. BootID is the boot the last try ran in: a
+	// run taken up under another one may find the new release started by ctrlz-panel.service.
+	StartedByUnit bool   `json:"started_by_unit,omitempty"`
+	Tries         int    `json:"tries,omitempty"`
+	BootID        string `json:"boot_id,omitempty"`
+	// StackDown is set before the apps are stopped and cleared when they are up again, so that a run that ends in between knows the panel
+	// may be down (10.11.4).
+	StackDown bool `json:"stack_down,omitempty"`
+	// StepAt is when the step or the rollback that is under way began, for the status line.
+	StepAt string `json:"step_at,omitempty"`
+	// Unverified names the release the run leaves whose files a later try found not to match its manifest: nothing of its directory is
+	// run or started by the tool (10.11.4).
+	Unverified string `json:"unverified,omitempty"`
+	// EndTries counts the tries of the unit to send the record of a run that has ended (10.11.3).
+	EndTries int `json:"end_tries,omitempty"`
+	// Exit is the exit code a run ended with, for the command that shows a run it did not run itself. A file of a tool that did not write
+	// it leaves failCode to say.
+	Exit int `json:"exit,omitempty"`
+	// Closed is the open upgrade that a typed rollback closed, while its row or an audit note is still to be sent. It travels in the state of
+	// the rollback so that closing the one and opening the other is a single write: a command that dies before that write leaves the upgrade
+	// open, and the unit takes it up (10.11.2).
+	Closed *UpgradeState `json:"closed,omitempty"`
 }
 
 // failCode is the exit code a failed run ended with.
@@ -105,6 +131,53 @@ func (st *UpgradeState) failCode() int {
 		return UpgradeWayBackClosed
 	}
 	return UpgradeFailed
+}
+
+// exitCode is the exit of an ended run as the command that runs it in its own process gives it.
+func (st *UpgradeState) exitCode() int {
+	switch {
+	case st.State == "ok" && pendingNotes(st):
+		return UpgradeNotesPending
+	case st.State == "ok":
+		return UpgradeOK
+	case st.Exit != 0:
+		return st.Exit
+	}
+	return st.failCode()
+}
+
+// failedStep is the step that was judged failed, or empty. An open run that has one was cut between the judgement and its end.
+func (st *UpgradeState) failedStep() string {
+	for _, s := range opsrec.UpgradeSteps() {
+		if st.Steps[s] == opsrec.StepFailed {
+			return s
+		}
+	}
+	return ""
+}
+
+// goingBack says the tries of the run are tries of its way back: a rollback was asked for or is marked, or a step was judged failed and
+// the run was cut before it ended.
+func (st *UpgradeState) goingBack() bool {
+	return st.Kind == string(opsrec.KindRollback) || st.RollingBack != "" || st.failedStep() != ""
+}
+
+// tested says only housekeeping is left of a run that goes forward: the release passed its health check, or the nodes of a nodes-only run
+// have taken theirs.
+func (st *UpgradeState) tested() bool {
+	if st.NodesOnly {
+		return st.StepDone(opsrec.StepBackup) && st.StepDone(opsrec.StepNodes)
+	}
+	return st.StepDone(opsrec.StepHealth)
+}
+
+// clearVerdict takes back the judgement of a run that was cut before it ended, so that the step runs again. The step stays one that has
+// begun: a way back looks at that.
+func (st *UpgradeState) clearVerdict() {
+	if s := st.failedStep(); s != "" && st.RollingBack == "" {
+		st.SetStep(s, opsrec.StepRunning)
+		st.Error, st.StoppedNode = "", ""
+	}
 }
 
 // putInUseAt is the time the named release went in use, as this run says it: the switch of an upgrade that moved to it, the since-time a
@@ -148,6 +221,13 @@ func (st *UpgradeState) CutMigration() string {
 		return st.From
 	}
 	return st.To
+}
+
+// runsLeftFiles says a way back would run a file of the release being left: its leading migrate, or the retry of its ClickHouse
+// migration. An upgrade leads with that migrate when its own ended; a typed rollback unless the command said otherwise.
+func (st *UpgradeState) runsLeftFiles() bool {
+	lead := st.Migrated || st.Kind == string(opsrec.KindRollback)
+	return lead && !st.NoLeadMigrate || st.migrateCut()
 }
 
 // touchedSchema says the run may have changed the database: its migration or the repair before it was started.

@@ -316,7 +316,7 @@ func (p *adoptPrepare) hostFile(context.Context) bool {
 		p.r.refuse(AdoptInputsUnreadable, "the derived firewall.conf does not read")
 		return false
 	}
-	p.r.Netplan = RenderNetplan(host)
+	p.r.Netplan = RenderNetplan(host, nil) // printed and not applied, so by the interface names
 	dir := filepath.Join(p.env.Guard.Work, adoptNewDir)
 	err := os.MkdirAll(dir, 0o700)
 	if err == nil {

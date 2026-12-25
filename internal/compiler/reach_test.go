@@ -39,6 +39,17 @@ func (e *env) commitFleet(primary, fallback int, nodes ...store.MemberNode) {
 		Pairs: []store.MemberPair{{ID: uid(8, 1), Primary: uid(9, byte(primary)), Fallback: uid(9, byte(fallback))}}}
 }
 
+// commitTwoPairs replaces the node rows with four nodes in two pairs, the first and second and the third and fourth, and
+// makes the pair of the given number the global one: a switch needs a second pair that the log already carries.
+func (e *env) commitTwoPairs(global byte, nodes ...store.MemberNode) {
+	e.m.mu.Lock()
+	defer e.m.mu.Unlock()
+	e.m.members = &Membership{Nodes: slices.Clone(nodes), Global: uid(8, global), Pairs: []store.MemberPair{
+		{ID: uid(8, 1), Primary: uid(9, 1), Fallback: uid(9, 2)},
+		{ID: uid(8, 2), Primary: uid(9, 3), Fallback: uid(9, 4)},
+	}}
+}
+
 // reach is called right after a change is committed. It ticks until an entry after `from` satisfies want and fails past
 // reachBound. With busy set, that tenant marks before every pass, so the quiet window of 2 s never ends the merge and only the
 // cap does: the worst case the bound has to cover.
@@ -96,23 +107,36 @@ func TestEveryMembershipChangeReachesTheLogWithinTheBound(t *testing.T) {
 	edited.DNSIP = "1.0.0.1"
 	revoked := three
 	revoked.Status = "revoked"
+	four, second := member(4, "active", 1), uid(8, 2)
 	changes := []struct {
-		name   string
+		name string
+		// start is the fleet the log holds before the change; nil is the three nodes with the first two paired.
+		start  func(e *env)
 		commit func(e *env)
 		want   func(*policyv1.ConfigEntry) bool
 	}{
-		{"a revocation", func(e *env) { e.commitFleet(1, 2, one, two, revoked) }, emptied(three.ID)},
-		{"an address edit", func(e *env) { e.commitFleet(1, 2, edited, two, three) }, func(ent *policyv1.ConfigEntry) bool {
+		{"a revocation", nil, func(e *env) { e.commitFleet(1, 2, one, two, revoked) }, emptied(three.ID)},
+		{"an address edit", nil, func(e *env) { e.commitFleet(1, 2, edited, two, three) }, func(ent *policyv1.ConfigEntry) bool {
 			n := nodeIn(ent, one.ID)
 			return n != nil && bytes.Equal(n.DnsIp, []byte{1, 0, 0, 1})
 		}},
-		{"a pair change", func(e *env) { e.commitFleet(2, 1, one, two, three) }, func(ent *policyv1.ConfigEntry) bool {
+		{"a pair change", nil, func(e *env) { e.commitFleet(2, 1, one, two, three) }, func(ent *policyv1.ConfigEntry) bool {
 			p := ent.GetPairTable().GetPairs()
 			return len(p) == 1 && bytes.Equal(p[0].Primary, two.ID[:])
 		}},
-		{"a new active node", func(e *env) { e.commitFleet(1, 2, one, two, three, member(4, "active", 1)) }, func(ent *policyv1.ConfigEntry) bool {
-			return len(nodeIn(ent, uid(9, 4)).GetSpkiSha256()) == 32
+		{"a new active node", nil, func(e *env) { e.commitFleet(1, 2, one, two, three, four) }, func(ent *policyv1.ConfigEntry) bool {
+			return len(nodeIn(ent, four.ID).GetSpkiSha256()) == 32
 		}},
+		// An entry without a table has no node either, so the two that stay are asked for as well.
+		{"a removal of a node in no pair", nil, func(e *env) { e.commitFleet(1, 2, one, two) }, func(ent *policyv1.ConfigEntry) bool {
+			return len(ent.GetPairTable().GetNodes()) == 2 && nodeIn(ent, three.ID) == nil
+		}},
+		{"a switch of the global pair",
+			func(e *env) { e.commitTwoPairs(1, one, two, three, four) },
+			func(e *env) { e.commitTwoPairs(2, one, two, three, four) },
+			func(ent *policyv1.ConfigEntry) bool {
+				return bytes.Equal(ent.GetPairTable().GetGlobalPairId(), second[:])
+			}},
 	}
 	for _, c := range changes {
 		for _, loaded := range []bool{false, true} {
@@ -123,7 +147,11 @@ func TestEveryMembershipChangeReachesTheLogWithinTheBound(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				e := newEnv(t, nil)
 				busy := e.busyTenant()
-				e.commitFleet(1, 2, one, two, three)
+				if c.start != nil {
+					c.start(e)
+				} else {
+					e.commitFleet(1, 2, one, two, three)
+				}
 				e.tick(0)
 				e.settle()
 				from := e.m.seqs()

@@ -19,8 +19,7 @@ const (
 	KeepWindow      = 14 * 24 * time.Hour // bases and all WAL
 	KeepFriday      = 35 * 24 * time.Hour // Friday bases, five weeks
 	KeepClickHouse  = 7                   // the newest seven
-	KeepSecrets     = 12                  // the newest twelve
-	KeepSecretsAge  = 35 * 24 * time.Hour // but at most 35 days, and always one
+	KeepSecretsAge  = 35 * 24 * time.Hour // and longer while a kept base may need one; always one
 	pullAckKeepNote = ""                  // (the server never waits for the off-site machine to delete: 9.5 keeps Repository disk alert only)
 )
 
@@ -36,7 +35,10 @@ type Retained struct {
 //     ended before it, and the WAL from that base on.
 //   - Friday bases (in Tehran), each with the WAL of its own backup, 5 weeks.
 //   - A `.history` file stays while a base or segment of its timeline or a later one does.
-//   - ClickHouse: the newest 7. Secrets: the newest 12, at most 35 days, but always one.
+//   - ClickHouse: the newest 7.
+//   - Secrets: 35 days, by age and never by count, because a restore looks in them for the key line that the rows of an older base
+//     name, and one rotation of every key domain writes about fifteen sets in an hour. A set also stays while a kept base may need
+//     it: every set since the start of the oldest kept base, and the newest one before it. The newest set always stays.
 func Plan(lines []catalog.Line, now time.Time) Retained {
 	var bases, walls, chs, secs []catalog.Line
 	for _, l := range lines {
@@ -120,8 +122,18 @@ func Plan(lines []catalog.Line, now time.Time) Retained {
 		}
 	}
 	sort.Slice(secs, func(i, j int) bool { return secs[i].At().After(secs[j].At()) })
+	var oldest time.Time // the start of the oldest kept base
+	for _, b := range bases {
+		if s := startOf(b); keep[catalog.ObjectPath(b)] && (oldest.IsZero() || s.Before(oldest)) {
+			oldest = s
+		}
+	}
+	before := false // the newest set from before that base is marked
 	for i, l := range secs {
-		if i == 0 || (i < KeepSecrets && now.Sub(l.At()) <= KeepSecretsAge) {
+		since := !oldest.IsZero() && !l.At().Before(oldest)
+		first := !oldest.IsZero() && !since && !before
+		before = before || first
+		if i == 0 || since || first || now.Sub(l.At()) <= KeepSecretsAge {
 			mark(l)
 		}
 	}

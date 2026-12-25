@@ -38,6 +38,9 @@ const (
 	UpgradeRefused       = 9 // the preflight refused, nothing changed
 )
 
+// UpgradeHandedOver is not an exit code: the run is the unit's now, and the caller shows it (10.11.2).
+const UpgradeHandedOver = -1
+
 // The audit events of the run (internal/auth/audit/p7upgrade.go).
 const (
 	EventReleaseUpgraded   = "release.upgraded"
@@ -86,6 +89,10 @@ type UpgradeEnv struct {
 	Confirm func(question string) (bool, error)
 	// Umask sets the process umask and returns the old one; nil is the system call. A test gives its own.
 	Umask func(mask int) int
+	// Unit is the unit of the run (10.11): the command hands an opened run to it. Nil runs the steps in this process.
+	Unit UpgradeUnit
+	// BootID names the boot this process runs in; nil asks the kernel.
+	BootID func() string
 }
 
 // UpgradeConfig is the command line.
@@ -141,6 +148,22 @@ type upgradeRun struct {
 	current KeptRelease
 	started time.Time
 	minCode int64
+	// job is set in the process of the unit, which leaves no run stopped with the panel down (10.11.4). pinTried says the pin of the
+	// running hub was asked for in this process.
+	job      bool
+	pinTried bool
+	// holder is set for the upgrade that a rollback closed and carries in its own state (UpgradeState.Closed): what is sent of that run is
+	// marked on disk as a part of the holder, never in its place.
+	holder *UpgradeState
+}
+
+// save writes upgrade.json after a mark of what was sent.
+func (r *upgradeRun) save() {
+	st := r.st
+	if r.holder != nil {
+		st = r.holder
+	}
+	_ = r.env.State.Write(st)
 }
 
 // Upgrade runs `ctrlz upgrade FILE`. It returns the exit code.
@@ -218,6 +241,8 @@ func (r *upgradeRun) run(ctx context.Context) int {
 	}
 	resume := prev != nil && !prev.Ended && prev.ArchiveSHA256 == sha
 	if resume {
+		// A power cut may have come before this command: what the boot may have done is marked before the run is judged or handed on.
+		env.noteBoot(prev, cur.Name)
 		// A resumed run judges everything from the release it came from and not from the link, which names the new release once the link
 		// has moved; and it goes on only while the link is where the run left it (C3-R2-2, C3-SEC-R2-2, C3-SEC-R2-4). The link may name the
 		// new release once SwitchedAt is set, and also the old one when the kill came between the two.
@@ -235,6 +260,10 @@ func (r *upgradeRun) run(ctx context.Context) int {
 	if resume && prev.RollingBack != "" {
 		// A rollback was under way when the run died: finish it before anything else, from the release it names and not from a new judgement
 		// of a link that has moved already (C3-R1-8).
+		r.st = prev
+		if r.toUnit(ctx) {
+			return UpgradeHandedOver
+		}
 		return r.resumeRollback(ctx, prev)
 	}
 	if resume && (prev.NodesOnly != r.cfg.NodesOnly || !sameIDs(prev.Skip, r.cfg.Skip)) {
@@ -263,7 +292,16 @@ func (r *upgradeRun) run(ctx context.Context) int {
 	r.target = k
 	if resume {
 		r.st = prev
+		// The files of this release were just verified, or unpacked again.
+		if r.st.Unverified == k.Name {
+			r.st.Unverified = ""
+		}
 		env.say("upgrade: going on with the run of release %s started %s", prev.To, prev.StartedAt)
+		// The unit applies the judgement of a step that a cut run left behind; a person who types the command has the step run again.
+		r.st.clearVerdict()
+		if r.toUnit(ctx) {
+			return UpgradeHandedOver
+		}
 	} else {
 		// A file that the preflight refuses leaves nothing behind in releases/ (C3-SEC-8).
 		drop := func() {
@@ -289,9 +327,12 @@ func (r *upgradeRun) run(ctx context.Context) int {
 		r.st = &UpgradeState{
 			Run: newRunID(), Kind: string(opsrec.KindUpgrade), ArchiveSHA256: sha, From: cur.Name, To: k.Name,
 			Manifest: k.Manifest.Version, ManifestFrom: cur.Manifest.Version, Code: k.Info.Code, FromSince: prev.putInUseAt(cur.Name),
-			StartedAt: env.Now().UTC().Format(opsrec.TimeLayout), NodesOnly: r.cfg.NodesOnly, Skip: r.cfg.Skip,
+			StartedAt: env.Now().UTC().Format(opsrec.TimeLayout), NodesOnly: r.cfg.NodesOnly, Skip: r.cfg.Skip, BootID: env.bootID(),
 		}
 		r.st.SetStep(opsrec.StepPreflight, opsrec.StepOK)
+		if env.Unit != nil {
+			return r.openInUnit(ctx, drop)
+		}
 		if err := env.State.Write(r.st); err != nil {
 			drop()
 			env.say("upgrade: upgrade.json could not be written: %v", err)
@@ -301,6 +342,66 @@ func (r *upgradeRun) run(ctx context.Context) int {
 	r.started = r.st.started()
 	r.record(ctx, opsrec.StateRunning)
 	return r.steps(ctx)
+}
+
+// openInUnit opens a new run for the unit. The unit is started first and waits for the host lock this command holds, so that a command
+// killed here leaves either no run at all or one that the unit takes up. A host whose systemd would not take the unit is refused with
+// nothing changed (10.11.2).
+func (r *upgradeRun) openInUnit(ctx context.Context, drop func()) int {
+	env := r.env
+	if ctx.Err() != nil {
+		drop()
+		env.say("upgrade: interrupted before the run was opened; nothing was changed")
+		return UpgradeFailed
+	}
+	// Past this point a Ctrl-C ends only the showing of the run.
+	uctx := context.WithoutCancel(ctx)
+	if err := env.Unit.Start(uctx, true); err != nil {
+		_ = env.Unit.Stop(uctx)
+		drop()
+		env.say("upgrade: refused (no_unit): the run could not be given to a unit of its own, so nothing was changed: %v", err)
+		return UpgradeRefused
+	}
+	r.st.StartedByUnit, r.st.BootID = true, env.bootID()
+	if err := env.State.Write(r.st); err != nil {
+		_ = env.Unit.Stop(uctx)
+		drop()
+		env.say("upgrade: upgrade.json could not be written: %v", err)
+		return UpgradeFailed
+	}
+	return UpgradeHandedOver
+}
+
+// toUnit hands a run that is open already to the unit and says true. Its tries start again at zero, as for every run a person asks for.
+// It says false when this process goes on with the run: there is no unit, or systemd would not take it, which is said with what that
+// costs. An open run is not refused for the want of a unit: it would stay half done.
+func (r *upgradeRun) toUnit(ctx context.Context) bool {
+	env := r.env
+	if env.Unit == nil {
+		return false
+	}
+	uctx := context.WithoutCancel(ctx)
+	r.st.Tries = 0
+	if err := env.Unit.Start(uctx, false); err != nil {
+		// A unit that was enabled and did not start must not come at the next boot beside what this terminal does.
+		_ = env.Unit.Stop(uctx)
+		r.inTerminal(err)
+		return false
+	}
+	r.st.StartedByUnit, r.st.BootID = true, env.bootID()
+	if err := env.State.Write(r.st); err != nil {
+		_ = env.Unit.Stop(uctx)
+		r.inTerminal(err)
+		return false
+	}
+	return true
+}
+
+// inTerminal notes that no unit has the run, and warns.
+func (r *upgradeRun) inTerminal(err error) {
+	r.st.StartedByUnit = false
+	_ = r.env.State.Write(r.st)
+	r.env.say("%s: warning: the run goes on in this terminal and not in a unit of its own (%v): keep it open until the run ends; a lost terminal or a reboot leaves the run to be typed again", r.st.Kind, err)
 }
 
 // flagWords says how an open run was started, for the line that refuses a rerun with other flags.
@@ -499,6 +600,7 @@ func (r *upgradeRun) steps(ctx context.Context) int {
 			return r.interrupted(s.name)
 		}
 		r.st.SetStep(s.name, opsrec.StepRunning)
+		r.st.StepAt = env.Now().UTC().Format(opsrec.TimeLayout)
 		_ = env.State.Write(r.st)
 		env.say("step %s", s.name)
 		if err := s.fn(ctx); err != nil {
@@ -601,6 +703,8 @@ func (r *upgradeRun) stepHost(ctx context.Context) error {
 	if _, err := env.Run.Run(ctx, "sh", filepath.Join(k.Dir, "scripts", "host-compose.sh"), "gen-secrets", k.Name); err != nil {
 		return &stepError{word: "host_failed", err: errors.New("gen-secrets failed")}
 	}
+	// The pin is read while the old hub still runs: after a reboot past this point ctrlz-panel.service starts the new release (10.11.4).
+	r.readOldHubPin(ctx)
 	if r.st.SwitchedAt == "" {
 		r.st.SwitchedAt = env.Now().UTC().Format(opsrec.TimeLayout)
 		_ = env.State.Write(r.st)
@@ -639,6 +743,9 @@ func (r *upgradeRun) stepStack(ctx context.Context) error {
 		// The marker is on disk before the first verb that can change the database or its roles. A write that fails stops the run here,
 		// before anything is changed, and not after, where the rollback would not know (C3-SEC-R3-1).
 		changed := false
+		if verb == "stop-apps" && !r.st.StackDown {
+			r.st.StackDown, changed = true, true
+		}
 		if (verb == "bootstrap-repair" || verb == "migrate") && !r.st.MigrateStarted {
 			r.st.MigrateStarted, changed = true, true
 		}
@@ -653,6 +760,8 @@ func (r *upgradeRun) stepStack(ctx context.Context) error {
 		return nil
 	}, func(verb string, err error) {
 		switch {
+		case verb == "apps" && err == nil:
+			r.st.StackDown = false
 		case verb != "migrate":
 			return
 		case err == nil:
@@ -670,9 +779,12 @@ func (r *upgradeRun) stepStack(ctx context.Context) error {
 // down already) leaves step 6 with the file the new hub wrote and nothing more, and the run says so.
 func (r *upgradeRun) readOldHubPin(ctx context.Context) {
 	env := r.env
-	if r.st.HubPin != "" || env.HubPin == nil {
+	// Once the repair or a migrate was started, or a boot may have started the new release, what answers may be the new hub, and its pin
+	// taken for the old one would pass step 6 with anything.
+	if r.st.HubPin != "" || env.HubPin == nil || r.st.MigrateStarted || r.pinTried {
 		return
 	}
+	r.pinTried = true
 	pin, err := env.hubPinOf(ctx, r.current.Dir)
 	if err != nil || len(pin) == 0 {
 		env.say("upgrade: the pin of the running hub could not be read; step 6 will compare the new hub with its own file only")
@@ -847,32 +959,54 @@ func (r *upgradeRun) failed(ctx context.Context, step string, err error) int {
 		word = se.word
 	}
 	r.st.Error = word
-	// Written before anything else, so a kill before the rollback starts leaves a step that is not ok and the rerun runs it again.
+	// The tries of the way back are counted from the try that judged the step (10.11.4).
+	if r.st.Tries > 1 {
+		r.st.Tries = 1
+	}
+	// Written before anything else, so a kill before the rollback starts leaves the judgement: the unit applies it, and a command that is
+	// typed again runs the step again.
 	_ = env.State.Write(r.st)
 	var stop *NodeStop
 	if errors.As(err, &stop) {
 		env.say("upgrade: %s", DescribeNodeStop(stop))
-		return r.end(ctx, "failed", UpgradeStoppedAtNode, "")
+		return r.conclude(ctx, step, true)
 	}
 	env.say("upgrade: step %s failed (%s): %v", step, word, err)
-	if r.st.SwitchedAt == "" || step == opsrec.StepBackup || step == opsrec.StepNodes {
+	return r.conclude(ctx, step, false)
+}
+
+// conclude ends a run after a step was judged failed: at once while the panel has not moved, else with the automatic rollback.
+func (r *upgradeRun) conclude(ctx context.Context, step string, atNode bool) int {
+	switch {
+	case atNode:
+		return r.end(ctx, "failed", UpgradeStoppedAtNode, "")
+	case r.st.SwitchedAt == "" || step == opsrec.StepBackup || step == opsrec.StepNodes:
 		return r.end(ctx, "failed", UpgradeFailed, "nothing changed on the panel")
 	}
 	// The link has moved: the previous release comes back by itself (item 5, automatic).
-	env.say("upgrade: putting release %s back in use", r.st.From)
+	r.env.say("upgrade: putting release %s back in use", r.st.From)
 	return r.automaticRollback(ctx)
 }
 
 // interrupted leaves the run open after Ctrl-C or SIGTERM. Nothing is rolled back and nothing is closed; the state file says where it was.
 func (r *upgradeRun) interrupted(step string) int {
 	_ = r.env.State.Write(r.st)
+	if r.job {
+		// A stop of the unit, or the shutdown of the server.
+		r.env.say("upgrade: interrupted during step %s; the run goes on at the next boot, or when the same command is run again", step)
+		return UpgradeFailed
+	}
 	r.env.say("upgrade: interrupted during step %s; run the same command again to go on", step)
 	return UpgradeFailed
 }
 
 // end closes the run: the state file, the record and the line the operator reads.
 func (r *upgradeRun) end(ctx context.Context, state string, code int, line string) int {
-	r.st.Ended, r.st.State = true, state
+	if state != "ok" {
+		// Before the end is written and recorded: a try killed in it reaches this end again, and the record needs the admin container.
+		r.upOnce(ctx)
+	}
+	r.st.Ended, r.st.State, r.st.Exit = true, state, code
 	if state == "ok" {
 		r.st.Error = ""
 	}
@@ -886,6 +1020,28 @@ func (r *upgradeRun) end(ctx context.Context, state string, code int, line strin
 		r.env.say("upgrade: %s", line)
 	}
 	return code
+}
+
+// upOnce brings the panel up on the release the link names when the unit ends a run with the apps stopped (10.11.4). It is what the next
+// boot does anyway; no service starts on a schema it can not read; and with the panel up the users can change their rules, the nodes get
+// their configuration, and the record and the alert of this run reach the admin. A command in a terminal leaves the stack as it is.
+func (r *upgradeRun) upOnce(ctx context.Context) {
+	if !r.job || !r.st.StackDown || ctx.Err() != nil {
+		return
+	}
+	// The unit starts no files as root that it can not match with their manifest, whatever brought the run here (10.11.4). The next boot
+	// does start them, so the line says so.
+	cur, _ := r.env.Tree.Current()
+	if k, err := r.env.Tree.Read(cur); err != nil || r.env.Tree.VerifyKept(k) != nil {
+		r.env.say("%s: the files of release %s, which is in use, do not match its manifest, so the panel is not started; a restart of the server would start them: repair or restore before one", r.st.Kind, cur)
+		return
+	}
+	r.env.say("%s: bringing the panel up on the release that is in use, so that it serves while a person looks", r.st.Kind)
+	if _, err := r.env.Compose.Do(ctx, "up", "300"); err != nil {
+		r.env.say("%s: the panel could not be brought up; DNS on the nodes goes on with the configuration they hold", r.st.Kind)
+		return
+	}
+	r.st.StackDown = false
 }
 
 // detail is the record of the run as it stands.
@@ -942,7 +1098,7 @@ func (r *upgradeRun) record(ctx context.Context, state opsrec.State) bool {
 func (r *upgradeRun) recordEnd(ctx context.Context, state opsrec.State) {
 	if r.record(ctx, state) && r.env.Rec != nil {
 		r.st.EndSent = true
-		_ = r.env.State.Write(r.st)
+		r.save()
 	}
 }
 
@@ -1021,7 +1177,8 @@ func expectedNotes(st *UpgradeState) []noteEvent {
 // written, and left for the next run of the same command.
 func (r *upgradeRun) writeNotes(ctx context.Context) int {
 	st := r.st
-	pending := false
+	// What is owed of the upgrade that a typed rollback closed goes first, as it happened first.
+	pending := !r.sendClosed(ctx)
 	for _, e := range expectedNotes(st) {
 		if st.NoteWritten(e.name) {
 			continue
@@ -1035,7 +1192,7 @@ func (r *upgradeRun) writeNotes(ctx context.Context) int {
 			continue
 		}
 		st.Notes = append(st.Notes, e.name)
-		_ = r.env.State.Write(st)
+		r.save()
 	}
 	if pending {
 		return UpgradeNotesPending

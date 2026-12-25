@@ -50,7 +50,7 @@ const (
 
 	maxRootFile = 1 << 20
 	maxKeyFile  = 8 << 10
-	// maxEnvelopeFile bounds the protojson of one envelope: base64 and the field names make it about a third larger than
+	// maxEnvelopeFile bounds the protojson of one root envelope (a manifest is larger, see ReadManifestFile): base64 and the field names make it about a third larger than
 	// the marshalled message, so twice MaxChainItem is a bound that never refuses a good file.
 	maxEnvelopeFile = 2 * MaxChainItem
 )
@@ -174,6 +174,21 @@ func DecodeEnvelope(b []byte) (*signv1.Envelope, error) {
 	if len(b) > maxEnvelopeFile {
 		return nil, ErrFileTooBig
 	}
+	return decodeEnvelope(b)
+}
+
+// DecodeManifestEnvelope reads the envelope of a signed bundle manifest (entry 1 of an archive). It has its own bound: a manifest
+// names every file of its bundle, so one of a few hundred packages is far over what a root envelope may be, and the bundle the signing
+// command made and the archive reader took would be refused afterwards.
+func DecodeManifestEnvelope(b []byte) (*signv1.Envelope, error) {
+	if len(b) > manifest.MaxArchiveManifest {
+		return nil, ErrFileTooBig
+	}
+	return decodeEnvelope(b)
+}
+
+// decodeEnvelope is DecodeEnvelope with no bound of its own: its callers have bounded b.
+func decodeEnvelope(b []byte) (*signv1.Envelope, error) {
 	e := &signv1.Envelope{}
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(b, e); err != nil {
 		return nil, errors.New("trust: the file is not an envelope")

@@ -1435,6 +1435,65 @@ step_demo() { echo "roles: $ROLES"; }
 // lab_main runs the function of the scenario's step file on its machines, and writes into meta.env what the judge holds the
 // run to. Mutations caught: the step list of base run for another word, the third node left out of the roles or the addresses,
 // no SCENARIO or NODE_COMMIT line.
+// The step that cuts the run (T-569): the session is ended and the unit's process is killed, then the panel loses its power, each only
+// once the run is in step stack, and from the cut on the step looks until the run has ended and types no upgrade.
+//
+// Mutations: stop looking at the first 31 of the status; kill or cut before the run is in step stack; type the upgrade again after a
+// cut; lose the session by ending its input instead of its client.
+func TestScriptUpgradeCutOnlyLooksAfterTheCut(t *testing.T) {
+	_, work, outDir := runBash(t, stepsPrelude+`
+remote_stub='
+ctrlz() {
+  echo "ctrlz $*" >>"$CALLS"
+  case "$*" in *--status*) [ $(( $(grep -c -- --status "$CALLS") % 2 )) = 0 ] || return 31 ;; esac
+}
+systemctl() { case $1 in is-enabled) echo disabled; return 1 ;; *) echo 4242 ;; esac; }
+kill() { echo "unit-kill $*" >>"$CALLS"; }
+readlink() { echo /opt/ctrlz/releases/0.1.2; }
+'
+vms() {
+  local role=$1; shift
+  { printf 'sleep() { :; }\n%s\n' "$remote_stub"; sed 's#/usr/local/sbin/ctrlz#ctrlz#g'; } | CALLS="$OUT/calls" bash -s -- "$@"
+}
+sleep() { :; }
+kill() { echo kill-session >>"$OUT/calls"; }
+ssh() { echo ssh >>"$OUT/ssh"; }
+vm_kill() { echo "vm_kill $1" >>"$OUT/calls"; }
+vm_start() { echo "vm_start $1" >>"$OUT/calls"; }
+wait_ssh() { :; }
+panel_healthy() { echo 1; }
+put_client_tools() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }
+cut_state() {
+  case $1 in
+    *tries*) echo 2 ;;
+    *) echo asked >>"$OUT/asked"; if [ $(( $(grep -c . "$OUT/asked") % 3 )) = 0 ]; then echo running; echo running >>"$OUT/calls"; fi ;;
+  esac
+}
+RD=$WORK/rd; mkdir -p "$RD" "$OUT/upgrade"
+step_upgrade_cut
+`)
+	calls := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, "calls")), "\r\n", "\n")
+	look := "ctrlz upgrade --status\nctrlz upgrade --status\n"
+	want := "ctrlz backup run wal\nrunning\nkill-session\nunit-kill -9 4242\n" + look + "ctrlz rollback --yes\n" +
+		"ctrlz backup run wal\nrunning\nvm_kill panel\nkill-session\nvm_start panel\n" + look + "ctrlz rollback --yes\n"
+	if calls != want {
+		t.Errorf("the step did\n%swant\n%s", calls, want)
+	}
+	rows := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, "upgrade", "cut.tsv")), "\r\n", "\n")
+	wantRows := "kill\t0\t0.1.2\t2\tdisabled\t1\nkill-back\t0\t0.1.2\t-\tdisabled\t1\npower\t0\t0.1.2\t2\tdisabled\t1\npower-back\t0\t0.1.2\t-\tdisabled\t1\n"
+	if rows != wantRows {
+		t.Errorf("the rows are %q, want %q", rows, wantRows)
+	}
+	// Each session got its own script, which types the upgrade and waits for a busy lock.
+	typed := strings.ReplaceAll(mustRead(t, filepath.Join(work, "rd", "cut.sh")), "\r\n", "\n")
+	if !strings.HasPrefix(typed, "typed_run () ") || !strings.HasSuffix(typed, "typed_run ctrlz upgrade "+work+"/rd/panel-next.ctrlz --yes\n") {
+		t.Errorf("the session runs %q", typed)
+	}
+	if n := strings.Count(mustRead(t, filepath.Join(outDir, "ssh")), "ssh"); n != 2 {
+		t.Errorf("%d sessions were started, want 2", n)
+	}
+}
+
 func TestLabMainRunsTheScenarioOnItsMachines(t *testing.T) {
 	_, _, outDir := runBash(t, labStubs+demoStepFile+"lab_main\n")
 	m, p := parseMeta(mustRead(t, filepath.Join(outDir, "meta.env")))

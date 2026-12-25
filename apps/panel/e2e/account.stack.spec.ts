@@ -147,7 +147,9 @@ test.describe("account against the real API", () => {
     }
   });
 
-  test("a passkey on the virtual authenticator: add, name, rename, and delete it again", async ({page, context}) => {
+  test("a passkey on the virtual authenticator: add, name, rename, and delete it again", async ({page, context, guard}) => {
+    // The delete is refused once with 403 on purpose (D88, below), and Chrome logs the answer.
+    guard.allowConsole(/status of 403/);
     const cdp = await context.newCDPSession(page);
     await cdp.send("WebAuthn.enable");
     await cdp.send("WebAuthn.addVirtualAuthenticator", {

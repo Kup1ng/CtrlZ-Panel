@@ -6,7 +6,7 @@
 #       chrony, nftables, unbound, libunbound8 and dns-root-data with their closure, fetched by apt inside a container of the pinned
 #       Ubuntu 24.04 image, so apt checks the signed indexes of noble, noble-updates and noble-security and the hashes of the files.
 #       DIR/panel-debs     chrony and nftables with their closure (the panel host's debs/, next to the four Docker packages)
-#       DIR/node-debs      the five packages with their closure (ctrlz-bundle build --debs)
+#       DIR/node-debs      the five packages and python3.12 with their closure (ctrlz-bundle build --debs)
 #       DIR/unbound-debs   unbound, libunbound8 and dns-root-data (the `unbound` bundle), with packages.txt
 #       DIR/os-debs        every package of a clean 24.04 server image that was updated since 24.04, with what our bundles add
 #                          (release-os-debs.sh), with packages.txt and, for an update `os upgrade` cannot install, held.txt. The gather
@@ -152,7 +152,9 @@ list_set() {
 	done | sort >"$d/packages.txt"
 }
 fetch panel-debs chrony nftables
-fetch node-debs chrony nftables unbound libunbound8 dns-root-data
+# unbound needs libpython3.12t64, which is locked to the exact version of libpython3.12-stdlib, and so is the host's own python3.12.
+# Without python3.12 in the set, a host that lacks the library and is one Python update behind could take no bundle at all.
+fetch node-debs chrony nftables unbound libunbound8 dns-root-data python3.12
 mkdir -p unbound-debs
 for p in unbound libunbound8 dns-root-data; do
 	cp node-debs/"$p"_*.deb unbound-debs/

@@ -261,6 +261,12 @@ func runStatus(_ context.Context, e Env, args []string) int {
 	}
 	// The same detail as the doctor row: counts and ages, no file name of a run. Nothing is removed here.
 	fmt.Fprintf(e.Stdout, "one-time passwords: %s\n", o.AdminOTP().Detail())
+	// An upgrade or a rollback that is open, or that ended other than well (p7-admin-ops 10.11.6).
+	if st, err := upgradeView(e).State.Read(); err != nil {
+		fmt.Fprintf(e.Stdout, "upgrade: %v\n", err)
+	} else if line := hostops.UpgradeStatusLine(st); line != "" {
+		fmt.Fprintln(e.Stdout, line)
+	}
 	return ExitOK
 }
 

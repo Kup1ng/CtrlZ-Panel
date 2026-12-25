@@ -81,7 +81,7 @@ vmlab_tools() {
 
 # The commit of the public Node repository that the lab is built against: its packaging and its binaries go into the lab release. No
 # credential is used, and what was fetched is compared with the pin.
-NODE_REF=0b809f5731a25ac1a6e898bd8cc6b914553d0597
+NODE_REF=f71b1bf10990676f8a39a42f0e48592d9ba1f56c
 
 vmlab_inputs() {
   cd "$here"

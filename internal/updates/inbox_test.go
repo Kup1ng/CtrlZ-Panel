@@ -3,6 +3,7 @@ package updates_test
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,6 +50,33 @@ func TestBinaryBundleIsStagedAndNothingIsActivated(t *testing.T) {
 	st := k.db.class("node")
 	if st.State != "ok" || st.LastOKAt == nil || st.Failures != 0 {
 		t.Fatalf("class row %+v", st)
+	}
+}
+
+// A set of OS packages names hundreds of files, so its signed manifest is far over the bound of a root envelope. The staging read it
+// under the archive's bound and then refused it as a root envelope: the set the operator had just signed was bad_file.
+func TestABundleWithAManifestOverTheRootEnvelopeBoundIsStaged(t *testing.T) {
+	k := newKit(t, nil)
+	files := map[string]string{}
+	for i := range 400 {
+		files[fmt.Sprintf("pool/main/l/linux-firmware-%03d/linux-firmware-%03d_20260619.git20260621-0ubuntu1_amd64.deb", i, i)] = "x"
+	}
+	k.put(k.archive(signv1.Kind_KIND_OS_DEBS, 202612041200, files, 0, 1))
+	k.tick()
+
+	b, ok := k.db.bundle("os_debs", 202612041200)
+	if !ok {
+		t.Fatalf("no row for the staged os_debs bundle; class row %+v", k.db.class("os_debs"))
+	}
+	if b.State != "staged" || b.Signer != "offline" {
+		t.Fatalf("row %+v: want staged, offline", b)
+	}
+	st, err := os.Stat(filepath.Join(k.bundles, "os_debs", "202612041200", manifest.ArchiveManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Size() <= 2*trust.MaxChainItem {
+		t.Fatalf("the manifest is %d bytes, so this is not the case it is meant to be", st.Size())
 	}
 }
 

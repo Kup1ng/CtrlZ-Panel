@@ -52,6 +52,8 @@ const (
 	fileUpReleases  = "upgrade/releases.tsv"
 	fileUpPanel     = "upgrade/panel.tsv"
 	fileUpProbes    = "upgrade/probes.tsv"
+	fileUpCut       = "upgrade/cut.tsv"
+	fileUpCutProbes = "upgrade/cut-probes.tsv"
 	fileAdminTerm   = "admin-term.tsv"
 	fileReboot      = "reboot.tsv"
 	fileRebootAfter = "reboot-after.tsv"
@@ -84,7 +86,7 @@ var allRoles = []string{rolePanel, roleNode1, roleNode2, roleClient}
 var stepOrder = []string{
 	"boot", "canary-start", "check-fake-os", "install-panel", "install-nodes", "install-repeat", "ipv6-fetch", "l13",
 	"protocols", "listeners", "host-filter", "linux-dot", "import-kinds", "root-rotation", "upgrade-unbound",
-	"power-off-panel", "power-off-primary", "reboot", "doctor", "panel-upgrade", "cert-renew", "soak", "admin-term", "canary-end",
+	"power-off-panel", "power-off-primary", "reboot", "doctor", "panel-upgrade", "upgrade-cut", "cert-renew", "soak", "admin-term", "canary-end",
 }
 
 // protocols are the five of "all five protocols from the client" (shared contract 5.1: plain DNS and the four encrypted

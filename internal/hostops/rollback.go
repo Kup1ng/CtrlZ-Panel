@@ -217,9 +217,26 @@ func (e UpgradeEnv) belowMinVersion(cur, prev KeptRelease) (bool, error) {
 	return prev.Manifest.Version < v.MinVersion, nil
 }
 
-// errWayClosedByFloor is doRollback's answer when the leading migrate raised the floor above what prev can read: nothing was switched, and
-// the way back is a restore (C3-SEC-R2-1).
-var errWayClosedByFloor = errors.New("the migrate of the release being left moved the floor past the release going back")
+// errWayClosedByFloor is doRollback's answer when the floor moved above what prev can read after the way was judged, by the leading
+// migrate or by a boot that started the release being left: nothing was switched, and the way back is a restore (C3-SEC-R2-1).
+var errWayClosedByFloor = errors.New("the floor of the schema moved past the release going back")
+
+// errFloorUnread is doRollback's answer when the floor can not be read just before the link would move and the schema may have been
+// touched: nothing was switched, and the run stays open to read it again.
+var errFloorUnread = errors.New("the floor of the schema could not be read before the link moves")
+
+// floorUnread leaves a way back open that nothing was switched of. The unit takes it up again, within the count of its tries, after
+// which it stops with the panel up on the release the link names; without a unit a person types the command again. Ending the run here
+// would give the way back up for a database that may only be starting.
+func (r *upgradeRun) floorUnread() int {
+	_ = r.env.State.Write(r.st)
+	again := "run `sudo ctrlz rollback` when the database answers"
+	if r.job {
+		again = "it is tried again"
+	}
+	r.env.say("rollback: the floor of the schema could not be read, so the link is not moved and the run stays open; %s", again)
+	return UpgradeFailed
+}
 
 // liveMinCode reads the floor of schema_compat from the running database.
 func (e UpgradeEnv) liveMinCode(ctx context.Context) (int64, error) {
@@ -304,6 +321,8 @@ func (r *upgradeRun) noteWay(prev KeptRelease, word string) {
 // prev's own migrate decides from the schema alone whether the database is one it can run on (C3-R1-1, C3-SEC-1). A rollback that is
 // finished after a kill runs the same steps again; each of them can be repeated.
 //
+// A release that st names as unverified is left and nothing of its directory is run: no leading migrate and no ClickHouse retry.
+//
 // st is the run this rollback belongs to. When it says the ClickHouse part of the migrate of the release being left may have begun and did
 // not end, that part may have stopped between the DROP and the CREATE of a view (p5-analytics 3.5), and no older release makes that view again, so its hub would
 // insert with a rollup missing. `migrate-analytics` of the failed release is run once more, alone: after prev's `migrate`, which has left
@@ -316,7 +335,18 @@ func doRollback(ctx context.Context, env UpgradeEnv, cur, prev KeptRelease, st *
 			return &stepError{word: "not_kept", err: err}
 		}
 	}
-	if leadMigrate {
+	// A typed rollback that is run by the unit, or taken up again, runs the leading migrate and the ClickHouse retry from the release
+	// being left, whose files no command has looked at. One that no longer matches its manifest is left as in an upgrade's way back,
+	// which load has judged (10.11.4): else its damaged compose file would fail the leading migrate, and the same again each time the
+	// command is typed.
+	if !verified && st.Kind == string(opsrec.KindRollback) && st.Unverified != cur.Name && st.runsLeftFiles() && env.Tree.VerifyKept(cur) != nil {
+		env.say("rollback: the files of release %s do not match its manifest: nothing more is run from it", cur.Name)
+		st.Unverified = cur.Name
+		_ = env.State.Write(st)
+	}
+	trusted := st.Unverified != cur.Name
+	lead := leadMigrate && trusted
+	if lead {
 		if err := env.Script.Do(ctx, "migrate", cur.Dir); err != nil {
 			return &stepError{word: "stack_failed", err: errors.New("the migrate of the release in use failed")}
 		}
@@ -334,22 +364,49 @@ func doRollback(ctx context.Context, env UpgradeEnv, cur, prev KeptRelease, st *
 	if err := loadImageDir(ctx, env.Compose, prev.Dir+"/images", true); err != nil {
 		return &stepError{word: "image_refused", err: err}
 	}
+	// Without a leading migrate the floor was last read when the way was judged, and since then a boot may have started the release being
+	// left, or a migration that was still moving may have committed. It is read once more while the link still names that release: a
+	// floor above prev's code closes the way. One that can not be read is taken as judgeWay takes it (C3-SEC-R3-1): once the schema may
+	// have been touched, the link does not move over a floor nobody has seen.
+	if !lead {
+		if link, _ := env.Tree.Current(); link == cur.Name {
+			min, err := env.liveMinCode(ctx)
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case err != nil && (leadMigrate || st.touchedSchema()):
+				return errFloorUnread
+			case err == nil && min > prev.Info.Code:
+				return errWayClosedByFloor
+			}
+		}
+	}
 	if err := env.Tree.Switch(prev.Name); err != nil {
 		return &stepError{word: "host_failed", err: err}
 	}
 	if err := trust.UpdateVersions(env.Tree.Trust, func(v *trust.Versions) { v.Panel = prev.Name }); err != nil {
 		return &stepError{word: "host_failed", err: err}
 	}
-	var done func(verb string, err error)
-	if st.migrateCut() {
-		done = func(verb string, err error) {
-			if verb == "migrate" && err == nil && env.finishAnalytics(ctx, cur) {
-				st.AnalyticsFinished = true
-				_ = env.State.Write(st)
-			}
-		}
+	cut := st.migrateCut() && trusted
+	if st.migrateCut() && !trusted {
+		env.say("rollback: the ClickHouse migration of release %s is not run again, since its files do not match its manifest: statistics views may be missing until an upgrade to a newer release ends", cur.Name)
 	}
-	if err := bringUpStack(ctx, env.Script, prev, false, nil, done); err != nil {
+	if err := bringUpStack(ctx, env.Script, prev, false, func(verb string) error {
+		// The mark of a stack that may be down (10.11.4). A write that fails does not hold back a way back.
+		if verb == "stop-apps" && !st.StackDown {
+			st.StackDown = true
+			_ = env.State.Write(st)
+		}
+		return nil
+	}, func(verb string, err error) {
+		switch {
+		case verb == "apps" && err == nil:
+			st.StackDown = false
+		case verb == "migrate" && err == nil && cut && env.finishAnalytics(ctx, cur):
+			st.AnalyticsFinished = true
+			_ = env.State.Write(st)
+		}
+	}); err != nil {
 		return err
 	}
 	if err := checkServicesOf(ctx, env, prev); err != nil {
@@ -417,8 +474,8 @@ func (r *upgradeRun) automaticRollback(ctx context.Context) int {
 	return r.rollBack(ctx, prev, true)
 }
 
-// closedAfterMigrate ends a rollback whose leading migrate moved the floor above prev's code: nothing was switched, the way back is a
-// restore, and the line says which (exit 8).
+// closedAfterMigrate ends a rollback that found, before the switch, that the floor had moved above prev's code since the way was judged:
+// nothing was switched, the way back is a restore, and the line says which (exit 8).
 func (r *upgradeRun) closedAfterMigrate(ctx context.Context, prev KeptRelease) int {
 	r.noteWay(prev, "min_code")
 	r.st.RollingBack = ""
@@ -433,12 +490,16 @@ func (r *upgradeRun) closedAfterMigrate(ctx context.Context, prev KeptRelease) i
 func (r *upgradeRun) rollBack(ctx context.Context, prev KeptRelease, verified bool) int {
 	env := r.env
 	env.say("rollback: release %s", prev.Name)
+	r.st.StepAt = env.Now().UTC().Format(opsrec.TimeLayout)
 	if err := doRollback(ctx, env, r.target, prev, r.st, r.st.Migrated, verified); err != nil {
 		if ctx.Err() != nil {
 			return r.interrupted("rollback")
 		}
 		if errors.Is(err, errWayClosedByFloor) {
 			return r.closedAfterMigrate(ctx, prev)
+		}
+		if errors.Is(err, errFloorUnread) {
+			return r.floorUnread()
 		}
 		env.say("rollback: %v", err)
 		return r.endWithNote(ctx, UpgradeFailed, "release "+prev.Name+" did not come up either: the way back is a restore from the backup made at the start of this run")
@@ -495,7 +556,7 @@ func (r *upgradeRun) rolledBackOK(ctx context.Context, prev KeptRelease) int {
 	env := r.env
 	r.st.RolledBack = true
 	r.st.RollingBack = ""
-	r.st.Ended, r.st.State = true, "failed"
+	r.st.Ended, r.st.State, r.st.Exit = true, "failed", UpgradeRolledBack
 	// The end is on disk before the failed release goes: a kill after its directory was removed and before this write would leave
 	// RollingBack in upgrade.json, naming a run that no command can finish because the release it moved to is gone (C3-R4-2). The
 	// directory goes before the record, so the row does not list it as staged, and the slow image-rm verb goes after both. A failed
@@ -559,10 +620,13 @@ func (r *upgradeRun) resumeRollback(ctx context.Context, st *UpgradeState) int {
 		env.say("upgrade: the release %s the rollback was going to is not readable", st.RollingBack)
 		return UpgradeFailed
 	}
-	target, err := env.Tree.Read(st.To)
-	if err != nil {
-		env.say("upgrade: the release %s the run moved to is not readable", st.To)
-		return UpgradeFailed
+	// The unit has read it already, and stands in for one that no longer reads.
+	target := r.target
+	if target.Name != st.To {
+		if target, err = env.Tree.Read(st.To); err != nil {
+			env.say("upgrade: the release %s the run moved to is not readable", st.To)
+			return UpgradeFailed
+		}
 	}
 	r.st, r.target, r.started = st, target, st.started()
 	env.say("upgrade: finishing the rollback to release %s that an earlier run began", prev.Name)
@@ -588,6 +652,9 @@ func Rollback(ctx context.Context, _ RollbackConfig, env UpgradeEnv) int {
 	r.current, r.target = cur, cur
 	// An earlier run that ended and whose row never left says "running" for ever on the page (C3-W22R2-3).
 	flushEnd(ctx, env, prevState)
+	// A power cut may have come before this command: what the boot may have done to an open run is marked before anything is judged
+	// from its state.
+	env.noteBoot(prevState, cur.Name)
 	// A rollback that ended well and has only its note left writes it and stops. It says so: the exit code is 0 and no release moved, which
 	// an operator who repeats the command to go one release further back would otherwise read as success (C3-W22R2-4).
 	if prevState != nil && prevState.Ended && prevState.Kind == string(opsrec.KindRollback) && prevState.State == "ok" && pendingNotes(prevState) {
@@ -599,12 +666,22 @@ func Rollback(ctx context.Context, _ RollbackConfig, env UpgradeEnv) int {
 		return code
 	}
 	if prevState != nil && !prevState.Ended && prevState.RollingBack != "" {
+		r.st = prevState
+		if r.toUnit(ctx) {
+			return UpgradeHandedOver
+		}
 		return r.resumeAny(ctx, prevState)
 	}
 	// An ended run of another kind may still owe its audit event, and the new state is about to replace its file. A rollback is wanted
 	// when the panel is sick, which is also when the note cannot be written, so it is not refused for that: the loss is told.
+	// What an earlier rollback closed is not lost with its state: the new one takes it over and sends it (10.11.2).
+	var owed *UpgradeState
 	if !flushNotes(ctx, env, prevState) {
-		env.say("rollback: the audit note of the earlier run (release %s to %s) could not be written and is lost with this run; the host log is its only trace", prevState.From, prevState.To)
+		if owed = prevState.Closed; owed == nil {
+			env.say("rollback: the audit note of the earlier run (release %s to %s) could not be written and is lost with this run; the host log is its only trace", prevState.From, prevState.To)
+		} else {
+			env.say("rollback: the audit note of the upgrade of release %s to %s, which an earlier rollback closed, could not be written; it goes with this run", owed.From, owed.To)
+		}
 	}
 	open := prevState != nil && !prevState.Ended && prevState.Kind == string(opsrec.KindUpgrade)
 	if open && cur.Name != prevState.To {
@@ -640,10 +717,23 @@ func Rollback(ctx context.Context, _ RollbackConfig, env UpgradeEnv) int {
 			ranFrom = prevState.From
 		}
 	}
+	// A rollback that did not come to its end and left the link where it was. Its state replaced the upgrade's, so what it took over from
+	// that upgrade, and where it was going, are read from it. Typed again it goes there: chosen afresh it would take the highest release kept
+	// below this one, which can be the one the operator had left.
+	failedBack := prevState != nil && prevState.Kind == string(opsrec.KindRollback) && prevState.State != "ok" && prevState.From == cur.Name
+	if failedBack {
+		ranFrom = prevState.To
+	}
 	prev, word, err := env.planRollback(ctx, cur, unmigrated, ranFrom)
 	if err != nil {
 		env.say("rollback: %v", err)
 		return UpgradeFailed
+	}
+	// planRollback takes another release when that one is gone. Before the word below, whose restore line would name the other one.
+	// A person who abandoned the failed one has given up its target, and gets the release before this one.
+	if failedBack && prevState.Error != "abandoned" && word != "no_previous" && prev.Name != prevState.To {
+		env.say("rollback: refused (not_from): the rollback that failed was going to release %s, which can not be gone back to any more, and the release before %s that is kept is %s", prevState.To, cur.Name, prev.Name)
+		return UpgradeRefused
 	}
 	if word != "open" {
 		env.sayClosed(word, prev, switched)
@@ -666,20 +756,61 @@ func Rollback(ctx context.Context, _ RollbackConfig, env UpgradeEnv) int {
 		// When the release this rollback goes back to had gone in use: the upgrade that put cur in use came from it and recorded the time. A
 		// second rollback from there counts its restore line from that time, not from the switch of the release just left.
 		ToSince: prevState.sinceOfPrevious(cur.Name, prev.Name),
+		BootID:  env.bootID(),
+		// The run being undone may have stopped the apps: a rollback that ends before it starts them must know (10.11.4).
+		StackDown: prevState != nil && prevState.StackDown,
+		Closed:    owed,
+	}
+	// What the failed rollback had taken over from the upgrade it was undoing is taken over again: read only from an upgrade's state these
+	// marks were gone, and this run led with the very migrate the upgrade never completed (C51-1-2).
+	if failedBack {
+		r.st.ToSince = prevState.ToSince
+		r.st.NoLeadMigrate = prevState.NoLeadMigrate
+		r.st.MigrateStarted = prevState.MigrateStarted
+		r.st.AnalyticsStarted = prevState.migrateCut()
+	}
+	// An earlier try found the files of the release being left wrong: this rollback runs nothing of them either.
+	if prevState != nil && prevState.Unverified == cur.Name {
+		r.st.Unverified = cur.Name
 	}
 	if open {
-		// The open upgrade is over now: it moved the panel to the release being left, and its row says it failed instead of running for ever.
-		old := &upgradeRun{env: env, st: prevState, started: prevState.started(), target: cur, current: cur}
-		prevState.Ended, prevState.State = true, "failed"
-		old.record(ctx, opsrec.StateFailed)
-		// The upgrade moved the panel to the release being left, and nothing else will write its audit event now (C3-R3-7).
-		old.writeNotes(ctx)
+		// The open upgrade is over with the write of the new state and not before it: it moved the panel to the release being left, so its
+		// row says it failed instead of running for ever, and nothing else will write its audit event (C3-R3-7). Both travel in the new
+		// state and are sent by whoever runs the rollback. Ended on disk any earlier, a command that died here would leave no run for the
+		// unit to take up, and the panel half upgraded until a person came.
+		closed := *prevState
+		closed.Ended, closed.State = true, "failed"
+		r.st.Closed = &closed
 	}
 	r.started = r.st.started()
-	_ = env.State.Write(r.st)
-	r.record(ctx, opsrec.StateRunning)
 	env.say("rollback: release %s to %s", cur.Name, prev.Name)
+	if r.openRollback(ctx) {
+		return UpgradeHandedOver
+	}
+	r.record(ctx, opsrec.StateRunning)
 	return r.finishRollbackCommand(ctx, cur, prev, true)
+}
+
+// openRollback writes the state of a new rollback run and says true when a unit has it, started first as for an upgrade. A rollback is the
+// command of a sick host, and a full disk or a sick systemd must not close the way back: it is never refused for the want of a unit, and
+// goes on in the terminal with a warning.
+func (r *upgradeRun) openRollback(ctx context.Context) bool {
+	env := r.env
+	if env.Unit == nil {
+		_ = env.State.Write(r.st)
+		return false
+	}
+	uctx := context.WithoutCancel(ctx)
+	err := env.Unit.Start(uctx, true)
+	if err == nil {
+		r.st.StartedByUnit, r.st.BootID = true, env.bootID()
+		if err = env.State.Write(r.st); err == nil {
+			return true
+		}
+	}
+	_ = env.Unit.Stop(uctx)
+	r.inTerminal(err)
+	return false
 }
 
 // resumeAny finishes the rollback that the open state names, whether it began as a command or as the automatic rollback of an upgrade.
@@ -707,6 +838,10 @@ func (r *upgradeRun) resumeAny(ctx context.Context, st *UpgradeState) int {
 // began with: an open upgrade that had not migrated never gets the failed release's migrate from a rollback (C3-SEC-R2-1).
 func (r *upgradeRun) finishRollbackCommand(ctx context.Context, leaving, prev KeptRelease, verified bool) int {
 	env := r.env
+	// The row of an upgrade this rollback closed says it failed from the start of the rollback, not only from its end. With the panel
+	// down the send fails, and the end of the run makes it again.
+	r.sendClosed(ctx)
+	r.st.StepAt = env.Now().UTC().Format(opsrec.TimeLayout)
 	if err := doRollback(ctx, env, leaving, prev, r.st, !r.st.NoLeadMigrate, verified); err != nil {
 		if ctx.Err() != nil {
 			return r.interrupted("rollback")
@@ -714,13 +849,20 @@ func (r *upgradeRun) finishRollbackCommand(ctx context.Context, leaving, prev Ke
 		if errors.Is(err, errWayClosedByFloor) {
 			return r.closedAfterMigrate(ctx, prev)
 		}
+		if errors.Is(err, errFloorUnread) {
+			return r.floorUnread()
+		}
 		var se *stepError
 		r.st.Error = "failed"
 		if errors.As(err, &se) {
 			r.st.Error = se.word
 		}
 		env.say("rollback: %v", err)
-		return r.end(ctx, "failed", UpgradeFailed, fmt.Sprintf("release %s did not come up: nothing is undone; the way back is a restore from a backup", prev.Name))
+		code := r.end(ctx, "failed", UpgradeFailed, fmt.Sprintf("release %s did not come up: nothing is undone; the way back is a restore from a backup", prev.Name))
+		// What the closed upgrade still owes goes at the end too (10.11.2): the send at the start fails while the panel is down, and a
+		// run in a terminal has nobody else to send it.
+		r.sendClosed(ctx)
+		return code
 	}
 	r.st.RollingBack = ""
 	r.st.Ended, r.st.State = true, "ok"
@@ -741,8 +883,30 @@ func flushNotes(ctx context.Context, env UpgradeEnv, prev *UpgradeState) bool {
 	return old.writeNotes(ctx) == UpgradeOK
 }
 
-// pendingNotes says a run has audit events it has not written.
+// sendClosed sends the row and the audit notes of the upgrade that a typed rollback closed, and takes it out of the state once both are
+// gone. What can not be sent stays there for a later try or the next command. It says whether nothing of it is owed.
+func (r *upgradeRun) sendClosed(ctx context.Context) bool {
+	c := r.st.Closed
+	if c == nil {
+		return true
+	}
+	old := &upgradeRun{env: r.env, st: c, started: c.started(), holder: r.st}
+	if !c.EndSent && r.env.Rec != nil {
+		old.recordEnd(ctx, opsrec.StateFailed)
+	}
+	if old.writeNotes(ctx) != UpgradeOK || r.env.Rec != nil && !c.EndSent {
+		return false
+	}
+	r.st.Closed = nil
+	r.save()
+	return true
+}
+
+// pendingNotes says a run has audit events it has not written, its own or those of an upgrade it closed.
 func pendingNotes(st *UpgradeState) bool {
+	if st.Closed != nil {
+		return true
+	}
 	for _, e := range expectedNotes(st) {
 		if !st.NoteWritten(e.name) {
 			return true

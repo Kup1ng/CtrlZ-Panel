@@ -64,7 +64,31 @@ func Doctor(ctx context.Context, env DoctorEnv) []DoctorCheck {
 	d.kek()
 	d.adminOTP()
 	d.adopt()
+	d.upgrade(ctx)
 	return d.out
+}
+
+// upgrade is the row of a run of `ctrlz upgrade` or `rollback` that is open: with its unit at work it is on its way, and without one it
+// waits for a person.
+func (d *doctor) upgrade(ctx context.Context) {
+	dir := d.env.Paths.HostTool.OpsDir
+	if dir == "" {
+		return
+	}
+	const row = "upgrade run"
+	st, err := UpgradeStateStore{Dir: dir}.Read()
+	switch {
+	case err != nil:
+		d.add(row, false, "%v: run `ctrlz upgrade --status`", err)
+		return
+	case st == nil || st.Ended:
+		return
+	}
+	if u, uerr := ReadUpgradeUnit(ctx, d.env.Run); uerr == nil && u.Working() {
+		d.add(row, true, "a %s of release %s to %s is going on in its unit", st.Kind, st.From, st.To)
+		return
+	}
+	d.add(row, false, "a %s of release %s to %s is open and nothing works on it: run `ctrlz upgrade --status`", st.Kind, st.From, st.To)
 }
 
 // adopt is the row of the panel conversion, on a host that has a record of one (p7-panel-convert 10). The old side of an adopted

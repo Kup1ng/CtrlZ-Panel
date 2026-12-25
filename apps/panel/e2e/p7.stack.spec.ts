@@ -96,10 +96,11 @@ test("an announcement is in the banner and the bell inside its window, not befor
     expect(theirs).not.toContain(opened.id);
     expect(theirs).not.toContain(scheduled.id);
 
-    // A cancel ends it at once: after a reload it is in neither place.
+    // A cancel ends it at once: on a fresh load it is in neither place. Not a reload: the open bell is in the address, so a reload opens
+    // the dialog again and the button behind it cannot be pressed.
     const cancelled = await api.post(`/api/v1/announcements/${opened.id}:cancel`);
     expect(cancelled.status()).toBe(200);
-    await page.reload();
+    await page.goto("/en/profiles");
     await expect(page.locator(".shell-page")).toBeVisible();
     await expect(banners(page).filter({hasText: `Stack notice open ${tag}`})).toHaveCount(0);
     await openBell(page);

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 )
 
 // writeAtomic puts data at dir/name so that a reader sees the old file or the whole new one, never half: a
@@ -93,6 +94,17 @@ func ReadEnvelopeFile(path string) (*signv1.Envelope, error) {
 		return nil, err
 	}
 	return DecodeEnvelope(b)
+}
+
+// ReadManifestFile reads the envelope file of a bundle manifest. A manifest names every file of its bundle, so it is no root
+// envelope: that of the os_debs set has hundreds of packages, that of the panel every file of the release. Its bound is the one
+// that every reader of a bundle file holds it to (manifest.MaxArchiveManifest).
+func ReadManifestFile(path string) (*signv1.Envelope, error) {
+	b, err := readCapped(path, manifest.MaxArchiveManifest)
+	if err != nil {
+		return nil, err
+	}
+	return decodeEnvelope(b)
 }
 
 // isNotExist reports a missing file.

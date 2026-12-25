@@ -9,7 +9,6 @@ package hostops
 // which the old side is kept leaves them alone.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -33,7 +32,7 @@ const (
 	AdoptBootRuleName = "docker.service.d/ctrlz-adopt.conf"
 
 	// adoptCallLimit ends a program that hangs: no call of the guard takes more than seconds on a healthy host.
-	adoptCallLimit = time.Minute
+	adoptCallLimit = unitCallLimit
 )
 
 var (
@@ -140,78 +139,24 @@ type AdoptGuard struct {
 	uptime func() (time.Duration, error)
 }
 
-func (g AdoptGuard) at(step string) error {
-	if g.cut != nil {
-		return g.cut(step)
-	}
-	return nil
-}
+// kit is the guard's view of the helpers it shares with the unit of an upgrade (unitkit.go).
+func (g AdoptGuard) kit() unitKit { return unitKit{run: g.Run, cut: g.cut, replace: g.replace} }
+
+func (g AdoptGuard) at(step string) error { return g.kit().at(step) }
 
 func (g AdoptGuard) call(ctx context.Context, step, name string, args ...string) ([]byte, error) {
-	if err := g.at(step); err != nil {
-		return nil, err
-	}
-	cctx, cancel := context.WithTimeout(ctx, adoptCallLimit)
-	defer cancel()
-	return g.Run.Run(cctx, name, args...)
+	return g.kit().call(ctx, step, name, args...)
 }
 
-// makeDir makes dir and flushes its parent: a directory made just now is as lost in a power cut as the files in it.
 func (g AdoptGuard) makeDir(step, dir string, mode os.FileMode) error {
-	if err := g.at(step); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, mode); err != nil {
-		return err
-	}
-	return flushDir(filepath.Dir(dir))
+	return g.kit().makeDir(step, dir, mode)
 }
 
-// writeFile replaces a file and flushes its directory, and says when the flush failed: the boot rule and the gate must be on the disk
-// before the panel is closed on the strength of them. A file that holds data already is left as it is, because a new copy needs room and
-// the way back runs on a full disk too.
 func (g AdoptGuard) writeFile(step, file string, data []byte, mode os.FileMode, check func(tmp string) error) error {
-	if err := g.at(step); err != nil {
-		return err
-	}
-	if !holds(file, data) {
-		replace := g.replace
-		if replace == nil {
-			replace = WriteAtomic
-		}
-		if err := replace(filepath.Dir(file), filepath.Base(file), data, mode, check); err != nil {
-			return fmt.Errorf("writing %s: %w", filepath.Base(file), err)
-		}
-	}
-	return flushDir(filepath.Dir(file))
+	return g.kit().writeFile(step, file, data, mode, check)
 }
 
-// removeFile removes a file that may be gone already, and flushes its directory.
-func (g AdoptGuard) removeFile(step, file string) error {
-	if err := g.at(step); err != nil {
-		return err
-	}
-	err := os.Remove(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("removing %s: %w", filepath.Base(file), err)
-	}
-	return flushDir(filepath.Dir(file))
-}
-
-// holds says file is a plain file with exactly data in it.
-func holds(file string, data []byte) bool {
-	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() || fi.Size() != int64(len(data)) {
-		return false
-	}
-	got, err := os.ReadFile(file)
-	return err == nil && bytes.Equal(got, data)
-}
+func (g AdoptGuard) removeFile(step, file string) error { return g.kit().removeFile(step, file) }
 
 // present says something is at file. A look that fails is an error and not "absent": what to do about a run depends on it.
 func present(file string) (bool, error) {
@@ -340,16 +285,7 @@ func (g AdoptGuard) enableBack(ctx context.Context) error {
 	return g.flushWants()
 }
 
-func (g AdoptGuard) flushWants() error {
-	if err := g.at("flush the enabled units"); err != nil {
-		return err
-	}
-	err := flushDir(filepath.Join(g.Paths.SystemdDir, "multi-user.target.wants"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
-}
+func (g AdoptGuard) flushWants() error { return g.kit().flushWants(g.Paths.SystemdDir) }
 
 // toolThere is nil when the program that the job and the way back run is where their units name it.
 func (g AdoptGuard) toolThere() error {
@@ -399,27 +335,8 @@ func (g AdoptGuard) Armed(ctx context.Context) error {
 	return g.DeadlineWaiting(ctx)
 }
 
-// unitProperties reads the Name=value lines of `systemctl show`.
-func unitProperties(out []byte) map[string]string {
-	p := map[string]string{}
-	for _, l := range strings.Split(string(out), "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
-			p[k] = v
-		}
-	}
-	return p
-}
-
 func (g AdoptGuard) activeState(ctx context.Context, unit string) (string, error) {
-	out, err := g.call(ctx, "read "+unit, "systemctl", "show", unit, "--property=ActiveState")
-	if err != nil {
-		return "", fmt.Errorf("systemctl show %s failed: %w", unit, err)
-	}
-	s := unitProperties(out)["ActiveState"]
-	if s == "" {
-		return "", fmt.Errorf("hostops: systemd gave no state of %s", unit)
-	}
-	return s, nil
+	return g.kit().activeState(ctx, unit)
 }
 
 // stopped says a unit in this state runs nothing.

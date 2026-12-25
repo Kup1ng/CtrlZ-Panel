@@ -537,7 +537,7 @@ case_step4() {
   prepare
   cp -p /etc/ctrlz/firewall.nft "$lab/held-firewall"
   sed -i "s/\(elements = { $node1, $node2\)\( }\)/\1, $extra_node\2/" /etc/ctrlz/firewall.nft
-  /usr/local/lib/ctrlz/fw-load >> "$case_dir/fw-load.out" 2>&1
+  /usr/local/lib/ctrlz/fw-load main >> "$case_dir/fw-load.out" 2>&1 || fact fw_load failed
   snapshot "$case_dir/before.txt"
   rm -f "$rundir/probe-go"
   ip netns exec al-out python3 "$rundir/held.py" "$gw" "$rundir/probe-go" "$rundir/held.out" &
@@ -557,7 +557,7 @@ case_step4() {
   fired
   finish
   cp -p "$lab/held-firewall" /etc/ctrlz/firewall.nft
-  /usr/local/lib/ctrlz/fw-load >> "$case_dir/fw-load.out" 2>&1
+  /usr/local/lib/ctrlz/fw-load main >> "$case_dir/fw-load.out" 2>&1 || fact fw_load failed
 }
 
 # F2 at `compose run --rm migrate` and F23: the way back makes a view again that a cut migrate-analytics left dropped, and a row

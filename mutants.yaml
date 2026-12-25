@@ -19333,3 +19333,903 @@ mutants:
     must_fail:
       - pkg: ./internal/hostcli
         tests: [TestKeysStatusAsksWhetherValuesOpen]
+  - id: tests-that-cannot-fail-secrets-kept-by-count
+    rule: tests-that-cannot-fail
+    why: "The retention keeps only the newest twelve secrets sets, so one rotation of every key domain deletes the set with the old key lines."
+    edits:
+      - file: internal/hostops/backup/retention.go
+        old: |-
+          if i == 0 || since || first || now.Sub(l.At()) <= KeepSecretsAge {
+        new: |-
+          if i == 0 || i < 12 && (since || first || now.Sub(l.At()) <= KeepSecretsAge) {
+    must_fail:
+      - pkg: ./internal/hostops/backup
+        tests: [TestRetentionKeepsTheSecretsAKeptBaseNeeds]
+  - id: tests-that-cannot-fail-secrets-of-an-old-base-go
+    rule: tests-that-cannot-fail
+    why: "The secrets set that was in force when the oldest kept base was made is deleted by its age."
+    edits:
+      - file: internal/hostops/backup/retention.go
+        old: |-
+          if i == 0 || since || first || now.Sub(l.At()) <= KeepSecretsAge {
+        new: |-
+          if i == 0 || since || now.Sub(l.At()) <= KeepSecretsAge {
+    must_fail:
+      - pkg: ./internal/hostops/backup
+        tests: [TestRetentionKeepsTheSecretsAKeptBaseNeeds]
+  - id: tests-that-cannot-fail-removal-reaches-no-log
+    rule: tests-that-cannot-fail
+    why: "A pair table with fewer nodes than the last one is taken for the same, so the removal of a node never reaches the log."
+    edits:
+      - file: internal/compiler/membership.go
+        old: |-
+          proto.Equal(pt, last) {
+        new: |-
+          proto.Equal(pt, last) || len(pt.Nodes) < len(last.GetNodes()) {
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestEveryMembershipChangeReachesTheLogWithinTheBound]
+  - id: tests-that-cannot-fail-global-pair-stays
+    rule: tests-that-cannot-fail
+    why: "The first pair is named as the global one whatever the settings say, so a switch of the global pair never reaches the nodes."
+    edits:
+      - file: internal/compiler/membership.go
+        old: |-
+          if p.ID == m.Global {
+        new: |-
+          if pt.GlobalPairId == nil {
+    must_fail:
+      - pkg: ./internal/compiler
+        tests: [TestEveryMembershipChangeReachesTheLogWithinTheBound]
+
+  - id: upgrade-run-counts-the-try
+    rule: tests-that-cannot-fail
+    why: "A try of the unit is not counted, so a run that dies at the same call is taken up for ever."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          st.Tries++
+        new: |-
+          st.Tries += 0
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitBoundsTheTries]
+
+  - id: upgrade-run-bounds-the-tries
+    rule: tests-that-cannot-fail
+    why: "The unit never gives a run up."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          case st.Tries > upgradeTries:
+        new: |-
+          case st.Tries > 100*upgradeTries:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitBoundsTheTries]
+
+  - id: upgrade-run-turns-back-with-a-fresh-count
+    rule: tests-that-cannot-fail
+    why: "A run that used its tries forward has none for the way back."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          st.Error, st.Tries = word, 1
+        new: |-
+          st.Error = word
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitBoundsTheTries]
+
+  - id: upgrade-run-counts-the-way-back-from-one
+    rule: tests-that-cannot-fail
+    why: "A step that fails on a late try leaves the way back only what is left of the tries forward."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.st.Tries = 1
+        new: |-
+          r.st.Tries += 0
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitCountsTheWayBackFromItsStart]
+
+  - id: upgrade-run-keeps-the-judgement
+    rule: tests-that-cannot-fail
+    why: "A try after a cut runs a step again that was judged failed, and may keep a release the run had refused."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          case st.failedStep() != "":
+        new: |-
+          case st.failedStep() == "-":
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitDoesNotRepeatAFailedStep]
+
+  - id: upgrade-run-marks-what-a-boot-did
+    rule: tests-that-cannot-fail
+    why: "After a boot the way back moves only the link, under a stack that ctrlz-panel.service started on the new release."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          st.MigrateStarted, st.AnalyticsStarted = true, true
+          	if w := st.Steps[opsrec.StepStack]; w == "" || w == opsrec.StepPending {
+        new: |-
+          if w := st.Steps[opsrec.StepStack]; w == "" || w == opsrec.StepPending {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitAfterABootTakesTheNewStackForStarted]
+
+  - id: upgrade-run-looks-at-the-link
+    rule: tests-that-cannot-fail
+    why: "A run goes on over a link that something else moved."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          if link != st.From && !(link == st.To && (!upgrade || moved)) {
+        new: |-
+          if link == "" {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitClosesARunThatCanNotBeFinished]
+
+  - id: upgrade-run-verifies-a-later-try
+    rule: tests-that-cannot-fail
+    why: "A later try loads images from files that changed since the command verified them."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          if upgrade && !moved && !st.goingBack() && later && env.Tree.VerifyKept(to) != nil {
+        new: |-
+          if upgrade && !moved && !st.goingBack() && later && st.Tries > 100 && env.Tree.VerifyKept(to) != nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitClosesARunThatCanNotBeFinished]
+
+  - id: upgrade-run-waits-for-an-earlier-migration
+    rule: tests-that-cannot-fail
+    why: "A try recreates the data services under the migration a killed try left moving."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          env.Script.Do(ctx, "settle", k.Dir, cut...)
+        new: |-
+          env.Script.Do(ctx, "ready", k.Dir, cut...)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitWaitsForTheContainersOfAnEarlierTry]
+
+  - id: upgrade-run-leaves-no-panel-down
+    rule: tests-that-cannot-fail
+    why: "A run that stops with the apps stopped leaves the panel down until a person comes."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if !r.job || !r.st.StackDown || ctx.Err() != nil {
+        new: |-
+          if !r.job || r.st.StackDown || ctx.Err() != nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitBoundsTheTries]
+
+  - id: upgrade-without-a-unit-opens-no-run
+    rule: tests-that-cannot-fail
+    why: "A host whose systemd takes no unit gets an open run that nothing works on."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if err := env.Unit.Start(uctx, true); err != nil {
+        new: |-
+          if err := env.Unit.Start(uctx, true); err != nil && env.Unit == nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeWithoutAUnitIsRefusedBeforeTheRunOpens]
+
+  - id: upgrade-typed-again-counts-from-zero
+    rule: tests-that-cannot-fail
+    why: "A command typed again keeps the used tries, so the unit gives the run up at once."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.st.Tries = 0
+        new: |-
+          r.st.Tries += 0
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeTypedAgainOverACutRun]
+
+  - id: upgrade-rollback-is-not-refused-for-a-unit
+    rule: tests-that-cannot-fail
+    why: "A rollback on a sick host is given to a unit that did not start, and nothing does it."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          r.inTerminal(err)
+          	return false
+        new: |-
+          r.inTerminal(err)
+          	return true
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRollbackInTheUnit]
+
+  - id: upgrade-unit-starts-again-after-a-kill
+    rule: tests-that-cannot-fail
+    why: "systemd does not start a killed run again."
+    edits:
+      - file: internal/hostops/upgradeunit.go
+        old: |-
+          Restart=on-failure
+        new: |-
+          Restart=no
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRenderUpgradeUnit]
+
+  - id: upgrade-unit-has-no-deadline
+    rule: tests-that-cannot-fail
+    why: "A deadline of the unit cuts a migration that still moves."
+    edits:
+      - file: internal/hostops/upgradeunit.go
+        old: |-
+          Type=exec
+        new: |-
+          Type=exec
+          RuntimeMaxSec=3600
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRenderUpgradeUnit]
+
+  - id: upgrade-status-of-an-open-run-is-not-ok
+    rule: tests-that-cannot-fail
+    why: "A script that asks for the state of an open run reads it as done."
+    edits:
+      - file: internal/hostops/upgradeshow.go
+        old: |-
+          if !st.Ended || (uerr == nil && u.Working()) {
+          		return UpgradeRunOpen
+        new: |-
+          if !st.Ended || (uerr == nil && u.Working()) {
+          		return UpgradeOK
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeStatus]
+
+  - id: upgrade-pause-between-tries-is-work
+    rule: tests-that-cannot-fail
+    why: "The pause between two tries is taken for the end: the showing stops and a backup takes the lock while the apps are stopped."
+    edits:
+      - file: internal/hostops/upgradeunit.go
+        old: |-
+          case "active", "activating", "reloading", "deactivating":
+        new: |-
+          case "active", "reloading", "deactivating":
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestUpgradeUnderway]
+
+  - id: upgrade-settle-waits-before-it-removes
+    rule: tests-that-cannot-fail
+    why: "settle removes the container of a migration that still moves."
+    edits:
+      - file: internal/hostops/upgradescript/host-upgrade.sh
+        old: |-
+          [ -n "$live" ] || break
+        new: |-
+          break
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostUpgradeScriptSettle]
+
+  - id: upgrade-run-cuts-a-migration-on-the-way-back
+    rule: tests-that-cannot-fail
+    why: "A run that goes back waits for the migration it gives up, for ever when it hangs."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          cut = []string{upgradescript.SettleCut}
+        new: |-
+          cut = []string{upgradescript.SettleCut}[:0]
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitGivesUpAHungMigrationOnTheWayBack]
+
+  - id: upgrade-run-waits-on-the-way-forward
+    rule: tests-that-cannot-fail
+    why: "A try that goes forward cuts a migration that still moves."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          var cut []string
+        new: |-
+          cut := []string{upgradescript.SettleCut}
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitGivesUpAHungMigrationOnTheWayBack]
+
+  - id: upgrade-script-cut-does-not-wait
+    rule: tests-that-cannot-fail
+    why: "settle with cut waits like a settle without it."
+    edits:
+      - file: internal/hostops/upgradescript/host-upgrade.sh
+        old: |-
+          if [ "$mode" = cut ]; then
+        new: |-
+          if false; then
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostUpgradeScriptSettle]
+
+  - id: upgrade-rollback-notes-the-boot
+    rule: tests-that-cannot-fail
+    why: "A rollback typed after a power cut judges the run as if the new release had never been started."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          env.noteBoot(prevState, cur.Name)
+        new: |-
+          _ = prevState
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeTypedAfterAPowerCut]
+
+  - id: upgrade-typed-again-notes-the-boot
+    rule: tests-that-cannot-fail
+    why: "The same upgrade typed after a power cut writes the boot over without its marks."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          env.noteBoot(prev, cur.Name)
+        new: |-
+          _ = prev
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeTypedAfterAPowerCut]
+
+  - id: upgrade-abandon-notes-the-boot
+    rule: tests-that-cannot-fail
+    why: "A run closed after a power cut does not say that its migration may have begun."
+    edits:
+      - file: internal/hostops/upgradeabandon.go
+        old: |-
+          env.noteBoot(st, cur)
+        new: |-
+          _ = cur
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeTypedAfterAPowerCut]
+
+  - id: upgrade-floor-is-read-before-the-switch
+    rule: tests-that-cannot-fail
+    why: "A way back judged before a boot moves the link under a floor the older release can not read."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          case err == nil && min > prev.Info.Code:
+        new: |-
+          case err == nil && min < 0:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitReadsTheFloorAgainBeforeTheSwitch]
+
+  - id: upgrade-boot-marks-a-way-back
+    rule: tests-that-cannot-fail
+    why: "A way back cut before the switch does not finish the ClickHouse half that the boot may have left."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |2-
+          		if link == st.To {
+          			st.MigrateStarted, st.AnalyticsStarted = true, true
+        new: |2-
+          		if link == "" {
+          			st.MigrateStarted, st.AnalyticsStarted = true, true
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitReadsTheFloorAgainBeforeTheSwitch]
+
+  - id: upgrade-run-leaves-a-changed-release
+    rule: tests-that-cannot-fail
+    why: "A release that no longer matches its manifest is closed and started, and the run does not go back."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          case st.Unverified == st.To && !st.goingBack():
+        new: |-
+          case st.Unverified == "-":
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitLeavesAReleaseThatNoLongerVerifies]
+
+  - id: upgrade-run-runs-nothing-of-a-changed-release
+    rule: tests-that-cannot-fail
+    why: "The way back runs the migration of files that do not match their manifest."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          trusted := st.Unverified != cur.Name
+        new: |-
+          trusted := true
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitLeavesAReleaseThatNoLongerVerifies]
+
+  - id: upgrade-unit-starts-verified-files-only
+    rule: tests-that-cannot-fail
+    why: "The unit starts, as root, files that do not match their manifest."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.env.Tree.VerifyKept(k) != nil {
+        new: |-
+          r.env.Tree.VerifyKept(k) != nil && cur == "" {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitLeavesAReleaseThatNoLongerVerifies]
+
+  - id: upgrade-unit-sends-the-end
+    rule: tests-that-cannot-fail
+    why: "The unit of an ended run is disabled with the row or a note unsent, so a failed run raises no alert."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          if st.Ended {
+          		return env.finishEnded(ctx, st)
+        new: |-
+          if st.Ended {
+          		env.disableUnit(ctx)
+          		return UpgradeOK
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitSendsWhatTheEndOwes]
+
+  - id: upgrade-rollback-carries-the-stopped-apps
+    rule: tests-that-cannot-fail
+    why: "A rollback that ends before it starts the apps leaves them as the cut upgrade did: stopped."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          StackDown: prevState != nil && prevState.StackDown,
+        new: |-
+          StackDown: false,
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitReadsTheFloorAgainBeforeTheSwitch]
+
+  - id: upgrade-unit-sends-the-end-a-few-times
+    rule: tests-that-cannot-fail
+    why: "The unit comes back for an unsent note until its start limit leaves it failed."
+    edits:
+      - file: internal/hostops/upgradejob.go
+        old: |-
+          st.EndTries < upgradeTries {
+        new: |-
+          st.EndTries < 100*upgradeTries {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitSendsWhatTheEndOwes]
+
+  - id: upgrade-status-waits-for-the-unit
+    rule: tests-that-cannot-fail
+    why: "The status of a run that the unit is finishing says an audit note is waiting, about a healthy run."
+    edits:
+      - file: internal/hostops/upgradeshow.go
+        old: |-
+          if !st.Ended || (uerr == nil && u.Working()) {
+        new: |-
+          if !st.Ended {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeStatusOfARunThatTheUnitIsFinishing]
+
+  - id: upgrade-rollback-keeps-the-open-run-open
+    rule: tests-that-cannot-fail
+    why: "A typed rollback ends the open upgrade on disk before its own run is there, and a command that dies in between leaves no run for the unit."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          r.st.Closed = &closed
+        new: |-
+          r.st.Closed = &closed; prevState.Ended, prevState.State = true, "failed"; _ = env.State.Write(prevState)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRollbackTypedOverAnOpenUpgradeCutAtEachCall]
+
+  - id: upgrade-rollback-carries-what-the-closed-run-owes
+    rule: tests-that-cannot-fail
+    why: "The audit note of the upgrade a rollback closed is given up when it does not go the first time."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          pending := !r.sendClosed(ctx)
+        new: |-
+          pending := false
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRollbackOverAnOpenUpgradeCarriesWhatItOwes]
+
+  - id: upgrade-unreadable-floor-holds-the-way-back
+    rule: tests-that-cannot-fail
+    why: "A way back moves the link over a floor nobody has seen, under a release that may refuse the database."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          case err != nil && (leadMigrate || st.touchedSchema()):
+        new: |-
+          case err != nil && err == nil:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitReadsTheFloorAgainBeforeTheSwitch]
+
+  - id: upgrade-rollback-taken-up-again-verifies-what-it-leaves
+    rule: tests-that-cannot-fail
+    why: "A rollback taken up again runs the migration of files that do not match their manifest, and fails the same way each time."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          st.runsLeftFiles() && env.Tree.VerifyKept(cur) != nil {
+        new: |-
+          st.runsLeftFiles() && env.Tree.VerifyKept(prev) != nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeUnitLeavesAReleaseThatNoLongerVerifies]
+
+  - id: upgrade-unit-start-limit-is-above-the-tries
+    rule: tests-that-cannot-fail
+    why: "systemd refuses a start that the engine still counts, and the unit is left failed and enabled."
+    edits:
+      - file: internal/hostops/upgradeunit.go
+        old: |-
+          upgradeStartBurst = 24
+        new: |-
+          upgradeStartBurst = 12
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRenderUpgradeUnit, TestUpgradeUnitBoundsTheTries]
+
+  - id: upgrade-settle-takes-the-migrate-service
+    rule: tests-that-cannot-fail
+    why: "settle looks past the service container of migrate, and the data services are recreated under its migration."
+    edits:
+      - file: internal/hostops/upgradescript/host-upgrade.sh
+        old: |-
+          [ "$s" = migrate ] || set -- "$@" --filter "$oneoff"
+        new: |-
+          set -- "$@" --filter "$oneoff"
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostUpgradeScriptSettle]
+
+  - id: install-netplan-goes-by-the-interface-name
+    rule: tests-that-cannot-fail
+    why: "the netplan override is written under the interface name also where the definition has another one, and netplan gives the interface a second definition with no address."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          if id := carries[n].id; id != "" && id != n {
+        new: |-
+          if id := carries[n].id; id == n && id != "" {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideGoesUnderTheNameOfTheDefinition]
+
+  - id: install-netplan-leaves-a-cut-host-cut
+    rule: tests-that-cannot-fail
+    why: "the install takes the word of netplan apply for the network and goes on, or ends, with the host off the network and nobody able to come in."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          if len(before) == 0 {
+        new: |-
+          if len(before) >= 0 {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideThatCutsTheHostOffIsTakenAwayAgain]
+
+  - id: install-netplan-believes-the-first-look
+    rule: tests-that-cannot-fail
+    why: "one good read right after netplan apply ends the wait, while networkd is still about to take the address away."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          netplanSteady = 3
+        new: |-
+          netplanSteady = 1
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideThatCutsTheHostOffIsTakenAwayAgain]
+
+  - id: trust-staging-reads-a-manifest-as-a-root
+    rule: tests-that-cannot-fail
+    why: "a signed manifest of a few hundred files is refused as bad_file when it is staged, so a set of OS updates never reaches the nodes."
+    edits:
+      - file: internal/updates/stage.go
+        old: |-
+          env, err := trust.DecodeManifestEnvelope(raw)
+        new: |-
+          env, err := trust.DecodeEnvelope(raw)
+    must_fail:
+      - pkg: ./internal/updates
+        tests: [TestABundleWithAManifestOverTheRootEnvelopeBoundIsStaged]
+
+  - id: trust-resign-reads-a-manifest-as-a-root
+    rule: tests-that-cannot-fail
+    why: "a large active manifest is judged due for signing on every pass."
+    edits:
+      - file: internal/updates/housekeeping.go
+        old: |-
+          env, err := trust.DecodeManifestEnvelope(raw)
+        new: |-
+          env, err := trust.DecodeEnvelope(raw)
+    must_fail:
+      - pkg: ./internal/updates
+        tests: [TestALargeActiveManifestIsNotDueForSigning]
+
+  - id: trust-host-reads-a-manifest-as-a-root
+    rule: tests-that-cannot-fail
+    why: "bundle verify and bundle import print no signer for a correctly signed large bundle."
+    edits:
+      - file: internal/hostops/bundleimport.go
+        old: |-
+          env, err := trust.DecodeManifestEnvelope(raw)
+        new: |-
+          env, err := trust.DecodeEnvelope(raw)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestBundleSignersOfAManifestOverTheRootEnvelopeBound]
+
+  - id: rollback-after-a-failed-one-runs-the-migrate
+    rule: tests-that-cannot-fail
+    why: "the second rollback of an unmigrated upgrade runs the migrate that upgrade never completed."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          r.st.NoLeadMigrate = prevState.NoLeadMigrate
+        new: |-
+          r.st.NoLeadMigrate = false
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestARollbackAfterAFailedRollbackStillRunsNoMigrate]
+
+  - id: rollback-after-a-failed-one-forgets-the-cut-migration
+    rule: tests-that-cannot-fail
+    why: "the statistics views a cut ClickHouse migration dropped are never made again."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          r.st.AnalyticsStarted = prevState.migrateCut()
+        new: |-
+          r.st.AnalyticsStarted = false
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestARollbackAfterAFailedRollbackStillRunsNoMigrate]
+
+  - id: rollback-failed-keeps-the-closed-note
+    rule: tests-that-cannot-fail
+    why: "a failed typed rollback leaves the closed upgrade's note and row mark unsent until another command is typed."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |2-
+          		r.sendClosed(ctx)
+          		return code
+        new: |2-
+          		return code
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestAFailedRollbackSendsWhatTheClosedUpgradeOwesAtItsEnd]
+
+  - id: install-netplan-writes-a-bond-as-an-ethernet
+    rule: tests-that-cannot-fail
+    why: "netplan refuses a definition that changes its type, and install stops on every run of a host with a bond."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          return "bonds"
+        new: |-
+          return "ethernets"
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideStandsInTheSectionOfTheDefinition]
+
+  - id: install-netplan-guesses-the-names
+    rule: tests-that-cannot-fail
+    why: "netplan status fails once and the override goes under the interface names, which can cut the host off."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          return nil, errors.New("`netplan status` failed")
+        new: |-
+          return map[string]netplanDef{}, nil
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideIsNotWrittenWithoutAPlaceForIt]
+
+  - id: install-netplan-writes-over-a-shared-definition
+    rule: tests-that-cannot-fail
+    why: "the address and resolvers of one interface go to every interface a shared definition carries."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          case d.shared:
+        new: |-
+          case d.shared && d.id == "":
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideIsNotWrittenWithoutAPlaceForIt]
+
+  - id: install-netplan-takes-an-address-away
+    rule: tests-that-cannot-fail
+    why: "a wrong static4 line on a DHCP interface takes its live address away and the run passes."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          if reachable4(a) && !slices.Contains(s.Addrs, a.Prefix) {
+        new: |-
+          if reachable4(a) && !slices.Contains(s.Addrs, a.Prefix) && len(s.Addrs) == 0 {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideThatWouldTakeAnAddressAwayIsNotWritten]
+
+  - id: install-netplan-holds-only-the-lines-of-the-uplink
+    rule: tests-that-cannot-fail
+    why: "an uplink4 line with an old gateway turns the look at the uplink off."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          if r.Default && up4 != "" && r.Dev == up4 {
+        new: |-
+          if r.Default && up4 != "" && r.Dev == up4 && r.Via == h.Uplink4.Gateway {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideThatCutsTheHostOffIsTakenAwayAgain]
+
+  - id: install-netplan-holds-on-to-an-address-the-operator-changed
+    rule: tests-that-cannot-fail
+    why: "an address the override gave can not be changed any more by changing its line and running install again."
+    edits:
+      - file: internal/hostops/install.go
+        old: |-
+          ns = released(held, ns, prev)
+        new: |-
+          _ = released
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideChangesAnAddressItGave]
+
+  - id: install-netplan-claims-the-way-back
+    rule: tests-that-cannot-fail
+    why: "the run says the network is as it was before it without having looked."
+    edits:
+      - file: internal/hostops/install.go
+        old: |-
+          if err := stillReached(ctx, host, before, readNet, sleep); err != nil {
+          			return fmt.Sprintf(
+        new: |-
+          if err := error(nil); err != nil {
+          			return fmt.Sprintf(
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideSaysWhenTheWayBackDidNotBringTheNetworkBack]
+
+  - id: upgrade-rollback-typed-again-takes-another-release
+    rule: tests-that-cannot-fail
+    why: "a failed rollback typed again goes to a release kept between the two, one the operator had left."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          ranFrom = prevState.To
+        new: |-
+          _ = prevState.To
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestARollbackTypedAgainGoesWhereTheFailedOneWas]
+
+  - id: upgrade-rollback-typed-again-settles-for-another-release
+    rule: tests-that-cannot-fail
+    why: "the release the failed rollback was going to is gone, and another one is taken in its place."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          if failedBack && prevState.Error != "abandoned" && word != "no_previous" && prev.Name != prevState.To {
+        new: |-
+          if false && failedBack && prevState.Error != "abandoned" && word != "no_previous" && prev.Name != prevState.To {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestARollbackTypedAgainIsRefusedWhenItsReleaseIsGone]
+
+  - id: upgrade-rollback-typed-again-drops-the-closed-upgrade
+    rule: tests-that-cannot-fail
+    why: "the audit note of the upgrade a first rollback closed is lost with the next one."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          Closed:    owed,
+        new: |-
+          Closed:    nil,
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestARollbackTypedAgainCarriesTheClosedUpgrade]
+
+  - id: upgrade-rollback-typed-again-forgets-when-the-release-was-in-use
+    rule: tests-that-cannot-fail
+    why: "the next restore line has no second to give."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          r.st.ToSince = prevState.ToSince
+        new: |-
+          _ = prevState.ToSince
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestARollbackTypedAgainGoesWhereTheFailedOneWas]
+
+  - id: install-netplan-takes-over-an-uplink-it-does-not-manage
+    rule: tests-that-cannot-fail
+    why: "the override alone takes the uplink over with no address and no route."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          case d.id == "" && uplink:
+        new: |-
+          case d.id == "" && uplink && false:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanRefusesEitherUplinkItDoesNotManage]
+
+  - id: install-netplan-changes-the-type-of-a-definition
+    rule: tests-that-cannot-fail
+    why: "a tunnel is written under ethernets, netplan refuses the file, and install stops there on every run."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          return ""
+          }
+
+          // overridden
+        new: |-
+          return "ethernets"
+          }
+
+          // overridden
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideLeavesOutADefinitionItHasNoSectionFor, TestNetplanOverrideIsNotWrittenWithoutAPlaceForIt]
+
+  - id: install-netplan-takes-a-route-away
+    rule: tests-that-cannot-fail
+    why: "a route DHCP gave and no line names goes with the override, and the operator connected over it is cut off."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          if !ok || !ownRoute(r) {
+        new: |-
+          if !ok || !ownRoute(r) || true {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideThatWouldTakeARouteAwayIsNotWritten]
+
+  - id: install-netplan-does-not-look-at-routes
+    rule: tests-that-cannot-fail
+    why: "a named route that does not come back after the apply passes the look."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          if _, static := lines[r.Dev]; static && ownRoute(r) && !ofAnAddress(subnets[r.Dev], r.Prefix) {
+        new: |-
+          if _, static := lines[r.Dev]; static && ownRoute(r) && !ofAnAddress(subnets[r.Dev], r.Prefix) && false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanOverrideThatWouldTakeARouteAwayIsNotWritten]
+
+  - id: install-netplan-holds-on-to-a-route-the-operator-changed
+    rule: tests-that-cannot-fail
+    why: "a route the override gave can not be changed by changing its line and running install again."
+    edits:
+      - file: internal/hostops/netplan.go
+        old: |-
+          return strings.Contains(string(applied), given)
+        new: |-
+          return strings.Contains(string(applied), given) && false
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNetplanReleasesARouteTheOverrideGave]

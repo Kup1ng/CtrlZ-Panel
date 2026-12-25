@@ -63,10 +63,13 @@ const (
 )
 
 // UpgradeErrors are the closed words of UpgradeDetail.Error: what stopped a run.
+// The last three are ends of a run that a unit took up again (10.11.4): its tries ran out, the link names neither of its releases, or the
+// release it came from is not kept.
 func UpgradeErrors() []string {
 	return []string{
 		"min_from", "not_newer", "no_space", "node_not_ready", "no_backup", "no_kek", "bad_bundle", "no_node_bundle", "node_failed", "node_timeout",
 		"too_soon", "image_refused", "host_failed", "stack_failed", "unhealthy", "notes_failed", "not_kept", "failed", "abandoned",
+		"interrupted", "link_moved", "from_not_kept",
 	}
 }
 

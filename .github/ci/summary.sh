@@ -12,11 +12,10 @@ set -eu
 # make the run red; a skip (judged by the plan's rules below), cancelled and not reported stay red. Empty since T-367 closed with
 # all six cells green (run 51522405070, Plan.md D185): a failed cell is a red run.
 distro_open=""
-# The webstack jobs (step 10 of ci-web.sh, T-401) have never been green. Until each was once, a result of failure is said on
-# the run page and in the table and does not make the run red, and they are due on ci/webstack-<label> and by hand alone
-# (web.sh plan reads this line), so that no landing waits hours for jobs that gate nothing. Cancelled and not reported stay
-# red. The commit that empties the line makes them gate, and due on main and ci/full-* as well.
-webstack_open="T-401"
+# The webstack jobs (step 10 of ci-web.sh). While this line names a row, a result of failure is said on the run page and in the
+# table and does not make the run red, and they are due on ci/webstack-<label> and by hand alone (web.sh plan reads this line).
+# Empty since both were green in one run (51702117505, 2026-12-25, T-401): they gate, and are due on main and ci/full-* as well.
+webstack_open=""
 # Whether this run is a lane's: the one kind of run that the plan scripts ever leave a job out of (the rule is told in full at the
 # verdict below; a run started by hand is never a lane, CJ2-r3-s-3).
 lane=0

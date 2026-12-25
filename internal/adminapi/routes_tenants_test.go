@@ -87,6 +87,32 @@ func (r *rig) statusOf(t *testing.T, tenant uuid.UUID) string {
 	return s
 }
 
+// clearMarks empties the outbox, so that what the next request marks is all there is.
+func (r *rig) clearMarks(t *testing.T) {
+	t.Helper()
+	r.env.Exec(t, `DELETE FROM ctrlz.policy_outbox`)
+}
+
+// wantMark fails unless the outbox holds exactly the row that makes the compiler read this account again. The rig runs no
+// compiler, so nothing drains it, and a row of any other tenant fails the count.
+func (r *rig) wantMark(t *testing.T, tenant uuid.UUID, what string) {
+	t.Helper()
+	var all, own int
+	r.env.Scan(t, `SELECT count(*), count(*) FILTER (WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set' AND aggregate_id = $1)
+FROM ctrlz.policy_outbox`, []any{tenant}, &all, &own)
+	if all != 1 || own != 1 {
+		t.Fatalf("%s left %d outbox rows, %d of them the account's endpoint_set, want that one row", what, all, own)
+	}
+}
+
+// wantNoMark fails on any outbox row: a refused request marks nothing.
+func (r *rig) wantNoMark(t *testing.T, what string) {
+	t.Helper()
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`); n != 0 {
+		t.Fatalf("%s left %d outbox rows", what, n)
+	}
+}
+
 // TestSuspendActivateFlow is 5.2: one UPDATE each way, the hold with the suspension unless stop_dns is false, one audit row and one row of
 // tenant_admin_events each, and a second call in the same state is 409 with nothing written.
 func TestSuspendActivateFlow(t *testing.T) {
@@ -98,7 +124,9 @@ func TestSuspendActivateFlow(t *testing.T) {
 		Status    string `json:"status"`
 		AdminHold bool   `json:"admin_hold"`
 	}
+	r.clearMarks(t)
 	b.post(tpath(u.Tenant, ":suspend"), act()).want(200, "").json(&view)
+	r.wantMark(t, u.Tenant, "the suspension")
 	if view.Status != "suspended" || !view.AdminHold {
 		t.Fatalf("suspend answered %+v, want suspended with the hold (stop_dns defaults to true)", view)
 	}
@@ -106,7 +134,9 @@ func TestSuspendActivateFlow(t *testing.T) {
 		t.Fatal("suspend left the wrong rows")
 	}
 	// A second suspension is a state conflict and writes nothing.
+	r.clearMarks(t)
 	b.post(tpath(u.Tenant, ":suspend"), act()).want(409, "tenant_state")
+	r.wantNoMark(t, "a refused suspension")
 	if r.auditCount(t, "tenant.suspend") != 1 || r.eventCount(t, u.Tenant, "tenant.suspend") != 1 {
 		t.Fatal("a refused suspension wrote a row")
 	}
@@ -116,22 +146,28 @@ func TestSuspendActivateFlow(t *testing.T) {
 	}
 
 	b.post(tpath(u.Tenant, ":activate"), act()).want(200, "").json(&view)
+	r.wantMark(t, u.Tenant, "the activation")
 	if view.Status != "active" || view.AdminHold {
 		t.Fatalf("activate answered %+v", view)
 	}
+	r.clearMarks(t)
 	b.post(tpath(u.Tenant, ":activate"), act()).want(409, "tenant_state")
+	r.wantNoMark(t, "a refused activation")
 	if r.auditCount(t, "tenant.activate") != 1 {
 		t.Fatal("activate wrote the wrong number of audit rows")
 	}
 
 	// stop_dns false: the panel is closed and the DNS keeps answering.
 	b.post(tpath(u.Tenant, ":suspend"), map[string]any{"reason": "payment", "stop_dns": false}).want(200, "").json(&view)
+	r.wantMark(t, u.Tenant, "a suspension that keeps the DNS")
 	if view.Status != "suspended" || view.AdminHold {
 		t.Fatalf("a suspension without stop_dns answered %+v", view)
 	}
 	// Unknown tenant, bad reason: 404 and 422, nothing written.
+	r.clearMarks(t)
 	b.post(tpath(uuid.New(), ":suspend"), act()).want(404, "")
 	b.post(tpath(u.Tenant, ":suspend"), map[string]any{"reason": "because"}).want(400, "bad_request") // an enum of the schema: refused before the handler
+	r.wantNoMark(t, "a suspension that was not found or not valid")
 }
 
 // TestActivateRefusedWhileNumbersAreUnsettled is 5.2's phone_unsettled: the seeded tenants carry a number to settle after a restore.
@@ -461,8 +497,10 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 		return b.post(tpath(u.Tenant, ":delete"), map[string]any{"phone": phone, "keep_analytics": true, "reason": "user_request", "note": noteBody})
 	}
 	// A different number: 422 on /phone with the field code mismatch, and nothing moved.
+	r.clearMarks(t)
 	res := del("09120000000")
 	res.want(422, "")
+	r.wantNoMark(t, "a deletion with the wrong number")
 	if !strings.Contains(string(res.Body), "mismatch") || !strings.Contains(string(res.Body), "phone") {
 		t.Fatalf("the wrong number answered %s", res.Body)
 	}
@@ -475,6 +513,8 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 		RequestedBy string `json:"requested_by"`
 	}
 	del(u.Phone).want(202, "").json(&er)
+	// The deletion and the undo mark inside their SQL functions, not in the handler.
+	r.wantMark(t, u.Tenant, "the deletion")
 	if er.TenantID != u.Tenant.String() || er.RequestedBy != "admin" || r.statusOf(t, u.Tenant) != "deleting" {
 		t.Fatalf("delete answered %+v, status %s", er, r.statusOf(t, u.Tenant))
 	}
@@ -485,7 +525,9 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.delete' AND params::text LIKE '%' || $1 || '%'`, u.Phone[1:]); n != 0 {
 		t.Fatal("the number reached the audit log")
 	}
+	r.clearMarks(t)
 	del(u.Phone).want(409, "tenant_state")
+	r.wantNoMark(t, "a second deletion")
 	if r.auditCount(t, "tenant.delete") != 1 {
 		t.Fatal("a second deletion wrote an audit row")
 	}
@@ -531,6 +573,7 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 	// Past its seven days the admin cannot take it back: 409 and the account stays deleting.
 	r.env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '169 hours' WHERE id = $1`, u.Tenant)
 	b.post(tpath(u.Tenant, ":undelete"), act()).want(409, "tenant_state")
+	r.wantNoMark(t, "a late undelete")
 	if r.statusOf(t, u.Tenant) != "deleting" || r.auditCount(t, "tenant.undelete") != 0 {
 		t.Fatal("a late undelete moved the tenant or wrote an audit row")
 	}
@@ -540,6 +583,7 @@ func TestDeleteUndeleteFlow(t *testing.T) {
 		Status string `json:"status"`
 	}
 	b.post(tpath(u.Tenant, ":undelete"), act()).want(200, "").json(&view)
+	r.wantMark(t, u.Tenant, "the undelete")
 	if view.Status != "active" || r.statusOf(t, u.Tenant) != "active" || r.auditCount(t, "tenant.undelete") != 1 || r.eventCount(t, u.Tenant, "tenant.undelete") != 1 {
 		t.Fatalf("undelete answered %+v", view)
 	}

@@ -101,7 +101,7 @@ func printRestoreSummary(e Env, st restore.State) {
 		todo = append(todo, fmt.Sprintf("%d Endpoints came back with a random identity and were not all rotated: run `ctrlz restore rotate-endpoint`", n))
 	}
 	if st.KeyLines > 0 {
-		todo = append(todo, fmt.Sprintf("%d key lines were put back below the newest: finish each domain by AUTH 8.4 (rekey, then take the old line out by hand)", st.KeyLines))
+		todo = append(todo, fmt.Sprintf("%d key lines were put back below the newest: finish each domain with `sudo ctrlz rekey DOMAIN`, which takes the old line out once no row names it (never by hand: `sudo ctrlz keys status` counts the rows that still need it)", st.KeyLines))
 	}
 	if st.Last != "" {
 		// The anchor says the owner doubted the chain after it. The restore line and the new base are signed with the sign.key that was on the server, and a new

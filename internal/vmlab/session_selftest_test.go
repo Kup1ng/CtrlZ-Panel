@@ -149,7 +149,7 @@ vm() {
   local in
   in=$(command cat)
   case "$in $*" in
-    *bootstrap-password*) echo bootstrap-password-of-the-stub ;;
+    *bootstrap-password*) echo 'one-time password: LABSTUBLABSTUBLABSTUBLAB' ;;
     *claim-link*) printf 200 ;;
     *psql*) echo 0 ;;
   esac
@@ -192,7 +192,7 @@ sec_sms
 	}
 	listed := "\n" + strings.Join(secrets, "\n") + "\n"
 	for _, want := range []string{
-		"bootstrap-password-of-the-stub", "one-time-password-of-a-customer", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+		"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "one-time-password-of-a-customer", "LABSTUBLABSTUBLABSTUBLAB",
 		"ridofthel13endpoint", "claimlinktokenvalue", "dohpathtokenvalue", "step-up-token-of-the-stub",
 		"session-cookie-of-jar", "session-cookie-of-tjar", "session-cookie-of-tjar1", "session-cookie-of-tjar-sms",
 	} {

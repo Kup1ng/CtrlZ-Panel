@@ -440,7 +440,7 @@ func (e *Engine) manifestNeedsSigning(root *signv1.Root, k Kind, b *store.Bundle
 	if err != nil {
 		return true
 	}
-	env, err := trust.DecodeEnvelope(raw)
+	env, err := trust.DecodeManifestEnvelope(raw)
 	if err != nil {
 		return true
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,6 +106,55 @@ func TestInitMakesARootNodesAccept(t *testing.T) {
 	}
 	if _, err := manifest.VerifyManifest(signed, root, signv1.Kind_KIND_NODE, now.Unix()); err != nil {
 		t.Errorf("a manifest signed by two of the three keys: %v", err)
+	}
+}
+
+// The manifest of a real bundle is far larger than a root envelope: os_debs names every package of the server that had an update, and
+// the panel's names every file of the release. The first release of the machine lab stopped here with "file over its limit"
+// (vmlab run 51683730640), because the unsigned manifest was read with the bound of a root envelope, 32 KiB.
+func TestSignManifestTakesTheManifestOfARealBundle(t *testing.T) {
+	w := newWorkspace(t)
+	root, err := trust.ReadRootFile(w.rootFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &signv1.Manifest{Kind: signv1.Kind_KIND_PANEL, Version: 1, CreatedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
+	for i := range 6000 {
+		sum := sha256.Sum256([]byte{byte(i), byte(i >> 8)})
+		m.Files = append(m.Files, &signv1.FileEntry{Path: fmt.Sprintf("deploy/some/directory/of/the/release/file-%05d.sql", i), Size: 1, Sha256: sum[:]})
+	}
+	unsigned := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(signv1.Kind_KIND_PANEL)}
+	if unsigned.Payload, err = proto.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	b, err := trust.EncodeEnvelope(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) < 512<<10 {
+		t.Fatalf("the manifest of this test is only %d bytes, so it says nothing about a large one", len(b))
+	}
+	in, out := w.p("large.json"), w.p("large-signed.json")
+	if err := os.WriteFile(in, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--key", w.key(1), "--key", w.key(2), "--out", out, in); r.code != 0 {
+		t.Fatalf("sign-manifest: %+v", r)
+	}
+	signed, err := trust.ReadManifestFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := manifest.VerifyManifest(signed, root, signv1.Kind_KIND_PANEL, now.Unix())
+	if err != nil || len(got.Files) != len(m.Files) {
+		t.Errorf("the signed manifest does not verify with its files: %v", err)
+	}
+	// The bound that is left is the one of the bundle file, whose reader would refuse a larger entry.
+	if err := os.WriteFile(in, bytes.Repeat([]byte(" "), manifest.MaxArchiveManifest+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--key", w.key(1), "--key", w.key(2), "--out", w.p("no.json"), in); r.code != 1 || !strings.Contains(r.err, "over its limit") {
+		t.Errorf("a manifest no bundle file can carry: %+v", r)
 	}
 }
 

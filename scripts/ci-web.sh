@@ -253,10 +253,14 @@ web_image() {
 }
 
 # 10c. Environment of the e2e project: the profile and the example file, a private secrets
-# directory, and an output directory the worker (uid 65532) can write.
+# directory, and an output directory the worker (uid 65532) can write. The ports stay 80 and 443, because every run below asks
+# https://<app>.localhost, but they are published on 127.0.0.1 alone: some hosted runners hold 127.0.0.2:443 with a process of
+# their own (outbound-proxy), and a bind of 0.0.0.0:443 is then refused (run 51678379700).
 stack_env() {
   { grep -hv '^#' deploy/compose/.env.example deploy/compose/profiles/small.env | grep -v '^$' \
-      | grep -v '^CTRLZ_SECRETS_DIR' ; printf 'CTRLZ_SECRETS_DIR=%s\n' "$work/secrets"
+      | grep -v '^CTRLZ_HTTP_PORT\|^CTRLZ_HTTPS_PORT\|^CTRLZ_SECRETS_DIR' ; printf 'CTRLZ_SECRETS_DIR=%s\n' "$work/secrets"
+    echo "CTRLZ_HTTP_PORT=127.0.0.1:80"
+    echo "CTRLZ_HTTPS_PORT=127.0.0.1:443"
     # The worker's pinned resolver (docker-compose.yml): TEST-NET-1, which answers nothing. This stack resolves no outside name.
     echo "CTRLZ_WORKER_DNS1=192.0.2.53"; } > "$work/env"
   # The secrets directory is in the env file as a host path; every compose call and the seed take that file.
@@ -327,10 +331,18 @@ analytics_done() {
   printf 'ci-web: migrate-analytics did not end with status 0 in time\n' >&2
   return 1
 }
+# headers.spec.ts reads the matcher that Next compiled into the build. These jobs build the apps in their images only, so the file is
+# taken out of the container that serves the cases: it is the build under test, and no other one can be read in its place.
+compiled_matcher() {
+  mkdir -p "apps/$1/.next/server"
+  web_compose cp "web-$1:/app/apps/$1/.next/server/functions-config-manifest.json" "apps/$1/.next/server/"
+}
+# The cases that need a server with an environment of its own (a wrong CTRLZ_VERIFY_ORIGIN, no CTRLZ_LAB) start it from the image under
+# test: these jobs have no build outside the images, so `next start` finds none.
 through_caddy() {
   app=$1
   shift
-  (cd "apps/$app" && E2E_CTRLZ_VERSION="$web_version" E2E_BASE_URL="https://$app.localhost" pnpm exec playwright test "$@")
+  (cd "apps/$app" && E2E_CTRLZ_VERSION="$web_version" E2E_STANDALONE_IMAGE="ctrlz/web-$app:e2e" E2E_BASE_URL="https://$app.localhost" pnpm exec playwright test "$@")
 }
 
 # 10d1. No web container line holds a request URI (R21, spec 15.6, merge-r2-5). headers.spec.ts sends a body over the cap with
@@ -544,10 +556,11 @@ stack_github() {
   sub 10d-dirs 10c host_dirs
   sub 10d-up "$built 10d-dirs" stack_up
   for app in panel admin; do
+    sub "10d-matcher-$app" 10d-up compiled_matcher "$app"
     if [ "$stack_part" = flows ]; then
-      sub "10d-headers-$app" 10d-up through_caddy "$app" headers.spec.ts --project=functional
+      sub "10d-headers-$app" "10d-matcher-$app" through_caddy "$app" headers.spec.ts --project=functional
     else
-      sub "10d-functional-$app" 10d-up through_caddy "$app" --project=functional
+      sub "10d-functional-$app" "10d-matcher-$app" through_caddy "$app" --project=functional
     fi
   done
   sub 10d1 10d-up web_log_scan

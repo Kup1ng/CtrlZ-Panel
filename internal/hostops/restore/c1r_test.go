@@ -271,7 +271,7 @@ func TestKeyLinesPutBackFromAnOlderObject(t *testing.T) {
 		t.Errorf("objects were looked in %v, want newest first", opened)
 	}
 	say := r.out.String()
-	if !strings.Contains(say, "user_totp") || !strings.Contains(say, "AUTH 8.4") || strings.Contains(say, keyLineText(1)[2:]) {
+	if !strings.Contains(say, "user_totp") || !strings.Contains(say, "`sudo ctrlz rekey user_totp`") || strings.Contains(say, keyLineText(1)[2:]) {
 		t.Errorf("output: %q", say)
 	}
 	// a repeat finds the number there and puts nothing back

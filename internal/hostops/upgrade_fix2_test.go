@@ -207,6 +207,62 @@ func TestManualRollbackOfAnUnmigratedUpgradeKeepsItsChoiceAfterAKill(t *testing.
 	}
 }
 
+// C51-1-2: a rollback of an unmigrated upgrade that fails before the switch leaves the link where it was, and its state takes the place of
+// the upgrade's. The next rollback reads the upgrade's marks from it: it runs no migrate of the failed release either, and it still
+// finishes a ClickHouse migration that was cut.
+// Mutation: reading the marks only from a previous run of kind upgrade runs "script migrate 26.12.0".
+func TestARollbackAfterAFailedRollbackStillRunsNoMigrate(t *testing.T) {
+	for _, cutAt := range []string{"script data", "script migrate"} {
+		k := killedAt(t, cutAt)
+		for range 2 { // the marks are carried from a failed rollback to the next as often as one fails
+			k.imageHeld = "bbbb2222"
+			if code := Rollback(context.Background(), RollbackConfig{}, k.env); code != UpgradeFailed {
+				t.Fatalf("%s: the failing rollback: exit %d\n%s", cutAt, code, k.out)
+			}
+			if st := k.state0(); !st.Ended || st.State != "failed" || st.Error != "image_refused" || k.link() != "26.12.0" {
+				t.Fatalf("%s: link %s, state %+v", cutAt, k.link(), st)
+			}
+		}
+		k.imageHeld = imageID
+		if code := Rollback(context.Background(), RollbackConfig{}, k.env); code != UpgradeOK {
+			t.Fatalf("%s: exit %d\n%s\n%s", cutAt, code, k.out, strings.Join(k.log, "\n"))
+		}
+		if k.link() != "26.11.0" || k.count("script migrate 26.12.0@") != 0 {
+			t.Errorf("%s: link %s:\n%s", cutAt, k.link(), strings.Join(k.log, "\n"))
+		}
+		want := 0
+		if cutAt == "script migrate" {
+			want = 1
+		}
+		if got := k.count("script migrate-analytics 26.12.0@"); got != want {
+			t.Errorf("%s: the cut ClickHouse migration ran %d times, want %d:\n%s", cutAt, got, want, strings.Join(k.log, "\n"))
+		}
+	}
+}
+
+// C51-1-4: a typed rollback sends what is owed for the upgrade it closed at its start and again at its end, also when it fails. The panel
+// that could not take the note at the start is often up again by then.
+// Mutation: ending a failed rollback command without sending leaves the note until another command is typed.
+func TestAFailedRollbackSendsWhatTheClosedUpgradeOwesAtItsEnd(t *testing.T) {
+	k := killedAt(t, "script data")
+	k.rec.failNote = map[string]bool{"release.upgraded": true}
+	k.failScript = map[string]error{"apps@26.11.0": errors.New("apps failed")}
+	k.afterScript = func(verb, _ string) {
+		if verb == "data" {
+			k.rec.failNote = nil
+		}
+	}
+	if code := Rollback(context.Background(), RollbackConfig{}, k.env); code != UpgradeFailed {
+		t.Fatalf("exit %d\n%s\n%s", code, k.out, strings.Join(k.log, "\n"))
+	}
+	if st := k.state0(); !st.Ended || st.State != "failed" || st.Closed != nil {
+		t.Errorf("state %+v\n%s", st, strings.Join(k.log, "\n"))
+	}
+	if k.count("note release.upgraded") != 2 {
+		t.Errorf("the note must be tried at the start and at the end:\n%s", strings.Join(k.log, "\n"))
+	}
+}
+
 // C3-SEC-R2-1, defence in depth: a migrate that raises the floor above the previous release's code closes the way back before the link moves.
 // Mutation: dropping the re-read after the lead migrate switches the link and the previous release's migrate refuses the database.
 func TestManualRollbackReadsTheFloorAgainAfterTheLeadMigrate(t *testing.T) {

@@ -224,7 +224,7 @@ func (c BundleImportConfig) verifyPass(ctx context.Context, src io.Reader, forIm
 // bundleSigners lists the ids of the root's keys that signed the manifest, by verifying each signature. A signature of a key the root
 // does not list says nothing and is left out.
 func bundleSigners(raw []byte, root *signv1.Root) []string {
-	env, err := trust.DecodeEnvelope(raw)
+	env, err := trust.DecodeManifestEnvelope(raw)
 	if err != nil {
 		return nil
 	}

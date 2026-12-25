@@ -304,7 +304,9 @@ func TestCiWebStackFlowsRunsEveryPart(t *testing.T) {
 		[]string{`^docker image inspect ctrlz/panel:dev$`, `^docker build -f deploy/docker/web-deps\.Dockerfile -t ctrlz/web-deps:ci \.$`},
 		ciWebImages, ciWebOffline, ciWebUp,
 		[]string{
+			` cp web-panel:/app/apps/panel/\.next/server/functions-config-manifest\.json apps/panel/\.next/server/$`,
 			`^panel pnpm exec playwright test headers\.spec\.ts --project=functional$`,
+			` cp web-admin:/app/apps/admin/\.next/server/functions-config-manifest\.json apps/admin/\.next/server/$`,
 			`^admin pnpm exec playwright test headers\.spec\.ts --project=functional$`,
 		},
 		ciWebAfterTheRun,
@@ -326,7 +328,9 @@ func TestCiWebStackFunctionalRunsTheWholeFunctionalProject(t *testing.T) {
 		t.Fatalf("status %d:\n%s", code, out)
 	}
 	ciWebInOrder(t, calls, ciWebParts(ciWebImages, ciWebUp, []string{
+		` cp web-panel:/app/apps/panel/\.next/server/functions-config-manifest\.json apps/panel/\.next/server/$`,
 		`^panel pnpm exec playwright test --project=functional$`,
+		` cp web-admin:/app/apps/admin/\.next/server/functions-config-manifest\.json apps/admin/\.next/server/$`,
 		`^admin pnpm exec playwright test --project=functional$`,
 		` logs --no-color --no-log-prefix web-panel web-admin$`,
 		`e2e-stack\.yml .* down -v --remove-orphans$`,
@@ -421,7 +425,8 @@ func TestCiWebStackGoesOnAfterAFailure(t *testing.T) {
 
 	t.Run("the stack does not come up", func(t *testing.T) {
 		code, out, calls := tree.job(t, "flows", "STUB_FAIL=*e2e-stack.yml*up -d --wait --scale*")
-		listed(t, code, out, "10d-up\n", "10d1: not run, it needs 10d-up\n", "10d-headers-panel: not run, it needs 10d-up\n",
+		listed(t, code, out, "10d-up\n", "10d1: not run, it needs 10d-up\n", "10d-matcher-panel: not run, it needs 10d-up\n",
+			"10d-headers-panel: not run, it needs 10d-matcher-panel\n",
 			"10f-seed: not run, it needs 10d-up\n", "10f1: not run, it needs 10f-seed\n")
 		ciWebInOrder(t, calls, ciWebOffline...)
 		if ciWebCalled(calls, `headers\.spec\.ts|e2e-seed|--no-deps migrate-analytics`) {
@@ -446,7 +451,7 @@ func TestCiWebStackTimeBoundNamesTheSubStep(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("a cut run passed:\n%s", out)
 	}
-	for _, want := range []string{"ci-web: FAILED: the time bound of the job was reached during sub-step 10d-headers-admin\n", " 10d-up 10d-headers-panel \n"} {
+	for _, want := range []string{"ci-web: FAILED: the time bound of the job was reached during sub-step 10d-headers-admin\n", " 10d-up 10d-matcher-panel 10d-headers-panel 10d-matcher-admin \n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output does not hold %q:\n%s", want, out)
 		}

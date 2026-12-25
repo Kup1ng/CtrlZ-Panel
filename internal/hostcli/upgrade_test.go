@@ -33,7 +33,8 @@ func upgradeTestEnv(t *testing.T, euid int) (Env, *bytes.Buffer) {
 // Mutation: calling hostops.Upgrade outside guarded(), or skipping confirm, starts a program (neverRun fails) for these callers.
 func TestUpgradeAndRollbackAreGuardedCommands(t *testing.T) {
 	e, stderr := upgradeTestEnv(t, 1000)
-	for _, args := range [][]string{{"upgrade"}, {"upgrade", "--yes"}, {"upgrade", "a", "b"}, {"upgrade", "f", "--force"}, {"rollback", "now"}, {"upgrade", "--skip-node"}} {
+	for _, args := range [][]string{{"upgrade"}, {"upgrade", "--yes"}, {"upgrade", "a", "b"}, {"upgrade", "f", "--force"}, {"rollback", "now"}, {"upgrade", "--skip-node"},
+		{"upgrade", "--abandon", "f"}, {"upgrade", "--abandon", "--abandon=false"}, {"upgrade", "--status", "f"}, {"upgrade", "--status", "--yes"}, {"upgrade", "--job", "f"}} {
 		stderr.Reset()
 		if got := Run(context.Background(), args, e); got != ExitUsage || !strings.Contains(stderr.String(), upgradeUsage) {
 			t.Errorf("%v: exit %d, %q", args, got, stderr.String())

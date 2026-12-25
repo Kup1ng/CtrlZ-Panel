@@ -90,22 +90,31 @@ func TestComposeAndImages(t *testing.T) {
 // before it, so the script that reads the plan pulls nothing.
 func TestImagePlanNeedsTheAnnouncements(t *testing.T) {
 	c := compose(t)
-	reg := filepath.Join("..", "..", "tools", "release", "sources.yaml")
-	code, out, e := do(t, "images", "--compose", c, "--version", "3", "--sources", reg)
-	if code != 1 || out != "" || !strings.Contains(e, "no announced date") {
-		t.Fatalf("unannounced: %d %q %q", code, out, e)
-	}
-	b, err := os.ReadFile(reg)
+	b, err := os.ReadFile(filepath.Join("..", "..", "tools", "release", "sources.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Announce every image entry in a copy, and the plan prints.
-	text := strings.ReplaceAll(string(b), "    feeds: panel images/\n", "    feeds: panel images/\n    announced: 2026-12-01\n")
-	p := filepath.Join(t.TempDir(), "s.yaml")
-	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
+	// The dates of the real list change with what the owner was told, so both cases are copies of it: one with no date on any
+	// entry, one with a date on every image.
+	var none []string
+	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+		if !strings.HasPrefix(l, "    announced:") {
+			none = append(none, l)
+		}
 	}
-	code, out, e = do(t, "images", "--compose", c, "--version", "3", "--sources", p)
+	plan := func(text string) (int, string, string) {
+		p := filepath.Join(t.TempDir(), "s.yaml")
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return do(t, "images", "--compose", c, "--version", "3", "--sources", p)
+	}
+	text := strings.Join(none, "\n")
+	code, out, e := plan(text)
+	if code != 1 || out != "" || !strings.Contains(e, "no announced date") {
+		t.Fatalf("unannounced: %d %q %q", code, out, e)
+	}
+	code, out, e = plan(strings.ReplaceAll(text, "    feeds: panel images/\n", "    feeds: panel images/\n    announced: 2026-12-01\n"))
 	if code != 0 || !strings.Contains(out, "pull postgres:") {
 		t.Fatalf("announced: %d %q %q", code, out, e)
 	}

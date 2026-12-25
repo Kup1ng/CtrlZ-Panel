@@ -276,7 +276,10 @@ admin_session() {
 cat /etc/ctrlz/bootstrap-password
 EOF
 )
+  # The file is one line for a person, `one-time password: ...` (internal/admincli/output.go).
+  otp=${otp##*: }
   secret_add "$otp"
+  [[ $otp =~ ^[A-Z2-7]{24}$ ]] || { log "the first admin's password file has a shape the lab does not know"; return 1; }
   # No `head` at the end of the pipe: with pipefail a reader that quits early would turn a good password into status 141.
   pw=$(head -c 24 /dev/urandom | base64 -w0 | tr -d '/+=')A9z
   secret_add "$pw"

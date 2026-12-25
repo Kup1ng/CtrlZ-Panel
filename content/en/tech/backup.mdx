@@ -220,6 +220,6 @@ The [Backup page](/backup) is read-only. It shows the window, the newest object 
 | Bases and all WAL | 14 days. |
 | Friday bases, with the WAL they need | 5 weeks. |
 | Analytics backups | The newest 7. |
-| Secrets sets | The newest 12, at most 35 days, but always one. |
+| Secrets sets | 35 days, and longer while a kept base may need one. The newest always stays. |
 
 Nothing inside the retention is deleted to make room. To use a backup, see [Restore](/docs/tech/restore). To change the identities, see [Rotating keys](/docs/tech/key-rotation).

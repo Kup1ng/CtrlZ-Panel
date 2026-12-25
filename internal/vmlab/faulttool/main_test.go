@@ -98,13 +98,19 @@ func TestAuthorityServesOverUDPAndTCP(t *testing.T) {
 	a := testAuthority(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	bound := make(chan string, 1)
+	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- a.serve(ctx, []string{"127.0.0.1"}, "0", func(s string) { bound <- s }) }()
 	var at string
-	select {
-	case at = <-bound:
-	case err := <-done:
-		t.Fatal(err)
+	// Port 0 is free for UDP only: a connection of another process can hold the same number for TCP, and then another one is drawn.
+	for try := 1; at == ""; try++ {
+		go func() { done <- a.serve(ctx, []string{"127.0.0.1"}, "0", func(s string) { bound <- s }) }()
+		select {
+		case at = <-bound:
+		case err := <-done:
+			if try == 10 || !strings.Contains(err.Error(), "address already in use") {
+				t.Fatal(err)
+			}
+		}
 	}
 	for _, network := range []string{"udp", "tcp"} {
 		q := new(dns.Msg)

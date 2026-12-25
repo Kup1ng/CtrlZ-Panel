@@ -3,6 +3,7 @@ package updates_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -733,6 +734,34 @@ func TestActiveDataIsSignedAgainAtHalfItsLifeOnlyWhenItsOwnerAgrees(t *testing.T
 	k.tick()
 	if len(k.db.bundlesOf("geoip")) != 2 {
 		t.Fatal("signed again at once")
+	}
+}
+
+// A manifest over the bound of a root envelope was read as one that needs signing on every pass. Only an imported set can be that
+// large: Publish takes a few files.
+func TestALargeActiveManifestIsNotDueForSigning(t *testing.T) {
+	var calls int
+	k := newKit(t, func(c *updates.Config) {
+		c.Importers = []updates.Importer{&recImporter{kind: signv1.Kind_KIND_GEOIP, result: updates.Activated(77)}}
+		c.Resign = map[updates.Kind]updates.ResignCheck{signv1.Kind_KIND_GEOIP: func(context.Context, updates.Kind, string) error {
+			calls++
+			return errors.New("not now")
+		}}
+	})
+	files := map[string]string{}
+	for i := range 400 {
+		files[fmt.Sprintf("a-long-data-file-name-of-the-set-to-fill-the-manifest-%03d.mmdb", i)] = "x"
+	}
+	k.put(k.archive(signv1.Kind_KIND_GEOIP, 202612041200, files, 4))
+	k.tick()
+	if len(k.db.bundles) != 1 || k.db.bundles[0].Kind != "geoip" {
+		t.Fatalf("rows %+v, want the imported set", k.db.bundles)
+	}
+	k.db.bundles[0].State = "active" // what the importer records, which the stub does not
+	k.clock.Add(24 * time.Hour)
+	k.tick()
+	if calls != 0 {
+		t.Fatalf("a fresh manifest was judged due for signing %d times", calls)
 	}
 }
 

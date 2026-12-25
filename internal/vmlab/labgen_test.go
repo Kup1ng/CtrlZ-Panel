@@ -177,6 +177,15 @@ func writeGoodLab(t *testing.T) (string, []string) {
 		fmt.Fprintf(&up, "%d\tNOERROR\t%s\n", at["panel-upgrade"][0]+int64(i)*2, second)
 	}
 	put(fileUpProbes, up.String())
+	put(fileUpCut, "kill\t0\t0.1.2\t2\tdisabled\t1\n"+
+		"kill-back\t0\t0.1.1\t-\tdisabled\t1\n"+
+		"power\t0\t0.1.2\t2\tdisabled\t1\n"+
+		"power-back\t0\t0.1.1\t-\tdisabled\t1\n")
+	var cut strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&cut, "%d\tNOERROR\tNOERROR\n", at["upgrade-cut"][0]+int64(i)*2)
+	}
+	put(fileUpCutProbes, cut.String())
 	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
 	put(fileAlerts, "node_cannot_resolve\t2\nupdate_failed\t2\nupdate_stale\t1\n")
 

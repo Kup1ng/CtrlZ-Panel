@@ -156,7 +156,7 @@ cmd_build() {
   mkdir -p "$W/keys" "$REL/bundles"
 
   # The root: three root keys, the host's policy and catalog keys, and a catalog_offline key for the data kinds.
-  "$REL/tools/ctrlz" root keygen --out "$W/keys/catalog_offline.key" >/dev/null
+  "$REL/tools/ctrlz" root keygen --out "$W/keys/catalog_offline.key" --i-understand-online >/dev/null
   "$REL/tools/ctrlz" root init --out-dir "$W/root" --policy-pub "$pubs/policy_key_pub" \
     --catalog-pub "$pubs/catalog_key_pub" --catalog-pub "$W/keys/catalog_offline.key.pub" --i-understand-online >/dev/null
   cp "$W/root/root.json" "$REL/root.json"
@@ -166,7 +166,7 @@ cmd_build() {
   # naming a foreign policy key only: `root install` reads a rotation envelope, so a bare root.json would be refused for being
   # the wrong kind of file, which is not the refusal the step is about (P6O15-r1-3).
   "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --key "$r1" --key "$r2" --out "$REL/root-2.json" --i-understand-online >/dev/null
-  "$REL/tools/ctrlz" root keygen --out "$W/keys/foreign.key" >/dev/null
+  "$REL/tools/ctrlz" root keygen --out "$W/keys/foreign.key" --i-understand-online >/dev/null
   "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --key "$r1" --key "$r2" --policy-pub "$W/keys/foreign.key.pub" \
     --out "$REL/root-nohostkey.json" --i-understand-online >/dev/null
 

@@ -413,6 +413,12 @@ export const PAGES: readonly ManifestPage[] = [
     "set": "tech",
     "section": "sms",
     "order": 0
+  },
+  {
+    "id": "upgrade",
+    "set": "tech",
+    "section": "upgrade-and-rollback",
+    "order": 0
   }
 ];
 
@@ -4445,6 +4451,96 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Rehearse a restore",
         "id": "rehearse"
+      }
+    ]
+  },
+  "fa/tech/upgrade": {
+    "title": "ارتقا و بازگشت",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "ارتقا و بازگشت",
+        "id": "upgrade"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before"
+      },
+      {
+        "depth": 2,
+        "text": "اجرای ارتقا",
+        "id": "run"
+      },
+      {
+        "depth": 2,
+        "text": "اجرا به ترمینال شما وابسته نیست",
+        "id": "unit"
+      },
+      {
+        "depth": 2,
+        "text": "اگر اجرا قطع شود",
+        "id": "cut"
+      },
+      {
+        "depth": 2,
+        "text": "برگشت به نسخهٔ قبل",
+        "id": "rollback"
+      },
+      {
+        "depth": 2,
+        "text": "کدهای خروج",
+        "id": "exit-codes"
+      },
+      {
+        "depth": 2,
+        "text": "بستن اجرایی که تمام‌شدنی نیست",
+        "id": "abandon"
+      }
+    ]
+  },
+  "en/tech/upgrade": {
+    "title": "Upgrade and rollback",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Upgrade and rollback",
+        "id": "upgrade"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before"
+      },
+      {
+        "depth": 2,
+        "text": "Run the upgrade",
+        "id": "run"
+      },
+      {
+        "depth": 2,
+        "text": "The run does not need your terminal",
+        "id": "unit"
+      },
+      {
+        "depth": 2,
+        "text": "If the run is cut",
+        "id": "cut"
+      },
+      {
+        "depth": 2,
+        "text": "Roll back",
+        "id": "rollback"
+      },
+      {
+        "depth": 2,
+        "text": "Exit codes",
+        "id": "exit-codes"
+      },
+      {
+        "depth": 2,
+        "text": "Close a run that cannot be finished",
+        "id": "abandon"
       }
     ]
   },

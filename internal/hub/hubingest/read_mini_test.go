@@ -54,6 +54,8 @@ func TestReadersUnderTheLimitsOfMini(t *testing.T) {
 	// A refusal is a failure here, whatever the size of the run: the limits are what is under test.
 	s.full = false
 	s.turns = admission.AnalyticsProcessTurnsMini
+	// The limits under test are the readers'; the loader is no part of the product and must fit beside them.
+	s.lean = true
 	lab := startCHLab(t)
 	now := time.Now().UTC()
 	tenants := readTenants(s)

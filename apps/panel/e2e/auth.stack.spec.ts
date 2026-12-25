@@ -228,6 +228,8 @@ test.describe("login", () => {
       await page.locator('input[name="totp_code"]').pressSequentially(totp(secret));
       await page.waitForURL("**/en/profiles");
 
+      // The page is left first: its own reads meet a 401 once the cookies are gone, and the redirect it then makes aborts the goto below.
+      await page.goto("about:blank");
       await context.clearCookies();
       await ready(page, "/en/login");
       await phoneOf(page).fill(seed.user.phone);

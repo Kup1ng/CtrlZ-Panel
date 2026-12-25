@@ -159,6 +159,17 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the rollback was not run", []mutation{{fileUpPanel, "rollback\t0\t0.1.1\t202612171202\t202612171202\t1\n", ""}}, "the case rollback was not run"},
 		{"both nodes were silent at once", []mutation{{fileUpProbes, "\tNOERROR\tFAIL\n", "\tFAIL\tFAIL\n"}}, "no node answered"},
 
+		// a run that is cut
+		{"a killed run stayed open", []mutation{{fileUpCut, "kill\t0\t", "kill\t31\t"}}, "kill: the exit code is 31"},
+		{"a killed run was not finished", []mutation{{fileUpCut, "kill\t0\t0.1.2", "kill\t0\t0.1.1"}}, "kill: the release is 0.1.1"},
+		{"the run was over before the kill", []mutation{{fileUpCut, "kill\t0\t0.1.2\t2", "kill\t0\t0.1.2\t1"}}, "kill: the unit took the run up 1 times"},
+		{"the panel stayed down after the power cut", []mutation{{fileUpCut, "power\t0\t0.1.2\t2\tdisabled\t1", "power\t0\t0.1.2\t2\tdisabled\t0"}}, "power: the panel does not answer"},
+		{"the unit stayed enabled after its run", []mutation{{fileUpCut, "kill\t0\t0.1.2\t2\tdisabled", "kill\t0\t0.1.2\t2\tenabled"}}, "kill: the unit of the run is enabled"},
+		{"nothing took the run up after the boot", []mutation{{fileUpCut, "power\t0\t0.1.2\t2", "power\t0\t0.1.2\t0"}}, "power: the unit took the run up 0 times"},
+		{"the way back after a cut run was closed", []mutation{{fileUpCut, "power-back\t0\t", "power-back\t8\t"}}, "power-back: the exit code is 8"},
+		{"the power was never cut", []mutation{{fileUpCut, "power\t0\t0.1.2\t2\tdisabled\t1\n", ""}}, "the case power was not run"},
+		{"the pair was silent while the panel was off", []mutation{{fileUpCutProbes, "\tNOERROR\tNOERROR\n", "\tFAIL\tFAIL\n"}}, "no node answered"},
+
 		// L13
 		{"the node limits a rate", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tudp dport 53 limit rate 100/second accept\n"}}, "rate, quota or per-source rule"},
 		{"the node drops by source", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tip saddr 192.0.2.1 drop\n"}}, "rate, quota or per-source rule"},
@@ -251,9 +262,9 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"doctor exited 1", []mutation{{fileDoctorRC, "*", "1\n"}}, "ctrlz doctor exited"},
 		{"a doctor row failed", []mutation{{fileDoctorOut, "ok  check 3", "FAIL check 3"}}, "a row failed"},
 		{"doctor printed almost nothing", []mutation{{fileDoctorOut, "*", "ok\n"}}, "the output has 1 rows"},
-		{"the soak was cut short", []mutation{{fileSteps, "soak\tok\t1800002500\t1800006160", "soak\tok\t1800002500\t1800003700"}}, "the soak lasted"},
+		{"the soak was cut short", []mutation{{fileSteps, "soak\tok\t1800002600\t1800006260", "soak\tok\t1800002600\t1800003800"}}, "the soak lasted"},
 		{"a soak probe failed", []mutation{{fileSoakProbes, "", "1800003000\tdot\tTIMEOUT\t-\n"}}, "1 of "},
-		{"the soak prober went silent", []mutation{{fileSoakProbes, "*", "1800002500\tdot\tNOERROR\t192.0.2.80\n1800006160\tdot\tNOERROR\t192.0.2.80\n"}}, "no probe for"},
+		{"the soak prober went silent", []mutation{{fileSoakProbes, "*", "1800002600\tdot\tNOERROR\t192.0.2.80\n1800006260\tdot\tNOERROR\t192.0.2.80\n"}}, "no probe for"},
 		{"a node died during the soak", []mutation{{fileSoakBeat, "", "1800003000\tnode2\t0\n"}}, "node2 was not alive"},
 		{"the soak heartbeat is missing", []mutation{{fileSoakBeat, "*", ""}}, "heartbeat rows"},
 

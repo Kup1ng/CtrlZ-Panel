@@ -312,3 +312,89 @@ func TestHostUpgradeMigrateSaysWhetherClickHouseWasReached(t *testing.T) {
 		}
 	}
 }
+
+// `settle` waits for the containers of migrate and migrate-analytics that an earlier try left running, removes the one-off ones, and
+// judges nothing (p7-admin-ops 10.11.5). Of migrate the service container counts too while it lives, since the start of the panel runs a
+// release's migrations in it; the one of migrate-analytics restarts on failure and is not waited for. The stub answers that a container is
+// live twice, and names another one among those that have ended. With `cut`, for a run that goes back, it removes both at once and only
+// asks that none is left alive.
+//
+// Mutations: removing a container without waiting for it, a filter that misses the one-off containers or the project, the service
+// container of migrate left out or an ended one of it removed by a wait, or going on after docker did not answer; with `cut`, waiting all
+// the same, or going on beside a container that could not be stopped.
+func TestHostUpgradeScriptSettle(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	bin, work := t.TempDir(), t.TempDir()
+	releases := filepath.Join(work, "releases")
+	rel := filepath.Join(releases, "26.11.0")
+	if err := os.MkdirAll(filepath.Join(rel, "deploy", "compose"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dockerLog, count, envFile := filepath.Join(work, "docker.log"), filepath.Join(work, "count"), filepath.Join(work, "compose.env")
+	if err := os.WriteFile(envFile, []byte("X=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\necho \"$*\" >> '" + filepath.ToSlash(dockerLog) + "'\ncase \"$*\" in\n" +
+		"*\"$STUB_FAIL\"*) exit 1 ;;\n" +
+		"\"ps -q \"*) n=$(cat '" + filepath.ToSlash(count) + "' 2>/dev/null || echo 0); echo $((n + 1)) > '" + filepath.ToSlash(count) + "'; [ \"$n\" -ge \"${STUB_LIVE:-2}\" ] || echo abc ;;\n" +
+		"\"ps -aq \"*) echo def ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.ToSlash(filepath.Join(repoRoot(t), "internal", "hostops", "upgradescript", "host-upgrade.sh"))
+	run := func(fail, live string, mode ...string) (int, string, []string) {
+		_ = os.Remove(dockerLog)
+		_ = os.Remove(count)
+		cmd := exec.Command(sh, append([]string{script, "settle", filepath.ToSlash(rel)}, mode...)...)
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_FAIL="+fail, "STUB_LIVE="+live, "COMPOSE_PROJECT_NAME=",
+			"CTRLZ_COMPOSE_ENV="+filepath.ToSlash(envFile), "CTRLZ_RELEASES="+filepath.ToSlash(releases))
+		b, err := cmd.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		logged, _ := os.ReadFile(dockerLog)
+		return code, string(b), strings.Split(strings.TrimSpace(string(logged)), "\n")
+	}
+	const oneoff = " --filter label=com.docker.compose.oneoff=True"
+	const live = " --filter status=running --filter status=restarting --filter status=paused"
+	const ended = " --filter status=created --filter status=exited --filter status=dead"
+	of := func(s string) string {
+		f := "--filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=" + s
+		if s != "migrate" {
+			f += oneoff
+		}
+		return f
+	}
+	code, out, calls := run("nothing of this", "")
+	want := []string{
+		"ps -q " + of("migrate") + live, "ps -q " + of("migrate") + live, "ps -q " + of("migrate") + live, "ps -aq " + of("migrate") + oneoff, "rm def",
+		"ps -q " + of("migrate-analytics") + live, "ps -aq " + of("migrate-analytics") + oneoff, "rm def",
+	}
+	if code != 0 || !slices.Equal(calls, want) || !strings.Contains(out, "waiting for the migrate ") {
+		t.Errorf("exit %d, %q\n%s", code, out, strings.Join(calls, "\n"))
+	}
+	if code, out, calls := run("ps -q ", ""); code != 1 || len(calls) != 1 {
+		t.Errorf("docker does not answer: exit %d, %q, %v", code, out, calls)
+	}
+	want = nil
+	for _, s := range []string{"migrate", "migrate-analytics"} {
+		want = append(want, "ps -q "+of(s)+live, "ps -aq "+of(s)+oneoff+ended, "rm -f def", "ps -q "+of(s)+live)
+	}
+	if code, out, calls := run("nothing of this", "0", upgradescript.SettleCut); code != 0 || !slices.Equal(calls, want) || strings.Contains(out, "waiting") {
+		t.Errorf("cut: exit %d, %q\n%s", code, out, strings.Join(calls, "\n"))
+	}
+	// A live container of migrate is stopped with the ended ones, and one that stays alive ends the verb with a failure.
+	want = []string{"ps -q " + of("migrate") + live, "ps -aq " + of("migrate") + oneoff + ended, "rm -f abc", "rm -f def", "ps -q " + of("migrate") + live}
+	if code, out, calls := run("nothing of this", "99", upgradescript.SettleCut); code != 1 || !slices.Equal(calls, want) {
+		t.Errorf("cut beside a container that does not stop: exit %d, %q, %v", code, out, calls)
+	}
+	if code, out, calls := run("nothing of this", "0", "now"); code != 2 || calls[0] != "" {
+		t.Errorf("another word: exit %d, %q, %v", code, out, calls)
+	}
+}

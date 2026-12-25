@@ -29,6 +29,9 @@ type readShape struct {
 	streamFor, idleFor       time.Duration
 	purges                   int
 	turns                    int
+	// lean loads the data a day at a time and on one thread. The loader writes as the migrator, who has no limit of its own, so on a
+	// server with little memory its statements can reach the server's total and one of them is stopped (run 51678379700, code 241).
+	lean bool
 }
 
 func readShapeFromEnv() readShape {
@@ -177,6 +180,9 @@ func loadReadData(t *testing.T, lab *chLab, s readShape, tenants []readTenant, n
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
+		if s.lean {
+			ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_threads": 1, "max_insert_threads": 1, "max_block_size": 16384}))
+		}
 		if err := conn.Exec(ctx, q, args...); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
@@ -190,7 +196,7 @@ func loadReadData(t *testing.T, lab *chLab, s readShape, tenants []readTenant, n
 	for i, tn := range tenants {
 		// The heavy account in slices of a day, so that one statement never holds the whole month in memory.
 		slices := 1
-		if i == 0 {
+		if i == 0 || s.lean {
 			slices = s.days
 		}
 		rows := uint64(tn.perDay) * uint64(s.days) / uint64(slices)

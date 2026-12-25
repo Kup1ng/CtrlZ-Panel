@@ -67,7 +67,7 @@ func TestIfaceNamesCannotEndAQuotedString(t *testing.T) {
 
 func TestNetplanOverride(t *testing.T) {
 	h, _ := ParseHostFile(sampleHostFile)
-	got := RenderNetplan(h)
+	got := RenderNetplan(h, nil)
 	for _, want := range []string{
 		"    eth0:\n      dhcp4-overrides:\n        use-dns: false\n        use-ntp: false\n        use-domains: false\n",
 		"      dhcp6-overrides:\n        use-dns: false\n        use-ntp: false\n        use-domains: false\n",
@@ -84,7 +84,7 @@ func TestNetplanOverride(t *testing.T) {
 	if strings.Contains(got, "dhcp4: true") || strings.Count(got, "dhcp4-overrides") != 1 || strings.Count(got, "nameservers") != 1 {
 		t.Errorf("one uplink, one resolver list:\n%s", got)
 	}
-	if RenderNetplan(HostFile{}) != "" {
+	if RenderNetplan(HostFile{}, nil) != "" {
 		t.Fatal("an empty host file makes an override")
 	}
 }
@@ -143,7 +143,7 @@ func TestNetplanOverrideGivesEveryUplinkAllThreeBlocks(t *testing.T) {
 		if len(fails) != 0 {
 			t.Fatalf("%s: %v", name, fails)
 		}
-		got := RenderNetplan(h)
+		got := RenderNetplan(h, nil)
 		want := strings.Count(text, "uplink")
 		if strings.Count(got, three) != want || strings.Count(got, "dhcp6-overrides") != want {
 			t.Errorf("%s: want %d definitions with all three blocks:\n%s", name, want, got)

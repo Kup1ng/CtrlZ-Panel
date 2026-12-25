@@ -162,7 +162,14 @@ func runBackupRun(ctx context.Context, e Env, args []string) int {
 	if be, _ := e.backupEnv(name); be.NeverInitialised() {
 		return backupNotSetUp(ctx, e, be, name, timer)
 	}
-	return guarded(ctx, e, name, true, func() int { return body(ctx, e) })
+	return guarded(ctx, e, name, true, func() int {
+		if timer && upgradeUnderway(ctx, e) {
+			// The stack may be stopped between two tries of the run, and the run makes its own backups (10.11.7).
+			fmt.Fprintf(e.Stdout, "ctrlz-host %s: skipped: an upgrade or rollback run is on its way\n", name)
+			return ExitOK
+		}
+		return body(ctx, e)
+	})
 }
 
 // backupNotSetUp is a base, ClickHouse or nightly run on a panel where `backup init` never ran. It records the status row and nothing
