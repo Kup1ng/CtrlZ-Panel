@@ -35,6 +35,10 @@ const (
 	NTSCertFile = "nts.crt"
 	NTSKeyFile  = "nts.key"
 
+	// ntsFileMode is the mode of every file of the directory (p6-ops 9.4), which `ctrlz doctor` checks: the hub's to write, chrony's to read
+	// through the directory's group, and nobody else's. The certificate is no secret, but one mode for the directory is one thing to check.
+	ntsFileMode os.FileMode = 0o640
+
 	// ntsOwedFile marks an alert that is owed: it is written before the leaf and removed once the alert is in the database,
 	// so a database that fails at that moment, or a hub that restarts, still gets the operator told to restart chrony.
 	ntsOwedFile = ".nts-restart-owed"
@@ -84,6 +88,7 @@ func (n *NTS) ensure(ctx context.Context) (bool, error) {
 	}
 	now := n.Now()
 	if n.usable(dns, ips, now) {
+		n.tighten()
 		return false, n.settle(ctx)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -109,10 +114,10 @@ func (n *NTS) ensure(ctx context.Context) (bool, error) {
 	owed := filepath.Join(n.Dir, ntsOwedFile)
 	_, statErr := os.Stat(owed)
 	hadDebt := statErr == nil
-	if err := os.WriteFile(owed, nil, 0o600); err != nil {
+	if err := os.WriteFile(owed, nil, ntsFileMode); err != nil {
 		return false, err
 	}
-	keptGroup, err := writeAtomic(n.chown(), filepath.Join(n.Dir, NTSKeyFile), keyPEM, 0o640)
+	keptGroup, err := writeAtomic(n.chown(), filepath.Join(n.Dir, NTSKeyFile), keyPEM, ntsFileMode)
 	if err != nil {
 		if !hadDebt {
 			_ = os.Remove(owed)
@@ -124,12 +129,26 @@ func (n *NTS) ensure(ctx context.Context) (bool, error) {
 		// is down for every node. No path, no key, no group id in the text.
 		n.Log.Warn("the renewed NTS key could not keep the group of the old one; the NTS directory must be setgid with the group chrony reads by, mode 2750 (deploy/chrony/panel.conf), or chrony may not read the key after its restart")
 	}
-	if _, err := writeAtomic(n.chown(), filepath.Join(n.Dir, NTSCertFile), chain, 0o644); err != nil {
+	if _, err := writeAtomic(n.chown(), filepath.Join(n.Dir, NTSCertFile), chain, ntsFileMode); err != nil {
 		// The key is new and the certificate old: usable() sees the mismatch, the next pass writes both again, and the debt
 		// stays until that pass pays it.
 		return false, err
 	}
 	return true, n.settle(ctx)
+}
+
+// tighten gives a leaf that stays its mode. A hub before 2026-12-25 wrote the certificate 0644, and a leaf lives for years, so without this
+// such a host would fail its doctor until the renewal. The alert's marks compare modification times, which a chmod leaves alone.
+func (n *NTS) tighten() {
+	for _, name := range []string{NTSCertFile, NTSKeyFile} {
+		p := filepath.Join(n.Dir, name)
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() == ntsFileMode {
+			continue
+		}
+		if err := os.Chmod(p, ntsFileMode); err != nil && n.Log != nil {
+			n.Log.Warn("the mode of a file of the NTS leaf could not be set to 0640")
+		}
+	}
 }
 
 // settle pays an owed alert and clears the debt. A failure leaves the debt for the next pass; the leaf itself is already

@@ -46,17 +46,23 @@ const (
 	labDenylist   = check.FloorDenylist + 10
 )
 
+// labWireID is the first wire id of the fixture's services. A panel is installed with the seeded catalogue in its history, and an
+// id never names a second slug (S1, 8.1): with 1, 2 and 3 the panel held the fixture's base on every install, raised
+// catalog_change_held and built no version. The ids here are far above the seed's and below the admin's (check.FirstAdminID).
+const labWireID = 900_001
+
 func catalogFixture(ctx context.Context, args []string, out io.Writer, now time.Time) error {
 	fs0 := flags("catalog fixture")
 	class := fs0.String("class", "", "")
 	dst := fs0.String("out", "", "")
 	baseDir := fs0.String("base", "", "")
-	const usage = "usage: catalog fixture --class filters|services|geoip --out NEWDIR [--base DIR (services only)]"
+	seedDir := fs0.String("seed", "", "")
+	const usage = "usage: catalog fixture --class filters|services|geoip --out NEWDIR [--base DIR | --seed DIR (services only)]"
 	if err := fs0.Parse(args); err != nil || *dst == "" || fs0.NArg() != 0 {
 		return errors.New(usage)
 	}
 	c, ok := classOf(*class)
-	if !ok || (c != source.ClassServices && *baseDir != "") {
+	if !ok || (c != source.ClassServices && (*baseDir != "" || *seedDir != "")) || (*baseDir != "" && *seedDir != "") {
 		return errors.New(usage)
 	}
 	reg, err := source.Lab()
@@ -74,7 +80,13 @@ func catalogFixture(ctx context.Context, args []string, out io.Writer, now time.
 		if *baseDir != "" {
 			f.Base = os.DirFS(*baseDir)
 		} else {
-			f.Base = labBase(now)
+			files := labBaseFiles(now)
+			if *seedDir != "" {
+				if err := keepSeededNoRedirect(files, os.DirFS(*seedDir)); err != nil {
+					return err
+				}
+			}
+			f.Base = memFS(files)
 		}
 	}
 	rep, err := f.Run(ctx)
@@ -276,10 +288,34 @@ func labGeoIP(i int) []byte {
 	return buf.Bytes()
 }
 
-// labBase is the base of the fixture services bundle (8.1): three services, the lists the floors of S11 ask for, and the files the three own
-// cuts of the registry read. It passes base.Judge with the floors on, which `filters` waits for (6.1).
-func labBase(now time.Time) fs.FS { return memFS(labBaseFiles(now)) }
+// keepSeededNoRedirect adds the never-proxied rows of the seeded catalogue (seed is migrations/seed) to the fixture's list. A panel
+// is installed with those rows in force, and a version that keeps under 95% of the rows in force is not released (S11): without
+// them the lab panel built no version at all. They are the only names of a fixture that are not documentation names, they are
+// in the panel's own migrations already, and they come in only with --seed.
+func keepSeededNoRedirect(files base.Files, seed fs.FS) error {
+	b, err := fs.ReadFile(seed, "catalog_no_redirect_domain.json")
+	if err != nil {
+		return fmt.Errorf("catalog fixture: the seed: %w", err)
+	}
+	var doc struct {
+		Rows [][]string `json:"rows"` // pattern, scope
+	}
+	if err := json.Unmarshal(b, &doc); err != nil || len(doc.Rows) == 0 {
+		return errors.New("catalog fixture: the seed holds no never-proxied rows")
+	}
+	list := files[base.FileNoRedirect]
+	for _, r := range doc.Rows {
+		if len(r) != 2 {
+			return errors.New("catalog fixture: a seed row is not a pattern and a scope")
+		}
+		list = fmt.Appendf(list, "%s %s\n", r[1], r[0])
+	}
+	files[base.FileNoRedirect] = list
+	return nil
+}
 
+// labBaseFiles is the base of the fixture services bundle (8.1): three services, the lists the floors of S11 ask for, and the files the
+// three own cuts of the registry read. It passes base.Judge with the floors on, which `filters` waits for (6.1).
 func labBaseFiles(now time.Time) base.Files {
 	day := now.UTC().Format("2006-01-02")
 	dom := func(pattern string, kind check.DomainKind) base.Domain {
@@ -292,9 +328,9 @@ func labBaseFiles(now time.Time) base.Files {
 	}
 	// name_fa needs a Persian letter (8.3).
 	services := []base.Service{
-		svc("lab-video", 1, "video", "Lab Video", "ویدیو آزمایشگاه", false, "lab-video.example.com"),
-		svc("lab-chat", 2, "social", "Lab Chat", "گفتگو آزمایشگاه", false, "lab-chat.example.com"),
-		svc("lab-shop-ir", 3, "shop", "Lab Shop", "فروشگاه آزمایشگاه", true, "lab-shop.example.net"),
+		svc("lab-video", labWireID, "video", "Lab Video", "ویدیو آزمایشگاه", false, "lab-video.example.com"),
+		svc("lab-chat", labWireID+1, "social", "Lab Chat", "گفتگو آزمایشگاه", false, "lab-chat.example.com"),
+		svc("lab-shop-ir", labWireID+2, "shop", "Lab Shop", "فروشگاه آزمایشگاه", true, "lab-shop.example.net"),
 	}
 	sj, _ := json.MarshalIndent(services, "", " ")
 

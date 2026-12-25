@@ -694,9 +694,11 @@ func (r *upgradeRun) stepHost(ctx context.Context) error {
 	if apply == nil {
 		apply = ApplyHost
 	}
+	starters := env.enabledStarters(ctx)
 	if err := apply(ctx, ApplyHostInput{HostDir: filepath.Join(k.Dir, "host"), Paths: env.Paths, Run: env.Run, Panel: true}); err != nil {
 		return &stepError{word: "host_failed", err: err}
 	}
+	env.startInactive(ctx, starters)
 	// The new release's own script, not Compose.Do: that one runs /opt/ctrlz/current, which is still the old release here, and its
 	// gen-secrets knows only the secret names of the old release. A release that adds a secret file would then start with the file missing
 	// and be rolled back (C3-R2-1). The link has not moved, so the script is named by path; it reads the files of its own release.

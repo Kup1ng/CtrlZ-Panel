@@ -76,6 +76,12 @@ jq_secret() {
 out_put() { mkdir -p "$(dirname "$OUT/$1")"; cat >"$OUT/$1"; }
 out_append() { mkdir -p "$(dirname "$OUT/$1")"; cat >>"$OUT/$1"; }
 
+# out_redact: standard input without the lines that hold a secret value of the run, and with the password of a URL cut out.
+# For text the lab did not write itself, such as a container's log. With no list of secrets to read, nothing passes.
+out_redact() {
+  sed -E 's#(://[^/@:[:space:]]*):[^/@[:space:]]*@#\1:***@#g' | { grep -vF -f "$WORK/secrets.list" || true; }
+}
+
 # lab_roles: the machines of this run. The judge of a scenario registers the same node list, so only these two exist.
 lab_roles() {
   case $SC_NODES in
@@ -183,6 +189,8 @@ run_step() { # NAME crit|soft FUNCTION
     st=fail
     log "step $name FAILED with status $rc (steps/$name.log)"
     [ "$crit" = crit ] && ABORT=1
+    # steps.sh says what a failed step leaves behind for its reader.
+    if declare -F step_failed >/dev/null; then (step_failed "$name") >>"$OUT/steps/$name.log" 2>&1 || true; fi
   fi
   e=$(now)
   printf '%s\t%s\t%s\t%s\n' "$name" "$st" "$s" "$e" >>"$OUT/steps.tsv"

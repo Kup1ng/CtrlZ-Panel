@@ -2,6 +2,7 @@ package vmlab
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +88,11 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the start canary never reached the log", []mutation{{fileDrops, "192.0.2.1", "192.0.2.2"}}, "canary-start never reached the log"},
 		{"the end canary is missing", []mutation{{fileDrops, "2001:db8::1", "2001:db8::2"}}, "canary-end never reached the log"},
 		{"the root hints are empty", []mutation{{fileRootHints, "*", "; empty\n"}}, "the root hints hold 0"},
+		{"the panel asked a TLD server", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.10", "192.0.2.53", "UDP", 53)}}, "the panel sent a packet outside"},
+		{"a node sent to a TLD server on another port", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.11", "192.0.2.53", "TCP", 443)}}, "the node1 sent a packet outside"},
+		{"a node sent to an address next to a TLD server's", []mutation{{fileDrops, "", dropLine(mid, "10.77.0.11", "192.0.2.54", "UDP", 53)}}, "the node1 sent a packet outside"},
+		{"a glue line is a network", []mutation{{fileGlue, "", "203.0.113.0/24\n"}}, "not one unicast address"},
+		{"the glue list was not written", []mutation{{fileGlue, "*", ""}}, "outside/glue.tsv"},
 		{"an allow row for the panel", []mutation{{fileAllow, "", "panel\ttcp\t443\t203.0.113.9\n"}}, "only a node may have one"},
 		{"an allow row for any address", []mutation{{fileAllow, "", "node1\ttcp\t443\t0.0.0.0\n"}}, "not one unicast address"},
 		{"an allow row with a port range", []mutation{{fileAllow, "", "node1\ttcp\t1-65535\t203.0.113.9\n"}}, "not one port"},
@@ -175,7 +181,10 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the node drops by source", []mutation{{fileL13Ruleset, "notrack\n", "notrack\n\t\tip saddr 192.0.2.1 drop\n"}}, "rate, quota or per-source rule"},
 		{"the ruleset is not the node's", []mutation{{fileL13Ruleset, "ctrlz_agent", "other"}}, "no table of the agent"},
 		{"a source was never identified", []mutation{{fileL13Sources, "11.77.0.25\t11.77.0.25", "11.77.0.25\t-"}}, "11.77.0.25 was not identified"},
-		{"a UDP query was lost", []mutation{{fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTIMEOUT\t0\t-"}}, "neither an answer nor TC=1"},
+		// Run a of the good load holds 1800 ordinary queries: one lost passes, two do not.
+		{"two UDP queries were lost", []mutation{{fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTIMEOUT\t0\t-"}, {fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTIMEOUT\t0\t-"}}, "neither an answer nor TC=1"},
+		{"a UDP query was lost while the node dropped datagrams", []mutation{{fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTIMEOUT\t0\t-"}, {fileL13UDP, "a\tafter\t7", "a\tafter\t9"}}, "InErrors 7 to 9"},
+		{"the node's UDP counters were not read", []mutation{{fileL13UDP, "*", ""}}, "no UDP error counters"},
 		{"a TCP retry got nothing", []mutation{{fileL13, "a\tordinary\t11.77.0.20\tTC\t0\tNXDOMAIN", "a\tordinary\t11.77.0.20\tTC\t0\tFAIL"}}, "the TCP retry after TC=1 got no answer"},
 		{"a query L13 exempts was truncated", []mutation{{fileL13, "a\tns1\t11.77.0.20\tNOERROR\t1", "a\tns1\t11.77.0.20\tTC\t0"}}, "not answered over UDP"},
 		{"a direct TCP query was refused", []mutation{{fileL13, "b\tdirect\t11.77.0.30\t-\t0\tNXDOMAIN", "b\tdirect\t11.77.0.30\t-\t0\tFAIL"}}, "a direct TCP query got no answer"},
@@ -350,7 +359,7 @@ func TestEgressTableAllowsExactlyWhatItNames(t *testing.T) {
 		if len(p) != 0 {
 			t.Fatal(p)
 		}
-		return len(judgeNoEgress(recs, rl, allow, roots, 0, 100)) == 0
+		return len(judgeNoEgress(recs, rl, allow, roots, []netip.Addr{netip.MustParseAddr("192.0.2.53")}, 0, 100)) == 0
 	}
 	for _, tc := range []struct {
 		src, dst, proto string
@@ -365,6 +374,10 @@ func TestEgressTableAllowsExactlyWhatItNames(t *testing.T) {
 		{"10.77.0.10", "198.51.100.1", "UDP", 53, false}, // the panel has no root-hint allowance
 		{"10.77.0.20", "198.51.100.1", "UDP", 53, false}, // nor has the client
 		{"10.77.0.11", "198.51.100.1", "ICMP", 0, false},
+		{"10.77.0.11", "192.0.2.53", "UDP", 53, true},  // glue of the root zone: a node's own recursion
+		{"10.77.0.10", "192.0.2.53", "UDP", 53, false}, // never the panel
+		{"10.77.0.20", "192.0.2.53", "TCP", 53, false}, // never the client
+		{"10.77.0.11", "192.0.2.54", "UDP", 53, false}, // and no other address
 	} {
 		if got := ok(tc.src, tc.dst, tc.proto, tc.port); got != tc.want {
 			t.Errorf("%s -> %s %s/%d: allowed=%v, want %v", tc.src, tc.dst, tc.proto, tc.port, got, tc.want)
@@ -391,6 +404,35 @@ func TestParseSSReadsEveryShapeOfALocalAddress(t *testing.T) {
 	}
 }
 
+// Thousands of packets of one kind are a count and ten lines, so that the one packet of another kind is still to be read.
+func TestEgressFindingsOfOneKindAreCounted(t *testing.T) {
+	roles := map[netip.Addr]string{netip.MustParseAddr("10.77.0.11"): "node1", netip.MustParseAddr("10.77.0.10"): rolePanel}
+	text := &strings.Builder{}
+	for i := 0; i < 500; i++ {
+		text.WriteString(dropLine(10, "10.77.0.11", "203.0.113.9", "UDP", 53))
+	}
+	text.WriteString(dropLine(10, "10.77.0.10", "203.0.113.9", "TCP", 443))
+	text.WriteString(dropLine(10, "10.77.0.11", "203.0.113.9", "TCP", 80))
+	recs, p := parseDrops(text.String())
+	if len(p) != 0 {
+		t.Fatal(p)
+	}
+	var hints []netip.Addr
+	for i := 1; i <= 13; i++ {
+		hints = append(hints, netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))
+	}
+	got := judgeNoEgress(recs, roles, nil, hints, nil, 0, 100)
+	all := strings.Join(got, "\n")
+	if len(got) != egressShown+3 {
+		t.Fatalf("%d findings, want %d lines of the flood, its count and the two others:\n%s", len(got), egressShown, all)
+	}
+	for _, want := range []string{"the node1, udp/53: 500 packets", "the panel sent a packet outside", "tcp/80"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the findings lack %q:\n%s", want, all)
+		}
+	}
+}
+
 // The backup timers run from the install on and the upgrade step types `ctrlz backup init` on a panel that has no off-site
 // machine. So backup_no_recipient is true only until that step, and what is open when the soak ends is backup_no_offsite alone.
 // Mutations caught: leave it out (every complete run fails); allow backup_no_recipient again (a `backup init` whose recipients
@@ -402,6 +444,32 @@ func TestOfTheBackupAlertsOfALabOnlyTheMissingOffsiteIsExpected(t *testing.T) {
 	for _, k := range []string{"backup_no_recipient", "backup_status_stale", "backup_wal_late", "backup_base_late", "backup_verify_failed", "upgrade_failed"} {
 		if p := judgeAlerts([][]string{{k, "1"}}); len(p) != 1 {
 			t.Errorf("%s: %d findings, want 1: %v", k, len(p), p)
+		}
+	}
+}
+
+// The lab registry has no New Domains, so one filter is unavailable on every lab panel that released a version.
+// Mutations caught: leave the kind out (every complete run fails); allow any count of it.
+func TestOfTheUnavailableFiltersOfALabOnlyOneIsExpected(t *testing.T) {
+	if p := judgeAlerts([][]string{{"catalog_filter_unavailable", "1"}}); len(p) != 0 {
+		t.Errorf("New Domains is unavailable in a lab, and the judge says %v", p)
+	}
+	for _, r := range [][]string{{"catalog_filter_unavailable", "2"}, {"catalog_change_held", "1"}, {"catalog_build_failed", "1"}} {
+		if p := judgeAlerts([][]string{r}); len(p) != 1 {
+			t.Errorf("%v: %d findings, want 1: %v", r, len(p), p)
+		}
+	}
+}
+
+// The lab's first set of the domain replaces the placeholder's zone CA, once. An NTS alert is not expected: the install
+// restarts chrony on the hub's leaf. Mutations caught: leave the kind out; allow any count of it; allow nts_leaf_written.
+func TestOfTheZoneCAAlertsOfALabOnlyTheFirstDomainIsExpected(t *testing.T) {
+	if p := judgeAlerts([][]string{{"zone_ca_reissued", "1"}}); len(p) != 0 {
+		t.Errorf("the lab set its domain once, and the judge says %v", p)
+	}
+	for _, r := range [][]string{{"zone_ca_reissued", "2"}, {"nts_leaf_written", "1"}} {
+		if p := judgeAlerts([][]string{r}); len(p) != 1 {
+			t.Errorf("%v: %d findings, want 1: %v", r, len(p), p)
 		}
 	}
 }

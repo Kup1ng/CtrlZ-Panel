@@ -156,6 +156,82 @@ func TestRestoreDatabasesStartOnARealBase(t *testing.T) {
 	}
 }
 
+// TestPostgresStartsOverTheLockFilesOfAKilledContainer kills a database that runs under the shipped entrypoint and starts the same container again, with a
+// lock file that names a PID which is alive in the new life (GitHub run 51702224912: after a power cut Postgres never came back).
+//
+// Why each case collides: the entrypoint's shell is PID 1 and starts Postgres (PID P), then the shell that restarts the watchdog (P+1), which starts the
+// watchdog (P+2, or a little more when the image's own script forks first, so it is looked up). Both live as long as the container and belong to the server
+// user, and Postgres accepts a PID that is alive only when it is its own or its parent's. A real cut can leave such a number: the first life runs more
+// commands before Postgres (it hands new directories to the server user), so P is larger there than in every later life.
+//
+// Mutation it catches: entrypoint.sh without the removal of both files. Postgres ends with "lock file already exists", and so does the container.
+func TestPostgresStartsOverTheLockFilesOfAKilledContainer(t *testing.T) {
+	if os.Getenv("CTRLZ_CI") != "1" {
+		t.Skip("starts a real container as root under a fixed name: runs where CTRLZ_CI=1, on a throwaway machine")
+	}
+	if os.Geteuid() != 0 {
+		rerunAsRoot(t) // the server's directories belong to its own user, and only root removes them again
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := deploy.Image("POSTGRES_IMAGE")
+	if err := deploy.EnsureImage(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	const name = "ctrlz-startpg-killed"
+	startComposePostgres(ctx, t, root, t.TempDir(), name, image)
+
+	docker := func(args ...string) string {
+		t.Helper()
+		out, err := deploy.Docker(ctx, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("docker %s: %v: %s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	inside := func(script string, args ...string) string {
+		t.Helper()
+		return docker(append([]string{"exec", "-u", "postgres", name, "sh", "-c", script, "sh"}, args...)...)
+	}
+	killAndStart := func() {
+		t.Helper()
+		docker("kill", "--signal", "KILL", name)
+		docker("wait", name)
+		docker("start", name)
+		waitForServer(ctx, t, name, time.Minute)
+	}
+	// The second life is the first whose numbers the next one repeats (see above).
+	killAndStart()
+
+	for _, owner := range []string{"/ctrlz-postgres/entrypoint.sh", "/ctrlz-postgres/watchdog.sh"} {
+		server, err := strconv.Atoi(inside(`head -n 1 "$PGDATA/postmaster.pid"`))
+		if err != nil || server < 2 {
+			t.Fatalf("the PID of the server: %d, %v", server, err)
+		}
+		held := 0
+		for pid := server + 1; pid <= server+10 && held == 0; pid++ {
+			if cmd := inside(`tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || :`, strconv.Itoa(pid)); strings.HasPrefix(cmd, "sh "+owner) {
+				held = pid
+			}
+		}
+		if held == 0 {
+			t.Fatalf("no process of %s stands behind the server (PID %d): the case would collide with nothing", owner, server)
+		}
+		t.Logf("the server is PID %d, and %s has PID %d", server, owner, held)
+		// The server is stopped first: it reads its file once a minute and shuts itself down, files and all, when the PID is not its own.
+		inside(`kill -STOP "$1"
+			for f in "$PGDATA/postmaster.pid" /var/run/postgresql/.s.PGSQL.5432.lock; do
+				sed -i "1s/.*/$2/" "$f" && [ "$(head -n 1 "$f")" = "$2" ] || exit 1
+			done`, strconv.Itoa(server), strconv.Itoa(held))
+		killAndStart()
+	}
+}
+
 // rerunAsRoot runs this test again in a child under sudo (the runner's user has it with no password) and shows what the child printed. A child that
 // reports no pass is a failure, so a child that ran nothing cannot stand for one.
 func rerunAsRoot(t *testing.T) {
@@ -261,75 +337,8 @@ func removeRig(t *testing.T, diag *startDiag, backupScript, rehearsalScript stri
 // that a restore has to replay the archive to have it. The base and the archived WAL are sealed into a repository as the host tool lays it out.
 func backUpARealDatabase(ctx context.Context, t *testing.T, root, work, repo, image string, rc *seal.Recipients) (Plan, []catalog.Line) {
 	t.Helper()
-	compose := filepath.Join(root, "deploy", "compose")
-	secrets, queue := filepath.Join(work, "secrets"), filepath.Join(work, "walarchive")
-	staging, pgdata := filepath.Join(work, "staging"), filepath.Join(work, "pgdata")
-	for _, d := range []string{secrets, queue, staging, pgdata} {
-		if err := os.Mkdir(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, role := range []string{"superuser", "migrator", "tenant", "hub", "compiler", "worker", "keytool", "domain_apply", "admin"} {
-		var b [24]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			t.Fatal(err)
-		}
-		if err := writeFile0644(filepath.Join(secrets, "pg_"+role+"_password"), []byte(hex.EncodeToString(b[:]))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	env, err := os.ReadFile(filepath.Join(compose, "profiles", "standard.env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := map[string]string{}
-	for _, line := range strings.Split(string(env), "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(k, "#") {
-			profile[k] = v
-		}
-	}
-	conns, err := strconv.Atoi(profile["PG_MAX_CONNECTIONS"])
-	if err != nil {
-		t.Fatalf("PG_MAX_CONNECTIONS of the standard profile: %v", err)
-	}
-	// Above PostgreSQL's default of 100 whatever the profile says: the recovery server runs the default.
-	conns = max(conns, 150)
-
 	const name = "ctrlz-startpg-primary"
-	_ = deploy.Docker(ctx, "rm", "-f", "-v", name).Run()
-	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := deploy.Docker(context.Background(), "logs", "--tail", "40", name).CombinedOutput()
-			t.Logf("docker logs %s:\n%s", name, out)
-		}
-		_ = deploy.Docker(context.Background(), "rm", "-f", "-v", name).Run()
-	})
-	flags := []string{
-		"-d", "--name", name, "--network", "none", "--security-opt", "no-new-privileges",
-		"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "FOWNER", "--cap-add", "DAC_OVERRIDE",
-		"-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_DB=postgres", "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pg_superuser_password", "-e", "CTRLZ_DB_NAME=ctrlz",
-		"-v", secrets + ":/run/secrets:ro", "-v", queue + ":/walarchive", "-v", staging + ":/backup-staging", "-v", pgdata + ":/var/lib/postgresql",
-		"-v", filepath.Join(root, "migrations", "postgres", "bootstrap") + ":/ctrlz-bootstrap:ro",
-		"-v", filepath.Join(compose, "postgres", "initdb") + ":/docker-entrypoint-initdb.d:ro",
-		"-v", filepath.Join(compose, "postgres", "postgresql.conf") + ":/etc/postgresql/postgresql.conf:ro",
-		"-v", filepath.Join(compose, "postgres", "pg_hba.conf") + ":/etc/postgresql/pg_hba.conf:ro",
-		"-v", filepath.Join(compose, "postgres", "entrypoint.sh") + ":/ctrlz-postgres/entrypoint.sh:ro",
-		"-v", filepath.Join(compose, "postgres", "watchdog.sh") + ":/ctrlz-postgres/watchdog.sh:ro",
-		"-v", filepath.Join(compose, "postgres", "archive.sh") + ":/ctrlz-postgres/archive.sh:ro",
-	}
-	for _, k := range slices.Sorted(maps.Keys(profile)) {
-		if strings.HasPrefix(k, "CTRLZ_PG_CONN_") {
-			flags = append(flags, "-e", k+"="+profile[k])
-		}
-	}
-	flags = append(flags, "--entrypoint", "sh")
-	if out, err := deploy.DockerRun(ctx, image, flags, "/ctrlz-postgres/entrypoint.sh", "postgres", "-c", "config_file=/etc/postgresql/postgresql.conf",
-		"-c", "max_connections="+strconv.Itoa(conns)).CombinedOutput(); err != nil {
-		t.Fatalf("starting the database to back up: %v: %s", err, out)
-	}
+	queue, staging := startComposePostgres(ctx, t, root, work, name, image)
 
 	inside := func(cmd ...string) string {
 		t.Helper()
@@ -343,19 +352,6 @@ func backUpARealDatabase(ctx context.Context, t *testing.T, root, work, repo, im
 		t.Helper()
 		return inside("psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", db, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c", sql)
 	}
-	// The image's first-start server answers the socket too, with listen_addresses empty, and is shut down before the real one starts.
-	for deadline := time.Now().Add(3 * time.Minute); ; {
-		out, err := deploy.Docker(ctx, "exec", "-u", "postgres", name, "psql", "-h", "/var/run/postgresql", "-X", "-At", "-c", "SHOW listen_addresses").Output()
-		if err == nil && strings.TrimSpace(string(out)) != "" {
-			break
-		}
-		running, _ := deploy.Docker(ctx, "inspect", "--format", "{{.State.Running}}", name).Output()
-		if time.Now().After(deadline) || strings.TrimSpace(string(running)) != "true" {
-			t.Fatal("the database to back up did not start")
-		}
-		time.Sleep(time.Second)
-	}
-
 	psql("ctrlz", "CREATE TABLE restore_probe (id int PRIMARY KEY, note text NOT NULL)")
 	psql("ctrlz", "INSERT INTO restore_probe VALUES (1, 'before the base')")
 	// archive.sh drops every file until the host has made .on.
@@ -421,6 +417,99 @@ func backUpARealDatabase(ctx context.Context, t *testing.T, root, work, repo, im
 	base := catalog.Line{N: int64(len(lines) + 1), Kind: catalog.KindBase, Name: "base-20260101T000000Z-1.zst.age", Timeline: 1}
 	sealInto(t, repo, &base, plain, rc)
 	return Plan{Timeline: 1, Base: base}, append(lines, base)
+}
+
+// startComposePostgres starts PostgreSQL the way the Compose service `postgres` does, on directories under work, waits until it answers, and gives the
+// directories of its WAL queue and of the base backups. The container is removed at the end of the test.
+func startComposePostgres(ctx context.Context, t *testing.T, root, work, name, image string) (queue, staging string) {
+	t.Helper()
+	compose := filepath.Join(root, "deploy", "compose")
+	secrets, pgdata := filepath.Join(work, "secrets"), filepath.Join(work, "pgdata")
+	queue, staging = filepath.Join(work, "walarchive"), filepath.Join(work, "staging")
+	for _, d := range []string{secrets, queue, staging, pgdata} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, role := range []string{"superuser", "migrator", "tenant", "hub", "compiler", "worker", "keytool", "domain_apply", "admin"} {
+		var b [24]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFile0644(filepath.Join(secrets, "pg_"+role+"_password"), []byte(hex.EncodeToString(b[:]))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, err := os.ReadFile(filepath.Join(compose, "profiles", "standard.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := map[string]string{}
+	for _, line := range strings.Split(string(env), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(k, "#") {
+			profile[k] = v
+		}
+	}
+	conns, err := strconv.Atoi(profile["PG_MAX_CONNECTIONS"])
+	if err != nil {
+		t.Fatalf("PG_MAX_CONNECTIONS of the standard profile: %v", err)
+	}
+	// Above PostgreSQL's default of 100 whatever the profile says: the recovery server runs the default.
+	conns = max(conns, 150)
+
+	_ = deploy.Docker(ctx, "rm", "-f", "-v", name).Run()
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := deploy.Docker(context.Background(), "logs", "--tail", "40", name).CombinedOutput()
+			t.Logf("docker logs %s:\n%s", name, out)
+		}
+		_ = deploy.Docker(context.Background(), "rm", "-f", "-v", name).Run()
+	})
+	flags := []string{
+		"-d", "--name", name, "--network", "none", "--security-opt", "no-new-privileges",
+		"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "FOWNER", "--cap-add", "DAC_OVERRIDE",
+		"-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_DB=postgres", "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pg_superuser_password", "-e", "CTRLZ_DB_NAME=ctrlz",
+		"-v", secrets + ":/run/secrets:ro", "-v", queue + ":/walarchive", "-v", staging + ":/backup-staging", "-v", pgdata + ":/var/lib/postgresql",
+		"-v", filepath.Join(root, "migrations", "postgres", "bootstrap") + ":/ctrlz-bootstrap:ro",
+		"-v", filepath.Join(compose, "postgres", "initdb") + ":/docker-entrypoint-initdb.d:ro",
+		"-v", filepath.Join(compose, "postgres", "postgresql.conf") + ":/etc/postgresql/postgresql.conf:ro",
+		"-v", filepath.Join(compose, "postgres", "pg_hba.conf") + ":/etc/postgresql/pg_hba.conf:ro",
+		"-v", filepath.Join(compose, "postgres", "entrypoint.sh") + ":/ctrlz-postgres/entrypoint.sh:ro",
+		"-v", filepath.Join(compose, "postgres", "watchdog.sh") + ":/ctrlz-postgres/watchdog.sh:ro",
+		"-v", filepath.Join(compose, "postgres", "archive.sh") + ":/ctrlz-postgres/archive.sh:ro",
+	}
+	for _, k := range slices.Sorted(maps.Keys(profile)) {
+		if strings.HasPrefix(k, "CTRLZ_PG_CONN_") {
+			flags = append(flags, "-e", k+"="+profile[k])
+		}
+	}
+	flags = append(flags, "--entrypoint", "sh")
+	if out, err := deploy.DockerRun(ctx, image, flags, "/ctrlz-postgres/entrypoint.sh", "postgres", "-c", "config_file=/etc/postgresql/postgresql.conf",
+		"-c", "max_connections="+strconv.Itoa(conns)).CombinedOutput(); err != nil {
+		t.Fatalf("starting %s: %v: %s", name, err, out)
+	}
+	waitForServer(ctx, t, name, 3*time.Minute)
+	return queue, staging
+}
+
+// waitForServer waits until the real server of a container answers. The image's first-start server answers the socket too, with listen_addresses empty,
+// and is shut down before the real one starts. A container that has ended is a failure at once.
+func waitForServer(ctx context.Context, t *testing.T, name string, limit time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(limit); ; {
+		out, err := deploy.Docker(ctx, "exec", "-u", "postgres", name, "psql", "-h", "/var/run/postgresql", "-X", "-At", "-c", "SHOW listen_addresses").Output()
+		if err == nil && strings.TrimSpace(string(out)) != "" {
+			return
+		}
+		running, _ := deploy.Docker(ctx, "inspect", "--format", "{{.State.Running}}", name).Output()
+		if time.Now().After(deadline) || strings.TrimSpace(string(running)) != "true" {
+			t.Fatalf("the database %s did not start", name)
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // sealInto seals the file src into the object that the line l names in the repository, and writes the object's measures into l.

@@ -244,6 +244,8 @@ func (k *installKit) env(t *testing.T, facts hostcheck.InstallFacts) (InstallEnv
 		SecretsPublic: func(string) (ed25519.PublicKey, ed25519.PublicKey, error) { return k.policyPub, k.catPub, nil },
 		Paths:         scratchPaths(t),
 		Chown:         func(string, int, int) error { return nil },
+		// No test waits in real time: step 5 waits for the NTS leaf no hub of a test writes.
+		Sleep: func(time.Duration) {},
 	}, out, comp
 }
 

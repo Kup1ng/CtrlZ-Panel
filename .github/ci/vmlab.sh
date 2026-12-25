@@ -41,8 +41,8 @@ vmlab_scenario() {
     *) word=base ;;
   esac
   case "$word" in
-    base | faults | failover | failback | secrecy) printf '%s\n' "$word" ;;
-    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy)" ;;
+    base | faults | failover | failback | secrecy | adopt | upgrade) printf '%s\n' "$word" ;;
+    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, upgrade)" ;;
   esac
 }
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
@@ -81,7 +81,7 @@ vmlab_tools() {
 
 # The commit of the public Node repository that the lab is built against: its packaging and its binaries go into the lab release. No
 # credential is used, and what was fetched is compared with the pin.
-NODE_REF=f71b1bf10990676f8a39a42f0e48592d9ba1f56c
+NODE_REF=31c74e246e4cc14ac0ae7d086a18aecf7c01b7b2
 
 vmlab_inputs() {
   cd "$here"

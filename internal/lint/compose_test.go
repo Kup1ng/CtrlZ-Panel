@@ -40,6 +40,7 @@ type compose struct {
 		} `yaml:"logging"`
 		Command    []string `yaml:"command"`
 		Entrypoint []string `yaml:"entrypoint"`
+		Profiles   []string `yaml:"profiles"`
 		// StopGracePeriod is how long Docker waits after SIGTERM before SIGKILL (round 15, admin-r15-2).
 		StopGracePeriod string `yaml:"stop_grace_period"`
 		Healthcheck     struct {
@@ -104,7 +105,7 @@ func loadCompose(t *testing.T) compose {
 
 func TestComposeServices(t *testing.T) {
 	c := loadCompose(t)
-	want := []string{"caddy", "caddy-init", "api", "admin", "worker", "hub", "web-panel", "web-admin", "postgres", "clickhouse", "valkey-api", "valkey-admin", "migrate", "migrate-analytics", "rekey", "domain-apply"}
+	want := []string{"caddy", "caddy-init", "api", "admin", "admin-cli", "worker", "hub", "web-panel", "web-admin", "postgres", "clickhouse", "valkey-api", "valkey-admin", "migrate", "migrate-analytics", "rekey", "domain-apply"}
 	var got []string
 	for n := range c.Services {
 		got = append(got, n)
@@ -203,7 +204,7 @@ func TestComposeSecretsAreFiles(t *testing.T) {
 	// The rekey container has its own role, ctrlz_keytool (db-r4-3), so a
 	// leaked worker password cannot reach the second factor.
 	owner := map[string][]string{
-		"pg_tenant_password": {"api"}, "pg_admin_password": {"admin"}, "pg_hub_password": {"hub"},
+		"pg_tenant_password": {"api"}, "pg_admin_password": {"admin", "admin-cli"}, "pg_hub_password": {"hub"},
 		"pg_worker_password": {"worker"}, "pg_keytool_password": {"rekey"}, "pg_domain_apply_password": {"domain-apply"}, "pg_compiler_password": {"worker"}, "pg_migrator_password": {"migrate"},
 		// The five ClickHouse users, one secret and one holder each (P5 3.4); clickhouse, which writes their
 		// hashes, holds all five and is excused below like postgres. spool_key_prev is the hub's alone.
@@ -415,9 +416,11 @@ func TestComposeProfiles(t *testing.T) {
 	// sum was 128 or 256 MiB short). The multiplier is read from the Compose file, not typed here, so a service
 	// added tomorrow that takes a variable is counted by itself; a MEM_ variable no service takes is a stale
 	// line of the profile and fails.
+	// A service behind a profile is not one of what `up` runs (admin-cli takes MEM_ADMIN and runs for one command,
+	// T-567): TestEveryProfileFitsItsBudget holds its moment.
 	takers := map[string]int{}
 	for _, svc := range loadCompose(t).Services {
-		if m := regexp.MustCompile(`\$\{(MEM_[A-Z0-9_]+):-`).FindStringSubmatch(svc.MemLimit); m != nil {
+		if m := regexp.MustCompile(`\$\{(MEM_[A-Z0-9_]+):-`).FindStringSubmatch(svc.MemLimit); m != nil && len(svc.Profiles) == 0 {
 			takers[m[1]]++
 		}
 	}

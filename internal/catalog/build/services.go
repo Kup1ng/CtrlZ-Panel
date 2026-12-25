@@ -66,7 +66,8 @@ type ServicesReport struct {
 	// Left are the rules of the export that item 2 dropped.
 	Left DropMap `json:"left"`
 	// OwnDrops are base or admin domains left out of the effective list: the denylist, a public suffix (a newer list can make a
-	// base or admin domain one, and the report says so), and the rank of 9.1 item 3.
+	// base or admin domain one, and the report says so), and the rank of 9.1 item 3. "empty" names a dropped service the build
+	// still emits with no domain at all, so a block or redirect of it matches nothing.
 	OwnDrops DropMap `json:"own_drops"`
 	// MissingLists are geosite lists a service names that the export lacks.
 	MissingLists []string `json:"missing_lists,omitempty"`
@@ -262,6 +263,14 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 	for _, s := range states {
 		out.Services = append(out.Services, finish(s, in))
 		out.Imported[s.cs.Slug] = s.final
+	}
+	// It fails no check: a release refused for it would stay refused, since no later base brings its domains back.
+	for _, k := range in.Kept {
+		for _, sv := range out.Services {
+			if sv.Slug == k.Slug && len(sv.Domains) == 0 {
+				rep.OwnDrops.add("empty", sv.Slug, check.MaxSamples)
+			}
+		}
 	}
 	rep.Changed = changed(states, in.Previous)
 	sort.Slice(rep.Held, func(i, j int) bool {

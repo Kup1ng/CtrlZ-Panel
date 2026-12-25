@@ -96,7 +96,7 @@ func AdoptJob(ctx context.Context, env AdoptWindowEnv) error {
 		{7, adoptStep7Limit, j.startData},
 		{8, adoptStep8Limit(j.prepared.MigrateSeconds), j.migrate},
 		{9, adoptStep9Limit, j.startApps},
-		{10, adoptStep10Limit, j.checkStack},
+		{10, adoptStep10Limit, j.checkStackAndTime},
 		{11, adoptStep11Limit, j.commit},
 	} {
 		if err := j.step(ctx, s.n, s.limit, s.do); err != nil {

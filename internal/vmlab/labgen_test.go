@@ -61,6 +61,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	}
 	put(fileRootHints, hints.String())
 	put(fileAllow, "node1\ttcp\t853\t203.0.113.53\n")
+	put(fileGlue, "192.0.2.53\n2001:db8:77::53\n")
 	drop := func(ts int64, src, dst, proto string, dpt int) string {
 		return fmt.Sprintf("%d.250000 lab kernel: VMLAB-OUT IN=br-vmlab OUT= MAC=aa:bb SRC=%s DST=%s LEN=60 TOS=0x00 TTL=63 ID=1 PROTO=%s SPT=40000 DPT=%d LEN=40\n", ts, src, dst, proto, dpt)
 	}
@@ -88,6 +89,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	put(fileIPv6, "fresh\tpanel\t0\t200\nfresh\t9443\t28\t000\nneighbours\texpired\t0\t0\nafter-expiry\tpanel\t0\t200\nafter-expiry\t9443\t28\t000\n")
 	put(fileEnrolIP, "before\tfirst\t0\nbefore\town\t28\nbefore\tclient\t28\nafter\town\t0\nafter\tfirst\t28\nafter\tclient\t28\n")
 	put(fileL13, goodL13Rows())
+	put(fileL13UDP, goodL13UDP)
 	put(fileL13Spoof, "a\t5000\t33\tsent=165000 failed=0\nb\t5000\t33\tsent=165000 failed=0\n"+
 		"syn\t1000\t60\tsent=60000 failed=0\ndoq\t100\t60\tsent=6000 failed=0\ndoh3\t100\t60\tsent=6000 failed=0\n")
 	identified := ""

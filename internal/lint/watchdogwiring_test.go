@@ -36,6 +36,7 @@ var watchdogOperatorOnly = map[string]string{
 type watchdogCompose struct {
 	Services map[string]struct {
 		Entrypoint  []string          `yaml:"entrypoint"`
+		Command     []string          `yaml:"command"`
 		Volumes     []string          `yaml:"volumes"`
 		Environment map[string]string `yaml:"environment"`
 		Healthcheck struct {
@@ -132,6 +133,8 @@ func watchdogWiringProblems(composeYAML, entrypoint, script, hba, conf string, l
 			problem("the postgres healthcheck does not run `sh " + p + " --healthy`, so a watchdog that does not run is invisible")
 		}
 	}
+
+	out = append(out, staleLockProblems(entrypoint, conf, pg.Command, pg.Environment)...)
 
 	// The SQL the script runs is mounted where the script looks, and exists.
 	sqlDefault := ""
@@ -269,6 +272,58 @@ func watchdogWiringProblems(composeYAML, entrypoint, script, hba, conf string, l
 	}
 	if !peer {
 		problem("pg_hba.conf does not let the postgres OS user in as the superuser by peer authentication over the socket: the first local line that can match it must say peer")
+	}
+	return out
+}
+
+// staleLockProblems judges the removal of the lock files an earlier life of the container left. With Postgres a child of the
+// entrypoint's shell, the PID in such a file is alive again at the next start (the watchdog has it), Postgres refuses to start, and
+// Docker restarts it into the same numbers (GitHub run 51702224912, the power cut of the panel). The removal is right in one place only: in
+// the shell that is PID 1, as the server user, before that shell has started anything that stays, and for the server's own command.
+// The order of the script's lines is judged here; internal/hostops/restore TestPostgresStartsOverTheLockFilesOfAKilledContainer runs it.
+func staleLockProblems(entrypoint, conf string, command []string, env map[string]string) []string {
+	var code strings.Builder // the script without its comment lines, which quote the same words
+	for _, l := range strings.Split(entrypoint, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			code.WriteString(l + "\n")
+		}
+	}
+	var out []string
+	problem := func(msg string) { out = append(out, "stale lock files: "+msg) }
+
+	src, at := code.String(), 0
+	for _, step := range []struct{ line, what string }{
+		{"exec gosu postgres sh \"$0\" \"$@\"\n", "the change to the server user"},
+		{"if [ \"$$\" = 1 ]; then\n", "the PID 1 guard"},
+		{"case \"${1:-} ${2:-}\" in\n\"postgres -c\") rm -f \"$PGDATA/postmaster.pid\" /var/run/postgresql/.s.PGSQL.5432.lock || : ;;\nesac\nfi\n", "the removal of both files, for the server's command alone, inside that guard"},
+		{"docker-entrypoint.sh \"$@\" &\n", "the start of Postgres"},
+	} {
+		i := strings.Index(src[at:], step.line)
+		if i < 0 {
+			problem("entrypoint.sh lacks " + step.what + " at its place (server user, PID 1 guard, removal, start of Postgres)")
+			return out
+		}
+		if strings.Contains(src[at:at+i], "&\n") {
+			problem("entrypoint.sh starts something in the background before " + step.what + ": that process could be the live owner of a PID in a lock file")
+		}
+		at += i + len(step.line)
+	}
+	if strings.Count(src, "postmaster.pid") != 1 {
+		problem("entrypoint.sh names postmaster.pid outside the guarded removal")
+	}
+
+	// The removal is for a command that starts with these two words, so another spelling of the same command turns it off.
+	if len(command) < 2 || command[0] != "postgres" || command[1] != "-c" {
+		problem("the command of the service does not start with postgres -c, the only one entrypoint.sh removes the lock files for")
+	}
+
+	// The name of the socket's lock holds the port, which nothing here changes from 5432.
+	port := regexp.MustCompile(`(?m)^\s*port\s*=`).MatchString(conf) || env["PGPORT"] != ""
+	for _, a := range command {
+		port = port || strings.HasPrefix(a, "port=") || a == "-p"
+	}
+	if port {
+		problem("the port of the server is set, and entrypoint.sh removes the lock of the socket of port 5432")
 	}
 	return out
 }

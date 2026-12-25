@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 
@@ -88,12 +89,32 @@ func keptServices(s *snapshot, b *base.Base, over overrideSet) kept {
 		}
 		k.rows[sv.Slug] = sv
 	}
-	for _, slug := range slices.Sorted(maps.Keys(k.rows)) {
-		sv := k.rows[slug]
+	// eligible are the stored domains a kept service could take: what a listed service holds, the admin removed or comes back by
+	// another way is out.
+	eligible := map[string][]store.CatalogServiceDomain{}
+	for slug, sv := range k.rows {
 		removed := map[string]bool{}
 		for _, p := range over.build.DomainRemove[slug] {
 			removed[p] = true
 		}
+		for _, d := range s.domains[slug] {
+			// An admin's domain comes back through the override rows, so it is not copied as a base one. An Iranian service has no
+			// import domain (its lists give no import rows).
+			if d.Origin == string(check.OriginAdmin) || owned[d.Pattern] || removed[d.Pattern] ||
+				(sv.Iranian && d.Origin == string(check.OriginImport)) {
+				continue
+			}
+			eligible[slug] = append(eligible[slug], d)
+		}
+	}
+	// Two services that both left the base may hold one pattern (the seed does), and only one may keep it, or S3 fails every
+	// build from here on. The service with the fewest domains takes first: by slug alone bbc-iplayer took both domains of
+	// bbc-news, which then matched nothing.
+	order := slices.SortedFunc(maps.Keys(k.rows), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(eligible[a]), len(eligible[b])), cmp.Compare(a, b))
+	})
+	for _, slug := range order {
+		sv := k.rows[slug]
 		cs := check.Service{
 			Slug: sv.Slug, WireID: uint32(sv.WireID), Category: sv.Category, NameEN: sv.NameEN, NameFA: sv.NameFA, NameFAReviewed: sv.NameFAReviewed,
 			Origin: check.OriginBase, Iranian: sv.Iranian,
@@ -104,23 +125,21 @@ func keptServices(s *snapshot, b *base.Base, over overrideSet) kept {
 		for _, a := range s.aliases[slug] {
 			if !aliases[a] {
 				cs.Aliases = append(cs.Aliases, a)
+				aliases[a] = true
 			}
 		}
-		for _, d := range s.domains[slug] {
-			// An admin's domain comes back through the override rows, so it is not copied as a base one.
-			if d.Origin == string(check.OriginAdmin) || owned[d.Pattern] || removed[d.Pattern] {
+		for _, d := range eligible[slug] {
+			if owned[d.Pattern] {
 				continue
 			}
 			// An import domain keeps its origin: as a base domain it would take the import rows related to it off the never-proxied list (9.1 item 3),
-			// and skip the drops an import domain gets. An Iranian service has none (its lists give no import rows).
+			// and skip the drops an import domain gets.
 			origin := check.OriginBase
 			if d.Origin == string(check.OriginImport) {
-				if cs.Iranian {
-					continue
-				}
 				origin = check.OriginImport
 			}
 			cs.Domains = append(cs.Domains, check.Domain{Pattern: d.Pattern, Kind: check.DomainKind(d.Kind), Origin: origin, State: check.StateUnknown})
+			owned[d.Pattern] = true
 		}
 		k.services = append(k.services, cs)
 	}

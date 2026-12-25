@@ -185,7 +185,7 @@
     },
     "xray_down": {
       "title": "Xray is down on node {node}",
-      "text": "The proxy cannot carry traffic through the exits of this node until Xray runs again. The node restarts it by itself; open the node page if the alert stays."
+      "text": "Xray ended several times in a row on this node, or does not start. The node starts it again by itself. Some locations may still serve: the health of each location says which. Open the node page if the alert stays."
     },
     "block_key_missing": {
       "title": "Block page key missing on node {node}",

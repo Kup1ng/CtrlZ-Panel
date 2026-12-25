@@ -207,6 +207,11 @@ func (b *adoptBack) restoreHost(ctx context.Context) error {
 	if err := b.oldFirewall(ctx, m); err != nil {
 		return err
 	}
+	// The mark says that chrony started on the leaf of the release's hub, which the restart below ends. `current` still names that
+	// release here.
+	if err := os.Remove(ntsMark(filepath.Join(b.env.Paths.Opt, "current"))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		b.env.say("adopt back: the mark of chrony's start was not removed: %v", err)
+	}
 	// chrony reads files the takeover wrote; whether they differ now does not say whether chrony read the other ones.
 	if err := b.systemctl(ctx, "restart", adoptChronyUnit); err != nil {
 		// Time to the nodes waits for a person; the panel does not.

@@ -163,7 +163,7 @@ domainapply_e2e() {
   da_dc up -d --no-deps --force-recreate --wait --wait-timeout 120 admin >"$da/up.log" 2>&1 </dev/null ||
     { tail -n 20 "$da/up.log" | mask >&2; da_fail "admin did not come up on the lab build"; }
   # A new one-time password for the admin of this run: the server's own way in, and the upload asks for a full admin sign-in.
-  da_dc run --rm --no-deps -T -v "$out:/out" admin ctrlz-admin reset-password --user upgrade-smoke --out-file /out/otp >"$da/reset.log" 2>&1 </dev/null ||
+  da_dc run --rm --no-deps -T -v "$out:/out" admin-cli ctrlz-admin reset-password --user upgrade-smoke --out-file /out/otp >"$da/reset.log" 2>&1 </dev/null ||
     { tail -n 20 "$da/reset.log" | mask >&2; da_fail "reset-password failed"; }
   da_dc cp caddy:/data/caddy/pki/authorities/local/root.crt "$da/caddy-root.crt" >/dev/null 2>&1 ||
     da_fail "no root certificate of Caddy's private CA"

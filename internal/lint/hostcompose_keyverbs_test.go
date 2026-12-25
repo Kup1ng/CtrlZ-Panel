@@ -27,17 +27,17 @@ func TestHostComposeKeyVerbs(t *testing.T) {
 		prefix string   // of the one-off container; empty for a compose command that is no one-off
 		after  []string // from the service word on
 	}{
-		{args: []string{"admin-rekey", "admin_totp"}, prefix: "ctrlz-admin-run-", after: []string{"admin", "ctrlz-admin", "rekey", "admin_totp"}},
-		{args: []string{"admin-rekey", "sms_cred"}, prefix: "ctrlz-admin-run-", after: []string{"admin", "ctrlz-admin", "rekey", "sms_cred"}},
+		{args: []string{"admin-rekey", "admin_totp"}, prefix: "ctrlz-admin-run-", after: []string{"admin-cli", "ctrlz-admin", "rekey", "admin_totp"}},
+		{args: []string{"admin-rekey", "sms_cred"}, prefix: "ctrlz-admin-run-", after: []string{"admin-cli", "ctrlz-admin", "rekey", "sms_cred"}},
 		{args: []string{"admin-declare-lost", "sms_cred", "3"}, prefix: "ctrlz-admin-run-",
-			after: []string{"admin", "ctrlz-admin", "keys", "declare-lost", "sms_cred", "--key-number", "3", "--yes"}},
+			after: []string{"admin-cli", "ctrlz-admin", "keys", "declare-lost", "sms_cred", "--key-number", "3", "--yes"}},
 		{args: []string{"keytool-rekey"}, prefix: "ctrlz-rekey-run-", after: []string{"rekey", "rekey", "user_totp"}},
 		{args: []string{"keytool-declare-lost", "65535"}, prefix: "ctrlz-rekey-run-",
 			after: []string{"rekey", "declare-lost", "user_totp", "--key-number", "65535", "--yes"}},
 		{args: []string{"admin-key-counts", "admin_totp"}, prefix: "ctrlz-admin-run-",
-			after: []string{"admin", "ctrlz-admin", "keys", "status", "admin_totp", "--counts"}},
+			after: []string{"admin-cli", "ctrlz-admin", "keys", "status", "admin_totp", "--counts"}},
 		{args: []string{"admin-key-counts", "sms_cred"}, prefix: "ctrlz-admin-run-",
-			after: []string{"admin", "ctrlz-admin", "keys", "status", "sms_cred", "--counts"}},
+			after: []string{"admin-cli", "ctrlz-admin", "keys", "status", "sms_cred", "--counts"}},
 		{args: []string{"keytool-counts"}, prefix: "ctrlz-rekey-run-", after: []string{"rekey", "key-counts", "user_totp"}},
 		{args: []string{"key-recreate", "api"}, after: []string{"up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "300", "api"}},
 		{args: []string{"key-recreate", "worker"}, after: []string{"up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "300", "worker"}},
@@ -131,7 +131,7 @@ func TestKeyCommandsRecreateEveryReader(t *testing.T) {
 	for _, domain := range keyring.Domains() {
 		var mounted []string
 		for name, s := range c.Services {
-			if name == "rekey" { // the tools profile: never running
+			if name == "rekey" || name == "admin-cli" { // behind a profile: never running, and it reads its files at each command
 				continue
 			}
 			if slices.Contains(s.Secrets, "kek_"+domain) || slices.Contains(s.Secrets, "pub_"+domain) {

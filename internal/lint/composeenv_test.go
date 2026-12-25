@@ -66,7 +66,7 @@ var composeEnvGo = map[string]string{
 }
 
 // composeEnvGoServices are the services that take composeEnvGo; the table below adds their own variables.
-var composeEnvGoServices = []string{"api", "admin", "worker", "hub", "migrate", "migrate-analytics", "rekey", "domain-apply"}
+var composeEnvGoServices = []string{"api", "admin", "admin-cli", "worker", "hub", "migrate", "migrate-analytics", "rekey", "domain-apply"}
 
 // composeEnvTable is the whole environment of every service that has one, apart from composeEnvGo.
 var composeEnvTable = map[string]map[string]string{
@@ -87,6 +87,10 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_WILDCARD_INTAKE_PUB_FILE": composeEnvFile, "CTRLZ_WEB_INTAKE_PUB_FILE": composeEnvFile,
 		"CTRLZ_VALKEY_ADDR": "valkey-admin:6379", "CTRLZ_VALKEY_PASSWORD_FILE": composeEnvFile, "CTRLZ_VALKEY_USER": "admin",
 		"GOMEMLIMIT": "${GOMEMLIMIT_ADMIN:-96MiB}",
+	},
+	"admin-cli": {
+		"CTRLZ_DB_PASSWORD_FILE": composeEnvFile, "CTRLZ_VALKEY_ADDR": "valkey-admin:6379", "CTRLZ_VALKEY_PASSWORD_FILE": composeEnvFile,
+		"CTRLZ_VALKEY_USER": "admin", "GOMEMLIMIT": "${GOMEMLIMIT_ADMIN:-96MiB}",
 	},
 	"worker": {
 		"CTRLZ_CH_ADDR": "clickhouse:9000", "CTRLZ_CH_PREVIEW_PASSWORD_FILE": composeEnvFile,

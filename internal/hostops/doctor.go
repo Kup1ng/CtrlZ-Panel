@@ -327,6 +327,16 @@ func (d *doctor) firewall(ctx context.Context) {
 	default:
 		d.add("firewall table", true, "inet ctrlz_panel is loaded with policy drop")
 	}
+	// The two units that start every run after the boot's. One that is enabled and not active (systemd drops a unit to break an ordering
+	// cycle) shows nowhere else: the loaded table is good, and firewall.json is only late five minutes later, and never while the other
+	// one still runs.
+	var down []string
+	for _, u := range firewallStarters() {
+		if _, err := d.env.Run.Run(ctx, "systemctl", "is-active", "--quiet", u); err != nil {
+			down = append(down, u+" is not active")
+		}
+	}
+	d.add("firewall units", len(down) == 0, "%s", firstFew(down, false, strings.Join(firewallStarters(), " and ")+" are active"))
 	b, err := os.ReadFile(d.env.Paths.Firewall.StateDir + "/firewall.json")
 	if err != nil {
 		d.add("firewall state", false, "firewall.json is missing: the timer has not run")

@@ -170,7 +170,12 @@ do_build() {
 
   say "fixture catalogue"
   local c
-  for c in filters services geoip; do "$BIN" catalog fixture --class "$c" --out "$IN/kinds/$c" >/dev/null; done
+  local seed
+  for c in filters services geoip; do
+    # The services base keeps the never-proxied rows of the seed, or the panel releases no catalogue version (S11).
+    seed=(); [ "$c" != services ] || seed=(--seed "$REPO/migrations/seed")
+    "$BIN" catalog fixture --class "$c" --out "$IN/kinds/$c" "${seed[@]}" >/dev/null
+  done
 
   say "Xray"
   local zip tag

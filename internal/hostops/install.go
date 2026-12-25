@@ -1003,7 +1003,37 @@ func (s *installRun) step5(ctx context.Context) error {
 	if _, err := s.env.Compose.Do(ctx, "up", "300"); err != nil {
 		return errors.New("the stack did not become healthy within 300 s")
 	}
+	s.chronyTakesTheLeaf(ctx)
 	return nil
+}
+
+// ntsLeafWait is how long the install waits for the hub's first NTS leaf, which the hub writes in its first pass after its start.
+const ntsLeafWait = 2 * time.Minute
+
+// chronyTakesTheLeaf restarts chrony once the hub has written its NTS leaf (P4 7.10). Step 4 started chrony before any leaf
+// existed and chrony reads it only at start, so without this every new panel served no NTS to its nodes and held the alert
+// nts_leaf_written until somebody restarted chrony by hand. The mark tells the hub that the restart happened, as the drop-in
+// deploy/chrony/ctrlz-nts-started.conf would, and the hub ends the alert. Nothing here fails the install.
+func (s *installRun) chronyTakesTheLeaf(ctx context.Context) {
+	env, p := s.env, s.env.Paths
+	nts := ntsStart{Run: env.Run, Chrony: p.Chrony, Release: filepath.Join(p.Opt, "current"), Now: env.Now, Every: env.PollEvery, Wait: ntsLeafWait,
+		Sleep: func(_ context.Context, d time.Duration) error { env.Sleep(d); return nil }}
+	if left := nts.restart(ctx); left != "" {
+		env.say("install: %s", left)
+	}
+}
+
+// touchMark makes an empty file of the time at. An earlier mark is removed and the new one created exclusively, so no link is
+// ever written through.
+func touchMark(path string, at time.Time) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Close(), os.Chtimes(path, at, at))
 }
 
 // ----- step 6

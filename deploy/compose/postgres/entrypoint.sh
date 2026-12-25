@@ -54,6 +54,28 @@ if ! sh /ctrlz-postgres/watchdog.sh --check; then
 	exit 1
 fi
 
+# The lock files of an earlier life of this container (GitHub run 51702224912: after a power cut Postgres never came back).
+#
+# A stop that ran no shutdown (a power cut, an OOM kill, `docker kill`) leaves $PGDATA/postmaster.pid in the volume and the lock of the
+# socket in the container's own layer. Postgres reads the PID in each and refuses to start when a process of that number is alive and
+# is neither itself nor its parent. In the image alone it is PID 1 and always finds its own number. Here it is a child, the numbers of a
+# start are nearly the same every time, and an old number that is off by one or two is the watchdog's shell or the watchdog: "lock file
+# already exists", the container ends, Docker starts it again, and the same numbers meet again, for ever.
+#
+# As PID 1 this shell is the first process of a new PID namespace, and nothing it started is still running at this line, so no live
+# process of this container can own either file: both are left over. PID 1 is therefore the guard: run anywhere else (by hand in a
+# running container) this script could meet a live server's files. So is the command: a one-off container over the volume that runs
+# something else (`postgres --version` is one) must not take the lock from under the server, which shuts itself down when
+# postmaster.pid is gone; the own command of the stack starts with `postgres -c`. What this gives up is nothing: Postgres looks a PID
+# up in its own namespace, so the file never kept a second container off the same volume.
+#
+# rm -f takes no directory and removes a link itself and not its target; whatever it cannot remove Postgres judges, and names.
+if [ "$$" = 1 ]; then
+	case "${1:-} ${2:-}" in
+	"postgres -c") rm -f "$PGDATA/postmaster.pid" /var/run/postgresql/.s.PGSQL.5432.lock || : ;;
+	esac
+fi
+
 docker-entrypoint.sh "$@" &
 pg=$!
 

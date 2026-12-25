@@ -10,12 +10,14 @@
 #     loopback inside its container and are not what 9443 serves. No database, ClickHouse or Valkey port is
 #     ever published, and their networks are internal: they have no route to the outside.
 #     A Valkey server is on the internal network of its own zone and no other (vk_api, vk_admin),
-#     shared with that zone's one service only.
+#     shared with that zone's one service only. The admin zone's one service is admin, and its console twin
+#     admin-cli, which holds the admin's password and `up` never starts.
 #   - Every password is a Docker secret, a file under /run/secrets. No password
 #     is an environment variable of a long-running process, a command-line
 #     argument or an image layer. One place holds a derived form: ClickHouse keeps
 #     a SHA-256 hash of its password in users.d. Each Valkey zone (valkey-api, valkey-admin) is a server of
-#     its own with one service ACL user and one secret, and no secret is mounted into two services. One password is made by a
+#     its own with one service ACL user and one secret, and no secret is mounted into two services that run (admin-cli, a
+#     one-off of the admin's own trust, holds the admin's). One password is made by a
 #     container and not held in a secret: the maintenance user of Valkey, whose value is made by
 #     valkey/start.sh, is in the tmpfs ACL file and in one file there that maintain.sh deletes after
 #     reading it. maintain.sh gives it to each valkey-cli in REDISCLI_AUTH on that command alone, so
@@ -343,6 +345,33 @@ services:
       test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:8081/healthz"]
     mem_limit: ${MEM_ADMIN:-128m}
     networks: [app, backend, vk_admin]
+
+  # The one-off console commands of ctrlz-admin (p7-admin-ops 10.10.3): host-compose.sh runs every one of them here, as
+  #   docker compose run --rm --no-deps -T admin-cli ctrlz-admin <command>
+  # `up` never starts it (its profile is its own, so --profile tools does not start it either), and the running admin
+  # service is never exec'ed for them. It is the admin's image, user, database role and Valkey user with only what a
+  # command reads: the four key files every command loads at its start, the two passwords, and two internal networks.
+  # A one-off of `admin` carried more: the worker's inbox (read-write), the bundles, the GeoIP files, the trust files,
+  # the hub's pin and the network `app` that Caddy is on, none of which a command opens. It mounts nothing of the host;
+  # a command that issues a one-time password gets its --out-file directory on the `run` line.
+  admin-cli:
+    dns: *no-external-dns
+    <<: *go-service
+    profiles: [admin-cli]
+    restart: "no"
+    command: ["ctrlz-admin"]
+    environment:
+      <<: *go-env
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_admin_password
+      # `unlock` and the two resets clear the admin's request limits (AUTH 10.1).
+      CTRLZ_VALKEY_ADDR: valkey-admin:6379
+      CTRLZ_VALKEY_USER: admin
+      CTRLZ_VALKEY_PASSWORD_FILE: /run/secrets/valkey_password_admin
+      GOMEMLIMIT: ${GOMEMLIMIT_ADMIN:-96MiB}
+    # No public half (acme_key_pub, the intake keys): only the served admin seals anything to them.
+    secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign]
+    mem_limit: ${MEM_ADMIN:-128m}
+    networks: [backend, vk_admin]
 
   # Tenant jobs, sweeps, River, and the policy compiler on its own pool with its
   # own credentials (spec section 13, item 1). It is the one Go service with a

@@ -458,15 +458,18 @@ func (a *applyRun) active(unit string) bool {
 	return err == nil
 }
 
+// firewallStarters are the units that start the run of the firewall once a host is up: a changed node file, and every minute.
+func firewallStarters() []string { return []string{"ctrlz-firewall.path", "ctrlz-firewall.timer"} }
+
 // units makes sure the path unit and the timer run, and chrony is active, once multi-user.target is reached. The first run of a boot
-// sits in sysinit.target, ahead of paths.target and timers.target, so it always finds both inactive; recording that would hold
-// host_firewall for 24 hours after every reboot and install (O10-r1-3). Once the system is up, an inactive unit is started and
+// sits in sysinit.target and that of an install comes before anything started the two, so it may find them inactive; recording that would
+// hold host_firewall for 24 hours after every reboot and install (O10-r1-3). Once the system is up, an inactive unit is started and
 // judged again, and only one that will not start is a failure: install enables the units and runs this once, before they ever ran.
 func (a *applyRun) units() {
 	if !a.active("multi-user.target") {
 		return
 	}
-	for _, u := range []string{"ctrlz-firewall.path", "ctrlz-firewall.timer"} {
+	for _, u := range firewallStarters() {
 		if a.active(u) {
 			continue
 		}

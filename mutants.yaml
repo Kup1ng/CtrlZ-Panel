@@ -1775,9 +1775,9 @@ mutants:
     edits:
       - file: deploy/compose/docker-compose.yml
         old: |-
-          secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp
+          secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign, wildcard_intake_pub
         new: |-
-          secrets: [pg_admin_password, valkey_password_admin, valkey_password_api, kek_admin_totp
+          secrets: [pg_admin_password, valkey_password_admin, valkey_password_api, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign, wildcard_intake_pub
     must_fail:
       - pkg: ./internal/lint
         tests: [TestEachServiceHasItsOwnValkeyUser]
@@ -9275,9 +9275,11 @@ mutants:
     edits:
       - file: deploy/compose/docker-compose.yml
         old: |-
-          CTRLZ_VALKEY_ADDR: valkey-admin:6379
+          CTRLZ_WEB_INTAKE_PUB_FILE: /run/secrets/web_intake_pub
+                CTRLZ_VALKEY_ADDR: valkey-admin:6379
         new: |-
-          CTRLZ_VALKEY_ADDR: valkey-api:6379
+          CTRLZ_WEB_INTAKE_PUB_FILE: /run/secrets/web_intake_pub
+                CTRLZ_VALKEY_ADDR: valkey-api:6379
     must_fail:
       - pkg: ./internal/lint
         tests: [TestEachServiceHasItsOwnValkeyUser]
@@ -20233,3 +20235,299 @@ mutants:
     must_fail:
       - pkg: ./internal/hostops
         tests: [TestNetplanReleasesARouteTheOverrideGave]
+
+  - id: postgres-keeps-the-lock-files-of-an-earlier-life
+    rule: tests-that-cannot-fail
+    why: "after a power cut the PID in postmaster.pid is the watchdog's, Postgres ends with `lock file already exists`, and Docker restarts it into the same numbers for ever."
+    edits:
+      - file: deploy/compose/postgres/entrypoint.sh
+        old: |-
+          "postgres -c") rm -f "$PGDATA/postmaster.pid" /var/run/postgresql/.s.PGSQL.5432.lock || : ;;
+        new: |-
+          "postgres -c") : ;;
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeWiresTheWatchdog]
+
+  - id: postgres-lock-files-are-removed-outside-pid-1
+    rule: tests-that-cannot-fail
+    why: "the script run by hand in a running container takes postmaster.pid from under the live server, which then shuts itself down."
+    edits:
+      - file: deploy/compose/postgres/entrypoint.sh
+        old: |-
+          if [ "$$" = 1 ]; then
+        new: |-
+          if true; then
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeWiresTheWatchdog]
+
+  - id: firewall-path-unit-stands-in-the-boot-cycle
+    rule: tests-that-cannot-fail
+    why: "systemd drops ctrlz-firewall.path (or cloud-init) at boot to break the ordering cycle, and a new node's 9443 stays closed."
+    edits:
+      - file: deploy/host/units/ctrlz-firewall.path
+        old: |-
+          DefaultDependencies=no
+          After=local-fs.target
+        new: |-
+          After=local-fs.target
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNoHostUnitStandsInAnOrderingCycle]
+
+  - id: firewall-timer-stands-in-the-boot-cycle
+    rule: tests-that-cannot-fail
+    why: "systemd drops ctrlz-firewall.timer at boot to break the ordering cycle, and nothing repairs the table each minute."
+    edits:
+      - file: deploy/host/units/ctrlz-firewall.timer
+        old: |-
+          DefaultDependencies=no
+          After=local-fs.target
+        new: |-
+          After=local-fs.target
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNoHostUnitStandsInAnOrderingCycle]
+
+  - id: doctor-does-not-look-at-the-firewall-units
+    rule: tests-that-cannot-fail
+    why: "a path unit or a timer that systemd dropped at boot leaves a host whose doctor says ok."
+    edits:
+      - file: internal/hostops/doctor.go
+        old: |-
+          d.add("firewall units", len(down) == 0,
+        new: |-
+          d.add("firewall units", true,
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestDoctorFailsEachRowItsOwnWay]
+
+  - id: nts-certificate-has-another-mode-than-its-directory
+    rule: tests-that-cannot-fail
+    why: "the hub writes nts.crt 0644 again, and `ctrlz doctor` fails on every healthy host (p6-ops 9.4)."
+    edits:
+      - file: internal/hub/hubtrust/nts.go
+        old: |-
+          filepath.Join(n.Dir, NTSCertFile), chain, ntsFileMode)
+        new: |-
+          filepath.Join(n.Dir, NTSCertFile), chain, 0o644)
+    must_fail:
+      - pkg: ./internal/hub/hubtrust
+        tests: [TestNTSFilesHaveTheModeTheDoctorChecks]
+      - pkg: ./internal/hostops
+        tests: [TestDoctorPassesTheFilesTheHubWritesForChrony]
+
+  - id: nts-certificate-of-an-older-hub-keeps-its-mode
+    rule: tests-that-cannot-fail
+    why: "a leaf an older hub wrote 0644 lives five years, and `ctrlz doctor` fails until its renewal."
+    edits:
+      - file: internal/hub/hubtrust/nts.go
+        old: |-
+          n.tighten()
+        new: |-
+          _ = n
+    must_fail:
+      - pkg: ./internal/hub/hubtrust
+        tests: [TestNTSFilesHaveTheModeTheDoctorChecks]
+      - pkg: ./internal/hostops
+        tests: [TestDoctorPassesTheFilesTheHubWritesForChrony]
+
+  - id: catalog-two-kept-services-own-one-pattern
+    rule: tests-that-cannot-fail
+    why: "two services a base dropped both keep a pattern they shared, S3 fails and no catalogue version is released again."
+    edits:
+      - file: internal/catalog/importer/kept.go
+        old: |-
+          if owned[d.Pattern] {
+        new: |-
+          if false {
+    must_fail:
+      - pkg: ./internal/catalog/importer
+        tests: [TestTwoDroppedServicesDoNotKeepTheSamePattern]
+
+  - id: catalog-a-kept-service-is-emptied-by-a-larger-one
+    rule: tests-that-cannot-fail
+    why: "by slug alone bbc-iplayer takes both domains of bbc-news, so a block of BBC News matches nothing."
+    edits:
+      - file: internal/catalog/importer/kept.go
+        old: |-
+          return cmp.Or(cmp.Compare(len(eligible[a]), len(eligible[b])), cmp.Compare(a, b))
+        new: |-
+          return cmp.Compare(a, b)
+    must_fail:
+      - pkg: ./internal/catalog/importer
+        tests: [TestADroppedServiceIsNotEmptiedByALargerOne]
+
+  - id: catalog-an-emptied-kept-service-is-not-reported
+    rule: tests-that-cannot-fail
+    why: "a dropped service with no domain left is released and nothing says that a block of it matches nothing."
+    edits:
+      - file: internal/catalog/build/services.go
+        old: |-
+          rep.OwnDrops.add("empty", sv.Slug, check.MaxSamples)
+        new: |-
+          _ = sv
+    must_fail:
+      - pkg: ./internal/catalog/build
+        tests: [TestAKeptServiceWithNoDomainIsReported]
+
+  - id: install-leaves-chrony-without-the-nts-leaf
+    rule: tests-that-cannot-fail
+    why: "chrony stays as step 4 started it, before the hub wrote a leaf: no node gets NTS and nts_leaf_written stays open on every panel."
+    edits:
+      - file: internal/hostops/install.go
+        old: |-
+          s.chronyTakesTheLeaf(ctx)
+        new: |-
+          _ = s.chronyTakesTheLeaf
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestInstallRestartsChronyOnTheHubsLeaf]
+
+  # ---- T-567: the console service ----------------------------------------------------
+  - id: exposure-is-declared-the-console-service-mounts-the-inbox
+    rule: exposure-is-declared
+    why: The one-off of a console command gets the worker's inbox read-write again, a directory no command opens.
+    edits:
+      - file: deploy/compose/docker-compose.yml
+        old: |-
+          secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign]
+        new: |-
+          secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign]
+              volumes: ["/srv/ctrlz/inbox:/srv/ctrlz/inbox"]
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeAdminCLIHasOnlyWhatACommandReads]
+  - id: exposure-is-declared-the-console-service-joins-the-network-of-caddy
+    rule: exposure-is-declared
+    why: A console command runs on the network Caddy is on, where nothing of it listens or is called.
+    edits:
+      - file: deploy/compose/docker-compose.yml
+        old: |-
+          networks: [backend, vk_admin]
+        new: |-
+          networks: [app, backend, vk_admin]
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeAdminCLIHasOnlyWhatACommandReads, TestComposeNetworks]
+  - id: exposure-is-declared-up-starts-the-console-service
+    rule: exposure-is-declared
+    why: The console service loses its profile, so every `up` starts a container that holds the admin's password and keys.
+    edits:
+      - file: deploy/compose/docker-compose.yml
+        old: |-
+          profiles: [admin-cli]
+        new: |-
+          labels: {}
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestComposeAdminCLIHasOnlyWhatACommandReads]
+  - id: exposure-is-declared-a-console-command-runs-as-a-one-off-of-admin-again
+    rule: exposure-is-declared
+    why: "`ctrlz admin unlock` runs in a one-off of admin, with the inbox, the bundles and the network app."
+    edits:
+      - file: scripts/host-compose.sh
+        old: |-
+          run_oneoff admin-cli ctrlz-admin unlock
+        new: |-
+          run_oneoff admin ctrlz-admin unlock
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestHostComposeRunsEveryConsoleOneOffInTheConsoleService]
+  - id: tests-that-cannot-fail-the-reap-forgets-the-console-service
+    rule: tests-that-cannot-fail
+    why: admin-reap lists the one-offs of admin only, so a command that was killed leaves its container running and it can commit a reset later.
+    edits:
+      - file: scripts/host-compose.sh
+        old: |-
+          for svc in admin admin-cli; do
+        new: |-
+          for svc in admin; do
+    must_fail:
+      - pkg: ./internal/lint
+        tests: [TestAdminReap, TestScriptReapNamesTheProjectOfTheComposeFile]
+
+  - id: upgrade-leaves-a-dropped-firewall-starter
+    rule: tests-that-cannot-fail
+    why: "a panel whose firewall path unit and timer systemd dropped at the last boot stays without them after the release that repairs them, until the next boot."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          env.startInactive(ctx, starters)
+        new: |-
+          _ = starters
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeStartsADroppedFirewallStarter]
+
+  - id: upgrade-a-starter-that-does-not-start-says-nothing
+    rule: tests-that-cannot-fail
+    why: "the operator is not told that new enrolments and the minute repair of the firewall are not running."
+    edits:
+      - file: internal/hostops/upgradestarters.go
+        old: |-
+          e.say("upgrade: warning: %s is not active and did not start: run `systemctl start %s`", u, u)
+        new: |-
+          _ = u
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeWarnsWhenAStarterDoesNotStart]
+
+  - id: upgrade-starts-a-firewall-starter-a-person-disabled
+    rule: tests-that-cannot-fail
+    why: "the enabled state is read after ApplyHost has enabled everything, so a unit a person disabled is started."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          starters := env.enabledStarters(ctx)
+        new: |-
+          var starters []string
+      - file: internal/hostops/upgrade.go
+        old: |-
+          env.startInactive(ctx, starters)
+        new: |-
+          starters = env.enabledStarters(ctx)
+          env.startInactive(ctx, starters)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeLeavesADisabledStarterStopped]
+
+  - id: adopt-leaves-chrony-on-the-old-leaf
+    rule: tests-that-cannot-fail
+    why: "chrony stays as the takeover's firewall run started it, before the new hub ran: the nodes get the old leaf until the next renewal."
+    edits:
+      - file: internal/hostops/adoptjob.go
+        old: |-
+          {10, adoptStep10Limit, j.checkStackAndTime},
+        new: |-
+          {10, adoptStep10Limit, j.checkStack},
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestAdoptRestartsChronyOnTheNewHubsLeaf]
+
+  - id: adopt-way-back-keeps-the-chrony-mark
+    rule: tests-that-cannot-fail
+    why: "the release keeps the claim that chrony started on its leaf after chrony went back to the old files."
+    edits:
+      - file: internal/hostops/adoptrevert.go
+        old: |-
+          err := os.Remove(ntsMark(filepath.Join(b.env.Paths.Opt, "current")))
+        new: |-
+          err := error(nil)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestAdoptWayBackUndoesTheRestartOfChrony]
+
+  - id: kept-release-refused-for-the-chrony-mark
+    rule: tests-that-cannot-fail
+    why: "every release that install or adopt marked is not_kept: no rollback goes to it, and the finish of a conversion is cut."
+    edits:
+      - file: internal/hostops/releasetree.go
+        old: |-
+          if rel == ntsMarkInRelease && fi.Size() == 0 {
+        new: |-
+          if false && fi.Size() == 0 {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestKeptReleaseWithTheChronyMark, TestAdoptRestartsChronyOnTheNewHubsLeaf]

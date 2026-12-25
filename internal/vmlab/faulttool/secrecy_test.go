@@ -261,7 +261,7 @@ func TestOnceAsksEachStreamOnceWithTheCanaryCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", pc.LocalAddr().String())
+	l, err := net.Listen("tcp", "127.0.0.1:0") // a port of its own: the number UDP got may be taken for TCP
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,8 @@ func TestOnceAsksEachStreamOnceWithTheCanaryCookie(t *testing.T) {
 		t.Cleanup(func() { _ = s.Shutdown() })
 		<-ready
 	}
-	host, port, _ := net.SplitHostPort(pc.LocalAddr().String())
+	host, udpPort, _ := net.SplitHostPort(pc.LocalAddr().String())
+	_, tcpPort, _ := net.SplitHostPort(l.Addr().String())
 	p := plan{Cookie: client, Streams: []stream{
 		{Client: "e1", Question: "answered", Proto: "udp", Server: host, Name: "a.test", Type: "A"},
 		{Client: "e1", Question: "answered", Proto: "tcp", Server: host, Name: "a.test", Type: "A"},
@@ -286,7 +287,7 @@ func TestOnceAsksEachStreamOnceWithTheCanaryCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.port, a.once = func(string) string { return port }, true
+	a.port, a.once = func(transport string) string { return map[string]string{"udp": udpPort, "tcp": tcpPort}[transport] }, true
 	out := &lockedBuffer{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

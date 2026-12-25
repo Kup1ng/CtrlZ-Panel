@@ -116,9 +116,13 @@ func isCanary(d dropRec) bool { return d.Dst == canaryDst4 || d.Dst == canaryDst
 // (P6O15-r1-5).
 //
 // The table, as code: the panel with all sources cut may send nothing to any address that is not a lab machine; the client
-// likewise; a node may send TCP or UDP 53 to a root hint (the live-root test, T-357) and to the addresses its
+// likewise; a node may send TCP or UDP 53 to a root hint (the live-root test, T-357) and to a glue address of the root zone it
+// was given (its own recursion, which asks the servers of the TLDs after the root), and may reach the addresses its
 // configuration names. Anything else is a packet the product let out.
-func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRule, roots []netip.Addr, from, to float64) []string {
+//
+// Of the packets of one machine to one protocol and port, the first egressShown are written out and then their count: a run
+// with thousands of one kind must not bury the few of another.
+func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRule, roots, glue []netip.Addr, from, to float64) []string {
 	var p problems
 	rootSet := map[netip.Addr]bool{}
 	for _, a := range roots {
@@ -127,25 +131,46 @@ func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRu
 	if n := countV4(roots); n < 13 {
 		p.add("egress", "the root hints hold %d IPv4 addresses, a real file holds 13: the table would allow too little to mean anything", n)
 	}
+	glueSet := map[netip.Addr]bool{}
+	for _, a := range glue {
+		glueSet[a] = true
+	}
+	found := map[string]int{}
 	for _, d := range recs {
 		if d.At < from || d.At > to || (isCanary(d) && roles[d.Src] == roleClient) {
 			continue
 		}
 		role, ok := roles[d.Src]
+		if ok && isNodeRole(role) && nodeMayReach(role, d, rootSet, glueSet, allow) {
+			continue
+		}
+		who := "the " + role
+		if !ok {
+			who = "a machine that is not of the lab"
+		}
+		kind := fmt.Sprintf("%s, %s/%d", who, d.Proto, d.Port)
+		if found[kind]++; found[kind] > egressShown {
+			continue
+		}
 		if !ok {
 			p.add("egress", "a packet from %s, which is no machine of the lab, left: %s", d.Src, d)
 			continue
 		}
-		if isNodeRole(role) && nodeMayReach(role, d, rootSet, allow) {
-			continue
-		}
 		p.add("egress", "the %s sent a packet outside the table of 11.5: %s", role, d)
+	}
+	for _, kind := range sortedKeys(found) {
+		if n := found[kind]; n > egressShown {
+			p.add("egress", "%s: %d packets outside the table in all, the first %d are written above", kind, n, egressShown)
+		}
 	}
 	return p
 }
 
-func nodeMayReach(role string, d dropRec, roots map[netip.Addr]bool, allow []egressRule) bool {
-	if (d.Proto == "tcp" || d.Proto == "udp") && d.Port == 53 && roots[d.Dst] {
+// egressShown is how many packets of one machine, protocol and port the judge writes out one by one.
+const egressShown = 10
+
+func nodeMayReach(role string, d dropRec, roots, glue map[netip.Addr]bool, allow []egressRule) bool {
+	if (d.Proto == "tcp" || d.Proto == "udp") && d.Port == 53 && (roots[d.Dst] || glue[d.Dst]) {
 		return true
 	}
 	for _, r := range allow {
@@ -928,6 +953,16 @@ func judgeAlerts(rows [][]string) []string {
 	for _, r := range rows {
 		if len(r) != 2 {
 			p.add("alerts", "a row has %d fields, want 2", len(r))
+			continue
+		}
+		// The lab's registry leaves New Domains unannounced (no fixture stands for its millions of names), so its one filter is
+		// unavailable and the panel rightly says so once a version is released. A second one would be a filter the lab broke.
+		// The lab sets the domain once, after the install, so the hub replaces the zone CA of the placeholder zone with that of
+		// dns_zone and says so (p4-nodes 4.3). A second one would be a CA replaced again, which no step of a run asks for.
+		if r[0] == "zone_ca_reissued" && r[1] == "1" {
+			continue
+		}
+		if r[0] == "catalog_filter_unavailable" && r[1] == "1" {
 			continue
 		}
 		if !allowedAlertKind(r[0]) {

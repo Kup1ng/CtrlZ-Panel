@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -761,6 +762,33 @@ func TestLabReleasePutsTheSixKindsIntoThePanelTreeUnderTheirOwnNames(t *testing.
 	}
 	if kinds["node"] != "202612171200" || kinds["xray"] != "202612171200" {
 		t.Errorf("node and xray are named after the version their manifests carry, got %v", kinds)
+	}
+}
+
+// The install imports the first geoip and dnsroot bundles, and the panel then publishes its own copy of each at the next
+// number (p6-ops 4.3). A second file of that number is version_conflict, so the import step's files must be further up.
+func TestLabReleaseLeavesTheNumberThePanelPublishesFree(t *testing.T) {
+	l := newLabRelease(t)
+	tree, err := os.ReadFile(l.tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := func(names []string, kind string) uint64 {
+		for _, n := range names {
+			if rest, ok := strings.CutPrefix(n, kind+"-"); ok {
+				if v, err := strconv.ParseUint(strings.TrimSuffix(rest, ".ctrlz"), 10, 64); err == nil {
+					return v
+				}
+			}
+		}
+		t.Fatalf("no %s bundle among %v", kind, names)
+		return 0
+	}
+	for _, k := range []string{"geoip", "dnsroot"} {
+		first, second := version(strings.Fields(string(tree)), k), version(l.names(t, l.rel+"/bundles"), k)
+		if second < first+2 {
+			t.Errorf("%s: the second bundle is %d and the first %d; the panel's own copy takes %d", k, second, first, first+1)
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ const (
 	fileDrops       = "outside/drop.log"
 	fileAllow       = "outside/allow.tsv"
 	fileRootHints   = "outside/root.hints"
+	fileGlue        = "outside/glue.tsv"
 	fileInstall     = "install/first.tsv"
 	fileRepeat      = "install/repeat.tsv"
 	fileImagesAPI   = "install/images-api.txt"
@@ -40,6 +41,7 @@ const (
 	fileL13Sources  = "l13/identified.tsv"
 	fileL13Ruleset  = "l13/ruleset.nft"
 	fileL13Accept   = "l13/accept.tsv"
+	fileL13UDP      = "l13/udp.tsv"
 	fileProtocols   = "protocols.tsv"
 	fileExpectPorts = "listeners/expect.tsv"
 	fileHostFilter  = "hostfilter.tsv"
@@ -298,6 +300,22 @@ func parseRootHints(text string) ([]netip.Addr, []string) {
 			seen[a.Unmap()] = true
 			out = append(out, a.Unmap())
 		}
+	}
+	return out, p
+}
+
+// parseGlue reads outside/glue.tsv: one address a line, the glue of the delegations of the run's root zone. A line that is no
+// one address is refused, for the same reason a range in allow.tsv is.
+func parseGlue(text string) ([]netip.Addr, []string) {
+	var out []netip.Addr
+	var p problems
+	for _, r := range tsvRows(text) {
+		a, err := netip.ParseAddr(r[0])
+		if len(r) != 1 || err != nil || a.IsUnspecified() || a.IsMulticast() {
+			p.add("glue", "%q is not one unicast address", strings.Join(r, " "))
+			continue
+		}
+		out = append(out, a.Unmap())
 	}
 	return out, p
 }

@@ -29,6 +29,7 @@ func TestComposeNetworks(t *testing.T) {
 		"web-admin":    {"web"},
 		"api":          {"app", "backend", "vk_api"},
 		"admin":        {"app", "backend", "vk_admin"},
+		"admin-cli":    {"backend", "vk_admin"}, // no app: nothing calls it and it serves nothing (T-567)
 		"worker":       {"backend", "egress"},
 		"hub":          {"backend", "hub_ingress"},
 		"rekey":        {"backend"},
@@ -85,7 +86,7 @@ func TestComposeNetworks(t *testing.T) {
 	for _, zone := range []string{"api", "admin"} {
 		srv := "valkey-" + zone
 		for name := range c.Services {
-			if name != srv && name != zone && share(srv, name) {
+			if name != srv && consoleOf(name) != zone && share(srv, name) {
 				t.Errorf("%s shares a network with %s: only %s may reach it", srv, name, zone)
 			}
 		}
@@ -119,7 +120,9 @@ func TestComposeKeyFilesFollowTheDomains(t *testing.T) {
 		"api":    {"kek_auth_mac", "kek_doh_token", "kek_otp_delivery", "kek_user_totp"},
 		"admin":  {"kek_admin_mac", "kek_admin_totp", "kek_invite_sign", "kek_sms_cred"},
 		"worker": {"kek_otp_delivery", "kek_sms_cred"},
-		"rekey":  {"kek_user_totp"},
+		// The one-off console service loads the admin's ring at every command (T-567).
+		"admin-cli": {"kek_admin_mac", "kek_admin_totp", "kek_invite_sign", "kek_sms_cred"},
+		"rekey":     {"kek_user_totp"},
 	}
 	for name, s := range c.Services {
 		var got []string
@@ -141,7 +144,7 @@ func TestComposeKeyFilesFollowTheDomains(t *testing.T) {
 			if sec == "pub_invite_sign" {
 				has = true
 			}
-			if sec == "kek_invite_sign" && name != "admin" {
+			if sec == "kek_invite_sign" && consoleOf(name) != "admin" {
 				t.Errorf("%s mounts the signing key of invite links", name)
 			}
 		}
@@ -152,7 +155,7 @@ func TestComposeKeyFilesFollowTheDomains(t *testing.T) {
 	if _, ok := c.Secrets["kek_root"]; ok {
 		t.Error("kek_root is a Compose secret; it must stay on the host")
 	}
-	for _, name := range []string{"api", "admin", "worker", "rekey"} {
+	for _, name := range []string{"api", "admin", "admin-cli", "worker", "rekey"} {
 		s := c.Services[name]
 		if s.Environment["CTRLZ_KEK_DIR"] != "/run/secrets" {
 			t.Errorf("%s: CTRLZ_KEK_DIR = %q", name, s.Environment["CTRLZ_KEK_DIR"])

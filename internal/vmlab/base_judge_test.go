@@ -48,6 +48,7 @@ var baseFiles = []requiredFile{
 	{Path: fileL13},
 	{Path: fileL13Spoof},
 	{Path: fileL13Accept},
+	{Path: fileL13UDP},
 	{Path: fileProtocols},
 	{Path: fileExpectPorts},
 	{Path: "listeners/node1.ss", Written: "listeners/$n.ss"},
@@ -102,7 +103,7 @@ func judgeBase(l *labRun) []string {
 	add(judgeEnrolIP(d.rows(fileEnrolIP)))
 	add(judgeL13Ruleset(d.read(fileL13Ruleset)))
 	add(judgeL13Identified(d.rows(fileL13Sources)))
-	add(judgeL13Load(d.rows(fileL13)))
+	add(judgeL13Load(d.rows(fileL13), d.rows(fileL13UDP)))
 	add(judgeL13Flood(d.rows(fileL13Spoof)))
 	add(judgeL13Accept(d.rows(fileL13Accept)))
 	want := m["EXPECT_ANSWER"]

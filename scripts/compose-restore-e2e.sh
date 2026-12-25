@@ -115,7 +115,7 @@ sh "$cur/scripts/host-compose.sh" up 600 >"$work/up.log" 2>&1 || { tail -n 30 "$
 
 # The first admin, then data made through the APIs.
 install -d -m 0777 "$work/out"
-dc run --rm --no-deps -v "$work/out:/out" admin ctrlz-admin bootstrap --username e2e-admin --out-file /out/otp >/dev/null 2>"$work/bootstrap.err" \
+dc run --rm --no-deps -v "$work/out:/out" admin-cli ctrlz-admin bootstrap --username e2e-admin --out-file /out/otp >/dev/null 2>"$work/bootstrap.err" \
   || { tail -n 20 "$work/bootstrap.err" | mask >&2; fail "the bootstrap failed"; }
 i=0
 until dc cp caddy:/data/caddy/pki/authorities/local/root.crt "$work/ca.crt" >/dev/null 2>&1; do

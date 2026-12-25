@@ -67,6 +67,7 @@ func budgetProblems(t *testing.T, text, profile string, env map[string]string, f
 		"migrate-analytics": "after", // host-compose.sh up starts it once the stack is up
 		"rekey":             "operator",
 		"domain-apply":      "operator",
+		"admin-cli":         "operator", // every console command of host-compose.sh
 	}
 	var out []string
 	long, up, after, operator := 0, 0, 0, 0
@@ -86,7 +87,7 @@ func budgetProblems(t *testing.T, text, profile string, env map[string]string, f
 		m := mib(t, size)
 		if s.Restart == "unless-stopped" && len(s.Profiles) == 0 {
 			long += m
-			// The one command of the operator is `compose run --rm admin` too (bootstrap, reset-password, sms): a second admin.
+			// A console command typed by hand may still be `compose run --rm admin`, the form of a release before admin-cli: a second admin.
 			if n == "admin" {
 				operator = max(operator, m)
 			}

@@ -178,15 +178,17 @@ cmd_build() {
   local k v v2
   local tree="$W/bundles-in" more="$REL/bundles"
   rm -rf "$tree"; mkdir -p "$tree" "$more"
+  # The second one is ten above and not one: after the install imported the first geoip and dnsroot bundles the panel published
+  # its own signed copy of each at the next number (p6-ops 4.3), and a second file of that number is version_conflict.
   for k in filters services geoip; do
     v=$(make_bundle "$k" "$INPUTS/kinds/$k" "$tree" 0 "$cat")
-    make_bundle "$k" "$INPUTS/kinds/$k" "$more" "$v" "$cat" >/dev/null
+    make_bundle "$k" "$INPUTS/kinds/$k" "$more" "$((v + 10))" "$cat" >/dev/null
   done
   local out1 out2
   out1=$("$REL/tools/ctrlz-release" build dnsroot --zone "$INPUTS/dnsroot/root.zone" --anchors-deb "$INPUTS/dnsroot/dns-root-data.deb" --out "$W/dnsroot")
   v=$(sed -n 's/.*version \([0-9]*\),.*/\1/p' <<<"$out1"); [ -n "$v" ] || die "build dnsroot printed no version"
   sign_pack "$W/dnsroot" "$tree/dnsroot-$v.ctrlz" "$cat"
-  out2=$("$REL/tools/ctrlz-release" build dnsroot --zone "$INPUTS/dnsroot/root.zone" --anchors-deb "$INPUTS/dnsroot/dns-root-data.deb" --out "$W/dnsroot2" --highest "$v")
+  out2=$("$REL/tools/ctrlz-release" build dnsroot --zone "$INPUTS/dnsroot/root.zone" --anchors-deb "$INPUTS/dnsroot/dns-root-data.deb" --out "$W/dnsroot2" --highest "$((v + 10))")
   v2=$(sed -n 's/.*version \([0-9]*\),.*/\1/p' <<<"$out2"); [ -n "$v2" ] || die "the second build dnsroot printed no version"
   sign_pack "$W/dnsroot2" "$more/dnsroot-$v2.ctrlz" "$cat"
   make_prebuilt node node "$tree" "$r1" "$r2" >/dev/null

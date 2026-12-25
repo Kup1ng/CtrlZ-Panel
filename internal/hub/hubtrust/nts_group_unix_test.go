@@ -130,3 +130,39 @@ func TestNTSKeyInASetgidDirectoryKeepsTheDirectorysGroup(t *testing.T) {
 		t.Errorf("a renewal in a setgid directory logged %q", buf.String())
 	}
 }
+
+// p6-ops 9.4: every file of the NTS directory is 0640, which `ctrlz doctor` checks (GitHub run 51702224912: "nts.crt: mode 0644, want 0640").
+// The mark of an owed alert is such a file too, for as long as the database does not take the alert.
+//
+// Fails if: a write uses another mode, or a leaf that an older hub wrote keeps its 0644 until the renewal, years later.
+func TestNTSFilesHaveTheModeTheDoctorChecks(t *testing.T) {
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	n := newNTS(t, now, &flaky{fail: 1})
+	check := func(when string, want int) {
+		t.Helper()
+		ents, err := os.ReadDir(n.Dir)
+		if err != nil || len(ents) != want {
+			t.Fatalf("%s: %d files, want %d (%v)", when, len(ents), want, err)
+		}
+		for _, e := range ents {
+			fi, err := e.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != 0o640 {
+				t.Errorf("%s: %s has mode %04o, want 0640", when, e.Name(), fi.Mode().Perm())
+			}
+		}
+	}
+	if _, err := n.Ensure(t.Context()); err == nil {
+		t.Fatal("an alert that was not stored was no error")
+	}
+	check("with the alert owed", 3)
+	if err := os.Chmod(filepath.Join(n.Dir, hubtrust.NTSCertFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := n.Ensure(t.Context()); err != nil || wrote {
+		t.Fatalf("a good leaf: wrote %v, err %v", wrote, err)
+	}
+	check("after a pass over an older hub's leaf", 2)
+}

@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,6 +207,10 @@ func judgeStepFile(s scenario, own, shared string) []string {
 	}
 	// A further scenario begins and ends as the run of 11.6 does: the canaries and the install are not its to leave out.
 	frame := []string{"boot crit step_boot", "canary-start soft step_canary_start", "install-panel crit step_install_panel", "install-nodes crit step_install_nodes"}
+	// A scenario that starts from the hand-made panel installs that one, with functions of its own under the same step names.
+	if s.OldPanel {
+		frame[2], frame[3] = "install-panel crit step_old_panel", "install-nodes crit step_old_nodes"
+	}
 	if len(lines) < len(frame)+1 || !slices.Equal(lines[:len(frame)], frame) || lines[len(lines)-1] != "canary-end soft step_canary_end" {
 		p.add("steps", "%s: it must begin with %v and end with the canary-end step, and runs %v", s.Word, frame, lines)
 	}
@@ -469,7 +475,8 @@ fetch_zone_ca
 cat "$RD/zone-ca.pem"
 `
 			out, _, _ := runBash(t, script, "PATH="+filepath.ToSlash(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-			if !strings.Contains(out, tc.want) || strings.Contains(out, "STALE") || (tc.not != "" && strings.Contains(out, tc.not)) {
+			// One certificate and nothing else, as ctrlz-linux.sh wants it: the "---" openssl prints after the chain stays out.
+			if strings.ReplaceAll(out, "\r", "") != cert(tc.want) || (tc.not != "" && strings.Contains(out, tc.not)) {
 				t.Fatalf("zone-ca.pem is %q, want the certificate %s and not %s", out, tc.want, tc.not)
 			}
 		})
@@ -568,6 +575,36 @@ echo "real:$(import_file "$REL/bundles/reserved-certs.ctrlz" certs 5)"
 `)
 	_ = outDir
 	for _, want := range []string{"certs\t0\trefused\tkind_refused", "images\t0\tnone\tstart_000", "real:0\tnone\tstart_500"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// A file above the page's limit goes by the host command: the upload route answers it 413, which is how the os_debs set was
+// never imported. A file at the limit still takes the page route.
+func TestImportOfALargeFileTakesTheHostCommand(t *testing.T) {
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+echo "limit:$IMPORT_PAGE_MAX"
+IMPORT_PAGE_MAX=4
+printf 12345 >"$WORK/big.ctrlz"; printf 1234 >"$WORK/small.ctrlz"
+bundle_top() { if [ -e "$WORK/imported" ]; then printf '7\tstaged\t-\n'; else printf '0\tnone\t-\n'; fi; }
+vm_put() { echo "put:$(basename "$2")" >&2; }
+vms() { cat >"$WORK/remote.sh"; : >"$WORK/imported"; }
+admin_fresh() { :; }
+api() { printf 413 >"$WORK/api.code"; echo '{}'; }
+jq() { :; }
+echo "big:$(import_file "$WORK/big.ctrlz" os_debs 30)"
+cat "$WORK/remote.sh"
+rm "$WORK/imported"
+echo "small:$(import_file "$WORK/small.ctrlz" os_debs 30)"
+vms() { cat >/dev/null; return 1; }
+echo "refused:$(import_file "$WORK/big.ctrlz" os_debs 30)"
+`)
+	for _, want := range []string{"limit:268435456", "big:7\tstaged\t-", "put:big.ctrlz", `typed_run /usr/local/sbin/ctrlz bundle import "$1"`,
+		"small:0\tnone\tstart_413", "refused:0\tnone\thost_1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -1298,6 +1335,169 @@ step_panel_upgrade
 	}
 }
 
+// A panel that does not come back fails the reboot step, and the nodes' answers are written all the same.
+//
+// Mutation: log the admin in before the probes.
+func TestRebootKeepsTheNodesAnswersWhenThePanelIsDead(t *testing.T) {
+	_, _, outDir := runBash(t, stepsPrelude+`
+vm() { case "$*" in *boot_id) echo "boot-$RANDOM" ;; esac; }
+sleep() { :; }; wait_ssh() { :; }; put_client_tools() { :; }; fetch_zone_ca() { :; }
+panel_healthy() { echo 0; }
+panel_healthy_soon() { panel_healthy; }
+panel_dump() { echo "$1" >>"$OUT/dumps"; }
+admin_session() { return 1; }
+probe_one() { printf '%s\tNOERROR\t198.51.100.1\n' "$1"; }
+run_step reboot soft step_reboot
+`)
+	if rows := tsvRows(mustRead(t, filepath.Join(outDir, "reboot.tsv"))); len(rows) != 4 {
+		t.Errorf("reboot.tsv has %d rows, want 4", len(rows))
+	}
+	if rows := tsvRows(mustRead(t, filepath.Join(outDir, "reboot-after.tsv"))); len(rows) != 5 {
+		t.Errorf("reboot-after.tsv has %d rows, want the five protocols", len(rows))
+	}
+	if steps := mustRead(t, filepath.Join(outDir, "steps.tsv")); !strings.Contains(steps, "reboot\tfail\t") {
+		t.Errorf("the step did not fail: %q", steps)
+	}
+	// The panel's containers are written down where the check failed, and again as the state the step ended in.
+	if dumps := strings.Fields(mustRead(t, filepath.Join(outDir, "dumps"))); !slices.Equal(dumps, []string{"reboot-panel", "reboot"}) {
+		t.Errorf("the dumps are %v", dumps)
+	}
+}
+
+// The dump holds the containers that are not healthy and no line with a secret of the run or the password of a URL.
+//
+// Mutations: dump every container; keep the line with the secret; keep the password.
+func TestPanelDumpHoldsTheUnhealthyContainersWithoutSecrets(t *testing.T) {
+	_, _, outDir := runBash(t, stepsPrelude+`
+secret_add SECRETVALUE123456
+panel_docker='docker() {
+  case "$1 $2" in
+    "ps -a") echo "ctrlz-postgres-1 Restarting" ;;
+    "ps -aq") echo pg; echo api; echo migrate ;;
+    "inspect -f") case $4 in
+        pg) echo "/ctrlz-postgres-1 restarting exit=1 restarts=7 health=unhealthy" ;;
+        api) echo "/ctrlz-api-1 running exit=0 restarts=0 health=healthy" ;;
+        migrate) echo "/ctrlz-migrate-1 exited exit=0 restarts=0 health=none" ;;
+      esac ;;
+    "logs --tail") printf "%s\n" "tail $3 of $4" "token SECRETVALUE123456" "dsn postgres://ctrlz:hunter2hunter2@postgres:5432/x" ;;
+  esac
+}'
+vms() { { printf '%s\n' "$panel_docker"; cat; } | bash -s; }
+panel_dump power-off-panel
+`)
+	got := mustRead(t, filepath.Join(outDir, "health", "power-off-panel.txt"))
+	for _, want := range []string{"ctrlz-postgres-1 Restarting", "== /ctrlz-postgres-1 restarting", "tail 80 of pg", "postgres://ctrlz:***@postgres:5432/x"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the dump lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"SECRETVALUE123456", "hunter2", "of api", "of migrate"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the dump holds %q:\n%s", not, got)
+		}
+	}
+}
+
+// A run that had to succeed and did not ends the panel upgrade with the tool's words in the step's log, and a cut case whose
+// upgrade was refused before the switch ends at once and not after its 20 minutes.
+//
+// Mutations: go on after a refused upgrade or rollback; wait on for the stack of a session that has returned.
+func TestScriptUpgradeStepsFailOnARefusedRun(t *testing.T) {
+	rel := t.TempDir()
+	for _, f := range []string{"NODE.next", "VERSION", "VERSION.next"} {
+		if err := os.WriteFile(filepath.Join(rel, f), []byte("v\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for refused, want := range map[string]string{"upgrade": "before,fail,go,", "rollback": "before,fail,go,rollback,"} {
+		out, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+log() { echo "$*" >&2; }
+panel_healthy() { echo 1; }
+ctrlz_stub='ctrlz() { echo "$*" >>"$CALLS"; case $1 in `+refused+`) echo "`+refused+`: the database is not reachable"; return 1 ;; esac; }'
+RD=/run/rd; mkdir -p "$OUT/upgrade"
+put_client_tools() { :; }; upgrade_backup() { :; }; vm_put() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }
+upgrade_row() { printf '%s,' "$1" >>"$OUT/rows"; }
+run_step panel-upgrade soft step_panel_upgrade
+cat "$OUT/steps.tsv" "$OUT/steps/panel-upgrade.log"
+`, "REL="+filepath.ToSlash(rel))
+		if rows := mustRead(t, filepath.Join(outDir, "rows")); rows != want {
+			t.Errorf("a refused %s: the rows are %q, want %q", refused, rows, want)
+		}
+		for _, w := range []string{"panel-upgrade\tfail\t", "ended with 1", refused + ": the database is not reachable"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("a refused %s: the output lacks %q:\n%s", refused, w, out)
+			}
+		}
+	}
+	out, _, outDir := runBash(t, stepsPrelude+`
+log() { echo "$*" >&2; }
+panel_healthy() { echo 1; }
+put_client_tools() { :; }; upgrade_probes() { :; }; admin_relogin() { :; }; sleep() { :; }
+cut_start() { CUT_SSH=999999999; printf 'upgrade: refused, the database is down\r\n' >"$WORK/cut.out"; }
+cut_state() { :; }
+cut_follow() { echo followed >>"$OUT/after"; }
+vm_kill() { echo killed >>"$OUT/after"; }
+# A wait that never notices the end of the session ends here and not after 20 minutes.
+now() { echo . >>"$WORK/clock"; echo $(( $(grep -c . "$WORK/clock") * 600 )); }
+RD=$WORK/rd; mkdir -p "$OUT/upgrade"
+run_step upgrade-cut soft step_upgrade_cut
+cat "$OUT/steps.tsv" "$OUT/steps/upgrade-cut.log"
+`)
+	for _, w := range []string{"upgrade-cut\tfail\t", "ended before step stack", "upgrade: refused, the database is down"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("a refused run of the cut: the output lacks %q:\n%s", w, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "after")); err == nil {
+		t.Errorf("the step went on after the refusal: %q", mustRead(t, filepath.Join(outDir, "after")))
+	}
+}
+
+// A run that moved the panel and did not end with 0 (4: an audit note is waiting) does not end the step: the rollback is typed and
+// measured, and the admin logs in again. The row keeps the code, which the judge refuses.
+//
+// Mutations: end the step at every exit but 0; write 0 in the row.
+func TestScriptPanelUpgradeGoesOnAfterAWaitingNote(t *testing.T) {
+	rel := t.TempDir()
+	for f, v := range map[string]string{"NODE.next": "n2", "VERSION": "v1", "VERSION.next": "v2"} {
+		if err := os.WriteFile(filepath.Join(rel, f), []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The stand-in of the link: the second upgrade moves the panel (the first one stops at a node), the rollback moves it back.
+	for name, c := range map[string]struct{ up, back, rows string }{
+		"the upgrade":  {up: "4", back: "0", rows: "before\t-\nfail\t6\ngo\t4\nrollback\t0\n"},
+		"the rollback": {up: "0", back: "4", rows: "before\t-\nfail\t6\ngo\t0\nrollback\t4\n"},
+	} {
+		out, _, outDir := runBash(t, stepsPrelude+panelStubs+`
+log() { echo "$*" >&2; }
+ctrlz_stub='readlink() { cat "${CALLS%calls}link" 2>/dev/null || echo releases/v1; }
+ctrlz() {
+  case $1 in
+    upgrade) echo upgrade >>"$CALLS"; [ "$(grep -c upgrade "$CALLS")" -gt 1 ] || return 6
+             echo releases/v2 >"${CALLS%calls}link"; return "$UP" ;;
+    rollback) echo releases/v1 >"${CALLS%calls}link"; return "$BACK" ;;
+  esac
+}'
+RD=/run/rd; mkdir -p "$OUT/upgrade"
+put_client_tools() { :; }; upgrade_backup() { :; }; vm_put() { :; }; upgrade_probes() { :; }
+admin_relogin() { echo relogin >>"$OUT/after"; }
+upgrade_row() { printf '%s\t%s\n' "$1" "$2" >>"$OUT/rows"; }
+run_step panel-upgrade soft step_panel_upgrade
+cat "$OUT/steps.tsv" "$OUT/steps/panel-upgrade.log"
+`, "REL="+filepath.ToSlash(rel), "UP="+c.up, "BACK="+c.back)
+		if rows := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, "rows")), "\r\n", "\n"); rows != c.rows {
+			t.Errorf("%s ends 4: the rows are %q, want %q", name, rows, c.rows)
+		}
+		if !strings.Contains(out, "panel-upgrade\tok\t") || !strings.Contains(out, "ended with 4") {
+			t.Errorf("%s ends 4: the step did not go on and say so:\n%s", name, out)
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "after")); err != nil {
+			t.Errorf("%s ends 4: the admin was not logged in again", name)
+		}
+	}
+}
+
 // panelStubs makes `vms panel` run the script it is given here, with $ctrlz_stub as the panel's host tool. The calls it records
 // are in $OUT/calls; a script for a node is read and dropped.
 const panelStubs = `
@@ -1329,6 +1529,25 @@ step_admin_term
 	rows := tsvRows(mustRead(t, filepath.Join(outDir, fileAdminTerm)))
 	if len(rows) != 1 || len(rows[0]) != 6 || rows[0][2] != "1" {
 		t.Errorf("the row is %q, want the exit 1 of a reset that got the lock", rows)
+	}
+}
+
+// The step stops a reset once its one-off container is up, so it must look for the service that host-compose.sh runs it in: under
+// another name it sees none, the reset ends by itself, and a container that stays behind would not be counted either.
+func TestStoppedResetLooksForTheServiceOfTheOneOff(t *testing.T) {
+	host, err := os.ReadFile(filepath.Join(scriptDir(t), "..", "host-compose.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`run_oneoff -v "\$tmp:/out" (\S+) ctrlz-admin`).FindSubmatch(host)
+	if m == nil {
+		t.Fatal("host-compose.sh runs no one-off with the directory of a one-time password")
+	}
+	step := readScript(t, "steps.sh")
+	step = step[strings.Index(step, "\nstep_admin_term() {"):]
+	step = step[:strings.Index(step, "\nEOF\n")]
+	if !strings.Contains(step, `$2 == "`+string(m[1])+`"`) {
+		t.Errorf("step_admin_term does not look for the one-offs of the service %s", m[1])
 	}
 }
 
@@ -1457,6 +1676,7 @@ vms() {
 }
 sleep() { :; }
 kill() { echo kill-session >>"$OUT/calls"; }
+session_alive() { :; }
 ssh() { echo ssh >>"$OUT/ssh"; }
 vm_kill() { echo "vm_kill $1" >>"$OUT/calls"; }
 vm_start() { echo "vm_start $1" >>"$OUT/calls"; }
@@ -1686,5 +1906,191 @@ func TestScriptKeepsTheWorkDirectoryToItsOwner(t *testing.T) {
 	// Windows keeps no such mode; the job that gives the verdict runs on Linux.
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("the work directory is %v, want 0700", info.Mode().Perm())
+	}
+}
+
+// A node answers a DoH request with no token 404 (SC 3.3), so DoH and DoH3 are asked on the URL of the l13 step's Endpoint, and
+// its host and path, secrets of the run, reach the client on standard input. DoQ needs no identity and stays on the zone.
+//
+// Mutations caught: ask /dns-query on the zone again; put the URL on the command sent to the client.
+func TestProbeOneAsksDoHOnTheEndpointsURL(t *testing.T) {
+	rd := filepath.ToSlash(t.TempDir())
+	writeExec(t, rd+"/ctrlz-probe", "#!/bin/sh\necho \"$*\" >>"+rd+"/args\nprintf 'NOERROR\\t192.0.2.80\\n'\n")
+	out, _, _ := runBash(t, stepsPrelude+`
+RD="`+rd+`"; ZONE=lab.test; PROBE_NAME=ns1.lab.test
+state_get() { case $1 in doh_host) echo rid.lab.test ;; doh_path) echo /probetoken ;; esac; }
+vm() { shift; printf '%s\n' "$1" >>"$RD/sent"; bash -c "$1"; }
+export RD
+python3() { echo "$*" >>"$RD/args"; printf 'NOERROR\t192.0.2.80\n'; }
+export -f python3
+for p in doh doh3 doq; do probe_one $p 10.77.0.111; done
+`)
+	if want := "doh\tNOERROR\t192.0.2.80\ndoh3\tNOERROR\t192.0.2.80\ndoq\tNOERROR\t192.0.2.80\n"; strings.ReplaceAll(out, "\r", "") != want {
+		t.Fatalf("the probes printed %q, want %q", out, want)
+	}
+	args := strings.Split(strings.TrimSpace(strings.ReplaceAll(mustRead(t, rd+"/args"), "\r", "")), "\n")
+	for i, want := range [][]string{{"--sni rid.lab.test", "--path /probetoken"}, {"--sni rid.lab.test", "--path /probetoken"}, {"--sni lab.test"}} {
+		for _, w := range want {
+			if len(args) != 3 || !strings.Contains(args[i], w) {
+				t.Errorf("probe %d was run with %q, which lacks %q", i, args, w)
+			}
+		}
+	}
+	if sent := mustRead(t, rd+"/sent"); strings.Contains(sent, "probetoken") || strings.Contains(sent, "rid.lab.test") {
+		t.Errorf("the DoH URL is on the command sent to the client")
+	}
+}
+
+// Healthy has to be asked of a path the stack serves from outside: a GET of the user API that needs no session. /healthz is
+// served inside the containers only, so every row of a run said not healthy.
+//
+// Mutations caught: ask /api/v1/healthz again, or any path the user document does not serve to anybody.
+func TestPanelHealthyAsksARouteAnybodyCanGet(t *testing.T) {
+	rd := filepath.ToSlash(t.TempDir())
+	out, _, _ := runBash(t, stepsPrelude+`
+RD="`+rd+`"; PANEL_HOST=panel.lab.test
+declare -A IP4=([panel]=10.77.0.10)
+curl() { echo "$*" >>"$RD/args"; printf 200; }
+vms() { cat >/dev/null; }
+panel_healthy
+`)
+	if strings.TrimSpace(out) != "1" {
+		t.Fatalf("a 200 gave %q", out)
+	}
+	m := regexp.MustCompile(`https://panel\.lab\.test/api/v1(/[a-z/-]+)`).FindStringSubmatch(mustRead(t, rd+"/args"))
+	if m == nil {
+		t.Fatalf("no URL of the user API was asked")
+	}
+	doc := strings.ReplaceAll(mustRead(t, "../../api/openapi.yaml"), "\r", "")
+	_, block, found := strings.Cut(doc, "\n  "+m[1]+":\n")
+	if i := regexp.MustCompile(`\n  /`).FindStringIndex(block); i != nil {
+		block = block[:i[0]]
+	}
+	if !found || !strings.Contains(block, "    get:\n") || !strings.Contains(block, "x-ctrlz-auth: none") {
+		t.Fatalf("%s is no GET the user API answers without a session", m[1])
+	}
+}
+
+// The GET of panel_healthy is answered from a cache for up to ten minutes (internal/api/config_cache.go), so a 200 with a service
+// that restarts, is unhealthy, still starts or is gone must not be healthy: the upgrade, reboot and install-again columns would
+// pass on a dead panel. The script sent to the panel runs here against a `docker ps` that prints the case's rows.
+//
+// Mutations caught: take the GET alone; accept a service that is not running, is unhealthy, is still starting or is not listed;
+// read a lost ssh as healthy.
+func TestPanelHealthyWantsEveryServiceUp(t *testing.T) {
+	var up []string
+	for _, s := range longRunningServices(t) {
+		up = append(up, s+"|running|Up 2 minutes (healthy)")
+	}
+	with := func(service, row string) []string {
+		var out []string
+		for _, l := range up {
+			if strings.HasPrefix(l, service+"|") {
+				if row == "" {
+					continue
+				}
+				l = service + "|" + row
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		rows []string
+		ssh  int
+		want string
+	}{
+		"every service up":         {up, 0, "1"},
+		"one without a check":      {with("caddy", "running|Up 2 minutes"), 0, "1"},
+		"a one-shot that finished": {append([]string{"migrate|exited|Exited (0) 2 minutes ago"}, up...), 0, "1"},
+		"postgres restarting":      {with("postgres", "restarting|Restarting (1) 4 seconds ago"), 0, "0"},
+		"the worker unhealthy":     {with("worker", "running|Up 2 minutes (unhealthy)"), 0, "0"},
+		"the hub still starting":   {with("hub", "running|Up 3 seconds (health: starting)"), 0, "0"},
+		"the worker stopped":       {with("worker", "exited|Exited (137) 1 minute ago"), 0, "0"},
+		"valkey-api not listed":    {with("valkey-api", ""), 0, "0"},
+		"no answer over ssh":       {up, 255, "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rd := filepath.ToSlash(t.TempDir())
+			if err := os.WriteFile(filepath.Join(rd, "ps"), []byte(strings.Join(tc.rows, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, _, _ := runBash(t, stepsPrelude+`
+export RD="`+rd+`"; PANEL_HOST=panel.lab.test
+declare -A IP4=([panel]=10.77.0.10)
+curl() { printf 200; }
+vms() {
+  shift
+  [ "$SSH_RC" = 0 ] || return "$SSH_RC"
+  { echo 'docker() { cat "$RD/ps"; }'; cat; } | bash -s -- "$@"
+}
+panel_healthy 2>/dev/null
+`, "SSH_RC="+strconv.Itoa(tc.ssh))
+			if got := strings.TrimSpace(out); got != tc.want {
+				t.Errorf("panel_healthy said %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// PANEL_SERVICES of the script is what panel_healthy waits for: a long-running service added to the compose file and left out of
+// it would be one that can be dead on a healthy panel.
+func TestPanelServicesAreTheLongRunningOnesOfTheStack(t *testing.T) {
+	out, _, _ := runBash(t, stepsPrelude+`printf '%s\n' $PANEL_SERVICES`)
+	got := strings.Fields(out)
+	sort.Strings(got)
+	if want := longRunningServices(t); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("PANEL_SERVICES is %v, the compose file keeps %v running", got, want)
+	}
+}
+
+// longRunningServices are the services of the panel's compose file that no profile holds back and that Docker keeps running.
+func longRunningServices(t *testing.T) []string {
+	t.Helper()
+	var doc struct {
+		Services map[string]struct {
+			Restart  string   `yaml:"restart"`
+			Profiles []string `yaml:"profiles"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(mustRead(t, "../../deploy/compose/docker-compose.yml")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for name, s := range doc.Services {
+		if s.Restart == "unless-stopped" && len(s.Profiles) == 0 {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("the compose file keeps no service running")
+	}
+	sort.Strings(out)
+	return out
+}
+
+// The glue list is what lets a node's recursion past the root (11.5): the addresses of the names a delegation points at, and no
+// other record of the zone. An address of a name that no NS record names must not be in it.
+func TestScriptWritesTheGlueOfTheRootZone(t *testing.T) {
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+REL="$WORK/rel"; VMLAB_INPUTS=; mkdir -p "$REL/inputs/dnsroot"
+printf '%s\n' '; a comment' \
+  '.	518400	IN	NS	a.root-servers.net.' \
+  'a.root-servers.net.	518400	IN	A	198.51.100.1' \
+  'com.	172800	IN	NS	A.GTLD-SERVERS.NET.' \
+  'com.	86400	IN	DS	19718 13 2 ABCD' \
+  'a.gtld-servers.net.	172800	IN	A	192.0.2.30' \
+  'a.gtld-servers.net.	172800	IN	AAAA	2001:db8:77::30' \
+  'org.	172800	IN	NS	a.gtld-servers.net.' \
+  'stray.example.	172800	IN	A	192.0.2.99' >"$REL/inputs/dnsroot/root.zone"
+write_glue
+cat "$OUT/outside/glue.tsv"
+`)
+	got := strings.Fields(out)
+	slices.Sort(got)
+	if want := []string{"192.0.2.30", "2001:db8:77::30"}; !slices.Equal(got, want) {
+		t.Fatalf("the glue list is %v, want %v", got, want)
 	}
 }

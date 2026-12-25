@@ -20,7 +20,8 @@ die() { echo "old-layout: $*" >&2; exit 1; }
 say() { echo "old-layout: $*"; }
 
 # The refusals come first: before a file is read, a command of the system is run or anything is written.
-if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+# The panel machine of the VM lab (scripts/vmlab/adopt-guest.sh) is as throw-away as a runner and says so in a file of its own.
+if { [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; } && [ "$(cat /etc/vmlab-machine 2>/dev/null)" != adopt ]; then
   die "this is not a GitHub-hosted runner; the script replaces the firewall, chrony and Docker's settings of the machine and runs nowhere else"
 fi
 [ "$(id -u)" = 0 ] || die "it needs root: run it with sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT"
@@ -422,6 +423,13 @@ check seed-tenants "the rows of the two tenants are not all there" two_tenants
 check seed-node "the node row is missing" node_row
 check seed-certificate "the certificate row is missing" certificate_row
 check seed-analytics "ClickHouse holds no rows of one of the two tenants" analytics_rows
+
+# The VM lab wants the old panel alone: what follows takes it down and up again to prove the verbs, which job G has done.
+if [ "${ADOPTLAB_VERB_CHECKS:-yes}" = no ]; then
+  [ "$failed" -eq 0 ] || die "the old layout is not as the live server runs it"
+  say "the old layout of $commit is up"
+  exit 0
+fi
 
 # The reads of `ctrlz adopt check` (internal/hostops/adoptscript) against the real old stack. A stub cannot say whether docker, the
 # database at the old schema, ClickHouse and the hub's namespace answer these words; each pattern is what the Go side parses.

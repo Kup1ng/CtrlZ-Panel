@@ -2,6 +2,7 @@ package hostops
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,18 +211,19 @@ func TestHostUnitsPassSystemdAnalyze(t *testing.T) {
 	}
 	dir := t.TempDir()
 	var paths []string
+	stand := strings.NewReplacer("/usr/local/sbin/ctrlz", "/bin/true", "/usr/sbin/nft", "/bin/true")
 	for n, b := range units {
-		if !strings.HasPrefix(n, "ctrlz-backup-") {
+		if !strings.HasPrefix(n, "ctrlz-backup-") && !strings.HasPrefix(n, "ctrlz-firewall") {
 			continue
 		}
 		p := filepath.Join(dir, n)
-		if err := os.WriteFile(p, []byte(strings.ReplaceAll(string(b), "/usr/local/sbin/ctrlz", "/bin/true")), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(stand.Replace(string(b))), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		paths = append(paths, p)
 	}
-	if len(paths) != 2*len(scheduled()) {
-		t.Fatalf("%d backup units read, want a service and a timer for each of the %d runs", len(paths), len(scheduled()))
+	if want := 2*len(scheduled()) + 4; len(paths) != want {
+		t.Fatalf("%d units read, want %d: a service and a timer for each of the %d backup runs, and the four of the firewall", len(paths), want, len(scheduled()))
 	}
 	slices.Sort(paths)
 	out, err := exec.Command("systemd-analyze", append([]string{"verify", "--man=no", "--recursive-errors=no"}, paths...)...).CombinedOutput()
@@ -230,7 +232,7 @@ func TestHostUnitsPassSystemdAnalyze(t *testing.T) {
 	}
 	// A directive or a value systemd cannot read is a warning that leaves the exit code 0.
 	for _, l := range strings.Split(string(out), "\n") {
-		if strings.Contains(l, dir) || strings.Contains(l, "ctrlz-backup-") {
+		if strings.Contains(l, dir) || strings.Contains(l, "ctrlz-backup-") || strings.Contains(l, "ctrlz-firewall") {
 			t.Errorf("systemd says: %s", l)
 		}
 	}
@@ -238,5 +240,63 @@ func TestHostUnitsPassSystemdAnalyze(t *testing.T) {
 		if out, err := exec.Command("systemd-analyze", "calendar", s.when).CombinedOutput(); err != nil {
 			t.Errorf("systemd-analyze calendar %q: %v\n%s", s.when, err, out)
 		}
+	}
+}
+
+// systemd itself orders the firewall's units in one boot with a unit that stands where cloud-init.service does (after the network, before
+// sysinit.target), and finds no cycle; with the path unit as it was it finds the one of GitHub run 51702224912. The rule of unitorder_test.go is
+// this package's reading of systemd's manual, and this test is what says the reading is right. verify starts nothing.
+func TestSystemdFindsNoCycleInTheFirewallUnits(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd-analyze is Linux's")
+	}
+	if _, err := exec.LookPath("systemd-analyze"); err != nil {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal("no systemd-analyze on the runner")
+		}
+		t.Skip("no systemd-analyze on this machine")
+	}
+	units, err := readUnits(unitsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(path string) string {
+		dir := t.TempDir()
+		files := map[string]string{
+			"ctrlz-verify-cloud.service": "[Unit]\nDefaultDependencies=no\nAfter=network-pre.target\nBefore=sysinit.target\n[Service]\nType=oneshot\nExecStart=/bin/true\n",
+			"ctrlz-verify-boot.target": "[Unit]\nWants=sysinit.target network-pre.target ctrlz-verify-cloud.service ctrlz-firewall-boot.service ctrlz-firewall.service " +
+				"ctrlz-firewall.path ctrlz-firewall.timer\n",
+		}
+		for n, b := range units {
+			if strings.HasPrefix(n, "ctrlz-firewall") {
+				files[n] = strings.NewReplacer("/usr/local/sbin/ctrlz", "/bin/true", "/usr/sbin/nft", "/bin/true").Replace(string(b))
+			}
+		}
+		files["ctrlz-firewall.path"] = path
+		for n, text := range files {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// recursive-errors=yes and not no: under no, systemd loads no dependency at all, so there is no order to judge (GitHub run
+		// 51734842875). Its exit code then speaks for the runner's own units too, so only the lines are read; it is kept for the message.
+		out, err := exec.Command("systemd-analyze", "verify", "--man=no", "--recursive-errors=yes", filepath.Join(dir, "ctrlz-verify-boot.target")).CombinedOutput()
+		return fmt.Sprintf("%s(systemd-analyze: %v)\n", out, err)
+	}
+	// systemd names every unit of a cycle in a line of its own: "Found ordering cycle on X/start", then "Found dependency on Y/start".
+	ours := func(out string) bool {
+		for _, l := range strings.Split(out, "\n") {
+			if _, unit, ok := strings.Cut(l, "Found "); ok && strings.Contains(unit, "ctrlz-firewall") {
+				return true
+			}
+		}
+		return false
+	}
+	path := string(units["ctrlz-firewall.path"])
+	if out := verify(path); ours(out) {
+		t.Errorf("systemd finds a cycle in the units:\n%s", out)
+	}
+	if out := verify(strings.Replace(path, "\nDefaultDependencies=no\n", "\n", 1)); !ours(out) {
+		t.Errorf("systemd finds no cycle in the path unit as it was, so this test proves nothing:\n%s", out)
 	}
 }

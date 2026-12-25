@@ -12,22 +12,22 @@
 #   image-id TAG       print the id of a local image, or nothing
 #   debs DIR           scripts/host-debs.sh on the release's debs/ (the offline install of the packages)
 #   gen-secrets VER    scripts/gen-secrets.sh into /srv/ctrlz/secrets with the image ctrlz/panel:VER (it runs the image to prove the keys)
-#   admin-otp bootstrap|reset-password|reset-totp OUT NAME  that ctrlz-admin command in a one-off admin container, its one-time password written in a private directory of root's and copied to OUT (root 0600); exit 10: an admin exists already (bootstrap); 11: no such admin; 12: an argument refused (p7-admin-ops 10.10)
-#   admin-unlock NAME  ctrlz-admin unlock in a one-off admin container
-#   admin-sms pending | confirm PROVIDER HINT FINGERPRINT | discard PROVIDER  ctrlz-admin sms in a one-off admin container
+#   admin-otp bootstrap|reset-password|reset-totp OUT NAME  that ctrlz-admin command in a one-off admin-cli container, its one-time password written in a private directory of root's and copied to OUT (root 0600); exit 10: an admin exists already (bootstrap); 11: no such admin; 12: an argument refused (p7-admin-ops 10.10)
+#   admin-unlock NAME  ctrlz-admin unlock in a one-off admin-cli container
+#   admin-sms pending | confirm PROVIDER HINT FINGERPRINT | discard PROVIDER  ctrlz-admin sms in a one-off admin-cli container
 #   admin-reap         remove the one-off admin containers an earlier run left (docker rm -f; prints how many on stderr)
 #   key-recreate api|admin|worker  one container anew, waited for until it is healthy: `rekey` changed a key file it reads (p7-admin-ops 10.10.9)
-#   admin-rekey admin_totp|sms_cred  ctrlz-admin rekey in a one-off admin container
-#   admin-declare-lost sms_cred N  ctrlz-admin keys declare-lost sms_cred --key-number N --yes in a one-off admin container
+#   admin-rekey admin_totp|sms_cred  ctrlz-admin rekey in a one-off admin-cli container
+#   admin-declare-lost sms_cred N  ctrlz-admin keys declare-lost sms_cred --key-number N --yes in a one-off admin-cli container
 #   keytool-rekey      ctrlz rekey user_totp in a one-off container of the tools service rekey
 #   keytool-declare-lost N  ctrlz declare-lost user_totp --key-number N --yes in that service
 #   keytool-reap       remove the one-off containers of rekey that an earlier run left: they hold the one address its database role logs in from
-#   admin-key-counts admin_totp|sms_cred  ctrlz-admin keys status DOMAIN --counts in a one-off admin container: `keys status` asks which values open
+#   admin-key-counts admin_totp|sms_cred  ctrlz-admin keys status DOMAIN --counts in a one-off admin-cli container: `keys status` asks which values open
 #   keytool-counts     ctrlz key-counts user_totp in a one-off container of the tools service rekey, for the same question
 #   key-verbs          does nothing: a script of a release without the key commands answers it with 2
 #   health             one line per service: name, state, health, exit code (doctor)
 #   rotate-endpoint TENANT ID..  ctrlz rotate-endpoint in the running api container: new identity for each Endpoint a restore brought back (P3 8.1, p7-admin-ops 9.6, 9.9)
-#   admin-oneoff audit-verify|audit-note|ops-record  ctrlz-admin in a one-off admin container (a restore has stopped the running one), stdin passed
+#   admin-oneoff audit-verify|audit-note|ops-record  ctrlz-admin in a one-off admin-cli container (a restore has stopped the running admin), stdin passed
 #   admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target ..   ctrlz-admin inside the running admin container (install step 6; `keys --new acme` reads acme; `rotate policy` reads trust; the backup
 #                        runs of p7-admin-ops 9.1 write ops-record and ask audit-verify, and the rotations and `unlock-user` write audit-note, B6; `ctrlz upgrade` reads nodes and raises a target with node-target, 10.3). The first admin and the resets are made by admin-otp alone: in the running container the only writable path is the worker's inbox (O10-r2-4)
 #
@@ -87,7 +87,8 @@ fingerprint_ok() {
   return 1
 }
 
-# run_oneoff runs one command in a one-off container (compose run --rm --no-deps -T): `ctrlz-admin` in admin, or, with oneoff_prefix set, a
+# run_oneoff runs one command in a one-off container (compose run --rm --no-deps -T): `ctrlz-admin` in admin-cli (the profile-gated service
+# that holds what a command reads and no more, T-567), or, with oneoff_prefix set, a
 # tool of the profile service rekey (Compose turns a profile on for a service that `run` names, so no --profile is given). The client runs in the
 # background and the script waits for it, because dash runs a trap only after a foreground command has ended: a TERM to this script
 # would otherwise wait for the container. Standard input is the null device on purpose: no command of these verbs may wait on a prompt.
@@ -225,7 +226,7 @@ case "$verb" in
     trap 'on_signal 143' TERM
     chown "${CTRLZ_BOOTSTRAP_UID:-65532}:${CTRLZ_BOOTSTRAP_UID:-65532}" "$tmp" || { echo "host-compose: the private directory was not handed to the admin" >&2; exit 1; }
     chmod 700 "$tmp"
-    run_oneoff -v "$tmp:/out" admin ctrlz-admin "$cmd" "$flag=$name" --out-file /out/otp >/dev/null
+    run_oneoff -v "$tmp:/out" admin-cli ctrlz-admin "$cmd" "$flag=$name" --out-file /out/otp >/dev/null
     # The container has ended, whatever its code: from here the directory is the script's own again, so a leftover (a signal during the
     # copy) is not readable by the admin's uid. The identity is the script's own and not a literal 0:0, so a test that is not root passes
     # (AV3-1); as root it is 0:0.
@@ -260,7 +261,7 @@ case "$verb" in
     trap 'on_signal 129' HUP
     trap 'on_signal 130' INT
     trap 'on_signal 143' TERM
-    run_oneoff admin ctrlz-admin unlock "--user=$name"
+    run_oneoff admin-cli ctrlz-admin unlock "--user=$name"
     case "$rc" in
       0) exit 0 ;;
       11) exit 11 ;;
@@ -279,19 +280,19 @@ case "$verb" in
     case "${1:-}" in
       pending)
         [ $# -eq 1 ] || refuse "admin-sms pending takes no argument"
-        run_oneoff admin ctrlz-admin sms pending
+        run_oneoff admin-cli ctrlz-admin sms pending
         ;;
       confirm)
         [ $# -eq 4 ] || refuse "admin-sms confirm takes a provider, a hint and a fingerprint"
         provider_ok "$2" || refuse "the provider is sms_ir or melipayamak"
         hint_ok "$3" || refuse "the hint is at most 64 bytes with no control character"
         fingerprint_ok "$4" || refuse "the fingerprint is 16 lower-case hexadecimal digits"
-        run_oneoff admin ctrlz-admin sms confirm "$2" "--hint=$3" "--fingerprint=$4"
+        run_oneoff admin-cli ctrlz-admin sms confirm "$2" "--hint=$3" "--fingerprint=$4"
         ;;
       discard)
         [ $# -eq 2 ] || refuse "admin-sms discard takes a provider"
         provider_ok "$2" || refuse "the provider is sms_ir or melipayamak"
-        run_oneoff admin ctrlz-admin sms discard "$2"
+        run_oneoff admin-cli ctrlz-admin sms discard "$2"
         ;;
       *) refuse "admin-sms takes pending, confirm or discard" ;;
     esac
@@ -299,16 +300,23 @@ case "$verb" in
     ;;
   admin-reap)
     # Remove the one-off admin containers an earlier run left (a SIGKILL, a power loss, a WaitDelay that ran out): the compose client and
-    # the container are not children of the host tool, so nothing else ends them. The labels are Compose's own; the project name is the
+    # the container are not children of the host tool, so nothing else ends them. The labels are Compose's own; both services are listed, one
+    # call each because docker takes two filters of one label as "and": admin-cli runs the one-offs, and `admin` still has those of a release
+    # before admin-cli and of the by-hand form of the tech page. The project name is the
     # `name:` of docker-compose.yml (a static check ties the two). No environment file is read: no compose file is named. Every failure of
     # docker is 1 and never docker's own code, so a 2 from this verb stays the unknown-verb answer of an older script.
     [ $# -eq 0 ] || refuse "admin-reap takes no argument"
-    ids=$(docker ps -aq --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True) || exit 1
-    [ -n "$ids" ] || exit 0
+    ids=
+    for svc in admin admin-cli; do
+      found=$(docker ps -aq --filter label=com.docker.compose.project=ctrlz --filter "label=com.docker.compose.service=$svc" --filter label=com.docker.compose.oneoff=True) || exit 1
+      ids="$ids $found"
+    done
+    # Word splitting drops the separators: with nothing found no word is left.
     # shellcheck disable=SC2086
-    docker rm -f $ids >/dev/null || exit 1
-    n=$(printf '%s\n' "$ids" | wc -l | tr -d ' ')
-    echo "host-compose: removed $n one-off admin container(s) that an earlier run left" >&2
+    set -- $ids
+    [ $# -gt 0 ] || exit 0
+    docker rm -f "$@" >/dev/null || exit 1
+    echo "host-compose: removed $# one-off admin container(s) that an earlier run left" >&2
     exit 0
     ;;
   key-recreate)
@@ -332,13 +340,13 @@ case "$verb" in
       admin-rekey)
         [ $# -eq 1 ] || refuse "admin-rekey takes a domain"
         case "$1" in admin_totp|sms_cred) ;; *) refuse "admin-rekey takes admin_totp or sms_cred" ;; esac
-        run_oneoff admin ctrlz-admin rekey "$1"
+        run_oneoff admin-cli ctrlz-admin rekey "$1"
         ;;
       admin-declare-lost)
         [ $# -eq 2 ] || refuse "admin-declare-lost takes a domain and a key number"
         [ "$1" = sms_cred ] || refuse "admin-declare-lost takes sms_cred"
         number_ok "$2" || refuse "the key number is 1 to 65535"
-        run_oneoff admin ctrlz-admin keys declare-lost sms_cred --key-number "$2" --yes
+        run_oneoff admin-cli ctrlz-admin keys declare-lost sms_cred --key-number "$2" --yes
         ;;
       keytool-rekey)
         [ $# -eq 0 ] || refuse "keytool-rekey takes no argument"
@@ -354,7 +362,7 @@ case "$verb" in
       admin-key-counts)
         [ $# -eq 1 ] || refuse "admin-key-counts takes a domain"
         case "$1" in admin_totp|sms_cred) ;; *) refuse "admin-key-counts takes admin_totp or sms_cred" ;; esac
-        run_oneoff admin ctrlz-admin keys status "$1" --counts
+        run_oneoff admin-cli ctrlz-admin keys status "$1" --counts
         ;;
       keytool-counts)
         [ $# -eq 0 ] || refuse "keytool-counts takes no argument"
@@ -403,7 +411,7 @@ case "$verb" in
     # Only the three commands a restore needs (audit-verify of step 8, audit-note of step 10, ops-record of its run), standard input passed through.
     need_env
     case "${1:-}" in audit-verify|audit-note|ops-record) ;; *) echo "host-compose: admin-oneoff takes audit-verify, audit-note or ops-record" >&2; exit 2 ;; esac
-    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T admin ctrlz-admin "$@"
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T admin-cli ctrlz-admin "$@"
     ;;
   rotate-endpoint)
     # sudo ctrlz restore ... then `ctrlz rotate-endpoint TENANT ID..` in the api container (p3 8.1, p7-admin-ops 9.6 step 10 and 9.9), the one

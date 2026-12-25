@@ -359,9 +359,56 @@ typed_run() {
   done
 }
 
-# 11.6: install again over a killed run, and over a stopped service. healthy is the panel's own /healthz.
-panel_healthy() { [ "$(curl -sk --max-time 20 --resolve "$ADMIN_HOST:443:${IP4[panel]}" -o /dev/null -w '%{http_code}' "https://$ADMIN_HOST/api/v1/healthz")" = 200 ] && echo 1 || echo 0; }
+# panel_healthy: 1 when the panel serves and its whole stack runs. The GET is the way in, asked of the user API through Caddy: the
+# services serve /healthz inside their containers only, so no /healthz is reachable from outside and asking one said 0 always.
+# The GET alone is not enough: /api/v1/auth/config is answered from a cache that may be ten minutes old
+# (internal/api/config_cache.go), so it says nothing about postgres, the hub or the worker now. So each long-running service of
+# the compose file must also be running, and healthy where it has a check; a test holds the list to that file.
+PANEL_SERVICES="caddy api admin worker hub web-panel web-admin postgres clickhouse valkey-api valkey-admin"
+panel_services_up() {
+  # shellcheck disable=SC2086
+  vms panel $PANEL_SERVICES <<'EOF' >&2
+docker ps -a --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.oneoff=False \
+  --format '{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Status}}' |
+  awk -F'|' -v want="$*" '
+    $2 == "running" && $3 !~ /[(](unhealthy|health: starting)[)]/ { up[$1] = 1; next }
+    { bad[$1] = 1 }
+    END { n = split(want, w, " "); for (i = 1; i <= n; i++) if (!up[w[i]] || bad[w[i]]) { print "not up: " w[i]; exit 1 } }'
+EOF
+}
+# The GET comes first: a panel without power answers neither, and curl gives up sooner than ssh.
+panel_healthy() {
+  [ "$(curl -sk --max-time 20 --resolve "$PANEL_HOST:443:${IP4[panel]}" -o /dev/null -w '%{http_code}' "https://$PANEL_HOST/api/v1/auth/config")" = 200 ] &&
+    panel_services_up && echo 1 || echo 0
+}
 
+# panel_healthy_soon: the same with up to 180 s for services that still start, as they do after a boot or an install over a stopped one.
+panel_healthy_soon() {
+  local end; end=$(( $(now) + 180 ))
+  until [ "$(panel_healthy)" = 1 ]; do [ "$(now)" -lt "$end" ] || { echo 0; return; }; sleep 5; done
+  echo 1
+}
+
+# panel_dump NAME: the state of every container of the stack and the last 80 lines of each that is not healthy, in
+# health/NAME.txt. Without it a panel that does not come back leaves only a login that answered 503.
+panel_dump() {
+  { vms panel <<'EOF' || echo "the panel could not be read"; } 2>&1 | out_redact | out_put "health/$1.txt"
+docker ps -a --filter label=com.docker.compose.project=ctrlz --format '{{.Names}} {{.Status}}'
+for c in $(docker ps -aq --filter label=com.docker.compose.project=ctrlz); do
+  s=$(docker inspect -f '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c")
+  case $s in
+    *' running '*health=healthy | *' running '*health=none | *' exited exit=0 '*) continue ;;
+  esac
+  printf '== %s\n' "$s"
+  docker logs --tail 80 "$c" 2>&1
+done
+EOF
+}
+
+# step_failed NAME (run_step calls it): a step that failed with the panel unhealthy leaves the containers' own words.
+step_failed() { [ "$(panel_healthy)" = 1 ] || panel_dump "$1"; }
+
+# 11.6: install again over a killed run, and over a stopped service.
 step_install_repeat() {
   local sha ph rc
   sha=$(host_sha); ph=$(state_get root_hash)
@@ -382,7 +429,10 @@ EOF
 typed_run sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
   --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
 EOF
-  printf 'killed-run\t%s\t%s\n' "$rc" "$(panel_healthy)" | out_append install/repeat.tsv
+  local h
+  h=$(panel_healthy_soon)
+  [ "$h" = 1 ] || panel_dump install-killed-run
+  printf 'killed-run\t%s\t%s\n' "$rc" "$h" | out_append install/repeat.tsv
   # A stopped service: the worker is stopped, and the install must bring it back.
   vms panel <<'EOF'
 for c in $(docker ps --format '{{.Names}}' | grep -i worker); do docker stop "$c"; done
@@ -392,13 +442,9 @@ EOF
 typed_run sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install --root-hash "$3" --root "$1/root.json" \
   --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small --admin-username "$7" "$1/panel.ctrlz" </dev/null
 EOF
-  # grep -c ends 1 when it counts none, which is an answer here and not a failure of the step.
-  local up h=0
-  up=$(vms panel <<'EOF'
-docker ps --format '{{.Names}}' | grep -ic worker
-EOF
-) || up=0
-  [ "$(panel_healthy)" = 1 ] && [ "${up:-0}" -ge 1 ] && h=1
+  # panel_healthy asks for the worker too, running and healthy: a name in `docker ps` is also there for one that crash-loops.
+  h=$(panel_healthy_soon)
+  [ "$h" = 1 ] || panel_dump install-stopped-service
   printf 'stopped-service\t%s\t%s\n' "$rc" "$h" | out_append install/repeat.tsv
   record_held_package after
   record_cert_apply
@@ -481,6 +527,16 @@ l13_endpoint() {
   [ -n "$rid" ] && [ "$rid" != null ] || { log "the Endpoint has no resolver ID"; return 1; }
   secret_add "$rid"
   state_set l13_rid "$rid"
+  # The DoH URL of this Endpoint, for the DoH and DoH3 probes: a node answers a DoH path with no token 404 (SC 3.3), so those two
+  # cannot be asked without an identity. The host and the path name the Endpoint and are secrets of the run.
+  local url
+  url=$(api_ok GET "/endpoints/$id/resolvers" | jq -r '.doh_url // empty')
+  url=${url#https://}
+  [[ $url == */* ]] || { log "the Endpoint has no DoH URL"; return 1; }
+  secret_add "/${url#*/}"
+  secret_add "${url#*/}" # the token alone: a JSON field carries it without the slash
+  state_set doh_host "${url%%/*}"
+  state_set doh_path "/${url#*/}"
   link=$(api_ok POST "/endpoints/$id/claim-link:rotate" '{}' | jq -r .url)
   link=${link##*/}
   secret_add "$link"
@@ -524,6 +580,15 @@ l13_load() { # RUN SOURCES [OPTIONS]: the real resolvers, one row per query
   vm client "$RD/l13tool load --server ${DNS_IP[node1]} --zone $ZONE --run $run --sources $sources --udp-rate $L13_UDP_RATE --duration ${L13_SECONDS}s --endpoint - --unknown aaaaaaaaaaaaaaaaaaaaaaaaaa.$ZONE $extra" <<<"$(state_get l13_rid).$ZONE" | out_append l13.tsv
 }
 
+# l13_udp_errors RUN PHASE: what node1's kernel says it could not deliver over UDP (InErrors, and of those RcvbufErrors, a full
+# socket buffer). The judge puts no lost query of a run during which InErrors moved down to the network.
+l13_udp_errors() {
+  vms node1 "$1" "$2" <<'EOF' | out_append l13/udp.tsv
+awk -v run="$1" -v phase="$2" '$1 == "Udp:" { if (!named) { for (i = 2; i <= NF; i++) name[i] = $i; named = 1 } else for (i = 2; i <= NF; i++) v[name[i]] = $i }
+  END { printf "%s\t%s\t%s\t%s\n", run, phase, v["InErrors"], v["RcvbufErrors"] }' /proc/net/snmp
+EOF
+}
+
 # l13_capture PROTO PORT: the Initials of 200 connections of the QUIC probe, caught by a sink on the client, so that the flood
 # replays real ones. The probes get no answer and time out, which xargs reports and nobody needs.
 l13_capture() {
@@ -533,12 +598,16 @@ wait \$sink"
   vm_get client "$RD/$1.pkts" "$WORK/$1.pkts"
 }
 
+# doh_url_in: the host and the path of the l13 Endpoint's DoH URL, two lines for a remote `read`. Both name the Endpoint, so
+# they go over standard input and never on a command line of the runner.
+doh_url_in() { printf '%s\n%s\n' "$(state_get doh_host)" "$(state_get doh_path)"; }
+
 l13_hub_probe() { # PROTO: one probe from the panel host, whose address the hub probes nodes from. Prints the rcode.
   local out=""
   local n=${DNS_IP[node1]} tls="--sni $ZONE --ca $RD/zone-ca.pem"
   case $1 in
     dot) out=$(vm panel "python3 $RD/client-tools.py query dot $n $PROBE_NAME $tls") || out="" ;;
-    doh) out=$(vm panel "python3 $RD/client-tools.py query doh $n $PROBE_NAME $tls --path /dns-query") || out="" ;;
+    doh) out=$(vm panel "read -r h; read -r u; python3 $RD/client-tools.py query doh $n $PROBE_NAME --sni \"\$h\" --ca $RD/zone-ca.pem --path \"\$u\"" <<<"$(doh_url_in)") || out="" ;;
     doq) out=$(vm panel "$RD/ctrlz-probe --proto doq --server $n $tls --name $PROBE_NAME") || out="" ;;
   esac
   [ -n "$out" ] || out=FAIL
@@ -558,7 +627,7 @@ step_l13() {
   vms node1 <<'EOF' | out_put l13/ruleset.nft
 nft list ruleset
 EOF
-  : >"$OUT/l13.tsv"; : >"$OUT/l13/spoof.tsv"; : >"$OUT/l13/accept.tsv"
+  : >"$OUT/l13.tsv"; : >"$OUT/l13/spoof.tsv"; : >"$OUT/l13/accept.tsv"; : >"$OUT/l13/udp.tsv"
   rid=$(state_get l13_rid)
   # The spoofed queries ask what the real resolvers ask: the Endpoint's name, an unknown one, the apex NS, ns1 and the
   # ordinary names of l13tool (q0 to q49.l13.invalid).
@@ -566,20 +635,24 @@ EOF
   for i in $(seq 0 49); do names="$names,q$i.l13.invalid"; done
 
   # Run A: the flood carries the test resolver's own address. It starts before the load and ends after its last query.
+  l13_udp_errors a before
   l13_flood a "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.20 --names - <<<"$names" &
   flood=$!
   sleep 3
   l13_load a 11.77.0.20
   wait "$flood"
+  l13_udp_errors a after
   sleep 15 # the buckets refill and the held connections of run A are gone
 
   # Run B: other addresses of the /24, ten real resolvers below the per-address rate and just below the prefix rate together,
   # and one more that uses TCP only.
+  l13_udp_errors b before
   l13_flood b "$L13_FLOOD_RATE" $((L13_SECONDS + 8)) --mode dns --ports 53 --src 11.77.0.100-199 --names - <<<"$names" &
   flood=$!
   sleep 3
   l13_load b 11.77.0.20-29 "--direct 11.77.0.30 --direct-rate $L13_DIRECT_RATE"
   wait "$flood"
+  l13_udp_errors b after
 
   # Spoofed SYNs and Initials with the addresses the probes come from.
   vm panel "mkdir -p $RD"
@@ -607,10 +680,11 @@ EOF
 # it holds (internal/dnsrole setZoneKey), and the hub builds that chain as the leaf followed by the zone CA (hubctl certs.go), so the last
 # certificate is the CA the client must trust.
 # `s_client -showcerts` prints the chain and then a "Server certificate" section that repeats the leaf, so the awk keeps only the
-# blocks between the two headings: the last block of the whole output would always be the leaf (P6O15-r1-6). Old chain files
+# blocks between the two headings: the last block of the whole output would always be the leaf (P6O15-r1-6). A block ends at its
+# END line: openssl prints "---" after the chain, and ctrlz-linux.sh refuses a CA file with anything after END. Old chain files
 # are removed first, so a longer chain of an earlier call cannot be picked up.
 fetch_zone_ca() {
-  vm client "rm -f $RD/chain*.pem $RD/zone-ca.pem; openssl s_client -connect ${DNS_IP[node1]}:853 -servername $ZONE -showcerts </dev/null 2>/dev/null | awk '/^Certificate chain/{c=1} /^Server certificate/{c=0} c && /BEGIN CERT/{n++} c && n{print > (\"$RD/chain\" n \".pem\")}' ; ls $RD/chain*.pem | sort -V | tail -n1 | xargs -I{} cp {} $RD/zone-ca.pem; test -s $RD/zone-ca.pem"
+  vm client "rm -f $RD/chain*.pem $RD/zone-ca.pem; openssl s_client -connect ${DNS_IP[node1]}:853 -servername $ZONE -showcerts </dev/null 2>/dev/null | awk '/^Certificate chain/{c=1} /^Server certificate/{c=0} c && /BEGIN CERT/{n++; p=1} p{print > (\"$RD/chain\" n \".pem\")} /END CERT/{p=0}' ; ls $RD/chain*.pem | sort -V | tail -n1 | xargs -I{} cp {} $RD/zone-ca.pem; test -s $RD/zone-ca.pem"
 }
 
 probe_one() { # PROTO SERVER: prints "proto<TAB>rcode<TAB>answer". A query that cannot be run is a row that says FAIL, never an abort:
@@ -620,12 +694,15 @@ probe_one() { # PROTO SERVER: prints "proto<TAB>rcode<TAB>answer". A query that 
   case $p in
     plain) out=$(vm client "python3 $RD/client-tools.py query plain $s $PROBE_NAME") || out=$(printf 'FAIL\t-') ;;
     dot) out=$(vm client "python3 $RD/client-tools.py query dot $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem") || out=$(printf 'FAIL\t-') ;;
-    doh) out=$(vm client "python3 $RD/client-tools.py query doh $s $PROBE_NAME --sni $ZONE --ca $RD/zone-ca.pem --path /dns-query") || out=$(printf 'FAIL\t-') ;; # the node's DoH handler special-cases only /v, so /dns-query is served
+    doh) out=$(vm client "read -r h; read -r u; python3 $RD/client-tools.py query doh $s $PROBE_NAME --sni \"\$h\" --ca $RD/zone-ca.pem --path \"\$u\"" <<<"$(doh_url_in)") || out=$(printf 'FAIL\t-') ;;
     doq|doh3)
       # QUIC needs ctrlz-probe, which lab-inputs.sh builds from the Node checkout into the lab release. NOPROBE is the answer of a release
       # without it and nothing else: the probe's own row (FAIL<TAB>- with exit 1 when no answer came) must stay the only row, so the test for
       # the binary is its own step and the probe's exit status is swallowed on the client (`test -x && probe || printf` made two rows).
-      out=$(vm client "test -x $RD/ctrlz-probe || { printf 'NOPROBE\\t-\\n'; exit 0; }; $RD/ctrlz-probe --proto $p --server $s --sni $ZONE --ca $RD/zone-ca.pem --name $PROBE_NAME || true" 2>/dev/null) || out=''
+      # DoQ is asked on the zone, DoH3 on the Endpoint's DoH URL.
+      local ask="--sni $ZONE"
+      [ "$p" != doh3 ] || ask='--sni "$h" --path "$u"'
+      out=$(vm client "test -x $RD/ctrlz-probe || { printf 'NOPROBE\\t-\\n'; exit 0; }; read -r h; read -r u; $RD/ctrlz-probe --proto $p --server $s $ask --ca $RD/zone-ca.pem --name $PROBE_NAME || true" <<<"$(doh_url_in)" 2>/dev/null) || out=''
       # A usage error (exit 2) and an unreachable client both print nothing: the row says FAIL, like the python branches.
       [ -n "$out" ] || out=$(printf 'FAIL\t-') ;;
   esac
@@ -729,8 +806,10 @@ step_linux_dot() {
 }
 
 # ---- bundles: import of each kind from a file ---------------------------------------------------------------------------------
-# The upload route of the admin API is how this run imports each kind, although `ctrlz-host bundle import FILE` is built (6.2, hooked into the
-# command table by int-26) and would do as well. A file goes in chunks of 1 MiB and the worker takes it from the inbox.
+# A file goes the way an operator would send it (p6-ops 10.2): the page's upload route, in chunks of 1 MiB, up to 256 MiB, and above
+# that the host command `ctrlz bundle import`. The os_debs set is above it, and the page route answers 413 upload_too_large.
+# Either way the worker takes the file from the inbox.
+IMPORT_PAGE_MAX=$((256 * 1048576)) # adminapi's maxUpload
 
 # bundle_top KIND: "version<TAB>state<TAB>code" of the newest row of the kind in the panel's list, 0 and none when it has none.
 bundle_top() {
@@ -742,10 +821,12 @@ bundle_top() {
 # timeout), never the panel's refusal: only the worker's own answer on the upload (state failed, its error_code) is that
 # (P6O15-r1-3). It never ends the step, since the caller records the row either way.
 import_file() {
-  local size sha id code up v before end total
+  local size sha id code up before end total
   local f=$1 kind=$2 n=0
-  size=$(stat -c %s "$f"); sha=$(sha256sum "$f" | cut -d' ' -f1)
+  size=$(stat -c %s "$f")
   before=$(bundle_top "$kind" | cut -f1)
+  if [ "$size" -gt "$IMPORT_PAGE_MAX" ]; then import_by_host "$f" "$kind" "$before" "${3:-600}"; return 0; fi
+  sha=$(sha256sum "$f" | cut -d' ' -f1)
   admin_fresh
   id=$(api POST /bundle-uploads "$(jq -cn --argjson s "$size" --arg h "$sha" '{size_bytes:$s,sha256:$h}')" | jq -r '.id // empty' 2>/dev/null) || id=""
   code=$(cat "$WORK/api.code")
@@ -773,14 +854,36 @@ import_file() {
     sleep 10
   done
   case $up in taken*) ;; *) printf '0\tnone\ttimeout\n'; return 0 ;; esac
-  # The worker took the file: the row it made is the newest version of the kind, and a version no higher than the one that was
-  # there before is an earlier import, not this one.
-  while [ "$(now)" -lt "$end" ]; do
-    v=$(bundle_top "$kind")
-    if [ "$(cut -f1 <<<"$v")" -gt "${before:-0}" ] && [[ $(cut -f2 <<<"$v") =~ ^(staged|active|failed)$ ]]; then printf '%s\n' "$v"; return 0; fi
+  wait_bundle_row "$kind" "$before" "$end"
+}
+
+# wait_bundle_row KIND VERSION_BEFORE END: the worker took the file, and the row it made is the newest version of the kind; a
+# version no higher than the one that was there before is an earlier import, not this one.
+wait_bundle_row() {
+  local v
+  while [ "$(now)" -lt "$3" ]; do
+    v=$(bundle_top "$1")
+    if [ "$(cut -f1 <<<"$v")" -gt "${2:-0}" ] && [[ $(cut -f2 <<<"$v") =~ ^(staged|active|failed)$ ]]; then printf '%s\n' "$v"; return 0; fi
     sleep 10
   done
   printf '0\tnone\ttimeout\n'
+}
+
+# import_by_host FILE KIND VERSION_BEFORE WAIT_SECONDS: copy the file to the panel and import it with the installed host command.
+# A failure keeps a code that names the call, like the page route's (copy_000, host_<exit code>).
+import_by_host() {
+  local rf rc=0
+  rf=$RD/$(basename "$1")
+  vm_put panel "$1" "$rf" || { printf '0\tnone\tcopy_000\n'; return 0; }
+  { declare -f typed_run; cat <<'EOF'
+rc=0
+typed_run /usr/local/sbin/ctrlz bundle import "$1" || rc=$?
+rm -f "$1"
+exit "$rc"
+EOF
+  } | vms panel "$rf" >&2 || rc=$?
+  if [ "$rc" != 0 ]; then printf '0\tnone\thost_%s\n' "$rc"; return 0; fi
+  wait_bundle_row "$2" "$3" "$(( $(now) + $4 ))"
 }
 
 step_import_kinds() {
@@ -1003,7 +1106,7 @@ step_power_off_panel() { power_case panel panel 0; admin_session; }
 step_power_off_primary() { admin_relogin; power_case primary node1 1; }
 
 step_reboot() {
-  local r b0 b1 t0 up ok
+  local r b0 b1 t0 up ok end
   : >"$OUT/reboot.tsv"
   for r in panel node1 node2 client; do
     b0=$(vm "$r" cat /proc/sys/kernel/random/boot_id); t0=$(now)
@@ -1014,19 +1117,21 @@ step_reboot() {
     b1=$(vm "$r" cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "")
     ok=0
     case $r in
-      panel) sleep 60; [ "$(panel_healthy)" = 1 ] && ok=1 ;;
+      # The stack comes up service by service after a boot, so it gets a bounded wait and not one look.
+      panel) sleep 60; if [ "$(panel_healthy_soon)" = 1 ]; then ok=1; else panel_dump reboot-panel; fi ;;
       # The node has no ctrlz-node unit: its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy (apply.sh ENABLED_UNITS).
       node*) sleep 30; vm "$r" 'for u in ctrlz-agent ctrlz-dns ctrlz-proxy; do systemctl is-active --quiet $u || exit 1; done' && ok=1 ;;
       client) ok=1 ;;
     esac
     printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$b0" "$b1" "$up" "$ok" | out_append reboot.tsv
   done
-  admin_session
-  # After every reboot all five protocols must answer again.
+  # After every reboot all five protocols must answer again. The nodes are asked before the panel's login: a dead panel fails
+  # the step and must not hide what the nodes did.
   : >"$OUT/reboot-after.tsv"
   put_client_tools
   fetch_zone_ca
   for r in plain dot doh doq doh3; do probe_one "$r" "${DNS_IP[node1]}" | out_append reboot-after.tsv; done
+  admin_session
 }
 
 step_doctor() {
@@ -1072,13 +1177,17 @@ typed_run /usr/local/sbin/ctrlz backup run wal
 EOF
 }
 
+# panel_release: the name of the release the panel runs.
+panel_release() {
+  vms panel <<'EOF'
+basename "$(readlink /opt/ctrlz/current)"
+EOF
+}
+
 # upgrade_row CASE RC: the release the panel runs, the bundle each node runs, and whether the panel answers.
 upgrade_row() {
   local release n r versions=""
-  release=$(vms panel <<'EOF'
-basename "$(readlink /opt/ctrlz/current)"
-EOF
-)
+  release=$(panel_release)
   for n in node1 node2; do
     r=$(vms "$n" <<'EOF'
 cat /etc/ctrlz/versions/node.running
@@ -1110,6 +1219,15 @@ EOF
   echo "$rc"
 }
 
+# upgrade_not_ok WHAT FILE WANT: a run of the host tool did not end with 0; the step's log says what the tool answered. The step
+# ends only if the panel does not run release WANT: what comes next would measure a panel that was never switched. An exit code
+# alone does not say that: 4 is a run that is done and has an audit note waiting (p7-admin-ops 10.9). The judge reports the code.
+upgrade_not_ok() {
+  log "$1; what the host tool said:"
+  tail -n 20 "$2" | tr -d '\r' >&2
+  [ "$(panel_release)" = "$3" ]
+}
+
 step_panel_upgrade() {
   local nv rc prober
   nv=$(cat "$REL/NODE.next")
@@ -1119,7 +1237,7 @@ step_panel_upgrade() {
   upgrade_backup
   vm_put panel "$REL/panel-next.ctrlz" "$RD/panel-next.ctrlz"
   rm -f "$WORK/probe.stop"
-  trap 'touch "$WORK/probe.stop"' EXIT
+  trap 'touch "$WORK/probe.stop"; wait "${prober:-}" 2>/dev/null || true' EXIT # a loop left behind would write into the next step's file
   upgrade_probes &
   prober=$!
   upgrade_row before -
@@ -1141,8 +1259,10 @@ typed_run /usr/local/sbin/ctrlz backup run wal
 EOF
   rc=$(upgrade_run upgrade "$RD/panel-next.ctrlz" --yes)
   upgrade_row go "$rc"
+  [ "$rc" = 0 ] || upgrade_not_ok "panel-upgrade: the upgrade ended with $rc" "$OUT/upgrade/panel-upgrade-$rc.txt" "$(cat "$REL/VERSION.next")"
   rc=$(upgrade_run rollback --yes)
   upgrade_row rollback "$rc"
+  [ "$rc" = 0 ] || upgrade_not_ok "panel-upgrade: the rollback ended with $rc" "$OUT/upgrade/panel-rollback-$rc.txt" "$(cat "$REL/VERSION")"
   touch "$WORK/probe.stop"
   wait "$prober"
   admin_relogin
@@ -1176,12 +1296,21 @@ EOF
   CUT_SSH=$!
 }
 
-# cut_wait: until the run that was just started is in step stack.
+# session_alive: the session that typed the upgrade has not ended. `builtin`, since the signal 0 only asks.
+session_alive() { builtin kill -0 "$CUT_SSH" 2>/dev/null; }
+
+# cut_wait: until the run that was just started is in step stack. A command that returned and left no open run was refused
+# before the switch (or is over), so no later look would find it: its words go to the step's log and the wait ends.
 cut_wait() {
   local end
   end=$(( $(now) + 1200 ))
   while [ "$(now)" -lt "$end" ]; do
     [ "$(cut_state 'select(.kind == "upgrade" and .ended != true) | .steps.stack // "none"')" = running ] && return 0
+    if ! session_alive && [ -z "$(cut_state 'select(.kind == "upgrade" and .ended != true) | .kind')" ]; then
+      log "upgrade-cut: the upgrade ended before step stack; what it said:"
+      tail -n 20 "$WORK/cut.out" | tr -d '\r' >&2
+      return 1
+    fi
     sleep 2
   done
   log "upgrade-cut: the run never reached step stack"
@@ -1227,31 +1356,30 @@ step_upgrade_cut() {
   : >"$OUT/upgrade/cut-probes.tsv"
   put_client_tools
   rm -f "$WORK/probe.stop"
-  trap 'touch "$WORK/probe.stop"' EXIT
+  trap 'touch "$WORK/probe.stop"; wait "${prober:-}" 2>/dev/null || true' EXIT # a loop left behind would write into the next step's file
   upgrade_probes upgrade/cut-probes.tsv &
   prober=$!
 
   # The session is lost and the process of the unit is killed.
   cut_start
-  if cut_wait; then
-    kill "$CUT_SSH" 2>/dev/null || true
-    vms panel <<'EOF'
+  # A run that cannot be cut fails the step here: there is nothing to follow and the second case would be refused the same way.
+  cut_wait || { kill "$CUT_SSH" 2>/dev/null || true; false; } # not return 1: the EXIT trap would no longer see $prober
+  kill "$CUT_SSH" 2>/dev/null || true
+  vms panel <<'EOF'
 pid=$(systemctl show ctrlz-upgrade-run.service --property=MainPID --value)
 [ "$pid" -gt 1 ] && kill -9 "$pid"
 EOF
-  fi
   cut_follow kill
   rc=$(upgrade_run rollback --yes)
   cut_end kill-back "$rc" -
 
   # The panel loses its power.
   cut_start
-  if cut_wait; then
-    vm_kill panel
-    kill "$CUT_SSH" 2>/dev/null || true
-    vm_start panel
-    wait_ssh panel 600 || true
-  fi
+  cut_wait || { kill "$CUT_SSH" 2>/dev/null || true; false; } # not return 1: the EXIT trap would no longer see $prober
+  vm_kill panel
+  kill "$CUT_SSH" 2>/dev/null || true
+  vm_start panel
+  wait_ssh panel 600 || true
   cut_follow power
   rc=$(upgrade_run rollback --yes)
   cut_end power-back "$rc" -
@@ -1350,7 +1478,8 @@ EOF
 # left, password files newer than the start, run directories left.
 step_admin_term() {
   vms panel "$ADMIN_USER" <<'EOF' | out_put admin-term.tsv
-ids() { docker ps "$@" --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True; }
+# The one-offs run in the service admin-cli; those of a release before it ran in admin.
+ids() { docker ps "$@" --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.oneoff=True --format '{{.ID}} {{.Label "com.docker.compose.service"}}' | awk '$2 == "admin-cli" || $2 == "admin" { print $1 }'; }
 mark=$(mktemp)
 # The reset takes the host lock, which a backup timer may hold by now, and a reset that ends 31 starts no one-off. It runs in
 # the background to be stopped, so it cannot be typed again: the lock is waited for first.
@@ -1360,14 +1489,14 @@ pid=$!
 seen=0
 i=0
 while [ "$i" -lt 600 ] && kill -0 "$pid" 2>/dev/null; do
-  if [ -n "$(ids -q)" ]; then seen=1; break; fi
+  if [ -n "$(ids)" ]; then seen=1; break; fi
   sleep 0.1
   i=$((i + 1))
 done
 kill -TERM "$pid" 2>/dev/null
 rc=0
 wait "$pid" || rc=$?
-left=$(ids -aq | wc -l)
+left=$(ids -a | wc -l)
 files=$(find /run/ctrlz/admin-otp -type f -newer "$mark" 2>/dev/null | wc -l)
 dirs=$(find /run -maxdepth 1 -name 'ctrlz-otp.*' 2>/dev/null | wc -l)
 rm -f "$mark"

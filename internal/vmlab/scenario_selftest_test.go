@@ -74,6 +74,7 @@ func writeScenarioLab(t *testing.T, s scenario) string {
 		fmt.Fprintf(&hints, "%c.ROOT-SERVERS.NET.\t3600000\tA\t198.51.100.%d\n", 'A'+i-1, i)
 	}
 	put(fileRootHints, hints.String())
+	put(fileGlue, "192.0.2.53\n")
 	for _, f := range s.Files {
 		put(f.Path, "something\n")
 	}

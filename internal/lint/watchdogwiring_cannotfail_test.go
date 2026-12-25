@@ -63,6 +63,18 @@ func TestComposeWatchdogLintCanFail(t *testing.T) {
 		{"a socket directory that is not the script's", "puts the socket in", compose, entry, script, hba, conf + "\nunix_socket_directories = '/tmp'\n", realLS},
 		{"a pg_hba line that is not peer", "peer authentication", compose, entry, script, regexp.MustCompile(`(?m)^(local\s+all\s+postgres\s+)peer`).ReplaceAllString(hba, "${1}scram-sha-256"), conf, realLS},
 		{"a pg_hba reject before the peer line", "peer authentication", compose, entry, script, "local   all       all                       reject\n" + hba, conf, realLS},
+		{"the lock files are not removed", "lacks the removal of both files", compose, replace(entry, "\"postgres -c\") rm -f \"$PGDATA/postmaster.pid\" /var/run/postgresql/.s.PGSQL.5432.lock || : ;;", "\"postgres -c\") : ;;"), script, hba, conf, realLS},
+		{"the lock of the socket stays", "lacks the removal of both files", compose, replace(entry, "\"$PGDATA/postmaster.pid\" /var/run/postgresql/.s.PGSQL.5432.lock", "\"$PGDATA/postmaster.pid\""), script, hba, conf, realLS},
+		{"the removal for any PID", "lacks the PID 1 guard", compose, replace(entry, "if [ \"$$\" = 1 ]; then", "if true; then"), script, hba, conf, realLS},
+		{"the removal for any command", "lacks the removal of both files", compose, replace(entry, "\t\"postgres -c\") rm", "\t*) rm"), script, hba, conf, realLS},
+		{"a removal after the start of Postgres", "lacks the start of Postgres", compose, func() string {
+			start := "docker-entrypoint.sh \"$@\" &\npg=$!\n"
+			return replace(replace(entry, start, ""), "if [ \"$$\" = 1 ]; then", start+"if [ \"$$\" = 1 ]; then")
+		}(), script, hba, conf, realLS},
+		{"the watchdog before the removal", "in the background before the PID 1 guard", compose, replace(entry, "if [ \"$$\" = 1 ]; then", "sleep 1000 &\nif [ \"$$\" = 1 ]; then"), script, hba, conf, realLS},
+		{"a second removal with no guard", "outside the guarded removal", compose, entry + "\nrm -f \"$PGDATA/postmaster.pid\"\n", script, hba, conf, realLS},
+		{"a command the removal does not know", "does not start with postgres -c", replace(compose, "      - -c\n      - config_file=/etc/postgresql/postgresql.conf\n", "      - --config_file=/etc/postgresql/postgresql.conf\n"), entry, script, hba, conf, realLS},
+		{"another port", "the port of the server is set", compose, entry, script, hba, conf + "\nport = 5433\n", realLS},
 		{"the entrypoint names another script path", "exactly one watchdog script path", compose, entry + "\nsh /elsewhere/watchdog.sh &\n", script, hba, conf, realLS},
 	}
 	for _, c := range cases {

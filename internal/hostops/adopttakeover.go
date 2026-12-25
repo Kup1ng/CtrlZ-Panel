@@ -201,6 +201,26 @@ func (j *adoptJob) dropOldChronyDropIns() error {
 	return nil
 }
 
+// adoptLeafWait is shorter than the install's: the panel is closed meanwhile, and the hub has passed its checks, so its first pass
+// is over.
+const adoptLeafWait = 20 * time.Second
+
+// checkStackAndTime is step 10: the checks, and then chrony on the leaf of the new hub, as `install` does it. chrony's last start was
+// the firewall run's of the takeover, before that hub ran. It stands before the commit, so that the way back, which restarts chrony on
+// the old files, undoes it; what it could not do is a warning and ends no run (LAB8B-5).
+func (j *adoptJob) checkStackAndTime(ctx context.Context) error {
+	if err := j.checkStack(ctx); err != nil {
+		return err
+	}
+	env := j.env
+	nts := ntsStart{Run: env.Run, Chrony: env.Host.Chrony, Release: j.k.Dir, Now: env.Now, Every: 2 * time.Second, Wait: adoptLeafWait,
+		Sleep: env.sleep}
+	if left := nts.restart(ctx); left != "" {
+		env.say("adopt: warning: %s", left)
+	}
+	return nil
+}
+
 // writeFirstNodes writes the node file of the check with the time of now, by the writer the worker uses, so that the first firewall
 // run does not close 9443 and time to the nodes.
 func (j *adoptJob) writeFirstNodes() error {

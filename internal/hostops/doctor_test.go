@@ -19,6 +19,7 @@ type doctorRig struct {
 	owners map[string][2]int
 	nft    string
 	health string
+	down   string // a unit that is not active
 }
 
 func (r *doctorRig) Run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -27,6 +28,12 @@ func (r *doctorRig) Run(_ context.Context, name string, args ...string) ([]byte,
 			return nil, errors.New("no table")
 		}
 		return []byte(r.nft), nil
+	}
+	if name == "systemctl" && len(args) == 3 && args[0] == "is-active" {
+		if args[2] == r.down {
+			return nil, errors.New("inactive")
+		}
+		return nil, nil
 	}
 	return nil, errors.New("unexpected program")
 }
@@ -139,6 +146,11 @@ func TestDoctorFailsEachRowItsOwnWay(t *testing.T) {
 		{"a full disk", "free space", func(r *doctorRig) { r.env.FreeGiB = func(string) (int64, error) { return 2, nil } }},
 		{"no table", "firewall table", func(r *doctorRig) { r.nft = "" }},
 		{"a table that accepts by default", "firewall table", func(r *doctorRig) { r.nft = "chain input { policy accept }\nchain forward { policy drop }\n" }},
+		{"the path unit dropped at boot", "firewall units", func(r *doctorRig) { r.down = "ctrlz-firewall.path" }},
+		{"the timer dropped at boot", "firewall units", func(r *doctorRig) { r.down = "ctrlz-firewall.timer" }},
+		{"a certificate of chrony that anyone reads", "chrony nts directory", func(r *doctorRig) {
+			_ = os.Chmod(filepath.Join(r.env.Paths.Chrony, "ctrlz-nts", "ntske.key"), 0o644)
+		}},
 		{"a stale firewall state on a release", "firewall state", func(r *doctorRig) {
 			r.env.Now = func() time.Time { return time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC) }
 		}},

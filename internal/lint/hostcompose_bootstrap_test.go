@@ -32,6 +32,8 @@ type scriptSpec struct {
 	mode string   // the stub's FAKE_MODE: ok, exists, nosuch, fail, usage, nofile, link, extra, killed, out
 	// The answers of the stub's `docker ps` and `docker rm` (admin-reap).
 	psOut, psRC, rmRC string
+	// psCli is what `docker ps` answers for the service admin-cli; psOut answers for every other listing.
+	psCli string
 	// noEnv leaves the compose environment file out (need_env must then refuse).
 	noEnv bool
 }
@@ -103,7 +105,7 @@ case "$1" in
     ;;
   ps)
     echo "$*" >> "$d/calls"
-    printf '%s' "$FAKE_PS_OUT"
+    case "$*" in *service=admin-cli*) printf '%s' "$FAKE_PS_OUT_CLI" ;; *) printf '%s' "$FAKE_PS_OUT" ;; esac
     exit ${FAKE_PS_RC:-0}
     ;;
   rm)
@@ -144,7 +146,7 @@ func runScript(t *testing.T, spec scriptSpec) scriptResult {
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "LC_ALL=C",
 		"CTRLZ_COMPOSE_ENV="+filepath.ToSlash(envFile), "CTRLZ_RUN_DIR="+filepath.ToSlash(r.runDir), "CTRLZ_BOOTSTRAP_UID="+currentUID(t),
 		"FAKE_MODE="+spec.mode, "FAKE_TARGET="+filepath.ToSlash(r.target), "FAKE_DIR="+filepath.ToSlash(filepath.Join(work, "fake")),
-		"FAKE_PS_OUT="+spec.psOut, "FAKE_PS_RC="+spec.psRC, "FAKE_RM_RC="+spec.rmRC)
+		"FAKE_PS_OUT="+spec.psOut, "FAKE_PS_OUT_CLI="+spec.psCli, "FAKE_PS_RC="+spec.psRC, "FAKE_RM_RC="+spec.rmRC)
 	// The script is given a second canary on its own standard input: the stub must read nothing there (the </dev/null of run_oneoff).
 	cmd.Stdin = strings.NewReader(canaryStdin + "\n")
 	var out, errb bytes.Buffer
@@ -206,7 +208,7 @@ var wantCode = map[string]int{"ok": 0, "exists": 10, "nosuch": 11, "fail": 1, "u
 func splitComposeArgs(t *testing.T, rec string) (before, after []string) {
 	t.Helper()
 	words := strings.Split(strings.TrimSuffix(rec, "\n"), "\n")
-	i := slices.Index(words, "admin")
+	i := slices.Index(words, "admin-cli")
 	if i < 0 {
 		t.Fatalf("no service word in %q", words)
 	}

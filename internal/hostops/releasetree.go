@@ -189,8 +189,8 @@ func (t ReleaseTree) Kept() ([]KeptRelease, error) {
 }
 
 // VerifyKept is the check that a kept release is the one that was signed: every directory and file is root's and not writable by group
-// or other, nothing is a link or a device, every file the manifest lists has its size and SHA-256, and there is no file it does not list.
-// A release is run as root (its tool, its units, its scripts), so a file an unprivileged user could have changed after the unpack is
+// or other, nothing is a link or a device, every file the manifest lists has its size and SHA-256, and there is no file it does not list
+// but the empty mark of chrony's start. A release is run as root (its tool, its units, its scripts), so a file an unprivileged user could have changed after the unpack is
 // refused here, before a rollback or a restore points the host at it.
 func (t ReleaseTree) VerifyKept(k KeptRelease) error {
 	if k.Manifest == nil {
@@ -231,6 +231,11 @@ func (t ReleaseTree) VerifyKept(k KeptRelease) error {
 		}
 		rel = filepath.ToSlash(rel)
 		if rel == manifest.ArchiveManifestName {
+			return nil
+		}
+		// Written by `install` and `adopt` after the unpack (ntsstart.go). Only its time is read, so an empty one changes nothing of the
+		// release, and refusing it closed the way back to every release that had one.
+		if rel == ntsMarkInRelease && fi.Size() == 0 {
 			return nil
 		}
 		fe, ok := want[rel]

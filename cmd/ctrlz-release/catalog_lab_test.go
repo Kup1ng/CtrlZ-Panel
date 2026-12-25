@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,6 +25,7 @@ import (
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/offline"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
@@ -591,5 +593,54 @@ func TestFixtureListsPassTheImportersParsers(t *testing.T) {
 	}
 	if judged < 55 {
 		t.Fatalf("only %d lists were judged: the loop does not reach the registry", judged)
+	}
+}
+
+// A panel is installed with the seeded catalogue, so the fixture's base has to be one such a panel accepts: its ids name no
+// seeded slug (S1), and with --seed it keeps the seeded never-proxied rows (S11). The lab's panel held the base on every install
+// and raised catalog_change_held. Mutations caught: wire ids 1, 2 and 3 again; --seed adds no row.
+func TestTheFixtureBaseSuitsASeededPanel(t *testing.T) {
+	seed := os.DirFS(filepath.Join("..", "..", "migrations", "seed"))
+	rows := func(name string) [][]any {
+		b, err := fs.ReadFile(seed, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Rows [][]any `json:"rows"`
+		}
+		if err := json.Unmarshal(b, &d); err != nil || len(d.Rows) == 0 {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return d.Rows
+	}
+	files := labBaseFiles(labNow)
+	var svcs []struct {
+		Slug   string `json:"slug"`
+		WireID uint32 `json:"wire_id"`
+	}
+	if err := json.Unmarshal(files[base.FileServices], &svcs); err != nil || len(svcs) == 0 {
+		t.Fatalf("services: %v", err)
+	}
+	held := map[uint32]bool{}
+	for _, r := range rows("catalog_service.json") {
+		held[uint32(r[1].(float64))] = true
+	}
+	for _, s := range svcs {
+		if held[s.WireID] || s.WireID >= check.FirstAdminID {
+			t.Errorf("%s takes the wire id %d, which the seed holds or which is the admin's", s.Slug, s.WireID)
+		}
+	}
+	if err := keepSeededNoRedirect(files, seed); err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(files[base.FileNoRedirect]), "\n") {
+		lines[l] = true
+	}
+	for _, r := range rows("catalog_no_redirect_domain.json") {
+		if !lines[r[1].(string)+" "+r[0].(string)] {
+			t.Fatalf("a seeded never-proxied row is not in the fixture's list")
+		}
 	}
 }

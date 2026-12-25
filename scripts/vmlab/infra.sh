@@ -248,9 +248,20 @@ write_allow() {
   printf '# role\tproto\tport\taddress: a destination the lab configuration gave a node on purpose\n' | out_put outside/allow.tsv
 }
 
+# write_glue: the addresses that the root zone of this run names as glue, one a line: those of every name a delegation's NS
+# record points at. A node runs its own recursion over a local copy of that zone, so after the root it asks these servers, and
+# 11.5 allows it port 53 there and nowhere else. They are read from the file the lab built the dnsroot bundles from.
+write_glue() {
+  local z=${VMLAB_INPUTS:-$REL/inputs}/dnsroot/root.zone
+  awk '$1 ~ /^;/ { next }
+    FNR == NR { if ($1 != "." && toupper($4) == "NS") ns[tolower($5)] = 1; next }
+    (toupper($4) == "A" || toupper($4) == "AAAA") && (tolower($1) in ns) { print $5 }' "$z" "$z" | sort -u | out_put outside/glue.tsv
+}
+
 collect_finish() {
   capture_stop
   write_allow
+  write_glue || true # an empty or missing list allows nothing, and the judge says the file is not there
   # The root hints of the node's package are the one table of 11.5 that is data of the machine and not of the lab.
   vm node1 'cat /usr/share/dns/root.hints 2>/dev/null || cat /var/lib/unbound/root.hints 2>/dev/null || true' 2>/dev/null | out_put outside/root.hints || true
   [ -s "$OUT/outside/root.hints" ] || : >"$OUT/outside/root.hints"
@@ -273,7 +284,7 @@ reset_run_state() {
   rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/tjar1" "$WORK/tjar2" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code" "$WORK/node.json" "$WORK/stepup.hdr"
   mkdir -p "$WORK/state"
   # fault/ is where every further scenario writes its evidence: an earlier run's marks would be judged as this run's.
-  for d in steps outside check install listeners power soak upgrade l13 fault; do rm -rf "${OUT:?}/$d"; done
+  for d in steps outside check install listeners power soak upgrade l13 fault health adopt; do rm -rf "${OUT:?}/$d"; done
   rm -f "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.rc "$OUT"/*.env "$OUT"/console-*.log
   mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
 }

@@ -147,7 +147,13 @@ func TestAdminSMSShapesAndRefusals(t *testing.T) {
 	}
 }
 
-const psLine = "ps -aq --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True"
+// reapListings are the two `docker ps` calls of admin-reap: the one-offs of this release's admin-cli and those of `admin`, which a release
+// before admin-cli and the by-hand form of the tech page leave. Mutations caught: either listing dropped, or both services in one call
+// (docker takes two filters of one label as "and", so it would list nothing).
+var reapListings = []string{
+	"ps -aq --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin --filter label=com.docker.compose.oneoff=True",
+	"ps -aq --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=admin-cli --filter label=com.docker.compose.oneoff=True",
+}
 
 func TestAdminReap(t *testing.T) {
 	t.Run("nothing left", func(t *testing.T) {
@@ -155,23 +161,23 @@ func TestAdminReap(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("exit %d: %s", r.code, r.stderr)
 		}
-		if got := strings.TrimSpace(r.read("calls")); got != psLine {
-			t.Errorf("calls %q, want only the listing with the three labels", got)
+		if got := strings.Split(strings.TrimSpace(r.read("calls")), "\n"); !slices.Equal(got, reapListings) {
+			t.Errorf("calls %q, want only the two listings with the three labels", got)
 		}
 		if r.has("ran") {
 			t.Error("a compose command ran: reap names no compose file")
 		}
 	})
 	t.Run("two left", func(t *testing.T) {
-		r := runScript(t, scriptSpec{args: []string{"admin-reap"}, mode: "ok", psOut: "abc123\ndef456\n"})
+		r := runScript(t, scriptSpec{args: []string{"admin-reap"}, mode: "ok", psOut: "abc123\ndef456\n", psCli: "789fff\n"})
 		if r.code != 0 {
 			t.Fatalf("exit %d: %s", r.code, r.stderr)
 		}
 		calls := strings.Split(strings.TrimSpace(r.read("calls")), "\n")
-		if len(calls) != 2 || calls[0] != psLine || calls[1] != "rm -f abc123 def456" {
-			t.Errorf("calls %q", calls)
+		if want := append(slices.Clone(reapListings), "rm -f abc123 def456 789fff"); !slices.Equal(calls, want) {
+			t.Errorf("calls %q, want %q", calls, want)
 		}
-		if !strings.Contains(r.stderr, "removed 2 one-off admin container") {
+		if !strings.Contains(r.stderr, "removed 3 one-off admin container") {
 			t.Errorf("the number removed is not said: %q", r.stderr)
 		}
 	})
@@ -339,7 +345,7 @@ func TestScriptTheOnlyMountIsTheRunDirectoryOfAdminOTP(t *testing.T) {
 				continue
 			}
 			n++
-			if v != "admin-otp" || !strings.Contains(l, `run_oneoff -v "$tmp:/out" admin ctrlz-admin`) {
+			if v != "admin-otp" || !strings.Contains(l, `run_oneoff -v "$tmp:/out" admin-cli ctrlz-admin`) {
 				t.Errorf("a mount in %s: %s", v, l)
 			}
 		}
@@ -416,7 +422,7 @@ func TestScriptReapNamesTheProjectOfTheComposeFile(t *testing.T) {
 		t.Fatal("docker-compose.yml has no name:")
 	}
 	blk := verbBlock(t, hostCompose(t), "admin-reap")
-	for _, want := range []string{"label=com.docker.compose.project=" + m[1], "label=com.docker.compose.service=admin", "label=com.docker.compose.oneoff=True"} {
+	for _, want := range []string{"label=com.docker.compose.project=" + m[1], "for svc in admin admin-cli; do", "label=com.docker.compose.service=$svc", "label=com.docker.compose.oneoff=True"} {
 		if !strings.Contains(blk, want) {
 			t.Errorf("admin-reap lacks the filter %s", want)
 		}

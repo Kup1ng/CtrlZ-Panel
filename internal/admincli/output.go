@@ -11,7 +11,7 @@ import (
 // noOutFileText is the refusal of the output rule (10.1): a one-time password is
 // never printed, so a command that issues one needs a file to put it in. The text
 // says what to do instead, because the operator sees it with nothing else to go on.
-const noOutFileText = "--out-file PATH is required: ctrlz-admin never prints a one-time password, it writes it to a new file (mode 0600) and prints the path. On the server run sudo ctrlz admin reset-password --user NAME, which does this for you; otherwise PATH must be on a host mount, for example docker compose run --rm --no-deps -T -v \"$dir:/out\" admin ctrlz-admin <command> --out-file /out/otp"
+const noOutFileText = "--out-file PATH is required: ctrlz-admin never prints a one-time password, it writes it to a new file (mode 0600) and prints the path. On the server run sudo ctrlz admin reset-password --user NAME, which does this for you; otherwise PATH must be on a host mount, for example docker compose run --rm --no-deps -T -v \"$dir:/out\" admin-cli ctrlz-admin <command> --out-file /out/otp"
 
 // output is where a command's one-time password goes: a file and nothing else.
 // There is no terminal branch on purpose (review rounds 1 to 4, admin-r1-2,

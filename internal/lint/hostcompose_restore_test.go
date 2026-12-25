@@ -46,7 +46,7 @@ func TestHostComposeRestoreVerbs(t *testing.T) {
 		}
 	}
 	for _, ok := range []string{"audit-verify", "audit-note", "ops-record"} {
-		if code, out := run("admin-oneoff", ok); code != 0 || !strings.Contains(out, "run --rm --no-deps -T admin ctrlz-admin "+ok) {
+		if code, out := run("admin-oneoff", ok); code != 0 || !strings.Contains(out, "run --rm --no-deps -T admin-cli ctrlz-admin "+ok) {
 			t.Errorf("admin-oneoff %s: exit %d, %q", ok, code, out)
 		}
 	}

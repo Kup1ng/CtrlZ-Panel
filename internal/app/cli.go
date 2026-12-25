@@ -21,9 +21,10 @@ import (
 func discardLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // ConnectAdmin loads the admin role's configuration, keys and hasher from the
-// environment and opens a one-connection store as ctrlz_admin. It is what
-// `docker compose exec admin ctrlz-admin ...` runs, so it sees exactly the
-// secret files and variables the admin service has.
+// environment and opens a one-connection store as ctrlz_admin. It runs in the
+// admin service (`docker compose exec admin ctrlz-admin ...`) and in a one-off
+// of admin-cli, which has the secrets and variables a command reads and no more,
+// so what this function starts to read has to be added to both in the Compose file.
 func ConnectAdmin(ctx context.Context, getenv Getenv) (Config, *Runtime, *store.Store, error) {
 	cfg, err := LoadConfig(RoleAdmin, getenv)
 	if err != nil {

@@ -41,9 +41,11 @@ type scenario struct {
 	Budget time.Duration
 	Nodes  []string // node1 and node2, and node3 for a case that needs it
 	Free   bool     // the nodes are enrolled with a FREE_IP (SC 5.2b)
-	Files  []requiredFile
-	Cases  []evidenceCase // the clause table of the fault cases (evidence_test.go)
-	Judge  func(l *labRun) []string
+	// OldPanel: the run installs the hand-made panel and converts it (scenario `adopt`), not the release of this tree.
+	OldPanel bool
+	Files    []requiredFile
+	Cases    []evidenceCase // the clause table of the fault cases (evidence_test.go)
+	Judge    func(l *labRun) []string
 }
 
 // roles are the machines of a run of the scenario.
@@ -59,6 +61,7 @@ func (s scenario) files() []requiredFile {
 		{Path: fileDrops},
 		{Path: fileAllow},
 		{Path: fileRootHints},
+		{Path: fileGlue},
 	}
 	out = append(out, s.Files...)
 	return append(out, evidenceFiles(s.Cases)...)
@@ -143,9 +146,11 @@ func judgeRun(d *labDir, s scenario, secrets []string) []string {
 	add(ap)
 	roots, hp := parseRootHints(d.read(fileRootHints))
 	add(hp)
+	glue, gp := parseGlue(d.read(fileGlue))
+	add(gp)
 	if b, ok := stepByName(steps, "boot"); ok {
 		if last := lastEnd(steps); last > 0 {
-			add(judgeNoEgress(recs, roles, allow, roots, float64(b.End), float64(last)))
+			add(judgeNoEgress(recs, roles, allow, roots, glue, float64(b.End), float64(last)))
 		}
 	}
 	add(judgeCanaries(recs, steps, roles))

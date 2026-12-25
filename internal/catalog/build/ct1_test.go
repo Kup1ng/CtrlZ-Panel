@@ -46,3 +46,21 @@ func TestAKeptServicesImportDomainsStayImportDomains(t *testing.T) {
 		t.Errorf("control: a base domain of a kept service must still rank above an import row")
 	}
 }
+
+// A dropped service the build still emits with no domain (every one of them now belongs to another) matches nothing under a
+// block or a redirect, so the report names it. A service with a domain is not named.
+func TestAKeptServiceWithNoDomainIsReported(t *testing.T) {
+	in := serviceInput(parsedBase(t), exportOf(t, map[string][]string{"google": {}, "gmail": {}, "youtube": {}}, "google", "gmail", "youtube"))
+	kept := func(slug string, wire uint32, patterns ...string) check.Service {
+		s := check.Service{Slug: slug, WireID: wire, Category: "tools", NameEN: slug, Origin: check.OriginBase, SingleReviewed: true}
+		for _, p := range patterns {
+			s.Domains = append(s.Domains, check.Domain{Pattern: p, Kind: check.KindDomain, Origin: check.OriginBase, State: check.StateUnknown})
+		}
+		return s
+	}
+	in.Kept = []check.Service{kept("foo", 900, "foo-base.com"), kept("bare", 901)}
+	got := BuildServices(in).Report.OwnDrops["empty"]
+	if got == nil || got.Count != 1 || !slices.Equal(got.Names, []string{"bare"}) {
+		t.Fatalf("the report names %+v, want the one service without a domain", got)
+	}
+}

@@ -1346,11 +1346,11 @@
           },
           "stopped": {
             "label": "Core stopped",
-            "text": "The node reports the Xray core stopped since {since}. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
-            "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
+            "text": "The node reports a fault of its Xray core since {since}. The node agent starts the core again by itself. The health of each location says which ones serve.",
+            "textNoSince": "The node reports a fault of its Xray core. The node agent starts the core again by itself. The health of each location says which ones serve.",
             "crashed": {
-              "text": "The node reports the Xray core stopped since {since}. The locations of this node do not serve until the core runs again. The node agent starts it again by itself.",
-              "textNoSince": "The node reports the Xray core stopped. The locations of this node do not serve until the core runs again. The node agent starts it again by itself."
+              "text": "The Xray core of this node ended several times in a row since {since}, or does not start. The node agent starts it again by itself. Some locations may still serve: the health of each location says which.",
+              "textNoSince": "The Xray core of this node ended several times in a row, or does not start. The node agent starts it again by itself. Some locations may still serve: the health of each location says which."
             },
             "guardOff": {
               "text": "The node reports that it could not apply its firewall table (reported {since}), so the node agent keeps the Xray core stopped on purpose. The locations of this node do not serve until the core runs again. The agent starts it again by itself once the table is applied.",

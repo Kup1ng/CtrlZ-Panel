@@ -17,7 +17,7 @@
 # holds a credential outside it and empties it if one leaked, and check-tree.mjs holds the upload step to this exact shape.
 #
 # One run is one scenario of the lab, and the branch names it: gh workflow run vmlab.yml --ref ci/vmlab-<word>-<label>, with the
-# words of .github/ci/vmlab.sh (base, faults, failover, failback, secrecy); any other branch runs base. The group below is one per
+# words of .github/ci/vmlab.sh (base, faults, failover, failback, secrecy, adopt, upgrade); any other branch runs base. The group below is one per
 # branch, so the scenarios run side by side.
 name: vmlab
 

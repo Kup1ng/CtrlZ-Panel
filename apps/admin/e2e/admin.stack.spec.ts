@@ -90,6 +90,9 @@ test.afterEach(async ({context}) => {
     await apiLogin(context.request);
     restored = await put();
   }
+  // A test that failed in the middle may have a change of the page's own still under way, and the API answers the second of two changes at
+  // the same moment with 409: it retries.
+  if (restored.status() === 409) restored = await put();
   expect(restored.ok(), "the seeded registration mode is put back, status " + restored.status()).toBe(true);
 });
 
@@ -190,9 +193,13 @@ test("a write that needs a fresh code asks for one, repeats once, and the seeded
   await page.getByRole("button", {name: adm("en", "settings.registration.confirm", {mode: adm("en", "settings.registration.mode.invite")})}).click();
   const dialog = page.getByRole("dialog", {name: adm("en", "fresh.title")});
   await expect(dialog).toBeVisible();
+  // The dialog closes on the code, before the repeated write is answered. The write itself is what this test is about, and the hook that puts
+  // the mode back must not meet it half done (409).
+  const repeated = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/api/v1/settings/registration") && r.ok());
   await page.locator('input[name="totp_code"]').focus();
   await page.keyboard.type(await nextStep());
   await expect(dialog).toHaveCount(0);
+  await repeated;
   await expect(page.getByTestId("settings-registration")).toBeVisible();
 });
 

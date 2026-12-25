@@ -43,6 +43,7 @@ type composeCommandRow struct {
 var composeCommandTable = map[string]composeCommandRow{
 	"admin.command":             {"c65da2d503b825520bce533f73d8ad25587b354e3f23b606f2e3df8b37c7a0a8", `the role name "admin"`},
 	"admin.healthcheck":         {"4434da596e079e0e6ea634d3dbed48d7ac74b6050277533b5fab974657d0ae27", "the Go binary asks its own listener"},
+	"admin-cli.command":         {"86b6ecb19836900cbf02f090fe88c3d09621f89f5eef6f266c76d75100b0bb47", "the console command line with no subcommand: a `run` replaces it, and one without arguments prints the usage"},
 	"api.command":               {"69a641e9f97ee422dc24d935c9f43e8f8f0c7ea923f1f04b78af58aa4ab340e7", `the role name "api"`},
 	"api.healthcheck":           {"2d482f019e1994ec705b8d492432c19f19f5d97716c8e4a71c076f3906f063c4", "the Go binary asks its own listener"},
 	"caddy-init.command":        {"295ee0019722b64017322418212c298367b2a71af17c905e69ea2bd334f23bbf", "chown of the two caddy state directories and the hub spool"},

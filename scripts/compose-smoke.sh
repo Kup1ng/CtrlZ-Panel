@@ -277,7 +277,10 @@ echo "$claim_page" | grep -q 'wrote nothing' && fail "the claim host gave a brow
 # answer, and none may leave a password-shaped token in a log. The refusal comes
 # before the database is touched, so the tty forms need no network.
 shape='[A-Z2-7]{24}'
-if dc run -T --rm admin ctrlz-admin bootstrap --username smoke-admin >"$work/refused" 2>&1; then fail "bootstrap without --out-file succeeded"; fi
+# Every console command runs in admin-cli, the service `up` never starts (T-567): the `up` above must have left no container of it. It is
+# asked before the first `run`, which would make one.
+[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=admin-cli)" ] || fail "docker compose up started admin-cli"
+if dc run -T --rm admin-cli ctrlz-admin bootstrap --username smoke-admin >"$work/refused" 2>&1; then fail "bootstrap without --out-file succeeded"; fi
 grep -q -- "--out-file" "$work/refused" || fail "the refusal did not point at --out-file"
 
 # 'docker run --pull never -t' (the CLI is PID 1 on a terminal), with an init process (PID 7,
@@ -296,8 +299,18 @@ grep -q -- "--out-file" "$work/exec.out" || fail "the exec refusal did not point
 
 # One-off containers without --rm and with a fixed name, so the logging driver's
 # record of them can be read afterwards. The password goes to the 0600 file only.
-dc run -T --name "${project}-bootstrap" -v "$(host_path "$out"):/out" admin ctrlz-admin bootstrap --username smoke-admin --out-file /out/bootstrap >"$work/bootstrap.stdout" 2>"$work/bootstrap.stderr" || { show_err "$work/bootstrap.stderr"; show_pg; fail "bootstrap failed"; }
-dc run -T --name "${project}-reset" -v "$(host_path "$out"):/out" admin ctrlz-admin reset-password --user smoke-admin --out-file /out/reset >"$work/reset.stdout" 2>"$work/reset.stderr" || { show_err "$work/reset.stderr"; show_pg; fail "reset-password failed"; }
+dc run -T --name "${project}-bootstrap" -v "$(host_path "$out"):/out" admin-cli ctrlz-admin bootstrap --username smoke-admin --out-file /out/bootstrap >"$work/bootstrap.stdout" 2>"$work/bootstrap.stderr" || { show_err "$work/bootstrap.stderr"; show_pg; fail "bootstrap failed"; }
+dc run -T --name "${project}-reset" -v "$(host_path "$out"):/out" admin-cli ctrlz-admin reset-password --user smoke-admin --out-file /out/reset >"$work/reset.stdout" 2>"$work/reset.stderr" || { show_err "$work/reset.stderr"; show_pg; fail "reset-password failed"; }
+# What the console service really got, as Docker made it (T-567): its two internal networks, and no mount but the --out-file directory
+# and the six secret files a command loads. A mount or a network that came in through an anchor of the Compose file shows here.
+nets=$(docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{println $name}}{{end}}' "${project}-bootstrap" | sed '/^$/d' | sort | tr '\n' ' ')
+[ "$nets" = "${project}_backend ${project}_vk_admin " ] || fail "the console service is on the networks: $nets"
+mounts=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "${project}-bootstrap" | sed '/^$/d' | sort | tr '\n' ' ')
+want="/out /run/secrets/kek_admin_mac /run/secrets/kek_admin_totp /run/secrets/kek_invite_sign /run/secrets/kek_sms_cred /run/secrets/pg_admin_password /run/secrets/valkey_password_admin "
+[ "$mounts" = "$want" ] || fail "the console service mounts: $mounts"
+# The read-only commands of the key tools and of the gateways run there too, with what the service has.
+dc run -T --rm admin-cli ctrlz-admin keys status admin_totp --counts >"$work/console.out" 2>&1 || { show_err "$work/console.out"; fail "keys status failed in admin-cli"; }
+dc run -T --rm admin-cli ctrlz-admin sms pending >>"$work/console.out" 2>&1 || { show_err "$work/console.out"; fail "sms pending failed in admin-cli"; }
 # The files are mode 0600 and owned by uid 65532, which a non-root host user cannot
 # read (Docker Desktop hides this, a Linux runner does not). Read them as root in a
 # throw-away container, so the script does not depend on the host's user (review
@@ -327,7 +340,7 @@ done
 # the clear stops after an empty ZRANGE, and a drop of +unlink from the ACL line would not show.
 curl -sk -o /dev/null -X POST -H 'Content-Type: application/json' -d '{"username":"smoke-admin","password":"not-the-password"}' \
   --resolve "admin.localhost:$https_port:127.0.0.1" "https://admin.localhost:$https_port/api/v1/auth/login" || true
-dc run -T --name "${project}-unlock" admin ctrlz-admin unlock --user smoke-admin >"$work/unlock.stdout" 2>"$work/unlock.stderr" || { show_err "$work/unlock.stderr"; fail "unlock failed"; }
+dc run -T --name "${project}-unlock" admin-cli ctrlz-admin unlock --user smoke-admin >"$work/unlock.stdout" 2>"$work/unlock.stderr" || { show_err "$work/unlock.stderr"; fail "unlock failed"; }
 [ "$(tr -d '\r' < "$work/unlock.stdout")" = "unlocked" ] || fail "unlock did not report both stores cleared"
 grep -q '^warning: ' "$work/unlock.stderr" && fail "unlock warned against the real Valkey and database"
 
@@ -373,7 +386,7 @@ logs="$work/logs"
 } > "$logs"
 # Every file a one-time password could have been printed to, and the logs of the
 # containers that ran the CLI, hold nothing shaped like one.
-for f in "$work/refused" "$work/exec.out" "$work/bootstrap.stdout" "$work/reset.stdout" "$work/bootstrap.stderr" "$work/reset.stderr" "$work/unlock.stdout" "$work/unlock.stderr"; do
+for f in "$work/refused" "$work/console.out" "$work/exec.out" "$work/bootstrap.stdout" "$work/reset.stdout" "$work/bootstrap.stderr" "$work/reset.stderr" "$work/unlock.stdout" "$work/unlock.stderr"; do
   grep -Eq -- "$shape" "$f" && fail "something shaped like a one-time password is in $(basename "$f")"
 done
 for c in "${project}-bootstrap" "${project}-reset" "${project}-tty" "${project}-tty-init" "${project}-unlock"; do
@@ -436,7 +449,7 @@ export CTRLZ_CANARY_CONSUMERS="$consumers"
 # not start; if the smoke starts that profile, the entry goes with it. spool_key_prev.at is no secret but the date of the rotation above,
 # which scripts/rotate-spool-key.sh reads on the host.
 export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub catalog_key_pub web_intake_key spool_key_prev.at"
-sh scripts/secret-canary.sh "$secrets" "$logs" "$work/rows" "$work/refused" "$work/exec.out" "$work/bootstrap.stdout" "$work/reset.stdout" "$work/bootstrap.stderr" "$work/reset.stderr" || fail "a secret of the stack is in a log, a row or an output (named above)"
+sh scripts/secret-canary.sh "$secrets" "$logs" "$work/rows" "$work/console.out" "$work/refused" "$work/exec.out" "$work/bootstrap.stdout" "$work/reset.stdout" "$work/bootstrap.stderr" "$work/reset.stderr" || fail "a secret of the stack is in a log, a row or an output (named above)"
 for pw in "$pw1" "$pw2"; do
   grep -qF -- "$pw" "$logs" && fail "a one-time password is in a docker log"
   grep -qF -- "$pw" "$work/rows" && fail "a one-time password is in audit_log, admin_sessions or alerts"

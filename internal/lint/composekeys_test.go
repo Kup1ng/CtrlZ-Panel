@@ -210,18 +210,18 @@ func realComposeTables() composeTables {
 		// clickhouse opens many files; it is the one service that raises a limit.
 		Ulimits:  map[string]any{"clickhouse": map[string]any{"nofile": map[string]any{"soft": 262144, "hard": 262144}}},
 		ShmSize:  map[string]string{"postgres": "${PG_SHM_SIZE:-512m}"},
-		Profiles: map[string][]string{"rekey": {"tools"}, "domain-apply": {"tools"}},
+		Profiles: map[string][]string{"rekey": {"tools"}, "domain-apply": {"tools"}, "admin-cli": {"admin-cli"}},
 		// The Panel image and the two web images are bare names a registry would resolve (admin-r17-4): every
 		// service that runs one is never pulled. imagePullProblems holds the same fact from the image side.
 		PullPolicy: map[string]string{
-			"api": "never", "admin": "never", "worker": "never", "hub": "never", "migrate": "never", "migrate-analytics": "never", "rekey": "never", "domain-apply": "never",
+			"api": "never", "admin": "never", "admin-cli": "never", "worker": "never", "hub": "never", "migrate": "never", "migrate-analytics": "never", "rekey": "never", "domain-apply": "never",
 			"web-panel": "never", "web-admin": "never",
 		},
 		// The resolver of every service that resolves no name outside the stack: TEST-NET-1, which the host firewall drops (special4), so
 		// Docker's embedded resolver answers the Compose names and sends nothing out. caddy and hub are the two on a bridge with a route out,
 		// where that drop is only as good as the host table: each has an unassigned address of an internal network it joins. caddy-init has network_mode none and no resolver at all.
 		DNS: map[string][]string{
-			"caddy": composeCaddyDNS, "api": composeNoDNS, "admin": composeNoDNS, "hub": composeHubDNS, "migrate": composeNoDNS, "migrate-analytics": composeNoDNS, "rekey": composeNoDNS,
+			"caddy": composeCaddyDNS, "api": composeNoDNS, "admin": composeNoDNS, "admin-cli": composeNoDNS, "hub": composeHubDNS, "migrate": composeNoDNS, "migrate-analytics": composeNoDNS, "rekey": composeNoDNS,
 			"domain-apply": composeNoDNS, "web-panel": composeNoDNS, "web-admin": composeNoDNS, "postgres": composeNoDNS, "clickhouse": composeNoDNS,
 			"valkey-api": composeNoDNS, "valkey-admin": composeNoDNS,
 			// Not black-holed: it resolves the DDNS host names tenants enter and the SMS gateways, through the pinned resolvers its egress row allows.

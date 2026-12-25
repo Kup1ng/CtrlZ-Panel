@@ -213,7 +213,8 @@ func adminResult(e Env, cmd, file string, out []byte, err error) int {
 // the tech page and never `sudo ctrlz admin`, which is the command that just failed (AV3-2). The text is run as it is written, by an
 // operator who is locked out: the directory of a reset belongs to the container's user (a directory of root's would refuse the new file),
 // and "..." stands only where the command takes more words. The directory's name is one the sweep and the doctor row know (ABS1-2): a
-// password left there is counted, and the first `ctrlz admin` command after the upgrade removes it.
+// password left there is counted, and the first `ctrlz admin` command after the upgrade removes it. The service is `admin` and not
+// `admin-cli`: this text is read on a release that is older than both the verbs and that service, so its Compose file has no admin-cli.
 func skewText(cmd string) string {
 	form, before, mount := "ctrlz-admin "+cmd, "", ""
 	switch cmd {

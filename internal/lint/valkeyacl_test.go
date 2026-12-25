@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -55,6 +56,19 @@ func valkeySecretProblems(svcs map[string]valkeyView) []string {
 	serverOf := map[string][]string{} // secret -> servers that mount it
 	zoneServer := map[string][]string{}
 	for name, s := range svcs {
+		// A console twin signs in as the service it stands for, with that service's secret: the same trust and the same code, and `up`
+		// never starts it (T-567). It may say nothing else about Valkey, so it is compared and then not counted as a second holder.
+		if of := consoleOf(name); of != name {
+			o, ok := svcs[of]
+			same := ok && slices.Equal(valkeySecretsOf(s), valkeySecretsOf(o))
+			for _, k := range []string{"CTRLZ_VALKEY_USER", "CTRLZ_VALKEY_ADDR", "CTRLZ_VALKEY_PASSWORD_FILE", "VK_ZONE"} {
+				same = same && s.Env[k] == o.Env[k]
+			}
+			if !same {
+				out = append(out, fmt.Sprintf("the console service %s does not have the Valkey login of %s", name, of))
+			}
+			continue
+		}
 		zone := s.Env["VK_ZONE"]
 		isServer := zone != ""
 		if isServer {
@@ -126,6 +140,24 @@ func valkeySecretProblems(svcs map[string]valkeyView) []string {
 	return out
 }
 
+// consoleOf is the service a console service stands for, or the name itself. There is one: admin-cli, the one-off of admin (T-567).
+func consoleOf(name string) string {
+	if name == "admin-cli" {
+		return "admin"
+	}
+	return name
+}
+
+func valkeySecretsOf(s valkeyView) []string {
+	var out []string
+	for _, sec := range s.Secrets {
+		if strings.HasPrefix(sec, "valkey_password") {
+			out = append(out, sec)
+		}
+	}
+	return out
+}
+
 // valkeyStartScript is the text the zone servers run: deploy/compose/valkey/start.sh, the one start line.
 func valkeyStartScript(t *testing.T) string {
 	t.Helper()
@@ -176,7 +208,8 @@ func TestValkeySecretLintCanFail(t *testing.T) {
 	server := func(zone string) valkeyView {
 		return valkeyView{Secrets: []string{"valkey_password_" + zone}, Env: map[string]string{"VK_ZONE": zone}}
 	}
-	good := map[string]valkeyView{"valkey-api": server("api"), "valkey-admin": server("admin"), "api": client("api"), "admin": client("admin")}
+	good := map[string]valkeyView{"valkey-api": server("api"), "valkey-admin": server("admin"), "api": client("api"), "admin": client("admin"),
+		"admin-cli": client("admin")}
 	if p := valkeySecretProblems(good); len(p) != 0 {
 		t.Fatalf("the good shape is refused: %v", p)
 	}
@@ -225,7 +258,10 @@ func TestValkeySecretLintCanFail(t *testing.T) {
 			a.Env = map[string]string{"CTRLZ_VALKEY_USER": "api", "CTRLZ_VALKEY_ADDR": "valkey:6379", "CTRLZ_VALKEY_PASSWORD_FILE": "/run/secrets/valkey_password_api"}
 			m["api"] = a
 		},
-		"a second server for one zone": func(m map[string]valkeyView) { m["valkey-api-2"] = server("api") },
+		"the console service with the api's login":  func(m map[string]valkeyView) { m["admin-cli"] = client("api") },
+		"the console service of no admin":           func(m map[string]valkeyView) { delete(m, "admin") },
+		"another service beside the admin's secret": func(m map[string]valkeyView) { m["worker"] = client("admin") },
+		"a second server for one zone":              func(m map[string]valkeyView) { m["valkey-api-2"] = server("api") },
 		"a secret no server holds": func(m map[string]valkeyView) {
 			delete(m, "valkey-admin")
 		},
