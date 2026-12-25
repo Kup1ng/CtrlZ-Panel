@@ -1,0 +1,14 @@
+# The minute run of the backup (p7-admin-ops 9.1, 9.2): archive the waiting WAL segments, and every few minutes the status row the
+# worker's alerts are judged from. It has no restore condition, because a run goes on writing segments while a restore is open, and no
+# Requires=docker.service, because a timer that fires every minute must not start a Docker an operator stopped. A base it finds to be
+# needed is started as ctrlz-backup-base.service: run here, it would keep this unit active and no minute run could start beside it.
+[Unit]
+Description=Ctrl Z backup: archive the waiting WAL segments
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ctrlz backup run wal --timer
+# A first drain after a long outage is up to 1,024 segments of 16 MiB; a run that hangs for longer than this is ended, so the
+# next minute can start one.
+TimeoutStartSec=1800
