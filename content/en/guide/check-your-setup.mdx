@@ -1,0 +1,35 @@
+# Check your setup \{#check-your-setup\}
+
+After you change a device, check that it really uses your Endpoint. A device can look set up and still ask somewhere else.
+
+## The automatic check \{#automatic\}
+
+<Steps>
+
+1. Open the Endpoint, press **Help me configure**, and choose a device. The last step is **Setup check**.
+2. Run the check from the device you just set up, in its browser. The check tests the device you read the page on.
+3. Press **Start the check**. It waits for a query from this device, up to two minutes.
+4. Read the result: success says the device uses this Endpoint.
+
+</Steps>
+
+| Result | What it means |
+|---|---|
+| Waiting for a query | Nothing has arrived yet. Open a new site on the device. |
+| A query arrived, but not through this Endpoint | The device asks, but somewhere else. Check the setup again. |
+| Nothing was seen for two minutes | Check the setup and try again. |
+| The setup is right | The device uses this Endpoint. |
+
+On a TV, the check cannot test the TV, because it runs in the browser you read the page on. Open an app on the TV and see that it connects. The page of each TV says so.
+
+## When the automatic check is not offered \{#manual\}
+
+If this installation has no automatic check, the page gives two commands, `nslookup` and `dig`. They ask over Plain DNS, so they do not test an encrypted setup. If you get an address, some Endpoint of this service holds this network. If you are refused, no Endpoint does.
+
+## Other signs \{#other-signs\}
+
+- The Endpoint changes from **Not Configured** to **Active** after its first query, and shows the time of the last query.
+- The **Activity log** of an Endpoint at the Full level lists the names the device asked for.
+- **Domain test** shows how your Profile treats a name without any device.
+
+If it fails, go to [Nothing loads](/docs/guide/nothing-loads).
