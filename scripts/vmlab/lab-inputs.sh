@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# The inputs of the lab release (p6-ops 11.6, 9.1), made on the vmlab job's runner and nowhere else (D69): every download of the lab is
+# here or in release-debs.sh, so every one of them is behind the announcement of fixed rule 4. The release itself is made by
+# lab-release.sh, which reads what this script leaves in REL/inputs.
+#
+#   lab-inputs.sh gate  --out REL      read the announcements and stop with exit 70 naming each download that has none; downloads nothing
+#   lab-inputs.sh pins  --out REL      first fetch of every announced, unpinned file of sources.yaml: prints name, size and SHA-256 for a
+#                                      reviewed edit of sources.yaml (a tool never writes a pin); stops with 70 on an unannounced one
+#   lab-inputs.sh build --out REL --node-repo DIR
+#                                      everything, in the order below. DIR is a checkout of the Node repository (Kup1ng/CtrlZ-Node, public)
+#                                      at the commit the job pins; VMLAB_NODE_REPO is the same value, the option wins.
+#
+# Settings: RELEASE_APT_IMAGE (ubuntu:24.04@sha256:<digest>, release-debs.sh; the digest below when unset), RELEASE_OS_MANIFEST_URL and
+# RELEASE_OS_MANIFEST_SHA256 (the .manifest beside the cloud image, for the os set; or RELEASE_OS_MANIFEST, a file. The URL is the one
+# beside VMLAB_IMAGE_URL when unset; the SHA-256 is given by the job, from the announced fetch), VMLAB_RELEASE_BIN (a built ctrlz-release; by default
+# the lab build in REL/tools, which lab-release.sh tools makes), VMLAB_IMAGE_URL and VMLAB_IMAGE_SHA256 are read by vmlab.sh and
+# only checked here for the announcement of the cloud image.
+#
+# Order of `build`: gate; the lab tools; the Node tools (ctrlz-node with -tags ctrlz_lab, because shared/netclass refuses the lab's private
+# pair addresses otherwise; ctrlz-verify; ctrlz-bundle; ctrlz-probe); the Ubuntu packages (release-debs.sh); the Docker packages and Xray
+# that sources.yaml pins; the root zone; the fixture catalogue; the images; the two prebuilt bundles; release-info.json.
+set -Eeuo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+# shellcheck source=../release-announced.sh
+. "$REPO/scripts/release-announced.sh"
+ANNOUNCED=${RELEASE_ANNOUNCED:-$REPO/tools/release/announced.tsv}
+# The apt container of the lab is the one the CI's container tests use (ci.yml); a bump changes both.
+export RELEASE_APT_IMAGE=${RELEASE_APT_IMAGE:-ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18}
+# The lab's os_debs bundle is shipped to no server, so what an `os upgrade` could not carry does not stop it (release-os-debs.sh still
+# prints the list). A release has no such default.
+export RELEASE_OS_HELD_ACCEPTED=${RELEASE_OS_HELD_ACCEPTED:-all}
+# The package list Ubuntu publishes beside the cloud image the lab boots.
+if [ -z "${RELEASE_OS_MANIFEST_URL:-}" ] && [[ ${VMLAB_IMAGE_URL:-} == *.img ]]; then
+  export RELEASE_OS_MANIFEST_URL=${VMLAB_IMAGE_URL%.img}.manifest
+fi
+SOURCES=${RELEASE_SOURCES:-$REPO/tools/release/sources.yaml}
+die() { echo "lab-inputs: $*" >&2; exit 1; }
+say() { echo "lab-inputs: $*" >&2; }
+
+cmd=${1:-}; shift || true
+out=""; node=${VMLAB_NODE_REPO:-}
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out) out=${2:?}; shift 2 ;;
+    --node-repo) node=${2:?}; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+[ -n "$out" ] || die "usage: lab-inputs.sh gate|pins|build --out REL [--node-repo DIR]"
+mkdir -p "$out"
+REL=$(cd "$out" && pwd)
+IN=$REL/inputs
+BIN=${VMLAB_RELEASE_BIN:-$REL/tools/ctrlz-release}
+
+need_release_tool() {
+  [ -x "$BIN" ] || bash "$HERE/lab-release.sh" tools --out "$REL"
+  [ -x "$BIN" ] || die "no ctrlz-release at $BIN"
+}
+
+# The one place that decides whether the lab may download. The names are the rows of announced.tsv that this script and the ones it
+# calls use (internal/vmlab/inputs_test.go holds the two to each other), then every input of sources.yaml.
+do_gate() {
+  announced_require "$ANNOUNCED" cloud-image apt-image apt-debs server-manifest root-zone
+  need_release_tool
+  sources_require "$BIN" "$SOURCES"
+}
+
+# sources_list: the `sources` table of ctrlz-release, read once and stopped on when it cannot be read. A process substitution would
+# hide the failure: an unreadable sources.yaml printed nothing, and `pins` then reported nothing to pin with exit 0.
+sources_list() {
+  local list
+  list=$("$BIN" sources --sources "$SOURCES") || { echo "release: ctrlz-release could not read $SOURCES" >&2; exit 70; }
+  [ -n "$list" ] || { echo "release: $SOURCES lists no input" >&2; exit 70; }
+  printf '%s\n' "$list"
+}
+
+do_pins() {
+  need_release_tool
+  local list; list=$(sources_list)
+  sources_require_announced_only "$list"
+  local name kind state pin cache=$REL/pin-cache
+  mkdir -p "$cache"
+  while read -r name kind state pin; do
+    [ "$kind" = file ] && [ "$pin" = unpinned ] || continue
+    say "first fetch of $name, to read its size and SHA-256"
+    echo "== $name"
+    "$BIN" pin --sources "$SOURCES" --cache "$cache" "$name"
+  done <<<"$list"
+}
+# `pins` is how a pin is first made, so it needs the announcement and not the pin that sources_require also asks for.
+sources_require_announced_only() {
+  local name kind state pin miss=0
+  while read -r name kind state pin; do
+    [ "$state" = announced ] || { echo "release: $name is not announced ($kind in sources.yaml, fixed rule 4)" >&2; miss=1; }
+  done <<<"$1"
+  [ "$miss" = 0 ] || exit 70
+}
+
+# build_go DIR OUT PKG [TAGS [LDFLAGS]]: one static linux/amd64 Go binary of a repository checkout.
+build_go() {
+  local dir=$1 dst=$2 pkg=$3 tags=${4:-} ldflags=${5:-}
+  local args=(-trimpath)
+  [ -z "$tags" ] || args+=(-tags "$tags")
+  [ -z "$ldflags" ] || args+=(-ldflags "$ldflags")
+  ( cd "$dir"
+    export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+    go build "${args[@]}" -o "$dst" "$pkg" )
+}
+
+# kind_dir NAME SETDIR APPLY_DEBS: the directory of an unbound or os_debs bundle (p6-ops 7.3): apply-debs.sh, packages.txt and debs/.
+kind_dir() {
+  local d=$IN/kinds/$1
+  rm -rf "$d"; mkdir -p "$d/debs"
+  cp "$2"/*.deb "$d/debs/"
+  cp "$2/packages.txt" "$d/packages.txt"
+  cp "$3" "$d/apply-debs.sh"
+}
+
+do_build() {
+  do_gate
+  [ -n "$node" ] && [ -f "$node/packaging/install/node.sh" ] || die "--node-repo (or VMLAB_NODE_REPO) must be a checkout of the Node repository"
+  node=$(cd "$node" && pwd)
+  # The commit of the Node checkout is what a run proves things about, so it goes into the log directory and the judge refuses
+  # a run without one. No script names a commit. `.git` is asked for first: in a directory that is no checkout, git would
+  # answer with the commit of whatever repository stands above it.
+  local node_commit
+  rm -f "$REL/NODE_COMMIT"
+  [ -e "$node/.git" ] && node_commit=$(git -C "$node" rev-parse --verify HEAD) || die "--node-repo is not a git checkout with a commit, so the run could not say which Node it judged"
+  printf '%s\n' "$node_commit" >"$REL/NODE_COMMIT"
+  local version; version=$(cat "$REL/VERSION")
+  # The release the upgrade step goes to: the last part of the name one higher.
+  local version_next="${version%.*}.$(( 10#${version##*.} + 1 ))"
+  rm -rf "$IN"; mkdir -p "$IN"/{tools,debs,kinds,prebuilt,dnsroot,images,images-next,gather,cache}
+  local now created expires v
+  now=$(date -u +%Y%m%d%H%M); created=$(date +%s); expires=$((created + 31536000)); v=$now
+
+  say "Node tools from ${node_commit:0:12}"
+  local nb=$IN/tools
+  build_go "$node" "$nb/ctrlz-node" ./cmd/ctrlz-node ctrlz_lab
+  build_go "$node" "$nb/ctrlz-verify" ./cmd/ctrlz-verify
+  build_go "$node" "$nb/ctrlz-bundle" ./cmd/ctrlz-bundle
+  # The traffic of the L13 step: it runs on the client machine and, for the spoofed packets, on this host.
+  build_go "$REPO" "$REL/l13tool" ./internal/vmlab/l13tool "" "-s -w"
+  # The authority and the clients of the scenario faults (p6-ops 11.6.1), for the client machine.
+  build_go "$REPO" "$REL/faulttool" ./internal/vmlab/faulttool "" "-s -w"
+  # The probe is an ordinary QUIC client: no ctrlz_lab tag, stripped, in the release directory where steps.sh (put_client_tools) reads it.
+  build_go "$node" "$REL/ctrlz-probe" ./cmd/ctrlz-probe "" "-s -w"
+
+  say "Ubuntu packages (apt, inside the pinned container)"
+  bash "$REPO/scripts/release-debs.sh" gather --out "$IN/gather"
+  bash "$REPO/scripts/release-debs.sh" docker --out "$IN/debs" --release-bin "$BIN" --sources "$SOURCES" --cache "$IN/cache"
+  cp "$IN/gather/panel-debs/"*.deb "$IN/debs/"
+  local apply=$node/packaging/install/apply-debs.sh
+  [ -f "$apply" ] || die "the Node checkout has no packaging/install/apply-debs.sh"
+  kind_dir unbound "$IN/gather/unbound-debs" "$apply"
+  kind_dir os_debs "$IN/gather/os-debs" "$apply"
+  # unbound-new: a real upgrade (a higher revision of the same package, installed and restarted); unbound-bad: higher still, and the
+  # resolver binary cannot start, so the node has to put the set of unbound-new back.
+  mkdir -p "$IN/gather/new" "$IN/gather/bad"
+  bash "$REPO/scripts/release-debs.sh" repack --from "$IN/gather/unbound-debs" --out "$IN/gather/new" --revision 1
+  bash "$REPO/scripts/release-debs.sh" repack --from "$IN/gather/unbound-debs" --out "$IN/gather/bad" --revision 2 --break
+  kind_dir unbound-new "$IN/gather/new" "$apply"
+  kind_dir unbound-bad "$IN/gather/bad" "$apply"
+
+  say "root zone, on the day of the run"
+  curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 3 --retry 3 -o "$IN/dnsroot/root.zone" https://www.internic.net/domain/root.zone
+  cp "$IN/gather/node-debs/"dns-root-data_*.deb "$IN/dnsroot/dns-root-data.deb"
+
+  say "fixture catalogue"
+  local c
+  for c in filters services geoip; do "$BIN" catalog fixture --class "$c" --out "$IN/kinds/$c" >/dev/null; done
+
+  say "Xray"
+  local zip tag
+  zip=$("$BIN" fetch --sources "$SOURCES" --cache "$IN/cache" xray)
+  tag=$(awk '/^  - name: xray$/ { f = 1; next } f && /^    version:/ { print $2; exit }' "$SOURCES")
+  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "sources.yaml gives no usable Xray version"
+  mkdir -p "$IN/xray-unzip"
+  unzip -q -o "$zip" xray LICENSE -d "$IN/xray-unzip"
+  printf 'Xray-core %s, MPL-2.0, in a lab build of Ctrl Z. Not a release: THIRD_PARTY_NOTICES is not generated for a lab run.\n' "$tag" >"$IN/xray-unzip/NOTICE"
+
+  say "images (the two lab image commands, then release-images.sh)"
+  ( cd "$REPO"
+    docker build -f deploy/docker/lab.Dockerfile -t "ctrlz/panel:$version" .
+    docker build -f deploy/docker/web-placeholder.Dockerfile -t "ctrlz/web-panel:$version" -t "ctrlz/web-admin:$version" .
+    sh scripts/release-images.sh "$BIN" "$version" "$IN/images"
+    # Release 2 is the same images under its own name: an upgrade loads them and switches the tags.
+    local img
+    for img in panel web-panel web-admin; do docker tag "ctrlz/$img:$version" "ctrlz/$img:$version_next"; done
+    sh scripts/release-images.sh "$BIN" "$version_next" "$IN/images-next" )
+
+  say "prebuilt node and xray bundles (each twice: one for the panel tree, one a version higher for the import step; node a third time for release 2)"
+  local name n
+  for name in node node-next node-up; do
+    n=$v
+    [ "$name" = node-next ] && n=$((v + 1))
+    [ "$name" = node-up ] && n=$((v + 2))
+    "$nb/ctrlz-bundle" build --out "$IN/prebuilt/$name" --version "$n" --min-version "$n" --created "$created" --expires "$expires" \
+      --packaging "$node/packaging" --node-bin "$nb/ctrlz-node" --verify-bin "$nb/ctrlz-verify" --debs "$IN/gather/node-debs"
+    echo "$n" >"$IN/prebuilt/$name.version"
+  done
+  # The xray number is its own count; the same clock number keeps it above any earlier lab run.
+  for name in xray xray-next; do
+    n=$v; [ "$name" = xray-next ] && n=$((v + 1))
+    "$nb/ctrlz-bundle" build-xray --out "$IN/prebuilt/$name" --version "$n" --min-version "$n" --created "$created" --expires "$expires" \
+      --tag "$tag" --xray-bin "$IN/xray-unzip/xray" --licence "$IN/xray-unzip/LICENSE" --notice "$IN/xray-unzip/NOTICE"
+    echo "$n" >"$IN/prebuilt/$name.version"
+  done
+
+  sed "s/@RELEASE@/$version/" "$HERE/release-info.lab.json" >"$IN/release-info.json"
+  sed "s/@RELEASE@/$version_next/" "$HERE/release-info.lab.json" >"$IN/release-info-next.json"
+  printf 'Ctrl Z lab build %s. Not a release: THIRD_PARTY_NOTICES is not generated for a lab run (p6-ops 9.1, not built).\n' "$version" >"$IN/THIRD_PARTY_NOTICES"
+  say "inputs in $IN"
+}
+
+case $cmd in
+  gate) do_gate ;;
+  pins) do_pins ;;
+  build) do_build ;;
+  *) die "usage: lab-inputs.sh gate|pins|build --out REL [--node-repo DIR]" ;;
+esac
