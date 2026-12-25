@@ -1,0 +1,83 @@
+# `ctrlz adopt` on the old layout of the live panel (Plan.md D174 and T-568, docs/specs/p7-panel-convert.md 11, job G): the clean
+# conversion and the runs that are killed, refused or broken on the way, each group on a runner of its own because a run converts
+# the machine it runs on. .github/ci/adopt.sh says what is run, internal/adoptlab judges it.
+#
+# A workflow of its own and not a job of ci.yml: it takes three runners for far longer than any job there, and the conversion
+# happens once, on one server. It runs from a ci/adopt branch and by hand; the night of the conversion needs a green run of the
+# commit that is released.
+#
+# The same rules as ci.yml: a read-only token, no credential, the two pinned actions, no expression in a script, no upload.
+name: adopt
+
+on:
+  push:
+    branches: ["ci/adopt*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adopt-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  clean:
+    name: conversion without a fault
+    runs-on: ubuntu-24.04
+    # Nothing here has been timed yet: the old layout alone takes about ten minutes, a case of the window up to ten more.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build or module cache, as in the timing job.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the compiler
+        run: sh scripts/go-pin-check.sh
+      - name: Convert the old layout and judge it
+        run: sh .github/ci/adopt.sh clean
+
+  faults-a:
+    name: conversion refused or killed
+    runs-on: ubuntu-24.04
+    # Nothing here has been timed yet: the old layout alone takes about ten minutes, a case of the window up to ten more.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build or module cache, as in the timing job.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the compiler
+        run: sh scripts/go-pin-check.sh
+      - name: Convert the old layout and judge it
+        run: sh .github/ci/adopt.sh faults-a
+
+  faults-b:
+    name: conversion with a broken host
+    runs-on: ubuntu-24.04
+    # Nothing here has been timed yet: the old layout alone takes about ten minutes, a case of the window up to ten more.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build or module cache, as in the timing job.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the compiler
+        run: sh scripts/go-pin-check.sh
+      - name: Convert the old layout and judge it
+        run: sh .github/ci/adopt.sh faults-b
