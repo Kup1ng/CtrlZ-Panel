@@ -1,0 +1,50 @@
+# Endpoints \{#endpoints\}
+
+An Endpoint is a device or a network that gets its DNS from Ctrl Z. It has its own addresses, a Profile, and an Analytics level.
+
+## Add one \{#add\}
+
+<Steps>
+
+1. Open **Endpoints** and press **Add Endpoint**.
+2. Type a name. To make several at once, write one name per line, up to 50.
+3. Choose its type, such as Windows or Router. The type decides which setup steps are offered, and nothing else.
+4. Choose the **Profile**. You can add a second Profile, which applies after the first.
+5. Choose the **Analytics** level: None, Some or Full. See [Analytics levels](/docs/guide/analytics-levels).
+6. Press **Create**, then set the device up: see [Choose a way to set up a device](/docs/guide/choose-a-setup).
+
+</Steps>
+
+## States \{#states\}
+
+| Status | Meaning |
+|---|---|
+| Not Configured | No query has arrived yet. It turns active with the first one. |
+| Active | The filter applies. |
+| Soft disabled | The filter does not apply, and DNS answers like an ordinary resolver. |
+| Hard disabled | Nothing is answered, and the device has no DNS. |
+
+Use Soft disabled to test whether a problem is the filter. Use Hard disabled only when you want the device cut off.
+
+## More options \{#more-options\}
+
+- **Plain DNS** lets devices with no encrypted DNS reach this Endpoint from a linked network. It is off until you turn it on. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+- **Authorize by Secure DNS** and **Authorize by Dynamic DNS** add addresses to the Authorized IPs by themselves. See [Addresses](/docs/guide/addresses).
+- **Expose IP via DNS** lets a DNS query show the outside IP of a device.
+- **Require Authorized IPs** answers only the addresses in the Authorized IPs list. Once it is on, a device on another address gets no answer.
+
+## Groups and many at once \{#groups\}
+
+Groups keep a long list tidy. Select several Endpoints to **Move** them to a group, **Edit** them together, or **Delete** them. **Export CSV** in the menu saves the list.
+
+## Resolvers and the setup link \{#resolvers\}
+
+**Resolvers** lists every address and DNS stamp of the Endpoint to copy. **Help me configure** starts the setup guide, and **Copy setup link** makes a link that opens a setup page with no account.
+
+## New ID \{#new-id\}
+
+**Get a new ID** in the Edit dialog changes the Resolver ID and the DoH token. Use it when an address leaked. The old one stops at once, devices set up with it get no DNS until you set them up again, and the share and download links of the Endpoint end.
+
+## Delete \{#delete\}
+
+Devices set up with a deleted Endpoint get no DNS, and their internet may stop working. Set them to something else first. This cannot be undone. An Endpoint that support holds cannot be deleted until it is released.
