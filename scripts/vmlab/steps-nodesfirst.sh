@@ -1,0 +1,562 @@
+#!/usr/bin/env bash
+# The scenario `nodesfirst` (p6-ops 11.6.1): the night before the owner's live nodes get the new release, rehearsed. The panel
+# stays at the owner's commit; the two nodes go from the live build (node bundle 5) to the Node commit of this run (NODE_REF),
+# node2 first and then node1, never both, each by its own apply.sh as the night's kit does it, with node2 taken back once by
+# the same bundle's rollback. The old panel, the old nodes, their customer and the DNS prober are those of `adopt`
+# (adoptlib.sh and adoptnodes.sh). internal/vmlab/nodesfirst_judge_test.go judges; this file only writes down. Each case's
+# evidence is under adopt/CASE, which a new run clears (infra.sh). Sourced by vmlab.sh after steps.sh.
+# shellcheck disable=SC2034
+
+SC_NODES="node1 node2"
+# The live nodes serve free DNS on an address of its own, and the night must not break it.
+SC_FREE=1
+# The machines of `adopt`: the same panel and the same two nodes.
+MEM[panel]=6144
+DISK[panel]=50G
+
+. "$(dirname "${BASH_SOURCE[0]}")/faultlib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/adoptnodes.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/adoptlib.sh"
+
+# The units the night's kit calls a healthy node (B6_HEALTH_UNITS of the bundle 6 kit).
+NF_UNITS="ctrlz-agent ctrlz-dns ctrlz-proxy ctrlz-block ctrlz-xrayctl ctrlz-unbound ctrlz-unbound-free chrony"
+# The units the kit's way back starts again (B6_RESTART_UNITS).
+NF_RESTART="ctrlz-agent ctrlz-dns ctrlz-proxy ctrlz-block ctrlz-xrayctl chrony"
+# The lab's Xray exit, on the client machine, as `secrecy` places it.
+NF_EXIT=11.77.0.41
+NF_EXIT_PORT=1080
+# The sources of the DoH questions a node learns an address from: a new one for each question, or nothing would be new.
+NF_LEARN_NET=11.77.0
+
+# ---- small recorders --------------------------------------------------------------------------------------------------------
+nf_seq() {
+  local n
+  n=$(state_get nf_seq)
+  n=$((${n:-0} + 1))
+  state_set nf_seq "$n"
+  printf '%s' "$n"
+}
+nf_client_time() { vm client date +%s; }
+nf_row() { # FILE FIELDS...: one tab-separated row of the case
+  local f=$1
+  shift
+  { printf '%s' "$1"; shift; printf '\t%s' "$@"; printf '\n'; } >>"$OUT/adopt/$ADOPT_CASE/$f"
+}
+# nf_case CASE: the directory and the facts of a case, with no prober.
+nf_case() {
+  ADOPT_CASE=$1
+  mkdir -p "$OUT/adopt/$ADOPT_CASE"
+  : >"$OUT/adopt/$ADOPT_CASE/facts.txt"
+}
+# nf_begin CASE: the case with the client asking both nodes every second, as `adopt` asks them.
+nf_begin() {
+  nf_case "$1"
+  adopt_dns_start "$ADOPT_CASE"
+  adopt_fact from "$(nf_client_time)"
+}
+nf_end() {
+  adopt_fact to "$(nf_client_time)"
+  adopt_dns_stop "$OUT/adopt/$ADOPT_CASE/dns.tsv"
+  nf_gaps "$OUT/adopt/$ADOPT_CASE/dns.tsv"
+}
+# nf_hold SECONDS: the case goes on until it is that old, so that a mixed pair is seen for a few minutes and not for a moment.
+nf_hold() {
+  local from
+  from=$(sed -n 's/^from=//p' "$OUT/adopt/$ADOPT_CASE/facts.txt")
+  while [ $(($(nf_client_time) - from)) -lt "$1" ]; do sleep 10; done
+}
+# nf_gaps FILE: the longest time between two right answers of each stream, for whoever reads the step's log. The judge
+# measures it again.
+nf_gaps() {
+  awk -F'\t' -v ok="$FAULT_ANSWER" '$6 == "NOERROR" && $7 == ($4 == "blk" ? "0.0.0.0" : ok) {
+      k = $2 " " $3 " " $4; if (k in last && $1 - last[k] > max[k]) max[k] = $1 - last[k]; last[k] = $1 }
+    END { for (k in last) printf "gap %s %.1f s\n", k, max[k] }' "$1" | sort >&2
+}
+
+# ---- what a node and the panel show ----------------------------------------------------------------------------------------
+# nf_state ROLE WHEN: the version that runs, the floor, the binary, the units that are not active and the restarts, as facts
+# ROLE_WHEN_*.
+nf_state() {
+  local line floor running sha down restarts
+  line=$(vms "$1" "$NF_UNITS" <<'SH'
+d=
+n=0
+for u in $1; do
+  [ "$(systemctl is-active "$u")" = active ] || d="$d$u,"
+  n=$((n + $(systemctl show -p NRestarts --value "$u")))
+done
+# The old build writes no node.running: without one the node runs its floor (b6_running of the kit).
+running=$(sed -n 1p /etc/ctrlz/versions/node.running 2>/dev/null)
+[ -n "$running" ] || running=$(sed -n 1p /etc/ctrlz/versions/node)
+printf '%s %s %s %s %s\n' "$(sed -n 1p /etc/ctrlz/versions/node)" "$running" \
+  "$(sha256sum /usr/local/bin/ctrlz-node | cut -c1-64)" "${d:-none}" "$n"
+SH
+)
+  read -r floor running sha down restarts <<<"$line"
+  adopt_fact "$1_$2_floor" "$floor"
+  adopt_fact "$1_$2_running" "$running"
+  adopt_fact "$1_$2_sha" "$sha"
+  adopt_fact "$1_$2_down" "$down"
+  adopt_fact "$1_$2_restarts" "$restarts"
+}
+# nf_view ROLE: what the old panel holds of the node: the age of its last Heartbeat, how far behind the log it is, and what it
+# reports of itself.
+nf_view() {
+  local line hb lag version xray quarantined isolated age=-1
+  line=$(fault_field "$1" '[.last_heartbeat_at // "-", .applied_seq_lag // "-", .node_version // "-", .xray_version // "-",
+    .quarantined // 0, .isolated // false] | map(tostring) | join(" ")')
+  read -r hb lag version xray quarantined isolated <<<"$line"
+  [ -z "$hb" ] || [ "$hb" = - ] || age=$(($(now) - $(date -d "$hb" +%s)))
+  adopt_fact "$1_hb_age" "$age"
+  adopt_fact "$1_lag" "$lag"
+  adopt_fact "$1_version" "$version"
+  adopt_fact "$1_xray" "$xray"
+  adopt_fact "$1_quarantined" "$quarantined"
+  adopt_fact "$1_isolated" "$isolated"
+}
+nf_views() { nf_view node1; nf_view node2; adopt_fact peers "$(ag panel wait-peers "${IP4[node1]}" "${IP4[node2]}")"; }
+
+# nf_serving ROLE SECONDS: the node answers the customer's block again.
+nf_serving() {
+  local end got
+  end=$(($(now) + $2))
+  while :; do
+    got=$(adopt_ask "$1" "srv$(nf_seq)-$1.blk.$FAULT_SUFFIX")
+    [ "$got" != $'NOERROR\t0.0.0.0' ] || return 0
+    [ "$(now)" -lt "$end" ] || { log "$1 did not answer by the customer's rule again in $2 s"; return 1; }
+    sleep 2
+  done
+}
+# nf_free ROLE: the free path of the node's own free address, asked until it answers or 60 s have passed.
+nf_free() {
+  local got end
+  end=$(($(now) + 60))
+  while :; do
+    got=$(vm client "python3 $RD/client-tools.py query plain ${FREE_IP[$1]} free$(nf_seq).$FAULT_SUFFIX") || got=$'FAIL\t-'
+    [ "$got" != "NOERROR"$'\t'"$FAULT_ANSWER" ] && [ "$(now)" -lt "$end" ] || break
+    sleep 5
+  done
+  nf_row free.tsv "$1" "${got%%$'\t'*}" "${got##*$'\t'}"
+}
+# nf_policy: a rule the customer adds now reaches both nodes (adopt_policy asks and times it).
+nf_policy() { adopt_policy >"$OUT/adopt/$ADOPT_CASE/policy.tsv"; }
+
+# nf_counter ROLE FROM: how many free questions of the node the panel has counted since FROM.
+nf_counter() {
+  api GET "/free-dns/counters?node_id=$(state_get "node_id_$1")&limit=500&from=$2" | jq -r '[.items[]?.count] | add // 0'
+}
+# The free path's counters are what a node uploads about free users: they are read before a few questions and waited for.
+nf_counters_start() {
+  local r i from
+  from=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+  state_set nf_from "$from"
+  for r in $SC_NODES; do
+    state_set "nf_count_$r" "$(nf_counter "$r" "$from")"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      vm client "python3 $RD/client-tools.py query plain ${FREE_IP[$r]} count$(nf_seq).$FAULT_SUFFIX" >/dev/null || true
+    done
+  done
+}
+nf_counters() {
+  local r end after
+  end=$(($(now) + 600))
+  for r in $SC_NODES; do
+    while :; do
+      after=$(nf_counter "$r" "$(state_get nf_from)") || after=0
+      [ "${after:-0}" -le "$(state_get "nf_count_$r")" ] && [ "$(now)" -lt "$end" ] || break
+      sleep 15
+    done
+    nf_row counters.tsv "$r" "$(state_get "nf_count_$r")" "${after:-0}"
+  done
+}
+
+# nf_customer METHOD PATH [JSON]: the customer's own call, in the session from before.
+nf_customer() {
+  local API_HOST=$PANEL_HOST API_JAR=$WORK/before.jar
+  api_ok "$@"
+}
+# nf_learn ROLE LAST: a DoH question of the Endpoint from a new address, and whether the panel then lists that address among
+# the Endpoint's authorized ones, which is what the node's LearnedIP does.
+nf_learn() {
+  local got end listed=missing
+  local src=$NF_LEARN_NET.$2
+  got=$(printf '%s\n' "$(state_get fault_host_1)" "$(state_get fault_path_1)" |
+    vm client "python3 $RD/nf-client.py doh $src ${DNS_IP[$1]} learn$(nf_seq).$FAULT_SUFFIX $RD/zone-ca.pem") || got=$'FAIL\t-'
+  end=$(($(now) + 120))
+  while :; do
+    if nf_customer GET "/endpoints/$(state_get nf_endpoint)/authorized-ips" |
+      jq --exit-status --arg c "$src/32" '[.items[]?.cidr] | index($c) != null' >/dev/null; then
+      listed=listed
+      break
+    fi
+    [ "$(now)" -lt "$end" ] || break
+    sleep 5
+  done
+  nf_row learn.tsv "$1" "$src" "${got%%$'\t'*}" "${got##*$'\t'}" "$listed"
+}
+
+# nf_loc ASK CONNECT: a redirected name asked from node ASK, and, unless CONNECT is -, a TLS connection to the proxy of node
+# CONNECT. A node's proxy takes a connection only with a grant of the question, so a CONNECT other than ASK is the pair's link
+# at work: ASK forwarded its grant to CONNECT.
+nf_loc() {
+  local name got end via=-
+  name=p$(nf_seq)-$1.loc.$FAULT_SUFFIX
+  got=$(adopt_ask "$1" "$name")
+  if [ "$2" != - ]; then
+    # The grant reaches the other node a moment after the answer: a connection refused is asked again for a short while.
+    end=$(($(now) + 20))
+    while :; do
+      via=$(vm client "python3 $RD/nf-client.py exit $ADOPT_SOURCE ${PROXY_IP[$2]} $name") || via=no
+      [ "$via" != exit ] && [ "$(now)" -lt "$end" ] || break
+      sleep 3
+    done
+  fi
+  nf_row loc.tsv "$1" "$2" "${got%%$'\t'*}" "${got##*$'\t'}" "$via"
+}
+# nf_peer ROLE OTHER: the connections of the pair's link (port 9444) the node holds with the other one, `out` when it dialled.
+# And whether it reaches the other's listener at all.
+nf_peer() {
+  local line
+  while read -r line; do
+    [ -z "$line" ] || nf_row peer.tsv "$1" "$line" "${IP4[$2]}"
+  done < <(vms "$1" "${IP4[$2]}" <<'SH'
+ss -Htn state established '( sport = :9444 or dport = :9444 )' |
+  awk -v p="$1" '$4 == p ":9444" { print "out" } index($4, p ":") == 1 && $3 ~ /:9444$/ { print "in" }' | sort -u
+if timeout 5 bash -c "exec 3<>/dev/tcp/$1/9444" 2>/dev/null; then echo reach; else echo unreachable; fi
+SH
+)
+}
+
+# ---- setup ------------------------------------------------------------------------------------------------------------------
+# step_nf_features: what the live panel has on and the lab's setup of `adopt` leaves off: free DNS, and learning the addresses
+# of encrypted DNS.
+step_nf_features() {
+  local r a id
+  nf_case features
+  vms client "$NF_EXIT" "$NF_LEARN_NET.45" "$NF_LEARN_NET.46" "$NF_LEARN_NET.47" "$NF_LEARN_NET.48" "$NF_LEARN_NET.49" "$NF_LEARN_NET.50" <<'SH'
+set -e
+for a in "$@"; do ip addr replace "$a/32" dev eth0; done
+SH
+  vm_put client "$HERE/nf-client.py" "$RD/nf-client.py"
+  admin_relogin
+  api_ok PUT /settings/free-dns '{"enabled":true,"qps":2000}' >/dev/null
+  for r in $SC_NODES; do [ "$(wait_published "$r" 600)" = ok ] || { log "$r did not apply free DNS"; return 1; }; done
+  adopt_fact free on
+  adopt_session_before
+  id=$(nf_customer GET /endpoints | jq -r '.items[0].id // empty')
+  [ -n "$id" ] || { log "the customer has no Endpoint"; return 1; }
+  state_set nf_endpoint "$id"
+  nf_customer PATCH "/endpoints/$id" '{"authorize_secure_dns":true}' >/dev/null
+  adopt_fact learning on
+}
+
+# step_nf_location: one location whose exit is the lab's SOCKS server, on both nodes, and a redirect to it, stored in the old
+# panel before anything is upgraded.
+step_nf_location() {
+  local f v r frag p loc end
+  nf_case location
+  vm client "cd $RD; setsid nohup ./faulttool exit --listen $NF_EXIT:$NF_EXIT_PORT >exit.count 2>exit.log </dev/null &"
+  sleep 2
+  vm client "pgrep -f '[f]aulttool exit' >/dev/null" || { log "the lab's exit server did not start"; return 1; }
+  # The old panel holds no Xray bundle: the lab's, signed under its root, is taken as the node bundle of `adopt` is.
+  f=$(ls "$REL"/bundles/xray-[0-9]*.ctrlz | sort -V | tail -n 1)
+  admin_relogin
+  ag panel inbox open
+  v=$(import_file "$f" xray)
+  ag panel inbox close
+  adopt_fact xray_import "$(cut -f2 <<<"$v")"
+  [[ $(cut -f2 <<<"$v") =~ ^(staged|active)$ ]] || { log "the old panel did not take the xray bundle: $v"; return 1; }
+  fault_xray node1 node2
+  frag=$(jq -cn --arg a "$NF_EXIT" --argjson p "$NF_EXIT_PORT" '{outbounds:[{protocol:"socks",settings:{servers:[{address:$a,port:$p}]}}]}')
+  admin_relogin
+  for r in $SC_NODES; do
+    api_ok POST "/nodes/$(state_get "node_id_$r")/xray-configs" \
+      "$(jq -cn --arg f "$frag" '{configs:[{location:{country_code:"NL"},tag:"vmlab-exit",enabled:true,priority:1,fragment:$f}]}')" >/dev/null
+  done
+  adopt_fact config_stored yes
+  adopt_session_before
+  p=$(state_get fault_profile_1)
+  end=$(($(now) + 600))
+  until loc=$(nf_customer GET "/profiles/$p/locations" | jq -r '[.locations[]? | select(.country=="NL")][0].id // empty') && [ -n "$loc" ]; do
+    [ "$(now)" -lt "$end" ] || { log "the location of the lab's exit never appeared"; return 1; }
+    sleep 10
+  done
+  nf_customer POST "/profiles/$p/rules" "$(jq -cn --arg n "*.loc.$FAULT_SUFFIX" --arg l "$loc" \
+    '{patterns:[$n],action:"redirect",target:{kind:"location",location_id:$l}}')" >/dev/null
+  end=$(($(now) + 600))
+  until [ "$(vm client "grep -c '^80$' $RD/exit.count 2>/dev/null || true")" -ge 2 ]; do
+    [ "$(now)" -lt "$end" ] || { log "the nodes never probed the lab's exit"; return 1; }
+    sleep 10
+  done
+  adopt_fact exit_probed yes
+  sleep 60 # the rule is published and the location's state is read
+}
+
+# ---- the upgrade, as the night does it -------------------------------------------------------------------------------------
+# The two releases of the new build: the one the lab's panel tree carries, and the next number of the same build, which stands
+# for the bundle the night would need after a way back (the kit: a retry of the same number is refused by the floor).
+nf_first_bundle() {
+  local p d=$WORK/nf-bundles
+  mkdir -p "$d"
+  p=$(tar -tf "$REL/panel.ctrlz" | grep -E '(^|/)node-[0-9]+\.ctrlz$') || { log "the release holds no node bundle"; return 1; }
+  [ "$(wc -l <<<"$p")" = 1 ] || { log "the release holds more than one node bundle"; return 1; }
+  [ -f "$d/$p" ] || tar -C "$d" -xf "$REL/panel.ctrlz" "$p"
+  printf '%s' "$d/$p"
+}
+nf_second_bundle() {
+  local f
+  f=$(ls "$REL"/bundles/node-[0-9]*.ctrlz | sort -V | tail -n 1) && [ -n "$f" ] || { log "the release holds no second node bundle"; return 1; }
+  printf '%s' "$f"
+}
+nf_version_of() { sed -n 's/.*node-\([0-9][0-9]*\)\.ctrlz$/\1/p' <<<"$1"; }
+
+# nf_ship ROLE VERSION FILE: the signed bundle put into the agent's store, with the owner and the modes the night's ship
+# gives it. Prints the SHA-256 of its ctrlz-node.
+nf_ship() {
+  vm "$1" "mkdir -p $RD"
+  vm_put "$1" "$3" "$RD/node.ctrlz"
+  vms "$1" "$RD/node.ctrlz" "$2" <<'SH'
+set -e
+st=/var/lib/ctrlz-stage
+rm -rf "$st"
+install -d -m 0755 "$st"
+install -m 0644 "$1" "$st/bundle.tar"
+rm -f "$1"
+runuser -u ctrlz-agent -g ctrlz -- sh -ec '
+  umask 077
+  mkdir -p "$(dirname "$1")"
+  mkdir "$1"
+  tar -C "$1" -xf "$2" --no-same-owner --no-same-permissions
+  find "$1" -type d -exec chmod 0700 {} +
+  find "$1" -type f -exec chmod 0644 {} +
+  chmod 0755 "$1/bin/ctrlz-node" "$1/bin/ctrlz-verify" "$1/packaging/install/apply.sh" "$1/packaging/install/node.sh"
+' sh "/var/lib/ctrlz/bundles/node/$2" "$st/bundle.tar"
+rm -rf "$st"
+sha256sum "/var/lib/ctrlz/bundles/node/$2/bin/ctrlz-node" | cut -c1-64
+SH
+}
+# nf_run_upgrade ROLE VERSION: `ctrlz-node upgrade` of the running build in its own bounded unit, as the night runs it. Prints
+# the unit's exit status.
+nf_run_upgrade() {
+  local rc=0
+  vms "$1" "$2" <<'SH' 2>&1 | out_redact >"$OUT/adopt/$ADOPT_CASE/upgrade.out" || rc=$?
+r=0
+systemd-run --unit="ctrlz-upgrade-$1" --wait --collect --property=Type=oneshot --property=TimeoutStartSec=600 \
+  --property=TimeoutStopSec=180 /usr/local/bin/ctrlz-node upgrade "$1" || r=$?
+journalctl -u "ctrlz-upgrade-$1" --no-pager -o cat | tail -n 25 | cut -c1-200
+exit "$r"
+SH
+  printf '%s' "$rc"
+}
+# nf_run_rollback ROLE OLD NEW: the way back of the kit: the new bundle's own apply.sh rollback from the root-owned copies,
+# once its ctrlz-verify has checked both; then the store drops the new bundle and every unit is started. Prints the status.
+nf_run_rollback() {
+  local rc=0
+  vms "$1" "$2" "$3" "$NF_RESTART" <<'SH' 2>&1 | out_redact >"$OUT/adopt/$ADOPT_CASE/rollback.out" || rc=$?
+cat >/run/nf-rollback.sh <<'IN'
+set -eu
+K=/var/lib/ctrlz-upgrade/node
+o=$1
+n=$2
+rm -f "$K/$o/chrony.conf.prev" "$K/$n/chrony.conf.prev"
+"$K/$n/bin/ctrlz-verify" kept --dir "$K/$o" --version "$o"
+"$K/$n/bin/ctrlz-verify" kept --dir "$K/$n" --version "$n"
+sh "$K/$n/packaging/install/apply.sh" rollback --stage "$K/$o" --version "$o" --leaving "$n"
+runuser -u ctrlz-agent -g ctrlz -- rm -rf "/var/lib/ctrlz/bundles/node/$n"
+systemctl daemon-reload
+for u in $3; do systemctl is-active -q "$u" || systemctl start "$u"; done
+IN
+r=0
+systemd-run --unit=ctrlz-lab-rollback --wait --collect --property=Type=oneshot --property=TimeoutStartSec=40min \
+  --property=TimeoutStopSec=120 /bin/sh /run/nf-rollback.sh "$1" "$2" "$3" || r=$?
+journalctl -u ctrlz-lab-rollback --no-pager -o cat | tail -n 25 | cut -c1-200
+rm -f /run/nf-rollback.sh
+exit "$r"
+SH
+  printf '%s' "$rc"
+}
+
+# nf_upgrade CASE ROLE VERSION FILE: one node upgraded while the client asks both every second.
+nf_upgrade() {
+  local r sha
+  nf_begin "$1"
+  adopt_fact version "$3"
+  adopt_fact old_version "$(state_get adopt_node_version)"
+  sha=$(nf_ship "$2" "$3" "$4")
+  adopt_fact bundle_sha "$sha"
+  for r in $SC_NODES; do nf_state "$r" before; done
+  sleep 10
+  adopt_fact upgrade_at "$(nf_client_time)"
+  adopt_fact upgrade_exit "$(nf_run_upgrade "$2" "$3")"
+  adopt_fact upgrade_done "$(nf_client_time)"
+  nf_serving "$2" 300 || log "$2 is not serving after its upgrade"
+  admin_relogin
+  fault_heartbeat "$2" || log "$2 sends no Heartbeat after its upgrade"
+  sleep 60
+  for r in $SC_NODES; do nf_state "$r" after; done
+  nf_views
+  for r in $SC_NODES; do nf_free "$r"; done
+  nf_end
+}
+
+# ---- the cases --------------------------------------------------------------------------------------------------------------
+step_nf_before() { # both nodes old: they answer right, and the redirect to the location answers the site (D199)
+  local r
+  admin_relogin
+  adopt_session_before
+  nf_begin before
+  for r in $SC_NODES; do nf_state "$r" before; done
+  nf_views
+  for r in $SC_NODES; do nf_free "$r"; done
+  nf_learn node1 45
+  nf_learn node2 46
+  nf_loc node1 node1
+  nf_loc node2 node2
+  nf_hold 60
+  nf_end
+}
+step_nf_upgrade_node2() {
+  local f
+  f=$(nf_first_bundle)
+  state_set nf_v1 "$(nf_version_of "$f")"
+  nf_upgrade upgrade-2 node2 "$(state_get nf_v1)" "$f"
+}
+step_nf_mixed() { # node2 new, node1 old, the panel old
+  local r
+  admin_relogin
+  adopt_session_before
+  nf_begin mixed
+  for r in $SC_NODES; do nf_state "$r" now; done
+  nf_views
+  nf_policy
+  for r in $SC_NODES; do nf_free "$r"; done
+  nf_counters_start
+  nf_learn node1 47
+  nf_learn node2 48
+  nf_loc node1 node1
+  nf_loc node2 node2
+  nf_loc node2 node1 # the new node forwards to the old one
+  nf_peer node1 node2
+  nf_peer node2 node1
+  nf_hold 240
+  nf_end
+  adopt_analytics
+  nf_counters
+}
+step_nf_rollback_node2() {
+  local r old new
+  old=$(state_get adopt_node_version)
+  new=$(state_get nf_v1)
+  admin_relogin
+  adopt_session_before
+  nf_begin rollback-2
+  adopt_fact version "$new"
+  adopt_fact old_version "$old"
+  for r in $SC_NODES; do nf_state "$r" before; done
+  sleep 10
+  adopt_fact upgrade_at "$(nf_client_time)"
+  adopt_fact rollback_exit "$(nf_run_rollback node2 "$old" "$new")"
+  adopt_fact upgrade_done "$(nf_client_time)"
+  nf_serving node2 300 || log "node2 is not serving after the way back"
+  admin_relogin
+  fault_heartbeat node2 || log "node2 sends no Heartbeat after the way back"
+  nf_policy
+  for r in $SC_NODES; do nf_free "$r"; done
+  sleep 30
+  for r in $SC_NODES; do nf_state "$r" after; done
+  nf_views
+  nf_end
+}
+step_nf_upgrade_node2_again() {
+  local f
+  f=$(nf_second_bundle)
+  state_set nf_v2 "$(nf_version_of "$f")"
+  nf_upgrade again-2 node2 "$(state_get nf_v2)" "$f"
+}
+step_nf_upgrade_node1() {
+  local f
+  f=$(nf_first_bundle)
+  nf_upgrade upgrade-1 node1 "$(nf_version_of "$f")" "$f"
+}
+step_nf_both_new() { # both nodes new, the panel old
+  local r a b
+  admin_relogin
+  adopt_session_before
+  nf_begin both-new
+  for r in $SC_NODES; do nf_state "$r" now; done
+  nf_views
+  nf_policy
+  for r in $SC_NODES; do nf_free "$r"; done
+  nf_counters_start
+  nf_learn node1 49
+  nf_learn node2 50
+  for a in $SC_NODES; do
+    for b in $SC_NODES; do nf_loc "$a" "$b"; done
+  done
+  nf_peer node1 node2
+  nf_peer node2 node1
+  nf_hold 180
+  nf_end
+  adopt_analytics
+  nf_counters
+}
+
+nf_boot_id() { vm "$1" cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+nf_reboot() { # ROLE
+  local was got end
+  end=$(($(now) + 600))
+  was=$(nf_boot_id "$1") || was=
+  [ -n "$was" ] || { log "no boot id of $1 was read before the reboot"; return 1; }
+  vm "$1" 'sudo -n systemctl reboot' >/dev/null 2>&1 || true
+  until got=$(nf_boot_id "$1") && [ -n "$got" ] && [ "$got" != "$was" ]; do
+    [ "$(now)" -lt "$end" ] || { log "$1 did not come back from the reboot"; return 1; }
+    sleep 5
+  done
+}
+step_nf_reboot_node() { # node2 reboots with the panel stopped: it serves from its own disk, and catches up with the panel back
+  local r
+  admin_relogin
+  adopt_session_before
+  nf_begin reboot
+  sleep 10
+  vm panel 'sudo -n systemctl stop docker.socket docker.service'
+  adopt_fact hub_down "$(hub_port node1)"
+  adopt_fact reboot_at "$(nf_client_time)"
+  nf_reboot node2
+  nf_serving node2 300 || log "node2 is not serving after its reboot with the panel stopped"
+  adopt_fact node_back "$(nf_client_time)"
+  sleep 60 # a booted node probes the exit again before the location is a candidate
+  nf_loc node2 node2
+  for r in $SC_NODES; do nf_free "$r"; done
+  adopt_fact hub_down_after "$(hub_port node1)"
+  nf_state node2 after
+  vm panel 'sudo -n systemctl start docker.service'
+  adopt_settle
+  admin_relogin
+  for r in $SC_NODES; do fault_heartbeat "$r" || log "$r sends no Heartbeat once the panel is back"; done
+  adopt_fact panel_back "$(nf_client_time)"
+  adopt_session_before # a new session: the restart of the panel is no promise about the old one
+  nf_policy
+  nf_views
+  sleep 30
+  nf_end
+  adopt_analytics
+}
+
+scenario_nodesfirst() {
+  run_step boot crit step_boot
+  run_step canary-start soft step_canary_start
+  run_step install-panel crit step_old_panel
+  run_step install-nodes crit step_old_nodes
+  run_step features crit step_nf_features
+  run_step location soft step_nf_location
+  run_step before soft step_nf_before
+  run_step upgrade-node2 crit step_nf_upgrade_node2
+  run_step mixed soft step_nf_mixed
+  run_step rollback-node2 crit step_nf_rollback_node2
+  run_step upgrade-node2-again crit step_nf_upgrade_node2_again
+  run_step upgrade-node1 crit step_nf_upgrade_node1
+  run_step both-new soft step_nf_both_new
+  run_step reboot-node soft step_nf_reboot_node
+  run_step canary-end soft step_canary_end
+}
