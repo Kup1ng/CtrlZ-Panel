@@ -233,6 +233,38 @@ fo_healthy() { if [ "$(next healthy)" = 1 ]; then echo true; else echo false; fi
 	runClusterSteps(t, s, stubs, failoverSteps)
 }
 
+// Catches: a `down` mark read from the resolver page, which lags the node by up to 30 s, or made by an alert that was there
+// before the cut; and held connections that a hold left on node1, so that no held clause of dies-held has a question to
+// judge.
+func TestFailoverDownIsTheHubsAlertAndAHoldReopensTheClients(t *testing.T) {
+	for alerts, down := range map[string]bool{"2": true, "1": false} {
+		steps := "step_fo_upstream\n"
+		if down {
+			steps += "step_fo_dies_held\n" // once is enough: it takes a minute on Windows
+		}
+		_, work, _ := runBash(t, clusterStubs("failover")+`
+fo_healthy() { echo true; } # the resolver page has not caught up, all through
+ev_mark() { echo "mark $1 $3" >>"$WORK/calls"; }
+fault_start() { :; }
+fault_collect() { :; }
+fault_clients() { echo "clients $1" >>"$WORK/calls"; }
+fault_request() { echo "$1 $2" >>"$WORK/calls"; }
+fault_alerts() {
+  if [ "$1" = node_cannot_resolve ] && grep -q '^mark upstream-blocked cut$' "$WORK/calls"; then echo `+alerts+`; else echo 1; fi
+}
+: >"$WORK/calls"
+`+steps)
+		calls := readCalls(work)
+		if got := slices.Contains(calls, "mark upstream-blocked down"); got != down {
+			t.Errorf("with %s alerts after the cut the mark down was made: %v", alerts, got)
+		}
+		hold, ready := slices.Index(calls, "hold node1"), slices.Index(calls, "mark dies-held ready")
+		if down && (hold < 0 || ready < hold || !slices.Contains(calls[hold:ready], "clients dies-held")) {
+			t.Errorf("no new clients between the hold and ready: %q", calls)
+		}
+	}
+}
+
 // Catches: a mark, a fact or a series the judge of `failback` reads and no step writes, and a step that ends in a shell error.
 func TestFailbackStepsWriteWhatTheTableReads(t *testing.T) {
 	s, ok := scenarios["failback"]

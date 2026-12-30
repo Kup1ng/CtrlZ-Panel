@@ -1,6 +1,7 @@
 package vmlab
 
 import (
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -85,11 +86,16 @@ type clause struct {
 type evidenceCase struct {
 	Name string
 	Runs int // how many runs are wanted; a further run that was made is judged as well
-	// Machines are those whose clock offset each run records, as the fact offset_ROLE. OwnClock is the case that sets a clock
-	// itself, and is the only one that may name none.
+	// Machines are those whose clock offset each run records, as the fact offset_ROLE, and whose times are compared as they are,
+	// so they have to be in step with the host. OwnClock is the case that sets a clock itself, and is the only one that may name
+	// none.
 	Machines []string
 	OwnClock bool
-	Clauses  []clause
+	// Stamps names the marks that a machine stamped with its own clock, and that machine. The judge puts each on the host's clock
+	// by the machine's offset read next to the mark (onHostClock), so how far that machine is from the host is no error of the
+	// case. A node has no time source while the panel is off and runs off by its drift file (p4-nodes 7.1).
+	Stamps  map[string]string
+	Clauses []clause
 }
 
 var reCaseName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -108,6 +114,11 @@ func checkCases(cases []evidenceCase) []string {
 		}
 		if len(c.Machines) == 0 && !c.OwnClock {
 			p.add("table", "%s names no machine whose clock offset it records", c.Name)
+		}
+		for mark, role := range c.Stamps {
+			if role == "" || !slices.ContainsFunc(c.Clauses, func(cl clause) bool { return cl.From == mark || cl.To == mark }) {
+				p.add("table", "%s: the stamp of %q names no machine, or no clause counts from that mark", c.Name, mark)
+			}
 		}
 		if len(c.Clauses) == 0 {
 			p.add("table", "%s has no clause", c.Name)
@@ -184,7 +195,7 @@ func evidenceFiles(cases []evidenceCase) []requiredFile {
 	marks, facts := false, false
 	for _, c := range cases {
 		marks = true
-		facts = facts || len(c.Machines) > 0
+		facts = facts || len(c.Machines) > 0 || len(c.Stamps) > 0
 		series := false
 		for _, cl := range c.Clauses {
 			switch cl.Kind {
@@ -346,13 +357,51 @@ func judgeEvidence(read func(string) string, cases []evidenceCase) []string {
 		for run := 1; run <= runs[c.Name]; run++ {
 			k := evidenceKey{c.Name, run}
 			where := c.Name + " run " + strconv.Itoa(run)
+			ms, sp := onHostClock(where, c, marks[k], facts[k])
+			p = append(p, sp...)
 			p = append(p, judgeOffsets(where, c, facts[k])...)
 			for _, cl := range c.Clauses {
-				p = append(p, judgeClause(where, cl, marks[k], facts[k], series)...)
+				p = append(p, judgeClause(where, cl, ms, facts[k], series)...)
 			}
 		}
 	}
 	return p
+}
+
+// stampWindow is how far from a mark the reading of the offset that translates it may lie. A machine with no time source ran off
+// by up to 1 % in the lab, so within a minute the translation stays well under a second, and the bounds counted from such a mark
+// are of 30 s and more.
+const stampWindow = 60 * time.Second
+
+// onHostClock gives the marks of one run on the host's clock: each mark of Stamps less the offset (machine less host) of the
+// machine that stamped it, by the reading closest to it. With none close enough, or one that failed, the run is red.
+func onHostClock(where string, c evidenceCase, marks map[string]float64, facts map[string][]reading) (map[string]float64, []string) {
+	var p problems
+	out := maps.Clone(marks)
+	for _, mark := range slices.Sorted(maps.Keys(c.Stamps)) {
+		stamped, made := marks[mark]
+		if !made {
+			continue // the clause that counts from it says so
+		}
+		role, value, nearest := c.Stamps[mark], unread, math.Inf(1)
+		for _, r := range facts["offset_"+role] {
+			v, err := strconv.ParseFloat(r.Value, 64)
+			if err != nil {
+				v = 0
+			}
+			// The reading is stamped by the host, the mark by the machine: they are compared after the translation.
+			if d := math.Abs(r.At - (stamped - v)); d < nearest {
+				value, nearest = r.Value, d
+			}
+		}
+		v, err := strconv.ParseFloat(value, 64)
+		if nearest > stampWindow.Seconds() || err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			p.add("evidence", "%s: the mark %s was stamped by the clock of %s, and no offset of it was read within %v of the mark", where, mark, role, stampWindow)
+			continue
+		}
+		out[mark] = stamped - v
+	}
+	return out, p
 }
 
 func judgeOffsets(where string, c evidenceCase, facts map[string][]reading) []string {
@@ -436,14 +485,15 @@ func judgeClause(where string, cl clause, marks map[string]float64, facts map[st
 		fail("%s never changed after %s", cl.Fact, cl.From)
 	case holds:
 		var times []float64
+		wrong := false
 		for _, r := range facts[cl.Fact] {
 			if r.At < from || r.At > to {
 				continue
 			}
 			times = append(times, r.At)
-			if r.Value != cl.Want {
+			if r.Value != cl.Want && !wrong {
 				fail("%s read %q %.1f s after %s, want %q all the time", cl.Fact, r.Value, r.At-from, cl.From, cl.Want)
-				break
+				wrong = true
 			}
 		}
 		if s := silence(times, from, to); s > cl.Gap.Seconds() {

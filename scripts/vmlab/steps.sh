@@ -183,9 +183,9 @@ EOF
   # 3. the install, with the first admin's name on standard input: the prompt path of --admin-username (10.10.1). The repeat runs below give it with
   # the flag, so both ways of giving the name are run by the lab.
   rc=0
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" <<'EOF' || rc=$?
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" "$PANEL_PROFILE" <<'EOF' || rc=$?
 printf '%s\n' "$7" | sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install \
-  --root-hash "$3" --root "$1/root.json" --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile small "$1/panel.ctrlz"
+  --root-hash "$3" --root "$1/root.json" --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile "$8" "$1/panel.ctrlz"
 EOF
   printf 'panel\t%s\n' "$rc" | out_append install/first.tsv
   [ "$rc" = 0 ] # exit 3 here would be a nil `ImportBundle`; ctrlz-host fills it with the real import (hostcli.opsEnv), so a non-zero exit is the import's own refusal

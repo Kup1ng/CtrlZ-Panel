@@ -81,6 +81,21 @@ EOF
   sec_fact canary logging "$(api_ok GET "/endpoints/$ep" | jq -r '.analytics_level // "inherit"')"
 }
 
+# sec_exit_state: what a run that never saw the exit at work needs: what the panel shows of each node's config, the node's
+# Xray units and the connections the exit counted, by port. The lab's fragment holds an address and no credential.
+sec_exit_state() {
+  local r API_HOST='' API_JAR='' # the admin's session, not the customer's of the step that failed
+  for r in node1 node2; do
+    log "the Xray configs of $r as the panel shows them:"
+    api GET "/nodes/$(state_get "node_id_$r")/xray-configs" | jq -r '.items[]? |
+      "\(.tag) enabled=\(.enabled) priority=\(.priority) state=\(.state.state) healthy=\(.state.healthy) error=\(.state.error // "-")"' >&2 || true
+    log "the Xray units of $r:"
+    fault_xray_units "$r"
+  done
+  log "the connections the exit counted, by port, and its own messages:"
+  vm client "sort $RD/exit.count | uniq -c; tail -n 20 $RD/exit.log" >&2 || true
+}
+
 # step_sec_exit: a location whose exit is the lab's SOCKS server, on both nodes of the pair, and two names of the Endpoint
 # redirected to it. The pair's Grant, and so the PeerNode link, only exists for a redirected name.
 step_sec_exit() {
@@ -89,6 +104,8 @@ step_sec_exit() {
   sleep 2
   vm client "pgrep -f '[f]aulttool exit' >/dev/null" || { log "the lab's exit server did not start"; return 1; }
   frag=$(jq -cn --arg a "$SEC_EXIT" --argjson p "$SEC_EXIT_PORT" '{outbounds:[{protocol:"socks",settings:{servers:[{address:$a,port:$p}]}}]}')
+  # The exit is probed through Xray, which a fresh node does not have.
+  fault_xray node1 node2
   admin_relogin
   for r in node1 node2; do
     api_ok POST "/nodes/$(state_get "node_id_$r")/xray-configs" \
@@ -98,7 +115,7 @@ step_sec_exit() {
   p=$(state_get fault_profile_1)
   end=$(( $(now) + 600 ))
   until loc=$(api_ok GET "/profiles/$p/locations" | jq -r '[.locations[] | select(.country=="NL")][0].id // empty') && [ -n "$loc" ]; do
-    [ "$(now)" -lt "$end" ] || { log "the location of the lab's exit never appeared"; return 1; }
+    [ "$(now)" -lt "$end" ] || { log "the location of the lab's exit never appeared"; sec_exit_state; return 1; }
     sleep 10
   done
   for k in r s; do
@@ -108,7 +125,7 @@ step_sec_exit() {
   # The nodes probe the exit through their Xray before the location counts as up.
   end=$(( $(now) + 600 ))
   until [ "$(vm client "grep -c '^80$' $RD/exit.count 2>/dev/null || true")" -ge 2 ]; do
-    [ "$(now)" -lt "$end" ] || { log "the nodes never probed the lab's exit"; return 1; }
+    [ "$(now)" -lt "$end" ] || { log "the nodes never probed the lab's exit"; sec_exit_state; return 1; }
     sleep 10
   done
   sleep 60 # the rules are published and the location's state is read
@@ -150,7 +167,7 @@ step_sec_lan_up() {
   macs="{ ${macs#,} }"
   $SUDO nft -f - <<EOF
 table bridge vmlab_lan {
-  chain fwd {
+  chain forward {
     type filter hook forward priority 0; policy accept;
     ether type arp accept
     ether saddr ${MAC[client]} accept
@@ -197,6 +214,8 @@ EOF
 step_sec_lan_down() {
   sec_forbidden
   sleep 5
+  # The counters of the log rules: with packets counted and no line in lan.log, the reader is at fault and not the table.
+  $SUDO nft list table bridge vmlab_lan >&2 || true
   $SUDO nft delete table bridge vmlab_lan
 }
 
@@ -336,12 +355,57 @@ sec_doh() {
     awk -F'\t' '$5 == "redirected" { print $6 "/" $7 }'
 }
 
+# sec_wait_redirect NAME SOURCE SECONDS: the panel took the rules a while ago, but nothing here says that node1 has applied
+# them, and an answer read before that looks like a wrong decision. It waits until node1 gives a PROXY_IP and says how long
+# that took. It passes and fails nothing: the facts after it are read and judged as they are.
+sec_wait_redirect() {
+  local start end got=""
+  start=$(now)
+  end=$(( start + $3 ))
+  until got=$(sec_doh "$1" "$2"); [[ $got == "NOERROR/${PROXY_IP[node1]}" || $got == "NOERROR/${PROXY_IP[node2]}" ]]; do
+    [ "$(now)" -lt "$end" ] || { log "node1 still answers the redirected name with ${got:-nothing} after $3 s"; return 0; }
+    sleep 5
+  done
+  log "node1 answers the redirected name with a PROXY_IP after $(( $(now) - start )) s"
+}
+
+# sec_peer_state: what tells the causes of a wrong `peer` reading apart: what the dns of each node forwarded and refused, what
+# the panel knows of the node, of its configs, of the customer's profile and of its alerts, and the node's own words. Its
+# caller puts all of it through out_redact, so no line that holds a secret or a canary of the run is written.
+sec_peer_state() {
+  local r p API_HOST='' API_JAR=''
+  for r in $SC_NODES; do
+    log "the grant counters of $r:"
+    vm "$r" 'sudo -n /usr/local/bin/ctrlz-node grants-stats' || true
+    log "the last lines of ctrlz-dns, ctrlz-agent and ctrlz-proxy on $r:"
+    vm "$r" 'sudo -n journalctl -u ctrlz-dns -u ctrlz-agent -u ctrlz-proxy -n 80 --no-pager -o short-unix' || true
+  done
+  admin_relogin
+  for r in $SC_NODES; do
+    log "the panel's view of $r and of its Xray configs:"
+    api_ok GET "/nodes/$(state_get "node_id_$r")" | jq -r '"applied_seq=\(.applied_seq) lag=\(.applied_seq_lag) " +
+      "catalog=\(.catalog_version // "-") listening=\(.proxy_listening) unreachable=\(.proxy_unreachable) xray=\(.xray_version // "-")"' || true
+    api_ok GET "/nodes/$(state_get "node_id_$r")/xray-configs" | jq -r '.items[]? |
+      "\(.tag) enabled=\(.enabled) state=\(.state.state) healthy=\(.state.healthy) error=\(.state.error // "-")"' || true
+  done
+  log "the open alerts:"
+  api_ok GET "/alerts?limit=100" | jq -r '.items[]? | select(.resolved_at == null) | "\(.kind) \(.params.detail // "-")"' || true
+  API_HOST=$PANEL_HOST API_JAR="$WORK/tjar1"
+  p=$(state_get fault_profile_1)
+  log "the customer's profile, whether it is applied, and its locations:"
+  api_ok GET "/profiles/$p" | jq -c '(.profile // .).not_applied // "applied"' || true
+  api_ok GET "/profiles/$p/locations" | jq -c '[.locations[]? | .country]' || true
+}
+
 step_sec_peernode() {
   local r s s1 s2 s3 p2 d2
   r="$(state_get sec_r).$FAULT_SUFFIX"; s="$(state_get sec_s).$FAULT_SUFFIX"
   s1=$(state_get sec_src1); s2=$(state_get sec_src2); s3=$(state_get sec_src3)
   p2=${PROXY_IP[node2]}:443; d2=${DNS_IP[node2]}
 
+  # The wait asks from the third source, with which no judged fact asks this name: `asked` stays the first query of its name
+  # and source. Asked from the first, a Grant that node1 lost would be offered again before `served` looks.
+  sec_wait_redirect "$r" "$s3" 180
   # node2 never saw this query: it serves the connection only if node1's Grant reached it over the link.
   sec_fact peer asked "$(sec_doh "$r" "$s1")"
   sec_fact peer served "$(sec_reach "$p2" "$s1" "$r")"
@@ -357,6 +421,9 @@ step_sec_peernode() {
   # A stranger, not the pair peer, gets no TLS session on 9444. This shows the address gate alone: the node closes an
   # address that is not its pair peer before TLS, so the client certificate check is left to the tests of the Node.
   sec_fact peer stranger "$(sec_reach "$d2:9444" "$s1" "$r")"
+  # Recorded on success too: a run that is red elsewhere is compared with it. The pipeline runs it in a subshell, so that
+  # nothing of it ends the step.
+  { sec_peer_state 2>&1 || true; } | out_redact >&2
 }
 
 # sec_still NODE SECONDS: `false` when every reading of the node's withdrawal was false, `true` when one was true.
@@ -426,6 +493,10 @@ step_sec_probes() {
   admin_relogin
   for x in node1 node2; do
     y=node2; [ "$x" = node1 ] || y=node1
+    # Each node's cuts begin with both advertised: the cuts before it ended in a withdrawal, which row F3 ends only 300 s after the
+    # node is fit again, and a reading of an earlier withdrawal would be taken for one of this cut.
+    for n in node1 node2; do fault_force_back "$n"; done
+    for n in node1 node2; do fault_wait_zone "$n" node1 300; done # both nodes give the primary again
     hub="input ip saddr $(sec_set panel) tcp dport { 853, 443 }"
     peer="input ip saddr $(sec_set "$y") tcp dport { 853, 443 }"
     fault_drop "$x" "$hub"
@@ -485,7 +556,8 @@ sec_sms() {
   api_ok POST /account/password "$(jq_secret '{new_password: input}' "$pw2")" >/dev/null
   API_EXTRA=()
   sec_fact alerts sms-available "$(api_ok GET /auth/config | jq -r .sms_available)"
-  sec_fact alerts sms-notice "$(api_ok GET /notifications | jq -r '[.items[] | select(.kind == "password_changed")] | length')"
+  # An unread security notice, and password_changed is one, is in security_items and left out of items.
+  sec_fact alerts sms-notice "$(api_ok GET /notifications | jq -r '[(.security_items[], .items[]) | select(.kind == "password_changed")] | length')"
   after=$(sec_psql 'SELECT count(*) FROM ctrlz.sms_outbox')
   if [[ $before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ ]]; then sec_fact alerts sms-queued $(( after - before )); else sec_fact alerts sms-queued unread; fi
 }
@@ -570,7 +642,12 @@ set -u
 marker=${VMLAB_RUN:-/run}/vmlab-segv.marker
 : >"$marker"
 sleep 1
-xray() { systemctl list-units 'ctrlz-xray@*' --state=active --plain --no-legend | awk '{ print $1; exit }'; }
+# The slot the manager runs: after a switch of slots the draining one is active too, and it does not come back.
+xray() {
+  local s
+  s=$(grep -o '"slot":"[ab]"' "${VMLAB_XRAY_STATE:-/var/lib/ctrlz/xray/state.json}" 2>/dev/null | head -n1 | cut -d'"' -f4)
+  [ -n "$s" ] && systemctl is-active --quiet "ctrlz-xray@$s.service" && echo "ctrlz-xray@$s.service"
+}
 for name in agent dns proxy block xrayctl xray unbound unbound-free; do
   case $name in xray) u=$(xray) ;; *) u=ctrlz-$name ;; esac
   u=${u%.service}

@@ -22,6 +22,8 @@ declare -gA IP4=([panel]=10.77.0.10 [node1]=10.77.0.11 [node2]=10.77.0.12 [node3
 declare -gA IP6=([panel]=fd77:7a62:1::10 [node1]=fd77:7a62:1::11 [node2]=fd77:7a62:1::12 [node3]=fd77:7a62:1::13 [client]=fd77:7a62:1::20)
 declare -gA MAC=([panel]=52:54:00:77:00:10 [node1]=52:54:00:77:00:11 [node2]=52:54:00:77:00:12 [node3]=52:54:00:77:00:13 [client]=52:54:00:77:00:20)
 declare -gA MEM=([panel]=8192 [node1]=1536 [node2]=1536 [node3]=1536 [client]=1024)
+# The memory profile that the panel is installed with (p7-panel-convert 16); lab_roles takes the smallest for three nodes.
+PANEL_PROFILE=small
 declare -gA CPUS=([panel]=2 [node1]=1 [node2]=1 [node3]=1 [client]=1)
 declare -gA DISK=([panel]=60G [node1]=12G [node2]=12G [node3]=12G [client]=8G)
 # The node's own service addresses (DNS_IP and PROXY_IP, p4-nodes 4.2, and FREE_IP, SC 5.2b, when the scenario has one). They
@@ -82,10 +84,13 @@ out_redact() {
   sed -E 's#(://[^/@:[:space:]]*):[^/@[:space:]]*@#\1:***@#g' | { grep -vF -f "$WORK/secrets.list" || true; }
 }
 
-# lab_roles: the machines of this run. The judge of a scenario registers the same node list, so only these two exist.
+# lab_roles: the machines of this run. The judge of a scenario registers the same node list, so only these two exist. With a third
+# node the panel is a machine of 6 GiB on the profile mini, as the owner's is: a runner has about 14,200 MiB to give, and
+# a panel of 8 GiB beside three nodes, the client and the host's own 1 GiB asks for 14,848.
 lab_roles() {
   case $SC_NODES in
-    "node1 node2" | "node1 node2 node3") ROLES="panel $SC_NODES client" ;;
+    "node1 node2") ROLES="panel $SC_NODES client" ;;
+    "node1 node2 node3") ROLES="panel $SC_NODES client"; MEM[panel]=6144; PANEL_PROFILE=mini ;;
     *) fail "SC_NODES of the scenario is '$SC_NODES', not 'node1 node2' or 'node1 node2 node3'" ;;
   esac
 }
@@ -112,28 +117,35 @@ ev_fact() { # CASE RUN FACT VALUE
   mkdir -p "$OUT/fault"
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$v" "$(date +%s.%N)" >>"$OUT/fault/facts.tsv"
 }
-# ev_offset CASE RUN ROLE: how far a machine's clock is from the host's, in seconds, as the fact offset_ROLE. The times of a
-# series are stamped on the machine that asked, so a case that cannot show the offset proves no time. The connection is opened
-# first and only the question is timed: the handshake of ssh is most of a second and would be read as a skew. A round trip
-# over one second says too little, and is unread.
+# ev_offset CASE RUN ROLE: how far a machine's clock is from the host's (machine less host), in seconds, as the fact
+# offset_ROLE. The times of a series are stamped on the machine that asked, and a mark may be stamped by a node, so the judge
+# needs the offset. The connection is opened first and only the question is timed: the handshake of ssh is most of a second and
+# would be read as a skew. It is timed five times and the shortest round trip is kept: the machine read its clock somewhere
+# inside it, so half of it is the most the midpoint can be wrong. Over one second says too little, and is unread.
 ev_offset() {
-  local line pid from to a="" b="" r="" v=""
-  coproc EV_PEER { vm "$3" 'echo go; read -r _; date +%s.%N'; } 2>/dev/null
+  local line pid from to a b r i n=0 best="" v=""
+  coproc EV_PEER { vm "$3" 'echo go; for i in 1 2 3 4 5; do read -r _ || exit 0; date +%s.%N; done'; } 2>/dev/null
   # bash unsets these when the coprocess ends, so a machine that refuses at once must not end the step here.
   pid=${EV_PEER_PID:-} from=${EV_PEER[0]:-} to=${EV_PEER[1]:-}
   if [ -n "$from" ] && read -r -t 20 line <&"$from" 2>/dev/null && [ "$line" = go ]; then
-    a=$(date +%s.%N)
-    echo >&"$to" || true
-    read -r -t 5 r <&"$from" || r=
-    b=$(date +%s.%N)
+    for i in 1 2 3 4 5; do
+      a=$(date +%s.%N)
+      echo >&"$to" || break
+      read -r -t 5 r <&"$from" || break
+      b=$(date +%s.%N)
+      [[ $r =~ ^[0-9]+\.[0-9]+$ ]] || break
+      n=$i
+      read -r best v <<<"$(awk -v a="$a" -v r="$r" -v b="$b" -v best="$best" -v v="$v" 'BEGIN {
+        d = b - a
+        if (d <= 1 && (best == "" || d < best + 0)) { best = sprintf("%.6f", d); v = sprintf("%.3f", r - (a + b) / 2) }
+        print best, v
+      }')"
+    done
   fi
   # A machine that stopped answering would hold the wait for as long as ssh keeps the connection.
   if [ -n "$pid" ]; then
-    [ -n "$r" ] || kill "$pid" 2>/dev/null || true
+    [ "$n" = 5 ] || kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-  fi
-  if [[ $r =~ ^[0-9]+\.[0-9]+$ ]]; then
-    v=$(awk -v a="$a" -v r="$r" -v b="$b" 'BEGIN { if (b - a <= 1) printf "%.3f", r - (a + b) / 2 }')
   fi
   ev_fact "$1" "$2" "offset_$3" "$v"
 }

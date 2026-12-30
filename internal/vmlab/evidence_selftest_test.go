@@ -2,6 +2,7 @@ package vmlab
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,7 +93,9 @@ func synthesize(f evidenceFile, c evidenceCase, b brk) {
 		fact := func(name, value string, off float64) {
 			f.add(fileFacts, "%s\t%d\t%s\t%s\t%s", c.Name, run, name, value, at(t0+off))
 		}
-		for _, m := range c.Machines {
+		roles := slices.Concat(c.Machines, slices.Sorted(maps.Values(c.Stamps)))
+		slices.Sort(roles)
+		for _, m := range slices.Compact(roles) {
 			fact("offset_"+m, "-0.020", -5)
 		}
 		mark(cl.From, at(t0))
@@ -238,6 +241,14 @@ func TestEvidenceJudgeRefusesEachBreak(t *testing.T) {
 		}
 		return strings.Replace(s, old, neu, 1)
 	}
+	// The mark `kill` is stamped by node1, which is 1 s behind the host: it reads 999 where the host reads 1000.
+	stamped := func(c evidenceCase) evidenceCase {
+		c.Machines, c.Stamps = []string{"client"}, map[string]string{"kill": "node1"}
+		return c
+	}
+	nodeMarks := edit(marks, "kill\t1000", "kill\t999")
+	nodeOffsets := "kill\t1\toffset_client\t0.0\t999\nkill\t1\toffset_node1\t-1.000\t1000.5\n"
+	const noStamp = "the mark kill was stamped by the clock of node1, and no offset of it was read within 1m0s of the mark"
 	for _, tc := range []struct {
 		name                 string
 		marks, facts, series string
@@ -263,6 +274,15 @@ func TestEvidenceJudgeRefusesEachBreak(t *testing.T) {
 		{name: "no clock recorded", marks: marks, series: good, want: "was not recorded"},
 		{name: "the case that sets the clock itself", marks: marks, series: good,
 			caseOf: func(c evidenceCase) evidenceCase { c.Machines, c.OwnClock = nil, true; return c }},
+		{name: "a mark stamped by a node 1 s behind", marks: nodeMarks, facts: nodeOffsets, series: edit(good, "1040\tresolver\tdot", "1075\tresolver\tdot"), caseOf: stamped},
+		{name: "the bound counted from the translated mark", marks: nodeMarks, facts: nodeOffsets, series: edit(good, "1040\tresolver\tdot", "1076\tresolver\tdot"), caseOf: stamped,
+			want: "right again only 76.0 s"},
+		{name: "a far reading does not translate", marks: nodeMarks, facts: nodeOffsets + "kill\t1\toffset_node1\t-40\t1500\n", series: good, caseOf: stamped},
+		{name: "no offset near the stamp", marks: nodeMarks, facts: edit(nodeOffsets, "1000.5", "1100"), series: good, caseOf: stamped, want: noStamp},
+		{name: "the offset at the stamp failed", marks: nodeMarks, facts: edit(nodeOffsets, "-1.000", unread) + "kill\t1\toffset_node1\t-1.000\t1100\n",
+			series: good, caseOf: stamped, want: noStamp},
+		{name: "no offset of the stamping machine", marks: nodeMarks, facts: offset, series: good,
+			caseOf: func(c evidenceCase) evidenceCase { c.Stamps = map[string]string{"kill": "node2"}; return c }, want: "no offset of it was read"},
 		{name: "a mark made twice", marks: marks + "kill\t1\tkill\t1001\n", facts: offset, series: good, want: "made twice"},
 		{name: "a case the table does not have", marks: marks + "kil\t1\tkill\t1000\n", facts: offset, series: good, want: `the case "kil"`},
 		{name: "a short row of the series", marks: marks, facts: offset, series: good + "1100\tresolver\tdot\n", want: "fields, want 8"},
@@ -283,6 +303,23 @@ func TestEvidenceJudgeRefusesEachBreak(t *testing.T) {
 				t.Fatalf("the judge did not name %q:\n%s", tc.want, got)
 			}
 		})
+	}
+}
+
+// A wrong reading is named once and is still a reading: it opens no silence, and a real silence after it is still named.
+// Catches: the scan stopped at the first wrong value, which then reads as a fact not read to the end of the window.
+func TestHoldsNamesAWrongReadingAndOnlyARealSilence(t *testing.T) {
+	cl := clause{Name: "w", Spec: "s", Kind: holds, From: "kill", To: "end", Fact: "withdrawn", Want: "false", Gap: 30 * time.Second}
+	judge := func(rs ...reading) []string {
+		return judgeClause("c run 1", cl, map[string]float64{"kill": 100, "end": 180}, map[string][]reading{"withdrawn": rs}, nil)
+	}
+	p := judge(reading{"true", 101}, reading{"true", 120}, reading{"false", 140}, reading{unread, 160})
+	if len(p) != 1 || !strings.Contains(p[0], `read "true" 1.0 s after kill`) {
+		t.Errorf("a reading of each 20 s with wrong ones among them: %q", p)
+	}
+	p = judge(reading{"true", 101}, reading{"false", 120})
+	if len(p) != 2 || !strings.Contains(p[1], "was not read for 60.0 s") {
+		t.Errorf("a wrong reading and then 60 s of none: %q", p)
 	}
 }
 
@@ -318,6 +355,8 @@ func TestCheckCasesRefusesAnIncompleteClause(t *testing.T) {
 		"no run":                   func(c *evidenceCase) { c.Runs = 0 },
 		"no machine":               func(c *evidenceCase) { c.Machines = nil },
 		"no clause":                func(c *evidenceCase) { c.Clauses = nil },
+		"a stamp no clause counts": func(c *evidenceCase) { c.Stamps = map[string]string{"dns-strat": "node1"} },
+		"a stamp of no machine":    func(c *evidenceCase) { c.Stamps = map[string]string{"kill": ""} },
 		"two clauses of one name":  func(c *evidenceCase) { c.Clauses[1].Name = c.Clauses[0].Name },
 		"no sentence of the spec":  func(c *evidenceCase) { c.Clauses[0].Spec = "" },
 		"no mark to count from":    func(c *evidenceCase) { c.Clauses[1].From = "" },

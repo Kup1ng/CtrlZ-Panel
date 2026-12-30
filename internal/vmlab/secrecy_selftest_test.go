@@ -158,7 +158,9 @@ fault_tenant() {
   printf '# Netscape HTTP Cookie File\n\n#HttpOnly_panel.lab.test\tFALSE\t/\tTRUE\t0\t__Host-ctrlz_session\tsession-cookie-of-customer-one\n' >"$WORK/tjar1"
   jar_secrets "$WORK/tjar1"
 }
-fault_drop() { local r=$1; shift; printf '%s\n' "$@" >"$WORK/drop_$r"; }
+fault_drop() { local r=$1; shift; printf '%s\n' "$@" >"$WORK/drop_$r"; echo "drop $r" >>"$WORK/calls"; }
+fault_force_back() { echo "force_back $1" >>"$WORK/calls"; }
+fault_wait_zone() { echo "wait_zone $1 $2" >>"$WORK/calls"; }
 fault_heal() { rm -f "$WORK/drop_$1"; }
 fault_dropped() { echo yes; }
 fault_field() { if [ "$(cat "$WORK/drop_$1" 2>/dev/null | grep -c .)" -ge 2 ]; then echo true; else echo false; fi; }
@@ -174,7 +176,9 @@ jq() {
     *analytics_level*) echo none ;;
     *items\[0\].id*) echo endpoint-1 ;;
     *sms_available*) echo false ;;
-    *password_changed*) echo 1 ;;
+    # The notice is a security one: GET /notifications gives it in security_items, and only a filter that reads them sees it.
+    *security_items*password_changed*) echo 1 ;;
+    *password_changed*) echo 0 ;;
     *.token*) echo step-up-token-value ;;
   esac
 }
@@ -273,6 +277,7 @@ systemctl() {
     list-units) echo 'ctrlz-xray@a.service loaded active running' ;;
     is-active) return 0 ;;
     show)
+      case "$5" in ctrlz-xray@*) echo "$5" >>"$VMLAB_RUN/xray-units" ;; esac
       case "$3" in
         LimitCORE) echo 0 ;;
         *) if [ -e "$VMLAB_RUN/killed" ]; then rm -f "$VMLAB_RUN/killed"; echo 100 >"$VMLAB_RUN/was"; echo 100; elif [ -e "$VMLAB_RUN/was" ]; then rm -f "$VMLAB_RUN/was"; echo 200; else echo 100; fi ;;
@@ -342,7 +347,9 @@ remote() { # ROLE, the script on stdin
         MIIBpublicCertificateBodyOfTheNtsLeaf0 MIIBpublicCertificateBodyOfCaddyRoot00 \
         'level=info domain=user_totp format=ctrlz-catalog-key1' >"$d/run/dmesg-more" ;;
   esac
-  { cat "$WORK/remote.sh"; cat; } | VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" VMLAB_PLANT="$d/run" VMLAB_ROOTS="$d/run" VMLAB_DUMPDIRS="$d/run/coredump" bash
+  # The manager runs slot b while slot a drains: both units are up.
+  printf '{"slot":"b","version":"v26.11.9","drain":{"slot":"a"}}' >"$d/run/xray-state.json"
+  { cat "$WORK/remote.sh"; cat; } | VMLAB_XRAY_STATE="$d/run/xray-state.json" VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" VMLAB_PLANT="$d/run" VMLAB_ROOTS="$d/run" VMLAB_DUMPDIRS="$d/run/coredump" bash
 }
 
 vm() {
@@ -378,6 +385,9 @@ vm() {
       esac
       ;;
     *ratelimit_list*) echo 1 ;;
+    *grants-stats*) printf 'fwd_queued 0\nrefused_revoked 0\n' ;;
+    # A product that logged a canary: the lab's own copy of its journal must not carry it on.
+    *'journalctl -u ctrlz-dns'*) printf 'a plain journal line\nquery for %s\n' "$(state_get sec_b)" ;;
     *burst.json*'faulttool burst'*) cat >"$WORK/burst.json" ;;
     *'ip route replace'*) echo "$role $*" >>"$WORK/routes" ;;
     *'client-tools.py query plain 11.78.1.1 '*)
@@ -461,6 +471,18 @@ func TestSecrecyStepsWriteWhatTheTableReads(t *testing.T) {
 	if got := strings.Fields(read(work, "cookies.out")); !slices.Equal(got, patterns) {
 		t.Errorf("the patterns of the cookie are %v, want %v", got, patterns)
 	}
+	// The process of the manager's slot is the one that is crashed: the draining one would not come back.
+	if got := read(work, "m-node2/run/xray-units"); !strings.Contains(got, "ctrlz-xray@b") || strings.Contains(got, "ctrlz-xray@a") {
+		t.Errorf("segv worked on %q, want the slot b of the manager's state", got)
+	}
+	checkProbesBeginAdvertised(t, readCalls(work))
+	// What tells the causes of a wrong peer reading apart is in the step's log, the canary's line left out (the walk below).
+	peer := read(outDir, "steps/peernode.log")
+	for _, want := range []string{"node1 answers the redirected name with a PROXY_IP", "refused_revoked 0", "a plain journal line"} {
+		if !strings.Contains(peer, want) {
+			t.Errorf("the log of peernode lacks %q:\n%s", want, peer)
+		}
+	}
 	checkBurst(t, read(work, "burst.json"), read(work, "routes"))
 	// The log of the worker that was replaced is where the search reads.
 	if got := read(work, "m-panel/log/vmlab-worker-before.log"); !strings.Contains(got, "the old worker line") {
@@ -489,6 +511,39 @@ func TestSecrecyStepsWriteWhatTheTableReads(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// Catches: a wait that asks a name from the source a judged fact asks it from. The judged query is then no longer the first of
+// its pair, and `served` passes on a Grant that node1 lost and offered again.
+func TestSecrecyPeerWaitAsksNoJudgedPair(t *testing.T) {
+	_, work, _ := runBash(t, `set -Eeuo pipefail
+SCENARIO=secrecy
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+. "$LABDIR/steps.sh"
+. "$LABDIR/steps-secrecy.sh"
+state_set sec_r redirected-one
+state_set sec_s redirected-two
+state_set sec_src1 src1
+state_set sec_src2 src2
+state_set sec_src3 src3
+sleep() { :; }
+sec_doh() { echo "$1 $2" >>"$WORK/calls"; echo "NOERROR/${PROXY_IP[node1]}"; }
+sec_reach() { echo served; }
+sec_fact() { :; }
+sec_peer_state() { :; }
+out_redact() { cat; }
+fault_drop() { :; }
+fault_dropped() { echo yes; }
+fault_heal() { :; }
+step_sec_peernode
+`)
+	one, two := "redirected-one.vmlab-faults.com ", "redirected-two.vmlab-faults.com "
+	// The wait first, then `asked`, `asked-cut` and `asked-healed`.
+	want := []string{one + "src3", one + "src1", two + "src2", two + "src3"}
+	if got := readCalls(work); !slices.Equal(got, want) {
+		t.Errorf("node1 was asked %q, want %q", got, want)
+	}
 }
 
 // TestSecrecySearchSaysWhatItCouldNotRead: a source that cannot be read whole is `unread`, a log file that cannot be read
@@ -544,6 +599,33 @@ sec_search_script ctl name addr cookie secret /keys "" |
 	// The other files of /var/log were still searched.
 	if f := strings.Fields(rows["files"]); len(f) != 6 || f[0] == "unread" || f[5] != "1" {
 		t.Errorf("the files were read as %q:\n%s", rows["files"], out)
+	}
+}
+
+// checkProbesBeginAdvertised: the cuts of each node follow a time at which both nodes are advertised again. Catches: the cuts of
+// node2 begun while the hub still has node1 withdrawn by the cuts before them.
+func checkProbesBeginAdvertised(t *testing.T, calls []string) {
+	t.Helper()
+	ready := []string{"force_back node1", "force_back node2", "wait_zone node1 node1", "wait_zone node2 node1"}
+	last := ""
+	looked := 0
+	for i, c := range calls {
+		node, drop := strings.CutPrefix(c, "drop ")
+		if !drop || node == last {
+			continue
+		}
+		last = node
+		// The step before the probes cuts node2 alone for the link, so the first of the probes' own drops is node1's.
+		if node == "node2" && looked == 0 {
+			continue
+		}
+		looked++
+		if i < len(ready) || !slices.Equal(calls[i-len(ready):i], ready) {
+			t.Errorf("the cuts of %s began after %q, want %q", node, calls[max(0, i-len(ready)):i], ready)
+		}
+	}
+	if looked != 2 {
+		t.Errorf("the probes cut %d nodes, want 2: %q", looked, calls)
 	}
 }
 

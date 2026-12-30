@@ -41,6 +41,10 @@ type lanFrame struct {
 
 var reLanToken = regexp.MustCompile(`\{[^}]*\}|"[^"]*"|\S+`)
 
+// lanNftWords are words of nft that a chain may not be named: nft then refuses the whole table, and no step that only a
+// machine runs says so sooner. `fwd` is the one a run of the lab met. Hook names such as `forward` are no words of nft.
+var lanNftWords = []string{"accept", "counter", "drop", "dup", "fwd", "log", "queue", "reset", "set", "map"}
+
 // parseLanTable reads the chains of the rendered table: hook to rules, each rule its tokens.
 func parseLanTable(t *testing.T, text string) map[string][][]string {
 	t.Helper()
@@ -49,7 +53,11 @@ func parseLanTable(t *testing.T, text string) map[string][][]string {
 	for _, l := range strings.Split(text, "\n") {
 		l = strings.TrimSpace(l)
 		switch {
-		case l == "" || l == "}" || l == "table bridge vmlab_lan {" || strings.HasPrefix(l, "chain "):
+		case l == "" || l == "}" || l == "table bridge vmlab_lan {":
+		case strings.HasPrefix(l, "chain "):
+			if name := strings.Fields(l)[1]; slices.Contains(lanNftWords, name) {
+				t.Fatalf("a chain is named %q, a word of nft, so nft refuses the table", name)
+			}
 		case strings.HasPrefix(l, "type filter hook "):
 			hook = strings.Fields(l)[3]
 			if !strings.Contains(l, "policy accept;") {

@@ -84,10 +84,15 @@ EOF
 }
 
 # ---- what every case uses -------------------------------------------------------------------------------------------------
-# fault_fresh: the panel on and node1 with the config of now, the state every case starts from, whatever an earlier one left.
+# fault_fresh: the panel on, node1 with the config of now and advertised, the state every case starts from, whatever an earlier
+# one left. A node that binds only plain DNS fails the probes, so the hub withdraws it, and row F3 brings it back only 300 s after
+# it is fit again (SC 8a.6), a count that each restart of the panel starts again: the next case would begin withdrawn.
 fault_fresh() {
   fault_panel on
   [ "$(wait_published node1 600)" = ok ] || { log "node1 did not take its config"; return 1; }
+  fault_heartbeat node1
+  fault_force_back node1
+  fault_wait_zone node1 node1 300
 }
 
 fault_ask() { # CASE: the clients start asking; their rows stay on their machine until the case ends
@@ -193,7 +198,8 @@ fault_read_listening() { # CASE: that the same count does see the listeners of a
 }
 
 # fault_dns_start CASE [SINCE]: the mark dns-start, the time node1's own journal gives the start of ctrlz-dns, on this boot or
-# after SINCE.
+# after SINCE. It is node1's clock, so its offset is read at once, while the clock has had no time to move: the judge needs it to
+# put the mark on the host's.
 fault_dns_start() {
   local i t= window=-b
   [ -z "${2-}" ] || window="--since=@$2"
@@ -203,6 +209,7 @@ fault_dns_start() {
     sleep 2
   done
   ev_mark_at "$1" 1 dns-start "$t"
+  ev_offset "$1" 1 node1
 }
 
 # fault_reboot CASE: node1 restarts, and the new boot id is read when it is another than before.
@@ -366,8 +373,10 @@ fault_read_xray_alert() { # CASE: whether the panel holds an open xray_down aler
 step_fault_xray() {
   local unit c=xray
   fault_fresh
-  unit=$(vm node1 "systemctl list-units 'ctrlz-xray@*' --state=active --no-legend --plain" | awk 'NR == 1 { print $1 }')
-  [ -n "$unit" ] || { log "no Xray slot of node1 is active, so there is nothing to kill"; return 1; }
+  fault_xray node1
+  unit=$(fault_xray_slot node1)
+  unit=${unit%% *}
+  [ -n "$unit" ] || { log "no Xray slot of node1 is active, so there is nothing to kill"; fault_xray_units node1; return 1; }
   fault_ask $c
   sleep 10
   fault_pid $c pid_xray "$unit"

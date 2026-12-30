@@ -1,6 +1,7 @@
 package vmlab
 
 import (
+	"slices"
 	"time"
 )
 
@@ -125,10 +126,16 @@ func faultFreeNever(spec string, w window, right []reply) []clause {
 	return out
 }
 
+// faultCase is one case of one run. node1 stamps the mark dns-start with its own clock, which has no time source while the panel is
+// off, so the judge puts that mark on the host's clock. Every other mark and every fact is the host's, and the series are the
+// client's, which has to be in step.
 func faultCase(name string, parts ...[]clause) evidenceCase {
-	c := evidenceCase{Name: name, Runs: 1, Machines: []string{roleNode1, "client"}}
+	c := evidenceCase{Name: name, Runs: 1, Machines: []string{"client"}}
 	for _, p := range parts {
 		c.Clauses = append(c.Clauses, p...)
+	}
+	if slices.ContainsFunc(c.Clauses, func(cl clause) bool { return cl.From == "dns-start" }) {
+		c.Stamps = map[string]string{"dns-start": roleNode1}
 	}
 	return c
 }

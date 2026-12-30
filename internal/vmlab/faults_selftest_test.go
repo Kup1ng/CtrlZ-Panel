@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ vm() {
     *"grep -c"*) echo 1 ;;
     *config_fallback*) echo 'ctrlz-agent alert code=config_fallback detail="serving from previous"' ;;
     *"ss -Hlntu"*) printf 'udp UNCONN 0 0 10.77.0.111:53 0.0.0.0:*\ntcp LISTEN 0 4096 10.77.0.111:853 0.0.0.0:*\ntcp LISTEN 0 4096 10.77.0.211:443 0.0.0.0:*\nudp UNCONN 0 0 10.77.0.221:53 0.0.0.0:*\n' ;;
-    *list-units*) echo 'ctrlz-xray@a.service loaded active running' ;;
+    *"systemctl kill"*) echo "$*" >>"$WORK/calls" ;;
     *"date +%s"*) echo 1700000000 ;;
     *"cat $RD/series-"*) printf '1700000001.000\te1\tudp\t10.77.0.111\tblocked\tNOERROR\t0.0.0.0\t1\n' ;;
   esac
@@ -122,6 +123,11 @@ wait_published() { echo ok; }
 api() { echo 200 >"$WORK/api.code"; echo '{}'; }
 jq() { echo false; }
 ev_offset() { ev_fact "$1" "$2" "offset_$3" 0.001; }
+fault_heartbeat() { :; }
+fault_force_back() { :; }
+fault_wait_zone() { :; }
+fault_xray() { echo "fault_xray $*" >>"$WORK/calls"; }
+fault_xray_slot() { echo 'ctrlz-xray@b.service 11'; }
 state_set node_id_node1 n1
 `
 
@@ -139,7 +145,7 @@ func TestFaultsStepsWriteWhatTheTableReads(t *testing.T) {
 		}
 		script += fmt.Sprintf("run_step %s soft %s\n", c.Name, steps[c.Name])
 	}
-	_, _, outDir := runBash(t, script)
+	_, work, outDir := runBash(t, script)
 	read := func(rel string) string {
 		b, _ := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
 		return string(b)
@@ -148,6 +154,13 @@ func TestFaultsStepsWriteWhatTheTableReads(t *testing.T) {
 		if len(r) < 2 || r[1] != "ok" {
 			t.Errorf("the step %s ended %s:\n%s", r[0], r[1], read("steps/"+r[0]+".log"))
 		}
+	}
+	// The case xray puts Xray on node1 and then kills the slot the manager names, not another one that is up.
+	calls := readCalls(work)
+	installed := slices.Index(calls, "fault_xray node1")
+	killed := slices.IndexFunc(calls, func(c string) bool { return strings.Contains(c, "SIGKILL ctrlz-xray@b.service") })
+	if installed < 0 || killed < installed {
+		t.Errorf("Xray was not put on node1 before its slot was killed: %q", calls)
 	}
 	marks, p := parseMarks(read(fileMarks))
 	if len(p) != 0 {
@@ -165,6 +178,12 @@ func TestFaultsStepsWriteWhatTheTableReads(t *testing.T) {
 		for _, m := range c.Machines {
 			if len(facts[k]["offset_"+m]) == 0 {
 				t.Errorf("%s: no clock offset of %s", c.Name, m)
+			}
+		}
+		// A machine that stamped a mark has its offset read next to it, and again at the end of the case.
+		for _, m := range c.Stamps {
+			if n := len(facts[k]["offset_"+m]); n != 2 {
+				t.Errorf("%s: %d readings of the clock of %s, want one next to the mark and one at the end", c.Name, n, m)
 			}
 		}
 		for _, cl := range c.Clauses {
@@ -191,6 +210,23 @@ func TestFaultsStepsWriteWhatTheTableReads(t *testing.T) {
 		if rs := facts[evidenceKey{"config-both", 1}][fact]; len(rs) == 0 || rs[0].Value != want {
 			t.Errorf("%s read %v, want %s", fact, rs, want)
 		}
+	}
+}
+
+// A case begins only when node1 is advertised again, whatever the case before left: the hub withdraws a node that binds only plain
+// DNS and brings it back minutes later. Catches: a case that claims "nothing withdrawn" begun while node1 is withdrawn, and F6
+// sent with no wait until node1 serves its zone with the flag cleared.
+func TestFaultsCaseBeginsWithNode1Advertised(t *testing.T) {
+	_, work, _ := runBash(t, faultsStubs+faultsMachines+`
+fault_heartbeat() { echo "heartbeat $1" >>"$WORK/calls"; }
+fault_force_back() { echo "force_back $1" >>"$WORK/calls"; }
+fault_wait_zone() { echo "wait_zone $1 $2" >>"$WORK/calls"; }
+run_step unbound-both soft step_fault_unbound
+`)
+	calls := readCalls(work)
+	want := []string{"heartbeat node1", "force_back node1", "wait_zone node1 node1"}
+	if len(calls) < 4 || !slices.Equal(calls[:3], want) || !strings.Contains(calls[3], "SIGKILL ctrlz-unbound.service") {
+		t.Errorf("the case did %q, want %q and then the kill", calls, want)
 	}
 }
 
@@ -222,6 +258,8 @@ fault_read_listening baseline
 type faultsModel struct {
 	answer func(c, client, proto, question string, at float64, outcome, answer string) (string, string, bool)
 	fact   func(c, fact, value string) string
+	// skew is node1's clock less the host's: what node1 itself stamps and the offsets read of it.
+	skew float64
 }
 
 // faultsTimes are the marks of each case of the modelled run, in the order the script makes them.
@@ -305,10 +343,10 @@ func writeFaultsRun(t *testing.T, s scenario, model faultsModel) string {
 		first, end := m["end"], m["end"]
 		for mark, v := range m {
 			first = min(first, v)
+			if c.Stamps[mark] != "" {
+				v += model.skew
+			}
 			f.add(fileMarks, "%s\t1\t%s\t%s", c.Name, mark, at(v))
-		}
-		for _, host := range c.Machines {
-			f.add(fileFacts, "%s\t1\toffset_%s\t0.010\t%s", c.Name, host, at(end))
 		}
 		for tick := first - 20; tick <= end+4; tick += 2 {
 			for _, st := range streams {
@@ -335,6 +373,15 @@ func writeFaultsRun(t *testing.T, s scenario, model faultsModel) string {
 			for tick := from; tick <= to; tick += 6 {
 				fact(name, value, tick)
 			}
+		}
+		for _, host := range c.Machines {
+			fact("offset_"+host, "0.010", end)
+		}
+		// The script reads node1's clock next to the mark it stamped, and again when the case ends.
+		for mark := range c.Stamps {
+			offset := strconv.FormatFloat(model.skew+0.010, 'f', 3, 64)
+			fact("offset_"+roleNode1, offset, m[mark]+4)
+			fact("offset_"+roleNode1, offset, end)
 		}
 		switch c.Name {
 		case "baseline":
@@ -403,6 +450,13 @@ func TestFaultsJudge(t *testing.T) {
 	if got := judge(faultsModel{}); got != "" {
 		t.Fatalf("a node that behaved was refused:\n%s", got)
 	}
+	// How far node1 is from the host is no fault of the case: the mark it stamped is put on the host's clock. Without that, a node
+	// 20 s behind stamps dns-start so early that the zone names seem refused for 50 s, over the 45 s of the case.
+	for _, skew := range []float64{-20, -1.2, 20} {
+		if got := judge(faultsModel{skew: skew}); got != "" {
+			t.Errorf("a node that behaved with its clock %v s off was refused:\n%s", skew, got)
+		}
+	}
 	// only changes the answers of one case that match, from a time on.
 	only := func(c, client, proto, q string, from, to float64, outcome, answer string) faultsModel {
 		return faultsModel{answer: func(gc, gClient, gProto, gq string, at float64, o, a string) (string, string, bool) {
@@ -425,6 +479,9 @@ func TestFaultsJudge(t *testing.T) {
 		model faultsModel
 		want  string
 	}{
+		{"no offset of node1 where it stamped dns-start", reading("record", "offset_node1", "", ""),
+			"record run 1: the mark dns-start was stamped by the clock of node1"},
+		{"the client's clock out of step", reading("xray", "offset_client", "", "0.600"), "xray run 1: the clock of client"},
 		{"one protocol never comes back after the reboot", only("reboot-panel-off", "e1", "doh3", "blocked", 2000, 9999, "TIMEOUT", "-"),
 			"e1 doh3 blocked: the answers never came right"},
 		{"one protocol back too late", only("reboot-panel-off", "e2", "dot", "allowed", 2030, 2064, "TIMEOUT", "-"), "e2 dot allowed: right again only"},

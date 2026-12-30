@@ -435,6 +435,73 @@ fault_dropped() {
   printf '%s' "$v"
 }
 
+# ---- Xray on the nodes ----------------------------------------------------------------------------------------------------
+# A fresh node has no Xray (p4b-proxy 7.7). The release holds an `xray` bundle, the node fetches it when an admin asks and
+# root on the node installs it, so a step that needs Xray does both first. Once a release is allowed a slot runs even with no
+# config (Node internal/xray ensureActive), so no step has to add one before.
+FAULT_XRAY_STATE=/var/lib/ctrlz/xray/state.json
+FAULT_XRAY_FETCH_SECONDS=900
+FAULT_XRAY_START_SECONDS=180
+
+# fault_xray_slot ROLE: "UNIT PID" of the node's active slot while it runs, or nothing. The manager's state names the slot: after
+# a switch the one that drains is active too, and killing that one would prove nothing.
+fault_xray_slot() {
+  vms "$1" "$FAULT_XRAY_STATE" <<'EOF' || true
+s=$(grep -o '"slot":"[ab]"' "$1" 2>/dev/null | head -n1 | cut -d'"' -f4)
+[ -n "$s" ] || exit 0
+u=ctrlz-xray@$s.service
+systemctl is-active -q "$u" || exit 0
+p=$(systemctl show -p MainPID --value "$u")
+[ "$p" = 0 ] || echo "$u $p"
+EOF
+}
+
+fault_xray_units() { # ROLE: the Xray units of the node, for the log of a failed step
+  vm "$1" "systemctl list-units 'ctrlz-xray*' --all --plain --no-legend" >&2 || true
+}
+
+# fault_xray ROLE...: each node fetches the release's xray bundle and installs it, and its slot is up and stays up: the agent
+# may still move to the other slot after the upgrade, so one reading of an active unit is not enough.
+fault_xray() {
+  local r v st code tag got top row end prev cur same
+  admin_relogin
+  top=$(bundle_top xray)
+  read -r v st code <<<"$top" # no field is empty: bundle_top gives 0, none and - for what it lacks
+  [[ ${v:-0} =~ ^[1-9][0-9]*$ && ${st:-} =~ ^(staged|active)$ ]] ||
+    { log "the panel holds no xray bundle to ask for: version ${v:-0}, state ${st:-none}, code ${code:--}"; return 1; }
+  for r in "$@"; do
+    admin_fresh
+    api_ok POST "/nodes/$(state_get "node_id_$r")/bundles:fetch" "$(jq -cn --argjson v "$v" '{kind:"xray",version:$v}')" >/dev/null ||
+      { log "the panel did not ask $r for the xray bundle $v"; return 1; }
+    end=$(( $(now) + FAULT_XRAY_FETCH_SECONDS ))
+    while :; do
+      row=$(api GET "/nodes/$(state_get "node_id_$r")/bundles" |
+        jq -r '[.items[]? | select(.kind=="xray")][0] | "\(.fetch_state // "-")\t\(.fetched // 0)\t\(.fetch_code // "-")\t\(.tag // "-")"') || row=
+      read -r st got code tag <<<"$row"
+      [ "${st:-}" != failed ] || { log "$r could not fetch the xray bundle $v: ${code:--}"; return 1; }
+      [ "${st:-}" != ready ] || [ "${got:-}" != "$v" ] || break
+      [ "$(now)" -lt "$end" ] ||
+        { log "$r did not fetch the xray bundle $v in $FAULT_XRAY_FETCH_SECONDS s: state ${st:-unread}, code ${code:--}"; return 1; }
+      sleep 10
+    done
+    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "the panel names no release tag for the xray bundle $v"; return 1; }
+    vms "$r" "$tag" >"$WORK/xray.out" 2>&1 <<'EOF' || { tail -n 20 "$WORK/xray.out" >&2; log "upgrade xray $tag failed on $r"; return 1; }
+/usr/local/bin/ctrlz-node upgrade xray "$1"
+EOF
+    end=$(( $(now) + FAULT_XRAY_START_SECONDS ))
+    prev='' same=0
+    while [ "$same" -lt 2 ]; do
+      [ "$(now)" -lt "$end" ] ||
+        { log "no Xray slot of $r stayed up in $FAULT_XRAY_START_SECONDS s after upgrade xray $tag"; fault_xray_units "$r"; return 1; }
+      sleep 10
+      cur=$(fault_xray_slot "$r")
+      if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then same=$((same + 1)); else same=0; fi
+      prev=$cur
+    done
+    log "$r runs Xray $tag in ${prev%% *}"
+  done
+}
+
 # fault_change I NAME: a rule added to customer I's profile: an entry in the log that every node has to fetch and apply. It
 # signs in first: a session without Remember me ends after 2 idle hours, and the scenarios change a profile later than that.
 fault_change() {

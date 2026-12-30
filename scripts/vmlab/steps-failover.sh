@@ -74,7 +74,12 @@ step_fo_dies_held() {
   fault_start $c
   fault_request hold node1
   fault_wait_zone node2 node2 60
-  sleep 60 # every client has moved to node2
+  sleep 60 # two TTL of the zone's answer: no resolver still gives node1
+  # A hold closes nothing. A held connection stays on node1 until node1's drain closes it, from 60 s after it applied the
+  # table and spread over 300 s, which the drain case of `failback` judges. So new client processes are started: they open
+  # their held connections on node2, the node that is then killed.
+  fault_clients $c
+  sleep 10
   before=$(fault_alerts failover_withdrawal node1 cleared_hold)
   ev_mark $c 1 ready
   ev_fact $c 1 primary_held "$(fault_field node1 .dns_hold)"
@@ -141,7 +146,7 @@ fo_healthy() {
 # The upstream of the second F2 case is a root address: the lab's authority answers it for every name, NXDOMAIN included,
 # which is what the node's health check asks for.
 step_fo_upstream() {
-  local before i end c=upstream-blocked rc=0
+  local before said n i end c=upstream-blocked rc=0
   fault_home
   fo_resolver '{"mode":"upstream","groups":[{"name":"lab","upstreams":[{"kind":"udp","address":"198.41.0.4:53","timeout_ms":1000,"health_interval_s":5}]}],"rules":[{"group":"lab","final_default":true}]}'
   end=$(( $(now) + 180 ))
@@ -152,17 +157,24 @@ step_fo_upstream() {
   fault_clients_clear $c
   fault_start $c
   before=$(fault_alerts failover_withdrawal_resolve node1)
+  said=$(fault_alerts node_cannot_resolve node1)
   ev_mark $c 1 ready
   sleep 10
   fault_drop node1 'output ip daddr 198.41.0.4 udp dport 53'
   ev_mark $c 1 cut
-  # `down` is the moment the node's own checks first report the upstream failed, as the panel is told it.
+  # `down` is the moment the hub first hears that the node's own checks failed: its alert node_cannot_resolve, raised from the
+  # latest Heartbeat within a second. Not the resolver page (fo_healthy): that reads nodes.version_info, which the hub writes
+  # at most once per 30 s, so it can still say healthy long after F2 has acted on the Heartbeat.
   for ((i = 0; i < 45; i++)); do
-    [ "$(fo_healthy)" != false ] || { ev_mark $c 1 down; break; }
+    n=$(fault_alerts node_cannot_resolve node1)
+    if [[ $n =~ ^[0-9]+$ && $said =~ ^[0-9]+$ ]] && [ "$n" -gt "$said" ]; then ev_mark $c 1 down; break; fi
     sleep 1
   done
   for ((i = 0; i < 30; i++)); do
     fault_alert_new $c 1 resolve_alert "$before" failover_withdrawal_resolve node1
+    # `down` is not read from the page, so this alone shows that the page follows the node: it must turn `false` within the
+    # 30 s of the hub's write pace after the report.
+    ev_fact $c 1 upstream_healthy "$(fo_healthy)"
     sleep 3
   done
   ev_fact $c 1 cut_hit "$(fault_dropped node1)"

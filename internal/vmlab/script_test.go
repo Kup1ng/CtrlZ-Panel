@@ -1774,10 +1774,10 @@ lab_main
 }
 
 // A run that does not fit the host, one with no scenario function and one whose machines the lab does not know stop before a
-// machine starts. 13 GiB holds two nodes (8192 + 2*1536 + 1024, and 1 GiB) and not three.
+// machine starts. 13 GiB holds two nodes (8192 + 2*1536 + 1024, and 1 GiB), and three with the panel of 6 GiB; 12 GiB holds neither.
 func TestLabMainStopsBeforeTheFirstMachine(t *testing.T) {
 	for _, tc := range []struct{ name, script, kb, want string }{
-		{"three nodes on a host of 13 GiB", demoStepFile, "13631488", "need 14848 MiB"},
+		{"three nodes on a host of 12 GiB", demoStepFile, "12582912", "need 12800 MiB"},
 		{"a host that says nothing", demoStepFile + "\nVMLAB_MEMINFO=/nowhere", "32000000", "MiB of memory available"},
 		{"no scenario function", "", "32000000", "defines no scenario_demo"},
 		{"nodes the lab does not have", demoStepFile + "\nSC_NODES=\"node1\"", "32000000", "SC_NODES"},
@@ -1787,10 +1787,15 @@ func TestLabMainStopsBeforeTheFirstMachine(t *testing.T) {
 			t.Errorf("%s: %q", tc.name, out)
 		}
 	}
-	// The same 13 GiB runs two nodes.
-	out, _, _ := runBash(t, "AVAILABLE_KB=13631488\n"+labStubs+"scenario_demo() { :; }\nlab_main\n[ ! -e \"$WORK/started\" ] || echo STARTED")
-	if !strings.Contains(out, "STARTED") {
-		t.Errorf("two nodes on a host of 13 GiB: %q", out)
+	// 13 GiB runs two nodes on a panel of the profile small and three on one of the profile mini.
+	for name, tc := range map[string]struct{ script, profile string }{
+		"two nodes":   {"scenario_demo() { echo \"profile $PANEL_PROFILE\"; }", "profile small"},
+		"three nodes": {"SC_NODES=\"node1 node2 node3\"\nscenario_demo() { echo \"profile $PANEL_PROFILE\"; }", "profile mini"},
+	} {
+		out, _, _ := runBash(t, "AVAILABLE_KB=13631488\n"+labStubs+tc.script+"\nlab_main\n[ ! -e \"$WORK/started\" ] || echo STARTED")
+		if !strings.Contains(out, "STARTED") || !strings.Contains(out, tc.profile) {
+			t.Errorf("%s on a host of 13 GiB: %q", name, out)
+		}
 	}
 }
 
@@ -1885,6 +1890,30 @@ ev_offset kill 2 node3
 	c := evidenceCase{Name: "kill", Machines: []string{"node1"}}
 	if p := judgeOffsets("kill run 2", c, got); len(p) != 0 {
 		t.Errorf("the offset of the host from itself: %v", p)
+	}
+}
+
+// The offset is that of the shortest of five round trips: on a loaded runner one question can take most of a second, and the
+// midpoint of it is wrong by up to half of that. The host's clock here is a list of readings, two for each trip.
+// Mutations caught: the first trip kept, the last kept, and a trip over one second taken.
+func TestScriptOffsetIsThatOfTheShortestRoundTrip(t *testing.T) {
+	for _, c := range []struct{ host, machine, want string }{
+		// trips of 900, 800, 20, 600 and 700 ms: the third says the machine is 250 ms behind.
+		{"10.0 10.9 20.0 20.8 30.0 30.02 40.0 40.6 50.0 50.7", "10.9 20.9 29.76 40.9 50.9", "-0.250"},
+		{"10.0 11.5 20.0 21.5 30.0 31.5 40.0 41.5 50.0 51.5", "10.9 20.9 30.9 40.9 50.9", unread},
+	} {
+		_, _, outDir := runBash(t, `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+printf '%s\n' `+c.host+` >"$WORK/host"
+date() { local l; l=$(head -n 1 "$WORK/host"); [ -n "$l" ] || { command date "$@"; return; }; sed -i 1d "$WORK/host"; echo "$l"; }
+vm() { echo go; local r; for r in `+c.machine+`; do read -r _ || return 0; echo "$r"; done; }
+ev_offset drift 1 node1
+`)
+		facts, p := parseFacts(mustRead(t, filepath.Join(outDir, "fault", "facts.tsv")))
+		rs := facts[evidenceKey{"drift", 1}]["offset_node1"]
+		if len(p) != 0 || len(rs) != 1 || rs[0].Value != c.want {
+			t.Errorf("the offset of the trips %q was read as %v, want %s", c.host, rs, c.want)
+		}
 	}
 }
 

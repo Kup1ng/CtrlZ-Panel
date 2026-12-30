@@ -73,13 +73,16 @@ func failoverCases() []evidenceCase {
 		{Name: "upstream-blocked", Runs: 1, Machines: client, Clauses: clauses(
 			onServer(f2, window{"ready", "cut"}, "new", clusterNode1),
 			zoneHolds(f2, window{"ready", "cut"}, "n2", noerror(clusterNode1)),
-			// Three failed checks five seconds apart, and the Heartbeat that carries them.
+			// Three failed checks five seconds apart, and the Heartbeat that carries them; `down` is the hub's alert of that
+			// Heartbeat (steps-failover.sh step_fo_upstream).
 			clause{Name: "the-node-reports-it", Spec: f2, Kind: elapsed, From: "cut", To: "down", Max: 45 * time.Second},
 			zoneTurns(f2, window{"down", "restore"}, "n2", clusterNode2, 0, 38*time.Second),
 			zoneTurns(f2, window{"down", "restore"}, "n3", clusterNode2, 0, 38*time.Second),
 			movesTo(f2, window{"down", "restore"}, "new", clusterNode2, 68*time.Second),
 			becomes(f2, "cut_hit", "yes", "cut", 4*time.Minute),
 			becomes(f2, "resolve_alert", "yes", "cut", 100*time.Second),
+			// The resolver page too says the upstream failed, its write pace of 30 s after the node's report.
+			becomes(f2, "upstream_healthy", "false", "cut", 100*time.Second),
 		)},
 		{Name: "path-cut", Runs: 1, Machines: client, Clauses: clauses(
 			onServer(f2, window{"ready", "cut"}, "new", clusterNode1),
