@@ -1,0 +1,247 @@
+#!/bin/sh
+# Drift check of the panel host firewall (p6-ops 9.5, hand-made until P6 renders it). Runs every minute (ctrlz-firewall.timer).
+# Why: an `nft flush ruleset`, a package that rewrites the rules, or a Docker reinstall removes or bypasses our two tables, and
+# with them the filter in front of the host resolver, chrony and the hub door. Nothing else would notice.
+# It compares both loaded tables with the listing saved at the last `fw-tools.sh confirm`, reloads /etc/ctrlz/firewall.nft when they
+# differ, and writes /var/lib/ctrlz-host/firewall.json (no secret in it; world-readable so the worker can read it once mounted).
+# It also checks what 9.5 asks of every run: nftables.service masked, /etc/nftables.conf holding only the include, Docker's own
+# filter chains present while Docker runs, and an apply that waits for its confirm no longer than fw-tools.sh allows.
+#   usage: ctrlz-firewall-check             the run of the timer
+#          ctrlz-firewall-check --compare A B   exit 0 when two listings are the same table (see norm), 1 when they differ
+# Round 5: `nft -f` succeeds for a zero-length file and for one cut off after its leading `table ... / delete table ...` lines, and
+# loads no table. So no load is trusted until /usr/local/lib/ctrlz/fw-load verify shows both tables with policy drop; a file that
+# is damaged (does not pass `nft -c`, or holds fewer than four base chains with policy drop) is put back from the last confirmed
+# copy; and when a table is not what the confirmed listing says after a reload, or the loaded file leaves no closed table, the
+# confirmed copy is loaded (its listings are the baseline), else a table that is still closed is kept, else the fallback. Each of
+# these also records a failure, so a damaged file is never silent.
+# Time limits (round 4). The lock is held for the whole run, and a run that hangs holds it for ever: every docker start (its
+# ExecStartPre), every fw-tools.sh apply/confirm/rollback and the next check would then wait their 45 s and fail. So: the run takes
+# the lock in a wrapper (flock, 45 s) and then runs under `timeout` for 30 s (p6-ops 9.5), which kills it and its children by
+# process group; every nft, systemctl and python3 call inside has its own shorter limit, so one stalled call does not eat the
+# 30 s. The lock is held by the flock process and not by the script's children (flock -o), so nothing that outlives the run keeps it.
+# The unit adds TimeoutStartSec=90 (45 + 30 + slack), so the unit's timeout is never the first bound.
+set -u
+# A marker, not a security boundary: set only by the wrapper below, which holds the lock for the inner run.
+if [ "${1:-}" != "--compare" ] && [ -z "${CZFW_LOCKED:-}" ]; then
+  # The lock file must be root's, 0600 (a world-readable one lets any local process hold the lock for ever). Not fatal when the
+  # helper is missing: the run then records that as a failure below.
+  [ -x /usr/local/lib/ctrlz/fw-load ] && /usr/local/lib/ctrlz/fw-load lockfile
+  CZFW_LOCKED=1 /usr/bin/flock -w 45 -E 75 -o /run/ctrlz-firewall.lock /usr/bin/timeout -k 5 30 "$0" "$@"
+  rc=$?
+  STATE=${CZFW_STATE:-/var/lib/ctrlz-host}   # the override is for the hang test only
+  case $rc in
+    75) echo "ctrlz-firewall-check: the lock was not taken within 45 s" >&2; exit 1 ;;
+    124|137)
+      # Stopped by the 30 s limit. The lock is already released (the flock process ended). Leave the reason where the next run
+      # puts it into firewall.json; this run's own json is not written, so checked_at goes stale, which is what a hang should look like.
+      mkdir -p $STATE
+      date -u +%Y-%m-%dT%H:%M:%SZ | tr -d '\n' > $STATE/firewall.last_failure_at
+      printf '%s' "the check ran longer than 30 s and was stopped" > $STATE/firewall.last_failure
+      echo "ctrlz-firewall-check: ran longer than 30 s and was stopped" >&2; exit 1 ;;
+  esac
+  exit $rc
+fi
+NFT="/usr/bin/timeout -k 2 10 /usr/sbin/nft"
+SYSTEMCTL="/usr/bin/timeout -k 2 10 /usr/bin/systemctl"
+LIVE=${CZFW_LIVE:-/etc/ctrlz/firewall.nft}   # CZFW_LIVE and CZFW_STATE: test hooks (a network namespace), no unit sets them
+LIBDIR=/usr/local/lib/ctrlz
+FALLBACK=$LIBDIR/firewall-fallback.nft
+HELPER=$LIBDIR/fw-load
+NFTCONF=/etc/nftables.conf
+NFTCONF_KEPT=$LIBDIR/nftables.conf
+STATE=${CZFW_STATE:-/var/lib/ctrlz-host}
+JSON=$STATE/firewall.json
+ERR=$STATE/firewall.check.err
+# fw-tools.sh caps its rollback timer at 900 s; a minute of slack for the clock and the timer.
+PENDING_MAX=960
+
+# What "the same table" means. The kernel may list the elements of a set in another order after a reload, and nothing else may
+# change: not the order of rules, not which set holds which port. So the elements inside each `{ ... }` are sorted one group at a
+# time (a named set's `elements = { }` block, which spans lines, and an anonymous set inside a rule, which does not), and the rest
+# of the text is compared as it is. A token multiset over the whole table would call a moved rule, or two ports swapped between
+# two rules, "no drift". A braces group that holds newlines and is not an `elements` block is a chain or a table body: left alone.
+# Without python3 the text is compared exactly, which can only give a needless reload, never a missed change.
+NORM_PY='
+import re, sys
+t = sys.stdin.read()
+def fix(m):
+    body = m.group(1)
+    named = m.string[:m.start()].rstrip(" ").endswith("elements =")
+    if not named and "\n" in body:
+        return m.group(0)
+    items = sorted(i.strip() for i in body.split(",") if i.strip())
+    return "{ " + ", ".join(items) + " }"
+sys.stdout.write(re.sub(r"\{([^{}]*)\}", fix, t))
+'
+norm() { t=$(cat); printf '%s\n' "$t" | timeout -k 1 5 python3 -I -c "$NORM_PY" 2>/dev/null || printf '%s\n' "$t"; }
+
+if [ "${1:-}" = "--compare" ]; then
+  [ $# -eq 3 ] && [ -f "$2" ] && [ -f "$3" ] || { echo "usage: $0 --compare A B" >&2; exit 2; }
+  [ "$(norm < "$2")" = "$(norm < "$3")" ]; exit $?
+fi
+
+umask 022
+mkdir -p $STATE
+# The lock of /run/ctrlz-firewall.lock is already held here, by the wrapper at the top: the same lock as every other run on this
+# host (fw-tools.sh, docker's ExecStartPre, the boot unit), so none of them loads while another loads.
+GOOD=$STATE/firewall.good.nft
+
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+rd() { [ -f "$STATE/$1" ] && cat "$STATE/$1" || true; }
+
+# Written last, in one rename. Values are fixed words and timestamps; a failure text is stripped of quotes and backslashes.
+write_json() { # result drift docker_filter
+  fail=$(rd firewall.last_failure | tr -d '"\\' | head -c 300)
+  printf '{"checked_at":"%s","result":"%s","drift":"%s","docker_filter":%s,"last_drift_at":"%s","last_failure_at":"%s","last_failure":"%s"}\n' \
+    "$now" "$1" "$2" "$3" "$(rd firewall.last_drift_at)" "$(rd firewall.last_failure_at)" "$fail" > $JSON.new
+  # fsync before the rename and after it, so a power loss leaves the old file or the new one, never a cut-off one (p6-ops 9.5).
+  sync $JSON.new; mv $JSON.new $JSON; sync $STATE
+}
+bad=0
+fail() { bad=1; printf '%s' "$now" > $STATE/firewall.last_failure_at; printf '%s' "$1" > $STATE/firewall.last_failure; echo "ctrlz-firewall-check: $1" >&2; }
+# A run with any failure says "failed" whatever else it did (a reload that repaired a drift included), except the one word that
+# names its own failure. Exit 1 on a failure, so the unit shows it.
+finish() { # result drift
+  r=$1
+  if [ $bad -eq 1 ] && [ "$r" != pending_too_long ]; then r=failed; fi
+  write_json "$r" "$2" $dockerf
+  [ $bad -eq 0 ] && exit 0
+  exit 1
+}
+
+# Docker's own filter chains: not ours to repair, but a flushed ruleset shows here and published ports are gone until docker restarts.
+if $NFT list chain ip filter DOCKER-FORWARD >/dev/null 2>&1 && $NFT list chain ip filter FORWARD 2>/dev/null | grep -q 'policy drop'; then dockerf=true; else dockerf=false; fi
+
+# Side checks, before anything can end the run. They repair what a package or an operator undid, and they record a failure.
+st=$($SYSTEMCTL is-enabled nftables.service 2>/dev/null)
+if [ "$st" != masked ]; then
+  $SYSTEMCTL mask nftables.service >/dev/null 2>&1
+  fail "nftables.service was '$st', not masked; masked again (it flushes the whole ruleset, Docker's tables too)"
+fi
+if [ ! -f "$NFTCONF_KEPT" ]; then
+  fail "$NFTCONF_KEPT is missing, so /etc/nftables.conf cannot be checked"
+elif ! cmp -s "$NFTCONF" "$NFTCONF_KEPT"; then
+  install -m 0755 "$NFTCONF_KEPT" "$NFTCONF"
+  fail "/etc/nftables.conf did not hold only the include of firewall.nft; put back"
+fi
+[ -f "$FALLBACK" ] || fail "$FALLBACK is missing: a boot with a broken firewall.nft would leave the host with no table"
+[ -x "$HELPER" ] || fail "$HELPER is missing: docker's start and this check cannot tell a loaded table from a load that gave none"
+# docker_filter false while Docker is up means the containers run without their own isolation and without published ports.
+if [ "$dockerf" = false ] && $SYSTEMCTL is-active --quiet docker.service; then
+  fail "docker runs but its own filter chains are missing (a flushed ruleset?): restart docker so it rebuilds them"
+fi
+
+# While an `apply` waits for its confirm the loaded tables are meant to differ from the saved listing. But not for long: fw-tools.sh
+# caps the wait, so a timer that has run longer than that was armed by hand, and nothing repairs drift while it is "pending".
+if $SYSTEMCTL is-active --quiet ctrlz-fw-rollback.timer; then
+  since=$(rd firewall.pending_since)
+  case $since in ''|*[!0-9]*) since=0 ;; esac
+  if [ $(( $(date +%s) - since )) -gt $PENDING_MAX ]; then
+    fail "an apply has waited for its confirm for more than 15 minutes, or its rollback timer was armed by hand: no drift is repaired meanwhile"
+    finish pending_too_long ""
+  fi
+  finish pending ""
+fi
+
+same() {
+  cur=$($NFT -s list table inet "$1" 2>/dev/null) || return 1
+  [ -f "$STATE/firewall.$1.listing" ] || return 2
+  base=$(cat "$STATE/firewall.$1.listing")
+  [ "$cur" = "$base" ] && return 0
+  [ "$(printf '%s\n' "$cur" | norm)" = "$(printf '%s\n' "$base" | norm)" ]
+}
+
+# The helper of round 5 runs every verification and every repair of this script. The lock is held already, hence CZFW_LOCKED.
+helper() { CZFW_LOCKED=1 CZFW_LIVE=$LIVE CZFW_GOOD=$GOOD "$HELPER" "$@"; }
+
+# Writes a file the way 9.5 asks of every file a run replaces: a new file under a random name (0600, O_EXCL) in the same directory,
+# fsync, then rename, then fsync of the directory; so a power loss leaves the old file or the new one, never a cut-off one.
+put_file() { # SRC DST MODE
+  d=$(dirname "$2")
+  tmp=$(mktemp "$d/.$(basename "$2").XXXXXX") || return 1
+  if cp "$1" "$tmp" && chmod "$3" "$tmp" && sync "$tmp" && sync "$d" && mv "$tmp" "$2" && sync "$d"; then return 0; fi
+  rm -f "$tmp"; return 1
+}
+
+# A file that a reboot, a docker restart or the rollback would load, and that would leave no closed table. Static test, so nothing
+# is loaded to find out: it does not pass `nft -c`, or it holds fewer than the four base chains (input and forward of two tables)
+# that must say `policy drop`. A zero-length file, and one cut off after the leading `table ... / delete table ...` lines of
+# the main file, pass `nft -c` and fail the count. A hand-edited file that is whole stays as it is (the check below flags it).
+live_damaged() {
+  $NFT -c -f "$LIVE" >/dev/null 2>&1 || return 0
+  [ "$(grep -Ec '^[[:space:]]*type filter hook .*policy drop;' "$LIVE")" -ge 4 ] || return 0
+  return 1
+}
+if [ -x "$HELPER" ] && [ -f "$GOOD" ] && $NFT -c -f "$GOOD" >/dev/null 2>&1; then
+  if live_damaged; then
+    # The host's stand-in for 9.5's re-render of the file: the last confirmed copy is the file that was good.
+    if put_file "$GOOD" "$LIVE" 0644; then
+      fail "firewall.nft was damaged (empty, cut off or not loadable); put back from the last confirmed copy"
+    else
+      fail "firewall.nft is damaged and could not be put back from the last confirmed copy"
+    fi
+  elif ! cmp -s "$LIVE" "$GOOD"; then
+    fail "firewall.nft differs from the last confirmed copy (edited without fw-tools.sh confirm?): a reboot loads this file"
+  fi
+fi
+
+drift=""
+nobase=0
+for t in ctrlz ctrlz_panel; do
+  same $t; rc=$?
+  [ $rc -eq 0 ] && continue
+  [ $rc -eq 2 ] && { nobase=1; continue; }
+  drift="${drift:+$drift,}$t"
+done
+
+if [ -z "$drift" ] && [ $nobase -eq 0 ]; then finish ok ""; fi
+
+# Puts a closed table back after a load that did not give one: the last confirmed copy (whose listings are the baseline), else a
+# table of ours that is still closed stays, else the fallback (9.5), which keeps SSH only. It records a failure whatever it finds.
+repair_tables() { # reason
+  how=$(helper repair 2>/dev/null) || how=none
+  case $how in
+    good) fail "$1; the tables were put back from the last confirmed copy ($GOOD)" ;;
+    kept) fail "$1; a closed table is still loaded and was kept (no usable confirmed copy)" ;;
+    fallback) fail "$1; no usable confirmed copy and no closed table: the fallback table is loaded" ;;
+    *) fail "$1; NO closed table could be loaded (the host may be open)" ;;
+  esac
+}
+
+if ! $NFT -c -f $LIVE 2>$ERR; then
+  fail "firewall.nft does not load: $(head -c 200 $ERR | tr '\n' ' ')"
+  # A table has drifted and the file that should repair it is damaged. fw-tools.sh confirm keeps a copy of every confirmed file
+  # ($GOOD, root 0600), and that copy is what the saved listings were taken from, so loading it puts both tables back exactly. The
+  # failure above stays until firewall.nft itself loads again: this is a repair of the tables, not of the file.
+  repair_tables "firewall.nft does not load"
+  finish failed "$drift"
+fi
+if ! $NFT -f $LIVE 2>$ERR; then
+  fail "firewall.nft passed the syntax check and did not load"
+  repair_tables "firewall.nft did not load"
+  finish failed "$drift"
+fi
+rm -f $ERR
+# `nft -f` also succeeds for an empty file and for one that deletes both tables and creates none (round 5): a load is trusted only
+# when both tables are there with policy drop.
+if ! helper verify 2>/dev/null; then
+  repair_tables "firewall.nft loaded without error and left no closed table"
+  finish failed "$drift"
+fi
+
+if [ $nobase -eq 1 ]; then
+  # First run on this host: what the file loads is the baseline.
+  for t in ctrlz ctrlz_panel; do $NFT -s list table inet $t > $STATE/firewall.$t.listing; done
+  finish baselined ""
+fi
+printf '%s' "$now" > $STATE/firewall.last_drift_at
+echo "ctrlz-firewall-check: drift in $drift, reloaded $LIVE" >&2
+# After the reload both tables must match the saved listing again; if not, the file was edited without a confirm (or is damaged in a
+# way the static test above does not see). The listings are the baseline, so the confirmed copy that they came from is loaded.
+mismatch=0
+for t in ctrlz ctrlz_panel; do same $t || mismatch=1; done
+if [ $mismatch -eq 1 ]; then
+  repair_tables "the loaded file differs from the last confirmed listing (edited without fw-tools.sh confirm?)"
+  finish failed "$drift"
+fi
+finish reloaded "$drift"

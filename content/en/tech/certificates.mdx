@@ -1,0 +1,165 @@
+# Certificates \{#certificates\}
+
+The [Certificates page](/certificates) of the admin app shows which certificate serves which names, and lets you issue, test, upload, revoke and retire. This page says what its parts mean.
+
+## The four cards \{#cards\}
+
+| Card | What it is |
+|---|---|
+| Zone certificate | One certificate for the zone, its wildcard and the verify wildcard. The nodes serve it. |
+| Previous zone | The zone that is ending. Its certificate serves until the transition is over. |
+| Panel host | One certificate for the address of the panel and for the claim page (`verify.` before your domain), which claim links open. |
+| Admin host | The certificate of the address of the admin app. |
+
+The panel host, the admin host and the claim page host are outside the zone the nodes serve. Their certificates have [steps of their own](#web-hosts). Upload a certificate for them until those are done.
+
+## The states \{#states\}
+
+| State | Meaning |
+|---|---|
+| Valid | A valid certificate is served. |
+| Renewing | An order is in progress. The certificate in use serves meanwhile. |
+| Waiting for a node | A name-server node has not answered the challenge, so the authority was not asked. It is tried again in an hour. |
+| Failing | The last order failed. A new try starts on its own after six hours. Issue does not wait. |
+| Being revoked | The authority has not answered the revocation yet. It is asked again every six hours. |
+| Revoked | Every certificate here was revoked. The host works with its private CA until a new certificate is issued. |
+| Expired | The certificate has ended. The host works with its private CA. Devices that installed the zone CA keep working. |
+| Private CA | No public certificate covers the host. It works with its private CA. |
+| No certificate here | A panel or admin card holds no valid certificate for its host. The host serves its private CA, or a certificate that another tool put on the server. |
+
+## What you can do \{#actions\}
+
+- Issue orders a certificate. It can be blocked, and the page says why: automatic issuing is off, the account at the authority is not ready (accept its terms), an order for the same names is open, the switch of the host is off, or the CAA records of the host were not seen in the last day.
+- Test with staging does the same against the authority's staging service.
+- Upload takes a certificate chain and its private key as PEM. The chain starts with the host's certificate and goes up to a public root. The server checks that the chain is public, that it covers the names the card needs, that the key belongs to the certificate, and that it is not about to expire. For the panel and the admin host it can also [make the upload your choice](#web-upload).
+- Revoke asks the authority to revoke an issued certificate. It cannot be undone. The reasons are Replaced, No longer needed and The key was stolen. For an uploaded certificate no authority is asked: revoke it at the one that issued it, then retire the row here.
+- Retire stops serving a row. It does not revoke the certificate. Another valid certificate takes over, or the host goes back to its private CA. Retiring the certificate you chose ends the choice.
+
+If a node was stolen, revoke the node first, because a new key is sealed to every node that is active at that moment. The steps are in the [node runbook](/runbook).
+
+## Automatic issuing \{#automatic\}
+
+The panel can issue the zone certificate and renew it by itself. Nothing is asked of a certificate authority until you turn this on.
+
+1. On the Certificates page open "Automatic issuing settings", turn on "Automatic issuing and renewal" and choose the authority.
+2. The page then shows a link to the terms of the authority. Read them and press "Accept the terms". The panel accepts no terms by itself.
+3. The account is made, and the first order follows within a minute. Every name-server node has to answer the authority's check. If a node does not, the order waits and is tried again in an hour.
+
+A certificate is renewed when half of its lifetime is over, or earlier if the authority asks for it.
+
+The panel host and the admin host are outside the zone, so each has its own switch and its own records on its card of the Certificates page, under "Records at the domain registrar". The records go in at your DNS provider: the CAA records, then, once the panel has seen them, the CNAME. The certificate of the panel names the claim page's host as well, so add both kinds of record for the panel's address and for `verify.` before your domain. The panel offers the switch only when both carry the CAA records.
+
+On a server that renews with the script `ctrlz-acme-renew`, turn on both switches together. The script keeps one certificate for the three hosts and renews none of them once any one of them has moved to another certificate, so a host left to it would run out.
+
+After the first certificate issued for the zone, run `domain-apply.sh` once on the server, as [Change the domain](/docs/tech/change-the-domain) shows. Until then the setup page keeps its manual check.
+
+## The panel, admin and claim page hosts \{#web-hosts\}
+
+The panel issues and renews the certificates of these hosts itself. There are two: one names the panel host and the claim page host, the other names the admin host alone, so that the panel's certificate does not publish the admin's name. Both need records at the registrar of your domain, in the parent zone, which no node serves. The panel card and the admin card of the Certificates page show each record with a Copy button and say whether the panel has seen it.
+
+Before you start, check that each of the three hosts has an A or AAAA record of its own and is not a CNAME to another name. No CAA record can stand beside a CNAME, and the panel does not follow one, so the CAA records of such a host are never marked as seen.
+
+### Do it in this order \{#web-order\}
+
+<Steps>
+
+1. Check that the server is on the release layout, which has the hourly timer that brings a new certificate to the web server: `systemctl list-timers ctrlz-cert-apply.timer` shows it. If it does not, the server is not on the release layout. A new server gets that layout from `ctrlz install`. For a server that was set up from the source tree, the command that converts it is not available yet. Add no CAA record until the server is on the release layout.
+2. Turn [automatic issuing](#automatic) on and let the panel issue the zone certificate. It shows that the account, the way out and the nodes work.
+3. Add the CAA records of all three hosts, on one day.
+4. Once a card marks the CAA records of a host as seen, add the CNAME record of that host.
+5. Turn both switches on.
+6. Check on the cards that all three hosts serve a certificate the panel issued. This takes up to about an hour.
+
+</Steps>
+
+<Warning>
+  On a server that has the older renewal script `ctrlz-acme-renew`, the first CAA record stops it for all three hosts. Its certificate stays valid to its end. Finish every step before that end, best before its renewal window opens. Going back to that script takes both parts below: the records, and then [the server](#web-back).
+</Warning>
+
+To go back to that script, or to stop using these records, take them away in the reverse order:
+
+<Steps>
+
+1. Turn both switches off.
+2. At your registrar, remove the three `_acme-challenge` CNAME records.
+3. Wait until the time to live (TTL) of those records has passed and the panel has looked again. No card may show a CNAME record as seen or as pointing elsewhere: another target is as dangerous as the right one. The panel looks about once an hour.
+4. Only then remove the CAA records.
+
+</Steps>
+
+While a CNAME record stands without the CAA records, whoever holds one of your nodes can get a certificate of that host, the admin host included, from any authority.
+
+### Back to the older script \{#web-back\}
+
+Removing the records does not bring `ctrlz-acme-renew` back by itself. As long as a certificate the panel issued is valid, the server keeps serving it, and the hourly run turns the script's timer off again. An issued certificate cannot be retired. To go back before it ends, after the four steps above, on the server:
+
+<Steps>
+
+1. Turn the hourly run off: `systemctl disable --now ctrlz-cert-apply.timer`.
+2. Run the script once as a first installation, with `CTRLZ_ACME_FIRST=1`. The command is in `deploy/host/README.md` under "Install"; if the script was removed, install it from there first.
+3. Turn its timer on: `systemctl enable --now ctrlz-acme-renew.timer`.
+
+</Steps>
+
+- An upgrade (`ctrlz upgrade`) turns the hourly run on again, and `domain-apply.sh` run by hand serves the certificate of the panel again. After either, do the three steps again.
+- While the hourly run is off, no upload and no choice for these three hosts is applied by itself, and the Certificates page still names the certificate of the panel as the one served.
+- Once every certificate the panel issued for these hosts has ended, turn the hourly run on again: `systemctl enable --now ctrlz-cert-apply.timer`.
+
+### The records \{#web-records\}
+
+For a panel at `panel.example.com` and the zone `dns.example.com` the records of one host look like this:
+
+```
+panel.example.com                   CAA    0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=<address of your account>"
+panel.example.com                   CAA    0 issuewild ";"
+_acme-challenge.panel.example.com   CNAME  _acme-challenge.dns.example.com
+```
+
+- Copy the values from the cards: the address of the account is your own. The claim page host and the admin host get the same two CAA records, and each host has its own CNAME record.
+- Add these two CAA records and no other CAA record for the host. They bind the host to the account of this panel.
+- Add no CNAME record before the CAA records of the host are seen. Until they stand, whoever holds one of your nodes could get a certificate of that host.
+- To change a CAA record, for example to the address of a new account, edit it in place. Never delete the CAA records while the CNAME record of the host stands.
+- Some registrars want the name without the domain at its end.
+- The panel looks every five minutes until it has seen the records, then every hour. A switch can be turned on only when the CAA records of every host of its certificate were seen in the last 24 hours.
+- While a CNAME record is missing the order waits, and the card says so. The authority is not asked meanwhile.
+- Keep the records: every renewal uses them. After a change of the DNS zone, point the three CNAME records at the new zone.
+- Only Let's Encrypt works for these hosts.
+- With one switch on and the other off, nothing renews the certificate of the other one.
+
+### Upload by hand, and your choice \{#web-upload\}
+
+You can upload a certificate at any time. The form says which certificate is served now and why.
+
+- With "Serve this certificate" on, which is the default, the upload is your choice: it is served, and a renewal never replaces it. "Serve this one" on a card makes an earlier upload your choice.
+- "Back to automatic" clears the choice, and the certificate that ends last is served. If that is still your upload, retire it.
+- From 72 hours before the chosen certificate ends, a certificate that ends later takes over.
+- An upload that is not your choice is served only while it is the one that ends last.
+- A panel certificate that does not name the claim page host leaves that host on another certificate. The panel says so after the upload.
+
+### How it reaches the web server \{#web-apply\}
+
+A card says for each host what it serves now and why: a certificate the panel issued, your choice, an upload that ends last, or none of the page's certificates. "Waiting to be applied" shows what comes next. The server installs it with the hourly timer `ctrlz-cert-apply`, and the web server restarts for a few seconds when a certificate changes. To apply it at once, run this on the server:
+
+```
+sudo sh /opt/ctrlz/current/scripts/domain-apply.sh --certs-only
+```
+
+Once all three hosts have a certificate the panel manages, the timer of the older renewal script is turned off. The script and its files stay on the server.
+
+## The private CAs \{#private-ca\}
+
+The node CA, the zone CA and the block page root and intermediate are listed on the [Domain page](/domain). They cannot be changed there or on the Certificates page.
+
+## ACME accounts \{#acme\}
+
+The accounts that the panel holds at an authority are listed at the server console. The list shows no key and no EAB secret. The tool `ctrlz-admin` is in the admin container, and this host script runs it there:
+
+```
+sudo sh /opt/ctrlz/current/scripts/host-compose.sh admin acme [--json]
+```
+
+An EAB key id shows only as `has_eab`.
+
+## After an upload \{#after-upload\}
+
+A certificate of the zone reaches the name-server nodes by itself. A certificate of the panel, admin or claim page host reaches the web server [with the apply step](#web-apply).
