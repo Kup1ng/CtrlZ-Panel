@@ -167,6 +167,9 @@ func newUpKitNV(t *testing.T, minVersion, curNV uint64) *upKit {
 		BackupReady: func(context.Context) error { return k.backupErr }, FreeGiB: func(string) (int64, error) { return k.free, nil },
 		ApplyHost: func(context.Context, ApplyHostInput) error { k.tick("applyhost@" + k.link()); return nil },
 		Run:       &upRun{k: k},
+		// One boot for every kit, the one withUnitKit starts with. Nil asks the kernel: Linux answers with an id and Windows with none, so
+		// a run opened here and then taken up by a unit kit read as taken up after a restart on Linux alone.
+		BootID: func() string { return "boot-1" },
 		PSQL: func(_ context.Context, q string) (string, error) {
 			if k.psqlErr != nil {
 				return "", k.psqlErr

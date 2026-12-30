@@ -3,6 +3,7 @@ package hostops
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,6 +96,28 @@ func TestAdoptWayBackUndoesTheRestartOfChrony(t *testing.T) {
 	}
 	if _, err := os.Lstat(mark); err == nil {
 		t.Error("the mark stayed")
+	}
+}
+
+// The mark is let through as an empty plain file and nothing else: a link in its place could name any file of the host, an empty one too.
+// Mutation: VerifyKept asks os.Stat, which follows the link, so a link to an empty file passes for the mark.
+func TestKeptReleaseRefusesALinkAsTheChronyMark(t *testing.T) {
+	tk := newTreeKit(t)
+	k := tk.stage(t, "26.11.0", time.Hour, 1, 0)
+	mark := ntsMark(k.Dir)
+	if err := os.MkdirAll(filepath.Dir(mark), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"empty": "", "full": "x"} {
+		target := filepath.Join(t.TempDir(), name)
+		writeAt(t, target, content)
+		_ = os.Remove(mark)
+		if err := os.Symlink(target, mark); err != nil {
+			t.Skipf("no symbolic link can be made here: %v", err)
+		}
+		if err := tk.tree.VerifyKept(k); !errors.Is(err, ErrReleaseNotKept) || !strings.Contains(err.Error(), ntsMarkInRelease+" is not a plain file") {
+			t.Errorf("a link to the %s file at the mark: %v", name, err)
+		}
 	}
 }
 

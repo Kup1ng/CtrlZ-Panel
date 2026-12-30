@@ -7,18 +7,20 @@ import (
 
 // ---- the scenario `upgrade` (11.6.1) -----------------------------------------------------------------------------------
 
-// upgradeBudget: the install of `base`, the lab's authority, then one panel upgrade and two cut runs, about two hours in all.
+// upgradeBudget: the install of `base`, the lab's authority, then one panel upgrade, two cut runs and an upgrade while the
+// outside is cut, about two hours in all.
 const upgradeBudget = 180 * time.Minute
 
 func init() {
 	registerScenario(scenario{
 		Word: "upgrade",
 		Steps: []string{"boot", "canary-start", "install-panel", "install-nodes", "authority", "nodes-ready", "panel-upgrade",
-			"upgrade-cut", "alerts", "canary-end"},
+			"upgrade-cut", "upgrade-isolated", "alerts", "canary-end"},
 		Budget: upgradeBudget,
 		Nodes:  []string{roleNode1, roleNode2},
 		Files: []requiredFile{{Path: fileUpReleases}, {Path: fileUpPanel}, {Path: fileUpProbes}, {Path: fileUpCut},
-			{Path: fileUpCutProbes}, {Path: fileAlerts}, {Path: fileUpPairMoves}},
+			{Path: fileUpCutProbes}, {Path: fileUpIso}, {Path: fileUpIsoProbes}, {Path: fileUpIsoMoves}, {Path: fileAlerts},
+			{Path: fileUpPairMoves}},
 		Judge: judgeUpgrade,
 	})
 }
@@ -31,6 +33,7 @@ func judgeUpgrade(l *labRun) []string {
 	releases := d.rows(fileUpReleases)
 	out := judgePanelUpgrade(releases, d.rows(fileUpPanel), d.rows(fileUpProbes))
 	out = append(out, judgeUpgradeCut(releases, d.rows(fileUpCut), d.rows(fileUpCutProbes))...)
+	out = append(out, judgeUpgradeIsolated(releases, d.rows(fileUpIso), d.rows(fileUpIsoProbes), d.rows(fileUpIsoMoves))...)
 	out = append(out, judgeUpgradeAlerts(d.rows(fileAlerts), 2)...)
 	return append(out, judgePairMoves(d.rows(fileUpPairMoves))...)
 }
@@ -245,6 +248,104 @@ func judgeUpgradeCut(releases, rows, probes [][]string) []string {
 			p.add("upgrade-cut", "a probe row has %d fields, want 3", len(r))
 		} else if r[1] != "NOERROR" && r[2] != "NOERROR" {
 			p.add("upgrade-cut", "no node answered at %s (%s, %s)", r[0], r[1], r[2])
+		}
+	}
+	return p
+}
+
+// judgeUpgradeIsolated reads upgrade/releases.tsv, upgrade/isolated.tsv rows (case, exit code, release in use, bundle of node1,
+// bundle of node2, panel healthy, isolated node1, isolated node2, then how often the run said that every node is isolated, that a
+// node is not back on the hub, and that the release in use is not what was signed; "-" where no run was typed),
+// upgrade/isolated-probes.tsv (as probes.tsv) and upgrade/isolated-moves.tsv (as pair-moves.tsv, with "-" for one still open).
+// The cases: `before`, both nodes on the older bundle and resolving; `go` and `rollback`, the upgrade and the way back with the
+// lab's authority stopped (p7-admin-ops 10.12); `open`, the authority back. Both nodes have to be isolated after the two runs:
+// an authority that was never stopped would pass every other line.
+func judgeUpgradeIsolated(releases, rows, probes, moves [][]string) []string {
+	var p problems
+	want := map[string]string{}
+	for _, r := range releases {
+		if len(r) == 2 {
+			want[r[0]] = r[1]
+		}
+	}
+	v1, v2, nv := want["release"], want["next"], want["node"]
+	got := map[string][]string{}
+	for _, r := range rows {
+		if len(r) != 11 {
+			p.add("upgrade-isolated", "a row has %d fields, want 11", len(r))
+			continue
+		}
+		got[r[0]] = r
+	}
+	for _, c := range []struct {
+		name, code, release string
+		newBundle           bool
+		isolated            string
+	}{
+		{"before", "-", v1, false, "false"},
+		{"go", "0", v2, true, "true"},
+		{"rollback", "0", v1, true, "true"},
+		{"open", "-", v1, true, "false"},
+	} {
+		r := got[c.name]
+		if r == nil {
+			p.add("upgrade-isolated", "the case %s was not run", c.name)
+			continue
+		}
+		if r[1] != c.code {
+			p.add("upgrade-isolated", "%s: the exit code is %s, want %s", c.name, r[1], c.code)
+		}
+		if c.release == "" || r[2] != c.release {
+			p.add("upgrade-isolated", "%s: the release is %s, want %s", c.name, r[2], c.release)
+		}
+		for i, node := range []string{"node1", "node2"} {
+			bundle, isolated := r[3+i], r[6+i]
+			switch {
+			case c.newBundle && bundle != nv:
+				p.add("upgrade-isolated", "%s: the bundle of %s is %s, want %s", c.name, node, bundle, nv)
+			case !c.newBundle && (bundle == nv || bundle == "none"):
+				p.add("upgrade-isolated", "%s: the bundle of %s is %s, so the upgrade that follows raises nothing", c.name, node, bundle)
+			}
+			if isolated != c.isolated {
+				p.add("upgrade-isolated", "%s: %s says isolated %s, want %s", c.name, node, isolated, c.isolated)
+			}
+		}
+		if r[5] != "1" {
+			p.add("upgrade-isolated", "%s: the panel does not answer", c.name)
+		}
+		if c.code == "-" {
+			continue
+		}
+		if c.name == "go" && (r[8] == "0" || r[8] == "-") {
+			p.add("upgrade-isolated", "go: the tool did not say that no node resolves")
+		}
+		if r[9] != "0" {
+			p.add("upgrade-isolated", "%s: the tool called a node not back on the hub %s time(s)", c.name, r[9])
+		}
+		if r[10] != "0" {
+			p.add("upgrade-isolated", "%s: the tool said the files of the release in use are not the signed ones", c.name)
+		}
+	}
+	if len(probes) < 20 {
+		p.add("upgrade-isolated", "only %d probes during the step, want 20", len(probes))
+	}
+	for _, r := range probes {
+		if len(r) != 3 {
+			p.add("upgrade-isolated", "a probe row has %d fields, want 3", len(r))
+		} else if r[1] != "NOERROR" && r[2] != "NOERROR" {
+			p.add("upgrade-isolated", "no node answered at %s (%s, %s)", r[0], r[1], r[2])
+		}
+	}
+	// The two nodes do not lose the outside in the same second, so the one that lost it first may give its names to the other
+	// (SC 8a.6 F2) and take them back. A node seen dead is another matter: the upgrade restarts one node at a time.
+	for _, r := range moves {
+		switch {
+		case len(r) != 4:
+			p.add("upgrade-isolated", "a row of isolated-moves.tsv has %d fields, want 4", len(r))
+		case r[0] != "failover_withdrawal_resolve" && r[0] != "failover_failback":
+			p.add("upgrade-isolated", "the pair moved for another reason than the cut: %s of node %s, opened %s", r[0], r[1], r[2])
+		case r[3] == "-":
+			p.add("upgrade-isolated", "a move of the cut is still open: %s of node %s, opened %s", r[0], r[1], r[2])
 		}
 	}
 	return p

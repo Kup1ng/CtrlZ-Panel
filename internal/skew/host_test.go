@@ -270,7 +270,7 @@ func TestHostToolReadsWhatThePreviousReleaseWrites(t *testing.T) {
 	}
 	admin := hostops.ComposeNodeAdmin{Compose: previousAdmin{answers: map[string][]byte{"nodes": nodes, "node-target": answer}}}
 	ns, err := admin.Nodes(context.Background())
-	if err != nil || len(ns) != 1 || ns[0].AppliedSeq != 7 || ns[0].RunningVersion == nil {
+	if err != nil || len(ns) != 1 || ns[0].AppliedSeq != 7 || ns[0].RunningVersion == nil || ns[0].Resolves != nil {
 		t.Errorf("the listing of release N-1 is not read: %v", err)
 	}
 	if word, err := admin.SetTarget(context.Background(), "node", 7); err != nil || word != "sample" {

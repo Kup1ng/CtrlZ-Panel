@@ -216,20 +216,21 @@ func (t ReleaseTree) VerifyKept(k KeptRelease) error {
 		if err != nil {
 			return err
 		}
-		if !t.trusted(fi) {
-			return fmt.Errorf("%s is not root's or is writable by others", d.Name())
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a plain file", d.Name())
-		}
+		// Every refusal names the file by its path in the release: the operator has to find it, and several directories hold a file of one name.
 		rel, err := filepath.Rel(k.Dir, p)
 		if err != nil {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if !t.trusted(fi) {
+			return fmt.Errorf("%s is not root's or is writable by others", rel)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a plain file", rel)
+		}
 		if rel == manifest.ArchiveManifestName {
 			return nil
 		}

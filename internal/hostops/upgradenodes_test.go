@@ -366,7 +366,7 @@ func TestNodePreflightReadsSpanTheLag(t *testing.T) {
 		return 7, 10
 	}
 	start := f.now
-	if err := NodePreflight(context.Background(), f, nil, f.clock()); err != nil {
+	if err := NodePreflight(context.Background(), f, nil, f.clock(), say); err != nil {
 		t.Fatal(err)
 	}
 	if d := f.now.Sub(start); d != 15*time.Second {
@@ -377,7 +377,7 @@ func TestNodePreflightReadsSpanTheLag(t *testing.T) {
 	f2.add(1, "", 7)
 	f2.headPerRead = func(int) (int64, int64) { return 7, 10 }
 	start2 := f2.now
-	err := NodePreflight(context.Background(), f2, nil, f2.clock())
+	err := NodePreflight(context.Background(), f2, nil, f2.clock(), say)
 	var stop *NodeStop
 	if !errors.As(err, &stop) || stop.Word != "node_not_ready" || stop.Node != "node-a" {
 		t.Fatalf("got %v", err)
@@ -390,20 +390,22 @@ func TestNodePreflightReadsSpanTheLag(t *testing.T) {
 	n := f3.add(1, "", 7)
 	age := int64(HeartbeatFresh)
 	n.HeartbeatAgeS = &age
-	if err := NodePreflight(context.Background(), f3, nil, f3.clock()); !errors.As(err, &stop) {
+	if err := NodePreflight(context.Background(), f3, nil, f3.clock(), say); !errors.As(err, &stop) {
 		t.Errorf("a stale heartbeat: %v", err)
 	}
-	if err := NodePreflight(context.Background(), f3, map[string]bool{n.ID: true}, f3.clock()); err != nil {
+	if err := NodePreflight(context.Background(), f3, map[string]bool{n.ID: true}, f3.clock(), say); err != nil {
 		t.Errorf("a skipped node: %v", err)
 	}
 	n.HeartbeatAgeS = nil
-	if err := NodePreflight(context.Background(), f3, nil, f3.clock()); !errors.As(err, &stop) {
+	if err := NodePreflight(context.Background(), f3, nil, f3.clock(), say); !errors.As(err, &stop) {
 		t.Errorf("a node that never spoke: %v", err)
 	}
+	// An isolated node is refused while another one resolves; with none that does, it is a cut (upgradecut_test.go).
 	n.Isolated = true
 	age2 := int64(1)
 	n.HeartbeatAgeS = &age2
-	if err := NodePreflight(context.Background(), f3, nil, f3.clock()); !errors.As(err, &stop) {
+	f3.add(2, "", 7)
+	if err := NodePreflight(context.Background(), f3, nil, f3.clock(), say); !errors.As(err, &stop) {
 		t.Errorf("an isolated node: %v", err)
 	}
 }
@@ -559,7 +561,7 @@ func TestNodeHealthWhileTheConfigKeepsChanging(t *testing.T) {
 		if err != nil || first[0].AppliedSeq >= first[0].Head {
 			t.Fatalf("every %v: the model shows a node at the head (%d of %d, %v), so it proves nothing", every, first[0].AppliedSeq, first[0].Head, err)
 		}
-		if err := NodePreflight(context.Background(), f, nil, f.clock()); err != nil {
+		if err := NodePreflight(context.Background(), f, nil, f.clock(), say); err != nil {
 			t.Fatalf("every %v: the preflight refused healthy nodes: %v", every, err)
 		}
 		if err := NodePhase(context.Background(), f, 8, nil, f.clock(), say); err != nil {
@@ -649,7 +651,7 @@ func TestNodePreflightRefusesAStuckNodeWhileTheConfigChanges(t *testing.T) {
 	f.add(1, "", 7)
 	bad := f.add(2, "", 7)
 	bad.stuckAt = f.now.Add(-10 * time.Minute)
-	err := NodePreflight(context.Background(), f, nil, f.clock())
+	err := NodePreflight(context.Background(), f, nil, f.clock(), say)
 	var stop *NodeStop
 	if !errors.As(err, &stop) || stop.Node != "node-b" || stop.Word != "node_not_ready" {
 		t.Fatalf("got %v, want node-b not ready", err)
@@ -704,7 +706,7 @@ func TestNodeAheadOfTheLogIsNotCaughtUp(t *testing.T) {
 	f := newFleet()
 	n := f.add(1, "", 7)
 	f.headPerRead = func(int) (int64, int64) { return 15, 10 }
-	err := NodePreflight(context.Background(), f, nil, f.clock())
+	err := NodePreflight(context.Background(), f, nil, f.clock(), say)
 	var stop *NodeStop
 	if !errors.As(err, &stop) || stop.Word != "node_not_ready" {
 		t.Errorf("a node ahead of the log: %v", err)
@@ -732,7 +734,7 @@ func TestNodeHeldByACatalogEntryIsStillHealthy(t *testing.T) {
 		return f, n
 	}
 	f, _ := held()
-	if err := NodePreflight(context.Background(), f, nil, f.clock()); err != nil {
+	if err := NodePreflight(context.Background(), f, nil, f.clock(), say); err != nil {
 		t.Errorf("the preflight refused a node the rollout held: %v", err)
 	}
 	f, n := held()

@@ -416,6 +416,7 @@ var syscallMembers = map[string][]string{
 var runtimeMembers = map[string][]string{
 	"internal/logattr":         {"Callers", "CallersFrames"}, // logattr.Stack reads the function names, files and lines of the call stack, never a value a frame holds
 	"internal/auth/pwstrength": {"GOMAXPROCS"},               // reads the number of CPUs to size the check pool
+	"internal/auth/password":   {"GC"},                       // the gate takes the block of a hash off the heap before it gives the slot on, which is what keeps the admin container inside its memory limit (spec P1 4.1)
 
 	"internal/hostops":   {"NumCPU"}, // the CPU floor of the install (p6-ops 9.3 step 1)
 	"internal/hostcheck": {"GOARCH"}, // the architecture the host tool was built for, which the install refuses unless it is amd64 (p6-ops 9.3 step 1)

@@ -32,6 +32,7 @@ type nodeJSON struct {
 	} `json:"node_upgrade"`
 	HeartbeatAgeS  *int64 `json:"heartbeat_age_s"`
 	Isolated       bool   `json:"isolated"`
+	Resolves       *bool  `json:"resolves"`
 	AppliedSeq     int64  `json:"applied_seq"`
 	Head           int64  `json:"head"`
 	OpenQuarantine int    `json:"open_quarantine"`
@@ -74,6 +75,8 @@ func TestNodesPrintsOneObjectPerNodeWithWhatItReported(t *testing.T) {
 		`{"kind":"node","version":8,"state":"ready","code":"","installed_version":7}],`+
 		`"node_upgrade":{"target":8,"state":"rolled_back","error":"dns_down"}}`)
 	r.addNode(2, "active", `{}`)
+	// One path of two is up; node 1 says nothing of any path.
+	r.addNode(3, "active", `{"upstreams":[{"id":"aa","healthy":false,"latency_ms":0},{"id":"bb","healthy":true,"latency_ms":3}]}`)
 	r.env.Exec(r.t, `UPDATE ctrlz.nodes SET target_version = 8, target_set_at = now(), last_heartbeat_at = now() - interval '12 seconds',
 	  applied_seq = 4, dns_withdrawn = true, dns_hold = true WHERE id = $1`, a)
 	r.env.Exec(r.t, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1, 4, 'x', 'y'), ($1, 5, 'x', 'z')`, a)
@@ -85,8 +88,14 @@ func TestNodesPrintsOneObjectPerNodeWithWhatItReported(t *testing.T) {
 	if err := json.Unmarshal(r.out.Bytes(), &rows); err != nil {
 		t.Fatalf("not JSON: %v: %s", err, r.out.String())
 	}
-	if len(rows) != 2 || rows[0].ID != a.String() || rows[0].Slot != 1 || rows[1].Slot != 2 {
+	if len(rows) != 3 || rows[0].ID != a.String() || rows[0].Slot != 1 || rows[1].Slot != 2 {
 		t.Fatalf("rows in slot order: %+v", rows)
+	}
+	// Mutations: `resolves` from `isolated` alone, true for a node that lists no path, or true only when every path is up.
+	for i, want := range []bool{false, false, true} {
+		if got := rows[i].Resolves; got == nil || *got != want {
+			t.Errorf("node %d resolves: %v, want %v", i+1, got, want)
+		}
 	}
 	n := rows[0]
 	if n.RunningVersion == nil || *n.RunningVersion != 7 || n.NodeVersion != "v7" || n.TargetVersion == nil || *n.TargetVersion != 8 || n.TargetSetAt == nil {

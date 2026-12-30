@@ -44,13 +44,16 @@ type nodeState struct {
 	// HeartbeatAgeS is null for a node that never spoke. It is the age of nodes.last_heartbeat_at, which the hub writes at most every BeatEvery
 	// (30 s) while the node speaks every 5 s: a healthy node reads between 0 and about 40 s, so a judge's freshness limit must be above that
 	// (HeartbeatFreshS), and the same lag holds for AppliedSeq, which is written in the same statement.
-	HeartbeatAgeS  *int64 `json:"heartbeat_age_s"`
-	Isolated       bool   `json:"isolated"`
-	AppliedSeq     int64  `json:"applied_seq"`
-	Head           int64  `json:"head"`
-	OpenQuarantine int    `json:"open_quarantine"`
-	DNSWithdrawn   bool   `json:"dns_withdrawn"`
-	DNSHold        bool   `json:"dns_hold"`
+	HeartbeatAgeS *int64 `json:"heartbeat_age_s"`
+	Isolated      bool   `json:"isolated"`
+	// Resolves says the last stored Heartbeat listed a resolve path that is healthy. `isolated` false alone does not say it: the node's agent
+	// sends false with no path at all while its dns says nothing, or what dns said was refused (p7-admin-ops 10.12.1).
+	Resolves       bool  `json:"resolves"`
+	AppliedSeq     int64 `json:"applied_seq"`
+	Head           int64 `json:"head"`
+	OpenQuarantine int   `json:"open_quarantine"`
+	DNSWithdrawn   bool  `json:"dns_withdrawn"`
+	DNSHold        bool  `json:"dns_hold"`
 	// GlobalRole is primary or fallback for a node of the global pair, null for any other (p7-admin-ops 10.9 item 4: the order of a rolling upgrade).
 	GlobalRole *string `json:"global_role"`
 }
@@ -66,7 +69,10 @@ type nodeUpgradeState struct {
 type infoOf struct {
 	NodeVersion string `json:"node_version"`
 	Isolated    bool   `json:"isolated"`
-	Bundles     []struct {
+	Upstreams   []struct {
+		Healthy bool `json:"healthy"`
+	} `json:"upstreams"`
+	Bundles []struct {
 		Kind             string `json:"kind"`
 		InstalledVersion uint64 `json:"installed_version"`
 	} `json:"bundles"`
@@ -85,6 +91,9 @@ func nodeStateOf(r store.NodeUpgradeRow, now time.Time) nodeState {
 		TargetVersion: r.TargetVersion, TargetSetAt: r.TargetSetAt, NodeUpgrade: info.NodeUpgrade,
 		Isolated: info.Isolated, AppliedSeq: r.AppliedSeq, Head: r.Head, OpenQuarantine: r.OpenQuarantine,
 		DNSWithdrawn: r.DNSWithdrawn, DNSHold: r.DNSHold,
+	}
+	for _, u := range info.Upstreams {
+		s.Resolves = s.Resolves || u.Healthy
 	}
 	if r.GlobalRole != "" {
 		role := r.GlobalRole

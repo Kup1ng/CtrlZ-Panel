@@ -542,8 +542,8 @@ func TestUpgradeTypedAgainOverACutRun(t *testing.T) {
 	}
 }
 
-// `ctrlz rollback` runs in the unit too, and ends by itself after a cut at each call. Without a unit it runs in the terminal with a
-// warning: it is the command of a sick host.
+// `ctrlz rollback` runs in the unit too, and ends by itself after a cut at each call, a kill and a power cut. Without a unit it runs in
+// the terminal with a warning: it is the command of a sick host.
 // Mutations: a job that takes a rollback for a run it did not write, or a refusal of the rollback when the unit does not start.
 func TestRollbackInTheUnit(t *testing.T) {
 	upgraded := func() *jobKit {
@@ -565,15 +565,18 @@ func TestRollbackInTheUnit(t *testing.T) {
 	before := probe.ticks
 	probe.playSystemd()
 	total := probe.ticks - before
-	for kill := 0; kill <= total; kill++ {
-		j := upgraded()
-		handOver(j)
-		if kill > 0 {
-			j.killAt = j.ticks + kill
-		}
-		n := j.playSystemd()
-		if st := j.state0(); !st.Ended || st.State != "ok" || st.Kind != string(opsrec.KindRollback) || j.link() != "26.11.0" || j.unit.enabled || n > 2 {
-			t.Errorf("cut %d: %d tries, %+v\n%s", kill, n, st, j.out)
+	for _, power := range []bool{false, true} {
+		for kill := 0; kill <= total; kill++ {
+			j := upgraded()
+			j.powerCut = power
+			handOver(j)
+			if kill > 0 {
+				j.killAt = j.ticks + kill
+			}
+			n := j.playSystemd()
+			if st := j.state0(); !st.Ended || st.State != "ok" || st.Kind != string(opsrec.KindRollback) || j.link() != "26.11.0" || j.unit.enabled || n > 2 {
+				t.Errorf("cut %d, power cut %v: %d tries, %+v\n%s", kill, power, n, st, j.out)
+			}
 		}
 	}
 	j := upgraded()

@@ -18,6 +18,18 @@ fault_name() { echo "$(fault_label "$1").$FAULT_SUFFIX"; }
 # The nodes resolve recursively and the lab has no internet, so the client machine holds the addresses of the root servers of
 # the node's own hints and answers as the root. The nodes reach them by routes that survive a reboot, and take a trust anchor
 # for one lab name only: the lab's root is not signed, and the node's own anchor would refuse every answer of it.
+# authority_start: the lab's authority on the client, a process of its own. step_fault_authority puts the program, the root hints
+# and the addresses it binds there, and they stay, so an authority that was stopped is started again with this alone.
+authority_start() {
+  vms client "$RD" "$FAULT_SUFFIX" "$FAULT_ANSWER" <<'EOF'
+set -e
+cd "$1"
+setsid nohup ./faulttool authority --suffix "$2" --answer "$3" <root.hints >>authority.log 2>&1 &
+sleep 2
+pgrep -f '[f]aulttool authority' >/dev/null
+EOF
+}
+
 step_fault_authority() {
   local r addrs first got i
   put_client_tools
@@ -38,13 +50,7 @@ done
 # The sources of the claims of the two Endpoints, and one that no Endpoint claims, for the free path.
 for a in 31 32 40; do ip addr replace "11.77.0.$a/32" dev eth0; done
 EOF
-  vms client "$RD" "$FAULT_SUFFIX" "$FAULT_ANSWER" <<'EOF'
-set -e
-cd "$1"
-setsid nohup ./faulttool authority --suffix "$2" --answer "$3" <root.hints >authority.log 2>&1 &
-sleep 2
-pgrep -f '[f]aulttool authority' >/dev/null
-EOF
+  authority_start
   for first in $addrs; do [[ $first == *:* ]] || break; done
   got=$(vm client "python3 $RD/client-tools.py query plain $first www.$FAULT_SUFFIX" | cut -f2) || got=
   [ "$got" = "$FAULT_ANSWER" ] || { log "the lab's authority does not answer"; return 1; }

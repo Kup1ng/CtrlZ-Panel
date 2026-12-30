@@ -33,7 +33,7 @@ func writeUpgradeLab(t *testing.T) string {
 		"fail\t6\t0.1.1\t202612171201\t202612171202\t1\n"+
 		"go\t0\t0.1.2\t202612171202\t202612171202\t1\n"+
 		"rollback\t0\t0.1.1\t202612171202\t202612171202\t1\n")
-	var up, cut strings.Builder
+	var up, cut, iso strings.Builder
 	for i := 0; i < 40; i++ {
 		second := "NOERROR"
 		if i == 7 {
@@ -41,6 +41,7 @@ func writeUpgradeLab(t *testing.T) string {
 		}
 		fmt.Fprintf(&up, "%d\tNOERROR\t%s\n", start("panel-upgrade")+int64(i)*2, second)
 		fmt.Fprintf(&cut, "%d\tNOERROR\tNOERROR\n", start("upgrade-cut")+int64(i)*2)
+		fmt.Fprintf(&iso, "%d\tNOERROR\tNOERROR\n", start("upgrade-isolated")+int64(i)*2)
 	}
 	put(fileUpProbes, up.String())
 	put(fileUpCut, "kill\t0\t0.1.2\t2\tdisabled\t1\n"+
@@ -48,6 +49,15 @@ func writeUpgradeLab(t *testing.T) string {
 		"power\t0\t0.1.2\t2\tdisabled\t1\n"+
 		"power-back\t0\t0.1.1\t-\tdisabled\t1\n")
 	put(fileUpCutProbes, cut.String())
+	put(fileUpIso, "before\t-\t0.1.1\t202612171201\t202612171201\t1\tfalse\tfalse\t-\t-\t-\n"+
+		"go\t0\t0.1.2\t202612171202\t202612171202\t1\ttrue\ttrue\t1\t0\t0\n"+
+		"rollback\t0\t0.1.1\t202612171202\t202612171202\t1\ttrue\ttrue\t0\t0\t0\n"+
+		"open\t-\t0.1.1\t202612171202\t202612171202\t1\tfalse\tfalse\t-\t-\t-\n")
+	put(fileUpIsoProbes, iso.String())
+	// The node that lost the authority first gave its names away for a moment.
+	put(fileUpIsoMoves, "# kind\tnode\topened\tclosed\n"+
+		"failover_withdrawal_resolve\tn2\t2026-12-25T01:00:00Z\t2026-12-25T01:30:00Z\n"+
+		"failover_failback\tn2\t2026-12-25T01:30:00Z\t2026-12-25T01:30:00Z\n")
 	put(fileAlerts, "backup_no_offsite\t1\ncatalog_filter_unavailable\t1\nroot_zone_refused\t2\nupdate_stale\t1\nzone_ca_reissued\t1\n")
 	put(fileUpPairMoves, "# kind\tnode\topened\tclosed\n") // a run in which nothing moved
 	return dir
@@ -102,6 +112,23 @@ func TestJudgeUpgradeRefusesEachBreak(t *testing.T) {
 		{"the way back after a cut run was closed", mutation{fileUpCut, "power-back\t0\t", "power-back\t8\t"}, "power-back: the exit code is 8"},
 		{"the power was never cut", mutation{fileUpCut, "power\t0\t0.1.2\t2\tdisabled\t1\n", ""}, "the case power was not run"},
 		{"the pair was silent while the panel was off", mutation{fileUpCutProbes, "\tNOERROR\tNOERROR\n", "\tFAIL\tFAIL\n"}, "no node answered"},
+
+		{"the upgrade under the cut was refused", mutation{fileUpIso, "go\t0\t", "go\t9\t"}, "go: the exit code is 9"},
+		{"the upgrade under the cut stopped at a node", mutation{fileUpIso, "go\t0\t0.1.2", "go\t6\t0.1.1"}, "go: the release is 0.1.1"},
+		{"the way back under the cut was closed", mutation{fileUpIso, "rollback\t0\t", "rollback\t8\t"}, "rollback: the exit code is 8"},
+		{"a node was never taken back, so none was raised", mutation{fileUpIso, "before\t-\t0.1.1\t202612171201", "before\t-\t0.1.1\t202612171202"}, "before: the bundle of node1 is 202612171202, so the upgrade that follows raises nothing"},
+		{"a node was not raised under the cut", mutation{fileUpIso, "go\t0\t0.1.2\t202612171202\t202612171202", "go\t0\t0.1.2\t202612171202\t202612171201"}, "go: the bundle of node2 is 202612171201"},
+		{"the authority was never stopped", mutation{fileUpIso, "go\t0\t0.1.2\t202612171202\t202612171202\t1\ttrue", "go\t0\t0.1.2\t202612171202\t202612171202\t1\tfalse"}, "go: node1 says isolated false"},
+		{"the outside was back before the rollback", mutation{fileUpIso, "rollback\t0\t0.1.1\t202612171202\t202612171202\t1\ttrue\ttrue", "rollback\t0\t0.1.1\t202612171202\t202612171202\t1\ttrue\tfalse"}, "rollback: node2 says isolated false"},
+		{"the authority never answered again", mutation{fileUpIso, "open\t-\t0.1.1\t202612171202\t202612171202\t1\tfalse", "open\t-\t0.1.1\t202612171202\t202612171202\t1\ttrue"}, "open: node1 says isolated true"},
+		{"the tool said nothing of the cut", mutation{fileUpIso, "true\ttrue\t1\t0\t0\n", "true\ttrue\t0\t0\t0\n"}, "did not say that no node resolves"},
+		{"the tool called an isolated node gone", mutation{fileUpIso, "true\ttrue\t1\t0\t0\n", "true\ttrue\t1\t2\t0\n"}, "go: the tool called a node not back on the hub 2 time(s)"},
+		{"a healthy release failed its own check", mutation{fileUpIso, "true\ttrue\t1\t0\t0\n", "true\ttrue\t1\t0\t1\n"}, "go: the tool said the files of the release in use"},
+		{"the panel stayed down after the way back", mutation{fileUpIso, "rollback\t0\t0.1.1\t202612171202\t202612171202\t1", "rollback\t0\t0.1.1\t202612171202\t202612171202\t0"}, "rollback: the panel does not answer"},
+		{"the step ended before the way back", mutation{fileUpIso, "rollback\t0\t0.1.1\t202612171202\t202612171202\t1\ttrue\ttrue\t0\t0\t0\n", ""}, "the case rollback was not run"},
+		{"the pair was silent under the cut", mutation{fileUpIsoProbes, "\tNOERROR\tNOERROR\n", "\tFAIL\tFAIL\n"}, "no node answered"},
+		{"a node was seen dead under the cut", mutation{fileUpIsoMoves, "failover_withdrawal_resolve\tn2", "failover_withdrawal\tn2"}, "for another reason than the cut: failover_withdrawal"},
+		{"a name did not come back after the cut", mutation{fileUpIsoMoves, "2026-12-25T01:30:00Z\n", "-\n"}, "a move of the cut is still open"},
 
 		{"one node took a root zone it cannot check", mutation{fileAlerts, "root_zone_refused\t2", "root_zone_refused\t1"}, "1 alert(s) of the kind root_zone_refused"},
 		{"a third root zone refusal", mutation{fileAlerts, "root_zone_refused\t2", "root_zone_refused\t3"}, "3 alert(s) of the kind root_zone_refused"},
@@ -282,5 +309,146 @@ record_pair_moves
 	got := strings.ReplaceAll(mustRead(t, filepath.Join(outDir, filepath.FromSlash(fileUpPairMoves))), "\r\n", "\n")
 	if want := "# kind\tnode\topened\tclosed\nfailover_failback\tn1\tt1\tt3\nfailover_withdrawal_resolve\tn1\tt1\tt4\n"; got != want {
 		t.Errorf("pair-moves.tsv is %q, want %q", got, want)
+	}
+}
+
+// isolatedStubs stands in for the four machines of the step upgrade-isolated. The cut is a file that the authority's stop makes and
+// its start removes, and a node says it is isolated while the file is there. The script for a node runs for real, with the two
+// paths it uses moved, so what it takes out of node.failed is what bash takes out.
+const isolatedStubs = `
+declare -A DNS_IP=([node1]=192.0.2.11 [node2]=192.0.2.12)
+log() { echo "$*" >&2; }
+sleep() { :; }
+now() { echo . >>"$WORK/clock"; echo $(( $(grep -c . "$WORK/clock") * 10 )); }
+for n in node1 node2; do
+  mkdir -p "$WORK/$n"; echo 2 >"$WORK/$n/node.running"; printf '2\n7\n' >"$WORK/$n/node.failed"
+done
+echo v1 >"$WORK/release"
+: >"$WORK/pair-before"; mkdir -p "$OUT/upgrade"
+vms() {
+  local role=$1 script; shift
+  script=$(cat)
+  case "$role:$script" in
+    client:*pkill*) echo stop >>"$OUT/calls"; [ "$NEVER" = 1 ] || : >"$WORK/cut" ;;
+    node?:*"ctrlz-node rollback"*)
+      echo "back $role" >>"$OUT/calls"; echo 1 >"$WORK/$role/node.running"
+      printf '%s\n' "$script" | sed "s#/usr/local/bin/ctrlz-node rollback#:#; s#/etc/ctrlz/versions#$WORK/$role#" | bash -s -- "$@" ;;
+    node?:*node.running*) cat "$WORK/$role/node.running" ;;
+    panel:*node-target*) echo "clear $*" >>"$OUT/calls" ;;
+    panel:*"backup run wal"*) echo "backup run wal" >>"$OUT/calls" ;;
+    panel:*'typed_run /usr/local/sbin/ctrlz "$@"'*)
+      echo "ctrlz $*" >>"$OUT/calls"
+      case $1 in
+        upgrade)
+          echo "upgrade: every node that speaks is isolated, so none resolves names outside"
+          [ "$RC" = 0 ] || return "$RC"
+          echo v2 >"$WORK/release"; for n in node1 node2; do echo 2 >"$WORK/$n/node.running"; done ;;
+        rollback) echo v1 >"$WORK/release" ;;
+      esac ;;
+  esac
+}
+nodes_listing() {
+  local iso=false out="" n
+  [ ! -e "$WORK/cut" ] || iso=true
+  for n in 1 2; do
+    out+="${out:+,}$(printf '{"id":"id%s","status":"active","head":5,"applied_seq":5,"heartbeat_age_s":3,"dns_withdrawn":false,"isolated":%s,"running_version":%s}' \
+      "$n" "$iso" "$(cat "$WORK/node$n/node.running")")"
+  done
+  echo "[$out]"
+}
+authority_start() { echo start >>"$OUT/calls"; rm -f "$WORK/cut"; }
+upgrade_probes() { local i; for i in $(seq 20); do printf '%s\tNOERROR\tNOERROR\n' "$i"; done | out_append "$1"; }
+probe_one() { printf 'plain\tNOERROR\t198.51.100.1\n'; }
+pair_moves_into() {
+  printf 'a\tfailover_failback\tn1\tt1\tt1\n' >"$1"
+  [ "$1" = "$WORK/isolated-before" ] || printf 'b\tfailover_withdrawal_resolve\tn2\tt2\tt3\n' >>"$1"
+}
+admin_relogin() { :; }; put_client_tools() { :; }
+state_get() { case $1 in node_id_node1) echo id1 ;; node_id_node2) echo id2 ;; esac; }
+panel_release() { cat "$WORK/release"; }
+panel_healthy() { echo 1; }
+run_step upgrade-isolated soft step_upgrade_isolated
+`
+
+// The step under the cut: the nodes are taken back one after the other and their targets cleared before the authority stops, the
+// upgrade and the rollback are typed under the cut, and what it writes is what its judge accepts. The names that moved in the step
+// are in its own file and are taken out of the record at the end of the run. A step that ends early starts the authority again.
+//
+// Mutations: stop the authority before the nodes are taken back; type the upgrade without waiting for both nodes to be isolated;
+// leave the version in node.failed, or take the whole file; keep the step's moves in the record of the run's end; write a row's
+// columns in another order; leave the authority off when the step fails.
+func TestScriptUpgradeIsolatedCutsAndRestoresTheOutside(t *testing.T) {
+	needJQ(t)
+	rel := t.TempDir()
+	for f, v := range map[string]string{"NODE.next": "2", "VERSION": "v1", "VERSION.next": "v2"} {
+		if err := os.WriteFile(filepath.Join(rel, f), []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const back = "back node2\nback node1\nclear id1 id2\n"
+	const upgrade = "stop\nbackup run wal\nctrlz upgrade /var/tmp/vmlab/panel-next.ctrlz --yes\n"
+	for name, c := range map[string]struct{ rc, never, step, calls string }{
+		"both runs end well":        {"0", "0", "ok", back + upgrade + "ctrlz rollback --yes\nstart\n"},
+		"the upgrade stops":         {"6", "0", "fail", back + upgrade + "start\n"},
+		"the nodes never notice it": {"0", "1", "fail", back + "stop\nstart\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, work, outDir := runBash(t, upgradePrelude+isolatedStubs, "REL="+filepath.ToSlash(rel), "RC="+c.rc, "NEVER="+c.never)
+			read := func(dir, rel string) string {
+				return strings.ReplaceAll(mustRead(t, filepath.Join(dir, filepath.FromSlash(rel))), "\r\n", "\n")
+			}
+			said := read(outDir, "steps/upgrade-isolated.log")
+			if steps := read(outDir, "steps.tsv"); !strings.Contains(steps, "upgrade-isolated\t"+c.step+"\t") {
+				t.Fatalf("the step is not %s: %q\n%s", c.step, steps, said)
+			}
+			if calls := read(outDir, "calls"); calls != c.calls {
+				t.Fatalf("the step did\n%swant\n%s%s", calls, c.calls, said)
+			}
+			if c.step != "ok" {
+				return
+			}
+			releases := [][]string{{"release", "v1"}, {"next", "v2"}, {"node", "2"}}
+			if p := judgeUpgradeIsolated(releases, tsvRows(read(outDir, fileUpIso)), tsvRows(read(outDir, fileUpIsoProbes)),
+				tsvRows(read(outDir, fileUpIsoMoves))); len(p) != 0 {
+				t.Errorf("the judge refuses what the step wrote:\n%s\n%s", strings.Join(p, "\n"), read(outDir, fileUpIso))
+			}
+			for _, n := range []string{"node1", "node2"} {
+				if failed := read(work, n+"/node.failed"); failed != "7\n" {
+					t.Errorf("node.failed of %s is %q, want the other version alone", n, failed)
+				}
+			}
+			if moves := read(outDir, fileUpIsoMoves); moves != "# kind\tnode\topened\tclosed\nfailover_withdrawal_resolve\tn2\tt2\tt3\n" {
+				t.Errorf("isolated-moves.tsv is %q", moves)
+			}
+			if seen := read(work, "pair-before"); seen != "b\tfailover_withdrawal_resolve\tn2\tt2\tt3\n" {
+				t.Errorf("the record of the run's end does not leave out the step's moves: %q", seen)
+			}
+		})
+	}
+}
+
+// The node bundle of the second lab release can be taken back to the first one's: the step upgrade-isolated does it on both nodes,
+// and `ctrlz-node rollback` refuses a version under the min_version of the build in use (p7-admin-ops 10.3 step 4).
+//
+// Mutation: build node-up with its own version as min_version.
+func TestScriptLabNodeBundleOfRelease2AllowsTheWayBack(t *testing.T) {
+	_, _, outDir := runBash(t, `set -Eeuo pipefail
+eval "$(sed -n '/^node_prebuilts() {$/,/^}$/p' "$LABDIR/lab-inputs.sh")"
+v=100 created=1 expires=2 node=/n IN="$WORK/in" nb="$WORK/tools"
+mkdir -p "$IN/prebuilt" "$nb"
+printf '#!/bin/sh\necho "$@" >>"$OUT/calls"\n' >"$nb/ctrlz-bundle"
+chmod +x "$nb/ctrlz-bundle"
+node_prebuilts
+`)
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(mustRead(t, filepath.Join(outDir, "calls"))), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 7 || f[3] != "--version" || f[5] != "--min-version" {
+			t.Fatalf("ctrlz-bundle was called as %q", line)
+		}
+		got = append(got, f[4]+"/"+f[6])
+	}
+	if want := []string{"100/100", "101/101", "102/100"}; !slices.Equal(got, want) {
+		t.Errorf("the versions and floors of node, node-next and node-up are %v, want %v", got, want)
 	}
 }

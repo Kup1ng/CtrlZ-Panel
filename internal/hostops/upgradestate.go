@@ -43,6 +43,11 @@ type UpgradeState struct {
 	Steps     map[string]string `json:"steps"`
 	NodesOnly bool              `json:"nodes_only,omitempty"`
 	Skip      []string          `json:"skip,omitempty"`
+	// NoWitness are the nodes of --no-witness (10.12.1).
+	NoWitness []string `json:"no_witness,omitempty"`
+	// InStep is the row of the node whose step was begun and has not ended well. A run taken up after a kill judges the step against it, and
+	// the next run asks before it moves past a node that step would not have taken.
+	InStep *StepMark `json:"in_step,omitempty"`
 	// StoppedNode and Error are what ended the run, as the closed words and ids of the record.
 	StoppedNode string `json:"stopped_node,omitempty"`
 	Error       string `json:"error,omitempty"`
@@ -232,6 +237,17 @@ func (st *UpgradeState) runsLeftFiles() bool {
 
 // touchedSchema says the run may have changed the database: its migration or the repair before it was started.
 func (st *UpgradeState) touchedSchema() bool { return st.Migrated || st.MigrateStarted }
+
+// StepMark is what a node's row said just before its raise (hostops raiseBase).
+type StepMark struct {
+	Node       string `json:"node"`
+	Version    uint64 `json:"version"`
+	Quarantine int    `json:"quarantine,omitempty"`
+	Resolved   bool   `json:"resolved,omitempty"`
+	// Mute says its dns was telling nothing then, so it is not asked to afterwards (raiseBase.mute).
+	Mute      bool `json:"mute,omitempty"`
+	Withdrawn bool `json:"withdrawn,omitempty"`
+}
 
 // UpgradeStateStore reads and writes upgrade.json under Dir (/var/lib/ctrlz-ops).
 type UpgradeStateStore struct{ Dir string }

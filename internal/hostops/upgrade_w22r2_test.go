@@ -144,6 +144,28 @@ func TestRefusedFirstRaiseTakesTheMarkBack(t *testing.T) {
 			}
 		})
 	}
+	// The first ask answers too_soon and another node is then isolated alone until the stop: no node was asked, whatever word ends the run.
+	// Mutation: taking the mark back for the word too_soon alone leaves it up, and the rollback is closed with the admin container down.
+	t.Run("too_soon and then a node isolated alone", func(t *testing.T) {
+		k := newUpKitNV(t, 1, 6)
+		stageOlder(t, k, "26.10.0", 5, 4*time.Hour)
+		asked := false
+		k.env.Admin = tooSoonThenLone{NodeAdmin: k.fleet, asked: &asked}
+		if code := k.upgrade(UpgradeConfig{}); code != UpgradeStoppedAtNode || k.state0().Error != "node_timeout" || !asked {
+			t.Fatalf("the upgrade: exit %d\n%s", code, k.out)
+		}
+		if v := k.versions(); v.Node != 6 {
+			t.Errorf("versions.json node = %d, want the old mark 6: no node took the bundle", v.Node)
+		}
+		if st := k.state0(); st.NodeMarked || st.NodeAsked || st.InStep != nil {
+			t.Errorf("the state still says a node was asked: %+v", st)
+		}
+		k.env.Admin = stubNodes{err: errors.New("down")}
+		k.out.Reset()
+		if code := Rollback(context.Background(), RollbackConfig{}, k.env); code != UpgradeOK || k.link() != "26.10.0" {
+			t.Fatalf("rollback: exit %d, link %s\n%s", code, k.link(), k.out)
+		}
+	})
 	t.Run("a node accepted a raise: the mark stays", func(t *testing.T) {
 		k := newUpKitNV(t, 1, 6)
 		k.fleet.nodes[1].failsAfter, k.fleet.nodes[1].neverRuns = 20*time.Second, true // the second node fails; the first took the raise
@@ -154,6 +176,25 @@ func TestRefusedFirstRaiseTakesTheMarkBack(t *testing.T) {
 			t.Errorf("versions.json node = %d, want 7: a node was raised", v.Node)
 		}
 	})
+}
+
+// tooSoonThenLone answers every raise too_soon and shows node-a isolated from the first ask on.
+type tooSoonThenLone struct {
+	NodeAdmin
+	asked *bool
+}
+
+func (a tooSoonThenLone) SetTarget(context.Context, string, uint64) (string, error) {
+	*a.asked = true
+	return "too_soon", nil
+}
+
+func (a tooSoonThenLone) Nodes(ctx context.Context) ([]NodeInfo, error) {
+	ns, err := a.NodeAdmin.Nodes(ctx)
+	if *a.asked {
+		isolate(ns, "node-a")
+	}
+	return ns, err
 }
 
 // C3-SEC-W22R2-1: three releases that share one node bundle, nodes raised to a higher one by a release that is gone. Each rollback step is

@@ -3,6 +3,7 @@ package password
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -36,11 +37,14 @@ const tinyMemKiB = 8
 
 // Gate is a counting semaphore around Argon2 and the one holder of the process's
 // Argon2 memory budget. The budget is slots times memory per slot: each hash holds
-// about 46 MiB for its whole run, so the number in flight is what keeps a
-// container under its memory limit, and the most one run may ask for is the
-// budget divided by the slots. A caller that cannot get in within the wait is
-// refused instead of queued: the queue would be unbounded memory in request
-// goroutines.
+// about 46 MiB for its whole run, and the most one run may ask for is the budget
+// divided by the slots. A caller that cannot get in within the wait is refused
+// instead of queued: the queue would be unbounded memory in request goroutines.
+//
+// The budget is a statement about the blocks on the heap, not only about how many
+// runs compute at once: at most one block per slot, the garbage of the runs before
+// included (derive collects it). The number in flight alone did not keep a
+// container under its memory limit.
 type Gate struct {
 	// mu guards free and the two queues. A slot that is released goes straight to the head of
 	// a queue and is never put back in the pool while anybody waits, so free > 0 means nobody
@@ -68,6 +72,12 @@ type Gate struct {
 	// computed counts the Argon2 runs that started, so a test can say that building
 	// a hasher or a service did none (rule argon2-memory-budget).
 	computed atomic.Uint64
+	// collect takes the garbage off the heap after a run that held a block (derive). It is
+	// runtime.GC, set by newGate, the only maker of a gate that can run: a zero Gate has no
+	// slots to divide the budget by and never gets that far. It is a field so that a test can
+	// look at the gate at the moment of the collection and see, with no race, that the slot is
+	// still held.
+	collect func()
 }
 
 // NewGate makes a gate of n slots over the default budget. n below 1 is 1.
@@ -89,7 +99,7 @@ func newGate(n int, wait time.Duration, budgetKiB uint64) *Gate {
 	if wait <= 0 {
 		wait = DefaultWait
 	}
-	return &Gate{size: n, free: n, wait: wait, budgetKiB: budgetKiB, inflight: map[string]struct{}{}}
+	return &Gate{size: n, free: n, wait: wait, budgetKiB: budgetKiB, inflight: map[string]struct{}{}, collect: runtime.GC}
 }
 
 // Size is the number of slots.
@@ -127,6 +137,20 @@ const (
 // inside the budget" is a property of this function and not of its callers: it
 // refuses a run larger than one slot of the budget, waits for a slot, and only
 // then allocates. The input is not wiped here, the caller owns it.
+//
+// A run that held a block collects it before it gives the slot on. argon2 offers no
+// way to reuse a block, so each run allocates its own and leaves it behind as
+// garbage until a collection takes it. GOMEMLIMIT does not make that happen in
+// time: it is soft, and a large allocation is served before the collection it
+// starts has finished. So the next run allocated beside the block of the run
+// before, and the admin container (128 MiB, one slot of 46) was killed by the
+// kernel on a login a minute after the one before (found by the VM lab). The block
+// has no pointers, so the collection costs what one of the live heap costs, far
+// less than the hash. It is deferred, so it runs before the release on a panic
+// too, and every run above the tiny size pays it, a wrong password and an unknown
+// account as a right one (rule known-unknown-oracle).
+// A tiny run collects nothing: there is nothing worth taking, and the one-time
+// hash needs no slot, so a stranger could turn a collection into cheap CPU load.
 func (g *Gate) derive(ctx context.Context, in, salt []byte, p Params, n uint32, mode slotMode) ([]byte, error) {
 	if p.MemoryKiB > g.CeilingKiB() {
 		return nil, ErrOverBudget
@@ -137,6 +161,9 @@ func (g *Gate) derive(ctx context.Context, in, salt []byte, p Params, n uint32, 
 			return nil, err
 		}
 		defer release()
+	}
+	if p.MemoryKiB > tinyMemKiB {
+		defer g.collect() // deferred calls run last in, first out: before release
 	}
 	g.computed.Add(1)
 	return argon2.IDKey(in, salt, p.Time, p.MemoryKiB, p.Threads, n), nil

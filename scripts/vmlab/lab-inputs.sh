@@ -118,6 +118,24 @@ kind_dir() {
   cp "$3" "$d/apply-debs.sh"
 }
 
+# node_prebuilts: the three node bundles of a lab build, from do_build's numbers and directories.
+node_prebuilts() {
+  local name n floor
+  for name in node node-next node-up; do
+    n=$v
+    [ "$name" = node-next ] && n=$((v + 1))
+    [ "$name" = node-up ] && n=$((v + 2))
+    # min_version is the lowest version a node on this build may be taken back to (p7-admin-ops 10.3 step 4). The upgrade step
+    # takes a node of release 2 back to the build of release 1 with `ctrlz-node rollback`, so node-up leaves that open. The two
+    # others have no build below them in a lab.
+    floor=$n
+    [ "$name" != node-up ] || floor=$v
+    "$nb/ctrlz-bundle" build --out "$IN/prebuilt/$name" --version "$n" --min-version "$floor" --created "$created" --expires "$expires" \
+      --packaging "$node/packaging" --node-bin "$nb/ctrlz-node" --verify-bin "$nb/ctrlz-verify" --debs "$IN/gather/node-debs"
+    echo "$n" >"$IN/prebuilt/$name.version"
+  done
+}
+
 do_build() {
   do_gate
   [ -n "$node" ] && [ -f "$node/packaging/install/node.sh" ] || die "--node-repo (or VMLAB_NODE_REPO) must be a checkout of the Node repository"
@@ -197,15 +215,8 @@ do_build() {
     sh scripts/release-images.sh "$BIN" "$version_next" "$IN/images-next" )
 
   say "prebuilt node and xray bundles (each twice: one for the panel tree, one a version higher for the import step; node a third time for release 2)"
+  node_prebuilts
   local name n
-  for name in node node-next node-up; do
-    n=$v
-    [ "$name" = node-next ] && n=$((v + 1))
-    [ "$name" = node-up ] && n=$((v + 2))
-    "$nb/ctrlz-bundle" build --out "$IN/prebuilt/$name" --version "$n" --min-version "$n" --created "$created" --expires "$expires" \
-      --packaging "$node/packaging" --node-bin "$nb/ctrlz-node" --verify-bin "$nb/ctrlz-verify" --debs "$IN/gather/node-debs"
-    echo "$n" >"$IN/prebuilt/$name.version"
-  done
   # The xray number is its own count; the same clock number keeps it above any earlier lab run.
   for name in xray xray-next; do
     n=$v; [ "$name" = xray-next ] && n=$((v + 1))

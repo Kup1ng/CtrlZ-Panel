@@ -12,10 +12,12 @@
 ## Run the upgrade \{#run\}
 
 ```
-sudo ctrlz upgrade panel-<version>.ctrlz [--nodes-only] [--skip-node ID] [--yes]
+sudo ctrlz upgrade panel-<version>.ctrlz [--nodes-only] [--skip-node ID] [--no-witness ID] [--yes]
 ```
 
 The command first checks everything and asks its questions. Nothing has changed until it has done both. Then the run goes through these steps:
+
+One of the questions is about the way back. It is asked when it will be closed once the panel has moved: the new release forbids going back to the one in use (`min_version_not_confirmed`), or a file of the release in use is no longer the one that was signed (`not_kept_not_confirmed`). A file that an editor left behind in `/opt/ctrlz/current` is enough for the second, and the command names it. Answer no, remove or restore the file, and run the command again. `--yes` goes on.
 
 | Step | What happens |
 |---|---|
@@ -29,9 +31,43 @@ The command first checks everything and asks its questions. Nothing has changed 
 
 - `--nodes-only` raises the nodes and leaves the panel as it is.
 - `--skip-node ID` leaves one node behind. Give it once for each node.
+- `--no-witness ID` does not take that node as showing that the outside is reachable, see [below](#no-internet). Give it once for each node. The command asks you to confirm it.
 - `--yes` answers the questions of the command.
 
 When a node stops the run, the panel is unchanged. Repair the node and type the same command again, with the same flags.
+
+After the panel has restarted, the command waits up to two minutes for the nodes to report again, and names those that did not.
+
+## When the international internet is cut \{#no-internet\}
+
+The command works while nothing outside the country answers. A node reports that it is isolated when it cannot resolve foreign names, and during a cut every node does. The command tells a cut from a fault of one node by looking at the other nodes:
+
+A node shows that the outside is reachable when it reports in, is not isolated and has at least one resolve path that works. A node whose DNS service is down reports no path and is not called isolated: it shows nothing, the command names it, and its step does not ask it to resolve when it was already so before it was raised.
+
+- No node shows the outside and some are isolated: the command says so in one line and goes on. A node that could not resolve before it was raised is not asked to resolve while that lasts.
+- One node is isolated while another shows the outside: the command refuses to start, or waits up to ten minutes and then stops before it raises the next node or moves the panel.
+- A node that resolved before it was raised and does not afterwards stops the run, also when the other nodes are isolated by then. When the cut began while that node was being raised, type the same command again. When it did not, the new bundle broke the node: take its target back with `ctrlz-admin node-target ID --clear` on the panel server, then run `sudo ctrlz-node rollback` on the node. `ctrlz-admin` is in the admin container; [If a key or a server is lost](/docs/tech/compromise) shows how to run it.
+- A node whose DNS service reported on its resolve paths, before it was raised or since, isolated or not, and reports nothing afterwards stops the run too. During a cut this is how a new bundle whose DNS service does not start shows itself. Look at that service; to leave the new bundle, take the node back as above.
+- The next command asks before it goes past such a node while it still does not resolve, still reports nothing, has more quarantined entries open than before, or is still withdrawn from DNS (`node_unproven`). It does not raise or judge that node again, so answer no when the new bundle broke it. A node that is still on its old version is asked about in the same way, and a run that goes on raises it again and judges that step.
+- With only one node reporting in, a fault of that node cannot be told from a cut. The command says so and goes on. If its bundle was changed just before, that change may be the reason.
+- When a run that raised a node ends and no node shows the outside, the command names the nodes that cannot resolve: nothing has checked that their new bundle does. Look at them when the internet is back.
+
+These rules count on the default health check interval of an upstream, 30 seconds. A node that has just restarted shows an upstream as working until it has checked it, about a minute with the default. With an interval of a minute or more, a step may pass a bundle that does not resolve; with one of several minutes, a run during a cut may stop although every node is well. In that case wait and type the same command again.
+
+The command may name as resolving a node that you should not rely on: it is faulty, you do not trust it, or it resolves by a path the others do not have, for example an upstream of its own inside the country. Run the command again with `--no-witness ID` for that node. Leaving it out with `--skip-node` does not do this.
+
+A node that is withdrawn from DNS has to come back while it is being raised. Two cases are excused: an admin holds the withdrawal, or the node was already withdrawn before the raise and cannot resolve while no node does. Of the global pair, a half that is withdrawn is raised first. During a cut it may stay withdrawn, and the command warns before it restarts the other half, because nothing else answers then.
+
+## Why a node holds the run back \{#node-reasons\}
+
+When the command refuses with `node_not_ready`, or stops at a node, the lines under it give the reason for each node:
+
+- no fresh heartbeat, with the age of the last one;
+- isolated while another node resolves, with the name of one that does;
+- isolated although it resolved before it was raised;
+- without a word on its resolve paths, although its DNS service reported on them before;
+- behind or ahead of the configuration log, with both numbers;
+- while a node is being raised, also the version it runs, a new quarantine, or that it is withdrawn from DNS.
 
 ## The run does not need your terminal \{#unit\}
 
@@ -87,6 +123,8 @@ The command puts the release that ran before back in use, in the same unit and w
 - The release in use forbids going back below its lowest version.
 - The database has moved past what the earlier release can read. The command then prints the line that restores a backup under the earlier release.
 - The nodes are already too far ahead of the earlier release.
+
+One case leaves the old services running under the new release. It happens when the run was cut in step `host` after the server recorded that the earlier release must not run any more, and the step then fails. The command prints that the link is not moved. A restart of `ctrlz-panel.service` or of the server starts the new release. If the server has already restarted since the run was cut, the new release is what runs: check it with `sudo ctrlz doctor`.
 
 ## Exit codes \{#exit-codes\}
 

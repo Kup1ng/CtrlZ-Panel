@@ -262,7 +262,8 @@ func (r *upgradeRun) waitForNodes(ctx context.Context) {
 	}
 	// Step 3 judges the nodes: the watch of the preflight only lets those that are coming back get there.
 	if ctx.Err() == nil {
-		_ = NodePreflight(ctx, env.Admin, skipSet(r.st.Skip), env.Clock)
+		// Its verdict and its notice are dropped: step 3 judges each read for itself.
+		_ = NodePreflight(ctx, env.Admin, skipSet(r.st.Skip), env.Clock, func(string, ...any) {})
 	}
 }
 

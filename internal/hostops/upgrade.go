@@ -100,11 +100,23 @@ type UpgradeConfig struct {
 	Archive   string
 	NodesOnly bool
 	Skip      []string
+	// NoWitness are nodes whose resolving is not taken as showing that the outside is reachable (10.12.1).
+	NoWitness []string
 	// Yes answers the questions of the run (--yes), as it does the first one the command line asks.
 	Yes bool
 }
 
 func (e UpgradeEnv) say(format string, a ...any) { fmt.Fprintf(e.Out, format+"\n", a...) }
+
+// sayWhy prints what held a run back at its nodes, under the line that names the refusal or the stop.
+func (e UpgradeEnv) sayWhy(s *NodeStop) {
+	for _, line := range s.Why {
+		e.say("%s", line)
+	}
+	if w := s.witness; w != nil {
+		e.say("  when node %s is the one that is wrong (faulty, not to be trusted, or resolving by a path the others do not have), run the command again with --no-witness %s. A node that restarted a short while ago may still show paths it has not checked: waiting some minutes and typing the same command again is enough then", w.Name, w.ID)
+	}
+}
 
 // umask022 sets the process umask to 022 and returns the function that puts the old one back. The files the run writes outside the unpack
 // (ApplyHost's units and tool, the secrets) are read by services that are not root, so a root whose umask is 027 or 077 must not narrow them.
@@ -266,10 +278,10 @@ func (r *upgradeRun) run(ctx context.Context) int {
 		}
 		return r.resumeRollback(ctx, prev)
 	}
-	if resume && (prev.NodesOnly != r.cfg.NodesOnly || !sameIDs(prev.Skip, r.cfg.Skip)) {
+	if resume && (prev.NodesOnly != r.cfg.NodesOnly || !sameIDs(prev.Skip, r.cfg.Skip) || !sameIDs(prev.NoWitness, r.cfg.NoWitness)) {
 		// The flags of a run are part of what it is: a rerun with another set would end a full run as "nodes only" with the stack stopped, or
 		// leave a node behind that the first run meant to raise (C3-SEC-5).
-		env.say("upgrade: refused (flags_differ): the run of release %s was started %s; run the same command again with the same --nodes-only and --skip-node", prev.To, flagWords(prev))
+		env.say("upgrade: refused (flags_differ): the run of release %s was started %s; run the same command again with the same --nodes-only, --skip-node and --no-witness", prev.To, flagWords(prev))
 		return UpgradeRefused
 	}
 	k, created, err := r.stage(f, sha, cur)
@@ -309,7 +321,7 @@ func (r *upgradeRun) run(ctx context.Context) int {
 				env.Tree.Unstage(k)
 			}
 		}
-		if err := r.preflight(ctx); err != nil {
+		if err := r.preflight(ctx, prev); err != nil {
 			drop()
 			var ref *refusal
 			if errors.As(err, &ref) {
@@ -319,6 +331,7 @@ func (r *upgradeRun) run(ctx context.Context) int {
 			var stop *NodeStop
 			if errors.As(err, &stop) {
 				env.say("upgrade: refused (%s): node %s", stop.Word, stop.Node)
+				env.sayWhy(stop)
 				return UpgradeRefused
 			}
 			env.say("upgrade: the preflight could not run: %v", err)
@@ -327,7 +340,8 @@ func (r *upgradeRun) run(ctx context.Context) int {
 		r.st = &UpgradeState{
 			Run: newRunID(), Kind: string(opsrec.KindUpgrade), ArchiveSHA256: sha, From: cur.Name, To: k.Name,
 			Manifest: k.Manifest.Version, ManifestFrom: cur.Manifest.Version, Code: k.Info.Code, FromSince: prev.putInUseAt(cur.Name),
-			StartedAt: env.Now().UTC().Format(opsrec.TimeLayout), NodesOnly: r.cfg.NodesOnly, Skip: r.cfg.Skip, BootID: env.bootID(),
+			StartedAt: env.Now().UTC().Format(opsrec.TimeLayout), NodesOnly: r.cfg.NodesOnly, Skip: r.cfg.Skip,
+			NoWitness: r.cfg.NoWitness, BootID: env.bootID(),
 		}
 		r.st.SetStep(opsrec.StepPreflight, opsrec.StepOK)
 		if env.Unit != nil {
@@ -413,8 +427,11 @@ func flagWords(st *UpgradeState) string {
 	for _, id := range st.Skip {
 		w = append(w, "--skip-node "+id)
 	}
+	for _, id := range st.NoWitness {
+		w = append(w, "--no-witness "+id)
+	}
 	if len(w) == 0 {
-		return "without --nodes-only or --skip-node"
+		return "without --nodes-only, --skip-node or --no-witness"
 	}
 	return "with " + strings.Join(w, " ")
 }
@@ -445,8 +462,8 @@ func skipSet(ids []string) map[string]bool {
 	return m
 }
 
-// preflight is step 1 (10.9 item 4). Nothing has changed when it refuses.
-func (r *upgradeRun) preflight(ctx context.Context) error {
+// preflight is step 1 (10.9 item 4). Nothing has changed when it refuses. prev is what upgrade.json held before this run, nil for none.
+func (r *upgradeRun) preflight(ctx context.Context, prev *UpgradeState) error {
 	env, k, cur := r.env, r.target, r.current
 	// The order of names and of manifest versions: a bundle that is not above the release in use is no upgrade.
 	if c, err := release.CompareVersions(k.Name, cur.Name); err != nil || c <= 0 || k.Manifest.Version <= cur.Manifest.Version {
@@ -470,7 +487,14 @@ func (r *upgradeRun) preflight(ctx context.Context) error {
 	if err := r.checkSkips(ctx); err != nil {
 		return err
 	}
-	if err := NodePreflight(ctx, env.Admin, skipSet(r.cfg.Skip), env.Clock); err != nil {
+	if err := r.checkNoWitness(ctx); err != nil {
+		return err
+	}
+	admin := distrusting(env.Admin, r.cfg.NoWitness)
+	if err := NodePreflight(ctx, admin, skipSet(r.cfg.Skip), env.Clock, env.say); err != nil {
+		return err
+	}
+	if err := r.checkLastStep(ctx, admin, prev); err != nil {
 		return err
 	}
 	if r.cfg.NodesOnly {
@@ -501,10 +525,11 @@ func (r *upgradeRun) preflight(ctx context.Context) error {
 	return nil
 }
 
-// checkWayBack tells the operator, before anything moves, that the way back closes at the switch when the new release's min_version (or the
-// highest one this host recorded) is above the release in use: the automatic rollback after a failed health check then ends in exit 8 with
-// the panel on the broken release, and only a newer release helps. The operator confirms, or runs the command with --yes (C3-W22R3-4,
-// 10.9 item 4).
+// checkWayBack tells the operator, before anything moves, that the way back will be closed once the panel has moved: the automatic rollback
+// after a failed health check then ends in exit 8 with the panel on the broken release. Two things are known beforehand. The new release's
+// min_version (or the highest one this host recorded) may be above the release in use, and then only a newer release helps (C3-W22R3-4,
+// 10.9 item 4). Or the files of the release in use may no longer be the ones that were signed, an editor's swap file is enough, which the
+// operator can still repair now (10.12.4). Either way the operator confirms, or runs the command with --yes.
 func (r *upgradeRun) checkWayBack() error {
 	env, k, cur := r.env, r.target, r.current
 	if k.Manifest == nil || cur.Manifest == nil {
@@ -514,19 +539,31 @@ func (r *upgradeRun) checkWayBack() error {
 	if v, err := trust.ReadVersions(env.Tree.Trust); err == nil && v.MinVersion > floor {
 		floor = v.MinVersion
 	}
-	if floor <= cur.Manifest.Version {
-		return nil
+	if floor > cur.Manifest.Version {
+		env.say("upgrade: release %s forbids going back to a release below manifest version %d, and release %s (in use) is below it: once the panel moves, `ctrlz rollback` and the automatic rollback after a failed check are closed, and only a newer release helps", k.Name, floor, cur.Name)
+		// The way is closed whatever the files hold, so they are not hashed and nobody is asked twice.
+		return r.confirmNoWayBack("min_version_not_confirmed")
 	}
-	env.say("upgrade: release %s forbids going back to a release below manifest version %d, and release %s (in use) is below it: once the panel moves, `ctrlz rollback` and the automatic rollback after a failed check are closed, and only a newer release helps", k.Name, floor, cur.Name)
+	// The whole check and not a cheaper one: only the judgement the rollback itself makes says what the rollback will say.
+	if err := env.Tree.VerifyKept(cur); err != nil {
+		env.say("upgrade: the files of release %s, which is in use, are not the ones that were signed: %v", cur.Name, err)
+		env.say("upgrade: once the panel moves, `ctrlz rollback` and the automatic rollback after a failed check are closed (not_kept). Answer no, repair or remove the file named above, and run the command again")
+		return r.confirmNoWayBack("not_kept_not_confirmed")
+	}
+	return nil
+}
+
+// confirmNoWayBack asks whether the run goes on although its way back will be closed; word is the refusal when it does not.
+func (r *upgradeRun) confirmNoWayBack(word string) error {
 	if r.cfg.Yes {
 		return nil
 	}
-	if env.Confirm == nil {
-		return &refusal{"min_version_not_confirmed", "the way back closes at the switch; run the command with --yes to go on"}
+	if r.env.Confirm == nil {
+		return &refusal{word, "the way back closes at the switch; run the command with --yes to go on"}
 	}
-	ok, err := env.Confirm("Go on with no way back past this release?")
+	ok, err := r.env.Confirm("Go on with no way back past this release?")
 	if err != nil || !ok {
-		return &refusal{"min_version_not_confirmed", "the closing of the way back was not confirmed"}
+		return &refusal{word, "the closing of the way back was not confirmed"}
 	}
 	return nil
 }
@@ -568,6 +605,95 @@ func (r *upgradeRun) checkSkips(ctx context.Context) error {
 	ok, err := env.Confirm("Leave the node(s) above out? The panel moves ahead of them and they keep their old bundle until they are upgraded by hand.")
 	if err != nil || !ok {
 		return &refusal{"skip_not_confirmed", "the skipped nodes were not confirmed"}
+	}
+	return nil
+}
+
+// checkNoWitness judges --no-witness (10.12.1): the ids must name nodes, and the operator is asked (unless --yes), because a node that
+// cannot resolve is then not held back on the word of the named ones.
+func (r *upgradeRun) checkNoWitness(ctx context.Context) error {
+	env := r.env
+	if len(r.cfg.NoWitness) == 0 {
+		return nil
+	}
+	all, err := env.Admin.Nodes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range r.cfg.NoWitness {
+		n, ok := find(all, id)
+		if !ok {
+			return &refusal{"unknown_node", "--no-witness names " + id + ", which is no node of this panel"}
+		}
+		env.say("  not a witness: node %s (%s)", n.Name, n.ID)
+	}
+	if r.cfg.Yes {
+		return nil
+	}
+	if env.Confirm == nil {
+		return &refusal{"no_witness_not_confirmed", "leaving a node out as a witness needs an answer; run the command with --yes to give it"}
+	}
+	ok, err := env.Confirm("Do not take the node(s) above as showing that the outside is reachable? When no other node shows it, a node that cannot resolve is not held back for that.")
+	if err != nil || !ok {
+		return &refusal{"no_witness_not_confirmed", "leaving the node(s) out as a witness was not confirmed"}
+	}
+	return nil
+}
+
+// checkLastStep asks before a run goes past the node whose step the last run did not see end well, when its row still shows what that step
+// would not take (10.12.1). A step is judged only as a node is raised, and a node at the version is not raised again: without this the
+// command typed again would move the panel on a node that the new bundle broke. With one node, or under a cut, nothing else would say it.
+func (r *upgradeRun) checkLastStep(ctx context.Context, admin NodeAdmin, prev *UpgradeState) error {
+	env := r.env
+	if prev == nil || prev.InStep == nil {
+		return nil
+	}
+	m := prev.InStep
+	all, err := admin.Nodes(ctx)
+	if err != nil {
+		return err
+	}
+	n, ok := find(all, m.Node)
+	if !ok || n.Status != "active" || skipSet(r.cfg.Skip)[n.ID] || !fresh(n) {
+		return nil // gone, left out with its own question, or refused as silent by the preflight
+	}
+	var bad []string
+	switch {
+	case m.Resolved && !resolves(n):
+		bad = append(bad, "it resolved before that raise and does not now")
+	case !m.Mute && mute(n):
+		bad = append(bad, "its dns reports nothing, and it did before")
+	}
+	if n.OpenQuarantine > m.Quarantine {
+		bad = append(bad, fmt.Sprintf("it has %d open quarantines, %d before that raise", n.OpenQuarantine, m.Quarantine))
+	}
+	if n.DNSWithdrawn && !n.DNSHold {
+		bad = append(bad, "it is withdrawn from DNS")
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	if n.RunningVersion == nil || *n.RunningVersion < m.Version {
+		// It did not take the version, or took it and went back: there is no new bundle to roll back, and a run that goes on raises it again.
+		runs := "no version"
+		if n.RunningVersion != nil {
+			runs = fmt.Sprintf("version %d", *n.RunningVersion)
+		}
+		env.say("upgrade: node %s (%s) was asked to run version %d by an earlier run whose step for it did not end; it reports %s, and %s", n.Name, n.ID, m.Version, runs, strings.Join(bad, "; "))
+		env.say("upgrade: a failed try of the new bundle may explain this, and a cut of the international internet explains a node that does not resolve. A run that goes on asks that node again and judges its step by what it shows then. When it is the bundle, answer no and take its target back with `ctrlz-admin node-target %s --clear`", n.ID)
+	} else {
+		env.say("upgrade: node %s (%s) was raised to version %d by an earlier run whose step for it did not end, and %s", n.Name, n.ID, m.Version, strings.Join(bad, "; "))
+		env.say("upgrade: a new bundle that broke the node explains this, and a cut of the international internet explains a node that does not resolve. When it is the bundle, answer no and %s. A run that goes on does not judge that node's step again", takeBack(n.ID))
+	}
+	if r.cfg.Yes {
+		return nil
+	}
+	if env.Confirm == nil {
+		return &refusal{"node_unproven", "going past that node needs an answer; run the command with --yes to give it"}
+	}
+	yes, err := env.Confirm("Go on past that node?")
+	if err != nil || !yes {
+		return &refusal{"node_unproven", "going past node " + n.Name + " was not confirmed"}
 	}
 	return nil
 }
@@ -663,20 +789,26 @@ func (r *upgradeRun) stepNodes(ctx context.Context) error {
 			return &stepError{word: "no_node_bundle", err: fmt.Errorf("the panel holds no staged or active node bundle at version %d", k.Info.NodeVersion)}
 		}
 		admin := &markingAdmin{
-			NodeAdmin: env.Admin, trustDir: env.Tree.Trust, st: r.st, version: k.Info.NodeVersion,
+			NodeAdmin: distrusting(env.Admin, r.st.NoWitness), trustDir: env.Tree.Trust, st: r.st, version: k.Info.NodeVersion,
 			save: func() error { return env.State.Write(r.st) },
 		}
 		if err := NodePhase(ctx, admin, k.Info.NodeVersion, skipSet(r.st.Skip), env.Clock, env.say); err != nil {
+			// Whatever ended the phase, a mark no node answered ok to goes back: a run that stops with no node asked has changed no node
+			// (C3-SEC-W22R2-2). Undo keeps it when an ask got no answer.
+			admin.Undo()
 			var stop *NodeStop
 			if errors.As(err, &stop) {
-				// A run that gave up on too_soon with no node asked has changed no node: the mark goes back (C3-SEC-W22R2-2).
-				if stop.Word == "too_soon" {
-					admin.Undo()
-				}
 				r.st.StoppedNode = stop.Node
 				return &stepError{word: stop.Word, err: stop, node: true}
 			}
 			return err
+		}
+		// A run of the nodes alone ends here and never reaches step 6, so its closing word is said now. A read that fails leaves it
+		// unsaid: the nodes have passed their steps.
+		if r.st.NodesOnly && r.st.NodeAsked {
+			if all, err := admin.Nodes(ctx); err == nil {
+				sayUnchecked(activeNodes(all, skipSet(r.st.Skip)), all, env.say)
+			}
 		}
 	}
 	return nil
@@ -877,19 +1009,61 @@ func (r *upgradeRun) reportAlerts(ctx context.Context) {
 	}
 }
 
-// reportNodes prints the nodes that are not back on the hub after the panel restarted (10.4 step 6). It decides nothing: a node needs a
-// heartbeat or two after a restart, and the operator who sees one still silent can run `ctrlz rollback`. The new critical alerts that
-// step 6 also names are printed by reportAlerts.
+// nodesBackWait bounds how long step 6 waits for the nodes to be heard again after the panel restarted (10.12.6).
+const nodesBackWait = 2 * time.Minute
+
+// reportNodes prints the nodes that are not back on the hub after the panel restarted (10.4 step 6). A node is heard again only with its
+// next heartbeat, and until then its row is the one from before the restart, which may be seconds old: a node counts as back only with a
+// heartbeat written after this wait began. It reads until each node has one, for a bounded time. It decides nothing: the run is as good as
+// it was, and the operator who sees a node still silent can run `ctrlz rollback`. The new critical alerts that step 6 also names are
+// printed by reportAlerts.
 func (r *upgradeRun) reportNodes(ctx context.Context) {
-	all, err := r.env.Admin.Nodes(ctx)
+	env := r.env
+	skip := skipSet(r.st.Skip)
+	var all []NodeInfo
+	var err error
+	admin := distrusting(env.Admin, r.st.NoWitness)
+	start := env.Clock.Now()
+	var silent func(NodeInfo) bool
+	for deadline := start.Add(nodesBackWait); ; {
+		all, err = admin.Nodes(ctx)
+		since := env.Clock.Now().Sub(start)
+		// The age is in whole seconds, so a row of age a was written less than a+1 seconds ago.
+		silent = func(n NodeInfo) bool { return !fresh(n) || time.Duration(*n.HeartbeatAgeS+1)*time.Second > since }
+		if err == nil && !slices.ContainsFunc(activeNodes(all, skip), silent) {
+			break
+		}
+		if ctx.Err() != nil || !env.Clock.Now().Before(deadline) {
+			break
+		}
+		env.Clock.Sleep(nodeReadEvery)
+		// A run that was interrupted during the wait says nothing of nodes it did not finish looking at.
+		if ctx.Err() != nil {
+			return
+		}
+	}
 	if err != nil {
-		r.env.say("upgrade: the nodes could not be read to see whether they are back on the hub")
+		env.say("upgrade: the nodes could not be read to see whether they are back on the hub")
 		return
 	}
-	for _, n := range activeNodes(all, skipSet(r.st.Skip)) {
-		if !speaking(n) {
-			r.env.say("upgrade: node %s (%s) is not back on the hub yet; look at it before you leave, and `ctrlz rollback` is still open", n.Name, n.ID)
+	_, there := witness(all)
+	var back []NodeInfo
+	for _, n := range activeNodes(all, skip) {
+		if silent(n) {
+			env.say("upgrade: node %s (%s) is not back on the hub yet; look at it before you leave, and `ctrlz rollback` is still open", n.Name, n.ID)
+			continue
 		}
+		back = append(back, n)
+		if other, alone := isolatedAlone(n, all); alone {
+			// Under a cut every node is isolated and no one of them is called so; one that is so alone has a fault of its own.
+			env.say("upgrade: node %s (%s) is back and cannot resolve while node %s does; look at it before you leave, and `ctrlz rollback` is still open", n.Name, n.ID, other.Name)
+		} else if there && mute(n) {
+			env.say("upgrade: node %s (%s) is back and reports no working resolve path (its dns may be down); look at it before you leave, and `ctrlz rollback` is still open", n.Name, n.ID)
+		}
+	}
+	// A run that raised no node put no new bundle anywhere, so there is nothing unchecked to name and nothing to take back.
+	if r.st.NodeAsked {
+		sayUnchecked(back, all, env.say)
 	}
 }
 
@@ -971,6 +1145,7 @@ func (r *upgradeRun) failed(ctx context.Context, step string, err error) int {
 	var stop *NodeStop
 	if errors.As(err, &stop) {
 		env.say("upgrade: %s", DescribeNodeStop(stop))
+		env.sayWhy(stop)
 		return r.conclude(ctx, step, true)
 	}
 	env.say("upgrade: step %s failed (%s): %v", step, word, err)

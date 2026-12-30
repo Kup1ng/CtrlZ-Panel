@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The scenario `upgrade` (p6-ops 11.6.1): `ctrlz upgrade` on real machines, its stop at a node that refuses the new bundle, its
-# rollback, and a run that is cut twice. It is not part of `base`: no node there has a path to an authority, so every node is
-# isolated, and the preflight of an upgrade refuses an isolated node (internal/hostops NodePreflight). Here the lab's own
-# authority answers the nodes first. The script acts and writes down; internal/vmlab/upgrade_judge_test.go judges. Sourced by
-# vmlab.sh after steps.sh.
+# rollback, a run that is cut twice, and an upgrade while every node is isolated. It is not part of `base`: no node there has a
+# path to an authority, so whether a node resolves could not be judged at all. Here the lab's own authority answers the nodes
+# first, and the last of these steps takes it away. The script acts and writes down; internal/vmlab/upgrade_judge_test.go judges.
+# Sourced by vmlab.sh after steps.sh.
 # shellcheck disable=SC2034
 
 SC_NODES="node1 node2"
@@ -93,16 +93,19 @@ basename "$(readlink /opt/ctrlz/current)"
 EOF
 }
 
-# upgrade_row CASE RC: the release the panel runs, the bundle each node runs, and whether the panel answers.
-upgrade_row() {
-  local release n r versions=""
-  release=$(panel_release)
-  for n in node1 node2; do
-    r=$(vms "$n" <<'EOF'
+# node_running ROLE: the version of the node bundle it runs, "none" when it cannot be read.
+node_running() {
+  vms "$1" <<'EOF' || echo none
 cat /etc/ctrlz/versions/node.running
 EOF
-) || r=none
-    versions="$versions$r	"
+}
+
+# upgrade_row CASE RC: the release the panel runs, the bundle each node runs, and whether the panel answers.
+upgrade_row() {
+  local release n versions=""
+  release=$(panel_release)
+  for n in node1 node2; do
+    versions="$versions$(node_running "$n")	"
   done
   printf '%s\t%s\t%s\t%s%s\n' "$1" "$2" "$release" "$versions" "$(panel_healthy)" | out_append upgrade/panel.tsv
 }
@@ -118,14 +121,15 @@ upgrade_probes() {
   done
 }
 
-# upgrade_run ARGS...: the host tool on the panel; prints its exit code and keeps its output in the log directory.
-# A run that did not end with 0, refused or failed, also leaves the nodes' listing in the step's log.
+# upgrade_run ARGS...: the host tool on the panel; prints its exit code and keeps its output in the log directory, under a name
+# that starts with $upgrade_say when a step keeps its runs apart from another's. A run that did not end with 0, refused or failed,
+# also leaves the nodes' listing in the step's log.
 upgrade_run() {
   local rc=0
   { declare -f typed_run; cat <<'EOF'; } | vms panel "$@" >"$WORK/upgrade-panel.out" 2>&1 || rc=$?
 typed_run /usr/local/sbin/ctrlz "$@"
 EOF
-  tail -n 60 "$WORK/upgrade-panel.out" | out_put "upgrade/panel-$1-$rc.txt"
+  tail -n 60 "$WORK/upgrade-panel.out" | out_put "upgrade/panel-${upgrade_say:-}$1-$rc.txt"
   [ "$rc" = 0 ] || nodes_log "ctrlz $1 ended with $rc"
   echo "$rc"
 }
@@ -303,6 +307,155 @@ EOF
 }
 
 
+# ---- an upgrade while the outside is cut (p7-admin-ops 10.12, T-354) ---------------------------------------------------------
+# The lab's authority is all of the outside the nodes have, so with it stopped every node calls itself isolated. `ctrlz upgrade`
+# has to raise both nodes and move the panel under that, and `ctrlz rollback` has to bring the panel back. Both nodes run the new
+# bundle by then and an upgrade would raise none, so each is first taken back by hand. The authority answers again at the end and
+# the step waits until both nodes resolve, so that what comes after is judged as ever. What the step moves of the pair's names is
+# in a file of its own: the two nodes do not lose the outside in the same second, and the one that lost it first may give its
+# names away for that moment.
+
+# authority_stop, authority_again: the cut and its end. authority.off says that an EXIT trap still has to end it.
+authority_stop() {
+  : >"$WORK/authority.off"
+  vms client <<'EOF'
+pkill -f '[f]aulttool authority' || true
+sleep 2
+! pgrep -f '[f]aulttool authority' >/dev/null
+EOF
+}
+
+authority_again() {
+  authority_start
+  rm -f "$WORK/authority.off"
+}
+
+# node_back ROLE VERSION: the node goes back to the bundle before by hand, as an operator does with a build that serves badly. The
+# hand rollback lists VERSION as failed, which would refuse the raise this step is about, so the mark is taken away again.
+node_back() {
+  vms "$1" "$2" <<'EOF'
+set -e
+/usr/local/bin/ctrlz-node rollback
+f=/etc/ctrlz/versions/node.failed
+[ ! -e "$f" ] || sed -i "/^$1\$/d" "$f"
+EOF
+}
+
+# node_serving ROLE SECONDS: the node answers DNS again. One node goes back after the other, so that the pair keeps answering.
+node_serving() {
+  local end
+  end=$(( $(now) + $2 ))
+  until [ "$(probe_one plain "${DNS_IP[$1]}" | cut -f2)" = NOERROR ]; do
+    [ "$(now)" -lt "$end" ] || { log "upgrade-isolated: $1 does not answer after its rollback"; return 1; }
+    sleep 2
+  done
+}
+
+# nodes_wait SECONDS WHY COND [jq options]: until there are two active nodes, both heard in the last 60 s, and COND holds for each.
+# $goal in COND is the head of the first read, as in nodes-ready, and $waited the seconds since the call: a row whose age is
+# under it was written after the call, which after a restart of the panel is the only kind that says the node is heard again.
+nodes_wait() {
+  local start end listing why=$2 cond=$3 goal=""
+  start=$(now)
+  end=$(( start + $1 ))
+  shift 3
+  while :; do
+    listing=$(nodes_listing) || listing=""
+    [ -n "$goal" ] || goal=$(jq -r '[.[].head] | max // empty' <<<"$listing" 2>/dev/null) || goal=""
+    if [ -n "$goal" ] && [ -n "$listing" ] && jq --exit-status --argjson goal "$goal" --argjson waited "$(( $(now) - start ))" "$@" "[.[] | select(.status == \"active\")] |
+      length == 2 and all(.[]; .heartbeat_age_s != null and .heartbeat_age_s < 60 and ($cond))" <<<"$listing" >/dev/null 2>&1; then
+      return 0
+    fi
+    [ "$(now)" -lt "$end" ] || { nodes_log "upgrade-isolated: $why"; return 1; }
+    sleep 10
+  done
+}
+
+# isolated_row CASE RC: the release in use, the bundle each node runs, whether the panel answers, and whether each node calls itself
+# isolated, as the host tool reads it. For a run of the tool also how often it said that no node resolves, that a node is not back
+# on the hub, and that the release in use is not what was signed (a real release on a real machine has to pass that check).
+isolated_row() {
+  local listing r v versions="" seen="" notice=- notback=- changed=-
+  listing=$(nodes_listing) || listing=""
+  for r in node1 node2; do
+    versions+="$(node_running "$r")"$'\t'
+    v=$(jq -r --arg id "$(state_get "node_id_$r")" '[.[] | select(.id == $id) | .isolated] |
+      if length == 1 then .[0] else "unknown" end' <<<"$listing" 2>/dev/null) || v=unknown
+    seen+="${v:-unknown}"$'\t'
+  done
+  if [ "$2" != - ]; then # grep -c prints 0 and ends with 1 when nothing matches
+    notice=$(grep -c 'every node that speaks is isolated' "$WORK/upgrade-panel.out") || true
+    notback=$(grep -c 'not back on the hub' "$WORK/upgrade-panel.out") || true
+    changed=$(grep -c 'are not the ones that were signed' "$WORK/upgrade-panel.out") || true
+  fi
+  printf '%s\t%s\t%s\t%s%s\t%s%s\t%s\t%s\n' "$1" "$2" "$(panel_release)" "$versions" "$(panel_healthy)" "$seen" "$notice" \
+    "$notback" "$changed" | out_append upgrade/isolated.tsv
+}
+
+step_upgrade_isolated() {
+  local nv rc r prober
+  nv=$(cat "$REL/NODE.next")
+  : >"$OUT/upgrade/isolated.tsv"
+  : >"$OUT/upgrade/isolated-probes.tsv"
+  put_client_tools
+  rm -f "$WORK/probe.stop" "$WORK/authority.off"
+  # A step that ends early must not leave the steps after it without an authority, nor a loop writing into the next step's file.
+  trap 'touch "$WORK/probe.stop"; [ ! -e "$WORK/authority.off" ] || authority_again || true; wait "${prober:-}" 2>/dev/null || true' EXIT
+  upgrade_probes upgrade/isolated-probes.tsv &
+  prober=$!
+
+  for r in node2 node1; do
+    node_back "$r" "$nv"
+    node_serving "$r" 300
+  done
+  # A target that stands would leave each node waiting to be asked. The database takes the next raise ten minutes after a clear,
+  # and the tool waits that out.
+  vms panel "$(state_get node_id_node1)" "$(state_get node_id_node2)" <<'EOF'
+set -e
+for id in "$@"; do sh /opt/ctrlz/current/scripts/host-compose.sh admin node-target "$id" --clear; done
+EOF
+  nodes_wait 900 "the two nodes are not back on the bundle before and resolving after 900 s" \
+    '.isolated == false and .dns_withdrawn == false and .running_version != $nv and .applied_seq >= $goal and .applied_seq <= .head' \
+    --argjson nv "$nv"
+  sleep 10 # the hub writes an alert just after the change that the listing already shows
+  pair_moves_into "$WORK/isolated-before"
+  isolated_row before -
+
+  authority_stop
+  nodes_wait 300 "the two nodes do not both call themselves isolated 300 s after the authority stopped" '.isolated == true'
+  { declare -f typed_run; cat <<'EOF'; } | vms panel
+typed_run /usr/local/sbin/ctrlz backup run wal
+EOF
+  upgrade_say=isolated- # a step is a subshell, so it ends with the step
+  rc=$(upgrade_run upgrade "$RD/panel-next.ctrlz" --yes)
+  # The panel restarted: a row read before the nodes are heard again would show what they said before it.
+  nodes_wait 300 "the nodes are not heard after the upgrade" '.heartbeat_age_s < $waited' || true
+  isolated_row go "$rc"
+  [ "$rc" = 0 ] || upgrade_not_ok "upgrade-isolated: the upgrade ended with $rc" "$OUT/upgrade/panel-isolated-upgrade-$rc.txt" \
+    "$(cat "$REL/VERSION.next")"
+  rc=$(upgrade_run rollback --yes)
+  nodes_wait 300 "the nodes are not heard after the rollback" '.heartbeat_age_s < $waited' || true
+  isolated_row rollback "$rc"
+  [ "$rc" = 0 ] || upgrade_not_ok "upgrade-isolated: the rollback ended with $rc" "$OUT/upgrade/panel-isolated-rollback-$rc.txt" \
+    "$(cat "$REL/VERSION")"
+
+  authority_again
+  nodes_wait 900 "the two nodes do not resolve again 900 s after the authority is back" \
+    '.isolated == false and .dns_withdrawn == false'
+  touch "$WORK/probe.stop"
+  wait "$prober"
+  admin_relogin
+  sleep 10
+  pair_moves_into "$WORK/isolated-after"
+  { printf '# kind\tnode\topened\tclosed\n'
+    awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { seen[$1] = 1; next } !($1 in seen) { print $2, $3, $4, $5 }' \
+      "$WORK/isolated-before" "$WORK/isolated-after"; } | out_put upgrade/isolated-moves.tsv
+  # They are judged there, so the record at the end of the run does not take them for moves of the upgrades before.
+  awk -F'\t' 'FILENAME == ARGV[1] { seen[$1] = 1; next } !($1 in seen)' "$WORK/isolated-before" "$WORK/isolated-after" \
+    >>"$WORK/pair-before"
+  isolated_row open -
+}
+
 # ---- the end ----------------------------------------------------------------------------------------------------------------
 # record_pair_moves: the movements since nodes-ready that are closed by now; an open one is in alerts.tsv.
 record_pair_moves() {
@@ -340,6 +493,7 @@ scenario_upgrade() {
   run_step nodes-ready crit step_nodes_ready
   run_step panel-upgrade soft step_panel_upgrade
   run_step upgrade-cut soft step_upgrade_cut
+  run_step upgrade-isolated soft step_upgrade_isolated
   run_step alerts soft step_upgrade_alerts
   run_step canary-end soft step_canary_end
 }

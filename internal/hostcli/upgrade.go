@@ -19,14 +19,15 @@ import (
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 )
 
-// `ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes]` and `ctrlz-host rollback [--yes]` (p7-admin-ops 10.9 items 4 and 5).
+// `ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--no-witness ID]... [--yes]` and `ctrlz-host rollback [--yes]` (p7-admin-ops
+// 10.9 items 4 and 5, 10.12).
 // The work is hostops.Upgrade and hostops.Rollback; this file is the command line, the guard, and the real seams. Both change the host, so
 // both are guarded like `bundle import`: root on Ubuntu 24.04, the host lock, and no open restore.
 //
 // The exit codes are those of hostops (UpgradeStoppedAtNode and the rest), so a wrapper reads one table: 4 notes unwritten, 6 stopped at a
 // node, 7 rolled back and healthy, 8 the way back closed, 9 refused by the preflight.
 
-const upgradeUsage = "usage: ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--yes] | upgrade --abandon [--yes] | upgrade --status [--wait] | rollback [--yes]"
+const upgradeUsage = "usage: ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--no-witness ID]... [--yes] | upgrade --abandon [--yes] | upgrade --status [--wait] | rollback [--yes]"
 
 // UpgradeDeps are the seams of the two commands. The zero value is the real host; Adjust edits the real set after it is built, so a test
 // replaces one seam and keeps the rest.
@@ -60,10 +61,11 @@ func runUpgrade(ctx context.Context, e Env, args []string) int {
 	}
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var skip idList
+	var skip, noWitness idList
 	nodesOnly := fs.Bool("nodes-only", false, "")
 	yes := fs.Bool("yes", false, "")
 	fs.Var(&skip, "skip-node", "")
+	fs.Var(&noWitness, "no-witness", "")
 	// The file may stand before or after the flags.
 	var file string
 	rest := args
@@ -101,7 +103,7 @@ func runUpgrade(ctx context.Context, e Env, args []string) int {
 			fmt.Fprintf(e.Stderr, "ctrlz-host upgrade: %v\n", err)
 			return ExitFailed
 		}
-		code := hostops.Upgrade(ctx, hostops.UpgradeConfig{Archive: file, NodesOnly: *nodesOnly, Skip: skip, Yes: *yes}, set)
+		code := hostops.Upgrade(ctx, hostops.UpgradeConfig{Archive: file, NodesOnly: *nodesOnly, Skip: skip, NoWitness: noWitness, Yes: *yes}, set)
 		from = logFrom(set.Unit)
 		return code
 	})

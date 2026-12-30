@@ -732,6 +732,50 @@ mutants:
     must_fail:
       - pkg: ./internal/auth/password
         tests: [TestGateDeriveRefusesWhatDoesNotFit]
+  - id: argon2-memory-budget-the-block-of-a-run-is-left-for-the-next-to-allocate-beside
+    rule: argon2-memory-budget
+    why: A run gives its slot on without collecting its block, so the next run allocates a second one beside the garbage of the first and the admin container is killed at its memory limit on its second login in a minute (VM lab).
+    edits:
+      - file: internal/auth/password/gate.go
+        old: |-
+          if p.MemoryKiB > tinyMemKiB {
+        new: |-
+          if p.MemoryKiB > tinyMemKiB && false {
+    must_fail:
+      - pkg: ./internal/auth/password
+        tests: [TestOneSlotHoldsOneBlock, TestAWaiterGetsTheSlotAfterTheBlockIsGone, TestTheBlockIsCollectedWhileTheSlotIsHeld]
+  - id: argon2-memory-budget-block-collected-after-the-slot-is-given-on
+    rule: argon2-memory-budget
+    why: The collection is deferred before the release, so it runs after it, and a waiter allocates its block while the block of the run before is still on the heap.
+    edits:
+      - file: internal/auth/password/gate.go
+        old: |-
+          defer g.collect() // deferred calls run last in, first out: before release
+        new: |-
+          // collected above
+      - file: internal/auth/password/gate.go
+        old: |-
+          if mode != tinyFree || p.MemoryKiB > tinyMemKiB {
+        new: |-
+          if p.MemoryKiB > tinyMemKiB {
+          		defer g.collect()
+          	}
+          	if mode != tinyFree || p.MemoryKiB > tinyMemKiB {
+    must_fail:
+      - pkg: ./internal/auth/password
+        tests: [TestTheBlockIsCollectedWhileTheSlotIsHeld]
+  - id: argon2-memory-budget-a-tiny-run-forces-a-collection
+    rule: argon2-memory-budget
+    why: The one-time hash, which takes no slot, forces a collection, so a stranger buys a collection of the whole heap for the price of a request.
+    edits:
+      - file: internal/auth/password/gate.go
+        old: |-
+          if p.MemoryKiB > tinyMemKiB {
+        new: |-
+          if p.MemoryKiB > tinyMemKiB || true {
+    must_fail:
+      - pkg: ./internal/auth/password
+        tests: [TestEveryFullRunCollectsOnceAndATinyRunNever, TestTheBlockIsCollectedWhileTheSlotIsHeld]
   - id: argon2-memory-budget-admin-share-as-large-as-the-default
     rule: argon2-memory-budget
     why: The admin container is given the default 192 MiB budget although its Go memory limit is 96 MiB, so the budget the code enforces is bigger than the container.
@@ -20531,3 +20575,719 @@ mutants:
     must_fail:
       - pkg: ./internal/hostops
         tests: [TestKeptReleaseWithTheChronyMark, TestAdoptRestartsChronyOnTheNewHubsLeaf]
+
+  - id: upgrade-cut-net-refuses-every-isolated-node
+    rule: tests-that-cannot-fail
+    why: "the preflight refuses a node that is isolated in a full cut, so no fix can be shipped while the international internet is down."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          } else if other, alone := isolatedAlone(n, all); alone {
+        new: |-
+          } else if other, _ := isolatedAlone(n, all); n.Isolated {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight, TestUpgradeWhileTheOutsideIsCut]
+
+  - id: upgrade-cut-net-no-node-is-isolated-alone
+    rule: tests-that-cannot-fail
+    why: "one node that cannot resolve passes beside a node that can."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          return witness(all)
+        new: |-
+          return NodeInfo{}, false
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight, TestCutNoRaiseWhileANodeIsIsolatedAlone]
+
+  - id: upgrade-cut-net-a-node-out-of-service-shows-the-outside
+    rule: tests-that-cannot-fail
+    why: "a revoked node that still speaks makes a full cut read as one node's fault."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if n.Status == "active" && fresh(n) && resolves(n) && !n.distrusted {
+        new: |-
+          if fresh(n) && resolves(n) && !n.distrusted {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight]
+
+  - id: upgrade-cut-net-a-silent-node-shows-the-outside
+    rule: tests-that-cannot-fail
+    why: "the stale row of a node that stopped speaking says the outside is there."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if n.Status == "active" && fresh(n) && resolves(n) && !n.distrusted {
+        new: |-
+          if n.Status == "active" && resolves(n) && !n.distrusted {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight]
+
+  - id: upgrade-cut-net-no-notice
+    rule: tests-that-cannot-fail
+    why: "a run leaves the check out and does not say so."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          sayCut(all, skip, say)
+        new: |-
+          _ = sayCut
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight, TestUpgradeWhileTheOutsideIsCut]
+
+  - id: upgrade-cut-net-the-step-refuses-isolation
+    rule: tests-that-cannot-fail
+    why: "no node step ends under a cut."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          } else if !b.couldNot {
+        new: |-
+          } else if true {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutStepEndsForANodeThatCouldNotResolveBefore, TestUpgradeWhileTheOutsideIsCut]
+
+  - id: upgrade-cut-net-the-step-passes-a-node-that-resolved-before
+    rule: tests-that-cannot-fail
+    why: "a new bundle that breaks resolving passes its step whenever no node resolves."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          } else if !b.couldNot {
+        new: |-
+          } else if false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutThatBeginsInAStepEndsIt]
+
+  - id: upgrade-cut-net-the-step-keeps-to-the-row-before-the-raise
+    rule: tests-that-cannot-fail
+    why: "the outside is back and a node that was cut off before its raise passes while it still cannot resolve."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if other, alone := isolatedAlone(cur, all); alone {
+        new: |-
+          if other, alone := isolatedAlone(cur, all); alone && !b.couldNot {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutEndsAndTheRaisedNodeStaysIsolated]
+
+  - id: upgrade-cut-net-a-raise-without-a-look
+    rule: tests-that-cannot-fail
+    why: "the next node is raised while one of the run is isolated alone."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          all, err := awaitNoLoneIsolation(ctx, admin, skip, clk, say)
+        new: |-
+          all, err := admin.Nodes(ctx)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutNoRaiseWhileANodeIsIsolatedAlone, TestCutEndsAndTheRaisedNodeStaysIsolated]
+
+  - id: upgrade-cut-net-no-last-look
+    rule: tests-that-cannot-fail
+    why: "the panel moves ahead of a node that is isolated alone."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          _, err = awaitNoLoneIsolation(ctx, admin, skip, clk, say)
+        new: |-
+          err = nil
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutLooksOnceMoreAfterTheLastNode]
+
+  - id: upgrade-cut-net-no-wait-for-the-rows-to-agree
+    rule: tests-that-cannot-fail
+    why: "a cut that is just beginning stops the run at the node whose row is older."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if !clk.Now().Before(deadline) {
+        new: |-
+          if !deadline.IsZero() {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutNoRaiseWhileANodeIsIsolatedAlone]
+
+  - id: upgrade-cut-net-the-base-of-the-first-ask
+    rule: tests-that-cannot-fail
+    why: "a cut or a quarantine that came while the run waited out too_soon is held against the new bundle."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          base = raiseBaseOf(cur, version)
+        new: |-
+          if asked.IsZero() {
+          			base = raiseBaseOf(cur, version)
+          		}
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutBaseIsReadBeforeTheAcceptedRaise]
+
+  - id: upgrade-cut-net-refuses-every-withdrawn-node
+    rule: tests-that-cannot-fail
+    why: "a node that was withdrawn before the run, or that the admin holds, ends its step in node_timeout."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          case !passed:
+        new: |-
+          case true:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutWithdrawal, TestCutStepReasons]
+
+  - id: upgrade-cut-net-the-kept-node-waits-its-turn
+    rule: tests-that-cannot-fail
+    why: "another node is raised first, its row replaces the mark, and the marked node is taken for done."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          keptFirst(NodeOrder(activeNodes(all, skip)), admin, version)
+        new: |-
+          NodeOrder(activeNodes(all, skip))
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetKeptNodeGoesFirst]
+
+  - id: upgrade-cut-net-a-dns-that-spoke-stays-excused
+    rule: tests-that-cannot-fail
+    why: "a new dns that speaks and then dies passes the step of a node whose old one was silent."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          b.mute = false
+        new: |-
+          _ = b
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetADNSThatSpokeAndDied]
+
+  - id: upgrade-cut-net-what-spoke-is-not-kept
+    rule: tests-that-cannot-fail
+    why: "the command typed again goes past a node whose dns spoke and died, and asks nothing."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          ok && wasMute && !base.mute {
+        new: |-
+          ok && wasMute && !base.mute && false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetADNSThatSpokeAndDied]
+
+  - id: upgrade-cut-net-a-closing-line-without-a-raise
+    rule: tests-that-cannot-fail
+    why: "a run that raised no node tells the operator to take back a bundle it did not ship."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if r.st.NodeAsked {
+        new: |-
+          if true {
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.st.NodesOnly && r.st.NodeAsked {
+        new: |-
+          r.st.NodesOnly {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetNoClosingLineWithoutARaise]
+
+  - id: upgrade-cut-net-one-text-for-the-old-version
+    rule: tests-that-cannot-fail
+    why: "the operator is told to roll back a bundle on a node that never took it."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if n.RunningVersion == nil || *n.RunningVersion < m.Version {
+        new: |-
+          if false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetAsksBeforeGoingPastTheStoppedNode]
+
+  - id: upgrade-cut-net-an-absent-resolves-is-false
+    rule: tests-that-cannot-fail
+    why: "the listing of an earlier release leaves no witness and calls every dns silent."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          (n.Resolves == nil || *n.Resolves)
+        new: |-
+          n.Resolves != nil && *n.Resolves
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetReadsTheEarlierRelease]
+
+  - id: upgrade-cut-net-refuses-a-hold
+    rule: tests-that-cannot-fail
+    why: "a hold the admin set ends the step."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          case cur.DNSHold:
+        new: |-
+          case false:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutWithdrawal, TestCutStepReasons]
+
+  - id: upgrade-cut-net-keeps-the-excuse-of-a-withdrawal
+    rule: tests-that-cannot-fail
+    why: "a node that came back and was withdrawn again passes as withdrawn before the run."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          b.withdrawn = false
+        new: |-
+          _ = b
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutWithdrawal]
+
+  - id: upgrade-cut-net-no-reasons-at-a-refusal
+    rule: tests-that-cannot-fail
+    why: "node_not_ready names a node and not why."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          env.sayWhy(stop)
+          				return UpgradeRefused
+        new: |-
+          return UpgradeRefused
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradePrintsTheReasonsAndRecordsTheWord]
+
+  - id: upgrade-cut-net-no-reasons-at-a-stop
+    rule: tests-that-cannot-fail
+    why: "a stop at a node does not say what was wrong with it."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          env.say("upgrade: %s", DescribeNodeStop(stop))
+          		env.sayWhy(stop)
+        new: |-
+          env.say("upgrade: %s", DescribeNodeStop(stop))
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradePrintsTheReasonsAndRecordsTheWord]
+
+  - id: upgrade-cut-net-the-release-in-use-is-not-checked
+    rule: tests-that-cannot-fail
+    why: "a stray file is found after the new release failed, with the way back closed."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if err := env.Tree.VerifyKept(cur); err != nil {
+        new: |-
+          if err := env.Tree.VerifyKept(cur); false && err != nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetPreflightNamesAChangedFileOfTheReleaseInUse]
+
+  - id: upgrade-cut-net-a-changed-file-asks-nothing
+    rule: tests-that-cannot-fail
+    why: "the run goes on to a closed way back that nobody accepted."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          return r.confirmNoWayBack("not_kept_not_confirmed")
+        new: |-
+          return nil
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetPreflightNamesAChangedFileOfTheReleaseInUse]
+
+  - id: upgrade-cut-net-the-closed-way-is-asked-twice
+    rule: tests-that-cannot-fail
+    why: "two questions about one closed way back."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          return r.confirmNoWayBack("min_version_not_confirmed")
+        new: |-
+          if err := r.confirmNoWayBack("min_version_not_confirmed"); err != nil {
+          			return err
+          		}
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetPreflightNamesAChangedFileOfTheReleaseInUse]
+
+  - id: upgrade-cut-net-the-link-goes-below-the-floor
+    rule: tests-that-cannot-fail
+    why: "a repeated step host puts back a release this host may not run."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          link != prev.Name && r.belowRecordedFloor(prev) {
+        new: |-
+          link != prev.Name && r.belowRecordedFloor(prev) && false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetLinkStaysAboveTheRecordedFloor]
+
+  - id: upgrade-cut-net-an-unreadable-floor-is-none
+    rule: tests-that-cannot-fail
+    why: "a damaged versions.json lets the link go below the floor."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          } else if r.target.Manifest != nil {
+        new: |-
+          } else if false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetLinkStaysAboveTheRecordedFloor]
+
+  - id: upgrade-cut-net-the-floor-of-a-run-that-recorded-none
+    rule: tests-that-cannot-fail
+    why: "a versions.json that could not be written after the move leaves the link on the new release."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          floor = v.MinVersion
+        new: |-
+          floor = max(v.MinVersion, r.target.Manifest.MinVersion)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetLinkStaysAboveTheRecordedFloor]
+
+  - id: upgrade-cut-net-a-link-that-is-back-is-refused
+    rule: tests-that-cannot-fail
+    why: "the message says a restart starts the new release while the link names the old one."
+    edits:
+      - file: internal/hostops/rollback.go
+        old: |-
+          link != prev.Name && r.belowRecordedFloor(prev)
+        new: |-
+          link != "" && r.belowRecordedFloor(prev)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetLinkStaysAboveTheRecordedFloor]
+
+  - id: upgrade-cut-net-step-6-reads-once
+    rule: tests-that-cannot-fail
+    why: "every healthy node is called not back on the hub, and an operator rolls back for nothing."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if ctx.Err() != nil || !env.Clock.Now().Before(deadline) {
+        new: |-
+          if ctx.Err() != nil || !env.Clock.Now().Before(deadline) || true {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetStep6WaitsForTheNodes]
+
+  - id: upgrade-cut-net-step-6-calls-an-isolated-node-gone
+    rule: tests-that-cannot-fail
+    why: "under a cut every node is called not back on the hub."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          return !fresh(n) || time.Duration(
+        new: |-
+          return !speaking(n) || time.Duration(
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetStep6WaitsForTheNodes]
+
+  - id: upgrade-cut-net-step-6-gives-up-at-a-failed-read
+    rule: tests-that-cannot-fail
+    why: "the admin container that is still starting ends the wait."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if err == nil && !slices.ContainsFunc(activeNodes(all, skip), silent) {
+        new: |-
+          if err != nil || !slices.ContainsFunc(activeNodes(all, skip), silent) {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetStep6WaitsForTheNodes]
+
+  - id: upgrade-cut-net-a-link-passes-for-the-chrony-mark
+    rule: tests-that-cannot-fail
+    why: "a link at the mark, to any empty file, passes for a release as it was signed."
+    edits:
+      - file: internal/hostops/releasetree.go
+        old: |-
+          fi, err := os.Lstat(p)
+        new: |-
+          fi, err := os.Stat(p)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestKeptReleaseRefusesALinkAsTheChronyMark]
+
+  - id: upgrade-cut-net-a-node-with-no-path-shows-the-outside
+    rule: tests-that-cannot-fail
+    why: "a node whose dns is down, which is not called isolated, holds back every node that is cut off."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          return !n.Isolated && (n.Resolves == nil || *n.Resolves)
+        new: |-
+          return !n.Isolated
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight, TestCutStepAsksForThePathItHadBefore]
+
+  - id: upgrade-cut-net-the-listing-asks-every-path-to-be-up
+    rule: tests-that-cannot-fail
+    why: "a node with one upstream down stands for no outside."
+    edits:
+      - file: internal/admincli/nodes.go
+        old: |-
+          s.Resolves = s.Resolves || u.Healthy
+        new: |-
+          s.Resolves = s.Resolves && u.Healthy
+    must_fail:
+      - pkg: ./internal/admincli
+        tests: [TestNodesPrintsOneObjectPerNodeWithWhatItReported]
+
+  - id: upgrade-cut-net-a-new-bundle-with-no-path-passes
+    rule: tests-that-cannot-fail
+    why: "a bundle whose dns does not start passes its step, since the node is not called isolated."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          case !resolves(cur) && !b.mute:
+        new: |-
+          case false:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutStepAsksForThePathItHadBefore, TestCutStepReasons]
+
+  - id: upgrade-cut-net-a-named-node-still-shows-the-outside
+    rule: tests-that-cannot-fail
+    why: "--no-witness changes nothing."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if n.Status == "active" && fresh(n) && resolves(n) && !n.distrusted {
+        new: |-
+          if n.Status == "active" && fresh(n) && resolves(n) {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutPreflight, TestUpgradeCutNetNoWitness]
+
+  - id: upgrade-cut-net-every-withdrawal-before-the-raise-is-excused
+    rule: tests-that-cannot-fail
+    why: "a half of the pair that cannot be reached passes its step, and the serving half is restarted next."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          case !passed:
+        new: |-
+          case false:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutWithdrawal, TestCutWithdrawnHalfOfThePair]
+
+  - id: upgrade-cut-net-the-serving-half-goes-first
+    rule: tests-that-cannot-fail
+    why: "the only half that answers is restarted before the withdrawn one is back."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          first, last = last, first
+        new: |-
+          first, last = first, last
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutWithdrawnHalfOfThePair]
+
+  - id: upgrade-cut-net-the-mark-stays-after-a-stop
+    rule: tests-that-cannot-fail
+    why: "a run that stops on too_soon or a lone node with no node asked leaves the rollback closed."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          admin.Undo()
+          			var stop *NodeStop
+        new: |-
+          var stop *NodeStop
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestRefusedFirstRaiseTakesTheMarkBack]
+
+  - id: upgrade-cut-net-no-question-about-the-stopped-node
+    rule: tests-that-cannot-fail
+    why: "the command typed again moves the panel on the node the new bundle broke."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.checkLastStep(ctx, admin, prev)
+        new: |-
+          r.checkLastStep(ctx, admin, nil)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetAsksBeforeGoingPastTheStoppedNode]
+
+  - id: upgrade-cut-net-a-step-cut-short-is-not-judged
+    rule: tests-that-cannot-fail
+    why: "a run killed in a step moves the panel on a node nobody saw resolve."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          if base, kept := k.keptStep(n.ID, version); kept {
+        new: |-
+          if base, kept := k.keptStep(n.ID, version); kept && false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetKilledStepIsJudgedWhenTakenUp]
+
+  - id: upgrade-cut-net-step-6-counts-the-row-from-before-the-restart
+    rule: tests-that-cannot-fail
+    why: "a node that never comes back to the new hub is not named."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          return !fresh(n) || time.Duration(*n.HeartbeatAgeS+1)*time.Second > since
+        new: |-
+          return !fresh(n) || since < 0
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetStep6WaitsForTheNodes]
+
+  - id: upgrade-cut-net-a-refused-ask-leaves-its-mark
+    rule: tests-that-cannot-fail
+    why: "a later run asks about a node that was never asked to run anything."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          if keeper != nil && !wasKept {
+          			keeper.dropStep()
+        new: |-
+          if keeper != nil && wasKept {
+          			keeper.dropStep()
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetNoMarkWithoutAnUnendedStep]
+
+  - id: upgrade-cut-net-a-silent-dns-after-a-cut-passes
+    rule: tests-that-cannot-fail
+    why: "under a cut every node is isolated before its raise, so a new dns that says nothing passes its step on every node."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          case !resolves(cur) && !b.mute:
+        new: |-
+          case !resolves(cur) && !b.couldNot:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutStepAsksForThePathItHadBefore, TestUpgradeCutNetAsksBeforeGoingPastTheStoppedNode]
+
+  - id: upgrade-cut-net-a-retaken-raise-keeps-the-old-row
+    rule: tests-that-cannot-fail
+    why: "a node that resolves at the retake is excused on what it could not do hours ago."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          tight := kept.tightened(cur)
+        new: |-
+          tight := kept
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetRetakenRaiseAsksForWhatTheNodeDoesNow]
+
+  - id: upgrade-cut-net-a-silent-row-tightens
+    rule: tests-that-cannot-fail
+    why: "a node that is restarting at the retake is asked for what it could not do before its first ask."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if fresh(cur) {
+        new: |-
+          if true {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestCutBaseTightened]
+
+  - id: upgrade-cut-net-a-new-quarantine-is-not-asked-about
+    rule: tests-that-cannot-fail
+    why: "the command typed again moves the panel on a node whose step failed for a new quarantine."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          if n.OpenQuarantine > m.Quarantine {
+        new: |-
+          if false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetAsksBeforeGoingPastTheStoppedNode]
+
+  - id: upgrade-cut-net-a-silent-dns-is-not-asked-about
+    rule: tests-that-cannot-fail
+    why: "the command typed again moves the panel on a dns that does not start after a cut."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          case !m.Mute && mute(n):
+        new: |-
+          case false:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetAsksBeforeGoingPastTheStoppedNode]
+
+  - id: upgrade-cut-net-the-mark-forgets-a-silent-dns
+    rule: tests-that-cannot-fail
+    why: "a node whose dns was silent before its raise is asked about that as if the raise had done it."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          Mute: b.mute, Withdrawn
+        new: |-
+          Withdrawn
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetAsksBeforeGoingPastTheStoppedNode]
+
+  - id: upgrade-cut-net-no-closing-line
+    rule: tests-that-cannot-fail
+    why: "a run under a cut ends with no word that resolving was never checked."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          sayUnchecked(back, all, env.say)
+        new: |-
+          _ = back
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetStep6WaitsForTheNodes]
+
+  - id: upgrade-cut-net-no-closing-line-of-the-nodes-alone
+    rule: tests-that-cannot-fail
+    why: "a run of the nodes alone ends with no word that resolving was never checked."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          sayUnchecked(activeNodes(all, skipSet(r.st.Skip)), all, env.say)
+        new: |-
+          _ = all
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetNodesOnlySaysWhatWasNotChecked]
+
+  - id: upgrade-cut-net-the-closing-line-beside-a-witness
+    rule: tests-that-cannot-fail
+    why: "a run with the outside there says that nothing was checked."
+    edits:
+      - file: internal/hostops/upgradecut.go
+        old: |-
+          if _, there := witness(all); there {
+        new: |-
+          if _, there := witness(all); there && false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetStep6WaitsForTheNodes]

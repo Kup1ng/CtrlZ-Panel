@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/admincli"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
@@ -41,6 +43,17 @@ type liveWorld struct {
 	// stuck makes the new build apply nothing: the node keeps what it had applied when it restarted.
 	stuck  bool
 	frozen int
+
+	// peer is a second node that runs the new bundle already, so it is never raised (the database paces raises by its own clock, which this
+	// world does not move); uuid.Nil for none. cut and peerCut say what each node's Heartbeat reports of itself. peerSilent is the peer
+	// whose dns says nothing to its agent: its Heartbeat is fresh, does not call the node isolated and lists no resolve path.
+	peer         uuid.UUID
+	cut, peerCut bool
+	peerSilent   bool
+	// muteOnNew is the node whose new bundle's dns says nothing to its agent, so its Heartbeats after the restart list no path.
+	muteOnNew bool
+	// holdAtRaise makes the admin's hold fall on the node as it is raised.
+	holdAtRaise bool
 }
 
 func newLiveWorld(t *testing.T, stuck bool) *liveWorld {
@@ -89,6 +102,15 @@ func (w *liveWorld) heartbeat() *hubv1.Heartbeat {
 	}
 }
 
+// report sets what a Heartbeat says of resolving, as a node in recursive mode says it: one path, the local Unbound, and `isolated`
+// when that one is down.
+func report(hb *hubv1.Heartbeat, cut bool) *hubv1.Heartbeat {
+	local := wire.LocalUnboundID()
+	hb.Isolated = cut
+	hb.Upstreams = []*hubv1.UpstreamHealth{{Id: local[:], Healthy: !cut}}
+	return hb
+}
+
 // sleep is the host tool's wait: the world goes on meanwhile.
 func (w *liveWorld) sleep(d time.Duration) {
 	w.t.Helper()
@@ -102,7 +124,23 @@ func (w *liveWorld) sleep(d time.Duration) {
 			w.written = append(w.written, w.now)
 		}
 		if w.ticks%5 == 0 {
-			w.trackers.Take(w.node, w.heartbeat())
+			own := w.heartbeat()
+			if !w.muteOnNew || !w.restarted() {
+				report(own, w.cut)
+			}
+			w.trackers.Take(w.node, own)
+			if w.peer != uuid.Nil {
+				hb := &hubv1.Heartbeat{
+					NodeTime: w.now.Unix(), NodeVersion: "v8", AppliedSeq: uint64(w.applied()),
+					Bundles: []*hubv1.BundleReport{{
+						Kind: signv1.Kind_KIND_NODE, Version: 8, InstalledVersion: 8, State: hubv1.BundleReportState_BUNDLE_REPORT_STATE_READY,
+					}},
+				}
+				if !w.peerSilent {
+					report(hb, w.peerCut)
+				}
+				w.trackers.Take(w.peer, hb)
+			}
 			w.hub.BeatPass(w.r.env.Ctx)
 		}
 	}
@@ -122,6 +160,9 @@ func (w *liveWorld) Do(ctx context.Context, verb string, args ...string) ([]byte
 	}
 	if args[0] == "node-target" && args[len(args)-1] != "--clear" {
 		w.raised = w.now
+		if w.holdAtRaise {
+			w.r.env.Exec(w.t, `UPDATE ctrlz.nodes SET dns_withdrawn = true, dns_hold = true WHERE id = $1`, w.node)
+		}
 	}
 	return out.Bytes(), nil
 }
@@ -140,10 +181,14 @@ func TestUpgradeNodeHealthOverTheRealHubWriterAndListing(t *testing.T) {
 			if err != nil || len(ns) != 1 {
 				t.Fatalf("the listing: %+v, %v", ns, err)
 			}
+			// Mutation: a listing that does not carry `resolves`, or reads a key the hub does not write.
+			if ns[0].Resolves == nil || !*ns[0].Resolves {
+				t.Fatalf("the listing does not show the path the node reported: %+v", ns[0])
+			}
 			if ns[0].AppliedSeq == 0 || ns[0].AppliedSeq >= ns[0].Head {
 				t.Fatalf("the stored applied_seq %d does not trail the head %d, so this proves nothing", ns[0].AppliedSeq, ns[0].Head)
 			}
-			if err := hostops.NodePreflight(w.r.env.Ctx, admin, nil, clk); err != nil {
+			if err := hostops.NodePreflight(w.r.env.Ctx, admin, nil, clk, t.Logf); err != nil {
 				t.Fatalf("the preflight refused a node that keeps up: %v", err)
 			}
 			err = hostops.NodePhase(w.r.env.Ctx, admin, 8, nil, clk, t.Logf)
@@ -156,6 +201,59 @@ func TestUpgradeNodeHealthOverTheRealHubWriterAndListing(t *testing.T) {
 			var stop *hostops.NodeStop
 			if !errors.As(err, &stop) || stop.Word != "node_timeout" || stop.Node != w.node.String() {
 				t.Fatalf("got %v, want node_timeout at the stuck node", err)
+			}
+		})
+	}
+}
+
+// T-354 while the outside is cut (p7-admin-ops 10.12), over the parts that decide it for real: `isolated` and `resolves` are what the hub
+// stored from a Heartbeat and `ctrlz-admin nodes` prints, and `dns_hold` is the row's. With both nodes isolated the preflight passes and
+// the step ends, also when the admin's hold falls on the node in its step, and also when the other node's dns says nothing at all; with one
+// isolated beside one that resolves, the preflight refuses and says why. A new bundle whose dns says nothing ends the step under a cut too:
+// the node was isolated before its raise, and the hub's row of it has to lose the paths it listed then.
+// Mutations: excusing a silent dns because the node could not resolve before, or a writer that keeps the paths of the last report, ends
+// that step well; a listing that does not carry `isolated` passes the last; one whose `dns_hold` the host tool does not read ends a cut in
+// node_timeout; refusing every isolated node refuses a cut; taking a node that lists no path for a witness refuses the silent peer.
+func TestUpgradeUnderACutOverTheRealHubWriterAndListing(t *testing.T) {
+	for name, c := range map[string]struct{ peerCut, peerSilent, alone, muteOnNew bool }{
+		"the outside is cut":                   {peerCut: true},
+		"the other node's dns is dead":         {peerSilent: true},
+		"one node alone cannot resolve":        {alone: true},
+		"cut, and the new dns reports nothing": {peerCut: true, muteOnNew: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newLiveWorld(t, false)
+			w.peer = w.r.addNode(2, "active", installed(8))
+			w.cut, w.peerCut, w.peerSilent, w.holdAtRaise, w.muteOnNew = true, c.peerCut, c.peerSilent, true, c.muteOnNew
+			w.sleep(2 * time.Minute)
+			admin := hostops.ComposeNodeAdmin{Compose: w}
+			clk := hostops.NodeClock{Now: func() time.Time { return w.now }, Sleep: w.sleep}
+			err := hostops.NodePreflight(w.r.env.Ctx, admin, nil, clk, t.Logf)
+			if c.alone {
+				var stop *hostops.NodeStop
+				if !errors.As(err, &stop) || stop.Word != "node_not_ready" || stop.Node != w.node.String() ||
+					len(stop.Why) != 1 || !strings.Contains(stop.Why[0], "isolated while node n2 resolves") {
+					t.Fatalf("got %v %+v, want node_not_ready at the node that alone cannot resolve", err, stop)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the preflight refused a fleet that is cut off as a whole: %v", err)
+			}
+			err = hostops.NodePhase(w.r.env.Ctx, admin, 8, nil, clk, t.Logf)
+			if c.muteOnNew {
+				var stop *hostops.NodeStop
+				if !errors.As(err, &stop) || stop.Word != "node_timeout" || stop.Node != w.node.String() ||
+					len(stop.Why) != 1 || !strings.Contains(stop.Why[0], "its dns reports nothing") {
+					t.Fatalf("got %v %+v, want node_timeout at the node whose new dns says nothing", err, stop)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the phase under a cut: %v", err)
+			}
+			if w.raised.IsZero() {
+				t.Fatal("no node was raised, so the step proves nothing")
 			}
 		})
 	}

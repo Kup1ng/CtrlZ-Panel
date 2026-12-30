@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -30,13 +31,18 @@ type NodeInfo struct {
 		State  string `json:"state"`
 		Error  string `json:"error"`
 	} `json:"node_upgrade"`
-	HeartbeatAgeS  *int64  `json:"heartbeat_age_s"`
-	Isolated       bool    `json:"isolated"`
+	HeartbeatAgeS *int64 `json:"heartbeat_age_s"`
+	Isolated      bool   `json:"isolated"`
+	// Resolves is nil from an admin container of an earlier release, which does not print it.
+	Resolves       *bool   `json:"resolves"`
 	AppliedSeq     int64   `json:"applied_seq"`
 	Head           int64   `json:"head"`
 	OpenQuarantine int     `json:"open_quarantine"`
 	DNSWithdrawn   bool    `json:"dns_withdrawn"`
+	DNSHold        bool    `json:"dns_hold"`
 	GlobalRole     *string `json:"global_role"`
+	// distrusted marks a node named with --no-witness. It comes from the command line and never from the listing.
+	distrusted bool
 }
 
 // HeartbeatFresh is the age, in seconds, under which a node counts as speaking (admincli.HeartbeatFreshS: twice the hub's write pace).
@@ -119,10 +125,14 @@ const (
 	nodeRetryEvery = 10 * time.Second                 // a raise that answered too_soon
 )
 
-// NodeStop is the end of a run at a node: the node and the closed word of the record (UpgradeErrors).
+// NodeStop is the end of a run at a node: the node and the closed word of the record (UpgradeErrors). Why is for the terminal and the log
+// alone, one line for each node that held the run back; the record keeps the word.
 type NodeStop struct {
 	Node string
 	Word string
+	Why  []string
+	// witness is the node whose resolving a reason of Why rests on, so the operator can be told how to leave it out.
+	witness *NodeInfo
 }
 
 func (s *NodeStop) Error() string { return "the upgrade stopped at node " + s.Node + ": " + s.Word }
@@ -140,12 +150,24 @@ func activeNodes(all []NodeInfo, skip map[string]bool) []NodeInfo {
 
 // NodeOrder is the order of the rolling upgrade: the fallback of the global pair first, the other nodes by slot, the pair's primary last,
 // so the half that serves the global names restarts while its partner answers, and the one that matters most goes when the rest are proven.
+// When the primary alone is withdrawn from DNS the two swap: the half that answers nothing is restarted for free, and has to be back in DNS
+// before the only one that serves is touched (10.12.2).
 func NodeOrder(nodes []NodeInfo) []NodeInfo {
+	withdrawn := map[string]bool{}
+	for _, n := range nodes {
+		if n.GlobalRole != nil && n.DNSWithdrawn {
+			withdrawn[*n.GlobalRole] = true
+		}
+	}
+	first, last := "fallback", "primary"
+	if withdrawn["primary"] && !withdrawn["fallback"] {
+		first, last = last, first
+	}
 	rank := func(n NodeInfo) int {
 		switch {
-		case n.GlobalRole != nil && *n.GlobalRole == "fallback":
+		case n.GlobalRole != nil && *n.GlobalRole == first:
 			return 0
-		case n.GlobalRole != nil && *n.GlobalRole == "primary":
+		case n.GlobalRole != nil && *n.GlobalRole == last:
 			return 2
 		}
 		return 1
@@ -161,9 +183,7 @@ func NodeOrder(nodes []NodeInfo) []NodeInfo {
 }
 
 // speaking says the node's heartbeat is fresh and it is not cut off.
-func speaking(n NodeInfo) bool {
-	return n.HeartbeatAgeS != nil && *n.HeartbeatAgeS < HeartbeatFresh && !n.Isolated
-}
+func speaking(n NodeInfo) bool { return fresh(n) && !n.Isolated }
 
 // reached says the node's applied_seq has come to want. A value above the head is one the log cannot give (a node ahead of a restored
 // log, p7-admin-ops 9.8): it never counts as reached, and the operator leaves such a node out with --skip-node.
@@ -199,13 +219,14 @@ func watchCatchUp(ctx context.Context, admin NodeAdmin, clk NodeClock, done func
 	}
 }
 
-// NodePreflight is the node part of the preflight (step 1): every node but the skipped ones speaks, is not isolated, and has applied, in
-// one of the reads of watchCatchUp, the configuration log up to the head it had when the preflight began. The word is node_not_ready and
-// the node is named.
-func NodePreflight(ctx context.Context, admin NodeAdmin, skip map[string]bool, clk NodeClock) error {
+// NodePreflight is the node part of the preflight (step 1): every node but the skipped ones speaks, is not isolated while another node
+// resolves (upgradecut.go), and has applied, in one of the reads of watchCatchUp, the configuration log up to the head it had when the
+// preflight began. The word is node_not_ready, and Why names the reason of each node that is not ready. A run that passes while no node
+// resolves says so once.
+func NodePreflight(ctx context.Context, admin NodeAdmin, skip map[string]bool, clk NodeClock, say func(string, ...any)) error {
 	all, caught, err := watchCatchUp(ctx, admin, clk, func(all []NodeInfo, caught map[string]bool) bool {
 		for _, n := range activeNodes(all, skip) {
-			if !caught[n.ID] || !speaking(n) {
+			if len(preflightTroubles(n, all, caught[n.ID])) > 0 {
 				return false
 			}
 		}
@@ -214,11 +235,23 @@ func NodePreflight(ctx context.Context, admin NodeAdmin, skip map[string]bool, c
 	if err != nil {
 		return err
 	}
+	var stop *NodeStop
 	for _, n := range activeNodes(all, skip) {
-		if !speaking(n) || !caught[n.ID] {
-			return &NodeStop{Node: n.ID, Word: "node_not_ready"}
+		bad := preflightTroubles(n, all, caught[n.ID])
+		if len(bad) == 0 {
+			continue
 		}
+		if stop == nil {
+			stop = &NodeStop{Node: n.ID, Word: "node_not_ready"}
+		}
+		stop.Why = append(stop.Why, whyLine(n, bad))
+		stop.restsOn(n, all)
 	}
+	if stop != nil {
+		return stop
+	}
+	sayNoPath(all, skip, say)
+	sayCut(all, skip, say)
 	return nil
 }
 
@@ -264,6 +297,33 @@ type markingAdmin struct {
 	// fresh says this process lifted the mark itself. A rerun after a kill that finds the mark lifted cannot tell whether the cut came before
 	// or after the admin took a raise, so it never takes the mark back.
 	fresh bool
+	// unknown says an ask got no answer: the admin may have taken it.
+	unknown bool
+}
+
+// keptStep, keepStep and dropStep are the stepKeeper of upgrade.json.
+func (m *markingAdmin) keptStep(node string, version uint64) (raiseBase, bool) {
+	s := m.st.InStep
+	if s == nil || s.Node != node || s.Version != version {
+		return raiseBase{}, false
+	}
+	return raiseBase{version: version, quarantine: s.Quarantine, couldNot: !s.Resolved, mute: s.Mute, withdrawn: s.Withdrawn}, true
+}
+
+func (m *markingAdmin) keepStep(node string, b raiseBase) error {
+	m.st.InStep = &StepMark{Node: node, Version: b.version, Quarantine: b.quarantine, Resolved: !b.couldNot, Mute: b.mute, Withdrawn: b.withdrawn}
+	if err := m.save(); err != nil {
+		return errors.New("upgrade.json could not be written")
+	}
+	return nil
+}
+
+// dropStep forgets the mark. One that cannot be written away stays, and at worst the next run asks one question more.
+func (m *markingAdmin) dropStep() {
+	if m.st.InStep != nil {
+		m.st.InStep = nil
+		_ = m.save()
+	}
 }
 
 // SetTarget raises the mark, once, and then asks for the raise; a mark that cannot be written ends the run before any node is touched.
@@ -278,6 +338,7 @@ func (m *markingAdmin) SetTarget(ctx context.Context, node string, version uint6
 	switch {
 	case err != nil:
 		// The answer is not known: the admin may have taken the request, so the mark stays (the safe side).
+		m.unknown = true
 	case word == "ok":
 		if !m.st.NodeAsked {
 			m.st.NodeAsked = true
@@ -312,10 +373,11 @@ func (m *markingAdmin) raise() error {
 	})
 }
 
-// Undo puts the old mark back when this run raised it and no node answered ok to a raise. It does nothing when the file holds another
-// value than the one this run wrote (something else moved it), and a mark that cannot be written stays, which is the safe side.
+// Undo puts the old mark back when this run raised it, no node answered ok to a raise and no ask went unanswered. It does nothing when the
+// file holds another value than the one this run wrote (something else moved it), and a mark that cannot be written stays, which is the
+// safe side.
 func (m *markingAdmin) Undo() {
-	if !m.fresh || !m.st.NodeMarked || m.st.NodeAsked {
+	if !m.fresh || !m.st.NodeMarked || m.st.NodeAsked || m.unknown {
 		return
 	}
 	old := m.st.NodeMarkFrom
@@ -344,12 +406,14 @@ func NodePhase(ctx context.Context, admin NodeAdmin, version uint64, skip map[st
 			}
 		}
 	}
-	for _, n := range NodeOrder(activeNodes(all, skip)) {
-		if err := upgradeOne(ctx, admin, n, version, clk, say); err != nil {
+	for _, n := range keptFirst(NodeOrder(activeNodes(all, skip)), admin, version) {
+		if err := upgradeOne(ctx, admin, n, skip, version, clk, say); err != nil {
 			return err
 		}
 	}
-	return nil
+	// Once more, for the nodes this run did not have to raise and for the one raised last: the panel moves after this.
+	_, err = awaitNoLoneIsolation(ctx, admin, skip, clk, say)
+	return err
 }
 
 func find(ns []NodeInfo, id string) (NodeInfo, bool) {
@@ -391,35 +455,66 @@ func runsWithoutFailure(n NodeInfo, version uint64, say func(string, ...any)) er
 	return &NodeStop{Node: n.ID, Word: "node_failed"}
 }
 
-func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64, clk NodeClock, say func(string, ...any)) error {
+// stepKeeper is a NodeAdmin that keeps the row of the node in its step across a kill and into the next run (markingAdmin, upgrade.json).
+type stepKeeper interface {
+	keptStep(node string, version uint64) (raiseBase, bool)
+	keepStep(node string, b raiseBase) error
+	dropStep()
+}
+
+// keptFirst moves the node whose step an earlier try of this run did not see end to the front of the order. The order is made from the
+// listing of now and may put another node before it; that node's raise would write its own row over the mark, and the first one would
+// then be taken for done at its version although nothing judged it.
+func keptFirst(order []NodeInfo, admin NodeAdmin, version uint64) []NodeInfo {
+	k, ok := admin.(stepKeeper)
+	if !ok {
+		return order
+	}
+	i := slices.IndexFunc(order, func(n NodeInfo) bool {
+		_, kept := k.keptStep(n.ID, version)
+		return kept
+	})
+	if i <= 0 {
+		return order
+	}
+	n := order[i]
+	return slices.Insert(slices.Delete(order, i, i+1), 0, n)
+}
+
+// atVersion is a node with nothing to take. One whose step a kill cut short is judged here against the row of its raise: the run that takes
+// it up would otherwise move the panel on a step that nobody saw end.
+func atVersion(ctx context.Context, admin NodeAdmin, n NodeInfo, skip map[string]bool, version uint64, clk NodeClock, say func(string, ...any)) error {
+	if err := runsWithoutFailure(n, version, say); err != nil {
+		return err
+	}
+	if *n.RunningVersion > version {
+		say("  node %s runs %d, above %d: left as it is", n.Name, *n.RunningVersion, version)
+		return nil
+	}
+	if k, ok := admin.(stepKeeper); ok {
+		if base, kept := k.keptStep(n.ID, version); kept {
+			say("  node %s runs %d and its step had not ended when the run was cut: it is judged now", n.Name, version)
+			return judgeStep(ctx, admin, n, base, skip, clk, say)
+		}
+	}
+	say("  node %s runs %d already", n.Name, version)
+	return nil
+}
+
+func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, skip map[string]bool, version uint64, clk NodeClock, say func(string, ...any)) error {
 	// A node at the version, or above it (a panel rollback leaves the nodes on the newer bundle by design), has nothing to take: the database
 	// refuses a target below the installed version, so asking would only stop the run at a node that is fine (C3-SEC-9).
 	if n.RunningVersion != nil && *n.RunningVersion >= version {
-		if err := runsWithoutFailure(n, version, say); err != nil {
-			return err
-		}
-		if *n.RunningVersion == version {
-			say("  node %s runs %d already", n.Name, version)
-		} else {
-			say("  node %s runs %d, above %d: left as it is", n.Name, *n.RunningVersion, version)
-		}
-		return nil
+		return atVersion(ctx, admin, n, skip, version, clk, say)
 	}
-	// The count of open quarantines is the node's at the raise, so it is read now and not taken from the listing NodePhase read before the
-	// first node: a node late in the order would be judged against a count minutes old, and a quarantine of its own making in between
-	// would end a healthy upgrade in node_timeout (C3-R2-7). The same fresh read decides whether the node needs the raise at all.
+	// Whether the node needs the raise at all is decided by a fresh read, not by the listing NodePhase read before the first node.
 	n, err := freshNode(ctx, admin, n)
 	if err != nil {
 		return err
 	}
 	if n.RunningVersion != nil && *n.RunningVersion >= version {
-		if err := runsWithoutFailure(n, version, say); err != nil {
-			return err
-		}
-		say("  node %s runs %d already", n.Name, *n.RunningVersion)
-		return nil
+		return atVersion(ctx, admin, n, skip, version, clk, say)
 	}
-	baseline := n.OpenQuarantine
 	// The report of an earlier attempt at this version (the run stopped at this node, it was fixed, the command runs again) is still the
 	// node's last word. The agent does not look again at a result it answered badly until it has seen the target cleared (the node's
 	// nodeupgrade.Step), and judging that old word as the answer to the new raise would stop the run at once. So the target is taken back,
@@ -433,14 +528,57 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 	// counted from the raise and not from the start of this function: the fresh read and the clear wait above (up to three minutes) are
 	// not the node's time to restart and hold, and a slow clear must not end a healthy node in node_timeout (C3-R3-4). The too_soon
 	// retries have a bound of their own, counted from the first ask.
-	asked := clk.Now()
+	//
+	// What the step is judged against (the open quarantines, whether the node could resolve, whether it was withdrawn) is read in the listing
+	// just before the ask that is answered ok, and not from an older one: a node late in the order would be judged against a count minutes old,
+	// and a quarantine of its own making in between would end a healthy upgrade in node_timeout (C3-R2-7). A node asked again after a kill
+	// keeps what was read before its first ask, since it may be restarting by now, tightened by what the read before this ask shows
+	// (raiseBase.tightened). No node is raised while another node of the run is isolated alone.
+	var asked time.Time
+	var base, kept raiseBase
+	keeper, _ := admin.(stepKeeper)
+	wasKept, warned := false, false
+	if keeper != nil {
+		kept, wasKept = keeper.keptStep(n.ID, version)
+	}
 	for {
+		all, err := awaitNoLoneIsolation(ctx, admin, skip, clk, say)
+		if err != nil {
+			return err
+		}
+		cur, ok := find(all, n.ID)
+		if !ok {
+			return &NodeStop{Node: n.ID, Word: "node_failed"}
+		}
+		base = raiseBaseOf(cur, version)
+		write := keeper != nil
+		if wasKept {
+			tight := kept.tightened(cur)
+			write = tight != kept
+			kept, base = tight, tight
+		}
+		if write {
+			// Written before the ask: a kill just after it must leave the row behind.
+			if err := keeper.keepStep(n.ID, base); err != nil {
+				return err
+			}
+		}
+		if other, gone := withdrawnPartner(cur, all); gone && !warned {
+			warned = true
+			say("  node %s: warning: node %s, the other half of the global pair, is withdrawn from DNS, so nothing else answers the global names while this one restarts", cur.Name, other.Name)
+		}
+		if asked.IsZero() {
+			asked = clk.Now()
+		}
 		word, err := admin.SetTarget(ctx, n.ID, version)
 		if err != nil {
 			return err
 		}
 		if word == "ok" {
 			break
+		}
+		if keeper != nil && !wasKept {
+			keeper.dropStep()
 		}
 		if word != "too_soon" {
 			return &NodeStop{Node: n.ID, Word: "node_failed"}
@@ -453,10 +591,20 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 			return ctx.Err()
 		}
 	}
-	start := clk.Now()
 	say("  node %s: asked to run %d", n.Name, version)
+	return judgeStep(ctx, admin, n, base, skip, clk, say)
+}
+
+// judgeStep reads the listing until the node has been good for nodeHold, or ends the run at it after nodeStepMax. A step that ends well
+// takes its mark with it; one that does not leaves it for the next run.
+func judgeStep(ctx context.Context, admin NodeAdmin, n NodeInfo, base raiseBase, skip map[string]bool, clk NodeClock, say func(string, ...any)) error {
+	version := base.version
+	start := clk.Now()
 	var goodSince time.Time
 	var heads headTrail
+	var why []string // of the last read that was not good
+	var last []NodeInfo
+	toldCut := false
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -474,8 +622,22 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 		}
 		// Every read is noted, the bad ones too, or the trail would have holes where the node was restarting.
 		want := heads.due(clk.Now(), cur.Head)
-		good := cur.RunningVersion != nil && *cur.RunningVersion == version && speaking(cur) && reached(cur, want) &&
-			cur.OpenQuarantine <= baseline && !cur.DNSWithdrawn
+		wasMute := base.mute
+		bad, passed := base.troubles(cur, all, want)
+		if keeper, ok := admin.(stepKeeper); ok && wasMute && !base.mute {
+			// Kept too: the run or the command that looks at this node next holds it to what it has shown.
+			if err := keeper.keepStep(n.ID, base); err != nil {
+				return err
+			}
+		}
+		if passed && !toldCut {
+			toldCut = true
+			say("  node %s: isolated, as it was before its raise, while no node resolves: that is not counted", n.Name)
+		}
+		good := len(bad) == 0
+		if !good {
+			why, last = bad, all
+		}
 		switch {
 		case !good:
 			goodSince = time.Time{}
@@ -484,10 +646,20 @@ func upgradeOne(ctx context.Context, admin NodeAdmin, n NodeInfo, version uint64
 		}
 		if good && !clk.Now().Before(goodSince.Add(nodeHold)) {
 			say("  node %s: runs %d", n.Name, version)
+			if k, ok := admin.(stepKeeper); ok {
+				k.dropStep()
+			}
 			return nil
 		}
 		if !clk.Now().Before(start.Add(nodeStepMax)) {
-			return &NodeStop{Node: n.ID, Word: "node_timeout"}
+			stop := &NodeStop{Node: n.ID, Word: "node_timeout"}
+			if len(why) > 0 {
+				stop.Why = []string{whyLine(cur, why)}
+				if row, ok := find(last, n.ID); ok {
+					stop.restsOn(row, last)
+				}
+			}
+			return stop
 		}
 		clk.Sleep(nodeReadEvery)
 	}

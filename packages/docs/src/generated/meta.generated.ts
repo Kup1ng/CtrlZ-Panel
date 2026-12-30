@@ -4474,6 +4474,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "وقتی اینترنت بین‌الملل قطع است",
+        "id": "no-internet"
+      },
+      {
+        "depth": 2,
+        "text": "چرا یک نود اجرا را نگه می‌دارد",
+        "id": "node-reasons"
+      },
+      {
+        "depth": 2,
         "text": "اجرا به ترمینال شما وابسته نیست",
         "id": "unit"
       },
@@ -4516,6 +4526,16 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Run the upgrade",
         "id": "run"
+      },
+      {
+        "depth": 2,
+        "text": "When the international internet is cut",
+        "id": "no-internet"
+      },
+      {
+        "depth": 2,
+        "text": "Why a node holds the run back",
+        "id": "node-reasons"
       },
       {
         "depth": 2,

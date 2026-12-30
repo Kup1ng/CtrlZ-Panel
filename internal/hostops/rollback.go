@@ -515,9 +515,14 @@ func (r *upgradeRun) stackStarted() bool {
 
 // hostStepRollback undoes a step 4 that failed after SwitchedAt was set: the link goes back to prev, versions.json is made to name it, and
 // the release that never stopped is asked whether it still answers. The images, units and tool of the new release that step 4 already put
-// in place stay, as in every rollback (the tool of the newer release runs the older one).
+// in place stay, as in every rollback (the tool of the newer release runs the older one). The link does not go back below the floor this
+// host recorded (10.12.5): an earlier try of the step may have written versions.json and been cut before the run said so.
 func (r *upgradeRun) hostStepRollback(ctx context.Context, prev KeptRelease) int {
 	env := r.env
+	// A link that names prev already (its rename was lost with the power) is not being put back: prev is what runs and what starts.
+	if link, _ := env.Tree.Current(); link != prev.Name && r.belowRecordedFloor(prev) {
+		return r.closedAtHostStep(ctx, prev)
+	}
 	env.say("rollback: the stack was not touched; the link and versions.json go back to release %s", prev.Name)
 	if err := env.Tree.Switch(prev.Name); err != nil {
 		env.say("rollback: %v", err)
@@ -538,6 +543,34 @@ func (r *upgradeRun) hostStepRollback(ctx context.Context, prev KeptRelease) int
 		return r.endWithNote(ctx, UpgradeFailed, "release "+prev.Name+" is not answering: the way back is a restore from the backup made at the start of this run")
 	}
 	return r.rolledBackOK(ctx, prev)
+}
+
+// belowRecordedFloor says prev is under the highest min_version this host has put in use (versions.json). A file that can not be read is
+// judged by the floor of the release the run moves to, which is the highest this run can have written.
+func (r *upgradeRun) belowRecordedFloor(prev KeptRelease) bool {
+	var floor uint64
+	if v, err := trust.ReadVersions(r.env.Tree.Trust); err == nil {
+		floor = v.MinVersion
+	} else if r.target.Manifest != nil {
+		floor = r.target.Manifest.MinVersion
+	}
+	return prev.Manifest.Version < floor
+}
+
+// closedAtHostStep ends a run that failed in step 4 with that floor above prev: nothing is switched. It differs from the other closed ways
+// back in what runs now, which the operator has to know before anything restarts: the services of prev, under a link that names the new
+// release. After a restart of the server that is no longer so, and a power loss is a likely way here, so the line does not claim it.
+func (r *upgradeRun) closedAtHostStep(ctx context.Context, prev KeptRelease) int {
+	env := r.env
+	r.noteWay(prev, "below_min_version")
+	env.sayClosed("below_min_version", prev, r.st.SwitchedAt)
+	if r.st.Unverified == r.target.Name || env.Tree.VerifyKept(r.target) != nil {
+		env.say("rollback: the link is not moved. Unless the server has restarted since the switch, the services of release %s still run. The files of release %s do not match its manifest: repair them before ctrlz-panel.service or the server is restarted, which would start them", prev.Name, r.target.Name)
+	} else {
+		env.say("rollback: the link is not moved. Unless the server has restarted since the switch, the services of release %s still run; a restart of ctrlz-panel.service or of the server starts release %s", prev.Name, r.target.Name)
+	}
+	env.say("rollback: if the server has restarted since the switch, release %s is what runs: check it with `sudo ctrlz doctor`", r.target.Name)
+	return r.endWithNote(ctx, UpgradeWayBackClosed, "")
 }
 
 // endWithNote ends a failed run whose link moved and owes the audit event of the release change (C3-R3-7): the host log is no longer the
