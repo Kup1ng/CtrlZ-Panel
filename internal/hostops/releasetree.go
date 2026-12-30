@@ -30,6 +30,10 @@ import (
 // The release tree is /opt/ctrlz/releases/<name>/ with /opt/ctrlz/current naming the one in use (p6-ops 9.3, p7-admin-ops 10.9 items 4
 // and 5). `ctrlz upgrade`, `ctrlz rollback` and the restore's version switch all move that one link, so they share this file.
 
+// errKeptSignature is the reason inside ErrReleaseNotKept when manifest.json does not verify against the installed root. It is
+// told apart because a changed root does that to every release signed before it, with no file changed.
+var errKeptSignature = errors.New("the signature of manifest.json does not hold")
+
 // Errors the restore and the rollback map to words of their own.
 var (
 	// ErrReleaseNotKept is a release that is not under releases/ or whose files are not the ones its own manifest.json lists.
@@ -157,7 +161,7 @@ func (t ReleaseTree) verifySigned(k KeptRelease) error {
 	}
 	signed, err := manifest.VerifyManifest(env, t.Root, signv1.Kind_KIND_PANEL, m.CreatedAt)
 	if err != nil {
-		return fmt.Errorf("the signature of manifest.json does not hold: %w", err)
+		return fmt.Errorf("%w: %w", errKeptSignature, err)
 	}
 	if !proto.Equal(signed, k.Manifest) {
 		return errors.New("manifest.json is not the manifest that was read")
@@ -198,7 +202,7 @@ func (t ReleaseTree) VerifyKept(k KeptRelease) error {
 	}
 	if t.Root != nil {
 		if err := t.verifySigned(k); err != nil {
-			return fmt.Errorf("%w: %v", ErrReleaseNotKept, err)
+			return fmt.Errorf("%w: %w", ErrReleaseNotKept, err)
 		}
 	} else if !t.NoSignature {
 		return fmt.Errorf("%w: the tree has no root of trust to check the signature of manifest.json against", ErrReleaseNotKept)

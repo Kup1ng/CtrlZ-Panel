@@ -17,7 +17,7 @@ sudo ctrlz upgrade panel-<version>.ctrlz [--nodes-only] [--skip-node ID] [--no-w
 
 The command first checks everything and asks its questions. Nothing has changed until it has done both. Then the run goes through these steps:
 
-One of the questions is about the way back. It is asked when it will be closed once the panel has moved: the new release forbids going back to the one in use (`min_version_not_confirmed`), or a file of the release in use is no longer the one that was signed (`not_kept_not_confirmed`). A file that an editor left behind in `/opt/ctrlz/current` is enough for the second, and the command names it. Answer no, remove or restore the file, and run the command again. `--yes` goes on.
+One of the questions is about the way back. It is asked when it will be closed once the panel has moved: the new release forbids going back to the one in use (`min_version_not_confirmed`), or a file of the release in use is no longer the one that was signed (`not_kept_not_confirmed`). A file that an editor left behind in `/opt/ctrlz/current` is enough for the second, and the command names it. Answer no, remove or restore the file, and run the command again. `--yes` goes on. After a change of root key 1 or 2 the same question comes although no file is wrong: see [A lost or stolen root key](/docs/tech/compromise#root-key).
 
 | Step | What happens |
 |---|---|

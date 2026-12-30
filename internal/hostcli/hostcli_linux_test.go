@@ -368,6 +368,32 @@ func TestRootInstallWritesTheFilesAndRecreatesTheThreeServices(t *testing.T) {
 	}
 }
 
+// The panel operator is told before the yes that a replaced root key ends signatures: the releases kept on this host were
+// signed with it. Mutations caught: the warning gone from `root install`, or printed after the question; printed for a
+// rotation that keeps every root key.
+func TestRootInstallWarnsWhenARootKeyStopsSigningCode(t *testing.T) {
+	rb := newRootBox(t)
+	_, fresh, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := trust.KeyIDHex(trust.PublicOf(rb.root[1]))
+	file := rb.rotation(trust.RotateInput{Signers: []ed25519.PrivateKey{rb.root[0], rb.root[2]}, Replace: []trust.Replacement{{OldID: id, New: trust.PublicOf(fresh)}}})
+	rb.stdin = "n\n"
+	if c := rb.run(true, "root", "install", file); c != ExitNoConfirm {
+		t.Fatalf("exit %d %s", c, rb.stderr.String())
+	}
+	out := rb.stdout.String()
+	warn, ask := strings.Index(out, "WARNING: this root drops root key "+id+" from code signing"), strings.Index(out, "[y/N]")
+	if warn < 0 || ask < warn {
+		t.Errorf("the warning is at %d and the question at %d: %q", warn, ask, out)
+	}
+	keep := newRootBox(t)
+	if c := keep.run(true, "root", "install", "--yes", keep.rotation(trust.RotateInput{})); c != 0 || strings.Contains(keep.stdout.String(), "WARNING: this root drops root key") {
+		t.Errorf("a rotation that keeps every root key: exit %d, %q", c, keep.stdout.String())
+	}
+}
+
 func TestRootInstallAsksAndTakesOnlyAYes(t *testing.T) {
 	for _, answer := range []string{"", "\n", "n\n", "no\n", "yess\n", "ok\n"} {
 		rb := newRootBox(t)

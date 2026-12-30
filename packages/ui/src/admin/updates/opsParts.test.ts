@@ -21,6 +21,7 @@ import {
   nodeRootStatus,
   orderedClasses,
   sizeParts,
+  rotationCommands,
   trustLevel,
   uploadFit,
   uploadWay,
@@ -190,6 +191,14 @@ describe("trust", () => {
     expect(nodeRootStatus(4, 3)).toBe("current");
     expect(nodeRootStatus(2, 3)).toBe("behind");
     expect(nodeRootStatus(undefined, 3)).toBe("unknown");
+  });
+  // Mutations caught: the --chain files dropped or counted wrong, so the offline tool makes a version the panel does not take; an --out name,
+  // or an install command, that is not the next version.
+  it("builds the rotation from the version 1 file, every installed rotation and the next version", () => {
+    expect(rotationCommands(1).rotate).toBe("ctrlz-root rotate --root root.json --key KEY_A --key KEY_B --out root-2.json");
+    expect(rotationCommands(1).install).toBe("sudo ctrlz root install root-2.json");
+    expect(rotationCommands(3).rotate).toBe("ctrlz-root rotate --root root.json --chain root-2.json --chain root-3.json --key KEY_A --key KEY_B --out root-4.json");
+    expect(rotationCommands(3).install).toBe("sudo ctrlz root install root-4.json");
   });
 });
 

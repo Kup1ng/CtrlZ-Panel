@@ -8,6 +8,9 @@ This page says what to do first when a key has leaked, a key is lost, or a serve
 |---|---|---|
 | A node may be stolen | Revoke it on its page, with a fresh code, then replace its keys | [Add a node](/docs/tech/add-a-node), [node runbook](/runbook) |
 | The policy key leaked | Rotate it with a new root | [Rotating keys](/docs/tech/key-rotation) |
+| A medium with a root key is stolen | Replace every key on it with a new root, at once | [below](#root-key) |
+| Every copy of one root key is lost, two root keys are left | `rotate --replace-root` | [below](#root-key) |
+| Only one root key is left, or none | A new root, a new panel install, every node enrolled again | [below](#root-key) |
 | The signing key of the backups leaked or is lost | Start the backups again under a new key | [Backups](/docs/tech/backup#new-chain) |
 | A domain key file is lost | Declare it lost, make a new key, enter the data again | below |
 | `kek_root` is lost | Make a new root and move each domain to it | below |
@@ -21,6 +24,274 @@ The steps that happen outside the panel are in the [node runbook](/runbook) of t
 ## A leaked policy key \{#policy-key\}
 
 The policy key signs what nodes follow. If it leaked, a thief who can reach a node's network could sign false heads until the key is out of the root. Rotate it at once as [Rotating keys](/docs/tech/key-rotation) says, and revoke any node you cannot trust. A leaked key that the root still names stays valid for nodes until the next root drops it, so do not wait to make that root.
+
+## A lost or stolen root key \{#root-key\}
+
+The three root keys are on your offline media, two copies of each ([The offline root](/docs/tech/root-ceremony#media)), and two of them sign a change. If one copy is lost and the other is there, make a new second copy. A lost copy that someone may have taken counts as stolen.
+
+The commands below run on the offline machine. They are written for the first change of your root: after an earlier one, add `--chain` for each installed change and use the next number, as [Change the root later](/docs/tech/root-ceremony#rotate) says, in the copy blocks too. `OLD_ID_1`, `OLD_ID_2` and `OLD_ID_3` are the ids of the root keys 1 to 3, which you wrote down at `init`. For a key you have replaced since, take the id that `keygen` printed for the new one, and write down each new id.
+
+Each case gives the commands for Linux and then for Windows, where A, A2 and B are `E:`, `F:` and `G:` as in [step 6](/docs/tech/root-ceremony#media). They stop when a `keygen` fails, and `rotate` then does not run. A `keygen` that finds its file already there has met what an earlier try left: if no root you installed names that key, delete the file and its `.pub` and paste the block again.
+
+**Root key 3 is lost or stolen** (medium B). One root key alone signs nothing, but replace it before a second theft makes two. With both keys of A:
+
+```
+./ctrlz-root keygen --out root-3-new.key &&
+./ctrlz-root rotate --root root/root.json --key /media/A/root-1.key --key /media/A/root-2.key --replace-root OLD_ID_3=root-3-new.key.pub --out root-2.json
+```
+
+On Windows:
+
+```
+& {
+  .\ctrlz-root.exe keygen --out root-3-new.key
+  if ($LASTEXITCODE -ne 0) { throw 'keygen failed: rotate is not run' }
+  .\ctrlz-root.exe rotate --root root\root.json --key E:\root-1.key --key E:\root-2.key --replace-root OLD_ID_3=root-3-new.key.pub --out root-2.json
+}
+```
+
+**Root key 1 or 2 can be read on no copy**, and nobody has taken it. For root key 1, with root key 2 of A and root key 3:
+
+```
+./ctrlz-root keygen --out root-1-new.key &&
+./ctrlz-root rotate --root root/root.json --key /media/A/root-2.key --key /media/B/root-3.key --replace-root OLD_ID_1=root-1-new.key.pub --out root-2.json
+```
+
+On Windows:
+
+```
+& {
+  .\ctrlz-root.exe keygen --out root-1-new.key
+  if ($LASTEXITCODE -ne 0) { throw 'keygen failed: rotate is not run' }
+  .\ctrlz-root.exe rotate --root root\root.json --key E:\root-2.key --key G:\root-3.key --replace-root OLD_ID_1=root-1-new.key.pub --out root-2.json
+}
+```
+
+For root key 2, write `root-2-new.key` and `OLD_ID_2`, and sign with `/media/A/root-1.key` (on Windows `E:\root-1.key`) in place of `root-2.key`.
+
+**Medium A is stolen.** It holds two root keys, so whoever has it can sign a root and code. Replace both, and the offline catalog key with them. You sign with one of the old keys of A from your other copy, with root key 3, and with one of the new keys:
+
+```
+./ctrlz-root keygen --out root-1-new.key &&
+./ctrlz-root keygen --out root-2-new.key &&
+./ctrlz-root keygen --out catalog_offline_new.key &&
+./ctrlz-root rotate --root root/root.json --key /media/A2/root-1.key --key /media/B/root-3.key --key root-1-new.key --replace-root OLD_ID_1=root-1-new.key.pub --replace-root OLD_ID_2=root-2-new.key.pub --catalog-pub catalog_key_pub --catalog-pub catalog_offline_new.key.pub --out root-2.json
+```
+
+On Windows:
+
+```
+& {
+  foreach ($name in 'root-1-new.key', 'root-2-new.key', 'catalog_offline_new.key') {
+    .\ctrlz-root.exe keygen --out $name
+    if ($LASTEXITCODE -ne 0) { throw "keygen failed for ${name}: rotate is not run" }
+  }
+  .\ctrlz-root.exe rotate --root root\root.json --key F:\root-1.key --key G:\root-3.key --key root-1-new.key --replace-root OLD_ID_1=root-1-new.key.pub --replace-root OLD_ID_2=root-2-new.key.pub --catalog-pub catalog_key_pub --catalog-pub catalog_offline_new.key.pub --out root-2.json
+}
+```
+
+`--catalog-pub` is the whole list, so it names the public half of the panel's current catalog key (`catalog_key_pub`, or the newer one that `keys --new catalog` printed) and your new offline one.
+
+**Copy the new keys to new media, and install the new root at once.** Go on only when `rotate` has printed the new version. After root key 3 and after medium A the new keys go to new media, so paste the first block of your case below straight away: until then they exist only on the disk of this machine. Then install `root-2.json` on the panel server with `sudo ctrlz root install`: until a node holds it, the node still trusts the old keys. Carry the file there on a medium that holds no key. Paste the block that deletes only when the panel server has installed that file. After root key 1 or 2 the new key is written over a file on your A and A2, so install first and paste both blocks afterwards. If `rotate` refused, run none of the blocks. If the panel server refused the file, run no block that deletes, and after root key 1 or 2 no block at all: the old keys must stay on their media.
+
+**A new root key 1 or 2 ends the signatures on the files of your releases.** A `node`, `xray` or `panel` file needs two root keys of the root in use, and releases are signed with keys 1 and 2. Once either is replaced, no such file signed before the change verifies. Data signed with a replaced offline catalog key does not verify either.
+
+- The panel hands out no node or Xray file of before. No node can be enrolled or replaced, and a node cannot download those files. Nodes that run go on serving DNS and following policy, and you can still revoke a node.
+- So straight after the root is installed, and before you enrol or replace a node, [make a release](/docs/tech/build-release) of new versions, with `root-2.root.json` as `root.json`. Sign its code with root keys 1 and 2 of the new root and its data with your offline catalog key, the new one if you replaced it. Install it with `sudo ctrlz upgrade`. The panel file carries new node, Xray and data sets.
+- That first upgrade has no way back. `ctrlz upgrade` says that the files of the release in use are not the ones that were signed (`not_kept`), although nothing changed them: answer yes. If its health check then fails, it cannot go back, and the panel stays on the new release. `ctrlz rollback` and `restore full --release N` are refused for every release made before the change.
+- `panel install` with the new `root.json` refuses a panel file signed before the change and ends with exit code 26, also when it only repairs a server. `restore rehearse` on the panel server refuses that file too.
+- If the panel server is lost before the new release is installed, build the new server with the old panel file and the root from before this change, its SHA-256 as `--root-hash`: the version 1 `root.json` here, and after an earlier change the `root-N.root.json` of the last one you had installed. Do it as [A new server for a restore](/docs/tech/install#restore-server) says. `restore full` takes the new root from the backup and checks the signature of each version of the root on the way. That needs a backup made after the new root was installed: the `secrets` backup is written within about five minutes of a change. Then look at the root version with `sudo ctrlz status`, and if it is still the old one, run `sudo ctrlz root install root-2.json`. Then install the new release with `sudo ctrlz upgrade`.
+
+Replacing root key 3 alone does none of this, as long as you sign releases with keys 1 and 2.
+
+**Put the new keys on their media, then delete them from this machine.** The media hold them under the names of [step 6](/docs/tech/root-ceremony#media), so every later command reads as it is written there. The new keys of root key 3 and of medium A go on new media: two sticks that hold no key. A new root key 1 or 2 goes on your A and A2, which keep their other key. **Before you paste the first block, take out every other medium.** After `rotate` your old media are still plugged in, and a block that meets one of them could write over a key.
+
+The blocks work as the ones of step 6: paste the first, unmount the media and mount them again, then paste the second as one piece. The first stops and writes nothing unless `rotate` wrote `root-2.json` after the new key was made, and unless the media are the right ones: a new medium holds no `.key` file, and A and A2 hold `catalog_offline.key`, the `root-1.key` or `root-2.key` that is written over, and no `root-3.key`. The second must end with `deleted`. If it does not, the new private keys are still on this machine. If a copy on new media went wrong, format those two sticks, with no other medium plugged in, and paste the first block again.
+
+The blocks put every `root-N.json` of this folder on the media, because every later change and signature takes them all with `--chain`. These files are public. Copy the new one to your other media too.
+
+On Windows the new media are `J:` and `K:`, which step 6 does not use. Look with `Get-Volume`, and if Windows gave them other letters, write theirs in both blocks. A and A2 are `E:` and `F:`, as in step 6.
+
+After root key 3, with new media at `/media/newB` and `/media/newB2` (on Windows `J:` and `K:`):
+
+```
+findmnt /media/newB && findmnt /media/newB2 &&
+[ -e root-3-new.key.pub ] && [ -e root-2.json ] && [ ! root-2.json -ot root-3-new.key.pub ] &&
+f=$(find /media/newB /media/newB2 -maxdepth 1 -name '*.key') && [ -z "$f" ] &&
+cp root-3-new.key /media/newB/root-3.key && cp root/root.json root-*.json /media/newB/ &&
+cp root-3-new.key /media/newB2/root-3.key && cp root/root.json root-*.json /media/newB2/ &&
+sync
+```
+
+```
+findmnt /media/newB && findmnt /media/newB2 &&
+cmp root-3-new.key /media/newB/root-3.key && cmp root-3-new.key /media/newB2/root-3.key &&
+cmp root/root.json /media/newB/root.json && cmp root/root.json /media/newB2/root.json &&
+( for f in root-*.json; do cmp "$f" "/media/newB/$f" && cmp "$f" "/media/newB2/$f" || exit 1; done ) &&
+rm root-3-new.key root-3-new.key.pub && echo deleted
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  if (-not (Test-Path root-2.json) -or (Get-Item root-2.json).LastWriteTime -lt (Get-Item root-3-new.key.pub).LastWriteTime) { throw 'rotate did not write root-2.json for this key: nothing is copied' }
+  foreach ($d in 'J:', 'K:') {
+    if (-not (Test-Path "$d\")) { throw "no medium at ${d}: nothing is copied" }
+    if (Test-Path "$d\*.key") { throw "$d holds a key already: nothing is copied" }
+  }
+  foreach ($d in 'J:', 'K:') {
+    Copy-Item root-3-new.key "$d\root-3.key"
+    Copy-Item root\root.json, root-*.json "$d\"
+  }
+}
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $files = @{ 'root-3-new.key' = 'root-3.key'; 'root\root.json' = 'root.json'; 'root-2.json' = 'root-2.json' }
+  foreach ($f in Get-Item root-*.json) { $files[$f.Name] = $f.Name }
+  foreach ($d in 'J:', 'K:') {
+    foreach ($f in $files.Keys) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$($files[$f])").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Remove-Item root-3-new.key, root-3-new.key.pub
+  'deleted'
+}
+```
+
+After root key 1 or 2, on your A and A2 at `/media/A` and `/media/A2` (on Windows `E:` and `F:`). Each of the four blocks starts with the number of the key, `k=1` (in PowerShell `$k = 1`). For root key 2, write 2 there and change nothing else. `root-2.json` stays as it is: it is the name of the root file, not of key 2. The first block stops when A or A2 holds no file of that key to write over. If the file is gone altogether, and not only unreadable, first make an empty file of that name on that medium.
+
+```
+k=1
+findmnt /media/A && findmnt /media/A2 &&
+[ -e root-$k-new.key.pub ] && [ -e root-2.json ] && [ ! root-2.json -ot root-$k-new.key.pub ] &&
+[ -e /media/A/root-$k.key ] && [ -e /media/A/catalog_offline.key ] && [ ! -e /media/A/root-3.key ] &&
+[ -e /media/A2/root-$k.key ] && [ -e /media/A2/catalog_offline.key ] && [ ! -e /media/A2/root-3.key ] &&
+cp root-$k-new.key /media/A/root-$k.key && cp root/root.json root-*.json /media/A/ &&
+cp root-$k-new.key /media/A2/root-$k.key && cp root/root.json root-*.json /media/A2/ &&
+sync
+```
+
+```
+k=1
+findmnt /media/A && findmnt /media/A2 &&
+cmp root-$k-new.key /media/A/root-$k.key && cmp root-$k-new.key /media/A2/root-$k.key &&
+cmp root/root.json /media/A/root.json && cmp root/root.json /media/A2/root.json &&
+( for f in root-*.json; do cmp "$f" "/media/A/$f" && cmp "$f" "/media/A2/$f" || exit 1; done ) &&
+rm root-$k-new.key root-$k-new.key.pub && echo deleted
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $k = 1
+  if (-not (Test-Path root-2.json) -or (Get-Item root-2.json).LastWriteTime -lt (Get-Item "root-$k-new.key.pub").LastWriteTime) { throw 'rotate did not write root-2.json for this key: nothing is copied' }
+  foreach ($d in 'E:', 'F:') {
+    if (-not (Test-Path "$d\root-$k.key") -or -not (Test-Path "$d\catalog_offline.key") -or (Test-Path "$d\root-3.key")) { throw "$d is not medium A or A2 with a root-$k.key to write over: nothing is copied" }
+  }
+  foreach ($d in 'E:', 'F:') {
+    Copy-Item "root-$k-new.key" "$d\root-$k.key"
+    Copy-Item root\root.json, root-*.json "$d\"
+  }
+}
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $k = 1
+  $files = @{ "root-$k-new.key" = "root-$k.key"; 'root\root.json' = 'root.json'; 'root-2.json' = 'root-2.json' }
+  foreach ($f in Get-Item root-*.json) { $files[$f.Name] = $f.Name }
+  foreach ($d in 'E:', 'F:') {
+    foreach ($f in $files.Keys) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$($files[$f])").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Remove-Item "root-$k-new.key", "root-$k-new.key.pub"
+  'deleted'
+}
+```
+
+After medium A, with new media at `/media/newA` and `/media/newA2` (on Windows `J:` and `K:`):
+
+```
+findmnt /media/newA && findmnt /media/newA2 &&
+[ -e catalog_offline_new.key.pub ] && [ -e root-2.json ] && [ ! root-2.json -ot catalog_offline_new.key.pub ] &&
+f=$(find /media/newA /media/newA2 -maxdepth 1 -name '*.key') && [ -z "$f" ] &&
+cp root-1-new.key /media/newA/root-1.key && cp root-2-new.key /media/newA/root-2.key &&
+cp catalog_offline_new.key /media/newA/catalog_offline.key && cp catalog_offline_new.key.pub /media/newA/catalog_offline.key.pub &&
+cp root/root.json root-*.json /media/newA/ &&
+cp root-1-new.key /media/newA2/root-1.key && cp root-2-new.key /media/newA2/root-2.key &&
+cp catalog_offline_new.key /media/newA2/catalog_offline.key && cp catalog_offline_new.key.pub /media/newA2/catalog_offline.key.pub &&
+cp root/root.json root-*.json /media/newA2/ &&
+sync
+```
+
+```
+findmnt /media/newA && findmnt /media/newA2 &&
+cmp root-1-new.key /media/newA/root-1.key && cmp root-1-new.key /media/newA2/root-1.key &&
+cmp root-2-new.key /media/newA/root-2.key && cmp root-2-new.key /media/newA2/root-2.key &&
+cmp catalog_offline_new.key /media/newA/catalog_offline.key && cmp catalog_offline_new.key /media/newA2/catalog_offline.key &&
+cmp catalog_offline_new.key.pub /media/newA/catalog_offline.key.pub && cmp catalog_offline_new.key.pub /media/newA2/catalog_offline.key.pub &&
+cmp root/root.json /media/newA/root.json && cmp root/root.json /media/newA2/root.json &&
+( for f in root-*.json; do cmp "$f" "/media/newA/$f" && cmp "$f" "/media/newA2/$f" || exit 1; done ) &&
+cp catalog_offline_new.key.pub catalog_offline.key.pub &&
+rm root-1-new.key root-2-new.key catalog_offline_new.key root-1-new.key.pub root-2-new.key.pub catalog_offline_new.key.pub && echo deleted
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  if (-not (Test-Path root-2.json) -or (Get-Item root-2.json).LastWriteTime -lt (Get-Item catalog_offline_new.key.pub).LastWriteTime) { throw 'rotate did not write root-2.json for this key: nothing is copied' }
+  foreach ($d in 'J:', 'K:') {
+    if (-not (Test-Path "$d\")) { throw "no medium at ${d}: nothing is copied" }
+    if (Test-Path "$d\*.key") { throw "$d holds a key already: nothing is copied" }
+  }
+  foreach ($d in 'J:', 'K:') {
+    Copy-Item root-1-new.key "$d\root-1.key"
+    Copy-Item root-2-new.key "$d\root-2.key"
+    Copy-Item catalog_offline_new.key "$d\catalog_offline.key"
+    Copy-Item catalog_offline_new.key.pub "$d\catalog_offline.key.pub"
+    Copy-Item root\root.json, root-*.json "$d\"
+  }
+}
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $files = @{
+    'root-1-new.key' = 'root-1.key'; 'root-2-new.key' = 'root-2.key'
+    'catalog_offline_new.key' = 'catalog_offline.key'; 'catalog_offline_new.key.pub' = 'catalog_offline.key.pub'
+    'root\root.json' = 'root.json'; 'root-2.json' = 'root-2.json'
+  }
+  foreach ($f in Get-Item root-*.json) { $files[$f.Name] = $f.Name }
+  foreach ($d in 'J:', 'K:') {
+    foreach ($f in $files.Keys) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$($files[$f])").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Copy-Item catalog_offline_new.key.pub catalog_offline.key.pub
+  Remove-Item root-1-new.key, root-2-new.key, catalog_offline_new.key, root-1-new.key.pub, root-2-new.key.pub, catalog_offline_new.key.pub
+  'deleted'
+}
+```
+
+The block that deletes also puts the new public half under the name `catalog_offline.key.pub` on this machine. Later commands read that name, and the old file would put the stolen key back into the root. The new media are your A and A2 from now on. When the panel has installed the new root, wipe the old A2.
+
+<Warning>
+  A thief who also holds your panel server can install a root of his own first. If the server has a root version that you did not make, treat the root as lost: take the path below.
+</Warning>
+
+**Only one root key is left, or none** (A and its second copy are gone). The root can never sign again. Nodes go on serving DNS and following policy, but the data catalogue stops updating when the catalog grant ends, one year after the last change of the root, and no new software is accepted after three years. `ctrlz root install` takes only a root that the installed one signed, so a new root does not go onto the running panel. Make a [new root](/docs/tech/root-ceremony#init), sign a release with it, install it on a new panel server with `install --restore`, restore your backups as [Restore](/docs/tech/restore) says, and [enrol every node again](/docs/tech/add-a-node) on a clean host. This path has not been tried on real servers yet.
 
 ## A lost domain key \{#domain-key\}
 

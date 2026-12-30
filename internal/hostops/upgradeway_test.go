@@ -53,6 +53,12 @@ func TestUpgradeCutNetPreflightNamesAChangedFileOfTheReleaseInUse(t *testing.T) 
 		writeAt(t, inUse(k, "host/ctrlz-host"), "changed")
 		refused(t, k, k.upgrade(UpgradeConfig{}), "refused (not_kept_not_confirmed)", "host/ctrlz-host")
 	})
+	t.Run("a changed file is not taken for a changed root", func(t *testing.T) {
+		k := damaged(t, 1)
+		if code := k.upgrade(UpgradeConfig{}); code != UpgradeRefused || strings.Contains(k.out.String(), "root key") || !strings.Contains(k.out.String(), "repair or remove the file named above") {
+			t.Fatalf("exit %d\n%s", code, k.out)
+		}
+	})
 	t.Run("yes", func(t *testing.T) {
 		k := damaged(t, 1)
 		if code := k.upgrade(UpgradeConfig{Yes: true}); code != UpgradeOK || !strings.Contains(k.out.String(), stray) {
@@ -86,6 +92,23 @@ func TestUpgradeCutNetPreflightNamesAChangedFileOfTheReleaseInUse(t *testing.T) 
 		k.env.Confirm = func(string) (bool, error) { asked++; return true, nil }
 		if code := k.upgrade(UpgradeConfig{}); code != UpgradeOK || asked != 1 || strings.Contains(k.out.String(), stray) {
 			t.Fatalf("exit %d, asked %d\n%s", code, asked, k.out)
+		}
+	})
+	// After a change of root key 1 or 2 the release in use verifies no more, with no file changed: the lines must not send the
+	// operator to look for one. Mutation: the signature case worded like a changed file.
+	t.Run("a release signed under an earlier root", func(t *testing.T) {
+		k := newUpKit(t)
+		other, err := trust.DecodeRoot(newInstallKit(t).rootBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.env.Tree.NoSignature, k.env.Tree.Root = false, other
+		if code := k.upgrade(UpgradeConfig{}); code != UpgradeRefused {
+			t.Fatalf("exit %d\n%s", code, k.out)
+		}
+		out := k.out.String()
+		if !strings.Contains(out, "refused (not_kept_not_confirmed)") || !strings.Contains(out, "If you replaced root key 1 or 2") || strings.Contains(out, "repair or remove the file named above") {
+			t.Fatalf("\n%s", out)
 		}
 	})
 	t.Run("a release as it was signed asks nothing", func(t *testing.T) {

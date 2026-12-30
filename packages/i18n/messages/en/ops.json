@@ -371,7 +371,7 @@
       "text": "The steps of a rotation. The keys of the root never touch the panel.",
       "rotate": {
         "title": "Make the new root offline",
-        "text": "On the offline machine, with two of the three root keys. The capital words in the command stand for your own values.",
+        "text": "On the offline machine, with two of the three root keys. <tech>{root}</tech> is the file <tech>{init}</tech> wrote on that machine, never one from this server. Each <tech>{chain}</tech> file is a rotation that was installed here, oldest first, and never one you threw away. The capital words in the command stand for your own values.",
         "copy": "Copy the rotate command"
       },
       "install": {
@@ -385,7 +385,7 @@
       },
       "catalog": {
         "title": "A new catalog key",
-        "text": "Only when the catalog key itself must change: make the key first, then install a root that names it. Until then, publishing the data kinds fails.",
+        "text": "Only when the catalog key itself must change: make the key first, then install a root that names the new key, the old one and your offline catalog key. Until then, publishing the data kinds fails. When every node holds it, make a second root without the old one. The key rotation guide at the top of this page has the commands.",
         "copy": "Copy the key command"
       }
     }

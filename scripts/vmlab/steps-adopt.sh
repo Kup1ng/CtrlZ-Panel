@@ -3,7 +3,8 @@
 # with what the container lab cannot do: a real systemd and boot, power cuts inside the window, an SSH session that dies, and a
 # reboot after each of the two ends. The old panel is the one of scripts/adoptlab (old-layout.sh and its seed), built offline
 # inside the panel machine from images the runner built. internal/vmlab/adopt_judge_test.go judges; this file only writes down.
-# The two nodes are made-up dialers on real machines (no DNS is served). Sourced by vmlab.sh after steps.sh.
+# The two nodes run the live nodes build and serve a customer through every case (adoptnodes.sh). Sourced by vmlab.sh after
+# steps.sh.
 # shellcheck disable=SC2034
 
 SC_NODES="node1 node2"
@@ -11,6 +12,19 @@ SC_FREE=0
 # The panel of 11: 6 GiB and 50 GB.
 MEM[panel]=6144
 DISK[panel]=50G
+# With the two nodes (1536 MiB each) and the client (1024 MiB) the machines take 10240 MiB, and 1024 MiB more is kept for the
+# host: 11264 MiB of the runner of about 14.8 GiB.
+
+. "$(dirname "${BASH_SOURCE[0]}")/faultlib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/adoptnodes.sh"
+
+# The old panel of the lab is under the names of scripts/adoptlab, and a node of the live panel has its DNS address on its main
+# one, where the old firewall lets the hub probe it.
+PANEL_HOST=panel.localhost
+ADMIN_HOST=admin.localhost
+CLAIM_HOST=verify.localhost
+DNS_IP[node1]=${IP4[node1]}
+DNS_IP[node2]=${IP4[node2]}
 
 # The published snapshot of the live panel's commit, as job G uses it (p7-panel-convert 11).
 ADOPT_OLD_REF=${VMLAB_ADOPT_OLD_REF:-03c8d5872a07c8a74232581ba961082f5d8a0653}
@@ -41,6 +55,14 @@ image_full() {
 }
 
 # ---- setup -----------------------------------------------------------------------------------------------------------------
+# adopt_lab_dockerfile FILE: the old Dockerfile with the lab tag on the build of ctrlz and nothing else changed, on standard
+# output. A release build refuses a private address of a node (shared/netclass) and the lab's machines have only private ones,
+# so it would enrol no node; the live panel is a release build, and its nodes have public addresses. The tree stays byte for
+# byte what was published: its commit hash labels the images. Fails unless exactly one line took the tag, and on a line that
+# has a -tags of its own, which would win over this one.
+adopt_lab_dockerfile() {
+  awk '/go build .*\.\/cmd\/ctrlz([ \t]|$)/ && !/ -tags/ { n += sub(/go build /, "go build -tags ctrlz_lab ") } { print } END { exit n != 1 }' "$1"
+}
 # What the panel machine cannot make with no route out, made on the runner: the old tree, its images, the third-party images its
 # compose file pins (the same pulls job G makes) and the repository files old-layout.sh reads.
 adopt_old_inputs() {
@@ -54,7 +76,9 @@ adopt_old_inputs() {
   commit=$(ADOPT_GUEST_SOURCE=yes; . "$HERE/adopt-guest.sh"; old_commit "$tree" "$WORK/adopt-repo")
   # The host's network: the lab turns forwarding off before any step (host_sysctls_off), so the default bridge reaches nothing
   # and the Dockerfile's `go mod download` would fail.
-  docker build -q --network host --label "ctrlz.adoptlab.commit=$commit" -t ctrlz/panel:dev -f "$tree/deploy/docker/Dockerfile" "$tree" >/dev/null
+  adopt_lab_dockerfile "$tree/deploy/docker/Dockerfile" >"$WORK/adopt-old.Dockerfile" ||
+    { log "the old Dockerfile has no one build line of ./cmd/ctrlz to give the lab tag"; return 1; }
+  docker build -q --network host --label "ctrlz.adoptlab.commit=$commit" -t ctrlz/panel:dev -f "$WORK/adopt-old.Dockerfile" "$tree" >/dev/null
   node_image=$(awk '$1 == "FROM" && $2 ~ /^node:.*@sha256:/ { print $2; exit }' "$tree/deploy/docker/web.Dockerfile")
   [ -n "$node_image" ] || { log "the old web.Dockerfile names no pinned node image"; return 1; }
   mkdir -p "$WORK/adopt-standin"
@@ -85,10 +109,10 @@ adopt_old_inputs() {
   cp -r "$REPO/scripts/adoptlab" "$pack/repo/scripts/"
   cp -r "$REPO/deploy/host" "$pack/repo/deploy/"
   tar -C "$pack" --remove-files -cf "$WORK/adopt-pack.tar" built.tar images oldtree refs repo
-  rm -rf "$pack" "$WORK/adopt-repo" "$WORK/adopt-standin"
+  rm -rf "$pack" "$WORK/adopt-repo" "$WORK/adopt-standin" "$WORK/adopt-old.Dockerfile"
 }
 
-# The steps install-panel and install-nodes are in every scenario; here they install the OLD panel and its made-up nodes, so they
+# The steps install-panel and install-nodes are in every scenario; here they install the OLD panel and nodes on it, so they
 # are functions of their own (the judge's frame knows, scenario.OldPanel).
 adopt_old_layout() {
   put_guest panel
@@ -101,7 +125,8 @@ rm -f "$1/pack.tar"
 SH
   tar -C "$REL/inputs/debs" -cf - . | vm panel "sudo -n tar -C $ADOPT_PACK/debs -xf -"
   ag panel debs "$ADOPT_PACK/debs"
-  printf '%s=%s\n' NODE1_MAIN4 "${IP4[node1]}" NODE2_MAIN4 "${IP4[node2]}" | vm panel "cat >$RD/values"
+  printf '%s=%s\n' NODE1_MAIN4 "${IP4[node1]}" NODE2_MAIN4 "${IP4[node2]}" NODE1_PROXY4 "${PROXY_IP[node1]}" \
+    NODE2_PROXY4 "${PROXY_IP[node2]}" HUB_HOST "${IP4[panel]}" | vm panel "cat >$RD/values"
   # A layout that failed half way has secrets too, and its log goes out: they are listed either way.
   local rc=0
   ag panel old-layout "$ADOPT_PACK" "$RD/values" || rc=$?
@@ -109,26 +134,9 @@ SH
   return "$rc"
 }
 
-step_old_nodes() {
-  local r
-  ag panel prepare-lab "$ADOPT_PACK" "${IP4[node1]}" "${IP4[node2]}"
-  for r in $SC_NODES; do
-    put_guest "$r"
-    ag "$r" dialer "${IP4[panel]}"
-  done
-  # The judge of 11.5 reads the root hints of node1, which these machines get from the lab release's own package.
-  vm_put node1 "$REL/inputs/dnsroot/dns-root-data.deb" "$RD/dns-root-data.deb"
-  vm node1 "sudo -n dpkg -i $RD/dns-root-data.deb >/dev/null"
-}
-
-step_old_panel() {
-  adopt_old_inputs
-  adopt_old_layout
-}
-
-# The release of this tree under a root over the old panel's own policy and catalog keys, installed where the server holds its
-# root, and the tool taken out to its place as an operator does.
-step_release() {
+# The release of this tree under a root over the old panel's own policy and catalog keys, and that root installed where the
+# server holds its own: the old panel takes the node bundle of the live build under it.
+adopt_release_build() {
   local f
   rm -rf "$WORK/keys-pub"
   mkdir -p "$WORK/keys-pub"
@@ -136,11 +144,45 @@ step_release() {
     vm panel "sudo -n cat /opt/ctrlz/secrets/$f" >"$WORK/keys-pub/$f"
   done
   "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" >&2
-  vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
+  vm panel "mkdir -p $RD"
   vm_put panel "$REL/root.json" "$RD/root.json"
-  vm_put panel "$REL/ctrlz-host" "$RD/ctrlz-host"
   vms panel "$RD" <<'SH'
 install -D -m 0644 -o root -g root "$1/root.json" /etc/ctrlz/trust/root.json
+sync
+SH
+}
+
+# The old panel's nodes and its customer, as the owner has them: the two nodes enrolled and serving, and behind them the lab's
+# own DNS authority, since the lab has no internet.
+step_old_nodes() {
+  local r
+  ag panel prepare-lab "$ADOPT_PACK"
+  # Each node as a real host is before it is installed (cmd_snapd).
+  for r in $SC_NODES; do
+    put_guest "$r"
+    ag "$r" snapd
+  done
+  adopt_node_bundle
+  adopt_release_build
+  adopt_admin
+  adopt_domain
+  adopt_import_node
+  adopt_enrol
+  step_fault_authority
+  adopt_customer
+  adopt_dns_config
+}
+
+step_old_panel() {
+  adopt_old_inputs
+  adopt_old_layout
+}
+
+# The release is put on the panel and the tool taken out to its place as an operator does.
+step_release() {
+  vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
+  vm_put panel "$REL/ctrlz-host" "$RD/ctrlz-host"
+  vms panel "$RD" <<'SH'
 install -m 0755 -o root -g root "$1/ctrlz-host" /usr/local/sbin/ctrlz
 sync
 SH
@@ -192,6 +234,7 @@ adopt_begin() { # CASE
   ag panel disarm
   ADOPT_SINCE=$(vm panel date +%s)
   adopt_snapshot before
+  adopt_dns_start "$ADOPT_CASE"
   probe_start
 }
 # The hub's port as a machine finds it. It is for the nodes alone: the client, which is none, must get no connection, and node1 must,
@@ -202,16 +245,28 @@ hub_port() { # ROLE
 # adopt_settle: the panel is healthy again, or 300 s have passed and the snapshot shows what is not.
 adopt_settle() { ag panel settle 300 || log "the panel did not settle"; }
 adopt_end() {
-  local d=$OUT/adopt/$ADOPT_CASE
+  local n d=$OUT/adopt/$ADOPT_CASE
   adopt_settle
   adopt_snapshot after
   adopt_fact hub_client "$(hub_port client)"
   adopt_fact hub_node "$(hub_port node1)"
   vm client "pkill -f '[p]robe.sh' || true"
   vm client "cat $RD/probe.tsv" >"$d/probe.tsv"
+  adopt_dns_stop "$d/dns.tsv"
+  # The nodes' own words beside the lost questions: run 3 lost one over DoT and nothing said why.
+  for n in $SC_NODES; do
+    vm "$n" "sudo -n journalctl -u ctrlz-dns -u ctrlz-agent --since @$ADOPT_SINCE --no-pager -o short-iso-precise" >"$d/journal-$n.txt" 2>&1 || true
+  done
+  adopt_fact closed_s "$(adopt_closed "$d/probe.tsv")"
   vm panel "sudo -n cat /var/lib/ctrlz-ops/adopt.json 2>/dev/null || true" >"$d/adopt.json"
   vm panel "sudo -n journalctl -u ctrlz-adopt-job.service -u ctrlz-adopt-back.service --since @$ADOPT_SINCE --no-pager -o short-iso" >"$d/journal.txt" 2>&1 || true
   ag panel disarm
+}
+# adopt_closed FILE: the longest stretch of the probe with no page of the old or the new panel, in seconds. The judge measures
+# it again; the fact is for whoever reads the log.
+adopt_closed() {
+  awk -F'\t' 'NR == 1 { last = $1 } $2 == "old" || $2 == "new" { if ($1 - last > max) max = $1 - last; last = $1 } { t = $1 }
+    END { if (t - last > max) max = t - last; print max + 0 }' "$1"
 }
 # adopt_tool NAME ARGS...: a command of the operator; its words go to a file and its exit status is a fact.
 adopt_tool() {
@@ -221,9 +276,12 @@ adopt_tool() {
   adopt_fact "${name}_exit" "$rc"
 }
 adopt_prepare() {
-  sleep 10 # the nodes have dialled and sent a Heartbeat within the last 30 s
+  # Both nodes hold their connection and have sent a Heartbeat, which the check of prepare asks for.
+  ag panel wait-nodes "${IP4[node1]}" "${IP4[node2]}" || log "the two nodes are not both there before prepare"
   adopt_tool prepare prepare "$RD/panel.ctrlz"
 }
+# The nodes come back by themselves after a case, within the pause of their own retries.
+adopt_peers() { adopt_fact peers "$(ag panel wait-peers "${IP4[node1]}" "${IP4[node2]}")"; }
 # The status can be asked through a lost connection, so a session that ssh drops is asked again.
 adopt_wait() {
   local i rc=255
@@ -288,23 +346,36 @@ adopt_power_cut() {
     adopt_fact docker_failed_at_boot "$(vm panel "sudo -n journalctl -b -u docker.service --no-pager | grep -c 'Control process exited' || true")"
   fi
   adopt_settle
-  sleep 10 # the nodes dial every 3 s
-  adopt_fact peers "$(ag panel peers "${IP4[node1]}" "${IP4[node2]}")"
+  adopt_peers
   adopt_end
 }
 
 # ---- the cases --------------------------------------------------------------------------------------------------------------
-step_migrate_fails() { # F4
+# adopt_release_secret: whether the secret the release makes in the window, which a run that goes back removes again, is on the
+# list the judge searches every log for. Only the word goes out.
+adopt_release_secret() {
+  local v
+  v=$(vm panel 'sudo -n cat /srv/ctrlz/secrets/clickhouse_backup_password') || v=
+  if [ -n "$v" ] && grep -qxF -f <(printf '%s\n' "$v") "$WORK/secrets.list"; then
+    adopt_fact release_secret listed
+  else
+    adopt_fact release_secret missing
+  fi
+}
+step_migrate_fails() { # F4: the run is held just before the migration fails, so that what it made is still there to be listed
   adopt_begin migrate-fails
   adopt_prepare
   ag panel plant-migration
   adopt_snapshot before
-  adopt_tool start start "$RD/panel.ctrlz"
+  adopt_hold_at docker 8 migrate || { adopt_end; ag panel drop-migration; return 1; }
+  adopt_release_secret
+  ag panel verdict continue
   adopt_wait
   adopt_end
   ag panel drop-migration
 }
-step_app_unhealthy() { # F5
+step_app_unhealthy() { # F5: the way back that is looked at as the customer sees it
+  adopt_session_before
   adopt_begin app-unhealthy
   adopt_prepare
   adopt_hold_at docker 10 "" || { adopt_end; return 1; }
@@ -312,18 +383,18 @@ step_app_unhealthy() { # F5
   ag panel verdict continue
   adopt_wait
   adopt_end
+  adopt_after
 }
 step_node_moved() { # F7: node2 had dialled from its own address; after the gate closed it dials from another
   adopt_begin node-moved
   adopt_prepare
   adopt_hold_at systemctl 6 "" || { adopt_end; return 1; }
-  vm node2 "sudo -n ip addr add $ADOPT_MOVED/24 dev eth0"
-  ag node2 dialer "${IP4[panel]}" "$ADOPT_MOVED"
+  # Its connections to the hub leave from another address; its DNS address stays, so it goes on serving.
+  ag node2 moved "$ADOPT_MOVED" "${IP4[panel]}"
   adopt_fact moved yes
   ag panel verdict continue
   adopt_wait
-  ag node2 dialer "${IP4[panel]}"
-  vm node2 "sudo -n ip addr del $ADOPT_MOVED/24 dev eth0"
+  ag node2 unmoved "$ADOPT_MOVED" "${IP4[panel]}"
   adopt_end
 }
 step_reboot_reverted() {
@@ -331,8 +402,7 @@ step_reboot_reverted() {
   adopt_reboot
   adopt_fact rebooted yes
   adopt_settle
-  sleep 10
-  adopt_fact peers "$(ag panel peers "${IP4[node1]}" "${IP4[node2]}")"
+  adopt_peers
   adopt_end
 }
 step_cut_step5() { adopt_power_cut cut-step5 cp 5 ""; }
@@ -342,6 +412,7 @@ step_cut_step10() { adopt_power_cut cut-step10 docker 10 ""; }
 # The clean run, and F8: the session that typed `adopt start` dies the moment the command has answered.
 step_clean_ssh_cut() {
   local d pid n=0
+  adopt_session_before
   adopt_begin clean
   d=$OUT/adopt/clean
   adopt_prepare
@@ -363,9 +434,9 @@ step_clean_ssh_cut() {
   adopt_secrets /srv/ctrlz/secrets
   adopt_fact new_secrets_listed "$ADOPT_SECRETS"
   adopt_settle
-  sleep 10
-  adopt_fact peers "$(ag panel peers "${IP4[node1]}" "${IP4[node2]}")"
+  adopt_peers
   adopt_end
+  adopt_after
 }
 step_second_start() { # F13
   adopt_begin second-start
@@ -382,8 +453,7 @@ step_reboot_adopted() {
   adopt_reboot
   adopt_fact rebooted yes
   adopt_settle
-  sleep 10
-  adopt_fact peers "$(ag panel peers "${IP4[node1]}" "${IP4[node2]}")"
+  adopt_peers
   adopt_end
 }
 

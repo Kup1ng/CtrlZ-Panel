@@ -34,6 +34,7 @@ func TestGoAndGitJudgeTheirCommandLine(t *testing.T) {
 		"go test -exec":                func() { Go(ctx, nil, "test", "-exec", "docker run x", "./x") },
 		"go test -exec=":               func() { Go(ctx, nil, "test", "-exec=docker run x", "./x") },
 		"go build -toolexec":           func() { Go(ctx, nil, "build", "-toolexec", "docker run x") },
+		"go build -ldflags":            func() { Go(ctx, nil, "build", "-ldflags=-extld=x", "./x") },
 		"go list -toolexec":            func() { Go(ctx, nil, "list", "-toolexec=docker run x") },
 		"go run":                       func() { Go(ctx, nil, "run", "./x") },
 		"go generate":                  func() { Go(ctx, nil, "generate", "./...") },

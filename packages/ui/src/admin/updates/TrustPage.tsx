@@ -6,6 +6,7 @@ import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Chip} from "@heroui/react";
 import {useTranslations} from "next-intl";
+import type {ReactNode} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
@@ -18,7 +19,7 @@ import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {useNow} from "./useNow.ts";
 import {ListSkeleton, OpsAlerts, OpsNav} from "./OpsChrome.tsx";
-import {nodeRootStatus, ROTATION_COMMANDS, trustLevel, UPDATE_ALERT_KINDS, worstTrust, type TrustLevel} from "./opsParts.ts";
+import {nodeRootStatus, rotationCommands, trustLevel, UPDATE_ALERT_KINDS, worstTrust, type TrustLevel} from "./opsParts.ts";
 
 // p6-ops 10.2, "Trust" (`/updates/trust`). What the panel's root says: its version and expiry, each grant (the role, the key ids that may sign for
 // it, how many must, when it ends) and the root version each node reports, then the steps of 4.2 with the commands to copy. A key id is shown and
@@ -45,7 +46,7 @@ export function TrustPage() {
           <RootCard data={data} now={now} />
           <NodesCard data={data} />
           <GrantsCard grants={data.grants} now={now} />
-          <StepsCard />
+          <StepsCard rootVersion={data.root_version} />
         </div>
       ) : null}
     </>
@@ -149,7 +150,7 @@ function NodesCard({data}: {data: NonNullable<ReturnType<typeof useTrust>["data"
   );
 }
 
-function Step({n, title, text, command, copy}: {n: number; title: string; text: string; command?: string; copy?: string}) {
+function Step({n, title, text, command, copy}: {n: number; title: string; text: ReactNode; command?: string; copy?: string}) {
   const format = useAppFormat();
   return (
     <li className="flex flex-col gap-2" data-testid={`rotation-step-${n}`}>
@@ -167,15 +168,18 @@ function Step({n, title, text, command, copy}: {n: number; title: string; text: 
   );
 }
 
-function StepsCard() {
+function StepsCard({rootVersion}: {rootVersion: number}) {
   const t = useTranslations("ops");
+  const commands = rotationCommands(rootVersion);
+  // The names are arguments, so that the Persian sentence holds no Latin words of its own.
+  const rotateText = t.rich("trust.steps.rotate.text", {root: "root.json", init: "ctrlz-root init", chain: "--chain", tech: (chunks) => <Tech>{chunks}</Tech>});
   return (
     <NodeCard title={t("trust.steps.title")} description={t("trust.steps.text")} testId="trust-steps" className="lg:col-span-2">
       <ol className="flex flex-col gap-4">
-        <Step n={1} title={t("trust.steps.rotate.title")} text={t("trust.steps.rotate.text")} command={ROTATION_COMMANDS.rotate} copy={t("trust.steps.rotate.copy")} />
-        <Step n={2} title={t("trust.steps.install.title")} text={t("trust.steps.install.text")} command={ROTATION_COMMANDS.install} copy={t("trust.steps.install.copy")} />
+        <Step n={1} title={t("trust.steps.rotate.title")} text={rotateText} command={commands.rotate} copy={t("trust.steps.rotate.copy")} />
+        <Step n={2} title={t("trust.steps.install.title")} text={t("trust.steps.install.text")} command={commands.install} copy={t("trust.steps.install.copy")} />
         <Step n={3} title={t("trust.steps.nodes.title")} text={t("trust.steps.nodes.text")} />
-        <Step n={4} title={t("trust.steps.catalog.title")} text={t("trust.steps.catalog.text")} command={ROTATION_COMMANDS.newCatalogKey} copy={t("trust.steps.catalog.copy")} />
+        <Step n={4} title={t("trust.steps.catalog.title")} text={t("trust.steps.catalog.text")} command={commands.newCatalogKey} copy={t("trust.steps.catalog.copy")} />
       </ol>
     </NodeCard>
   );

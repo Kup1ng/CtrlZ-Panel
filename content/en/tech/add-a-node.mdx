@@ -4,6 +4,7 @@ A node is a server that answers DNS for your users. You add one from the admin a
 
 ## What you need \{#needs\}
 
+- The DNS zone, set on the panel: see [Set the DNS zone](/docs/tech/dns-zone). Nothing refuses a node without it, but the node then answers only for a placeholder name.
 - A new host with Ubuntu 24.04 (amd64) and a user who can use `sudo`.
 - Four addresses: the DNS address and the proxy address, each as a bind address (what the host listens on) and an advertised address (what clients are given). They are the same unless the host sits behind 1:1 NAT.
 - Optionally, a free DNS pair of addresses, apart from the DNS address.
@@ -56,6 +57,27 @@ When the install ends, the host prints a fingerprint of 64 digits.
 
 If the token is spent or the 15 minutes pass, reject the enrolment and make a new command.
 
+## Install Xray on the new node \{#xray\}
+
+A new node has no Xray release. It answers DNS, but it runs no Xray core, so no location is served by it. Do this on every new node, after you approve it.
+
+Before, the [Xray page](/xray) shows for the node "Not installed", "Not reported yet" under Running, "None" under Fetched and "None tried" under Last upgrade.
+
+<Steps>
+
+1. Open the node on the [Nodes page](/nodes), then its Versions tab. On the Xray card choose the version and press the button that asks the node to fetch it. The card goes from "Asked for" to "Downloading" to "Downloaded, not installed".
+2. The card now shows a command. Copy it and run it on the node. It looks like this, with the release tag in place of the example:
+
+</Steps>
+
+```
+sudo ctrlz-node upgrade xray v26.10.31
+```
+
+The command checks the bundle again, installs the release and has the node test it. It ends with no error when it worked.
+
+After about a minute the card on the Versions tab says "Running" and shows no command. The Xray page shows "Core running", the tag under Running, "None" under Fetched, and the tag with "done" under Last upgrade. If the command fails it says why, and the node keeps what it ran before.
+
 ## The four slots \{#slots\}
 
 The panel holds up to four nodes. A node that waits for approval, or is revoked, still holds its slot, and a node in a pair cannot be removed. When all four are taken, replace a node in this order:
@@ -75,6 +97,8 @@ A new host whose DNS address the old node holds cannot be approved while the old
 On the [Pairs page](/pair) two active nodes make a pair. The first pair you make becomes the global pair. Free DNS and every Endpoint use it. The primary node answers and the fallback stands behind it. Only an active node that is in no other pair is offered, and the two nodes must both use IPv4 or both IPv6.
 
 An address you change on a node in a pair changes DNS1 or DNS2 for every device that uses the pair. Free DNS users have no account and get no notice: they keep the old address for as long as it answers.
+
+Once the first pair stands, add the NS and glue records of the zone at your registrar and check them with `dig`: see [the records](/docs/tech/dns-zone#records).
 
 ## Retire, move, compromise \{#runbook\}
 

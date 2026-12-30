@@ -212,12 +212,20 @@ export function nodeRootStatus(nodeRoot: number | undefined, panelRoot: number):
   return nodeRoot >= panelRoot ? "current" : "behind";
 }
 
-/** The commands of 4.2, as the page offers them to copy. Placeholders are in capitals so no one runs one as it stands. */
-export const ROTATION_COMMANDS = {
-  rotate: "ctrlz root rotate --root root.json --key KEY_A --key KEY_B --out root-NEXT.json",
-  install: "sudo ctrlz root install root-NEXT.json",
-  newCatalogKey: "sudo ctrlz keys --new catalog",
-} as const;
+/**
+ * The commands of 4.2, as the page offers them to copy. Placeholders are in capitals so no one runs one as it stands. The offline tool takes the
+ * version 1 file of `init` as --root, with every rotation installed since as a --chain file, and `root install` takes only the next version,
+ * so both file names follow from the version this panel holds.
+ */
+export function rotationCommands(installed: number): {rotate: string; install: string; newCatalogKey: string} {
+  const next = `root-${installed + 1}.json`;
+  const chain = Array.from({length: Math.max(0, installed - 1)}, (_, i) => ` --chain root-${i + 2}.json`).join("");
+  return {
+    rotate: `ctrlz-root rotate --root root.json${chain} --key KEY_A --key KEY_B --out ${next}`,
+    install: `sudo ctrlz root install ${next}`,
+    newCatalogKey: "sudo ctrlz keys --new catalog",
+  };
+}
 
 // ---- a node's versions ------------------------------------------------------------------------------------------------------------
 

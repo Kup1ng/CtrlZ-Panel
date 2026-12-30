@@ -5,6 +5,7 @@ api
 cmd/ctrlz
 cmd/ctrlz-host
 cmd/ctrlz-release
+cmd/ctrlz-root
 internal/acme
 internal/acme/acmestore
 internal/adminapi

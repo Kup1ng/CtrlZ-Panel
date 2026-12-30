@@ -90,6 +90,9 @@ var execProgramFile = map[string][]string{
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
 // the reason.
 var execFromVariable = map[string]string{
+	"cmd/ctrlz-root/ceremony_test.go":             "runs scripts/vmlab/lab-root.sh with the host shell against the test binary as ctrlz-root; the script starts that program only",
+	"cmd/ctrlz-root/page_test.go":                 "runs the copy and delete blocks of the root ceremony page with the host shell and its Windows blocks with PowerShell, in a scratch folder where folders stand for the four media",
+	"cmd/ctrlz-release/set_test.go":               "runs scripts/release-set.sh with the host shell, with a stand-in go on the PATH and the test binary as ctrlz-release; nothing is compiled or fetched",
 	"internal/hostfw/write_linux_test.go":         "re-runs the test binary under the host shell's file size limit, which stands in for a full disk; syscall, whose Setrlimit would set it, is not allowed in a test file",
 	"internal/admincli/keyidentity_test.go":       "runs scripts/gen-secrets.sh with the host shell",
 	"internal/admincli/review_r5_admin_test.go":   "runs scripts/gen-secrets.sh with the host shell",
@@ -143,6 +146,7 @@ var execFromVariable = map[string]string{
 // cannot be a container runtime; any other expression still needs execFromVariable. (Merge of the round 17
 // fixes of the primitives and admin areas: primitives-r17-9 needed this form, which admin-r17-10 refused.)
 var execSelf = map[string]string{
+	"cmd/ctrlz-root/ceremony_test.go":           "re-runs the test binary as the program itself (TestMain), to read its messages and exit status as an operator does",
 	"internal/hub/hubingest/load_split_test.go": "re-runs the test binary as the generator of the load harness, so the peak memory of the test process is the hub's own",
 	"internal/logattr/crash_test.go":            "re-runs the test binary in a child that dies of an unrecovered panic, to show that GOTRACEBACK=none keeps frames out of the crash output",
 }

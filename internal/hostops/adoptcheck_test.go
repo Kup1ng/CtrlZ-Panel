@@ -454,7 +454,7 @@ func TestAdoptCheckRefuses(t *testing.T) {
 			h.out["stack"] = strings.Replace(h.out["stack"], h.chImage, h.chImage[:strings.Index(h.chImage, "@")]+"@sha256:"+strings.Repeat("0", 64), 1)
 		}},
 		{AdoptNodeDisconnected, "a stale Heartbeat", func(_ *testing.T, h *adoptRig) {
-			h.out["db-nodes"] = strings.Replace(h.out["db-nodes"], "n2|active|7|", "n2|active|30|", 1)
+			h.out["db-nodes"] = strings.Replace(h.out["db-nodes"], "n2|active|7|", "n2|active|60|", 1)
 		}},
 		{AdoptNodeDisconnected, "no connection of a node", func(_ *testing.T, h *adoptRig) {
 			h.out["hub-peers"] = "gateway 172.22.0.1\n0 0 172.22.0.2:9443 198.51.100.101:38348\n"
@@ -705,11 +705,26 @@ func TestAdoptCheckWithTheNewestClickHouseData(t *testing.T) {
 // A node's name is an admin's free text: the refusal holds it quoted beside the id. Mutation: printing the name as it came.
 func TestAdoptCheckNamesANodeSafely(t *testing.T) {
 	h := newAdoptRig(t)
-	h.out["db-nodes"] = strings.Replace(h.out["db-nodes"], "n2|active|7|", "n2|active|30|", 1)
+	h.out["db-nodes"] = strings.Replace(h.out["db-nodes"], "n2|active|7|", "n2|active|60|", 1)
 	h.out["db-nodes"] = strings.Replace(h.out["db-nodes"], "|node-2", "|x\x1b[2J\"y", 1)
 	r := h.check()
-	if len(r.Refused) != 1 || r.Refused[0].Detail != `node n2 ("x\x1b[2J\"y") has sent no Heartbeat within 30 s` {
+	if len(r.Refused) != 1 || r.Refused[0].Detail != `node n2 ("x\x1b[2J\"y") has sent no Heartbeat within 60 s` {
 		t.Errorf("refused %+v", r.Refused)
+	}
+}
+
+// The hub writes last_heartbeat_at at most every hubtel.BeatEvery (30 s) and a node speaks every 5 s, so 59 s is a healthy node and 60 s is not.
+// Mutation: a limit at the write pace, which refused six of the VM lab's ten starts with both nodes serving.
+func TestAdoptCheckTakesANodeJustBeforeItsNextWrite(t *testing.T) {
+	for _, c := range []struct {
+		age     string
+		refused int
+	}{{"30", 0}, {"40", 0}, {"59", 0}, {"60", 1}, {"-1", 1}} {
+		h := newAdoptRig(t)
+		h.out["db-nodes"] = strings.Replace(h.out["db-nodes"], "n2|active|7|", "n2|active|"+c.age+"|", 1)
+		if r := h.check(); len(r.Refused) != c.refused {
+			t.Errorf("age %s: refused %+v, want %d", c.age, r.Refused, c.refused)
+		}
 	}
 }
 

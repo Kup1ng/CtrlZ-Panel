@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -36,6 +37,10 @@ type InstallPlan struct {
 	// Installed says root.json is this very root already (a run that stopped after the rename): Commit writes only what is
 	// missing, so the command can be run again.
 	Installed bool
+	// DroppedOffline is the offline catalog keys that the installed root grants and this one does not: a data bundle they
+	// signed, such as those of a release, is refused once it is installed. It is warned about and not refused, since
+	// retiring such a key is a rotation too.
+	DroppedOffline []string
 
 	// keepEnvelope says roots/<n>.json holds this very file already, so Commit does not write it again.
 	keepEnvelope bool
@@ -109,7 +114,13 @@ func PlanInstall(in InstallInput) (*InstallPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.catalog = prev.WithPanelKey(KeyIDHex(in.CatalogPub)).ForRoot(p.Next)
+	host := prev.WithPanelKey(KeyIDHex(in.CatalogPub))
+	p.catalog = host.ForRoot(p.Next)
+	for _, id := range host.ForRoot(old).Offline {
+		if !slices.Contains(p.catalog.Offline, id) {
+			p.DroppedOffline = append(p.DroppedOffline, id)
+		}
+	}
 	if p.rootJSON, err = EncodeRoot(p.Next); err != nil {
 		return nil, err
 	}

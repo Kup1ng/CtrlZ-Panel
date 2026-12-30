@@ -39,6 +39,10 @@ import (
 // toolFlags are the flags a verb accepts after it, by program and verb, written without their dashes.
 func toolFlags(prog, verb string) (flags map[string]bool, ok bool) {
 	switch prog + " " + verb {
+	case "go build":
+		// For a test that compiles a program for a platform no test runs on. Only the output file: -toolexec, -ldflags and the
+		// other flags that choose or feed a program stay refused.
+		return map[string]bool{"o": true}, true
 	case "go list":
 		return map[string]bool{"find": true, "e": true, "f": true, "deps": true, "json": true}, true
 	case "go test":

@@ -569,6 +569,7 @@ var netCutAllowed = map[string]string{
 	"internal/vmlab/faulttool/authority.go#(rootHints).addresses": "prints those addresses for the lab's client machine to take; no client's, no bucket",
 	"internal/vmlab/faulttool/secrecy.go#newDeadZone":             "counts up from --dead-base to the addresses the dead zone's servers listen on: the lab's own, no client's, no bucket",
 	"internal/vmlab/faulttool/authority.go#(authority).serve":     "names its own listening socket to bind TCP beside UDP; no peer and no bucket",
+	"internal/vmlab/adoptdns/main.go#class":                       "looks for the network error in a failed question of the lab's client and prints its operation (dial, read) alone, never the address; no bucket",
 
 	// adopt check (p7-panel-convert). A blank line above, so that these keys realign nothing.
 	"internal/hostops/adoptcheck.go#(adoptRun).archive":          "hands the reader of the release archive the sinks of its files (buffers and a hash), which hold no address; the lint cannot resolve their types; it keys no bucket",

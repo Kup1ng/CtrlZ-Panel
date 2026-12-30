@@ -231,7 +231,7 @@ func TestTheBodiesMadeFromStandardInput(t *testing.T) {
 	}
 	filters := map[string]string{}
 	re := regexp.MustCompile(`jq_secret '([^']+)'`)
-	for _, name := range []string{"lib.sh", "faultlib.sh", "steps.sh", "steps-secrecy.sh"} {
+	for _, name := range []string{"lib.sh", "faultlib.sh", "steps.sh", "steps-secrecy.sh", "adoptnodes.sh"} {
 		b, err := os.ReadFile(filepath.Join(scriptDir(t), name))
 		if err != nil {
 			t.Fatal(err)
@@ -243,6 +243,8 @@ func TestTheBodiesMadeFromStandardInput(t *testing.T) {
 	const q, s = `a"b\c d`, `true`
 	for filter, want := range map[string]string{
 		`{code: input}`:                                                       `{"code":"a\"b\\c d"}`,
+		`{code: input, saved: true}`:                                          `{"code":"a\"b\\c d","saved":true}`,
+		`{ticket: input, totp_code: input}`:                                   `{"ticket":"a\"b\\c d","totp_code":"true"}`,
 		`{new_password: input}`:                                               `{"new_password":"a\"b\\c d"}`,
 		`{username: input, password: input}`:                                  `{"username":"a\"b\\c d","password":"true"}`,
 		`{phone: input, password: input}`:                                     `{"phone":"a\"b\\c d","password":"true"}`,

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -992,5 +993,39 @@ func TestFirstInstallRestoreWritesNoCatalogKeys(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, CatalogKeysFile)); !os.IsNotExist(err) {
 		t.Fatal("a restore install wrote catalog-keys.json")
+	}
+}
+
+// A rotation that drops an offline catalog key is named in the plan, so `root install` warns before it asks. Mutations
+// caught: DroppedOffline left empty; the panel's own key, or an offline key the new root keeps, reported as dropped.
+func TestInstallPlanNamesTheOfflineCatalogKeyARotationDrops(t *testing.T) {
+	h := newHost(t)
+	offline := newKey(t)
+	r, err := NewRoot(InitInput{Now: testNow, RootPubs: pubs(h.ks.root...), PolicyPubs: pubs(h.ks.policy), CatalogPubs: pubs(h.ks.catalog, offline)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := EncodeRoot(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.dir, RootFile), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.cur = r
+
+	kept, err := h.plan(h.rotation(RotateInput{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept.DroppedOffline) != 0 {
+		t.Errorf("a rotation that keeps the list drops %v", kept.DroppedOffline)
+	}
+	dropped, err := h.plan(h.rotation(RotateInput{CatalogPubs: pubs(h.ks.catalog)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{idHex(offline)}; !slices.Equal(dropped.DroppedOffline, want) {
+		t.Errorf("DroppedOffline = %v, want %v", dropped.DroppedOffline, want)
 	}
 }

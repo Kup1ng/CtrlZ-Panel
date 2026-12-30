@@ -9,7 +9,9 @@ This page puts the panel on one server. It uses only the files of the release an
 - No Docker from another source. The release brings its own, so the install refuses `docker.io`, `podman-docker`, `containerd`, `runc` and an `/etc/docker/daemon.json` that is not ours.
 - A correct clock. The install refuses a clock that is earlier than the day the release was made.
 - Two names, one for the panel and one for the admin app (`--panel-host` and `--admin-host` below). Before you sign in, each needs a DNS record that points at this server: an A record, and an AAAA record if you use IPv6. The server answers these names, not its IP address.
-- Four files from the release: `panel-<version>.ctrlz`, the tool `ctrlz-host` with its `ctrlz-host.sha256`, and `server.sh`. You also need `root.json`, which you make on the offline machine.
+- Files of the release for the server: the tool `ctrlz-host` with `ctrlz-host.sha256`, and `server.sh`.
+- A file of the release for your offline machine: `ctrlz-root` (Linux) or `ctrlz-root.exe` (Windows), with its `.sha256` file. See [The offline root](/docs/tech/root-ceremony#program).
+- `root.json`, which you make on the offline machine, and `panel-<version>.ctrlz`, which can be packed only after you have signed it against that root.
 
 The memory of the server decides its profile, which sets the memory limit of every service:
 
@@ -22,22 +24,19 @@ The memory of the server decides its profile, which sets the memory limit of eve
 A smaller profile gives up speed under load. The database and the analytics database keep smaller caches, so they read the disk more often. The panel runs fewer statistics queries at once (4 on `mini`, 6 on `small`, 12 on `standard`) and keeps fewer live views open (30, 50 and 100). `mini` is sized for 100 users and two nodes. A server keeps the profile it was installed with, and an upgrade does not change it. A new server that you restore onto takes the profile of its own memory.
 
 <Note>
-  The tool is the file `ctrlz-host` while you install. The install puts it at `/usr/local/sbin/ctrlz`, and from then on you run `sudo ctrlz ...`. Its own messages still say `ctrlz-host`. It is not the `ctrlz` program of the offline machine.
+  The tool is the file `ctrlz-host` while you install. The install puts it at `/usr/local/sbin/ctrlz`, and from then on you run `sudo ctrlz ...`. Its own messages still say `ctrlz-host`. The offline machine uses a different program, `ctrlz-root`.
 </Note>
-
-<Warning>
-  One thing in this release is not finished. The `ctrlz` program of the offline machine, which step 2 below needs, is not in the release and has no way yet to reach that machine: see [The offline root](/docs/tech/root-ceremony).
-</Warning>
 
 ## The way in short \{#path\}
 
 <Steps>
 
 1. On the server, make the two online keys and write their public halves to a folder.
-2. On the offline machine, make the root from those halves. The program for this is not distributed with the release yet. See [The offline root](/docs/tech/root-ceremony).
-3. Copy `panel-<version>.ctrlz` and `root.json` to the server.
-4. Run the install with `--check`, then without it. Give the first admin's name with `--admin-username`, or type it when the install asks.
-5. Read the one-time password in `/etc/ctrlz/bootstrap-password` and sign in. See [The first admin and the first sign-in](/docs/tech/first-login).
+2. On the offline machine, make the root from those halves with `ctrlz-root`. See [The offline root](/docs/tech/root-ceremony#init).
+3. Sign the release with the same program, and pack `panel-<version>.ctrlz` on the build machine. See [Make a release](/docs/tech/build-release) and [Sign the release](/docs/tech/root-ceremony#sign-release).
+4. Copy `panel-<version>.ctrlz` and `root.json` to the server.
+5. Run the install with `--check`, then without it. Give the first admin's name with `--admin-username`, or type it when the install asks.
+6. Read the one-time password in `/etc/ctrlz/bootstrap-password` and sign in. See [The first admin and the first sign-in](/docs/tech/first-login).
 
 </Steps>
 
@@ -75,7 +74,7 @@ sudo sh server.sh panel install \
 
 | Flag | Meaning |
 |---|---|
-| `--root-hash` | Required. The SHA-256 of `root.json`, which `ctrlz root init` printed on the offline machine. |
+| `--root-hash` | Required. The SHA-256 of `root.json`, which `ctrlz-root init` printed on the offline machine. |
 | `--root` | The root file. The default is `./root.json`. |
 | `--hub-host` | Required, except with `--check` or `--restore`. A comma list of the addresses or names that the nodes reach the hub by. |
 | `--panel-host`, `--admin-host` | The host of the panel and the host of the admin app. Left out, the values of `/etc/ctrlz/compose.env` are used. On a new server those are `panel.localhost` and `admin.localhost`, which open only on the server itself, so give both. |

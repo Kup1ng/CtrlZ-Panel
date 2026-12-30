@@ -38,7 +38,13 @@ sudo ctrlz rotate policy --cutover [--yes]
 Carry `DIR/policy_key_next_pub` (NEW) and the `policy_key_pub` of your first `keys --out DIR` (OLD) to the offline machine. Without `--out` the command only prints the public half, and you would have to save that text as a file yourself. On the offline machine, step 2 is:
 
 ```
-ctrlz root rotate --root root.json --key FILE --key FILE --policy-pub OLD --policy-pub NEW --out root-N.json
+./ctrlz-root rotate --root root/root.json --key FILE --key FILE --policy-pub OLD --policy-pub NEW --out root-2.json
+```
+
+`root/root.json` is the file `init` wrote, and `root-2.json` the next version. If you changed the root before, give each change the server installed with `--chain` (never one you threw away) and name the new file after the next version, as [Change the root later](/docs/tech/root-ceremony#rotate) says. The same holds for the commands below. Step 6 is:
+
+```
+./ctrlz-root rotate --root root/root.json --chain root-2.json --key FILE --key FILE --policy-pub NEW --out root-3.json
 ```
 
 The server installs it with `sudo ctrlz root install FILE`. See [The offline root](/docs/tech/root-ceremony). The cutover writes an audit note first, and changes nothing if the note cannot be written. A cutover that stopped half way is finished by running it again.
@@ -51,13 +57,19 @@ The catalog key signs the data bundles of the panel.
 sudo ctrlz keys --new catalog [--out DIR]
 ```
 
-This makes a new `catalog_key`. The old key's id stays the panel's until a root that names the new key is installed, and the old private key is kept as `catalog_key.<id>.old`. Until that root is installed, publishing of data bundles fails. Make that root on the offline machine, the way the policy steps do. OLD is the public half of the key the current root names, and NEW is the public half that `keys --new catalog` printed. Give both, because `--catalog-pub` is the whole list the new root names:
+This makes a new `catalog_key`. The old key's id stays the panel's until a root that names the new key is installed, and the old private key is kept as `catalog_key.<id>.old`. Until that root is installed, publishing of data bundles fails. Make that root on the offline machine, the way the policy steps do. OLD is the public half of the key the current root names, and NEW is the public half that `keys --new catalog` printed. Give both, and the public half of your offline catalog key, `catalog_offline.key.pub`, because `--catalog-pub` is the whole list the new root names:
 
 ```
-ctrlz root rotate --root root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --out root-N.json
+./ctrlz-root rotate --root root/root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --catalog-pub catalog_offline.key.pub --out root-2.json
 ```
 
-Install it with `sudo ctrlz root install FILE`. When every node holds it, a later root with NEW alone drops the old key. Install that one too, then delete the old private key.
+Install it with `sudo ctrlz root install FILE`. When every node holds it, make a second root without OLD. It names NEW and your offline key, both:
+
+```
+./ctrlz-root rotate --root root/root.json --chain root-2.json --key FILE --key FILE --catalog-pub NEW --catalog-pub catalog_offline.key.pub --out root-3.json
+```
+
+Install that one too, then delete the old private key.
 
 ## The backup keys \{#backup-keys\}
 

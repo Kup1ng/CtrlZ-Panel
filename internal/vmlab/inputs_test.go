@@ -2,6 +2,8 @@ package vmlab
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -642,12 +644,12 @@ next_version() { # HIGHEST: a clock number, one above HIGHEST when that is not b
 }
 opt() { local n=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "--$n" ] && { echo "$2"; return; }; shift; done; echo; }
 case $me in
-  ctrlz)
-    case "$1 $2" in
-      "root keygen") out=$(opt out "$@"); echo k >"$out"; echo p >"$out.pub" ;;
-      "root init") d=$(opt out-dir "$@"); mkdir -p "$d"; for i in 1 2 3; do echo k >"$d/root-$i.key"; done; echo '{}' >"$d/root.json" ;;
-      "root rotate") echo r >"$(opt out "$@")" ;;
-      "root sign-manifest") echo s >"$(opt out "$@")" ;;
+  ctrlz-root)
+    case $1 in
+      keygen) out=$(opt out "$@"); echo k >"$out"; echo p >"$out.pub" ;;
+      init) d=$(opt out-dir "$@"); mkdir -p "$d"; for i in 1 2 3; do echo k >"$d/root-$i.key"; done; echo '{}' >"$d/root.json" ;;
+      rotate) echo r >"$(opt out "$@")" ;;
+      sign-manifest) echo s >"$(opt out "$@")" ;;
       *) exit 9 ;;
     esac ;;
   ctrlz-release)
@@ -683,8 +685,9 @@ func newLabRelease(t *testing.T) labRelease {
 	return l
 }
 
-// buildLabRelease runs lab-release.sh build over the fake tools and returns what it did; extra is added to the environment.
-func buildLabRelease(t *testing.T, extra []string) (labRelease, bashRun) {
+// buildLabRelease runs lab-release.sh build over the fake tools and returns what it did; extra is added to the environment
+// and args to the command line.
+func buildLabRelease(t *testing.T, extra []string, args ...string) (labRelease, bashRun) {
 	t.Helper()
 	tmp := t.TempDir()
 	l := labRelease{
@@ -693,9 +696,10 @@ func buildLabRelease(t *testing.T, extra []string) (labRelease, bashRun) {
 		log:    filepath.ToSlash(filepath.Join(tmp, "calls.log")),
 		tree:   filepath.ToSlash(filepath.Join(tmp, "tree.txt")),
 	}
-	for _, n := range []string{"ctrlz", "ctrlz-release", "mkreserved"} {
-		writeExec(t, l.rel+"/tools/"+n, fakeTool)
+	for _, n := range []string{"tools/ctrlz-release", "tools/mkreserved", "release-set/ctrlz-root"} {
+		writeExec(t, l.rel+"/"+n, fakeTool)
 	}
+	writeExec(t, l.rel+"/release-set/ctrlz-root.sha256", "stand-in\n")
 	pubs := filepath.ToSlash(filepath.Join(tmp, "pubs"))
 	for _, n := range []string{"policy_key_pub", "catalog_key_pub"} {
 		writeExec(t, pubs+"/"+n, "x")
@@ -721,7 +725,7 @@ func buildLabRelease(t *testing.T, extra []string) (labRelease, bashRun) {
 			"release-info-next.json": `{"release": "0.1.2"}`, "prebuilt/node-up.version": "202612171202\n", "prebuilt/node-up.manifest.unsigned.json": "{}",
 		})
 	r := runBashFile(t, append([]string{"FAKE_LOG=" + l.log, "FAKE_TREE=" + l.tree, "VMLAB_INPUTS=" + l.inputs, "TMPDIR=" + tmp}, extra...),
-		repoPath(t, "scripts", "vmlab", "lab-release.sh"), "build", "--out", l.rel, "--host-pubs", pubs)
+		repoPath(t, "scripts", "vmlab", "lab-release.sh"), append([]string{"build", "--out", l.rel, "--host-pubs", pubs}, args...)...)
 	return l, r
 }
 
@@ -855,7 +859,8 @@ func TestLabReleaseCheckNamesTheMissingPiece(t *testing.T) {
 		t.Errorf("a short NODE_COMMIT: exit %d, stderr %q", r.code, r.stderr)
 	}
 	writeExec(t, l.rel+"/NODE_COMMIT", strings.Repeat("9c", 20)+"\n")
-	for _, gone := range []string{l.rel + "/l13tool", l.rel + "/faulttool", l.rel + "/NODE_COMMIT", l.inputs + "/prebuilt/node-up.version"} {
+	for _, gone := range []string{l.rel + "/l13tool", l.rel + "/faulttool", l.rel + "/NODE_COMMIT", l.rel + "/release-set/ctrlz-root",
+		l.rel + "/release-set/ctrlz-root.sha256", l.inputs + "/prebuilt/node-up.version"} {
 		b, err := os.ReadFile(gone)
 		if err != nil {
 			t.Fatal(err)
@@ -975,33 +980,168 @@ func TestLabReleaseSignsTheReservedKindsWithTheirOwnRole(t *testing.T) {
 	}
 }
 
-// The runner of the lab has a Docker socket, which is one of the marks by which `ctrlz root` takes a machine for the panel server and
-// refuses to hold root keys. The lab means it, so every root command it runs there says so; the fake ctrlz of the tests above has no such
-// guard, which is how two calls went out without the option and stopped the first machine run at its first install.
+// The runner of the lab has a Docker socket, which is one of the marks by which the root program takes a machine for the panel
+// server and refuses to hold root keys. The lab means it, so every root command it runs there says so; the stand-in of the tests
+// above has no such guard, which is how two calls went out without the option and stopped the first machine run at its first
+// install. lab-root.sh runs on both machines, so each of its commands hands on what it was given. The root program is the
+// release set's: a command through the main binary `ctrlz` would test a program no owner has on the offline machine.
 func TestEveryRootCommandOfTheLabSaysItIsOnline(t *testing.T) {
 	scripts, err := filepath.Glob(filepath.Join("..", "..", "scripts", "vmlab", "*.sh"))
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("no lab script was found: %v", err)
 	}
-	call := regexp.MustCompile("/ctrlz\" root [a-z-]+ ")
-	calls := 0
+	onRunner := regexp.MustCompile(`(release-set/ctrlz-root"|"\$ROOTTOOL") (keygen|init|rotate|sign-manifest) |bash "\$HERE/lab-root\.sh" `)
+	inCeremony := regexp.MustCompile(`^\s*"\$tool" (keygen|init|rotate|sign-manifest) `)
+	mainBinary := regexp.MustCompile(`ctrlz"? root (keygen|init|rotate|sign-manifest) --`)
+	runner, ceremony := 0, 0
 	for _, path := range scripts {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
+		name := filepath.Base(path)
 		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
-			if !call.MatchString(line) {
-				continue
+			if mainBinary.MatchString(line) {
+				t.Errorf("%s: a root command of the main binary, not of ctrlz-root: %s", name, strings.TrimSpace(line))
 			}
-			calls++
-			if !strings.Contains(line, " --i-understand-online") {
-				t.Errorf("%s: a root command without --i-understand-online: %s", filepath.Base(path), strings.TrimSpace(line))
+			if onRunner.MatchString(line) {
+				runner++
+				if !strings.Contains(line, " --i-understand-online") {
+					t.Errorf("%s: a root command of the runner without --i-understand-online: %s", name, strings.TrimSpace(line))
+				}
+			}
+			if name == "lab-root.sh" && inCeremony.MatchString(line) {
+				ceremony++
+				if !strings.Contains(line, ` "$@"`) {
+					t.Errorf("%s: a command that drops the option it was given: %s", name, strings.TrimSpace(line))
+				}
 			}
 		}
 	}
-	if calls < 7 {
-		t.Errorf("%d root commands were found in the lab scripts, want at least 7: the pattern no longer reads them", calls)
+	if runner != 3 || ceremony != 5 {
+		t.Errorf("%d root commands of the runner and %d of the ceremony were found, want 3 and 5: the pattern no longer reads them", runner, ceremony)
+	}
+}
+
+// Given --root-dir, the release is signed with the root that was made elsewhere and no second root is made: a build that made
+// its own would install a root the offline machine never saw, and the lab would pass with the ceremony unused. Mutations
+// caught: --root-dir ignored, and root.json or a signing key taken from the work directory.
+func TestLabReleaseTakesTheRootOfTheOfflineMachine(t *testing.T) {
+	keys := filepath.ToSlash(t.TempDir())
+	for _, n := range []string{"root.json", "root-2.json", "root-nohostkey.json", "root-1.key", "root-2.key", "catalog_offline.key"} {
+		writeExec(t, keys+"/"+n, "offline "+n+"\n")
+	}
+	l, r := buildLabRelease(t, nil, "--root-dir", keys)
+	if r.code != 0 {
+		t.Fatalf("lab-release.sh build --root-dir: exit %d\n%s", r.code, r.stderr)
+	}
+	for _, n := range []string{"root.json", "root-2.json", "root-nohostkey.json"} {
+		if got := mustRead(t, l.rel+"/"+n); got != "offline "+n+"\n" {
+			t.Errorf("REL/%s holds %q, not the offline machine's", n, got)
+		}
+	}
+	sum := sha256.Sum256([]byte("offline root.json\n"))
+	if got := strings.TrimSpace(mustRead(t, l.rel+"/ROOTHASH")); got != hex.EncodeToString(sum[:]) {
+		t.Errorf("ROOTHASH %q is not of the offline root.json", got)
+	}
+	signed := 0
+	for _, line := range strings.Split(mustRead(t, l.log), "\n") {
+		if !strings.HasPrefix(line, "ctrlz-root ") {
+			continue
+		}
+		if !strings.HasPrefix(line, "ctrlz-root sign-manifest ") {
+			t.Errorf("a root was made although one was given: %s", line)
+			continue
+		}
+		signed++
+		f := strings.Fields(line)
+		for i := range f[:len(f)-1] {
+			if f[i] == "--key" && !strings.HasPrefix(f[i+1], keys+"/") {
+				t.Errorf("signed with a key of another directory: %s", line)
+			}
+		}
+	}
+	if signed == 0 {
+		t.Error("nothing was signed by ctrlz-root")
+	}
+}
+
+// offlineStep runs make_root_offline with a directory in the place of the client machine: the helpers that reach a VM are
+// replaced, unshare and setpriv (which need root) only note that they were asked, and ctrlz-root is the stand-in. lab-root.sh
+// is the real one, so a file the step does not carry over, or copies back under another name, stops it here. sum is what
+// ctrlz-root.sha256 is made of: the stand-in itself, or something else.
+const offlineStep = `set -Eeuo pipefail
+. "$LABDIR/lib.sh"
+. "$LABDIR/steps.sh"
+HERE=$LABDIR REL=$WORK/rel RD=$WORK/client
+export FAKE_LOG=$WORK/calls.log
+mkdir -p "$REL/release-set" "$WORK/keys-pub" "$RD"
+printf '%s' "$FAKE_TOOL" >"$REL/release-set/ctrlz-root"
+( cd "$REL/release-set" && { [ "$SUM" = tool ] && sha256sum ctrlz-root || printf 'other' | sha256sum | sed 's/-$/ctrlz-root/'; } >ctrlz-root.sha256 )
+echo policy >"$WORK/keys-pub/policy_key_pub"
+echo catalog >"$WORK/keys-pub/catalog_key_pub"
+vm() { shift; bash -c "$*"; }
+vm_put() { echo "put ${3#"$RD"/}" >>"$FAKE_LOG"; cp "$2" "$3"; }
+vm_get() { cp "$2" "$3"; }
+unshare() { echo "unshare $1" >>"$FAKE_LOG"; shift; "$@"; }
+setpriv() { echo "setpriv $1 $2" >>"$FAKE_LOG"; while [ "$1" != -- ]; do shift; done; shift; "$@"; }
+vms() { shift; { declare -f unshare setpriv; cat; } | bash -s -- "$@"; }
+set +e
+( set -e; make_root_offline "$WORK/root-offline" )
+echo "step=$?"
+`
+
+// The ceremony runs on the client machine, with the release's ctrlz-root checked against its .sha256, with no network and as
+// the lab user, and with no --i-understand-online: the program itself then says that this machine may hold the keys. Only
+// what the runner needs comes back and the client keeps nothing. Mutations caught: the check of the sum dropped, the network
+// namespace dropped, the option added, root-3.key carried to the runner, and the folder left on the client.
+func TestScriptMakesTheRootOnTheOfflineMachine(t *testing.T) {
+	out, work, _ := runBash(t, offlineStep, "FAKE_TOOL="+fakeTool, "SUM=tool")
+	if !strings.Contains(out, "step=0") {
+		t.Fatalf("make_root_offline failed:\n%s", out)
+	}
+	log := mustRead(t, work+"/calls.log")
+	for _, want := range []string{
+		"put offline/ctrlz-root\n", "put offline/ctrlz-root.sha256\n", "put offline/lab-root.sh\n", "put offline/pubs/policy_key_pub\n",
+		"put offline/pubs/catalog_key_pub\n", "unshare --net\n", "setpriv --reuid=ubuntu --regid=ubuntu\n", "ctrlz-root init ",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "--i-understand-online") {
+		t.Errorf("the offline machine was told it is online:\n%s", log)
+	}
+	if strings.Index(log, "unshare --net") > strings.Index(log, "ctrlz-root ") {
+		t.Errorf("a root command ran before the network was taken away:\n%s", log)
+	}
+	es, err := os.ReadDir(work + "/root-offline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range es {
+		got = append(got, e.Name())
+	}
+	sort.Strings(got)
+	want := []string{"catalog_offline.key", "catalog_offline.key.pub", "root-1.key", "root-2.json", "root-2.key", "root-nohostkey.json", "root.json"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the runner got %v, want %v", got, want)
+	}
+	if _, err := os.Stat(work + "/client/offline"); !os.IsNotExist(err) {
+		t.Errorf("the client machine keeps the ceremony's folder (%v)", err)
+	}
+}
+
+// A ctrlz-root that does not match its .sha256 is not run.
+func TestScriptRunsNoRootProgramThatFailsItsSum(t *testing.T) {
+	out, work, _ := runBash(t, offlineStep, "FAKE_TOOL="+fakeTool, "SUM=other")
+	if strings.Contains(out, "step=0") {
+		t.Errorf("the step passed with a wrong sum:\n%s", out)
+	}
+	log := mustRead(t, work+"/calls.log")
+	if strings.Contains(log, "ctrlz-root init") || strings.Contains(log, "ctrlz-root keygen") {
+		t.Errorf("the program was run although its sum is wrong:\n%s", log)
 	}
 }
 

@@ -22,7 +22,7 @@ func runRoot(ctx context.Context, env Env, args []string) int {
 		if len(args) > 0 {
 			switch args[0] {
 			case "init", "rotate", "keygen", "sign-manifest":
-				fmt.Fprintf(env.Stderr, "ctrlz-host root %s: that runs on the offline machine, with `ctrlz root %s`; this tool only installs\n", args[0], args[0])
+				fmt.Fprintf(env.Stderr, "ctrlz-host root %s: that runs on the offline machine, with `ctrlz-root %s`; this tool only installs\n", args[0], args[0])
 				return ExitUsage
 			}
 		}
@@ -74,6 +74,12 @@ func installRoot(ctx context.Context, env Env, file string, yes bool) (int, erro
 	} else {
 		fmt.Fprintf(env.Stdout, "root version %d -> %d (expires %s)\n", plan.Old.Version, plan.Next.Version, time.Unix(plan.Next.ExpiresAt, 0).UTC().Format("2006-01-02"))
 		trust.WriteDiff(env.Stdout, plan.Diff)
+		for _, id := range plan.DroppedOffline {
+			fmt.Fprintf(env.Stdout, "WARNING: this root drops the offline catalog key %s: data bundles signed with it, such as those of a release, are refused once it is installed\n", id)
+		}
+		for _, id := range trust.DroppedSigners(plan.Old, plan.Next) {
+			fmt.Fprintln(env.Stdout, trust.DroppedSignerWarning(id))
+		}
 		if !yes {
 			ok, err := confirm(env, "Install this root and restart hub, worker and admin?")
 			if err != nil {

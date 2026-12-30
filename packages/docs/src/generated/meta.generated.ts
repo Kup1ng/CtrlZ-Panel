@@ -349,6 +349,12 @@ export const PAGES: readonly ManifestPage[] = [
     "order": 0
   },
   {
+    "id": "build-release",
+    "set": "tech",
+    "section": "install",
+    "order": 3
+  },
+  {
     "id": "certificates",
     "set": "tech",
     "section": "domain-and-certificates",
@@ -365,6 +371,12 @@ export const PAGES: readonly ManifestPage[] = [
     "set": "tech",
     "section": "compromise",
     "order": 0
+  },
+  {
+    "id": "dns-zone",
+    "set": "tech",
+    "section": "install",
+    "order": 2
   },
   {
     "id": "first-login",
@@ -3709,6 +3721,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "قدم بعدی",
+        "id": "next"
+      },
+      {
+        "depth": 2,
         "text": "اگر گذرواژه یا برنامهٔ احراز هویت گم شد",
         "id": "lost"
       }
@@ -3739,8 +3756,193 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "Next",
+        "id": "next"
+      },
+      {
+        "depth": 2,
         "text": "If a password or an authenticator is lost",
         "id": "lost"
+      }
+    ]
+  },
+  "fa/tech/dns-zone": {
+    "title": "منطقهٔ DNS را تنظیم کنید",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "منطقهٔ DNS را تنظیم کنید",
+        "id": "dns-zone"
+      },
+      {
+        "depth": 2,
+        "text": "اول آن را تنظیم کنید",
+        "id": "why"
+      },
+      {
+        "depth": 2,
+        "text": "منطقه را ذخیره کنید",
+        "id": "set"
+      },
+      {
+        "depth": 2,
+        "text": "رکوردهای دامنه",
+        "id": "records"
+      },
+      {
+        "depth": 2,
+        "text": "با dig بررسی کنید",
+        "id": "check"
+      }
+    ]
+  },
+  "en/tech/dns-zone": {
+    "title": "Set the DNS zone",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Set the DNS zone",
+        "id": "dns-zone"
+      },
+      {
+        "depth": 2,
+        "text": "Set it first",
+        "id": "why"
+      },
+      {
+        "depth": 2,
+        "text": "Save the zone",
+        "id": "set"
+      },
+      {
+        "depth": 2,
+        "text": "The records at your domain",
+        "id": "records"
+      },
+      {
+        "depth": 2,
+        "text": "Check with dig",
+        "id": "check"
+      }
+    ]
+  },
+  "fa/tech/build-release": {
+    "title": "ساخت نسخه",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "ساخت نسخه",
+        "id": "build-release"
+      },
+      {
+        "depth": 2,
+        "text": "چه لازم است",
+        "id": "requirements"
+      },
+      {
+        "depth": 2,
+        "text": "قدیمی‌ترین نسخه‌ای که می‌شود به آن برگشت",
+        "id": "floor"
+      },
+      {
+        "depth": 2,
+        "text": "مجموعهٔ نسخه",
+        "id": "set"
+      },
+      {
+        "depth": 2,
+        "text": "بسته‌های اوبونتو",
+        "id": "packages"
+      },
+      {
+        "depth": 2,
+        "text": "بستهٔ نود",
+        "id": "node"
+      },
+      {
+        "depth": 2,
+        "text": "بستهٔ Xray",
+        "id": "xray"
+      },
+      {
+        "depth": 2,
+        "text": "بسته‌های داده",
+        "id": "data"
+      },
+      {
+        "depth": 2,
+        "text": "شش بسته را امضا و بسته‌بندی کنید",
+        "id": "bundles"
+      },
+      {
+        "depth": 2,
+        "text": "ایمیج‌ها",
+        "id": "images"
+      },
+      {
+        "depth": 2,
+        "text": "فایل پنل",
+        "id": "panel"
+      }
+    ]
+  },
+  "en/tech/build-release": {
+    "title": "Make a release",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Make a release",
+        "id": "build-release"
+      },
+      {
+        "depth": 2,
+        "text": "What you need",
+        "id": "requirements"
+      },
+      {
+        "depth": 2,
+        "text": "The oldest version to go back to",
+        "id": "floor"
+      },
+      {
+        "depth": 2,
+        "text": "The release set",
+        "id": "set"
+      },
+      {
+        "depth": 2,
+        "text": "The packages",
+        "id": "packages"
+      },
+      {
+        "depth": 2,
+        "text": "The node bundle",
+        "id": "node"
+      },
+      {
+        "depth": 2,
+        "text": "The Xray bundle",
+        "id": "xray"
+      },
+      {
+        "depth": 2,
+        "text": "The data bundles",
+        "id": "data"
+      },
+      {
+        "depth": 2,
+        "text": "Sign and pack the six bundles",
+        "id": "bundles"
+      },
+      {
+        "depth": 2,
+        "text": "The images",
+        "id": "images"
+      },
+      {
+        "depth": 2,
+        "text": "The panel file",
+        "id": "panel"
       }
     ]
   },
@@ -3754,6 +3956,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "برنامه",
+        "id": "program"
+      },
+      {
+        "depth": 2,
         "text": "این فرمان‌ها کجا اجرا می‌شوند",
         "id": "where"
       },
@@ -3764,18 +3971,23 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
-        "text": "کدام فایل‌ها بیرون می‌روند",
+        "text": "کلیدها را روی چهار رسانه کپی کنید",
+        "id": "media"
+      },
+      {
+        "depth": 2,
+        "text": "نسخه را امضا کنید",
+        "id": "sign-release"
+      },
+      {
+        "depth": 2,
+        "text": "کدام فایل‌ها جابه‌جا می‌شوند",
         "id": "files"
       },
       {
         "depth": 2,
         "text": "ریشه را بعداً عوض کنید",
         "id": "rotate"
-      },
-      {
-        "depth": 2,
-        "text": "امضای یک بسته",
-        "id": "sign-manifest"
       },
       {
         "depth": 2,
@@ -3794,6 +4006,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "The program",
+        "id": "program"
+      },
+      {
+        "depth": 2,
         "text": "Where these commands run",
         "id": "where"
       },
@@ -3804,18 +4021,23 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
-        "text": "Which files leave",
+        "text": "Copy the keys to four media",
+        "id": "media"
+      },
+      {
+        "depth": 2,
+        "text": "Sign the release",
+        "id": "sign-release"
+      },
+      {
+        "depth": 2,
+        "text": "Which files travel",
         "id": "files"
       },
       {
         "depth": 2,
         "text": "Change the root later",
         "id": "rotate"
-      },
-      {
-        "depth": 2,
-        "text": "Sign a bundle",
-        "id": "sign-manifest"
       },
       {
         "depth": 2,
@@ -3851,6 +4073,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "تایید و تصویب",
         "id": "confirm"
+      },
+      {
+        "depth": 2,
+        "text": "Xray را روی نود تازه نصب کنید",
+        "id": "xray"
       },
       {
         "depth": 2,
@@ -3896,6 +4123,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Confirm and approve",
         "id": "confirm"
+      },
+      {
+        "depth": 2,
+        "text": "Install Xray on the new node",
+        "id": "xray"
       },
       {
         "depth": 2,
@@ -4699,6 +4931,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "کلید ریشهٔ گم‌شده یا دزدیده‌شده",
+        "id": "root-key"
+      },
+      {
+        "depth": 2,
         "text": "کلید گم‌شدهٔ یک دامنه",
         "id": "domain-key"
       },
@@ -4761,6 +4998,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "A leaked policy key",
         "id": "policy-key"
+      },
+      {
+        "depth": 2,
+        "text": "A lost or stolen root key",
+        "id": "root-key"
       },
       {
         "depth": 2,

@@ -38,7 +38,13 @@ sudo ctrlz rotate policy --cutover [--yes]
 فایل `DIR/policy_key_next_pub` (NEW) و `policy_key_pub` از نخستین `keys --out DIR` (OLD) را به ماشین آفلاین ببرید. بدون `--out` فرمان فقط نیمهٔ عمومی را چاپ می‌کند و باید آن متن را خودتان در یک فایل بگذارید. روی ماشین آفلاین، گام 2 این است:
 
 ```
-ctrlz root rotate --root root.json --key FILE --key FILE --policy-pub OLD --policy-pub NEW --out root-N.json
+./ctrlz-root rotate --root root/root.json --key FILE --key FILE --policy-pub OLD --policy-pub NEW --out root-2.json
+```
+
+`root/root.json` همان فایلی است که `init` ساخت و `root-2.json` نسخهٔ بعدی است. اگر پیش‌تر ریشه را عوض کرده‌اید، هر تغییری را که سرور نصب کرده با `--chain` بدهید (نه آنی را که دور انداختید) و فایل تازه را با شمارهٔ بعدی نام بگذارید، همان‌طور که [ریشه را بعداً عوض کنید](/docs/tech/root-ceremony#rotate) می‌گوید. فرمان‌های پایین هم همین‌طورند. گام 6 این است:
+
+```
+./ctrlz-root rotate --root root/root.json --chain root-2.json --key FILE --key FILE --policy-pub NEW --out root-3.json
 ```
 
 سرور آن را با `sudo ctrlz root install FILE` نصب می‌کند. [ریشهٔ آفلاین](/docs/tech/root-ceremony) را ببینید. تعویض اول یک یادداشت ممیزی می‌نویسد و اگر نتواند بنویسد چیزی را عوض نمی‌کند. تعویضی که وسط کار ایستاده با اجرای دوبارهٔ همین فرمان تمام می‌شود.
@@ -51,13 +57,19 @@ ctrlz root rotate --root root.json --key FILE --key FILE --policy-pub OLD --poli
 sudo ctrlz keys --new catalog [--out DIR]
 ```
 
-این یک `catalog_key` تازه می‌سازد. شناسهٔ کلید قدیمی تا وقتی ریشه‌ای که کلید تازه را نام ببرد نصب نشده مال پنل می‌ماند، و کلید خصوصی قدیمی با نام `catalog_key.<id>.old` نگه داشته می‌شود. تا آن ریشه نصب نشود، انتشار بسته‌های داده شکست می‌خورد. آن ریشه را روی ماشین آفلاین بسازید، همان‌طور که گام‌های policy می‌کنند. OLD نیمهٔ عمومی کلیدی است که ریشهٔ فعلی نام می‌برد و NEW نیمهٔ عمومی‌ای است که `keys --new catalog` چاپ کرد. هر دو را بدهید، چون `--catalog-pub` فهرست کامل کلیدهایی است که ریشهٔ تازه نام می‌برد:
+این یک `catalog_key` تازه می‌سازد. شناسهٔ کلید قدیمی تا وقتی ریشه‌ای که کلید تازه را نام ببرد نصب نشده مال پنل می‌ماند، و کلید خصوصی قدیمی با نام `catalog_key.<id>.old` نگه داشته می‌شود. تا آن ریشه نصب نشود، انتشار بسته‌های داده شکست می‌خورد. آن ریشه را روی ماشین آفلاین بسازید، همان‌طور که گام‌های policy می‌کنند. OLD نیمهٔ عمومی کلیدی است که ریشهٔ فعلی نام می‌برد و NEW نیمهٔ عمومی‌ای است که `keys --new catalog` چاپ کرد. هر دو را بدهید، و نیمهٔ عمومی کلید catalog آفلاین خود، `catalog_offline.key.pub`، را هم، چون `--catalog-pub` فهرست کامل کلیدهایی است که ریشهٔ تازه نام می‌برد:
 
 ```
-ctrlz root rotate --root root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --out root-N.json
+./ctrlz-root rotate --root root/root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --catalog-pub catalog_offline.key.pub --out root-2.json
 ```
 
-آن را با `sudo ctrlz root install FILE` نصب کنید. وقتی همهٔ نودها آن را دارند، ریشه‌ای بعدی که فقط NEW را دارد کلید قدیمی را کنار می‌گذارد. آن را هم نصب کنید و بعد کلید خصوصی قدیمی را پاک کنید.
+آن را با `sudo ctrlz root install FILE` نصب کنید. وقتی همهٔ نودها آن را دارند، ریشهٔ دومی بدون OLD بسازید. این ریشه هر دو کلید NEW و کلید آفلاین شما را نام می‌برد:
+
+```
+./ctrlz-root rotate --root root/root.json --chain root-2.json --key FILE --key FILE --catalog-pub NEW --catalog-pub catalog_offline.key.pub --out root-3.json
+```
+
+آن را هم نصب کنید و بعد کلید خصوصی قدیمی را پاک کنید.
 
 ## کلیدهای بکاپ \{#backup-keys\}
 

@@ -90,10 +90,10 @@ cmd_secrets() { # [DIR]
   done | grep -E '^.{12,}$' || true
 }
 
-# The two node rows, the Heartbeats and the fault shim. All of it has to be there again after a power cut: the units are enabled,
-# and tmpfiles writes the shim's table of real programs before docker.service, whose boot rule calls `nft` through the shim.
-cmd_prepare_lab() { # PACK NODE1 NODE2
-  local prog pack=$1 n1=$2 n2=$3
+# The markers and the fault shim. All of it has to be there again after a power cut: tmpfiles writes the shim's table of real
+# programs before docker.service, whose boot rule calls `nft` through the shim.
+cmd_prepare_lab() { # PACK
+  local prog pack=$1
   install -d -m 0755 "$LAB"
   # The salt of the secret files' digests. It never leaves this machine, so a digest in a log says only equal or different, even
   # of a secret that is short enough to be guessed.
@@ -110,61 +110,106 @@ cmd_prepare_lab() { # PACK NODE1 NODE2
   } >/etc/tmpfiles.d/adoptlab.conf
   systemd-tmpfiles --create /etc/tmpfiles.d/adoptlab.conf
   for prog in docker systemctl nft cp; do install -m 0755 "$pack/repo/scripts/adoptlab/fault-shim.sh" "/usr/local/sbin/$prog"; done
-  pg >/dev/null <<SQL
-UPDATE ctrlz.nodes SET status = 'active', dns_advertised_ip = '$n1', spki_sha256 = pg_catalog.sha256('adoptlab-n1'), last_heartbeat_at = now()
-  WHERE id = '00000000-0000-7000-8000-0000000c0001';
-INSERT INTO ctrlz.nodes (id, slot, name, status) VALUES ('00000000-0000-7000-8000-0000000c0002', 3, 'adoptlab-node2', 'pending');
-UPDATE ctrlz.nodes SET status = 'active', dns_advertised_ip = '$n2', spki_sha256 = pg_catalog.sha256('adoptlab-n2'), last_heartbeat_at = now()
-  WHERE id = '00000000-0000-7000-8000-0000000c0002';
-SQL
-  # No Heartbeat while a run is open: the run itself is to find a database that nobody writes.
-  cat >"$LAB/heartbeat.sh" <<'SH'
-#!/bin/sh
-while :; do
-  if ! grep -q '"result":""' /var/lib/ctrlz-ops/adopt.json 2>/dev/null; then
-    c=$(/usr/bin/docker ps -q --filter label=com.docker.compose.project=ctrlz --filter label=com.docker.compose.service=postgres | head -n 1)
-    [ -z "$c" ] || echo "UPDATE ctrlz.nodes SET last_heartbeat_at = now() WHERE status = 'active'" | /usr/bin/docker exec -i -u postgres "$c" psql -X -q -d ctrlz >/dev/null 2>&1
-  fi
-  sleep 5
-done
-SH
-  unit adoptlab-heartbeat "/bin/sh $LAB/heartbeat.sh"
   sync
 }
 
-unit() { # NAME COMMAND
-  cat >"/etc/systemd/system/$1.service" <<UNIT
-[Service]
-ExecStart=$2
-Restart=always
-RestartSec=3
-[Install]
-WantedBy=multi-user.target
-UNIT
-  systemctl daemon-reload
-  systemctl enable -q --now "$1.service"
+# The first admin of the old panel, by the command the live panel's tool ran (scripts/host-compose.sh of 09ed8b57): a one-off
+# container writes the one-time password into a directory of its own, and it goes to the file the lab's login reads.
+cmd_admin_bootstrap() { # USER
+  local tmp
+  tmp=$(mktemp -d /run/adoptlab-bootstrap.XXXXXX)
+  chown 65532:65532 "$tmp"
+  chmod 0700 "$tmp"
+  (cd "${COMPOSE_DIR:-/opt/ctrlz/deploy/compose}" &&
+    docker compose run --rm --no-deps -T -v "$tmp:/out" admin ctrlz-admin bootstrap --username "$1" --out-file /out/otp >/dev/null)
+  install -D -m 0600 "$tmp/otp" "${ETC:-/etc/ctrlz}/bootstrap-password"
+  rm -rf "$tmp"
 }
 
-# A made-up node on a real machine: it holds connections to the hub from its own address and dials a new one every 3 s. SOURCE
-# binds another address of the machine, which is how a node "moves".
-cmd_dialer() { # HUB [SOURCE]
-  install -d -m 0755 "$LAB"
-  cat >"$LAB/dial.py" <<'PY'
-import socket, sys, time
+# The inbox of the hand-made layout is 0750 root:65532, as on the live panel (D109), so the admin cannot put an upload there.
+cmd_inbox() { # open|close
+  local d=${SRV:-/srv/ctrlz}/inbox
+  case $1 in
+    open) chown 65532:65532 "$d" && chmod 0700 "$d" ;;
+    close) chown root:65532 "$d" && chmod 0750 "$d" ;;
+    *) return 2 ;;
+  esac
+}
 
-host, source = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
-held = []
-while True:
-    try:
-        held.append((time.time(), socket.create_connection((host, 9443), timeout=3, source_address=(source, 0) if source else None)))
-    except OSError:
-        pass
-    while held and time.time() - held[0][0] > 12:
-        held.pop(0)[1].close()
-    time.sleep(3)
-PY
-  unit adoptlab-node "/usr/bin/python3 $LAB/dial.py $*"
-  systemctl restart adoptlab-node.service
+# F7 on a node that serves: its connections to the hub leave from ADDRESS from now on, and its DNS address stays. The rule is in
+# a table of the lab's own, and the connection that stands is closed so that the agent dials again.
+cmd_moved() { # ADDRESS PANEL
+  ip addr add "$1/24" dev eth0
+  nft -f - <<NFT
+table ip adoptlab_moved {
+  chain post {
+    type nat hook postrouting priority 100;
+    ip daddr $2 tcp dport 9443 snat to $1
+  }
+}
+NFT
+  ss -K dst "$2" dport = :9443 >/dev/null
+}
+cmd_unmoved() { # ADDRESS PANEL
+  nft delete table ip adoptlab_moved
+  ip addr del "$1/24" dev eth0
+  ss -K dst "$2" dport = :9443 >/dev/null
+}
+
+# A node gets its snap daemon back before it is installed. The lab's seed masks it on every machine (infra.sh) so that the base
+# image asks no store, but the owner's servers run it, and the node.sh of the live build ends the install with a failure when
+# `snap refresh --hold` finds no daemon. With the daemon there its own install holds the refreshes, as on a real host. The
+# wait is for the seeding, which a hold cannot be set before; the machine has no route out, and the run's judge of the outside
+# link still sees anything the daemon sends.
+cmd_snapd() {
+  systemctl unmask -q snapd.service snapd.socket snapd.seeded.service
+  systemctl start snapd.socket
+  timeout 300 snap wait system seed.loaded
+}
+
+# Both nodes are active, sent a Heartbeat in the last 20 s and hold a connection to the hub.
+cmd_wait_nodes() { # NODE1 NODE2
+  local end=$((SECONDS + 180))
+  until [ "$(echo "SELECT count(*) FROM ctrlz.nodes WHERE status = 'active' AND last_heartbeat_at > now() - interval '20 seconds'" | pg)" = 2 ] &&
+    [ "$(cmd_peers "$1" "$2" | wc -w)" = 2 ]; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 3
+  done
+}
+# The node's time from the panel, asked for from nothing. The conversion writes the panel's chrony anew and its hub signs the
+# NTS certificate again, and either can leave a node with no source while the panel commits. chrony keeps the cookies of its
+# last key exchange on disk and would go on with them, so they are removed while it is stopped (it writes them as it stops):
+# the new start has to make a key exchange on 4460, which checks the certificate against the node CA. Printed once the source
+# is selected, or after 120 s as it then is: chrony's own CSV of its sources and of their authentication, tab between fields.
+cmd_node_time() {
+  local src end=$((SECONDS + 120))
+  systemctl stop chrony || true
+  rm -f "${CHRONY_DUMP:-/var/lib/chrony}"/*.nts
+  systemctl start chrony || true
+  while :; do
+    src=$(chronyc -c -n sources 2>/dev/null) || src=
+    grep -q '^\^,\*,' <<<"$src" && break
+    [ "$SECONDS" -lt "$end" ] || break
+    sleep 3
+  done
+  [ -z "$src" ] || sed 's/^/source,/' <<<"$src" | tr ',' '\t'
+  { chronyc -c -n authdata 2>/dev/null || true; } | sed 's/^/auth,/' | tr ',' '\t'
+}
+
+# The node addresses with a connection to the hub, once both are there or after 90 s: what is printed is what was there last.
+cmd_wait_peers() { # NODE1 NODE2
+  local p end=$((SECONDS + 90))
+  while :; do
+    p=$(cmd_peers "$1" "$2") || p=
+    [ "$(wc -w <<<"$p")" -lt 2 ] && [ "$SECONDS" -lt "$end" ] || break
+    sleep 3
+  done
+  echo "$p"
+}
+
+# The analytics rows of the names one case asked: name, tenant, how many times it is stored.
+cmd_dns_rows() { # CASE SUFFIX
+  echo "SELECT qname_norm, toString(tenant_id), count() FROM ctrlz.dns_raw WHERE qname_norm LIKE '%-$1.blk.$2' OR qname_norm LIKE '%-$1.ok.$2' GROUP BY 1, 2 ORDER BY 1, 2 FORMAT TSV" | ch
 }
 
 # What is compared before and after a case, in the form scripts/adoptlab/run.sh writes and more: the timers that run.
@@ -204,9 +249,12 @@ cmd_snapshot() {
     m=$(sha256sum "$d/adoptlab-marker" 2>/dev/null | cut -d' ' -f1)
     echo "volume $v ${m:-gone}"
   done
-  for u in ctrlz-firewall.service ctrlz-firewall.timer ctrlz-firewall.path ctrlz-acme-renew.timer ctrlz-adopt-back.timer ctrlz-adopt-job.service; do
+  for u in ctrlz-firewall.service ctrlz-firewall.timer ctrlz-firewall.path ctrlz-acme-renew.timer ctrlz-adopt-back.timer ctrlz-adopt-job.service \
+    docker.service docker.socket; do
     echo "unit $u $(systemctl is-active "$u")"
   done
+  # A unit that failed is what the next `adopt prepare` refuses.
+  systemctl list-units --state=failed --plain --no-legend 'ctrlz*' 'docker*' 'chrony*' | awk '{ print "failed " $1 }'
   # What a run that ended may have left behind: the unit that would go back at the next boot, the rule that would hold Docker, and
   # the files that only the release has.
   m=$(systemctl is-enabled ctrlz-adopt-back.service 2>/dev/null)
@@ -269,7 +317,7 @@ cmd_break_gate() {
 cmd_path_unit() { # NEW_ADDRESS
   local n=0 loaded=no
   systemctl stop ctrlz-firewall.timer
-  echo "INSERT INTO ctrlz.nodes (id, slot, name, status, dns_advertised_ip) VALUES ('00000000-0000-7000-8000-0000000c0003', 2, 'adoptlab-node3', 'pending', '$1');" | pg >/dev/null
+  echo "INSERT INTO ctrlz.nodes (id, slot, name, status, dns_advertised_ip) VALUES ('00000000-0000-7000-8000-0000000c0003', 3, 'adoptlab-node3', 'pending', '$1');" | pg >/dev/null
   while [ "$n" -lt 60 ]; do
     if nft list table inet ctrlz_panel 2>/dev/null | grep -qF "$1"; then loaded=yes; break; fi
     sleep 5

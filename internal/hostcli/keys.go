@@ -243,6 +243,8 @@ func newCatalogKey(env Env, outDir string) error {
 	}
 	fmt.Fprintf(env.Stdout, "new catalog_key: key id %s (the old one, %s, stays the panel's until the new root is installed)\n", newID, oldID)
 	fmt.Fprintf(env.Stdout, "the old private key is kept as %s; delete it after the new root is installed\n", filepath.Base(oldCopy))
-	fmt.Fprintln(env.Stdout, "next: make a root that names the new public half (ctrlz root rotate --catalog-pub FILE), install it with `ctrlz-host root install`, which restarts the services")
+	// --catalog-pub is the whole list: one key alone would drop the old key and the offline catalog key at once.
+	fmt.Fprintln(env.Stdout, "next: on the offline machine make a root whose catalog list names the old public half, this new one and catalog_offline.key.pub")
+	fmt.Fprintln(env.Stdout, "      (ctrlz-root rotate --catalog-pub OLD --catalog-pub NEW --catalog-pub catalog_offline.key.pub ...), install it with `ctrlz-host root install`, which restarts the services")
 	return nil
 }

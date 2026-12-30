@@ -55,6 +55,8 @@
   {"id": "overview", "set": "tech", "section": "servers-and-ports", "order": 0},
   {"id": "install", "set": "tech", "section": "install", "order": 0},
   {"id": "first-login", "set": "tech", "section": "install", "order": 1},
+  {"id": "dns-zone", "set": "tech", "section": "install", "order": 2},
+  {"id": "build-release", "set": "tech", "section": "install", "order": 3},
   {"id": "root-ceremony", "set": "tech", "section": "root-ceremony", "order": 0},
   {"id": "add-a-node", "set": "tech", "section": "nodes", "order": 0},
   {"id": "change-the-domain", "set": "tech", "section": "domain-and-certificates", "order": 0},

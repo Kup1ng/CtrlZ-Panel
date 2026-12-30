@@ -123,9 +123,11 @@ export const PAGE_LOADERS: Record<"guide" | "tech", Record<"fa" | "en", Record<s
     fa: {
       "add-a-node": () => import("../../../../content/fa/tech/add-a-node.mdx"),
       "backup": () => import("../../../../content/fa/tech/backup.mdx"),
+      "build-release": () => import("../../../../content/fa/tech/build-release.mdx"),
       "certificates": () => import("../../../../content/fa/tech/certificates.mdx"),
       "change-the-domain": () => import("../../../../content/fa/tech/change-the-domain.mdx"),
       "compromise": () => import("../../../../content/fa/tech/compromise.mdx"),
+      "dns-zone": () => import("../../../../content/fa/tech/dns-zone.mdx"),
       "first-login": () => import("../../../../content/fa/tech/first-login.mdx"),
       "growth": () => import("../../../../content/fa/tech/growth.mdx"),
       "install": () => import("../../../../content/fa/tech/install.mdx"),
@@ -139,9 +141,11 @@ export const PAGE_LOADERS: Record<"guide" | "tech", Record<"fa" | "en", Record<s
     en: {
       "add-a-node": () => import("../../../../content/en/tech/add-a-node.mdx"),
       "backup": () => import("../../../../content/en/tech/backup.mdx"),
+      "build-release": () => import("../../../../content/en/tech/build-release.mdx"),
       "certificates": () => import("../../../../content/en/tech/certificates.mdx"),
       "change-the-domain": () => import("../../../../content/en/tech/change-the-domain.mdx"),
       "compromise": () => import("../../../../content/en/tech/compromise.mdx"),
+      "dns-zone": () => import("../../../../content/en/tech/dns-zone.mdx"),
       "first-login": () => import("../../../../content/en/tech/first-login.mdx"),
       "growth": () => import("../../../../content/en/tech/growth.mdx"),
       "install": () => import("../../../../content/en/tech/install.mdx"),

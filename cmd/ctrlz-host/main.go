@@ -2,7 +2,7 @@
 // installed there as /usr/local/sbin/ctrlz. It is not an image's binary and no container runs it. This is its skeleton, with
 // the commands of package O4 (`keys`, `root install`) and O10 (`install`, `firewall apply`, `doctor`, `status`); `bundle verify` and `bundle import` (P6IMP) are built, and only `os upgrade` is P7's.
 //
-// The offline half, `ctrlz root`, is part of the ordinary `ctrlz` binary and runs on the owner's offline machine.
+// The offline half is `ctrlz-root`, a program of the release set, which the owner runs on the offline machine.
 package main
 
 import (

@@ -42,6 +42,7 @@ func adoptGood(c adoptCase) map[string]string {
 		}
 		s += "backunit disabled\n"
 		s += "nft inet ctrlz_panel\nunit ctrlz-firewall.timer active\nunit ctrlz-acme-renew.timer active\nunit ctrlz-adopt-back.timer inactive\n"
+		s += "unit docker.service active\nunit docker.socket active\n"
 		s += "timer ctrlz-firewall.timer\n"
 		if adopted {
 			for _, timer := range adoptTimers {
@@ -62,13 +63,66 @@ func adoptGood(c adoptCase) map[string]string {
 	probe, result := "1\told\n2\tnone\n3\told\n", "reverted"
 	if c.adopted {
 		probe, result = "1\told\n2\tnone\n60\tnew\n", "adopted"
-		if c.name != "clean" {
+		switch {
+		case c.name == "clean":
+		case c.reboot:
 			probe = "2\tnone\n60\tnew\n"
+		default:
+			probe = "2\tnew\n3\tnew\n"
 		}
 	}
-	return map[string]string{
+	files := map[string]string{
 		"facts.txt": facts, "before.txt": snap(c.adopted && c.name != "clean"), "after.txt": snap(c.adopted), "probe.tsv": probe,
 		"adopt.json": `{"result":"` + result + `","code":"` + c.code + `","step":` + strconv.Itoa(c.step) + `,"finished_at":"2026-12-25T00:00:00Z"}`,
+	}
+	// Both nodes answer every stream every five seconds, past the last row of any probe above.
+	dns, ch := "", ""
+	for seq := range 14 {
+		for _, node := range adoptNodeNames {
+			for _, proto := range adoptProtos {
+				for kind, answer := range map[string]string{"blk": adoptBlocked, "ok": adoptAllowed} {
+					name := "q" + strconv.Itoa(seq) + "-" + node + "-" + proto + "-" + c.name + "." + kind + ".vmlab-faults.com"
+					dns += strconv.Itoa(1+5*seq) + ".250\t" + node + "\t" + proto + "\t" + kind + "\t" + name + "\tNOERROR\t" + answer + "\n"
+					ch += name + "\t00000000-0000-7000-8000-000000001111\t1\n"
+				}
+			}
+		}
+	}
+	files["dns.tsv"] = dns
+	if adoptAfter[c.name] {
+		files["ch.tsv"] = ch
+		files["login.tsv"] = "session_before\t200\t900\npassword\t200\tmfa_required\ntotp\t200\tauthenticated\nadmin\t200\tok\n"
+		for _, node := range adoptNodeNames {
+			files["policy.tsv"] += node + "\tbefore\tNOERROR\t" + adoptAllowed + "\t0\n" + node + "\tafter\tNOERROR\t" + adoptBlocked + "\t12\n"
+			// As chrony 4.5 prints them with -c, the node's name before and tabs for its commas.
+			files["time.tsv"] += node + "\tsource\t^\t*\t" + adoptPanel + "\t10\t6\t17\t3\t0.000012\t0.000015\t0.000120\n" +
+				node + "\tauth\t" + adoptPanel + "\tNTS\t1\t15\t256\t4\t0\t0\t8\t100\n"
+		}
+	}
+	return files
+}
+
+// dropLines takes out the lines of a file that hold every one of the words, after the first keep of them.
+func dropLines(t *testing.T, file string, keep int, words ...string) func(map[string]string) {
+	return func(f map[string]string) {
+		var out []string
+		found := 0
+		for _, l := range strings.Split(f[file], "\n") {
+			all := true
+			for _, w := range words {
+				all = all && strings.Contains(l, w)
+			}
+			if all {
+				if found++; found > keep {
+					continue
+				}
+			}
+			out = append(out, l)
+		}
+		if found <= keep {
+			t.Fatalf("%s holds no line with %v to drop", file, words)
+		}
+		f[file] = strings.Join(out, "\n")
 	}
 }
 
@@ -149,6 +203,61 @@ func TestAdoptJudge(t *testing.T) {
 		"a cut that did not cut":            {replace("adopt/cut-step5/facts.txt", "power_cut=yes", "power_cut=no"), "power_cut is"},
 		"the new secrets not listed":        {replace("adopt/clean/facts.txt", "new_secrets_listed=40", "new_secrets_listed=0"), "not listed for the sweep"},
 		"a case that did not run":           {func(f map[string]string) { delete(f, "adopt/path-unit/facts.txt") }, "facts.txt cannot be read"},
+		// What the owner's users and nodes see.
+		"an answer lost":          {replace("adopt/cut-step10/dns.tsv", "NOERROR\t"+adoptBlocked, "FAIL\t-"), "lost or changed"},
+		"a blocked name answered": {replace("adopt/clean/dns.tsv", "NOERROR\t"+adoptBlocked, "NOERROR\t"+adoptAllowed), "lost or changed"},
+		"an allowed name refused": {replace("adopt/node-moved/dns.tsv", "NOERROR\t"+adoptAllowed, "REFUSED\t-"), "lost or changed"},
+		"a protocol never asked":  {dropLines(t, "adopt/clean/dns.tsv", 0, "\tnode2\tdot\tok\t"), "node2 dot ok was never asked"},
+		"DoH never asked":         {dropLines(t, "adopt/clean/dns.tsv", 0, "\tnode1\tdoh\tblk\t"), "node1 doh blk was never asked"},
+		"DoH no longer answered": {func(f map[string]string) {
+			lines := strings.Split(f["adopt/clean/dns.tsv"], "\n")
+			for i, l := range lines {
+				if strings.Contains(l, "\tnode2\tdoh\t") {
+					lines[i] = l[:strings.Index(l, "NOERROR")] + "FAIL\t-"
+				}
+			}
+			f["adopt/clean/dns.tsv"] = strings.Join(lines, "\n")
+		}, "the first node2 doh"},
+		"a stream that stopped": {dropLines(t, "adopt/clean/dns.tsv", 3, "\tnode1\tplain\tblk\t"), "node1 plain blk was asked from"},
+		"a stream that stood still": {func(f map[string]string) {
+			for _, q := range []string{"q3-node1-dot-", "q4-node1-dot-"} {
+				dropLines(t, "adopt/clean/dns.tsv", 0, "\tok\t"+q)(f)
+			}
+		}, "node1 dot ok was not asked for"},
+		"no names asked":             {func(f map[string]string) { delete(f, "adopt/path-unit/dns.tsv") }, "dns.tsv cannot be read"},
+		"a window over the limit":    {replace("adopt/cut-step8/probe.tsv", "3\told", "1400\told"), "closed for 1399 s"},
+		"a reboot over ten minutes":  {replace("adopt/reboot-adopted/probe.tsv", "60\tnew", "700\tnew"), "closed for 698 s"},
+		"an adopted panel closed":    {replace("adopt/second-start/probe.tsv", "3\tnew", "40\tnew"), "closed for 38 s"},
+		"a unit left failed":         {replace("adopt/clean/after.txt", "backunit disabled", "failed ctrlz-adopt-job.service\nbackunit disabled"), "as failed"},
+		"docker.socket left failed":  {replace("adopt/cut-step8/after.txt", "docker.socket active", "docker.socket failed"), "docker.socket is"},
+		"the release secret unread":  {replace("adopt/migrate-fails/facts.txt", "release_secret=listed", "release_secret=missing"), "release_secret is"},
+		"the old session ended":      {replace("adopt/clean/login.tsv", "session_before\t200", "session_before\t401"), "from before the case"},
+		"a session too old to judge": {replace("adopt/clean/login.tsv", "\t900\n", "\t9000\n"), "s old"},
+		"the old password refused":   {replace("adopt/app-unhealthy/login.tsv", "password\t200\tmfa_required", "password\t401\t-"), "sign-in step password"},
+		"TOTP no longer asked":       {replace("adopt/clean/login.tsv", "mfa_required", "authenticated"), "sign-in step password"},
+		"the old TOTP refused":       {replace("adopt/clean/login.tsv", "totp\t200\tauthenticated", "totp\t401\t-"), "sign-in step totp"},
+		"the admin locked out":       {replace("adopt/clean/login.tsv", "admin\t200\tok", "admin\t401\tfail"), "sign-in step admin"},
+		"a query never stored":       {dropLines(t, "adopt/clean/ch.tsv", 0, "q3-node2-plain-clean.ok"), "never reached ClickHouse"},
+		"a query stored twice":       {replace("adopt/app-unhealthy/ch.tsv", "1111\t1", "1111\t2"), "counted twice"},
+		"another tenant's row":       {replace("adopt/clean/ch.tsv", "000000001111\t1", "000000002222\t1"), "stored for the tenants"},
+		"the rows of a seeded tenant": {func(f map[string]string) {
+			f["adopt/clean/ch.tsv"] = strings.ReplaceAll(f["adopt/clean/ch.tsv"], "00000000-0000-7000-8000-000000001111", adoptSeeded[0])
+		}, "stored for the tenants"},
+		"the way back not looked at": {func(f map[string]string) { delete(f, "adopt/app-unhealthy/login.tsv") }, "login.tsv cannot be read"},
+		"a node without the rule":    {replace("adopt/clean/policy.tsv", "after\tNOERROR\t"+adoptBlocked, "after\tNOERROR\t"+adoptAllowed), "did not take the new rule"},
+		"a rule slow to arrive":      {replace("adopt/app-unhealthy/policy.tsv", "\t12\n", "\t200\n"), "answer by the new rule"},
+		"a rule already there":       {replace("adopt/clean/policy.tsv", "before\tNOERROR\t"+adoptAllowed, "before\tNOERROR\t"+adoptBlocked), "proves nothing about the change"},
+		"a node with no time source": {dropLines(t, "adopt/clean/time.tsv", 0, "node2\tsource"), "node2 does not take its time"},
+		"a source not selected":      {replace("adopt/clean/time.tsv", "^\t*", "^\t?"), "node1 does not take its time"},
+		"a source never reached":     {replace("adopt/app-unhealthy/time.tsv", "\t6\t17\t", "\t6\t0\t"), "node1 does not take its time"},
+		"another time source":        {replace("adopt/clean/time.tsv", "*\t"+adoptPanel, "*\t10.77.0.99"), "node1 does not take its time"},
+		"a second time source": {func(f map[string]string) {
+			f["adopt/clean/time.tsv"] += "node1\tsource\t^\t+\t10.77.0.99\t10\t6\t17\t3\t0\t0\t0\n"
+		}, "node1 does not take its time"},
+		"time not authenticated": {replace("adopt/clean/time.tsv", "\tNTS\t", "\t-\t"), "node1 does not authenticate"},
+		"no key exchange":        {replace("adopt/clean/time.tsv", "\tNTS\t1\t", "\tNTS\t0\t"), "node1 made no new key exchange"},
+		"an old key exchange":    {replace("adopt/app-unhealthy/time.tsv", "\t256\t4\t", "\t256\t4000\t"), "node1 made no new key exchange"},
+		"no cookie left":         {replace("adopt/clean/time.tsv", "\t8\t100", "\t0\t100"), "node1 made no new key exchange"},
 	} {
 		if got := strings.Join(judge(c.edit), "\n"); !strings.Contains(got, c.want) {
 			t.Errorf("%s: the judge does not say %q:\n%s", name, c.want, got)

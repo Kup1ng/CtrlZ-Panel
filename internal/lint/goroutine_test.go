@@ -61,6 +61,8 @@ var goroutineTopLevel = map[string]topLoop{
 	"internal/vmlab/faulttool/secrecy.go#burst":               {1, "one sender of the lab's burst for each source: a panic ends the tool, and the burst's counts are never read"},
 	"internal/vmlab/faulttool/secrecy.go#burstFrom":           {1, "the reader of one sender's answers in the lab's burst: a panic ends the tool"},
 	"internal/vmlab/faulttool/secrecy.go#serveExit":           {2, "the lab's exit server, which closes its listener and serves each connection: a panic ends the tool, and the run is red"},
+	// The DNS client of the scenario adopt, in no release.
+	"internal/vmlab/adoptdns/main.go#spawn": {1, "the streams of the lab's DNS client: a panic ends the tool, where a kept one would leave a stream that stops with no reason in its rows"},
 }
 
 // callbackSync lists the callees outside the module that are handed a function of no arguments and

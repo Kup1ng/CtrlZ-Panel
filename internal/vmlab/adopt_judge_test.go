@@ -1,8 +1,8 @@
 package vmlab
 
 // The judge of the scenario `adopt` (p7-panel-convert 11, scenario V): steps-adopt.sh writes, for each case, the facts it read, a
-// snapshot before and after, adopt.json and what a client outside was answered twice a second; everything is decided here. A case
-// that did not run has no files and fails as such.
+// snapshot before and after, adopt.json, what a client outside was answered twice a second and what the two nodes answered every
+// second; everything is decided here and in adopt_nodes_judge_test.go. A case that did not run has no files and fails as such.
 
 import (
 	"encoding/json"
@@ -42,7 +42,7 @@ func adoptCases() []adoptCase {
 		return adoptCase{name: n, by: "adopt_begin " + n, code: code, step: step, facts: facts}
 	}
 	return []adoptCase{
-		run("migrate-fails", "migrate_failed", 8, nil),
+		run("migrate-fails", "migrate_failed", 8, map[string]string{"held": "yes", "release_secret": "listed"}),
 		run("app-unhealthy", "services_unhealthy", 10, map[string]string{"held": "yes"}),
 		run("node-moved", "node_source_lost", 10, map[string]string{"held": "yes", "moved": "yes"}),
 		{name: "reboot-reverted", by: "adopt_begin reboot-reverted", reboot: true, facts: map[string]string{"rebooted": "yes"}},
@@ -69,8 +69,10 @@ type adoptSnap struct {
 	backunit string
 	nft      []string
 	units    map[string]string
-	timers   []string
-	current  string
+	// failed are the units of the panel, of Docker and of chrony that systemd holds as failed.
+	failed  []string
+	timers  []string
+	current string
 	// rules are the lines of the two tables of the firewall, by the table's name.
 	rules map[string][]string
 	// secrets are the salted digests of the secret files, by name.
@@ -108,6 +110,8 @@ func parseAdoptSnap(text string) adoptSnap {
 			if len(f) == 3 {
 				s.units[f[1]] = f[2]
 			}
+		case "failed":
+			s.failed = append(s.failed, f[1])
 		case "timer":
 			s.timers = append(s.timers, f[1])
 		case "current":
@@ -202,7 +206,12 @@ func judgeAdoptHost(p *problems, c adoptCase, before, after adoptSnap) {
 		p.add(c.name, "current is %q", after.current)
 	}
 	want := map[string]string{"ctrlz-firewall.timer": "active", "ctrlz-acme-renew.timer": "active", "ctrlz-adopt-back.timer": "inactive",
-		"ctrlz-firewall.path": "inactive"}
+		"ctrlz-firewall.path": "inactive",
+		// The socket too: a gate that kept Docker down may leave it failed, and nothing but a failed unit would show it.
+		"docker.service": "active", "docker.socket": "active"}
+	if len(after.failed) != 0 {
+		p.add(c.name, "systemd holds %v as failed after the case, which the next prepare refuses", after.failed)
+	}
 	files := map[string]string{"nodefile": "absent", "bootrule": "absent", "srvsecrets": "absent", "composeenv": "absent"}
 	if c.adopted {
 		want["ctrlz-firewall.path"] = "active"
@@ -411,7 +420,9 @@ func judgeAdopt(l *labRun) []string {
 				p.add(c.name, "%s is %q, want %q", k, facts[k], v)
 			}
 		}
-		judgeAdoptProbe(&p, c, l.d.rows(dir+"probe.tsv"))
+		probe := l.d.rows(dir + "probe.tsv")
+		judgeAdoptProbe(&p, c, probe)
+		judgeAdoptNodes(&p, c, l, probe)
 		var state struct {
 			Result     string `json:"result"`
 			Code       string `json:"code"`
@@ -464,8 +475,13 @@ func judgeAdopt(l *labRun) []string {
 func adoptFiles() []requiredFile {
 	var out []requiredFile
 	for _, c := range adoptCases() {
-		for _, f := range []string{"facts.txt", "before.txt", "after.txt", "probe.tsv", "adopt.json"} {
+		for _, f := range []string{"facts.txt", "before.txt", "after.txt", "probe.tsv", "adopt.json", "dns.tsv"} {
 			out = append(out, requiredFile{Path: "adopt/" + c.name + "/" + f, Written: c.by})
+		}
+		if adoptAfter[c.name] {
+			for _, f := range []string{"login.tsv", "ch.tsv", "policy.tsv", "time.tsv"} {
+				out = append(out, requiredFile{Path: "adopt/" + c.name + "/" + f, Written: "adopt_after"})
+			}
 		}
 	}
 	return out

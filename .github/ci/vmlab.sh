@@ -5,7 +5,8 @@
 #
 #   probe   does the runner have /dev/kvm? Writes kvm=yes or kvm=no to $GITHUB_OUTPUT; every later step runs only on yes. A runner
 #           without KVM ends the job green, with the reason in the job summary: the lab on TCG would be too slow for the soak.
-#   tools   jq on the runner, and `scripts/vmlab/lab-release.sh tools` (the lab builds of ctrlz-host, ctrlz and ctrlz-release)
+#   tools   jq on the runner, and `scripts/vmlab/lab-release.sh tools` (the lab builds of ctrlz-host and ctrlz-release, and the
+#           release set of scripts/release-set.sh)
 #   inputs  the Node repository at NODE_REF and `scripts/vmlab/lab-inputs.sh build` (every download and build of the lab release's
 #           inputs); VMLAB_IMAGE_URL and RELEASE_OS_MANIFEST_SHA256 come from the step's env, named in the workflow
 #   run     scripts/vmlab/vmlab.sh run WORD as root (the scenario: see vmlab_scenario): the image is fetched from VMLAB_IMAGE_URL and held to VMLAB_IMAGE_SHA256 (both
@@ -41,8 +42,8 @@ vmlab_scenario() {
     *) word=base ;;
   esac
   case "$word" in
-    base | faults | failover | failback | secrecy | adopt | upgrade) printf '%s\n' "$word" ;;
-    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, upgrade)" ;;
+    base | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade) printf '%s\n' "$word" ;;
+    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade)" ;;
   esac
 }
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
@@ -81,7 +82,7 @@ vmlab_tools() {
 
 # The commit of the public Node repository that the lab is built against: its packaging and its binaries go into the lab release. No
 # credential is used, and what was fetched is compared with the pin.
-NODE_REF=0c11cb9a675ef395c998891c073c1e8ddd0012c9
+NODE_REF=cf4d851374e789cdd2b1290c19314155576dc8a1
 
 vmlab_inputs() {
   cd "$here"

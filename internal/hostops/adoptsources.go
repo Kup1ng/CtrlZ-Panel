@@ -19,9 +19,6 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
 )
 
-// adoptHeartbeat is the age in seconds below which a node counts as connected.
-const adoptHeartbeat = 30
-
 // adoptSets are the sets of the node file that the new worker would write.
 type adoptSets struct {
 	ok                 bool
@@ -306,8 +303,11 @@ func (c *adoptRun) nodes() {
 		}
 		// The name is an admin's free text: quoted, beside the id that says which node it is.
 		who := "node " + n.id + " (" + strconv.QuoteToASCII(n.name) + ")"
-		if n.age < 0 || n.age >= adoptHeartbeat {
-			c.r.refuse(AdoptNodeDisconnected, who+" has sent no Heartbeat within 30 s")
+		// HeartbeatFresh and not the hub's write pace of 30 s: the column is written at that pace, so a healthy node reads up to 40 s old just
+		// before its next write, and a tighter limit refuses a healthy fleet by chance (VM lab, adopt run 3). A node that is really gone is caught
+		// within seconds by the connection check below.
+		if n.age < 0 || n.age >= HeartbeatFresh {
+			c.r.refuse(AdoptNodeDisconnected, who+" has sent no Heartbeat within "+strconv.Itoa(HeartbeatFresh)+" s")
 		}
 		own, ok := c.buildSets([]hostfw.Node{n.n}, nil)
 		if !ok || !adoptHas(connected, own.nodeList) {

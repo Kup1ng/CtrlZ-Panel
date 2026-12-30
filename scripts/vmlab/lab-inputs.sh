@@ -163,6 +163,8 @@ do_build() {
   build_go "$REPO" "$REL/l13tool" ./internal/vmlab/l13tool "" "-s -w"
   # The authority and the clients of the scenario faults (p6-ops 11.6.1), for the client machine.
   build_go "$REPO" "$REL/faulttool" ./internal/vmlab/faulttool "" "-s -w"
+  # The client of the scenario adopt (p7-panel-convert 11, V): both nodes are asked every second while the panel is converted.
+  build_go "$REPO" "$REL/adoptdns" ./internal/vmlab/adoptdns "" "-s -w"
   # The probe is an ordinary QUIC client: no ctrlz_lab tag, stripped, in the release directory where steps.sh (put_client_tools) reads it.
   build_go "$node" "$REL/ctrlz-probe" ./cmd/ctrlz-probe "" "-s -w"
 

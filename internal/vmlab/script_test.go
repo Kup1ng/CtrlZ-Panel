@@ -1239,7 +1239,7 @@ echo "$rc" >"$OUT/rc"
 // Mutations: type either repeated install or either `root install` without typed_run.
 func TestScriptInstallAndRootRunsWaitForTheHostLock(t *testing.T) {
 	rel := t.TempDir()
-	writeExec(t, filepath.Join(rel, "tools", "ctrlz"), "#!/bin/sh\necho 'at least one --key FILE are required'\nexit 2\n")
+	writeExec(t, filepath.Join(rel, "release-set", "ctrlz-root"), "#!/bin/sh\necho 'at least one --key FILE are required'\nexit 2\n")
 	_, _, outDir := runBash(t, stepsPrelude+`
 RD=/run/rd
 panel_stubs() {

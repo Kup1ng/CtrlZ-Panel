@@ -1,5 +1,6 @@
 // Command ctrlz-release is the release builder of p6-ops 9.1 and 9.2. It runs on the build machine, never on
-// a server, holds no key, and starts no process: the container steps are scripts/release-images.sh.
+// a server, holds no key, and starts no process: the container steps are scripts/release-images.sh and the Go builds of
+// the release set scripts/release-set.sh.
 //
 //	ctrlz-release sources    --sources FILE                       list the inputs and what each still needs
 //	ctrlz-release pin        --sources FILE --cache DIR NAME      first fetch of an announced input; prints size and sha256
@@ -16,14 +17,18 @@
 //	ctrlz-release compose    --compose F --version V [--out F]    release.yml (to stdout without --out)
 //	ctrlz-release images     --compose F --version V [--sources F]   the plan; with --sources a pull needs its announcement
 //	ctrlz-release images     --compose F --release-yml F --images DIR   check S5 on a finished release
+//	ctrlz-release set plan                                        the files of the release set, for scripts/release-set.sh
+//	ctrlz-release set seal   --dir DIR                            hold DIR to that list, write each program's .sha256
 package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
@@ -62,6 +67,8 @@ func runWith(args []string, out, errw io.Writer, now time.Time, d deps) int {
 		err = cmdCompose(args[1:], out)
 	case "images":
 		err = cmdImages(args[1:], out, now)
+	case "set":
+		err = cmdSet(args[1:], out)
 	default:
 		return usage(errw)
 	}
@@ -73,7 +80,7 @@ func runWith(args []string, out, errw io.Writer, now time.Time, d deps) int {
 }
 
 func usage(w io.Writer) int {
-	fmt.Fprintln(w, "usage: ctrlz-release sources|pin|fetch|check|catalog|build|pack|compose|images ... (see the package comment)")
+	fmt.Fprintln(w, "usage: ctrlz-release sources|pin|fetch|check|catalog|build|pack|compose|images|set ... (see the package comment)")
 	return 2
 }
 
@@ -244,6 +251,17 @@ func buildDir(args []string, out io.Writer, now time.Time, d deps) error {
 		}
 	}
 	fmt.Fprintf(out, "%d files, version %d, unsigned manifest %s\n", len(m.Files), m.Version, release.UnsignedPath(*dst))
+	return printSum(out, release.UnsignedPath(*dst))
+}
+
+// printSum prints the SHA-256 of an unsigned manifest, which `ctrlz-root sign-manifest` prints too before it signs: the
+// signer compares the two, so that a file changed on the way to the offline machine is seen.
+func printSum(out io.Writer, path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "sha256 of %s: %x\n", filepath.Base(path), sha256.Sum256(b))
 	return nil
 }
 
@@ -267,7 +285,7 @@ func buildDNSRoot(args []string, out io.Writer, now time.Time) error {
 		return err
 	}
 	fmt.Fprintf(out, "serial %d, version %d, unsigned manifest %s\n", res.Serial, m.Version, release.UnsignedPath(*dst))
-	return nil
+	return printSum(out, release.UnsignedPath(*dst))
 }
 
 func buildPanel(args []string, out io.Writer, now time.Time) error {
@@ -304,7 +322,7 @@ func buildPanel(args []string, out io.Writer, now time.Time) error {
 		return err
 	}
 	fmt.Fprintf(out, "%d files, version %d, unsigned manifest %s\n", len(m.Files), m.Version, release.UnsignedPath(o.Out))
-	return nil
+	return printSum(out, release.UnsignedPath(o.Out))
 }
 
 func cmdPack(args []string, out io.Writer, now time.Time) error {

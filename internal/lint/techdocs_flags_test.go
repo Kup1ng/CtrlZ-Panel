@@ -23,14 +23,28 @@ import (
 // and curl's --connect-to in the page that adds a node.
 func isOtherToolFlag(name string) bool {
 	switch name {
-	case "pull", "network", "read-only", "cap-drop", "connect-to", "update", "reference": // docker's, curl's, `cp --update=none` of the restore guide, `chown --reference` of the backups page
+	case "pull", "network", "read-only", "cap-drop", "connect-to", "update", "reference", // docker's, curl's, `cp --update=none` of the restore guide, `chown --reference` of the backups page
+		"build-arg", "secret": // `docker build` of the images on the release page
+		return true
+	}
+	return false
+}
+
+// isNodeBundleFlag names the flags of `ctrlz-bundle`, the builder of the node and Xray bundles, whose code is in the node
+// repository and not here. Only the page that builds a release runs it.
+func isNodeBundleFlag(page, name string) bool {
+	if !strings.HasSuffix(page, "build-release.mdx") {
+		return false
+	}
+	switch name {
+	case "out", "version", "min-version", "created", "expires", "tag", "packaging", "node-bin", "verify-bin", "debs", "xray-bin", "licence", "notice":
 		return true
 	}
 	return false
 }
 
 var (
-	goFlagDefinition = regexp.MustCompile(`\.(?:String|Bool|Int|Int64|Duration|Float64|Func|BoolFunc|Var|StringVar|BoolVar|IntVar)\((?:[^,"()]+,\s*)?"([a-z0-9-]+)"`)
+	goFlagDefinition = regexp.MustCompile(`\.(?:String|Bool|Int|Int64|Uint64|Duration|Float64|Func|BoolFunc|Var|StringVar|BoolVar|IntVar|Uint64Var)\((?:[^,"()]+,\s*)?"([a-z0-9-]+)"`)
 	shellFlagWord    = regexp.MustCompile(`--([a-z][a-z0-9-]+)`)
 	pageFlag         = regexp.MustCompile(`(?:^|[^\w-])--([a-z][a-z0-9-]*)`)
 )
@@ -56,7 +70,7 @@ func codeFlags(t *testing.T, root string) map[string]bool {
 			t.Fatal(err)
 		}
 	}
-	for _, script := range []string{"scripts/install/server.sh", "scripts/domain-apply.sh", "scripts/host-compose.sh", "scripts/rotate-spool-key.sh"} {
+	for _, script := range []string{"scripts/install/server.sh", "scripts/domain-apply.sh", "scripts/host-compose.sh", "scripts/rotate-spool-key.sh", "scripts/release-debs.sh"} {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(script)))
 		if err != nil {
 			t.Fatal(err)
@@ -90,7 +104,7 @@ func TestTechDocsNameOnlyFlagsTheCodeHas(t *testing.T) {
 			}
 			for n, line := range strings.Split(string(b), "\n") {
 				for _, m := range pageFlag.FindAllStringSubmatch(line, -1) {
-					if !have[m[1]] && !isOtherToolFlag(m[1]) {
+					if !have[m[1]] && !isOtherToolFlag(m[1]) && !isNodeBundleFlag(page, m[1]) {
 						wrong = append(wrong, filepath.ToSlash(strings.TrimPrefix(page, root))+":"+strconv.Itoa(n+1)+": --"+m[1])
 					}
 				}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,11 +36,23 @@ func run(t *testing.T, env Env, args ...string) result {
 	if env.Now == nil {
 		env.Now = func() time.Time { return now }
 	}
-	if env.Exists == nil {
-		env.Exists = func(string) bool { return false }
+	if env.Stat == nil {
+		env.Stat = nothingThere
 	}
 	code := Run(context.Background(), args, env)
 	return result{code, out.String(), errb.String()}
+}
+
+func nothingThere(string) error { return fs.ErrNotExist }
+
+// only is a machine on which the one path is there.
+func only(there string) func(string) error {
+	return func(p string) error {
+		if p == there {
+			return nil
+		}
+		return fs.ErrNotExist
+	}
 }
 
 // workspace makes the policy and catalog public halves the way `ctrlz-host keys` does and runs `root init`.
@@ -97,7 +110,7 @@ func TestInitMakesARootNodesAccept(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := w.p("signed.json")
-	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--key", w.key(1), "--key", w.key(3), "--out", out, in); r.code != 0 {
+	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--kind", "node", "--key", w.key(1), "--key", w.key(3), "--out", out, in); r.code != 0 {
 		t.Fatalf("sign-manifest: %+v", r)
 	}
 	signed, err := trust.ReadEnvelopeFile(out)
@@ -138,7 +151,7 @@ func TestSignManifestTakesTheManifestOfARealBundle(t *testing.T) {
 	if err := os.WriteFile(in, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--key", w.key(1), "--key", w.key(2), "--out", out, in); r.code != 0 {
+	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--kind", "panel", "--key", w.key(1), "--key", w.key(2), "--out", out, in); r.code != 0 {
 		t.Fatalf("sign-manifest: %+v", r)
 	}
 	signed, err := trust.ReadManifestFile(out)
@@ -153,7 +166,7 @@ func TestSignManifestTakesTheManifestOfARealBundle(t *testing.T) {
 	if err := os.WriteFile(in, bytes.Repeat([]byte(" "), manifest.MaxArchiveManifest+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--key", w.key(1), "--key", w.key(2), "--out", w.p("no.json"), in); r.code != 1 || !strings.Contains(r.err, "over its limit") {
+	if r := run(t, Env{}, "sign-manifest", "--root", w.rootFile(), "--kind", "panel", "--key", w.key(1), "--key", w.key(2), "--out", w.p("no.json"), in); r.code != 1 || !strings.Contains(r.err, "over its limit") {
 		t.Errorf("a manifest no bundle file can carry: %+v", r)
 	}
 }
@@ -197,8 +210,9 @@ func TestInitPrintsNoPrivateKeyAndTheRightHash(t *testing.T) {
 func TestOfflineRefusal(t *testing.T) {
 	dir := t.TempDir()
 	run(t, Env{}, "keygen", "--out", filepath.Join(dir, "p"))
-	for _, mark := range onlineMarks() {
-		env := Env{Exists: func(p string) bool { return p == mark }}
+	for _, m := range onlineMarks() {
+		mark := m.path
+		env := Env{Stat: only(mark)}
 		for name, args := range map[string][]string{
 			"init":   {"init", "--out-dir", filepath.Join(dir, "r"), "--policy-pub", filepath.Join(dir, "p.pub")},
 			"keygen": {"keygen", "--out", filepath.Join(dir, "k")},
@@ -215,7 +229,7 @@ func TestOfflineRefusal(t *testing.T) {
 			t.Errorf("keygen wrote a key on a machine that looks like the panel server")
 		}
 		// And the explicit override is the only way past it.
-		env = Env{Exists: func(p string) bool { return p == mark }}
+		env = Env{Stat: only(mark)}
 		if r := run(t, env, "keygen", "--out", filepath.Join(dir, "k"), "--i-understand-online"); r.code != 0 {
 			t.Errorf("override: %+v", r)
 		}
@@ -254,6 +268,28 @@ func TestAKeyIsNeverOverwritten(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(rdir, "root.json")); err == nil {
 		t.Errorf("init wrote root.json after it failed on a key")
+	}
+}
+
+// A public half that is left from an earlier key of the same name stops keygen before it writes: the new private key must
+// not end up beside a public half of another one. Mutation caught: the look at FILE.pub gone, so that FILE is written first.
+func TestKeygenWritesNothingBesideALeftPublicHalf(t *testing.T) {
+	for _, left := range []string{"k.key.pub", "k.key"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, left), []byte("of an earlier key\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := run(t, Env{}, "keygen", "--out", filepath.Join(dir, "k.key"))
+		if r.code != 1 || !strings.Contains(r.err, left+" exists already") {
+			t.Errorf("%s is there: exit %d, %q", left, r.code, r.err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, left)); err != nil || string(b) != "of an earlier key\n" || len(entries) != 1 {
+			t.Errorf("%s is there: the folder holds %d files and it was changed: %v", left, len(entries), err)
+		}
 	}
 }
 
@@ -390,7 +426,7 @@ func TestSignManifestRefusesWhatTheRootWouldNot(t *testing.T) {
 		"a root envelope":          {"--key", w.key(1), "--key", w.key(2), rootEnv},
 	}
 	for name, rest := range cases {
-		args := append([]string{"sign-manifest", "--root", w.rootFile(), "--out", out}, rest...)
+		args := append([]string{"sign-manifest", "--root", w.rootFile(), "--kind", "node", "--out", out}, rest...)
 		if r := run(t, Env{}, args...); r.code == 0 {
 			t.Errorf("%s: signed", name)
 		}

@@ -120,7 +120,9 @@ role_addrs4() {
   local a=${IP4[$1]}
   case $1 in
     node*)
-      a="$a,${DNS_IP[$1]},${PROXY_IP[$1]}"
+      # A scenario may give a node its main address as its DNS address, as the live nodes have it.
+      [ "${DNS_IP[$1]}" = "${IP4[$1]}" ] || a="$a,${DNS_IP[$1]}"
+      a="$a,${PROXY_IP[$1]}"
       [ "$SC_FREE" != 1 ] || a="$a,${FREE_IP[$1]}"
       ;;
   esac
@@ -132,8 +134,9 @@ make_seed() { # ROLE
   mkdir -p "$d"
   case $r in
     node*)
-      extra="      - ${DNS_IP[$r]}/24
-      - ${PROXY_IP[$r]}/24"
+      extra="      - ${PROXY_IP[$r]}/24"
+      [ "${DNS_IP[$r]}" = "${IP4[$r]}" ] || extra="      - ${DNS_IP[$r]}/24
+$extra"
       [ "$SC_FREE" != 1 ] || extra="$extra
       - ${FREE_IP[$r]}/24"
       ;;

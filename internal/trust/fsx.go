@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -87,6 +88,17 @@ func ReadRootFile(path string) (*signv1.Root, error) {
 	return DecodeRoot(b)
 }
 
+// ReadRootFileSum is ReadRootFile with the SHA-256 of the very bytes it read, so that the hash the owner compares with the
+// one written down at `init` is the hash of the root that is used.
+func ReadRootFileSum(path string) (*signv1.Root, [sha256.Size]byte, error) {
+	b, err := readCapped(path, maxRootFile)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	r, err := DecodeRoot(b)
+	return r, sha256.Sum256(b), err
+}
+
 // ReadEnvelopeFile reads the file of an envelope, size capped.
 func ReadEnvelopeFile(path string) (*signv1.Envelope, error) {
 	b, err := readCapped(path, maxEnvelopeFile)
@@ -107,6 +119,17 @@ func ReadManifestFile(path string) (*signv1.Envelope, error) {
 	return decodeEnvelope(b)
 }
 
+// ReadManifestFileSum is ReadManifestFile with the SHA-256 of the very bytes it read, so that what a signer compares with
+// the build is what gets signed.
+func ReadManifestFileSum(path string) (*signv1.Envelope, [sha256.Size]byte, error) {
+	b, err := readCapped(path, manifest.MaxArchiveManifest)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	e, err := decodeEnvelope(b)
+	return e, sha256.Sum256(b), err
+}
+
 // isNotExist reports a missing file.
 func isNotExist(err error) bool { return errors.Is(err, os.ErrNotExist) }
 
@@ -115,7 +138,16 @@ func isNotExist(err error) bool { return errors.Is(err, os.ErrNotExist) }
 // made (`ctrlz root init`, `ctrlz-host keys`): a key that already exists must never be overwritten, because a key
 // replaced is a new identity (scripts/gen-secrets.sh keeps the same rule), and a half-written key must not be left where
 // a script's `-s` test would take it for a good one.
+//
+// FAT32 and exFAT, the usual formats of a USB stick the owner works on, have no hard links. There the file is created
+// under its own name with O_EXCL, which keeps the no-overwrite rule, and removed again if it cannot be written whole.
+// Only a power cut in the middle could leave part of it, on a file system that offers no better way.
 func WriteNew(path string, data []byte, mode os.FileMode) error {
+	return writeNew(path, data, mode, os.Link)
+}
+
+// writeNew is WriteNew with the link as a parameter, so that a test can play a file system that has none.
+func writeNew(path string, data []byte, mode os.FileMode, link func(oldname, newname string) error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".new-*")
 	if err != nil {
 		return err
@@ -132,13 +164,41 @@ func WriteNew(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
+	// Some file systems that keep no mode refuse the change. Whether the file can be written is decided below, and who
+	// can read a private key is for its writer to check (rootcmd.keyAccess).
+	_ = os.Chmod(tmp.Name(), mode)
+	err = link(tmp.Name(), path)
+	// Any failure of the link but an existing target is tried again as an exclusive create: a file system without links
+	// answers differently by system and driver (EPERM, ENOSYS, EOPNOTSUPP, "Incorrect function"), and where the cause was
+	// something else, such as a folder that cannot be written, the create fails for the same reason.
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		err = createExclusive(path, data, mode)
 	}
-	if err := os.Link(tmp.Name(), path); err != nil {
+	if err != nil {
 		return err
 	}
 	syncDir(filepath.Dir(path))
+	return nil
+}
+
+func createExclusive(path string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	// The umask may have taken bits from the mode of the create.
+	_ = os.Chmod(path, mode)
 	return nil
 }
 

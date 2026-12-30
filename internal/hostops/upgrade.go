@@ -547,7 +547,13 @@ func (r *upgradeRun) checkWayBack() error {
 	// The whole check and not a cheaper one: only the judgement the rollback itself makes says what the rollback will say.
 	if err := env.Tree.VerifyKept(cur); err != nil {
 		env.say("upgrade: the files of release %s, which is in use, are not the ones that were signed: %v", cur.Name, err)
-		env.say("upgrade: once the panel moves, `ctrlz rollback` and the automatic rollback after a failed check are closed (not_kept). Answer no, repair or remove the file named above, and run the command again")
+		// A signature that does not hold is also what every release signed before a change of root key 1 or 2 shows: then no file
+		// is wrong and there is nothing to repair, and the release being installed is the way forward.
+		if errors.Is(err, errKeptSignature) {
+			env.say("upgrade: once the panel moves, `ctrlz rollback` and the automatic rollback after a failed check are closed (not_kept). If you replaced root key 1 or 2 since release %s was signed, this is expected and no file is wrong: answer yes. If you did not, answer no: the manifest.json of that release was changed", cur.Name)
+		} else {
+			env.say("upgrade: once the panel moves, `ctrlz rollback` and the automatic rollback after a failed check are closed (not_kept). Answer no, repair or remove the file named above, and run the command again")
+		}
 		return r.confirmNoWayBack("not_kept_not_confirmed")
 	}
 	return nil

@@ -8,6 +8,9 @@
 |---|---|---|
 | ممکن است نودی دزدیده شده باشد | آن را در صفحهٔ خودش با کد تازه باطل کنید، بعد کلیدهایش را عوض کنید | [افزودن نود](/docs/tech/add-a-node)، [راهنمای نود](/runbook) |
 | کلید policy لو رفت | با یک ریشهٔ تازه عوضش کنید | [عوض کردن کلیدها](/docs/tech/key-rotation) |
+| رسانه‌ای با کلید ریشه دزدیده شده | همین حالا همهٔ کلیدهای روی آن را با ریشهٔ تازه عوض کنید | [پایین](#root-key) |
+| همهٔ کپی‌های یک کلید ریشه گم شده و دو کلید ریشه مانده | `rotate --replace-root` | [پایین](#root-key) |
+| فقط یک کلید ریشه مانده، یا هیچ | ریشهٔ تازه، نصب تازهٔ پنل، ثبت دوبارهٔ همهٔ نودها | [پایین](#root-key) |
 | کلید امضای بکاپ‌ها لو رفت یا گم شد | بکاپ‌ها را با کلید تازه دوباره شروع کنید | [بکاپ‌ها](/docs/tech/backup#new-chain) |
 | فایل کلید یک دامنه گم شد | گم شدنش را اعلام کنید، کلید تازه بسازید، داده را دوباره وارد کنید | پایین‌تر |
 | `kek_root` گم شد | ریشهٔ تازه بسازید و هر دامنه را به آن ببرید | پایین‌تر |
@@ -21,6 +24,274 @@
 ## کلید policy لو رفته \{#policy-key\}
 
 کلید policy چیزی را امضا می‌کند که نودها دنبالش می‌روند. اگر لو رفته باشد، دزدی که به شبکهٔ یک نود برسد می‌تواند تا وقتی کلید از ریشه بیرون نرفته سرهای دروغ امضا کند. همان‌طور که [عوض کردن کلیدها](/docs/tech/key-rotation) می‌گوید همین الان عوضش کنید و نودی را که به آن اعتماد ندارید باطل کنید. کلید لورفته‌ای که ریشه هنوز نامش را می‌برد تا ریشهٔ بعدی برای نودها معتبر می‌ماند، پس ساختن آن ریشه را عقب نیندازید.
+
+## کلید ریشهٔ گم‌شده یا دزدیده‌شده \{#root-key\}
+
+سه کلید ریشه روی رسانه‌های آفلاین‌اند، از هر کدام دو کپی ([ریشهٔ آفلاین](/docs/tech/root-ceremony#media))، و دو تا از آن‌ها یک تغییر را امضا می‌کنند. اگر یک کپی گم شد و دیگری هست، کپی دوم تازه‌ای بسازید. کپی گم‌شده‌ای که شاید کسی برداشته باشد دزدیده حساب می‌شود.
+
+فرمان‌های پایین روی ماشین آفلاین اجرا می‌شوند. برای اولین تغییر ریشه نوشته شده‌اند: اگر پیش‌تر تغییری داده‌اید، برای هر تغییر نصب‌شده `--chain` بیفزایید و شمارهٔ بعدی را بدهید، همان‌طور که [ریشه را بعداً عوض کنید](/docs/tech/root-ceremony#rotate) می‌گوید، در بلوک‌های کپی هم. `OLD_ID_1`، `OLD_ID_2` و `OLD_ID_3` شناسهٔ کلیدهای ریشهٔ ۱ تا ۳ است که هنگام `init` یادداشت کردید. برای کلیدی که بعداً عوضش کرده‌اید، شناسه‌ای را بدهید که `keygen` برای کلید تازه چاپ کرد، و هر شناسهٔ تازه را یادداشت کنید.
+
+هر مورد اول فرمان‌های Linux و بعد فرمان‌های ویندوز را می‌دهد، که در آن A، A2 و B مثل [گام ۶](/docs/tech/root-ceremony#media) `E:`، `F:` و `G:` هستند. اگر یک `keygen` شکست بخورد فرمان‌ها همان‌جا می‌ایستند و `rotate` اجرا نمی‌شود. `keygen`ی که می‌بیند فایلش از پیش هست به چیزی خورده که از تلاش قبلی مانده است: اگر هیچ ریشه‌ای که نصب کرده‌اید آن کلید را نام نمی‌برد، آن فایل و `.pub`اش را پاک کنید و بلوک را دوباره اجرا کنید.
+
+**کلید ریشهٔ ۳ گم یا دزدیده شده** (رسانهٔ B). یک کلید ریشه به‌تنهایی چیزی امضا نمی‌کند، ولی پیش از آنکه دزدی دوم دو تایش کند عوضش کنید. با دو کلید A:
+
+```
+./ctrlz-root keygen --out root-3-new.key &&
+./ctrlz-root rotate --root root/root.json --key /media/A/root-1.key --key /media/A/root-2.key --replace-root OLD_ID_3=root-3-new.key.pub --out root-2.json
+```
+
+روی ویندوز:
+
+```
+& {
+  .\ctrlz-root.exe keygen --out root-3-new.key
+  if ($LASTEXITCODE -ne 0) { throw 'keygen failed: rotate is not run' }
+  .\ctrlz-root.exe rotate --root root\root.json --key E:\root-1.key --key E:\root-2.key --replace-root OLD_ID_3=root-3-new.key.pub --out root-2.json
+}
+```
+
+**کلید ریشهٔ ۱ یا ۲ از هیچ کپی‌ای خوانده نمی‌شود** و کسی آن را نبرده است. برای کلید ریشهٔ ۱، با کلید ریشهٔ ۲ روی A و کلید ریشهٔ ۳:
+
+```
+./ctrlz-root keygen --out root-1-new.key &&
+./ctrlz-root rotate --root root/root.json --key /media/A/root-2.key --key /media/B/root-3.key --replace-root OLD_ID_1=root-1-new.key.pub --out root-2.json
+```
+
+روی ویندوز:
+
+```
+& {
+  .\ctrlz-root.exe keygen --out root-1-new.key
+  if ($LASTEXITCODE -ne 0) { throw 'keygen failed: rotate is not run' }
+  .\ctrlz-root.exe rotate --root root\root.json --key E:\root-2.key --key G:\root-3.key --replace-root OLD_ID_1=root-1-new.key.pub --out root-2.json
+}
+```
+
+برای کلید ریشهٔ ۲، `root-2-new.key` و `OLD_ID_2` را بنویسید و به جای `root-2.key` با `/media/A/root-1.key` (روی ویندوز `E:\root-1.key`) امضا کنید.
+
+**رسانهٔ A دزدیده شده.** دو کلید ریشه دارد، پس هر که آن را دارد می‌تواند ریشه و کد امضا کند. هر دو را عوض کنید و کلید catalog آفلاین را هم همراهشان. با یکی از کلیدهای قدیمی A از کپی دیگرتان، با کلید ریشهٔ ۳ و با یکی از کلیدهای تازه امضا می‌کنید:
+
+```
+./ctrlz-root keygen --out root-1-new.key &&
+./ctrlz-root keygen --out root-2-new.key &&
+./ctrlz-root keygen --out catalog_offline_new.key &&
+./ctrlz-root rotate --root root/root.json --key /media/A2/root-1.key --key /media/B/root-3.key --key root-1-new.key --replace-root OLD_ID_1=root-1-new.key.pub --replace-root OLD_ID_2=root-2-new.key.pub --catalog-pub catalog_key_pub --catalog-pub catalog_offline_new.key.pub --out root-2.json
+```
+
+روی ویندوز:
+
+```
+& {
+  foreach ($name in 'root-1-new.key', 'root-2-new.key', 'catalog_offline_new.key') {
+    .\ctrlz-root.exe keygen --out $name
+    if ($LASTEXITCODE -ne 0) { throw "keygen failed for ${name}: rotate is not run" }
+  }
+  .\ctrlz-root.exe rotate --root root\root.json --key F:\root-1.key --key G:\root-3.key --key root-1-new.key --replace-root OLD_ID_1=root-1-new.key.pub --replace-root OLD_ID_2=root-2-new.key.pub --catalog-pub catalog_key_pub --catalog-pub catalog_offline_new.key.pub --out root-2.json
+}
+```
+
+`--catalog-pub` فهرست کامل است، پس نیمهٔ عمومی کلید catalog فعلی پنل (`catalog_key_pub`، یا کلید تازه‌تری که `keys --new catalog` چاپ کرد) و کلید آفلاین تازهٔ شما را می‌آورد.
+
+**کلیدهای تازه را روی رسانه‌های تازه کپی کنید و ریشهٔ تازه را همین حالا نصب کنید.** فقط وقتی ادامه دهید که `rotate` نسخهٔ تازه را چاپ کرده باشد. بعد از کلید ریشهٔ ۳ و بعد از رسانهٔ A کلیدهای تازه روی رسانه‌های تازه می‌روند، پس بلوک اول مورد خودتان را در پایین بلافاصله اجرا کنید: تا آن موقع این کلیدها فقط روی دیسک همین ماشین‌اند. بعد `root-2.json` را با `sudo ctrlz root install` روی سرور پنل نصب کنید: تا وقتی نودی آن را نداشته باشد هنوز به کلیدهای قدیمی اعتماد دارد. فایل را روی رسانه‌ای ببرید که هیچ کلیدی ندارد. بلوکی را که پاک می‌کند فقط وقتی اجرا کنید که سرور پنل همان فایل را نصب کرده باشد. بعد از کلید ریشهٔ ۱ یا ۲ کلید تازه روی فایلی از A و A2 شما نوشته می‌شود، پس اول نصب کنید و بعد هر دو بلوک را اجرا کنید. اگر `rotate` رد کرد، هیچ‌کدام از بلوک‌ها را اجرا نکنید. اگر سرور پنل فایل را رد کرد، هیچ بلوکی را که پاک می‌کند اجرا نکنید، و بعد از کلید ریشهٔ ۱ یا ۲ هیچ بلوکی را: کلیدهای قدیمی باید روی رسانه‌هایشان بمانند.
+
+**کلید ریشهٔ ۱ یا ۲ تازه امضای فایل‌های نسخه‌های قبلی را از کار می‌اندازد.** فایل `node`، `xray` یا `panel` امضای دو کلید ریشه از ریشهٔ در حال استفاده را می‌خواهد و نسخه‌ها با کلیدهای ۱ و ۲ امضا می‌شوند. وقتی یکی از این دو عوض شود، هیچ فایلی از این نوع که پیش از تغییر امضا شده دیگر تأیید نمی‌شود. دادهٔ امضاشده با کلید catalog آفلاینی که عوض شده هم تأیید نمی‌شود.
+
+- پنل دیگر هیچ فایل نود یا Xray قبلی را تحویل نمی‌دهد. هیچ نودی ثبت یا جایگزین نمی‌شود و نود آن فایل‌ها را دانلود نمی‌کند. نودهایی که کار می‌کنند DNS را ادامه می‌دهند و policy را دنبال می‌کنند، و هنوز می‌توانید نودی را باطل کنید.
+- پس بلافاصله بعد از نصب ریشه، و پیش از ثبت یا جایگزینی هر نود، با `root-2.root.json` به نام `root.json` [نسخه‌ای](/docs/tech/build-release) با شماره‌های تازه بسازید. کدش را با کلیدهای ریشهٔ ۱ و ۲ ریشهٔ تازه و داده‌اش را با کلید catalog آفلاین‌تان امضا کنید، اگر عوضش کرده‌اید با کلید تازه. با `sudo ctrlz upgrade` نصبش کنید. فایل پنل بسته‌های تازهٔ نود، Xray و داده را با خود دارد.
+- این اولین ارتقا راه برگشت ندارد. `ctrlz upgrade` می‌گوید فایل‌های نسخهٔ در حال اجرا همان‌هایی نیستند که امضا شده‌اند (`not_kept`)، در حالی که چیزی عوضشان نکرده است: بله بگویید. اگر بعد بررسی سلامتش شکست بخورد نمی‌تواند برگردد و پنل روی نسخهٔ تازه می‌ماند. `ctrlz rollback` و `restore full --release N` برای هر نسخه‌ای که پیش از تغییر ساخته شده رد می‌شوند.
+- `panel install` با `root.json` تازه فایل پنلی را که پیش از تغییر امضا شده رد می‌کند و با کد خروج 26 تمام می‌شود، حتی وقتی فقط سرور را تعمیر می‌کند. `restore rehearse` هم روی سرور پنل آن فایل را رد می‌کند.
+- اگر سرور پنل پیش از نصب نسخهٔ تازه از دست برود، سرور جدید را با همان فایل پنل قبلی و ریشهٔ پیش از این تغییر بسازید و SHA-256 آن ریشه را در `--root-hash` بدهید: این‌جا `root.json` نسخهٔ ۱، و اگر پیش‌تر تغییری داده‌اید `root-N.root.json` آخرین تغییری که نصب کرده بودید. این کار را همان‌طور که [سرور تازه برای بازیابی](/docs/tech/install#restore-server) می‌گوید انجام دهید. `restore full` ریشهٔ تازه را از بکاپ برمی‌دارد و امضای هر نسخهٔ ریشه را در این مسیر بررسی می‌کند. برای این کار بکاپی لازم است که بعد از نصب ریشهٔ تازه گرفته شده باشد: بکاپ `secrets` حدود پنج دقیقه بعد از هر تغییر نوشته می‌شود. بعد نسخهٔ ریشه را با `sudo ctrlz status` ببینید و اگر هنوز قدیمی است `sudo ctrlz root install root-2.json` را اجرا کنید. سپس نسخهٔ تازه را با `sudo ctrlz upgrade` نصب کنید.
+
+عوض کردن کلید ریشهٔ ۳ به‌تنهایی هیچ‌کدام از این‌ها را ندارد، تا وقتی نسخه‌ها را با کلیدهای ۱ و ۲ امضا کنید.
+
+**کلیدهای تازه را روی رسانه‌هایشان بگذارید و بعد از این ماشین پاکشان کنید.** رسانه‌ها آن‌ها را با همان نام‌های [گام ۶](/docs/tech/root-ceremony#media) نگه می‌دارند، پس هر فرمان بعدی همان‌طور که آن‌جا نوشته شده کار می‌کند. کلیدهای تازه‌ای که برای کلید ریشهٔ ۳ یا رسانهٔ A می‌سازید روی رسانه‌های تازه می‌روند: دو فلش که هیچ کلیدی ندارند. کلید ریشهٔ ۱ یا ۲ تازه روی A و A2 خودتان می‌رود که کلید دیگرشان را نگه می‌دارند. **پیش از اجرای بلوک اول، هر رسانهٔ دیگری را جدا کنید.** بعد از `rotate` رسانه‌های قدیمی هنوز وصل‌اند و بلوکی که به یکی از آن‌ها برسد ممکن است روی کلیدی بنویسد.
+
+بلوک‌ها مثل بلوک‌های گام ۶ کار می‌کنند: اولی را اجرا کنید، رسانه‌ها را جدا و دوباره mount کنید، بعد دومی را یکجا اجرا کنید. بلوک اول می‌ایستد و چیزی نمی‌نویسد، مگر اینکه `rotate` بعد از ساخته شدن کلید تازه `root-2.json` را نوشته باشد و رسانه‌ها همان‌هایی باشند که باید: رسانهٔ تازه هیچ فایل `.key` ندارد، و A و A2 فایل `catalog_offline.key` و همان `root-1.key` یا `root-2.key`ای را که رویش نوشته می‌شود دارند و `root-3.key` ندارند. بلوک دوم باید با `deleted` تمام شود. اگر نشد، کلیدهای خصوصی تازه هنوز روی این ماشین‌اند. اگر کپی روی رسانه‌های تازه خراب شد، بدون وصل بودن هیچ رسانهٔ دیگری آن دو فلش را format کنید و بلوک اول را دوباره اجرا کنید.
+
+بلوک‌ها همهٔ فایل‌های `root-N.json` این پوشه را روی رسانه‌ها می‌گذارند، چون هر تغییر و امضای بعدی همهٔ آن‌ها را با `--chain` می‌خواهد. این فایل‌ها عمومی‌اند. فایل تازه را روی رسانه‌های دیگرتان هم کپی کنید.
+
+روی ویندوز رسانه‌های تازه `J:` و `K:` هستند که گام ۶ از آن‌ها استفاده نمی‌کند. با `Get-Volume` نگاه کنید و اگر ویندوز حرف دیگری به آن‌ها داده بود، همان را در هر دو بلوک بنویسید. A و A2 مثل گام ۶ `E:` و `F:` هستند.
+
+بعد از کلید ریشهٔ ۳، با رسانه‌های تازه در `/media/newB` و `/media/newB2` (روی ویندوز `J:` و `K:`):
+
+```
+findmnt /media/newB && findmnt /media/newB2 &&
+[ -e root-3-new.key.pub ] && [ -e root-2.json ] && [ ! root-2.json -ot root-3-new.key.pub ] &&
+f=$(find /media/newB /media/newB2 -maxdepth 1 -name '*.key') && [ -z "$f" ] &&
+cp root-3-new.key /media/newB/root-3.key && cp root/root.json root-*.json /media/newB/ &&
+cp root-3-new.key /media/newB2/root-3.key && cp root/root.json root-*.json /media/newB2/ &&
+sync
+```
+
+```
+findmnt /media/newB && findmnt /media/newB2 &&
+cmp root-3-new.key /media/newB/root-3.key && cmp root-3-new.key /media/newB2/root-3.key &&
+cmp root/root.json /media/newB/root.json && cmp root/root.json /media/newB2/root.json &&
+( for f in root-*.json; do cmp "$f" "/media/newB/$f" && cmp "$f" "/media/newB2/$f" || exit 1; done ) &&
+rm root-3-new.key root-3-new.key.pub && echo deleted
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  if (-not (Test-Path root-2.json) -or (Get-Item root-2.json).LastWriteTime -lt (Get-Item root-3-new.key.pub).LastWriteTime) { throw 'rotate did not write root-2.json for this key: nothing is copied' }
+  foreach ($d in 'J:', 'K:') {
+    if (-not (Test-Path "$d\")) { throw "no medium at ${d}: nothing is copied" }
+    if (Test-Path "$d\*.key") { throw "$d holds a key already: nothing is copied" }
+  }
+  foreach ($d in 'J:', 'K:') {
+    Copy-Item root-3-new.key "$d\root-3.key"
+    Copy-Item root\root.json, root-*.json "$d\"
+  }
+}
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $files = @{ 'root-3-new.key' = 'root-3.key'; 'root\root.json' = 'root.json'; 'root-2.json' = 'root-2.json' }
+  foreach ($f in Get-Item root-*.json) { $files[$f.Name] = $f.Name }
+  foreach ($d in 'J:', 'K:') {
+    foreach ($f in $files.Keys) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$($files[$f])").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Remove-Item root-3-new.key, root-3-new.key.pub
+  'deleted'
+}
+```
+
+بعد از کلید ریشهٔ ۱ یا ۲، روی A و A2 خودتان در `/media/A` و `/media/A2` (روی ویندوز `E:` و `F:`). هر چهار بلوک با شمارهٔ کلید شروع می‌شوند: `k=1` (در PowerShell `$k = 1`). برای کلید ریشهٔ ۲ آن‌جا 2 بنویسید و چیز دیگری را عوض نکنید. `root-2.json` همان می‌ماند: نام فایل ریشه است، نه نام کلید ۲. اگر A یا A2 فایل آن کلید را برای بازنویسی نداشته باشد بلوک اول می‌ایستد. اگر فایل به کلی از بین رفته، نه این‌که فقط خوانده نشود، اول یک فایل خالی با همان نام روی آن رسانه بسازید.
+
+```
+k=1
+findmnt /media/A && findmnt /media/A2 &&
+[ -e root-$k-new.key.pub ] && [ -e root-2.json ] && [ ! root-2.json -ot root-$k-new.key.pub ] &&
+[ -e /media/A/root-$k.key ] && [ -e /media/A/catalog_offline.key ] && [ ! -e /media/A/root-3.key ] &&
+[ -e /media/A2/root-$k.key ] && [ -e /media/A2/catalog_offline.key ] && [ ! -e /media/A2/root-3.key ] &&
+cp root-$k-new.key /media/A/root-$k.key && cp root/root.json root-*.json /media/A/ &&
+cp root-$k-new.key /media/A2/root-$k.key && cp root/root.json root-*.json /media/A2/ &&
+sync
+```
+
+```
+k=1
+findmnt /media/A && findmnt /media/A2 &&
+cmp root-$k-new.key /media/A/root-$k.key && cmp root-$k-new.key /media/A2/root-$k.key &&
+cmp root/root.json /media/A/root.json && cmp root/root.json /media/A2/root.json &&
+( for f in root-*.json; do cmp "$f" "/media/A/$f" && cmp "$f" "/media/A2/$f" || exit 1; done ) &&
+rm root-$k-new.key root-$k-new.key.pub && echo deleted
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $k = 1
+  if (-not (Test-Path root-2.json) -or (Get-Item root-2.json).LastWriteTime -lt (Get-Item "root-$k-new.key.pub").LastWriteTime) { throw 'rotate did not write root-2.json for this key: nothing is copied' }
+  foreach ($d in 'E:', 'F:') {
+    if (-not (Test-Path "$d\root-$k.key") -or -not (Test-Path "$d\catalog_offline.key") -or (Test-Path "$d\root-3.key")) { throw "$d is not medium A or A2 with a root-$k.key to write over: nothing is copied" }
+  }
+  foreach ($d in 'E:', 'F:') {
+    Copy-Item "root-$k-new.key" "$d\root-$k.key"
+    Copy-Item root\root.json, root-*.json "$d\"
+  }
+}
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $k = 1
+  $files = @{ "root-$k-new.key" = "root-$k.key"; 'root\root.json' = 'root.json'; 'root-2.json' = 'root-2.json' }
+  foreach ($f in Get-Item root-*.json) { $files[$f.Name] = $f.Name }
+  foreach ($d in 'E:', 'F:') {
+    foreach ($f in $files.Keys) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$($files[$f])").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Remove-Item "root-$k-new.key", "root-$k-new.key.pub"
+  'deleted'
+}
+```
+
+بعد از رسانهٔ A، با رسانه‌های تازه در `/media/newA` و `/media/newA2` (روی ویندوز `J:` و `K:`):
+
+```
+findmnt /media/newA && findmnt /media/newA2 &&
+[ -e catalog_offline_new.key.pub ] && [ -e root-2.json ] && [ ! root-2.json -ot catalog_offline_new.key.pub ] &&
+f=$(find /media/newA /media/newA2 -maxdepth 1 -name '*.key') && [ -z "$f" ] &&
+cp root-1-new.key /media/newA/root-1.key && cp root-2-new.key /media/newA/root-2.key &&
+cp catalog_offline_new.key /media/newA/catalog_offline.key && cp catalog_offline_new.key.pub /media/newA/catalog_offline.key.pub &&
+cp root/root.json root-*.json /media/newA/ &&
+cp root-1-new.key /media/newA2/root-1.key && cp root-2-new.key /media/newA2/root-2.key &&
+cp catalog_offline_new.key /media/newA2/catalog_offline.key && cp catalog_offline_new.key.pub /media/newA2/catalog_offline.key.pub &&
+cp root/root.json root-*.json /media/newA2/ &&
+sync
+```
+
+```
+findmnt /media/newA && findmnt /media/newA2 &&
+cmp root-1-new.key /media/newA/root-1.key && cmp root-1-new.key /media/newA2/root-1.key &&
+cmp root-2-new.key /media/newA/root-2.key && cmp root-2-new.key /media/newA2/root-2.key &&
+cmp catalog_offline_new.key /media/newA/catalog_offline.key && cmp catalog_offline_new.key /media/newA2/catalog_offline.key &&
+cmp catalog_offline_new.key.pub /media/newA/catalog_offline.key.pub && cmp catalog_offline_new.key.pub /media/newA2/catalog_offline.key.pub &&
+cmp root/root.json /media/newA/root.json && cmp root/root.json /media/newA2/root.json &&
+( for f in root-*.json; do cmp "$f" "/media/newA/$f" && cmp "$f" "/media/newA2/$f" || exit 1; done ) &&
+cp catalog_offline_new.key.pub catalog_offline.key.pub &&
+rm root-1-new.key root-2-new.key catalog_offline_new.key root-1-new.key.pub root-2-new.key.pub catalog_offline_new.key.pub && echo deleted
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  if (-not (Test-Path root-2.json) -or (Get-Item root-2.json).LastWriteTime -lt (Get-Item catalog_offline_new.key.pub).LastWriteTime) { throw 'rotate did not write root-2.json for this key: nothing is copied' }
+  foreach ($d in 'J:', 'K:') {
+    if (-not (Test-Path "$d\")) { throw "no medium at ${d}: nothing is copied" }
+    if (Test-Path "$d\*.key") { throw "$d holds a key already: nothing is copied" }
+  }
+  foreach ($d in 'J:', 'K:') {
+    Copy-Item root-1-new.key "$d\root-1.key"
+    Copy-Item root-2-new.key "$d\root-2.key"
+    Copy-Item catalog_offline_new.key "$d\catalog_offline.key"
+    Copy-Item catalog_offline_new.key.pub "$d\catalog_offline.key.pub"
+    Copy-Item root\root.json, root-*.json "$d\"
+  }
+}
+```
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $files = @{
+    'root-1-new.key' = 'root-1.key'; 'root-2-new.key' = 'root-2.key'
+    'catalog_offline_new.key' = 'catalog_offline.key'; 'catalog_offline_new.key.pub' = 'catalog_offline.key.pub'
+    'root\root.json' = 'root.json'; 'root-2.json' = 'root-2.json'
+  }
+  foreach ($f in Get-Item root-*.json) { $files[$f.Name] = $f.Name }
+  foreach ($d in 'J:', 'K:') {
+    foreach ($f in $files.Keys) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$($files[$f])").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Copy-Item catalog_offline_new.key.pub catalog_offline.key.pub
+  Remove-Item root-1-new.key, root-2-new.key, catalog_offline_new.key, root-1-new.key.pub, root-2-new.key.pub, catalog_offline_new.key.pub
+  'deleted'
+}
+```
+
+بلوک پاک کردن نیمهٔ عمومی تازه را هم روی این ماشین با نام `catalog_offline.key.pub` می‌گذارد. فرمان‌های بعدی همین نام را می‌خوانند و فایل قدیمی کلید دزدیده‌شده را به ریشه برمی‌گرداند. رسانه‌های تازه از این به بعد A و A2 شما هستند. وقتی پنل ریشهٔ تازه را نصب کرد، A2 قدیمی را پاک کنید.
+
+<Warning>
+  دزدی که سرور پنل شما را هم دارد می‌تواند زودتر ریشهٔ خودش را نصب کند. اگر سرور نسخه‌ای از ریشه دارد که شما نساخته‌اید، ریشه را ازدست‌رفته بدانید: راه زیر را بروید.
+</Warning>
+
+**فقط یک کلید ریشه مانده، یا هیچ** (A و کپی دومش رفته‌اند). ریشه دیگر هرگز امضا نمی‌کند. نودها DNS را ادامه می‌دهند و policy را دنبال می‌کنند، ولی کاتالوگ داده وقتی اجازهٔ catalog تمام شود، یک سال پس از آخرین تغییر ریشه، دیگر به‌روز نمی‌شود و پس از سه سال هیچ نرم‌افزار تازه‌ای پذیرفته نمی‌شود. `ctrlz root install` فقط ریشه‌ای را می‌پذیرد که ریشهٔ نصب‌شده امضایش کرده باشد، پس ریشهٔ تازه روی پنل فعلی نمی‌نشیند. [ریشهٔ تازه](/docs/tech/root-ceremony#init) بسازید، نسخه‌ای را با آن امضا کنید، با `install --restore` روی سرور پنل تازه‌ای نصبش کنید، پشتیبان‌ها را همان‌طور که [بازیابی](/docs/tech/restore) می‌گوید برگردانید و [همهٔ نودها را دوباره ثبت کنید](/docs/tech/add-a-node)، هر کدام روی میزبان تمیز. این راه هنوز روی سرور واقعی آزموده نشده است.
 
 ## کلید گم‌شدهٔ یک دامنه \{#domain-key\}
 

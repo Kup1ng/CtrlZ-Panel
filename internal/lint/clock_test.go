@@ -145,6 +145,8 @@ func wallClockAllowed() map[string]wallUse {
 		"internal/testpg/wiring.go::Wiring.Stop":                       {2, "a length: how long the container took to stop, measured between two readings of one machine (a test harness)"},
 		"internal/testvalkey/testvalkey.go::Server.Resume":             {2, "a length: the wait for a container to accept connections (a test harness)"},
 		// The traffic tool of the VM lab (SC 8a.11 L13): it has no database and no stamp, only a rate and a socket.
+		// The DNS client of the scenario adopt, in no release: the time each question was asked, for its row.
+		"internal/vmlab/adoptdns/main.go::newProber":    {1, "a label: the time a question of the lab tool was asked, written into its row"},
 		"internal/vmlab/l13tool/capture.go::cmdCapture": {1, "a length: the read deadline of the lab tool's UDP sink, counted from now"},
 		// The fault tool of the VM lab (p6-ops 11.6.1), in no release: times of its rows, socket deadlines and the lives of its own
 		// answers and certificate. It has no database and no stored stamp.

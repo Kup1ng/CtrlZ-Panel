@@ -21,7 +21,7 @@ import (
 // needs and with the offline root between them.
 //
 //  1. `rotate policy` makes a new key beside the old one (policy_key.next) and prints its public half. Nothing is signed with it.
-//     The owner makes a root offline that names both keys (`ctrlz root rotate --policy-pub OLD --policy-pub NEW`) and installs it
+//     The owner makes a root offline that names both keys (`ctrlz-root rotate --policy-pub OLD --policy-pub NEW`) and installs it
 //     (`ctrlz root install`, which refuses a root that lacks the key the hub signs with now, so the old key cannot be dropped here).
 //  2. `rotate policy --cutover` runs when every node that is not revoked reports a root that names the new key. It moves the new
 //     key into place, keeps the old one aside and recreates the hub. The next root, made the same way with the new key alone,
@@ -179,7 +179,7 @@ func policyBegin(env Env, outDir string) error {
 		fmt.Fprintf(env.Stdout, "also written to %s\n", filepath.Join(outDir, "policy_key_next_pub"))
 	}
 	fmt.Fprintln(env.Stdout, "next: on the offline machine make a root that names the old key and the new one")
-	fmt.Fprintln(env.Stdout, "      (ctrlz root rotate --policy-pub policy_key_pub --policy-pub policy_key_next_pub ...), install it with `ctrlz-host root install`,")
+	fmt.Fprintln(env.Stdout, "      (ctrlz-root rotate --policy-pub policy_key_pub --policy-pub policy_key_next_pub ...), install it with `ctrlz-host root install`,")
 	fmt.Fprintln(env.Stdout, "      wait until the nodes hold it (`ctrlz-host rotate policy --status`), then run `ctrlz-host rotate policy --cutover`")
 	return nil
 }
@@ -374,7 +374,7 @@ func policyCutover(ctx context.Context, env Env, yes bool) (int, error) {
 	// The offline machine holds the public files it was given earlier, so the new key's own is printed here: the policy_key_pub of an
 	// out directory made by `keys --out` before the cutover is still the old key.
 	fmt.Fprintf(env.Stdout, "the new policy key is %s; its public half (the policy_key_next_pub of step 1):\n%s", trust.KeyIDHex(p.next), pubPEM)
-	fmt.Fprintf(env.Stdout, "next: make the following root with the new key alone (ctrlz root rotate --policy-pub policy_key_next_pub ..., the file of step 1 or the PEM above) and install it; the nodes drop the old key with it.\n")
+	fmt.Fprintf(env.Stdout, "next: make the following root with the new key alone (ctrlz-root rotate --policy-pub policy_key_next_pub ..., the file of step 1 or the PEM above) and install it; the nodes drop the old key with it.\n")
 	// A run that finishes a half-done one does not know the old id (the live key is the new one already), so the files name it.
 	olds, _ := filepath.Glob(filepath.Join(env.SecretsDir, policyKey+".*.old"))
 	for _, o := range olds {

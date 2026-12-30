@@ -152,7 +152,7 @@ build_release() {
   r1=$lab/root/root-1.key r2=$lab/root/root-2.key cat_key=$lab/keys/catalog_offline.key
   while read -r kind version; do
     case $kind in node | xray) keys=(--key "$r1" --key "$r2") ;; *) keys=(--key "$cat_key") ;; esac
-    "$tools/ctrlz" root sign-manifest --root "$lab/root/root.json" "${keys[@]}" --out "$lab/stubs/$kind/manifest.json" \
+    "$tools/ctrlz" root sign-manifest --root "$lab/root/root.json" --kind "$kind" "${keys[@]}" --out "$lab/stubs/$kind/manifest.json" \
       --i-understand-online "$lab/stubs/$kind.manifest.unsigned.json" < /dev/null > /dev/null
     "$tools/ctrlz-release" pack --dir "$lab/stubs/$kind" --root "$lab/root/root.json" --out "$lab/bundles/$kind-$version.ctrlz" < /dev/null > /dev/null
   done < <("$tools/mkstub" --out "$lab/stubs")
@@ -162,7 +162,7 @@ build_release() {
   "$tools/ctrlz-release" build panel --info "$lab/release-info.json" --sources "$lab/sources.yaml" --repo "$repo" \
     --units "$repo/deploy/host/units" --host-tool "$host" --images "$lab/images" --debs "$lab/debs" --bundles "$lab/bundles" \
     --notices "$lab/notices" --root "$lab/root/root.json" --out "$lab/panel" > /dev/null
-  "$tools/ctrlz" root sign-manifest --root "$lab/root/root.json" --key "$r1" --key "$r2" --out "$lab/panel/manifest.json" \
+  "$tools/ctrlz" root sign-manifest --root "$lab/root/root.json" --kind panel --key "$r1" --key "$r2" --out "$lab/panel/manifest.json" \
     --i-understand-online "$lab/panel.manifest.unsigned.json" > /dev/null
   "$tools/ctrlz-release" pack --dir "$lab/panel" --root "$lab/root/root.json" --out "$file" > /dev/null
   rm -rf "$lab/images" "$lab/panel" "$lab/stubs"
@@ -330,7 +330,7 @@ tool() { # NAME ARGS...
   "$host" adopt "$@" > "$case_dir/$name.out" 2>&1 || rc=$?
   fact "${name}_exit" "$rc"
 }
-# `prepare` asks for nodes that have sent a Heartbeat within 30 s and hold a connection.
+# `prepare` asks for nodes that have sent a Heartbeat within 60 s and hold a connection.
 prepare() {
   sleep 10
   tool prepare prepare "$file"

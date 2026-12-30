@@ -556,16 +556,22 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export PATH`:                           "the search path of an offline package install the host tool starts as root, a list of directories",
 		`export DEBIAN_FRONTEND=noninteractive`: "tells apt and dpkg not to ask a question; a switch and no credential",
 	},
+	"scripts/release-set.sh": {
+		`build) CGO_ENABLED=0 GOOS="$a" GOARCH="$b" GOAMD64=v1 go build -trimpath -tags= -o "$out/$d" "$c" </dev/null ;;`: "the cross-compile switches of one program of the release set, for the length of that build on the build machine; no credential",
+	},
 	"scripts/rotate-spool-key.sh": {
 		`docker compose -f "$here/deploy/compose/docker-compose.yml" --env-file "$CTRLZ_ENV_FILE" restart hub`: "Compose's own --env-file: the substitution file the operator already " +
 			"gives every compose command of this host (image names, ports, a directory path); the line restarts the hub and sets no container's environment",
 	},
 	"scripts/web-deps-stamp.sh":    {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
-	"scripts/vmlab/lab-release.sh": {`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the three Go tools of the lab release, built on the test machine; no credential, and the subshell that holds them ends with the builds"},
+	"scripts/vmlab/lab-release.sh": {`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the Go tools of the lab release, built on the test machine; no credential, and the subshell that holds them ends with the builds"},
 	"scripts/vmlab/adopt-guest.sh": {
 		`DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \`:                                        "a setting of one package install in a lab machine; no credential",
 		`ADOPTLAB_VERB_CHECKS=no sh "$pack/repo/scripts/adoptlab/old-layout.sh" old "$2"`:                                        "a switch of one run of the old-layout script in a lab machine; no credential",
 		`if [ "$(stat -c %s "$s")" -le 256 ] && [ "$(wc -l <"$s")" -le 1 ] && LC_ALL=C grep -qI . "$s"; then cat "$s"; echo; fi`: "the locale of one grep; no credential",
+	},
+	"scripts/vmlab/adoptnodes.sh": {
+		`while IFS= read -r code; do`: "the field separator of one read, over the recovery codes of the lab's own customer; it sets no environment of a later command",
 	},
 	"scripts/vmlab/steps-adopt.sh": {`$SUDO ctr -n vmadopt images export --platform linux/amd64 "$pack/images/$n.tar" "$full"`: "the word export is a subcommand of ctr, not the shell's"},
 	"scripts/vmlab/lib.sh":         {`while IFS= read -r v; do`: "the field separator of one read, over the lab's own values; it sets no environment of a later command"},

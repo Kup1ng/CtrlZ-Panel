@@ -160,6 +160,32 @@ done
 EOF
 }
 
+# make_root_offline OUT: the root ceremony of p6-ops 4.2 on the client machine, which stands for the owner's offline machine
+# (lab-root.sh). It runs the release set's ctrlz-root, checked against its .sha256 as the owner checks it, in a network
+# namespace with no interface and with no --i-understand-online: the machine has no Docker and no deploy/compose/.env, so
+# the program has no reason to refuse it. The panel's two public halves go there. The files the lab needs come back into
+# OUT, because the runner signs the bundles and the rotation step installs the later roots; the client keeps no key.
+make_root_offline() {
+  local f
+  local d=$RD/offline
+  vm client "rm -rf $d && mkdir -p $d/pubs"
+  for f in ctrlz-root ctrlz-root.sha256; do vm_put client "$REL/release-set/$f" "$d/$f"; done
+  vm_put client "$HERE/lab-root.sh" "$d/lab-root.sh"
+  for f in policy_key_pub catalog_key_pub; do vm_put client "$WORK/keys-pub/$f" "$d/pubs/$f"; done
+  vms client "$d" <<'EOF'
+set -e
+cd "$1"
+sha256sum -c ctrlz-root.sha256
+chmod 0755 ctrlz-root
+unshare --net setpriv --reuid=ubuntu --regid=ubuntu --init-groups -- bash lab-root.sh ./ctrlz-root pubs root
+EOF
+  rm -rf "$1"; mkdir -p "$1"
+  for f in root.json root-2.json root-nohostkey.json root-1.key root-2.key catalog_offline.key catalog_offline.key.pub; do
+    vm_get client "$d/root/$f" "$1/$f"
+  done
+  vm client "rm -rf $d"
+}
+
 step_install_panel() {
   local sha rc ph
   sha=$(host_sha)
@@ -174,8 +200,19 @@ EOF
   rm -rf "$WORK/keys-pub"; mkdir -p "$WORK/keys-pub"
   local f
   for f in $(vm panel "ls $RD/keys-pub"); do vm_get panel "$RD/keys-pub/$f" "$WORK/keys-pub/$f"; done
-  # 2. the lab release, signed by a root made for this host.
-  "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" >&2
+  # The program of the offline machine refuses this server from now on: `keys` made /srv/ctrlz, which tells it apart
+  # before the release has brought Docker (p4-nodes 3.3).
+  vm_put panel "$REL/release-set/ctrlz-root" "$RD/ctrlz-root"
+  vms panel "$RD" <<'EOF'
+cd "$1"
+chmod 0755 ctrlz-root
+if out=$(./ctrlz-root keygen --out must-not-exist.key 2>&1); then echo "ctrlz-root made a key on the panel server" >&2; exit 1; fi
+case $out in *"looks like the panel server"*) ;; *) echo "$out" >&2; exit 1 ;; esac
+[ ! -e must-not-exist.key ] && rm ctrlz-root
+EOF
+  # 2. the lab release, signed by a root made for this host on the offline machine.
+  make_root_offline "$WORK/root-offline"
+  "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" --root-dir "$WORK/root-offline" >&2
   ph=$(cat "$REL/ROOTHASH")
   state_set root_hash "$ph"
   vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
@@ -249,10 +286,12 @@ enrol_body() {
 
 enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, approve. Prints the node id.
   local body resp id cmd hash token opts fp node tok
-  local bound r=$1 rc=0
-  # The node dials the panel from the first address of its interface. node1 is bound to its DNS address first (prove_bound).
+  # ENROL_PROVE is the role held to the proof of the bound address. A panel with no route to move it (the old one of the
+  # scenario adopt) is given none.
+  local bound r=$1 rc=0 prove=${ENROL_PROVE-node1}
+  # The node dials the panel from the first address of its interface. The proved one is bound to its DNS address first (prove_bound).
   bound=${IP4[$r]}
-  [ "$r" != node1 ] || bound=${DNS_IP[$r]}
+  [ "$r" != "$prove" ] || bound=${DNS_IP[$r]}
   body=$(enrol_body "$r" "$bound")
   resp=$(api_ok POST /node-enrollments "$body")
   id=$(jq -r .id <<<"$resp"); cmd=$(jq -r .install_command <<<"$resp")
@@ -262,7 +301,7 @@ enrol_node() { # ROLE: make the token, run server.sh on the node, confirm, appro
   secret_add "$token"
   [ -n "$hash" ] && [ -n "$token" ] && [ -n "$opts" ] || { log "the install command has a shape the lab does not know"; return 1; }
   put_tools "$r"
-  if [ "$r" = node1 ]; then prove_bound "$r" "$id"; fi
+  if [ "$r" = "$prove" ]; then prove_bound "$r" "$id"; fi
   printf '%s' "$token" | vm "$r" "umask 077; cat >$RD/token"
   vms "$r" "$RD" "$hash" "$opts" <<'EOF' || rc=$?
 cd "$1"
@@ -934,7 +973,7 @@ step_root_rotation() {
   # slip (an unknown flag, a missing tool, a file that is not there) also ends non-zero and is not the refusal (P6O15-r1-3).
   # Refusal 1, offline: a rotation with one option left out (no --key) is a wrong use (exit 2) and changes nothing.
   rc=0; rm -f "$WORK/rot-never.json"
-  "$REL/tools/ctrlz" root rotate --root "$REL/root.json" --out "$WORK/rot-never.json" --i-understand-online >"$WORK/rot1.out" 2>&1 || rc=$?
+  "$REL/release-set/ctrlz-root" rotate --root "$REL/root.json" --out "$WORK/rot-never.json" --i-understand-online >"$WORK/rot1.out" 2>&1 || rc=$?
   e=0; [ -e "$WORK/rot-never.json" ] && e=1
   why=0; grep -q 'at least one --key FILE are required' "$WORK/rot1.out" && why=1
   printf 'rotate-missing-option\t%s\t%s\t%s\n' "$rc" "$e" "$why" | out_append rotation-refusals.tsv
