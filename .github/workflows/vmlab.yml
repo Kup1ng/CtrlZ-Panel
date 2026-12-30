@@ -1,0 +1,94 @@
+# The VM lab and the judge of the no-egress claim (P6 O15, Plan.md T-356 to T-358, T-362, T-363, T-365, T-366, T-373; spec
+# p6-ops 11.5 and 11.6): four KVM machines (a panel, two nodes, a client) on a network whose only exit is the host, which logs
+# and drops every packet that is not for the lab, the steps of 11.6 with a soak of 60 minutes, and then internal/vmlab TestVMLab
+# over the logs. scripts/vmlab/vmlab.sh does the work and decides nothing; the Go test is the judge.
+#
+# It is a workflow of its own, started by hand only (gh workflow run vmlab.yml --ref <branch>, or the Run workflow button), and
+# never from a push, a pull request or the clock:
+#   - it takes up to four hours of a runner, so it must not sit in ci.yml, where the publisher waits for the verdict of every
+#     job before it reports a lane (scripts/publish.mjs reads the run of ci.yml only);
+#   - no run of it has been green yet, so a schedule would only produce a red run every week; add a cron line here, as
+#     timing.yml has, when the first run is green. A runner without /dev/kvm ends the job green at the probe (O18).
+# As with timing.yml, a workflow_dispatch workflow is known to GitHub only once its file is on the default branch, so main must
+# hold this overlay before a ci/<label> branch can be asked.
+#
+# The same rules as ci.yml: a read-only token, no credential (the image and its hash are public data), pinned actions, no
+# expression in a script. The upload is the log directory of the run and nothing else: .github/ci/vmlab.sh keeps everything that
+# holds a credential outside it and empties it if one leaked, and check-tree.mjs holds the upload step to this exact shape.
+#
+# One run is one scenario of the lab, and the branch names it: gh workflow run vmlab.yml --ref ci/vmlab-<word>-<label>, with the
+# words of .github/ci/vmlab.sh (base, faults, failover, failback, secrecy, adopt, upgrade); any other branch runs base. The group below is one per
+# branch, so the scenarios run side by side.
+name: vmlab
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vmlab-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  vmlab:
+    name: vmlab
+    runs-on: ubuntu-24.04
+    # The soak is 60 minutes; the inputs of the lab release (two releases' images and the bundles), the image fetch (about 580
+    # MiB), the installs, the steps of 11.6 and the reboot checks take the rest. internal/vmlab holds the steps to 240
+    # minutes; 350 leaves what GitHub allows (360) less ten minutes for what runs before and after them. Nothing has been timed on a
+    # runner yet, so the first run is also the measurement.
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build or module cache, as in the timing job: the judge is the one place the no-egress claim is proven, and an entry
+      # saved by a job that ran the tree's tests must not decide what it is compiled from.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Does the runner have KVM
+        id: probe
+        run: sh .github/ci/vmlab.sh probe
+      - name: Lab tools
+        if: steps.probe.outputs.kvm == 'yes'
+        run: sh .github/ci/vmlab.sh tools
+      # The inputs of the lab release (scripts/vmlab/lab-inputs.sh): the Node tools at the pinned commit, the packages, the images
+      # and the bundles. The URL is the lab run's image, beside which Ubuntu publishes the package list the hash below names.
+      - name: Lab inputs
+        if: steps.probe.outputs.kvm == 'yes'
+        env:
+          VMLAB_IMAGE_URL: https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+          RELEASE_OS_MANIFEST_SHA256: 82a38544389d349ab92a53e25e731f7432eaf7d078a801102df825dca25f98d2
+        run: sh .github/ci/vmlab.sh inputs
+      # The image is a dated release of cloud-images.ubuntu.com (never the current alias), and its hash is the line for
+      # ubuntu-24.04-server-cloudimg-amd64.img in the SHA256SUMS of that release, read on 2026-12-17 from the newest dated
+      # directory of releases/noble/. vmlab.sh refuses any other form of the URL and any other hash.
+      - name: The lab run
+        if: steps.probe.outputs.kvm == 'yes'
+        env:
+          VMLAB_IMAGE_URL: https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+          VMLAB_IMAGE_SHA256: ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
+        run: sh .github/ci/vmlab.sh run
+      - name: Judge the logs
+        if: always() && steps.probe.outputs.kvm == 'yes'
+        run: sh .github/ci/vmlab.sh judge
+      - name: No credential value in the logs
+        id: sweep
+        if: always() && steps.probe.outputs.kvm == 'yes'
+        run: sh .github/ci/vmlab.sh sweep
+      # Only after a sweep that ended green (or on a runner with no KVM, where the lab never ran and nothing was written): a sweep that
+      # found a value and could not empty the directory, or was cancelled, must not be followed by an upload of what it left (CIJ2-S5).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && (steps.probe.outputs.kvm != 'yes' || steps.sweep.outcome == 'success')
+        with:
+          name: vmlab-logs
+          path: vmlab-logs
+          if-no-files-found: ignore
+          retention-days: 14
