@@ -1,0 +1,151 @@
+# Upgrade and rollback \{#upgrade\}
+
+`sudo ctrlz upgrade FILE` puts a newer release on the panel server and raises the nodes to its version. `sudo ctrlz rollback` puts the release that ran before back in use. The nodes keep answering DNS during both, one node is raised at a time, and the panel and the admin app are away for a few minutes while their services restart.
+
+## Before you start \{#before\}
+
+- The file `panel-<version>.ctrlz` of the new release, copied to the server.
+- A release that is newer than the one in use. The command refuses any other, and names the oldest release the new one can be reached from when yours is below it.
+- Backups that work. The command refuses to start without them: see [Backups](/docs/tech/backup).
+- A look at `sudo ctrlz doctor`.
+
+## Run the upgrade \{#run\}
+
+```
+sudo ctrlz upgrade panel-<version>.ctrlz [--nodes-only] [--skip-node ID] [--no-witness ID] [--yes]
+```
+
+The command first checks everything and asks its questions. Nothing has changed until it has done both. Then the run goes through these steps:
+
+One of the questions is about the way back. It is asked when it will be closed once the panel has moved: the new release forbids going back to the one in use (`min_version_not_confirmed`), or a file of the release in use is no longer the one that was signed (`not_kept_not_confirmed`). A file that an editor left behind in `/opt/ctrlz/current` is enough for the second, and the command names it. Answer no, remove or restore the file, and run the command again. `--yes` goes on.
+
+| Step | What happens |
+|---|---|
+| `preflight` | The file, the free space, the nodes and the backups are checked |
+| `backup` | A backup is taken and checked |
+| `nodes` | The nodes are raised one at a time; the first node that fails stops the run |
+| `host` | The images, the tool and the system units of the new release are put in place |
+| `stack` | The databases are migrated and the services restart |
+| `health` | The new panel is tested |
+| `finish` | The data bundles of the release are imported and old releases are removed |
+
+- `--nodes-only` raises the nodes and leaves the panel as it is.
+- `--skip-node ID` leaves one node behind. Give it once for each node.
+- `--no-witness ID` does not take that node as showing that the outside is reachable, see [below](#no-internet). Give it once for each node. The command asks you to confirm it.
+- `--yes` answers the questions of the command.
+
+When a node stops the run, the panel is unchanged. Repair the node and type the same command again, with the same flags.
+
+After the panel has restarted, the command waits up to two minutes for the nodes to report again, and names those that did not.
+
+## When the international internet is cut \{#no-internet\}
+
+The command works while nothing outside the country answers. A node reports that it is isolated when it cannot resolve foreign names, and during a cut every node does. The command tells a cut from a fault of one node by looking at the other nodes:
+
+A node shows that the outside is reachable when it reports in, is not isolated and has at least one resolve path that works. A node whose DNS service is down reports no path and is not called isolated: it shows nothing, the command names it, and its step does not ask it to resolve when it was already so before it was raised.
+
+- No node shows the outside and some are isolated: the command says so in one line and goes on. A node that could not resolve before it was raised is not asked to resolve while that lasts.
+- One node is isolated while another shows the outside: the command refuses to start, or waits up to ten minutes and then stops before it raises the next node or moves the panel.
+- A node that resolved before it was raised and does not afterwards stops the run, also when the other nodes are isolated by then. When the cut began while that node was being raised, type the same command again. When it did not, the new bundle broke the node: take its target back with `ctrlz-admin node-target ID --clear` on the panel server, then run `sudo ctrlz-node rollback` on the node. `ctrlz-admin` is in the admin container; [If a key or a server is lost](/docs/tech/compromise) shows how to run it.
+- A node whose DNS service reported on its resolve paths, before it was raised or since, isolated or not, and reports nothing afterwards stops the run too. During a cut this is how a new bundle whose DNS service does not start shows itself. Look at that service; to leave the new bundle, take the node back as above.
+- The next command asks before it goes past such a node while it still does not resolve, still reports nothing, has more quarantined entries open than before, or is still withdrawn from DNS (`node_unproven`). It does not raise or judge that node again, so answer no when the new bundle broke it. A node that is still on its old version is asked about in the same way, and a run that goes on raises it again and judges that step.
+- With only one node reporting in, a fault of that node cannot be told from a cut. The command says so and goes on. If its bundle was changed just before, that change may be the reason.
+- When a run that raised a node ends and no node shows the outside, the command names the nodes that cannot resolve: nothing has checked that their new bundle does. Look at them when the internet is back.
+
+These rules count on the default health check interval of an upstream, 30 seconds. A node that has just restarted shows an upstream as working until it has checked it, about a minute with the default. With an interval of a minute or more, a step may pass a bundle that does not resolve; with one of several minutes, a run during a cut may stop although every node is well. In that case wait and type the same command again.
+
+The command may name as resolving a node that you should not rely on: it is faulty, you do not trust it, or it resolves by a path the others do not have, for example an upstream of its own inside the country. Run the command again with `--no-witness ID` for that node. Leaving it out with `--skip-node` does not do this.
+
+A node that is withdrawn from DNS has to come back while it is being raised. Two cases are excused: an admin holds the withdrawal, or the node was already withdrawn before the raise and cannot resolve while no node does. Of the global pair, a half that is withdrawn is raised first. During a cut it may stay withdrawn, and the command warns before it restarts the other half, because nothing else answers then.
+
+## Why a node holds the run back \{#node-reasons\}
+
+When the command refuses with `node_not_ready`, or stops at a node, the lines under it give the reason for each node:
+
+- no fresh heartbeat, with the age of the last one;
+- isolated while another node resolves, with the name of one that does;
+- isolated although it resolved before it was raised;
+- without a word on its resolve paths, although its DNS service reported on them before;
+- behind or ahead of the configuration log, with both numbers;
+- while a node is being raised, also the version it runs, a new quarantine, or that it is withdrawn from DNS.
+
+## The run does not need your terminal \{#unit\}
+
+The run works in a systemd unit of its own, `ctrlz-upgrade-run.service`. The command in your terminal shows its log until it ends, and ends with the exit code of the run. If your SSH session drops, or you press Ctrl+C, only the showing ends. The run goes on.
+
+```
+sudo ctrlz upgrade --status
+sudo ctrlz upgrade --status --wait
+sudo systemctl stop ctrlz-upgrade-run.service
+```
+
+- `upgrade --status` shows the newest run: the two releases, the step, the try, and the end of the log. It exits with code 31 while a run is open, and for the moment after its end in which the unit writes the record.
+- With `--wait` it follows the log until the run ends.
+- `systemctl stop` pauses the run. The same command, typed again, takes it up at once, and a restart of the server takes it up too.
+- While a run is at work, a second `upgrade` or `rollback` is refused with code 31 and the line that shows how to look.
+
+<Warning>
+  The upgrade that first brings this unit to your server is typed with the tool you already have, so that one run still works in your terminal. Keep the session open until it ends, for example inside `tmux`.
+</Warning>
+
+## If the run is cut \{#cut\}
+
+A killed process or a restart of the server does not leave the run half done. systemd starts the unit again, with a pause that grows from 10 seconds to 2 minutes.
+
+<Steps>
+
+1. The unit takes the run up at the step it was in. It has five tries to finish it.
+2. When the five tries are used up after the panel has moved to the new release, it goes back to the release that ran before, under the rules of a rollback, again with five tries. Before the panel has moved, the run ends and nothing on the panel has changed.
+3. When the way back is closed, or does not end either, it stops. It starts the services of the release in use once, records the run as failed and raises the alert `upgrade_failed`. It does not try again until you type a command.
+
+</Steps>
+
+<Note>
+  On the way forward, a database migration that is still running is waited for, however long it takes. No time limit cuts it. On the way back it is stopped: a rollback that you type, or one that starts after a step failed, does not wait for the migration it goes back from. So when a migration hangs, stop the unit and type the rollback.
+</Note>
+
+```
+sudo systemctl stop ctrlz-upgrade-run.service
+sudo ctrlz rollback
+```
+
+If the files of the new release no longer match its manifest after the panel has moved to it, for example after disk damage, the unit goes back to the release that ran before and runs nothing from the damaged files. When the way back is closed, the unit does not start them either, and the log says so. A restart of the server would, so repair or restore before you restart.
+
+## Roll back \{#rollback\}
+
+```
+sudo ctrlz rollback [--yes]
+```
+
+The command puts the release that ran before back in use, in the same unit and with the same showing. The nodes keep the version they were raised to. An upgrade whose new release fails its test does the same by itself. The way back is closed in these cases:
+
+- The earlier release is no longer kept on the server.
+- The release in use forbids going back below its lowest version.
+- The database has moved past what the earlier release can read. The command then prints the line that restores a backup under the earlier release.
+- The nodes are already too far ahead of the earlier release.
+
+One case leaves the old services running under the new release. It happens when the run was cut in step `host` after the server recorded that the earlier release must not run any more, and the step then fails. The command prints that the link is not moved. A restart of `ctrlz-panel.service` or of the server starts the new release. If the server has already restarted since the run was cut, the new release is what runs: check it with `sudo ctrlz doctor`.
+
+## Exit codes \{#exit-codes\}
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Failed; the lines above the end say what was left |
+| 2 | The command was typed wrong |
+| 4 | Done, but the audit note could not be written; the same command writes it |
+| 6 | Stopped at a node; the panel is unchanged |
+| 7 | The upgrade failed and the release that ran before is in use again, healthy |
+| 8 | The upgrade failed or the rollback was asked for, and the way back is closed |
+| 9 | Refused before anything changed |
+| 30 | A restore or a panel conversion is open |
+| 31 | Another command or a run is at work |
+| 32 | Not confirmed |
+
+## Close a run that cannot be finished \{#abandon\}
+
+```
+sudo ctrlz upgrade --abandon [--yes]
+```
+
+Use it only when the status shows an open run that no command can finish. It stops the unit and closes the record. The release in use and the services stay as they are.

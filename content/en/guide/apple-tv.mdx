@@ -1,0 +1,27 @@
+# Apple TV \{#apple-tv\}
+
+By hand, an Apple TV takes two DNS addresses on its network connection. For encrypted DNS, an Apple TV on tvOS 14 or later can take the Apple profile through Apple Configurator.
+
+## Before you start \{#before-you-start\}
+
+- Plain DNS must be on for the Endpoint, and your network must be linked to it. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+- For the encrypted way use **Help me configure, Automatic setup** to build the Apple profile, and install it with Apple Configurator.
+- While the service uses its own certificate authority, the profile also installs it as a root certificate, and the screen that builds the profile says so.
+
+## Steps \{#steps\}
+
+Choose the section for your version of tvOS.
+
+### tvOS 14 and later \{#tvos-14\}
+
+<SetupSteps platform="apple-tv" version="14" />
+
+### tvOS 13 and earlier \{#tvos-13\}
+
+<SetupSteps platform="apple-tv" version="13" />
+
+## After you finish \{#after-you-finish\}
+
+The check on the setup page tests the device you read it on, not the TV. To test the TV, open an app on it and see that it connects. Then look at the Activity log of the Endpoint for the TV's names.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).
