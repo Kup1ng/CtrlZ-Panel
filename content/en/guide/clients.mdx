@@ -1,0 +1,34 @@
+# Clients \{#clients\}
+
+A client is one device behind an Endpoint. Clients let you see traffic for each device, and give one device its own Profile.
+
+## Where they come from \{#where-from\}
+
+Clients appear on their own with the first request of each device, when the device uses an encrypted protocol that carries a label. Plain DNS cannot tell devices apart, so an Endpoint reached by Plain DNS is a single client.
+
+The **Clients** tab lists them, with the last request of each and the Profile and Analytics level it uses. A device nobody has named shows as unknown.
+
+## Make one by hand \{#custom-client\}
+
+<Steps>
+
+1. Open the **Clients** tab and press **Custom client**.
+2. Write a **Name**. Leave the **Label** empty and it is made from the name.
+3. Optionally choose a group, a Profile and an Analytics level. By default a client is **Same as the Endpoint**.
+4. Press **Create**, then give the device the label when you set it up.
+
+</Steps>
+
+The label is lowercase letters, digits and hyphens. It travels over the network unencrypted when a device connects with DoT or DoQ, and so does a label made from the name. Do not put a person's name in either.
+
+## Why a client of its own \{#why\}
+
+- A child's tablet can use a stricter Profile than the Endpoint of the house.
+- A device can have Analytics None while the rest are Full.
+- The Statistics and the Activity log can be narrowed to one client.
+
+## Clean up \{#clean-up\}
+
+You can delete clients one by one or in a group. **Delete inactive clients** removes those that sent no request for the number of days you set, and **Delete all clients** removes all of them. A client that sends a request again is seen again, but its own name and Profile do not come back. Account can do the first cleanup by itself: see [Your data](/docs/guide/your-data).
+
+The number of clients you can make by hand depends on your plan.
