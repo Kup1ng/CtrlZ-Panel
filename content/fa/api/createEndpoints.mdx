@@ -1,0 +1,3 @@
+برای هر نام در `names` یک اندپوینت می‌سازد، همه با `profile_id` و `type` داده‌شده. سرایند `Idempotency-Key` الزامی است تا تکرار درخواست دو بار نسازد؛ همان کلید با محتوای دیگر `idempotency_key_reused` می‌دهد.
+
+از سقف `max_endpoints` که بگذرید `validation_failed` می‌گیرید. اگر ساخت باعث شود بعضی مقصدهای پروفایل روی اندپوینت در دسترس نباشند `destinations_lost` برمی‌گردد و `confirm_destinations` آن را تأیید می‌کند.
