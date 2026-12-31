@@ -1,0 +1,11 @@
+# Daily at 03:00 Tehran time (p7-admin-ops 9.1). Persistent= runs a time the server slept through.
+[Unit]
+Description=Ctrl Z backup: verify, retention and leftovers, daily
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Asia/Tehran
+Persistent=true
+Unit=ctrlz-backup-nightly.service
+
+[Install]
+WantedBy=timers.target

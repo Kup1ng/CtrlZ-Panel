@@ -1,0 +1,40 @@
+# Nothing loads \{#nothing-loads\}
+
+If every site stops after a change, the device cannot get an answer from DNS. Go through these in order and stop at the first one that fits.
+
+## 1. Is it the Endpoint? \{#the-endpoint\}
+
+Open the Endpoint in the panel.
+
+- **Hard disabled** answers nothing, by design. Choose Active.
+- **Held** means support holds the Endpoint, and it does not answer until released. Contact support.
+- **DNS cut** in the Activity log or Domain test means the node cannot read the settings of the Endpoint, so it gets no DNS answer. If the cut lasts, support is told.
+- A card that shows a time for the last query means queries reach it. If it says **No query yet**, they do not, and the problem is on the device or the network.
+
+To tell whether the filter is the cause, set the Endpoint to **Soft disabled**. It then answers like an ordinary resolver. If the problem goes, the Profile is the cause, so use [Domain test](/docs/guide/domain-test). Set it back to Active afterwards.
+
+## 2. Is the device pointed at it? \{#the-device\}
+
+Check the device against its page in [Choose a way to set up a device](/docs/guide/choose-a-setup). Common causes:
+
+- A typo in a host name or a DoH address. Copy the value from the panel.
+- The two Plain DNS addresses in the wrong fields.
+- A second setting that overrides the first: a VPN, a browser's own secure DNS, or an IPv6 DNS that your network hands out. A device that asks another DNS first never reaches your Profile, and may not seem to be filtered at all.
+
+## 3. Plain DNS needs a linked network \{#plain\}
+
+A Plain DNS setup answers only networks linked to the Endpoint. If you moved to another network, or your home address changed, it needs the link again. See [Plain DNS did not answer](/docs/guide/plain-dns-no-answer).
+
+## 4. An encrypted setup that is cut off \{#encrypted\}
+
+Some networks block DoT and DoQ, which are easy to spot. DoH usually gets through. A strict setting never falls back to plain text, so a blocked encrypted server shows as no internet instead of unfiltered internet. That is on purpose.
+
+If you see a certificate warning, read [Certificate warning](/docs/guide/certificate-warning).
+
+## 5. Still stuck \{#still-stuck\}
+
+Open the **Status** page of the Ctrl Z menu to see whether the panel and the statistics are working, and write to support with the name of the Endpoint and what you tried: [Contact support](/docs/guide/support).
+
+<Warning>
+  To get back online fast, undo the setting on that device and write down what you changed. Never turn off a certificate check to make it work.
+</Warning>
