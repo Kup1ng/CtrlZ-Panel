@@ -1,0 +1,13 @@
+# The nightly care of the repository (p7-admin-ops 9.1): verify, retention, the weekly secrets set and what a killed run left.
+# It is skipped while a restore is open (9.1: every run but the wal run ends at once), and waits up to two hours for the host lock (D31).
+[Unit]
+Description=Ctrl Z backup: verify, retention and leftovers
+# After the panel stack, so a run that Persistent= catches up right after a boot does not ask a PostgreSQL that is still starting.
+After=docker.service ctrlz-panel.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/local/sbin/ctrlz restore-closed
+ExecStart=/usr/local/sbin/ctrlz backup run nightly --timer
+# Two hours of lock wait, then the run itself.
+TimeoutStartSec=28800
