@@ -1,0 +1,20 @@
+# The table before any interface comes up (p6-ops 9.5). It runs no part of the tool, so a tool that is missing, half replaced or
+# crashes still leaves a table loaded: the fallback first, then the last good file, then a check that uses nft and grep alone. A
+# missing file, one that does not load, an empty one and one cut off after its leading `delete` all leave the fallback loaded, and a
+# good file replaces it. ExecStart lines with a leading dash ignore a failure; the check below is what decides.
+[Unit]
+Description=Ctrl Z panel host firewall at boot (fallback, then the last good file)
+DefaultDependencies=no
+After=local-fs.target
+Before=ctrlz-firewall.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/sbin/nft -f /usr/local/lib/ctrlz/firewall-fallback.nft
+ExecStart=-/usr/sbin/nft -f /etc/ctrlz/firewall.nft
+ExecStartPost=/bin/sh -c '/usr/sbin/nft list chain inet ctrlz_panel input 2>/dev/null | /usr/bin/grep -q "policy drop" && /usr/sbin/nft list chain inet ctrlz_panel forward 2>/dev/null | /usr/bin/grep -q "policy drop" || /usr/sbin/nft -f /usr/local/lib/ctrlz/firewall-fallback.nft'
+
+[Install]
+WantedBy=sysinit.target

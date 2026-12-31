@@ -1,0 +1,19 @@
+# `ctrlz firewall apply` (p6-ops 9.5). A oneshot with no RemainAfterExit, so each start by the path unit, the timer or Docker runs it
+# again. The start limit is off because systemd fails a path unit for good when its service hits the limit, and a burst of node-file
+# writes would then leave new enrolments to the timer; the run's own lock and its 30 s bound already limit what a burst costs. There is
+# no ExecStop: stopping the unit, a failed restart or a run the timeout kills leaves the table loaded.
+[Unit]
+Description=Ctrl Z panel host firewall
+DefaultDependencies=no
+After=local-fs.target ctrlz-firewall-boot.service
+Wants=network-pre.target
+Before=network-pre.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ctrlz firewall apply
+TimeoutStartSec=150
+
+[Install]
+WantedBy=sysinit.target

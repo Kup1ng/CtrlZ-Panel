@@ -1,0 +1,4 @@
+# The host's chrony start mark (.chrony-started) is made here by deploy/chrony/ctrlz-nts-started.conf (spec 7.10). The hub reads this
+# directory read-only. Never commit the mark.
+*
+!.gitignore
