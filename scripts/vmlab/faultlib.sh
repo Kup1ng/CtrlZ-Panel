@@ -33,6 +33,8 @@ EOF
 step_fault_authority() {
   local r addrs first got i
   put_client_tools
+  # The client stamps every row of a series, and the judge holds its clock to the host's (evidence_test.go, maxClockOffset).
+  clock_sync client
   vm_put client "$REL/faulttool" "$RD/faulttool"
   vm client "chmod +x $RD/faulttool"
   vm node1 'cat /usr/share/dns/root.hints' >"$WORK/root.hints"
@@ -541,6 +543,10 @@ fault_start() {
 }
 
 # ---- a node held back on the old entry of the log ---------------------------------------------------------------------
+# The hub writes a node's row at most once in 30 s, on a pass every 5 s (hubtel BeatEvery), so the Heartbeat and the applied
+# entry the panel shows of a node that sends one every 5 s are up to about 40 s old. A reading of the row is not one of the node.
+FAULT_BEAT_AGE=45  # a last Heartbeat older than this: the node's Control stream is not running
+FAULT_HELD_SPAN=20 # two writes of the row this far apart: the later one is a Heartbeat sent well after the change
 # fault_ports ROLE: the local ports of the agent's connections to the panel's hub.
 fault_ports() {
   vm "$1" "sudo ss -Htn state established '( dport = :9443 )'" | awk '{ n = split($(NF - 1), a, ":"); print a[n] }'
@@ -555,26 +561,53 @@ fault_behind() {
   ts=$(fault_field "$1" '.last_heartbeat_at // empty')
   if [[ $lag =~ ^[0-9]+$ ]] && [ -n "$ts" ]; then
     v=no
-    [ "$lag" -eq 0 ] || [ $(( $(now) - $(date -d "$ts" +%s) )) -gt 20 ] || v=yes
+    [ "$lag" -eq 0 ] || [ $(( $(now) - $(date -d "$ts" +%s) )) -gt "$FAULT_BEAT_AGE" ] || v=yes
   fi
   printf '%s' "$v"
 }
-# fault_hold ROLE: the node stops taking entries of the log while its Control stream runs. The agent has a connection of its own
-# for transfers; which of its connections that is, is found by trying: with its packets dropped, and no new connection to the
-# hub possible, a change in the log leaves the node behind with its Heartbeat still coming. Another connection held instead
-# stops the Heartbeat or nothing, and is let go.
+# fault_held ROLE: after a change in the log, the node's Heartbeat still comes and it has not taken the change. The row is read
+# until it has been written twice after the change, the second write FAULT_HELD_SPAN or more after the first: what it says then
+# was sent by the node long after a node that is not held had applied the entry. A first reading proves nothing, because the row
+# still holds the Heartbeat from before the packets were dropped. So the row as it stands is read first, and read again until the
+# panel answers: with that reading lost, the old row would count as the first write after the change.
+fault_held() {
+  local end seen ts first=""
+  end=$(( $(now) + 120 ))
+  until seen=$(fault_field "$1" '.last_heartbeat_at // empty') && [ -n "$seen" ]; do
+    [ "$(now)" -lt "$end" ] || return 1
+    sleep 2
+  done
+  while [ "$(now)" -lt "$end" ]; do
+    sleep 5
+    ts=$(fault_field "$1" '.last_heartbeat_at // empty')
+    [ -n "$ts" ] && [ "$ts" != "$seen" ] || continue
+    seen=$ts
+    if [ -z "$first" ]; then
+      first=$ts
+      continue
+    fi
+    [ $(( $(date -d "$ts" +%s) - $(date -d "$first" +%s) )) -ge "$FAULT_HELD_SPAN" ] || continue
+    [[ $(fault_lag "$1") =~ ^[1-9][0-9]*$ ]]
+    return
+  done
+  return 1
+}
+# fault_hold ROLE: the node stops taking entries of the log while its Control stream runs. The agent has connections of their own
+# for transfers and uploads; which of its connections is the transfers', is found by trying: with its packets dropped, and no new
+# connection to the hub possible, a change in the log leaves the node behind with its Heartbeat still coming (fault_held).
+# Another connection held instead stops the Heartbeat or nothing, and is let go. The ports are read again for a second round,
+# because a node may have dialled anew while one of its connections was held.
 fault_hold() {
-  local p i r=$1
-  for p in $(fault_ports "$r"); do
-    fault_drop "$r" "output tcp sport $p tcp dport 9443" "input tcp sport 9443 tcp dport $p" \
-      'output tcp dport 9443 tcp flags & (syn | ack) == syn'
-    fault_change 1 "hold-$(head -c 4 /dev/urandom | xxd -p)"
-    for ((i = 0; i < 10; i++)); do
-      sleep 5
-      [ "$(fault_behind "$r")" != yes ] || return 0
+  local p round r=$1
+  for round in 1 2; do
+    for p in $(fault_ports "$r"); do
+      fault_drop "$r" "output tcp sport $p tcp dport 9443" "input tcp sport 9443 tcp dport $p" \
+        'output tcp dport 9443 tcp flags & (syn | ack) == syn'
+      fault_change 1 "hold-$(head -c 4 /dev/urandom | xxd -p)"
+      ! fault_held "$r" || return 0
+      fault_heal "$r"
+      sleep 40
     done
-    fault_heal "$r"
-    sleep 40
   done
   log "no connection of $r could be held so that it fell behind while it sent Heartbeats"
   return 1

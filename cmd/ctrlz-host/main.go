@@ -30,7 +30,18 @@ func stopSignals() []os.Signal {
 	return sigs
 }
 
+// outlivesItsTerminal says whether the command must live on when nobody reads what it writes. Go kills a process that writes to a
+// stdout or stderr whose pipe has no reader, as after an SSH session with no terminal has dropped. `os upgrade` would then end with its
+// apt still going and nobody to record how it ended (p6-ops 7.3).
+func outlivesItsTerminal(args []string) bool {
+	return len(args) > 0 && args[0] == "os"
+}
+
 func main() {
+	if outlivesItsTerminal(os.Args[1:]) {
+		// Caught, a write only fails. Notify, not Ignore, so the programs started by the command get the default again.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), stopSignals()...)
 	code := hostcli.Run(ctx, os.Args[1:], hostcli.Env{
 		// `root install` restarts the services that read the trust directory through the release's compose script, the one place a

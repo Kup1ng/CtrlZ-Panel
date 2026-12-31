@@ -58,6 +58,34 @@ func named() want {
 	return want{"names an error", func(s string) bool { return s != "" && s != "none" && s != "unread" && s != "null" }, "tls_failed", "none"}
 }
 
+// earlierAlerts: what may be open before the step `alerts` acts, as KIND=COUNT by commas or "none". The plain table of 11.5
+// (judgeAlerts) plus the two that this scenario causes before the step: no backup key is set up yet (one row), and the lab's
+// trust anchor makes each node's stored root zone unprovable (one row a node, as in judgeUpgradeAlerts). Any other was raised
+// by the cut or by an earlier step, and the step's own "new" facts would never see it.
+func earlierAlerts() want {
+	ok := func(v string) bool {
+		if v == "none" {
+			return true
+		}
+		var rest [][]string
+		for _, kv := range strings.Split(v, ",") {
+			kind, n, found := strings.Cut(kv, "=")
+			switch {
+			case !found:
+				return false
+			case kind == "backup_no_recipient" && n == "1":
+			case kind == "root_zone_refused" && (n == "1" || n == "2"):
+			case kind == "backup_no_recipient" || kind == "root_zone_refused":
+				return false
+			default:
+				rest = append(rest, []string{kind, n})
+			}
+		}
+		return len(judgeAlerts(rest)) == 0
+	}
+	return want{"holds only what the plain table and the run before the step explain", ok, "root_zone_refused=2,zone_ca_reissued=1", "failover_withdrawal=1"}
+}
+
 // dnsReply: a DNS answer of any of these codes, so the query reached the listener and was judged there.
 func dnsReply() want {
 	return want{"is a DNS answer", func(s string) bool {
@@ -144,6 +172,7 @@ func secrecyFacts() []secFact {
 	}
 
 	// T-358: SMS, ACME and the fetches.
+	add("alerts", "before-alerts", earlierAlerts())
 	add("alerts", "sms-available", eq("false"))
 	add("alerts", "sms-notice", atLeast(1))
 	add("alerts", "sms-queued", eq("0"))
@@ -160,8 +189,9 @@ func secrecyFacts() []secFact {
 
 	// T-392: no process of a node leaves a core file, and each comes back.
 	for _, n := range []string{"agent", "dns", "proxy", "block", "xrayctl", "xray", "unbound", "unbound-free"} {
-		// The Go runtime answers a SIGSEGV sent by another process with exit status 2; Unbound ends by the signal.
-		add("segv", n+"-exit", oneOf("exited/2", "killed/11", "dumped/11"))
+		// The Go runtime answers a SIGSEGV sent by another process with exit status 2; Unbound ends by the signal. "dumped" is
+		// the kernel saying that it wrote a core, which the row forbids.
+		add("segv", n+"-exit", oneOf("exited/2", "killed/11"))
 		add("segv", n+"-back", between(1, 60))
 		add("segv", n+"-limit", eq("0"))
 	}
@@ -170,11 +200,19 @@ func secrecyFacts() []secFact {
 	add("segv", "coredump-files", eq("0"))
 	add("segv", "journal-cores", eq("0"))
 
+	// The canary that stands for a web visitor over IPv6 reached the panel, or its address is a pattern nothing could hold.
+	add("canary", "v6-page", eq("200"))
+
 	// T-392: no canary anywhere, in a search that is shown to read each place.
 	for _, r := range []string{rolePanel, roleNode1, roleNode2} {
+		// What a machine keeps at rest (the node's /var/lib/ctrlz, the panel's databases) holds the configured names and what
+		// identifies an Endpoint by design, so there the search asks for the names that were only ever queried, and leaves the
+		// Endpoints' server names out of the secrets.
 		sources := []string{"journal", "files", "kernel"}
 		if r == rolePanel {
-			sources = append(sources, "containers")
+			sources = append(sources, "containers", "postgres", "clickhouse", "valkey")
+		} else {
+			sources = append(sources, "state")
 		}
 		// The machine's own secret files gave patterns, and every file of /var/log was read whole. The panel holds 17 passwords
 		// and its keys (scripts/gen-secrets.sh), a node its own key.
@@ -195,10 +233,16 @@ func secrecyFacts() []secFact {
 			for _, k := range []string{"names", "addrs", "cookie", "secrets"} {
 				add("search", id+"-"+k, eq("0"))
 			}
-			// The control word was logged to the journal, to a file of /var/log and to the kernel's log. The containers are
-			// shown to be read by their services' own lines.
+			// The control word was logged to the journal, to a file of /var/log and to the kernel's log, and planted in the
+			// node's state; each database is shown to be read by a word it holds by design. The containers are shown to be read by
+			// their services' own lines.
 			if s != "containers" {
 				add("search", id+"-control", atLeast(1))
+			}
+			// A word logged before the first canary is still there: a log that was rotated or vacuumed since would have lost the
+			// canaries with it, and read as clean.
+			if s == "journal" || s == "files" || s == "kernel" {
+				add("search", id+"-early", atLeast(1))
 			}
 		}
 	}
@@ -288,11 +332,11 @@ func init() {
 	s := scenario{
 		Word: "secrecy",
 		Steps: []string{"boot", "canary-start", "install-panel", "install-nodes", "authority", "tenant", "exit", stepUp,
-			"canary-traffic", "unbound-limits", "peernode", "alerts", "probes", "segv", "search", stepDown, "canary-end"},
+			"canary-traffic", "unbound-limits", "peernode", "alerts", "probes", "segv", "backup", "search", stepDown, "canary-end"},
 		Budget: 180 * time.Minute,
 		Nodes:  []string{roleNode1, roleNode2},
 		Free:   true,
-		Files:  []requiredFile{{Path: fileFacts}, {Path: fileLan}},
+		Files:  []requiredFile{{Path: fileFacts}, {Path: fileLan}, {Path: filePositive}},
 	}
 	s.Judge = func(l *labRun) []string {
 		roles, _ := l.m.roleAddrs(s.roles()) // judgeRun reports what is wrong with the addresses
@@ -302,6 +346,8 @@ func init() {
 			roles[a] = roleGateway
 		}
 		out := judgeSecrecyFacts(l.d.read(fileFacts))
+		// The panel works with everything else cut (T-358): the first publish reached each node and both dashboards answer.
+		out = append(out, judgeNamedOK("positive", l.d.rows(filePositive), positiveChecks)...)
 		return append(out, judgeLan(l.d.read(fileLan), l.steps, roles)...)
 	}
 	registerScenario(s)

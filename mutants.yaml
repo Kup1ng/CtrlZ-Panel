@@ -21291,3 +21291,274 @@ mutants:
     must_fail:
       - pkg: ./internal/hostops
         tests: [TestUpgradeCutNetStep6WaitsForTheNodes]
+
+  # `ctrlz os upgrade` (p6-ops 7.3, T-360): the rules that keep a root install on the panel host safe.
+  - id: os-upgrade-older-set-accepted
+    rule: tests-that-cannot-fail
+    why: An os set older than the installed one is installed again, so a withdrawn set comes back.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          m, err := readOSSet(c.Archive, tmp, root, now().Unix(), vers.OSDebs)
+        new: |-
+          m, err := readOSSet(c.Archive, tmp, root, now().Unix(), 0)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgrade]
+
+  - id: os-upgrade-any-file-of-the-set-unpacked
+    rule: tests-that-cannot-fail
+    why: A set with a file beside the script, the package list and the packages is unpacked and run.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          if !fs.ValidPath(name) || !osStageName(name) {
+        new: |-
+          if !fs.ValidPath(name) {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgrade]
+
+  - id: os-upgrade-failed-script-recorded-as-installed
+    rule: tests-that-cannot-fail
+    why: A script that failed ends in success and raises os_debs.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          if runErr != nil {
+        new: |-
+          if runErr != nil && c.Run == nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgrade, TestOSUpgradeFailuresCarryTheCodeAndTheWords]
+
+  - id: os-upgrade-repair-without-being-asked
+    rule: tests-that-cannot-fail
+    why: Every run lets dpkg run the maintainer scripts of an unfinished host, which is the operator's decision.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          if c.Repair {
+        new: |-
+          if c.Repair || true {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgrade, TestOSUpgradeFailuresCarryTheCodeAndTheWords]
+
+  - id: os-upgrade-copy-replaced-under-a-held-lock
+    rule: tests-that-cannot-fail
+    why: The copy another apt may be reading is replaced, and the run goes on over a package lock that stays held.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          if err := c.awaitDpkg(ctx); err != nil {
+        new: |-
+          if err := error(nil); err != nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeWaitsForThePackageLock]
+
+  - id: os-upgrade-script-ends-with-the-command
+    rule: tests-that-cannot-fail
+    why: A dropped SSH session kills the script and leaves apt going with nobody to say what came of it.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          ctx = context.WithoutCancel(ctx)
+        new: |-
+          _ = ctx
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeScriptOutlivesTheCommandsCancel]
+
+  - id: os-upgrade-docker-moved-with-nobody-asked
+    rule: tests-that-cannot-fail
+    why: A caller with no question takes the panel down by updating Docker.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          case len(plan.Docker) > 0:
+        new: |-
+          case len(plan.Docker) > 99:
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeAsksBeforeItMovesDocker]
+
+  - id: os-upgrade-no-answer-taken-as-yes
+    rule: tests-that-cannot-fail
+    why: A Docker update goes on although the operator did not say yes.
+    edits:
+      - file: internal/hostcli/osupgrade.go
+        old: |-
+          if !ok {
+        new: |-
+          if !ok && yes {
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestOSUpgradeCommandExitCodes]
+
+  - id: os-upgrade-docker-under-an-open-upgrade
+    rule: tests-that-cannot-fail
+    why: Docker restarts under the steps of an open upgrade of the panel.
+    edits:
+      - file: internal/hostcli/osupgrade.go
+        old: |-
+          if err := e.openUpgrade(); err != nil {
+        new: |-
+          if err := error(nil); err != nil {
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestOSUpgradeCommandExitCodes]
+
+  - id: os-upgrade-panel-left-down-after-a-failed-script
+    rule: tests-that-cannot-fail
+    why: A Docker update whose script fails leaves the dashboards, the API and sign-in away.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          if note.start {
+        new: |-
+          if note.start && runErr == nil {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeBringsThePanelBack]
+
+  - id: os-upgrade-script-alone-ends-with-the-command
+    rule: tests-that-cannot-fail
+    why: The script alone gets the command's context, so a dropped SSH session kills sh while apt runs.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          ctx = context.WithoutCancel(ctx)
+        new: |-
+          cmdCtx := ctx
+          ctx = context.WithoutCancel(ctx)
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          out, runErr := c.Run.Run(ctx, "sh", args...)
+        new: |-
+          out, runErr := c.Run.Run(cmdCtx, "sh", args...)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeScriptOutlivesTheCommandsCancel]
+
+  - id: os-upgrade-cancelled-run-leaves-its-note
+    rule: tests-that-cannot-fail
+    why: A run that ended before the script leaves a note that starts a panel the operator stops later.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          if note.made {
+        new: |-
+          if note.made && c.StateDir == "" {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeCancelBeforeTheScriptEndsTheRow]
+
+  - id: os-upgrade-note-of-another-boot-acted-on
+    rule: tests-that-cannot-fail
+    why: A note from before a reboot starts a panel that was stopped after the boot.
+    edits:
+      - file: internal/hostops/osupgrade_stack.go
+        old: |-
+          return UpgradeEnv{BootID: c.BootID}.bootID() + "\n" + since + "\n", nil
+        new: |-
+          _ = UpgradeEnv{BootID: c.BootID}.bootID
+          return "b1\n" + since + "\n", nil
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeStartsThePanelForAnEarlierRunOnlyWhileItHolds]
+
+  - id: os-upgrade-note-kept-after-the-unit-was-started
+    rule: tests-that-cannot-fail
+    why: A panel that was started again and then stopped on purpose is started by the next run.
+    edits:
+      - file: internal/hostops/osupgrade_stack.go
+        old: |-
+          out, err := c.Run.Run(ctx, "systemctl", "show", "--property=ActiveEnterTimestampMonotonic", "--value", osPanelUnit)
+        new: |-
+          out, err := []byte("100"), error(nil)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeStartsThePanelForAnEarlierRunOnlyWhileItHolds]
+
+  - id: os-upgrade-panel-started-under-an-open-upgrade
+    rule: tests-that-cannot-fail
+    why: The stack is started under the steps of an open upgrade of the panel.
+    edits:
+      - file: internal/hostops/osupgrade_stack.go
+        old: |-
+          if c.UpgradeOpen != nil && c.UpgradeOpen() != nil {
+        new: |-
+          if c.UpgradeOpen == nil && c.StateDir == "" {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeStartsThePanelForAnEarlierRunOnlyWhileItHolds]
+
+  - id: os-upgrade-containers-not-asked
+    rule: tests-that-cannot-fail
+    why: On a server not rebooted since its install a Docker update neither checks nor starts the panel.
+    edits:
+      - file: internal/hostops/osupgrade_stack.go
+        old: |-
+          n.start = owed || c.panelUp(ctx) || moves && c.stackRuns(ctx)
+        new: |-
+          n.start = owed || c.panelUp(ctx)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeStartsAStackWhoseUnitIsNotActive]
+
+  - id: os-upgrade-docker-moved-without-its-note
+    rule: tests-that-cannot-fail
+    why: A Docker update goes on although a cut would leave nothing to start the panel by.
+    edits:
+      - file: internal/hostops/osupgrade_stack.go
+        old: |-
+          if moves {
+        new: |-
+          if moves && !n.start {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeDoesNotMoveDockerWithoutItsNote]
+
+  - id: os-upgrade-docker-judged-only-before-the-lock
+    rule: tests-that-cannot-fail
+    why: A package another run left mid-transaction at the first look moves Docker with nobody asked.
+    edits:
+      - file: internal/hostops/osupgrade.go
+        old: |-
+          moves, err := c.judgeAgain(ctx, tmp, m, plan)
+        new: |-
+          moves, err := len(plan.Docker) > 0, error(nil)
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestOSUpgradeAsksAgainAfterTheLock]
+
+  - id: os-upgrade-package-lock-tried-with-flock
+    rule: tests-that-cannot-fail
+    docker: true
+    why: The lock is tried with flock, which does not see the fcntl lock apt holds, so a running apt is taken for none.
+    edits:
+      - file: internal/hostlock/dpkg_linux.go
+        old: |-
+          err = syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lk)
+        new: |-
+          _ = lk
+          err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestOSUpgradeOnARealApt]
+
+  - id: os-upgrade-package-lock-not-wired
+    rule: tests-that-cannot-fail
+    docker: true
+    why: The command on a real host never asks whether apt holds the package lock.
+    edits:
+      - file: internal/hostcli/osupgrade.go
+        old: |-
+          cfg.DpkgBusy = func() (bool, error) { return hostlock.DpkgBusy(hostlock.DpkgLock) }
+        new: |-
+          cfg.DpkgBusy = func() (bool, error) { _ = hostlock.DpkgLock; return false, nil }
+    must_fail:
+      - pkg: ./internal/hostcli
+        tests: [TestOSUpgradeOnARealApt]

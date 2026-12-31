@@ -4738,6 +4738,21 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "بستن اجرایی که تمام‌شدنی نیست",
         "id": "abandon"
+      },
+      {
+        "depth": 2,
+        "text": "به‌روزرسانی بسته‌های سیستم‌عامل",
+        "id": "os"
+      },
+      {
+        "depth": 3,
+        "text": "وقتی مجموعه Docker را به‌روز می‌کند",
+        "id": "os-docker"
+      },
+      {
+        "depth": 3,
+        "text": "وقتی تمام نمی‌شود",
+        "id": "os-repair"
       }
     ]
   },
@@ -4793,6 +4808,21 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Close a run that cannot be finished",
         "id": "abandon"
+      },
+      {
+        "depth": 2,
+        "text": "Update the packages of the operating system",
+        "id": "os"
+      },
+      {
+        "depth": 3,
+        "text": "When the set updates Docker",
+        "id": "os-docker"
+      },
+      {
+        "depth": 3,
+        "text": "When it does not finish",
+        "id": "os-repair"
       }
     ]
   },

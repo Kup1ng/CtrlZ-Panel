@@ -232,6 +232,9 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"a publish never reached a node", []mutation{{filePositive, "publish-node2\tok", "publish-node2\tfail"}}, "publish-node2: fail"},
 		{"a positive check was not recorded", []mutation{{filePositive, "dashboard-panel\tok\n", ""}}, "dashboard-panel was not recorded"},
 		{"the hub never withdrew the dead primary", []mutation{{fileFailover, "withdrawn\t28", "withdrawn\tnever"}}, "the hub never withdrew the powered-off primary"},
+		{"the primary was already out of the answer", []mutation{{fileFailover, "before\tfalse", "before\ttrue"}}, "was not in the answer before its power was cut"},
+		{"the flag before the cut was not read", []mutation{{fileFailover, "before\tfalse", "before\tunread"}}, "was not in the answer before its power was cut"},
+		{"withdrawn sooner than F1 can act", []mutation{{fileFailover, "withdrawn\t28", "withdrawn\t2"}}, "F1 cannot act before 15"},
 		{"the hub withdrew the dead primary too late", []mutation{{fileFailover, "withdrawn\t28", "withdrawn\t95"}}, "withdrew the powered-off primary after 95 seconds"},
 		{"an alert nothing explains", []mutation{{fileAlerts, "", "host_filter\t1\n"}}, "of the kind host_filter are open"},
 		{"a node alert at the end of the run", []mutation{{fileAlerts, "", "proxy_unreachable\t1\n"}}, "of the kind proxy_unreachable are open"},
@@ -239,6 +242,8 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"only one node reports that it cannot resolve", []mutation{{fileAlerts, "node_cannot_resolve\t2", "node_cannot_resolve\t1"}}, "1 alert(s) of the kind node_cannot_resolve"},
 		{"the dead primary was not held withdrawn", []mutation{{fileAlerts, "failover_withdrawal\t1\n", ""}}, "0 alert(s) of the kind failover_withdrawal"},
 		{"a second node was withdrawn", []mutation{{fileAlerts, "failover_withdrawal\t1", "failover_withdrawal\t2"}}, "2 alert(s) of the kind failover_withdrawal"},
+		{"the cut primary is not said to flap", []mutation{{fileAlerts, "failover_flapping\t1\n", ""}}, "0 alert(s) of the kind failover_flapping"},
+		{"a node flapped that no step cut", []mutation{{fileAlerts, "failover_flapping\t1", "failover_flapping\t3"}}, "3 alert(s) of the kind failover_flapping"},
 
 		// power, reboot, doctor, soak
 		{"a probe failed while the panel was off", []mutation{{"power/panel.series", "1800001510\tdot\tNOERROR\t192.0.2.80", "1800001510\tdot\tSERVFAIL\t-"}}, "power-panel: 1 probes failed"},

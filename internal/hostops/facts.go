@@ -23,8 +23,9 @@ func ComposeSubnets() []netip.Prefix {
 	return out
 }
 
-// DaemonJSON is the /etc/docker/daemon.json the installer writes (9.3 step 3): `live-restore` keeps containers up over a Docker
-// update, and the json-file driver is capped so a container's log cannot fill the disk.
+// DaemonJSON is the /etc/docker/daemon.json the installer writes (9.3 step 3): `live-restore` keeps containers up over a restart of
+// the daemon only while ctrlz-panel.service is not stopped with it, and the unit requires docker.service, so a Docker update stops the
+// panel all the same (osupgrade_stack.go, p6-ops 7.3). The json-file driver is capped so a container's log cannot fill the disk.
 func DaemonJSON() []byte {
 	return []byte("{\n  \"live-restore\": true,\n  \"log-driver\": \"json-file\",\n  \"log-opts\": {\n    \"max-size\": \"10m\",\n    \"max-file\": \"3\"\n  }\n}\n")
 }

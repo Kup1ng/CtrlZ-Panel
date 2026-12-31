@@ -34,7 +34,7 @@ func judgeUpgrade(l *labRun) []string {
 	out := judgePanelUpgrade(releases, d.rows(fileUpPanel), d.rows(fileUpProbes))
 	out = append(out, judgeUpgradeCut(releases, d.rows(fileUpCut), d.rows(fileUpCutProbes))...)
 	out = append(out, judgeUpgradeIsolated(releases, d.rows(fileUpIso), d.rows(fileUpIsoProbes), d.rows(fileUpIsoMoves))...)
-	out = append(out, judgeUpgradeAlerts(d.rows(fileAlerts), 2)...)
+	out = append(out, judgeUpgradeAlerts(d.rows(fileAlerts), 2, d.rows(fileUpIsoMoves))...)
 	return append(out, judgePairMoves(d.rows(fileUpPairMoves))...)
 }
 
@@ -58,17 +58,34 @@ func judgePairMoves(rows [][]string) []string {
 // node holds one DS of a lab name and none of the root, so after that step's reboot the node's stored root zone no longer
 // proves itself, and the hub holds root_zone_refused open for it (p6-ops 8.3, 11.6.1). It is wanted for every node: a missing
 // one means the node took a zone it could not check, or that an upgrade put the real anchor back.
-func judgeUpgradeAlerts(rows [][]string, nodes int) []string {
+//
+// F2 under the cut may also raise failover_flapping, which stays open until an admin acknowledges it (8a.4 Admin): nodes-ready
+// waits for the node that F0 withdrew to be failed back, so a withdrawal of that node within the hour is a flap (8a.6). So
+// there may be as many as the cut made moves in isolated, the rows of isolated-moves.tsv, and none without one.
+func judgeUpgradeAlerts(rows [][]string, nodes int, isolated [][]string) []string {
 	var rest [][]string
-	refused := "0"
+	refused, flapping := "0", ""
 	for _, r := range rows {
 		if len(r) == 2 && r[0] == "root_zone_refused" {
 			refused = r[1]
 			continue
 		}
+		if len(r) == 2 && r[0] == "failover_flapping" {
+			flapping = r[1]
+			continue
+		}
 		rest = append(rest, r)
 	}
 	p := problems(judgeAlerts(rest))
+	cut := 0
+	for _, r := range isolated {
+		if len(r) == 4 && r[0] == "failover_withdrawal_resolve" {
+			cut++
+		}
+	}
+	if n, err := strconv.Atoi(flapping); flapping != "" && (err != nil || n > cut) {
+		p.add("alerts", "%s alert(s) of the kind failover_flapping are open, and the cut moved a name %d time(s)", flapping, cut)
+	}
 	if refused != strconv.Itoa(nodes) {
 		p.add("alerts", "%s alert(s) of the kind root_zone_refused are open, want one for each of the %d nodes: none holds an anchor of the root", refused, nodes)
 	}

@@ -660,10 +660,13 @@ step_l13
 // source for a global destination (RFC 6724), so a canary would leave from a "root server" and not from the client, which the
 // judge reads as a machine that is not of the lab.
 //
-// Mutations: leave the IPv6 addresses preferred; drop nodad.
+// The same step sets the client's clock, which stamps every series and which nothing else in the lab corrects.
+//
+// Mutations: leave the IPv6 addresses preferred; drop nodad; leave the client's clock as it booted.
 func TestScriptRootAddressesAreNeverASource(t *testing.T) {
 	_, work, _ := runBash(t, stepsPrelude+`. "$LABDIR/faultlib.sh"
 put_client_tools() { :; }; vm_put() { :; }
+clock_sync() { echo "clock $1" >>"$WORK/calls"; }
 vm() { case $2 in *"faulttool addrs"*) seq 12 | sed 's/^/192.0.2./'; echo 2001:db8::53 ;; esac; }
 vms() { { echo 'ip() { echo "$*" >>"$IPLOG"; }'; cat; } | IPLOG="$WORK/ip" bash -s -- "$2"; exit 0; }
 step_fault_authority
@@ -676,5 +679,8 @@ step_fault_authority
 		if !strings.Contains(got, want) {
 			t.Errorf("the client lacks %q:\n%s", want, got)
 		}
+	}
+	if calls := readCalls(work); !slices.Equal(calls, []string{"clock client"}) {
+		t.Errorf("the clocks the step set: %q", calls)
 	}
 }

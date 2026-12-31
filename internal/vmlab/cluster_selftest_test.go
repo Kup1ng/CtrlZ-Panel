@@ -275,6 +275,7 @@ func TestFailbackStepsWriteWhatTheTableReads(t *testing.T) {
 	judgedStreams(t, failbackCases(), streams)
 	stubs := clusterStubs("failback") + `fault_flapped() { echo no; }
 fault_ports() { echo 40000; }
+fault_held() { :; } # TestFailbackHoldIsBelievedOnlyOnALaterHeartbeat
 fault_behind() { echo yes; }
 `
 	runClusterSteps(t, s, stubs, map[string]string{"flapping": "step_fb_flapping", "drain": "step_fb_drain",

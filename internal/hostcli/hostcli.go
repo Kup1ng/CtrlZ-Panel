@@ -84,6 +84,9 @@ type Env struct {
 	// config the command line made, the first admin's name among it, without a signed release and a host to install it on.
 	Installer func(ctx context.Context, cfg hostops.InstallConfig, env hostops.InstallEnv) int
 
+	// OSUpgrade adjusts the config of `os upgrade` before it runs, for a test (the package lock, the wait); nil is the real host.
+	OSUpgrade func(*hostops.OSUpgradeConfig)
+
 	// BundleImport adjusts the config of `bundle verify` and `bundle import` before it runs. It is for a test (the chown of a user that is
 	// not root, a full disk); nil is the real host.
 	BundleImport func(*hostops.BundleImportConfig)
@@ -208,7 +211,7 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|clickhouse|nightly | status | verify | init | recipients | keygen | pull")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host restore full|abort|tenant|phone|rotate-endpoint|cleanup|rehearse (restore alone lists the flags)")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle verify FILE | bundle import FILE")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host os upgrade FILE [--repair] [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host upgrade FILE [--nodes-only] [--skip-node ID]... [--no-witness ID]... [--yes] | upgrade --abandon [--yes] | upgrade --status [--wait] | rollback [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt check FILE | adopt prepare FILE [--accept-drift SHA256] | adopt start FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host adopt status [--wait] | adopt back [--dry-run] | adopt cleanup")

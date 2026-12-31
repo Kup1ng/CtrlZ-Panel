@@ -891,20 +891,31 @@ func judgeUnbound(rows [][]string) []string {
 // install-nodes does, and judgeSteps requires that step to end ok.
 var positiveChecks = []string{"publish-node1", "publish-node2", "dashboard-panel", "dashboard-admin"}
 
-// judgeFailover reads power/primary.f1 (withdrawn, seconds or never): the hub's own view of the dead primary says its DNS is
-// withdrawn within the failover time (F1), so the client's move to the fallback follows the product's decision and not the
-// script's clock (P6O15-r1-4).
+// f1Earliest is the soonest F1 can act after a power cut, in seconds: three probe rounds 5 s apart must fail (the first at the
+// cut at best, so the third 10 s later) and the row's inputs must then hold for 5 s (SC 8a.3, 8a.6). A node that reads as
+// withdrawn sooner was not withdrawn for this cut. Whole seconds cannot read less than the true 15.
+const f1Earliest = 15
+
+// judgeFailover reads power/primary.f1: (before, the hub's flag of the primary just before its power was cut) and (withdrawn,
+// seconds or never). The primary was in the answer, and the hub's own view of the dead primary says its DNS is withdrawn within
+// the failover time (F1) and not sooner than F1 can act, so the client's move to the fallback follows the product's decision
+// about this cut and not the script's clock (P6O15-r1-4) or an earlier withdrawal.
 func judgeFailover(rows [][]string, maxSeconds int) []string {
 	var p problems
-	if len(rows) != 1 || len(rows[0]) != 2 || rows[0][0] != "withdrawn" {
-		p.add("failover", "the file holds %d rows, want one row (withdrawn, seconds)", len(rows))
+	if len(rows) != 2 || len(rows[0]) != 2 || len(rows[1]) != 2 || rows[0][0] != "before" || rows[1][0] != "withdrawn" {
+		p.add("failover", "the file holds %d rows, want (before, flag) and (withdrawn, seconds)", len(rows))
 		return p
 	}
-	secs, err := strconv.Atoi(rows[0][1])
+	if rows[0][1] != "false" {
+		p.add("failover", "the primary was not in the answer before its power was cut (dns_withdrawn %q), so the cut shows nothing", rows[0][1])
+	}
+	secs, err := strconv.Atoi(rows[1][1])
 	switch {
 	case err != nil:
-		p.add("failover", "the hub never withdrew the powered-off primary (%q)", rows[0][1])
-	case secs < 0 || secs > maxSeconds:
+		p.add("failover", "the hub never withdrew the powered-off primary (%q)", rows[1][1])
+	case secs < f1Earliest:
+		p.add("failover", "the hub read the primary withdrawn %d seconds after the cut, and F1 cannot act before %d", secs, f1Earliest)
+	case secs > maxSeconds:
 		p.add("failover", "the hub withdrew the powered-off primary after %d seconds, the limit is %d", secs, maxSeconds)
 	}
 	return p
@@ -934,10 +945,17 @@ func allowedAlertKind(kind string) bool {
 //
 // One failover_withdrawal is wanted too. The step power-off-primary cuts the primary and the hub rightly gives its global name to
 // the fallback; a primary that reports Isolated is never fit to take it back (failover row F3), so the alert stays open to the
-// end. None means the failover did not happen or was undone under an unfit node; a second one is a node no step cut.
+// end (before its own cut the step ends the withdrawal F0 gave node1, by F1 of node2, whose alert F1 of node1 ends in turn).
+// None means the failover did not happen or was undone under an unfit node; a second one is a node no step cut.
+//
+// failover_flapping is wanted with it. The step brings node1 into the answer by F1 of the fallback, which is a failback of node1
+// (SC 8a.6: F1 sets dns_last_failback_at of a withdrawn peer), and cuts it within the flap window, so the hub rightly says node1
+// is flapping and holds that alert open until an admin acknowledges it (8a.4 Admin). F1 of node1 fails node2 back in turn, and
+// the step reboot restarts node2 within the window too: when the hub sees it dead before it is up again there is a second one.
+// None means the flap rule did not fire for a withdrawal it must fire for; a third is a node that no step cut.
 func judgeBaseAlerts(rows [][]string, nodes int) []string {
 	var rest [][]string
-	got := map[string]string{"node_cannot_resolve": "0", "failover_withdrawal": "0"}
+	got := map[string]string{"node_cannot_resolve": "0", "failover_withdrawal": "0", "failover_flapping": "0"}
 	for _, r := range rows {
 		if len(r) == 2 && got[r[0]] != "" {
 			got[r[0]] = r[1]
@@ -951,6 +969,9 @@ func judgeBaseAlerts(rows [][]string, nodes int) []string {
 	}
 	if n := got["failover_withdrawal"]; n != "1" {
 		p.add("alerts", "%s alert(s) of the kind failover_withdrawal are open, want 1: the primary's power was cut and an isolated primary never fails back", n)
+	}
+	if n := got["failover_flapping"]; n != "1" && n != "2" {
+		p.add("alerts", "%s alert(s) of the kind failover_flapping are open, want 1, or 2 with the reboot of node2: the primary is cut within the flap window of the failback the script makes", n)
 	}
 	return p
 }

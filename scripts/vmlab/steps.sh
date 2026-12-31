@@ -1116,21 +1116,65 @@ wait_withdrawn() {
   echo never
 }
 
+# hub_withdrawn ROLE: `true` or `false`, the hub's flag of the node now, or `unread`.
+hub_withdrawn() {
+  local w
+  w=$(api GET "/nodes/$(state_get "node_id_$1")" | jq -r 'if has("dns_withdrawn") then .dns_withdrawn else "unread" end' 2>/dev/null) || w=unread
+  [[ $w == true || $w == false ]] || w=unread
+  printf '%s' "$w"
+}
+
+# advertise_primary: node1 in the answer again, before its power is cut. A node that had no peer starts withdrawn when it
+# becomes a primary (SC 8a.6 F0) and returns by F3 only while it is fit, and no node of `base` is ever fit: with no path to an
+# authority each one reports Isolated. So node1 has been withdrawn since install-nodes made the pair, and a cut of its power
+# moved nothing. Without an authority one row brings it back: F1 of the fallback, which withdraws node2 and clears node1. So
+# node2's probed ports are shut to everybody until node1 is back, then opened, and node2 is given the time to be seen up,
+# which F1 of node1 needs. node2 stays withdrawn, and F1 of node1 clears it in turn.
+advertise_primary() {
+  local end w=true
+  [ "$(hub_withdrawn node1)" = true ] || return 0
+  log "node1 is withdrawn (a new primary starts so): node2 is made to look dead once, so that node1 takes the answer"
+  vms node2 <<'EOF'
+set -e
+nft delete table inet vmlab_probecut 2>/dev/null || true
+nft -f - <<NFT
+table inet vmlab_probecut {
+  chain in { type filter hook input priority -10; policy accept; tcp dport { 853, 443 } drop; }
+}
+NFT
+EOF
+  end=$(( $(now) + 120 ))
+  while [ "$(now)" -lt "$end" ]; do
+    w=$(hub_withdrawn node1)
+    [ "$w" != false ] || break
+    sleep 3
+  done
+  vms node2 <<'EOF'
+nft delete table inet vmlab_probecut
+EOF
+  # A node1 that stayed out is not an error of this function: the flag read at the cut says so, and the judge is red.
+  [ "$w" = false ] || { log "node1 is still withdrawn after node2 was cut off for 120 s"; return 0; }
+  sleep 30
+}
+
 power_case() { # NAME VICTIM FAILOVER(0|1)
-  local off on pl rest w
+  local off on pl rest w before
   local name=$1 victim=$2 failover=$3
+  # A node that is already out of the answer shows no failover when its power goes. The judge reads what was so at the cut.
+  if [ "$failover" = 1 ]; then advertise_primary; fi
   rm -f "$WORK/probe-stop" "$WORK/probe-failover"
   : >"$OUT/power/$name.series"
   ( power_probe_loop "$name" "${DNS_IP[node1]}" "${DNS_IP[node2]}" ) &
   pl=$!
   sleep 30
+  if [ "$failover" = 1 ]; then before=$(hub_withdrawn "$victim"); fi
   off=$(now); vm_kill "$victim"
   if [ "$failover" = 1 ]; then
     # The client moves to the fallback when the hub says the primary is withdrawn, not at a time the script chose: a hub that
     # never withdraws a dead node leaves the prober on the dead primary, and the availability verdict fails (P6O15-r1-4).
     w=$(wait_withdrawn "$victim" 100 "$off")
     if [ "$w" != never ]; then touch "$WORK/probe-failover"; fi
-    printf 'withdrawn\t%s\n' "$w" | out_put "power/$name.f1"
+    printf 'before\t%s\nwithdrawn\t%s\n' "$before" "$w" | out_put "power/$name.f1"
     rest=$(( off + 180 - $(now) ))
     if [ "$rest" -gt 0 ]; then sleep "$rest"; fi
   else

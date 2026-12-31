@@ -46,3 +46,16 @@ func TestSighupIsAStopSignalOnlyWhenNotIgnored(t *testing.T) {
 		t.Fatal("the run was cancelled by a SIGHUP it should have ignored")
 	}
 }
+
+// `os upgrade` runs apt and must live to record its end after the session that started it is gone; the other commands keep Go's
+// default, so `ctrlz logs ... | head` still ends. Mutation: catching SIGPIPE for every command, or for none.
+func TestOnlyOSCommandsOutliveTheirTerminal(t *testing.T) {
+	if !outlivesItsTerminal([]string{"os", "upgrade", "set.ctrlz"}) {
+		t.Error("os upgrade dies with its terminal")
+	}
+	for _, args := range [][]string{nil, {"doctor"}, {"upgrade", "f"}, {"status"}} {
+		if outlivesItsTerminal(args) {
+			t.Errorf("%v outlives its terminal", args)
+		}
+	}
+}

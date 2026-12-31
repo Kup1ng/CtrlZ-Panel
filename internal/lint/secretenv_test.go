@@ -585,7 +585,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`elif [ "$(LC_ALL=C tr -d '[:print:][:space:]' <"$1" | wc -c)" -eq 0 ]; then`:                                    "the byte rules of one tr; no credential",
 		`while IFS= read -r -d '' f; do add_patterns key "$f"; done < <(find "$fsroot$dir" -type f -print0)`:             "the field separator of one read, over file names",
 		`while IFS= read -r -d '' f; do`:                                                                                 "the field separator of one read, over file names",
-		`while IFS=$'\t' read -r source lines n a c s k; do`:                                                             "the field separator of one read, over the counts of the search, never a line of it",
+		`while IFS=$'\t' read -r source lines n a c s k e; do`:                                                           "the field separator of one read, over the counts of the search, never a line of it",
 	},
 	"scripts/vmlab/lab-inputs.sh": {
 		`export CGO_ENABLED=0 GOOS=linux GOARCH=amd64`: "the cross-compile switches of the four Go tools built from the Node checkout (static linux/amd64, as the node ships them), set in a subshell that ends with the build; no credential",

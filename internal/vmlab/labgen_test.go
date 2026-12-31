@@ -166,7 +166,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	put(fileAdminTerm, "reset-term\t1\t1\t0\t0\t0\n")
 	put(fileUnboundRuns, goodUnboundProcs)
 	put(filePositive, "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n")
-	put(fileAlerts, "failover_withdrawal\t1\nnode_cannot_resolve\t2\nupdate_failed\t2\nupdate_stale\t1\n")
+	put(fileAlerts, "failover_flapping\t1\nfailover_withdrawal\t1\nnode_cannot_resolve\t2\nupdate_failed\t2\nupdate_stale\t1\n")
 
 	// Power: probes every 10 s from the start of the step to 100 s after the power-on.
 	for _, c := range []struct{ name, step string }{{"panel", "power-off-panel"}, {"primary", "power-off-primary"}} {
@@ -174,7 +174,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 		off, on := s+10, s+200
 		put("power/"+c.name+".marks", fmt.Sprintf("off\t%d\non\t%d\n", off, on))
 		if c.name == "primary" {
-			put(fileFailover, "withdrawn\t28\n")
+			put(fileFailover, "before\tfalse\nwithdrawn\t28\n")
 		}
 		var sr strings.Builder
 		for ts := s; ts < on+100; ts += 10 {

@@ -149,3 +149,51 @@ sudo ctrlz upgrade --abandon [--yes]
 ```
 
 Use it only when the status shows an open run that no command can finish. It stops the unit and closes the record. The release in use and the services stay as they are.
+
+## Update the packages of the operating system \{#os\}
+
+```
+sudo ctrlz os upgrade FILE [--repair] [--yes]
+```
+
+`FILE` is a signed set of Ubuntu packages (`os_debs`), the same kind the nodes take with `sudo ctrlz-node upgrade os`. The command puts it on the panel server. It uses the packages in the file only and reaches no network. It upgrades what is installed and older, removes nothing, restarts no service itself and does not reboot; the install script of a package may restart its own service. A package that the server already holds at a newer version stays as it is.
+
+Before anything changes, the command checks the signature, the dates and the number of the file. A number below the installed one is refused, and the installed one is nothing to do (with `--repair` it runs again). It waits up to five minutes for another `apt` or `dpkg` run to finish, and then changes nothing if that run still holds the package lock.
+
+### When the set updates Docker \{#os-docker\}
+
+An update of Docker restarts the Docker daemon. `ctrlz-panel.service` depends on it, so systemd stops the panel and all its containers with it. **The dashboards, the API and sign-in are away for a few minutes.** The nodes keep answering DNS with the settings they have; what you change in the panel reaches them when it is back.
+
+The command says which packages move and asks before it starts. `--yes` answers. With no answer, or any answer but `y` or `yes`, nothing changes and the command exits with code 32. If another `apt` run changed the Docker packages while the command waited, it asks again. It starts the panel again when the install ends, also when the install failed, when the panel was running before: also on a server that has not restarted since the panel was installed. A panel that you had stopped stays stopped.
+
+If a run was cut while the panel was down for it, the next `ctrlz os upgrade` starts the panel. It does that only after the file has passed its checks and `apt` has finished, and not when the server has restarted since, the panel has been started since, or an upgrade of the panel is open. While an upgrade of the panel is open, a set that updates Docker is refused: finish the upgrade or [give it up](#abandon) first.
+
+If the panel does not start again, the command says so. Run the two commands, or restart the server:
+
+```
+sudo systemctl restart ctrlz-panel.service
+sudo ctrlz doctor
+```
+
+### When it does not finish \{#os-repair\}
+
+The command ends with the exit code of the step that stopped it, and with the command to run next. It keeps its copy of the set under `/var/lib/ctrlz-host/os/`, because commands it printed may name files there, until a later set passes its checks. The output of a failed run of `apt` is in `/var/log/ctrlz-apt-os.log`, which only root can read.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Installed, or nothing to do | |
+| 1 | Failed; the lines above say why | Fix that and run the command again |
+| 4 | Installed, but the audit note was not written or the panel did not start again | Read the last lines; for the panel, see above |
+| 10 | `dpkg` holds a package unfinished; nothing was installed | Run the commands printed, then the command with `--repair` |
+| 11 | A package that the set upgrades is held (`apt-mark hold`); nothing was installed | Run the command printed, then the command again |
+| 12 | The set needs a package this server does not have; nothing was installed | Run the commands printed, if any, then the command again, or take another set |
+| 13 | The server is newer than the set in a package the set depends on; nothing was installed | Take a set built after the server's updates |
+| 14 | A script of a package failed; the set is not installed | Fix what the script reports, then run the command with `--repair` |
+| 15 | The install did not finish; the server may be partly changed | Do what is printed, then run the command with `--repair` |
+| 30, 31, 32 | A restore or a panel conversion is open; another command is at work; not confirmed | As for `ctrlz upgrade` |
+
+- **A dropped SSH session or Ctrl+C** does not stop `apt` once it has started. Log in again and type the same command: it says that another command is at work (31), that the set is installed, or what is left to do.
+- **A power cut or a killed run.** After the restart, type the same command. When `dpkg` was cut, it exits with code 10; run it again with `--repair`. The panel starts by itself at boot. If it did not come up, a run that repairs or updates Docker does not start it either: it ends by saying that the panel is not running and how to start it.
+- **A full disk.** Free some space, then type the command again, with `--repair` when it asks for it.
+
+When the set asks for a restart of the server, the command says so and makes none. Restart at a time you choose; the panel comes up at boot.

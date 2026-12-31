@@ -17,6 +17,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// secrecyHealthyPositive is positive.tsv of a good run.
+const secrecyHealthyPositive = "publish-node1\tok\npublish-node2\tok\ndashboard-panel\tok\ndashboard-admin\tok\n"
+
 func secrecyHealthyFacts(change func(f secFact, value string) []string) string {
 	var b strings.Builder
 	for i, f := range secrecyFacts() {
@@ -53,7 +56,7 @@ func secrecyHealthyLan(s scenario) string {
 func TestSecrecyVerdictOfAGoodRunAndOfEachFact(t *testing.T) {
 	s := scenarios["secrecy"]
 	dir := writeScenarioLab(t, s)
-	for rel, text := range map[string]string{fileFacts: secrecyHealthyFacts(nil), fileLan: secrecyHealthyLan(s)} {
+	for rel, text := range map[string]string{fileFacts: secrecyHealthyFacts(nil), fileLan: secrecyHealthyLan(s), filePositive: secrecyHealthyPositive} {
 		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -76,6 +79,50 @@ func TestSecrecyVerdictOfAGoodRunAndOfEachFact(t *testing.T) {
 			if len(got) != 1 || !strings.Contains(got[0], f.Fact) {
 				t.Errorf("%s/%s %s: the verdict was %q", f.Case, f.Fact, name, got)
 			}
+		}
+	}
+}
+
+// TestSecrecyJudgeAsksThatThePanelWorks: the positive checks of the panel row are read. Catches: a run with a dead dashboard,
+// or a node the first publish never reached, that passes because only the facts and the packets are judged.
+func TestSecrecyJudgeAsksThatThePanelWorks(t *testing.T) {
+	s := scenarios["secrecy"]
+	for _, row := range positiveChecks {
+		for name, text := range map[string]string{
+			"failed":  strings.Replace(secrecyHealthyPositive, row+"\tok", row+"\tfail", 1),
+			"missing": strings.Replace(secrecyHealthyPositive, row+"\tok\n", "", 1),
+		} {
+			dir := writeScenarioLab(t, s)
+			for rel, content := range map[string]string{fileFacts: secrecyHealthyFacts(nil), fileLan: secrecyHealthyLan(s), filePositive: text} {
+				if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := judgeDemo(dir, s); !strings.Contains(got, row) {
+				t.Errorf("%s %s: the verdict was %q", row, name, got)
+			}
+		}
+	}
+}
+
+// TestSecrecyRefusesWhatItOnceAccepted: a process that left a core, and alerts open before the step `alerts` that nothing
+// explains. Catches: "dumped/11" back in the exit rule, and a rule of the earlier alerts that takes any kind or any count.
+func TestSecrecyRefusesWhatItOnceAccepted(t *testing.T) {
+	for _, f := range secrecyFacts() {
+		if strings.HasSuffix(f.Fact, "-exit") && f.Want.ok("dumped/11") {
+			t.Errorf("%s/%s takes a dumped core", f.Case, f.Fact)
+		}
+	}
+	w := earlierAlerts()
+	for _, v := range []string{"none", "backup_no_recipient=1,catalog_filter_unavailable=1,root_zone_refused=2,update_stale=1,zone_ca_reissued=1"} {
+		if !w.ok(v) {
+			t.Errorf("%q was refused", v)
+		}
+	}
+	for _, v := range []string{"", "unread", "failover_withdrawal=1", "node_cannot_resolve=2", "host_filter=1", "backup_no_recipient=2",
+		"root_zone_refused=3", "zone_ca_reissued=2", "update_stale=1,proxy_unreachable=1"} {
+		if w.ok(v) {
+			t.Errorf("%q was taken", v)
 		}
 	}
 }
@@ -154,6 +201,7 @@ fault_tenant() {
   done
   state_set admin_password the-admin-password; secret_add the-admin-password
   state_set totp_secret TOTPSEEDOFTHEADMIN; secret_add TOTPSEEDOFTHEADMIN
+  secret_add "$(printf '%s' 'session-token-bytes-of-the-test!' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
   # The session cookie of a login, as curl writes its jar and as api records it.
   printf '# Netscape HTTP Cookie File\n\n#HttpOnly_panel.lab.test\tFALSE\t/\tTRUE\t0\t__Host-ctrlz_session\tsession-cookie-of-customer-one\n' >"$WORK/tjar1"
   jar_secrets "$WORK/tjar1"
@@ -255,7 +303,14 @@ STUBS
 
 cat >"$WORK/remote.sh" <<'STUBS'
 sleep() { :; }
-logger() { shift 2; echo "MESSAGE=$*" >>"$VMLAB_RUN/journal"; }
+# As the machines keep a line: in the journal, and by rsyslog in auth.log for the auth facility and in syslog for the rest.
+logger() {
+  local to=syslog
+  [ "$1" != -p ] || { [[ $2 != auth.* ]] || to=auth.log; shift 2; }
+  shift 2
+  echo "MESSAGE=$*" >>"$VMLAB_RUN/journal"
+  echo "$*" >>"$VMLAB_VARLOG/$to"
+}
 journalctl() {
   case "$*" in
     *export*) cat "$VMLAB_RUN/journal" ;;
@@ -265,10 +320,25 @@ journalctl() {
 dmesg() { echo '[0.0] boot'; cat "$VMLAB_RUN/kmsg" "$VMLAB_RUN/dmesg-more" 2>/dev/null || true; }
 docker() {
   case "$1" in
-    ps) for s in caddy api admin worker hub postgres caddy-init migrate migrate-analytics web-panel web-admin clickhouse valkey-api valkey-admin; do
-      echo "id-$s $s"
-    done ;;
+    ps)
+      case "$*" in
+        *service=postgres*) echo id-postgres ;;
+        *service=clickhouse*) echo id-clickhouse ;;
+        *) for s in caddy api admin worker hub postgres caddy-init migrate migrate-analytics web-panel web-admin clickhouse valkey-api valkey-admin; do
+          echo "id-$s $s"
+        done ;;
+      esac ;;
     logs) echo started; [ "$2" != id-api ] || cat "$VMLAB_RUN/api-log" 2>/dev/null || true ;;
+    exec)
+      case "$*" in
+        *pg_dumpall*) cat "$VMLAB_RUN/pg-dump" ;;
+        *client.sh*migrator*)
+          case $(cat) in
+            *system.tables*) printf 'ctrlz.counts_5m\nctrlz.dns_raw\n' ;;
+            *vmlabrow*) echo vmlabrow ;;
+            *) echo 'one row' ;;
+          esac ;;
+      esac ;;
   esac
 }
 kill() { : >"$VMLAB_RUN/killed"; }
@@ -289,6 +359,11 @@ STUBS
 pem() { printf -- '-----BEGIN %s-----\n%s\n-----END %s-----\n' "$1" "$2" "$1"; }
 # The secret files of a machine: of the panel 17 passwords, a key file of the ring, a PEM key and a raw key, the catalog
 # key's copy for the backup, and public values beside them; of a node its key, its certificate and the root.
+# The bytes of two private keys, an Ed25519 seed and a P-256 scalar, and their PEM files. They are put together here, so
+# that the repository holds no private key.
+ED_SEED=$(printf '41%.0s' {1..32})
+P256_SCALAR=$(printf '42%.0s' {1..32})
+der_pem() { pem "$1" "$(printf '%b' "$(sed 's/../\\x&/g' <<<"$2")" | base64 -w64)"; }
 secret_files() { # ROLE ROOT
   local s="$2/srv/ctrlz/secrets" i
   if [ "$1" != panel ]; then
@@ -302,6 +377,8 @@ secret_files() { # ROLE ROOT
   local nts="$2/etc/chrony/ctrlz-nts" caddy="$2/var/lib/docker/volumes/ctrlz_caddy_data/_data/caddy/pki/authorities/local"
   mkdir -p "$nts" "$caddy"
   pem 'PRIVATE KEY' MIGHAgEAMBMGByqGSM49privateKeyBodyOfTheNts >"$nts/nts.key"
+  der_pem 'PRIVATE KEY' "302e020100300506032b657004220420$ED_SEED" >"$2/etc/ctrlz/trust/ed.key"
+  der_pem 'EC PRIVATE KEY' "30310201010420${P256_SCALAR}a00a06082a8648ce3d030107" >"$2/etc/ctrlz/trust/p256.key"
   pem CERTIFICATE MIIBpublicCertificateBodyOfTheNtsLeaf0 >"$nts/nts.crt"
   pem 'EC PRIVATE KEY' MHcCAQEEIprivateKeyBodyOfTheCaddyRoot00 >"$caddy/root.key"
   pem CERTIFICATE MIIBpublicCertificateBodyOfCaddyRoot00 >"$caddy/root.crt"
@@ -316,12 +393,51 @@ secret_files() { # ROLE ROOT
 }
 
 # The stubbed systemctl reads 100 before the kill and, after one more reading of 100, 200.
+# run_on ROLE: SCRIPT on the stubbed machine.
+run_on() {
+  local d="$WORK/m-$1"
+  { cat "$WORK/remote.sh"; printf '%s\n' "$2"; } | VMLAB_XRAY_STATE="$d/run/xray-state.json" VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" VMLAB_PLANT="$d/run" VMLAB_ROOTS="$d/run" VMLAB_DUMPDIRS="$d/run/coredump" bash
+}
+
 remote() { # ROLE, the script on stdin
-  local d="$WORK/m-$1" s1
+  local d="$WORK/m-$1" s1 script
+  script=$(cat)
   mkdir -p "$d/run" "$d/log"
-  secret_files "$1" "$d/fs"
   [ -e "$d/run/journal" ] || echo 'MESSAGE=boot' >"$d/run/journal"
-  echo 'service started' >"$d/log/syslog"
+  [ -e "$d/log/syslog" ] || echo 'service started' >"$d/log/syslog"
+  # The manager runs slot b while slot a drains: both units are up.
+  printf '{"slot":"b","version":"v26.11.9","drain":{"slot":"a"}}' >"$d/run/xray-state.json"
+  # Only the search finds anything planted: what it reads is written when it comes.
+  case $script in
+    *vmlab-search*) ;;
+    *) run_on "$1" "$script"; return ;;
+  esac
+  secret_files "$1" "$d/fs"
+  # What a machine keeps at rest: a rule's name and an Endpoint's server name are there by design and count for nothing.
+  if [ "$1" = panel ]; then
+    mkdir -p "$d/fs/var/lib/docker/volumes/ctrlz_valkey_api_data/_data/appendonlydir" "$d/fs/var/lib/docker/volumes/ctrlz_valkey_admin_data/_data"
+    echo 'HSET ctrlz:rl:api:login:abc t 1' >"$d/fs/var/lib/docker/volumes/ctrlz_valkey_api_data/_data/appendonlydir/incr.aof"
+    echo 'ZADD ctrlz:rl:admin:index 1 x' >"$d/fs/var/lib/docker/volumes/ctrlz_valkey_admin_data/_data/base.rdb"
+    { echo "rule $(state_get sec_b).vmlab-faults.com"
+      echo "endpoint $(state_get fault_host_1) $(state_get fault_host_2)"
+      echo 'leak password-of-customer-2'
+      # As pg_dumpall shows a bytea: a secret inside a longer value, the bytes of the admin's TOTP seed, a password of the
+      # stack and a source address as its four bytes. The same digits outside a bytea are no address.
+      echo '1\\x0a16'"$(printf '%s' password-of-customer-1 | sec_hex)"'12'
+      echo '2\\x9ba6f91083716672006c43'
+      echo '3\\x'"$(printf '%s' stackPasswordNumber07AAAAAAAAAAAAAAAAAAAAAAAAAAA | sec_hex)"
+      echo '4\\x22'"$(sec_packed "$(state_get sec_src1)")"
+      echo "5 $(sec_packed "$(state_get sec_src2)")-0000-7000-8000-000000000000"
+      # Kept decoded, as no log would ever show them: a token, a key line of the ring and the two private keys.
+      echo '6\\x'"$(printf '%s' 'session-token-bytes-of-the-test!' | sec_hex)"
+      echo '7\\x'"$(printf '%s=' ringKeyOfTheUserTotpDomain0123456789abcdef | base64 -d | sec_hex)"
+      echo "8\\\\x$ED_SEED"
+      echo "9\\\\x$P256_SCALAR"; } >"$d/run/pg-dump"
+  else
+    mkdir -p "$d/fs/var/lib/ctrlz/config"
+    echo "rule $(state_get sec_b).vmlab-faults.com of $(state_get fault_host_1)" >"$d/fs/var/lib/ctrlz/config/current"
+    [ "$1" != node2 ] || echo "cached $(state_get sec_a).vmlab-faults.com" >"$d/fs/var/lib/ctrlz/config/leak"
+  fi
   if [ "$1" = node2 ]; then
     s1=$(state_get sec_src1)
     echo "MESSAGE=query from $s1 for $(state_get sec_b).vmlab-faults.com" >>"$d/run/journal"
@@ -347,9 +463,7 @@ remote() { # ROLE, the script on stdin
         MIIBpublicCertificateBodyOfTheNtsLeaf0 MIIBpublicCertificateBodyOfCaddyRoot00 \
         'level=info domain=user_totp format=ctrlz-catalog-key1' >"$d/run/dmesg-more" ;;
   esac
-  # The manager runs slot b while slot a drains: both units are up.
-  printf '{"slot":"b","version":"v26.11.9","drain":{"slot":"a"}}' >"$d/run/xray-state.json"
-  { cat "$WORK/remote.sh"; cat; } | VMLAB_XRAY_STATE="$d/run/xray-state.json" VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" VMLAB_PLANT="$d/run" VMLAB_ROOTS="$d/run" VMLAB_DUMPDIRS="$d/run/coredump" bash
+  run_on "$1" "$script"
 }
 
 vm() {
@@ -376,6 +490,7 @@ vm() {
       done <<<"$rows"
       case $plan in *'"cookie":""'*) ;; *) printf '#cookie\tffeeddccbbaa99887766554433221100\n#cookie\t00112233445566778899aabbccddeeff\n' ;; esac
       ;;
+    *'%{http_code}'*) echo 200 ;;
     *'faulttool reach'*)
       local ask
       ask=$(cat)
@@ -416,7 +531,8 @@ run_step search soft step_sec_search
 // a log of a panel container. No file of the log
 // directory holds a canary. Catches: a fact the script names otherwise than the judge, a row of the clients read by the
 // wrong column, a search that skips compressed logs or matches nothing, a search for the first server half of the cookie only, one
-// that leaves out the session cookies or the machine's own secret files, one that takes a public key or a certificate for a
+// that leaves out the session cookies or the machine's own secret files, a dump searched for the text of a
+// token or a key and not for the bytes it stands for, one that takes a public key or a certificate for a
 // secret, and a canary written into the evidence.
 func TestSecrecyStepsWriteWhatTheTableReads(t *testing.T) {
 	_, work, outDir := runBash(t, secrecyStubs)
@@ -431,7 +547,8 @@ func TestSecrecyStepsWriteWhatTheTableReads(t *testing.T) {
 	}
 	got := judgeSecrecyFacts(read(outDir, fileFacts))
 	planted := []string{"node2-journal-names ", "node2-journal-addrs ", "node2-files-names ", "panel-containers-secrets ",
-		"node1-files-cookie ", "panel-files-secrets ", "panel-journal-secrets ", "panel-kernel-secrets ", "node1-journal-secrets "}
+		"node1-files-cookie ", "panel-files-secrets ", "panel-journal-secrets ", "panel-kernel-secrets ", "node1-journal-secrets ",
+		"node2-state-names ", "panel-postgres-secrets ", "panel-postgres-addrs "}
 	for _, line := range got {
 		found := false
 		for i, p := range planted {
@@ -454,7 +571,10 @@ func TestSecrecyStepsWriteWhatTheTableReads(t *testing.T) {
 	facts, _ := parseFacts(read(outDir, fileFacts))
 	// Its container log holds the claim token, the NTS key and Caddy's: without the NTS directory or Caddy's volume in the
 	// search the count is lower.
-	for name, want := range map[string]string{"panel-kernel-secrets": "1", "panel-journal-secrets": "2", "panel-containers-secrets": "3"} {
+	// The eight secrets of the dump, one as text, three as the bytea of their text and four as the bytea of what they stand
+	// for, and its one address in a bytea.
+	for name, want := range map[string]string{"panel-kernel-secrets": "1", "panel-journal-secrets": "2", "panel-containers-secrets": "3",
+		"panel-postgres-secrets": "8", "panel-postgres-addrs": "1"} {
 		if rs := facts[evidenceKey{"search", 1}][name]; len(rs) != 1 || rs[0].Value != want {
 			t.Errorf("%s was read as %v, want %s", name, rs, want)
 		}
@@ -547,8 +667,9 @@ step_sec_peernode
 }
 
 // TestSecrecySearchSaysWhatItCouldNotRead: a source that cannot be read whole is `unread`, a log file that cannot be read
-// is counted, and no count over a cut copy reads as clean. Catches: the errors of a copy thrown away, so that a full disk or
-// a failing command leaves a search of half a log that reads 0.
+// is counted, and no count over a cut copy reads as clean. A file of a live tree that is gone by the time it is read is not
+// one of them. Catches: the errors of a copy thrown away, so that a full disk or a failing command leaves a search of half a
+// log that reads 0; and a spool file that its service deleted taken for one that cannot be read.
 func TestSecrecySearchSaysWhatItCouldNotRead(t *testing.T) {
 	out, _, _ := runBash(t, `set -Eeuo pipefail
 SCENARIO=secrecy
@@ -566,20 +687,56 @@ sleep() { :; }
 logger() { :; }
 journalctl() { case "$*" in *export*) echo MESSAGE=half; return 1 ;; esac; }
 dmesg() { echo '[0.0] half'; return 1; }
-cat() { case "$*" in *broken.log) return 1 ;; esac; command cat "$@"; }
+cat() { case "$*" in *broken.log | *broken.state) return 1 ;; *vanishes.state) command rm -f "$1"; return 1 ;; esac; command cat "$@"; }
 docker() {
   case "$1" in
-    ps) printf 'id-api api\nid-hub hub\n' ;;
+    ps) case "$*" in *service=postgres*) echo pg ;; *service=clickhouse*) echo ch ;; *) printf 'id-api api\nid-hub hub\n' ;; esac ;;
     logs) echo started; [ "$2" != id-hub ] ;;
+    exec)
+      case "$*" in
+        *pg_dumpall*) echo 'half a dump'; return 1 ;;
+        *) case $(command cat) in *system.tables*) echo ctrlz.dns_raw ;; *) return 1 ;; esac ;;
+      esac ;;
   esac
 }
 STUBS
-sec_search_script ctl name addr cookie secret /keys "" |
-  { command cat "$d/stubs"; command cat; } |
-  VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" bash
+run() { # ROLE HELD
+  sec_search_script ctl name addr cookie secret /keys "" "$1" rest restsecret early "$2" 0a000001 |
+    { command cat "$d/stubs"; command cat; } |
+    VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" bash
+}
+run panel held
+# A node whose state has a file that goes away as it is read.
+mkdir -p "$d/fs/var/lib/ctrlz"
+echo stays >"$d/fs/var/lib/ctrlz/current.state"
+echo gone >"$d/fs/var/lib/ctrlz/vanishes.state"
+echo ==vanished==
+run node ""
+[ ! -e "$d/fs/var/lib/ctrlz/vanishes.state" ] || echo 'the file was not read'
+# And one with a file that cannot be read.
+echo gone >"$d/fs/var/lib/ctrlz/broken.state"
+echo ==node==
+run node ""
 `)
+	panel, node, found := strings.Cut(out, "==node==")
+	panel, vanished, found2 := strings.Cut(panel, "==vanished==")
+	if !found || !found2 {
+		t.Fatalf("the three searches did not run:\n%s", out)
+	}
+	if !slices.ContainsFunc(tsvRows(vanished), func(r []string) bool { return r[0] == "state" && len(r) == 8 && r[1] != "unread" }) ||
+		strings.Contains(vanished, "the file was not read") {
+		t.Errorf("a state with a file that went away was not read:\n%s", vanished)
+	}
+	for _, r := range tsvRows(node) {
+		if r[0] == "state" && strings.Join(r[1:], " ") != "unread unread unread unread unread unread unread" {
+			t.Errorf("a state that cannot be read whole was read as %q", r[1:])
+		}
+	}
+	if !strings.Contains(node, "state\t") {
+		t.Errorf("the node's state was not searched:\n%s", node)
+	}
 	rows := map[string]string{}
-	for _, r := range tsvRows(out) {
+	for _, r := range tsvRows(panel) {
 		if len(r) > 1 {
 			if r[0] == "service" {
 				rows["service "+r[1]] = strings.Join(r[2:], " ")
@@ -588,16 +745,18 @@ sec_search_script ctl name addr cookie secret /keys "" |
 			rows[r[0]] = strings.Join(r[1:], " ")
 		}
 	}
-	const gone = "unread unread unread unread unread unread"
+	const gone = "unread unread unread unread unread unread unread"
 	for name, want := range map[string]string{
 		"journal": gone, "kernel": gone, "containers": gone, "service api": "1", "service hub": "unread", "filesfailed": "1", "secretfiles": "1",
+		// A dump cut short, a table that could not be selected and volumes that are not there.
+		"postgres": gone, "clickhouse": gone, "valkey": gone,
 	} {
 		if rows[name] != want {
 			t.Errorf("%s was read as %q, want %q:\n%s", name, rows[name], want, out)
 		}
 	}
 	// The other files of /var/log were still searched.
-	if f := strings.Fields(rows["files"]); len(f) != 6 || f[0] == "unread" || f[5] != "1" {
+	if f := strings.Fields(rows["files"]); len(f) != 7 || f[0] == "unread" || f[5] != "1" || f[6] != "0" {
 		t.Errorf("the files were read as %q:\n%s", rows["files"], out)
 	}
 }
@@ -743,5 +902,187 @@ func TestSecrecySearchCoversTheStack(t *testing.T) {
 	slices.Sort(want)
 	if got := slices.Sorted(maps.Keys(secServices())); len(want) == 0 || !slices.Equal(got, want) {
 		t.Errorf("the judge reads the logs of %v, and the stack is %v", got, want)
+	}
+}
+
+// TestSecrecyAlertsStepSaysThatNoneOpened: no alert of a source opening is what the step is there to find, so it writes `none`
+// and ends. Catches: a match that finds nothing left to fail the pipeline, which ended the step with neither fact written.
+func TestSecrecyAlertsStepSaysThatNoneOpened(t *testing.T) {
+	_, work, outDir := runBash(t, `set -Eeuo pipefail
+SCENARIO=secrecy
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+. "$LABDIR/steps.sh"
+. "$LABDIR/steps-secrecy.sh"
+CLOCK=1800000000
+now() { echo "$CLOCK"; }
+sleep() { CLOCK=$((CLOCK + $1)); }
+admin_relogin() { :; }
+sec_sms() { :; }
+sec_mirror() { echo 1; }
+sec_update_row() { case $2 in .failures) echo 3 ;; *) echo acme_unreachable ;; esac; }
+api_ok() { :; }
+sec_psql() { :; }
+sec_open_alerts() { echo backup_no_recipient; }
+sec_fact() { case $2 in new-*) echo "$2=$3" >>"$WORK/calls" ;; esac; }
+run_step alerts soft step_sec_alerts
+`)
+	if got := readCalls(work); !slices.Equal(got, []string{"new-source-alerts=none", "new-other-alerts=none"}) {
+		t.Errorf("the step wrote %q:\n%s", got, mustRead(t, filepath.Join(outDir, "steps", "alerts.log")))
+	}
+}
+
+// TestSecrecyClickHouseControlNeedsARow: a reader that no row policy names reads no row of ctrlz and gets no error, so what
+// shows that the search reads this database is a word that only a row of it gives. Catches: the heading the script prints for
+// each table taken as the control, and a row of ctrlz_meta, which no row policy covers, taken for one of the product's tables.
+func TestSecrecyClickHouseControlNeedsARow(t *testing.T) {
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+SCENARIO=secrecy
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+. "$LABDIR/steps.sh"
+. "$LABDIR/steps-secrecy.sh"
+d=$WORK/m
+mkdir -p "$d/run" "$d/log" "$d/fs"
+cat >"$d/stubs" <<'STUBS'
+sleep() { :; }
+logger() { :; }
+journalctl() { :; }
+dmesg() { :; }
+docker() {
+  case "$1" in
+    ps) echo id ;;
+    exec)
+      case "$*" in
+        *client.sh*)
+          q=$(cat)
+          case $q in
+            *system.tables*) printf 'ctrlz.dns_raw\nctrlz_meta.schema_version\n' ;;
+            *ctrlz_meta*) case $q in *vmlabrow*) echo vmlabrow ;; *) echo 'a version' ;; esac ;;
+            *) [ -z "$ROWS" ] || case $q in *vmlabrow*) echo vmlabrow ;; *) echo 'a row' ;; esac ;;
+          esac ;;
+      esac ;;
+  esac
+}
+STUBS
+for rows in "" yes; do
+  echo "rows=$rows"
+  sec_search_script ctl name addr cookie secret "" "" panel rest restsecret early held 0a000001 |
+    { echo "ROWS=$rows"; cat "$d/stubs"; cat; } |
+    VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" bash
+done
+`)
+	hidden, read, found := strings.Cut(out, "rows=yes")
+	if !found {
+		t.Fatalf("the two searches did not run:\n%s", out)
+	}
+	control := func(text string) string {
+		for _, r := range tsvRows(text) {
+			if r[0] == "clickhouse" && len(r) == 8 {
+				return r[6]
+			}
+		}
+		return "no row"
+	}
+	if got := control(hidden); got != "0" {
+		t.Errorf("with no row of ctrlz readable the control reads %q, want 0:\n%s", got, hidden)
+	}
+	if got := control(read); got != "1" {
+		t.Errorf("with a row readable the control reads %q, want 1:\n%s", got, read)
+	}
+}
+
+// TestSecrecyEarlyWordIsLostWithALog: the word logged before the first canary is in the logs that rotate, so a log that
+// was rotated away or deleted since takes it along. The kernel's line is copied into syslog and kern.log, as rsyslog does.
+// Catches: the word written to a file of the lab's own, which no rotation touches; the files count taken over any line of
+// the word, which the copy of the kernel's line satisfies; and one log of the two standing for both.
+func TestSecrecyEarlyWordIsLostWithALog(t *testing.T) {
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+SCENARIO=secrecy
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+. "$LABDIR/steps.sh"
+. "$LABDIR/steps-secrecy.sh"
+d=$WORK/m
+mkdir -p "$d/run" "$d/log" "$d/fs/var/lib/ctrlz"
+: >"$d/run/journal"
+echo state >"$d/fs/var/lib/ctrlz/current"
+cat >"$d/stubs" <<'STUBS'
+sleep() { :; }
+docker() { :; }
+logger() {
+  local to=syslog
+  [ "$1" != -p ] || { [[ $2 != auth.* ]] || to=auth.log; shift 2; }
+  shift 2
+  echo "MESSAGE=$*" >>"$VMLAB_RUN/journal"
+  echo "$*" >>"$VMLAB_VARLOG/$to"
+}
+journalctl() { case "$*" in *export*) cat "$VMLAB_RUN/journal" ;; esac; }
+dmesg() { cat "$VMLAB_RUN/kmsg"; }
+STUBS
+on() { { cat "$d/stubs"; cat; } | VMLAB_FSROOT="$d/fs" VMLAB_TMP="$d/run" VMLAB_KMSG="$d/run/kmsg" VMLAB_RUN="$d/run" VMLAB_VARLOG="$d/log" bash; }
+vm() { on; }
+SC_NODES=""
+sec_early
+search() {
+  echo "==$1"
+  sec_search_script ctl name addr cookie secret "" "" node rest restsecret "$(state_get sec_early_panel)" "" 0a000001 | on
+}
+cat "$d/run/kmsg" >>"$d/log/syslog"
+cp "$d/run/kmsg" "$d/log/kern.log"
+cp "$d/log/syslog" "$d/syslog"
+cp "$d/log/auth.log" "$d/auth.log"
+search whole
+rm "$d/log/syslog"
+gzip -c "$d/syslog" >"$d/log/syslog.2.gz"
+search rotated
+rm "$d/log/syslog.2.gz"
+search no-syslog
+cp "$d/syslog" "$d/log/syslog"
+rm "$d/log/auth.log"
+search no-auth
+`)
+	early := map[string]string{}
+	at := ""
+	for _, r := range tsvRows(out) {
+		if name, ok := strings.CutPrefix(r[0], "=="); ok {
+			at = name
+		} else if len(r) == 8 {
+			early[at+" "+r[0]] = r[7]
+		}
+	}
+	for _, c := range []struct {
+		at   string
+		lost bool
+	}{{"whole", false}, {"rotated", false}, {"no-syslog", true}, {"no-auth", true}} {
+		got := early[c.at+" files"]
+		if got == "" || got == "unread" || (got == "0") != c.lost {
+			t.Errorf("%s: the files read the early word %q times, lost %v:\n%s", c.at, got, c.lost, out)
+		}
+	}
+	for _, s := range []string{"whole journal", "whole kernel"} {
+		if got := early[s]; got == "" || got == "0" {
+			t.Errorf("%s: the early word was read %q times:\n%s", s, got, out)
+		}
+	}
+}
+
+// Catches: a packed form that is not the bytes of the address, which would find nothing and read as secrecy.
+func TestSecrecyPackedAddressesAreTheirBytes(t *testing.T) {
+	addrs := []string{"11.77.0.40", "11.76.0.143", "2001:db8:1::c0ab", "fd77:a:b:c:d:e:f:1", "::1", "fd00::"}
+	out, _, _ := runBash(t, `set -Eeuo pipefail
+SCENARIO=secrecy
+. "$LABDIR/lib.sh"
+. "$LABDIR/infra.sh"
+. "$LABDIR/steps.sh"
+. "$LABDIR/steps-secrecy.sh"
+for a in `+strings.Join(addrs, " ")+`; do sec_packed "$a"; done
+`)
+	var want []string
+	for _, a := range addrs {
+		want = append(want, hex.EncodeToString(netip.MustParseAddr(a).AsSlice()))
+	}
+	if got := strings.Fields(out); !slices.Equal(got, want) {
+		t.Errorf("the packed addresses are %q, want %q", got, want)
 	}
 }

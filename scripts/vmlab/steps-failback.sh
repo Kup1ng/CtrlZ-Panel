@@ -72,6 +72,9 @@ step_fb_replace() {
   sleep 10
   fault_node_off node3
   fault_wait_zone node1 node2 90
+  # The zone has moved, but a client keeps the dead node3's address for the rest of the TTL (30 s) and one query timeout more.
+  # The case judges every new client from the pair change on, so the change waits until all of them have moved.
+  sleep 45
   fault_hold node2
   ev_mark $c 1 ready
   sleep 10
@@ -88,7 +91,7 @@ step_fb_replace() {
 }
 
 step_fb_flapping() {
-  local w f i c=flapping
+  local w f i out c=flapping
   # node1 was failed back when `replace` made it the primary; within an hour of that its first outage here would be flapping.
   fault_home
   fault_flap_wait node1
@@ -127,10 +130,14 @@ step_fb_flapping() {
     sleep 10
   done
   sleep 540
-  # Up 600 s and down 30 s again: no second withdrawal, S starts again.
+  # Up 600 s and down 30 s again: no second withdrawal, S starts again. A second withdrawal would come while the dns is down,
+  # so this outage is read from its start: it runs beside the readings, three of which take about as long as it does.
   w=$(fault_alerts failover_withdrawal node1)
   ev_mark $c 1 down3
-  fb_dns_down 30
+  fb_dns_down 30 &
+  out=$!
+  fb_alert_watch $c second_withdrawal "$w" failover_withdrawal 3
+  wait "$out"
   ev_mark $c 1 up3
   fb_alert_watch $c second_withdrawal "$w" failover_withdrawal 12
   ev_mark $c 1 watched

@@ -117,14 +117,13 @@ ev_fact() { # CASE RUN FACT VALUE
   mkdir -p "$OUT/fault"
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$v" "$(date +%s.%N)" >>"$OUT/fault/facts.tsv"
 }
-# ev_offset CASE RUN ROLE: how far a machine's clock is from the host's (machine less host), in seconds, as the fact
-# offset_ROLE. The times of a series are stamped on the machine that asked, and a mark may be stamped by a node, so the judge
-# needs the offset. The connection is opened first and only the question is timed: the handshake of ssh is most of a second and
-# would be read as a skew. It is timed five times and the shortest round trip is kept: the machine read its clock somewhere
+# clock_measure ROLE: how far a machine's clock is from the host's (machine less host), in seconds, in CLOCK_OFF, or nothing
+# when it could not be told. The connection is opened first and only the question is timed: the handshake of ssh is most of a
+# second and would be read as a skew. It is timed five times and the shortest round trip is kept: the machine read its clock somewhere
 # inside it, so half of it is the most the midpoint can be wrong. Over one second says too little, and is unread.
-ev_offset() {
+clock_measure() {
   local line pid from to a b r i n=0 best="" v=""
-  coproc EV_PEER { vm "$3" 'echo go; for i in 1 2 3 4 5; do read -r _ || exit 0; date +%s.%N; done'; } 2>/dev/null
+  coproc EV_PEER { vm "$1" 'echo go; for i in 1 2 3 4 5; do read -r _ || exit 0; date +%s.%N; done'; } 2>/dev/null
   # bash unsets these when the coprocess ends, so a machine that refuses at once must not end the step here.
   pid=${EV_PEER_PID:-} from=${EV_PEER[0]:-} to=${EV_PEER[1]:-}
   if [ -n "$from" ] && read -r -t 20 line <&"$from" 2>/dev/null && [ "$line" = go ]; then
@@ -147,7 +146,32 @@ ev_offset() {
     [ "$n" = 5 ] || kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
-  ev_fact "$1" "$2" "offset_$3" "$v"
+  CLOCK_OFF=$v
+}
+# ev_offset CASE RUN ROLE: that offset as the fact offset_ROLE. The times of a series are stamped on the machine that asked, and
+# a mark may be stamped by a node, so the judge needs it.
+ev_offset() {
+  clock_measure "$3"
+  ev_fact "$1" "$2" "offset_$3" "$CLOCK_OFF"
+}
+# clock_sync ROLE: the machine's clock is set to the host's. A machine of the lab takes its time at boot from the emulated CMOS
+# clock, which counts whole seconds, and one that runs no node has no time source in the lab's network, so it kept an offset of
+# up to a second for the whole run, above what the judge accepts between two clocks. The machine steps its own clock by the
+# offset, so the time the command travels adds no error.
+clock_sync() {
+  local i
+  for ((i = 0; i < 3; i++)); do
+    clock_measure "$1"
+    [ -z "$CLOCK_OFF" ] || break
+    sleep 5
+  done
+  [ -n "$CLOCK_OFF" ] || { log "the clock of $1 could not be compared with the host's"; return 1; }
+  vms "$1" "$CLOCK_OFF" <<'EOF'
+set -e
+timedatectl set-ntp false
+date -s "@$(date +%s.%N | awk -v off="$1" '{ printf "%.6f", $1 - off }')" >/dev/null
+EOF
+  log "the clock of $1 was $CLOCK_OFF s from the host's and was set to it"
 }
 
 # ---- ssh -------------------------------------------------------------------------------------------------------------

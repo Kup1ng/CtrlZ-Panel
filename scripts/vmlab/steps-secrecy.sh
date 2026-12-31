@@ -18,6 +18,10 @@ SEC_DEAD_ZONE="dead.$FAULT_SUFFIX" # a zone whose every name server refuses, for
 SEC_DEAD_BASE=11.78.1.1
 SEC_DEAD_COUNT=40           # more than Unbound's max-sent-count of 32
 SEC_NET2=11.76.0             # a second public-class /24 of the client machine, for the burst
+# The sources of the burst besides the second canary source: free queries, so no log may hold them (D55).
+SEC_BURST1=11.77.0.40
+SEC_BURST2=$SEC_NET2.42
+SEC_BURST3=$SEC_NET2.43
 SEC_BOGUS_ZONE=lab-bogus.com # the lab's trust anchor is for this name and no key answers it
 SEC_OTHER=vmlab-other.com   # a name the authority does not have, the control of the DNSSEC failure
 SEC_SMS_PHONE=09120000079
@@ -28,7 +32,7 @@ sec_fact() { ev_fact "$1" 1 "$2" "${3-}"; } # CASE FACT VALUE
 # sec_label K: a new canary label. It is unique and random, so a search for the label finds every form a name takes: a DNS
 # wire name carries each label as it is, only with its length in front.
 sec_label() { printf 'vc%s%s' "$1" "$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
-sec_hex() { od -An -tx1 | tr -d ' \n'; }
+sec_hex() { od -An -v -tx1 | tr -d ' \n'; } # -v: od otherwise writes `*` for a repeated line
 
 sec_stream() { # CLIENT QUESTION PROTO SERVER NAME TYPE SNI PATH SOURCE
   printf '{"client":"%s","question":"%s","proto":"%s","server":"%s","name":"%s","type":"%s","sni":"%s","path":"%s","source":"%s"}' "$@"
@@ -54,8 +58,28 @@ sec_reach() {
 }
 
 # ---- the tenant, the canaries and the exit ---------------------------------------------------------------------------------
+# sec_early: a word of its own in the journal, the files of /var/log and the kernel's log of each machine of the product,
+# before anything of the run could be a canary. The search looks for it: without it a log that was rotated since would read
+# as clean. No file of the lab's own holds it, because nothing rotates one: the files count is over the copies rsyslog makes,
+# `u` of a `user` line in syslog and `a` of an `auth` line in auth.log. The kernel's line has a suffix of its own, because
+# rsyslog copies it into syslog too and it would stand in for the `user` line after that one was lost.
+# The word goes over standard input, or the line sudo writes about the command would hold it by itself.
+sec_early() {
+  local r w
+  for r in panel $SC_NODES; do
+    w="vmlabearly$(head -c 8 /dev/urandom | sec_hex)"
+    state_set "sec_early_$r" "$w"
+    vm "$r" 'sudo -n bash -s' <<EOF
+logger -p user.info -t vmlab-control '${w}u'
+logger -p auth.info -t vmlab-control '${w}a'
+echo '${w}k' >>"\${VMLAB_KMSG:-/dev/kmsg}"
+EOF
+  done
+}
+
 step_sec_tenant() {
   local k ep o
+  sec_early
   fault_tenant
   for k in a b f r s u d; do
     local l; l=$(sec_label "$k")
@@ -68,7 +92,7 @@ step_sec_tenant() {
   state_set sec_src1 "11.77.0.$s1"
   state_set sec_src2 "11.77.0.$s2"
   state_set sec_src3 "11.77.0.$s3"
-  vms client "11.77.0.$s1" "11.77.0.$s2" "11.77.0.$s3" "$SEC_EXIT" "$SEC_NET2.42" "$SEC_NET2.43" <<'EOF'
+  vms client "11.77.0.$s1" "11.77.0.$s2" "11.77.0.$s3" "$SEC_EXIT" "$SEC_BURST2" "$SEC_BURST3" <<'EOF'
 set -e
 for a in "$@"; do ip addr replace "$a/32" dev eth0; done
 EOF
@@ -276,8 +300,22 @@ sec_canaries() {
   sec_fact "$c" server-cookies "$n"
 }
 
+# sec_v6_page: one request for the panel's page from an IPv6 address of the client that nothing else uses, so that an IPv6
+# source is among the patterns. The nodes of the lab's IPv4 pair listen on no IPv6 address, so the panel is what it can reach.
+sec_v6_page() {
+  local a code
+  a="${IP6[client]%::*}::c$(printf '%03x' $((RANDOM % 4096)))"
+  state_set sec_src6 "$a"
+  vms client "$a" <<'EOF'
+ip -6 addr replace "$1/64" dev eth0 nodad preferred_lft 0
+EOF
+  code=$(vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --interface '$a' --resolve '$PANEL_HOST:443:[${IP6[panel]}]' https://$PANEL_HOST/") || code=000
+  sec_fact canary v6-page "$code"
+}
+
 step_sec_canary() {
   local cookie
+  sec_v6_page
   cookie=$(head -c 8 /dev/urandom | sec_hex)
   secret_add "$cookie"
   state_set sec_cookie "$cookie"
@@ -298,8 +336,8 @@ step_sec_limits() {
   for n in $SC_NODES; do
     vm "$n" "sudo ip route replace $SEC_NET2.0/24 via ${IP4[client]}"
   done
-  printf '{"server":"%s","sources":["%s","11.77.0.40","%s.42","%s.43"],"prefix":"%s","suffix":"%s","rate":90,"seconds":20}' \
-    "${FREE_IP[node1]}" "$s2" "$SEC_NET2" "$SEC_NET2" "$(state_get sec_u)" "$FAULT_SUFFIX" |
+  printf '{"server":"%s","sources":["%s","%s","%s","%s"],"prefix":"%s","suffix":"%s","rate":90,"seconds":20}' \
+    "${FREE_IP[node1]}" "$s2" "$SEC_BURST1" "$SEC_BURST2" "$SEC_BURST3" "$(state_get sec_u)" "$FAULT_SUFFIX" |
     vm client "cat >$RD/burst.json; cd $RD; setsid nohup ./faulttool burst <burst.json >burst.out 2>burst.log &"
   for ((i = 0; i < 8; i++)); do
     sleep 2
@@ -581,10 +619,16 @@ docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(svc)" | grep -c
 EOF
 }
 
+# sec_kinds: the kinds on standard input, one a line and sorted, as KIND=COUNT by commas.
+sec_kinds() { grep . | uniq -c | awk '{ printf "%s%s=%s", s, $2, $1; s = "," }' || true; }
+
 step_sec_alerts() {
   local before after new cls i end n start took
   admin_relogin
   before=$(sec_open_alerts)
+  # What the cut and the steps before have raised is judged too: the facts below see only what opens from here on.
+  n=$(sec_kinds <<<"$before")
+  sec_fact alerts before-alerts "${n:-none}"
   sec_sms
 
   # The update sources. Three fetches that fail in a row raise update_failed (p6-ops 6.6).
@@ -626,7 +670,8 @@ step_sec_alerts() {
 
   after=$(sec_open_alerts)
   new=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | grep . || true)
-  n=$(grep -E '^(update_|cert_|acme_|sms_|caa_)' <<<"$new" | uniq -c | awk '{ printf "%s%s=%s", s, $2, $1; s = "," }' || true)
+  # No new source alert is a result and not a failed step: it is the failure of the product this step is there to report.
+  n=$({ grep -E '^(update_|cert_|acme_|sms_|caa_)' <<<"$new" || true; } | sec_kinds)
   sec_fact alerts new-source-alerts "${n:-none}"
   n=$(grep . <<<"$new" | grep -vE '^(update_|cert_|acme_|sms_|caa_)' | sort -u | tr '\n' ',' || true)
   sec_fact alerts new-other-alerts "${n:-none}"
@@ -702,14 +747,32 @@ step_sec_segv() {
 }
 
 # ---- the search (T-392) ------------------------------------------------------------------------------------------------------
-# sec_search_script CONTROL NAMES ADDRS COOKIES SECRETS KEYDIRS VALUEDIRS runs on a machine as root, read from standard
-# input: a pattern on a command line would be written by sudo into the very journal that is searched. KEYDIRS and VALUEDIRS
-# (directories or files) hold the machine's own secrets. It prints counts, never a line or a value: one row for each source, `unread` in every
-# column when the source could not be read whole; one "keydir DIR N" row for each of KEYDIRS, the files of it that gave a
+# sec_unb64hex WORD: the hex of the bytes a word of base64 stands for, in either alphabet, with or without padding. Nothing
+# for a word that is none, or that stands for fewer than 16 bytes: a shorter run of hex is in a dump by chance. Most secrets
+# of the product are random bytes written so, and one kept decoded in a bytea column shows as this and as nothing else.
+sec_unb64hex() {
+  local h v=${1%%=*}
+  { [[ $v =~ ^[A-Za-z0-9+/_-]{22,}$ ]] && (( ${#v} % 4 != 1 )); } || return 0
+  v=$(tr '_-' '/+' <<<"$v")
+  while (( ${#v} % 4 )); do v+='='; done
+  h=$(printf '%s' "$v" | base64 -d 2>/dev/null | sec_hex) || return 0
+  [ -z "$h" ] || echo "$h" # an empty line is a pattern that every line matches
+}
+
+# sec_search_script CONTROL NAMES ADDRS COOKIES SECRETS KEYDIRS VALUEDIRS ROLE RESTNAMES RESTSECRETS EARLY HELD PACKED runs on a
+# machine as root, read from standard input: a pattern on a command line would be written by sudo into the very journal that
+# is searched. KEYDIRS and VALUEDIRS (directories or files) hold the machine's own secrets. ROLE says what the machine keeps
+# at rest: `node` its /var/lib/ctrlz but for the keys (source `state`), `panel` its databases (`postgres`, `clickhouse`,
+# `valkey`). Those hold configured names and what identifies an Endpoint by design, so they are searched for RESTNAMES and
+# RESTSECRETS in place of NAMES and SECRETS; HELD is a word Postgres holds by design. EARLY was logged before the first canary.
+# PACKED are the ADDRS as the hex of their bytes, looked for in what Postgres dumps of its bytea values.
+# It prints counts, never a line or a value: one row for each source (lines, names, addrs, cookie, secrets, control and early,
+# which is `-` where EARLY was never written), `unread` in every column when the source could not be read whole; one "keydir DIR N" row for each of KEYDIRS, the files of it that gave a
 # pattern; on the panel one "service NAME LINES" row for each Compose container,
 # LINES `unread` when docker logs failed; "filesfailed N", the files of /var/log that could not be read; and "secretfiles N",
 # the secret files that gave a pattern.
 sec_search_script() {
+  declare -f sec_hex sec_unb64hex
   cat <<EOF
 set -u
 control='$1'
@@ -718,9 +781,15 @@ addrs='$3'
 cookies='$4'
 keydirs='$6'
 valuedirs='$7'
+role='$8'
+restnames='$9'
+early='${11}'
+held='${12}'
+packed='${13}'
 EOF
   # One a line in a quoted here-document, so no character of a password is read by the shell.
   printf "secret_lines() { cat <<'VMLAB_SECRETS'\n%s\nVMLAB_SECRETS\n}\n" "$5"
+  printf "rest_secret_lines() { cat <<'VMLAB_SECRETS'\n%s\nVMLAB_SECRETS\n}\n" "${10}"
   cat <<'EOF'
 # The variables of these paths are set only by the script's own tests.
 varlog=${VMLAB_VARLOG:-/var/log}
@@ -729,19 +798,34 @@ fsroot=${VMLAB_FSROOT-}
 # out in full can fill it, which would cut a copy short.
 d=$(mktemp -d "${VMLAB_RUN:-/run}/vmlab-search.XXXXXX") || exit 1
 c=$(mktemp -d "${VMLAB_TMP:-/var/tmp}/vmlab-search.XXXXXX") || exit 1
-trap 'rm -rf "$d" "$c"' EXIT
+trap 'rm -rf "$d" "$c"; rm -f "$fsroot/var/lib/ctrlz/vmlab-control"' EXIT
 tr ' ' '\n' <<<"$names" | grep . >"$d/names"
 tr ' ' '\n' <<<"$addrs" | grep . >"$d/addrs"
+tr ' ' '\n' <<<"$packed" | grep . >"$d/packed"
 tr ' ' '\n' <<<"$cookies" | grep . >"$d/cookies"
 secret_lines | grep . >"$d/secrets"
+tr ' ' '\n' <<<"$restnames" | grep . >"$d/restnames"
+rest_secret_lines | grep . >"$d/restsecrets"
 # An empty pattern file finds nothing, and nothing found reads as secrecy.
-for f in names addrs cookies secrets; do [ -s "$d/$f" ] || { echo "no pattern of the kind $f" >&2; exit 1; }; done
+for f in names addrs packed cookies secrets restnames restsecrets; do [ -s "$d/$f" ] || { echo "no pattern of the kind $f" >&2; exit 1; }; done
 
 # The stack's own secrets are files of this machine, and no log may hold one. Of a PEM file the body of a private key is
 # taken, so a certificate or a public key gives nothing. In a directory of values, a text file gives each word of 32
 # characters or more (every secret the product makes is that long; the shorter words are the headers of the key files,
 # which a log may well hold), and a raw key its bytes as hex and base64. A public half (`*_pub`, `pub_*`) is no secret.
 key_patterns() { awk '/^-----BEGIN .*PRIVATE KEY-----/ { k = 1; next } /^-----END / { k = 0 } k && length($0) >= 16' "$1"; }
+# A private key as a bytea would keep it unsealed: its DER, and the 32 bytes that are the key itself, which are the scalar
+# of a P-256 key (after its version 1) and the seed or scalar at the end of an Ed25519 or X25519 one.
+der_patterns() {
+  local body der
+  while read -r body; do
+    der=$(sec_unb64hex "$body")
+    [ -n "$der" ] || continue
+    echo "$der"
+    if [[ $der =~ 0201010420([0-9a-f]{64}) ]]; then echo "${BASH_REMATCH[1]}"; fi
+    if [[ $der =~ 06032b65(6e|70)04220420([0-9a-f]{64}) ]]; then echo "${BASH_REMATCH[2]}"; fi
+  done < <(awk '/^-----BEGIN .*PRIVATE KEY-----/ { k = 1; b = ""; next } /^-----END / { if (k) print b; k = 0 } k { sub(/\r$/, ""); b = b $0 }' "$1")
+}
 value_patterns() {
   if grep -q -e '-----BEGIN' "$1"; then
     key_patterns "$1"
@@ -758,10 +842,13 @@ value_patterns() {
 }
 secretfiles=0
 add_patterns() { # KIND FILE
-  local got
+  local got line
   got=$("${1}_patterns" "$2")
   [ -n "$got" ] || return 0
-  printf '%s\n' "$got" >>"$d/secrets"
+  printf '%s\n' "$got" | tee -a "$d/secrets" >>"$d/restsecrets"
+  # And as a bytea column would show them: the text, and the bytes it stands for.
+  while read -r line; do printf '%s' "$line" | sec_hex; echo; sec_unb64hex "$line"; done <<<"$got" >>"$d/restsecrets"
+  der_patterns "$2" >>"$d/restsecrets"
   secretfiles=$((secretfiles + 1))
 }
 # One row for each directory: the count of all files says nothing about which directory was empty, moved or gone.
@@ -780,7 +867,8 @@ done
 
 logger -t vmlab-control "$control"
 echo "$control" >>"$varlog/vmlab-control.log"
-echo "$control" >"${VMLAB_KMSG:-/dev/kmsg}"
+echo "$control" >>"${VMLAB_KMSG:-/dev/kmsg}"
+if [ "$role" = node ]; then echo "$control" >"$fsroot/var/lib/ctrlz/vmlab-control"; fi
 sleep 2
 journalctl --sync
 # A copy that was cut short holds less than the log, and the count over it would read as clean: each copy is checked.
@@ -812,28 +900,91 @@ if command -v docker >/dev/null; then
   done < <(docker ps -a --format '{{.ID}} {{.Label "com.docker.compose.service"}}')
   sources="$sources containers"
 fi
+# cat_tree OUT DIR...: every file of the directories into OUT; fails when a directory or a file could not be read. The trees
+# are those of running services, which upload and delete spool files and replace others through temporary names, so a file
+# that is gone by the time it is read is no failure.
+cat_tree() {
+  local out=$1
+  local f rc=0
+  shift
+  find "$@" -ignore_readdir_race -type f ! -path '*/var/lib/ctrlz/keys/*' -print0 >"$c/tree" || rc=1
+  while IFS= read -r -d '' f; do
+    { cat "$f" && echo; } || [ ! -e "$f" ] || rc=1
+  done <"$c/tree" >"$out"
+  return $rc
+}
+if [ "$role" = node ]; then
+  cat_tree "$c/state" "$fsroot/var/lib/ctrlz" || bad="$bad state"
+  sources="$sources state"
+else
+  service() { docker ps -q --filter label=com.docker.compose.project=ctrlz --filter "label=com.docker.compose.service=$1"; }
+  pg=$(service postgres)
+  { [ -n "$pg" ] && docker exec -u postgres "$pg" pg_dumpall -h /var/run/postgresql >"$c/postgres"; } || bad="$bad postgres"
+  # Every table of the product's two databases, by the script the host tool's restore uses, which takes the password from
+  # its file into a file of the container's memory. A line names each table, so an empty one still shows that it was asked.
+  # A reader that no row policy names reads no row of ctrlz and gets no error, so each of its tables is also asked for the
+  # word `vmlabrow` once for a row it holds: the control of this source, which the lines above cannot give.
+  ch=$(service clickhouse)
+  ch_sql() { docker exec -i "$ch" sh /ctrlz-clickhouse/client.sh migrator; }
+  clickhouse_dump() {
+    local tables t
+    [ -n "$ch" ] || return 1
+    tables=$(ch_sql <<<"SELECT concat(database, '.', name) FROM system.tables WHERE database IN ('ctrlz', 'ctrlz_meta') AND engine NOT LIKE '%View%' ORDER BY 1 FORMAT TSVRaw") || return 1
+    [ -n "$tables" ] || return 1
+    for t in $tables; do
+      echo "== $t"
+      ch_sql <<<"SELECT * FROM $t FORMAT TSVRaw" || return 1
+      case $t in ctrlz.*) ch_sql <<<"SELECT 'vmlabrow' FROM $t LIMIT 1 FORMAT TSVRaw" || return 1 ;; esac
+    done
+  }
+  clickhouse_dump >"$c/clickhouse" || bad="$bad clickhouse"
+  # Valkey's append-only files, as they lie in its two volumes.
+  volumes=$fsroot/var/lib/docker/volumes
+  cat_tree "$c/valkey" "$volumes/ctrlz_valkey_api_data/_data" "$volumes/ctrlz_valkey_admin_data/_data" || bad="$bad valkey"
+  sources="$sources postgres clickhouse valkey"
+fi
 printf 'filesfailed\t%s\n' "$filesfailed"
 printf 'secretfiles\t%s\n' "$secretfiles"
 for s in $sources; do
   case "$bad " in *" $s "*)
-    printf '%s\tunread\tunread\tunread\tunread\tunread\tunread\n' "$s"
+    printf '%s\tunread\tunread\tunread\tunread\tunread\tunread\tunread\n' "$s"
     continue
     ;;
   esac
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$(wc -l <"$c/$s")" \
-    "$(grep -a -c -i -F -f "$d/names" "$c/$s")" \
-    "$(grep -a -c -w -F -f "$d/addrs" "$c/$s")" \
+  names_of=names secrets_of=secrets word=$control first=-
+  case $s in
+    journal) first=$(grep -a -c -F "${early}u" "$c/$s") ;;
+    kernel) first=$(grep -a -c -F "${early}k" "$c/$s") ;;
+    files) # The lesser of the two: syslog and auth.log are rotated apart, and each may take canaries with it.
+      first=$(grep -a -c -F "${early}u" "$c/$s")
+      auth=$(grep -a -c -F "${early}a" "$c/$s")
+      (( auth >= first )) || first=$auth ;;
+    state) names_of=restnames secrets_of=restsecrets ;;
+    postgres) names_of=restnames secrets_of=restsecrets word=$held ;;
+    clickhouse) names_of=restnames secrets_of=restsecrets word=vmlabrow ;;
+    valkey) names_of=restnames secrets_of=restsecrets word='ctrlz:rl:' ;;
+  esac
+  hits=$(grep -a -c -w -F -f "$d/addrs" "$c/$s")
+  # An address kept as its bytes (in a protobuf payload) is in the dump as hex of a bytea, not as its text. Only those runs
+  # are searched: the same digits in a UUID say nothing.
+  [ "$s" != postgres ] || hits=$((hits + $(grep -a -o -E '\\x[0-9a-f]+' "$c/$s" | grep -c -F -f "$d/packed")))
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$(wc -l <"$c/$s")" \
+    "$(grep -a -c -i -F -f "$d/$names_of" "$c/$s")" \
+    "$hits" \
     "$(grep -a -c -i -F -f "$d/cookies" "$c/$s")" \
-    "$(grep -a -c -i -F -f "$d/secrets" "$c/$s")" \
-    "$(grep -a -c -F "$control" "$c/$s")"
+    "$(grep -a -c -i -F -f "$d/$secrets_of" "$c/$s")" \
+    "$(grep -a -c -F "$word" "$c/$s")" \
+    "$first"
 done
 EOF
 }
 
-# sec_patterns_names: every canary label as text and as the hex of its bytes. The wire form of a name holds the text.
+# sec_names [K...]: the canary labels K, all of them without one, as text and as the hex of its bytes. The wire form of a name
+# holds the text.
 sec_names() {
   local k l out=""
-  for k in a b f r s u d; do
+  [ $# -gt 0 ] || set -- a b f r s u d
+  for k in "$@"; do
     l=$(state_get "sec_$k")
     [ -n "$l" ] || { log "the canary $k was not made"; return 1; }
     out="$out $l $(printf '%s' "$l" | sec_hex)"
@@ -876,12 +1027,59 @@ sec_secrets() {
   printf '%s\n' "$all"
 }
 
+# sec_rest_secrets: the secrets but for the Endpoints' server names and their first labels, which the panel's database and
+# the node's state hold to know an Endpoint by. Every other one is kept sealed or hashed, or not at all.
+sec_rest_secrets() {
+  local i h out v seed raw
+  out=$(sec_secrets) || return 1
+  for i in 1 2; do
+    h=$(state_get "fault_host_$i")
+    [ -n "$h" ] || { log "an Endpoint's server name is missing"; return 1; }
+    out=$(grep -vxF -f <(printf '%s\n%s\n' "$h" "${h%%.*}") <<<"$out") || { log "nothing is left of the secrets"; return 1; }
+  done
+  printf '%s\n' "$out"
+  # pg_dumpall prints a bytea as \x and the hex of its bytes, and what the panel seals is kept in bytea columns: a value
+  # written there unsealed shows only so. A token or a password may also be kept as the bytes its base64 stands for, and the
+  # admin's TOTP seed as the bytes its base32 stands for.
+  while read -r v; do printf '%s' "$v" | sec_hex; echo; sec_unb64hex "$v"; done <<<"$out"
+  seed=$(state_get totp_secret | tr -d ' =' | tr 'a-z' 'A-Z')
+  while (( ${#seed} % 8 )); do seed+='='; done
+  raw=$(printf '%s' "$seed" | base32 -d | sec_hex) && [ -n "$raw" ] || { log "the TOTP seed of the admin is no base32"; return 1; }
+  printf '%s\n' "$raw"
+}
+
+# sec_packed ADDRESS: the hex of the address's bytes, 4 of them or 16, as a bytea shows an address that is kept packed.
+sec_packed() {
+  local g i a=$1
+  local tail=""
+  local -a hi lo
+  if [[ $a != *:* ]]; then
+    read -r -a hi <<<"${a//./ }"
+    printf '%02x%02x%02x%02x\n' "${hi[@]}"
+    return
+  fi
+  # The one "::" of an IPv6 address stands for the groups of zero that are missing of the eight.
+  [[ $a != *::* ]] || tail=${a#*::}
+  g=${a%%::*}
+  read -r -a hi <<<"${g//:/ }"
+  read -r -a lo <<<"${tail//:/ }"
+  for g in "${hi[@]}"; do printf '%04x' "0x$g"; done
+  for ((i = ${#hi[@]} + ${#lo[@]}; i < 8; i++)); do printf '0000'; done
+  for g in "${lo[@]}"; do printf '%04x' "0x$g"; done
+  echo
+}
+
 step_sec_search() {
-  local r names addrs cookies secrets control out source lines n a c s k keys values
+  local r names addrs cookies secrets control out source lines n a c s k e keys values role rnames rsecrets early held packed
   names=$(sec_names)
+  # b, r and s are names of rules; a, f, u and d were only ever queried.
+  rnames=$(sec_names a f u d)
   secrets=$(sec_secrets)
-  addrs="$(state_get sec_src1) $(state_get sec_src2) $(state_get sec_src3)"
-  [ "$(wc -w <<<"$addrs")" -eq 3 ] || { log "a source canary is missing"; return 1; }
+  rsecrets=$(sec_rest_secrets)
+  addrs="$(state_get sec_src1) $(state_get sec_src2) $(state_get sec_src3) $(state_get sec_src6) $SEC_BURST1 $SEC_BURST2 $SEC_BURST3"
+  [ "$(wc -w <<<"$addrs")" -eq 7 ] || { log "a source canary is missing"; return 1; }
+  packed=$(for r in $addrs; do sec_packed "$r"; done)
+  [ "$(wc -w <<<"$packed")" -eq 7 ] || { log "a source canary has no packed form"; return 1; }
   cookies=$(sec_cookies)
   for r in panel node1 node2; do
     control="vmlabctl$(head -c 8 /dev/urandom | sec_hex)"
@@ -890,11 +1088,16 @@ step_sec_search() {
       # Besides the secrets directory: the NTS key the hub writes for chrony, and the TLS keys and the private CA of Caddy.
       keys="/etc/ctrlz/backup /etc/ctrlz/trust /etc/chrony/ctrlz-nts /var/lib/docker/volumes/ctrlz_caddy_data/_data"
       values="/srv/ctrlz/secrets /etc/ctrlz/backup/sign.key"
+      role=panel held=$(state_get sec_b)
     else
       keys=/var/lib/ctrlz/keys values=""
+      role=node held=""
     fi
-    out=$(sec_search_script "$control" "$names" "$addrs" "$cookies" "$secrets" "$keys" "$values" | vm "$r" 'sudo -n bash -s')
-    while IFS=$'\t' read -r source lines n a c s k; do
+    early=$(state_get "sec_early_$r")
+    [ -n "$early" ] || { log "the early word of $r was never logged"; return 1; }
+    out=$(sec_search_script "$control" "$names" "$addrs" "$cookies" "$secrets" "$keys" "$values" \
+      "$role" "$rnames" "$rsecrets" "$early" "$held" "${packed//$'\n'/ }" | vm "$r" 'sudo -n bash -s')
+    while IFS=$'\t' read -r source lines n a c s k e; do
       case $source in
         "") continue ;;
         service) sec_fact search "$r-service-$lines" "$n"; continue ;;
@@ -913,6 +1116,7 @@ step_sec_search() {
       sec_fact search "$r-$source-cookie" "$c"
       sec_fact search "$r-$source-secrets" "$s"
       sec_fact search "$r-$source-control" "$k"
+      if [ "$e" != - ]; then sec_fact search "$r-$source-early" "$e"; fi
     done <<<"$out"
   done
 }
@@ -932,6 +1136,9 @@ scenario_secrecy() {
   run_step alerts soft step_sec_alerts
   run_step probes soft step_sec_probes
   run_step segv soft step_sec_segv
+  # The backup's keys exist only after `backup init`, and a backup is a place where the data of the run goes: both before the
+  # search.
+  run_step backup soft upgrade_backup
   run_step search soft step_sec_search
   run_step lan-down soft step_sec_lan_down
   run_step canary-end soft step_canary_end

@@ -63,13 +63,15 @@ const (
 )
 
 // UpgradeErrors are the closed words of UpgradeDetail.Error: what stopped a run.
-// The last three are ends of a run that a unit took up again (10.11.4): its tries ran out, the link names neither of its releases, or the
-// release it came from is not kept.
+// "interrupted", "link_moved" and "from_not_kept" are ends of a run that a unit took up again (10.11.4): its tries ran out, the link names
+// neither of its releases, or the release it came from is not kept. The words that start with os_ are the classes of failure of an os
+// run, one for each exit code of apply-debs.sh from 10 to 15 (p6-ops 7.3).
 func UpgradeErrors() []string {
 	return []string{
 		"min_from", "not_newer", "no_space", "node_not_ready", "no_backup", "no_kek", "bad_bundle", "no_node_bundle", "node_failed", "node_timeout",
 		"too_soon", "image_refused", "host_failed", "stack_failed", "unhealthy", "notes_failed", "not_kept", "failed", "abandoned",
 		"interrupted", "link_moved", "from_not_kept",
+		"os_interrupted", "os_held", "os_missing", "os_host_newer", "os_script_failed", "os_unfinished",
 	}
 }
 

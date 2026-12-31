@@ -136,6 +136,7 @@ func TestJudgeUpgradeRefusesEachBreak(t *testing.T) {
 		{"a name is still moved", mutation{fileAlerts, "", "failover_withdrawal\t1\n"}, "of the kind failover_withdrawal are open"},
 		{"the upgrade moved a name and moved it back", mutation{fileUpPairMoves, "", "failover_failback\tn1\t2026-12-25T01:00:00Z\t2026-12-25T01:00:00Z\n"}, "the pair moved during the upgrades: failover_failback"},
 		{"a withdrawal was over before the end", mutation{fileUpPairMoves, "", "failover_withdrawal\tn1\t2026-12-25T01:00:00Z\t2026-12-25T01:05:00Z\n"}, "the pair moved during the upgrades: failover_withdrawal"},
+		{"more flaps than the cut moved names", mutation{fileAlerts, "", "failover_flapping\t2\n"}, "2 alert(s) of the kind failover_flapping"},
 		{"a failed run stayed the newest", mutation{fileAlerts, "", "upgrade_failed\t1\n"}, "of the kind upgrade_failed are open"},
 		{"the backup init did not reach the status", mutation{fileAlerts, "backup_no_offsite", "backup_no_recipient"}, "of the kind backup_no_recipient are open"},
 	}
@@ -450,5 +451,17 @@ node_prebuilts
 	}
 	if want := []string{"100/100", "101/101", "102/100"}; !slices.Equal(got, want) {
 		t.Errorf("the versions and floors of node, node-next and node-up are %v, want %v", got, want)
+	}
+}
+
+// The move of a cut may be a flap, and then its alert stays open. Catches: that alert refused, or taken without a move.
+func TestUpgradeAlertsAllowTheFlapOfAMoveOfTheCut(t *testing.T) {
+	rows := [][]string{{"failover_flapping", "1"}, {"root_zone_refused", "2"}}
+	moved := [][]string{{"failover_withdrawal_resolve", "n1", "t1", "t2"}, {"failover_failback", "n1", "t2", "t2"}}
+	if p := judgeUpgradeAlerts(rows, 2, moved); len(p) != 0 {
+		t.Errorf("a flap of the cut's move was refused: %v", p)
+	}
+	if p := judgeUpgradeAlerts(rows, 2, moved[1:]); len(p) != 1 || !strings.Contains(p[0], "failover_flapping") {
+		t.Errorf("a flap without a move of the cut: %v", p)
 	}
 }
