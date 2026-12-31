@@ -11,6 +11,7 @@
     "random": "Random",
     "randomText": "One of the destinations is picked each time.",
     "downHelp": "While a location is down, the sites sent through it do not open until it is back: the visitor gets a temporary page. Auto and Random use another working location first.",
+    "sharedHelp": "Send all names of one site to the same location. A browser may use one connection for several of them.",
     "list": "Countries",
     "none": "No location is available yet",
     "noneText": "No location is on both nodes of your pair yet, so Redirect through a location is not possible. It becomes possible when the administrator adds one on both.",

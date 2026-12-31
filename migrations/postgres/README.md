@@ -121,3 +121,5 @@ Spec: `docs/specs/postgres-schema.md`. Applied by `ctrlz migrate` as `ctrlz_migr
 
 - `0216_p8_claim_sweep_deleting.sql` follows the review of int-46: `ip_claim_sweep` passes by the claims of an account that is being deleted, and `admin_undo_delete` starts the seven days of `auto_delete` again (two column grants on `ip_claims` to `ctrlz_scoped`). The mutants of the sweep's lock order edit this body, the live one.
 - `0217_p8_phone_alert_account.sql` follows the same review: the alerts `user_phone_change_by_admin` and `user_phone_changed` carry `tenant_id`, so the admin banner links to the account. Body only, the bodies of 0212.
+- `0218_p8_location_loss_indexes.sql` follows the gate review of P4b: four partial indexes over the Auto and Random targets, for the count of what a change of the global pair takes away when nothing stays shared.
+- `0219_p8_location_job_alert_close.sql` is the same review: `worker_alert_close` also closes the `job_stuck` alert of a `locations_changed` job. The list is the thirty-six kinds of `0171` and that one.

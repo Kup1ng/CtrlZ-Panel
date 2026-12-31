@@ -814,6 +814,9 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 	reported := map[nodeLoc]*store.LocationConfigFact{}
 	healthyBest := map[nodeLoc]*store.LocationConfigFact{}
 	lowest := map[nodeLoc]int{}
+	// judged is where a node has said healthy or not about an enabled config. Without it health is unknown, not bad: an exit that was
+	// just added, or one on a node that is offline, has no report, and the node's page says unknown for it too (T404-loc-3).
+	judged := map[nodeLoc]bool{}
 	for i := range facts {
 		f := &facts[i]
 		k := nodeLoc{f.Node, f.Location}
@@ -822,6 +825,7 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 			continue
 		}
 		enabled[k]++
+		judged[k] = judged[k] || f.Healthy != nil
 		if f.ReportedAt != nil && (reported[k] == nil || f.ReportedAt.After(*reported[k].ReportedAt)) {
 			reported[k] = f
 		}
@@ -868,7 +872,7 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 			if r := reported[k]; r != nil {
 				v.ReportedAt = timePtr(r.ReportedAt)
 			}
-			if enabled[k] > 0 {
+			if judged[k] {
 				healthy := healthyBest[k] != nil
 				v.Healthy = &healthy
 				if b := healthyBest[k]; b != nil && b.LatencyMS != nil {

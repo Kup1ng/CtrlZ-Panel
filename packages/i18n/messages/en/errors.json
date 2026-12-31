@@ -65,6 +65,7 @@
   "global_pair_required": "Until there is a global pair, the new pair must be made global.",
   "pair_in_use": "This is the global pair and Endpoints use it. Change the global pair first.",
   "upstream_loop": "This address is the address of one of the upstream servers and would make a loop.",
+  "locations_lost": "This change would take locations away from the global pair. Nothing was changed. Look at the list of locations again and confirm it, or copy the exits to the new node first.",
   "qps_out_of_range": "The queries a second are outside the allowed range.",
   "domain_invalid": "The domain or host is not valid.",
   "transition_active": "The domain transition has not ended. Do not change the domain until it does.",

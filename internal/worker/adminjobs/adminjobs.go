@@ -108,6 +108,8 @@ type Runner struct {
 type failure struct {
 	count int
 	retry time.Time // not before this instant
+	kind  string    // with stuck: what a later job of the same kind replaces
+	stuck bool      // the job raised job_stuck
 }
 
 // New returns a Runner with the P1 handlers installed.
@@ -261,7 +263,14 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 		return err
 	}
 	if !started.Yes() {
+		// The start wins every job that is queued or running, so losing it means the job has ended since the list was read: another
+		// worker finished it or a newer change superseded it. It is not listed again, so this is where this run's job_stuck goes.
+		// (A start that failed for any other reason is the error above, which keeps what is remembered and leaves the alert open.)
+		stuck := r.failures[j.ID].stuck
 		delete(r.failures, j.ID)
+		if stuck && closesStuck(j.Kind) {
+			r.closeJobAlert(ctx, j, reasonJobStuck)
+		}
 		return nil
 	}
 	var lastProgress []byte
@@ -289,8 +298,8 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 		// this run did before it noticed was done under the job's own parameters
 		// and is safe to have done; nothing is left for it to finish.
 		delete(r.failures, j.ID)
-		if j.Kind == KindPlanChange {
-			// The walk may have raised job_stuck before a newer plan edit finished the job. The newer job has another id, so nobody else
+		if closesStuck(j.Kind) {
+			// The walk may have raised job_stuck before a newer change finished the job. The newer job has another id, so nobody else
 			// closes this one's alert, and the condition it names is gone with the job (P7B2F-r1-2).
 			r.closeJobAlert(ctx, j, reasonJobStuck)
 		}
@@ -308,6 +317,7 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 			// would keep what the node learned. The job stays running at the longest backoff, and an admin is told. Only a
 			// bad parameter or a fault of the program ends it as failed (J12-r2-6).
 			f.count = r.maxFail
+			f.kind, f.stuck = j.Kind, true
 			f.retry = r.now().Add(r.backoff[len(r.backoff)-1])
 			r.failures[j.ID] = f
 			r.alertJob(ctx, j, reasonJobStuck)
@@ -317,6 +327,10 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 			delete(r.failures, j.ID)
 			if p4Kind(j.Kind) {
 				r.alertJob(ctx, j, reasonJobFailed)
+			}
+			if f.stuck && closesStuck(j.Kind) {
+				// The job ends, so it no longer keeps losing races; job_failed, raised above, is what an admin has to read now.
+				r.closeJobAlert(ctx, j, reasonJobStuck)
 			}
 			return errors.Join(err, r.finish(ctx, j.ID, "failed", failedProgress(lastProgress, j.Kind, err)))
 		}
@@ -339,9 +353,12 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 	if err := r.finishIf(ctx, j.ID, "done", final, holds); err != nil {
 		return err
 	}
-	if j.Kind == KindPlanChange {
+	if j.Kind == KindLocationsChanged {
+		r.closeReplacedStuck(ctx, j.Kind)
+	}
+	if closesStuck(j.Kind) {
 		// A walk that lost races for a while raised job_stuck and went on; it has walked every tenant now, so the condition the alert
-		// names is gone. (job_failed is not closed here: a failed walk left nodes on the old cap until an admin looks.)
+		// names is gone. (job_failed is not closed here: a failed walk left nodes on the old cap, or flags stale, until an admin looks.)
 		r.closeJobAlert(ctx, j, reasonJobStuck)
 	}
 	return nil

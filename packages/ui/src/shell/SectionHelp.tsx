@@ -83,7 +83,8 @@ function TopicHelp({dialog, topic, footer}: {dialog: ReturnType<typeof useUrlDia
 
   return (
     <UrlModal dialog={dialog} isOpen title={title} footer={footer}>
-      <p className="text-sm leading-relaxed">{body}</p>
+      {/* A help body may hold a second paragraph (a blank line in the message). */}
+      <p className="text-sm leading-relaxed whitespace-pre-line">{body}</p>
     </UrlModal>
   );
 }

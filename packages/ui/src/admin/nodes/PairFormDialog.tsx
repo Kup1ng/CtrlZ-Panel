@@ -3,6 +3,7 @@
 import type {NodeView} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import {pairGuardQueryOptions, pairGuardShape, samePairGuard} from "@ctrlz/api-client/admin/hooks/pairGuard.ts";
 import {pairKeys, useCreatePair, useUpdatePair, type PairView} from "@ctrlz/api-client/admin/hooks/pairs.ts";
+import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Alert, Button, Checkbox, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
@@ -21,13 +22,15 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {useNameList} from "./pairNames.ts";
 import {byIdMap, changeKind, offers, pairWarnings, refusals, type Change} from "./pairParts.ts";
+import {PairLossWarning, usePairLoss} from "./PairLossWarning.tsx";
 import {PairWarningList} from "./PairWarningList.tsx";
 
 // p4-nodes 9.2 and 10.1, T-341. One form for a new pair and for a pair that is edited (`POST /pairs`, `PUT /pairs/{id}`). Only an active
 // node that no other pair holds can be chosen, and the others are in the list with the reason they are not offered. While the admin
 // chooses, the page says what the change does (every warning of SC 8a.9 that names these two nodes) and refuses, with its reason, a
 // change the table would not take. The write is `admin-fresh`, so the fresh-code dialog opens on `totp_fresh_required` and the call
-// is repeated once. The first pair of all is made global in the same change (SC 8a.4, Valid table).
+// is repeated once. The first pair of all is made global in the same change (SC 8a.4, Valid table). A change of the global pair that would
+// take a location away says so and is not sent until the admin agrees (p4b-proxy 13.1, PairLossWarning).
 
 export function PairFormDialog({
   isOpen,
@@ -86,6 +89,9 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
   const refused = useMemo(() => refusals(change, nodes, pairs), [primaryId, fallbackId, nodes, pairs, pair]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Choose both nodes" is what an empty form is, so it is not said in red before the admin has chosen; it only keeps the button off.
   const said = refused.filter((r) => r.id !== "missing");
+  // Only a change of the global pair takes locations from anyone (every Endpoint is on it, D30), and only one that brings another node.
+  const touchesGlobal = mode === "create" ? forced || makeGlobal : pair?.is_global === true;
+  const loss = usePairLoss(touchesGlobal && primaryId && fallbackId && refused.length === 0 && kind !== "swap" ? {primary: primaryId, fallback: fallbackId} : null);
 
   const options = (other: string | null): FieldOption[] =>
     offered.map(({node, reason, peerName}) => {
@@ -108,7 +114,7 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
     });
 
   async function submit() {
-    if (busy.current || form.blocked || refused.length > 0 || !primaryId || !fallbackId || !pairsReady) return;
+    if (busy.current || form.blocked || refused.length > 0 || loss.blocked || !primaryId || !fallbackId || !pairsReady) return;
     busy.current = true;
     form.clear();
     try {
@@ -122,8 +128,8 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
         {options: pairGuardQueryOptions(), pick: (data) => pairGuardShape(data.pairs, data.nodes, ids, pair?.id), seen: pairGuardShape(pairs, nodes, ids, pair?.id), same: samePairGuard},
         () =>
           mode === "create"
-            ? create.mutateAsync({primary_node_id: primaryId, fallback_node_id: fallbackId, ...(forced || makeGlobal ? {make_global: true} : {})})
-            : update.mutateAsync({id: pair!.id, primary_node_id: primaryId, fallback_node_id: fallbackId}),
+            ? create.mutateAsync({primary_node_id: primaryId, fallback_node_id: fallbackId, ...(forced || makeGlobal ? {make_global: true} : {}), ...loss.body})
+            : update.mutateAsync({id: pair!.id, primary_node_id: primaryId, fallback_node_id: fallbackId, ...loss.body}),
       );
       if (!sent) {
         // The list the warnings come from is asked again, and the form stays open on the choice the admin made.
@@ -133,6 +139,8 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
       toast.success(mode === "create" ? t("pair.saved.create") : t("pair.saved.edit"));
       onClose();
     } catch (error) {
+      // The locations moved since the page showed them: they are asked again, so the admin agrees to what is true now.
+      if (hasCode(error, "locations_lost")) void loss.refetch();
       form.fail(error);
     } finally {
       busy.current = false;
@@ -142,6 +150,9 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
   return (
     <AuthForm form={form} onSubmit={() => void submit()}>
       <p className="text-muted text-sm">{mode === "create" ? t("pair.form.createText") : t("pair.form.editText")}</p>
+      <p className="text-muted text-sm" data-testid="pair-copy-first">
+        {t("pair.form.copyFirst")}
+      </p>
       {!pairsReady ? (
         <Alert status="warning" data-testid="pair-not-loaded">
           <Alert.Indicator />
@@ -206,9 +217,10 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
         </section>
       ) : null}
       {kind !== "same" ? <PairWarningList warnings={warnings} testId="pair-form-warnings" /> : null}
+      <PairLossWarning loss={loss} nodes={nodes} pairs={pairs} />
       <FormError error={form.formError} onRetry={() => keepFocus(() => submit())} />
       <OfflineNotice />
-      <EditorActions submitLabel={mode === "create" ? t("pair.form.submitCreate") : t("pair.form.submitEdit")} isPending={pending} isDisabled={refused.length > 0 || !pairsReady} retryIn={form.retryIn} onCancel={onClose} />
+      <EditorActions submitLabel={mode === "create" ? t("pair.form.submitCreate") : t("pair.form.submitEdit")} isPending={pending} isDisabled={refused.length > 0 || !pairsReady || loss.blocked} retryIn={form.retryIn} onCancel={onClose} />
     </AuthForm>
   );
 }

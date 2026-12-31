@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0217_p8_phone_alert_account.sql
+# newest: 0219_p8_location_job_alert_close.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -150,3 +150,5 @@ ddc5731e432db37f11f987b0a5077585f7bf1c0dfec5de27f1feee8b221030c4  0211_p8_accoun
 c65a7c9a2bbf6714305467b3ff4853e2208243b50807435f6ad272dc160b1fcc  0215_p8_log_rows_cap.sql
 7e626cf587af90cc15aeca1ccb78f3a88a6cb17dbf1dd3ddd6c42879a2ccdf6d  0216_p8_claim_sweep_deleting.sql
 f83105ff16a3ef8532f8c7335fe5119fb19371bcea8b5c30bff97f13ee1f43c5  0217_p8_phone_alert_account.sql
+31de92304d874f969320d297007f3a51f469e18b32de4ca8214ec62565150273  0218_p8_location_loss_indexes.sql
+99b112b40e99d16e2462605295055402dc3fee8f6b2c4fbe1245f31a57652e18  0219_p8_location_job_alert_close.sql

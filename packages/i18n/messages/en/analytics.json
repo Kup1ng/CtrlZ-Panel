@@ -550,7 +550,7 @@
         "rebind_blocked": "Answer with a private address blocked",
         "safe_search": "Safe search applied",
         "deferred": "Waited for the country of the answer",
-        "grant_refused": "Proxy refused, answered without it"
+        "grant_refused": "The proxy address was not given; answered without the proxy"
       },
       "reason": "Why",
       "reasonText": {
@@ -585,6 +585,7 @@
       },
       "direct": "The name is not redirected at the moment: the chosen location is not offered to this profile, or this node cannot redirect now. The site opens directly, from your own address.",
       "answers": "Answers",
+      "pageNote": "A device that has an open connection to the same site, or has just used it, may get 0.0.0.0 for a while instead of the block page.",
       "answersNone": "The answer has no records.",
       "answerType": "Type",
       "answerTtl": "TTL",

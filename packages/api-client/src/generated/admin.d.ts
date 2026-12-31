@@ -1009,8 +1009,9 @@ export interface paths {
          * Make a pair (p4-nodes 9.2)
          * @description Both nodes must be active. The first pair is also the global pair, so it is made with `make_global`. A
          *     `pair_change` job is queued in the same transaction. A node that holds no catalogue set while a version is current is refused with
-         *     `node_catalog_missing` (p6-catalog 11.3). Errors: `node_state`, `node_catalog_missing`, `second_peer`,
-         *     `global_pair_required`, `table_invalid`, `validation_failed`, `totp_fresh_required`.
+         *     `node_catalog_missing` (p6-catalog 11.3). A pair made global in the same change that takes a location away from the global pair is refused
+         *     with `locations_lost` until `confirm_lost_locations` names every such location (p4b-proxy 13.1). Errors: `node_state`, `node_catalog_missing`,
+         *     `second_peer`, `global_pair_required`, `table_invalid`, `locations_lost`, `validation_failed`, `totp_fresh_required`.
          */
         post: operations["createPair"];
         delete?: never;
@@ -1029,8 +1030,11 @@ export interface paths {
         get?: never;
         /**
          * Change the members of a pair (p4-nodes 9.2)
-         * @description The same rules as the creation, and a node that joins the pair is judged for the catalogue as it is there. Errors: `not_found`, `node_state`,
-         *     `node_catalog_missing`, `second_peer`, `table_invalid`, `validation_failed`, `totp_fresh_required`.
+         * @description The same rules as the creation, and a node that joins the pair is judged for the catalogue as it is there. A change of the global pair, or one
+         *     with `make_global`, that takes a location away from the global pair is refused with `locations_lost` and changes nothing until
+         *     `confirm_lost_locations` names every such location; `GET /settings/global-pair/impact` says which and for how many (p4b-proxy 13.1). A change
+         *     of another pair takes nothing from anyone and asks nothing. Errors: `not_found`, `node_state`, `node_catalog_missing`, `second_peer`,
+         *     `table_invalid`, `locations_lost`, `validation_failed`, `totp_fresh_required`.
          */
         put: operations["updatePair"];
         post?: never;
@@ -1055,9 +1059,33 @@ export interface paths {
         get?: never;
         /**
          * Switch the global pair (p4-nodes 9.2)
-         * @description Errors: `not_found`, `table_invalid`, `totp_fresh_required`.
+         * @description A switch that takes a location away from the global pair is refused with `locations_lost` and changes nothing until
+         *     `confirm_lost_locations` names every such location; `GET /settings/global-pair/impact` says which and for how many (p4b-proxy 13.1).
+         *     Errors: `not_found`, `table_invalid`, `locations_lost`, `totp_fresh_required`.
          */
         put: operations["putGlobalPair"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/global-pair/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a change of the global pair takes away (p4b-proxy 13.1)
+         * @description The locations the global pair shares now that it would not share if these two nodes made it up, and how many profiles of how many
+         *     accounts have a target that would lose its location. Counts only: nothing names a tenant. It reads and changes nothing; the write
+         *     judges again in its own transaction. Errors: `validation_failed`.
+         */
+        get: operations["getGlobalPairImpact"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3739,6 +3767,16 @@ export interface components {
             /** Format: uuid */
             fallback_node_id: string;
             make_global?: boolean;
+            confirm_lost_locations?: components["schemas"]["LostLocationIds"];
+        };
+        /** @description The locations the admin agreed to take from the global pair. The write is refused with `locations_lost` when it would take one that is not here. */
+        LostLocationIds: string[];
+        GlobalPairImpact: {
+            locations: components["schemas"]["XrayLocation"][];
+            /** @description Profiles of every tenant with a target that would lose its location: one that names a location of the list, and every Auto and Random target when nothing would be shared any more. */
+            profiles: number;
+            /** @description The accounts those profiles belong to. */
+            accounts: number;
         };
         PairView: {
             /** Format: uuid */
@@ -3748,6 +3786,8 @@ export interface components {
             /** Format: uuid */
             fallback_node_id: string;
             is_global: boolean;
+            /** @description Only in the answer of a write: the confirmed change took a location away from the global pair. */
+            locations_lost?: boolean;
             /** Format: date-time */
             created_at: string;
         };
@@ -3758,10 +3798,13 @@ export interface components {
         GlobalPairRequest: {
             /** Format: uuid */
             pair_id: string;
+            confirm_lost_locations?: components["schemas"]["LostLocationIds"];
         };
         GlobalPairView: {
             /** Format: uuid */
             pair_id: string;
+            /** @description The confirmed switch took a location away from the global pair. */
+            locations_lost?: boolean;
         };
         Overview: {
             nodes: components["schemas"]["NodeView"][];
@@ -6950,6 +6993,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GlobalPairView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getGlobalPairImpact: {
+        parameters: {
+            query: {
+                primary_node_id: string;
+                fallback_node_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The locations and the counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalPairImpact"];
                 };
             };
             default: components["responses"]["Problem"];

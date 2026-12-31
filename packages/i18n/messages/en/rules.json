@@ -199,7 +199,7 @@
       },
       "block_response": {
         "title": "Block response",
-        "body": "By default a blocked name is answered with 0.0.0.0 for IPv4 and :: for IPv6. NXDOMAIN says the name does not exist, REFUSED refuses the query, and Custom answers with addresses you give. A block page with your own logo and message comes later."
+        "body": "By default a blocked name is answered with 0.0.0.0 for IPv4 and :: for IPv6. NXDOMAIN says the name does not exist, REFUSED refuses the query, and Custom answers with addresses you give. Branded shows a block page with your own logo and message.\n\nIf another name of the same site goes through a location, the blocked name does not open, but the page may not be shown. A few sites use one certificate for several domains; a browser can then reach a blocked domain over a connection that is already open for another one. A name that only a list blocks shows the page when its whole site is blocked. Names of Google and Meta that only a list blocks never show the page. To block such a site for certain, choose 0.0.0.0."
       },
       "ecs": {
         "title": "EDNS client subnet (ECS)",
@@ -215,11 +215,11 @@
       },
       "safe_search": {
         "title": "Safe search",
-        "body": "Search engines are told to leave out explicit results for every device on this profile. It works for the engines that support it."
+        "body": "Search engines are told to leave out explicit results for every device on this profile. It works for the engines that support it.\n\nWhen a search or video name is opened, connections to other names of the same company that go through a location are closed and opened again. A download may restart."
       },
       "restricted_youtube": {
         "title": "Restricted YouTube",
-        "body": "YouTube hides videos that may be unsuitable. It applies to every device that uses this profile and cannot be turned off from the device."
+        "body": "YouTube hides videos that may be unsuitable. It applies to every device that uses this profile and cannot be turned off from the device.\n\nWhen a search or video name is opened, connections to other names of the same company that go through a location are closed and opened again. A download may restart."
       },
       "disable": {
         "title": "Disable this profile",

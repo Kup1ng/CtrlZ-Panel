@@ -251,6 +251,14 @@ func TestHubFilesUnblockRequestsWithinItsReadableColumns(t *testing.T) {
 	if _, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.A.Profile, f.B.Endpoint, "other.example.test")); err == nil {
 		t.Errorf("an Endpoint of tenant B was filed under tenant A")
 	}
+	// p4b-proxy 15.1: A's Endpoint with B's profile writes nothing, under either account. Mutation caught: a schema or a statement
+	// that keys the profile of a request without its tenant, so that a row of A names a profile of B.
+	if _, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.B.Profile, f.A.Endpoint, "foreign-profile.example.test")); !errors.Is(err, store.ErrConstraint) {
+		t.Errorf("a profile of tenant B was filed under tenant A: %v", err)
+	}
+	if err := f.db.Scan(f.ctx, `SELECT count(*) FROM ctrlz.unblock_requests WHERE qname = 'foreign-profile.example.test'`, nil, &n); err != nil || n != 0 {
+		t.Errorf("a request naming B's profile left %d rows (%v)", n, err)
+	}
 	// The cap: A holds 1000 new rows, B holds one.
 	if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname)
 		SELECT $1, $2, $3, 'cap' || g || '.example.test' FROM generate_series(1, $4::int) g`, f.A.Tenant, f.A.Profile, f.A.Endpoint, store.MaxNewUnblock); err != nil {

@@ -286,7 +286,7 @@
       "intro": "Do these in order. A revocation reaches the other nodes through the configuration log, so step 3 does not wait for it.",
       "steps": {
         "revoke": "Revoke the node on its page, with a fresh code. If the panel issues the certificates of its own hosts, then remove at your registrar the three _acme-challenge CNAME records of the panel, claim page and admin hosts, and keep their CAA records.",
-        "replace": "Replace it in its pair with a node that already exists. When no slot is free, follow the replacement order on the Nodes page. If it is the primary of a pair, you may swap the roles first so that the other node becomes DNS1 for Plain DNS devices, but the revoked node stays in the pair until it is replaced.",
+        "replace": "Copy the exits to a node that already exists, from the other node of the pair (Locations tab, Copy), then put that node in the revoked one's place. When no slot is free, follow the replacement order on the Nodes page. If it is the primary of a pair, you may swap the roles first so that the other node becomes DNS1 for Plain DNS devices, but the revoked node stays in the pair until it is replaced.",
         "stop": "Stop its host, or ask the provider to cut its address. Do not wait for the revocation to roll out.",
         "keys": "After the revocation, rotate the zone's wildcard key and certificate on the remaining nodes. With a public CA, revoke the old certificate with its own key, reason key compromise. With a private CA, if the old certificate lives too long, its root has to be replaced and installed again by clients. That root cannot be replaced alone: sudo ctrlz rotate hub-identity on the panel server replaces it together with the hub's keys, and every node is then enrolled again. The node also held the id, password or key of each of its exits: change them on the exit servers, and save the new values on the nodes that use the same exit.",
         "transparency": "Look in the Certificate Transparency logs for certificates that neither you nor the panel ordered, for the zone's names and for the panel, claim page and admin hosts, and have each one revoked.",
@@ -299,7 +299,7 @@
     "retire": {
       "title": "Retire a node",
       "steps": {
-        "replace": "Replace the node in its pair with a node that already exists, and leave it running in no pair while its clients move.",
+        "replace": "Copy the exits to a node that already exists (Locations tab, Copy), then put that node in this one's place in its pair, and leave this one running in no pair while its clients move.",
         "parent": "Remove the node's NS record and its address from the parent zone at the registrar.",
         "remove": "When every node has reached the configuration entry of the pair change, remove the node here and stop its host at once. A removed node would go on answering with its last policy. If it is leaving for good and may have lost statistics in the last 35 days, revoke it first: otherwise its lost-data marks take the comparison with the period before from every account, and after the removal nothing clears them. Revoking cannot be undone, and it deletes the addresses its secure DNS reports added and the automatic clients nobody edited.",
         "giveBack": "Give each address back to the provider only after its date in the list on the Nodes page."
@@ -904,7 +904,8 @@
       "notLoaded": {
         "title": "The pairs are not loaded",
         "text": "Whether a global pair exists is not known yet, so a pair cannot be made now. Wait for the list, or reload the page."
-      }
+      },
+      "copyFirst": "A node that joins the global pair needs its exits first: a pair offers only the locations both of its nodes have. Copy them to it from the Locations tab of a node of the pair, then change the pair."
     },
     "warnings": {
       "title": "What this change does",
@@ -961,9 +962,21 @@
       },
       "slots": {
         "title": "All four slots are taken",
-        "text": "A node waiting for approval holds a slot too. To replace a node, put an existing node in its place in its pair (when no node is free, first remove a pair that no Endpoint uses), remove the old node once it can be removed, and only then approve the new one and pair it."
+        "text": "A node waiting for approval holds a slot too. To replace a node, first copy the exits to the node that will take its place, then put it there in the pair (when no node is free, first remove a pair that no Endpoint uses), remove the old node once it can be removed, and only then approve the new one and pair it."
       },
       "runbook": "Read the node runbook"
+    },
+    "loss": {
+      "checking": "Checking which locations this change takes away…",
+      "failed": "Could not check which locations this change takes away. The server refuses a change that takes one away without your confirmation.",
+      "retry": "Check again",
+      "title": "This change takes locations away",
+      "intro": "{count, plural, one {The global pair shares # location now that it would no longer share:} other {The global pair shares # locations now that it would no longer share:}}",
+      "use": "{profiles, plural, one {# profile} other {# profiles}} of {accounts, plural, one {# account} other {# accounts}} would lose a location they use. That traffic goes straight and not through an exit until the location is back, and each of those accounts sees the mark.",
+      "unused": "No profile uses one of them now.",
+      "copyFirst": "Copy the exits to the new node first: then nothing is lost.",
+      "copy": "{count, plural, one {Copy # exit of {from} to {to}} other {Copy # exits of {from} to {to}}}",
+      "agree": "I understand that these locations go away. Change the pair anyway."
     }
   },
   "domain": {
@@ -1124,6 +1137,7 @@
     "title": "All four slots are taken",
     "intro": "A node waiting for approval, or revoked, still holds its slot, and a node in a pair cannot be removed. To replace a node, go in this order.",
     "steps": {
+      "copy": "Copy the exits to the node that will take the old node's place, before it takes it: on the Locations tab of the old node, or of its peer when the old node is revoked, use Copy. A pair offers only the locations both of its nodes have.",
       "put": "Put a node that already exists in the old node's place in its pair. When no node is free, first remove a pair that no Endpoint uses: every pair but the global one.",
       "remove": "Remove the old node once it can be removed.",
       "approve": "Only then approve the new host, enrolled earlier or into the freed slot, and pair it."

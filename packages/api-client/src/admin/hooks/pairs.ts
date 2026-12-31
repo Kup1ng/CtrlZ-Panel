@@ -1,4 +1,4 @@
-import {infiniteQueryOptions, useInfiniteQuery, useMutation, useQueryClient} from "@tanstack/react-query";
+import {infiniteQueryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 
 import {required} from "../../core.ts";
 import type {components} from "../../generated/admin";
@@ -10,6 +10,8 @@ import {adminApi} from "../client.ts";
 type S = components["schemas"];
 export type PairView = S["PairView"];
 export type PairRequest = S["PairRequest"];
+export type GlobalPairRequest = S["GlobalPairRequest"];
+export type GlobalPairImpact = S["GlobalPairImpact"];
 
 export const pairKeys = {all: ["admin", "pairs"] as const};
 
@@ -31,7 +33,23 @@ function useInvalidatePairs() {
       queryClient.invalidateQueries({queryKey: pairKeys.all}),
       queryClient.invalidateQueries({queryKey: ["admin", "nodes"]}),
       queryClient.invalidateQueries({queryKey: ["admin", "overview"]}),
+      // The location pages say what each pair shares, and the impact of the next change is judged from it.
+      queryClient.invalidateQueries({queryKey: ["admin", "xray"]}),
     ]);
+}
+
+/**
+ * What the global pair would stop sharing if these two nodes made it up (p4b-proxy 13.1): the locations and two counts, nothing of any
+ * account. The key is under the Xray keys, so a copy of exits or a change of a config asks it again.
+ */
+export function useGlobalPairImpact(nodes: {primary: string; fallback: string} | null) {
+  return useQuery({
+    queryKey: ["admin", "xray", "pair-impact", nodes?.primary ?? "", nodes?.fallback ?? ""] as const,
+    queryFn: async ({signal}) =>
+      required(await adminApi.GET("/settings/global-pair/impact", {params: {query: {primary_node_id: nodes!.primary, fallback_node_id: nodes!.fallback}}, signal})),
+    enabled: nodes !== null,
+    retry: shouldRetry,
+  });
 }
 
 export function useCreatePair() {
@@ -63,7 +81,7 @@ export function useDeletePair() {
 export function usePutGlobalPair() {
   const invalidate = useInvalidatePairs();
   return useMutation({
-    mutationFn: async (pair_id: string) => required(await adminApi.PUT("/settings/global-pair", {body: {pair_id}})),
+    mutationFn: async (body: GlobalPairRequest) => required(await adminApi.PUT("/settings/global-pair", {body})),
     onSettled: invalidate,
   });
 }

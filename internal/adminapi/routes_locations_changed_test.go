@@ -23,7 +23,7 @@ func (r *rig) wantLocJob(t *testing.T, step string, allWant int) {
 	}
 }
 
-// A pair is created, changed, made global and dissolved, and the address of a paired node moves: each queues the job (queuePairChange),
+// A pair is created, changed, made global and dissolved, and the address of a paired node moves: each queues the job (holdSharedLocations),
 // and a refused change queues none.
 func TestPairRoutesQueueLocationsChanged(t *testing.T) {
 	r := newRig(t)

@@ -107,6 +107,8 @@ const (
 	CodeGlobalPairNeeded   = "global_pair_required"
 	CodePairInUse          = "pair_in_use"
 	CodeUpstreamLoop       = "upstream_loop"
+	// CodeLocationsLost is a change of the global pair that takes a location away and does not name it as confirmed (p4b-proxy 13.1).
+	CodeLocationsLost = "locations_lost"
 
 	// The settings and certificate codes (p4-nodes 9.4).
 	CodeQPSOutOfRange    = "qps_out_of_range"

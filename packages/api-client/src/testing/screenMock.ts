@@ -228,7 +228,7 @@ const IRANIAN = /\.ir$|\.xn--mgba3a4f16a$/;
 /**
  * What a Domain Test of this name ends with, by the first word of the name, so a spec picks its case by typing it: `blocked.example`,
  * `allowed.example`, `redirect.example`, `down.example` (a Redirect whose location is down), `removed.example` (one whose location left the
- * set), and the failures `nonode`, `timeout`, `unknown`, `disabled` and `busy`. Any other name is let through by the default rule. A name that starts with `slow` is still `sent` for three reads.
+ * set), `paged.example` (a block that answers with an address), and the failures `nonode`, `timeout`, `unknown`, `disabled` and `busy`. Any other name is let through by the default rule. A name that starts with `slow` is still `sent` for three reads.
  */
 function domainTestOutcome(domain: string, qtype: "A" | "AAAA"): {error?: NonNullable<P["DomainTest"]["error"]>; result?: P["DomainTestResult"]} {
   const word = domain.split(".")[0] ?? "";
@@ -254,6 +254,10 @@ function domainTestOutcome(domain: string, qtype: "A" | "AAAA"): {error?: NonNul
         trace: [miss(1, "rule", "no custom rule"), miss(2, "geo", "no geo rule"), {level: 3, stage: "service", slot: 1, hit: true, detail: "service"}],
       },
     };
+  }
+  // A block that answers with an address: the block page under a Branded Block Response (p4b-proxy 5.7).
+  if (word === "paged") {
+    return {result: {...base, answers: [{type: qtype, ttl: 60, data: address}], action: "block", stage: "rule", decision_ref: `rule:${"ab12".repeat(8)}`, trace: [{level: 1, stage: "rule", slot: 1, hit: true, detail: "rule"}]}};
   }
   const passed = [miss(1, "rule", "no custom rule"), miss(2, "geo", "no geo rule"), miss(3, "service", "service"), miss(4, "filter", "no filter"), {level: 5, stage: "default" as const, slot: 1, hit: true, detail: "default"}];
   if (word === "redirect") {

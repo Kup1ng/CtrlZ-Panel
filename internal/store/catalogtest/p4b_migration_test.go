@@ -675,6 +675,11 @@ func TestP4bLocationUseIndexes(t *testing.T) {
 		{"rule_folders", "rule_folders_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
 		{"profile_services", "profile_services_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
 		{"profile_options", "profile_options_location_use_idx", "(tenant_id, profile_id, default_target_location_id)", "default_target_kind = 'location'"},
+		// 0218: the Auto and Random targets, counted when a change of the global pair leaves nothing shared. PostgreSQL writes IN as = ANY.
+		{"rules", "rules_unnamed_target_idx", "(tenant_id, profile_id)", "target_kind = ANY"},
+		{"rule_folders", "rule_folders_unnamed_target_idx", "(tenant_id, profile_id)", "target_kind = ANY"},
+		{"profile_services", "profile_services_unnamed_target_idx", "(tenant_id, profile_id)", "target_kind = ANY"},
+		{"profile_options", "profile_options_unnamed_target_idx", "(tenant_id, profile_id)", "default_target_kind = ANY"},
 	} {
 		def := h.oneText(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'ctrlz' AND tablename = $1 AND indexname = $2`, c.table, c.index)
 		if !strings.Contains(def, c.cols) || !strings.Contains(def, "WHERE ("+c.pred) {

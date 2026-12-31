@@ -115,6 +115,9 @@ function LocationRow({row, nodes, byId}: {row: XrayLocationRow; nodes: NodeView[
                     {t(cell.healthy ? "xray.locations.health.healthy" : "xray.locations.health.unhealthy")}
                     {cell.healthy && cell.latency_ms !== undefined ? ` · ${t("xray.locations.latencyMs", {ms: format.number(cell.latency_ms)})}` : ""}
                   </span>
+                ) : cell.enabled_configs > 0 ? (
+                  // Enabled exits that no report has judged yet: said, as the node page says it, not left blank.
+                  <span className="text-muted">{t("xray.locations.health.unknown")}</span>
                 ) : null}
               </span>
             ) : (

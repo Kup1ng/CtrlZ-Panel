@@ -34,24 +34,19 @@ const jobPairChange = "pair_change"
 
 func errNodeState() *httpx.Error { return httpx.New(http.StatusConflict, httpx.CodeNodeState) }
 
-// queuePairChange ends the unfinished pair_change job and queues the one that covers the state after this change.
-// The worker reads the state, not the change; the params are the global pair as this change leaves it (store.PairJobParams), so
-// it is called after the change is written.
-func (s *Server) queuePairChange(g store.GlobalTx, admin uuid.UUID) error {
+// queuePairNotice queues the pair_change job that covers the state after this change. The worker reads the state, not the change;
+// the params are the global pair as this change leaves it (store.PairJobParams), so it is called after the change is written.
+func (s *Server) queuePairNotice(g store.GlobalTx, admin uuid.UUID) error {
 	params, err := g.PairJobParams()
 	if err != nil {
 		return err
 	}
-	if _, err := g.AdminJobInsert(jobPairChange, params, admin); err != nil {
-		return err
-	}
-	// A pair or the global pair that changes moves the set of locations of every profile (p4b-proxy 6.3), so the flags are judged again.
-	_, err = g.AdminJobInsert(jobLocationsChanged, nil, admin)
+	_, err = g.AdminJobInsert(jobPairChange, params, admin)
 	return err
 }
 
 // supersedePairJobs ends the unfinished pair_change and locations_changed jobs, before any row is locked (the lock order above): the
-// next queuePairChange queues one of each, and the index admin_jobs_one_active_uq allows one unfinished job of a kind.
+// route queues one of each afterwards, and the index admin_jobs_one_active_uq allows one unfinished job of a kind.
 func supersedePairJobs(g store.GlobalTx) error {
 	if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
 		return err
@@ -442,7 +437,7 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		sameAddrs := func(d, x *netip.Addr) bool { return d != nil && x != nil && *d == dns && *x == proxy }
 		preSame := sameAddrs(pre.DNSAdv, pre.ProxyAdv) && sameFree(pre.FreeBind, pre.FreeAdv)
 		if paired && !preSame {
-			if err := supersedePairJobs(g); err != nil {
+			if err := holdSharedLocations(g, p.AdminID); err != nil {
 				return err
 			}
 		}
@@ -525,7 +520,7 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 			return err
 		}
 		if paired {
-			if err := s.queuePairChange(g, p.AdminID); err != nil {
+			if err := s.queuePairNotice(g, p.AdminID); err != nil {
 				return err
 			}
 		}
@@ -698,7 +693,7 @@ func (s *Server) CreatePair(ctx context.Context, req gen.CreatePairRequestObject
 	makeGlobal := req.Body.MakeGlobal != nil && *req.Body.MakeGlobal
 	var out gen.PairView
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if err := supersedePairJobs(g); err != nil {
+		if err := holdSharedLocations(g, p.AdminID); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -717,6 +712,10 @@ func (s *Server) CreatePair(ctx context.Context, req gen.CreatePairRequestObject
 		if m.Global == uuid.Nil && !makeGlobal {
 			return httpx.New(http.StatusUnprocessableEntity, httpx.CodeGlobalPairNeeded)
 		}
+		before, err := g.GlobalPairShared()
+		if err != nil {
+			return err
+		}
 		id, err := g.PairInsert(req.Body.PrimaryNodeId, req.Body.FallbackNodeId)
 		if err != nil {
 			return err
@@ -733,14 +732,22 @@ func (s *Server) CreatePair(ctx context.Context, req gen.CreatePairRequestObject
 		if err := judge(after, uuid.Nil); err != nil {
 			return err
 		}
-		if err := s.queuePairChange(g, p.AdminID); err != nil {
+		lost, err := judgeSharedLoss(g, before, req.Body.ConfirmLostLocations)
+		if err != nil {
 			return err
 		}
-		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.PairCreate{Pair: id, MakeGlobal: makeGlobal}); err != nil {
+		if err := s.queuePairNotice(g, p.AdminID); err != nil {
+			return err
+		}
+		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.PairCreate{Pair: id, MakeGlobal: makeGlobal, LocationsLost: lost}); err != nil {
 			return err
 		}
 		row, _, err := g.PairGet(id)
 		out = pairView(row)
+		if lost > 0 {
+			some := true
+			out.LocationsLost = &some
+		}
 		return err
 	})
 	if err != nil {
@@ -761,7 +768,7 @@ func (s *Server) UpdatePair(ctx context.Context, req gen.UpdatePairRequestObject
 	makeGlobal := req.Body.MakeGlobal != nil && *req.Body.MakeGlobal
 	var out gen.PairView
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if err := supersedePairJobs(g); err != nil {
+		if err := holdSharedLocations(g, p.AdminID); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -796,6 +803,10 @@ func (s *Server) UpdatePair(ctx context.Context, req gen.UpdatePairRequestObject
 		if err := checkNodesHoldCatalog(g, joining...); err != nil {
 			return err
 		}
+		before, err := g.GlobalPairShared()
+		if err != nil {
+			return err
+		}
 		if err := g.PairUpdate(req.Id, req.Body.PrimaryNodeId, req.Body.FallbackNodeId); err != nil {
 			return err
 		}
@@ -811,14 +822,22 @@ func (s *Server) UpdatePair(ctx context.Context, req gen.UpdatePairRequestObject
 		if err := judge(after, uuid.Nil); err != nil {
 			return err
 		}
-		if err := s.queuePairChange(g, p.AdminID); err != nil {
+		lost, err := judgeSharedLoss(g, before, req.Body.ConfirmLostLocations)
+		if err != nil {
 			return err
 		}
-		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.PairUpdate{Pair: req.Id, MakeGlobal: makeGlobal}); err != nil {
+		if err := s.queuePairNotice(g, p.AdminID); err != nil {
+			return err
+		}
+		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.PairUpdate{Pair: req.Id, MakeGlobal: makeGlobal, LocationsLost: lost}); err != nil {
 			return err
 		}
 		row, _, err := g.PairGet(req.Id)
 		out = pairView(row)
+		if lost > 0 {
+			some := true
+			out.LocationsLost = &some
+		}
 		return err
 	})
 	if err != nil {
@@ -836,7 +855,7 @@ func (s *Server) DeletePair(ctx context.Context, req gen.DeletePairRequestObject
 		return nil, err
 	}
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if err := supersedePairJobs(g); err != nil {
+		if err := holdSharedLocations(g, p.AdminID); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -866,7 +885,7 @@ func (s *Server) DeletePair(ctx context.Context, req gen.DeletePairRequestObject
 		if err := judge(after, uuid.Nil); err != nil {
 			return err
 		}
-		if err := s.queuePairChange(g, p.AdminID); err != nil {
+		if err := s.queuePairNotice(g, p.AdminID); err != nil {
 			return err
 		}
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.PairDelete{Pair: req.Id})
@@ -888,6 +907,7 @@ func (s *Server) PutGlobalPair(ctx context.Context, req gen.PutGlobalPairRequest
 	if err != nil {
 		return nil, err
 	}
+	out := gen.GlobalPairView{PairId: req.Body.PairId}
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		pre, ok, err := g.PairGet(req.Body.PairId)
 		if err != nil {
@@ -899,7 +919,7 @@ func (s *Server) PutGlobalPair(ctx context.Context, req gen.PutGlobalPairRequest
 		if pre.IsGlobal {
 			return nil // no change, so no job and no audit row
 		}
-		if err := supersedePairJobs(g); err != nil {
+		if err := holdSharedLocations(g, p.AdminID); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -909,6 +929,10 @@ func (s *Server) PutGlobalPair(ctx context.Context, req gen.PutGlobalPairRequest
 			return err
 		} else if !ok {
 			return httpx.NotFound()
+		}
+		before, err := g.GlobalPairShared()
+		if err != nil {
+			return err
 		}
 		if err := g.GlobalPairSet(req.Body.PairId); err != nil {
 			return err
@@ -920,16 +944,24 @@ func (s *Server) PutGlobalPair(ctx context.Context, req gen.PutGlobalPairRequest
 		if err := judge(after, uuid.Nil); err != nil {
 			return err
 		}
-		if err := s.queuePairChange(g, p.AdminID); err != nil {
+		lost, err := judgeSharedLoss(g, before, req.Body.ConfirmLostLocations)
+		if err != nil {
 			return err
 		}
-		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.GlobalPairSet{Pair: req.Body.PairId})
+		if lost > 0 {
+			some := true
+			out.LocationsLost = &some
+		}
+		if err := s.queuePairNotice(g, p.AdminID); err != nil {
+			return err
+		}
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.GlobalPairSet{Pair: req.Body.PairId, LocationsLost: lost})
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return gen.PutGlobalPair200JSONResponse{PairId: req.Body.PairId}, nil
+	return gen.PutGlobalPair200JSONResponse(out), nil
 }
 
 // addressesReused says whether an advertised address of the edit would take a role it has not had (SC 5.2b, No role change): another node

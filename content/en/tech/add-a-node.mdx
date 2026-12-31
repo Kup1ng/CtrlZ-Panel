@@ -84,9 +84,10 @@ The panel holds up to four nodes. A node that waits for approval, or is revoked,
 
 <Steps>
 
-1. Put a node that already exists in the old node's place in its pair. If none is free, first remove a pair that no Endpoint uses, which is every pair but the global one.
-2. Remove the old node once it can be removed.
-3. Only then approve the new host and pair it.
+1. Copy the exits to the node that will take the old node's place: on the Locations tab of the old node, or of its peer when the old node is revoked, use Copy.
+2. Put that node, which already exists, in the old node's place in its pair. If none is free, first remove a pair that no Endpoint uses, which is every pair but the global one.
+3. Remove the old node once it can be removed.
+4. Only then approve the new host and pair it.
 
 </Steps>
 
@@ -95,6 +96,8 @@ A new host whose DNS address the old node holds cannot be approved while the old
 ## The global pair \{#pair\}
 
 On the [Pairs page](/pair) two active nodes make a pair. The first pair you make becomes the global pair. Free DNS and every Endpoint use it. The primary node answers and the fallback stands behind it. Only an active node that is in no other pair is offered, and the two nodes must both use IPv4 or both IPv6.
+
+A pair offers only the locations both of its nodes have. Before you put another node in the global pair, or make another pair global, copy the exits to the node that joins. If the change would still take a location away, the page names the locations and how many profiles of how many accounts use one, and asks you to confirm.
 
 An address you change on a node in a pair changes DNS1 or DNS2 for every device that uses the pair. Free DNS users have no account and get no notice: they keep the old address for as long as it answers.
 

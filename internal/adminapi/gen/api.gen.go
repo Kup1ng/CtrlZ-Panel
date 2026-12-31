@@ -4493,14 +4493,28 @@ type FreshWindow struct {
 	FreshUntil time.Time `json:"fresh_until"`
 }
 
+// GlobalPairImpact defines model for GlobalPairImpact.
+type GlobalPairImpact struct {
+	// Accounts The accounts those profiles belong to.
+	Accounts  int            `json:"accounts"`
+	Locations []XrayLocation `json:"locations"`
+
+	// Profiles Profiles of every tenant with a target that would lose its location: one that names a location of the list, and every Auto and Random target when nothing would be shared any more.
+	Profiles int `json:"profiles"`
+}
+
 // GlobalPairRequest defines model for GlobalPairRequest.
 type GlobalPairRequest struct {
-	PairId openapi_types.UUID `json:"pair_id"`
+	// ConfirmLostLocations The locations the admin agreed to take from the global pair. The write is refused with `locations_lost` when it would take one that is not here.
+	ConfirmLostLocations *LostLocationIds   `json:"confirm_lost_locations,omitempty"`
+	PairId               openapi_types.UUID `json:"pair_id"`
 }
 
 // GlobalPairView defines model for GlobalPairView.
 type GlobalPairView struct {
-	PairId openapi_types.UUID `json:"pair_id"`
+	// LocationsLost The confirmed switch took a location away from the global pair.
+	LocationsLost *bool              `json:"locations_lost,omitempty"`
+	PairId        openapi_types.UUID `json:"pair_id"`
 }
 
 // IngestStatus The hub's analytics ingest as it last wrote it to `analytics_ingest_state` (P5 5.5, 8.9), the two streams (logs and counters) put
@@ -4613,6 +4627,9 @@ type LogoutUserRequest struct {
 	// Tokens Also revoke the API tokens of the user.
 	Tokens bool `json:"tokens"`
 }
+
+// LostLocationIds The locations the admin agreed to take from the global pair. The write is refused with `locations_lost` when it would take one that is not here.
+type LostLocationIds = []openapi_types.UUID
 
 // MaintenanceRequest defines model for MaintenanceRequest.
 type MaintenanceRequest struct {
@@ -4898,9 +4915,11 @@ type PairPage struct {
 
 // PairRequest defines model for PairRequest.
 type PairRequest struct {
-	FallbackNodeId openapi_types.UUID `json:"fallback_node_id"`
-	MakeGlobal     *bool              `json:"make_global,omitempty"`
-	PrimaryNodeId  openapi_types.UUID `json:"primary_node_id"`
+	// ConfirmLostLocations The locations the admin agreed to take from the global pair. The write is refused with `locations_lost` when it would take one that is not here.
+	ConfirmLostLocations *LostLocationIds   `json:"confirm_lost_locations,omitempty"`
+	FallbackNodeId       openapi_types.UUID `json:"fallback_node_id"`
+	MakeGlobal           *bool              `json:"make_global,omitempty"`
+	PrimaryNodeId        openapi_types.UUID `json:"primary_node_id"`
 }
 
 // PairView defines model for PairView.
@@ -4909,7 +4928,10 @@ type PairView struct {
 	FallbackNodeId openapi_types.UUID `json:"fallback_node_id"`
 	Id             openapi_types.UUID `json:"id"`
 	IsGlobal       bool               `json:"is_global"`
-	PrimaryNodeId  openapi_types.UUID `json:"primary_node_id"`
+
+	// LocationsLost Only in the answer of a write: the confirmed change took a location away from the global pair.
+	LocationsLost *bool              `json:"locations_lost,omitempty"`
+	PrimaryNodeId openapi_types.UUID `json:"primary_node_id"`
 }
 
 // PatchNodeRequest defines model for PatchNodeRequest.
@@ -6245,6 +6267,12 @@ type PutDomainSettingsParams struct {
 	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
+// GetGlobalPairImpactParams defines parameters for GetGlobalPairImpact.
+type GetGlobalPairImpactParams struct {
+	PrimaryNodeId  openapi_types.UUID `form:"primary_node_id" json:"primary_node_id"`
+	FallbackNodeId openapi_types.UUID `form:"fallback_node_id" json:"fallback_node_id"`
+}
+
 // GetRegistrationImpactParams defines parameters for GetRegistrationImpact.
 type GetRegistrationImpactParams struct {
 	To RegistrationMode `form:"to" json:"to"`
@@ -6913,6 +6941,9 @@ type ServerInterface interface {
 	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
 	// (PUT /settings/global-pair)
 	PutGlobalPair(w http.ResponseWriter, r *http.Request)
+	// GetGlobalPairImpact What a change of the global pair takes away (p4b-proxy 13.1)
+	// (GET /settings/global-pair/impact)
+	GetGlobalPairImpact(w http.ResponseWriter, r *http.Request, params GetGlobalPairImpactParams)
 	// GetMaintenance The analytics maintenance banner (p7-admin-ops 8.3)
 	// (GET /settings/maintenance)
 	GetMaintenance(w http.ResponseWriter, r *http.Request)
@@ -7756,6 +7787,12 @@ func (_ Unimplemented) PutFreeDnsSettings(w http.ResponseWriter, r *http.Request
 // PutGlobalPair Switch the global pair (p4-nodes 9.2)
 // (PUT /settings/global-pair)
 func (_ Unimplemented) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetGlobalPairImpact What a change of the global pair takes away (p4b-proxy 13.1)
+// (GET /settings/global-pair/impact)
+func (_ Unimplemented) GetGlobalPairImpact(w http.ResponseWriter, r *http.Request, params GetGlobalPairImpactParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -11304,6 +11341,52 @@ func (siw *ServerInterfaceWrapper) PutGlobalPair(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetGlobalPairImpact operation middleware
+func (siw *ServerInterfaceWrapper) GetGlobalPairImpact(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetGlobalPairImpactParams
+
+	// ------------- Required query parameter "primary_node_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "primary_node_id", r.URL.Query(), &params.PrimaryNodeId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "primary_node_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "primary_node_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "fallback_node_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "fallback_node_id", r.URL.Query(), &params.FallbackNodeId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "fallback_node_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fallback_node_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGlobalPairImpact(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMaintenance operation middleware
 func (siw *ServerInterfaceWrapper) GetMaintenance(w http.ResponseWriter, r *http.Request) {
 
@@ -13130,6 +13213,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/settings/global-pair", wrapper.PutGlobalPair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/global-pair/impact", wrapper.GetGlobalPairImpact)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/nodes/{id}/reports", wrapper.GetNodeReports)
@@ -18376,6 +18462,49 @@ func (response PutGlobalPairdefaultJSONResponse) VisitPutGlobalPairResponse(w ht
 	return err
 }
 
+type GetGlobalPairImpactRequestObject struct {
+	Params GetGlobalPairImpactParams
+}
+
+type GetGlobalPairImpactResponseObject interface {
+	VisitGetGlobalPairImpactResponse(w http.ResponseWriter) error
+}
+
+type GetGlobalPairImpact200JSONResponse GlobalPairImpact
+
+func (response GetGlobalPairImpact200JSONResponse) VisitGetGlobalPairImpactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGlobalPairImpactdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetGlobalPairImpactdefaultJSONResponse) VisitGetGlobalPairImpactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMaintenanceRequestObject struct {
 }
 
@@ -20989,6 +21118,9 @@ type StrictServerInterface interface {
 	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
 	// (PUT /settings/global-pair)
 	PutGlobalPair(ctx context.Context, request PutGlobalPairRequestObject) (PutGlobalPairResponseObject, error)
+	// GetGlobalPairImpact What a change of the global pair takes away (p4b-proxy 13.1)
+	// (GET /settings/global-pair/impact)
+	GetGlobalPairImpact(ctx context.Context, request GetGlobalPairImpactRequestObject) (GetGlobalPairImpactResponseObject, error)
 	// GetMaintenance The analytics maintenance banner (p7-admin-ops 8.3)
 	// (GET /settings/maintenance)
 	GetMaintenance(ctx context.Context, request GetMaintenanceRequestObject) (GetMaintenanceResponseObject, error)
@@ -24424,6 +24556,32 @@ func (sh *strictHandler) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutGlobalPairResponseObject); ok {
 		if err := validResponse.VisitPutGlobalPairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGlobalPairImpact operation middleware
+func (sh *strictHandler) GetGlobalPairImpact(w http.ResponseWriter, r *http.Request, params GetGlobalPairImpactParams) {
+	var request GetGlobalPairImpactRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetGlobalPairImpact(ctx, request.(GetGlobalPairImpactRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGlobalPairImpact")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGlobalPairImpactResponseObject); ok {
+		if err := validResponse.VisitGetGlobalPairImpactResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

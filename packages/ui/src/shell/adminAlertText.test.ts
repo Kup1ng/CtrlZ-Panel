@@ -116,6 +116,18 @@ describe("alertText", () => {
     }
   });
 
+  // T404-loc-2. Mutant: the alert of a stuck or failed locations_changed job reads as the generic line, which says nothing of the flags.
+  it("has its own words in both languages for a location job that did not finish", () => {
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const reason of ["job_stuck", "job_failed"]) {
+        const words = alertText({kind: "locations_changed", params: {reason, job_id: "0f5c9a2e-1111-4222-8333-444455556666"}}, there);
+        expect(words, `${lang} ${reason}`).toMatchObject({titleKey: "locations_changed.title", textKey: "locations_changed.text"});
+        expect(there(words.titleKey) && there(words.textKey!), `${lang} ${reason}`).toBe(true);
+      }
+    }
+  });
+
   it("has a line for each node alert of P4 and P4b, and names the node by the start of its id", () => {
     const kinds = ["nft_failed", "xray_down", "block_key_missing", "grants_full", "xray_stuck", "location_down", "xray_upgrade_blocked", "proxy_unreachable", "node_stream_lost", "node_clock_skew", "catalog_node_lag"];
     const id = "0f5c9a2e-1111-4222-8333-444455556666";

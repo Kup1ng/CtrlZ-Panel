@@ -184,15 +184,19 @@ type (
 		Node uuid.UUID      `json:"-"`
 		Kind DNSRequestKind `json:"kind"`
 	}
-	// PairCreate records a new node pair.
+	// PairCreate records a new node pair. LocationsLost, here and in the two events below, is how many locations every account
+	// lost by the change after the admin had named them (p4b-proxy 13.1), 0 for a change that took none: it tells a change that
+	// sent traffic direct from a harmless one. A number, so no id is needed.
 	PairCreate struct {
-		Pair       uuid.UUID `json:"-"`
-		MakeGlobal bool      `json:"make_global"`
+		Pair          uuid.UUID `json:"-"`
+		MakeGlobal    bool      `json:"make_global"`
+		LocationsLost int       `json:"locations_lost"`
 	}
 	// PairUpdate records a change of the members of a pair.
 	PairUpdate struct {
-		Pair       uuid.UUID `json:"-"`
-		MakeGlobal bool      `json:"make_global"`
+		Pair          uuid.UUID `json:"-"`
+		MakeGlobal    bool      `json:"make_global"`
+		LocationsLost int       `json:"locations_lost"`
 	}
 	// PairDelete records the dissolution of a pair no Endpoint uses.
 	PairDelete struct {
@@ -200,7 +204,8 @@ type (
 	}
 	// GlobalPairSet records the switch of the global pair.
 	GlobalPairSet struct {
-		Pair uuid.UUID `json:"-"`
+		Pair          uuid.UUID `json:"-"`
+		LocationsLost int       `json:"locations_lost"`
 	}
 )
 

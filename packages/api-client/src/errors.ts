@@ -79,6 +79,8 @@ export const ERROR_CODES = [
   "global_pair_required",
   "pair_in_use",
   "upstream_loop",
+  // p4b-proxy 13.1: a change of the global pair that takes a location away without naming it.
+  "locations_lost",
   "qps_out_of_range",
   "domain_invalid",
   "transition_active",
@@ -192,7 +194,7 @@ export const ERROR_CODES = [
  * The codes of p4-nodes 9.4. They are in ERROR_CODES above; the list is separate so that the test against internal/httpx can tell a
  * code that the branch of the routes has not yet brought to this tree from a code that is missing here.
  */
-export const P4_ERROR_CODES = ["fingerprint_mismatch","enrollment_state","key_reused","node_limit_reached","address_refused","table_invalid","node_state","node_paired","node_in_table","second_peer","global_pair_required","pair_in_use","upstream_loop","qps_out_of_range","domain_invalid","transition_active","cert_invalid","cert_key_mismatch","cert_not_public","cert_expiring","address_reused","address_claimed","node_outdated","nodes_outdated","node_catalog_missing","forbidden"] as const;
+export const P4_ERROR_CODES = ["fingerprint_mismatch","enrollment_state","key_reused","node_limit_reached","address_refused","table_invalid","node_state","node_paired","node_in_table","second_peer","global_pair_required","pair_in_use","upstream_loop","locations_lost","qps_out_of_range","domain_invalid","transition_active","cert_invalid","cert_key_mismatch","cert_not_public","cert_expiring","address_reused","address_claimed","node_outdated","nodes_outdated","node_catalog_missing","forbidden"] as const;
 
 /**
  * The codes of p6-ops 10.1, written here with their texts before O13 brings the routes (and their `internal/httpx` constants) to this tree, as

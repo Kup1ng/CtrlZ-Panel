@@ -50,6 +50,8 @@ export type DomainTestResultCardProps = {
   profileName: string | undefined;
   /** The place of `result.location`, once it is known. */
   locationName: string | undefined;
+  /** The answer is the block page (`showsBlockPage`). */
+  blockPage?: boolean;
   /** The Endpoint has a second profile, so a step names the slot it ran in. */
   hasSecondProfile: boolean;
   /** Present when the action is Block and the profile is known: opens P2's rule dialog on this name. */
@@ -58,7 +60,7 @@ export type DomainTestResultCardProps = {
   onReport: (() => void) | undefined;
 };
 
-export function DomainTestResultCard({domain, qtype, result, profileName, locationName, hasSecondProfile, onCreateBypass, onReport}: DomainTestResultCardProps) {
+export function DomainTestResultCard({domain, qtype, result, profileName, locationName, blockPage = false, hasSecondProfile, onCreateBypass, onReport}: DomainTestResultCardProps) {
   const t = useTranslations("analytics");
   const f = useAppFormat();
   const shown = shownAction(result);
@@ -170,6 +172,11 @@ export function DomainTestResultCard({domain, qtype, result, profileName, locati
         {trouble === "down" && result.answers.some((a) => a.type === "A" || a.type === "AAAA") ? (
           <p className="text-muted text-xs" data-testid="domain-test-down-answer">
             {t("domainTest.result.down.answer")}
+          </p>
+        ) : null}
+        {blockPage ? (
+          <p className="text-muted text-xs" data-testid="domain-test-page-note">
+            {t("domainTest.result.pageNote")}
           </p>
         ) : null}
         {result.answers.length === 0 ? (

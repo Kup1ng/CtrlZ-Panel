@@ -235,6 +235,7 @@ export function DestinationsFields({draft, onChange, source, subject}: Destinati
             <p className="text-muted text-xs" data-testid="destinations-down-help">
               {t("destinations.downHelp")}
             </p>
+            <p className="text-muted text-xs">{t("destinations.sharedHelp")}</p>
           </>
         )
       ) : (

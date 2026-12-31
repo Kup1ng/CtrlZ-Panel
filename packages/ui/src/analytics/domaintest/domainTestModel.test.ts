@@ -16,6 +16,7 @@ import {
   reportContext,
   reportKind,
   shownAction,
+  showsBlockPage,
   stageNumber,
 } from "./domainTestModel.ts";
 
@@ -157,5 +158,32 @@ describe("what a report can carry", () => {
     });
     const odd = reportContext({domain: "Ads Example", endpointId: "e", profileId: "p", result: {action: "none", stage: "default", decision_ref: "x".repeat(65)}});
     expect(odd).toEqual({endpoint_id: "e", profile_id: "p", stage: 5});
+  });
+});
+
+describe("showsBlockPage (p4b-proxy 5.7)", () => {
+  const page = {action: "block" as const, decision_ref: "default", rcode: 0, answers: [{type: "A", ttl: 60, data: "203.0.113.35"}]};
+  const branded = {block_response: {mode: "branded"}};
+  const custom = {block_response: {mode: "custom"}};
+
+  it("is true for a block that answers with an address under a Branded profile", () => {
+    expect(showsBlockPage(page, [branded])).toBe(true);
+    // Only a client's or a schedule's profile can be Branded here, and it is not read.
+    expect(showsBlockPage(page, [{}])).toBe(true);
+  });
+
+  // Mutants: the second profile's mode wins over the first's, or a Custom address is called a page.
+  it("takes the Block Response of the first profile that sets one, and never calls a Custom address a page", () => {
+    expect(showsBlockPage(page, [custom, branded])).toBe(false);
+    expect(showsBlockPage(page, [branded, custom])).toBe(true);
+    expect(showsBlockPage(page, [{}, custom])).toBe(false);
+  });
+
+  // Mutant: the note beside 0.0.0.0, a Bypass, an AAAA answer, or before the profiles are read.
+  it("is false without a page", () => {
+    expect(showsBlockPage({...page, answers: [{type: "A", ttl: 60, data: "0.0.0.0"}]}, [branded])).toBe(false);
+    expect(showsBlockPage({...page, answers: [{type: "AAAA", ttl: 60, data: "::"}]}, [branded])).toBe(false);
+    expect(showsBlockPage({...page, action: "bypass"}, [branded])).toBe(false);
+    expect(showsBlockPage(page, [branded, undefined])).toBe(false);
   });
 });

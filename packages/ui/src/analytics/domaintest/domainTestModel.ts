@@ -97,6 +97,22 @@ export function locationTrouble(result: Pick<DomainTestResult, "action" | "flags
   return result.action === "redirect" ? "down" : result.action === "bypass" ? "direct" : null;
 }
 
+/** A block whose answer leads somewhere: our block page, or the addresses of a Custom block response. */
+export function blockHasAddress(result: Pick<DomainTestResult, "action" | "decision_ref" | "rcode" | "answers">): boolean {
+  return shownAction(result) === "block" && result.answers.some((a) => a.type === "A" && a.data !== "0.0.0.0");
+}
+
+/**
+ * Whether that address is the block page, which a real query may answer with 0.0.0.0 instead (p4b-proxy 5.7) while Domain Test, which sees no
+ * connection, still shows it. `options` are those of the Endpoint's first and second profile; the node takes the Block Response of the first
+ * that sets one. Only a Custom one there rules the page out: a client's or a schedule's own profile is not known here, and it can be Branded
+ * under a base that is not. False until every profile has been read.
+ */
+export function showsBlockPage(result: Parameters<typeof blockHasAddress>[0], options: readonly ({block_response?: {mode: string} | undefined} | undefined)[]): boolean {
+  if (!blockHasAddress(result) || options.includes(undefined)) return false;
+  return options.find((o) => o!.block_response !== undefined)?.block_response?.mode !== "custom";
+}
+
 /** The header bits of the response, in the order a DNS tool lists them. */
 export function headerFlags(result: Pick<DomainTestResult, "rd" | "ra" | "ad" | "cd">): ("rd" | "ra" | "ad" | "cd")[] {
   return (["rd", "ra", "ad", "cd"] as const).filter((k) => result[k]);

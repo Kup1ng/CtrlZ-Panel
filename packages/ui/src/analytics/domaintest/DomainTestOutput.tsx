@@ -1,6 +1,7 @@
 "use client";
 
 import {domainTestEnded, type DomainTest, type useDomainTest} from "@ctrlz/api-client/hooks/domainTests.ts";
+import {useProfileOptions} from "@ctrlz/api-client/hooks/options.ts";
 import {useProfile, useProfileLocations} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useFolders} from "@ctrlz/api-client/hooks/rules.ts";
 import {Alert, Skeleton} from "@heroui/react";
@@ -14,7 +15,7 @@ import {RuleDialog} from "../../profiles/rules/RuleDialog.tsx";
 import {clearRuleDraftDomain, setRuleDraftDomain} from "../../profiles/rules/ruleDraft.ts";
 import {ReportDialog, type ReportContext} from "../ReportDialog.tsx";
 import {DomainTestResultCard} from "./DomainTestResultCard.tsx";
-import {profileOfSlot, reportContext, reportKind, shownAction} from "./domainTestModel.ts";
+import {blockHasAddress, profileOfSlot, reportContext, reportKind, shownAction, showsBlockPage} from "./domainTestModel.ts";
 import type {DomainTestRun} from "./useDomainTestRun.ts";
 
 // What one Domain Test run shows (spec p5 10.3): the waiting card, one alert for each way a test ends without an answer, or the result card with
@@ -86,6 +87,12 @@ function Done({run, test, actions}: {run: DomainTestRun; test: DomainTest; actio
   // A result names its location by the node's number; the profile's set is where that number has a place.
   const locations = useProfileLocations(result.location > 0 ? profileId : undefined);
   const targetName = useTargetName();
+  // A block that answers with an address may be our page; the Endpoint's profiles say whether the address is one the user wrote instead.
+  const blocked = blockHasAddress(result);
+  const second = run.endpoint.profile2_id;
+  const firstOptions = useProfileOptions(blocked ? run.endpoint.profile_id : undefined);
+  const secondOptions = useProfileOptions(blocked ? second : undefined);
+  const blockPage = showsBlockPage(result, second === undefined ? [firstOptions.data] : [firstOptions.data, secondOptions.data]);
   const place = result.location > 0 ? locations.data?.locations.find((l) => l.wire_id === result.location) : undefined;
   const locationName = place ? targetName({kind: "location", location: place}) : undefined;
 
@@ -102,6 +109,7 @@ function Done({run, test, actions}: {run: DomainTestRun; test: DomainTest; actio
         result={result}
         profileName={profileName}
         locationName={locationName}
+        blockPage={blockPage}
         hasSecondProfile={run.endpoint.profile2_id !== undefined}
         onCreateBypass={
           canBypass

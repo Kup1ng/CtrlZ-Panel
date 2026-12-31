@@ -54,6 +54,8 @@ export type NodeMockState = {
   proxy: ProxySettings;
   /** The resolver document of each node by id (p4b-proxy 8): a node with none has the empty document in its mode. */
   resolvers: Record<string, NodeResolver>;
+  /** What `GET /settings/global-pair/impact` counts when a location would be lost. The mock holds no profile, so a spec sets the two numbers. */
+  lossUse: {profiles: number; accounts: number};
   /** The writes the mock took, in order, as `"METHOD /path"`: a spec asserts what was sent and what was not. */
   writes: string[];
 };
@@ -80,6 +82,7 @@ export function nodeMockState(over: Partial<NodeMockState> = {}): NodeMockState 
     xrayConfigs: [],
     proxy: proxySettingsFixture(),
     resolvers: {},
+    lossUse: {profiles: 0, accounts: 0},
     writes: [],
     ...over,
   };
@@ -115,6 +118,19 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
     return peer ? {...n, pair_peer_id: peer} : n;
   };
   const views = () => state.nodes.map(withPeers);
+  // p4b-proxy 13.1: a pair shares the locations both nodes have an enabled exit for, and a change of the global pair that takes one away
+  // is refused until it is named.
+  const shared = (a: string, b: string) => {
+    const has = (n: string) => new Set(state.xrayConfigs.filter((c) => c.node_id === n && c.enabled).map((c) => c.location.id));
+    const other = has(b);
+    return [...has(a)].filter((id) => other.has(id));
+  };
+  const lostBy = (a: string, b: string) => {
+    const global = state.pairs.find((p) => p.is_global);
+    const after = shared(a, b);
+    return global ? shared(global.primary_node_id, global.fallback_node_id).filter((id) => !after.includes(id)) : [];
+  };
+  const unnamed = (a: string, b: string, named: readonly string[] = []) => lostBy(a, b).some((id) => !named.includes(id));
 
   const handlers: Record<string, MockHandler> = {
     "POST /auth/totp/fresh": () => {
@@ -366,8 +382,16 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
     }),
 
     "GET /pairs": () => ok(page(state.pairs)),
+    "GET /settings/global-pair/impact": (call) => {
+      const a = call.query.get("primary_node_id") ?? "";
+      const b = call.query.get("fallback_node_id") ?? "";
+      if (!node(a) || !node(b) || a === b) return fail(422, "validation_failed");
+      const lost = lostBy(a, b);
+      const locations = lost.map((id) => state.xrayConfigs.find((c) => c.location.id === id)!.location);
+      return ok({locations, ...(lost.length > 0 ? state.lossUse : {profiles: 0, accounts: 0})});
+    },
     "POST /pairs": write("POST /pairs", (call) => {
-      const body = call.body as {primary_node_id: string; fallback_node_id: string; make_global?: boolean};
+      const body = call.body as {primary_node_id: string; fallback_node_id: string; make_global?: boolean; confirm_lost_locations?: string[]};
       const a = node(body.primary_node_id);
       const b = node(body.fallback_node_id);
       if (!a || !b || a.id === b.id) return fail(422, "validation_failed");
@@ -375,6 +399,7 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       if (paired(a.id) || paired(b.id)) return fail(409, "second_peer");
       const first = state.pairs.length === 0;
       if (first && !body.make_global) return fail(409, "global_pair_required");
+      if (body.make_global && unnamed(a.id, b.id, body.confirm_lost_locations)) return fail(409, "locations_lost");
       const pair: PairView = {id: newId(), primary_node_id: a.id, fallback_node_id: b.id, is_global: first || body.make_global === true, created_at: new Date().toISOString()};
       if (pair.is_global) state.pairs = state.pairs.map((p) => ({...p, is_global: false}));
       state.pairs.push(pair);
@@ -383,7 +408,7 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
     "PUT /pairs/{id}": write("PUT /pairs/{id}", (call) => {
       const pair = state.pairs.find((p) => p.id === idOf(call));
       if (!pair) return fail(404, "not_found");
-      const body = call.body as {primary_node_id: string; fallback_node_id: string};
+      const body = call.body as {primary_node_id: string; fallback_node_id: string; make_global?: boolean; confirm_lost_locations?: string[]};
       const a = node(body.primary_node_id);
       const b = node(body.fallback_node_id);
       if (!a || !b || a.id === b.id) return fail(422, "validation_failed");
@@ -391,6 +416,7 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       // A node of another pair cannot be taken (one peer, the `node_pairs_one_peer` trigger).
       const heldElsewhere = (id: string) => state.pairs.some((p) => p.id !== pair.id && (p.primary_node_id === id || p.fallback_node_id === id));
       if (heldElsewhere(a.id) || heldElsewhere(b.id)) return fail(409, "second_peer");
+      if ((pair.is_global || body.make_global) && unnamed(a.id, b.id, body.confirm_lost_locations)) return fail(409, "locations_lost");
       pair.primary_node_id = body.primary_node_id;
       pair.fallback_node_id = body.fallback_node_id;
       return ok(pair);
@@ -403,8 +429,10 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       return {status: 204};
     }),
     "PUT /settings/global-pair": write("PUT /settings/global-pair", (call) => {
-      const id = (call.body as {pair_id: string}).pair_id;
-      if (!state.pairs.some((p) => p.id === id)) return fail(404, "not_found");
+      const {pair_id: id, confirm_lost_locations} = call.body as {pair_id: string; confirm_lost_locations?: string[]};
+      const target = state.pairs.find((p) => p.id === id);
+      if (!target) return fail(404, "not_found");
+      if (unnamed(target.primary_node_id, target.fallback_node_id, confirm_lost_locations)) return fail(409, "locations_lost");
       state.pairs = state.pairs.map((p) => ({...p, is_global: p.id === id}));
       return ok({pair_id: id});
     }),

@@ -15,7 +15,7 @@ Words used here:
 Use this when you suspect that a node, its host or its key was taken. Do the steps in order. A revocation reaches the other nodes through the configuration log, so step 3 does not wait for it. A hold does not isolate a node and is no step here: until a node has applied the log entry of the revocation, it still trusts the revoked one.
 
 1. Revoke the node on its page (fresh TOTP code). Revocation is terminal. The hub ends the node's streams, the compiler empties its key in every later table, and the worker removes the learned addresses and the untouched automatic clients that the node's reports caused. If the panel issues the certificates of its own hosts, then remove at your registrar the three `_acme-challenge` CNAME records of the panel, claim page and admin hosts, and keep their CAA records.
-2. Replace the node in its pair with a node that already exists. When no node is free, follow the replacement order below (with two nodes, a temporary third host is needed). If it is the primary of a pair, you may swap the roles first, so that the other node becomes DNS1 for Plain DNS devices. The swap leaves the revoked node in the pair, so step 8 still waits for the replacement.
+2. Copy the exits to a node that already exists, from the other node of the pair (Locations tab, Copy; a revoked node's page offers no copy), and then replace the revoked node in its pair with that node. A pair offers only the locations both of its nodes have (p4b-proxy 13.1). When no node is free, follow the replacement order below (with two nodes, a temporary third host is needed). If it is the primary of a pair, you may swap the roles first, so that the other node becomes DNS1 for Plain DNS devices. The swap leaves the revoked node in the pair, so step 8 still waits for the replacement.
 3. Stop the host, or ask the provider to cut its address. Do not wait for the revocation to roll out.
 4. Rotate the zone's wildcard key and certificate on the remaining nodes. With a public CA, revoke the old certificate with its own key, reason key compromise. With a private CA, whose leaf cannot be revoked, rotate the private CA root and have clients install it again when the old certificate lives too long. That root cannot be replaced alone: `sudo ctrlz rotate hub-identity` replaces it together with the hub's keys, and every node is then enrolled again. The node also held the id, password or key of each of its exits: change them on the exit servers, and save the new values on the nodes that use the same exit.
 5. Look in the Certificate Transparency logs for certificates that neither you nor the panel ordered, for the zone's names and for the panel, claim page and admin hosts, and have each one revoked.
@@ -32,7 +32,7 @@ Two cases need care:
 
 ## Retire a node
 
-1. Replace the node in its pair with a node that already exists (when all four slots are held, in the replacement order below), and leave it running in no pair while its clients move. A change of a node of the global pair also changes the addresses on the free DNS page: free users who typed the old address keep it until it stops answering, and get no notice.
+1. Copy the exits of the node to a node that already exists (Locations tab, Copy), then replace the node in its pair with that node (when all four slots are held, in the replacement order below), and leave it running in no pair while its clients move. A change of a node of the global pair also changes the addresses on the free DNS page: free users who typed the old address keep it until it stops answering, and get no notice.
 2. Remove the node's NS record and its address from the parent zone at the registrar.
 3. When every node has applied the entry of the pair change (the node page shows that the drain is done), remove the node here and stop its host at once. A removed node would go on answering with its last policy. If it is leaving for good and may have lost statistics in the last 35 days (an outage with lost counts, a full spool), revoke it first: otherwise its lost-data marks take the comparison with the period before from every account (p5-analytics 6.5), and after the removal nothing clears them. Revoking cannot be undone, and it deletes the addresses its secure DNS reports added and the automatic clients nobody edited. A node that will serve again is not revoked; put it back in a pair, or wait: its marks are not read after 35 days.
 4. Give each address back to the provider only after its date in the list on the Nodes page.
@@ -45,13 +45,16 @@ The bind address (`dns_bind_ip`, `proxy_bind_ip`) is not edited live in P4: a ho
 
 ## Replacement order
 
-At four nodes every slot is held, a waiting or revoked row included, so a new host cannot be confirmed until a node is removed, and a node in a pair cannot be removed. A new host whose DNS address the old node holds (a key rotation, a revoked host that comes back, a bind address behind 1:1 NAT) cannot be approved while the old row exists, whatever slot is free. The Nodes page states this order when no slot is free. Go in this order, each step an ordinary pair change, removal or approval (what step 3 of Retire a node says about revoking before a removal holds for step 2 here):
+At four nodes every slot is held, a waiting or revoked row included, so a new host cannot be confirmed until a node is removed, and a node in a pair cannot be removed. A new host whose DNS address the old node holds (a key rotation, a revoked host that comes back, a bind address behind 1:1 NAT) cannot be approved while the old row exists, whatever slot is free. The Nodes page states this order when no slot is free. Go in this order, each step an ordinary pair change, removal or approval (what step 3 of Retire a node says about revoking before a removal holds for step 3 here):
 
-1. Put a node that already exists in the old node's place in its pair. When no node is free, first remove a pair that no Endpoint uses: every pair but the global one.
-2. Remove the old node once the removal is accepted.
-3. Only then approve the new host, enrolled earlier or into the freed slot, and pair it.
+1. Copy the exits to the node that will take the old node's place, before it takes it: on the Locations tab of the old node, or of its peer when the old node is revoked, use Copy. A pair offers only the locations both of its nodes have.
+2. Put a node that already exists in the old node's place in its pair. When no node is free, first remove a pair that no Endpoint uses: every pair but the global one.
+3. Remove the old node once the removal is accepted.
+4. Only then approve the new host, enrolled earlier or into the freed slot, and pair it.
 
-With two nodes no node can take the old one's place: the fallback of a pair is required and the global pair must exist. Such a replacement needs a temporary third host, enrolled, approved and put in the old node's place, and retired by the steps above once the new row has taken the old node's place again.
+With two nodes no node can take the old one's place: the fallback of a pair is required and the global pair must exist. Such a replacement needs a temporary third host, enrolled, approved, given the exits and put in the old node's place, and retired by the steps above once the new row has taken the old node's place again, with the exits copied to it first.
+
+The panel does not take a location away from the global pair by itself. When a change of the global pair, or a switch to another pair, would stop sharing one, the page names the locations and how many profiles of how many accounts use one, and the change is refused until it is confirmed.
 
 ## Free DNS
 

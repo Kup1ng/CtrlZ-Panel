@@ -242,7 +242,7 @@ for (const {lang, dir} of LANGS) {
           body: {
             items: [
               xrayLocationRowFixture([w.a.id, w.b.id], {pairs: [{pair_id: pair.id, is_global: true, shared: true}]}),
-              xrayLocationRowFixture([w.a.id], {location: {id: "00000000-0000-4000-8000-000000000b02", wire_id: 2, country_code: "NL", city: "Amsterdam"}, pairs: [{pair_id: pair.id, is_global: true, shared: false, missing_node_id: w.b.id}]}),
+              xrayLocationRowFixture([w.a.id], {location: {id: "00000000-0000-4000-8000-000000000b02", wire_id: 2, country_code: "NL", city: "Amsterdam"}, nodes: [{node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, resolver_uses_location: false}], pairs: [{pair_id: pair.id, is_global: true, shared: false, missing_node_id: w.b.id}]}),
             ],
           },
         },
@@ -252,6 +252,9 @@ for (const {lang, dir} of LANGS) {
       const table = page.getByTestId("locations-table");
       await expect(table.getByTestId("location-1").locator('[data-shared="true"]')).toBeVisible();
       await expect(table.getByTestId("location-2").locator('[data-shared="false"]')).toContainText(N("xray.page.locations.missingOn", {node: "tehran-2"}));
+      // An enabled exit that no report has judged reads as unknown, never as unhealthy.
+      await expect(table.getByTestId("location-2")).toContainText(N("xray.locations.health.unknown"));
+      await expect(table.getByTestId("location-2")).not.toContainText(N("xray.locations.health.unhealthy"));
     });
 
     test("the Xray page lists the refused exits and sends the fetch of a release to the Versions tab of the node", async ({page, context, baseURL}) => {

@@ -193,6 +193,8 @@ describe("DestinationsFields", () => {
     expect(html).toContain("Home lab");
     // Mutant: the picker says nothing about a location that is down.
     expect(html).toContain(servicesEn.destinations.downHelp);
+    // Mutant: nothing tells the user that a browser may carry several names of a site over one connection (p4b-proxy 5.7).
+    expect(html).toContain(servicesEn.destinations.sharedHelp);
   });
 
   it("leaves Auto and Random out when the API says the set is too small for them (SC 10.2)", () => {

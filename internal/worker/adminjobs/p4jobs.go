@@ -631,12 +631,18 @@ type jobAlert struct {
 }
 
 // p4Kind says whether a job is one whose work nobody queues again: a revoked node cannot be revoked twice, a pair or a domain that changed
-// back is a different change, and plan_change is the only thing that carries a plan's new client cap into its tenants' compiled records (a
-// walk that is given up leaves nodes on the old cap until each tenant is compiled for another reason, P7B4-r1-2). Their failure is an alert,
-// not a log line, and a lock race or a lost connection keeps the job running.
+// back is a different change, plan_change is the only thing that carries a plan's new client cap into its tenants' compiled records (a
+// walk that is given up leaves nodes on the old cap until each tenant is compiled for another reason, P7B4-r1-2), and locations_changed is
+// the only thing that carries a change of availability into the location_unavailable flags: given up, rules stay flagged after their
+// location is back and their sites keep opening directly until some unrelated change of availability (T404-loc-2). Their failure is an
+// alert, not a log line, and a lock race or a lost connection keeps the job running.
 func p4Kind(kind string) bool {
-	return kind == KindPairChange || kind == KindDomainChange || kind == KindNodeRevoked || kind == KindPlanChange
+	return kind == KindPairChange || kind == KindDomainChange || kind == KindNodeRevoked || kind == KindPlanChange || kind == KindLocationsChanged
 }
+
+// closesStuck says whether the worker ends the job_stuck alert of a kind itself: the two job kinds that worker_alert_close lists
+// (plan_change, migration 0164; locations_changed, 0219). The alerts of the other P4 jobs wait for an admin.
+func closesStuck(kind string) bool { return kind == KindPlanChange || kind == KindLocationsChanged }
 
 // alertJob raises the alert of a P4 job that ended as failed or keeps failing, open once per job until an admin acknowledges it.
 func (r *Runner) alertJob(ctx context.Context, j store.AdminJob, reason failReason) {
@@ -652,8 +658,21 @@ func (r *Runner) alertJob(ctx context.Context, j store.AdminJob, reason failReas
 	}
 }
 
+// closeReplacedStuck closes the job_stuck alerts of the jobs of a kind that a newer one replaced while they waited for their next
+// run: such a job is never picked up again, so neither close of its own run happens. Only for a kind whose job does the whole work
+// from the present state (locations_changed): the newer job that has just finished did theirs. What is remembered lives with the
+// retry state, so after a restart of the worker such an alert waits for an admin's acknowledgement.
+func (r *Runner) closeReplacedStuck(ctx context.Context, kind string) {
+	for id, f := range r.failures {
+		if f.stuck && f.kind == kind {
+			delete(r.failures, id)
+			r.closeJobAlert(ctx, store.AdminJob{ID: id, Kind: kind}, reasonJobStuck)
+		}
+	}
+}
+
 // closeJobAlert closes the alert alertJob raised for the job with that reason, if it is still open. worker_alert_close lists the kinds it
-// may close (plan_change, migration 0164); a key that is not open closes nothing, so calling it for a job that never alerted is harmless.
+// may close (plan_change, migration 0164; locations_changed, 0219); a key that is not open closes nothing, so calling it for a job that never alerted is harmless.
 func (r *Runner) closeJobAlert(ctx context.Context, j store.AdminJob, reason failReason) {
 	if err := r.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
 		_, err := g.WorkerAlertClose(j.Kind, closed.NewKey(reason, closed.ID(j.ID)))

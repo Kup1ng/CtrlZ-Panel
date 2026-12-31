@@ -94,6 +94,18 @@ for (const {lang, dir} of LANGS) {
       await expect(card.getByTestId("domain-test-down-answer")).toHaveCount(0);
     });
 
+    // Mutants: the card is not told the block is the page, or says so for a block that answers 0.0.0.0.
+    test("p4b 5.7: beside a block page the card says that a device may get 0.0.0.0 instead", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(path(lang));
+      await run(page, lang, "paged.example");
+      await expect(page.getByTestId("domain-test-page-note")).toHaveText(a(lang, "result.pageNote"));
+
+      await run(page, lang, "blocked.example");
+      await expect(page.getByTestId("domain-test-answers")).toContainText("0.0.0.0");
+      await expect(page.getByTestId("domain-test-page-note")).toHaveCount(0);
+    });
+
     test("AAAA is sent as the record type", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(path(lang));

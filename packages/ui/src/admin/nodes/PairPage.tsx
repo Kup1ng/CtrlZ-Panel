@@ -3,6 +3,7 @@
 import {NODE_LIMIT, useNodes, type NodeView} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import {pairGuardQueryOptions, pairGuardShape, samePairGuard} from "@ctrlz/api-client/admin/hooks/pairGuard.ts";
 import {pairKeys, useDeletePair, usePairs, usePutGlobalPair, type PairView} from "@ctrlz/api-client/admin/hooks/pairs.ts";
+import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {toast} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
@@ -18,6 +19,7 @@ import {keepRetry, restoreFocusLater} from "../shared/restoreFocus.ts";
 import {ActionDialog} from "./ActionDialog.tsx";
 import {PairFormDialog} from "./PairFormDialog.tsx";
 import {PairGlobalCard} from "./PairGlobalCard.tsx";
+import {PairLossWarning, usePairLoss} from "./PairLossWarning.tsx";
 import {PairNotes} from "./PairNotes.tsx";
 import {PairsGrid, type PairActions} from "./PairsGrid.tsx";
 import {PairWarningList} from "./PairWarningList.tsx";
@@ -116,10 +118,12 @@ function SwitchDialog({pair, pairs, nodes, onClose}: {pair: PairView | null; pai
   if (pair && pair !== last) setLast(pair);
   const shown = pair ?? last;
   const names = shown ? pairName(shown, byId) : {primary: "", fallback: ""};
+  const loss = usePairLoss(pair ? {primary: pair.primary_node_id, fallback: pair.fallback_node_id} : null);
   return (
     <ActionDialog
       open={pair !== null}
       onClose={onClose}
+      blocked={loss.blocked}
       status="warning"
       icon={<Icon name="pair" className="size-5" />}
       title={t("pair.switch.title", {primary: names.primary, fallback: names.fallback})}
@@ -127,12 +131,20 @@ function SwitchDialog({pair, pairs, nodes, onClose}: {pair: PairView | null; pai
       // The warnings name the nodes of this pair as the page saw them, and the fresh-code dialog can stay open for minutes (PG-r1-14).
       guard={pair ? {options: pairGuardQueryOptions(), pick: (data) => pairGuardShape(data.pairs, data.nodes, [pair.primary_node_id, pair.fallback_node_id], pair.id), seen: pairGuardShape(pairs, nodes, [pair.primary_node_id, pair.fallback_node_id], pair.id), same: samePairGuard} : undefined}
       onStale={() => Promise.all([queryClient.invalidateQueries({queryKey: pairKeys.all}), queryClient.invalidateQueries({queryKey: ["admin", "nodes"]})])}
-      run={() => put.mutateAsync(pair!.id)}
+      run={async () => {
+        try {
+          await put.mutateAsync({pair_id: pair!.id, ...loss.body});
+        } catch (error) {
+          if (hasCode(error, "locations_lost")) void loss.refetch();
+          throw error;
+        }
+      }}
       onDone={() => toast.success(t("pair.switch.done"))}
       testId="pair-switch-confirm"
     >
       <p className="text-sm">{t("pair.switch.text")}</p>
       {shown ? <PairWarningList warnings={switchWarnings(shown, nodes)} testId="pair-switch-warnings" /> : null}
+      <PairLossWarning loss={loss} nodes={nodes} pairs={pairs} />
       <p className="text-muted text-xs">{t("pair.switch.free")}</p>
     </ActionDialog>
   );

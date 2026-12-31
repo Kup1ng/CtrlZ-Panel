@@ -345,6 +345,10 @@
       "title": "DNS is cut for more Endpoints on node {node}",
       "text": "Node {node} has cut the DNS of more Endpoints than these alerts name one by one. Check the disk of the node and the alerts of the compiler. The alert closes by itself when every Endpoint the node still has cut has an alert of its own."
     },
+    "locations_changed": {
+      "title": "The location flags may be out of date",
+      "text": "The job that marks which rules and services have lost their location is not finishing, so some profiles may show the wrong flags, and sites meant for a location may keep opening directly. Check the database. A later change of a location or of a node pair runs the job again."
+    },
     "catalog_node_lag": {
       "title": "Node {node} is not on the released catalogue",
       "text": "This node has run a catalogue version other than the released one for more than 30 minutes. It may still be fetching the files, or it may be short of disk space or have failed to open them. Check the node, and the alert closes by itself once it agrees with the release."
@@ -1083,6 +1087,7 @@
       "kind": "Kind",
       "left": "Left",
       "locale": "Language",
+      "locations_lost": "Locations taken from every account",
       "make_global": "Made global",
       "method": "Method",
       "name": "Name",

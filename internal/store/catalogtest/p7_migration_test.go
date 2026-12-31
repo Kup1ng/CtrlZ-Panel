@@ -469,10 +469,10 @@ func TestP7B2FWorkerAlertCloseTakesPlanChange(t *testing.T) {
 	}
 }
 
-// TestInt24WorkerAlertCloseKeepsEveryList: the chain ends with migration 0171, and worker_alert_close must still close a kind of each
+// TestInt24WorkerAlertCloseKeepsEveryList: at the end of the chain worker_alert_close must still close a kind of each
 // migration that ever replaced it. Package B2F (0164, plan_change) and package B6 (0169 and 0170, the kinds of the backup watch) each wrote
 // the whole list from the one before them, so a chain that stopped at 0170 lost plan_change; this fails when a later replacement drops a
-// kind of 0117, 0121, 0164 or 0169, or when it puts backup_recipients_changed (only an ack ends it) back.
+// kind of 0117, 0121, 0164, 0169 or 0219, or when it puts backup_recipients_changed (only an ack ends it) back.
 func TestInt24WorkerAlertCloseKeepsEveryList(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	closes := []string{
@@ -480,6 +480,7 @@ func TestInt24WorkerAlertCloseKeepsEveryList(t *testing.T) {
 		"catalog_source_stale", "catalog_failed", // 0121
 		"plan_change",                                                                   // 0164
 		"backup_status_stale", "upgrade_failed", "audit_chain_broken", "rehearsal_late", // 0169 and 0170
+		"locations_changed", // 0219
 	}
 	stays := []string{"backup_recipients_changed", "pair_change", "job_failed"}
 	for _, kind := range append(append([]string{}, closes...), stays...) {

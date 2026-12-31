@@ -5,10 +5,10 @@ import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useLocale, useTranslations} from "next-intl";
 
 // SC 8a.9, Replacement order: at four nodes every slot is held, and a paired node cannot be removed, so the way to replace one is not
-// "remove one" but this order. The Nodes page and the enrolment page say it when no slot is free (T-341, T-342), the Pair page has its own
+// "remove one" but this order, and it begins with the exits: a pair shares only the locations both nodes have (p4b-proxy 13.1). The Nodes page and the enrolment page say it when no slot is free (T-341, T-342), the Pair page has its own
 // copy in the notes. The list is the page's own text with Persian digits in fa.
 
-const STEPS = ["put", "remove", "approve"] as const;
+const STEPS = ["copy", "put", "remove", "approve"] as const;
 
 export function ReplacementSteps({className}: {className?: string}) {
   const t = useTranslations("nodes");

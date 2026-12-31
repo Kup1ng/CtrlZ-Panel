@@ -556,11 +556,15 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 				r.env.Scan(t, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1, $2) RETURNING id::text`, []any{a, b}, &e.id)
 			},
 			func() *aresp { return e.b.call("DELETE", "/pairs/"+e.id, nil) }),
+		// The counts of 13.1 cross tenants and name none; the route writes nothing.
+		"getGlobalPairImpact": e.reads(login, "/settings/global-pair/impact?primary_node_id="+seedNode1+"&fallback_node_id="+seedNode2, nil),
 		"putGlobalPair": e.elsewhere(200, "switches the global pair", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'settings.global_pair'`,
 			func() {
 				e.login()
 				r.seedRealNodes(t)
 				a, b := r.isoNodes(t)
+				// An exit an earlier case left on both seeded nodes would make this switch take a location away, which is refused unless named.
+				r.env.Exec(t, `DELETE FROM ctrlz.node_location_configs`)
 				r.env.Scan(t, `INSERT INTO ctrlz.node_pairs (primary_node_id, fallback_node_id) VALUES ($1, $2) RETURNING id::text`, []any{a, b}, &e.id)
 			},
 			func() *aresp { return e.b.put("/settings/global-pair", map[string]any{"pair_id": e.id}) }),

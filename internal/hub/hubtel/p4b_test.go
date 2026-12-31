@@ -497,16 +497,21 @@ func TestAnUnblockRequestIsFiledUnderTheEndpointsTenantAndPairRuleFirst(t *testi
 	if len(ps.unblock) != 1 || ps.unbTn[0] != ta || ps.unblock[0].QName != "blocked.example" || ps.unblock[0].Message != "please" || ps.unblock[0].Endpoint != ep {
 		t.Fatalf("filed %+v under %v", ps.unblock, ps.unbTn)
 	}
-	// A tenant B that is not the Endpoint's is never used: the tenant is the store's lookup, whatever the profile says.
-	if ps.unbTn[0] == tb {
-		t.Fatal("filed under another tenant")
+	// A's Endpoint with a profile of B: the tenant is still the Endpoint's, and the profile goes to the store as the node named it, so
+	// the foreign key can refuse the pair (the store test proves that it does). The fake knows tb by that profile's id, so a hub that
+	// took the tenant from the profile would file under tb. Mutation caught: a tenant looked up by anything but the Endpoint.
+	foreignProfile := id(6)
+	ps.tenants[foreignProfile] = tb
+	req(node, foreignProfile)
+	if len(ps.unblock) != 2 || ps.unbTn[1] != ta || ps.unblock[1].Profile != foreignProfile || ps.unblock[1].Endpoint != ep {
+		t.Fatalf("filed %+v under %v, want the second under the Endpoint's tenant %v", ps.unblock, ps.unbTn, ta)
 	}
 	profile5 := id(5)
 	// The root name is not a name that can be blocked.
 	w.tel.Offer(node, &hubv1.NodeMessage{Body: &hubv1.NodeMessage_BlockUnblockRequest{BlockUnblockRequest: &hubv1.BlockUnblockRequest{
 		EndpointId: ep[:], ProfileId: profile5[:], QnameWire: []byte{0}, At: w.clk.now().Unix()}}})
 	w.tel.Drain(context.Background())
-	if len(ps.unblock) != 1 {
+	if len(ps.unblock) != 2 {
 		t.Fatal("the root was filed")
 	}
 	_ = commonv1.Protocol_PROTOCOL_UDP
