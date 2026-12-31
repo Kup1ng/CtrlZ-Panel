@@ -514,6 +514,10 @@ for (const {lang, dir} of LANGS) {
         await expect(steps).toContainText(N("runbook.retire.steps.giveBack"));
         await expect(steps).toContainText(N("runbook.free.steps.listed"));
         await expect(steps).toContainText(N("runbook.outside.text"));
+        // The move of a node and the packet filter of a host (T-005): each step is drawn, and the commands as they are typed.
+        await expect(steps).toContainText(N("runbook.move.steps.swap"));
+        await expect(steps.getByTestId("runbook-host-filter").getByRole("listitem")).toHaveCount(5);
+        await expect(steps.getByTestId("runbook-host-filter")).toContainText("sudo nft list ruleset");
         await page.getByRole("link", {name: N("runbook.back")}).click();
         await expect(page).toHaveURL(new RegExp(`/${lang}/nodes$`));
       });

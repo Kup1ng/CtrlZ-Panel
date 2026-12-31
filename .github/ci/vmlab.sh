@@ -42,8 +42,8 @@ vmlab_scenario() {
     *) word=base ;;
   esac
   case "$word" in
-    base | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade | osupgrade | firstcat | kitback) printf '%s\n' "$word" ;;
-    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade, firstcat, kitback)" ;;
+    base | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade | osupgrade | firstcat | blockpage | kitback) printf '%s\n' "$word" ;;
+    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade, firstcat, blockpage, kitback)" ;;
   esac
 }
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }

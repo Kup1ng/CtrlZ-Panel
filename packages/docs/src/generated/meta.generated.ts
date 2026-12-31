@@ -3541,6 +3541,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 3,
+        "text": "نود DNS",
+        "id": "node-ports"
+      },
+      {
+        "depth": 3,
         "text": "سرور پنل",
         "id": "panel-ports"
       },
@@ -3563,6 +3568,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Ports",
         "id": "ports"
+      },
+      {
+        "depth": 3,
+        "text": "A DNS node",
+        "id": "node-ports"
       },
       {
         "depth": 3,
@@ -3855,6 +3865,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "packages"
       },
       {
+        "depth": 3,
+        "text": "اگر گام جمع‌آوری روی یک بستهٔ کنارگذاشته‌شده ایستاد",
+        "id": "held"
+      },
+      {
         "depth": 2,
         "text": "بستهٔ نود",
         "id": "node"
@@ -3870,6 +3885,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "data"
       },
       {
+        "depth": 3,
+        "text": "سرویس‌ها فقط از پایه",
+        "id": "base-only"
+      },
+      {
         "depth": 2,
         "text": "شش بسته را امضا و بسته‌بندی کنید",
         "id": "bundles"
@@ -3881,8 +3901,23 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "فایل اعلان‌ها",
+        "id": "notices"
+      },
+      {
+        "depth": 2,
         "text": "فایل پنل",
         "id": "panel"
+      },
+      {
+        "depth": 2,
+        "text": "مجموعهٔ بسته‌های سیستم",
+        "id": "os-debs"
+      },
+      {
+        "depth": 3,
+        "text": "به‌کار بردن مجموعه",
+        "id": "os-debs-use"
       }
     ]
   },
@@ -3915,6 +3950,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "packages"
       },
       {
+        "depth": 3,
+        "text": "If the gather step stops on a held package",
+        "id": "held"
+      },
+      {
         "depth": 2,
         "text": "The node bundle",
         "id": "node"
@@ -3930,6 +3970,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "id": "data"
       },
       {
+        "depth": 3,
+        "text": "Services from the base alone",
+        "id": "base-only"
+      },
+      {
         "depth": 2,
         "text": "Sign and pack the six bundles",
         "id": "bundles"
@@ -3941,8 +3986,23 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "The notices file",
+        "id": "notices"
+      },
+      {
+        "depth": 2,
         "text": "The panel file",
         "id": "panel"
+      },
+      {
+        "depth": 2,
+        "text": "The set of system packages",
+        "id": "os-debs"
+      },
+      {
+        "depth": 3,
+        "text": "Use the set",
+        "id": "os-debs-use"
       }
     ]
   },

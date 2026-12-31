@@ -11,7 +11,11 @@ import {describe, expect, it} from "vitest";
 const doc = readFileSync(join(__dirname, "../../../../../docs/runbooks/p4-nodes.md"), "utf8");
 const messages = join(__dirname, "../../../../i18n/messages");
 
+const page = readFileSync(join(__dirname, "RunbookPage.tsx"), "utf8");
+
 type Runbook = {
+  move: {steps: Record<string, string>};
+  hostFilter: {steps: Record<string, string>};
   compromise: {steps: Record<string, string>};
   retire: {steps: Record<string, string>};
   free: {steps: Record<string, string>};
@@ -43,6 +47,20 @@ describe("docs/runbooks/p4-nodes.md and the runbook page", () => {
       expect(items("Retire a node", "numbered")).toBe(count(nodes.runbook.retire.steps));
     });
 
+    // Catches: a step of either list added to the file or to the page alone.
+    it(`has the move and packet filter steps of the page in ${locale}`, () => {
+      expect(count(nodes.runbook.move.steps)).toBe(6);
+      expect(items("Move a node to a new address", "numbered")).toBe(count(nodes.runbook.move.steps));
+      expect(count(nodes.runbook.hostFilter.steps)).toBe(5);
+      expect(items("Packet filter on a node host", "numbered")).toBe(count(nodes.runbook.hostFilter.steps));
+    });
+
+    // Catches: a step that has words and is not drawn, since the page draws the steps of its own lists.
+    it(`draws every move and packet filter step of ${locale}`, () => {
+      for (const step of Object.keys(nodes.runbook.move.steps)) expect(page, step).toMatch(new RegExp(`const MOVE = \\[[^\\]]*"${step}"`));
+      for (const step of Object.keys(nodes.runbook.hostFilter.steps)) expect(page, step).toContain(`{step: "${step}", commands: `);
+    });
+
     it(`has the free DNS cases of the page in ${locale}`, () => {
       expect(count(nodes.runbook.free.steps)).toBe(3);
       expect(items("Free DNS", "bullet")).toBe(count(nodes.runbook.free.steps));
@@ -52,6 +70,13 @@ describe("docs/runbooks/p4-nodes.md and the runbook page", () => {
       expect(items("Replacement order", "numbered")).toBe(count(nodes.replacement.steps));
     });
   }
+
+  // Catches: a command of the page that the file does not have, or the other way round for the two that the diagnosis starts from.
+  it("gives the packet filter commands of the page", () => {
+    const commands = [...page.matchAll(/"(sudo [^"]+)"/g)].map((found) => found[1]!);
+    expect(commands).toEqual(expect.arrayContaining(["sudo journalctl -u ctrlz-agent | grep host_filter_unread", "sudo nft list ruleset"]));
+    for (const command of commands) expect(doc, command).toContain(command);
+  });
 
   it("names the free outgoing interface option the installer takes", () => {
     expect(doc).toContain("--free-outgoing-ip");

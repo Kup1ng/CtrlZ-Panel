@@ -6,7 +6,36 @@ A Ctrl Z installation has one panel server and one or more DNS nodes. This page 
 
 <Figure name="dns-path" alt="A device asks a node, and the node asks the upstream resolver" caption="The path of one query" />
 
-The node listens for DNS on port 53 and for encrypted DNS on its own ports. Nothing else of the node is open to a device.
+A node listens on its DNS address, on its proxy address and, if you gave one, on its free DNS address. The panel server has ports of its own. Both tables are below.
+
+### A DNS node \{#node-ports\}
+
+Open these ports in the firewall of your provider. The node adds no filter of its own on the DNS address and the proxy address, so open these there and no others.
+
+| Address | Port | Open to | What it carries | While it is closed |
+|---|---|---|---|---|
+| DNS | UDP 53 | Everyone | Plain DNS, and the questions of other resolvers about your DNS zone | Plain DNS devices get no answer, and other resolvers cannot ask this node for the names of your endpoints. The panel does not check this port, so it still shows the node as healthy. |
+| DNS | TCP 53 | Everyone | Plain DNS over TCP: long answers and retries | Long answers fail. A new node, or one whose address changed, answers no Plain DNS at all until the panel reaches this port. The Nodes page shows "Plain DNS held". |
+| DNS | TCP 853 | Everyone | DNS over TLS (DoT) | DoT stops. |
+| DNS | UDP 853 | Everyone | DNS over QUIC (DoQ) | DoQ stops. No alert reports it. |
+| DNS | TCP 443 | Everyone | DNS over HTTPS (DoH) | DoH stops. |
+| DNS | UDP 443 | Everyone | DoH over HTTP/3 | Apps that can use TCP 443 go on. No alert reports it. |
+| DNS | TCP 9444 | The DNS address of the other node of the pair | The link between the two nodes of a pair | Redirects still work through the node that answered, but the proxy address of the other node is not offered with it: if that node fails, an app must ask DNS again. No alert reports it. |
+| Proxy | TCP 80 | Everyone | Redirected sites and the block page over HTTP | Plain HTTP visits to redirected sites fail, and so does the block page over HTTP. No alert reports it. |
+| Proxy | TCP 443 | Everyone | Redirected sites and the block page over HTTPS | Redirected sites do not open. The panel raises an alert about the proxy address of the node. |
+| Proxy | UDP 443 | Everyone | Nothing listens here (HTTP/3) | Let it reach the node. The node then answers "port unreachable" at once, and the browser uses TCP. A firewall that drops it in silence makes browsers that try HTTP/3 wait. |
+| Free DNS | UDP 53 | Everyone | Free DNS | Free DNS users get no answer. |
+| Free DNS | TCP 53 | Everyone | Free DNS over TCP | As TCP 53 of the DNS address: long answers fail, and a new or changed node holds back Plain DNS. |
+| The host | TCP 22 | Your own address | SSH, your way into the host. The product never connects over it. | You cannot manage the host. DNS goes on. |
+
+The panel server and the other node use these ports too. Every 5 seconds the panel asks TCP 53 of the DNS and free DNS addresses, TCP 853 and TCP 443 of the DNS address, and TCP 443 of the proxy address.
+
+- If TCP 853 or TCP 443 of the DNS address is closed to the panel and to the other node, they see the node as down. With a healthy pair node, the node is taken out of the DNS answer.
+- A rule that closes a port to your users only is seen by nobody. Check from the network of a user.
+- Make these rules at your provider, not on the node. The node looks for packet filter rules of the host on its ports and raises an alert for most of them. It does not see every form of rule, so no alert does not prove there is none.
+- Let the node send ICMP. The "port unreachable" answer on UDP 443 is ICMP.
+
+The node also opens connections of its own: to the panel (TCP 9443, TCP 4460 and UDP 123), to DNS servers, to the sites it redirects and the exits of your locations, and to the other node. If your provider filters outgoing traffic, leave these open.
 
 ### The panel server \{#panel-ports\}
 

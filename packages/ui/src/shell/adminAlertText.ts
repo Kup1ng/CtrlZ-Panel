@@ -19,6 +19,10 @@ function failureClass(value: unknown): FailureClass | undefined {
   return CLASS_BY_NUMBER.find((name) => name === value);
 }
 
+// The kinds about one node whose only param is `key`, the node's id (internal/hub/hubingest, hubtel/coverage.go). The other
+// node alerts name it in `node_id` or `node`; for the other kinds `key` is a stream, a certificate or the hub, never a node.
+const NODE_IN_KEY = new Set(["hub_wal_full", "ingest_wal_dropped", "node_log_budget", "node_spool_dropping", "log_batch_refused"]);
+
 const SMS_KINDS = new Set(["sms_gateway", "sms_down", "sms_outbox_cap", "sms_payload"]);
 
 /** An alert about the SMS service: shown on the SMS page as well as in the stack. */
@@ -47,6 +51,8 @@ export type AlertText = {
   trustPage?: boolean;
   /** The alert is about a certificate, so the banner leads to the Certificates page. */
   certPage?: boolean;
+  /** The alert has steps on the node runbook page, so the banner leads to them. */
+  runbookAnchor?: "host-filter";
   /** The id of the account the alert is about, for the link to its page. Only ever a UUID. */
   accountId?: string;
   /** The closed code the worker recorded (`no_credentials`, `timeout`...), for a `<Tech>` line. Never user text. */
@@ -64,8 +70,8 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   const provider = typeof rawProvider === "string" ? (PROVIDER_NAMES[rawProvider] ?? rawProvider) : "";
   const code = typeof param(alert, "code") === "string" ? String(param(alert, "code")) : typeof param(alert, "reason") === "string" ? String(param(alert, "reason")) : undefined;
   // The hub raises most node alerts with `node_id` and three (node_stream_lost, node_cannot_resolve, node_revocation_pending)
-  // with `node`; both name the same node.
-  const rawNode = param(alert, "node_id") ?? param(alert, "node");
+  // with `node`; both name the same node. Some name it in `key` alone (NODE_IN_KEY).
+  const rawNode = param(alert, "node_id") ?? param(alert, "node") ?? (NODE_IN_KEY.has(alert.kind) ? param(alert, "key") : undefined);
   const rawTenant = param(alert, "tenant_id");
   const accountId = typeof rawTenant === "string" && isUuid(rawTenant) ? rawTenant : undefined;
   const rawProfile = param(alert, "profile_id");
@@ -128,7 +134,8 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   }
   if (known(`${alert.kind}.title`)) {
     // An alert about an account names it in `tenant_id`, and the banner then links to it.
-    return {titleKey: `${alert.kind}.title`, textKey: known(`${alert.kind}.text`) ? `${alert.kind}.text` : undefined, values, code, accountId};
+    const runbookAnchor = alert.kind === "host_filter" ? "host-filter" : undefined;
+    return {titleKey: `${alert.kind}.title`, textKey: known(`${alert.kind}.text`) ? `${alert.kind}.text` : undefined, values, code, accountId, runbookAnchor};
   }
   return {titleKey: "generic.title", textKey: "generic.text", values, code};
 }

@@ -24,7 +24,8 @@ import (
 func isOtherToolFlag(name string) bool {
 	switch name {
 	case "pull", "network", "read-only", "cap-drop", "connect-to", "update", "reference", // docker's, curl's, `cp --update=none` of the restore guide, `chown --reference` of the backups page
-		"build-arg", "secret": // `docker build` of the images on the release page
+		"build-arg", "secret", // `docker build` of the images on the release page
+		"frozen-lockfile", "ignore-scripts", "prod": // pnpm, which lists the licences for THIRD_PARTY_NOTICES on the release page
 		return true
 	}
 	return false

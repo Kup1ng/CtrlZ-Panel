@@ -63,7 +63,9 @@ export function useAdminBanners(): ShellBanner[] {
         ? [{id: "trust", label: t("alerts.openTrust" as never), href: "/updates/trust"}]
         : words.certPage
           ? [{id: "certificates", label: t("alerts.openCertificates" as never), href: "/certificates"}]
-          : undefined;
+          : words.runbookAnchor
+            ? [{id: "runbook", label: t("alerts.openRunbook" as never), href: `/runbook#${words.runbookAnchor}`}]
+            : undefined;
     return {
       id: `alert:${alert.id}`,
       status: ALERT_STATUS[alert.severity],

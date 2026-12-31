@@ -278,7 +278,7 @@
     "safeNow": "Safe now",
     "safeIn": "{when}",
     "wait": "The date is the time the panel gave the address up plus 30 days.",
-    "fixedNote": "A packet-filter rule or another limit on packets to the DNS listeners that anyone but Ctrl Z puts on a node host, and the block of a source, are steps outside the panel. The panel does not detect them.",
+    "fixedNote": "A packet filter that anyone but Ctrl Z puts on a node host usually raises an alert for that node, and the runbook has the steps; the panel never removes it. No alert does not prove there is no such filter. A filter at the provider, a limit that is not a packet-filter rule, and the block of a source are outside the panel, which does not see them.",
     "runbook": "Open the runbook"
   },
   "runbook": {
@@ -308,7 +308,15 @@
     },
     "move": {
       "title": "Move a node to a new address",
-      "text": "Change the address here, and change the parent zone's address for the node's name server with it. Keep the old address attached to the host while it still reaches it, and give it back only after its date."
+      "intro": "The bind addresses are where the node listens: change the DNS and proxy ones on the node's Addresses tab, with no new enrolment. The advertised addresses are what clients are given: change them on the Overview tab. On a host without NAT the two are the same, so from the moment the node takes step 2 until step 5 is saved, no client reaches it at the address you move. Move only a node whose pair peer is healthy, or, for a node in no pair, at a quiet time. When only the public address changes behind 1:1 NAT, skip steps 2 to 4. For a free DNS address, add it to the host, save both free fields on the Overview tab in one save, then do the last step.",
+      "steps": {
+        "host": "Add the new address to the host first, beside the old one, and so that it is still there after a reboot. It must never have been advertised in another role (DNS, proxy or free), because the panel then refuses it in step 5. Do not change yet which address the host reaches the panel from: the panel lets the node in only from its advertised DNS address, its public DNS bind address and the source address toward the panel that the node's Overview tab shows, if it shows one. If that source address has to go and is neither of the other two, enrol the host again instead.",
+        "bind": "On the Addresses tab, enter the new bind address and save. The node takes it with its next configuration and then stops answering on the old one, so the other node of the pair carries the devices that still use the old address. On a host without NAT nothing answers at the old advertised address until step 5 is saved: do steps 3 and 5 at once.",
+        "wait": "Wait about a minute and reload the tab until it shows no bind error. An address that is not on an interface is tried again every 30 seconds; a listener that does not open usually means another program holds the port.",
+        "swap": "The panel refuses to exchange the DNS and proxy bind addresses in one save. Exchange them only behind 1:1 NAT: move the DNS bind address to a third address on the host, wait as in step 3, then save the two final addresses and change the provider's mapping to match. A bind error may show for about a minute while one role waits for the other. Without NAT do not exchange them: an advertised address keeps its role for good, so the panel never accepts the old DNS address as the proxy address or the other way round, and the node would listen where no client is sent.",
+        "advertised": "Without NAT this step is required: do it as soon as step 3 shows no bind error. Behind 1:1 NAT do it only if the public address changes, and if the private address changed, move the provider's mapping to the new one at once, because the node answers nothing through the old mapping. For a new DNS address, first make the host reach the panel from it. Then save it as the advertised address on the Overview tab. The panel firewall stops letting in the old DNS address as soon as you save, so a host that still dials from it is shut out. For a new DNS address, also change the node's name server address in the parent zone at the registrar. A node in a pair changes DNS1 or DNS2 for the devices of its Endpoints.",
+        "giveBack": "Being connected is not enough. On the node's page, check that its state is Serving, that the role check says the addresses match their roles, and that no alert names the node. A node that was taken out of the answer during the move is Serving again about 5 minutes after it answers (30 if it was flapping). Then remove the old address from the host, and give it back to the provider only after its date in the list on the Nodes page. Behind 1:1 NAT an old public address still mapped to the bind address is answered until the mapping is removed."
+      }
     },
     "free": {
       "title": "Free DNS",
@@ -318,9 +326,20 @@
         "interface": "A host that has another address in a different /24 network can give it to the free resolver as its outgoing interface when the agent is installed."
       }
     },
+    "hostFilter": {
+      "title": "Packet filter on a node host",
+      "intro": "A node raises this when a rule of its host, not one of its own, drops, refuses or limits packets, or when it cannot read the host's rules. It reads them when its agent starts and every 10 minutes, and it removes nothing. Run these on the node host.",
+      "steps": {
+        "journal": "Look in the journal. If the newest line is from the last 15 minutes and is not an <tech>{clear}</tech> line, the node could not read the rules, so there may be no rule to remove: run the second command, which is what the node runs, and repair what stops it. It fails, takes more than 20 seconds, or prints more than 32 MiB.",
+        "list": "List the rules of the host; rules made with iptables or ufw show here too. Those that count are in a chain that hooks <tech>{hooks}</tech>, or in one it jumps to: a chain whose policy is drop, or a rule with <tech>{words}</tech> that is not only about TCP ports the node does not use (the node uses <tech>{ports}</tech>). The table <tech>{own}</tech> is the node's own: leave it.",
+        "remove": "Remove or stop every rule that step 2 counts, also one that does not seem to touch DNS, in the tool that puts it there, or it comes back. Common ones are a ban by <tech>{ban}</tech> (a port rule with a list of sources still counts), <tech>{invalid}</tech>, and a drop or limit of <tech>{icmp}</tech>. Only a rule that matches nothing but TCP destination ports the node does not use may stay. For ufw, disable it. For a script or a service, stop and disable it. For a single rule, find its handle and delete it. A chain whose policy is drop counts whatever it allows: set the policy to accept. Never flush the whole ruleset.",
+        "provider": "If this host needs filtering or a rate limit, set it in the provider's firewall instead, and leave ports 53, 80, 443 and 853 (TCP and UDP) and TCP 9444 open there.",
+        "wait": "Wait. The alert ends about a minute after the next read finds the rules clean, so allow 12 minutes. If it stays, list the rules again: a rule that step 2 counts is still there, or something put it back. Dismissing the alert repairs nothing, and it is not raised again while the same fault goes on."
+      }
+    },
     "outside": {
       "title": "Outside the panel",
-      "text": "A packet-filter rule that anyone but Ctrl Z puts on a node host, and the block of a source, are steps at the host or at the provider. The panel does not see or enforce them."
+      "text": "The node raises an alert for most packet filter rules of its own host and removes nothing. It does not see every form of rule, so no alert does not prove there is none: when DNS fails, list the rules of the host as the packet filter section above says. The provider's firewall, a limit on the host that is not a packet-filter rule, and the block of a source are steps at the host or at the provider: the panel does not see or enforce them."
     },
     "back": "Back to Nodes"
   },
@@ -475,7 +494,7 @@
     },
     "addresses": {
       "title": "Advertised addresses",
-      "text": "The addresses clients are given. The bind addresses are set at enrolment and do not change here.",
+      "text": "The addresses clients are given. The DNS and proxy bind addresses are changed on the Addresses tab. The free DNS pair, bind and advertised, is changed here.",
       "dns": "DNS address",
       "proxy": "Proxy address",
       "bindDns": "DNS bind address",
@@ -656,7 +675,7 @@
     },
     "bind": {
       "title": "Bind addresses",
-      "text": "The addresses the node listens on. They may be private when the host sits behind 1:1 NAT. The advertised addresses are not changed.",
+      "text": "The addresses the node listens on. They may be private when the host sits behind 1:1 NAT. The advertised addresses are not changed: on a host without NAT, save the new address on the Overview tab too as soon as the node has taken it, because until then no client reaches it there.",
       "note": "The node checks that each address is on one of its interfaces. If one is not, the node keeps the old address in use and tries again every 30 seconds.",
       "submit": "Save bind addresses",
       "saved": "The bind addresses were saved. The node takes them with its next configuration.",

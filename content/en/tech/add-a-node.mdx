@@ -8,6 +8,7 @@ A node is a server that answers DNS for your users. You add one from the admin a
 - A new host with Ubuntu 24.04 (amd64) and a user who can use `sudo`.
 - Four addresses: the DNS address and the proxy address, each as a bind address (what the host listens on) and an advertised address (what clients are given). They are the same unless the host sits behind 1:1 NAT.
 - Optionally, a free DNS pair of addresses, apart from the DNS address.
+- The ports of a node open in the firewall of your provider: see [Servers and ports](/docs/tech/overview#node-ports).
 - The address the new host calls the panel from: usually its own public address, or a private one when the host reaches the panel over a private path (the same private network, a VPN, or a panel behind the same router).
 
 ## Make the install command \{#command\}

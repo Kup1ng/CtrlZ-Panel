@@ -267,6 +267,42 @@ describe("alertText", () => {
     }
   });
 
+  // T-005. The kinds are read from the Go source of the hub's alerts, so a kind added there without words fails here.
+  // Mutant: a kind reads as the generic line in one language; or an alert about a node shows a title that names none.
+  it("reads no kind the hub can raise as the generic line, and names the node of a node alert", () => {
+    const dir = new URL("../../../../internal/store/", import.meta.url);
+    const kinds = new Set<string>();
+    for (const name of readdirSync(dir).filter((f) => f.endsWith(".go") && !f.endsWith("_test.go"))) {
+      for (const found of readFileSync(new URL(name, dir), "utf8").matchAll(/\bHubAlert\w*\s+HubAlertKind\s*=\s*"([a-z0-9_]+)"/g)) kinds.add(found[1]!);
+    }
+    expect([...kinds]).toEqual(expect.arrayContaining(["host_filter", "root_refused", "hub_wal_full", "log_batch_refused", "endpoint_dns_cut"]));
+    expect(kinds.size).toBeGreaterThanOrEqual(50);
+    // The params of each as the hub sends them: `node_id` for the Heartbeat's kinds, `key` alone for those of the ingest.
+    const id = "0f5c9a2e-1111-4222-8333-444455556666";
+    const byNodeId = ["nft_failed", "xray_down", "block_key_missing", "grants_full", "xray_stuck", "location_down", "xray_upgrade_blocked", "proxy_unreachable", "root_refused", "root_zone_refused", "root_stale_isolated", "host_filter", "catalog_node_lag", "node_ahead_of_log"];
+    const byKey = ["hub_wal_full", "ingest_wal_dropped", "node_log_budget", "node_spool_dropping", "log_batch_refused"];
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const kind of kinds) {
+        const words = alertText({kind, params: {}}, there);
+        expect(words.titleKey, `${lang} ${kind}`).not.toBe("generic.title");
+        expect(there(words.titleKey) && there(words.textKey ?? ""), `${lang} ${kind}`).toBe(true);
+      }
+      for (const [list, params] of [[byNodeId, {key: id, node_id: id}], [byKey, {key: id}]] as const) {
+        for (const kind of list) {
+          expect(kinds.has(kind), kind).toBe(true);
+          const words = alertText({kind, params}, there);
+          expect(words.values.node, `${lang} ${kind}`).toBe("0f5c9a2e");
+          expect(entry(lang, kind).title, `${lang} ${kind}`).toContain("{node}");
+        }
+      }
+      // A stream or the hub in `key` is no node.
+      expect(alertText({kind: "ingest_stopped", params: {key: "counters"}}, there).values.node, lang).toBe("");
+      expect(alertText({kind: "host_filter", params: {key: id, node_id: id}}, there).runbookAnchor, lang).toBe("host-filter");
+      expect(there("openRunbook"), lang).toBe(true);
+    }
+  });
+
   it("falls back to the generic words for a kind of a later phase", () => {
     expect(alertText({kind: "other", params: {}}, known)).toMatchObject({titleKey: "generic.title", textKey: "generic.text"});
     expect(alertText({kind: "tls_expiring", params: {}}, known).titleKey).toBe("generic.title");

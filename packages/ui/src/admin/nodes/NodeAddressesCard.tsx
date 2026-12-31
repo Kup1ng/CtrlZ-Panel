@@ -20,8 +20,8 @@ import {IpField} from "./IpField.tsx";
 import {Facts, NodeCard} from "./NodeCard.tsx";
 import {looksLikeIp} from "./nodeParts.ts";
 
-// p4-nodes 4.5 and 9.2, `PUT /nodes/{id}/addresses`: the two advertised addresses of one node. The bind addresses were fixed at
-// enrolment and are shown, not edited. The old address becomes an address given up (SC 8a.4) and a node in a pair queues a pair change,
+// p4-nodes 4.5 and 9.2, `PUT /nodes/{id}/addresses`: the two advertised addresses of one node. The DNS and proxy bind addresses are shown here
+// and edited on the Addresses tab (p4b-proxy 9.1). The old address becomes an address given up (SC 8a.4) and a node in a pair queues a pair change,
 // and the card says both before the admin saves. The pair of fields is one draft of a server value: another admin's edit made while this
 // one is typing is a conflict, and the write reads the node again, also after the fresh-code dialog (`useCheckedWrite`).
 // `panel_source_ip` (p6-ops 9.5) is shown and not edited: it is an opening of the panel host that lasts as long as the node, and no other

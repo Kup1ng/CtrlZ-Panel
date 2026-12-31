@@ -48,8 +48,8 @@ func TestTheReleasePageCommandsAreOnesTheBuilderTakes(t *testing.T) {
 			}
 		}
 		// A page that lost its commands, or one the pattern no longer reads, would pass with nothing run.
-		if ran["fetch"] != 1 || ran["build"] != 5 || ran["catalog"] != 3 || ran["pack"] != 7 {
-			t.Errorf("%s: the page runs %v, want 1 fetch, 5 build, 3 catalog and 7 pack", lang, ran)
+		if ran["fetch"] != 1 || ran["build"] != 7 || ran["catalog"] != 5 || ran["pack"] != 8 {
+			t.Errorf("%s: the page runs %v, want 1 fetch, 7 build, 5 catalog and 8 pack", lang, ran)
 		}
 	}
 }
@@ -84,8 +84,8 @@ func TestTheReleasePageKeepsAWayBack(t *testing.T) {
 				t.Errorf("%s: the panel build has no --highest: %s", lang, line)
 			}
 		}
-		if found != 5 {
-			t.Errorf("%s: the page has %d builds with a floor, want the panel, node, Xray, filters and services", lang, found)
+		if found != 6 {
+			t.Errorf("%s: the page has %d builds with a floor, want the panel, node, Xray, filters and both ways to build services", lang, found)
 		}
 	}
 }

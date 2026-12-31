@@ -178,7 +178,7 @@ Use it only when the status shows an open run that no command can finish. It sto
 sudo ctrlz os upgrade FILE [--repair] [--yes]
 ```
 
-`FILE` is a signed set of Ubuntu packages (`os_debs`), the same kind the nodes take with `sudo ctrlz-node upgrade os`. The command puts it on the panel server. It uses the packages in the file only and reaches no network. It upgrades what is installed and older, removes nothing, restarts no service itself and does not reboot; the install script of a package may restart its own service. A package that the server already holds at a newer version stays as it is.
+`FILE` is a signed set of Ubuntu packages (`os_debs`), the same kind the nodes take with `sudo ctrlz-node upgrade os`. The command puts it on the panel server. It uses the packages in the file only and reaches no network. It upgrades what is installed and older, removes nothing, restarts no service itself and does not reboot; the install script of a package may restart its own service. A package that the server already holds at a newer version stays as it is. To make one, see [The set of system packages](/docs/tech/build-release#os-debs).
 
 Before anything changes, the command checks the signature, the dates and the number of the file. A number below the installed one is refused, and the installed one is nothing to do (with `--repair` it runs again). It waits up to five minutes for another `apt` or `dpkg` run to finish, and then changes nothing if that run still holds the package lock.
 

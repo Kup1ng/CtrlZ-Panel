@@ -353,6 +353,62 @@
       "title": "Node {node} is not on the released catalogue",
       "text": "This node has run a catalogue version other than the released one for more than 30 minutes. It may still be fetching the files, or it may be short of disk space or have failed to open them. Check the node, and the alert closes by itself once it agrees with the release."
     },
+    "root_refused": {
+      "title": "Node {node} refused a root",
+      "text": "The node kept the root it had. Check the root version of the nodes on the Trust page."
+    },
+    "root_zone_refused": {
+      "title": "Node {node} refused the root zone",
+      "text": "It keeps the last zone it had. Look at the Versions tab of the node."
+    },
+    "root_stale_isolated": {
+      "title": "Node {node} runs on a stale root zone with no live roots",
+      "text": "Names still resolve, but signature dates are ignored. Bring a new root zone, or restore the node's route out."
+    },
+    "host_filter": {
+      "title": "A packet filter on node {node} may block DNS or the proxy",
+      "text": "A rule of the host drops, refuses or limits packets the node must receive, or the node could not read the host's rules in several checks. The node removes nothing. Follow the steps for a packet filter in the node runbook; the alert ends about 12 minutes after the rules are clean."
+    },
+    "hub_wal_full": {
+      "title": "The panel cannot store more statistics from node {node}",
+      "text": "The store that holds this node's batches on the panel server is at its limit, the disk is nearly full, or a write failed. The node keeps its files and sends them again. Check the free space of the panel server and the statistics database. The alert closes by itself once a batch is stored."
+    },
+    "clickhouse_disk": {
+      "title": "The disk of the statistics database is nearly full",
+      "text": "Less than 20 percent is free, so the panel stores fewer rows, and below 12 percent it pauses the query log. Free space on the panel server. The alert closes by itself."
+    },
+    "ingest_stopped": {
+      "title": "Statistics are not being written",
+      "text": "Inserts into the statistics database keep failing. The batches wait on the panel server. Check the database service. The alert closes by itself once it takes rows again."
+    },
+    "ingest_block_dropped": {
+      "title": "Some statistics rows were dropped",
+      "text": "The database refused a block of rows over and over because of its data, so the panel dropped it and those rows are lost. The hub's journal has the error. Acknowledge this once you have looked."
+    },
+    "ingest_delayed": {
+      "title": "Statistics are running late",
+      "text": "The newest stored data is more than 10 minutes old and batches are still waiting. Check the statistics database and the load of the panel server. The alert closes by itself."
+    },
+    "ingest_checkpoint_lost": {
+      "title": "The panel lost its place in the waiting statistics",
+      "text": "A file that records how far the statistics were stored was missing or could not be read. The waiting batches are read again, so some rows may be stored twice. Acknowledge this once you have looked."
+    },
+    "ingest_wal_dropped": {
+      "title": "Waiting statistics of node {node} were dropped",
+      "text": "Records from this node that had not been stored yet are gone: the node was revoked or removed, or a file on the panel server was damaged. Acknowledge this once you have looked."
+    },
+    "node_log_budget": {
+      "title": "Node {node} has sent all the logs it may today",
+      "text": "It passed its daily limit of log rows or bytes, so the panel refuses more until the next day (UTC). Check the node for a flood of queries. The alert closes by itself."
+    },
+    "node_spool_dropping": {
+      "title": "Node {node} is dropping statistics",
+      "text": "Its queue on disk is full, so it throws away old rows before they reach the panel. Check that the node reaches the panel and that the panel takes its batches. The alert closes by itself once the drops stop."
+    },
+    "log_batch_refused": {
+      "title": "The panel could not open statistics from node {node}",
+      "text": "A batch the node sent could not be decrypted or read, so what it held is lost. Check the version of the node and the hub's journal. Acknowledge this once you have looked."
+    },
     "user_phone_change_by_admin": {
       "title": "A change of a user's number was asked for",
       "text": "It takes effect after 72 hours unless it is cancelled. If you did not ask for it, open the account and cancel it."
@@ -387,6 +443,7 @@
       "zerossl": "ZeroSSL",
       "other": "The certificate authority"
     },
+    "openRunbook": "Open the runbook steps",
     "openTrust": "Open the Trust page",
     "openCertificates": "Open the Certificates page",
     "cert_subjects": {
