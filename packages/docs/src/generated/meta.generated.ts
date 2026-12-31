@@ -4706,6 +4706,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
       },
       {
         "depth": 2,
+        "text": "نیمهٔ دیگر جفت سراسری",
+        "id": "global-pair"
+      },
+      {
+        "depth": 2,
         "text": "وقتی اینترنت بین‌الملل قطع است",
         "id": "no-internet"
       },
@@ -4773,6 +4778,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Run the upgrade",
         "id": "run"
+      },
+      {
+        "depth": 2,
+        "text": "The other half of the global pair",
+        "id": "global-pair"
       },
       {
         "depth": 2,

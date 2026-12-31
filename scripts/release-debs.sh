@@ -19,6 +19,9 @@
 #       a copy of an unbound-debs set whose unbound package has a higher version (+ctrlzlabN), so the node installs it; with --break its
 #       /usr/sbin/unbound exits 1, so the node must find that the resolver does not run and put the older set back (p6-ops 11.6).
 #       Lab only: nothing of a release uses it.
+#   release-debs.sh repack-os --from DIR --out DIR
+#       the three os_debs sets of the lab scenario osupgrade, DIR/good, DIR/bad and DIR/cut, repacked from the gathered os set and the
+#       two Docker packages in --from (release-os-lab.sh, which says what each holds). Lab only.
 #
 # The image is RELEASE_APT_IMAGE, `ubuntu:24.04@sha256:<digest>`; a tag without a digest is refused, because a tag moves.
 #
@@ -61,7 +64,7 @@ while [ $# -gt 0 ]; do
 	*) die "unknown option $1" ;;
 	esac
 done
-[ -n "$out" ] || die "usage: release-debs.sh gather|docker|repack --out DIR (see the head of the file)"
+[ -n "$out" ] || die "usage: release-debs.sh gather|docker|repack|repack-os --out DIR (see the head of the file)"
 
 image=${RELEASE_APT_IMAGE:-}
 # A reference with a digest: the name, a tag and the sha256 of the index, nothing else.
@@ -225,9 +228,21 @@ chown -R "$uid:$gid" /out
 INNER
 }
 
+# repack_os makes the sets of the lab scenario osupgrade. The work is in a file of its own, as release-os-debs.sh is, so that a test
+# can run what it adds to a maintainer script. It reads files that are on disk already and fetches nothing.
+repack_os() {
+	[ -n "$from" ] || die "repack-os needs --from"
+	check_image
+	mkdir -p "$out"
+	out=$(cd "$out" && pwd)
+	from=$(cd "$from" && pwd)
+	run_in_image <"$HERE/release-os-lab.sh"
+}
+
 case $cmd in
 gather) gather ;;
 docker) fetch_docker ;;
 repack) repack ;;
-*) die "usage: release-debs.sh gather|docker|repack --out DIR (see the head of the file)" ;;
+repack-os) repack_os ;;
+*) die "usage: release-debs.sh gather|docker|repack|repack-os --out DIR (see the head of the file)" ;;
 esac

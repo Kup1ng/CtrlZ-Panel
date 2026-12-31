@@ -59,6 +59,7 @@ ev_offset() { ev_fact "$1" "$2" "offset_$3" 0.001; }
 fault_field() {
   case $2 in
     *applied_seq*) next seq ;;
+    *config_head*) echo 1 ;;
     *dns_flap_until*) echo - ;;
     *) echo false ;;
   esac
@@ -274,8 +275,7 @@ func TestFailbackStepsWriteWhatTheTableReads(t *testing.T) {
 	_, streams := readHostPlan(t, "failback")
 	judgedStreams(t, failbackCases(), streams)
 	stubs := clusterStubs("failback") + `fault_flapped() { echo no; }
-fault_ports() { echo 40000; }
-fault_held() { :; } # TestFailbackHoldIsBelievedOnlyOnALaterHeartbeat
+fault_hold() { :; } # TestFailbackHoldWaitsOutTheTransfersConnection
 fault_behind() { echo yes; }
 `
 	runClusterSteps(t, s, stubs, map[string]string{"flapping": "step_fb_flapping", "drain": "step_fb_drain",
@@ -344,7 +344,10 @@ fault_node_on() { :; }
 // counted into its bound), `back2` stamped before fault_force_back (over two minutes, so the drain "did not end in time" on a
 // healthy panel), and a F6 the hub refused that is not asked again.
 func TestNoTOTPWaitIsCountedIntoABoundOfTheHubsRequests(t *testing.T) {
-	_, _, outDir := runBash(t, clusterStubs("failback")+fakeClockStubs+`run_step planned soft step_fb_planned
+	// The pair each case starts from is TestFailbackEveryCaseStartsFromItsOwnPair's: here a change of it would be counted
+	// among the requests of the case.
+	_, _, outDir := runBash(t, clusterStubs("failback")+fakeClockStubs+`fb_want_pair() { :; }
+run_step planned soft step_fb_planned
 run_step replace soft step_fb_replace
 run_step drain soft step_fb_drain
 run_step clock-ahead soft step_fo_clock

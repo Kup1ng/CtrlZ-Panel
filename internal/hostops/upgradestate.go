@@ -101,6 +101,10 @@ type UpgradeState struct {
 	NodeMarked   bool   `json:"node_marked,omitempty"`
 	NodeMarkFrom uint64 `json:"node_mark_from,omitempty"`
 	NodeAsked    bool   `json:"node_asked,omitempty"`
+	// RaisedBefore says an earlier run that ended without success had raised a node. This run finds that node at the version and asks
+	// nothing of it, and nothing has looked at its new bundle since, so the closing line is still owed. Not part of NodeAsked, which is
+	// about this run's own node mark.
+	RaisedBefore bool `json:"raised_before,omitempty"`
 	// The fields below are what the unit of the run needs (10.11). StartedByUnit says the run is one the unit takes up; a run in a terminal
 	// (no systemd to take it) has it false. Tries counts the tries of the unit in one direction, forward or back, since a person last typed
 	// the command; it is written before a try does anything, so a try that is killed has counted. BootID is the boot the last try ran in: a
@@ -237,6 +241,14 @@ func (st *UpgradeState) runsLeftFiles() bool {
 
 // touchedSchema says the run may have changed the database: its migration or the repair before it was started.
 func (st *UpgradeState) touchedSchema() bool { return st.Migrated || st.MigrateStarted }
+
+// raisedANode says this run, or an ended and failed one before it, put a node on a new bundle.
+func (st *UpgradeState) raisedANode() bool { return st.NodeAsked || st.RaisedBefore }
+
+// leftRaised is what the run after st takes over as RaisedBefore. A run that ended ok has said its closing line itself. Nil is no run.
+func (st *UpgradeState) leftRaised() bool {
+	return st != nil && st.Ended && st.State != "ok" && st.raisedANode()
+}
 
 // StepMark is what a node's row said just before its raise (hostops raiseBase).
 type StepMark struct {

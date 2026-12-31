@@ -355,7 +355,7 @@ func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
 
 // The judge's own secrets: nothing in the script prints a variable that holds one.
 func TestScriptNeverPrintsASecretVariable(t *testing.T) {
-	text := readScript(t, "steps.sh") + readScript(t, "steps-upgrade.sh") + readScript(t, "lib.sh")
+	text := readScript(t, "steps.sh") + readScript(t, "steps-upgrade.sh") + readScript(t, "steps-osupgrade.sh") + readScript(t, "lib.sh")
 	for _, bad := range []string{`echo "$token"`, `echo "$pw"`, `echo "$otp"`, `echo "$secret"`, `echo "$code"`, `set -x`, `bash -x`} {
 		if strings.Contains(text, bad) {
 			t.Errorf("the lab script contains %q", bad)

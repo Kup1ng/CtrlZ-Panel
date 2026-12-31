@@ -287,7 +287,7 @@ reset_run_state() {
   rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/tjar1" "$WORK/tjar2" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code" "$WORK/node.json" "$WORK/stepup.hdr"
   mkdir -p "$WORK/state"
   # fault/ is where every further scenario writes its evidence: an earlier run's marks would be judged as this run's.
-  for d in steps outside check install listeners power soak upgrade l13 fault health adopt; do rm -rf "${OUT:?}/$d"; done
+  for d in steps outside check install listeners power soak upgrade l13 fault health adopt osupgrade; do rm -rf "${OUT:?}/$d"; done
   rm -f "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.rc "$OUT"/*.env "$OUT"/console-*.log
   mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
 }

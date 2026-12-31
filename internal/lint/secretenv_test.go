@@ -573,8 +573,14 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	"scripts/vmlab/adoptnodes.sh": {
 		`while IFS= read -r code; do`: "the field separator of one read, over the recovery codes of the lab's own customer; it sets no environment of a later command",
 	},
-	"scripts/vmlab/steps-adopt.sh": {`$SUDO ctr -n vmadopt images export --platform linux/amd64 "$pack/images/$n.tar" "$full"`: "the word export is a subcommand of ctr, not the shell's"},
-	"scripts/vmlab/lib.sh":         {`while IFS= read -r v; do`: "the field separator of one read, over the lab's own values; it sets no environment of a later command"},
+	"scripts/vmlab/adoptlib.sh": {
+		`if $SUDO ctr -n vmadopt images export "$@" --platform linux/amd64 "$file" "$full" && adopt_tar_whole "$file"; then`: "the word export is a subcommand of ctr, not the shell's",
+		`help=$($SUDO ctr -n vmadopt images export --help 2>&1) || help=`:                                                    "the word export is a subcommand of ctr, not the shell's",
+	},
+	"scripts/vmlab/lib.sh": {`while IFS= read -r v; do`: "the field separator of one read, over the lab's own values; it sets no environment of a later command"},
+	"scripts/vmlab/steps-osupgrade.sh": {
+		`DEBIAN_FRONTEND=noninteractive dpkg --force-confold --configure -a </dev/null >&2 || true`: "tells dpkg not to ask a question while a lab machine is mended; a switch and no credential",
+	},
 	"scripts/vmlab/steps-secrecy.sh": {
 		`while IFS=$'\t' read -r _t client proto _s question outcome answer _f; do`:                                      "the field separator of one read, over the rows of the lab's clients",
 		`IFS=, read -ra list <<<"$files"`:                                                                                "the field separator of one read, over the Compose files of the lab's panel; no credential",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -456,21 +457,46 @@ func TestNodePhaseWaitsOutTenMinutesAfterAClearAndOnlyThen(t *testing.T) {
 	}
 }
 
-// Another node that holds a target it has not reached is other_node_pending, and any word but too_soon ends the run at the node asked
-// (10.4 step 3). The target of the node left behind stays.
+// Another node that holds a target it has not reached is other_node_pending, and any word but too_soon ends the run (10.4 step 3). The
+// word is printed. The node asked is well, so the stop is at the one that holds the target, with the command that takes it back; that
+// target stays. A node that reached its target, or that is revoked, holds nothing back and is not named.
+// Mutations: the stop at the node asked sends the operator to a healthy node; naming every node with a target names node-c or node-d.
 func TestNodePhaseOtherNodePendingStopsTheRun(t *testing.T) {
 	f := newFleet()
 	f.add(1, "", 7)
 	b := f.add(2, "", 7)
+	c := f.add(3, "", 8)
+	d := f.add(4, "", 7)
 	tgt := int64(8)
 	b.TargetVersion = &tgt // an operator's own raise, not reached yet
+	c.TargetVersion, d.TargetVersion = &tgt, &tgt
+	d.Status = "revoked"
 	err := NodePhase(context.Background(), f, 8, nil, f.clock(), say)
 	var stop *NodeStop
-	if !errors.As(err, &stop) || stop.Node != "node-a" || stop.Word != "node_failed" {
-		t.Fatalf("got %v, want a stop at node-a with node_failed", err)
+	if !errors.As(err, &stop) || stop.Node != "node-b" || stop.Word != "node_failed" {
+		t.Fatalf("got %v, want a stop at node-b with node_failed", err)
 	}
 	if len(f.raises) != 0 || len(f.clears) != 0 {
 		t.Errorf("raises %v clears %v", f.raises, f.clears)
+	}
+	if len(stop.Why) != 3 || stop.Why[0] != "  node node-a (node-a): the panel refused to raise it (other_node_pending)" ||
+		!strings.HasPrefix(stop.Why[1], "  node node-b (node-b): it holds a target it has not reached (version 8; it reports version 7)") ||
+		!strings.Contains(stop.Why[2], "`ctrlz-admin node-target node-b --clear`") {
+		t.Errorf("why %q", stop.Why)
+	}
+}
+
+// Any other refusal is named by its word, at the node asked, and a word that is none is not put on the terminal.
+// Mutations: the word left out of the reasons; an answer printed as it came.
+func TestNodePhaseRefusalPrintsItsWord(t *testing.T) {
+	for word, want := range map[string]string{"not_active": "not_active", "\x1b[2J gone": "?"} {
+		f := newFleet()
+		f.add(1, "", 7)
+		err := NodePhase(context.Background(), refusingAdmin{NodeAdmin: f, word: word}, 8, nil, f.clock(), say)
+		stop := stopOf(t, err, "node-a", "node_failed")
+		if len(stop.Why) != 1 || stop.Why[0] != "  node node-a (node-a): the panel refused to raise it ("+want+")" {
+			t.Errorf("%q: why %q", word, stop.Why)
+		}
 	}
 }
 

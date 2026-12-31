@@ -381,8 +381,8 @@ func TestAdoptGuestImagesAndSettle(t *testing.T) {
 ADOPT_GUEST_SOURCE=yes
 . "$LABDIR/adopt-guest.sh"
 P="$WORK/pack"
-pack() { mkdir -p "$P/images"; : >"$P/built.tar"; echo "pg:1@sha256:ab docker.io/library/pg@sha256:ab" >"$P/images/1.ref"; }
-store=overlay2 found=1
+pack() { mkdir -p "$P/images"; : >"$P/built.tar"; echo "pg:1@sha256:ab docker.io/library/pg@sha256:ab" >"$P/images/1.ref"; printf cut >"$P/images/1.tar"; }
+store=overlay2 found=1 broken=0
 docker() {
   case "$1 $2" in
     "info --format") echo "$store" ;;
@@ -391,12 +391,14 @@ docker() {
     "inspect --format") echo "running $health" ;;
   esac
 }
-ctr() { case "$*" in *"images ls"*) echo other-name ;; *) echo "ctr $*" >>"$WORK/ctr" ;; esac; }
+ctr() { case "$*" in *"images ls"*) echo other-name ;; *) echo "ctr $*" >>"$WORK/ctr"; [ "$broken" = 0 ] ;; esac; }
 load() { pack; rc=0; (set -e; load_images "$P") 2>&1 || rc=$?; echo "$1=$rc"; }
 load classic
 store=io.containerd.snapshotter.v1; load named
 grep -c -- '--digests --base-name docker.io/library/pg ' "$WORK/ctr"
 found=0; load missed
+found=1 broken=1; load unimported
+broken=0
 systemctl() { echo "$back"; }
 sleep() { SECONDS=$((SECONDS + 100)); }
 for c in "healthy disabled" "starting disabled" "healthy enabled"; do
@@ -406,6 +408,7 @@ done
 `)
 	out = strings.ReplaceAll(out, "\r", "")
 	for _, want := range []string{"containerd image store", "classic=1", "named=0", "\n1\n", "pg:1@sha256:ab does not resolve", "other-name", "missed=1",
+		"the import of pg:1@sha256:ab failed; its archive holds 3 bytes, last entries: ", "unimported=1",
 		"settle-healthy-disabled=0", "settle-starting-disabled=1", "settle-healthy-enabled=1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("want %q in:\n%s", want, out)
@@ -426,4 +429,40 @@ func adoptTree(t *testing.T, files map[string]string) string {
 		}
 	}
 	return root
+}
+
+// An image archive is checked where it is made: a cut or empty one is written again, at most three times and never silently,
+// and then the run stops with the reference, the size and the last entries, which is where the cut shows. Catches: an archive
+// that only fails on the panel machine as "unrecognized image format", a repeat nobody hears of, a fourth try, and an archive
+// that lists well and lacks what an import needs.
+func TestAdoptImageExportIsChecked(t *testing.T) {
+	out, _, _ := runBash(t, adoptSource+`
+# Relative paths: GNU tar reads a drive letter as a host name.
+cd "$WORK"
+mkdir -p img/blobs
+head -c 4096 /dev/zero >img/blobs/b
+: >img/index.json; : >img/manifest.json; : >img/oci-layout
+tar -C img -cf whole.tar blobs index.json manifest.json oci-layout
+tar -C img -cf short.tar blobs index.json
+head -c 3000 whole.tar >cut.tar
+: >empty.tar
+for f in whole short cut empty none; do rc=0; adopt_tar_whole $f.tar || rc=$?; echo "$f=$rc"; done
+# The exporter writes what the list says, one archive a call.
+ctr() { local a=("$@") next; next=$(head -n 1 plan); sed -i 1d plan; cp "$next.tar" "${a[-2]}"; }
+try() { rc=0; (adopt_export out.tar docker.io/library/pg@sha256:ab) 2>&1 || rc=$?; echo "$1=$rc left=$(wc -l <plan)"; }
+printf 'whole\n' >plan; try first
+printf 'cut\nwhole\n' >plan; try second
+printf 'empty\nshort\ncut\nwhole\n' >plan; try never
+`)
+	out = strings.ReplaceAll(out, "\r", "")
+	for _, want := range []string{"whole=0\n", "short=1\n", "cut=1\n", "empty=1\n", "none=1\n",
+		"first=0 left=0", "docker.io/library/pg@sha256:ab is not a whole archive (try 1 of 3): 3000 bytes, last entries: ", "second=0 left=0",
+		"(try 3 of 3): 3000 bytes", "docker.io/library/pg@sha256:ab was never a whole archive: 3000 bytes", "never=1 left=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, "is not a whole archive"); n != 4 {
+		t.Errorf("%d repeats are logged, want the one of the second export and the three of the last:\n%s", n, out)
+	}
 }

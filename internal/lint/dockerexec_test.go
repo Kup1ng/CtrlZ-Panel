@@ -128,7 +128,7 @@ var execFromVariable = map[string]string{
 	"internal/lint/hostrehearsal_ch_test.go":      "runs the caps verb and the refusals of scripts/host-rehearsal.sh against a stub docker on the PATH, with the host shell",
 	"internal/lint/hostcompose_bootstrap_test.go": "runs the admin-otp verb of scripts/host-compose.sh against a stub docker on the PATH, with the host shell",
 	"internal/vmlab/script_test.go":               "runs scripts/vmlab/vmlab.sh on its refusing paths and sources its other scripts (run_step, the zone CA, the reset, the import rows) with stub commands, with the host shell found by LookPath; the lab script runs machines only through qemu, never a container",
-	"internal/vmlab/inputs_test.go":               "runs scripts/vmlab/lab-inputs.sh, scripts/release-debs.sh and scripts/vmlab/lab-release.sh on their refusing paths and, for the last, on stand-in tools, with the host shell found by LookPath; nothing is fetched and no container starts",
+	"internal/vmlab/inputs_test.go":               "runs scripts/vmlab/lab-inputs.sh, scripts/release-debs.sh and scripts/vmlab/lab-release.sh on their refusing paths and, for the last, on stand-in tools, with the host shell found by LookPath; nothing is fetched. repackos_test.go runs release-debs.sh repack-os through it, which starts the pinned apt image with --pull never and no download",
 	"internal/setup/linux_script_test.go":         "runs the functions of scripts/client/ctrlz-linux.sh, without its command handling, on a setup code with the host shell found by LookPath, inside a scratch directory; no container starts",
 
 	// A blank line above: the long name would otherwise realign every entry.

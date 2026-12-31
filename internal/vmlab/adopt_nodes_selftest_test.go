@@ -42,6 +42,115 @@ adopt_release_secret
 	}
 }
 
+// A wait for the nodes that ends in nothing says which streams are wrong, early and again at its end, and keeps the round and
+// what the machines say, without a line that holds a secret. Catches: a give-up that leaves no trace, no early word to tell a
+// slow node from a broken one, a line of a journal with a secret written to the logs, and a wait that gives up as a success.
+func TestAdoptScriptKeepsWhatAWaitSaw(t *testing.T) {
+	out, _, outDir := runBash(t, adoptSource+`
+RD="$WORK"
+printf 'the-secret-host\n' >"$WORK/secrets.list"
+echo 1000 >"$WORK/t"
+now() { local t; t=$(($(cat "$WORK/t") + 25)); echo "$t" >"$WORK/t"; echo "$t"; }
+sleep() { :; }
+vm() {
+  case $2 in
+    *"adoptdns --case warm"*)
+      printf '1\tnode1\tplain\tblk\tx\tNOERROR\t0.0.0.0\n1\tnode2\tdot\tok\ty\tSERVFAIL\t-\n'
+      echo 'the class of a lost answer' >&2 ;;
+    *"faulttool addrs"*) printf '198.51.100.1\n2001:db8::1\n' ;;
+    *"bash -s"*) cat >/dev/null; printf 'journal line of %s\nasked of the-secret-host\n' "$1" ;;
+    *) echo 'the authority answers' ;;
+  esac
+}
+never() { return 1; }
+adopt_dns_wait 200 never && echo accepted=yes || echo accepted=no
+`)
+	for want, times := range map[string]int{
+		"accepted=no": 1, "after a minute not every question is answered right": 1, "wrong: node2 dot ok answered SERVFAIL -": 2,
+		"2 rows, 1 wrong": 2, "wrong: node1": 0, "the class of a lost answer": 2, "the-secret-host": 0,
+	} {
+		if got := strings.Count(out, want); got != times {
+			t.Errorf("%q is said %d times, want %d:\n%s", want, got, times, out)
+		}
+	}
+	for file, want := range map[string]string{
+		"dns-wait.tsv": "SERVFAIL", "dns-wait-lost.txt": "the class of a lost answer", "authority.txt": "the authority answers",
+		"units-node1.txt": "journal line of node1", "node-node1.txt": "journal line of node1", "node-node2.txt": "journal line of node2",
+	} {
+		b, err := os.ReadFile(filepath.Join(outDir, "adopt", "install-nodes", file))
+		if err != nil || !strings.Contains(string(b), want) || strings.Contains(string(b), "the-secret-host") {
+			t.Errorf("%s holds %q (%v), want %q and no secret", file, b, err, want)
+		}
+	}
+}
+
+// A run with free addresses starts as the live servers stand: the old firewall names the free addresses and lets the hub's
+// container reach them, both nodes are freed by the hub's role check, free DNS is on, and only then is the customer made.
+// Catches: a node left held, whose plain DNS answers REFUSED to every customer for the rest of the run; free DNS switched on
+// over a held node; the addresses added to one table of the two or to another set; and any of it done in a run without free
+// addresses.
+func TestAdoptScriptStartsFreeNodesAsTheLiveOnes(t *testing.T) {
+	out, _, _ := runBash(t, adoptSource+`
+RD="$WORK"; REL="$WORK"; ADOPT_PACK="$WORK/pack"
+put_guest() { :; }; vm_put() { :; }; vms() { cat >/dev/null; }; tar() { :; }; adopt_secrets() { :; }
+vm() { case $2 in *values*) cat >"$WORK/values" ;; *) cat >/dev/null ;; esac; }
+ag() { echo "guest $2 ${3-} ${4-}" >>"$WORK/calls"; [ "$2" != old-layout ] || return "$(cat "$WORK/layout")"; }
+for free in 0 1; do
+  SC_FREE=$free; : >"$WORK/calls"; echo 0 >"$WORK/layout"
+  adopt_old_layout
+  echo "free=$free admit=$(grep -c "admit-free ${FREE_IP[node1]} ${FREE_IP[node2]}" "$WORK/calls" || true)" \
+    "named=$(grep -cE "^NODE[12]_FREE4=(${FREE_IP[node1]}|${FREE_IP[node2]})$" "$WORK/values" || true)"
+done
+echo 3 >"$WORK/layout"; : >"$WORK/calls"
+adopt_old_layout || echo "layout-failed=$? admit=$(grep -c admit-free "$WORK/calls" || true)"
+
+admin_fresh() { :; }
+wait_published() { echo ok; }
+api_ok() { echo "$*" >>"$WORK/calls"; }
+fault_wait_field() { echo "wait $1 $2 $3" >>"$WORK/calls"; [ "$1" != "$held" ]; }
+vm() { echo 'a counted drop of the hub'; }
+for case in 0:none 1:none 1:node1 1:node2; do
+  SC_FREE=${case%:*}; held=${case#*:}; : >"$WORK/calls"
+  if adopt_free_live; then r=done; else r=stopped; fi
+  echo "case=$case $r $(tr '\n' ';' <"$WORK/calls")"
+done
+echo "kept=$(cat "$OUT/adopt/install-nodes/panel-forward.txt")"
+
+: >"$WORK/calls"
+ag() { :; }; adopt_node_bundle() { :; }; adopt_release_build() { :; }; adopt_admin() { :; }; adopt_domain() { :; }
+adopt_import_node() { :; }; adopt_dns_config() { :; }
+for s in adopt_enrol step_fault_authority adopt_free_live adopt_customer; do eval "$s() { echo $s >>\"\$WORK/calls\"; }"; done
+step_old_nodes
+echo "order=$(tr '\n' ' ' <"$WORK/calls")"
+
+export ADOPT_GUEST_SOURCE=yes
+(
+  . "$LABDIR/adopt-guest.sh"
+  sed -e 's/%%NODE1_MAIN4%%/10.0.0.1/g' -e 's/%%NODE2_MAIN4%%/10.0.0.2/g' "$LABDIR/../adoptlab/old-host/firewall.nft" >"$WORK/fw"
+  cp "$WORK/fw" "$WORK/fw.before"
+  free_targets "$WORK/fw" 10.0.0.21 10.0.0.22
+  echo "targets=$(sed -n '/set hub_targets4 {/,/}/p' "$WORK/fw" | grep -c 'elements = { 10.0.0.1, 10.0.0.2, 10.0.0.21, 10.0.0.22 }' || true)"
+  echo "changed=$(diff "$WORK/fw.before" "$WORK/fw" | grep -c '^>' || true)"
+  sed 's/set hub_targets4/set other_targets4/' "$WORK/fw.before" >"$WORK/fw"
+  free_targets "$WORK/fw" 10.0.0.21 10.0.0.22 && echo renamed=accepted || echo renamed=refused
+)
+`)
+	for _, want := range []string{
+		"free=0 admit=0 named=0", "free=1 admit=1 named=2", "layout-failed=3 admit=0",
+		"case=0:none done \n",
+		"case=1:none done wait node1 .role_held false;wait node2 .role_held false;PUT /settings/free-dns {\"enabled\":true,\"qps\":2000};",
+		"case=1:node1 stopped wait node1 .role_held false;\n",
+		"case=1:node2 stopped wait node1 .role_held false;wait node2 .role_held false;\n",
+		"the old hub never freed node2", "kept=a counted drop of the hub",
+		"order=adopt_enrol step_fault_authority adopt_free_live adopt_customer ",
+		"targets=2", "changed=2", "renamed=refused",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing:\n%s", want, out)
+		}
+	}
+}
+
 // The plan of the client, made by the real jq: the server name and the DoH path come one line each on standard input and land
 // in their own fields, and no argument holds either. It runs where jq is installed, the GitHub runner among them. Catches: the
 // two swapped, the path left out, and either given to a command as an argument.
@@ -282,17 +391,37 @@ docker() {
       esac ;;
   esac
 }
-ctr() { :; }; chown() { :; }
+# An export writes a whole archive, as ctr does: the entries of an image, the names the check asks for last.
+ctr() {
+  case "$*" in
+    version) printf 'Client:\n  Version: v2.9\n' ;;
+    *"images export --help") echo "  --local  Run export locally" ;;
+    *"images export "*)
+      local a=("$@") d="$WORK/image"
+      echo "export $*" >>"$WORK/exports"
+      mkdir -p "$d"; : >"$d/oci-layout"; : >"$d/index.json"; : >"$d/manifest.json"
+      tar -C "$d" -cf "${a[-2]}" index.json manifest.json oci-layout ;;
+  esac
+}
+chown() { :; }
 adopt_old_inputs
 cat "$WORK/context"
+grep -c -- ' --local --platform linux/amd64 ' "$WORK/exports"
 echo "--used"; cat "$WORK/used.Dockerfile"
 echo "--published"; tar -xOf "$WORK/adopt-pack.tar" oldtree/deploy/docker/Dockerfile
 `)
 	out = strings.ReplaceAll(out, "\r", "")
+	// The runner's ctr is named once in the log, the evidence of which exporter wrote the archives.
+	logged, said, found := strings.Cut(out, "vmlab: the images are exported by ")
+	if !found || !strings.HasPrefix(said, "Client: Version: v2.9") {
+		t.Fatalf("the version of ctr is not logged:\n%s", out)
+	}
+	_, said, _ = strings.Cut(said, "\n")
+	out = logged[:strings.LastIndexByte(logged, '\n')+1] + said
 	published := "FROM gobuilder:1@sha256:aa AS build\nRUN go mod download\n" +
 		"RUN CGO_ENABLED=0 GOFLAGS=-trimpath go build -ldflags=\"-s -w\" -o /out/ctrlz ./cmd/ctrlz \\\n && mkdir -p /out/bin\n"
 	used := strings.Replace(published, "go build ", "go build -tags ctrlz_lab ", 1)
-	want := "context=adopt-pack/oldtree\n--used\n" + used + "--published\n" + published
+	want := "context=adopt-pack/oldtree\n1\n--used\n" + used + "--published\n" + published
 	if out != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out, want)
 	}

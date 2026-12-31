@@ -8,6 +8,7 @@
 //	faulttool burst < plan.json                                     new names past a rate limit, counted by rcode
 //	faulttool exit --listen ADDR                                    the SOCKS server a redirected connection ends at
 //	faulttool reach < plan.json                                     one TLS connection, and what answered it
+//	faulttool through < plan.json                                   one question, and what each address of its answer does
 //	faulttool relay --listen ADDR --target ADDR --control FILE      on a node: delay or hold the panel's path
 //	faulttool clients [--interval 2s] [--timeout 3s] [--held-timeout 2s] [--for 30m] [--once] < plan.json >> series.tsv
 //
@@ -31,7 +32,7 @@ import (
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
-const usage = "usage: faulttool addrs|authority|burst|clients|exit|reach|relay [flags] (see the head of main.go)"
+const usage = "usage: faulttool addrs|authority|burst|clients|exit|reach|relay|through [flags] (see the head of main.go)"
 
 // run is main without the process: the tests call it with buffers and a context they cancel.
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -53,6 +54,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = cmdReach(ctx, args[1:], stdin, stdout)
 	case "relay":
 		err = cmdRelay(ctx, args[1:], stdout)
+	case "through":
+		err = cmdThrough(ctx, args[1:], stdin, stdout)
 	case "clients":
 		err = cmdClients(ctx, args[1:], stdin, stdout)
 	default:

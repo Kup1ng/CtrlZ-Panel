@@ -20686,9 +20686,9 @@ mutants:
     edits:
       - file: internal/hostops/upgradenodes.go
         old: |-
-          all, err := awaitNoLoneIsolation(ctx, admin, skip, clk, say)
+          if stop := loneStop(all, skip); stop != nil {
         new: |-
-          all, err := admin.Nodes(ctx)
+          if stop := loneStop(all, skip); stop != nil && false {
     must_fail:
       - pkg: ./internal/hostops
         tests: [TestCutNoRaiseWhileANodeIsIsolatedAlone, TestCutEndsAndTheRaisedNodeStaysIsolated]
@@ -20792,12 +20792,12 @@ mutants:
     edits:
       - file: internal/hostops/upgrade.go
         old: |-
-          if r.st.NodeAsked {
+          if r.st.raisedANode() {
         new: |-
           if true {
       - file: internal/hostops/upgrade.go
         old: |-
-          r.st.NodesOnly && r.st.NodeAsked {
+          r.st.NodesOnly && r.st.raisedANode() {
         new: |-
           r.st.NodesOnly {
     must_fail:
@@ -21562,3 +21562,133 @@ mutants:
     must_fail:
       - pkg: ./internal/hostcli
         tests: [TestOSUpgradeOnARealApt]
+
+  - id: upgrade-pair-the-raise-does-not-look
+    rule: tests-that-cannot-fail
+    why: "the primary is restarted while the fallback is silent or out of DNS."
+    edits:
+      - file: internal/hostops/upgradepair.go
+        old: |-
+          if !paired || n.DNSWithdrawn || mute(n) && fresh(other) && !other.DNSWithdrawn {
+        new: |-
+          if true || !paired || n.DNSWithdrawn || mute(n) && fresh(other) && !other.DNSWithdrawn {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestPairNoRaiseWhileTheOtherHalfDoesNotServe, TestUpgradePairResumedRunStopsBeforeThePrimary, TestUpgradePairUnitTryStopsBeforeThePrimary]
+
+  - id: upgrade-pair-a-mute-node-passes-beside-any-half
+    rule: tests-that-cannot-fail
+    why: "one empty path list restarts a primary that serves while the fallback is silent or out of DNS."
+    edits:
+      - file: internal/hostops/upgradepair.go
+        old: |-
+          if !paired || n.DNSWithdrawn || mute(n) && fresh(other) && !other.DNSWithdrawn {
+        new: |-
+          if !paired || n.DNSWithdrawn || mute(n) {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestPairNoRaiseWhileTheOtherHalfDoesNotServe]
+
+  - id: upgrade-pair-advises-a-hold-the-panel-refuses
+    rule: tests-that-cannot-fail
+    why: "during a cut the stop sends the operator to a hold that the panel refuses."
+    edits:
+      - file: internal/hostops/upgradepair.go
+        old: |-
+          if !speaking(n) {
+        new: |-
+          if false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestPairNoRaiseWhileTheOtherHalfDoesNotServe]
+
+  - id: upgrade-pair-a-resumed-run-passes-a-hold
+    rule: tests-that-cannot-fail
+    why: "a run that is taken up restarts the only node that answers under a warning nobody reads."
+    edits:
+      - file: internal/hostops/upgradepair.go
+        old: |-
+          if excused && !takenUp {
+        new: |-
+          if excused {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradePairResumedRunStopsBeforeThePrimary]
+
+  - id: upgrade-pair-the-stop-at-the-node-asked
+    rule: tests-that-cannot-fail
+    why: "other_node_pending ends the run at a healthy node."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          stop.Node = o.ID
+        new: |-
+          _ = o.ID
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestNodePhaseOtherNodePendingStopsTheRun]
+
+  - id: upgrade-pair-no-look-before-the-panel-moves
+    rule: tests-that-cannot-fail
+    why: "a run taken up past its node step moves the panel without reading the nodes."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.lookAtNodes(ctx)
+        new: |-
+          _ = ctx
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeTakenUpPastTheNodesSaysWhatItFinds]
+
+  - id: upgrade-cut-net-raised-before-not-taken-over
+    rule: tests-that-cannot-fail
+    why: "the run after a failed one ends without saying that nothing has checked the node the failed run raised."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          RaisedBefore: prev.leftRaised(),
+        new: |-
+          RaisedBefore: false,
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetClosingLineAfterAFailedRun]
+
+  - id: upgrade-cut-net-kept-node-restarted-beside-a-withdrawn-half
+    rule: tests-that-cannot-fail
+    why: "the marked node goes first although it is the only half of the global pair that serves."
+    edits:
+      - file: internal/hostops/upgradenodes.go
+        old: |-
+          paired && goesFirst(other, n) && below && !asked {
+        new: |-
+          paired && goesFirst(other, n) && below && !asked && false {
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradeCutNetKeptNodeBesideAWithdrawnHalf]
+
+  - id: upgrade-pair-a-mute-primary-goes-last
+    rule: tests-that-cannot-fail
+    why: "a primary whose dns reports nothing blocks every upgrade, the one that repairs it included."
+    edits:
+      - file: internal/hostops/upgradepair.go
+        old: |-
+          return mute(n) && fresh(other) && !other.DNSWithdrawn && !mute(other)
+        new: |-
+          return mute(n) && fresh(other) && !other.DNSWithdrawn && !mute(other) && false
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestPairAMutePrimaryIsRaisedFirst, TestNodeOrderOfAPairWithAHalfThatAnswersNothing]
+
+  - id: upgrade-pair-typed-again-before-the-nodes-reads-as-new-to-the-unit
+    rule: tests-that-cannot-fail
+    why: "the unit restarts the only half that serves in a run that had no preflight of its own."
+    edits:
+      - file: internal/hostops/upgrade.go
+        old: |-
+          r.st.SetStep(opsrec.StepNodes, opsrec.StepPending)
+        new: |-
+          _ = opsrec.StepPending
+    must_fail:
+      - pkg: ./internal/hostops
+        tests: [TestUpgradePairUnitRunCutBeforeTheNodesAndTypedAgain]

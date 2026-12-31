@@ -38,6 +38,26 @@ When a node stops the run, the panel is unchanged. Repair the node and type the 
 
 After the panel has restarted, the command waits up to two minutes for the nodes to report again, and names those that did not.
 
+A run that is taken up after the nodes were already raised, for example after a restart of the server, reads the nodes once more before it moves the panel. It names each node that is silent, out of DNS, without a word on its resolve paths or below the version, and goes on.
+
+## The other half of the global pair \{#global-pair\}
+
+Before it raises one node of the global pair, the command looks at the other one, also in a run that was cut and taken up again. The other node has to report in, be in DNS and report on its resolve paths. If it does not, the command waits up to ten minutes and then stops (`node_not_ready`) without raising the node, because that node is the only one of the two that answers. The lines under the stop say what to do:
+
+- the other node is silent: bring it back and type the command again, or leave it out with `--skip-node ID`;
+- the other node is out of DNS: wait until it is back, or release the hold an admin set on it, and type the command again;
+- the DNS service of the other node reports nothing: look at that service, then type the command again.
+
+When the other node is out of DNS or its DNS service reports nothing, and you cannot repair it now, put a hold on it on its page in the admin app, or revoke it there if it is compromised or gone for good, and type the command again. The node is then restarted while nothing else answers the global names.
+
+The panel refuses that hold when the node to be raised could not take the names itself: it cannot resolve foreign names (no node can during a cut), it does not report in, or it does not pass the panel's checks. Then repair the other node, bring back the node that does not report in, or wait until the cut ends, and type the command again. Revoke the other node only if it is compromised or gone for good.
+
+One case does not stop: in the command you typed, another node that is out of DNS because an admin holds it, or during a cut, only gets a warning, and the run raises the node. A run that was cut and is taken up again stops there too.
+
+A node that is out of DNS, or whose DNS service reports nothing, while the other one of the pair answers, is raised first: the other one keeps answering meanwhile, and the new version may repair it.
+
+The run goes on, with one line that says so, when there is no other node to keep answering: only one node is in use, or the other half of the pair is revoked or was left out with `--skip-node`. It also goes on when the node to be raised is out of DNS, because restarting it takes nothing away. A DNS service that reports nothing is not such a case: the node may still be answering, for example just after its agent restarted. Apart from the case above that only gets a warning, the command raises such a node only while the other node of the pair reports in and is in DNS, or when neither DNS service reports anything; otherwise it waits and stops as above. A node that was already asked to take the version is not held back either: it restarts whatever the command does.
+
 ## When the international internet is cut \{#no-internet\}
 
 The command works while nothing outside the country answers. A node reports that it is isolated when it cannot resolve foreign names, and during a cut every node does. The command tells a cut from a fault of one node by looking at the other nodes:
@@ -56,7 +76,7 @@ These rules count on the default health check interval of an upstream, 30 second
 
 The command may name as resolving a node that you should not rely on: it is faulty, you do not trust it, or it resolves by a path the others do not have, for example an upstream of its own inside the country. Run the command again with `--no-witness ID` for that node. Leaving it out with `--skip-node` does not do this.
 
-A node that is withdrawn from DNS has to come back while it is being raised. Two cases are excused: an admin holds the withdrawal, or the node was already withdrawn before the raise and cannot resolve while no node does. Of the global pair, a half that is withdrawn is raised first. During a cut it may stay withdrawn, and the command warns before it restarts the other half, because nothing else answers then.
+A node that is withdrawn from DNS has to come back while it is being raised. Two cases are excused: an admin holds the withdrawal, or the node was already withdrawn before the raise and cannot resolve while no node does. Of the global pair, a half that is withdrawn is raised first. During a cut, or under a hold, it may stay withdrawn: the command you typed warns before it restarts the other half, because nothing else answers then. A run that was cut and is taken up again stops there instead, and the command typed again after that stop warns and goes on.
 
 ## Why a node holds the run back \{#node-reasons\}
 
@@ -68,6 +88,8 @@ When the command refuses with `node_not_ready`, or stops at a node, the lines un
 - without a word on its resolve paths, although its DNS service reported on them before;
 - behind or ahead of the configuration log, with both numbers;
 - while a node is being raised, also the version it runs, a new quarantine, or that it is withdrawn from DNS.
+
+When the panel refuses to raise a node, the lines give the word of the refusal. `other_node_pending` means that another node still holds a version it has not reached: the run stops at that node, not at the one it wanted to raise. Wait until it runs that version and type the same command again. When it is not taking it, take its target back with `ctrlz-admin node-target ID --clear` on the panel server first. The next run waits out the ten minutes that the panel asks for after a clear.
 
 ## The run does not need your terminal \{#unit\}
 

@@ -56,7 +56,13 @@ load_images() { # PACK
   for f in "$pack"/images/*.ref; do
     read -r ref full <"$f"
     # --digests under --base-name records repository@digest of the archive's own index beside whatever name the export wrote.
-    ctr -n moby images import --platform linux/amd64 --digests --base-name "${full%@*}" "${f%.ref}.tar" >/dev/null
+    ctr -n moby images import --platform linux/amd64 --digests --base-name "${full%@*}" "${f%.ref}.tar" >/dev/null || {
+      local n list tar=${f%.ref}.tar
+      n=$(stat -c %s "$tar" 2>/dev/null) || n=no
+      list=$(tar -tf "$tar" 2>&1 | tail -n 3 | tr '\n' ' ') || true
+      echo "adopt-guest: the import of $ref failed; its archive holds $n bytes, last entries: ${list:-none}" >&2
+      return 1
+    }
     # A miss is said here and not by `up`, which would try a registry that this machine cannot reach.
     docker image inspect "$ref" >/dev/null 2>&1 || {
       echo "adopt-guest: $ref does not resolve after the import; containerd holds: $(ctr -n moby images ls -q | tr '\n' ' ')" >&2
@@ -77,6 +83,30 @@ cmd_old_layout() { # PACK VALUES
   ADOPTLAB_VERB_CHECKS=no sh "$pack/repo/scripts/adoptlab/old-layout.sh" old "$2"
   # The sweep of the new worker deletes an idle session, and this scenario runs for longer than the seed's one hour.
   echo "UPDATE ctrlz.sessions SET idle_expires_at = now() + interval '24 hours', absolute_expires_at = now() + interval '24 hours';" | pg >/dev/null
+}
+
+# free_targets FILE FREE1 FREE2 adds the two free addresses to hub_targets4 in both tables of the old firewall. That set is
+# the only way past the drop of private destinations for the hub's container. The live nodes' free addresses are public and
+# need no place in it; the lab's are private, and without one the hub's role check never gets an answer from them, never
+# frees a node, and the node refuses all plain DNS (Node: internal/store/rolehold).
+free_targets() { # FILE FREE1 FREE2
+  sed -i "/set hub_targets4 {/,/}/ s/elements = { \(.*\) }/elements = { \1, $2, $3 }/" "$1"
+  if [ "$(grep -c "elements = { .*, $2, $3 }" "$1")" != 2 ]; then
+    echo "the old firewall's hub_targets4 was not found in both of its tables" >&2
+    return 1
+  fi
+}
+# The changed file becomes the confirmed copy and the listings too, or the drift check of the old host would put the
+# file of before back.
+cmd_admit_free() { # FREE1 FREE2
+  local t f=/etc/ctrlz/firewall.nft
+  free_targets "$f" "$1" "$2"
+  nft -c -f "$f"
+  install -m 0600 "$f" /var/lib/ctrlz-host/firewall.good.nft
+  /usr/local/lib/ctrlz/fw-load main
+  for t in ctrlz ctrlz_panel; do
+    nft -s list table inet "$t" >"/var/lib/ctrlz-host/firewall.$t.listing"
+  done
 }
 
 # The secret values in a directory, one per line, for the judge to search every log for (as run.sh does). The old panel's
@@ -209,7 +239,17 @@ cmd_wait_peers() { # NODE1 NODE2
 
 # The analytics rows of the names one case asked: name, tenant, how many times it is stored.
 cmd_dns_rows() { # CASE SUFFIX
-  echo "SELECT qname_norm, toString(tenant_id), count() FROM ctrlz.dns_raw WHERE qname_norm LIKE '%-$1.blk.$2' OR qname_norm LIKE '%-$1.ok.$2' GROUP BY 1, 2 ORDER BY 1, 2 FORMAT TSV" | ch
+  echo "SELECT qname_norm, toString(tenant_id), count() FROM ctrlz.dns_raw WHERE qname_norm LIKE '%-$1.blk.$2' OR qname_norm LIKE '%-$1.ok.$2' OR qname_norm LIKE '%-$1.cat.$2' GROUP BY 1, 2 ORDER BY 1, 2 FORMAT TSV" | ch
+}
+
+# A catalogue of made-up names, on standard input, into the panel by its own lab command, which only a build with the lab
+# tag takes on such a panel. The file goes where the worker reads it and is removed after.
+cmd_load_catalogue() { # NAME
+  local rc=0 f=/srv/ctrlz/catalog/$1
+  (umask 022; cat >"$f")
+  docker exec "$(cid worker)" /usr/local/bin/ctrlz catalog load-fixture "$f" || rc=$?
+  rm -f "$f"
+  return "$rc"
 }
 
 # What is compared before and after a case, in the form scripts/adoptlab/run.sh writes and more: the timers that run.

@@ -28,8 +28,8 @@ REPO=$(cd "$HERE/../.." && pwd)
 ANNOUNCED=${RELEASE_ANNOUNCED:-$REPO/tools/release/announced.tsv}
 # The apt container of the lab is the one the CI's container tests use (ci.yml); a bump changes both.
 export RELEASE_APT_IMAGE=${RELEASE_APT_IMAGE:-ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18}
-# The lab's os_debs bundle is shipped to no server, so what an `os upgrade` could not carry does not stop it (release-os-debs.sh still
-# prints the list). A release has no such default.
+# The lab's os_debs bundle goes to no server that is kept (the scenario osupgrade installs it on virtual machines of one run), so what
+# an `os upgrade` could not carry does not stop it (release-os-debs.sh still prints the list). A release has no such default.
 export RELEASE_OS_HELD_ACCEPTED=${RELEASE_OS_HELD_ACCEPTED:-all}
 # The package list Ubuntu publishes beside the cloud image the lab boots.
 if [ -z "${RELEASE_OS_MANIFEST_URL:-}" ] && [[ ${VMLAB_IMAGE_URL:-} == *.img ]]; then
@@ -118,6 +118,21 @@ kind_dir() {
   cp "$3" "$d/apply-debs.sh"
 }
 
+# os_sets APPLY_DEBS: the os_debs sets of the scenario osupgrade (T-360, p6-ops 11.6.1), repacked from the gathered os set and the
+# panel host's own Docker packages, so nothing more is fetched. The good set is the lab's os_debs bundle itself: it holds what a
+# release's would, with less, nano and two Docker packages at higher versions, so that an install of it really moves something and
+# really restarts Docker on the panel host. os-bad and os-cut hold a postinst that fails and one that waits to be cut.
+os_sets() {
+  local stage=$IN/gather/os-lab-in
+  rm -rf "$stage" "$IN/gather/os-lab"; mkdir -p "$stage"
+  cp "$IN/gather/os-debs/"*.deb "$IN/debs/docker-ce.deb" "$IN/debs/containerd-io.deb" "$stage/"
+  bash "$REPO/scripts/release-debs.sh" repack-os --from "$stage" --out "$IN/gather/os-lab"
+  rm -rf "$stage"
+  kind_dir os_debs "$IN/gather/os-lab/good" "$1"
+  kind_dir os-bad "$IN/gather/os-lab/bad" "$1"
+  kind_dir os-cut "$IN/gather/os-lab/cut" "$1"
+}
+
 # node_prebuilts: the three node bundles of a lab build, from do_build's numbers and directories.
 node_prebuilts() {
   local name n floor
@@ -175,7 +190,7 @@ do_build() {
   local apply=$node/packaging/install/apply-debs.sh
   [ -f "$apply" ] || die "the Node checkout has no packaging/install/apply-debs.sh"
   kind_dir unbound "$IN/gather/unbound-debs" "$apply"
-  kind_dir os_debs "$IN/gather/os-debs" "$apply"
+  os_sets "$apply"
   # unbound-new: a real upgrade (a higher revision of the same package, installed and restarted); unbound-bad: higher still, and the
   # resolver binary cannot start, so the node has to put the set of unbound-new back.
   mkdir -p "$IN/gather/new" "$IN/gather/bad"

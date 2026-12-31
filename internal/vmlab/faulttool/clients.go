@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,10 @@ type stream struct {
 	// then empty. Held keeps one connection and reconnects only when it must (SC 8a.10, the reference clients).
 	Resolve bool `json:"resolve"`
 	Held    bool `json:"held"`
+	// AnyName checks the chain of the node's certificate against the CA and not its name, and reports the HTTP status of a
+	// refusal (HTTP421): an old client that asks a node by a name outside the zones. Plain TLS would end every such question
+	// in the same TLSERR, whatever the node does with it.
+	AnyName bool `json:"any_name"`
 }
 
 // The outcome words beside the rcode names of dns.RcodeToString.
@@ -283,7 +288,7 @@ func (a *asker) ask(ctx context.Context, s stream) (outcome, answer string) {
 		c := &dns.Client{Net: "tcp", Dialer: dialer("tcp", s.Source), Timeout: a.timeout}
 		r, _, err = c.ExchangeContext(ctx, q, addr)
 	case "dot":
-		c := &dns.Client{Net: "tcp-tls", Dialer: dialer("tcp", s.Source), Timeout: a.timeout, TLSConfig: a.tls(s.SNI, "dot")}
+		c := &dns.Client{Net: "tcp-tls", Dialer: dialer("tcp", s.Source), Timeout: a.timeout, TLSConfig: a.tlsOf(s, "dot")}
 		r, _, err = c.ExchangeContext(ctx, q, addr)
 	case "doh":
 		r, err = a.overHTTPS(ctx, s, addr, q)
@@ -293,6 +298,10 @@ func (a *asker) ask(ctx context.Context, s stream) (outcome, answer string) {
 		r, err = a.overHTTP3(ctx, s, addr, q)
 	}
 	if err != nil {
+		var refused statusError
+		if s.AnyName && errors.As(err, &refused) {
+			return "HTTP" + strconv.Itoa(int(refused)), "-"
+		}
 		return classify(err), "-"
 	}
 	a.note(r)
@@ -369,6 +378,35 @@ func (a *asker) tls(sni, proto string) *tls.Config {
 	return &tls.Config{ServerName: sni, RootCAs: a.roots, NextProtos: []string{proto}, MinVersion: tls.VersionTLS13}
 }
 
+func (a *asker) tlsOf(s stream, proto string) *tls.Config { return a.named(s, a.tls(s.SNI, proto)) }
+
+// named is c as the stream wants the certificate judged: by chain and name, or with any_name by chain alone.
+func (a *asker) named(s stream, c *tls.Config) *tls.Config {
+	if !s.AnyName {
+		return c
+	}
+	roots := a.roots
+	// The library's own check is by name and cannot be told to leave the name out, so the chain is checked here instead.
+	c.InsecureSkipVerify = true
+	c.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("no certificate")
+		}
+		opts := x509.VerifyOptions{Roots: roots, Intermediates: x509.NewCertPool()}
+		for _, ic := range cs.PeerCertificates[1:] {
+			opts.Intermediates.AddCert(ic)
+		}
+		_, err := cs.PeerCertificates[0].Verify(opts)
+		return err
+	}
+	return c
+}
+
+// statusError is a DoH answer that is not 200.
+type statusError int
+
+func (e statusError) Error() string { return "HTTP status " + strconv.Itoa(int(e)) }
+
 // overUDP asks as a resolver that keeps DNS cookies does (RFC 7873): the node answers a UDP claim it has not validated with
 // TC, and the same question with the server cookie from that answer is answered in full. It stays on UDP, so a row of the UDP
 // listener is never the TCP listener's answer.
@@ -419,7 +457,7 @@ func (a *asker) overUDP(ctx context.Context, s stream, addr string, q *dns.Msg) 
 
 func (a *asker) overHTTPS(ctx context.Context, s stream, addr string, q *dns.Msg) (*dns.Msg, error) {
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{ServerName: s.SNI, RootCAs: a.roots, MinVersion: tls.VersionTLS12},
+		TLSClientConfig: a.named(s, &tls.Config{ServerName: s.SNI, RootCAs: a.roots, MinVersion: tls.VersionTLS12}),
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return dialer("tcp", s.Source).DialContext(ctx, network, addr)
 		},
@@ -450,7 +488,7 @@ func (a *asker) doh(ctx context.Context, tr *http.Transport, s stream, q *dns.Ms
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP status %d", res.StatusCode)
+		return nil, statusError(res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 65536))
 	if err != nil {
@@ -473,7 +511,7 @@ func (a *asker) dialQUIC(ctx context.Context, s stream, addr, proto string) (*qu
 	if s.Source != "" {
 		local = net.JoinHostPort(s.Source, "0")
 	}
-	cfg := &quic.Config{TLSConfig: a.tls(s.SNI, proto), HandshakeTimeout: a.timeout}
+	cfg := &quic.Config{TLSConfig: a.tlsOf(s, proto), HandshakeTimeout: a.timeout}
 	ep, err := quic.Listen("udp", local, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening a socket: %w", err)

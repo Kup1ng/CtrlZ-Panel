@@ -54,6 +54,7 @@ var declared = map[string]declaration{
 	"json:upgrade.json.closed":          {why: "N-1 closes a run without one, and nothing is owed for it", seen: "11541bb2"},
 	"json:admin nodes.resolves":         {why: "absent is nil and not false: a node that is not isolated then resolves and none counts as silent, which is N-1's own rule, so no healthy fleet is refused; only a new dns that says nothing under a cut passes its step, where N-1 shipped nothing at all (10.12.1)", seen: "11541bb2"},
 	"json:upgrade.json.in_step":         {why: "none asks nothing about a node of an earlier run, and a node at the version is done, which is what N-1 did", seen: "11541bb2"},
+	"json:upgrade.json.raised_before":   {why: "false: the run says its closing line only for a node it raised itself, as N-1 did", seen: "11541bb2"},
 	"json:upgrade.json.no_witness":      {why: "empty names no node, and a run that N-1 left open is taken up without --no-witness, as N-1 started it", seen: "11541bb2"},
 }
 

@@ -164,6 +164,8 @@ type upgradeRun struct {
 	// running hub was asked for in this process.
 	job      bool
 	pinTried bool
+	// takenUp says the run was cut and this process took it up, so no preflight of its own stands behind a raise (pairCheck).
+	takenUp bool
 	// holder is set for the upgrade that a rollback closed and carries in its own state (UpgradeState.Closed): what is sent of that run is
 	// marked on disk as a part of the holder, never in its place.
 	holder *UpgradeState
@@ -309,11 +311,17 @@ func (r *upgradeRun) run(ctx context.Context) int {
 			r.st.Unverified = ""
 		}
 		env.say("upgrade: going on with the run of release %s started %s", prev.To, prev.StartedAt)
+		// The unit's first try after this command looks like any first try: the tries start again and the boot is the current one. The word
+		// of the node step is what tells it that no preflight of its own stands behind a raise, also when the run was cut before that step.
+		if r.st.Steps[opsrec.StepNodes] == "" {
+			r.st.SetStep(opsrec.StepNodes, opsrec.StepPending)
+		}
 		// The unit applies the judgement of a step that a cut run left behind; a person who types the command has the step run again.
 		r.st.clearVerdict()
 		if r.toUnit(ctx) {
 			return UpgradeHandedOver
 		}
+		r.takenUp = true
 	} else {
 		// A file that the preflight refuses leaves nothing behind in releases/ (C3-SEC-8).
 		drop := func() {
@@ -341,7 +349,7 @@ func (r *upgradeRun) run(ctx context.Context) int {
 			Run: newRunID(), Kind: string(opsrec.KindUpgrade), ArchiveSHA256: sha, From: cur.Name, To: k.Name,
 			Manifest: k.Manifest.Version, ManifestFrom: cur.Manifest.Version, Code: k.Info.Code, FromSince: prev.putInUseAt(cur.Name),
 			StartedAt: env.Now().UTC().Format(opsrec.TimeLayout), NodesOnly: r.cfg.NodesOnly, Skip: r.cfg.Skip,
-			NoWitness: r.cfg.NoWitness, BootID: env.bootID(),
+			NoWitness: r.cfg.NoWitness, BootID: env.bootID(), RaisedBefore: prev.leftRaised(),
 		}
 		r.st.SetStep(opsrec.StepPreflight, opsrec.StepOK)
 		if env.Unit != nil {
@@ -724,12 +732,19 @@ func (r *upgradeRun) steps(ctx context.Context) int {
 			step{opsrec.StepFinish, r.stepFinish},
 		)
 	}
+	// Read before the loop sets any word: what an earlier process of this run did with the nodes.
+	nodesEarlier := r.st.StepDone(opsrec.StepNodes)
+	// A run that was handed to the unit anew carries no other sign that an earlier process raised nodes already.
+	r.takenUp = r.takenUp || r.st.Steps[opsrec.StepNodes] != ""
 	for _, s := range list {
 		if r.st.StepDone(s.name) {
 			continue
 		}
 		if ctx.Err() != nil {
 			return r.interrupted(s.name)
+		}
+		if s.name == opsrec.StepHost && nodesEarlier {
+			r.lookAtNodes(ctx)
 		}
 		r.st.SetStep(s.name, opsrec.StepRunning)
 		r.st.StepAt = env.Now().UTC().Format(opsrec.TimeLayout)
@@ -796,7 +811,7 @@ func (r *upgradeRun) stepNodes(ctx context.Context) error {
 		}
 		admin := &markingAdmin{
 			NodeAdmin: distrusting(env.Admin, r.st.NoWitness), trustDir: env.Tree.Trust, st: r.st, version: k.Info.NodeVersion,
-			save: func() error { return env.State.Write(r.st) },
+			save: func() error { return env.State.Write(r.st) }, resumed: r.takenUp,
 		}
 		if err := NodePhase(ctx, admin, k.Info.NodeVersion, skipSet(r.st.Skip), env.Clock, env.say); err != nil {
 			// Whatever ended the phase, a mark no node answered ok to goes back: a run that stops with no node asked has changed no node
@@ -811,7 +826,7 @@ func (r *upgradeRun) stepNodes(ctx context.Context) error {
 		}
 		// A run of the nodes alone ends here and never reaches step 6, so its closing word is said now. A read that fails leaves it
 		// unsaid: the nodes have passed their steps.
-		if r.st.NodesOnly && r.st.NodeAsked {
+		if r.st.NodesOnly && r.st.raisedANode() {
 			if all, err := admin.Nodes(ctx); err == nil {
 				sayUnchecked(activeNodes(all, skipSet(r.st.Skip)), all, env.say)
 			}
@@ -1067,8 +1082,8 @@ func (r *upgradeRun) reportNodes(ctx context.Context) {
 			env.say("upgrade: node %s (%s) is back and reports no working resolve path (its dns may be down); look at it before you leave, and `ctrlz rollback` is still open", n.Name, n.ID)
 		}
 	}
-	// A run that raised no node put no new bundle anywhere, so there is nothing unchecked to name and nothing to take back.
-	if r.st.NodeAsked {
+	// With no node raised, by this run or a failed one before it, there is nothing unchecked to name and nothing to take back.
+	if r.st.raisedANode() {
 		sayUnchecked(back, all, env.say)
 	}
 }

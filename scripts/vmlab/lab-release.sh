@@ -30,6 +30,7 @@
 #   inputs/debs/*.deb                the four pinned Docker packages and chrony and nftables with their closure (release-debs.sh)
 #   inputs/kinds/{filters,services,geoip}/   directories written by `ctrlz-release catalog fixture`
 #   inputs/kinds/{unbound,os_debs}/  the .deb sets with apply-debs.sh and packages.txt
+#   inputs/kinds/{os-bad,os-cut}/    two more os_debs sets (the scenario osupgrade): a postinst that fails, and one that waits to be cut
 #   inputs/kinds/{unbound-new,unbound-bad}/   a higher revision of the Unbound package, and a higher one still whose resolver exits 1 (the
 #                                    rollback of 11.6)
 #   inputs/dnsroot/{root.zone,dns-root-data.deb}
@@ -138,7 +139,7 @@ make_prebuilt() {
 # need_inputs: everything of REL/inputs that `build` reads.
 need_inputs() {
   local need
-  for need in release-info.json release-info-next.json THIRD_PARTY_NOTICES images images-next debs kinds/filters kinds/services kinds/geoip kinds/unbound kinds/os_debs kinds/unbound-new kinds/unbound-bad \
+  for need in release-info.json release-info-next.json THIRD_PARTY_NOTICES images images-next debs kinds/filters kinds/services kinds/geoip kinds/unbound kinds/os_debs kinds/os-bad kinds/os-cut kinds/unbound-new kinds/unbound-bad \
               dnsroot/root.zone dnsroot/dns-root-data.deb prebuilt/node prebuilt/node-next prebuilt/node-up prebuilt/xray prebuilt/xray-next \
               prebuilt/node.version prebuilt/node-next.version prebuilt/node-up.version prebuilt/xray.version prebuilt/xray-next.version \
               prebuilt/node.manifest.unsigned.json prebuilt/node-next.manifest.unsigned.json prebuilt/node-up.manifest.unsigned.json \
@@ -205,7 +206,14 @@ cmd_build() {
   # The node the scenario adopt enrols on the old panel: the build of the live nodes under this root, when that scenario made one.
   rm -rf "$REL/old-node"
   if [ -d "$INPUTS/prebuilt/node-old" ]; then make_prebuilt node-old node "$REL/old-node" "$r1" "$r2" >/dev/null; fi
-  make_bundle os_debs "$INPUTS/kinds/os_debs" "$more" 0 "$r1" "$r2" >/dev/null
+  # The three os sets of the scenario osupgrade, each one version above the one before: a node or the panel host that took one can
+  # be given the next, and the panel accepts an import only of a higher version.
+  local vos vbad vcut
+  vos=$(make_bundle os_debs "$INPUTS/kinds/os_debs" "$more" 0 "$r1" "$r2")
+  vbad=$(make_named os_debs "$INPUTS/kinds/os-bad" "$more/os-bad.ctrlz" "$vos" "$r1" "$r2")
+  vcut=$(make_named os_debs "$INPUTS/kinds/os-cut" "$more/os-cut.ctrlz" "$vbad" "$r1" "$r2")
+  # The three numbers, which the scenario types into `upgrade os` and holds the installed numbers to.
+  printf 'good\t%s\nbad\t%s\ncut\t%s\n' "$vos" "$vbad" "$vcut" >"$more/os-versions.tsv"
   local vu vn
   vu=$(make_bundle unbound "$INPUTS/kinds/unbound" "$more" 0 "$r1" "$r2")
   # unbound-new and unbound-bad are each one version above the one before, and a clock number: the node installs a higher

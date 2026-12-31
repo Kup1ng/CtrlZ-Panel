@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -714,8 +715,8 @@ func buildLabRelease(t *testing.T, extra []string, args ...string) (labRelease, 
 			writeExec(t, l.inputs+"/"+f, c)
 		}
 	}
-	mk([]string{"images", "images-next", "debs", "kinds/filters", "kinds/services", "kinds/geoip", "kinds/unbound", "kinds/os_debs", "kinds/unbound-new",
-		"kinds/unbound-bad", "prebuilt/node", "prebuilt/node-next", "prebuilt/node-up", "prebuilt/xray", "prebuilt/xray-next"},
+	mk([]string{"images", "images-next", "debs", "kinds/filters", "kinds/services", "kinds/geoip", "kinds/unbound", "kinds/os_debs", "kinds/os-bad", "kinds/os-cut",
+		"kinds/unbound-new", "kinds/unbound-bad", "prebuilt/node", "prebuilt/node-next", "prebuilt/node-up", "prebuilt/xray", "prebuilt/xray-next"},
 		map[string]string{
 			"release-info.json": "{}", "THIRD_PARTY_NOTICES": "x", "dnsroot/root.zone": "z", "dnsroot/dns-root-data.deb": "d",
 			"prebuilt/node.version": "202612171200\n", "prebuilt/node-next.version": "202612171201\n",
@@ -873,6 +874,18 @@ func TestLabReleaseCheckNamesTheMissingPiece(t *testing.T) {
 		}
 		writeExec(t, gone, string(b))
 	}
+	// The two sets of the scenario osupgrade are directories of lab-inputs.sh like the rest.
+	for _, dir := range []string{"kinds/os-bad", "kinds/os-cut"} {
+		if err := os.Rename(l.inputs+"/"+dir, l.inputs+"/gone"); err != nil {
+			t.Fatal(err)
+		}
+		if r := check(); r.code != 70 || !strings.Contains(r.stderr, dir) {
+			t.Errorf("without %s: exit %d, stderr %q", dir, r.code, r.stderr)
+		}
+		if err := os.Rename(l.inputs+"/gone", l.inputs+"/"+dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // The files the import step reads: the numbered file of each kind it imports is one version above the one in the tree, and the two
@@ -907,7 +920,7 @@ func TestLabReleaseMakesAHigherVersionOfEachImportedKind(t *testing.T) {
 			t.Errorf("%s: the file to import has version %d, not above %d of the tree: the lab waits for a higher version and would time out", k, top, inTree[k])
 		}
 	}
-	for _, want := range []string{"unbound-new.ctrlz", "unbound-bad.ctrlz", "reserved-certs.ctrlz", "reserved-images.ctrlz"} {
+	for _, want := range []string{"unbound-new.ctrlz", "unbound-bad.ctrlz", "os-bad.ctrlz", "os-cut.ctrlz", "reserved-certs.ctrlz", "reserved-images.ctrlz"} {
 		found := false
 		for _, n := range more {
 			found = found || n == want
@@ -930,7 +943,8 @@ func TestLabReleaseMakesAHigherVersionOfEachImportedKind(t *testing.T) {
 
 // Every --highest the script gives is a clock number or a version it just made: the first release of the lab passed 99999999999999 to
 // make unbound-new "higher", and pack refuses a version dated more than a day ahead. unbound-new is built above unbound and
-// unbound-bad above unbound-new, which is what the rollback step needs.
+// unbound-bad above unbound-new, which is what the rollback step needs; os-bad is above the os_debs bundle and os-cut above os-bad,
+// which is what a node that took one needs to take the next (mutation: build two of them from 0).
 func TestLabReleaseNeverAsksForAVersionFromTheFuture(t *testing.T) {
 	l := newLabRelease(t)
 	b, _ := os.ReadFile(l.log)
@@ -941,7 +955,13 @@ func TestLabReleaseNeverAsksForAVersionFromTheFuture(t *testing.T) {
 		}
 	}
 	var unboundNew, unboundBad string
+	osHighest := map[string]string{}
 	for _, line := range strings.Split(string(b), "\n") {
+		for _, kind := range []string{"os_debs", "os-bad", "os-cut"} {
+			if m := hi.FindStringSubmatch(line); m != nil && strings.Contains(line, "build dir --kind os_debs ") && strings.Contains(line, "kinds/"+kind+" ") {
+				osHighest[kind] = m[1]
+			}
+		}
 		if !strings.Contains(line, "build dir --kind unbound ") {
 			continue
 		}
@@ -956,6 +976,18 @@ func TestLabReleaseNeverAsksForAVersionFromTheFuture(t *testing.T) {
 	// The fake numbers unbound 202612170000, so new is built above that and bad above new's own version.
 	if unboundNew != "202612170000" || unboundBad != "202612170001" {
 		t.Errorf("unbound-new was built above %q and unbound-bad above %q, want 202612170000 and 202612170001", unboundNew, unboundBad)
+	}
+	// The fake numbers a build one above its --highest, and 202612170000 for none.
+	if want := map[string]string{"os_debs": "0", "os-bad": "202612170000", "os-cut": "202612170001"}; !maps.Equal(osHighest, want) {
+		t.Errorf("the os sets were built above %v, want %v", osHighest, want)
+	}
+	// The scenario types these numbers into `upgrade os` (mutation: write no such file, or swap two numbers in it).
+	got, err := os.ReadFile(l.rel + "/bundles/os-versions.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "good\t202612170000\nbad\t202612170001\ncut\t202612170002\n"; string(got) != want {
+		t.Errorf("os-versions.tsv is %q, want %q", got, want)
 	}
 }
 

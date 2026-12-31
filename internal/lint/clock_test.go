@@ -150,17 +150,19 @@ func wallClockAllowed() map[string]wallUse {
 		"internal/vmlab/l13tool/capture.go::cmdCapture": {1, "a length: the read deadline of the lab tool's UDP sink, counted from now"},
 		// The fault tool of the VM lab (p6-ops 11.6.1), in no release: times of its rows, socket deadlines and the lives of its own
 		// answers and certificate. It has no database and no stored stamp.
-		"internal/vmlab/faulttool/clients.go::newStream.ask":   {3, "a label: the time a question of the lab tool was sent or answered, written into its row"},
-		"internal/vmlab/faulttool/hostname.go::newResolver":    {1, "a length: the clock the tool's resolver ages its own cached answers by"},
-		"internal/vmlab/faulttool/hostname.go::heldStream.ask": {1, "a label: the time a question on a held connection was answered, written into its row"},
-		"internal/vmlab/faulttool/relay.go::relay.pipe":        {4, "a length: the read deadline of one relayed connection and the delay a byte is held"},
-		"internal/vmlab/faulttool/relay.go::relay.control":     {1, "a length: the start of a growing delay, from when the tool read its mode"},
-		"internal/vmlab/faulttool/secrecy.go::burstFrom":       {2, "a length: the read deadline and the pace of the tool's own burst"},
-		"internal/vmlab/faulttool/secrecy.go::serveExit":       {1, "a length: the deadline of one connection the exit server accepted"},
-		"internal/vmlab/faulttool/secrecy.go::selfSigned":      {2, "a label: the validity of the exit server's own certificate, which no client checks by a chain"},
-		"internal/vmlab/l13tool/load.go::pace":                 {2, "a length: how many sends are due by now, from the start of the lab tool's own run; a lab tool, never in a release"},
-		"internal/vmlab/l13tool/load.go::overTCP":              {2, "a length: the deadlines of one connection of the lab tool, counted from now"},
-		"internal/vmlab/l13tool/spoof.go::flood":               {3, "a length: the rate and the end of the lab tool's flood, from its own start; a lab tool, never in a release"},
+		"internal/vmlab/faulttool/clients.go::newStream.ask":     {3, "a label: the time a question of the lab tool was sent or answered, written into its row"},
+		"internal/vmlab/faulttool/hostname.go::newResolver":      {1, "a length: the clock the tool's resolver ages its own cached answers by"},
+		"internal/vmlab/faulttool/hostname.go::heldStream.ask":   {1, "a label: the time a question on a held connection was answered, written into its row"},
+		"internal/vmlab/faulttool/relay.go::relay.pipe":          {4, "a length: the read deadline of one relayed connection and the delay a byte is held"},
+		"internal/vmlab/faulttool/relay.go::relay.control":       {1, "a length: the start of a growing delay, from when the tool read its mode"},
+		"internal/vmlab/faulttool/through.go::through":           {1, "a label: when an answer came, from which the time to each connection through it is counted and written into its row"},
+		"internal/vmlab/faulttool/through.go::throughPlan.until": {1, "a length: how long after the answer a connection was taken, and the end of its retries"},
+		"internal/vmlab/faulttool/secrecy.go::burstFrom":         {2, "a length: the read deadline and the pace of the tool's own burst"},
+		"internal/vmlab/faulttool/secrecy.go::serveExit":         {1, "a length: the deadline of one connection the exit server accepted"},
+		"internal/vmlab/faulttool/secrecy.go::selfSigned":        {2, "a label: the validity of the exit server's own certificate, which no client checks by a chain"},
+		"internal/vmlab/l13tool/load.go::pace":                   {2, "a length: how many sends are due by now, from the start of the lab tool's own run; a lab tool, never in a release"},
+		"internal/vmlab/l13tool/load.go::overTCP":                {2, "a length: the deadlines of one connection of the lab tool, counted from now"},
+		"internal/vmlab/l13tool/spoof.go::flood":                 {3, "a length: the rate and the end of the lab tool's flood, from its own start; a lab tool, never in a release"},
 	}
 }
 

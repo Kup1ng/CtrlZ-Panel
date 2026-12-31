@@ -200,7 +200,8 @@ func (r *upgradeRun) takeUp(ctx context.Context, booted bool) {
 		env.say("upgrade: step %s was judged failed (%s) and the run was cut before it ended", step, st.Error)
 		r.conclude(ctx, step, st.StoppedNode != "")
 	default:
-		if (st.Tries > 1 || booted) && !st.StepDone(opsrec.StepNodes) {
+		r.takenUp = st.Tries > 1 || booted
+		if r.takenUp && !st.StepDone(opsrec.StepNodes) {
 			r.waitForNodes(ctx)
 		}
 		r.record(ctx, opsrec.StateRunning)
@@ -262,7 +263,8 @@ func (r *upgradeRun) waitForNodes(ctx context.Context) {
 	}
 	// Step 3 judges the nodes: the watch of the preflight only lets those that are coming back get there.
 	if ctx.Err() == nil {
-		// Its verdict and its notice are dropped: step 3 judges each read for itself.
+		// Its verdict and its notice are dropped: step 3 judges each read for itself, and looks at the other half of the global pair
+		// before each raise (pairCheck).
 		_ = NodePreflight(ctx, env.Admin, skipSet(r.st.Skip), env.Clock, func(string, ...any) {})
 	}
 }

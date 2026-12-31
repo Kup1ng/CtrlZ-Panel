@@ -83,6 +83,25 @@ adopt_enrol() {
   for r in $SC_NODES; do [ "$(wait_published "$r" 600)" = ok ] || { log "$r took no config"; return 1; }; done
 }
 
+# The owner's servers have nodes the hub has freed and free DNS on, so a run with free addresses starts there too. A new
+# node with a free address refuses its plain DNS until the hub's role check has had the right answer from both of its
+# addresses (SC 5.2b); a customer made before that would be asking a held node.
+adopt_free_live() {
+  [ "$SC_FREE" = 1 ] || return 0
+  local r dir="$OUT/adopt/${ADOPT_CASE:-install-nodes}"
+  admin_fresh
+  for r in $SC_NODES; do
+    fault_wait_field "$r" .role_held false 180 && continue
+    log "the old hub never freed $r: its role check did not get an answer from both addresses of the node"
+    # The rules of the hub's container with their counters: a counted drop says the probe never left the panel.
+    mkdir -p "$dir"
+    vm panel "sudo -n nft list chain inet ctrlz forward" </dev/null >"$dir/panel-forward.txt" 2>&1 || true
+    return 1
+  done
+  api_ok PUT /settings/free-dns '{"enabled":true,"qps":2000}' >/dev/null
+  for r in $SC_NODES; do [ "$(wait_published "$r" 600)" = ok ] || { log "$r did not apply free DNS"; return 1; }; done
+}
+
 # ---- the customer --------------------------------------------------------------------------------------------------------------
 # adopt_customer: one customer of the old panel with one Endpoint that logs every query, a rule that blocks every name under
 # blk.SUFFIX, and TOTP turned on, so that the logins after a conversion prove that password and secret still open.
@@ -116,7 +135,6 @@ EOF
 # adopt_dns_config: the client's plan of questions, which holds the Endpoint's server name and DoH path and so goes on standard
 # input, and the proof that both nodes answer every stream right before any conversion.
 adopt_dns_config() {
-  local end
   fetch_zone_ca
   vm client "cat $RD/zone-ca.pem" >"$WORK/zone-ca.pem"
   # One line each: jq reads them in the order it names them, the server name first.
@@ -126,10 +144,74 @@ adopt_dns_config() {
     vm client "umask 077; cat >$RD/dns.json"
   vm_put client "$REL/adoptdns" "$RD/adoptdns"
   vm client "chmod +x $RD/adoptdns"
-  end=$(($(now) + 600))
-  until vm client "$RD/adoptdns --case warm --once <$RD/dns.json" | adopt_dns_right; do
-    [ "$(now)" -lt "$end" ] || { log "the nodes never answered every question right"; return 1; }
+  adopt_dns_wait 600 adopt_dns_right || { log "the nodes never answered every question right"; return 1; }
+}
+# adopt_dns_wait SECONDS COMMAND...: one round of the client every 10 s until COMMAND, reading it, accepts it. A wait that ends
+# in nothing must say what was wrong: after a minute it names the streams that are not right yet, so that a slow node is told
+# from a broken one, and when the time is out it keeps the last round and what the nodes say of themselves.
+adopt_dns_wait() {
+  local start said d seconds=$1
+  shift
+  said=""
+  d=$OUT/adopt/${ADOPT_CASE:-install-nodes}
+  start=$(now)
+  while :; do
+    if vm client "$RD/adoptdns --case warm --once <$RD/dns.json" >"$WORK/dns-round.tsv" 2>"$WORK/dns-round.err" &&
+      "$@" <"$WORK/dns-round.tsv"; then
+      return 0
+    fi
+    if [ -z "$said" ] && [ $(($(now) - start)) -ge 60 ]; then
+      said=yes
+      log "after a minute not every question is answered right:"
+      adopt_dns_wrong <"$WORK/dns-round.tsv" >&2
+      out_redact <"$WORK/dns-round.err" >&2
+    fi
+    [ $(($(now) - start)) -lt "$seconds" ] || break
     sleep 10
+  done
+  adopt_dns_evidence "$d"
+  return 1
+}
+# adopt_dns_wrong: of one round, the streams that are not answered as the policy says, by node, protocol and kind.
+adopt_dns_wrong() {
+  awk -F'\t' -v allowed="$FAULT_ANSWER" '$6 != "NOERROR" || $7 != ($4 == "ok" ? allowed : "0.0.0.0") {
+      printf "wrong: %s %s %s answered %s %s\n", $2, $3, $4, $6, $7; n++ }
+    END { printf "%d rows, %d wrong\n", NR, n }'
+}
+# adopt_dns_evidence DIR: the last round and its standard error (which holds classes only, never an error's text); whether the
+# lab's authority still answers; and of each node the units, the addresses, the route to that authority, the sockets, the
+# firewall, what the identified Unbound knows of the authorities and the journals. The round, the units and the authority go
+# into the step's log too. Everything passes out_redact.
+adopt_dns_evidence() {
+  local r root d=$1
+  mkdir -p "$d"
+  out_redact <"$WORK/dns-round.tsv" >"$d/dns-wait.tsv"
+  out_redact <"$WORK/dns-round.err" >"$d/dns-wait-lost.txt"
+  adopt_dns_wrong <"$d/dns-wait.tsv" >&2
+  cat "$d/dns-wait.tsv" "$d/dns-wait-lost.txt" >&2
+  # The first IPv4 address of the nodes' root hints, which the lab's authority holds.
+  root=$(vm client "$RD/faulttool addrs <$RD/root.hints" | awk '!/:/ { print; exit }') || root=""
+  {
+    echo "--the lab's authority: processes, one question from the client, its log"
+    vm client "pgrep -fc '[f]aulttool authority'; python3 $RD/client-tools.py query plain $root www.$FAULT_SUFFIX; tail -n 20 $RD/authority.log"
+  } 2>&1 | out_redact | tee "$d/authority.txt" >&2
+  for r in $SC_NODES; do
+    vms "$r" <<'SH' 2>&1 | out_redact | tee "$d/units-$r.txt" >&2
+for u in ctrlz-agent ctrlz-dns ctrlz-proxy ctrlz-block ctrlz-xrayctl ctrlz-unbound ctrlz-unbound-free chrony; do
+  echo "$u $(systemctl is-active "$u") restarts=$(systemctl show -p NRestarts --value "$u")"
+done
+SH
+    vms "$r" "$root" <<'SH' 2>&1 | out_redact >"$d/node-$r.txt"
+echo "--addresses"; ip -o addr show dev eth0
+echo "--route to the lab's authority"; ip route get "$1"
+echo "--sockets"; ss -lntu
+echo "--firewall"; nft list ruleset
+echo "--what the identified Unbound knows of the servers it asked"; unbound-control -c /etc/ctrlz/unbound/identified.conf dump_infra | head -n 60
+for u in ctrlz-agent ctrlz-dns ctrlz-unbound ctrlz-unbound-free; do
+  echo "--journal of $u"
+  journalctl -u "$u" --no-pager -o short-iso | tail -n 150
+done
+SH
   done
 }
 # adopt_dns_right: standard input is one round of adoptdns; true when all twelve streams answered as the policy says.
@@ -196,7 +278,8 @@ adopt_policy() {
 # is back: it is read until every answered name is there, and once more a minute later, so that a row counted twice is seen.
 adopt_analytics() {
   local asked end got d=$OUT/adopt/$ADOPT_CASE
-  asked=$(awk -F'\t' '$6 != "FAIL"' "$d/dns.tsv" | wc -l)
+  # The free address's questions are of no customer and are stored for none (the scenario nodesfirst asks them).
+  asked=$(awk -F'\t' '$6 != "FAIL" && $3 != "free"' "$d/dns.tsv" | wc -l)
   end=$(($(now) + 600))
   while :; do
     got=$(ag panel dns-rows "$ADOPT_CASE" "$FAULT_SUFFIX" | wc -l) || got=0

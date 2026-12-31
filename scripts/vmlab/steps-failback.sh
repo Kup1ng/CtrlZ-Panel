@@ -32,6 +32,30 @@ fb_pair() { # PRIMARY FALLBACK: the global pair becomes these two
   api_ok PUT "/pairs/$id" "$(jq -cn --arg a "$(state_get "node_id_$1")" --arg b "$(state_get "node_id_$2")" \
     '{primary_node_id:$a,fallback_node_id:$b}')" >/dev/null
 }
+fb_global_pair() { # "PRIMARY_ID FALLBACK_ID" of the global pair
+  api_ok GET /pairs | jq -r '.items[] | select(.is_global) | "\(.primary_node_id) \(.fallback_node_id)"'
+}
+# fb_want_pair PRIMARY FALLBACK: a case starts from the pair it is written for. An earlier case that failed may have left its
+# machines or cuts as they were, and the pair changed or not: all of it is put back, so that one red case does not decide the
+# next one's result (run 52858312551: `replace` waited for a node3 that `planned` had never made the primary). A step that
+# cannot put it back fails here and its log says what did not come back. The answer is each case's own to wait for.
+# The pair is in force once every node has applied the new table, and the lag alone does not say that: the request only writes
+# the pair's rows, the compiler appends the entry afterwards (2 s of debounce, 10 s at the most), and the lag is
+# config_head - applied_seq. Read at once it is 0 against the old head. So the head is read before the change, and a node has
+# the pair when the head it reports is past that one and it has applied all of it.
+fb_want_pair() {
+  local have want r head
+  fault_machines
+  want="$(state_get "node_id_$1") $(state_get "node_id_$2")"
+  have=$(fb_global_pair)
+  [ "$have" != "$want" ] || return 0
+  log "the global pair is not ($1, $2): an earlier step did not leave it so, and it is changed"
+  head=$(fault_field "$1" '.config_head // empty')
+  [[ $head =~ ^[0-9]+$ ]] || { log "the head of the log could not be read, so the pair is not changed"; return 1; }
+  fb_pair "$1" "$2"
+  for r in $SC_NODES; do fault_wait_field "$r" ".config_head > $head and .applied_seq_lag == 0" true 300 || return 1; done
+  log "the global pair is ($1, $2)"
+}
 # The marks of the changes follow their requests, here and in the drain test: a request first waits up to a whole TOTP step
 # for its code, and a bound counted from before that wait would hold the wait too.
 #
@@ -42,7 +66,8 @@ fb_pair() { # PRIMARY FALLBACK: the global pair becomes these two
 # A planned change of the primary with one node held back: the old primary drains and loses its power, and the held node never
 # answers it.
 step_fb_planned() {
-  local c=planned
+  local i c=planned
+  fb_want_pair node1 node2
   fault_clients_clear $c
   fault_start $c
   fault_hold node2
@@ -50,8 +75,12 @@ step_fb_planned() {
   sleep 10
   fb_pair node3 node2
   ev_mark $c 1 planned
-  fault_behind_watch $c node2 28
-  ev_fact $c 1 old_drain "$(fault_field node1 '.drain_state // "none"')"
+  # The drain is read every round: the judge holds the first `done` to its bound, and one reading after all 28 rounds would
+  # be late by however slow the rounds were.
+  for ((i = 0; i < 28; i++)); do
+    fault_behind_watch $c node2 1
+    ev_fact $c 1 old_drain "$(fault_field node1 '.drain_state // "none"')"
+  done
   ev_mark $c 1 drained
   fault_node_off node1
   fault_behind_watch $c node2 7
@@ -65,6 +94,7 @@ step_fb_planned() {
 # F3. A reconnect push to node1 and the F7 refresh fall into the same window.
 step_fb_replace() {
   local c=replace
+  fb_want_pair node3 node2
   fault_wait_zone node3 node3 600
   sleep 35
   fault_clients_clear $c
@@ -93,6 +123,7 @@ step_fb_replace() {
 step_fb_flapping() {
   local w f i out c=flapping
   # node1 was failed back when `replace` made it the primary; within an hour of that its first outage here would be flapping.
+  fb_want_pair node1 node2
   fault_home
   fault_flap_wait node1
   fault_clients_clear $c
@@ -173,6 +204,7 @@ fb_force_now() {
 }
 step_fb_drain() {
   local c=drain
+  fb_want_pair node1 node2
   fault_clients_clear $c
   fault_start $c
   ev_mark $c 1 ready
@@ -198,6 +230,7 @@ step_fb_drain() {
 # A kill during a rollout: node3 has not applied the new entry, a second pair that reverses the first and moves no peer.
 step_fb_rollout_kill() {
   local extra c=rollout-kill
+  fb_want_pair node1 node2
   fault_clients_clear $c
   fault_start $c
   fault_hold node3

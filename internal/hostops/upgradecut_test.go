@@ -1008,3 +1008,94 @@ func TestUpgradeCutNetReadsTheEarlierRelease(t *testing.T) {
 		}
 	}
 }
+
+// A run that stopped at a node has put it on the new bundle. The next one finds it at the version and asks nothing of it, and under a cut
+// nothing has looked at it since: the closing line is still said, by the run of the nodes alone and by the step 6 of a full one.
+// Mutations: either gate reading node_asked alone, or the new run not taking the mark over, ends with exit 0 and no word of the node.
+func TestUpgradeCutNetClosingLineAfterAFailedRun(t *testing.T) {
+	const unchecked = "nothing has checked resolving on the new bundle of node(s) node-a (node-a):"
+	for name, cfg := range map[string]UpgradeConfig{"nodes only": {NodesOnly: true}, "full": {}} {
+		t.Run(name, func(t *testing.T) {
+			k := oneNodeKit(t)
+			k.fleet.nodes[0].Isolated = true
+			open := 1
+			k.fleet.nodes[0].quarantine = func(time.Time) int { return open }
+			if code := k.upgrade(UpgradeConfig{}); code != UpgradeStoppedAtNode || !k.state0().NodeAsked {
+				t.Fatalf("the first run: exit %d\n%s", code, k.out)
+			}
+			open = 0
+			k.out.Reset()
+			if code := k.upgrade(cfg); code != UpgradeOK || len(k.fleet.raises) != 1 {
+				t.Fatalf("the second run: exit %d, raises %v\n%s", code, k.fleet.raises, k.out)
+			}
+			if n := strings.Count(k.out.String(), unchecked); n != 1 {
+				t.Errorf("the line was printed %d times\n%s", n, k.out)
+			}
+			if st := k.state0(); st.NodeAsked || !st.RaisedBefore {
+				t.Errorf("the state is %+v", st)
+			}
+		})
+	}
+}
+
+// The mark passes from one failed run to the next and stops at a run that ended ok, which has said the line itself.
+// Mutations: taken from node_asked alone, a third run loses it; taken from any ended run, every later upgrade names nodes.
+func TestUpgradeCutNetRaisedBeforeIsTakenOver(t *testing.T) {
+	var none *UpgradeState
+	for name, c := range map[string]struct {
+		prev *UpgradeState
+		want bool
+	}{
+		"no run":                     {none, false},
+		"failed after a raise":       {&UpgradeState{Ended: true, State: "failed", NodeAsked: true}, true},
+		"failed after one that was":  {&UpgradeState{Ended: true, State: "failed", RaisedBefore: true}, true},
+		"failed with no node raised": {&UpgradeState{Ended: true, State: "failed"}, false},
+		"ended ok":                   {&UpgradeState{Ended: true, State: "ok", NodeAsked: true, RaisedBefore: true}, false},
+	} {
+		if got := c.prev.leftRaised(); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// A run taken up with its mark on the half of the global pair that serves, the other half withdrawn: the withdrawn one is raised first and
+// has to be back before the marked one restarts. A marked node that holds the request already restarts anyway and stays first.
+// Mutations: the marked node moved to the front all the same stops the run beside a withdrawn partner and never raises that one; not moved
+// although it holds the request, the other raise is refused as other_node_pending.
+func TestUpgradeCutNetKeptNodeBesideAWithdrawnHalf(t *testing.T) {
+	for name, c := range map[string]struct {
+		asked, mute bool
+		order       string
+	}{
+		"not asked yet":               {order: "node-b node-a"},
+		"holds the request":           {asked: true, order: "node-a node-b"},
+		"the other half says nothing": {mute: true, order: "node-b node-a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFleet()
+			a, b := f.add(1, "fallback", 7), f.add(2, "primary", 7)
+			b.DNSWithdrawn = !c.mute
+			if c.asked {
+				eight := int64(8)
+				a.TargetVersion = &eight
+			}
+			// The half that answers nothing is well again once it runs the new bundle.
+			fleet := newCutFleet(f, func(_ time.Duration, ns []NodeInfo) {
+				switch {
+				case *ns[1].RunningVersion == 8:
+					ns[1].DNSWithdrawn = false
+				case c.mute:
+					noPath(&ns[1])
+				}
+			})
+			st := &UpgradeState{InStep: &StepMark{Node: "node-a", Version: 8, Resolved: true}}
+			admin := &markingAdmin{NodeAdmin: fleet, trustDir: t.TempDir(), st: st, version: 8, save: func() error { return nil }, resumed: true}
+			if err := NodePhase(context.Background(), admin, 8, nil, f.clock(), say); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(f.raises, " "); got != c.order {
+				t.Errorf("raised %q, want %q", got, c.order)
+			}
+		})
+	}
+}

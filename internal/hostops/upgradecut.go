@@ -201,13 +201,19 @@ func sayUnchecked(taken, all []NodeInfo, say func(string, ...any)) {
 // wait is long enough for a cut that is beginning, or ending, to reach every node's row. A fleet that is well, or cut off as a whole,
 // waits for nothing.
 func awaitNoLoneIsolation(ctx context.Context, admin NodeAdmin, skip map[string]bool, clk NodeClock, say func(string, ...any)) ([]NodeInfo, error) {
+	return awaitListing(ctx, admin, clk, say, func(all []NodeInfo) *NodeStop { return loneStop(all, skip) })
+}
+
+// awaitListing reads the listing until holds finds nothing in it that keeps the run back, and returns that listing. The stop of the last
+// read ends the run after nodeStepMax: a node that is restarting, or a failback that is under way, is waited for.
+func awaitListing(ctx context.Context, admin NodeAdmin, clk NodeClock, say func(string, ...any), holds func([]NodeInfo) *NodeStop) ([]NodeInfo, error) {
 	deadline := clk.Now().Add(nodeStepMax)
 	for told := false; ; told = true {
 		all, err := admin.Nodes(ctx)
 		if err != nil {
 			return nil, err
 		}
-		stop := loneStop(all, skip)
+		stop := holds(all)
 		if stop == nil {
 			return all, nil
 		}

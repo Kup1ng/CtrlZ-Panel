@@ -67,17 +67,21 @@ async function nextStep() {
   await new Promise((r) => setTimeout(r, 30_000 - (Date.now() % 30_000) + 500));
 }
 
-/** The newest 6-digit code the gateway recorded for a number, waiting up to ten seconds for it. */
+/**
+ * The newest 6-digit code the gateway recorded for a number after `since`, waiting up to ten seconds for it. Only the lines after
+ * the mark are read: a notice of an earlier test (a sign-in, an authenticator turned off) can arrive after it, and with it alone
+ * the newest code in the whole file is the spent one of that earlier test.
+ */
 async function smsCode(phone: string, since: number): Promise<string> {
   const tail = phone.replace(/\D/g, "").slice(-10);
   for (let i = 0; i < 40; i++) {
     if (existsSync(NOOP)) {
-      const lines = readFileSync(NOOP, "utf8").trim().split("\n").filter(Boolean);
-      for (const line of lines.reverse()) {
+      const fresh = readFileSync(NOOP, "utf8").trim().split("\n").filter(Boolean).slice(since);
+      for (const line of fresh.reverse()) {
         const rec = JSON.parse(line) as {to?: string; values?: Record<string, string>};
         if (!rec.to?.replace(/\D/g, "").endsWith(tail)) continue;
         const code = Object.values(rec.values ?? {}).find((v) => /^\d{6}$/.test(v));
-        if (code && lines.length > since) return code;
+        if (code) return code;
       }
     }
     await new Promise((r) => setTimeout(r, 250));

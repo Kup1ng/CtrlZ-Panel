@@ -517,9 +517,9 @@ fault_units() {
   vm "$1" 'sudo rm -rf /run/systemd/system/ctrlz-unbound.service.d && sudo systemctl daemon-reload && sudo systemctl start ctrlz-unbound.service ctrlz-dns.service'
 }
 
-# fault_home: every case starts with every machine up, no cut left behind, and node1 advertised by every node, whatever an
-# earlier case left.
-fault_home() {
+# fault_machines: every machine up with its units running, no cut left behind and no client asking, whatever an earlier case
+# left.
+fault_machines() {
   local r
   for r in $SC_NODES; do
     vm "$r" true 2>/dev/null || fault_node_on "$r"
@@ -529,6 +529,12 @@ fault_home() {
   fault_clients_stop
   fault_panel on
   fault_heal panel
+}
+# fault_home: every case starts with every machine up, no cut left behind, and node1 advertised by every node, whatever an
+# earlier case left.
+fault_home() {
+  local r
+  fault_machines
   for r in $SC_NODES; do fault_heartbeat "$r"; done
   for r in $SC_NODES; do fault_force_back "$r"; done
   for r in $SC_NODES; do fault_wait_zone "$r" node1 300; done
@@ -547,9 +553,20 @@ fault_start() {
 # entry the panel shows of a node that sends one every 5 s are up to about 40 s old. A reading of the row is not one of the node.
 FAULT_BEAT_AGE=45  # a last Heartbeat older than this: the node's Control stream is not running
 FAULT_HELD_SPAN=20 # two writes of the row this far apart: the later one is a Heartbeat sent well after the change
+# The hub closes a connection that has carried no stream for 60 s (internal/hub/hubnet NewServer, IdleTimeout; a test holds
+# the two numbers together).
+FAULT_QUIET_SECONDS=70  # the transfers' connection is closed once it has been unused this long
+FAULT_CLOSE_SECONDS=300 # how long it may stay in use before a try goes on and says so
+FAULT_HOLD_TRIES=3
 # fault_ports ROLE: the local ports of the agent's connections to the panel's hub.
 fault_ports() {
   vm "$1" "sudo ss -Htn state established '( dport = :9443 )'" | awk '{ n = split($(NF - 1), a, ":"); print a[n] }'
+}
+# fault_conns ROLE: what ss knows of those connections, into the step's log: the process, the bytes each way and how long
+# since the last of them.
+fault_conns() {
+  log "the connections of $1 to the hub:"
+  vm "$1" "sudo ss -Htnpoi state established '( dport = :9443 )'" >&2 || log "they could not be read"
 }
 fault_lag() { # ROLE: how many entries of the log the node is behind, or nothing
   fault_field "$1" '.applied_seq_lag // empty'
@@ -568,48 +585,66 @@ fault_behind() {
 # fault_held ROLE: after a change in the log, the node's Heartbeat still comes and it has not taken the change. The row is read
 # until it has been written twice after the change, the second write FAULT_HELD_SPAN or more after the first: what it says then
 # was sent by the node long after a node that is not held had applied the entry. A first reading proves nothing, because the row
-# still holds the Heartbeat from before the packets were dropped. So the row as it stands is read first, and read again until the
+# still holds the Heartbeat from before the change. So the row as it stands is read first, and read again until the
 # panel answers: with that reading lost, the old row would count as the first write after the change.
+# Every row it reads goes into the step's log, so that a hold that failed says what it saw.
 fault_held() {
-  local end seen ts first=""
+  local end seen ts lag first=""
   end=$(( $(now) + 120 ))
   until seen=$(fault_field "$1" '.last_heartbeat_at // empty') && [ -n "$seen" ]; do
-    [ "$(now)" -lt "$end" ] || return 1
+    [ "$(now)" -lt "$end" ] || { log "$1: its row was never read"; return 1; }
     sleep 2
   done
+  log "$1: the row as it stood: Heartbeat $seen"
   while [ "$(now)" -lt "$end" ]; do
     sleep 5
     ts=$(fault_field "$1" '.last_heartbeat_at // empty')
     [ -n "$ts" ] && [ "$ts" != "$seen" ] || continue
     seen=$ts
+    lag=$(fault_lag "$1")
+    log "$1: the row was written: Heartbeat $ts, lag ${lag:-unread}"
     if [ -z "$first" ]; then
       first=$ts
       continue
     fi
     [ $(( $(date -d "$ts" +%s) - $(date -d "$first" +%s) )) -ge "$FAULT_HELD_SPAN" ] || continue
-    [[ $(fault_lag "$1") =~ ^[1-9][0-9]*$ ]]
+    [[ $lag =~ ^[1-9][0-9]*$ ]]
     return
   done
+  log "$1: its row was not written twice, $FAULT_HELD_SPAN s apart, in 120 s: no Heartbeat came"
   return 1
 }
-# fault_hold ROLE: the node stops taking entries of the log while its Control stream runs. The agent has connections of their own
-# for transfers and uploads; which of its connections is the transfers', is found by trying: with its packets dropped, and no new
-# connection to the hub possible, a change in the log leaves the node behind with its Heartbeat still coming (fault_held).
-# Another connection held instead stops the Heartbeat or nothing, and is let go. The ports are read again for a second round,
-# because a node may have dialled anew while one of its connections was held.
+# fault_hold ROLE: the node stops taking entries of the log while its Control stream runs. The agent has a connection for
+# Control, one for transfers and one for uploads (Node internal/agent/hubconn), and the log comes over the transfers' alone.
+# Control and the uploads always carry a stream. The transfers' carries one only while something is fetched, so the hub closes
+# it once it has been quiet, and the node dials it again for the next entry. So only new connections are dropped: no SYN
+# leaves for the hub, the transfers' connection is waited out, and the two others stay as they are.
+# Which port is which is never guessed. The lab once dropped one port's packets at a time, in the order ss listed them: with
+# Control listed first it stopped the Heartbeat, the node caught up over a new transfers' connection once let go, and the next
+# port, the uploads', was then held beside it (run 52858312551).
+# The node has to be caught up first: a node that is behind already is not held on the old entry by anything done here.
 fault_hold() {
-  local p round r=$1
-  for round in 1 2; do
-    for p in $(fault_ports "$r"); do
-      fault_drop "$r" "output tcp sport $p tcp dport 9443" "input tcp sport 9443 tcp dport $p" \
-        'output tcp dport 9443 tcp flags & (syn | ack) == syn'
-      fault_change 1 "hold-$(head -c 4 /dev/urandom | xxd -p)"
-      ! fault_held "$r" || return 0
-      fault_heal "$r"
-      sleep 40
+  local try end quiet ports r=$1
+  for ((try = 1; try <= FAULT_HOLD_TRIES; try++)); do
+    fault_wait_field "$r" '.applied_seq_lag' 0 300
+    fault_drop "$r" 'output tcp dport 9443 tcp flags & (syn | ack) == syn'
+    quiet=$(( $(now) + FAULT_QUIET_SECONDS ))
+    end=$(( $(now) + FAULT_CLOSE_SECONDS ))
+    ports=
+    # Both: two connections alone would pass a node whose uploads' connection is down and whose transfers' is open.
+    until [ "$(now)" -ge "$quiet" ] && ports=$(fault_ports "$r") && [ "$(wc -w <<<"$ports")" -le 2 ]; do
+      [ "$(now)" -lt "$end" ] ||
+        { log "$r still has more than two connections to the hub after $FAULT_CLOSE_SECONDS s"; break; }
+      sleep 5
     done
+    log "hold of $r, try $try: new connections are dropped, and it is connected from ports ${ports//$'\n'/ }"
+    fault_conns "$r"
+    fault_change 1 "hold-$(head -c 4 /dev/urandom | xxd -p)"
+    ! fault_held "$r" || { log "$r is held on the old entry"; return 0; }
+    fault_conns "$r"
+    fault_caught_up "$r"
   done
-  log "no connection of $r could be held so that it fell behind while it sent Heartbeats"
+  log "$r could not be held so that it fell behind while it sent Heartbeats"
   return 1
 }
 # fault_caught_up ROLE: the node is let go and takes every entry.

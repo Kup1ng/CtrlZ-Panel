@@ -4,6 +4,9 @@
 //
 //	adoptdns --case NAME [--interval 1s] [--for 5h] [--once] < plan.json >> dns.tsv
 //
+// A plan may also ask for the kind cat, a name the loaded catalogue blocks, and give a node a free address, which adds the
+// stream free/ok of the free DNS; the scenario nodesfirst does both, adopt neither.
+//
 // Each row is SECONDS<TAB>NODE<TAB>PROTO<TAB>KIND<TAB>NAME<TAB>RCODE<TAB>ANSWER. Every name is asked once, so that the
 // analytics rows of the window can be matched to the questions one to one. A question is asked once too: a UDP answer with
 // TC set is asked again over TCP, as a resolver does, and nothing else is retried, since a lost answer is what is looked for.
@@ -45,16 +48,24 @@ type plan struct {
 	// Source is the claimed address plain DNS is sent from, which is what identifies the Endpoint there.
 	Source string     `json:"source"`
 	Nodes  []planNode `json:"nodes"`
+	// Catalog adds the kind cat: names under cat.SUFFIX, which a filter of the loaded catalogue blocks.
+	Catalog bool `json:"catalog,omitempty"`
 }
 
 type planNode struct {
 	Name string `json:"name"`
 	Addr string `json:"addr"`
+	// Free is the node's free DNS address, or empty. It is asked from any source, as a stranger asks it.
+	Free string `json:"free,omitempty"`
 }
 
 const (
 	kindBlocked = "blk"
 	kindAllowed = "ok"
+	kindCatalog = "cat"
+	// protoFree is the stream of the free address: plain DNS with no identity, so its names have a label of their own and
+	// are no rows of the customer's analytics.
+	protoFree = "free"
 )
 
 // ports are where a node takes plain DNS, DoT and DoH.
@@ -118,13 +129,21 @@ func newProber(stdin io.Reader, label string, out, errs io.Writer, at ports) (*p
 	return &prober{plan: pl, label: label, roots: roots, ports: at, timeout: 4 * time.Second, now: time.Now, out: out, errs: errs}, nil
 }
 
-// streams are the questions asked again and again: each node, each protocol, each kind.
+// streams are the questions asked again and again: each node, each protocol, each kind, and the free path of a node that
+// has a free address.
 func (p *prober) streams(fn func(n planNode, proto, kind string)) {
+	kinds := []string{kindBlocked, kindAllowed}
+	if p.plan.Catalog {
+		kinds = append(kinds, kindCatalog)
+	}
 	for _, n := range p.plan.Nodes {
 		for _, proto := range []string{"plain", "dot", "doh"} {
-			for _, kind := range []string{kindBlocked, kindAllowed} {
+			for _, kind := range kinds {
 				fn(n, proto, kind)
 			}
+		}
+		if n.Free != "" {
+			fn(n, protoFree, kindAllowed)
 		}
 	}
 }
@@ -171,12 +190,16 @@ func spawn(wg *sync.WaitGroup, fn func()) {
 func (p *prober) ask(ctx context.Context, seq int, n planNode, proto, kind string) {
 	// One label before the kind, so that the Endpoint rule *.blk.SUFFIX and the look-up of a case rows in ClickHouse match it
 	// by its end.
-	name := fmt.Sprintf("q%d-%s-%s-%s.%s.%s", seq, n.Name, proto, p.label, kind, p.plan.Suffix)
+	under, server := kind, n.Addr
+	if proto == protoFree {
+		under, server = protoFree, n.Free
+	}
+	name := fmt.Sprintf("q%d-%s-%s-%s.%s.%s", seq, n.Name, proto, p.label, under, p.plan.Suffix)
 	at := p.now()
 	ctx, cancel := context.WithTimeout(ctx, 2*p.timeout)
 	defer cancel()
 	rcode, answer := "FAIL", "-"
-	r, err := p.exchange(ctx, n.Addr, proto, name)
+	r, err := p.exchange(ctx, server, proto, name)
 	took := p.now().Sub(at)
 	if err == nil {
 		rcode, answer = dns.RcodeToString[r.Rcode], firstA(r)
@@ -243,6 +266,9 @@ func (p *prober) exchange(ctx context.Context, server, proto, name string) (*dns
 	}
 	addr := net.JoinHostPort(server, strconv.Itoa(p.ports.plain))
 	source := net.ParseIP(p.plan.Source)
+	if proto == protoFree {
+		source = nil
+	}
 	udp := &dns.Client{Net: "udp", Timeout: p.timeout, Dialer: &net.Dialer{Timeout: p.timeout, LocalAddr: &net.UDPAddr{IP: source}}}
 	r, _, err := udp.ExchangeContext(ctx, q, addr)
 	if err != nil || !r.Truncated {
