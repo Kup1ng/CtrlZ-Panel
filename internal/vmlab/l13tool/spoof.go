@@ -45,7 +45,7 @@ type spoofPlan struct {
 }
 
 // packet is the n-th packet of the plan: every source, port and payload comes up in turn.
-func (p spoofPlan) packet(n int) []byte {
+func (p *spoofPlan) packet(n int) []byte {
 	src := p.sources[n%len(p.sources)]
 	sport := uint16(firstSourcePort + (n/len(p.sources))%sourcePorts)
 	dport := p.ports[n%len(p.ports)]
@@ -60,7 +60,7 @@ func (p spoofPlan) packet(n int) []byte {
 		copy(b[:], p.seed[:])
 		binary.BigEndian.PutUint64(b[8:], uint64(n))
 		// The label follows the 12 bytes of the header and its length byte.
-		verifyLabel.Encode(payload[13:13+verifyLabelLen], b[:])
+		verifyLabel().Encode(payload[13:13+verifyLabelLen], b[:])
 	}
 	return udpPacket(src, sport, p.dst, dport, payload)
 }
@@ -71,10 +71,12 @@ const (
 	verifyLabelLen = 26
 )
 
-var verifyLabel = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+func verifyLabel() *base32.Encoding {
+	return base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+}
 
 // flood sends the plan at its rate and returns how many packets the socket took and how many it refused.
-func flood(p spoofPlan, s sender) (sent, failed int) {
+func flood(p *spoofPlan, s sender) (sent, failed int) {
 	start := time.Now()
 	total := int(float64(p.rate) * p.duration.Seconds())
 	for n := 0; n < total; {
@@ -154,7 +156,7 @@ func cmdSpoof(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	defer s.close()
-	sent, failed := flood(p, s)
+	sent, failed := flood(&p, s)
 	fmt.Fprintf(stdout, "sent=%d failed=%d\n", sent, failed)
 	if sent == 0 {
 		return errors.New("no packet left this host")

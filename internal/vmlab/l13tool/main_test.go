@@ -81,7 +81,7 @@ func TestFloodUsesEverySourceAtTheRate(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &countSender{src: map[string]int{}, ports: map[string]int{}}
-	sent, failed := flood(spoofPlan{dst: netip.MustParseAddr("10.77.0.111"), ports: []uint16{53}, sources: sources, payloads: payloads,
+	sent, failed := flood(&spoofPlan{dst: netip.MustParseAddr("10.77.0.111"), ports: []uint16{53}, sources: sources, payloads: payloads,
 		rate: 2000, duration: 200 * time.Millisecond}, c)
 	if sent != 400 || failed != 0 {
 		t.Fatalf("sent %d, failed %d, want 400 and 0", sent, failed)
