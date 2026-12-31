@@ -201,7 +201,7 @@
     },
     "location_down": {
       "title": "A location has no healthy config on node {node}",
-      "text": "No config of one location of this node has been healthy for 10 minutes. Until it is back, sites sent through that location do not open on this node: visitors get a temporary page, or are sent to the other node of the pair when it can serve them. Open the node page and check the exits of that location."
+      "text": "No config of one location of this node has been healthy for 10 minutes. Until it is back, sites sent through that location do not open on this node: visitors get a temporary page (on HTTPS only with the root certificate), or are sent to the other node of the pair when it can serve them. Open the node page and check the exits of that location."
     },
     "xray_upgrade_blocked": {
       "title": "Xray upgrade did not take on node {node}",

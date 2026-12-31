@@ -1,4 +1,5 @@
 import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
+import {LOCATIONS} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import enAccount from "../../../packages/i18n/messages/en/account.json";
@@ -163,6 +164,23 @@ for (const {lang, dir} of LANGS) {
       await rows.nth(1).getByTestId("row-info").click();
       await expect(page.getByTestId("more-info")).toBeVisible();
       await expect(page.getByTestId("info-location-note")).toHaveCount(0);
+    });
+
+    // Mutants: the row names the node's number instead of the place; a location that left the profile's set shows another one's name.
+    test("p4b 14.2: More Info names the location of a Redirected row, and keeps the number when the profile no longer has it", async ({page, context, baseURL}) => {
+      const rowsOf = [2, 7].map((location) => ({...ROWS[2]!, location}));
+      const locations = [{...LOCATIONS[2]!, wire_id: 2}];
+      await openActivity(context, baseURL, {
+        scenario: {logs: () => ({rows: rowsOf, coverage: {from: 0, to: 1, share: 1, reasons: []}})},
+        handlers: {"GET /profiles/{id}/locations": () => ({body: {locations, auto_random: true}})},
+      });
+      await page.goto(activityPath(lang));
+      const rows = page.getByTestId("log-row");
+      await rows.first().getByTestId("row-info").click();
+      await expect(page.getByTestId("more-info")).toContainText("Berlin");
+      await page.keyboard.press("Escape");
+      await rows.nth(1).getByTestId("row-info").click();
+      await expect(page.getByTestId("more-info")).toContainText(t("info.locationNumber", {number: lang === "fa" ? "۷" : "7"}));
     });
 
     test("8.7: Test now runs Domain Test on the row's name, type and Endpoint and puts today's decision beside the logged one, both versions named", async ({page, context, baseURL}) => {

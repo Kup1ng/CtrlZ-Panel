@@ -34,7 +34,7 @@ list="$work/secrets.list"
 
 fail() { printf 'vmlab: %s\n' "$*" >&2; exit 1; }
 # The words with a step file and a judge in scripts/vmlab and internal/vmlab. A branch that asks for another is refused before the
-# lab is built, not run as base.
+# lab is built, not run as base. kitback has its step file only on the throwaway branch of the night kit's way back (Plan.md D217).
 vmlab_scenario() {
   case "${GITHUB_REF_NAME:-}" in
     ci/vmlab-*-*) word=${GITHUB_REF_NAME#ci/vmlab-}; word=${word%%-*} ;;
@@ -42,8 +42,8 @@ vmlab_scenario() {
     *) word=base ;;
   esac
   case "$word" in
-    base | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade | osupgrade) printf '%s\n' "$word" ;;
-    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade)" ;;
+    base | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade | osupgrade | firstcat | kitback) printf '%s\n' "$word" ;;
+    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade, firstcat, kitback)" ;;
   esac
 }
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }

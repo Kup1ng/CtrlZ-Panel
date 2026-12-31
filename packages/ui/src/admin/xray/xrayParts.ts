@@ -1,3 +1,4 @@
+import type {NodeBundleRow} from "@ctrlz/api-client/admin/hooks/ops.ts";
 import type {XrayCandidate, XrayConfigView, XrayLocation, XrayLocationRow, XrayNodeRelease} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {cleanName, nameLength, stripInvisible} from "../../forms/invisible.ts";
 import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
@@ -161,6 +162,16 @@ export function isStale(reportedAt: string | undefined, now: number): boolean {
   if (reportedAt === undefined) return false;
   const t = Date.parse(reportedAt);
   return Number.isFinite(t) && now - t > STALE_AFTER_MS;
+}
+
+/**
+ * The Xray release the node has downloaded and `upgrade xray <tag>` can install: the tag of the bundle the panel asked for, once the node says
+ * it has it (p6-ops 10.2). Not `fetched` of `GET /xray/releases`, which is the node's newest allowed release that is not running, and not the
+ * panel's newest release, which the node may not hold.
+ */
+export function downloadedXrayTag(rows: readonly NodeBundleRow[]): string | undefined {
+  const row = rows.find((r) => r.kind === "xray");
+  return row?.fetch_state === "ready" && row.fetched !== undefined && row.fetched === row.wanted ? row.tag : undefined;
 }
 
 /** The release tags of a node's refused list that name configs, for "fix before the upgrade". */

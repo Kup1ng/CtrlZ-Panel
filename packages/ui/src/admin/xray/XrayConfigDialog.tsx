@@ -81,6 +81,7 @@ function EditorForm({
   onDirty: (dirty: boolean) => void;
 }) {
   const t = useTranslations("nodes");
+  const c = useTranslations("common");
   const errorText = useErrorText();
   const reveal = useRevealXrayConfig();
   const create = useCreateXrayConfigs();
@@ -248,8 +249,8 @@ function EditorForm({
             <Alert.Title>{t("xray.editor.openFailed")}</Alert.Title>
             <Alert.Description>{errorText(loadError)}</Alert.Description>
           </Alert.Content>
-          <Button size="sm" variant="secondary" onPress={() => void load()}>
-            {t("xray.import.reading")}
+          <Button size="sm" variant="secondary" onPress={() => keepFocus(() => load())}>
+            {c("retry")}
           </Button>
         </Alert>
       ) : null}

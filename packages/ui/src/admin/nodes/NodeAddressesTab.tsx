@@ -10,11 +10,12 @@ import {useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
+import {SectionError} from "../../feedback/SectionError.tsx";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
-import {keepFocus} from "../shared/restoreFocus.ts";
+import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {IpField} from "./IpField.tsx";
@@ -197,7 +198,7 @@ function OldAddresses({node}: {node: NodeView}) {
   return (
     <NodeCard title={t("node.addressesTab.old.title")} description={t("node.addressesTab.old.text")} testId="addresses-old" className="lg:col-span-2">
       {given.isPending ? <BlockSkeleton height="h-12" label={t("node.addressesTab.old.loading")} /> : null}
-      {given.isError ? <p className="text-sm text-(--danger-text)">{t("node.addressesTab.old.error")}</p> : null}
+      {given.isError ? <SectionError error={given.error} text={t("node.addressesTab.old.error")} onRetry={keepRetry(() => given.refetch())} /> : null}
       {given.data && mine.length === 0 ? <p className="text-muted text-sm">{t("node.addressesTab.old.empty")}</p> : null}
       {mine.length > 0 ? (
         <ul className="flex flex-col gap-2" data-testid="addresses-old-list">

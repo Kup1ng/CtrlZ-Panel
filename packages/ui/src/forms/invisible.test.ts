@@ -253,6 +253,7 @@ describe("every free-text field is cleaned before it is sent", () => {
     "auth/SecondFactorInput.tsx": "the recovery code goes through changeGrouped, which keeps letters and digits only",
     "forms/PasswordField.tsx": "checked by hasInvisible in each form (the password scan above)",
     "destinations/DestinationsDialog.tsx": "the IPv4, IPv6 and host fields are checked by isIPv4, isIPv6 and isHostName (destinations.ts), which accept letters, digits and the punctuation of an address only, so no invisible character passes; the search box only filters the list",
+    "profiles/blockpage/BlockPagePreview.tsx": "a drawing of the page the visitor gets: its message box is disabled and nothing in it is read or sent",
     "profiles/ProfileNameField.tsx": "only draws the field: Add and Duplicate pass the value through cleanProse and check its length by code points before it is sent (AddProfileDialog.tsx, DuplicateProfileDialog.tsx)",
     "profiles/rules/GeoRows.tsx": "the box of a country ComboBox: only the chosen two-letter country key is sent, never the text typed in the box",
     "api/AllowedIpsField.tsx": "checkAllowed (tokenModel.ts) drops every invisible character and then accepts an address or a subnet only, so nothing else is ever added to the list that is sent",

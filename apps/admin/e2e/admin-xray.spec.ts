@@ -241,7 +241,11 @@ for (const {lang, dir} of LANGS) {
         "GET /locations": {
           body: {
             items: [
-              xrayLocationRowFixture([w.a.id, w.b.id], {pairs: [{pair_id: pair.id, is_global: true, shared: true}]}),
+              xrayLocationRowFixture([w.a.id, w.b.id], {
+                pairs: [{pair_id: pair.id, is_global: true, shared: true}],
+                // One node reported just now and one an hour ago.
+                nodes: [w.a, w.b].map((n, i) => ({node_id: n.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true, resolver_uses_location: false, healthy: true, reported_at: new Date(Date.now() - (i === 0 ? 5_000 : 3_600_000)).toISOString()})),
+              }),
               xrayLocationRowFixture([w.a.id], {location: {id: "00000000-0000-4000-8000-000000000b02", wire_id: 2, country_code: "NL", city: "Amsterdam"}, nodes: [{node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, resolver_uses_location: false}], pairs: [{pair_id: pair.id, is_global: true, shared: false, missing_node_id: w.b.id}]}),
             ],
           },
@@ -251,6 +255,9 @@ for (const {lang, dir} of LANGS) {
       await goto(page, "/locations", N("pages.locations.title"));
       const table = page.getByTestId("locations-table");
       await expect(table.getByTestId("location-1").locator('[data-shared="true"]')).toBeVisible();
+      // p4b-proxy 14: old figures say when they were reported, and that they are old.
+      await expect(table.getByTestId("location-1").locator('time[data-stale="false"]')).toHaveCount(1);
+      await expect(table.getByTestId("location-1").locator('time[data-stale="true"]')).toContainText(lang === "fa" ? "قدیمی است" : "out of date");
       await expect(table.getByTestId("location-2").locator('[data-shared="false"]')).toContainText(N("xray.page.locations.missingOn", {node: "tehran-2"}));
       // An enabled exit that no report has judged reads as unknown, never as unhealthy.
       await expect(table.getByTestId("location-2")).toContainText(N("xray.locations.health.unknown"));
@@ -271,6 +278,28 @@ for (const {lang, dir} of LANGS) {
       await expect(first.getByTestId("xray-fetch-tehran-1")).toHaveCount(0);
       await expect(first.getByTestId("xray-versions-tehran-1")).toHaveAttribute("href", new RegExp(`/nodes/${w.a.id}[?]tab=versions$`));
       expect(bodies(mock, "POST", `/nodes/${w.a.id}/xray:fetch`)).toHaveLength(0);
+    });
+
+    // Mutants: the command names the panel's newest release; a command is offered for a node that has downloaded nothing.
+    test("p4b 7.7: the upgrade command names the release the node has downloaded, and with none there is no command", async ({page, context, baseURL}) => {
+      const w = world();
+      const releases = {...xrayReleasesFixture([w.a, w.b]), releases: ["v26.11.9", "v26.12.1"]};
+      const bundles = [
+        {items: [{kind: "xray", tag: "v26.11.9", wanted: 5, fetched: 5, fetch_state: "ready", installed: 4}], reboot_required: false},
+        {items: [{kind: "xray", tag: "v26.12.1", wanted: 6, fetch_state: "fetching", installed: 4}], reboot_required: false},
+      ];
+      let installed = false;
+      const handlers: Handlers = {...w.handlers, "GET /xray/releases": {body: releases}, "GET /nodes/{id}/bundles": (call) => ({body: installed ? {items: [{kind: "xray", tag: "v26.11.9", wanted: 5, fetched: 5, fetch_state: "ready", installed: 5}], reboot_required: false} : bundles[call.path.includes(w.a.id) ? 0 : 1]})};
+      await openAdmin(context, baseURL, {handlers});
+      await goto(page, "/xray", N("pages.xray.title"));
+      await expect(page.getByTestId("xray-command-tehran-1")).toContainText("sudo ctrlz-node upgrade xray v26.11.9");
+      await expect(page.getByTestId("xray-command-tehran-2")).toContainText(N("xray.page.xray.notFetched"));
+      await expect(page.getByTestId("xray-command-tehran-2")).not.toContainText("sudo ctrlz-node");
+      // Mutant: the command stays after the release it names is installed.
+      installed = true;
+      await page.reload();
+      await expect(page.getByTestId("xray-command-tehran-1")).toContainText(N("xray.page.xray.alreadyInstalled"));
+      await expect(page.getByTestId("xray-command-tehran-1")).not.toContainText("sudo ctrlz-node");
     });
 
     test("the Xray page says for each node whether its core runs, stopped since when, not installed, or not known", async ({page, context, baseURL}) => {

@@ -133,7 +133,8 @@
         "version": "Versions",
         "lag": "Configuration",
         "hub": "The hub's view",
-        "spool": "Log queue"
+        "spool": "Log queue",
+        "proxy": "Proxy"
       },
       "slot": "Slot {slot}",
       "contactNever": "Never",
@@ -1324,7 +1325,9 @@
         "global": "Global pair",
         "pair": "Pair",
         "noNode": "No node reports yet",
-        "stale": "The values of a node are as old as its last report."
+        "stale": "The values of a node are as old as its last report.",
+        "reported": "Last report: {time}",
+        "reportedOld": "Last report: {time}, out of date"
       },
       "xray": {
         "empty": {
@@ -1350,6 +1353,8 @@
         "refusedNone": "No stored exit is refused by any release this panel knows.",
         "refusedBy": "Refused by {release}",
         "commandTitle": "Then, on the host of the node",
+        "commandLoading": "Loading the upgrade command of {name}",
+        "loading": "Loading the Xray releases",
         "commandText": "The command checks the bundle again, tests every exit with the new release, and switches only when the new slot is as healthy as the old one. Do one node at a time, the fallback first.",
         "copyCommand": "Copy the command",
         "notReported": "Not reported yet",
@@ -1379,7 +1384,9 @@
             "label": "No recent report",
             "text": "This node has sent no recent report, so the state of its Xray core is not known."
           }
-        }
+        },
+        "alreadyInstalled": "The downloaded release is installed on this node. There is nothing to run.",
+        "notFetched": "The command appears once the node has downloaded the Xray bundle that was asked for. Ask for it first in the node's Versions tab."
       }
     },
     "proxy": {
@@ -1403,7 +1410,16 @@
       "probeInvalid": "Use an http address with a public host, as http://example.org/generate_204.",
       "probeRepeated": "The two addresses are the same.",
       "submit": "Save",
-      "saved": "Saved. The nodes get it with their next config."
+      "saved": "Saved. The nodes get it with their next config.",
+      "loading": "Loading the proxy settings",
+      "counters": {
+        "intro": "To choose a width, read the counters of each node. They are counted for each network (<tech>ASN</tech>), and every width is measured whichever one is selected.",
+        "exact": "<tech>{exact}</tech>: the grant was found by the exact address.",
+        "unique": "<tech>{p24Unique}</tech> and <tech>{carrierUnique}</tech>: the exact address had none, but that width would have found it without doubt.",
+        "shared": "<tech>{p24Shared}</tech> and <tech>{carrierShared}</tech>: that width would have found several that disagree, so no grant would be given.",
+        "miss": "<tech>{miss}</tech>: a wider width had nothing either.",
+        "command": "Command on the node host"
+      }
     }
   }
 }

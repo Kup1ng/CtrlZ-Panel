@@ -121,7 +121,8 @@ func TestTechDocsZoneAndNewNodeFollowTheCode(t *testing.T) {
 		t.Fatal("hubtrust.go no longer has PlaceholderZone")
 	}
 	page := slurp(t, filepath.Join(repoRoot(t), "packages", "ui", "src", "admin", "xray", "XrayReleasesPage.tsx"))
-	if !strings.Contains(page, "`sudo ctrlz-node upgrade xray ${target}`") {
+	command := slurp(t, filepath.Join(repoRoot(t), "packages", "ui", "src", "admin", "updates", "opsParts.ts"))
+	if !strings.Contains(page, "nodeCommand(bundle)") || !strings.Contains(command, "`sudo ctrlz-node upgrade ${row.kind === \"os_debs\" ? \"os\" : row.kind} ${version}`") {
 		t.Fatal("the Xray page of the admin no longer gives `sudo ctrlz-node upgrade xray <tag>`")
 	}
 	for _, lang := range []string{"en", "fa"} {

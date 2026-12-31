@@ -5,7 +5,7 @@ import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {reactAriaLocale} from "@ctrlz/i18n/locale.ts";
 import {Link, useRouter} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Skeleton} from "@heroui/react";
+import {Chip, Skeleton} from "@heroui/react";
 import {DataGrid, NumberValue, type DataGridColumn} from "@heroui-pro/react";
 import {KPI} from "@heroui-pro/react/kpi";
 import {useTranslations} from "next-intl";
@@ -148,6 +148,33 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
         ),
       },
       {id: "health", header: t("overview.nodes.columns.health"), minWidth: 170, cell: (n) => <HealthChip health={nodeHealth(n)} />},
+      {
+        // p4b-proxy 14.1: the proxy role as the node last reported it, the open alert about its PROXY_IP, and the admin's own block.
+        id: "proxy",
+        header: t("overview.nodes.columns.proxy"),
+        minWidth: 210,
+        cell: (n) => (
+          <div className="flex flex-col items-start gap-1" data-testid={`overview-proxy-${n.name}`}>
+            {n.proxy_listening === undefined ? (
+              <span className="text-muted text-sm">{t("notReported")}</span>
+            ) : (
+              <Chip size="sm" variant="soft" color={n.proxy_listening ? "success" : "warning"}>
+                <Chip.Label>{t(n.proxy_listening ? "node.proxy.listeningYes" : "node.proxy.listeningNo")}</Chip.Label>
+              </Chip>
+            )}
+            {n.proxy_unreachable === undefined ? null : (
+              <Chip size="sm" variant="soft" color={n.proxy_unreachable ? "danger" : "success"}>
+                <Chip.Label>{t(n.proxy_unreachable ? "node.proxy.unreachable" : "node.proxy.reachable")}</Chip.Label>
+              </Chip>
+            )}
+            {n.proxy_blocked ? (
+              <Chip size="sm" variant="soft" color="warning">
+                <Chip.Label>{t("nodes.proxyBlocked")}</Chip.Label>
+              </Chip>
+            ) : null}
+          </div>
+        ),
+      },
       {
         id: "contact",
         header: t("overview.nodes.columns.contact"),

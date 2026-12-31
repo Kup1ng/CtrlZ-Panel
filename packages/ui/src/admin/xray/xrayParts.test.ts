@@ -9,6 +9,7 @@ import {
   candidateStatus,
   groupByCountry,
   isStale,
+  downloadedXrayTag,
   locationDraftError,
   locationKeyOf,
   normalizeProbe,
@@ -114,6 +115,19 @@ describe("state", () => {
     expect(isStale(new Date(now - STALE_AFTER_MS - 1000).toISOString(), now)).toBe(true);
     expect(isStale(undefined, now)).toBe(false);
     expect(isStale("not a time", now)).toBe(false);
+  });
+
+  // The upgrade command names what the node holds, never the panel's newest release, so every other state names none.
+  it("names an Xray release only when the node has downloaded the bundle that was asked for", () => {
+    const row = {kind: "xray" as const, tag: "v26.11.9", wanted: 5, fetched: 5, fetch_state: "ready" as const};
+    expect(downloadedXrayTag([row])).toBe("v26.11.9");
+    expect(downloadedXrayTag([{...row, installed: 5}])).toBe("v26.11.9");
+    expect(downloadedXrayTag([{...row, wanted: 6}])).toBeUndefined();
+    expect(downloadedXrayTag([{...row, fetch_state: "fetching", fetched: undefined}])).toBeUndefined();
+    expect(downloadedXrayTag([{...row, fetch_state: "failed"}])).toBeUndefined();
+    expect(downloadedXrayTag([{...row, tag: undefined}])).toBeUndefined();
+    expect(downloadedXrayTag([{...row, kind: "unbound"}])).toBeUndefined();
+    expect(downloadedXrayTag([])).toBeUndefined();
   });
 
   it("counts a refused config once whatever the number of releases", () => {

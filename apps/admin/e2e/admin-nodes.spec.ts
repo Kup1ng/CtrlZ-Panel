@@ -83,6 +83,19 @@ for (const {lang, dir} of LANGS) {
         for (const chip of await grid.locator("[data-health]").all()) await expect(chip).not.toHaveText("");
       });
 
+      // Mutant: the table leaves the proxy out, or shows a node that does not listen like one that does.
+      test("p4b 14.1: each node says whether its proxy listens, whether its address has an open alert and whether it is blocked", async ({page, context, baseURL}) => {
+        const a = nodeFixture({slot: 1, name: "tehran-1", proxy_listening: false, proxy_unreachable: true, proxy_blocked: true});
+        const b = nodeFixture({slot: 2, name: "tehran-2"});
+        await openAdmin(context, baseURL, {handlers: createNodeMock({nodes: [a, b]}).handlers});
+        await goto(page, "/overview", N("pages.overview.title"));
+        const first = page.getByTestId("overview-proxy-tehran-1");
+        await expect(first).toContainText(N("node.proxy.listeningNo"));
+        await expect(first).toContainText(N("node.proxy.unreachable"));
+        await expect(first).toContainText(N("nodes.proxyBlocked"));
+        await expect(page.getByTestId("overview-proxy-tehran-2")).toContainText(N("notReported"));
+      });
+
       test("T-339: a hub verdict is shown beside the node's state when the document carries one", async ({page, context, baseURL}) => {
         const a = nodeFixture({slot: 1, name: "tehran-1"});
         const withHub = {...a, health: "degraded"};

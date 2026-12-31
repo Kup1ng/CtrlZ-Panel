@@ -188,6 +188,8 @@ describe("DestinationsFields", () => {
     expect(html).toContain("IP or Hostname");
     expect(html).toContain("Auto");
     expect(html).toContain("Random");
+    expect(html).toContain(servicesEn.destinations.autoText);
+    expect(html).toContain(servicesEn.destinations.randomText);
     expect(html).toContain("Germany");
     expect(html).toContain("Show the cities of Germany");
     expect(html).toContain("Home lab");
@@ -199,7 +201,8 @@ describe("DestinationsFields", () => {
 
   it("leaves Auto and Random out when the API says the set is too small for them (SC 10.2)", () => {
     const html = render(<DestinationsFields draft={EMPTY_DRAFT} onChange={noop} source={{locations: [SET[0]!], autoRandom: false}} subject="Netflix" />);
-    expect(html).not.toContain("The nearest destination is picked");
+    expect(html).not.toContain(servicesEn.destinations.autoText);
+    expect(html).not.toContain(servicesEn.destinations.randomText);
     expect(html).toContain("Germany");
   });
 

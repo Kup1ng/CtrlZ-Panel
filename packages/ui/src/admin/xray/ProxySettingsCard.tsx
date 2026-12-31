@@ -5,6 +5,8 @@ import {Button, Description, FieldError, Input, Label, Radio, RadioGroup, Skelet
 import {useTranslations} from "next-intl";
 import {useRef, useState} from "react";
 
+import {Tech} from "../../data/Tech.tsx";
+import {TechCopyRow} from "../../data/TechCopyRow.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
@@ -15,6 +17,12 @@ import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {normalizeProbe, probeFormProblem, WIDTHS, type Width} from "./xrayParts.ts";
+
+// The command a node's counters are read with, run on its host by root (p4b-proxy 4.3).
+const STATS_COMMAND = "sudo ctrlz-node grants-stats";
+const tech = (chunks: React.ReactNode) => <Tech>{chunks}</Tech>;
+// The counter names as that command prints them. They are not words, so they are passed into the texts and never translated.
+const COUNTERS = {exact: "exact", p24Unique: "prefix24_unique", carrierUnique: "carrier_unique", p24Shared: "prefix24_shared", carrierShared: "carrier_shared", miss: "miss"};
 
 // p4b-proxy 13.1 and 14.1, "Settings": `PUT /settings/proxy`. The grant width and the one or two addresses the agent probes an exit with.
 // Admin-fresh, and one draft of a server value, so a setting another admin changed meanwhile is a conflict and not a silent overwrite.
@@ -28,7 +36,7 @@ const sameDraft = (a: Draft, b: Draft) => JSON.stringify(bodyOf(a)) === JSON.str
 export function ProxySettingsCard() {
   const query = useProxySettings();
   const t = useTranslations("nodes");
-  if (query.isPending) return <Skeleton className="h-64 w-full rounded-(--radius-box)" role="status" aria-busy="true" aria-label={t("xray.locations.loading")} />;
+  if (query.isPending) return <Skeleton className="h-64 w-full rounded-(--radius-box)" role="status" aria-busy="true" aria-label={t("xray.proxy.loading")} />;
   if (!query.data) return <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} />;
   // Keyed by the stored value, so a change another admin made while this form is open restarts it from the new value (the draft hook keeps typed edits).
   return <ProxyForm settings={query.data} />;
@@ -84,6 +92,16 @@ function ProxyForm({settings}: {settings: ProxySettings}) {
             </Radio>
           ))}
         </RadioGroup>
+        {/* What to look at before choosing a width (14.1): the node counts what each would have found, and only the node prints it. */}
+        <div className="flex flex-col gap-2" data-testid="proxy-width-counters">
+          <p className="text-muted text-xs">{t.rich("xray.proxy.counters.intro", {tech})}</p>
+          <ul className="text-muted flex flex-col gap-1 text-xs">
+            {(["exact", "unique", "shared", "miss"] as const).map((k) => (
+              <li key={k}>{t.rich(`xray.proxy.counters.${k}`, {tech, ...COUNTERS})}</li>
+            ))}
+          </ul>
+          <TechCopyRow label={t("xray.proxy.counters.command")} value={STATS_COMMAND} />
+        </div>
         <fieldset className="flex flex-col gap-3">
           <legend className="text-sm font-medium">{t("xray.proxy.probes")}</legend>
           <p className="text-muted text-xs">{t("xray.proxy.probesHint")}</p>

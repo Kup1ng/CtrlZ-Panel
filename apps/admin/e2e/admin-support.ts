@@ -128,6 +128,8 @@ const EMPTY_LISTS: Handlers = {
   // P4b: the proxy settings sit on the Settings page, and the node page asks for its exits.
   "GET /settings/proxy": {body: {grant_width: "exact", probe_urls: ["http://probe-a.example.org/generate_204"]}},
   "GET /nodes/{id}/xray-configs": {body: {items: []}},
+  // The Xray page reads each node's downloaded bundles for the upgrade command.
+  "GET /nodes/{id}/bundles": {body: {items: [], reboot_required: false}},
   "GET /locations": {body: {items: []}},
   "GET /xray/releases": {body: {releases: ["v26.11.9"], nodes: []}},
 };

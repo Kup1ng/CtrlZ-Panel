@@ -434,7 +434,7 @@
       "scheduleActive": "A schedule window was active",
       "location": "Location",
       "locationNumber": "Location {number}",
-      "locationNote": "The log does not record whether the location was up. While it is down, the visitor gets a temporary page instead of the site; Test now shows how it is at this moment.",
+      "locationNote": "The log does not record whether the location was up. When it is down and no other location or node can serve the site, the site does not open: the visitor gets a temporary page, but on HTTPS only with your root certificate, and otherwise only an error. Test now shows how it is at this moment.",
       "type": "Record type",
       "rcode": "Response code",
       "cname": "CNAME chain",

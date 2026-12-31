@@ -1,6 +1,7 @@
 "use client";
 
 import type {AnalyticsLogRow} from "@ctrlz/api-client/hooks/analyticsLogs.ts";
+import {useProfileLocations} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Flag} from "@ctrlz/icons/Flag.tsx";
 import {Button} from "@heroui/react";
@@ -8,6 +9,7 @@ import {useTranslations} from "next-intl";
 import type {ReactNode} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
+import {useTargetName} from "../../destinations/DestinationsDialog.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {categoryNameKey} from "../categoryNames.ts";
 import {ActionMark, ProtocolMark, useReasonText} from "./LogRowView.tsx";
@@ -36,6 +38,11 @@ function Body({row, onClose}: {row: AnalyticsLogRow; onClose: () => void}) {
   const c = useTranslations("common");
   const format = useAppFormat();
   const reasonText = useReasonText();
+  // A row names its location by the node's number; the deciding profile's set is where that number has a place, as Domain Test names it.
+  // With no profile, or a location that left the set, the number stays.
+  const locations = useProfileLocations(row.location > 0 ? row.profile_id : undefined);
+  const targetName = useTargetName();
+  const place = row.location > 0 ? locations.data?.locations.find((l) => l.wire_id === row.location) : undefined;
   const action = actionOf(row);
   const reason = reasonOf(row);
   const named = (name: string | undefined, deleted: boolean | undefined) => (name ? `${name}${deleted ? ` (${t("log.deleted")})` : ""}` : t("log.deleted"));
@@ -94,7 +101,7 @@ function Body({row, onClose}: {row: AnalyticsLogRow; onClose: () => void}) {
           {row.schedule_window_id ? <Fact label={t("log.info.schedule")}>{t("log.info.scheduleActive")}</Fact> : null}
           {row.location > 0 ? (
             <Fact label={t("log.info.location")}>
-              {t("log.info.locationNumber", {number: format.number(row.location)})}
+              {place ? targetName({kind: "location", location: place}) : t("log.info.locationNumber", {number: format.number(row.location)})}
               {action === "redirect" ? (
                 // A row holds no flags, so it cannot say whether the location was up (p4b-proxy 6.5, "as built").
                 <span className="text-muted mt-0.5 block text-xs" data-testid="info-location-note">

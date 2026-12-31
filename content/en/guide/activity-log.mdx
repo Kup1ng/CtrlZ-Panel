@@ -20,7 +20,7 @@ Each row has the name that was asked, the Endpoint and client, the record type, 
 
 A name that was reached through a CNAME is tagged **via CNAME**, because the decision was about the name at the end of the chain.
 
-A **Redirected** row says where the name was sent, not whether that location was up. While a location is down, the visitor of a redirected name gets a temporary page instead of the site. **Test now** on the row shows how it is at this moment.
+A **Redirected** row says where the name was sent, not whether that location was up. When a location is down and no other location or node can serve the site, the site does not open: the visitor gets a temporary page, but on https only with your root certificate, and otherwise only an error. See [What a visitor sees](/docs/guide/locations-and-redirect#what-a-visitor-sees). **Test now** on the row shows how it is at this moment.
 
 ## Search and filter \{#search\}
 
