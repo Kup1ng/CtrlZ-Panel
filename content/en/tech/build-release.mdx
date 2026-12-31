@@ -1,0 +1,265 @@
+# Make a release \{#build-release\}
+
+This page lists the commands of the build machine, in order, from the source code to `panel-<version>.ctrlz`. The build machine is a Linux amd64 computer with internet. It is neither the panel server nor the offline machine. It holds no private key.
+
+## What you need \{#requirements\}
+
+- The source code of the panel and of the node, each in its own folder. The commands run in the panel folder unless a step says otherwise, and `<panel>` stands for its path.
+- Go, Docker, Node.js, `git`, `curl` and `unzip`.
+- `HEROUI_AUTH_TOKEN` in the environment, for the two web images. Never print it.
+- The root of the offline machine: copy `root.json` here (after a change of the root, the newest `root-N.root.json` under the name `root.json`). See [The offline root](/docs/tech/root-ceremony#init).
+- The base of the service catalogue, the folder `catalog-data/base` of the owner's workspace. It is not part of the published source code and not in the release files. `catalog fetch` needs it for the `services` bundle, and without that bundle there is no panel file.
+
+Make every release in a new, clean checkout of the two source folders. The commands below write their results into the panel folder and refuse to write over an earlier build: `release-set` and the other output folders have to be new. From an earlier build bring only the `cache` folder, which holds the pinned downloads, and your list of version numbers. Copy `root.json` in again.
+
+<Warning>
+  A panel file cannot be made yet. The sources of the catalogue are not allowed yet, so `catalog fetch` for `filters` and `geoip` stops with `nothing is announced`, and `build panel` needs both bundles. The `services` bundle does not wait for them: build it [from the base alone](#base-only). And `THIRD_PARTY_NOTICES` is not generated: you [write that file by hand](#notices).
+</Warning>
+
+## The oldest version to go back to \{#floor\}
+
+Every build states the oldest version that a rollback may reach, `--min-version`. Left out, or given as the new version itself, it closes every way back: a failed upgrade stays on the broken build. A node in that state does not answer DNS.
+
+So give the version that is in use now, the one you would go back to. Only the first release has none: there, leave `--min-version` and `--highest` out of the `ctrlz-release` commands, and give `ctrlz-bundle` `$V`.
+
+Keep a list of the numbers of each release. Every `ctrlz-release build` prints the version it made. `ctrlz-bundle` prints none, so write down `$V`. The next release asks for these numbers. The admin pages show what is in use: the Versions tab of a node, and the Bundles page.
+
+## The release set \{#set\}
+
+```
+go build -o ctrlz-release ./cmd/ctrlz-release
+sh scripts/release-set.sh ./ctrlz-release release-set
+```
+
+It writes the programs that run before there is a panel into `release-set`: `ctrlz-root` and `ctrlz-root.exe` for the offline machine, `ctrlz-host` and `server.sh` for the server, each program with its `.sha256`. Do this first: the root is made with these programs.
+
+## The packages \{#packages\}
+
+`release-debs.sh` gathers the Ubuntu packages inside a container of a pinned Ubuntu image, and takes the four Docker packages at the hashes of `tools/release/sources.yaml`. The head of the script explains its variables.
+
+```
+export RELEASE_APT_IMAGE=ubuntu:24.04@sha256:<digest>
+export RELEASE_OS_MANIFEST=<the .manifest file of the Ubuntu 24.04 server cloud image>
+sh scripts/release-debs.sh gather --out gather
+sh scripts/release-debs.sh docker --out debs --release-bin ./ctrlz-release --sources tools/release/sources.yaml --cache cache
+cp gather/panel-debs/*.deb debs/
+```
+
+### If the gather step stops on a held package \{#held\}
+
+The set of system packages installs no new package. An update that needs a package which not every server has, most often a new kernel, cannot travel in it. The gather step leaves such an update out, lists it in `gather/os-debs/held.txt` with its version and what it needs, and then fails. So you learn which fixes no server will get.
+
+<Steps>
+
+1. Read `gather/os-debs/held.txt`.
+2. Write these names and versions into the release notes. The servers do not get these fixes from this set.
+3. Run the gather step again, with the two `export` lines still set, and accept the packages by name, separated by spaces. `all` accepts every one.
+
+</Steps>
+
+```
+RELEASE_OS_HELD_ACCEPTED="<name> <name>" sh scripts/release-debs.sh gather --out gather
+```
+
+## The node bundle \{#node\}
+
+In the node folder:
+
+```
+export CGO_ENABLED=0
+go build -trimpath -o ctrlz-node ./cmd/ctrlz-node
+go build -trimpath -o ctrlz-verify ./cmd/ctrlz-verify
+go build -trimpath -o ctrlz-bundle ./cmd/ctrlz-bundle
+V=$(date -u +%Y%m%d%H%M); NOW=$(date +%s); END=$((NOW + 31536000))
+./ctrlz-bundle build --out <panel>/node --version $V --min-version <node bundle version the nodes run> --created $NOW --expires $END --packaging packaging --node-bin ctrlz-node --verify-bin ctrlz-verify --debs <panel>/gather/node-debs
+sha256sum <panel>/node.manifest.unsigned.json
+```
+
+`--version` is the date and time in UTC, so a newer build always has a higher number. `--min-version` is the node bundle the nodes run now, the lowest number if they differ. Give `$V` for the first release only.
+
+## The Xray bundle \{#xray\}
+
+In the panel folder:
+
+```
+./ctrlz-release fetch --sources tools/release/sources.yaml --cache cache xray
+unzip <the file it printed> xray LICENSE -d xray-files
+```
+
+Write one line that names the Xray version and its licence, MPL-2.0, into `xray-files/NOTICE`. `--min-version` here is the Xray bundle the nodes run now; give `$V` for the first release only. Then, in the node folder:
+
+```
+./ctrlz-bundle build-xray --out <panel>/xray --version $V --min-version <Xray bundle version the nodes run> --created $NOW --expires $END --tag <version of xray in sources.yaml> --xray-bin <panel>/xray-files/xray --licence <panel>/xray-files/LICENSE --notice <panel>/xray-files/NOTICE
+sha256sum <panel>/xray.manifest.unsigned.json
+```
+
+## The data bundles \{#data\}
+
+In the panel folder. Each `build` command prints the SHA-256 of the unsigned manifest it wrote. First download the root zone of DNS, the file `www.internic.net/domain/root.zone`, as `root.zone`. For filters and services, `--min-version` is the version of that bundle the panel uses now; leave the flag out for the first release. `<service base folder>` is your `catalog-data/base` ([What you need](#requirements)).
+
+```
+./ctrlz-release build dnsroot --zone root.zone --anchors-deb gather/node-debs/dns-root-data_<version>_all.deb --out dnsroot
+./ctrlz-release catalog fetch --class filters --out filters-data
+./ctrlz-release catalog fetch --class geoip --out geoip-data
+./ctrlz-release catalog fetch --class services --base <service base folder> --out services-data
+./ctrlz-release build dir --kind filters --from filters-data --out filters --min-version <filters version in use>
+./ctrlz-release build dir --kind geoip --from geoip-data --out geoip
+./ctrlz-release build dir --kind services --from services-data --out services --min-version <services version in use>
+```
+
+### Services from the base alone \{#base-only\}
+
+The `services` bundle can be made from the base only, while no source of the catalogue is allowed. No source is asked, and nothing is downloaded. Use these lines in place of the two `services` lines above:
+
+```
+./ctrlz-release catalog fetch --class services --base <service base folder> --base-only --out services-data
+./ctrlz-release catalog check --class services --base-only --dir services-data
+./ctrlz-release build dir --kind services --base-only --from services-data --out services --min-version <services version in use>
+```
+
+For the first release leave `--min-version` out. `catalog check` judges the folder and writes nothing. It refuses a base with a domain check older than 90 days, and names the service and the date.
+
+The bundle holds the services, their domains and the list of Iranian sites that are never proxied. It holds no list of a source, so the filters that need one stay unavailable until a `filters` bundle exists.
+
+Sign it with `catalog_offline.key` and pack it as the next section says. A panel that already runs takes the file with `sudo ctrlz bundle import FILE`.
+
+## Sign and pack the six bundles \{#bundles\}
+
+Carry the six files `*.manifest.unsigned.json` to the offline machine, and sign each as [Sign the release](/docs/tech/root-ceremony#sign-release) says. Put each signed file into its folder under the name `manifest.json`: `node.manifest.json` becomes `node/manifest.json`, and so on. Then pack. `<version>` is the version the build printed for that bundle:
+
+```
+mkdir bundles
+./ctrlz-release pack --dir node --root root.json --out bundles/node-<version>.ctrlz
+./ctrlz-release pack --dir xray --root root.json --out bundles/xray-<version>.ctrlz
+./ctrlz-release pack --dir dnsroot --root root.json --out bundles/dnsroot-<version>.ctrlz
+./ctrlz-release pack --dir geoip --root root.json --out bundles/geoip-<version>.ctrlz
+./ctrlz-release pack --dir services --root root.json --out bundles/services-<version>.ctrlz
+./ctrlz-release pack --dir filters --root root.json --out bundles/filters-<version>.ctrlz
+```
+
+## The images \{#images\}
+
+`<release>` is the name of the release, three numbers such as `26.12.0`.
+
+```
+docker build -f deploy/docker/Dockerfile -t ctrlz/panel:<release> .
+docker build -f deploy/docker/web.Dockerfile --build-arg APP=panel --build-arg CTRLZ_VERSION="$(node scripts/ctrlz-version.mjs)" --secret id=heroui_auth_token,env=HEROUI_AUTH_TOKEN -t ctrlz/web-panel:<release> .
+docker build -f deploy/docker/web.Dockerfile --build-arg APP=admin --build-arg CTRLZ_VERSION="$(node scripts/ctrlz-version.mjs)" --secret id=heroui_auth_token,env=HEROUI_AUTH_TOKEN -t ctrlz/web-admin:<release> .
+sh scripts/release-images.sh ./ctrlz-release <release> images
+```
+
+## The notices file \{#notices\}
+
+`THIRD_PARTY_NOTICES` is one text file, and it goes into the panel file under that name. No command makes it. Write it in the panel folder, keep it with your notes, and change it when a version moves. For each item give the name, the version, the licence and the licence text with its copyright line.
+
+The Go modules in the programs, and Go itself. In the panel folder, and then in the node folder:
+
+```
+go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./cmd/ctrlz ./cmd/ctrlz-host | sort -u
+go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./cmd/ctrlz-node ./cmd/ctrlz-verify | sort -u
+```
+
+The licence file of a module is in the folder that `go list -m -f '{{.Dir}}' <module>` prints.
+
+The packages of the two web apps. This needs pnpm (`npm install -g pnpm@12.18.0`). With `--ignore-scripts` no token is needed:
+
+```
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm licenses list -r --prod
+```
+
+What these two lists do not show:
+
+| Item | Where its notice is |
+|---|---|
+| Country flags (`country-flag-icons`, MIT) | `packages/icons/flags/LICENSE` |
+| Persian word list of the password check (CC BY-SA 4.0) | `internal/auth/pwstrength/persian/NOTICE.md`, with the same text |
+| Sources of the service base | `catalog-data/NOTICES.md`, beside the base folder |
+| The service logo of Apache OpenOffice (Apache-2.0) | The text of the Apache License 2.0 |
+| The service logos of Broadcom and Webex, under the brand's own terms | `packages/icons/logos/manifest.json` gives the address of the terms |
+| World map: `world-atlas` and `topojson-client` (ISC) | Their `LICENSE` files in `node_modules` |
+| QR reader of the tests: `jsqr` (Apache-2.0) | Its `LICENSE` file in `node_modules` |
+| Filter lists and address data, once they are in the release | `internal/catalog/source/sources.yaml`: `licence` and `notice` of each source |
+| Programs of others in the release: Docker, chrony, nftables, PostgreSQL, Valkey, Caddy, ClickHouse, BusyBox, Node.js (in `web-panel` and `web-admin`), Unbound, Xray and the other Ubuntu packages | The licence of each project at the version you ship |
+| The system packages inside the images: the Node.js base image of the web apps, PostgreSQL, Valkey, Caddy and ClickHouse | List them in each image with its package tool (`dpkg-query -W` on Debian and Ubuntu, `apk info` on Alpine) |
+| The CA certificate bundle (`ca-certificates`, in the panel image) | `/usr/share/doc/ca-certificates/copyright` in the Go image that builds the panel image |
+| The Dana font, in both web apps (bought from fontiran.com) | The copyright line the font file carries, quoted in `docs/licences/dana.md` |
+
+The records in `docs/licences` say what each bundled part asks for.
+
+## The panel file \{#panel\}
+
+Write `release.json`:
+
+```
+{
+  "release": "<release>",
+  "min_from": "",
+  "secrets": [],
+  "key_domains": [],
+  "bootstrap": false,
+  "min_free_gib": 10
+}
+```
+
+Leave `min_from` empty for the first release only. After that, write the oldest release you tested this upgrade from, normally the previous one (for example `"min_from": "26.12.0"`). `ctrlz upgrade` then refuses an older panel and asks for the release in between. With an empty value it checks nothing, and the panel and the nodes can end up further apart than one release.
+
+Then build the panel folder from all the parts above:
+
+```
+./ctrlz-release build panel --info release.json --sources tools/release/sources.yaml --repo . --units deploy/host/units --host-tool release-set/ctrlz-host --images images --debs debs --bundles bundles --notices THIRD_PARTY_NOTICES --root root.json --out panel --highest <panel version of the last build> --min-version <panel version in use>
+```
+
+`--min-version` is the panel version in use on the server, so that `ctrlz upgrade` keeps the way back. Without it the upgrade asks you to go on with no rollback, and a failed health check leaves the panel on the new release. `--highest` is the panel version of the last release you built: the new number is then above it even if the clock is behind. Leave both out for the first release only. Write down the version the command prints.
+
+Carry `panel.manifest.unsigned.json` to the offline machine, sign it with two root keys, put the result into `panel/manifest.json`, and pack it:
+
+```
+./ctrlz-release pack --dir panel --root root.json --out panel-<release>.ctrlz
+```
+
+Copy `panel-<release>.ctrlz`, `root.json` and the server files of `release-set` to the server, and go on with [Install the panel server](/docs/tech/install#check).
+
+## The set of system packages \{#os-debs\}
+
+A file of the kind `os_debs` updates the Ubuntu packages of the panel server and of the nodes. A server needs no internet to take it. It is not part of the panel file. Make one when you want to bring the security fixes of Ubuntu to your servers: run the gather step of [The packages](#packages) again on that day.
+
+The folder of the set holds `apply-debs.sh` of the node source, `packages.txt` and the packages in `debs`. It holds nothing else: do not copy `held.txt`, because a server refuses a set with another file. `os-debs-set` and `os_debs` must not exist yet, or an old package stays in the set. In the panel folder, where `<node>` is the node folder:
+
+```
+mkdir -p os-debs-set/debs
+cp <node>/packaging/install/apply-debs.sh os-debs-set/
+cp gather/os-debs/packages.txt os-debs-set/
+cp gather/os-debs/*.deb os-debs-set/debs/
+./ctrlz-release build dir --kind os_debs --from os-debs-set --out os_debs
+```
+
+There is no `--min-version`: a server refuses a set with a lower number than the one it has, so this file is never a way back.
+
+Carry `os_debs.manifest.unsigned.json` to the offline machine and sign it with two root keys, as [Sign the release](/docs/tech/root-ceremony#sign-release) says. Put the result into `os_debs/manifest.json`, and pack the folder:
+
+```
+./ctrlz-release pack --dir os_debs --root root.json --out os_debs-<version>.ctrlz
+```
+
+Do not put this file into `bundles`: `build panel` refuses a kind that the panel file does not carry. The file ends one year after you built it.
+
+### Use the set \{#os-debs-use\}
+
+On the panel server, see [Update the packages of the operating system](/docs/tech/upgrade#os):
+
+```
+sudo ctrlz os upgrade os_debs-<version>.ctrlz
+```
+
+For the nodes, first give the file to the panel:
+
+```
+sudo ctrlz bundle import os_debs-<version>.ctrlz
+```
+
+Then open the page of a node in the admin app, and its Versions tab. On the card "System packages", press "Ask `<node>` to fetch". When the node has the file, the card shows the command to run on the node:
+
+```
+sudo ctrlz-node upgrade os <version>
+```

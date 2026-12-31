@@ -1,0 +1,43 @@
+# Filters \{#filters\}
+
+A filter is a list of names that Ctrl Z keeps up to date for one kind of site. You switch it on in the **Filters** tab of a Profile, and every name on it is blocked for the Endpoints that use that Profile.
+
+## Native filters \{#native\}
+
+These are the lists of Ctrl Z, grouped by what they are for.
+
+| Group | Examples |
+|---|---|
+| Security | Malware, Phishing |
+| Ads and privacy | Ads and trackers, IoT Telemetry |
+| Adult and risky content | Adult, Gambling, Dating, Drugs, Crypto, AI |
+| Social and distractions | Social, Games, Clickbait |
+| Network and downloads | Torrents, File Hosting, URL Shorteners, Dynamic DNS, VPN and DNS services |
+
+Press the information icon of a filter to read what it blocks.
+
+## Modes \{#modes\}
+
+Many filters have a mode, which sets how wide they are.
+
+| Mode | Meaning |
+|---|---|
+| Relaxed | The least blocking. A site is rarely closed by mistake. |
+| Balanced | Good coverage with few mistakes. It fits most Profiles. |
+| Strict | The most coverage. Sometimes a harmless site or an app is blocked too. |
+
+Choose Balanced first. Go to Strict only for a Profile where an occasional mistake does not matter, such as a child's.
+
+The **New Domains** filter blocks domains registered in the last week or the last month. It does not cover `.ir` and `.ایران` names.
+
+## Preview a mode \{#preview\}
+
+Before you change a mode, press **Preview**. It looks at the queries of your own log in the last days and tells you how many domains and queries would change, and which of them a rule of yours already decides. It needs Endpoints at the Full level, and it can take a few minutes. A result is kept for one hour.
+
+## 3rd party lists \{#third-party\}
+
+The **3rd Party** tab has well-known lists, such as Hagezi, OISD, StevenBlack, 1Hosts and the list of AdGuard DNS, each with a short note on how wide it is. A wider list covers more and also blocks harmless sites more often. A list that is no longer updated is marked **Deprecated**. You can switch it off, but not on again.
+
+Do not switch on many wide lists together. The panel warns you when many filters are on, because the lists overlap and the mistakes add up.
+
+If a site you need is blocked, see [A site is blocked](/docs/guide/a-site-is-blocked).
