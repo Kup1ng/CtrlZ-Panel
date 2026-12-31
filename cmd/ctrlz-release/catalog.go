@@ -74,7 +74,8 @@ func catalogFetch(ctx context.Context, args []string, out io.Writer, now time.Ti
 	baseDir := fs0.String("base", "", "")
 	prev := fs0.String("previous-base", "", "")
 	allow := fs0.Bool("allow-failed", false, "")
-	const usage = "usage: catalog fetch --class filters|services|geoip --out NEWDIR [--base DIR (services only, required there) --previous-base DIR --allow-failed]"
+	baseOnly := fs0.Bool("base-only", false, "")
+	const usage = "usage: catalog fetch --class filters|services|geoip --out NEWDIR [--base DIR (services only, required there) --previous-base DIR --allow-failed --base-only (services only, asks no source)]"
 	if err := fs0.Parse(args); err != nil || *dst == "" || fs0.NArg() != 0 {
 		return errors.New(usage)
 	}
@@ -86,13 +87,15 @@ func catalogFetch(ctx context.Context, args []string, out io.Writer, now time.Ti
 	if err != nil {
 		return err
 	}
-	get, err := d.getter(reg)
-	if err != nil {
-		return fmt.Errorf("the fetch client: %w", err)
-	}
 	f := offline.Fetch{
-		Check:  offline.Check{Class: c, Registry: reg, Now: func() time.Time { return now }, AllowFailed: *allow},
-		Getter: get, Out: *dst,
+		Check: offline.Check{Class: c, Registry: reg, Now: func() time.Time { return now }, AllowFailed: *allow, BaseOnly: *baseOnly},
+		Out:   *dst,
+	}
+	// With --base-only no client is made: nothing is asked, and the client trusts a file that only a Linux build machine has (13.1 item 1).
+	if !*baseOnly {
+		if f.Getter, err = d.getter(reg); err != nil {
+			return fmt.Errorf("the fetch client: %w", err)
+		}
 	}
 	if *baseDir != "" {
 		f.Base = os.DirFS(*baseDir)
@@ -114,7 +117,8 @@ func catalogCheck(args []string, out io.Writer, now time.Time, d deps) error {
 	dir := fs0.String("dir", "", "")
 	prev := fs0.String("previous-base", "", "")
 	allow := fs0.Bool("allow-failed", false, "")
-	const usage = "usage: catalog check --class filters|services|geoip --dir DIR [--previous-base DIR --allow-failed]"
+	baseOnly := fs0.Bool("base-only", false, "")
+	const usage = "usage: catalog check --class filters|services|geoip --dir DIR [--previous-base DIR --allow-failed --base-only (services only)]"
 	if err := fs0.Parse(args); err != nil || *dir == "" || fs0.NArg() != 0 {
 		return errors.New(usage)
 	}
@@ -122,7 +126,8 @@ func catalogCheck(args []string, out io.Writer, now time.Time, d deps) error {
 	if !ok {
 		return errors.New(usage)
 	}
-	rep, err := checkDir(d, c, *dir, *prev, *allow, now)
+	chk := offline.Check{Class: c, Now: func() time.Time { return now }, AllowFailed: *allow, BaseOnly: *baseOnly}
+	rep, err := checkDir(d, chk, *dir, *prev)
 	if err != nil {
 		return err
 	}
@@ -131,13 +136,12 @@ func catalogCheck(args []string, out io.Writer, now time.Time, d deps) error {
 }
 
 // checkDir is the check that `catalog check` runs and that `build dir` runs on its input for these three kinds, so a directory that was
-// not made by `catalog fetch`, or was changed after it, is never signed.
-func checkDir(d deps, c source.Class, dir, prev string, allowFailed bool, now time.Time) (offline.Report, error) {
-	reg, err := d.registry()
-	if err != nil {
+// not made by `catalog fetch`, or was changed after it, is never signed. chk is the caller's without the registry, which is taken here.
+func checkDir(d deps, chk offline.Check, dir, prev string) (offline.Report, error) {
+	var err error
+	if chk.Registry, err = d.registry(); err != nil {
 		return offline.Report{}, err
 	}
-	chk := offline.Check{Class: c, Registry: reg, Now: func() time.Time { return now }, AllowFailed: allowFailed}
 	if prev != "" {
 		chk.Previous = os.DirFS(prev)
 	}

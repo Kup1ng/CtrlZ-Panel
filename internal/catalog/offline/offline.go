@@ -9,6 +9,9 @@
 //     name. A bundle is signed once and read for years, so a byte that changed between the fetch and the signature, or a stray file that
 //     rides in under the signature, is found here and not on a panel.
 //
+// A `services` bundle may also hold the base alone (Check.BaseOnly, D100): no source is asked, sources.json lists none, and the judged
+// base is all there is to sign.
+//
 // It never signs, never packs and starts no process: `build dir` and `pack` of internal/release do that, and the signature is
 // `ctrlz root sign-manifest` with `catalog_offline`. It opens no connection either: every byte comes through the fetch.Getter it is given
 // (K4), which is a fake in every test.
@@ -76,6 +79,18 @@ type Check struct {
 	// the importer leaves that source's accepted revision alone, so such a bundle is safe; it is refused by default because it is almost
 	// never what the person who ran the fetch wanted to sign.
 	AllowFailed bool
+	// BaseOnly is a services bundle of the base alone (the first catalogue, D100). The person asks for it and it is never guessed from an
+	// empty list, because an empty list is otherwise the sign of a fetch that asked nobody. With it the directory must list no source and must
+	// hold a base that passes; without it a directory with no source is refused.
+	BaseOnly bool
+}
+
+// baseOnlyFits refuses BaseOnly for a class that has no base, where it would mean a bundle of nothing.
+func (c Check) baseOnlyFits() error {
+	if c.BaseOnly && c.Class != source.ClassServices {
+		return errors.New("offline: a bundle of the base alone is of the class services")
+	}
+	return nil
 }
 
 // SourceLine is one source of the directory, for the report. It carries closed values only: an id, a result and counts.
@@ -111,6 +126,9 @@ func Directory(fsys fs.FS, c Check) (Report, error) {
 	if c.Registry == nil || c.Now == nil || !validClass(c.Class) {
 		return Report{}, errors.New("offline: a registry, a clock and one of the three classes are required")
 	}
+	if err := c.baseOnlyFits(); err != nil {
+		return Report{}, err
+	}
 	mf, err := fetcher.ReadManifest(fsys, c.Registry, c.Class)
 	if err != nil {
 		return Report{}, fmt.Errorf("offline: %w", err)
@@ -139,7 +157,10 @@ func Directory(fsys fs.FS, c Check) (Report, error) {
 			}
 		}
 	}
-	if len(rep.Sources) == 0 {
+	switch {
+	case c.BaseOnly && len(rep.Sources) > 0:
+		return rep, fmt.Errorf("offline: the directory lists %d source(s), and a bundle of the base alone lists none", len(rep.Sources))
+	case !c.BaseOnly && len(rep.Sources) == 0:
 		return rep, errNoSource()
 	}
 	if failed := rep.Failed(); len(failed) > 0 && !c.AllowFailed {
@@ -279,6 +300,7 @@ func judgeBase(fsys fs.FS, c Check) (base.Files, *base.Base, error) {
 // half-made bundle never sits where `build dir` would pick it up.
 type Fetch struct {
 	Check
+	// Getter is what the sources are asked through. With BaseOnly none is asked, so none is needed and none is used.
 	Getter fetch.Getter
 	// Out is the new directory. It is made here, with a mode only its owner can use.
 	Out string
@@ -291,8 +313,11 @@ type Fetch struct {
 
 // Run does it.
 func (f Fetch) Run(ctx context.Context) (Report, error) {
-	if f.Getter == nil || f.Out == "" || f.Registry == nil || f.Now == nil || !validClass(f.Class) {
+	if (f.Getter == nil && !f.BaseOnly) || f.Out == "" || f.Registry == nil || f.Now == nil || !validClass(f.Class) {
 		return Report{}, errors.New("offline: a getter, a directory, a registry, a clock and one of the three classes are required")
+	}
+	if err := f.baseOnlyFits(); err != nil {
+		return Report{}, err
 	}
 	if (f.Class == source.ClassServices) != (f.Base != nil) {
 		return Report{}, errors.New("offline: the base directory belongs to the services bundle and to it alone")
@@ -317,32 +342,47 @@ func (f Fetch) Run(ctx context.Context) (Report, error) {
 }
 
 func (f Fetch) run(ctx context.Context, baseFiles base.Files) (Report, error) {
-	// An empty state: the build machine has no earlier run to condition on, so every announced source is asked for in full, with no
-	// validator and no age skip. The bundle is meant to carry whole content.
-	ft, err := fetcher.New(fetcher.Config{Registry: f.Registry, State: noState{}, Now: f.Now, Log: f.Log})
-	if err != nil {
-		return Report{}, err
-	}
-	if err := ft.Func(f.Class)(ctx, f.Getter, f.Out); err != nil {
-		if errors.Is(err, updates.ErrNoSource) {
-			return Report{}, errNoSource()
+	if !f.BaseOnly {
+		if err := f.ask(ctx); err != nil {
+			return Report{}, err
 		}
-		if code, ok := fetch.CodeOf(err); ok {
-			return Report{}, fmt.Errorf("offline: the fetch ended with %s", code)
-		}
-		return Report{}, fmt.Errorf("offline: the fetch ended: %w", err)
 	}
 	root, err := os.OpenRoot(f.Out)
 	if err != nil {
 		return Report{}, fmt.Errorf("offline: the output directory: %w", err)
 	}
 	defer root.Close()
+	if f.BaseOnly {
+		if err := fetcher.WriteEmpty(root, f.Class); err != nil {
+			return Report{}, fmt.Errorf("offline: %w", err)
+		}
+	}
 	if f.Base != nil {
 		if err := writeBase(root, baseFiles); err != nil {
 			return Report{}, err
 		}
 	}
 	return Directory(root.FS(), f.Check)
+}
+
+// ask runs the class's fetch function, which writes sources.json and the files of each source into Out.
+func (f Fetch) ask(ctx context.Context) error {
+	// An empty state: the build machine has no earlier run to condition on, so every announced source is asked for in full, with no
+	// validator and no age skip. The bundle is meant to carry whole content.
+	ft, err := fetcher.New(fetcher.Config{Registry: f.Registry, State: noState{}, Now: f.Now, Log: f.Log})
+	if err != nil {
+		return err
+	}
+	if err := ft.Func(f.Class)(ctx, f.Getter, f.Out); err != nil {
+		if errors.Is(err, updates.ErrNoSource) {
+			return errNoSource()
+		}
+		if code, ok := fetch.CodeOf(err); ok {
+			return fmt.Errorf("offline: the fetch ended with %s", code)
+		}
+		return fmt.Errorf("offline: the fetch ended: %w", err)
+	}
+	return nil
 }
 
 // errNoSource is the refusal of a bundle with no source in it, said by the run that asked none and by the check of a directory that

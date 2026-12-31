@@ -276,6 +276,12 @@ func (f *Fetcher) run(ctx context.Context, g fetch.Getter, class source.Class, d
 	return writeManifest(root, &m)
 }
 
+// WriteEmpty writes the sources.json of a directory that lists no source: the services bundle of the base alone (p6-catalog 13.1 item 4),
+// for which no source is asked. It is here because the form of the file is the fetcher's: ReadManifest reads it, and no other code writes it.
+func WriteEmpty(root *os.Root, class source.Class) error {
+	return writeManifest(root, &Manifest{Version: manifestVersion, Class: class, Sources: []Entry{}})
+}
+
 func writeManifest(root *os.Root, m *Manifest) error {
 	b, err := json.Marshal(m)
 	if err != nil {

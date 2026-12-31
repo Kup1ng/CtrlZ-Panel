@@ -8,6 +8,7 @@
 //	ctrlz-release check      --sources FILE                       report inputs whose upstream has a newer release
 //	ctrlz-release catalog fetch --class C --out NEWDIR [--base DIR]   the fetch functions of the worker, run here (p6-catalog 13)
 //	ctrlz-release catalog check --class C --dir DIR                the check that `build dir` runs on a filters, services or geoip directory
+//	     (fetch, check and `build dir` take --base-only for a services bundle of the base alone, for which no source is asked)
 //	ctrlz-release catalog r1 [--pins F] [--mode M] [--base DIR --eval DIR]   the real data run of p6-catalog 17.7, in GitHub Actions only
 //	ctrlz-release catalog r1-pin --log FILE [--pins F] [--accept ID=H] --out NEW   the run's pins file from the hashes a run printed
 //	ctrlz-release build dir  --kind K --from DIR --out DIR ...    a bundle directory and its unsigned manifest
@@ -34,6 +35,7 @@ import (
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/offline"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/release"
 )
 
@@ -206,8 +208,9 @@ func buildDir(args []string, out io.Writer, now time.Time, d deps) error {
 	minv := fs.Uint64("min-version", 0, "")
 	prev := fs.String("previous-base", "", "")
 	allow := fs.Bool("allow-failed", false, "")
+	baseOnly := fs.Bool("base-only", false, "")
 	if err := fs.Parse(args); err != nil || *from == "" || *dst == "" || fs.NArg() != 0 {
-		return fmt.Errorf("usage: build dir --kind K --from DIR --out DIR [--tag S --highest N --min-version N --previous-base DIR --allow-failed]")
+		return fmt.Errorf("usage: build dir --kind K --from DIR --out DIR [--tag S --highest N --min-version N --previous-base DIR --allow-failed --base-only (kind services only)]")
 	}
 	k, ok := kindNames()[*kind]
 	if !ok {
@@ -218,10 +221,17 @@ func buildDir(args []string, out io.Writer, now time.Time, d deps) error {
 	if k == signv1.Kind_KIND_DNSROOT || k == signv1.Kind_KIND_PANEL {
 		return fmt.Errorf("a %s bundle is built by build %s, which checks it", *kind, *kind)
 	}
+	// --base-only is a claim about what is signed, so it is never dropped in silence for a kind that has no base. (filters and geoip are
+	// refused by the check itself.)
+	class, isData := classOf(*kind)
+	if *baseOnly && !isData {
+		return fmt.Errorf("--base-only is for the kind services alone")
+	}
+	chk := offline.Check{Class: class, Now: func() time.Time { return now }, AllowFailed: *allow, BaseOnly: *baseOnly}
 	// The data classes of the catalogue are judged by the importer's own reader, hash by hash, before a manifest is made: a directory that
 	// `catalog fetch` did not write, or that was changed after it, is not signed. (The other kinds have a builder or a package check of their own.)
-	if class, ok := classOf(*kind); ok {
-		if _, err := checkDir(d, class, *from, *prev, *allow, now); err != nil {
+	if isData {
+		if _, err := checkDir(d, chk, *from, *prev); err != nil {
 			return err
 		}
 	}
@@ -241,10 +251,10 @@ func buildDir(args []string, out io.Writer, now time.Time, d deps) error {
 	if err != nil {
 		return err
 	}
-	if class, ok := classOf(*kind); ok {
+	if isData {
 		// The check above read --from, and BuildDir read it again to copy and hash it: bytes changed in between would be signed unseen. The
 		// check is therefore run once more on the directory BuildDir wrote, which is exactly what the manifest hashes (CB1-r1-8).
-		if _, err := checkDir(d, class, *dst, *prev, *allow, now); err != nil {
+		if _, err := checkDir(d, chk, *dst, *prev); err != nil {
 			_ = os.RemoveAll(*dst)
 			_ = os.Remove(release.UnsignedPath(*dst))
 			return err

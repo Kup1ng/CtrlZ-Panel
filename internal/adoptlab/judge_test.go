@@ -61,6 +61,8 @@ func wantCases(group string) ([]want, bool) {
 				"tool_at_place": "yes"}},
 			{name: "second-start", outcome: kept, facts: map[string]string{"start_exit": "0", "adopt_json_same": "yes"}},
 			{name: "path-unit", outcome: kept, facts: map[string]string{"reloaded": "yes"}},
+			// The update hold of D109 stands after a conversion, and a bundle typed by hand is refused on it.
+			{name: "held-inbox", outcome: kept, facts: map[string]string{"inbox": "0:65532 750", "import_exit": "1", "refused": "yes", "inbox_same": "yes"}},
 			{name: "cleanup", outcome: kept, facts: map[string]string{"cleanup_exit": "0", "pre_left": "0"}},
 		}, true
 	case "faults-a":

@@ -24,6 +24,7 @@ type nodeJSON struct {
 	RunningVersion *uint64 `json:"running_version"`
 	NodeVersion    string  `json:"node_version"`
 	TargetVersion  *int64  `json:"target_version"`
+	CatalogVersion *uint64 `json:"catalog_version"`
 	TargetSetAt    *string `json:"target_set_at"`
 	NodeUpgrade    *struct {
 		Target uint64 `json:"target"`
@@ -71,10 +72,11 @@ func TestNodesPrintsOneObjectPerNodeWithWhatItReported(t *testing.T) {
 	if code := r.run("nodes"); code != 0 || strings.TrimSpace(r.out.String()) != "[]" {
 		t.Fatalf("no node: exit %d, %q", code, r.out.String())
 	}
-	a := r.addNode(1, "active", `{"node_version":"v7","isolated":true,"bundles":[{"kind":"geoip","version":3,"state":"ready","code":"","installed_version":3},`+
+	a := r.addNode(1, "active", `{"node_version":"v7","catalog_version":1798675200,"isolated":true,"bundles":[{"kind":"geoip","version":3,"state":"ready","code":"","installed_version":3},`+
 		`{"kind":"node","version":8,"state":"ready","code":"","installed_version":7}],`+
 		`"node_upgrade":{"target":8,"state":"rolled_back","error":"dns_down"}}`)
-	r.addNode(2, "active", `{}`)
+	// A node that holds no catalogue says 0.
+	r.addNode(2, "active", `{"catalog_version":0}`)
 	// One path of two is up; node 1 says nothing of any path.
 	r.addNode(3, "active", `{"upstreams":[{"id":"aa","healthy":false,"latency_ms":0},{"id":"bb","healthy":true,"latency_ms":3}]}`)
 	r.env.Exec(r.t, `UPDATE ctrlz.nodes SET target_version = 8, target_set_at = now(), last_heartbeat_at = now() - interval '12 seconds',
@@ -96,6 +98,11 @@ func TestNodesPrintsOneObjectPerNodeWithWhatItReported(t *testing.T) {
 		if got := rows[i].Resolves; got == nil || *got != want {
 			t.Errorf("node %d resolves: %v, want %v", i+1, got, want)
 		}
+	}
+	// The catalogue a node serves, as it said it. Mutations: the field dropped from the listing, or a node without a catalogue (0, or no
+	// word at all) printed as version 0.
+	if rows[0].CatalogVersion == nil || *rows[0].CatalogVersion != 1798675200 || rows[1].CatalogVersion != nil || rows[2].CatalogVersion != nil {
+		t.Errorf("catalog_version: %v %v %v", rows[0].CatalogVersion, rows[1].CatalogVersion, rows[2].CatalogVersion)
 	}
 	n := rows[0]
 	if n.RunningVersion == nil || *n.RunningVersion != 7 || n.NodeVersion != "v7" || n.TargetVersion == nil || *n.TargetVersion != 8 || n.TargetSetAt == nil {

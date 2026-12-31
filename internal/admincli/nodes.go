@@ -37,6 +37,9 @@ type nodeState struct {
 	RunningVersion *uint64 `json:"running_version"`
 	NodeVersion    string  `json:"node_version"`
 	TargetVersion  *int64  `json:"target_version"`
+	// CatalogVersion is the catalogue the node says it serves (Heartbeat.catalog_version), null for a node that holds none: after a
+	// catalogue is released this is how an operator sees which node took it. A node that refused it keeps the reason in its own journal.
+	CatalogVersion *uint64 `json:"catalog_version"`
 	// TargetSetAt is when the target was set or cleared: the two time rules of a raise count from it.
 	TargetSetAt *time.Time `json:"target_set_at"`
 	// NodeUpgrade is the report of the node's upgrade unit, null for a node that sends none.
@@ -67,9 +70,10 @@ type nodeUpgradeState struct {
 // infoOf is the part of nodes.version_info that `nodes` reads. The hub writes it (internal/hub/hubtel versionInfo); a key that is missing, or of
 // another type, reads as "not reported" and never as an error, because a node of an earlier build sends fewer keys.
 type infoOf struct {
-	NodeVersion string `json:"node_version"`
-	Isolated    bool   `json:"isolated"`
-	Upstreams   []struct {
+	NodeVersion    string `json:"node_version"`
+	CatalogVersion uint64 `json:"catalog_version"`
+	Isolated       bool   `json:"isolated"`
+	Upstreams      []struct {
 		Healthy bool `json:"healthy"`
 	} `json:"upstreams"`
 	Bundles []struct {
@@ -91,6 +95,11 @@ func nodeStateOf(r store.NodeUpgradeRow, now time.Time) nodeState {
 		TargetVersion: r.TargetVersion, TargetSetAt: r.TargetSetAt, NodeUpgrade: info.NodeUpgrade,
 		Isolated: info.Isolated, AppliedSeq: r.AppliedSeq, Head: r.Head, OpenQuarantine: r.OpenQuarantine,
 		DNSWithdrawn: r.DNSWithdrawn, DNSHold: r.DNSHold,
+	}
+	// 0 is what a node without a catalogue sends, never a version.
+	if info.CatalogVersion > 0 {
+		v := info.CatalogVersion
+		s.CatalogVersion = &v
 	}
 	for _, u := range info.Upstreams {
 		s.Resolves = s.Resolves || u.Healthy

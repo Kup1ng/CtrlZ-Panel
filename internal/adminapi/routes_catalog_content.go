@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"sort"
 	"strings"
@@ -840,7 +841,7 @@ func (s *Server) ListCatalogListRows(ctx context.Context, req gen.ListCatalogLis
 }
 
 // EditCatalogList is POST /catalog/lists/{list}. Every row is judged before any override is written, so a refused row writes nothing; the
-// transaction makes the rest of the request all or nothing.
+// transaction makes the rest of the request all or nothing. An add to the never-proxied list also asks for a build (queueListBuild).
 func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListRequestObject) (gen.EditCatalogListResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()
@@ -854,7 +855,7 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 		return nil, err
 	}
 	var out gen.CatalogOverrideList
-	err = s.catalogWrite(ctx, func(g catalogTx) error {
+	err = s.catalogWriteAuditLast(ctx, func(g catalogTx) error {
 		sz, err := g.CatalogSizes()
 		if err != nil {
 			return err
@@ -985,6 +986,7 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 		if have+fresh-freed > limit {
 			return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "limit"})
 		}
+		added := false // an add changed an override, so the version in force may not hold what was asked
 		for _, a := range adds {
 			var val any
 			if kind == check.ListNoRedirect {
@@ -993,23 +995,67 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 				}{a.scope}
 			}
 			note := a.note
-			if err := s.editListRow(g, p.AdminID, string(req.List), target, a.pattern, audit.CatalogOpAdd, val, a.scope, &note); err != nil {
+			changed, err := s.editListRow(g, p.AdminID, string(req.List), target, a.pattern, audit.CatalogOpAdd, val, a.scope, &note)
+			if err != nil {
 				return err
 			}
+			added = added || changed
 		}
 		for _, r := range removes {
 			note := r.note
-			if err := s.editListRow(g, p.AdminID, string(req.List), target, r.pattern, audit.CatalogOpRemove, nil, "", &note); err != nil {
+			if _, err := s.editListRow(g, p.AdminID, string(req.List), target, r.pattern, audit.CatalogOpRemove, nil, "", &note); err != nil {
 				return err
 			}
 		}
-		out.Items, err = overrideRows(g)
-		return err
+		if out.Items, err = overrideRows(g); err != nil {
+			return err
+		}
+		// Last, so that as little time as possible passes between the look at the open build and the commit.
+		if kind == check.ListNoRedirect && added {
+			return s.queueListBuild(g, p.AdminID)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.EditCatalogList200JSONResponse(out), nil
+}
+
+// queueListBuild asks the worker for a build, as `:rebuild` does and with its audit row, after an edit that puts a name back on the never-proxied
+// list (an add, or the delete of a removal): until a build holds the name, the nodes may still proxy it, and the worker's own look at changed
+// inputs is hourly. It is not the admin's ask to refuse, so an open build never fails the edit:
+//
+//   - a queued one reads the overrides when it runs, so it is enough;
+//   - a running one may have read them before this edit, so one more is queued behind it, under a digest of its own (the unique index counts the
+//     running row). Edits during the same run fold into that one, so at most one build waits.
+//
+// A worker that takes the queued row between this look and the commit can miss the edit; the hourly build then brings it, as it did before.
+func (s *Server) queueListBuild(g catalogTx, admin uuid.UUID) error {
+	params := struct{}{} // what `:rebuild` with no accept_imports stores
+	identity := any(params)
+	open, found, err := g.CatalogRequestOpenOf([]string{string(audit.CatalogRebuild)}, "")
+	if err != nil {
+		return err
+	}
+	if found {
+		r, ok, err := g.CatalogRequestGet(open) // the oldest open one: the running one when there are two
+		if err != nil {
+			return err
+		}
+		if ok && r.State == "queued" {
+			return nil
+		}
+		identity = struct {
+			After uuid.UUID `json:"after"`
+		}{open}
+	}
+	_, err = s.queueRequestAs(g, admin, audit.CatalogRebuild, params, identity, uuid.Nil)
+	var refused *httpx.Error
+	if errors.As(err, &refused) && refused.Code == httpx.CodeRequestRunning {
+		return nil // the one behind the running build is already there
+	}
+	return err
 }
 
 // editListRow brings one row of a catalogue list to the state an edit asks for: scope is the scope the caller means (empty for a remove, and for the
@@ -1018,23 +1064,25 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 // origin `admin` there may exist only because an add override made it, and reading it as held after that override is gone lost the row at the next
 // build after a remove and a re-add, with a 200 (A1C-r2-3). The origin is only the first source, though, so no origin proves that the add override is
 // the row's only source (A1C-r3-1): a remove is written whenever the table holds the row, and an add is skipped only for a row the base alone gives. A request
-// that adds a row and then removes it sees its own first write, as the read is of the override table and not of a snapshot.
-func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target audit.CatalogOverrideTarget, key string, op audit.CatalogOverrideOp, value any, scope string, note *string) error {
+// that adds a row and then removes it sees its own first write, as the read is of the override table and not of a snapshot. changed says an
+// override was dropped or written.
+func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target audit.CatalogOverrideTarget, key string, op audit.CatalogOverrideOp, value any, scope string, note *string) (changed bool, err error) {
 	old, found, err := g.CatalogOverrideGet(string(target), key)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if found {
 		if old.Op == string(op) && (op == audit.CatalogOpRemove || overrideScope(list, old.Value) == scope) {
-			return nil // the override that is asked for is already pending
+			return false, nil // the override that is asked for is already pending
 		}
 		if err := s.dropOverride(g, admin, old); err != nil {
-			return err
+			return false, err
 		}
+		changed = true
 	}
 	rowScope, origin, held, err := g.CatalogListRow(list, key)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if op == audit.CatalogOpAdd {
 		// Nothing needs writing only when the base alone is known to give the row at the scope asked. The table's origin is the first of base, admin
@@ -1042,21 +1090,21 @@ func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target a
 		// admin add widened: an add of domain over it must be written (A1C-r3-5). A list with no scope has nothing to widen, and a table row of
 		// scope `host` is host in every source, so the base's own row is host.
 		if held && origin == "base" && (scope == "" || (scope == "host" && rowScope == "host")) {
-			return nil
+			return changed, nil
 		}
 	} else if !held {
 		// A remove is written for every row the table holds, whatever its origin: the origin is the first of base, admin and import, so a row of
 		// origin `admin` may be given by the import or an Iranian service too, and the next build would bring it back after the add override is
 		// gone (A1C-r3-1, r3-4). A remove override of a row nothing else gives changes no build, and the next add drops it.
-		return nil
+		return changed, nil
 	}
 	var raw []byte
 	if value != nil {
 		if raw, err = json.Marshal(value); err != nil {
-			return httpx.Internal()
+			return false, httpx.Internal()
 		}
 	}
-	return s.insertOverride(g, admin, target, key, op, raw, note)
+	return true, s.insertOverride(g, admin, target, key, op, raw, note)
 }
 
 // overrideScope is the scope an add override of a list holds: the never-proxied list has one, and the build reads a missing scope as domain.
@@ -1104,7 +1152,7 @@ func (s *Server) DeleteCatalogOverride(ctx context.Context, req gen.DeleteCatalo
 	if err != nil {
 		return nil, err
 	}
-	err = s.catalogWrite(ctx, func(g catalogTx) error {
+	err = s.catalogWriteAuditLast(ctx, func(g catalogTx) error {
 		o, ok, err := g.CatalogOverrideByID(req.Id)
 		if err != nil || !ok {
 			return orNotFound(err, ok)
@@ -1135,7 +1183,13 @@ func (s *Server) DeleteCatalogOverride(ctx context.Context, req gen.DeleteCatalo
 		}
 		// A delete can restore a state an edit would have refused (a domain another service took, a service that is no longer Iranian with an Iranian
 		// domain, a list over its limit). The state is judged as it is after the delete, and a refusal rolls the whole transaction back.
-		return s.judgeAfterDelete(g, o)
+		if err := s.judgeAfterDelete(g, o); err != nil {
+			return err
+		}
+		if o.Target == "no_redirect" && o.Op == "remove" {
+			return s.queueListBuild(g, p.AdminID)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

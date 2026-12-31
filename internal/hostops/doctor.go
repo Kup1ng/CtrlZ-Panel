@@ -147,9 +147,16 @@ func printable(s string) string {
 	return b.String()
 }
 
-// owned judges one path against an owner and a mode. A link is never followed: a path that is one is a finding.
+// owned judges one path against an owner and a mode, with the owner reader of this run (ownedAs).
 func (d *doctor) owned(path string, wantUID, wantGID int, anyGID bool, wantMode os.FileMode, dir bool) (string, bool) {
-	fi, err := os.Lstat(path)
+	return ownedAs(os.Lstat, d.env.Owner, path, wantUID, wantGID, anyGID, wantMode, dir)
+}
+
+// ownedAs judges one path against an owner and a mode. A link is never followed: a path that is one is a finding. It is a function of its
+// own because `bundle import` holds the inbox to the very rule doctor's row does (bundleimport.go), and two copies of a rule drift.
+func ownedAs(lstat func(string) (os.FileInfo, error), owner func(string, os.FileInfo) (int, int, bool),
+	path string, wantUID, wantGID int, anyGID bool, wantMode os.FileMode, dir bool) (string, bool) {
+	fi, err := lstat(path)
 	if err != nil {
 		return path + ": not found", false
 	}
@@ -159,7 +166,7 @@ func (d *doctor) owned(path string, wantUID, wantGID int, anyGID bool, wantMode 
 	if dir != fi.IsDir() {
 		return path + ": is not the kind of file expected", false
 	}
-	uid, gid, ok := d.env.Owner(path, fi)
+	uid, gid, ok := owner(path, fi)
 	if !ok {
 		return path + ": the owner cannot be read here", false
 	}

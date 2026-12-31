@@ -191,6 +191,7 @@ func TestJudgeSeesEveryBreak(t *testing.T) {
 		{"a cleanup that left no mark", "clean", change("cleanup/adopt.json", `"removed_at":"2026-12-24T00:00:00Z"`, `"removed_at":""`), "no removed_at"},
 		{"a second start that replaced a container", "clean", change("second-start/after.txt", "new00", "new90"), "the container of admin"},
 		{"a clean run with the tool elsewhere", "clean", change("clean/facts.txt", "tool_at_place=yes", "tool_at_place=no"), "clean: tool_at_place"},
+		{"a held inbox that took a file", "clean", change("held-inbox/facts.txt", "import_exit=1", "import_exit=0"), "held-inbox: import_exit"},
 		{"a secret in a log", "clean", change("clean/facts.txt", "fifo=fifo", "fifo=fifo\nx="+planted), "holds a secret value"},
 	} {
 		dir := goodRun(t, c.group)

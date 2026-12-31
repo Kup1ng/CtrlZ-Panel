@@ -943,10 +943,13 @@ type dirSpec struct {
 // serviceUID is the user every Go service runs as.
 const serviceUID = 65532
 
+// inboxMode is the mode of the inbox (3.3): the worker's own and nobody else's. It is named because `bundle import` asks for it too.
+const inboxMode os.FileMode = 0o700
+
 func dirSpecs(p InstallPaths) []dirSpec {
 	return []dirSpec{
 		{filepath.Join(p.Srv, "bundles"), 0o755, serviceUID}, {filepath.Join(p.Srv, "catalog"), 0o755, serviceUID}, {filepath.Join(p.Srv, "geoip"), 0o755, serviceUID},
-		{filepath.Join(p.Srv, "inbox"), 0o700, serviceUID}, {filepath.Join(p.Srv, "hostfw"), 0o750, serviceUID},
+		{filepath.Join(p.Srv, "inbox"), inboxMode, serviceUID}, {filepath.Join(p.Srv, "hostfw"), 0o750, serviceUID},
 		{p.Secrets, 0o700, 0}, {p.HostTool.StateDir, 0o755, 0}, {p.Etc, 0o755, 0},
 	}
 }
@@ -1202,6 +1205,7 @@ func (b BundleStep) Run(ctx context.Context, dir string, only ...string) int {
 // step6 imports each bundle of the release (p6-ops 9.3 step 6).
 func (s *installRun) step6(ctx context.Context) int {
 	env := s.env
+	// The inbox rule of `bundle import` cannot bite here: step 4 has just made the inbox the worker's (makeDirs).
 	return BundleStep{Compose: env.Compose, Import: env.ImportBundle, Now: env.Now, Sleep: env.Sleep, PollEvery: env.PollEvery, Wait: env.WaitBundle, Say: env.say}.
 		Run(ctx, filepath.Join(env.Paths.Opt, "current", "bundles"))
 }

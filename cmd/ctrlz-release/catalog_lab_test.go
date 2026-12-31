@@ -195,7 +195,7 @@ func TestFixtureDirectoryPassesTheOfflineCheck(t *testing.T) {
 	for _, c := range offline.Classes() {
 		t.Run(string(c), func(t *testing.T) {
 			dir, report := runFixture(t, string(c))
-			rep, err := checkDir(d, c, dir, "", false, labNow)
+			rep, err := checkDir(d, offline.Check{Class: c, Now: func() time.Time { return labNow }}, dir, "")
 			if err != nil {
 				t.Fatalf("offline check: %v\nreport:\n%s", err, report)
 			}

@@ -103,8 +103,26 @@ func bundleImpHostAt(t *testing.T, k *installKit, nodeFloor uint64, trustDir, in
 			calls = append(calls, bundleImpChown{filepath.Base(f.Name()), uid, gid})
 			return nil
 		},
+		// The inbox as an install leaves it. A test is not the worker's user and Windows gives every directory 0777, so both are said
+		// here; the tests of the inbox rule below read the real modes.
+		Owner: bundleImpOwner(serviceUID),
+		lstat: func(p string) (os.FileInfo, error) {
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return nil, err
+			}
+			return bundleImpOwnDir{fi}, nil
+		},
 	}, &calls
 }
+
+func bundleImpOwner(uid int) func(string, os.FileInfo) (int, int, bool) {
+	return func(string, os.FileInfo) (int, int, bool) { return uid, serviceUID, true }
+}
+
+type bundleImpOwnDir struct{ os.FileInfo }
+
+func (bundleImpOwnDir) Mode() os.FileMode { return os.ModeDir | 0o700 }
 
 func bundleImpInbox(t *testing.T, cfg BundleImportConfig) []string {
 	t.Helper()
@@ -669,4 +687,107 @@ type composeFunc func(verb string, args ...string) ([]byte, error)
 
 func (f composeFunc) Do(_ context.Context, verb string, args ...string) ([]byte, error) {
 	return f(verb, args...)
+}
+
+// bundleImpInboxAs gives the inbox of cfg a real mode and a said owner, and lets the rule read the directory itself.
+func bundleImpInboxAs(t *testing.T, cfg *BundleImportConfig, uid int, mode os.FileMode) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes and owners are read on Linux")
+	}
+	if err := os.Chmod(cfg.InboxDir, mode); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Owner, cfg.lstat = bundleImpOwner(uid), nil
+}
+
+// The command refuses an inbox the worker cannot empty, before a byte is copied, and takes the one doctor passes. The held inbox of an
+// adopted panel (root:65532 0750, Plan.md D109) is the first row. Mutations: the rule asked after the copy; only the mode or only the
+// owner judged; a rule that lets the group in (the held inbox passes); a rule that also asks for the group, which doctor does not.
+func TestBundleImportRefusesAnInboxTheWorkerCannotEmpty(t *testing.T) {
+	k := newInstallKit(t)
+	created, expires, ver := bundleImpNow()
+	p := bundleImpBuild(t, k, signv1.Kind_KIND_NODE, ver, created, expires, nil)
+	for _, tc := range []struct {
+		name string
+		uid  int
+		mode os.FileMode
+		ok   bool
+		why  string
+	}{
+		{"the held inbox", 0, 0o750, false, "owner 0:65532, want 65532"},
+		{"the worker's, but the group may look", serviceUID, 0o750, false, "mode 0750, want 0700"},
+		{"0700 of another user", 0, 0o700, false, "owner 0:65532, want 65532"},
+		{"open to all", serviceUID, 0o777, false, "mode 0777, want 0700"},
+		{"as an install leaves it", serviceUID, 0o700, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, calls := bundleImpHost(t, k, ver)
+			bundleImpInboxAs(t, &cfg, tc.uid, tc.mode)
+			_, err := cfg.Import(context.Background(), p)
+			got := bundleImpInbox(t, cfg)
+			if tc.ok {
+				if err != nil || len(got) != 1 {
+					t.Fatalf("err %v, inbox %v", err, got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "nothing was copied") || !strings.Contains(err.Error(), tc.why) {
+				t.Fatalf("err %v, want the inbox refusal with %q", err, tc.why)
+			}
+			if len(got) != 0 || len(*calls) != 0 {
+				t.Errorf("a refused import touched the inbox %v or chowned %d", got, len(*calls))
+			}
+		})
+	}
+}
+
+// With no seam the owner is the kernel's: a directory of the test's own user is not the worker's. Mutation: a nil Owner read as "the
+// worker", which would pass every held host.
+func TestBundleImportReadsTheRealOwnerOfTheInbox(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == serviceUID {
+		t.Skip("needs a user that is not the worker's, on a system with owners")
+	}
+	k := newInstallKit(t)
+	created, expires, ver := bundleImpNow()
+	cfg, _ := bundleImpHost(t, k, ver)
+	bundleImpInboxAs(t, &cfg, 0, 0o700)
+	cfg.Owner = nil
+	_, err := cfg.Import(context.Background(), bundleImpBuild(t, k, signv1.Kind_KIND_NODE, ver, created, expires, nil))
+	if err == nil || !strings.Contains(err.Error(), "want 65532") || len(bundleImpInbox(t, cfg)) != 0 {
+		t.Fatalf("err %v, inbox %v", err, bundleImpInbox(t, cfg))
+	}
+}
+
+// `ctrlz upgrade` of a held host takes its release's node bundle through the seam, and its node phase goes on. Mutation: the inbox rule
+// moved into the code the seam and the command share, or into BundleStep: the node bundle is "refused" and the run ends with no node.
+func TestBundleStepOfAnUpgradeImportsIntoAHeldInbox(t *testing.T) {
+	k := newInstallKit(t)
+	created, expires, ver := bundleImpNow()
+	cfg, _ := bundleImpHost(t, k, ver)
+	bundleImpInboxAs(t, &cfg, 0, 0o750)
+	// The real host's root writes into a 0750 directory it does not own; the test's user is the owner here, so it can as well.
+	rel := t.TempDir()
+	b, err := os.ReadFile(bundleImpBuild(t, k, signv1.Kind_KIND_NODE, ver, created, expires, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rel, fmt.Sprintf("node-%d.ctrlz", ver)), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The worker's view: a row once the file is in the inbox. It can read there, so it takes the file.
+	comp := composeFunc(func(string, ...string) ([]byte, error) {
+		var rows []BundleRow
+		if len(bundleImpInbox(t, cfg)) == 1 {
+			rows = append(rows, BundleRow{Kind: "node", Version: int64(ver), State: "staged"})
+		}
+		return []byte(marshalRows(rows)), nil
+	})
+	clock := installNow
+	var said strings.Builder
+	code := BundleStep{Compose: comp, Import: cfg.InstallSeam(), Now: func() time.Time { return clock }, Sleep: func(d time.Duration) { clock = clock.Add(d) },
+		PollEvery: time.Second, Wait: 10 * time.Second, Say: func(f string, a ...any) { fmt.Fprintf(&said, f+"\n", a...) }}.Run(context.Background(), rel, "node")
+	if code != InstallOK || len(bundleImpInbox(t, cfg)) != 1 || strings.Contains(said.String(), "refused") {
+		t.Fatalf("exit %d, inbox %v: %s", code, bundleImpInbox(t, cfg), said.String())
+	}
 }

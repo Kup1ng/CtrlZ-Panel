@@ -95,3 +95,23 @@ func TestBundleImportRefusesWhenTheDiskLacksRoom(t *testing.T) {
 		t.Errorf("stderr %q, inbox %v, chown %v", h.stderr.String(), h.inboxNames(), h.chowned)
 	}
 }
+
+// The inbox of a held panel (root:65532 0750, Plan.md D109) takes no file by hand: the worker could read it and never remove it. Mutation:
+// the command calling the seam of the install instead of Import, or an exit 0.
+func TestBundleImportRefusesAHeldInbox(t *testing.T) {
+	h := newBundleImpHost(t)
+	h.inboxUID = 0
+	if err := os.Chmod(h.inbox, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.call("import", h.bundle(signv1.Kind_KIND_NODE)); got != ExitFailed || !strings.Contains(h.stderr.String(), "nothing was copied") {
+		t.Errorf("exit %d: %q", got, h.stderr.String())
+	}
+	if len(h.inboxNames()) != 0 || len(h.chowned) != 0 || h.stdout.Len() != 0 {
+		t.Errorf("a refused import reached the inbox %v, chown %v, or said %q", h.inboxNames(), h.chowned, h.stdout.String())
+	}
+	// verify reads only and says nothing about the inbox.
+	if got := h.call("verify", h.bundle(signv1.Kind_KIND_NODE)); got != ExitOK {
+		t.Errorf("verify on a held host: exit %d", got)
+	}
+}

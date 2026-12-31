@@ -89,6 +89,36 @@ func (s *Server) catalogWrite(ctx context.Context, fn func(catalogTx) error) err
 	return opsError(s.d.catalog().WithCatalog(ctx, false, fn))
 }
 
+// catalogWriteAuditLast is catalogWrite for a route that writes rows after its first audit event, such as an edit that then queues a build. The
+// entries are appended when fn has returned, because the append takes the audit chain's lock and that lock is the last one a transaction may take
+// (rank 90): held while the request row is inserted, it deadlocks with `:rebuild`, which inserts the row first and appends after.
+func (s *Server) catalogWriteAuditLast(ctx context.Context, fn func(catalogTx) error) error {
+	return s.catalogWrite(ctx, func(g catalogTx) error {
+		held := &auditHeld{catalogTx: g}
+		if err := fn(held); err != nil {
+			return err
+		}
+		for _, e := range held.entries {
+			if _, err := g.AuditAppend(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// auditHeld keeps a transaction's audit entries, in their order, for catalogWriteAuditLast. The id it answers is not one: no caller of the
+// catalogue routes reads it.
+type auditHeld struct {
+	catalogTx
+	entries []store.AuditEntry
+}
+
+func (h *auditHeld) AuditAppend(e store.AuditEntry) (int64, error) {
+	h.entries = append(h.entries, e)
+	return 0, nil
+}
+
 // catalogRead is catalogWrite for a read-only transaction.
 func (s *Server) catalogRead(ctx context.Context, fn func(catalogTx) error) error {
 	return opsError(s.d.catalog().WithCatalog(ctx, true, fn))

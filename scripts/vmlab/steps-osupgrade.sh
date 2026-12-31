@@ -315,7 +315,7 @@ os_dns_stream() { # SERVER
 }
 
 # os_probes_start: every second a fresh name of the lab's authority is asked of each node, so that each answer is a resolution and
-# not a cached one; twice a second the panel is asked from the client, which outlives the cut of the panel.
+# not a cached one; every two seconds the panel is asked from the client, which outlives the cut of the panel.
 os_probes_start() {
   local end r
   { printf '{"streams":['; os_dns_stream "${DNS_IP[node1]}"; printf ,; os_dns_stream "${DNS_IP[node2]}"; printf ']}\n'; } |
@@ -326,7 +326,8 @@ while [ ! -e os-panel.stop ]; do
   t=$(date +%s.%N)
   c=$(curl -sk --max-time 2 --resolve "$1:443:$2" -o /dev/null -w '%{http_code}' "https://$1/api/v1/auth/config") || c=000
   printf '%.3f\t%s\n' "$t" "$c"
-  sleep 0.5
+  # The panel answers one address about once a second and gives 429 above that: a faster probe reads its own limit as an outage.
+  sleep 2
 done
 EOF
   vm client "cd $RD; rm -f os-panel.stop; setsid nohup ./faulttool clients --interval 1s --for 5h <os-plan.json >os-dns.tsv 2>os-clients.log &"

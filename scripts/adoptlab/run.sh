@@ -433,6 +433,19 @@ group_clean() {
   systemctl start ctrlz-firewall.timer
   finish
 
+  # Plan.md D109: the converted panel keeps the inbox root:65532 0750. The worker can read there and never remove, so the command that
+  # fills it by hand refuses before it copies anything. Asked here because only a real host has these owners and modes. The file is the
+  # release's own node bundle, which verifies on this host.
+  begin held-inbox
+  local listed rc=0
+  fact inbox "$(stat -c '%u:%g %a' /srv/ctrlz/inbox)"
+  listed=$(ls -A /srv/ctrlz/inbox)
+  "$host" bundle import "$(ls /opt/ctrlz/current/bundles/node-*.ctrlz)" > "$case_dir/import.out" 2>&1 || rc=$?
+  fact import_exit "$rc"
+  if grep -q 'nothing was copied' "$case_dir/import.out"; then fact refused yes; else fact refused no; fi
+  if [ "$(ls -A /srv/ctrlz/inbox)" = "$listed" ]; then fact inbox_same yes; else fact inbox_same no; fi
+  finish
+
   begin cleanup
   tool cleanup cleanup
   fact pre_left "$(find /var/lib/docker/volumes -maxdepth 5 -name '*.pre-adopt' | wc -l)"

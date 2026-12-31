@@ -34,6 +34,8 @@ type fakeCatalog struct {
 	revisions map[string]store.CatalogRevision // by id string
 	requests  map[uuid.UUID]store.CatalogRequest
 	open      map[string]uuid.UUID // kind + digest of an open request
+	queued    []uuid.UUID          // the queued requests in the order they were asked, as created_at orders them
+	writes    []string             // "row" and "audit" in the order the routes wrote them, for the lock order
 	versions  []store.CatalogVersion
 	nodes     []store.CatalogNodeVersion
 	filters   []store.CatalogAdminFilter
@@ -77,6 +79,7 @@ func (f *fakeCatalog) WithCatalog(ctx context.Context, _ bool, fn func(catalogTx
 func (f *fakeCatalog) Context() context.Context { return f.ctx }
 
 func (f *fakeCatalog) AuditAppend(e store.AuditEntry) (int64, error) {
+	f.writes = append(f.writes, "audit")
 	f.audits = append(f.audits, e)
 	return int64(len(f.audits)), nil
 }
@@ -128,6 +131,7 @@ func (f *fakeCatalog) CatalogRevisionsOf(source string, limit int) ([]store.Cata
 }
 
 func (f *fakeCatalog) CatalogRequestQueue(kind string, params, digest []byte, by uuid.UUID) (uuid.UUID, bool, error) {
+	f.writes = append(f.writes, "row")
 	key := kind + string(digest)
 	if id, ok := f.open[key]; ok {
 		return id, false, nil
@@ -135,6 +139,7 @@ func (f *fakeCatalog) CatalogRequestQueue(kind string, params, digest []byte, by
 	id := uuid.New()
 	f.open[key] = id
 	f.requests[id] = store.CatalogRequest{ID: id, Kind: kind, Params: params, State: "queued", RequestedBy: by}
+	f.queued = append(f.queued, id)
 	return id, true, nil
 }
 
@@ -200,9 +205,10 @@ func (f *fakeCatalog) CatalogRevisionInState(source, state string) (store.Catalo
 	return best, found, nil
 }
 
-// CatalogRequestOpenOf looks at the open requests the fake holds, as the real one does at the table.
+// CatalogRequestOpenOf looks at the open requests the fake holds, as the real one does at the table: the oldest first.
 func (f *fakeCatalog) CatalogRequestOpenOf(kinds []string, revision string) (uuid.UUID, bool, error) {
-	for id, r := range f.requests {
+	for _, id := range f.queued {
+		r := f.requests[id]
 		if r.State != "queued" && r.State != "running" || !slices.Contains(kinds, r.Kind) {
 			continue
 		}
@@ -512,6 +518,7 @@ func (f *fakeCatalog) CatalogOverrideAdd(target, key, op string, value []byte, n
 		return uuid.Nil, false, nil
 	}
 	o := store.CatalogOverride{ID: uuid.New(), Target: target, Key: key, Op: op, Value: value, Note: note, CreatedBy: by, CreatedAt: time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)}
+	f.writes = append(f.writes, "row")
 	f.overrides = append(f.overrides, o)
 	return o.ID, true, nil
 }
@@ -519,6 +526,7 @@ func (f *fakeCatalog) CatalogOverrideAdd(target, key, op string, value []byte, n
 func (f *fakeCatalog) CatalogOverrideDelete(id uuid.UUID) (bool, error) {
 	for i, o := range f.overrides {
 		if o.ID == id {
+			f.writes = append(f.writes, "row")
 			f.overrides = slices.Delete(f.overrides, i, i+1)
 			return true, nil
 		}

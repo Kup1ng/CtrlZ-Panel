@@ -452,7 +452,7 @@
       "noRedirect": {
         "name": "Never-proxied",
         "text": "Names that are never sent through a redirect, even when a rule asks for it.",
-        "addText": "A name here, and everything under it, is never redirected. Names under the Iranian top-level domain are covered already.",
+        "addText": "A name here, and everything under it, is never redirected. Names under the Iranian top-level domain are covered already. Adding one asks for a new build at once; until the nodes have that build, the name can still be redirected.",
         "removeText": "can be redirected again from the next build."
       },
       "infra": {

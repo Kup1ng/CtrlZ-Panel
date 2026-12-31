@@ -51,6 +51,10 @@ type BundleImportConfig struct {
 	// ChownFile hands the file to the worker. It acts on the open handle (fchown) and never on a name the worker could have swapped for
 	// a link. A test that does not run as root gives its own.
 	ChownFile BundleChownFunc
+	// Owner gives a file's owner, as DoctorEnv.Owner does; nil is the kernel's. A test is not root and gives its own.
+	Owner func(path string, fi os.FileInfo) (uid, gid int, ok bool)
+	// lstat reads the inbox for the rule of `bundle import`; nil is os.Lstat. It is for a test on a system that keeps no directory modes.
+	lstat func(path string) (os.FileInfo, error)
 	// betweenPasses runs after the check and before the copy. It is for a test that changes the source there; the real host leaves it nil.
 	betweenPasses func()
 }
@@ -285,8 +289,8 @@ func (c BundleImportConfig) Verify(ctx context.Context, file string) (*BundleInf
 	return info, nil
 }
 
-// Import is `bundle import FILE` and step 6 of the install. The caller holds the host lock (the command takes it, the install already
-// has it). It verifies the file, refuses a kind the host does not import before any byte is copied, then copies it into the inbox:
+// Import is `bundle import FILE`. The caller holds the host lock. It verifies the file, refuses a kind the host does not import and an
+// inbox the worker cannot empty (inboxFault) before any byte is copied, then copies it into the inbox:
 //
 //	<uuid>.part, created O_EXCL|O_NOFOLLOW through one os.Root of the inbox -> bytes and their hash -> fsync -> fchown 65532:65532
 //	-> rename to <sha256>.ctrlz
@@ -294,6 +298,28 @@ func (c BundleImportConfig) Verify(ctx context.Context, file string) (*BundleInf
 // The file is read twice from the operator's own handle and the two hashes must agree, so a source that changes between the check and
 // the copy is not imported. Nothing is read back from the inbox. On any failure the .part is removed.
 func (c BundleImportConfig) Import(ctx context.Context, file string) (*BundleImported, error) {
+	return c.copyIn(ctx, file, true)
+}
+
+// inboxFault says why the worker could not remove a file from the inbox, or "" when it can. It is doctor's row `service directories` for
+// this one directory, by the same function: owned by 65532, mode 0700.
+func (c BundleImportConfig) inboxFault() string {
+	lstat, owner := c.lstat, c.Owner
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	if owner == nil {
+		owner = func(_ string, fi os.FileInfo) (int, int, bool) { return ownerOf(fi) }
+	}
+	why, ok := ownedAs(lstat, owner, c.InboxDir, serviceUID, serviceUID, true, inboxMode, true)
+	if ok {
+		return ""
+	}
+	return why
+}
+
+// copyIn is the import itself, for the command and for InstallSeam. needOwnInbox is the one rule in which the two differ.
+func (c BundleImportConfig) copyIn(ctx context.Context, file string, needOwnInbox bool) (*BundleImported, error) {
 	src, size, err := bundleOpenSource(file)
 	if err != nil {
 		return nil, err
@@ -313,6 +339,14 @@ func (c BundleImportConfig) Import(ctx context.Context, file string) (*BundleImp
 	// The inbox must be the directory itself: a link at its name would make root write wherever the link points.
 	if fi, err := os.Lstat(c.InboxDir); err != nil || !fi.IsDir() {
 		return nil, errors.New("the inbox is not a directory: is this host installed?")
+	}
+	// The worker reads a file from an inbox it cannot write and then cannot remove it: it takes the same file on every pass, and every
+	// later one waits behind it, while the command has said the import went well.
+	if needOwnInbox {
+		if why := c.inboxFault(); why != "" {
+			return nil, fmt.Errorf("the inbox is not owned by %d with mode %04o, so the worker could not remove the file and every later one "+
+				"would wait behind it: nothing was copied (%s)", serviceUID, uint32(inboxMode), why)
+		}
 	}
 	in, err := os.OpenRoot(c.InboxDir)
 	if err != nil {
@@ -374,11 +408,15 @@ func (c BundleImportConfig) Import(ctx context.Context, file string) (*BundleImp
 	return &BundleImported{BundleInfo: *info, Name: name}, nil
 }
 
-// InstallSeam is the value of InstallEnv.ImportBundle: step 6 of the install imports each file of the release through the same function
-// as the command, under the lock the install holds. It prints nothing; step 6 prints the refusal or the state the worker reached.
+// InstallSeam is the value of InstallEnv.ImportBundle: step 6 of the install and `ctrlz upgrade` import each file of the release through
+// the same code as the command, under the lock they hold. It prints nothing; the step prints the refusal or the state the worker reached.
+//
+// It does not ask the inbox rule of the command. An install has just made the inbox the worker's (step 4). An upgrade also runs on a host
+// whose update hold (Plan.md D109) leaves the inbox root:65532 0750, and `adopt` keeps it so: the worker still reads there and takes the
+// release's node bundle, without which the upgrade stops at its node phase. Refusing would stop a healthy host.
 func (c BundleImportConfig) InstallSeam() func(ctx context.Context, file string) error {
 	return func(ctx context.Context, file string) error {
-		_, err := c.Import(ctx, file)
+		_, err := c.copyIn(ctx, file, false)
 		return err
 	}
 }

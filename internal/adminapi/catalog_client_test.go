@@ -670,6 +670,119 @@ func TestCatalogListReadsAndEdits(t *testing.T) {
 	}
 }
 
+// An add to the never-proxied list asks for a build, as Build now does: until a build holds the name the nodes may proxy it, and the
+// worker's own look is hourly. Mutations: no ask after an add; an ask for a removal, for another list or for an add that changes nothing; an
+// edit refused because a build is open; nothing queued behind a running build, which may have read the overrides already; one more behind it
+// for every edit; a request whose params are not those of Build now.
+func TestCatalogNeverProxiedAddAsksForABuild(t *testing.T) {
+	r := newCatRig(t)
+	add := func(list, pattern string) {
+		t.Helper()
+		r.post("/catalog/lists/"+list, map[string]any{"add": []map[string]string{{"pattern": pattern, "note": "x"}}}).want(200, "")
+	}
+	queued := func() (ids []uuid.UUID) {
+		for id, q := range r.c.requests {
+			if q.State == "queued" {
+				if q.Kind != "rebuild" || string(q.Params) != "{}" {
+					t.Fatalf("a queued request is %s %s", q.Kind, q.Params)
+				}
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	expect := func(when string, open, all int) {
+		t.Helper()
+		n := 0
+		for _, a := range r.c.auditActions() {
+			if a == "catalog.request" {
+				n++
+			}
+		}
+		if len(queued()) != open || len(r.c.requests) != all || n != all {
+			t.Fatalf("%s: %d queued, %d requests, %d audit rows, want %d, %d and %d", when, len(queued()), len(r.c.requests), n, open, all, all)
+		}
+	}
+
+	add("protected", "a.example.test")
+	add("infra-denylist", "b.example.test")
+	expect("adds to the other lists", 0, 0)
+
+	add("no-redirect", "one.example.test")
+	expect("the first add", 1, 1)
+	first := queued()[0]
+	add("no-redirect", "two.example.test")
+	expect("an add while a build waits", 1, 1)
+	r.post("/catalog/versions:rebuild", nil).want(409, "request_running")
+
+	q := r.c.requests[first]
+	q.State = "running"
+	r.c.requests[first] = q
+	add("no-redirect", "three.example.test")
+	expect("an add during a build", 1, 2)
+	add("no-redirect", "four.example.test")
+	expect("a second add during the build", 1, 2)
+
+	r.finish(first)
+	r.finish(queued()[0])
+	add("no-redirect", "one.example.test")
+	expect("an add that is already pending", 0, 2)
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "two.example.test", "note": "x"}}}).want(200, "")
+	expect("a removal", 0, 2)
+	add("no-redirect", "five.example.test")
+	expect("an add after the builds", 1, 3)
+}
+
+// Taking back the removal of a never-proxied name puts the name back, so it asks for a build as an add does. Mutations: no ask after that
+// delete; an ask after the delete of an add, or of a removal of another list; an ask for a delete that was refused.
+func TestCatalogDeletingANeverProxiedRemovalAsksForABuild(t *testing.T) {
+	r := newCatRig(t)
+	undo := func(target, key, op string, status int, code string) {
+		t.Helper()
+		id, _, _ := r.c.CatalogOverrideAdd(target, key, op, nil, nil, r.admin)
+		r.delete("/catalog/overrides/"+id.String()).want(status, code)
+	}
+	undo("no_redirect", "added.example.test", "add", 204, "")
+	undo("protected", "back.example.test", "remove", 204, "")
+	r.c.sizes = store.CatalogSizes{NoRedirect: source.MaxNoRedirect}
+	undo("no_redirect", "over.example.test", "remove", 422, "pattern_invalid")
+	if len(r.c.requests) != 0 {
+		t.Fatalf("%d requests after deletes that put no name back", len(r.c.requests))
+	}
+	r.c.sizes = store.CatalogSizes{}
+	undo("no_redirect", "back.example.test", "remove", 204, "")
+	if len(r.c.requests) != 1 {
+		t.Fatalf("%d requests after a removal was taken back, want 1", len(r.c.requests))
+	}
+	for _, q := range r.c.requests {
+		if q.Kind != "rebuild" || q.State != "queued" || string(q.Params) != "{}" {
+			t.Fatalf("the request is %s %s %s", q.Kind, q.State, q.Params)
+		}
+	}
+}
+
+// The audit append takes the lock that a transaction takes last, and `:rebuild` inserts its request row before it: a route that appends and then
+// writes a row deadlocks with it. Mutations: an entry appended as it happens, in the list edit or in the delete; an entry dropped.
+func TestCatalogEditsThatAskForABuildAppendTheAuditLogLast(t *testing.T) {
+	r := newCatRig(t)
+	check := func(when string, entries int) {
+		t.Helper()
+		got := strings.Join(r.c.writes, ",")
+		rows, audits, _ := strings.Cut(got, "audit")
+		if rows == "" || strings.Contains(audits, "row") || strings.Count(got, "audit") != entries {
+			t.Fatalf("%s: writes %s, want every row before %d audit entries", when, got, entries)
+		}
+		r.c.writes = nil
+	}
+	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": "one.example.test", "note": "x"}, {"pattern": "two.example.test", "note": "x"}}}).want(200, "")
+	check("an add of two names", 3)
+	r.c.requests, r.c.open, r.c.queued = map[uuid.UUID]store.CatalogRequest{}, map[string]uuid.UUID{}, nil
+	id, _, _ := r.c.CatalogOverrideAdd("no_redirect", "back.example.test", "remove", nil, nil, r.admin)
+	r.c.writes = nil
+	r.delete("/catalog/overrides/"+id.String()).want(204, "")
+	check("the delete of a removal", 2)
+}
+
 // An add of a row the effective list holds, or a remove of one it does not, writes no override. Written, it would make the next opposite edit delete
 // it and write nothing, so a later remove would leave the row on the list and a later add would never put the name on it, each with a 200 (A1-full-r3-1).
 func TestCatalogListEditSkipsRowsThatChangeNothing(t *testing.T) {

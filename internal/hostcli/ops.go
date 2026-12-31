@@ -74,7 +74,8 @@ func opsEnv(e Env) hostops.InstallEnv {
 		o.Paths.Secrets = e.SecretsDir
 		o.Paths.Trust = e.TrustDir
 	}
-	// The import of 6.2 in this process: the same function `bundle import` calls, so step 6 of the install and the command can not disagree.
+	// The import of 6.2 in this process: the same code `bundle import` runs, so step 6 of the install and the command can not disagree about
+	// a file. They differ in one rule about the inbox (hostops InstallSeam).
 	if o.ImportBundle == nil {
 		o.ImportBundle = bundleImpSeam(o)
 	}

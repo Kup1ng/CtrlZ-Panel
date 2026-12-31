@@ -17,6 +17,10 @@ var (
 	nfImage    = regexp.MustCompile(`^/var/lib/ctrlz/image/[0-9]{20}(\.[0-9]+)? `)
 	nfImageTmp = regexp.MustCompile(`^/var/lib/ctrlz/image/\.[0-9]{20}(\.[0-9]+)?\.tmp-[0-9a-f]{12}([ /]|$)`)
 	nfMemUnits = []string{"ctrlz-dns", "ctrlz-unbound", "ctrlz-unbound-free"}
+	// The units whose states and limits are read: the two Xray slots (NF_SLOTS), and every unit of NF_UNITS with them.
+	nfSlotNames = []string{"ctrlz-xray@a", "ctrlz-xray@b"}
+	nfUnitNames = []string{"ctrlz-agent", "ctrlz-dns", "ctrlz-proxy", "ctrlz-block", "ctrlz-xrayctl", "ctrlz-unbound", "ctrlz-unbound-free", "chrony",
+		"ctrlz-xray@a", "ctrlz-xray@b"}
 )
 
 // nfImageMode is what every image directory has in both releases (packaging/dirs.conf).
@@ -69,12 +73,33 @@ func nfOnly(a, b []string) (onlyA, onlyB []string) {
 	return onlyA, onlyB
 }
 
-// judgeNFEnv: the changed node listens on what it listened on, holds the same nft ruleset, the same directories but for the
-// named ones, takes its time from the panel again, stays within its memory limits with no OOM kill, and its journal holds
-// none of the kit's patterns. isNew says whether the node runs the new release after the change.
-func judgeNFEnv(p *problems, name, node string, l *labRun, dirs nfDirs, isNew bool) {
-	env := nfEnv(l, name, node)
-	for _, kind := range []string{"listen", "nft", "dir", "chrony", "mem"} {
+// nfEnvCheck says what the changed node is held against.
+type nfEnvCheck struct {
+	// base is the case whose rows of before its change are the node as it was before the upgrade: the case itself for an
+	// upgrade, the upgrade's case for a way back, which the night's kit judges against the same record (b6-nodechk.sh).
+	base string
+	dirs nfDirs
+	// back: a way back. The node runs the old release again, every limit is as it was and the upgrade units are off.
+	back bool
+	// kept: the numbers of the copies an upgrade keeps, the old one and the new one.
+	kept []string
+	// journal: the journal since the change was read.
+	journal bool
+}
+
+// judgeNFEnv: the changed node's table stands still, both Unbounds are configured as its release does it, its units have the
+// limits they must, its Xray slots are in the states they were in, its upgrade units are as its release leaves them, it
+// listens on what it listened on, holds the same nft ruleset, the same directories but for the named ones, takes its time
+// from the panel, stays within its memory limits with no OOM kill, and its journal holds none of the kit's patterns. What else
+// the kit reads is judgeNFSame and, after an upgrade, judgeNFUpgraded.
+func judgeNFEnv(p *problems, name, node string, l *labRun, check nfEnvCheck) {
+	base, now := nfEnv(l, check.base, node), nfEnv(l, name, node)
+	env := map[string][]string{}
+	for _, kind := range []string{"listen", "nft", "dir", "chrony", "mem", "unit", "slot", "table", "unbound", "upgrade", "journal", "jline",
+		"upgradedir", "keepdir", "kept", "pending", "xfile", "restore", "xallow", "pkg", "user", "corrupt", "spoolbad", "memkb", "dnsenv"} {
+		env["before "+kind], env["after "+kind] = base["before "+kind], now["after "+kind]
+	}
+	for _, kind := range []string{"listen", "nft", "dir", "chrony", "mem", "unit", "slot", "table", "unbound", "upgrade"} {
 		for _, when := range nfWhens {
 			if len(env[when+" "+kind]) == 0 {
 				p.add(name, "nothing was read of the %s of %s %s the change", kind, node, when)
@@ -82,6 +107,19 @@ func judgeNFEnv(p *problems, name, node string, l *labRun, dirs nfDirs, isNew bo
 			}
 		}
 	}
+	isNew := !check.back
+	if v := env["after table"]; len(v) != 1 || v[0] != "steady" {
+		p.add(name, "the table of %s did not stand still after the change: %q", node, v)
+	}
+	judgeNFUnbound(p, name, node, env["after unbound"], isNew)
+	judgeNFUnits(p, name, node, env, check.back)
+	judgeNFSlots(p, name, node, env)
+	judgeNFUpgradeUnits(p, name, node, env["after upgrade"], isNew)
+	judgeNFSame(p, name, node, env)
+	if isNew {
+		judgeNFUpgraded(p, name, node, env, check.kept)
+	}
+
 	gone, came := nfOnly(env["before listen"], env["after listen"])
 	if len(gone)+len(came) != 0 {
 		p.add(name, "%s does not listen as before: gone %q, new %q", node, gone, came)
@@ -90,7 +128,7 @@ func judgeNFEnv(p *problems, name, node string, l *labRun, dirs nfDirs, isNew bo
 		gone, came = nfOnly(env["before nft"], env["after nft"])
 		p.add(name, "the nft ruleset of %s changed: gone %q, new %q", node, gone, came)
 	}
-	judgeNFDirs(p, name, node, env, dirs)
+	judgeNFDirs(p, name, node, env, check.dirs)
 
 	for _, when := range nfWhens {
 		src := env[when+" chrony"]
@@ -108,6 +146,9 @@ func judgeNFEnv(p *problems, name, node string, l *labRun, dirs nfDirs, isNew bo
 		}
 	}
 
+	if !check.journal {
+		return
+	}
 	journal := env["after journal"]
 	if len(journal) != 1 || journal[0] != "0 0 0" {
 		first := ""
@@ -115,6 +156,95 @@ func judgeNFEnv(p *problems, name, node string, l *labRun, dirs nfDirs, isNew bo
 			first = lines[0]
 		}
 		p.add(name, "the journal of %s since the change holds %q lines of the kit's patterns (serving, hub data, spool), want \"0 0 0\": %s", node, journal, first)
+	}
+}
+
+// nfByFirst is the rows "NAME A B..." by their name.
+func nfByFirst(rows []string) map[string][]string {
+	got := map[string][]string{}
+	for _, r := range rows {
+		if f := strings.Fields(r); len(f) != 0 {
+			got[f[0]] = f[1:]
+		}
+	}
+	return got
+}
+
+// judgeNFUnbound: the new release renders both configurations with extended statistics, and the old one refuses a
+// configuration that says so (b6-nodechk.sh, UNBOUND_CONF).
+func judgeNFUnbound(p *problems, name, node string, rows []string, isNew bool) {
+	want := "no"
+	if isNew {
+		want = "yes"
+	}
+	got := nfByFirst(rows)
+	for _, conf := range []string{"identified", "free"} {
+		if v := got[conf]; len(v) != 1 || v[0] != want {
+			p.add(name, "%s.conf of %s says extended-statistics %q after the change, want %q", conf, node, v, want)
+		}
+	}
+}
+
+// judgeNFUnits: the two releases differ in one limit, the MemoryMax of ctrlz-dns (packaging/systemd). After a way back that
+// one is the old again too.
+func judgeNFUnits(p *problems, name, node string, env map[string][]string, back bool) {
+	before, after := nfByFirst(env["before unit"]), nfByFirst(env["after unit"])
+	for _, unit := range nfUnitNames {
+		b, a := before[unit], after[unit]
+		if len(b) != 2 || len(a) != 2 {
+			p.add(name, "MemoryMax and OOMScoreAdjust of %s of %s were not read before and after the change: %q, %q", unit, node, b, a)
+			continue
+		}
+		if a[0] != b[0] && (back || unit != "ctrlz-dns") {
+			p.add(name, "MemoryMax of %s of %s is %s after the change and was %s before the upgrade", unit, node, a[0], b[0])
+		}
+		if a[1] != b[1] {
+			p.add(name, "OOMScoreAdjust of %s of %s is %s after the change and was %s before the upgrade", unit, node, a[1], b[1])
+		}
+	}
+}
+
+// judgeNFSlots: each Xray slot is in the state it was in (b6-nodechk.sh waits for that before it compares anything), and one of
+// the two ran before the change: a node with Xray installed keeps one up, with a config or with none, and two empty readings
+// would compare equal.
+func judgeNFSlots(p *problems, name, node string, env map[string][]string) {
+	before, after := nfByFirst(env["before slot"]), nfByFirst(env["after slot"])
+	running := 0
+	for _, slot := range nfSlotNames {
+		if slices.Equal(before[slot], []string{"active"}) {
+			running++
+		}
+	}
+	if running != 1 {
+		p.add(name, "%d Xray slots of %s were active before the change, want 1", running, node)
+	}
+	for _, slot := range nfSlotNames {
+		b, a := before[slot], after[slot]
+		if len(b) != 1 || len(a) != 1 || a[0] != b[0] {
+			p.add(name, "the Xray slot %s of %s is %q after the change and was %q before the upgrade", slot, node, a, b)
+		}
+	}
+}
+
+// judgeNFUpgradeUnits: the new release leaves the path unit of the node's own upgrade watching and its service idle; the old
+// one has nothing behind them, and after a way back they are neither enabled nor active.
+func judgeNFUpgradeUnits(p *problems, name, node string, rows []string, isNew bool) {
+	got := nfByFirst(rows)
+	for _, unit := range []string{"ctrlz-upgrade.path", "ctrlz-upgrade.service"} {
+		v := got[unit]
+		if len(v) != 2 {
+			p.add(name, "the state of %s of %s was not read after the change: %q", unit, node, v)
+			continue
+		}
+		enabled, active := v[0], v[1]
+		switch {
+		case !isNew && (strings.HasPrefix(enabled, "enabled") || active != "inactive"):
+			p.add(name, "%s of %s is %s and %s after the way back, want neither enabled nor active", unit, node, enabled, active)
+		case isNew && unit == "ctrlz-upgrade.path" && (enabled != "enabled" || active != "active"):
+			p.add(name, "%s of %s is %s and %s after the upgrade, want enabled and active", unit, node, enabled, active)
+		case isNew && unit == "ctrlz-upgrade.service" && active != "inactive":
+			p.add(name, "%s of %s is %s after the upgrade, want inactive", unit, node, active)
+		}
 	}
 }
 
@@ -201,7 +331,7 @@ func nfIsNew(p *problems, name, node, when string, facts map[string]string, oldS
 // judgeNFAsks: before and after the change, each node answered DoQ and DoH3 as the policy says, and its own names as each
 // release does: a name of the zone that is no Endpoint's takes the Endpoint from the DoH path and is REFUSED over DoT; the
 // machine's name is answered over DoH by the old release and with 421 by the new one (Node 1435ac2), and REFUSED over DoT.
-func judgeNFAsks(p *problems, name string, l *labRun, facts map[string]string, oldSHA string) {
+func judgeNFAsks(p *problems, name string, l *labRun, facts map[string]string, oldSHA string, whens []string) {
 	got := map[string][]string{}
 	for _, r := range l.d.rows("adopt/" + name + "/asks.tsv") {
 		if len(r) != 5 {
@@ -212,7 +342,7 @@ func judgeNFAsks(p *problems, name string, l *labRun, facts map[string]string, o
 		got[key] = append(got[key], r[3]+" "+r[4])
 	}
 	blocked, allowed := "NOERROR "+adoptBlocked, "NOERROR "+adoptAllowed
-	for _, when := range nfWhens {
+	for _, when := range whens {
 		for _, node := range adoptNodeNames {
 			byName := blocked
 			if nfIsNew(p, name, node, when, facts, oldSHA) {
@@ -247,18 +377,19 @@ func nfByPort(p *problems, name, file string, l *labRun) map[string]nfTry {
 	return got
 }
 
-// judgeNFCold: a connection with no grant is closed at the proxy of each node on 443 and on 80, the same before and after.
-func judgeNFCold(p *problems, name string, l *labRun) {
+// judgeNFCold: a connection with no grant is closed at the proxy of each node on 443 and on 80 at every time of whens, and
+// the same way before and after.
+func judgeNFCold(p *problems, name string, l *labRun, whens []string) {
 	got := nfByPort(p, name, "cold.tsv", l)
 	for _, node := range adoptNodeNames {
 		for _, port := range []string{"443", "80"} {
-			for _, when := range nfWhens {
+			for _, when := range whens {
 				t, ok := got[when+" "+node+" "+port]
 				if !ok || t.addr != nfProxy(l, node) || (t.result != reachedClosed && t.result != reachedTimeout) {
 					p.add(name, "%s the change, port %s of the proxy of %s gave a connection with no grant %q at %q, want it closed", when, port, node, t.result, t.addr)
 				}
 			}
-			if b, a := got["before "+node+" "+port].result, got["after "+node+" "+port].result; b != a {
+			if b, a := got["before "+node+" "+port].result, got["after "+node+" "+port].result; b != a && slices.Contains(whens, "before") {
 				p.add(name, "port %s of the proxy of %s treats a connection with no grant differently after the change: %q before, %q after", port, node, b, a)
 			}
 		}
@@ -273,14 +404,17 @@ const (
 
 // judgeNFBlock: before and after the change, each node answers a blocked name of the block page's Endpoint with its own
 // proxy first, and port 80 there shows our block page: the tenant's own one (page), or Ctrl Z's default one, which both
-// releases show for an hour after ctrlz-dns starts (p4b-proxy 4.1), so after every change of this run.
-func judgeNFBlock(p *problems, name string, l *labRun) {
+// releases show for an hour after ctrlz-dns starts (p4b-proxy 4.1), so after every change of this run. The page is there
+// within nfPageLimit of the answer: the grant goes with the answer.
+func judgeNFBlock(p *problems, name string, l *labRun, whens []string) {
 	got := nfByPort(p, name, "bp.tsv", l)
 	for _, node := range adoptNodeNames {
-		for _, when := range nfWhens {
+		for _, when := range whens {
 			t, ok := got[when+" "+node+" 80"]
 			if !ok || t.listed != 1 || t.rcode != "NOERROR" || t.addr != nfProxy(l, node) || t.result != "page" && t.result != "default" {
 				p.add(name, "%s the change, %s did not show the block page at its own proxy: answer %q, %q at %q", when, node, t.rcode, t.result, t.addr)
+			} else if t.ms > nfPageLimit {
+				p.add(name, "%s the change, %s showed the block page %d ms after the answer, want at most %d", when, node, t.ms, nfPageLimit)
 			}
 		}
 	}

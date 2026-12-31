@@ -41,6 +41,7 @@ type bundleImpHost struct {
 	keys           []ed25519.PrivateKey
 	chowned        []string
 	free           uint64 // the free bytes the disk reports to the import
+	inboxUID       int    // the owner the import is told the inbox has
 	stdout, stderr bytes.Buffer
 	asRoot         bool
 	version        uint64
@@ -51,12 +52,16 @@ type bundleImpHost struct {
 func newBundleImpHost(t *testing.T) *bundleImpHost {
 	t.Helper()
 	d := t.TempDir()
-	h := &bundleImpHost{t: t, trustDir: filepath.Join(d, "trust"), srv: filepath.Join(d, "srv"), lock: filepath.Join(d, "lock"), restore: filepath.Join(d, "restore.json"), asRoot: true, free: 1 << 40}
+	h := &bundleImpHost{t: t, trustDir: filepath.Join(d, "trust"), srv: filepath.Join(d, "srv"), lock: filepath.Join(d, "lock"), restore: filepath.Join(d, "restore.json"), asRoot: true, free: 1 << 40, inboxUID: hostops.BundleInboxUID}
 	h.inbox = filepath.Join(h.srv, "inbox")
 	for _, p := range []string{h.trustDir, h.inbox} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// As an install leaves the inbox. The owner is said by the seam of env(), since a test is not the worker's user.
+	if err := os.Chmod(h.inbox, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	var pubs []*signv1.PublicKey
 	for i := 0; i < 2; i++ {
@@ -139,6 +144,7 @@ func (h *bundleImpHost) env() Env {
 			return nil
 		}
 		c.Space = h.space
+		c.Owner = func(string, os.FileInfo) (int, int, bool) { return h.inboxUID, hostops.BundleInboxUID, true }
 	}
 	return e
 }
@@ -233,6 +239,11 @@ func TestBundleImpSeamWorksOnTheInstallPaths(t *testing.T) {
 	h := newBundleImpHost(t)
 	o := hostops.InstallEnv{Now: func() time.Time { return bundleImpNow }}
 	o.Paths.Trust, o.Paths.Srv = h.trustDir, h.srv
+	// The held inbox of an adopted panel: `ctrlz upgrade` imports into it through this seam, so the command's refusal of it must not be
+	// here. Mutation: the rule asked in the code the seam runs.
+	if err := os.Chmod(h.inbox, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	// Not root here, so the real fchown to 65532 may fail: what this test holds is the paths. The file is either in the inbox under its
 	// hash name, or the error is the chown's, and in both cases the inbox holds no .part.
 	err := bundleImpSeam(o)(context.Background(), h.bundle(signv1.Kind_KIND_NODE))
@@ -264,6 +275,10 @@ func TestBundleImportConfigNeverTakesTheChownByName(t *testing.T) {
 	e.Ops.Chown = func(string, int, int) error { t.Error("the path-based chown was called"); return nil }
 	if c := bundleImpConfig(e); c.ChownFile != nil {
 		t.Error("the import config took a chown from Ops.Chown; only the open handle may be chowned")
+	}
+	// The inbox rule must judge the kernel's owner on a real host, not one somebody says.
+	if c := bundleImpConfig(e); c.Owner != nil {
+		t.Error("the import config of a real run names an owner reader of its own")
 	}
 }
 
