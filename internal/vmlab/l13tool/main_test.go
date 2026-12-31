@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -75,12 +76,12 @@ func (c *countSender) close() {}
 // Catches: a flood that sends from one source only, or stops short of rate times duration.
 func TestFloodUsesEverySourceAtTheRate(t *testing.T) {
 	sources, _ := addrList("11.77.0.100-103")
-	payloads, err := dnsPayloads("example.com,ns1.dns.lab.test/A,dns.lab.test/NS")
+	payloads, _, err := dnsPayloads("example.com,ns1.dns.lab.test/A,dns.lab.test/NS")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &countSender{src: map[string]int{}, ports: map[string]int{}}
-	sent, failed := flood(spoofPlan{dst: netip.MustParseAddr("10.77.0.111"), ports: []uint16{53}, sources: sources, payloads: payloads,
+	sent, failed := flood(&spoofPlan{dst: netip.MustParseAddr("10.77.0.111"), ports: []uint16{53}, sources: sources, payloads: payloads,
 		rate: 2000, duration: 200 * time.Millisecond}, c)
 	if sent != 400 || failed != 0 {
 		t.Fatalf("sent %d, failed %d, want 400 and 0", sent, failed)
@@ -93,7 +94,7 @@ func TestFloodUsesEverySourceAtTheRate(t *testing.T) {
 	if len(c.ports) != sourcePorts {
 		t.Errorf("%d port pairs, want %d", len(c.ports), sourcePorts)
 	}
-	if _, err := dnsPayloads("a.test/NOPE"); err == nil {
+	if _, _, err := dnsPayloads("a.test/NOPE"); err == nil {
 		t.Error("an unknown type was accepted")
 	}
 }
@@ -280,5 +281,37 @@ func TestAFlagReadsStandardInputForADash(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%q read %q (%v), want %q", flag, got, err, want)
 		}
+	}
+}
+
+// A {n} name gives a new verify label in every packet, well formed, and the rest of the query unchanged. Catches: one label
+// sent over and over, which fills no table and so floods nothing the case is about; a label the node does not take for a
+// verify one; a packet whose checksum was made before the label.
+func TestAFreshLabelIsNewInEveryPacket(t *testing.T) {
+	payloads, fresh, err := dnsPayloads("{n}.verify.dns.lab.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, dst := netip.MustParseAddr("11.77.0.100"), netip.MustParseAddr("10.77.0.112")
+	p := spoofPlan{dst: dst, ports: []uint16{53}, sources: []netip.Addr{src}, payloads: payloads, fresh: fresh, seed: [8]byte{1}}
+	seen := map[string]bool{}
+	for n := range 50 {
+		packet := p.packet(n)
+		onesSum(t, packet, protoUDP)
+		m := new(dns.Msg)
+		if err := m.Unpack(packet[28:]); err != nil {
+			t.Fatal(err)
+		}
+		label, rest, _ := strings.Cut(m.Question[0].Name, ".")
+		if !regexp.MustCompile(`^[a-z2-7]{26}$`).MatchString(label) || rest != "verify.dns.lab.test." {
+			t.Fatalf("packet %d asks %q", n, m.Question[0].Name)
+		}
+		seen[label] = true
+	}
+	if len(seen) != 50 {
+		t.Errorf("%d labels in 50 packets", len(seen))
+	}
+	if _, _, err := dnsPayloads("a.{n}.test"); err == nil {
+		t.Error("a label after the first was accepted")
 	}
 }

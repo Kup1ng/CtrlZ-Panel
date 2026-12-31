@@ -209,13 +209,19 @@ fault_watch() { # CASE ROUNDS PAUSE READER...: READER CASE once a round
 fault_stream_host() { # CLIENT QUESTION PROTO NAME SNI PATH HELD
   printf '{"client":"%s","question":"%s","proto":"%s","server":"","name":"%s","type":"A","sni":"%s","path":"%s","source":"","resolve":true,"held":%s}' "$@"
 }
+# A held stream whose question goes in two parts, so that one is open on its connection for most of each second (faulttool).
+# DoH and DoQ only.
+fault_stream_slow() { # PROTO NAME SNI PATH
+  printf '{"client":"slow","question":"allowed","proto":"%s","server":"","name":"%s","type":"A","sni":"%s","path":"%s","source":"","resolve":true,"held":true,"slow":true}' "$@"
+}
 fault_stream_zone() { # QUESTION SERVER NAME
   printf '{"client":"zone","question":"%s","proto":"udp","server":"%s","name":"%s","type":"A","sni":"","path":"","source":""}' "$@"
 }
 
 # fault_hostplan CA_PEM: the plan of the hostname clients, on stdout. It holds what identifies the Endpoints, so it is piped
 # to the client machine and never written to the log directory. Endpoint 1 asks its own blocked name and the other's over new
-# and over held connections; Endpoint 2 the same over new DoH, so that another customer's policy would show.
+# and over held connections, and its allowed name over slow held DoH and DoQ as well; Endpoint 2 the same two names over new
+# DoH, so that another customer's policy would show.
 fault_hostplan() {
   local i r p q name host path sep="" ns=""
   printf '{"ca":"'
@@ -240,6 +246,10 @@ fault_hostplan() {
       fi
     done
   done
+  printf ,
+  fault_stream_slow doh "$(fault_name 2)" "$host" "$path"
+  printf ,
+  fault_stream_slow doq "$(fault_name 2)" "$host" ""
   for q in blocked allowed; do
     if [ "$q" = blocked ]; then name=$(fault_name 2); else name=$(fault_name 1); fi
     printf ,

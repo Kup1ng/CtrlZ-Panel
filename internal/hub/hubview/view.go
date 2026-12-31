@@ -563,6 +563,20 @@ func (v *View) Membership() (t *policyv1.PairTable, seq uint64, found bool) {
 	return nil, 0, false
 }
 
+// MembershipAt is the PairTable of the latest entry at or before seq that carried one: the membership a node holds once it has
+// applied the log up to seq. found is false when the view keeps none that old, as after a start from a later snapshot. The table
+// is shared and must not be changed.
+func (v *View) MembershipAt(seq uint64) (t *policyv1.PairTable, at uint64, found bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	for i := len(v.carriers) - 1; i >= 0; i-- {
+		if c := v.carriers[i]; c.seq <= seq {
+			return c.table, c.seq, true
+		}
+	}
+	return nil, 0, false
+}
+
 // Allowed is the pair rule of 5.4: node may report for the Endpoint when it is in the Endpoint's current pair, or in a pair the
 // Endpoint had that a change took it off less than 24 h ago. An Endpoint the view does not know is not allowed.
 func (v *View) Allowed(endpoint, node uuid.UUID, now time.Time) bool {

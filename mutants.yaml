@@ -21692,3 +21692,92 @@ mutants:
     must_fail:
       - pkg: ./internal/hostops
         tests: [TestUpgradePairUnitRunCutBeforeTheNodesAndTypedAgain]
+
+  - id: tests-that-cannot-fail-the-drain-view-is-fed-a-membership-the-node-has-not-applied
+    rule: tests-that-cannot-fail
+    why: The drain view takes the latest membership whatever the node has applied, so a switch of the global pair starts the old node's drain before the node has it and the page shows done early.
+    edits:
+      - file: internal/hub/hubfail/state.go
+        old: |-
+          l.cfg.View.MembershipAt(l.applied[id])
+        new: |-
+          l.cfg.View.MembershipAt(^uint64(0))
+    must_fail:
+      - pkg: ./internal/hub/hubfail
+        tests: [TestASwitchOfTheGlobalPairDrainsTheOldNodeWithNoEvent, TestASwitchBackWhileTheOldNodeDrainsMovesTheDrain]
+
+  - id: tests-that-cannot-fail-the-advertised-primary-is-the-canary
+    rule: tests-that-cannot-fail
+    why: The rollout serves the global pair's primary before its fallback, so the node that clients are sent to is the first to run a new entry.
+    edits:
+      - file: internal/hub/hubroll/hubroll.go
+        old: |2-
+          			add(p.Fallback)
+          			add(p.Primary)
+        new: |2-
+          			add(p.Primary)
+          			add(p.Fallback)
+    must_fail:
+      - pkg: ./internal/hub/hubroll
+        tests: [TestTheRolloutOrderIsTheGlobalFallbackItsPrimaryThenTheOthersBySlot]
+
+  - id: tests-that-cannot-fail-a-cut-doh-question-is-seen-at-the-close
+    rule: tests-that-cannot-fail
+    why: A TLS server says close_notify before it closes, so the socket under TLS never reads an error and only the client's close shows the end. Without it the held DoH streams of the lab pass a drain that cuts open questions.
+    edits:
+      - file: internal/vmlab/faulttool/hostname.go
+        old: |-
+          func (w *watched) Close() error {
+          	w.end()
+        new: |-
+          func (w *watched) Close() error {
+    must_fail:
+      - pkg: ./internal/vmlab/faulttool
+        tests: [TestHeldReportsAConnectionClosedUnderAnOpenQuestion, TestHeldReportsAServerThatEndedUnderAnOpenQuestion]
+
+  - id: tests-that-cannot-fail-the-drain-view-guesses-a-node-below-the-oldest-table
+    rule: tests-that-cannot-fail
+    why: A node whose log is behind every table the view keeps is judged by the latest membership, so after a restart of the hub a node that never applied a switch is shown drained and may be removed with clients on it.
+    edits:
+      - file: internal/hub/hubfail/state.go
+        old: |2-
+          		pt, seq, found := l.cfg.View.MembershipAt(l.applied[id])
+          		if !found {
+          			continue
+          		}
+        new: |2-
+          		pt, seq, found := l.cfg.View.MembershipAt(l.applied[id])
+          		if !found {
+          			pt, seq, _ = l.cfg.View.Membership()
+          		}
+    must_fail:
+      - pkg: ./internal/hub/hubfail
+        tests: [TestANodeBelowTheOldestTableKeptIsNeverShownDraining]
+
+  - id: tests-that-cannot-fail-the-drain-view-forgets-the-flag-of-a-removed-node
+    rule: tests-that-cannot-fail
+    why: The hub keeps only the flags the latest push names, while a node behind a rollout keeps a removed node withdrawn, so the drain view disagrees with the node about who is advertised.
+    edits:
+      - file: internal/hub/hubfail/state.go
+        old: |-
+          flags[id] = was
+        new: |-
+          _ = was
+    must_fail:
+      - pkg: ./internal/hub/hubfail
+        tests: [TestARemovedPrimaryStaysWithdrawnForALaggingFallback]
+
+  - id: tests-that-cannot-fail-the-drain-view-reads-an-unknown-flag-as-not-withdrawn
+    rule: tests-that-cannot-fail
+    why: A restarted hub feeds a lagging node a table in which a node it never signed a flag for is not withdrawn, and ends the stored drain of a node that is serving.
+    edits:
+      - file: internal/hub/hubfail/state.go
+        old: |-
+          if _, known := l.tblFlags[string(id)]; !known {
+          				return nil
+        new: |-
+          if _, known := l.tblFlags[string(id)]; !known {
+          				break
+    must_fail:
+      - pkg: ./internal/hub/hubfail
+        tests: [TestARestartedHubDoesNotGuessTheFlagOfARemovedNode]

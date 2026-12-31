@@ -152,7 +152,9 @@ func wallClockAllowed() map[string]wallUse {
 		// answers and certificate. It has no database and no stored stamp.
 		"internal/vmlab/faulttool/clients.go::newStream.ask":     {3, "a label: the time a question of the lab tool was sent or answered, written into its row"},
 		"internal/vmlab/faulttool/hostname.go::newResolver":      {1, "a length: the clock the tool's resolver ages its own cached answers by"},
-		"internal/vmlab/faulttool/hostname.go::heldStream.ask":   {1, "a label: the time a question on a held connection was answered, written into its row"},
+		"internal/vmlab/faulttool/hostname.go::heldStream.ask":   {2, "a label and a length: when a question on a held connection was answered, written into its row, and when it was sent, for how long it was open"},
+		"internal/vmlab/faulttool/hostname.go::heldStream.cut":   {1, "a length: how long a question of the lab tool had been open when its connection ended"},
+		"internal/vmlab/faulttool/hostname.go::watched.end":      {1, "a label: when a connection of the lab tool ended, compared only with the time its own question was sent"},
 		"internal/vmlab/faulttool/relay.go::relay.pipe":          {4, "a length: the read deadline of one relayed connection and the delay a byte is held"},
 		"internal/vmlab/faulttool/relay.go::relay.control":       {1, "a length: the start of a growing delay, from when the tool read its mode"},
 		"internal/vmlab/faulttool/through.go::through":           {1, "a label: when an answer came, from which the time to each connection through it is counted and written into its row"},

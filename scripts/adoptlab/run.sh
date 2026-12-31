@@ -543,14 +543,29 @@ probe_gate() {
   wait "$p1" "$p2"
 }
 
+# old_firewall puts FILE in the place of the old firewall as `fw-tools.sh confirm` leaves it: loaded, with its confirmed copy and
+# its listings. The old host's own check runs every minute, and a file edited without the confirm makes it fail, which `adopt`
+# rightly refuses to start on. It is one step under that check's lock, so no check sees half of it.
+old_firewall() { # FILE
+  /usr/bin/flock -w 60 -o /run/ctrlz-firewall.lock /bin/sh -c '
+    set -e
+    cat "$1" > /etc/ctrlz/firewall.nft
+    CZFW_LOCKED=1 /usr/local/lib/ctrlz/fw-load main
+    install -m 0600 "$1" /var/lib/ctrlz-host/firewall.good.nft
+    for table in ctrlz ctrlz_panel; do
+      nft -s list table inet "$table" > "/var/lib/ctrlz-host/firewall.$table.listing"
+    done
+  ' old_firewall "$1" >> "$case_dir/fw-load.out" 2>&1 || fact fw_load failed
+}
+
 # F2 at step 4 with F15, and F18: a node that stands in the old firewall alone is still there after the way back.
 case_step4() {
   begin kill-step4
   tool_at_place
   prepare
   cp -p /etc/ctrlz/firewall.nft "$lab/held-firewall"
-  sed -i "s/\(elements = { $node1, $node2\)\( }\)/\1, $extra_node\2/" /etc/ctrlz/firewall.nft
-  /usr/local/lib/ctrlz/fw-load main >> "$case_dir/fw-load.out" 2>&1 || fact fw_load failed
+  sed "s/\(elements = { $node1, $node2\)\( }\)/\1, $extra_node\2/" "$lab/held-firewall" > "$lab/wider-firewall"
+  old_firewall "$lab/wider-firewall"
   snapshot "$case_dir/before.txt"
   rm -f "$rundir/probe-go"
   ip netns exec al-out python3 "$rundir/held.py" "$gw" "$rundir/probe-go" "$rundir/held.out" &
@@ -569,8 +584,7 @@ case_step4() {
   tool status status --wait
   fired
   finish
-  cp -p "$lab/held-firewall" /etc/ctrlz/firewall.nft
-  /usr/local/lib/ctrlz/fw-load main >> "$case_dir/fw-load.out" 2>&1 || fact fw_load failed
+  old_firewall "$lab/held-firewall"
 }
 
 # F2 at `compose run --rm migrate` and F23: the way back makes a view again that a cut migrate-analytics left dropped, and a row

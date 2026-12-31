@@ -547,7 +547,8 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`printf 'F_PROG=%s\nF_UNIT=%s\nF_STEP=%s\nF_RESULT=%s\nF_ARG=%s\nF_ACTION=%s\n' "$1" "$2" "$3" "$4" "$5" "$6" > "$rundir/arm.$((100 + armed))"`: "the settings file of the fault shim, written by printf; no credential and no process",
 		`local n=0 rc`: "two shell locals",
 		`break_env() { cp -p /opt/ctrlz/deploy/compose/.env "$lab/held-env" && echo 'CTRLZ_ADOPTLAB_UNKNOWN=1' >> /opt/ctrlz/deploy/compose/.env; }`: "a made-up setting with no value of use, appended to the old .env so that start refuses it",
-		`f.write("probe_old=%s\n" % answer)`: "a line of the Python probe, written to a fact file",
+		`CZFW_LOCKED=1 /usr/local/lib/ctrlz/fw-load main`: "the mark that tells the old host's firewall loader that its caller holds the lock; no credential",
+		`f.write("probe_old=%s\n" % answer)`:              "a line of the Python probe, written to a fact file",
 	},
 	"scripts/domain-apply.sh": {
 		`dc() { docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" "$@"; }`: "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env of a release install",

@@ -87,6 +87,17 @@ func lastOctet(a string) string {
 	return a
 }
 
+// slowRight wants the slow held streams, which have a question open for most of each second, answered all through the window:
+// a drain that closed a connection under an open question is a CUT row, which is no right answer (PROOF-4).
+func slowRight(spec string, w window) []clause {
+	var out []clause
+	for _, p := range []string{"doh", "doq"} {
+		out = append(out, clause{Name: "slow-allowed-" + p + "-right-" + w.from, Spec: spec, Kind: always, From: w.from, To: w.to,
+			Ask: ask{Client: "slow", Proto: p, Question: "allowed"}, Right: []reply{noerror(faultAnswer)}, Gap: clusterGap})
+	}
+	return out
+}
+
 // zoneHolds wants the table node `asked` (n1, n2 or n3) applied to answer one of the right replies all through the window.
 func zoneHolds(spec string, w window, asked string, right ...reply) clause {
 	return clause{Name: "zone-" + asked + "-holds-" + w.from, Spec: spec, Kind: always, From: w.from, To: w.to,

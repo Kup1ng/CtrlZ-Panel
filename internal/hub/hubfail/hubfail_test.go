@@ -278,14 +278,17 @@ type world struct {
 }
 
 // newWorld has the two nodes in the log's latest membership, paired, and every flag as the database holds it.
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T) *world { t.Helper(); return newWorldFrom(t, 1, membership()) }
+
+// newWorldFrom is newWorld with a view whose oldest entry is seq, as after a hub that started from a later snapshot.
+func newWorldFrom(t *testing.T, seq uint64, pt *policyv1.PairTable) *world {
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	w := &world{t: t, clk: &clock{t: time.Unix(1_800_000_000, 0)}, db: newDB(), view: hubview.New(), lease: &lease{held: true}, pub: pub,
 		str: &streams{open: map[uuid.UUID]bool{}}, alerts: &alerts{by: map[store.HubAlertKind][]map[string]string{}}}
 	w.db.clk = w.clk
 	w.beats = hubctl.NewTrackers(w.clk.Now)
-	e := &policyv1.ConfigEntry{Seq: 1, Class: commonv1.EntryClass_ENTRY_CLASS_POLICY, CreatedAt: w.clk.Now().Unix(), PairTable: membership()}
+	e := &policyv1.ConfigEntry{Seq: seq, Class: commonv1.EntryClass_ENTRY_CLASS_POLICY, CreatedAt: w.clk.Now().Unix(), PairTable: pt}
 	w.view.Apply(e)
 	w.loop = hubfail.New(hubfail.Config{
 		Store: w.db, View: w.view, Beats: w.beats, Lease: w.lease, Signer: hubsign.New(priv), Alert: w.alerts.raise, Resolve: w.alerts.resolve, Now: w.clk.Now,
@@ -315,7 +318,8 @@ func (w *world) peerView(known ...*hubv1.PeerProbe) []byte {
 }
 
 func (w *world) heartbeat(n byte, pv []byte, f func(*hubv1.Heartbeat)) {
-	hb := &hubv1.Heartbeat{NodeTime: w.clk.Now().Unix(), PeerView: pv}
+	// A node has applied the log it started from: the drain view is fed nothing for one that reports no log position.
+	hb := &hubv1.Heartbeat{NodeTime: w.clk.Now().Unix(), PeerView: pv, AppliedSeq: 1}
 	if f != nil {
 		f(hb)
 	}

@@ -178,7 +178,7 @@ echo "$FAULT_QUIET_SECONDS $FAULT_CLOSE_SECONDS"
 func TestFailbackEveryCaseStartsFromItsOwnPair(t *testing.T) {
 	for fn, want := range map[string]string{
 		"step_fb_planned": "want node1 node2", "step_fb_replace": "want node3 node2", "step_fb_flapping": "want node1 node2",
-		"step_fb_drain": "want node1 node2", "step_fb_rollout_kill": "want node1 node2",
+		"step_fb_drain": "want node1 node2", "step_fb_rollout_kill": "want node1 node2", "step_fb_switch": "want node1 node2",
 	} {
 		t.Run(fn, func(t *testing.T) {
 			_, work, _ := runBash(t, clusterStubs("failback")+`fb_want_pair() { echo "want $1 $2" >>"$WORK/calls"; return 1; }

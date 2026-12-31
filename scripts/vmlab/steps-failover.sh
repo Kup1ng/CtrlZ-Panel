@@ -68,6 +68,98 @@ step_fo_primary_off() {
   fault_collect $c
 }
 
+# AF-5 (SC 8a.10, query flood without overload): the fallback takes verify queries, each of a new label, from 100 addresses
+# that no Endpoint has, in the /24 of the lab's Endpoints, and the primary is killed while they go on. 500 a second are 5
+# from each address, far under the node's 100 a second for one address and 1000 for a /24, and little for a node. The rate
+# must stay under the /24 limit, which the Endpoints' own plain DNS addresses share. This is three minutes before the kill and not
+# the hour a table that fills slowly needs, which stays with the scenario `flood`.
+FO_FLOOD_RATE=500
+FO_FLOOD_SECONDS=300
+fo_flood() { # SECONDS: from the lab's host, as the flood of `base`
+  $SUDO "$REL/l13tool" spoof --mode dns --dst "${DNS_IP[node2]}" --ports 53 --src 11.77.0.100-199 --rate "$FO_FLOOD_RATE" \
+    --duration "${1}s" --names - <<<"{n}.verify.$ZONE"
+}
+fo_udp_in() { # ROLE: how many UDP datagrams the kernel of the node has given to sockets
+  vms "$1" <<'EOF'
+awk '$1 == "Udp:" && $2 ~ /^[0-9]+$/ { print $2 }' /proc/net/snmp
+EOF
+}
+step_fo_flood() {
+  local pid before after c=flooded-kill v=
+  fault_clients_clear $c
+  fault_start $c
+  before=$(fo_udp_in node2)
+  ev_mark $c 1 ready
+  sleep 10
+  fo_flood "$FO_FLOOD_SECONDS" >"$WORK/flood.txt" 2>&1 &
+  pid=$!
+  ev_mark $c 1 flood
+  sleep 180
+  after=$(fo_udp_in node2)
+  if [[ $before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ ]]; then
+    v=no
+    [ $((after - before)) -lt $((FO_FLOOD_RATE * 150)) ] || v=yes # what 150 of the 180 seconds send
+  fi
+  ev_fact $c 1 flood_hit "$v"
+  ev_mark $c 1 kill
+  fault_node_off node1
+  sleep 95
+  ev_mark $c 1 restart
+  fault_node_on node1
+  fault_heartbeat node1
+  fault_force_back node1
+  wait "$pid" || { log "the flood ended in an error: $(cat "$WORK/flood.txt")"; return 1; }
+  log "the flood: $(cat "$WORK/flood.txt")"
+  fault_collect $c
+  ev_offset $c 1 client
+}
+
+# fo_push ROLE: the hash of the push the node holds on disk, or nothing. A node writes it only when it applies one.
+fo_push() { vm "$1" 'sudo sha256sum /var/lib/ctrlz/push/push | cut -c1-64' || true; }
+# fo_push_same CASE ROLE BEFORE: `same` while the node holds the push it held when the panel went off.
+fo_push_same() {
+  local got v=
+  got=$(fo_push "$2")
+  if [ -n "$got" ] && [ -n "$3" ]; then
+    v=changed
+    [ "$got" != "$3" ] || v=same
+  fi
+  ev_fact "$1" 1 "push_$2" "$v"
+}
+# AF-4: the primary dies while the panel is off, so only the nodes' own views can move the answer (SC 8a.5, local mode).
+# node1 is powered on again before the panel returns, so the hub never sees it down, withdraws nothing, and the flap window
+# that dies-inside-s waits out next is untouched.
+step_fo_panel_off_kill() {
+  local b2 b3 i c=panel-off-kill
+  fault_clients_clear $c
+  fault_start $c
+  ev_mark $c 1 ready
+  sleep 10
+  fault_panel off
+  ev_mark $c 1 cut
+  sleep 45 # past the 30 s after which a node takes the panel for unreachable
+  b2=$(fo_push node2)
+  b3=$(fo_push node3)
+  ev_mark $c 1 kill
+  fault_node_off node1
+  for ((i = 0; i < 19; i++)); do # past the 153 s by which the last client is on node2
+    fo_push_same $c node2 "$b2"
+    fo_push_same $c node3 "$b3"
+    sleep 10
+  done
+  ev_mark $c 1 restart
+  fault_node_on node1
+  sleep 40 # node1 answers from its persisted push 30 s after its start, while the others still hold it down
+  ev_mark $c 1 panel-on
+  fault_panel on $c
+  sleep 120
+  ev_mark $c 1 end
+  fault_heartbeat node1
+  ev_fact $c 1 withdrawn_node1 "$(fault_field node1 .dns_withdrawn)"
+  fault_collect $c
+  ev_offset $c 1 client
+}
+
 step_fo_dies_held() {
   local before i c=dies-held
   fault_clients_clear $c
@@ -358,12 +450,14 @@ scenario_failover() {
   run_step install-nodes crit step_install_nodes
   run_step authority crit step_fault_authority
   run_step hosts crit step_fault_hosts
-  # These three withdraw no node: they run inside the hour that dies-inside-s waits out.
+  # These four withdraw no node: they run inside the hour that dies-inside-s waits out.
   run_step panel-ports soft step_fo_panel_ports
   run_step panel-cut soft step_fo_panel_cut
   run_step both-cut soft step_fo_both
+  run_step panel-off-kill soft step_fo_panel_off_kill
   run_step dies-inside-s soft step_fo_dies_inside
   run_step primary-off soft step_fo_primary_off
+  run_step flooded-kill soft step_fo_flood
   run_step dies-flapping soft step_fo_dies_flapping
   run_step dies-held soft step_fo_dies_held
   run_step unbound-stopped soft step_fo_unbound

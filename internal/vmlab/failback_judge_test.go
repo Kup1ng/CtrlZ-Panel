@@ -34,6 +34,8 @@ func failbackCases() []evidenceCase {
 			becomes(l12, "old_drain", "done", "planned", 460*time.Second),
 			clientsRight(l12, window{"planned", "end"}, "new"),
 			clientsRight(l12, window{"planned", "end"}, "held"),
+			// node1 leaves the pair and drains in this window.
+			slowRight(l12, window{"planned", "end"}),
 		)},
 		{Name: "replace", Runs: 1, Machines: client, Clauses: clauses(
 			stays(l12, window{"replace", "end"}, "behind_node2", "yes", 40*time.Second),
@@ -64,6 +66,9 @@ func failbackCases() []evidenceCase {
 			// Down 30 s again: no second withdrawal, and S of 1800 s starts again.
 			stays(back, window{"down3", "watched"}, "second_withdrawal", "no", 20*time.Second),
 			zoneTurns(back, window{"up3", "end"}, "n2", clusterNode1, 1800*time.Second, 1930*time.Second),
+			// The last failback drains node2 too: no client loses a question in it.
+			clientsRight(back, window{"up3", "end"}, "new"),
+			clientsRight(back, window{"up3", "end"}, "held"),
 		)},
 		{Name: "drain", Runs: 1, Machines: client, Clauses: clauses(
 			onServer(drain, window{"ready", "hold"}, "new", clusterNode1),
@@ -80,6 +85,25 @@ func failbackCases() []evidenceCase {
 			clause{Name: "the-second-drain-began", Spec: drain, Kind: reaches, From: "hold2", Fact: "drain_state", Want: "draining", Max: s75},
 			clause{Name: "the-second-drain-ends", Spec: drain, Kind: reaches, From: "back2", Fact: "drain_state", Want: "none", Max: 90 * time.Second},
 			clientsRight(drain, window{"hold2", "end"}, "held"),
+			// The forced failback in between, and every drain of the case with a question open on the connections.
+			clientsRight(drain, window{"drained", "hold2"}, "new"),
+			clientsRight(drain, window{"drained", "hold2"}, "held"),
+			slowRight(drain, window{"ready", "end"}),
+		)},
+		// The global pair turns around and no peer moves, so nothing is signed: the nodes move by the log entry, and only that entry
+		// can tell the node page of node1's drain.
+		{Name: "switch", Runs: 1, Machines: client, Clauses: clauses(
+			zoneHolds(drain, window{"ready", "switch"}, "n2", noerror(clusterNode1)),
+			zoneTurns(drain, window{"switch", "switched"}, "n2", clusterNode2, 0, s60),
+			movesTo(drain, window{"switch", "switched"}, "new", clusterNode2, 90*time.Second),
+			within(movesTo(drain, window{"switch", "switched"}, "held", clusterNode2, 420*time.Second), s60),
+			clause{Name: "the-switch-page-says-draining", Spec: drain, Kind: reaches, From: "switch", Fact: "drain_state", Want: "draining", Max: s75},
+			clause{Name: "the-switch-page-says-done-at-360", Spec: drain, Kind: reaches, From: "switch", Fact: "drain_state", Want: "done", Min: 350 * time.Second, Max: 420 * time.Second},
+			zoneTurns(drain, window{"back", "end"}, "n2", clusterNode1, 0, s60),
+			clause{Name: "the-switch-back-ends-the-drain", Spec: drain, Kind: reaches, From: "back", Fact: "drain_state", Want: "none", Max: 90 * time.Second},
+			clientsRight(drain, window{"ready", "end"}, "new"),
+			clientsRight(drain, window{"ready", "end"}, "held"),
+			slowRight(drain, window{"ready", "end"}),
 		)},
 		{Name: "rollout-kill", Runs: 1, Machines: client, Clauses: clauses(
 			zoneHolds(l12, window{"ready", "kill"}, "n2", noerror(clusterNode1)),
@@ -98,7 +122,7 @@ func init() {
 	registerScenario(scenario{
 		Word: "failback",
 		Steps: []string{"boot", "canary-start", "install-panel", "install-nodes", "authority", "hosts", "planned", "replace",
-			"flapping", "drain", "rollout-kill", "canary-end"},
+			"flapping", "drain", "switch", "rollout-kill", "canary-end"},
 		// The flap window of an hour is waited out once, before `flapping`.
 		Budget: 285 * time.Minute,
 		Nodes:  []string{roleNode1, roleNode2, roleNode3},

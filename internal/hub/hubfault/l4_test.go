@@ -40,6 +40,16 @@ func (v *viewStub) Membership() (*policyv1.PairTable, uint64, bool) {
 	return v.pt, v.seq, v.pt != nil
 }
 
+// MembershipAt answers for the one table the stub keeps.
+func (v *viewStub) MembershipAt(seq uint64) (*policyv1.PairTable, uint64, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.pt == nil || v.seq > seq {
+		return nil, 0, false
+	}
+	return v.pt, v.seq, true
+}
+
 func (v *viewStub) ReleasePoint(_ map[string]string, latest uint64) uint64 { return latest }
 
 type heldLease struct{}

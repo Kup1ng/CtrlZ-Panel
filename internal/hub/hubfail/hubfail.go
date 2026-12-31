@@ -86,6 +86,9 @@ type Store interface {
 type Membership interface {
 	// Membership is the PairTable of the latest entry that carried one.
 	Membership() (t *policyv1.PairTable, seq uint64, found bool)
+	// MembershipAt is the PairTable of the latest entry at or before seq that carried one: what a node whose applied_seq is seq
+	// holds. found is false when none that old is kept.
+	MembershipAt(seq uint64) (t *policyv1.PairTable, at uint64, found bool)
 	// ReleasePoint is the release point of L12 for the pair peers of last_table.
 	ReleasePoint(last map[string]string, latest uint64) uint64
 }
@@ -173,6 +176,7 @@ type Loop struct {
 	relSeen  bool
 	fed      map[uuid.UUID]stamp
 	pvVer    map[uuid.UUID]uint64
+	applied  map[uuid.UUID]uint64 // applied_seq of each node's latest Heartbeat
 	pushedTo map[uuid.UUID]stamp
 	eventAt  stamp
 	cannot   map[uuid.UUID]bool
@@ -182,13 +186,13 @@ type Loop struct {
 	// pending holds a withdrawal alert the queue refused, by kind and node, until the queue takes it or the node's flag is cleared.
 	pending map[string]pendingAlert
 
-	// What the admin page shows (state.go): the table the latest event of this process signed, the drain of each node as the hub
-	// sees it, and the rows last written, so a row is written when it changes and not on every tick.
-	tbl        *zone.Table
+	// What the admin page shows (state.go): the version of the latest event of this process and the flags a node holds with it,
+	// the drain of each node as the hub sees it, and the rows last written, so a row is written when it changes and not on every tick.
 	tblVer     uint64
+	tblFlags   map[string]bool
 	drains     map[uuid.UUID]*zone.Drain
 	drainSince map[uuid.UUID]time.Time
-	drainFed   map[uuid.UUID]uint64
+	drainFed   map[uuid.UUID]drainKey
 	drainSeen  map[uuid.UUID]bool
 	fullAt     stamp
 	written    map[uuid.UUID]store.HubNodeState
@@ -222,8 +226,8 @@ func New(cfg Config) *Loop {
 		withdrawn: hubalert.NewOpen(store.HubAlertFailWithdrawal, res, cfg.Now), withdrawnResolve: hubalert.NewOpen(store.HubAlertFailWithdrawalResolve, res, cfg.Now),
 		cannotOpen: hubalert.NewOpen(store.HubAlertNodeCannotResolve, res, cfg.Now), notDecided: hubalert.NewOpen(store.HubAlertFailNotDecided, res, cfg.Now),
 		cfg: cfg, round: map[uuid.UUID]stamp{}, entered: map[uuid.UUID]stamp{}, fed: map[uuid.UUID]stamp{},
-		pvVer: map[uuid.UUID]uint64{}, pushedTo: map[uuid.UUID]stamp{}, cannot: map[uuid.UUID]bool{},
-		drains: map[uuid.UUID]*zone.Drain{}, drainSince: map[uuid.UUID]time.Time{}, drainFed: map[uuid.UUID]uint64{}, drainSeen: map[uuid.UUID]bool{}, written: map[uuid.UUID]store.HubNodeState{}, settled: map[uuid.UUID]settleWrite{},
+		pvVer: map[uuid.UUID]uint64{}, applied: map[uuid.UUID]uint64{}, pushedTo: map[uuid.UUID]stamp{}, cannot: map[uuid.UUID]bool{},
+		drains: map[uuid.UUID]*zone.Drain{}, drainSince: map[uuid.UUID]time.Time{}, drainFed: map[uuid.UUID]drainKey{}, drainSeen: map[uuid.UUID]bool{}, written: map[uuid.UUID]store.HubNodeState{}, settled: map[uuid.UUID]settleWrite{},
 	}
 }
 
@@ -346,6 +350,7 @@ func (l *Loop) reset() {
 	l.started.Store(false)
 	l.fed = map[uuid.UUID]stamp{}
 	l.pvVer = map[uuid.UUID]uint64{}
+	l.applied = map[uuid.UUID]uint64{}
 	l.pushedTo = map[uuid.UUID]stamp{}
 	l.cannot = map[uuid.UUID]bool{}
 	l.resetState()
@@ -710,7 +715,7 @@ func (l *Loop) drain() {
 		for _, u := range hb.Upstreams {
 			r.Paths = append(r.Paths, u.Healthy)
 		}
-		l.pvVer[t.ID] = 0
+		l.pvVer[t.ID], l.applied[t.ID] = 0, hb.AppliedSeq
 		if pv, err := wire.ValidatePeerView(hb.PeerView); err == nil {
 			l.pvVer[t.ID] = pv.PairTableVersion
 			for _, p := range pv.Peers {

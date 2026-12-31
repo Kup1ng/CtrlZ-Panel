@@ -51,6 +51,12 @@ type stream struct {
 	// then empty. Held keeps one connection and reconnects only when it must (SC 8a.10, the reference clients).
 	Resolve bool `json:"resolve"`
 	Held    bool `json:"held"`
+	// Slow sends each question of a held DoH or DoQ stream in two parts, a pause apart, so that for most of each second a
+	// question is open on the connection. Without it a connection closed under an open question is almost never seen: the
+	// answers come in a millisecond. There is no slow DoT: a node drops a frame that is still arriving when its drain takes
+	// the connection, and then closes it, which the client answers by asking again (RFC 7766 6.2), so it would be counted
+	// against a node that did what it promised.
+	Slow bool `json:"slow"`
 	// AnyName checks the chain of the node's certificate against the CA and not its name, and reports the HTTP status of a
 	// refusal (HTTP421): an old client that asks a node by a name outside the zones. Plain TLS would end every such question
 	// in the same TLSERR, whatever the node does with it.
@@ -65,6 +71,7 @@ const (
 	outTC      = "TC" // truncated over UDP even with the server's cookie
 	outError   = "ERROR"
 	outUnread  = "unread" // the question could not be asked at all, which proves nothing
+	outCut     = "CUT"    // the server closed a held connection while a question was open on it
 )
 
 // wellKnownPort is the port of a transport of a stream, or empty for a word that is none.
@@ -98,9 +105,10 @@ type asker struct {
 	timeout time.Duration
 	port    func(transport string) string // the tests serve on ports of their own
 
-	// held is the query timeout of a held connection.
-	held     time.Duration
-	resolver *resolver
+	// held is the query timeout of a held connection, pause the time between the two parts of a slow question, and open how
+	// long after a question left the end of its connection counts as one under an open question.
+	held, pause, open time.Duration
+	resolver          *resolver
 
 	mu      sync.Mutex
 	cookies map[string]cookie // by source and server: what a resolver keeps
@@ -113,7 +121,7 @@ type asker struct {
 type cookie struct{ client, server string }
 
 func newAsker(p plan, timeout time.Duration) (*asker, error) {
-	a := &asker{timeout: timeout, held: heldTimeout, cookies: map[string]cookie{}, port: wellKnownPort}
+	a := &asker{timeout: timeout, held: heldTimeout, pause: slowPause, open: openFor, cookies: map[string]cookie{}, port: wellKnownPort}
 	if len(p.Streams) == 0 {
 		return nil, errors.New("the plan has no stream")
 	}
@@ -126,6 +134,9 @@ func newAsker(p plan, timeout time.Duration) (*asker, error) {
 		}
 		if s.Held && (!s.Resolve || (s.Proto != "dot" && s.Proto != "doh" && s.Proto != "doq")) {
 			return nil, fmt.Errorf("stream %d of the plan is held, which only a resolved DoT, DoH or DoQ stream can be", i)
+		}
+		if s.Slow && (!s.Held || (s.Proto != "doh" && s.Proto != "doq")) {
+			return nil, fmt.Errorf("stream %d of the plan is slow, which only a held DoH or DoQ stream can be", i)
 		}
 		switch s.transport() {
 		case "dot", "doq":
@@ -466,11 +477,11 @@ func (a *asker) overHTTPS(ctx context.Context, s stream, addr string, q *dns.Msg
 		Proxy:             nil,
 	}
 	defer tr.CloseIdleConnections()
-	return a.doh(ctx, tr, s, q)
+	return a.doh(ctx, tr, s, q, 0)
 }
 
-// doh is one POST of RFC 8484 over tr.
-func (a *asker) doh(ctx context.Context, tr *http.Transport, s stream, q *dns.Msg) (*dns.Msg, error) {
+// doh is one POST of RFC 8484 over tr. With a pause the body goes in two parts, that far apart.
+func (a *asker) doh(ctx context.Context, tr *http.Transport, s stream, q *dns.Msg, pause time.Duration) (*dns.Msg, error) {
 	q.Id = 0
 	wire, err := q.Pack()
 	if err != nil {
@@ -479,6 +490,15 @@ func (a *asker) doh(ctx context.Context, tr *http.Transport, s stream, q *dns.Ms
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+s.SNI+s.Path, bytes.NewReader(wire))
 	if err != nil {
 		return nil, errors.New("the request cannot be built")
+	}
+	if pause > 0 {
+		// GetBody lets HTTP/2 send the question again on a new connection when a GOAWAY says it was never taken. Without it
+		// that ordinary crossing would be an error, half a pause after the question left.
+		body := func() (io.ReadCloser, error) {
+			return io.NopCloser(&halves{rest: wire, pause: pause, done: ctx.Done()}), nil
+		}
+		req.Body, _ = body()
+		req.GetBody = body
 	}
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
@@ -495,6 +515,35 @@ func (a *asker) doh(ctx context.Context, tr *http.Transport, s stream, q *dns.Ms
 		return nil, err
 	}
 	return unpack(body)
+}
+
+// halves gives rest in two reads with a pause before the second.
+type halves struct {
+	rest  []byte
+	pause time.Duration
+	done  <-chan struct{}
+	reads int
+}
+
+func (h *halves) Read(p []byte) (int, error) {
+	if len(h.rest) == 0 {
+		return 0, io.EOF
+	}
+	n := len(h.rest)
+	switch h.reads {
+	case 0:
+		n = (n + 1) / 2
+	case 1:
+		select {
+		case <-time.After(h.pause):
+		case <-h.done:
+			return 0, context.Canceled
+		}
+	}
+	h.reads++
+	n = copy(p, h.rest[:n])
+	h.rest = h.rest[n:]
+	return n, nil
 }
 
 func unpack(b []byte) (*dns.Msg, error) {

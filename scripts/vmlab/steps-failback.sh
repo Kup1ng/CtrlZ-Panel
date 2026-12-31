@@ -227,6 +227,27 @@ step_fb_drain() {
   ev_offset $c 1 client
 }
 
+# A switch of the global pair that moves no peer signs no event: the log entry alone changes which node is advertised, so only
+# the hub's reading of the applied entry can show the drain on the node page (PROOF-1). The switch back ends it.
+step_fb_switch() {
+  local c=switch
+  fb_want_pair node1 node2
+  fault_clients_clear $c
+  fault_start $c
+  ev_mark $c 1 ready
+  sleep 10
+  fb_pair node2 node1
+  ev_mark $c 1 switch
+  fb_drain_watch $c 90
+  ev_mark $c 1 switched
+  fb_pair node1 node2
+  ev_mark $c 1 back
+  fb_drain_watch $c 18 # the 90 s of the bound
+  ev_mark $c 1 end
+  fault_collect $c
+  ev_offset $c 1 client
+}
+
 # A kill during a rollout: node3 has not applied the new entry, a second pair that reverses the first and moves no peer.
 step_fb_rollout_kill() {
   local extra c=rollout-kill
@@ -265,6 +286,7 @@ scenario_failback() {
   run_step replace soft step_fb_replace
   run_step flapping soft step_fb_flapping
   run_step drain soft step_fb_drain
+  run_step switch soft step_fb_switch
   run_step rollout-kill soft step_fb_rollout_kill
   run_step canary-end soft step_canary_end
 }

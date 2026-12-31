@@ -139,7 +139,7 @@ func runClusterSteps(t *testing.T, s scenario, stubs string, steps map[string]st
 
 type clusterPlanStream struct {
 	Client, Question, Proto, Server, Name, SNI, Path string
-	Resolve, Held                                    bool
+	Resolve, Held, Slow                              bool
 }
 
 func readHostPlan(t *testing.T, word string) (ns []string, streams []clusterPlanStream) {
@@ -187,7 +187,7 @@ func TestHostPlanAsksEveryStreamTheClusterTablesJudge(t *testing.T) {
 		t.Errorf("the name servers are %v, want %v", ns, want)
 	}
 	names := map[string]string{}
-	held := 0
+	held, slow := 0, []string{}
 	for i, s := range streams {
 		if s.Client == "zone" {
 			if s.Resolve || s.Server != map[string]string{"n1": clusterNode1, "n2": clusterNode2, "n3": clusterNode3}[s.Question] {
@@ -196,18 +196,22 @@ func TestHostPlanAsksEveryStreamTheClusterTablesJudge(t *testing.T) {
 			continue
 		}
 		if !s.Resolve || s.Server != "" || !strings.HasSuffix(s.SNI, ".dns.lab.test") || (s.Proto == "doh") != strings.HasPrefix(s.Path, "/token") ||
-			s.Held != (s.Client == "held") {
+			s.Held != (s.Client == "held" || s.Client == "slow") || s.Slow != (s.Client == "slow") || (s.Slow && s.Proto == "dot") {
 			t.Errorf("stream %d: %+v", i, s)
 		}
-		if s.Held {
+		if s.Client == "held" {
 			held++
+		}
+		if s.Slow {
+			slow = append(slow, s.Proto)
 		}
 		names[s.Client+" "+s.Question] = s.Name
 	}
-	if held != 6 {
-		t.Errorf("%d held streams, want DoH, DoT and DoQ for two names", held)
+	if held != 6 || !slices.Equal(slow, []string{"doh", "doq"}) {
+		t.Errorf("%d held streams and the slow ones %v, want DoH, DoT and DoQ for two names and slow DoH and DoQ", held, slow)
 	}
-	if names["new blocked"] != names["other allowed"] || names["new allowed"] != names["other blocked"] || names["new blocked"] == names["new allowed"] {
+	if names["new blocked"] != names["other allowed"] || names["new allowed"] != names["other blocked"] || names["new blocked"] == names["new allowed"] ||
+		names["slow allowed"] != names["new allowed"] {
 		t.Errorf("the names of the two customers: %v", names)
 	}
 	judgedStreams(t, failoverCases(), streams)
@@ -218,6 +222,7 @@ var failoverSteps = map[string]string{
 	"dies-held": "step_fo_dies_held", "unbound-stopped": "step_fo_unbound", "upstream-blocked": "step_fo_upstream",
 	"path-cut": "step_fo_path", "both-cut": "step_fo_both", "panel-ports": "step_fo_panel_ports", "panel-cut": "step_fo_panel_cut",
 	"dns-stopped": "step_fo_dns_stopped", "split-brain": "step_fo_split", "clock-ahead": "step_fo_clock",
+	"panel-off-kill": "step_fo_panel_off_kill", "flooded-kill": "step_fo_flood",
 }
 
 // Catches: a mark, a fact or a series the judge of `failover` reads and no step writes, a case of ten runs that writes fewer,
@@ -230,6 +235,9 @@ func TestFailoverStepsWriteWhatTheTableReads(t *testing.T) {
 	stubs := clusterStubs("failover") + `FO_RUNS=10
 fault_flapped() { echo no; }
 fo_healthy() { if [ "$(next healthy)" = 1 ]; then echo true; else echo false; fi; }
+fo_push() { echo 0123; }
+fo_flood() { echo sent=1 failed=0; }
+fo_udp_in() { echo $(( $(next udp) * 100000 )); }
 `
 	runClusterSteps(t, s, stubs, failoverSteps)
 }
@@ -279,7 +287,7 @@ fault_hold() { :; } # TestFailbackHoldWaitsOutTheTransfersConnection
 fault_behind() { echo yes; }
 `
 	runClusterSteps(t, s, stubs, map[string]string{"flapping": "step_fb_flapping", "drain": "step_fb_drain",
-		"rollout-kill": "step_fb_rollout_kill", "replace": "step_fb_replace", "planned": "step_fb_planned"})
+		"rollout-kill": "step_fb_rollout_kill", "replace": "step_fb_replace", "planned": "step_fb_planned", "switch": "step_fb_switch"})
 }
 
 // fakeClockStubs run the step files on a clock that only the stubs move: a sleep takes its length, a TOTP code 30 s (the
