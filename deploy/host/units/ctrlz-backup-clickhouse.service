@@ -1,0 +1,13 @@
+# The daily ClickHouse backup (p7-admin-ops 9.1, 9.2).
+# It is skipped while a restore is open (9.1: every run but the wal run ends at once), and waits up to two hours for the host lock (D31).
+[Unit]
+Description=Ctrl Z backup: the analytics tables
+# After the panel stack, so a run that Persistent= catches up right after a boot does not ask a PostgreSQL that is still starting.
+After=docker.service ctrlz-panel.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/local/sbin/ctrlz restore-closed
+ExecStart=/usr/local/sbin/ctrlz backup run clickhouse --timer
+# Two hours of lock wait, then the run itself.
+TimeoutStartSec=28800
