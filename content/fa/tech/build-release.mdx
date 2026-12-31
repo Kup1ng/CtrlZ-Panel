@@ -1,0 +1,265 @@
+# ساخت نسخه \{#build-release\}
+
+این صفحه فرمان‌های ماشین ساخت را به ترتیب می‌آورد، از کد منبع تا `panel-<version>.ctrlz`. ماشین ساخت یک رایانهٔ لینوکس amd64 با اینترنت است. نه سرور پنل است و نه ماشین آفلاین. هیچ کلید خصوصی‌ای ندارد.
+
+## چه لازم است \{#requirements\}
+
+- کد منبع پنل و کد منبع نود، هرکدام در پوشهٔ خودش. فرمان‌ها در پوشهٔ پنل اجرا می‌شوند مگر گام چیز دیگری بگوید، و `<panel>` مسیر آن است.
+- Go، داکر، Node.js، `git`، `curl` و `unzip`.
+- `HEROUI_AUTH_TOKEN` در محیط، برای دو ایمیج وب. هرگز آن را چاپ نکنید.
+- ریشهٔ ماشین آفلاین: `root.json` را اینجا کپی کنید (بعد از تغییر ریشه، تازه‌ترین `root-N.root.json` با نام `root.json`). [ریشهٔ آفلاین](/docs/tech/root-ceremony#init) را ببینید.
+- پایهٔ فهرست سرویس‌ها، پوشهٔ `catalog-data/base` در workspace مالک. جزو کد منبع منتشرشده نیست و در فایل‌های نسخه هم نیست. `catalog fetch` برای بستهٔ `services` آن را می‌خواهد و بدون این بسته فایل پنلی ساخته نمی‌شود.
+
+هر نسخه را در یک checkout تازه و تمیز از دو پوشهٔ منبع بسازید. فرمان‌های پایین نتیجه‌شان را در پوشهٔ پنل می‌نویسند و روی خروجی ساخت قبلی نمی‌نویسند: `release-set` و پوشه‌های خروجی دیگر باید تازه باشند. از ساخت قبلی فقط پوشهٔ `cache`، که دانلودهای سنجاق‌شده را دارد، و فهرست شماره‌نسخه‌هایتان را بیاورید. `root.json` را دوباره کپی کنید.
+
+<Warning>
+  فایل پنل هنوز ساخته نمی‌شود. منبع‌های کاتالوگ هنوز مجاز نشده‌اند، پس `catalog fetch` برای `filters` و `geoip` با `nothing is announced` می‌ایستد، و `build panel` هر دو بسته را می‌خواهد. بستهٔ `services` منتظر آن‌ها نیست: آن را [فقط از پایه](#base-only) بسازید. و `THIRD_PARTY_NOTICES` ساخته نمی‌شود: [آن فایل را دستی می‌نویسید](#notices).
+</Warning>
+
+## قدیمی‌ترین نسخه‌ای که می‌شود به آن برگشت \{#floor\}
+
+هر ساخت قدیمی‌ترین نسخه‌ای را اعلام می‌کند که rollback می‌تواند به آن برسد، `--min-version`. اگر داده نشود، یا خود نسخهٔ تازه داده شود، همهٔ راه‌های برگشت بسته می‌شود: ارتقای ناموفق روی ساخت خراب می‌ماند. نودی که در این حالت بماند به DNS پاسخ نمی‌دهد.
+
+پس نسخه‌ای را بدهید که همین حالا در حال استفاده است، همانی که به آن برمی‌گشتید. فقط نسخهٔ اول چنین چیزی ندارد: آنجا `--min-version` و `--highest` را از فرمان‌های `ctrlz-release` بردارید و به `ctrlz-bundle` همان `$V` را بدهید.
+
+فهرستی از شماره‌های هر نسخه نگه دارید. هر `ctrlz-release build` نسخه‌ای را که ساخته چاپ می‌کند. `ctrlz-bundle` چیزی چاپ نمی‌کند، پس `$V` را یادداشت کنید. نسخهٔ بعدی همین شماره‌ها را می‌خواهد. صفحه‌های ادمین نشان می‌دهند چه چیزی در حال استفاده است: زبانهٔ «نسخه‌ها»ی هر نود و صفحهٔ «بسته‌ها».
+
+## مجموعهٔ نسخه \{#set\}
+
+```
+go build -o ctrlz-release ./cmd/ctrlz-release
+sh scripts/release-set.sh ./ctrlz-release release-set
+```
+
+برنامه‌هایی را که پیش از وجود پنل اجرا می‌شوند در `release-set` می‌نویسد: `ctrlz-root` و `ctrlz-root.exe` برای ماشین آفلاین، `ctrlz-host` و `server.sh` برای سرور، و کنار هر برنامه `.sha256` آن. این را اول انجام دهید: ریشه با همین برنامه‌ها ساخته می‌شود.
+
+## بسته‌های اوبونتو \{#packages\}
+
+`release-debs.sh` بسته‌های اوبونتو را درون کانتینر یک ایمیج اوبونتوی پین‌شده جمع می‌کند، و چهار بستهٔ داکر را با هش‌های `tools/release/sources.yaml` می‌گیرد. سر اسکریپت متغیرهایش را توضیح می‌دهد.
+
+```
+export RELEASE_APT_IMAGE=ubuntu:24.04@sha256:<digest>
+export RELEASE_OS_MANIFEST=<the .manifest file of the Ubuntu 24.04 server cloud image>
+sh scripts/release-debs.sh gather --out gather
+sh scripts/release-debs.sh docker --out debs --release-bin ./ctrlz-release --sources tools/release/sources.yaml --cache cache
+cp gather/panel-debs/*.deb debs/
+```
+
+### اگر گام جمع‌آوری روی یک بستهٔ کنارگذاشته‌شده ایستاد \{#held\}
+
+مجموعهٔ بسته‌های سیستم هیچ بستهٔ تازه‌ای نصب نمی‌کند. به‌روزرسانی‌ای که بسته‌ای بخواهد که همهٔ سرورها ندارند، بیشتر وقت‌ها یک هستهٔ تازه، نمی‌تواند در آن برود. گام جمع‌آوری چنین به‌روزرسانی‌ای را کنار می‌گذارد، آن را با نسخه و چیزی که لازم دارد در `gather/os-debs/held.txt` می‌نویسد و بعد شکست می‌خورد. این‌طور می‌فهمید کدام اصلاح‌ها به هیچ سروری نمی‌رسد.
+
+<Steps>
+
+1. `gather/os-debs/held.txt` را بخوانید.
+2. این نام‌ها و نسخه‌ها را در یادداشت‌های نسخه بنویسید. سرورها این اصلاح‌ها را از این مجموعه نمی‌گیرند.
+3. گام جمع‌آوری را دوباره اجرا کنید، در حالی که دو خط `export` هنوز برقرارند، و بسته‌ها را با نامشان و با فاصله از هم بپذیرید. `all` همه را می‌پذیرد.
+
+</Steps>
+
+```
+RELEASE_OS_HELD_ACCEPTED="<name> <name>" sh scripts/release-debs.sh gather --out gather
+```
+
+## بستهٔ نود \{#node\}
+
+در پوشهٔ نود:
+
+```
+export CGO_ENABLED=0
+go build -trimpath -o ctrlz-node ./cmd/ctrlz-node
+go build -trimpath -o ctrlz-verify ./cmd/ctrlz-verify
+go build -trimpath -o ctrlz-bundle ./cmd/ctrlz-bundle
+V=$(date -u +%Y%m%d%H%M); NOW=$(date +%s); END=$((NOW + 31536000))
+./ctrlz-bundle build --out <panel>/node --version $V --min-version <node bundle version the nodes run> --created $NOW --expires $END --packaging packaging --node-bin ctrlz-node --verify-bin ctrlz-verify --debs <panel>/gather/node-debs
+sha256sum <panel>/node.manifest.unsigned.json
+```
+
+`--version` تاریخ و ساعت UTC است، پس ساخت تازه‌تر همیشه عدد بزرگ‌تری دارد. `--min-version` بستهٔ نودی است که نودها همین حالا اجرا می‌کنند، و اگر فرق دارند کوچک‌ترین شماره. `$V` فقط برای نسخهٔ اول است.
+
+## بستهٔ Xray \{#xray\}
+
+در پوشهٔ پنل:
+
+```
+./ctrlz-release fetch --sources tools/release/sources.yaml --cache cache xray
+unzip <the file it printed> xray LICENSE -d xray-files
+```
+
+یک خط که نسخهٔ Xray و مجوز آن، MPL-2.0، را نام ببرد در `xray-files/NOTICE` بنویسید. `--min-version` اینجا بستهٔ Xray است که نودها همین حالا اجرا می‌کنند؛ `$V` فقط برای نسخهٔ اول است. بعد در پوشهٔ نود:
+
+```
+./ctrlz-bundle build-xray --out <panel>/xray --version $V --min-version <Xray bundle version the nodes run> --created $NOW --expires $END --tag <version of xray in sources.yaml> --xray-bin <panel>/xray-files/xray --licence <panel>/xray-files/LICENSE --notice <panel>/xray-files/NOTICE
+sha256sum <panel>/xray.manifest.unsigned.json
+```
+
+## بسته‌های داده \{#data\}
+
+در پوشهٔ پنل. هر فرمان `build` SHA-256 فهرست امضا‌نشده‌ای را که نوشته چاپ می‌کند. اول فایل ریشهٔ DNS را از `www.internic.net/domain/root.zone` با نام `root.zone` بگیرید. برای filters و services، `--min-version` نسخهٔ همان بسته است که پنل همین حالا استفاده می‌کند؛ برای نسخهٔ اول این گزینه را بردارید. `<service base folder>` همان `catalog-data/base` شماست ([چه لازم است](#requirements)).
+
+```
+./ctrlz-release build dnsroot --zone root.zone --anchors-deb gather/node-debs/dns-root-data_<version>_all.deb --out dnsroot
+./ctrlz-release catalog fetch --class filters --out filters-data
+./ctrlz-release catalog fetch --class geoip --out geoip-data
+./ctrlz-release catalog fetch --class services --base <service base folder> --out services-data
+./ctrlz-release build dir --kind filters --from filters-data --out filters --min-version <filters version in use>
+./ctrlz-release build dir --kind geoip --from geoip-data --out geoip
+./ctrlz-release build dir --kind services --from services-data --out services --min-version <services version in use>
+```
+
+### سرویس‌ها فقط از پایه \{#base-only\}
+
+تا وقتی هیچ منبع کاتالوگی مجاز نیست، بستهٔ `services` را می‌شود فقط از پایه ساخت. از هیچ منبعی چیزی پرسیده نمی‌شود و چیزی دانلود نمی‌شود. این سطرها را به‌جای دو سطر `services` بالا به کار ببرید:
+
+```
+./ctrlz-release catalog fetch --class services --base <service base folder> --base-only --out services-data
+./ctrlz-release catalog check --class services --base-only --dir services-data
+./ctrlz-release build dir --kind services --base-only --from services-data --out services --min-version <services version in use>
+```
+
+برای نسخهٔ اول `--min-version` را بردارید. `catalog check` پوشه را می‌سنجد و چیزی نمی‌نویسد. پایه‌ای را که بررسی دامنه‌ای قدیمی‌تر از 90 روز داشته باشد رد می‌کند و نام سرویس و تاریخ را می‌گوید.
+
+این بسته سرویس‌ها، دامنه‌هایشان و فهرست سایت‌های ایرانی را دارد که هرگز پروکسی نمی‌شوند. فهرست هیچ منبعی را ندارد، پس فیلترهایی که به فهرست منبع نیاز دارند تا وقتی بستهٔ `filters` نیامده در دسترس نیستند.
+
+آن را با `catalog_offline.key` امضا کنید و همان‌طور که بخش بعد می‌گوید بسته‌بندی کنید. پنلی که در حال کار است فایل را با `sudo ctrlz bundle import FILE` می‌گیرد.
+
+## شش بسته را امضا و بسته‌بندی کنید \{#bundles\}
+
+شش فایل `*.manifest.unsigned.json` را به ماشین آفلاین ببرید و هرکدام را همان‌طور که [نسخه را امضا کنید](/docs/tech/root-ceremony#sign-release) می‌گوید امضا کنید. هر فایل امضاشده را با نام `manifest.json` در پوشهٔ خودش بگذارید: `node.manifest.json` می‌شود `node/manifest.json` و همین‌طور بقیه. بعد بسته‌بندی کنید. `<version>` همان نسخه‌ای است که ساخت برای آن بسته چاپ کرد:
+
+```
+mkdir bundles
+./ctrlz-release pack --dir node --root root.json --out bundles/node-<version>.ctrlz
+./ctrlz-release pack --dir xray --root root.json --out bundles/xray-<version>.ctrlz
+./ctrlz-release pack --dir dnsroot --root root.json --out bundles/dnsroot-<version>.ctrlz
+./ctrlz-release pack --dir geoip --root root.json --out bundles/geoip-<version>.ctrlz
+./ctrlz-release pack --dir services --root root.json --out bundles/services-<version>.ctrlz
+./ctrlz-release pack --dir filters --root root.json --out bundles/filters-<version>.ctrlz
+```
+
+## ایمیج‌ها \{#images\}
+
+`<release>` نام نسخه است، سه عدد مثل `26.12.0`.
+
+```
+docker build -f deploy/docker/Dockerfile -t ctrlz/panel:<release> .
+docker build -f deploy/docker/web.Dockerfile --build-arg APP=panel --build-arg CTRLZ_VERSION="$(node scripts/ctrlz-version.mjs)" --secret id=heroui_auth_token,env=HEROUI_AUTH_TOKEN -t ctrlz/web-panel:<release> .
+docker build -f deploy/docker/web.Dockerfile --build-arg APP=admin --build-arg CTRLZ_VERSION="$(node scripts/ctrlz-version.mjs)" --secret id=heroui_auth_token,env=HEROUI_AUTH_TOKEN -t ctrlz/web-admin:<release> .
+sh scripts/release-images.sh ./ctrlz-release <release> images
+```
+
+## فایل اعلان‌ها \{#notices\}
+
+`THIRD_PARTY_NOTICES` یک فایل متنی است و با همین نام داخل فایل پنل می‌رود. هیچ فرمانی آن را نمی‌سازد. آن را در پوشهٔ پنل بنویسید، کنار یادداشت‌هایتان نگه دارید و هر وقت نسخه‌ای عوض شد آن را هم عوض کنید. برای هر مورد نام، نسخه، مجوز و متن مجوز را با سطر حق نشرش بیاورید.
+
+ماژول‌های Go داخل برنامه‌ها، و خود Go. در پوشهٔ پنل و بعد در پوشهٔ نود:
+
+```
+go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./cmd/ctrlz ./cmd/ctrlz-host | sort -u
+go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./cmd/ctrlz-node ./cmd/ctrlz-verify | sort -u
+```
+
+فایل مجوز هر ماژول در پوشه‌ای است که `go list -m -f '{{.Dir}}' <module>` چاپ می‌کند.
+
+بسته‌های دو برنامهٔ وب. برای این کار pnpm لازم است (`npm install -g pnpm@12.18.0`). با `--ignore-scripts` توکنی لازم نیست:
+
+```
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm licenses list -r --prod
+```
+
+چیزهایی که این دو فهرست نشان نمی‌دهند:
+
+| مورد | اعلانش کجاست |
+|---|---|
+| پرچم کشورها (`country-flag-icons`، MIT) | `packages/icons/flags/LICENSE` |
+| فهرست واژه‌های فارسی سنجش رمز (CC BY-SA 4.0) | `internal/auth/pwstrength/persian/NOTICE.md`، با همان متن |
+| منبع‌های پایهٔ سرویس‌ها | `catalog-data/NOTICES.md`، کنار پوشهٔ پایه |
+| لوگوی سرویس Apache OpenOffice (Apache-2.0) | متن Apache License 2.0 |
+| لوگوی سرویس‌های Broadcom و Webex، با شرط‌های خود برند | `packages/icons/logos/manifest.json` نشانی شرط‌ها را دارد |
+| نقشهٔ جهان: `world-atlas` و `topojson-client` (ISC) | فایل‌های `LICENSE` آن‌ها در `node_modules` |
+| خوانندهٔ QR آزمون‌ها: `jsqr` (Apache-2.0) | فایل `LICENSE` آن در `node_modules` |
+| فهرست‌های فیلتر و دادهٔ نشانی‌ها، وقتی در نسخه باشند | `internal/catalog/source/sources.yaml`: `licence` و `notice` هر منبع |
+| برنامه‌های دیگران در نسخه: Docker، chrony، nftables، PostgreSQL، Valkey، Caddy، ClickHouse، BusyBox، Node.js (در `web-panel` و `web-admin`)، Unbound، Xray و بسته‌های دیگر اوبونتو | مجوز هر پروژه در همان نسخه‌ای که می‌فرستید |
+| بسته‌های سیستمی داخل ایمیج‌ها: ایمیج پایهٔ Node.js در دو ایمیج وب، PostgreSQL، Valkey، Caddy و ClickHouse | در هر ایمیج با ابزار بسته‌های همان ایمیج فهرستشان کنید (`dpkg-query -W` در Debian و Ubuntu، `apk info` در Alpine) |
+| بستهٔ گواهی‌های CA (`ca-certificates`، در ایمیج پنل) | `/usr/share/doc/ca-certificates/copyright` در ایمیج Go که ایمیج پنل را می‌سازد |
+| فونت Dana، در هر دو برنامهٔ وب (خریده‌شده از fontiran.com) | سطر حق نشری که خود فایل فونت دارد و در `docs/licences/dana.md` آمده |
+
+سندهای `docs/licences` می‌گویند هر بخش همراه‌شده چه می‌خواهد.
+
+## فایل پنل \{#panel\}
+
+`release.json` را بنویسید:
+
+```
+{
+  "release": "<release>",
+  "min_from": "",
+  "secrets": [],
+  "key_domains": [],
+  "bootstrap": false,
+  "min_free_gib": 10
+}
+```
+
+`min_from` را فقط برای نسخهٔ اول خالی بگذارید. از آن به بعد قدیمی‌ترین نسخه‌ای را بنویسید که ارتقا از آن را آزموده‌اید، معمولاً همان نسخهٔ قبلی (مثلاً `"min_from": "26.12.0"`). آن‌وقت `ctrlz upgrade` پنل قدیمی‌تر را رد می‌کند و نسخهٔ میانی را می‌خواهد. با مقدار خالی چیزی بررسی نمی‌شود و فاصلهٔ پنل و نودها می‌تواند از یک نسخه بیشتر شود.
+
+بعد پوشهٔ پنل را از همهٔ بخش‌های بالا بسازید:
+
+```
+./ctrlz-release build panel --info release.json --sources tools/release/sources.yaml --repo . --units deploy/host/units --host-tool release-set/ctrlz-host --images images --debs debs --bundles bundles --notices THIRD_PARTY_NOTICES --root root.json --out panel --highest <panel version of the last build> --min-version <panel version in use>
+```
+
+`--min-version` نسخهٔ پنلی است که روی سرور در حال اجراست، تا `ctrlz upgrade` راه برگشت را نگه دارد. بدون آن، ارتقا از شما می‌پرسد که بدون rollback ادامه دهید، و اگر بررسی سلامت شکست بخورد پنل روی نسخهٔ تازه می‌ماند. `--highest` نسخهٔ پنلِ آخرین نسخه‌ای است که ساخته‌اید: آن‌وقت شمارهٔ تازه حتی اگر ساعت عقب باشد از آن بالاتر است. هر دو را فقط برای نسخهٔ اول بردارید. نسخه‌ای را که فرمان چاپ می‌کند یادداشت کنید.
+
+`panel.manifest.unsigned.json` را به ماشین آفلاین ببرید، با دو کلید ریشه امضا کنید، نتیجه را در `panel/manifest.json` بگذارید و بسته‌بندی کنید:
+
+```
+./ctrlz-release pack --dir panel --root root.json --out panel-<release>.ctrlz
+```
+
+`panel-<release>.ctrlz`، `root.json` و فایل‌های سرور از `release-set` را به سرور ببرید و از [نصب سرور پنل](/docs/tech/install#check) ادامه دهید.
+
+## مجموعهٔ بسته‌های سیستم \{#os-debs\}
+
+فایلی از نوع `os_debs` بسته‌های اوبونتوی سرور پنل و نودها را به‌روز می‌کند. سرور برای گرفتن آن به اینترنت نیاز ندارد. جزو فایل پنل نیست. وقتی می‌خواهید اصلاح‌های امنیتی اوبونتو را به سرورهایتان برسانید یکی بسازید: همان روز گام جمع‌آوری [بسته‌های اوبونتو](#packages) را دوباره اجرا کنید.
+
+پوشهٔ این مجموعه `apply-debs.sh` از کد منبع نود، `packages.txt` و بسته‌ها را در `debs` دارد. چیز دیگری ندارد: `held.txt` را کپی نکنید، چون سرور مجموعه‌ای را که فایل دیگری داشته باشد رد می‌کند. `os-debs-set` و `os_debs` نباید از پیش وجود داشته باشند، وگرنه بستهٔ قدیمی در مجموعه می‌ماند. در پوشهٔ پنل، که `<node>` پوشهٔ نود است:
+
+```
+mkdir -p os-debs-set/debs
+cp <node>/packaging/install/apply-debs.sh os-debs-set/
+cp gather/os-debs/packages.txt os-debs-set/
+cp gather/os-debs/*.deb os-debs-set/debs/
+./ctrlz-release build dir --kind os_debs --from os-debs-set --out os_debs
+```
+
+`--min-version` ندارد: سرور مجموعه‌ای را که شماره‌اش پایین‌تر از مجموعهٔ خودش باشد رد می‌کند، پس این فایل هرگز راه برگشت نیست.
+
+`os_debs.manifest.unsigned.json` را به ماشین آفلاین ببرید و همان‌طور که [نسخه را امضا کنید](/docs/tech/root-ceremony#sign-release) می‌گوید با دو کلید ریشه امضا کنید. نتیجه را در `os_debs/manifest.json` بگذارید و پوشه را بسته‌بندی کنید:
+
+```
+./ctrlz-release pack --dir os_debs --root root.json --out os_debs-<version>.ctrlz
+```
+
+این فایل را در `bundles` نگذارید: `build panel` نوعی را که فایل پنل حمل نمی‌کند رد می‌کند. فایل یک سال بعد از ساختش تمام می‌شود.
+
+### به‌کار بردن مجموعه \{#os-debs-use\}
+
+روی سرور پنل، [به‌روزرسانی بسته‌های سیستم‌عامل](/docs/tech/upgrade#os) را ببینید:
+
+```
+sudo ctrlz os upgrade os_debs-<version>.ctrlz
+```
+
+برای نودها، اول فایل را به پنل بدهید:
+
+```
+sudo ctrlz bundle import os_debs-<version>.ctrlz
+```
+
+بعد صفحهٔ یک نود را در برنامهٔ ادمین و زبانهٔ «نسخه‌ها»ی آن را باز کنید. روی کارت «بسته‌های سیستم‌عامل»، «از `<node>` بخواه بگیرد» را بزنید. وقتی نود فایل را گرفت، کارت فرمانی را نشان می‌دهد که باید روی نود اجرا شود:
+
+```
+sudo ctrlz-node upgrade os <version>
+```

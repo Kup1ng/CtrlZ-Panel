@@ -1,0 +1,23 @@
+# DNSSEC \{#dnssec\}
+
+DNSSEC is a signature on DNS answers. It lets Ctrl Z check that an answer is the one the owner of a name published, and that nobody changed it on the way.
+
+## What Ctrl Z does \{#what-it-does\}
+
+Ctrl Z checks the signatures for every Profile, and you do not have to turn anything on. An answer with a broken signature is not passed to your device. The check is done by Ctrl Z, so it works for devices that know nothing about DNSSEC.
+
+## The Option for the rare broken site \{#the-option\}
+
+A few sites publish signatures that are wrong, usually after a mistake of their owners. While the check is on, such a site cannot be opened.
+
+The Options tab of a Profile has **Disable DNSSEC**. It skips the check for every Endpoint that uses that Profile. Turn it on only to reach a site you know is broken, and turn it off afterwards.
+
+<Warning>
+  With the check off, a changed answer is no longer noticed for any site, not only the broken one. Do not leave it on.
+</Warning>
+
+## What it does not do \{#what-it-does-not\}
+
+DNSSEC does not hide your questions. For that you need an encrypted protocol, as [Protocols](/docs/guide/protocols) explains. It also does not say whether a site is good: a site can be correctly signed and still be a phishing site, which is what the filters are for.
+
+See also [Profile options](/docs/guide/profile-options).
