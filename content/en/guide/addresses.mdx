@@ -1,0 +1,25 @@
+# Addresses \{#addresses\}
+
+The **Addresses** tab of an Endpoint lists the network addresses that get answers from it. There are two lists, and they do different jobs.
+
+## Plain DNS addresses \{#plain-dns-addresses\}
+
+These are the networks linked to the Endpoint by its link, for Plain DNS. Plain DNS on this Endpoint answers only these networks. To add one, open the link at the top of the page from a device on that network. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+
+Each row shows how the address got there (the Endpoint's link, or **Set by support**), when it was registered, and when it last saw traffic. **Auto-delete** removes an address that sees no query for 7 days, and it is off by default.
+
+- Delete an address you do not recognise, and make a **New link** if the link may have leaked. The devices on that network stop getting answers on this Endpoint.
+- If Plain DNS is off for the Endpoint, the page says so, and linked networks get nothing until you turn it on.
+- A row **Suspended** was suspended by support, so it no longer identifies your devices. Contact support.
+
+## Authorized IPs \{#authorized-ips\}
+
+These addresses always get answers, even when they are not linked. Add an address or a subnet with **Add IP**, up to 100 at a time.
+
+- Turn on **Require Authorized IPs** to answer only these addresses. Then the last one cannot be deleted, and neither can the address you are using now, so you do not cut yourself off.
+- **Authorize by Secure DNS** adds the address of anyone who queries over DoH correctly, and **Authorize by Dynamic DNS** adds the addresses of hosts you register, up to 5 hosts. Both are set in the Edit dialog.
+- A row shows where each address came from and when it was last seen. **Auto-remove** deletes entries that were not seen for the days you chose in Account.
+
+Which to use: Authorized IPs when the address is fixed and yours, such as an office. The link when you are at a home or a phone network whose address changes. Encrypted DNS when the address is shared with people you do not know.
+
+The number of addresses depends on your plan: see [Plans and limits](/docs/guide/plans-and-limits).
