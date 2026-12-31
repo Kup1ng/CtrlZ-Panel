@@ -1,0 +1,18 @@
+# Android TV \{#android-tv\}
+
+Android TV takes two DNS addresses when you give the network a static IP setting. The TV has no system-wide encrypted DNS in this guide, so it uses Plain DNS.
+
+## Before you start \{#before-you-start\}
+
+- Plain DNS must be on for the Endpoint, and your network must be linked to it. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+- A static setting means the TV keeps its current IP address and gateway. Write them down before you change anything.
+
+## Steps \{#steps\}
+
+<SetupSteps platform="android-tv" />
+
+## After you finish \{#after-you-finish\}
+
+The check on the setup page tests the device you read it on, not the TV. To test the TV, open an app on it and see that it connects. Then look at the Activity log of the Endpoint for the TV's names.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).

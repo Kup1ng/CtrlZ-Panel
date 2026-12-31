@@ -1,0 +1,18 @@
+lists:
+  - name: category-fixture
+    length: 7
+    rules:
+      - domain:example.com
+      - domain:cn.example.com:@cn
+      - full:www.example.org
+      - domain:ads.example.net:@ads
+      - keyword:tracker
+      - regexp:^ad[0-9]+\.example\.com$
+      - domain:com
+  - name: other
+    length: 1
+    rules:
+      - domain:other.example
+  - name: empty-list
+    length: 0
+    rules: []

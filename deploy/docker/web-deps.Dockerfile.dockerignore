@@ -1,0 +1,14 @@
+# The context of web-deps.Dockerfile: the workspace manifests, the lockfile and what pnpm installed for the packages of
+# pnpm-workspace.yaml, nothing else. No source, no environment file and no secret of the tree goes into the deps image.
+**
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!package.json
+!.npmrc
+!apps/*/package.json
+!packages/*/package.json
+!tools/web-lint/package.json
+!node_modules
+!apps/*/node_modules
+!packages/*/node_modules
+!tools/web-lint/node_modules
