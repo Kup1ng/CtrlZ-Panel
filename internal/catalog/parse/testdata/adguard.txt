@@ -1,0 +1,25 @@
+[Adblock Plus 2.0]
+! Title: Fixture DNS filter
+! Last modified: 2026-11-25T09:31:06.000Z
+! Homepage: https://example.invalid/fixture
+||ads.example.com^
+||tracker.example.net^$important
+|exact.example.org^
+||cdn.example.com^
+||unblocked.example.com^
+||sub.unblocked.example.com^
+@@||unblocked.example.com^
+||parent.example.org^
+@@||child.parent.example.org^
+||strong.example.net^$important
+@@||strong.example.net^
+||off.example.net^
+||off.example.net^$badfilter
+||typed.example.net^$dnstype=A
+||path.example.net/ads^
+/regex\d+/
+||wild*.example.net^
+0.0.0.0 hosts-style.example.net
+plain.example.net
+||third.example.net^$third-party,all
+||bad name.example.net^
